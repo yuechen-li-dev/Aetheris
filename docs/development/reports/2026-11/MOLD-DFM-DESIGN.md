@@ -183,5 +183,25 @@ rounded-rectangle outline; a bottle pulled along its axis reports the inside of 
 undercuts and a parting line from 39.4 to 58 mm, off its rim plane; a grooved pulley reports exactly the groove's two
 faces and floor.
 
-M1 has started: `Extrude` takes `draft:` and `neutral:` with exact drafted planes and cones
-([report](mold-m1-drafted-extrude.md)). Compose `Base`/`Boss`/`Pocket` and `<Hollow>` remain.
+M1 is in: `Extrude` takes `draft:` and `neutral:` with exact drafted planes and cones
+([report](mold-m1-drafted-extrude.md)); `Compose` and its operations, `Compose<Hollow>` and `Extrude<Hollow>` take it
+too, with holes, counterbores, slots and hollow bosses and pockets ([report](mold-m1-drafted-compose.md)). M1 is
+complete. Fillets and chamfers on drafted walls move to M3 with the sharp-inside-corner rule they answer;
+countersinks stay undrafted (machined), and side holes wait for M2's actions.
+
+M2 is in ([report](mold-m2-actions-and-inserts.md)): undercuts grouped and tried along the directions across the
+pull, `Action` declarations that form the undercuts they release, faces split at their exact silhouette, parting
+loops classified as parting line, shut-off or stepped, and core/cavity inserts cut by assembly rather than Boolean.
+
+M3's wall and corner rules are in ([report](mold-m3-walls-corners-requirements.md)): rolling-ball wall thickness,
+exact on parallel and coaxial walls; sharp inside corners against `MinimumInsideRadius`; and `Require` in the Mold
+block, evaluated by the ordinary Concept checker over the review's measurements, which replaces the planned
+`InjectionMoldingPolicy` Concept. Rib and boss rules remain.
+
+The M2 insert gaps are closed ([report](mold-m2-split-and-slide-inserts.md)): faces crossing the parting plane are
+cut there before the inserts are assembled, and each side action gets a capped pin, with block = cavity + core +
+part + pins.
+
+M4 is in ([report](mold-m4-gates-ejectors-flow.md)): declared gates and ejector pins checked against the halves, the
+parting line and cosmetic faces; a voxel fill from the gates gives flow ratio and length, and knit lines where fronts
+meet behind obstacles or between gates.

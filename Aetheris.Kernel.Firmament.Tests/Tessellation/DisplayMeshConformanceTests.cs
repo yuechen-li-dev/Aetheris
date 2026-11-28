@@ -85,6 +85,55 @@ public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
         "fixtures/Canonical/ThreeDm/lamp-shade-loft.firmament", "fixtures/Canonical/Boundary2/closed-ellipse-extrusion.firmament",
     };
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void ThreadRunOutMeetsTheBoltTipWithoutFoldedOrSliverTriangles()
+    {
+        var source = File.ReadAllText(Path.Combine(Repo(), "fixtures/Thread/hexbolt-showcase.firmament"));
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        var mesh = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForViewport(body));
+        Assert.True(mesh.IsSuccess, string.Join("\n", mesh.Diagnostics));
+        Assert.All(mesh.Value.FacePatches, patch => Assert.NotEmpty(patch.TriangleIndices));
+
+        const double tipStart = 50.5;
+        static (long X, long Y, long Z) Weld(Point3D p) =>
+            ((long)double.Round(p.X * 1e6), (long)double.Round(p.Y * 1e6), (long)double.Round(p.Z * 1e6));
+        var edges = new Dictionary<((long, long, long), (long, long, long)), (int Count, int Direction)>();
+        foreach (var patch in mesh.Value.FacePatches)
+        {
+            var index = patch.TriangleIndices;
+            for (var i = 0; i < index.Count; i += 3)
+            {
+                var a = patch.Positions[index[i]];
+                var b = patch.Positions[index[i + 1]];
+                var c = patch.Positions[index[i + 2]];
+                if (double.Max(a.X, double.Max(b.X, c.X)) < tipStart) continue;
+                var ab = b - a;
+                var ac = c - a;
+                var bc = c - b;
+                var cross = ab.Cross(ac);
+                var longestSquared = double.Max(ab.Dot(ab), double.Max(ac.Dot(ac), bc.Dot(bc)));
+                Assert.True(longestSquared > 0 && cross.Length / longestSquared >= .01,
+                    $"Sliver triangle on tip face {patch.FaceId.Value}.");
+                Assert.True(cross.Dot(patch.Normals[index[i]] + patch.Normals[index[i + 1]] + patch.Normals[index[i + 2]]) > 0,
+                    $"Folded triangle on tip face {patch.FaceId.Value}.");
+                foreach (var (start, end) in new[] { (a, b), (b, c), (c, a) })
+                {
+                    if (double.Max(start.X, end.X) < tipStart) continue;
+                    var key = (Weld(start), Weld(end));
+                    var forward = key.Item1.CompareTo(key.Item2) < 0;
+                    if (!forward) key = (key.Item2, key.Item1);
+                    var (count, direction) = edges.GetValueOrDefault(key);
+                    edges[key] = (count + 1, direction + (forward ? 1 : -1));
+                }
+            }
+        }
+        Assert.NotEmpty(edges);
+        Assert.DoesNotContain(edges, edge => edge.Value != (2, 0));
+    }
+
     [Theory]
     [MemberData(nameof(Parts))]
     public void ViewportMeshIsClosedAcrossCurvedEdges(string fixture)

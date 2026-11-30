@@ -1,0 +1,12 @@
+Model TangentTeeCommon {
+  units: mm
+
+  Concept Struct Layout {
+    Axis MainAxis { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+    Axis BranchAxis { origin: [0mm, 0mm, 2mm]; direction: [0, 1, 0] }
+    Cylinder Main { axis: MainAxis; radius: 5mm; from: -15mm; to: 15mm }
+    Cylinder Branch { axis: BranchAxis; radius: 3mm; from: -15mm; to: 15mm }
+  }
+
+  Compose Body { region: AllOf(Layout.Main, Layout.Branch) }
+}

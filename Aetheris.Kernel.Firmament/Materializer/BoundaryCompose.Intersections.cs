@@ -169,36 +169,43 @@ internal static partial class BoundaryComposePlanner
         public BSpline3Curve Fit(double sign, ParameterInterval domain, Point3D start, Point3D end, int spans)
         {
             var axis = bore.Axis.ToVector();
-            var points = new List<Point3D>(3 * spans + 1) { start };
-            var knots = new List<double>(spans + 1) { domain.Start };
-            var multiplicities = new List<int>(spans + 1) { 4 };
-            var width = (domain.End - domain.Start) / spans;
-            var previousPoint = start;
-            var previousTangent = Tangent(domain.Start);
-            for (var i = 1; i <= spans; i++)
-            {
-                var t = i == spans ? domain.End : domain.Start + i * width;
-                var sample = Sample(t);
-                var next = i == spans ? end : sample.Equator + axis * (sign * sample.Height);
-                var nextTangent = Tangent(t);
-                var third = (t - knots[^1]) / 3d;
-                points.Add(previousPoint + previousTangent * third);
-                points.Add(next - nextTangent * third);
-                points.Add(next);
-                knots.Add(t);
-                multiplicities.Add(i == spans ? 4 : 3);
-                previousPoint = next;
-                previousTangent = nextTangent;
-            }
-            return new(3, points, multiplicities, knots, "UNSPECIFIED", false, false, "UNSPECIFIED");
+            return FitBoundaryTrim(domain, start, end, spans, SampleTrim);
 
-            Vector3D Tangent(double angle)
+            (Point3D Point, Vector3D Tangent) SampleTrim(double angle)
             {
                 var radial = Radial(angle);
                 var derivative = (y.ToVector() * double.Cos(angle) - x.ToVector() * double.Sin(angle)) * bore.Radius;
-                return derivative - axis * (sign * radial.Dot(derivative) / CircleRadius(sphere.Radius, radial.Length));
+                var height = CircleRadius(sphere.Radius, radial.Length);
+                return (sphere.Center + radial + axis * (sign * height),
+                    derivative - axis * (sign * radial.Dot(derivative) / height));
             }
         }
+    }
+
+    private static BSpline3Curve FitBoundaryTrim(ParameterInterval interval, Point3D start, Point3D end, int spans,
+        Func<double, (Point3D Point, Vector3D Tangent)> sample)
+    {
+        var points = new List<Point3D>(3 * spans + 1) { start };
+        var knots = new List<double>(spans + 1) { interval.Start };
+        var multiplicities = new List<int>(spans + 1) { 4 };
+        var previous = start;
+        var previousTangent = sample(interval.Start).Tangent;
+        var width = (interval.End - interval.Start) / spans;
+        for (var i = 1; i <= spans; i++)
+        {
+            var parameter = i == spans ? interval.End : interval.Start + i * width;
+            var (point, tangent) = sample(parameter);
+            if (i == spans) point = end;
+            var third = (parameter - knots[^1]) / 3d;
+            points.Add(previous + previousTangent * third);
+            points.Add(point - tangent * third);
+            points.Add(point);
+            knots.Add(parameter);
+            multiplicities.Add(i == spans ? 4 : 3);
+            previous = point;
+            previousTangent = tangent;
+        }
+        return new(3, points, multiplicities, knots, "UNSPECIFIED", false, false, "UNSPECIFIED");
     }
 
     private static Direction3D TransverseReference(Direction3D axis) =>

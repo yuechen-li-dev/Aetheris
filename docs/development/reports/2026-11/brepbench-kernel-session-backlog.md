@@ -79,6 +79,38 @@ reproduced a Windows line-ending mismatch on the clean checkout.
   area checks with the original authored dimensions. The emitted surface also
   passes the normal-section regression and independent STEP trim checks.
 
+## Analytic face composition
+
+Face-based `Compose` resolves a single shared circle from construction
+supports and emits one shell with one rim edge and two face-local trims. The
+lens takes the inside sphere regions, while the overlapping-sphere exterior
+takes the outside regions. The pocket uses the box top outside the rim and
+reverses the spherical bowl's orientation.
+
+The real CLI builds the three canonical models under
+`fixtures/Canonical/BoundaryCompose/`. BREPBench grades the resulting STEP
+as one solid in each case.
+
+| Case | Faces | Volume (mm³) | Area (mm²) |
+| --- | ---: | ---: | ---: |
+| `boolean/sphere-lens` | 2 | 108.908545 | 125.663706 |
+| `boolean/spheres-union` | 2 | 938.289006 | 502.654825 |
+| `boolean/sphere-pocket` | 7 | 3738.200612 | 1678.539816 |
+
+The unequal off-axis lens also passed STEP grading. A spherical pocket deeper
+than a hemisphere matched the analytic volume and area.
+
+The Release build and seven boundary-composition regressions passed. The full
+lane had 14 failures. Seven display checks passed in isolation, and the five
+NIST snapshots and two Windows fixture line-ending failures matched the
+previous baseline.
+
+The prospective spherical pocket shortcut can start on `Stock.Top` with a
+face-local point, a sphere radius and a depth. Place the construction sphere's
+center at the entry point plus `(radius - depth)` times the outward face
+normal. Lower it to the stock and bowl face requests so the same planner
+checks the rim and breakout and the same emitter builds the shell.
+
 ## Follow-on kernel sessions
 
 Each row names a bounded opening scope. Keep the existing bounded solid

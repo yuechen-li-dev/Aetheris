@@ -1,0 +1,173 @@
+using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Kernel.Firmament.Materializer;
+
+namespace Aetheris.Kernel.Firmament.FirmamentV2;
+
+public static partial class FirmamentV2Parser
+{
+    private static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
+        && compose.Body?.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Face") == true;
+
+    private static FirmamentV2ParseResult BindBoundaryComposition(DeclarationSyntax model, DeclarationSyntax compose,
+        string source, List<string> diagnostics, IReadOnlyList<FirmamentV2BoundLet> values)
+    {
+        var located = new List<FirmamentV2ValidationDiagnostic>();
+        void Error(string detail, string message, FirmamentV2SourceSpan span)
+        {
+            var code = "firmament-compose-boundary-" + detail;
+            diagnostics.Add(code);
+            located.Add(new(code, "fatal", message) { SourceSpan = span, Stage = "Capability" });
+        }
+        FirmamentV2ParseResult Failure() => CanonicalFailure(diagnostics, CanonicalDocumentMalformed) with { SyntaxDiagnostics = located };
+
+        var modelFields = new FirmamentSyntaxFields(model, diagnostics);
+        var units = modelFields.Reference("Units");
+        if (units != "mm" && !(units is null && model.Type.Name.Text == "Struct")) diagnostics.Add(CanonicalUnitsInvalid);
+        var modelMembers = model.Body!.Statements.OfType<DeclarationSyntax>().ToArray();
+        modelFields.Complete(modelMembers.ToHashSet<StatementSyntax>());
+        if (values.Any(value => value.Tolerance is not null))
+            Error("tolerance-unsupported", "Boundary Compose takes nominal dimensions without typed tolerances.", compose.Span);
+
+        var spheres = new Dictionary<string, BoundarySphere>(StringComparer.Ordinal);
+        var boxes = new Dictionary<string, BoundaryBox>(StringComparer.Ordinal);
+        var rims = new List<(string Name, string Layout, string First, string Second, FirmamentV2SourceSpan Span)>();
+        var layoutNames = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var layout in modelMembers.Where(member => member != compose))
+        {
+            if (layout.Type.Name.Text == "Static") continue; // Consumed by BindStaticValues.
+            if (layout is not { Type.Name.Text: "Struct", Name: { } layoutName, Body: { } layoutBody }
+                || layout.Modifiers is not [{ Name.Text: "Concept" }])
+            {
+                Error("model-member-unsupported", "Use Concept Struct geometry and a single face-based Compose.", layout.Span);
+                continue;
+            }
+            if (!layoutNames.Add(layoutName.Text))
+            {
+                Error("layout-duplicate", $"Construction layout '{layoutName.Text}' is already declared.", layout.Span);
+                continue;
+            }
+            var guides = layoutBody.Statements.OfType<DeclarationSyntax>().ToArray();
+            new FirmamentSyntaxFields(layout, diagnostics).Complete(guides.ToHashSet<StatementSyntax>());
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var guide in guides)
+            {
+                if (!Named(guide, names)) continue;
+                var key = layoutName.Text + "." + guide.Name!.Text;
+                var fields = new FirmamentSyntaxFields(guide, diagnostics, "mm");
+                switch (guide.Type.Name.Text)
+                {
+                    case "Sphere":
+                        var center = Point(fields, "Center");
+                        var radius = fields.Number("Radius", "mm");
+                        if (center is { } point && radius > BoundaryComposePlanner.LinearTolerance && double.IsFinite(radius))
+                            spheres.Add(key, new(point, radius));
+                        else Error("sphere-invalid", "Give the sphere a finite center and positive radius above linear tolerance.", guide.Span);
+                        break;
+                    case "Box":
+                        var min = Point(fields, "Min");
+                        var max = Point(fields, "Max");
+                        if (min is { } lower && max is { } upper && BoundaryBox.IsValid(lower, upper))
+                            boxes.Add(key, new(lower, upper));
+                        else Error("box-invalid", "Give the box finite min and max corners with positive extents above linear tolerance.", guide.Span);
+                        break;
+                    case "Circle3":
+                        if (fields.Take("Intersection") is SequenceSyntax { Kind: SequenceKind.List, Items: [var first, var second] }
+                            && PositionalReference(first) is { } firstName && PositionalReference(second) is { } secondName)
+                            rims.Add((key, layoutName.Text, firstName, secondName, guide.Span));
+                        else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive a Circle3.", guide.Span);
+                        break;
+                    default:
+                        Error("guide-unsupported", "Boundary Compose construction geometry admits Sphere, Box and intersection Circle3.", guide.Span);
+                        break;
+                }
+                fields.Complete();
+            }
+        }
+
+        var faces = new List<BoundaryFaceRequest>();
+        var faceNames = new HashSet<string>(StringComparer.Ordinal);
+        var members = compose.Body?.Statements.OfType<DeclarationSyntax>().ToArray() ?? [];
+        new FirmamentSyntaxFields(compose, diagnostics).Complete(members.ToHashSet<StatementSyntax>());
+        if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        foreach (var member in members)
+        {
+            if (member.Type.Name.Text != "Face")
+            {
+                Error("operation-unsupported", "A face-based Compose contains Face declarations.", member.Span);
+                continue;
+            }
+            if (!Named(member, faceNames)) continue;
+            var fields = new FirmamentSyntaxFields(member, diagnostics);
+            var trace = fields.Reference("Trace");
+            var trim = fields.Reference("Trim");
+            var orientation = fields.Reference("Orientation");
+            var keep = fields.Take("Keep");
+            var region = BoundaryKeep.Whole;
+            string? operand = null;
+            if (keep is not null)
+            {
+                region = keep is CallSyntax { Target: ReferenceSyntax function, Arguments: [var argument] }
+                    && (operand = PositionalReference(argument)) is not null
+                    ? function.Name.Text switch
+                    {
+                        "Inside" => BoundaryKeep.Inside,
+                        "Outside" => BoundaryKeep.Outside,
+                        "Below" => BoundaryKeep.Below,
+                        _ => BoundaryKeep.Whole
+                    } : BoundaryKeep.Whole;
+                if (region == BoundaryKeep.Whole)
+                    Error("keep-invalid", "Use keep: Inside(sphere), Outside(sphere), or Below(box.Top).", keep.Span);
+            }
+            if (trace is null || orientation is not (null or "Reverse"))
+                Error("face-invalid", "Give every Face a trace reference. The optional orientation field admits Reverse.", member.Span);
+            else faces.Add(new(member.Name!.Text, trace, trim, region, operand, orientation == "Reverse"));
+            fields.Complete();
+        }
+        if (rims.Count != 1)
+            Error("rim-count", "This Compose requires one shared intersection Circle3.", compose.Span);
+        if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
+
+        var rim = rims.Single();
+        if (faces.Any(face => face.Trim is not null && face.Trim != rim.Name))
+        {
+            Error("trim-unresolved", $"Trim faces with the shared Circle3 '{rim.Name}'.", compose.Span);
+            return Failure();
+        }
+        var name = compose.Name!.Text;
+        var bound = BoundaryComposePlanner.Plan(name, faces, rim.Name, Qualify(rim.First), Qualify(rim.Second), spheres, boxes);
+        if (!bound.IsSuccess)
+        {
+            foreach (var diagnostic in bound.Diagnostics)
+                Error(diagnostic.Source ?? "invalid", diagnostic.Message, diagnostic.Source == "intersection-invalid" ? rim.Span : compose.Span);
+            return Failure();
+        }
+        var document = new FirmamentV2Document(model.Name!.Text, "mm",
+            [new(name, "Compose", new FirmamentV2AdvancedMaterialRecord("Compose"))],
+            Composes: [new(name, faces.Select(face => face.Name).ToArray(), compose.Span)]);
+        return FirmamentV2ParseResult.Success(document, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+            with { BoundBoundaryComposition = bound.Value, BoundSource = source };
+
+        string Qualify(string support)
+        {
+            var local = rim.Layout + "." + support;
+            return spheres.ContainsKey(local) || local.EndsWith(".Top", StringComparison.Ordinal) && boxes.ContainsKey(local[..^4])
+                ? local : support;
+        }
+
+        bool Named(DeclarationSyntax declaration, HashSet<string> names)
+        {
+            if (declaration.Name is { } id && declaration.Body is not null && declaration.Type.Arguments.Count == 0
+                && declaration.Modifiers.Count == 0 && names.Add(id.Text)) return true;
+            Error("declaration-invalid", $"Use a uniquely named {declaration.Type.Name.Text} block.", declaration.Span);
+            return false;
+        }
+    }
+
+    private static string? PositionalReference(ArgumentSyntax argument) =>
+        argument is { Name: null, Default: null } ? FirmamentSyntaxValues.Reference(argument.Value) : null;
+
+    private static Point3D? Point(FirmamentSyntaxFields fields, string name) =>
+        fields.Vector(name, "mm", out var values) && values is [var x, var y, var z] && values.All(double.IsFinite)
+            ? new(x, y, z) : null;
+}

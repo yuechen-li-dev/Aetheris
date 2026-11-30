@@ -1,0 +1,14 @@
+Model OverlappingSpheres {
+  units: mm
+
+  Concept Struct Layout {
+    Sphere A { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Sphere B { center: [6mm, 0mm, 0mm]; radius: 5mm }
+    Circle3 Rim { intersection: [A, B] }
+  }
+
+  Compose Body {
+    Face OuterA { trace: Layout.A; trim: Layout.Rim; keep: Outside(Layout.B) }
+    Face OuterB { trace: Layout.B; trim: Layout.Rim; keep: Outside(Layout.A) }
+  }
+}

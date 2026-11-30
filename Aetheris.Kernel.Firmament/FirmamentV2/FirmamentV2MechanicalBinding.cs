@@ -96,9 +96,12 @@ public static partial class FirmamentV2Parser
         {
             // The construction adapter consumes serialized bound AST fields. An
             // unused Static is data, never a reason to reject a material owner.
-            var construction = constructions.Length == 1 && IsCoaxialComposition(constructions[0])
-                ? BindCoaxialComposition(model, constructions[0], source, diagnostics, staticValues.Values)
-                : BindMechanicalConstruction(source, model, diagnostics, templateInstantiations, compileTime, staticValues.Values);
+            var construction = constructions switch
+            {
+                [var compose] when IsBoundaryComposition(compose) => BindBoundaryComposition(model, compose, source, diagnostics, staticValues.Values),
+                [var compose] when IsCoaxialComposition(compose) => BindCoaxialComposition(model, compose, source, diagnostics, staticValues.Values),
+                _ => BindMechanicalConstruction(source, model, diagnostics, templateInstantiations, compileTime, staticValues.Values),
+            };
             return construction.Document is null ? construction : construction with
             {
                 Document = construction.Document with { Lets = staticValues.Declarations, BoundLets = staticValues.Values },

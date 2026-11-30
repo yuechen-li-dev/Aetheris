@@ -236,6 +236,38 @@ finish when its full cut stays clear of the shaft and recesses. Preview refuses
 an oversized finish, a finish that reaches a hole, and a second finish on the
 drilled Box.
 
+## Compose with traced faces
+
+Use face-based `Compose` to build a solid from named analytic face regions.
+The source declares the supports in a `Concept Struct`, derives a shared circular rim,
+and traces the face regions that form the material boundary.
+
+The [sphere lens](../../../fixtures/Canonical/BoundaryCompose/sphere-lens.firmament)
+uses two sphere faces with `keep: Inside(...)`. The
+[exterior of overlapping spheres](../../../fixtures/Canonical/BoundaryCompose/spheres-union.firmament)
+uses the same guides with `keep: Outside(...)`.
+
+- A construction `Sphere` takes `center: [x, y, z]` and `radius`. A construction
+  `Box` takes `min: [x, y, z]` and `max: [x, y, z]`.
+- `Circle3` takes `intersection: [supportA, supportB]`. The admitted pairs are two
+  spheres or `Box.Top` and a sphere. A referenced support in the same Concept
+  Struct may use its local name.
+- In `Compose`, a `Face` names its support with `trace`. A trimmed face also
+  references the shared circle with `trim` and chooses the retained region with
+  `keep`. Use `Inside(sphere)` or `Outside(sphere)` on the appropriate support.
+  Both faces of a sphere pair use the same keep choice, and each refers to the other sphere.
+- A [spherical pocket](../../../fixtures/Canonical/BoundaryCompose/sphere-pocket.firmament)
+  includes all six box faces. The top keeps the region outside the sphere and the
+  bowl keeps the sphere below the top plane. `orientation: Reverse` points the
+  bowl's normal into the cavity. The top and bowl share the rim edge.
+
+The supports must cross in one positive-radius circle. Tangency, containment in a
+sphere pair, cavities that reach another stock face, and arbitrary face networks
+are refused. The face-based route produces one oriented analytic shell with
+face-local trims and exports it to STEP AP242.
+
 ## Intentional Boolean boundary
 
-Sphere remains a supported standalone analytic solid. Pocket is a supported finite prismatic profile feature. Subtracting a Sphere from a block, a hemispherical arbitrary cavity, public `Union` / `Subtract` / `Intersect`, and general CSG trees are not Preview 3 Firmament features. A future `SphericalSeat`, `Dish`, or tool-profile feature would require an engineering contract; geometric possibility alone is not one.
+Public `Union`, `Subtract`, `Intersect`, and general CSG trees are outside
+Firmament's material construction model. The `Pocket` profile feature produces
+a finite prismatic recess. A spherical recess uses the traced-face construction above.

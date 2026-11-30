@@ -411,6 +411,8 @@ public static partial class FirmamentBuildAndExport
             if (v2Parse.BoundProfile?.Draft is not null) return DraftNotSupported("a Plateau");
             return PlateauAuthoring.Compile(materializerSource, v2Parse.BoundPlateau, v2Parse.BoundProfile, v2Parse.ExtrusionHeight);
         }
+        if (v2Parse.BoundBoundaryComposition is { } boundary)
+            return ExportBoundaryComposition(boundary, v2Parse.Document!.ModelName);
         if (v2Parse.BoundCoaxialComposition is { } coaxial)
         {
             var built = Kernel.Core.Brep.Features.RevolvedProfileStackEmitter.Emit(coaxial.Topology);

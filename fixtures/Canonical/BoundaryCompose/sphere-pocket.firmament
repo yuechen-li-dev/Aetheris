@@ -1,0 +1,30 @@
+Model SphericalPocket {
+  units: mm
+
+  Concept Struct Layout {
+    Box Stock { min: [-10mm, -10mm, -10mm]; max: [10mm, 10mm, 0mm] }
+    Sphere Tool { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Circle3 Rim { intersection: [Stock.Top, Tool] }
+  }
+
+  Compose Body {
+    Face Bottom { trace: Layout.Stock.Bottom }
+    Face Left   { trace: Layout.Stock.Left }
+    Face Right  { trace: Layout.Stock.Right }
+    Face Front  { trace: Layout.Stock.Front }
+    Face Back   { trace: Layout.Stock.Back }
+
+    Face Top {
+      trace: Layout.Stock.Top
+      trim: Layout.Rim
+      keep: Outside(Layout.Tool)
+    }
+
+    Face Bowl {
+      trace: Layout.Tool
+      trim: Layout.Rim
+      keep: Below(Layout.Stock.Top)
+      orientation: Reverse
+    }
+  }
+}

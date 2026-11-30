@@ -223,6 +223,22 @@ public sealed class WireFormTests
         Assert.Equal(Math.Sqrt(Math.Pow(2d * Math.PI * 12d * 8d, 2d) + 1600d), coil.LengthMm, 10);
         Assert.Equal(3d, coil.MinimumSelfClearanceMm, 10);
         var built = WireFormBRepMaterializer.Build(authored.Value); Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(x => x.Message)));
+        var body = built.Value.Body;
+        var firstTubeFace = body.Topology.Faces.OrderBy(face => face.Id.Value)
+            .Select(face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots)
+            .First(surface => surface is not null)!;
+        foreach (var u in new[] { 0.125d, 0.5d, 0.875d })
+        {
+            var parameter = u / WireCoilBRepMaterializer.StandaloneHelixSpanCount(coil);
+            var center = coil.Evaluate(parameter);
+            var tangent = coil.Tangent(parameter).ToVector();
+            foreach (var v in new[] { 0d, 0.25d, 0.5d, 0.75d, 1d })
+            {
+                var radial = firstTubeFace.Evaluate(u, v) - center;
+                Assert.InRange(radial.Length, authored.Value.WireRadiusMm - 1e-7d, authored.Value.WireRadiusMm + 1e-7d);
+                Assert.InRange(radial.Dot(tangent), -1e-7d, 1e-7d);
+            }
+        }
         Assert.All(built.Value.Body.Topology.Edges, edge => Assert.Equal(2, built.Value.Body.Topology.Coedges.Count(use => use.EdgeId == edge.Id)));
         var step = Step242Exporter.ExportBody(built.Value.Body); Assert.True(step.IsSuccess);
         var imported = Step242Importer.ImportBody(step.Value); Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(x => x.Message)));

@@ -129,6 +129,10 @@ public static class ResolvedProfileRevolveEmitter
         var rotationAxis = revolve.SweepRadians < 0d ? Direction3D.Create(-plan.AxisDirection.ToVector()) : plan.AxisDirection;
         if (segments.Any(segment => segment.Geometry is LineArcFullCircle2D or LineArcFullEllipse2D))
             return new(null, plan, [$"firmament-revolve-full-closed-curve-materialization-not-supported:{revolve.Name}"]);
+        var unsupported = segments.FirstOrDefault(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D));
+        if (unsupported is not null)
+            return new(null, plan, [$"firmament-revolve-profile-curve-materialization-not-supported:{revolve.Name}:{unsupported.Name}"]);
+
         var starts = segments.Select(segment => Endpoints(segment.Geometry)[0]).ToArray();
         var radii = starts.Select(Radius).ToArray();
         if (radii.Any(radius => radius <= Tol))

@@ -235,12 +235,19 @@ public static class WireEvaluablePathGeometry
 internal static class WireCoilBRepMaterializer
 {
     private sealed record Station(Point3D Point, Direction3D Tangent, Direction3D Up, double StepLength);
+
+    internal static int StandaloneHelixSpanCount(WireAxisCoilAir helix) => Math.Max(1, (int)Math.Ceiling(helix.Turns * 8d));
+
+    internal static (double MaxMm, double RmsMm) MeasureStandaloneHelixCenterline(WireAxisCoilAir helix)
+        => new HelixTube(helix).MeasureCenterline();
+
     internal static KernelResult<WireFormBuildResult> Build(WireFormFeatureAir feature)
     {
         try
         {
             var stationPhase = BuildPerfTrace.Phase("coil.helix-samples-and-frames");
-            var stations = Stations(feature);
+            var screw = feature.Operations is [WireAxisCoilAir helix] ? new HelixTube(helix) : null;
+            var stations = screw?.Stations() ?? Stations(feature);
             stationPhase.Dispose();
             BuildPerfTrace.Count("coil.stations", stations.Count);
             BuildPerfTrace.Count("coil.section-quadrants", 4);
@@ -252,7 +259,10 @@ internal static class WireCoilBRepMaterializer
                 var right = Direction3D.Create(WireFormAuthoring.Cross(stations[i].Tangent.ToVector(), stations[i].Up.ToVector()));
                 for (var q = 0; q < 4; q++)
                 {
-                    var controls = Quarter(stations[i].Point, stations[i].Up, right, r, q); ringControls[i, q] = controls;
+                    var controls = screw is null
+                        ? Quarter(stations[i].Point, stations[i].Up, right, r, q)
+                        : HelixTube.Quarter(stations[i].Point, stations[i].Up.ToVector(), right.ToVector(), r, q);
+                    ringControls[i, q] = controls;
                     vertices[i, q] = builder.AddVertex(); points[vertices[i, q]] = controls[0];
                 }
                 for (var q = 0; q < 4; q++)
@@ -263,12 +273,14 @@ internal static class WireCoilBRepMaterializer
             var faces = new List<FaceId>();
             for (var i = 0; i + 1 < stations.Count; i++)
             {
-                var c0 = CenterBezier(stations[i], stations[i + 1]); var net = new Point3D[4][];
                 var nets = new Point3D[4][][];
-                for (var q = 0; q < 4; q++) { net = new Point3D[4][]; for (var u = 0; u < 4; u++) { var alpha = u / 3d; var up = Direction3D.Create(stations[i].Up.ToVector() * (1d - alpha) + stations[i + 1].Up.ToVector() * alpha); var tangent = Direction3D.Create(stations[i].Tangent.ToVector() * (1d - alpha) + stations[i + 1].Tangent.ToVector() * alpha); up = Direction3D.Create(up.ToVector() - tangent.ToVector() * WireFormAuthoring.Dot(up.ToVector(), tangent.ToVector())); var right = Direction3D.Create(WireFormAuthoring.Cross(tangent.ToVector(), up.ToVector())); net[u] = Quarter(c0[u], up, right, r, q); } nets[q] = net; }
+                for (var q = 0; q < 4; q++)
+                    nets[q] = screw is null
+                        ? TransportedPatch(stations[i], stations[i + 1], r, q)
+                        : screw.Patch(ringControls[i, q], ringControls[i + 1, q]);
                 var longitudinal = new EdgeId[4];
                 for (var q = 0; q < 4; q++) { longitudinal[q] = builder.AddEdge(vertices[i, q], vertices[i + 1, q]); var spline = Bezier(nets[q].Select(row => row[0]).ToArray()); geometry.AddCurve(new(curves), CurveGeometry.FromBSpline(spline)); bindings.AddEdgeBinding(new(longitudinal[q], new(curves++), new ParameterInterval(0, 1))); }
-                for (var q = 0; q < 4; q++) { var surface = new BSplineSurfaceWithKnots(3, 3, nets[q], "UNSPECIFIED", false, false, false, [4, 4], [4, 4], [0d, 1d], [0d, 1d], "UNSPECIFIED"); geometry.AddSurface(new(surfaces), SurfaceGeometry.FromBSplineSurfaceWithKnots(surface)); // The net runs along the wire in u and counter-clockwise about it in v, so its normal points into the
+                for (var q = 0; q < 4; q++) { var net = nets[q]; var uCount = net.Length; var vCount = net[0].Length; var surface = new BSplineSurfaceWithKnots(uCount - 1, vCount - 1, net, "UNSPECIFIED", false, false, false, [uCount, uCount], [vCount, vCount], [0d, 1d], [0d, 1d], "UNSPECIFIED"); geometry.AddSurface(new(surfaces), SurfaceGeometry.FromBSplineSurfaceWithKnots(surface)); // The net runs along the wire in u and counter-clockwise about it in v, so its normal points into the
                     // wire: the face is opposed to its surface, and its loop runs the other way round the patch.
                     var face = AddFace(builder, [(rings[i, q], false), (longitudinal[(q + 1) % 4], false), (rings[i + 1, q], true), (longitudinal[q], true)]); bindings.AddFaceBinding(new(face, new(surfaces++), IsAlignedWithSurface: false)); faces.Add(face); }
             }
@@ -283,7 +295,10 @@ internal static class WireCoilBRepMaterializer
             if (!validation.IsSuccess) return KernelResult<WireFormBuildResult>.Failure(validation.Diagnostics);
             var samples = stations.Select(x => x.Point).ToArray(); var bounds = new[] { samples.Min(p => p.X) - r, samples.Min(p => p.Y) - r, samples.Min(p => p.Z) - r, samples.Max(p => p.X) + r, samples.Max(p => p.Y) + r, samples.Max(p => p.Z) + r };
             var volume = Math.PI * r * r * feature.TotalWireLengthMm; var mass = volume * 1e-9 * feature.Material.Structural!.Density.SiValue;
-            return KernelResult<WireFormBuildResult>.Success(new(feature, body, volume, mass, bounds, ["wireform-coil-evaluable-centerline-authority", "wireform-coil-parallel-transport", "wireform-coil-non-rational-bspline-sweep", "wireform-coil-deterministic-approximation"]));
+            return KernelResult<WireFormBuildResult>.Success(new(feature, body, volume, mass, bounds,
+                ["wireform-coil-evaluable-centerline-authority",
+                    screw is null ? "wireform-coil-parallel-transport" : "wireform-helix-screw-transport",
+                    "wireform-coil-non-rational-bspline-sweep", "wireform-coil-deterministic-approximation"]));
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return KernelResult<WireFormBuildResult>.Failure([new(Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Core.Diagnostics.KernelDiagnosticSeverity.Error, "wireform-coil-brep-construction-failed: " + ex.Message, "FirmamentV2.WireForm.Coil")]); }
     }
@@ -297,8 +312,145 @@ internal static class WireCoilBRepMaterializer
         }
         var result = new List<Station>(); var up = feature.StartState.Up; Direction3D? previous = null; foreach (var item in raw) { if (previous is { } prior) up = Direction3D.Create(WireCoilGeometry.RotateFromTo(up.ToVector(), prior.ToVector(), item.T.ToVector())); up = Direction3D.Create(up.ToVector() - item.T.ToVector() * WireFormAuthoring.Dot(up.ToVector(), item.T.ToVector())); result.Add(new(item.P, item.T, up, item.Ds)); previous = item.T; } return result;
     }
-    private static Point3D[] CenterBezier(Station a, Station b) { var ds = (b.Point - a.Point).Length; return [a.Point, a.Point + a.Tangent.ToVector() * (ds / 3d), b.Point - b.Tangent.ToVector() * (ds / 3d), b.Point]; }
+    private static Point3D[][] TransportedPatch(Station start, Station end, double radius, int quarter)
+    {
+        var chord = (end.Point - start.Point).Length;
+        Point3D[] center = [start.Point, start.Point + start.Tangent.ToVector() * (chord / 3d),
+            end.Point - end.Tangent.ToVector() * (chord / 3d), end.Point];
+        var net = new Point3D[center.Length][];
+        for (var u = 0; u < center.Length; u++)
+        {
+            var alpha = u / 3d;
+            var up = Direction3D.Create(start.Up.ToVector() * (1d - alpha) + end.Up.ToVector() * alpha);
+            var tangent = Direction3D.Create(start.Tangent.ToVector() * (1d - alpha) + end.Tangent.ToVector() * alpha);
+            up = Direction3D.Create(up.ToVector() - tangent.ToVector() * up.ToVector().Dot(tangent.ToVector()));
+            var right = Direction3D.Create(tangent.ToVector().Cross(up.ToVector()));
+            net[u] = Quarter(center[u], up, right, radius, quarter);
+        }
+        return net;
+    }
+
+    // The normal disk of a single axis helix follows the same screw motion as its center.
+    // Screw transport is free to rotate the circular section about the tangent. The authored
+    // rotation-minimizing terminal frame remains the semantic frame for adjoining operations.
+    private sealed class HelixTube(WireAxisCoilAir helix)
+    {
+        // STEP import certifies polynomial Bézier boundary lifts up to degree eight.
+        private const int Degree = 8;
+        private const double MidpointWeight = 70d; // C(8, 4)
+        private static readonly int[] OtherMidpointWeights = [1, 8, 28, 56, 0, 56, 28, 8, 1];
+        private static readonly (double X, double Y)[] UnitQuarter = BuildUnitQuarter();
+        private readonly int _spans = StandaloneHelixSpanCount(helix);
+        private readonly Vector3D _axis = helix.Axis.ToVector();
+        private readonly double _angle = 2d * Math.PI * helix.Turns
+            * (helix.Handedness == WireCoilHandedness.RightHanded ? 1d : -1d);
+
+        public List<Station> Stations()
+        {
+            var stations = new List<Station>(_spans + 1);
+            for (var i = 0; i <= _spans; i++)
+            {
+                var t = (double)i / _spans;
+                var up = Direction3D.Create(WireCoilGeometry.Rotate(helix.Input.Up.ToVector(), _axis, _angle * t));
+                stations.Add(new(helix.Evaluate(t), helix.Tangent(t), up, helix.LengthMm / _spans));
+            }
+            return stations;
+        }
+
+        public Point3D[][] Patch(Point3D[] start, Point3D[] end)
+        {
+            // Match the first three derivatives at both ends and interpolate the midpoint.
+            // Each span turns by at most 45 degrees.
+            var net = Enumerable.Range(0, Degree + 1).Select(_ => new Point3D[start.Length]).ToArray();
+            var turn = _angle / _spans;
+            var rise = _axis * (helix.HeightMm / _spans);
+            for (var j = 0; j < start.Length; j++)
+            {
+                WriteEndpoint(net, j, start[j], turn, rise, 0, 1);
+                WriteEndpoint(net, j, end[j], -turn, -rise, Degree, -1);
+                var midpoint = helix.AxisOrigin
+                    + WireCoilGeometry.Rotate(start[j] - helix.AxisOrigin, _axis, turn / 2d) + rise / 2d;
+                var weightedOffset = Vector3D.Zero;
+                for (var i = 0; i <= Degree; i++)
+                    if (OtherMidpointWeights[i] != 0)
+                        weightedOffset += (net[i][j] - midpoint) * OtherMidpointWeights[i];
+                net[Degree / 2][j] = midpoint - weightedOffset / MidpointWeight;
+            }
+            return net;
+        }
+
+        public (double MaxMm, double RmsMm) MeasureCenterline()
+        {
+            var max = 0d;
+            var squared = 0d;
+            var start = helix.Evaluate(0d);
+            for (var i = 0; i < _spans; i++)
+            {
+                var end = helix.Evaluate((i + 1d) / _spans);
+                var curve = Bezier(Patch([start], [end]).Select(row => row[0]).ToArray());
+                foreach (var u in new[] { 0.25d, 0.5d, 0.75d })
+                {
+                    var error = (curve.Evaluate(u) - helix.Evaluate((i + u) / _spans)).Length;
+                    max = Math.Max(max, error);
+                    squared += error * error;
+                }
+                start = end;
+            }
+            return (max, Math.Sqrt(squared / (3d * _spans)));
+        }
+
+        private void WriteEndpoint(Point3D[][] net, int column, Point3D point, double turn, Vector3D rise, int index, int direction)
+        {
+            // Convert the local screw derivatives to Bernstein forward differences.
+            var tangent = _axis.Cross(point - helix.AxisOrigin) * turn;
+            var second = _axis.Cross(tangent) * turn;
+            var third = _axis.Cross(second) * turn;
+            var d1 = (tangent + rise) / Degree;
+            var d2 = second / (Degree * (Degree - 1d));
+            var d3 = third / (Degree * (Degree - 1d) * (Degree - 2d));
+            net[index][column] = point;
+            net[index + direction][column] = point + d1;
+            net[index + 2 * direction][column] = point + d1 * 2d + d2;
+            net[index + 3 * direction][column] = point + d1 * 3d + d2 * 3d + d3;
+        }
+
+        public static Point3D[] Quarter(Point3D center, Vector3D up, Vector3D right, double radius, int quarter)
+        {
+            var (x, y) = quarter switch
+            {
+                0 => (up, right),
+                1 => (right, -up),
+                2 => (-up, -right),
+                _ => (-right, up),
+            };
+            return UnitQuarter.Select(p => center + (x * p.X + y * p.Y) * radius).ToArray();
+        }
+
+        private static (double X, double Y)[] BuildUnitQuarter()
+        {
+            // Approximate (cos(t*pi/2), sin(t*pi/2)) with the same endpoint and midpoint
+            // constraints. Swapping x and y and reversing gives the other endpoint jet.
+            const double n = Degree;
+            var angle = Math.PI / 2d;
+            var first = angle / n;
+            var second = angle * angle / (n * (n - 1d));
+            var third = second * angle / (n - 2d);
+            (double X, double Y)[] start =
+            [
+                (1d, 0d),
+                (1d, first),
+                (1d - second, 2d * first),
+                (1d - 3d * second, 3d * first - third),
+            ];
+            var midpoint = Math.Sqrt(0.5d);
+            var weightedOffset = start.Select((p, i) => ((p.X - midpoint) + (p.Y - midpoint))
+                * OtherMidpointWeights[i]).Sum();
+            var middleControl = midpoint - weightedOffset / MidpointWeight;
+            return [.. start, (middleControl, middleControl), .. start.Reverse().Select(p => (p.Y, p.X))];
+        }
+    }
     private static Point3D[] Quarter(Point3D center, Direction3D up, Direction3D right, double radius, int quarter) { var a = quarter * Math.PI / 2d; var b = a + Math.PI / 2d; const double k = .5522847498307936; Vector3D E(double x) => up.ToVector() * Math.Cos(x) + right.ToVector() * Math.Sin(x); Vector3D D(double x) => up.ToVector() * -Math.Sin(x) + right.ToVector() * Math.Cos(x); return [center + E(a) * radius, center + (E(a) + D(a) * k) * radius, center + (E(b) - D(b) * k) * radius, center + E(b) * radius]; }
-    private static BSpline3Curve Bezier(IReadOnlyList<Point3D> controls) => new(3, controls, [4, 4], [0d, 1d], "UNSPECIFIED", false, false, "UNSPECIFIED");
+    private static BSpline3Curve Bezier(IReadOnlyList<Point3D> controls)
+        => new(controls.Count - 1, controls, [controls.Count, controls.Count], [0d, 1d], "UNSPECIFIED", false, false, "UNSPECIFIED");
     private static FaceId AddFace(TopologyBuilder builder, IReadOnlyList<(EdgeId Edge, bool Reversed)> uses) { var loop = builder.AllocateLoopId(); var ids = uses.Select(_ => builder.AllocateCoedgeId()).ToArray(); for (var i = 0; i < uses.Count; i++) builder.AddCoedge(new(ids[i], uses[i].Edge, loop, ids[(i + 1) % ids.Length], ids[(i + ids.Length - 1) % ids.Length], uses[i].Reversed)); builder.AddLoop(new Loop(loop, ids)); return builder.AddFace([loop]); }
 }

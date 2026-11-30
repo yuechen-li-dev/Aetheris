@@ -77,7 +77,14 @@ SurfaceCoil Winding {
 
 `Clearance` is support-to-wire clearance; the compiler uses `Diameter / 2 + Clearance` as centerline offset. `CenterlineOffset` is the mutually exclusive mathematical alternative. Collapsing inward offsets, pole singularities, turn overlap, and unsupported surfaces fail with typed diagnostics. CLI inspection reports the winding kind/law, handedness, resolved pitch/height, exact or deterministically integrated stock length, start/end terminals, self/support clearance, and polynomial realization evidence.
 
-The semantic/evaluable winding law remains authoritative. Coil-containing forms lower through deterministic rotation-minimal frame transport to cubic non-rational B-spline tube patches and planar caps; STEP uses no rational product surfaces and no faceted fallback. Coil-free forms still use exact cylinders and tori. The current approximation uses 32 longitudinal cubic spans per turn and four cubic polynomial quarter patches around the circular section; the compiler measures maximum/RMS centerline error against the winding law and fails if its 0.01 mm bound is exceeded.
+The winding law defines the centerline. A standalone cylindrical `Helix` moves its normal disk with the helix's
+screw motion, fitting non-rational B-spline patches to that motion and to the circular section. Each longitudinal
+span covers up to 45°, and four polynomial quarter patches form a section. The semantic terminal frame still uses
+rotation-minimizing transport.
+
+Mixed wire forms and surface coils use rotation-minimizing frame transport and cubic non-rational B-spline
+tube patches. Both coil routes have planar end caps. Coil-free forms use exact cylinders and tori. The compiler
+checks the centerline approximation against the winding law and reports the sampled maximum and RMS errors.
 
 Coils remain continuous, unbranched, open paths. A distinct closed `Knot` operation for named mathematical knot families; it does not turn coils into closed paths or force Straight/Bend through spline approximation. See [Mathematical Knots](mathematical-knots.md). Arbitrary/freeform supports, variable pitch or section, intentional contact, spring mechanics, contact dynamics, and branching remain unsupported. Surface support identity is authored rather than imported-face-ID based. Direct `Concept Path` plus `Sweep` remains the lower-level choice for explicitly authored line/arc trajectories.
 

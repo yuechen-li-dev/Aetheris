@@ -1,0 +1,23 @@
+// The cubic is valid profile geometry but unsupported for solid revolution.
+Model CubicDome {
+  units: mm
+  Axis spindle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct meridian on XZ {
+    Point2 rim { position: [8mm, 0mm] }
+    Point2 shoulder { position: [10mm, 3mm] }
+    Point2 crown { position: [6mm, 7mm] }
+    Point2 pole { position: [0mm, 7mm] }
+    Point2 foot { position: [0mm, 0mm] }
+    CubicBezier2 dome { from: rim; control1: shoulder; control2: crown; to: pole }
+    Line2 axisClosure { from: pole; to: foot }
+    Line2 base { from: foot; to: rim }
+  }
+  Profile outline using meridian {
+    Loop Outer {
+      Segment curved { trace: dome; from: rim; to: pole }
+      Segment axis { trace: axisClosure; from: pole; to: foot }
+      Segment floor { trace: base; from: foot; to: rim }
+    }
+  }
+  Revolve body { profile: outline; about: spindle; angle: full }
+}

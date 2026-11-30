@@ -447,8 +447,14 @@ public static class WireFormBRepMaterializer
                 diagnostics.Add($"wireform-bend-radius-invalid:{bend.Name}: centerline radius must exceed wire radius.");
             if (operation is WireCoilAir coil && coil.MinimumSelfClearanceMm + Tolerance.Linear < 0d)
                 diagnostics.Add($"wireform-coil-turn-clearance:{coil.Name}: adjacent turns overlap by {-coil.MinimumSelfClearanceMm:G6} mm.");
-            if (operation is WireCoilAir approximated && approximated.ApproximationError.MaxMm > approximated.ApproximationToleranceMm)
-                diagnostics.Add($"wireform-coil-approximation-tolerance:{approximated.Name}: measured centerline error {approximated.ApproximationError.MaxMm:G6} mm exceeds {approximated.ApproximationToleranceMm:G6} mm.");
+            if (operation is WireCoilAir approximated)
+            {
+                var error = feature.Operations is [WireAxisCoilAir helix]
+                    ? WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(helix)
+                    : approximated.ApproximationError;
+                if (error.MaxMm > approximated.ApproximationToleranceMm)
+                    diagnostics.Add($"wireform-coil-approximation-tolerance:{approximated.Name}: measured centerline error {error.MaxMm:G6} mm exceeds {approximated.ApproximationToleranceMm:G6} mm.");
+            }
             if (operation is WireKnotPathAir knot)
             {
                 if (knot.ApproximationError.MaxMm > knot.ApproximationToleranceMm)
@@ -544,7 +550,21 @@ public static class WireFormReportFactory
     public static FirmamentWireFormReport Create(WireFormBuildResult built, string stepSha256, bool reimportedManifold)
     {
         var feature = built.Feature;
-        var surfaces = built.Body.Topology.Faces.Select(face => built.Body.GetFaceSurface(face.Id).Kind).ToArray();
+        var supports = built.Body.Topology.Faces.Select(face => built.Body.GetFaceSurface(face.Id)).ToArray();
+        var surfaces = supports.Select(surface => surface.Kind).ToArray();
+        var maxDegree = supports.Select(support => support.BSplineSurfaceWithKnots is { } spline
+            ? Math.Max(spline.DegreeU, spline.DegreeV) : 0).DefaultIfEmpty(0).Max();
+        var standaloneHelix = feature.Operations is [WireAxisCoilAir axisHelix] ? axisHelix : null;
+        int? standaloneSpans = standaloneHelix is null ? null : WireCoilBRepMaterializer.StandaloneHelixSpanCount(standaloneHelix);
+        (double MaxMm, double RmsMm)? standaloneError = standaloneHelix is null
+            ? null : WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(standaloneHelix);
+        var representation = feature.Operations switch
+        {
+            [WireAxisCoilAir] => "ExactEvaluableWindingLaw->ScrewTransportNonRationalBSplineTube",
+            var path when path.Any(x => x is WireKnotPathAir) => "ExactEvaluablePeriodicKnotLaw->ClosureCorrectedDeterministicCubicNonRationalBSplineTube",
+            var path when path.Any(x => x is WireCoilAir) => "ExactEvaluableWindingLaw->DeterministicCubicNonRationalBSplineTube",
+            _ => "ExactAnalyticLineArcSweep",
+        };
         var operations = feature.Operations.Select(operation => new FirmamentWireOperationReport(
             operation.Ordinal, operation.Name, operation switch { WireStraightAir => "Straight", WireBendAir => "Bend", WireAxisCoilAir => "Helix", WireSurfaceCoilAir => "SurfaceCoil", WireKnotPathAir => "KnotPath", _ => "Unknown" }, operation.LengthMm,
             operation is WireBendAir bend ? bend.RadiusMm : null,
@@ -563,9 +583,9 @@ public static class WireFormReportFactory
             operation is WireCoilAir self ? self.MinimumSelfClearanceMm : null,
             operation is WireCoilAir supportClearance ? supportClearance.SupportClearanceMm : null,
             operation is WireEvaluablePathAir approximation ? approximation.ApproximationToleranceMm : null,
-            operation is WireEvaluablePathAir segmentCount ? segmentCount.ApproximationSegmentCount : null,
-            operation is WireEvaluablePathAir maximumError ? maximumError.ApproximationError.MaxMm : null,
-            operation is WireEvaluablePathAir rmsError ? rmsError.ApproximationError.RmsMm : null,
+            operation is WireEvaluablePathAir segmentCount ? standaloneSpans ?? segmentCount.ApproximationSegmentCount : null,
+            operation is WireEvaluablePathAir maximumError ? standaloneError?.MaxMm ?? maximumError.ApproximationError.MaxMm : null,
+            operation is WireEvaluablePathAir rmsError ? standaloneError?.RmsMm ?? rmsError.ApproximationError.RmsMm : null,
             operation is WireKnotPathAir knot ? knot.Family.ToString() : null,
             operation is WireKnotPathAir knotP ? knotP.P : null,
             operation is WireKnotPathAir knotQ ? knotQ.Q : null,
@@ -598,8 +618,7 @@ public static class WireFormReportFactory
             0, 0, true, stepSha256, true, reimportedManifold,
             feature.Operations.Count(x => x is WireCoilAir), feature.TotalCoilLengthMm,
             feature.Operations.OfType<WireCoilAir>().Select(x => (double?)x.MinimumSelfClearanceMm).DefaultIfEmpty(null).Min(),
-            surfaces.Count(x => x == SurfaceGeometryKind.BSplineSurfaceWithKnots), feature.Operations.Any(x => x is WireEvaluablePathAir) ? 3 : 0,
-            feature.Operations.Any(x => x is WireKnotPathAir) ? "ExactEvaluablePeriodicKnotLaw->ClosureCorrectedDeterministicCubicNonRationalBSplineTube" : feature.Operations.Any(x => x is WireCoilAir) ? "ExactEvaluableWindingLaw->DeterministicCubicNonRationalBSplineTube" : "ExactAnalyticLineArcSweep",
+            surfaces.Count(x => x == SurfaceGeometryKind.BSplineSurfaceWithKnots), maxDegree, representation,
             feature.Operations.Count(x => x is WireKnotPathAir), feature.Operations.OfType<WireKnotPathAir>().SingleOrDefault()?.Family.ToString(),
             feature.Operations.OfType<WireKnotPathAir>().SingleOrDefault()?.Qualification.MinimumNonlocalDistanceMm,
             feature.Operations.OfType<WireKnotPathAir>().SingleOrDefault()?.Qualification.MinimumCurvatureRadiusMm,

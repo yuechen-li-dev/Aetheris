@@ -245,6 +245,17 @@ public sealed class CodeNativeAssemblyRehearsalTests
         Assert.Contains(built.Diagnostics, d => d.Message.StartsWith("firmament-revolve-axis-touch-materialization-not-supported", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void CubicMeridianReturnsADiagnosticThroughTheMeasurementEntryPoint()
+    {
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Invalid/Revolve/cubic-meridian.firmament");
+        var result = FirmamentBuildAndExport.CompileForMeasurement(File.ReadAllText(path), Path.GetDirectoryName(path));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic =>
+            diagnostic.Source == "FirmamentV2.Revolve"
+            && diagnostic.Message == "firmament-revolve-profile-curve-materialization-not-supported:body:curved");
+    }
+
     private const string CoaxialSource = """
         Model Coaxial {
             units: mm

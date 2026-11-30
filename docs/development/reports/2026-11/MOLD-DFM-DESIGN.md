@@ -205,3 +205,7 @@ part + pins.
 M4 is in ([report](mold-m4-gates-ejectors-flow.md)): declared gates and ejector pins checked against the halves, the
 parting line and cosmetic faces; a voxel fill from the gates gives flow ratio and length, and knit lines where fronts
 meet behind obstacles or between gates.
+
+M5 step 1 is in ([report](mold-m5-hollow-interior-features.md)): `Rib` and `Standoff` inside `Compose<Hollow>`,
+grown from the cavity's closed end at their own draft. Mold rib and boss rules, AutoRib and the PlasticShell X0a
+retirement follow.

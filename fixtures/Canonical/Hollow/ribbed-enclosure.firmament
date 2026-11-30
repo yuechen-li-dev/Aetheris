@@ -1,0 +1,20 @@
+// An enclosure open underneath, with a stiffening rib across its width and a screw standoff. Both grow down from
+// the ceiling into the cavity: the rib runs wall to wall and joins both, the standoff's core stays open.
+Model RibbedEnclosure {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 58mm] }
+  Circle2 bossOuter { center: [30mm, 15mm]; radius: 3.5mm }
+  Circle2 bossCore { center: [30mm, 15mm]; radius: 1.25mm }
+  Profile post {
+    Loop Outer { bossOuter |> TraceLoop }
+    Loop Core { bossCore |> TraceLoop }
+  }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Bottom]
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: web; height: 10mm }
+    Standoff screw { profile: post; height: 12mm }
+  }
+}

@@ -15,6 +15,9 @@ Each file is an ordinary part `Model` plus one `Mold` block that reads it. Build
   releases, with thick sections and sharp inside edges (warnings).
 - `drafted-hollow-cover.firmament`, `drafted-housing.firmament`: drafted hollow Compose shells that release at the
   `Tooling` stage with an even 2 mm wall; the only findings are sharp inside edges (warnings).
+- `ribbed-cover.firmament`: the drafted hollow cover with a rib and a screw standoff under its ceiling, each
+  drafted 0.5°; their faces release into the −pull half, short of ABS's 1° and, for the rib, under its minimum wall
+  (warnings at the `Prototype` stage).
 - `cover-tool-layout.firmament`: the hollow cover with an edge gate, two ejector pins on its ceiling, a cosmetic
   top, and a house fill standard (flow ratio, knit lines on cosmetic faces) as a `Require`.
 - `gated-plate.firmament`: a plate with a hole gated at one end; the knit line behind the hole runs across the

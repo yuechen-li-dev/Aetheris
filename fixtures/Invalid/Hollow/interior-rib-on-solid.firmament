@@ -1,0 +1,10 @@
+// A Rib in a solid Compose: interior features grow inside a hollow body's cavity.
+Model SolidRib {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 58mm] }
+  Compose body {
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: web; height: 10mm }
+  }
+}

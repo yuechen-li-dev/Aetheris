@@ -107,6 +107,29 @@ public sealed class MoldTests
     }
 
     [Fact]
+    public void InteriorRibAndStandoffReleaseIntoTheCore()
+    {
+        var result = MoldFirmament.CompileFile(Fixture("Canonical", "ribbed-cover"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        // ABS asks 1 deg and the rib is thinner than its minimum wall: warnings at the Prototype stage.
+        OnlyWarnings(result, MoldDiagnosticCodes.DraftInsufficient, MoldDiagnosticCodes.WallTooThin, MoldDiagnosticCodes.SharpInsideCorner);
+        var report = result.Report!;
+        // The rib's sides and the standoff's outer and core cones narrow toward the opening at 0.5 deg: they face
+        // down into the core, exactly, and nothing is undercut.
+        var interior = report.Faces.Where(f => double.Abs(f.MinimumDraftDegrees - 0.5) < 1e-6).ToArray();
+        Assert.NotEmpty(interior);
+        Assert.All(interior, f => Assert.Equal(MoldFaceSide.Negative, f.Side));
+        Assert.All(interior, f => Assert.Equal(MoldEvidenceStrength.ExactAnalytic, f.Strength));
+        Assert.Contains(interior, f => f.Surface == "Plane");
+        Assert.Contains(interior, f => f.Surface == "Cone");
+        Assert.Equal(0, report.Summary.UndercutFaces);
+        // The rib is 1.2 mm at the ceiling and 1.025 mm at its foot; sampled at mid-height it reads under the
+        // 1.14 mm minimum.
+        var thin = Assert.Single(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.WallTooThin);
+        Assert.Contains("1.084 mm", thin.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void DraftedHousingWithBossAndPocketReleases()
     {
         var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-housing"));

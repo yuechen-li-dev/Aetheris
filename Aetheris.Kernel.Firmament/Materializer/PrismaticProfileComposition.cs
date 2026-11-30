@@ -419,6 +419,11 @@ public static class PrismaticProfileCompositionParser
             if (statement is FieldSyntax draftField && FirmamentSyntaxFields.SameField(draftField.Name.Text, "Draft")) continue;
             if (statement is DeclarationSyntax declared && declared.Type.Name.Text is
                 "Base" or "Add" or "Remove" or "Boss" or "Pocket" or "AddOffset" or "RemoveOffset" or "Hole" or "Slot" or "EdgeFinish" or "Placement" or "Point2" or "Line2" or "Circle2" or "Path" or "Profile" or "Rect2" or "Axis2" or "Plane") continue;
+            if (statement is DeclarationSyntax interior && interior.Type.Name.Text is "Rib" or "Standoff")
+            {
+                if (hollow is null) diagnostics.Add($"compose-interior-feature-needs-hollow:{interior.Type.Name.Text}:{interior.Name?.Text}: {interior.Type.Name.Text} {interior.Name?.Text} grows inside a hollow body's cavity; use Compose<Hollow>, or Rib<Rectangular> in a Modify block on a solid.");
+                continue;
+            }
             diagnostics.Add($"{FirmamentV2Parser.CanonicalDeclarationUnknown}:Compose:{(statement as DeclarationSyntax)?.Type.Name.Text ?? "expression"}");
         }
         if (diagnostics.Count > beforeAdmission) return new(null, profiles, diagnostics);
@@ -442,6 +447,9 @@ public static class PrismaticProfileCompositionParser
             }
         }
         var operations = new List<PrismaticProfileOperation>();
+        // Interior features carry only their height until the cavity they grow in is derived; they join the
+        // operations last, outside the critical levels and the hosts that holes are drilled in.
+        var interiorOperations = new List<PrismaticProfileOperation>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Base" or "Add" or "Remove"))
         {
@@ -575,6 +583,31 @@ public static class PrismaticProfileCompositionParser
                 var stableId = $"pocket:{compose.Name.Text}.{name}"; var sourceSpan = $"offset:{declaration.Span.Start}";
                 pockets.Add(new(name, stableId, compose.Name.Text, face, profileName, depth, hostThickness, remaining, minimumFloor, policySource, selectedSupport.To - depth, selectedSupport.To, sourceSpan, supportSpan?.SpanId, supportSpan?.ParentId));
                 operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, selectedSupport.To - depth, selectedSupport.To, "Pocket", sourceSpan, stableId, "Pocket") { DraftRadians = pocketDraft ?? 0d });
+            }
+
+            // Interior features of a hollow body: a footprint grown from the cavity's closed end toward its opening.
+            // They are placed against the cavity when it is derived; here they carry only their height.
+            foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Rib" or "Standoff"))
+            {
+                if (hollow is null) continue;
+                var kind = declaration.Type.Name.Text;
+                var name = declaration.Name?.Text ?? "";
+                var fields = new FirmamentSyntaxFields(declaration, diagnostics);
+                var profileName = fields.Word("Profile"); var height = fields.Number("Height", "mm");
+                var interiorDraftExpression = fields.Take("Draft");
+                fields.Complete();
+                var interiorDraft = interiorDraftExpression is null ? composeDraft : ReadDraft(interiorDraftExpression, name, diagnostics);
+                if (profileName is null || !double.IsFinite(height)) { diagnostics.Add($"hollow-interior-missing-required-field:{kind}:{name}: {kind} {name} needs a profile and a height."); continue; }
+                if (height <= 0d) { diagnostics.Add($"hollow-interior-height-must-be-positive:{kind}:{name}: {kind} {name} has height {height:R} mm; it must be positive."); continue; }
+                if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
+                if (!profiles.TryGetValue(profileName, out var footprint)) { diagnostics.Add($"hollow-interior-invalid-profile:{kind}:{name}: {kind} {name} reads profile {profileName}, which is not declared."); continue; }
+                // Containment is the outer outline's: a standoff's core hole is inside it.
+                var outline = footprint with { Name = footprint.Name + "#outline", Loops = footprint.Loops.Where(l => l.IsOuter).ToArray() };
+                var probeProfiles = new Dictionary<string, ResolvedProfile2D>(profiles, StringComparer.Ordinal) { [outline.Name] = outline };
+                if (!IsPocketFootprintInsideStock(stock, outline, probeProfiles))
+                { diagnostics.Add($"hollow-interior-outside-body:{kind}:{name}: The footprint of {kind} {name} ({profileName}) leaves the body's outline; an interior feature stays inside the part."); continue; }
+                interiorOperations.Add(new(name, PrismaticProfileIntent.Add, profileName, 0d, height, "Interior", $"offset:{declaration.Span.Start}",
+                    $"{kind.ToLowerInvariant()}:{compose.Name.Text}.{name}", kind) { DraftRadians = interiorDraft ?? 0d });
             }
 
             foreach (Match header in OffsetHeader.Matches(composeBody))
@@ -995,6 +1028,7 @@ public static class PrismaticProfileCompositionParser
                     diagnostics.Add($"compose-profile-frame-mismatch:{operation.Name}:{operation.ProfileReference}: All operands must use the same construction frame; an explicit Placement cannot override an oriented Profile.");
             }
         var levels = operations.SelectMany(o => new[] { o.From, o.To }).Concat(countersinkHoles.Select(h => h.ConeFrom)).Distinct().Order().ToArray();
+        operations.AddRange(interiorOperations);
         var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, FaceHoles = faceHoles } : null;
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
     }

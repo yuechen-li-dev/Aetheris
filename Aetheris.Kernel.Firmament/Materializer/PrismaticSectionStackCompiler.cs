@@ -274,9 +274,13 @@ public static class PrismaticSectionStackEmitter
                 {
                     var lower = lowerSegments[si].Geometry; var upper = upperSegments[si].Geometry;
                     var source = SourceId(lowerSegments[si].Provenance.StableId);
-                    var a = Ends(lower); var b = Ends(upper); var bottom = Edge(lower, slab.From); var top = Edge(upper, slab.To);
+                    var a = Ends(lower); var b = Ends(upper);
+                    // Another region meeting this wall at either level (a rib running into it) splits the wall's edge
+                    // there, so the faces either side of the level share the same pieces.
+                    var bottom = Split(lower, LevelPoints(slab.From)).Select(c => Edge(c, slab.From)).Select(e => new Use(e.Edge, e.Reverse));
+                    var top = Split(upper, LevelPoints(slab.To)).Select(c => Edge(c, slab.To)).Reverse().Select(e => new Use(e.Edge, !e.Reverse));
                     var v0 = Transition(a[0], b[0], slab.From, slab.To); var v1 = Transition(a[1], b[1], slab.From, slab.To);
-                    var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), new(v1.Edge, v1.Reverse), new(top.Edge, !top.Reverse), new(v0.Edge, !v0.Reverse)]);
+                    var loop = AddLoop(builder, [.. bottom, new(v1.Edge, v1.Reverse), .. top, new(v0.Edge, !v0.Reverse)]);
                     sideFaces.Add((loop, DraftedWall(lower, upper, slab.From, slab.To, lowerLoops[li].IsHole), !(lowerLoops[li].IsHole && lower is LineArcCircularArc2D), source,
                         $"slab:{slab.From:R}..{slab.To:R}:{lowerSegments[si].Provenance.Derivation}", slab.From, slab.To));
                 }

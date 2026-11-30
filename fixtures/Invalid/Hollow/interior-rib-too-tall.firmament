@@ -1,0 +1,12 @@
+// The rib is as tall as the cavity is deep: it would close the opening, so it is refused.
+Model TallRib {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 58mm] }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Bottom]
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: web; height: 18mm }
+  }
+}

@@ -258,9 +258,11 @@ are exact drafted planes and cones, and pass the draft check at their angle. The
 with an exact 2 mm wall; its only findings are the sharp edges where the ceiling meets the inner walls, since a
 drafted Compose does not yet round them. The
 [drafted housing](../../../fixtures/Canonical/Mold/drafted-housing.firmament), a hollow shell with a hollow
-boss and a pocket, passes too.
+boss and a pocket, passes too. The [ribbed cover](../../../fixtures/Canonical/Mold/ribbed-cover.firmament) adds
+an interior [rib and standoff](../reference/language/solids-and-features.md#interior-ribs-and-standoffs) under the
+ceiling, each drafted 0.5°: their faces release into the −pull half at that angle.
 
-Lifters, slides for undercuts whose mouth is not flat, stepped and contoured parting surfaces, rib and boss rules,
-ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
+Lifters, slides for undercuts whose mouth is not flat, stepped and contoured parting surfaces, rib and boss rules (a rib is
+held to the minimum wall like any other face, so a rib at about half the wall reads as thin), ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
 vertical walls as short of draft; the `Concept` stage keeps that a warning. `PlasticShell` remains the bounded route
 for its frustum enclosures.

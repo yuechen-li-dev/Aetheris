@@ -57,7 +57,8 @@ public static class DraftedSectionStack
             // Above the bottom, material that faces down is an overhang: a feature authored on a support that its
             // draft has narrowed away from beneath it.
             // (A cavity's ceiling faces down too, and is not one.)
-            var starting = feature.Operations.Where(o => Math.Abs(o.From - level) < Tol && o.Intent == PrismaticProfileIntent.Add).ToArray();
+            // (Nor is the underside of a rib or standoff hanging from a ceiling: the core forms it.)
+            var starting = feature.Operations.Where(o => Math.Abs(o.From - level) < Tol && o.Intent == PrismaticProfileIntent.Add && !HollowInterior.IsInterior(o)).ToArray();
             // The support is the exterior beneath: a hollow's own cavity under a boss is not a missing support.
             var supporting = feature.Operations.Where(o => o.Intent != PrismaticProfileIntent.Remove && o.From < level - Tol && o.To >= level - Tol).ToArray();
             if (starting.Length > 0 && supporting.Length > 0 && Section(feature, starting, parsed.Profiles, level, $"overhang={level:R}", d) is { } footprint
@@ -138,7 +139,7 @@ public static class DraftedSectionStack
         }
         if (d.Any(x => x.StartsWith("hollow-", StringComparison.Ordinal))) return null;
 
-        var operations = feature.Operations.ToList();
+        var operations = feature.Operations.Where(o => !HollowInterior.IsInterior(o)).ToList();
         var levels = feature.CriticalLevels.Append(low).Append(high).ToList();
         // The Base's cavity in bands: a pocket's liner starts at its own height.
         var cuts = liners.Select(l => l.Bottom).Append(low).Append(high).Order().Distinct().ToArray();
@@ -166,6 +167,11 @@ public static class DraftedSectionStack
                 { DraftRadians = boss.DraftRadians, DraftNeutral = boss.DraftNeutral ?? boss.From, DraftNarrowsUpward = true });
             levels.Add(boss.To - t);
         }
+        // Interior features go after the cavity, so they add material back into it.
+        var interior = HollowInterior.Place(feature, hollow, low, high, d);
+        if (interior is null) return null;
+        operations.AddRange(interior);
+        levels.AddRange(interior.SelectMany(o => new[] { o.From, o.To }));
         var merged = levels.Order().Aggregate(new List<double>(), (list, z) => { if (list.Count == 0 || z - list[^1] > Tol) list.Add(z); return list; });
         var result = feature with { Operations = operations, CriticalLevels = merged, Hollow = null };
 

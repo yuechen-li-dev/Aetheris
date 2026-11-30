@@ -161,7 +161,8 @@ tray), so that it widens toward its opening.
 A drafted hollow is refused when a Pocket is too deep to leave a wall under it
 (`hollow-pocket-too-deep`), when the wall around a Pocket or Boss would leave
 the body's cavity or meet another's (`hollow-feature-too-close`), or when it
-has operations other than one `Base` with Bosses and Pockets on its top.
+has operations other than one `Base` with Bosses and Pockets on its top, and
+interior Ribs and Standoffs.
 
 ### Hollow bodies
 
@@ -196,6 +197,52 @@ Model EnclosureLid {
 
 For bodies of revolution, see
 [`Revolve<Hollow>`](../../firmament/revolve.md#hollow-revolutions).
+
+#### Interior ribs and standoffs
+
+A `Rib` or `Standoff` inside a `Compose<Hollow>` grows from the cavity's closed
+end into the cavity: down from the ceiling of a body open at the bottom, up
+from the floor of one open at the top. Its Profile is its footprint, and
+`height` how far it reaches into the cavity.
+
+```firmament
+Model RibbedEnclosure {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 58mm] }
+  Circle2 bossOuter { center: [30mm, 15mm]; radius: 3.5mm }
+  Circle2 bossCore { center: [30mm, 15mm]; radius: 1.25mm }
+  Profile post {
+    Loop Outer { bossOuter |> TraceLoop }
+    Loop Core { bossCore |> TraceLoop }
+  }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Bottom]
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: web; height: 10mm }
+    Standoff screw { profile: post; height: 12mm }
+  }
+}
+```
+
+- A footprint that runs into a wall joins it: the rib above spans the cavity
+  wall to wall. A footprint that stays clear of the walls stands free.
+- An inner loop of the footprint stays open: the standoff's core is part of the
+  cavity, for a screw or an insert.
+- `draft:` defaults to the Compose's. A drafted feature has its full footprint
+  at the closed end and narrows toward the opening, so the core that forms it
+  releases toward the opening. Give ribs and standoffs their own, usually
+  smaller, draft (`draft: 0.5deg`).
+- The cavity's walls are not moved around a rib or standoff, so the material
+  where one meets a wall or the closed end is thicker than the wall.
+
+The build refuses an interior feature outside the body's outline
+(`hollow-interior-outside-body`), one as tall as the cavity is deep
+(`hollow-interior-too-tall`), interior features in a body open at both ends
+(`hollow-interior-needs-closed-end`), and a `Rib` or `Standoff` in a solid
+Compose (`compose-interior-feature-needs-hollow`; on a solid, use
+`Rib<Rectangular>` in a `Modify` block).
 
 The build refuses a section narrower than twice the wall
 (`hollow-wall-offset-collapse`, naming the band and loop), a Profile with

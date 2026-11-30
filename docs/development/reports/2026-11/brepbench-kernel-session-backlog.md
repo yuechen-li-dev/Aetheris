@@ -105,11 +105,18 @@ lane had 14 failures. Seven display checks passed in isolation, and the five
 NIST snapshots and two Windows fixture line-ending failures matched the
 previous baseline.
 
-The prospective spherical pocket shortcut can start on `Stock.Top` with a
-face-local point, a sphere radius and a depth. Place the construction sphere's
-center at the entry point plus `(radius - depth)` times the outward face
-normal. Lower it to the stock and bowl face requests so the same planner
-checks the rim and breakout and the same emitter builds the shell.
+`Pocket<Spherical>` can place a bowl on a size-based box's top face from a
+face-local point, sphere radius and depth. The construction sphere's center is
+the entry point plus `(radius - depth)` times the outward face normal. The
+shortcut lowers to the stock and bowl face requests, so the traced-face planner
+checks the rim and breakout and builds the same shell. The canonical shortcut
+fixture passes BREPBench STEP grading with one solid and seven faces.
+
+The Windows gate passed with 7,015 tests and two skips. The two Mold tests now
+compare fixture text across line-ending conventions. The Windows NIST hash
+overrides were regenerated for the five exports identified by the STEP
+projection change. The local Windows full lane uses the existing serial
+release qualification schedule to avoid display-test contention.
 
 ## Follow-on kernel sessions
 

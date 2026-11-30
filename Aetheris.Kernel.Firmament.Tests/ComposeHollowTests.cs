@@ -130,7 +130,7 @@ public sealed class ComposeHollowTests
     {
         // The Mold fixture's part, alone and with each interior feature on its own.
         var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures/Canonical/Mold/ribbed-cover.firmament"));
-        var full = File.ReadAllText(path);
+        var full = File.ReadAllText(path).ReplaceLineEndings("\n");
         full = full[..full.IndexOf("\nMold ", StringComparison.Ordinal)];
         const string rib = "    Rib stiffener { profile: web; height: 6mm; draft: 0.5deg }\n";
         const string post = "    Standoff screw { profile: post; height: 12mm; draft: 0.5deg }\n";

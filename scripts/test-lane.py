@@ -174,8 +174,10 @@ def main():
     parser.add_argument("--include-slow", action="store_true", help="keep Slow tests (affected, fast)")
     parser.add_argument("--no-build", action="store_true", help="skip `dotnet build Aetheris.slnx -c Release`")
     parser.add_argument("--dry-run", action="store_true", help="print the selection and stop")
-    parser.add_argument("--jobs", type=int, default=max(2, os.cpu_count() or 2), help="test projects run at once")
+    parser.add_argument("--jobs", type=int, help="test projects run at once (the full lane defaults to serial on Windows)")
     args = parser.parse_args()
+    if args.jobs is not None and args.jobs < 1:
+        parser.error("--jobs must be at least 1")
 
     config = json.loads((ROOT / "scripts" / "test-suites.json").read_text(encoding="utf-8"))
     graph = projects()
@@ -212,9 +214,16 @@ def main():
         if build.returncode != 0:
             return build.returncode
     if args.lane == "full":
-        # The solution-level run schedules every project itself and is faster than one process per project.
-        return subprocess.run(["dotnet", "test", "Aetheris.slnx", "-c", "Release", "--no-build"], cwd=ROOT).returncode
-    return run(graph, names, test_filter, config, suites, args.jobs)
+        command = ["dotnet", "test", "Aetheris.slnx", "-c", "Release", "--no-build"]
+        jobs = args.jobs if args.jobs is not None else (1 if os.name == "nt" else None)
+        if jobs is not None:
+            command += [f"-m:{jobs}", "--", f"RunConfiguration.MaxCpuCount={jobs}"]
+        if jobs == 1:
+            # Match the Windows release qualification settings. Concurrent test
+            # collections can exhaust display tessellation's wall-clock budgets.
+            command.append("xUnit.ParallelizeTestCollections=false")
+        return subprocess.run(command, cwd=ROOT).returncode
+    return run(graph, names, test_filter, config, suites, args.jobs or max(2, os.cpu_count() or 2))
 
 
 if __name__ == "__main__":

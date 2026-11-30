@@ -27,7 +27,8 @@ internal sealed record BoundaryFaceRequest(string Name, string Trace, string? Tr
 internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeometry Support,
     IReadOnlyList<Point3D> Perimeter, bool? RimReversed = null, bool ReverseSurface = false);
 
-internal sealed record BoundaryComposePlan(string Name, string RimName, Circle3Curve Rim, IReadOnlyList<BoundaryComposeFace> Faces);
+internal sealed record BoundaryComposePlan(string Name, string RimName, Circle3Curve Rim,
+    IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null);
 
 internal static class BoundaryComposePlanner
 {
@@ -35,6 +36,11 @@ internal static class BoundaryComposePlanner
     private static readonly Direction3D Up = Direction3D.Create(new Vector3D(0, 0, 1));
     private static readonly Direction3D XAxis = Direction3D.Create(new Vector3D(1, 0, 0));
     private static readonly Direction3D YAxis = Direction3D.Create(new Vector3D(0, 1, 0));
+    private static readonly (string Name, int[] Corners)[] BoxSides =
+    [
+        ("Bottom", [3, 2, 1, 0]), ("Left", [3, 0, 4, 7]), ("Right", [1, 2, 6, 5]),
+        ("Front", [0, 1, 5, 4]), ("Back", [2, 3, 7, 6]), ("Top", [4, 5, 6, 7]),
+    ];
 
     internal static KernelResult<BoundaryComposePlan> Plan(string name, IReadOnlyList<BoundaryFaceRequest> faces,
         string rimName, string first, string second, IReadOnlyDictionary<string, BoundarySphere> spheres,
@@ -84,8 +90,25 @@ internal static class BoundaryComposePlanner
             [SphericalFace(firstFace, first, rim, inside), SphericalFace(secondFace, second, rim, !inside)]));
     }
 
-    // A semantic pocket can supply the same six stock face requests and one bowl request.
-    internal static KernelResult<BoundaryComposePlan> PlanPocket(string name, IReadOnlyList<BoundaryFaceRequest> faces,
+    internal static KernelResult<BoundaryComposePlan> PlanSphericalPocket(string stock, BoundaryBox box, string pocket,
+        double x, double y, double radius, double depth)
+    {
+        if (!double.IsFinite(radius) || !double.IsFinite(depth) || radius <= LinearTolerance || depth <= LinearTolerance
+            || depth - radius >= radius - LinearTolerance)
+            return Fail("pocket-dimensions", "Use a positive sphere radius and a depth strictly between zero and the sphere diameter.");
+
+        var sphere = new BoundarySphere(new(x, y, box.Max.Z + (radius - depth)), radius);
+        var rimName = pocket + ".Rim";
+        var sphereName = pocket + ".Sphere";
+        var faces = BoxSides.Select(side => side.Name == "Top"
+            ? new BoundaryFaceRequest(side.Name, stock + ".Top", rimName, BoundaryKeep.Outside, sphereName, false)
+            : new BoundaryFaceRequest(side.Name, stock + "." + side.Name, null, BoundaryKeep.Whole, null, false)).ToList();
+        faces.Add(new(pocket + ".Bowl", sphereName, rimName, BoundaryKeep.Below, stock + ".Top", true));
+        var plan = PlanPocket(stock, faces, rimName, stock, box, sphereName, sphere);
+        return plan.IsSuccess ? KernelResult<BoundaryComposePlan>.Success(plan.Value with { PocketName = pocket }) : plan;
+    }
+
+    private static KernelResult<BoundaryComposePlan> PlanPocket(string name, IReadOnlyList<BoundaryFaceRequest> faces,
         string rimName, string boxName, BoundaryBox box, string sphereName, BoundarySphere sphere)
     {
         var min = box.Min;
@@ -114,13 +137,8 @@ internal static class BoundaryComposePlanner
             min, new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
             new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), max, new(min.X, max.Y, max.Z),
         };
-        var sides = new (string Name, int[] Corners)[]
-        {
-            ("Bottom", [3, 2, 1, 0]), ("Left", [3, 0, 4, 7]), ("Right", [1, 2, 6, 5]),
-            ("Front", [0, 1, 5, 4]), ("Back", [2, 3, 7, 6]), ("Top", [4, 5, 6, 7]),
-        };
         var patches = new List<BoundaryComposeFace>();
-        foreach (var (side, indices) in sides)
+        foreach (var (side, indices) in BoxSides)
         {
             var trace = boxName + "." + side;
             var face = side == "Top" ? top : faces.FirstOrDefault(candidate => candidate.Trace == trace
@@ -201,7 +219,7 @@ internal static class BoundaryComposeMaterializer
         if (!pcurves.IsSuccess)
             return Fail(string.Join("; ", pcurves.Diagnostics.Select(item => item.Code + ": " + item.Message)));
         return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((body,
-            new(plan.Name, descendants, ["Concept Struct", "BoundaryCompose", "SharedRim"])));
+            new(plan.Name, descendants, [plan.PocketName is null ? "Concept Struct" : "Pocket<Spherical>", "BoundaryCompose", "SharedRim"])));
 
         VertexId VertexAt(Point3D point)
         {

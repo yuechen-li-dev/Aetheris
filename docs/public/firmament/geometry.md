@@ -266,8 +266,40 @@ sphere pair, cavities that reach another stock face, and arbitrary face networks
 are refused. The face-based route produces one oriented analytic shell with
 face-local trims and exports it to STEP AP242.
 
+### Spherical pocket shortcut
+
+Use `Pocket<Spherical>` inside `Modify` to place a spherical recess on a
+size-based box. The compiler derives the same rim and face regions as the
+explicit traced-face construction.
+
+```firmament
+Model SphericalSeat {
+  units: mm
+  Box Stock { size: [20mm, 20mm, 10mm] }
+
+  Modify Stock {
+    Pocket<Spherical> Seat {
+      on: Stock.Top
+      at: [0mm, 0mm]
+      radius: 5mm
+      depth: 5mm
+    }
+  }
+}
+```
+
+- `at: [x, y]` locates the rim center in the top face's centered XY frame.
+- `radius` is the sphere radius. `depth` is measured inward from the top to
+  the bottom of the bowl. Set `depth` equal to `radius` for a hemisphere.
+- A pocket admits a positive depth smaller than the sphere diameter. The
+  bowl and its rim must clear every other box face. The shortcut currently
+  admits one pocket on `Stock.Top`.
+
+[Buildable fixture](../../../fixtures/Canonical/BoundaryCompose/spherical-pocket-shortcut.firmament)
+
 ## Intentional Boolean boundary
 
 Public `Union`, `Subtract`, `Intersect`, and general CSG trees are outside
 Firmament's material construction model. The `Pocket` profile feature produces
-a finite prismatic recess. A spherical recess uses the traced-face construction above.
+a finite prismatic recess. Spherical recesses use `Pocket<Spherical>` or the
+explicit traced-face construction above.

@@ -66,6 +66,19 @@ public static partial class FirmamentV2Parser
             compileTime is null ? null : compileTime.NominalExpression));
         if (diagnostics.Any(IsFatalDiagnosticCode)) return CanonicalFailure(diagnostics, CanonicalDocumentMalformed);
         var primitives = declarations.Where(IsPrimitiveDeclaration).ToArray();
+        var sphericalPocket = declarations.Where(d => d.Type.Name.Text == "Modify")
+            .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .FirstOrDefault(IsSphericalPocket);
+        if (sphericalPocket is not null)
+        {
+            var bound = BindSphericalPocket(model, sphericalPocket, source, diagnostics, staticValues.Values);
+            return bound with
+            {
+                Document = bound.Document is { } document
+                    ? document with { Lets = staticValues.Declarations, BoundLets = staticValues.Values } : null,
+                SyntaxDiagnostics = bound.SyntaxDiagnostics.Concat(staticValues.Diagnostics).ToArray()
+            };
+        }
         var constructions = declarations.Where(d => d.Type.Name.Text is "Compose" or "Extrude").ToArray();
         var materialConstruction = constructions.Length > 0;
         // Concept-valued stock retains its existing semantic resolver. Its actual

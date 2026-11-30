@@ -11,6 +11,7 @@ public sealed class BoundaryComposeTests
     [InlineData("sphere-lens", 2, 108.90854532444617)]
     [InlineData("spheres-union", 2, 938.2890058721515)]
     [InlineData("sphere-pocket", 7, 3738.2006122008506)]
+    [InlineData("spherical-pocket-shortcut", 7, 3738.2006122008506)]
     public void SharedRimBuildsOneOrientedStepSolid(string fixture, int faceCount, double expectedVolume)
     {
         var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
@@ -41,6 +42,10 @@ public sealed class BoundaryComposeTests
     [InlineData("sphere-lens", "Inside(Layout.A)", "Outside(Layout.A)", "sphere-faces-invalid")]
     [InlineData("sphere-pocket", "5mm }", "10mm }", "pocket-breakout")]
     [InlineData("sphere-pocket", "orientation: Reverse", "", "pocket-faces-invalid")]
+    [InlineData("spherical-pocket-shortcut", "depth: 5mm", "depth: 0mm", "pocket-dimensions")]
+    [InlineData("spherical-pocket-shortcut", "depth: 5mm", "depth: 10mm", "pocket-dimensions")]
+    [InlineData("spherical-pocket-shortcut", "at: [0mm, 0mm]", "at: [6mm, 0mm]", "pocket-breakout")]
+    [InlineData("spherical-pocket-shortcut", "Stock.Top", "Stock.Bottom", "pocket-support")]
     public void InvalidBoundaryRequestsReturnDiagnostics(string fixture, string from, string to, string diagnostic)
     {
         var source = Source(fixture);
@@ -48,6 +53,24 @@ public sealed class BoundaryComposeTests
         var built = FirmamentBuildAndExport.CompileForMeasurement(source.Replace(from, to, StringComparison.Ordinal));
         Assert.False(built.IsSuccess);
         Assert.Contains(built.Diagnostics, d => d.Message.StartsWith("firmament-compose-boundary-" + diagnostic, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(2d, 13d)]
+    [InlineData(7d, 8d)]
+    public void PocketDepthLocatesTheSphereInTheStockFrame(double depth, double centerZ)
+    {
+        var source = Source("spherical-pocket-shortcut")
+            .Replace("at: [0mm, 0mm]", "at: [2mm, -1mm]", StringComparison.Ordinal)
+            .Replace("depth: 5mm", FormattableString.Invariant($"depth: {depth}mm"), StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        var face = Assert.Single(body.Topology.Faces, face => body.GetFaceSurface(face.Id).Sphere is not null);
+        var sphere = body.GetFaceSurface(face.Id).Sphere!.Value;
+        Assert.Equal((2d, -1d, centerZ), (sphere.Center.X, sphere.Center.Y, sphere.Center.Z));
+        Assert.Equal(5d, sphere.Radius);
+        Assert.Contains(built.Value.RuntimeCorrespondence!.Descendants, item => item.StableId == "Seat.Bowl" && item.Face == face.Id);
     }
 
     private static string Source(string name) => File.ReadAllText(

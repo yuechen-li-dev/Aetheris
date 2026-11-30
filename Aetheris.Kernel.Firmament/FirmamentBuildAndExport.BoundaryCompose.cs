@@ -22,7 +22,9 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body,
             RuntimeBodySourceName = plan.Name,
             RuntimeCorrespondence = correspondence,
-            MaterializedFeatures = plan.Faces.Select(face => new FirmamentFeatureReceipt(plan.Name, "Face", face.Name)).ToArray(),
+            MaterializedFeatures = plan.PocketName is { } pocket
+                ? [new(plan.Name, "Pocket", pocket)]
+                : plan.Faces.Select(face => new FirmamentFeatureReceipt(plan.Name, "Face", face.Name)).ToArray(),
         });
     }
 }

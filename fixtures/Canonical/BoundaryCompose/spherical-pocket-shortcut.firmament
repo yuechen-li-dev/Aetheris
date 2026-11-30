@@ -1,0 +1,13 @@
+Model SphericalSeat {
+  units: mm
+  Box Stock { size: [20mm, 20mm, 10mm] }
+
+  Modify Stock {
+    Pocket<Spherical> Seat {
+      on: Stock.Top
+      at: [0mm, 0mm]
+      radius: 5mm
+      depth: 5mm
+    }
+  }
+}

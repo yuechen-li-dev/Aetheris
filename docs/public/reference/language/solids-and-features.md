@@ -37,6 +37,7 @@ different construction.
 patterns, [grooves and manual ribs](../../firmament/grooves-and-ribs.md).
 `Modify Base {}` with no features is a valid no-op, as long as `Base`
 exists.
+To place a spherical recess on a box top, use [`Pocket<Spherical>`](../../firmament/geometry.md#spherical-pocket-shortcut).
 
 On a single `Extrude`, Modify takes the same features as on a `Compose` body:
 holes, slots, patterns and edge finishes. The Extrude builds as

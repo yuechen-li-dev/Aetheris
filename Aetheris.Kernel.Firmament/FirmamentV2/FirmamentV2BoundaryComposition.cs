@@ -6,6 +6,78 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 public static partial class FirmamentV2Parser
 {
+    private static bool IsSphericalPocket(DeclarationSyntax declaration) => declaration.Type.Name.Text == "Pocket"
+        && declaration.Type.Arguments.Count > 0 && PositionalReference(declaration.Type.Arguments[0]) == "Spherical";
+
+    private static FirmamentV2ParseResult BindSphericalPocket(DeclarationSyntax model, DeclarationSyntax pocket,
+        string source, List<string> diagnostics, IReadOnlyList<FirmamentV2BoundLet> values)
+    {
+        var located = new List<FirmamentV2ValidationDiagnostic>();
+        void Error(string detail, string message, FirmamentV2SourceSpan span)
+        {
+            var code = "firmament-compose-boundary-" + detail;
+            diagnostics.Add(code);
+            located.Add(new(code, "fatal", message) { SourceSpan = span, Stage = "Capability" });
+        }
+        FirmamentV2ParseResult Failure() => CanonicalFailure(diagnostics, CanonicalDocumentMalformed) with { SyntaxDiagnostics = located };
+
+        var modelFields = new FirmamentSyntaxFields(model, diagnostics);
+        var units = modelFields.Reference("Units");
+        if (units != "mm" && !(units is null && model.Type.Name.Text == "Struct")) diagnostics.Add(CanonicalUnitsInvalid);
+        var members = model.Body!.Statements.OfType<DeclarationSyntax>().ToArray();
+        modelFields.Complete(members.ToHashSet<StatementSyntax>());
+        var material = members.Where(member => member.Type.Name.Text != "Static").ToArray();
+        var stock = material.FirstOrDefault(member => member.Type.Name.Text == "Box");
+        var modify = material.FirstOrDefault(member => member.Type.Name.Text == "Modify");
+        if (material.Length != 2 || stock is not { Name: { } stockName, Body: not null, Type.Arguments.Count: 0, Modifiers.Count: 0 }
+            || modify is null || modify.Name?.Text != stockName.Text || modify.Type.Arguments.Count != 0
+            || modify.Modifiers.Count != 0 || modify.Body?.Statements is not [var feature] || feature != pocket)
+        {
+            Error("pocket-host", "Use one size-based Box and one Pocket<Spherical> inside Modify targeting that box.", pocket.Span);
+            return Failure();
+        }
+        if (pocket.Name is null || pocket.Body is null || pocket.Type.Arguments.Count != 1 || pocket.Modifiers.Count != 0)
+        {
+            Error("pocket-declaration", "Use a named Pocket<Spherical> block.", pocket.Span);
+            return Failure();
+        }
+        if (values.Any(value => value.Tolerance is not null))
+            Error("tolerance-unsupported", "Pocket<Spherical> takes nominal dimensions without typed tolerances.", pocket.Span);
+        new FirmamentSyntaxFields(modify, diagnostics).Complete(new HashSet<StatementSyntax> { pocket });
+        var stockFields = new FirmamentSyntaxFields(stock, diagnostics);
+        var box = BindMechanicalPrimitive(stockFields, diagnostics) as FirmamentV2BoxRecord;
+        stockFields.Complete();
+
+        var fields = new FirmamentSyntaxFields(pocket, diagnostics, "mm");
+        if (fields.Reference("On") != stockName.Text + ".Top")
+            Error("pocket-support", $"Use on: {stockName.Text}.Top for a spherical pocket.", pocket.Span);
+        if (!fields.Vector("At", "mm", out var at) || at.Length != 2)
+            Error("pocket-point", "Use at: [x, y] in the top face's centered XY frame.", pocket.Span);
+        var radius = fields.Number("Radius", "mm");
+        var depth = fields.Number("Depth", "mm");
+        fields.Complete();
+        if (box is null || diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
+
+        var bounds = new BoundaryBox(new(-box.Size[0] / 2d, -box.Size[1] / 2d, 0d),
+            new(box.Size[0] / 2d, box.Size[1] / 2d, box.Size[2]));
+        if (!BoundaryBox.IsValid(bounds.Min, bounds.Max))
+        {
+            Error("box-invalid", "Use finite stock extents above linear tolerance.", stock.Span);
+            return Failure();
+        }
+        var bound = BoundaryComposePlanner.PlanSphericalPocket(stockName.Text, bounds, pocket.Name.Text, at[0], at[1], radius, depth);
+        if (!bound.IsSuccess)
+        {
+            foreach (var diagnostic in bound.Diagnostics)
+                Error(diagnostic.Source ?? "pocket-invalid", diagnostic.Message, pocket.Span);
+            return Failure();
+        }
+        var document = new FirmamentV2Document(model.Name!.Text, "mm",
+            [new(stockName.Text, "Box", box, SourceSpan: stock.Span, AuthoredFields: stockFields.AuthoredFields)]);
+        return FirmamentV2ParseResult.Success(document, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+            with { BoundBoundaryComposition = bound.Value, BoundSource = source };
+    }
+
     private static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
         && compose.Body?.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Face") == true;
 

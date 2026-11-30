@@ -212,7 +212,7 @@ public sealed class MoldTests
         Assert.Equal(25 - (2.4 + 1.25) / 2, ab.End[0], 9);
         // The part with them spliced in is the ribbed fixture, which declares them verbatim.
         var ribbed = File.ReadAllText(Fixture("Canonical", "autorib-cover-ribbed"));
-        static string Body(string s) => s[s.IndexOf("Model StandoffCover", StringComparison.Ordinal)..];
+        static string Body(string s) => s[s.IndexOf("Model StandoffCover", StringComparison.Ordinal)..].ReplaceLineEndings("\n");
         Assert.Equal(Body(ribbed), Body(autoRib.PartSource!));
         Assert.Contains(autoRib.Ribs!.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => ribbed.Contains(line, StringComparison.Ordinal));
     }

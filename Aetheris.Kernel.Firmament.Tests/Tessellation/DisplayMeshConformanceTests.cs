@@ -78,11 +78,65 @@ public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
         return (count, max);
     }
 
-    public static TheoryData<string> Parts => new() { "fixtures/Canonical/Features/Holes/countersink.firmament", "fixtures/Canonical/Learn/03-machined-block.firmament" };
+    public static TheoryData<string> Parts => new()
+    {
+        "fixtures/Canonical/Features/Holes/countersink.firmament", "fixtures/Canonical/Learn/03-machined-block.firmament",
+        // Planar caps bounded by B-spline and elliptical edges: the plane samples each edge as its drawn polyline does.
+        "fixtures/Canonical/ThreeDm/lamp-shade-loft.firmament", "fixtures/Canonical/Boundary2/closed-ellipse-extrusion.firmament",
+    };
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void ThreadRunOutMeetsTheBoltTipWithoutFoldedOrSliverTriangles()
+    {
+        var source = File.ReadAllText(Path.Combine(Repo(), "fixtures/Thread/hexbolt-showcase.firmament"));
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        var mesh = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForViewport(body));
+        Assert.True(mesh.IsSuccess, string.Join("\n", mesh.Diagnostics));
+        Assert.All(mesh.Value.FacePatches, patch => Assert.NotEmpty(patch.TriangleIndices));
+
+        const double tipStart = 50.5;
+        static (long X, long Y, long Z) Weld(Point3D p) =>
+            ((long)double.Round(p.X * 1e6), (long)double.Round(p.Y * 1e6), (long)double.Round(p.Z * 1e6));
+        var edges = new Dictionary<((long, long, long), (long, long, long)), (int Count, int Direction)>();
+        foreach (var patch in mesh.Value.FacePatches)
+        {
+            var index = patch.TriangleIndices;
+            for (var i = 0; i < index.Count; i += 3)
+            {
+                var a = patch.Positions[index[i]];
+                var b = patch.Positions[index[i + 1]];
+                var c = patch.Positions[index[i + 2]];
+                if (double.Max(a.X, double.Max(b.X, c.X)) < tipStart) continue;
+                var ab = b - a;
+                var ac = c - a;
+                var bc = c - b;
+                var cross = ab.Cross(ac);
+                var longestSquared = double.Max(ab.Dot(ab), double.Max(ac.Dot(ac), bc.Dot(bc)));
+                Assert.True(longestSquared > 0 && cross.Length / longestSquared >= .01,
+                    $"Sliver triangle on tip face {patch.FaceId.Value}.");
+                Assert.True(cross.Dot(patch.Normals[index[i]] + patch.Normals[index[i + 1]] + patch.Normals[index[i + 2]]) > 0,
+                    $"Folded triangle on tip face {patch.FaceId.Value}.");
+                foreach (var (start, end) in new[] { (a, b), (b, c), (c, a) })
+                {
+                    if (double.Max(start.X, end.X) < tipStart) continue;
+                    var key = (Weld(start), Weld(end));
+                    var forward = key.Item1.CompareTo(key.Item2) < 0;
+                    if (!forward) key = (key.Item2, key.Item1);
+                    var (count, direction) = edges.GetValueOrDefault(key);
+                    edges[key] = (count + 1, direction + (forward ? 1 : -1));
+                }
+            }
+        }
+        Assert.NotEmpty(edges);
+        Assert.DoesNotContain(edges, edge => edge.Value != (2, 0));
+    }
 
     [Theory]
     [MemberData(nameof(Parts))]
-    public void ViewportMeshIsClosedAcrossCircularEdges(string fixture)
+    public void ViewportMeshIsClosedAcrossCurvedEdges(string fixture)
     {
         var path = Path.Combine(Repo(), fixture);
         var built = FirmamentBuildAndExport.CompileSource(File.ReadAllText(path), Path.GetDirectoryName(path)!);
@@ -99,18 +153,21 @@ public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
     }
 
     /// <summary>Visible daylight between faces of NIST models. Curved faces are meshed from their edges' own samples,
-    /// so neighbours meet vertex for vertex; what remains is where an imported vertex sits off its edge's end, or a
-    /// face the edge-bound mesher declines (a sphere whose loop runs against its sense). Counts are ceilings with a
-    /// little margin over the measured 0, 0, 0, 3, 0, 3 and 2 (from thousands before the edge-bound mesher).</summary>
+    /// drawn edges end exactly on their vertices, boundary vertices a face re-evaluated onto its surface are moved
+    /// back onto the edge's samples, and near-collinear chart samples are set aside before ear clipping, so long thin
+    /// ears no longer fold once lifted. What remains is one hairline on stc_07.</summary>
     [Trait("Category", "Slow")]
     [Theory]
-    [InlineData("CTC/nist_ctc_02_asme1_ap242-e2.stp", 6)]
+    [InlineData("CTC/nist_ctc_02_asme1_ap242-e2.stp", 0)]
     [InlineData("CTC/nist_ctc_03_asme1_ap242-e2.stp", 0)]
-    [InlineData("CTC/nist_ctc_04_asme1_ap242-e1.stp", 4)]
+    [InlineData("CTC/nist_ctc_04_asme1_ap242-e1.stp", 0)]
+    [InlineData("FTC/nist_ftc_07_asme1_ap242-e2.stp", 0)]
     [InlineData("FTC/nist_ftc_08_asme1_ap242-e2.stp", 0)]
-    [InlineData("FTC/nist_ftc_10_asme1_ap242-e2.stp", 8)]
-    [InlineData("STC/nist_stc_08_asme1_ap242-e3.stp", 8)]
+    [InlineData("FTC/nist_ftc_10_asme1_ap242-e2.stp", 0)]
+    [InlineData("STC/nist_stc_07_asme1_ap242-e3.stp", 1)]
+    [InlineData("STC/nist_stc_08_asme1_ap242-e3.stp", 0)]
     [InlineData("STC/nist_stc_09_asme1_ap242-e3.stp", 0)]
+    [InlineData("STC/nist_stc_10_asme1_ap242-e2.stp", 0)]
     public void NistModelsShowNoDaylightBetweenFaces(string model, int ceiling)
     {
         var body = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(File.ReadAllText(Path.Combine(Repo(), "testdata/step242/nist", model))).Value;
@@ -122,6 +179,28 @@ public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
 
     /// <summary>Refinement stops at the tolerances: a fillet-heavy NIST model stays near 100k viewport triangles
     /// (measured 108k; the general paths it replaced produced 393k).</summary>
+
+    /// <summary>Watertight: every triangle edge used twice once positions weld at a micron, ellipse and spline edges
+    /// included. Imported vertices a few microns off their edges' ends, and spline and sphere faces re-evaluating
+    /// their boundary from a chart, used to leave hundreds of hairline cracks here.</summary>
+    [Trait("Category", "Slow")]
+    [Theory]
+    [InlineData("CTC/nist_ctc_01_asme1_ap242-e1.stp")]
+    [InlineData("CTC/nist_ctc_02_asme1_ap242-e2.stp")]
+    [InlineData("CTC/nist_ctc_03_asme1_ap242-e2.stp")]
+    [InlineData("CTC/nist_ctc_04_asme1_ap242-e1.stp")]
+    [InlineData("CTC/nist_ctc_05_asme1_ap242-e1.stp")]
+    [InlineData("FTC/nist_ftc_08_asme1_ap242-e2.stp")]
+    [InlineData("FTC/nist_ftc_10_asme1_ap242-e2.stp")]
+    [InlineData("STC/nist_stc_08_asme1_ap242-e3.stp")]
+    [InlineData("STC/nist_stc_09_asme1_ap242-e3.stp")]
+    [InlineData("STC/nist_stc_10_asme1_ap242-e2.stp")]
+    public void NistModelsAreWatertight(string model)
+    {
+        var body = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(File.ReadAllText(Path.Combine(Repo(), "testdata/step242/nist", model))).Value;
+        var mesh = BrepDisplayTessellator.TessellateBoundedPartial(body, DisplayTessellationOptions.ForViewport(body), TimeSpan.FromSeconds(60));
+        Assert.Equal(0, OpenEdges(mesh));
+    }
     [Fact]
     public void CurvedFacesRefineOnlyToTheTolerances()
     {

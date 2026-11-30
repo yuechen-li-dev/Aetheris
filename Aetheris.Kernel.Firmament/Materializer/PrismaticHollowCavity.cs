@@ -119,8 +119,11 @@ public static class PrismaticHollowCavity
             d.Add($"hollow-wall-offset-collapse:{feature.Name}: no section is wider than twice the wall {t:R}");
             return null;
         }
-        var operations = feature.Operations.Concat(cavities).ToArray();
-        var critical = feature.CriticalLevels.Concat(cavities.SelectMany(o => new[] { o.From, o.To })).Order().ToList();
+        // Interior features go after the cavity, so they add material back into it.
+        var interior = HollowInterior.Place(feature, hollow, low, high, d);
+        if (interior is null) return null;
+        var operations = feature.Operations.Where(o => !HollowInterior.IsInterior(o)).Concat(cavities).Concat(interior).ToArray();
+        var critical = feature.CriticalLevels.Concat(cavities.Concat(interior).SelectMany(o => new[] { o.From, o.To })).Order().ToList();
         var merged = new List<double>();
         foreach (var z in critical) if (merged.Count == 0 || z - merged[^1] > Tol) merged.Add(z);
         return new(feature with { Operations = operations, CriticalLevels = merged, Hollow = null }, profiles, parsed.Diagnostics, parsed.Expansion);

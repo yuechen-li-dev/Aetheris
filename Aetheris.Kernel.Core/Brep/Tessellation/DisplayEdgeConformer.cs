@@ -8,31 +8,59 @@ namespace Aetheris.Kernel.Core.Brep.Tessellation;
 /// that sample one edge differently leave slivers of daylight between them. For every edge this gathers the vertices
 /// that any adjacent face (and the drawn edge) put on it, and splits each adjacent face's boundary triangles at the
 /// ones it lacks, so both sides carry the same polyline. Positions are copied, never re-evaluated, so the sides agree
-/// exactly. Faces are never moved; only boundary triangles are subdivided.
+/// exactly. Only boundary triangles are subdivided.
+/// <para>
+/// A face's boundary vertex near one of its edge's samples is first moved onto that sample, up to a fifth of the chord
+/// tolerance and under a third of the spacing to the next sample, so it never lands on the wrong one. Faces meshed
+/// through a surface chart re-evaluate their boundary from the chart, which puts each sample on the surface rather
+/// than on the edge: by the edge's distance from the surface, a few microns to a few hundredths of a millimetre on
+/// imported splines, enough to break the vertex-for-vertex match with the neighbouring face.
+/// </para>
 /// </summary>
 internal static class DisplayEdgeConformer
 {
     public static IReadOnlyList<DisplayFaceMeshPatch> Conform(BrepBody body, IReadOnlyList<DisplayFaceMeshPatch> patches,
-        IReadOnlyList<DisplayEdgePolyline> edges, double tolerance)
+        IReadOnlyList<DisplayEdgePolyline> edges, double tolerance, double chordTolerance)
     {
         var polylines = edges.Where(e => e.Points.Count >= 2).ToDictionary(e => e.EdgeId, e => new Polyline(e.Points, tolerance));
-        var faceEdges = new Dictionary<FaceId, EdgeId[]>();
-        foreach (var patch in patches)
-            faceEdges[patch.FaceId] = body.GetLoopIds(patch.FaceId).SelectMany(body.GetCoedgeIds)
-                .Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct().Where(polylines.ContainsKey).ToArray();
+        var boundaries = patches.Select(patch => MatchBoundary(body, patch, polylines, tolerance)).ToArray();
 
-        // Boundary of each patch: directed triangle edges used once, with the edge each lies along.
-        var boundaries = patches.Select(Boundary).ToArray();
+        // Boundary vertices onto the nearest sample of the face's own edges, where the face put them on the surface
+        // instead: the nearest, not the first edge's, so two faces meeting at a corner pick the same one.
+        var samples = new SampleIndex(polylines, double.Max(chordTolerance / 5, 1e-9));
+        patches = patches.Select((patch, i) =>
+        {
+            var own = body.GetLoopIds(patch.FaceId).SelectMany(body.GetCoedgeIds).Select(id => body.Topology.GetCoedge(id).EdgeId).ToHashSet();
+            var positions = patch.Positions.ToArray();
+            var moved = false;
+            foreach (var v in boundaries[i].SelectMany(b => new[] { b.Segment.A, b.Segment.B }).Distinct())
+                if (samples.Snap(positions[v], own) is { } sample && sample != positions[v]) { positions[v] = sample; moved = true; }
+            return moved ? patch with { Positions = positions } : patch;
+        }).ToArray();
+
         var onEdge = new Dictionary<EdgeId, PointSet>();
-        PointSet Set(EdgeId id) => onEdge.TryGetValue(id, out var set) ? set : onEdge[id] = new PointSet(polylines[id].Points, tolerance);
+        PointSet Set(EdgeId id)
+        {
+            if (onEdge.TryGetValue(id, out var set)) return set;
+            var edge = body.Topology.GetEdge(id);
+            var points = polylines[id].Points;
+            set = new PointSet(tolerance);
+            // Adjacent curves can evaluate their shared endpoint differently. Within the
+            // kernel's endpoint tolerance, prefer the shared vertex to either curve sample.
+            var endpointTolerance = double.Min(1e-6, set.Weld);
+            foreach (var vertex in new[] { edge.StartVertexId, edge.EndVertexId })
+                if (body.TryGetVertexPoint(vertex, out var p)
+                    && ((p - points[0]).Length <= endpointTolerance || (p - points[^1]).Length <= endpointTolerance))
+                    set.Add(p);
+            foreach (var point in points) set.Add(point);
+            return onEdge[id] = set;
+        }
         for (var i = 0; i < patches.Count; i++)
-            foreach (var segment in boundaries[i])
-                foreach (var edge in faceEdges[patches[i].FaceId])
-                {
-                    var line = polylines[edge];
-                    var (a, b) = (patches[i].Positions[segment.A], patches[i].Positions[segment.B]);
-                    if (line.Distance(a) <= tolerance && line.Distance(b) <= tolerance) { Set(edge).Add(a); Set(edge).Add(b); }
-                }
+            foreach (var (segment, edge) in boundaries[i])
+            {
+                Set(edge).Add(patches[i].Positions[segment.A]);
+                Set(edge).Add(patches[i].Positions[segment.B]);
+            }
 
         var result = new DisplayFaceMeshPatch[patches.Count];
         for (var i = 0; i < patches.Count; i++)
@@ -41,36 +69,31 @@ internal static class DisplayEdgeConformer
             // Boundary vertices that two faces placed a hair apart take one position: the edge's, or the first face's.
             var snapped = patch.Positions.ToArray();
             var moved = false;
-            foreach (var segment in boundaries[i])
-                foreach (var edge in faceEdges[patch.FaceId])
+            foreach (var (segment, edge) in boundaries[i])
+            {
+                var set = onEdge[edge];
+                foreach (var v in new[] { segment.A, segment.B })
                 {
-                    if (!onEdge.TryGetValue(edge, out var set)) continue;
-                    foreach (var v in new[] { segment.A, segment.B })
-                    {
-                        var canonical = set.Canonical(patch.Positions[v]);
-                        if (canonical != snapped[v] && (canonical - patch.Positions[v]).Length <= set.Weld) { snapped[v] = canonical; moved = true; }
-                    }
+                    var canonical = set.Canonical(patch.Positions[v]);
+                    if (canonical != snapped[v] && (canonical - patch.Positions[v]).Length <= set.Weld) { snapped[v] = canonical; moved = true; }
                 }
+            }
             if (moved) patch = patch with { Positions = snapped };
             var inserts = new Dictionary<(int Triangle, int Slot), List<(double T, Point3D P)>>();
-            foreach (var segment in boundaries[i])
+            foreach (var (segment, edge) in boundaries[i])
             {
                 var (a, b) = (patch.Positions[segment.A], patch.Positions[segment.B]);
                 var ab = b - a; var length2 = ab.Dot(ab);
                 if (length2 <= tolerance * tolerance * 1e-6) continue;
-                foreach (var edge in faceEdges[patch.FaceId])
+                var set = onEdge[edge];
+                foreach (var p in set.Near(a, b, tolerance))
                 {
-                    var line = polylines[edge];
-                    if (line.Distance(a) > tolerance || line.Distance(b) > tolerance || !onEdge.TryGetValue(edge, out var set)) continue;
-                    foreach (var p in set.Near(a, b, tolerance))
-                    {
-                        var t = (p - a).Dot(ab) / length2;
-                        if (t <= 1e-9 || t >= 1 - 1e-9) continue;
-                        if ((p - (a + (ab * t))).Length > tolerance || (p - a).Length <= set.Weld || (p - b).Length <= set.Weld) continue;
-                        var key = (segment.Triangle, segment.Slot);
-                        if (!inserts.TryGetValue(key, out var list)) inserts[key] = list = [];
-                        if (!list.Any(x => (x.P - p).Length <= set.Weld)) list.Add((t, p));
-                    }
+                    var t = (p - a).Dot(ab) / length2;
+                    if (t <= 1e-9 || t >= 1 - 1e-9) continue;
+                    if ((p - (a + (ab * t))).Length > tolerance || (p - a).Length <= set.Weld || (p - b).Length <= set.Weld) continue;
+                    var key = (segment.Triangle, segment.Slot);
+                    if (!inserts.TryGetValue(key, out var list)) inserts[key] = list = [];
+                    if (!list.Any(x => (x.P - p).Length <= set.Weld)) list.Add((t, p));
                 }
             }
             if (inserts.Count == 0) { result[i] = patch; continue; }
@@ -87,6 +110,43 @@ internal static class DisplayEdgeConformer
     }
 
     private readonly record struct Segment(int A, int B, int Triangle, int Slot);
+
+    private static List<(Segment Segment, EdgeId Edge)> MatchBoundary(BrepBody body, DisplayFaceMeshPatch patch,
+        IReadOnlyDictionary<EdgeId, Polyline> polylines, double tolerance)
+    {
+        var faceEdges = body.GetLoopIds(patch.FaceId).SelectMany(body.GetCoedgeIds)
+            .Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct().Where(polylines.ContainsKey).ToArray();
+        var matches = new List<(Segment, EdgeId)>();
+        // A triangle side belongs to a single trim. Nearby edges, especially those meeting at a shallow
+        // angle, can all be inside the chord tolerance even when one matches the side exactly.
+        foreach (var segment in Boundary(patch))
+        {
+            var (a, b) = (patch.Positions[segment.A], patch.Positions[segment.B]);
+            var mid = a + ((b - a) * 0.5);
+            EdgeId? bestEdge = null;
+            var best = double.PositiveInfinity;
+            var tied = false;
+            foreach (var edge in faceEdges)
+            {
+                var line = polylines[edge];
+                var da = line.Distance(a);
+                var db = line.Distance(b);
+                if (da > tolerance || db > tolerance) continue;
+                var dm = line.Distance(mid);
+                if (dm > tolerance) continue;
+                var score = da + db + dm;
+                if (score < best - 1e-9)
+                {
+                    best = score;
+                    bestEdge = edge;
+                    tied = false;
+                }
+                else if (double.Abs(score - best) <= 1e-9) tied = true;
+            }
+            if (bestEdge is { } owner && !tied) matches.Add((segment, owner));
+        }
+        return matches;
+    }
 
     private static List<Segment> Boundary(DisplayFaceMeshPatch patch)
     {
@@ -161,11 +221,52 @@ internal static class DisplayEdgeConformer
     }
 
     /// <summary>The points known to lie on one edge, deduplicated.</summary>
+    /// <summary>Every edge's samples, hashed by position. A point snaps to the nearest sample of the given edges within
+    /// the radius, and within a third of the spacing from that sample to the next along its edge.</summary>
+    private sealed class SampleIndex
+    {
+        private readonly double radius;
+        private readonly Dictionary<(long, long, long), List<(Point3D P, double Reach, EdgeId Edge)>> cells = [];
+
+        public SampleIndex(IReadOnlyDictionary<EdgeId, Polyline> lines, double radius)
+        {
+            this.radius = radius;
+            foreach (var (edge, line) in lines)
+                for (var i = 0; i < line.Points.Count; i++)
+                {
+                    var spacing = double.MaxValue;
+                    if (i > 0) spacing = double.Min(spacing, (line.Points[i] - line.Points[i - 1]).Length);
+                    if (i + 1 < line.Points.Count) spacing = double.Min(spacing, (line.Points[i + 1] - line.Points[i]).Length);
+                    var reach = double.Min(radius, spacing / 3);
+                    var key = Key(line.Points[i]);
+                    if (!cells.TryGetValue(key, out var list)) cells[key] = list = [];
+                    list.Add((line.Points[i], reach, edge));
+                }
+        }
+
+        private (long, long, long) Key(Point3D p) => ((long)double.Floor(p.X / radius), (long)double.Floor(p.Y / radius), (long)double.Floor(p.Z / radius));
+
+        public Point3D? Snap(Point3D p, IReadOnlyCollection<EdgeId> edges)
+        {
+            var (x, y, z) = Key(p);
+            Point3D? best = null; var distance = double.MaxValue;
+            for (var dx = -1; dx <= 1; dx++) for (var dy = -1; dy <= 1; dy++) for (var dz = -1; dz <= 1; dz++)
+                        if (cells.TryGetValue((x + dx, y + dy, z + dz), out var list))
+                            foreach (var (q, reach, edge) in list)
+                            {
+                                if (!edges.Contains(edge)) continue;
+                                var d = (q - p).Length;
+                                if (d <= reach && d < distance) (best, distance) = (q, d);
+                            }
+            return best;
+        }
+    }
+
     private sealed class PointSet
     {
         private readonly List<Point3D> points = [];
         public double Weld { get; }
-        public PointSet(IEnumerable<Point3D> seed, double tolerance) { Weld = double.Max(1e-9, tolerance * 1e-3); foreach (var p in seed) Add(p); }
+        public PointSet(double tolerance) => Weld = double.Max(1e-9, tolerance * 1e-3);
         public void Add(Point3D p) { if (!points.Any(q => (q - p).Length <= Weld)) points.Add(p); }
         /// <summary>The point this set holds for <paramref name="p"/>: the first one added within the weld distance.</summary>
         public Point3D Canonical(Point3D p) { foreach (var q in points) if ((q - p).Length <= Weld) return q; return p; }

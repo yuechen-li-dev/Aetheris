@@ -12,10 +12,43 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 /// at declared axial levels.  This is deliberately not a list of Boolean solids.
 /// </summary>
 public enum PrismaticProfileIntent { Base, Add, Remove }
+/// <summary>How a drafted loop moves with height: by <c>Sign · (z − Neutral) · tan(Radians)</c> into its region when it
+/// narrows upward, by <c>Sign · (Neutral − z) · tan(Radians)</c> when it narrows downward.</summary>
+public sealed record DraftLaw(double Radians, double Neutral, bool NarrowsUpward, double Sign = 1d)
+{
+    public double ErosionAt(double z) => Radians == 0d ? 0d : Sign * (NarrowsUpward ? z - Neutral : Neutral - z) * Math.Tan(Radians);
+}
+
 public sealed record PrismaticProfileOperation(
     string Name, PrismaticProfileIntent Intent, string ProfileReference, double From, double To,
     string SemanticRole, string SourceSpan, string? SemanticFeatureId = null, string? SemanticFeatureKind = null,
-    double? Diameter = null);
+    double? Diameter = null)
+{
+    /// <summary>Side draft of the operation's walls. Material operations narrow upward from <see cref="From"/>;
+    /// removals open toward <see cref="To"/> and narrow downward, so every wall releases along +Z.</summary>
+    public double DraftRadians { get; init; }
+
+    /// <summary>Height where the drafted section is the Profile itself; by default the bottom of a material
+    /// operation and the mouth of a removal.</summary>
+    public double? DraftNeutral { get; init; }
+
+    /// <summary>Whether the region narrows upward from the neutral height (material) rather than downward (a
+    /// removal opening toward +Z). A hollow's cavity follows its exterior and so narrows upward.</summary>
+    public bool? DraftNarrowsUpward { get; init; }
+
+    /// <summary>For an operation whose loops follow different features (a hollow's cavity with a pocket's liner
+    /// as a hole), each loop's own law, in profile loop order; otherwise null.</summary>
+    public IReadOnlyList<DraftLaw>? LoopDraft { get; init; }
+
+    /// <summary>How far the operation's own profile region is eroded at height <paramref name="z"/>.</summary>
+    public double DraftErosionAt(double z)
+    {
+        if (DraftRadians == 0d) return 0d;
+        var upward = DraftNarrowsUpward ?? Intent != PrismaticProfileIntent.Remove;
+        var neutral = DraftNeutral ?? (upward ? From : To);
+        return (upward ? z - neutral : neutral - z) * Math.Tan(DraftRadians);
+    }
+}
 /// <summary>First-class connected material addition lowered through the section-stack Add operation.</summary>
 public sealed record PrismaticBossFeature(
     string Name, string StableId, string Host, string SupportFace, string ProfileReference,
@@ -183,6 +216,11 @@ public sealed record PrismaticSectionSlab(
     IReadOnlyList<PrismaticSectionRegion>? RegionSet = null)
 {
     public IReadOnlyList<PrismaticSectionRegion> MaterialRegions => RegionSet ?? [Region];
+
+    /// <summary>For a drafted slab, the section at <see cref="To"/>, region for region and curve for curve with
+    /// <see cref="MaterialRegions"/> (the section at <see cref="From"/>); null when the walls are vertical.</summary>
+    public IReadOnlyList<PrismaticSectionRegion>? UpperRegionSet { get; init; }
+    public IReadOnlyList<PrismaticSectionRegion> UpperRegions => UpperRegionSet ?? MaterialRegions;
 }
 public sealed record PrismaticSectionTransition(
     double Level, IReadOnlyList<PrismaticSectionRegion> UpwardRegions, IReadOnlyList<PrismaticSectionRegion> DownwardRegions);
@@ -358,10 +396,14 @@ public static class PrismaticProfileCompositionParser
                 diagnostics.Add("firmament-v2-hollow-opening-unsupported: Compose<Hollow> openings are Top and/or Bottom; cut other openings with Modify features.");
             if (openings.Length == 0)
                 diagnostics.Add("firmament-v2-hollow-closed-vessel-unsupported: A closed hollow needs an inner void shell, which the section stack does not build yet; open Top or Bottom.");
-            foreach (var extra in hollowFields.Where(f => f != wallField && f != openingsField))
+            foreach (var extra in hollowFields.Where(f => f != wallField && f != openingsField && !FirmamentSyntaxFields.SameField(f.Name.Text, "Draft")))
                 diagnostics.Add($"{FirmamentV2Parser.CanonicalDeclarationUnknown}:Compose:{extra.Name.Text}");
             hollow = new(wall, openings.Contains("Top"), openings.Contains("Bottom"), $"offset:{compose.Span.Start}");
         }
+        // draft: on the Compose drafts every Profile operation's walls; an operation's own draft: overrides it.
+        double? composeDraft = null;
+        var composeDraftField = compose.Body.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Draft"));
+        if (composeDraftField is not null) composeDraft = ReadDraft(composeDraftField.Value, compose.Name.Text, diagnostics);
         var composeBody = source.Substring(compose.Body.Span.Start + 1, compose.Body.Span.Length - 2);
         composeBody = BindExternalModifyFeatures(source, compose.Name.Text, composeBody, diagnostics);
         var beforeAdmission = diagnostics.Count;
@@ -374,8 +416,14 @@ public static class PrismaticProfileCompositionParser
         {
             if (hollow is not null && statement is FieldSyntax hollowField
                 && (FirmamentSyntaxFields.SameField(hollowField.Name.Text, "WallThickness") || FirmamentSyntaxFields.SameField(hollowField.Name.Text, "Openings"))) continue;
+            if (statement is FieldSyntax draftField && FirmamentSyntaxFields.SameField(draftField.Name.Text, "Draft")) continue;
             if (statement is DeclarationSyntax declared && declared.Type.Name.Text is
                 "Base" or "Add" or "Remove" or "Boss" or "Pocket" or "AddOffset" or "RemoveOffset" or "Hole" or "Slot" or "EdgeFinish" or "Placement" or "Point2" or "Line2" or "Circle2" or "Path" or "Profile" or "Rect2" or "Axis2" or "Plane") continue;
+            if (statement is DeclarationSyntax interior && interior.Type.Name.Text is "Rib" or "Standoff")
+            {
+                if (hollow is null) diagnostics.Add($"compose-interior-feature-needs-hollow:{interior.Type.Name.Text}:{interior.Name?.Text}: {interior.Type.Name.Text} {interior.Name?.Text} grows inside a hollow body's cavity; use Compose<Hollow>, or Rib<Rectangular> in a Modify block on a solid.");
+                continue;
+            }
             diagnostics.Add($"{FirmamentV2Parser.CanonicalDeclarationUnknown}:Compose:{(statement as DeclarationSyntax)?.Type.Name.Text ?? "expression"}");
         }
         if (diagnostics.Count > beforeAdmission) return new(null, profiles, diagnostics);
@@ -399,6 +447,9 @@ public static class PrismaticProfileCompositionParser
             }
         }
         var operations = new List<PrismaticProfileOperation>();
+        // Interior features carry only their height until the cavity they grow in is derived; they join the
+        // operations last, outside the critical levels and the hosts that holes are drilled in.
+        var interiorOperations = new List<PrismaticProfileOperation>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Base" or "Add" or "Remove"))
         {
@@ -407,11 +458,21 @@ public static class PrismaticProfileCompositionParser
             var profile = fields.Word("Profile") ?? "";
             var from = fields.Number("From", "mm"); var to = fields.Number("To", "mm");
             var role = fields.Word("Role") ?? declaration.Type.Name.Text;
+            var draftExpression = fields.Take("Draft");
+            var neutralExpression = fields.Take("Neutral");
             fields.Complete();
+            var operationDraft = draftExpression is null ? composeDraft : ReadDraft(draftExpression, name, diagnostics);
+            double? neutral = null;
+            if (neutralExpression is not null)
+            {
+                if (operationDraft is null or 0d) diagnostics.Add($"profile-extrusion-neutral-without-draft:{name}: neutral places a draft's neutral plane; add draft or remove neutral.");
+                else if (FirmamentSyntaxValues.TryMeasure(neutralExpression, "mm", out var measuredNeutral) && double.IsFinite(measuredNeutral)) neutral = measuredNeutral;
+                else diagnostics.Add($"compose-draft-invalid:{name}: neutral must be a length, such as 0mm.");
+            }
             if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
             if (!profiles.ContainsKey(profile)) diagnostics.Add($"ConceptPathProfileNotAdmittedByCompose:{name}:{profile}");
             if (!double.IsFinite(from) || !double.IsFinite(to) || from >= to) diagnostics.Add($"compose-invalid-interval:{name}:{from:R}:{to:R}");
-            operations.Add(new(name, Enum.Parse<PrismaticProfileIntent>(declaration.Type.Name.Text), profile, from, to, role, $"offset:{declaration.Span.Start}"));
+            operations.Add(new(name, Enum.Parse<PrismaticProfileIntent>(declaration.Type.Name.Text), profile, from, to, role, $"offset:{declaration.Span.Start}") { DraftRadians = operationDraft ?? 0d, DraftNeutral = neutral });
         }
         var baseOperations = operations.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray();
         if (baseOperations.Length != 1)
@@ -441,7 +502,9 @@ public static class PrismaticProfileCompositionParser
                 var name = declaration.Name?.Text ?? "";
                 var fields = new FirmamentSyntaxFields(declaration, diagnostics);
                 var profileName = fields.Word("Profile"); var face = fields.Word("On"); var height = fields.Number("Height", "mm");
+                var bossDraftExpression = fields.Take("Draft");
                 fields.Complete();
+                var bossDraft = bossDraftExpression is null ? composeDraft : ReadDraft(bossDraftExpression, name, diagnostics);
                 if (profileName is null || face is null || !double.IsFinite(height)) { diagnostics.Add($"firmament-boss-missing-required-field:{name}:required=On,Profile,Height"); continue; }
                 if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
                 if (!profiles.TryGetValue(profileName, out var bossProfile)) { diagnostics.Add($"firmament-boss-invalid-profile:{name}:profile={profileName}"); continue; }
@@ -463,7 +526,7 @@ public static class PrismaticProfileCompositionParser
                 var selectedSupport = candidates[0];
                 var stableId = $"boss:{compose.Name.Text}.{name}"; var sourceSpan = $"offset:{declaration.Span.Start}";
                 bosses.Add(new(name, stableId, compose.Name.Text, face, profileName, height, selectedSupport.To, selectedSupport.To + height, sourceSpan, supportSpan?.SpanId, supportSpan?.ParentId));
-                operations.Add(new(name, PrismaticProfileIntent.Add, profileName, selectedSupport.To, selectedSupport.To + height, "Boss", sourceSpan, stableId, "Boss"));
+                operations.Add(new(name, PrismaticProfileIntent.Add, profileName, selectedSupport.To, selectedSupport.To + height, "Boss", sourceSpan, stableId, "Boss") { DraftRadians = bossDraft ?? 0d });
             }
 
             foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Pocket"))
@@ -477,7 +540,9 @@ public static class PrismaticProfileCompositionParser
                 var through = end == "ThroughAll";
                 if (end is not null && !through || through && (depthExpression is not null || minimumFloorExpression is not null))
                 { diagnostics.Add($"firmament-pocket-termination-conflict:{name}: Use End: ThroughAll alone, or Depth with a remaining floor."); continue; }
+                var pocketDraftExpression = fields.Take("Draft");
                 fields.Complete();
+                var pocketDraft = pocketDraftExpression is null ? composeDraft : ReadDraft(pocketDraftExpression, name, diagnostics);
                 if (profileName is null || face is null || !through && !double.IsFinite(depth)) { diagnostics.Add($"firmament-pocket-missing-required-field:{name}:required=On,Profile,Depth-or-End-ThroughAll"); continue; }
                 var body = composeBody.Substring(declaration.Body!.Span.Start + 1, declaration.Body.Span.Length - 2);
                 if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
@@ -495,7 +560,7 @@ public static class PrismaticProfileCompositionParser
                 var selectedSupport = candidates[0];
                 if (through)
                 {
-                    operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, stock.From, selectedSupport.To, "ThroughCut", $"offset:{declaration.Span.Start}", SemanticFeatureKind: "Pocket"));
+                    operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, stock.From, selectedSupport.To, "ThroughCut", $"offset:{declaration.Span.Start}", SemanticFeatureKind: "Pocket") { DraftRadians = pocketDraft ?? 0d });
                     continue;
                 }
                 var hostThickness = selectedSupport.To - selectedSupport.From; var remaining = hostThickness - depth;
@@ -517,7 +582,32 @@ public static class PrismaticProfileCompositionParser
                 }
                 var stableId = $"pocket:{compose.Name.Text}.{name}"; var sourceSpan = $"offset:{declaration.Span.Start}";
                 pockets.Add(new(name, stableId, compose.Name.Text, face, profileName, depth, hostThickness, remaining, minimumFloor, policySource, selectedSupport.To - depth, selectedSupport.To, sourceSpan, supportSpan?.SpanId, supportSpan?.ParentId));
-                operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, selectedSupport.To - depth, selectedSupport.To, "Pocket", sourceSpan, stableId, "Pocket"));
+                operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, selectedSupport.To - depth, selectedSupport.To, "Pocket", sourceSpan, stableId, "Pocket") { DraftRadians = pocketDraft ?? 0d });
+            }
+
+            // Interior features of a hollow body: a footprint grown from the cavity's closed end toward its opening.
+            // They are placed against the cavity when it is derived; here they carry only their height.
+            foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Rib" or "Standoff"))
+            {
+                if (hollow is null) continue;
+                var kind = declaration.Type.Name.Text;
+                var name = declaration.Name?.Text ?? "";
+                var fields = new FirmamentSyntaxFields(declaration, diagnostics);
+                var profileName = fields.Word("Profile"); var height = fields.Number("Height", "mm");
+                var interiorDraftExpression = fields.Take("Draft");
+                fields.Complete();
+                var interiorDraft = interiorDraftExpression is null ? composeDraft : ReadDraft(interiorDraftExpression, name, diagnostics);
+                if (profileName is null || !double.IsFinite(height)) { diagnostics.Add($"hollow-interior-missing-required-field:{kind}:{name}: {kind} {name} needs a profile and a height."); continue; }
+                if (height <= 0d) { diagnostics.Add($"hollow-interior-height-must-be-positive:{kind}:{name}: {kind} {name} has height {height:R} mm; it must be positive."); continue; }
+                if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
+                if (!profiles.TryGetValue(profileName, out var footprint)) { diagnostics.Add($"hollow-interior-invalid-profile:{kind}:{name}: {kind} {name} reads profile {profileName}, which is not declared."); continue; }
+                // Containment is the outer outline's: a standoff's core hole is inside it.
+                var outline = footprint with { Name = footprint.Name + "#outline", Loops = footprint.Loops.Where(l => l.IsOuter).ToArray() };
+                var probeProfiles = new Dictionary<string, ResolvedProfile2D>(profiles, StringComparer.Ordinal) { [outline.Name] = outline };
+                if (!IsPocketFootprintInsideStock(stock, outline, probeProfiles))
+                { diagnostics.Add($"hollow-interior-outside-body:{kind}:{name}: The footprint of {kind} {name} ({profileName}) leaves the body's outline; an interior feature stays inside the part."); continue; }
+                interiorOperations.Add(new(name, PrismaticProfileIntent.Add, profileName, 0d, height, "Interior", $"offset:{declaration.Span.Start}",
+                    $"{kind.ToLowerInvariant()}:{compose.Name.Text}.{name}", kind) { DraftRadians = interiorDraft ?? 0d });
             }
 
             foreach (Match header in OffsetHeader.Matches(composeBody))
@@ -645,7 +735,7 @@ public static class PrismaticProfileCompositionParser
                 materialOffsets.Add(new(name, stableId, intent, "Prism", target, support, profileName, direction,
                     termination, from, to, extent, sourceSpan,
                     [bounds.MinX, bounds.MinY, from, bounds.MaxX, bounds.MaxY, to], supportSpan?.SpanId, supportSpan?.ParentId));
-                operations.Add(new(name, intent, profileName, from, to, "MaterialOffset", sourceSpan, stableId, $"{intentText}<Prism>"));
+                operations.Add(new(name, intent, profileName, from, to, "MaterialOffset", sourceSpan, stableId, $"{intentText}<Prism>") { DraftRadians = composeDraft ?? 0d });
             }
         }
         var shaftHoles = new List<PrismaticShaftHoleFeature>();
@@ -711,7 +801,10 @@ public static class PrismaticProfileCompositionParser
             var from = ReadFeatureField(fields, composeBody, HoleFrom, "From"); var depthEnd = ReadFeatureField(fields, composeBody, HoleDepthEnd, "End"); var termination = ReadFeatureField(fields, composeBody, HoleTermination, "Termination");
             var countersinkDiameter = fields.Number("CountersinkDiameter", "mm");
             var countersinkAngle = fields.Number("CountersinkAngle", "deg");
+            var holeDraftExpression = fields.Take("Draft");
             fields.Complete();
+            // A molded hole is cored by a pin from the side it opens on, so it narrows away from its entry.
+            var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             if (sideSource is not null)
             {
                 if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !center.Success || !diameter.Success
@@ -834,8 +927,11 @@ public static class PrismaticProfileCompositionParser
                 profiles.Add(boreProfile, CircleProfile(boreProfile, counterboreX, counterboreY, boreDiameter / 2d, counterboreStableId, $"offset:{declaration.Span.Start}"));
                 var counterboreSourceSpan = $"offset:{declaration.Span.Start}"; var counterboreSemanticRole = role.Success ? role.Groups["role"].Value : "CounterboreHole";
                 counterboreHoles.Add(new(name, counterboreStableId, shaftProfile, boreProfile, counterboreX, counterboreY, shaftDiameter, boreDiameter, boreDepth, boreFrom, boreTo, counterboreSemanticRole, counterboreSourceSpan, supportSpan?.SpanId, supportSpan?.ParentId, supportMargin));
-                operations.Add(new($"{name}Shaft", PrismaticProfileIntent.Remove, shaftProfile, boreFrom, boreTo, counterboreSemanticRole, counterboreSourceSpan, counterboreStableId, "Hole<Counterbore>", shaftDiameter));
-                operations.Add(new($"{name}Counterbore", PrismaticProfileIntent.Remove, boreProfile, boreTo - boreDepth, boreTo, counterboreSemanticRole, counterboreSourceSpan, counterboreStableId, "Hole<Counterbore>", boreDiameter));
+                // Drafted, the bore is its diameter at its mouth and the shaft its diameter at the bore's floor.
+                operations.Add(new($"{name}Shaft", PrismaticProfileIntent.Remove, shaftProfile, boreFrom, boreTo, counterboreSemanticRole, counterboreSourceSpan, counterboreStableId, "Hole<Counterbore>", shaftDiameter)
+                    { DraftRadians = holeDraft ?? 0d, DraftNeutral = boreTo - boreDepth });
+                operations.Add(new($"{name}Counterbore", PrismaticProfileIntent.Remove, boreProfile, boreTo - boreDepth, boreTo, counterboreSemanticRole, counterboreSourceSpan, counterboreStableId, "Hole<Counterbore>", boreDiameter)
+                    { DraftRadians = holeDraft ?? 0d });
                 continue;
             }
             if (!string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase)
@@ -869,7 +965,7 @@ public static class PrismaticProfileCompositionParser
             var semanticRole = role.Success ? role.Groups["role"].Value : "ShaftHole";
             var sourceSpan = $"offset:{declaration.Span.Start}";
             shaftHoles.Add(new(name, stableId, profileName, x, y, d, materialFrom, materialTo, semanticRole, sourceSpan, shaftSupport?.SpanId, shaftSupport?.ParentId, shaftSupportMargin));
-            operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, materialFrom, materialTo, semanticRole, sourceSpan, stableId, "Hole<Shaft>", d));
+            operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, materialFrom, materialTo, semanticRole, sourceSpan, stableId, "Hole<Shaft>", d) { DraftRadians = holeDraft ?? 0d });
         }
         // Source order must not decide whether an intersecting shaft/counterbore
         // pair is accepted.  Counterbores normally reject immediately against
@@ -892,7 +988,9 @@ public static class PrismaticProfileCompositionParser
             if (body is null) { diagnostics.Add($"SlotProfileDegenerate:{name}:unclosed"); continue; }
             var center = ReadFeatureField(fields, composeBody, SlotCenter, "Center"); var direction = ReadFeatureField(fields, composeBody, SlotDirection, "Direction"); var length = ReadFeatureField(fields, composeBody, SlotLength, "Length"); var width = ReadFeatureField(fields, composeBody, SlotWidth, "Width"); var extent = ReadFeatureField(fields, composeBody, SlotExtent, "Extent"); var role = ReadFeatureField(fields, composeBody, HoleRole, "Role");
             var corner = ReadFeatureField(fields, composeBody, SlotCornerRadius, "CornerRadius");
+            var slotDraftExpression = fields.Take("Draft");
             fields.Complete();
+            var slotDraft = slotDraftExpression is null ? composeDraft : ReadDraft(slotDraftExpression, name, diagnostics);
             var variant=(FirmamentSyntaxValues.Reference(declaration.Type.Arguments.FirstOrDefault()?.Value) ?? "");
             if (!string.Equals(variant,"Capsule",StringComparison.OrdinalIgnoreCase) && !string.Equals(variant,"RoundedRectangle",StringComparison.OrdinalIgnoreCase)) { diagnostics.Add($"UnsupportedSlotHostTopology:{name}:supported variants are Capsule and RoundedRectangle"); continue; }
             if (!center.Success || !direction.Success || !length.Success || !width.Success || !extent.Success) { diagnostics.Add($"SlotProfileDegenerate:{name}:missing Center, Direction, Length, Width, or Extent"); continue; }
@@ -909,14 +1007,14 @@ public static class PrismaticProfileCompositionParser
             if (string.Equals(variant,"Capsule",StringComparison.OrdinalIgnoreCase))
             {
                 var profileName=$"{name}CapsuleProfile"; var profile=CapsuleProfile(profileName,x,y,dx,dy,l,w,stableId,sourceSpan); var validation=ResolvedProfile2DValidator.Validate(profile); diagnostics.AddRange(validation.Diagnostics); if (!validation.IsValid) { diagnostics.Add($"SlotProfileDegenerate:{name}"); continue; }
-                profiles.Add(profileName,profile); capsuleSlots.Add(new(name,stableId,profileName,x,y,dx,dy,l,w,from,to,extentText,semanticRole,sourceSpan)); operations.Add(new(name,PrismaticProfileIntent.Remove,profileName,from,to,semanticRole,sourceSpan,stableId,"Slot<Capsule>"));
+                profiles.Add(profileName,profile); capsuleSlots.Add(new(name,stableId,profileName,x,y,dx,dy,l,w,from,to,extentText,semanticRole,sourceSpan)); operations.Add(new(name,PrismaticProfileIntent.Remove,profileName,from,to,semanticRole,sourceSpan,stableId,"Slot<Capsule>") { DraftRadians = slotDraft ?? 0d });
             }
             else
             {
                 if (!corner.Success) { diagnostics.Add($"SlotProfileDegenerate:{name}:RoundedRectangle requires CornerRadius"); continue; }
                 var r=N(corner,"v"); if (!double.IsFinite(r) || r <= 0 || 2*r > Math.Min(l,w)) { diagnostics.Add($"SlotProfileDegenerate:{name}:CornerRadius={r:R} must be positive and no greater than min(Length,Width)/2"); continue; }
                 var profileName=$"{name}RoundedRectangleProfile"; var profile=RoundedRectangleProfile(profileName,x,y,dx,dy,l,w,r,stableId,sourceSpan); var validation=ResolvedProfile2DValidator.Validate(profile); diagnostics.AddRange(validation.Diagnostics); if (!validation.IsValid) { diagnostics.Add($"SlotProfileDegenerate:{name}"); continue; }
-                profiles.Add(profileName,profile); roundedRectangleSlots.Add(new(name,stableId,profileName,x,y,dx,dy,l,w,r,from,to,extentText,semanticRole,sourceSpan)); operations.Add(new(name,PrismaticProfileIntent.Remove,profileName,from,to,semanticRole,sourceSpan,stableId,"Slot<RoundedRectangle>"));
+                profiles.Add(profileName,profile); roundedRectangleSlots.Add(new(name,stableId,profileName,x,y,dx,dy,l,w,r,from,to,extentText,semanticRole,sourceSpan)); operations.Add(new(name,PrismaticProfileIntent.Remove,profileName,from,to,semanticRole,sourceSpan,stableId,"Slot<RoundedRectangle>") { DraftRadians = slotDraft ?? 0d });
             }
         }
         if (placement.TryResolveConstructionPlane(out var compositionFrame, out _))
@@ -930,6 +1028,7 @@ public static class PrismaticProfileCompositionParser
                     diagnostics.Add($"compose-profile-frame-mismatch:{operation.Name}:{operation.ProfileReference}: All operands must use the same construction frame; an explicit Placement cannot override an oriented Profile.");
             }
         var levels = operations.SelectMany(o => new[] { o.From, o.To }).Concat(countersinkHoles.Select(h => h.ConeFrom)).Distinct().Order().ToArray();
+        operations.AddRange(interiorOperations);
         var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, FaceHoles = faceHoles } : null;
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
     }
@@ -1299,6 +1398,16 @@ public static class PrismaticProfileCompositionParser
         var declaration = Regex.Match(source, $@"\bConstruction\s+Plane\s+{Regex.Escape(name)}\s*\{{\s*Trace\s*:\s*(?<trace>[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return declaration.Success ? declaration.Groups["trace"].Value : null;
     }
+    /// <summary>A draft angle in radians, refused unless finite and under 45° in magnitude.</summary>
+    private static double? ReadDraft(ExpressionSyntax? expression, string owner, List<string> diagnostics)
+    {
+        if (!FirmamentSyntaxValues.TryMeasure(expression, "deg", out var degrees) || !double.IsFinite(degrees))
+        { diagnostics.Add($"compose-draft-invalid:{owner}: draft must be an angle, such as 1deg."); return null; }
+        if (Math.Abs(degrees) >= 45d)
+        { diagnostics.Add($"draft-angle-invalid:{owner}: draft must be under 45deg in magnitude."); return null; }
+        return degrees * Math.PI / 180d;
+    }
+
     private static string? Block(string text, int open)
     {
         var depth = 0;

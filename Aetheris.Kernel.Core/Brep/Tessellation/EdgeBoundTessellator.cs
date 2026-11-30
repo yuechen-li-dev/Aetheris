@@ -17,6 +17,8 @@ public static partial class BrepDisplayTessellator
     /// boundary does not fit one chart (pole or apex rings, faces wrapping two ways, folds) decline, and the general
     /// paths mesh them.
     /// </summary>
+    private const double LooseTrimFraction = 0.05d;
+
     private static bool TryTessellateEdgeBound(BrepBody body, FaceId faceId, Func<IReadOnlyList<IReadOnlyList<Point3D>>, EdgeBoundSurface> surfaceFor,
         DisplayTessellationOptions options, DisplayTessellationExecutionBudget? budget, out DisplayFaceMeshPatch patch)
     {
@@ -105,9 +107,10 @@ public static partial class BrepDisplayTessellator
             (u, v) => Evaluate(v, u), (u, v) => Normal(v, u), PeriodV, PeriodU, null, Closed);
 
         // Boundary samples keep their exact positions; the projection only places them in the chart, so edges that
-        // approximate the surface loosely (vendor B-spline trims) are accepted up to a fraction of the radius.
+        // approximate the surface loosely (vendor B-spline trims) are accepted up to a twentieth of the radius: an
+        // imported fillet of 1.5 mm radius has spline edges 0.035 mm off its sphere.
         public static EdgeBoundSurface Of(CylinderSurface s) => new(
-            p => TryProjectPointToCylinderUv(s, p, 0.02 * s.Radius), s.Evaluate, (u, _) => s.Normal(u).ToVector(), 2d * double.Pi, 0d, null, false, 0.25);
+            p => TryProjectPointToCylinderUv(s, p, LooseTrimFraction * s.Radius), s.Evaluate, (u, _) => s.Normal(u).ToVector(), 2d * double.Pi, 0d, null, false, 0.25);
 
         public static EdgeBoundSurface Of(ConeSurface s)
         {
@@ -121,7 +124,7 @@ public static partial class BrepDisplayTessellator
                 var v = d.Dot(axis);
                 if (v < -1e-6) return null;
                 var radial = d - (axis * v);
-                if (double.Abs(radial.Length - (v * double.Tan(s.SemiAngleRadians))) > double.Max(AnalyticProjectionDeviationFloor, v * double.Tan(s.SemiAngleRadians) * 0.02)) return null;
+                if (double.Abs(radial.Length - (v * double.Tan(s.SemiAngleRadians))) > double.Max(AnalyticProjectionDeviationFloor, v * double.Tan(s.SemiAngleRadians) * LooseTrimFraction)) return null;
                 // The apex has no angle: the chart places it by its slant distance alone.
                 return (radial.Length <= 1e-9 ? double.NaN : double.Atan2(radial.Dot(y), radial.Dot(x)), double.Max(v, 0d));
             }, s.Evaluate, (u, _) => s.Normal(u).ToVector(), 2d * double.Pi, 0d, s.SemiAngleRadians);
@@ -149,7 +152,7 @@ public static partial class BrepDisplayTessellator
             return new(p =>
             {
                 var d = p - s.Center;
-                if (double.Abs(d.Length - radius) > double.Max(AnalyticProjectionDeviationFloor, radius * 0.02)) return null;
+                if (double.Abs(d.Length - radius) > double.Max(AnalyticProjectionDeviationFloor, radius * LooseTrimFraction)) return null;
                 var height = d.Dot(z);
                 var planar = d - (z * height);
                 if (planar.Length <= 1e-9 * radius) return null;
@@ -413,10 +416,11 @@ public static partial class BrepDisplayTessellator
             if (expected <= 0) return null;
             if (SegmentsCross(rings)) return null;
 
-            var holes = rings.Where((_, i) => i != outer).ToArray();
-            if (!EarCutTriangulator.TryTriangulate(rings[outer].Select(i => plane[i]).ToArray(),
+            var outline = RemoveCollinearSamples(rings[outer]);
+            var holes = rings.Where((_, i) => i != outer).Select(RemoveCollinearSamples).ToArray();
+            if (!EarCutTriangulator.TryTriangulate(outline.Select(i => plane[i]).ToArray(),
                     holes.Select(h => (IReadOnlyList<(double X, double Y)>)h.Select(i => plane[i]).ToArray()).ToArray(), out _, out var earIndices)) return null;
-            var map = rings[outer].Concat(holes.SelectMany(h => h)).ToArray();
+            var map = outline.Concat(holes.SelectMany(h => h)).ToArray();
             var total = 0d;
             for (var t = 0; t < earIndices.Count; t += 3)
             {
@@ -440,6 +444,25 @@ public static partial class BrepDisplayTessellator
             Relax(2);
             Legalize(AllInteriorEdges());
             return Emit(rings, aligned, isRing is null);
+        }
+
+        private List<int> RemoveCollinearSamples(List<int> ring)
+        {
+            // Remove numerical near-collinearity before ear clipping. A thin ear on a
+            // straight chart side can lift into an overlapping strip on a curved support.
+            // RestoreDroppedBoundaryVertices will put every sample back on that side.
+            var result = new List<int>(ring.Count);
+            for (var i = 0; i < ring.Count; i++)
+            {
+                var a = plane[ring[(i + ring.Count - 1) % ring.Count]];
+                var b = plane[ring[i]];
+                var c = plane[ring[(i + 1) % ring.Count]];
+                var ac = Distance(a, c);
+                var between = ((b.X - a.X) * (b.X - c.X)) + ((b.Y - a.Y) * (b.Y - c.Y)) <= 0d;
+                if (!between || double.Abs(Orient(a, b, c)) > 1e-12 * ac)
+                    result.Add(ring[i]);
+            }
+            return result.Count >= 3 ? result : ring;
         }
 
         /// <summary>

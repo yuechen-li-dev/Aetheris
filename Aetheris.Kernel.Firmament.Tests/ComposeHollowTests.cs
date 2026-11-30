@@ -23,6 +23,8 @@ public sealed class ComposeHollowTests
         // Revolved walls: Pappus over the wall meridian, computed independently (shapely, 512-segment round erosion).
         { "bottle-revolve", 22657.640 },
         { "sleeve-revolve", 18820.424 },
+        // The shell, a 1.2 mm rib across the 56 mm cavity and 10 mm tall, a standoff ring 12 mm tall.
+        { "ribbed-enclosure", RoundedRect(100, 60, 8) * 20 - RoundedRect(96, 56, 6) * 18 + 1.2 * 56 * 10 + double.Pi * (3.5 * 3.5 - 1.25 * 1.25) * 12 },
     };
 
     [Theory]
@@ -45,6 +47,10 @@ public sealed class ComposeHollowTests
     [InlineData("side-opening", "firmament-v2-hollow-opening-unsupported")]
     [InlineData("revolve-pointed-tip", "revolve-shell-apex-unsupported")]
     [InlineData("revolve-partial-turn", "firmament-v2-hollow-revolve-full-turn-required")]
+    [InlineData("interior-rib-too-tall", "hollow-interior-too-tall")]
+    [InlineData("interior-rib-outside", "hollow-interior-outside-body")]
+    [InlineData("interior-rib-open-tube", "hollow-interior-needs-closed-end")]
+    [InlineData("interior-rib-on-solid", "compose-interior-feature-needs-hollow")]
     public void HollowRefusalsNameTheirCause(string fixture, string code)
     {
         var built = FirmamentBuildAndExport.CompileSource(File.ReadAllText(Fixture("Invalid", fixture)));
@@ -117,6 +123,71 @@ public sealed class ComposeHollowTests
             new LineArcLineSegment2D((-x, y - r), (-x, -y + r)),
             new LineArcCircularArc2D((-x + r, -y + r), r, double.Pi, double.Pi / 2),
         ];
+    }
+
+    [Fact]
+    public void DraftedInteriorFeaturesNarrowFromTheCeilingAtTheirOwnDraft()
+    {
+        // The Mold fixture's part, alone and with each interior feature on its own.
+        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures/Canonical/Mold/ribbed-cover.firmament"));
+        var full = File.ReadAllText(path);
+        full = full[..full.IndexOf("\nMold ", StringComparison.Ordinal)];
+        const string rib = "    Rib stiffener { profile: web; height: 6mm; draft: 0.5deg }\n";
+        const string post = "    Standoff screw { profile: post; height: 12mm; draft: 0.5deg }\n";
+        Assert.Contains(rib, full, StringComparison.Ordinal);
+        Assert.Contains(post, full, StringComparison.Ordinal);
+        var shell = Volume(full.Replace(rib, "", StringComparison.Ordinal).Replace(post, "", StringComparison.Ordinal));
+        var withRib = Volume(full.Replace(post, "", StringComparison.Ordinal));
+        var withPost = Volume(full.Replace(rib, "", StringComparison.Ordinal));
+        var both = Volume(full);
+
+        // The ceiling is at 18 mm. Each feature has its full footprint there and erodes by tan 0.5 deg per mm below;
+        // the cavity wall it meets is 2 mm normal to the 1.5 deg outer wall, which narrows from the parting face.
+        // Each area is a product of two linear functions of z, so Simpson's rule is exact.
+        double t5 = double.Tan(0.5 * double.Pi / 180), t15 = double.Tan(1.5 * double.Pi / 180);
+        static double Simpson(Func<double, double> f, double a, double b) => (b - a) / 6 * (f(a) + 4 * f((a + b) / 2) + f(b));
+        var ribVolume = Simpson(z => (1.2 - 2 * (18 - z) * t5) * 2 * (25 - 2 / double.Cos(1.5 * double.Pi / 180) - z * t15), 12, 18);
+        var postVolume = Simpson(z => double.Pi * (double.Pow(2.4 - (18 - z) * t5, 2) - double.Pow(1.25 + (18 - z) * t5, 2)), 6, 18);
+        Assert.InRange(withRib - shell, ribVolume * (1 - 1e-4), ribVolume * (1 + 1e-4));
+        Assert.InRange(withPost - shell, postVolume * (1 - 1e-4), postVolume * (1 + 1e-4));
+        Assert.InRange(both - shell, (ribVolume + postVolume) * (1 - 1e-4), (ribVolume + postVolume) * (1 + 1e-4));
+    }
+
+    [Fact]
+    public void VerticalRibsJoinVerticalStandoffsInADraftedShell()
+    {
+        // A vertical rib meets a vertical standoff along a vertical line, so the drafted stack builds the junction.
+        static string Part(string name)
+        {
+            var text = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, $"../../../../fixtures/Canonical/Mold/{name}.firmament")));
+            return text[..text.IndexOf("\nMold ", StringComparison.Ordinal)];
+        }
+        var bare = Volume(Part("autorib-cover"));
+        var ribbed = Volume(Part("autorib-cover-ribbed"));
+        // Each rib adds its 1.2 mm strip outside the two standoff circles (r 2.4) it ends in, 1.825 mm from their
+        // centres, 6 mm tall: the strip less the circular segments inside the circles.
+        const double r = 2.4, w = 1.2, d0 = 1.825, h = 6;
+        static double F(double y) => (y * double.Sqrt(r * r - y * y) + r * r * double.Asin(y / r)) / 2;
+        var insideOne = F(w / 2) - F(-w / 2) - d0 * w;
+        double Rib(double centres) => ((centres - 2 * d0) * w - 2 * insideOne) * h;
+        var expected = Rib(50) + 2 * Rib(24);
+        Assert.InRange(ribbed - bare, expected * (1 - 1e-4), expected * (1 + 1e-4));
+
+        // A drafted rib meets the vertical standoff along a conic: still refused.
+        var drafted = FirmamentBuildAndExport.CompileSource(Part("autorib-cover-ribbed").Replace("height: 6mm; draft: 0deg", "height: 6mm; draft: 0.5deg", StringComparison.Ordinal));
+        Assert.False(drafted.IsSuccess);
+        Assert.Contains(drafted.Diagnostics, x => x.Message.Contains("compose-draft-curved-junction", StringComparison.Ordinal));
+    }
+
+    private static double Volume(string source)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
+        var enclosure = BrepMassProperties.EvaluateEnclosure(imported.Value);
+        Assert.True(enclosure.IsEnclosed && enclosure.IsOrientationConsistent, string.Join(" | ", enclosure.Diagnostics));
+        return BrepMassProperties.Evaluate(imported.Value, new(0.01d, double.Pi / 90d, 1d, MaximumSegments: 256)).AbsoluteVolume;
     }
 
     private static string Fixture(string kind, string name) =>

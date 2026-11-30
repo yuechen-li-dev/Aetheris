@@ -74,8 +74,11 @@ Model Cover {
 - An ellipse or a cubic Bézier has no exact drafted wall and is refused. So is a
   draft that closes an arc, a side or a gap in the Profile within the extrusion,
   and a draft of 45° or more.
-- A drafted Extrude cannot yet carry `Modify` features, edge finishes or
-  `<Hollow>`; each is refused with a diagnostic.
+- A sharp corner where an arc meets another curve is refused: its drafted edge
+  is not straight. Make the junction tangent or round it.
+- A drafted Extrude with `Modify` holes or slots, or `<Hollow>`, is built as
+  the drafted Compose below, and its draft drafts those too. Edge finishes on a
+  drafted Extrude are refused.
 
 A [Mold](../../firmament/mold.md) review reads these walls as exact cones and
 planes.
@@ -102,6 +105,66 @@ A Pocket always leaves a floor. Its required floor comes from
 `minimumFloorThickness`, then from an active manufacturing policy, then from a
 default, and the build fails when the floor would be thinner. Do not mix `depth`
 or a floor requirement with `end: ThroughAll`.
+
+### Drafted Compose
+
+`draft:` on a `Compose` drafts the walls of every `Base`, `Add`, `Remove`,
+`Boss` and `Pocket`; `draft:` on one operation overrides it for that operation
+(`draft: 0deg` keeps its walls vertical):
+
+```firmament
+Model DraftedBlock {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [80mm, 50mm]; radius: 6mm }
+  Profile pad = RoundedRect2 { center: [-15mm, 0mm]; size: [20mm, 20mm]; radius: 4mm }
+  Profile well = RoundedRect2 { center: [18mm, 0mm]; size: [24mm, 18mm]; radius: 3mm }
+  Compose body {
+    draft: 2deg
+    Base stock { profile: outline; from: 0mm; to: 12mm; role: Stock }
+    Boss tower { on: Top; profile: pad; height: 8mm }
+    Pocket recess { on: Top; profile: well; depth: 6mm }
+  }
+}
+```
+
+- Material operations (`Base`, `Add`, `Boss`) are their Profile at their
+  bottom and narrow upward by height × tan(draft). A `Base` takes `neutral:` to
+  move that height. Removals (`Pocket`, `Remove`) are their Profile at their
+  mouth and narrow downward, so a pocket opens toward +Z. With a positive draft
+  every wall releases along +Z.
+- Walls are exact: lines become drafted planes and arcs right cones. Where the
+  walls of two operations meet (overlapping bosses), both must be straight, so
+  that they meet along a line.
+- `Hole<Shaft>`, `Hole<Counterbore>` and `Slot` take the Compose's draft (or
+  their own `draft:`) and are cored from their entry: each is its size at its
+  mouth and narrows into the part. A counterbore's shaft is its diameter at the
+  counterbore's floor.
+- Refused, each with a diagnostic:
+  - a meeting between the walls of two operations where one wall is curved
+    and either is drafted (`compose-draft-curved-junction`): they meet along a
+    conic. Two vertical walls (`draft: 0deg`) meet along a vertical line
+    whatever their shapes, so a vertical rib joins a vertical standoff;
+  - walls that meet or part within the height of a slab, such as a pocket that
+    reaches the outer wall as both tilt (`compose-draft-walls-cross`);
+  - a Boss wider than the drafted top it stands on (`compose-draft-overhang`);
+  - countersinks, holes on side faces or construction planes, and edge
+    finishes on a drafted Compose (`compose-draft-unsupported`).
+
+A drafted `Compose<Hollow>` (and `Extrude<Hollow>`) keeps every inner wall
+parallel to its outer wall and exactly `wallThickness` from it: each Profile
+moves inward by wallThickness ÷ cos(draft) and keeps its draft, and each
+closed end moves in by wallThickness. A Boss on the closed top is hollow too,
+its cavity rising from the body's. A Pocket in the closed top dents the shell:
+the wall under it follows the pocket, `wallThickness` below its floor and
+around its sides. A sharp inside corner of a Profile stays sharp, and the wall
+there is thicker. Use a negative draft for a part that opens at the top (a
+tray), so that it widens toward its opening.
+
+A drafted hollow is refused when a Pocket is too deep to leave a wall under it
+(`hollow-pocket-too-deep`), when the wall around a Pocket or Boss would leave
+the body's cavity or meet another's (`hollow-feature-too-close`), or when it
+has operations other than one `Base` with Bosses and Pockets on its top, and
+interior Ribs and Standoffs.
 
 ### Hollow bodies
 
@@ -136,6 +199,56 @@ Model EnclosureLid {
 
 For bodies of revolution, see
 [`Revolve<Hollow>`](../../firmament/revolve.md#hollow-revolutions).
+
+#### Interior ribs and standoffs
+
+A `Rib` or `Standoff` inside a `Compose<Hollow>` grows from the cavity's closed
+end into the cavity: down from the ceiling of a body open at the bottom, up
+from the floor of one open at the top. Its Profile is its footprint, and
+`height` how far it reaches into the cavity.
+
+```firmament
+Model RibbedEnclosure {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 58mm] }
+  Circle2 bossOuter { center: [30mm, 15mm]; radius: 3.5mm }
+  Circle2 bossCore { center: [30mm, 15mm]; radius: 1.25mm }
+  Profile post {
+    Loop Outer { bossOuter |> TraceLoop }
+    Loop Core { bossCore |> TraceLoop }
+  }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Bottom]
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: web; height: 10mm }
+    Standoff screw { profile: post; height: 12mm }
+  }
+}
+```
+
+- A footprint that runs into a wall joins it: the rib above spans the cavity
+  wall to wall. A footprint that stays clear of the walls stands free.
+- An inner loop of the footprint stays open: the standoff's core is part of the
+  cavity, for a screw or an insert.
+- `draft:` defaults to the Compose's. A drafted feature has its full footprint
+  at the closed end and narrows toward the opening, so the core that forms it
+  releases toward the opening. Give ribs and standoffs their own, usually
+  smaller, draft (`draft: 0.5deg`).
+- The cavity's walls are not moved around a rib or standoff, so the material
+  where one meets a wall or the closed end is thicker than the wall.
+- A [Mold](../../firmament/mold.md#what-is-checked) review holds ribs and
+  standoffs to the rib and boss rules: a rib at most 0.6 of the wall at its
+  root and three walls tall, a standoff wall at most 0.6 of the wall (0.5 in
+  semi-crystalline resins).
+
+The build refuses an interior feature outside the body's outline
+(`hollow-interior-outside-body`), one as tall as the cavity is deep
+(`hollow-interior-too-tall`), interior features in a body open at both ends
+(`hollow-interior-needs-closed-end`), and a `Rib` or `Standoff` in a solid
+Compose (`compose-interior-feature-needs-hollow`; on a solid, use
+`Rib<Rectangular>` in a `Modify` block).
 
 The build refuses a section narrower than twice the wall
 (`hollow-wall-offset-collapse`, naming the band and loop), a Profile with

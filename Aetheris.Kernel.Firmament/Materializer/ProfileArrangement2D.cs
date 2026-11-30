@@ -104,12 +104,16 @@ public static class ProfileArrangementBuilder
             new ArrangementSourceCurve2D(
                 $"compose:{operation.Name}.{operation.ProfileReference}.{loop.Name}.{segment.Name}", operation.Name,
                 operation.Intent, operation.ProfileReference, loop.Name, segment.Name, segment.Geometry, segment.Provenance)))).ToArray();
-        var positive = active.Where(x => x.Intent is PrismaticProfileIntent.Base or PrismaticProfileIntent.Add)
+        // Removals win over additions, except a hollow body's interior features: material grown into its cavity
+        // after the cavity is removed (a standoff's core hole, an inner loop of its footprint, stays open).
+        var positive = active.Where(x => x.Intent is PrismaticProfileIntent.Base or PrismaticProfileIntent.Add && !HollowInterior.IsInterior(x))
             .Select(x => profiles[x.ProfileReference]).ToArray();
         var negative = active.Where(x => x.Intent == PrismaticProfileIntent.Remove)
             .Select(x => profiles[x.ProfileReference]).ToArray();
+        var interior = active.Where(HollowInterior.IsInterior).Select(x => profiles[x.ProfileReference]).ToArray();
         return Build(frame, sources, p => positive.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside)
-            && !negative.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside), context, rejectAmbiguousTangencies: true, allowMultipleRegions: true);
+            && !negative.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside)
+            || interior.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside), context, rejectAmbiguousTangencies: true, allowMultipleRegions: true);
     }
 
     /// <summary>Exact region subtraction used only to derive horizontal section transitions.</summary>

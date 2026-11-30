@@ -1,0 +1,12 @@
+// The rib's footprint lies outside the body's outline: an interior feature stays inside the part.
+Model StrayRib {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile stray = Rect2 { center: [70mm, 0mm]; size: [1.2mm, 20mm] }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Bottom]
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: stray; height: 6mm }
+  }
+}

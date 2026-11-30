@@ -1,0 +1,12 @@
+// A tube open at both ends has no floor or ceiling for the rib to grow from, so it is refused.
+Model TubeRib {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+  Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 58mm] }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Top, Bottom]
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Rib stiffener { profile: web; height: 6mm }
+  }
+}

@@ -1,3 +1,5 @@
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Assembly;
 
@@ -6,6 +8,84 @@ namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 [Trait("Suite", "Assembly")]
 public sealed class AssemblyM2InteropTests
 {
+    [Theory]
+    [InlineData("cone-tip-on-a-ball-aslant", -0.3d, 6d, 5d, 8d, true)]
+    [InlineData("wide-cone-tip-on-a-block-aslant", 0.3d, 3d, 3d, 3d, false)]
+    public void FixedMateConeTipContactSurvivesAp242RoundTrip(string fixture, double axisY, double axisZ,
+        double radius, double height, bool sphericalHost)
+    {
+        const double tolerance = 1e-8;
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath($"fixtures/Regression/Assembly/{fixture}.firmament");
+        var compiled = new AssemblyM1Pipeline().CompileFile(path);
+        Assert.True(compiled.IsSuccess, string.Join(" | ", compiled.Diagnostics.Select(d => d.Message)));
+        var contact = Assert.Single(compiled.Ir!.Mates, mate => mate.InterfaceStableId == "interface:ApexContact");
+        Assert.Equal("SeatCone", contact.Name);
+        var exported = AssemblyIrAp242Exporter.Export(compiled);
+        Assert.True(exported.IsSuccess, string.Join(" | ", exported.Diagnostics.Select(d => d.Message)));
+        Assert.DoesNotContain("=PCURVE(", exported.Value, StringComparison.Ordinal);
+
+        var imported = Step242AssemblyImporter.Import(exported.Value);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(2, imported.Value.Occurrences.Count);
+        var (cone, conePose) = Part("LeaningCone");
+        var (host, hostPose) = Part("Host");
+
+        var coneFaces = cone.Topology.Faces.Select(face =>
+        {
+            Assert.True(cone.TryGetFaceSurfaceGeometry(face.Id, out var geometry));
+            return geometry!;
+        }).ToArray();
+        var conical = Assert.Single(coneFaces, surface => surface.Cone.HasValue).Cone!.Value;
+        var basePlane = Assert.Single(coneFaces, surface => surface.Plane.HasValue).Plane!.Value;
+        var axis = conePose.Apply(conical.Axis).ToVector();
+        var expectedAxis = Direction3D.Create(new Vector3D(1d, axisY, axisZ)).ToVector();
+        var apex = conePose.Apply(conical.Apex);
+        var baseCenter = conePose.Apply(basePlane.Origin);
+        Assert.InRange((axis - expectedAxis).Length, 0d, tolerance);
+        Assert.InRange((apex - Point3D.Origin).Length, 0d, tolerance);
+        Assert.Contains(cone.Topology.Vertices, vertex => cone.TryGetVertexPoint(vertex.Id, out var localPoint)
+            && (conePose.Apply(localPoint) - apex).Length <= tolerance);
+        Assert.InRange((baseCenter - apex - axis * height).Length, 0d, tolerance);
+        var rim = Assert.Single(cone.Topology.Edges, edge =>
+            cone.TryGetEdgeCurveGeometry(edge.Id, out var curve) && curve?.Circle3 is not null);
+        Assert.True(cone.TryGetEdgeCurveGeometry(rim.Id, out var rimGeometry));
+        Assert.Equal(radius, rimGeometry!.Circle3!.Value.Radius, 8);
+
+        if (sphericalHost)
+        {
+            var face = Assert.Single(host.Topology.Faces);
+            Assert.True(host.TryGetFaceSurfaceGeometry(face.Id, out var geometry));
+            var sphere = geometry!.Sphere!.Value;
+            var northPole = hostPose.Apply(sphere.Center) + new Vector3D(0d, 0d, sphere.Radius);
+            Assert.InRange((northPole - apex).Length, 0d, tolerance);
+        }
+        else
+        {
+            var vertices = host.Topology.Vertices.Select(vertex =>
+            {
+                Assert.True(host.TryGetVertexPoint(vertex.Id, out var localPoint));
+                return hostPose.Apply(localPoint);
+            }).ToArray();
+            var topCenter = new Point3D((vertices.Min(p => p.X) + vertices.Max(p => p.X)) / 2d,
+                (vertices.Min(p => p.Y) + vertices.Max(p => p.Y)) / 2d, vertices.Max(p => p.Z));
+            Assert.InRange((topCenter - apex).Length, 0d, tolerance);
+        }
+
+        // A cone is the convex hull of its tip and base disk. The whole base
+        // clears the host's tangent plane, so the only shared point is the tip.
+        Assert.True(baseCenter.Z - radius * double.Hypot(axis.X, axis.Y) > tolerance);
+
+        (BrepBody Body, Transform3D Pose) Part(string name)
+        {
+            var occurrence = Assert.Single(imported.Value.Occurrences, item => item.Name == name);
+            var definition = Assert.Single(imported.Value.Definitions, item => item.StableId == occurrence.DefinitionStableId);
+            var body = Assert.IsType<BrepBody>(definition.Geometry);
+            Assert.Single(body.Topology.Bodies);
+            Assert.Single(body.Topology.Shells);
+            return (body, Transform3D.FromRowMajor(occurrence.LocalTransform));
+        }
+    }
+
     [Fact]
     public void FirmasmProfile_LegacyOcctFixtureMigratesThroughOrdinaryParserWithExplicitAuthority()
     {

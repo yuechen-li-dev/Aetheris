@@ -27,6 +27,10 @@ public static class BrepPcurveRecovery
     /// measured gap becomes its qualification tolerance, and nothing is repaired.</param>
     public static BrepPcurveRecoveryResult Populate(TopologyModel topology, BrepGeometryStore geometry, BrepBindingModel bindings,
         double tolerance = 1e-5, int sampleCount = 129, double? sourceTolerance = null)
+        => Populate(topology, geometry, bindings, tolerance, sampleCount, sourceTolerance, preferExactNativeTrims: sourceTolerance is null);
+
+    internal static BrepPcurveRecoveryResult Populate(TopologyModel topology, BrepGeometryStore geometry, BrepBindingModel bindings,
+        double tolerance, int sampleCount, double? sourceTolerance, bool preferExactNativeTrims)
     {
         var diagnostics = new List<BrepPcurveRecoveryDiagnostic>();
         var count = 0;
@@ -55,12 +59,12 @@ public static class BrepPcurveRecovery
                 var tolerant = false;
                 try
                 {
-                    built = Build(surface, curve, interval, qualificationTolerance, sampleCount);
+                    built = Build(surface, curve, interval, qualificationTolerance, sampleCount, preferExactNativeTrims);
                     // Measure, record, don't repair: the gap is the source's, within what it declared.
                     if (built.Pcurve is null && sourceTolerance is { } cap && cap > qualificationTolerance
                         && double.IsFinite(built.MaximumResidual) && built.MaximumResidual <= cap)
                     {
-                        var retry = Build(surface, curve, interval, cap, sampleCount);
+                        var retry = Build(surface, curve, interval, cap, sampleCount, preferExactNativeTrims);
                         // A looser fit must still be a trace on the surface: on a B-spline support it may not
                         // wander outside the parameter domain.
                         if (retry.Pcurve is not null && WithinDomain(surface, retry.Pcurve)) { built = retry; tolerant = true; qualificationTolerance = cap; }
@@ -156,9 +160,10 @@ public static class BrepPcurveRecovery
     }
 
     private static (PcurveGeometry? Pcurve, double MaximumResidual, string? Diagnostic) Build(
-        SurfaceGeometry surface, CurveGeometry curve, ParameterInterval interval, double tolerance, int samples)
+        SurfaceGeometry surface, CurveGeometry curve, ParameterInterval interval, double tolerance, int samples,
+        bool preferExactNativeTrims = false)
     {
-        if (TryBuildIsoParametricPcurve(surface, curve, interval) is { } exact)
+        if (TryBuildIsoParametricPcurve(surface, curve, interval, preferExactNativeTrims) is { } exact)
             return (exact, 0d, null);
         if (surface.Plane is { } plane)
         {
@@ -442,7 +447,7 @@ public static class BrepPcurveRecovery
     // Geometry identities, rather than the import tolerance, establish this case.
     // Populate still independently validates the lifted curve over its full span.
     internal static PcurveGeometry? TryBuildIsoParametricPcurve(
-        SurfaceGeometry surface, CurveGeometry curve, ParameterInterval interval)
+        SurfaceGeometry surface, CurveGeometry curve, ParameterInterval interval, bool preferExactNativeTrims = true)
     {
         const double angularRoundoff = 1e-12d;
         var span = interval.End - interval.Start;
@@ -467,6 +472,62 @@ public static class BrepPcurveRecovery
                 var start = CylinderUv(cylinder, ring.Evaluate(interval.Start));
                 return PcurveGeometry.Line(interval, start,
                     new(start.U + span * double.CopySign(1d, ring.Normal.ToVector().Dot(axis)), start.V));
+            }
+        }
+        if (preferExactNativeTrims && surface.Cone is { } cone)
+        {
+            var axis = cone.Axis.ToVector();
+            var reference = cone.ReferenceAxis.ToVector();
+            var x = Direction3D.Create(reference - axis * reference.Dot(axis)).ToVector();
+            var y = axis.Cross(x);
+            double Azimuth(Point3D point)
+            {
+                var radial = point - cone.Apex;
+                return double.Atan2(radial.Dot(y), radial.Dot(x));
+            }
+            if (curve.Line3 is { } generator)
+            {
+                var a = generator.Evaluate(interval.Start);
+                var b = generator.Evaluate(interval.End);
+                var aStation = cone.AxialParameterFromPoint(a);
+                var bStation = cone.AxialParameterFromPoint(b);
+                var angle = Azimuth(aStation >= bStation ? a : b);
+                var epsilon = 1e-12d * double.Max(1d, double.Max((a - cone.Apex).Length, (b - cone.Apex).Length));
+                // The surface at fixed U is affine in V. Agreement at both
+                // endpoints proves the entire straight generator, even at the apex.
+                if (double.Min(aStation, bStation) >= -epsilon
+                    && (cone.Evaluate(angle, aStation) - a).Length <= epsilon
+                    && (cone.Evaluate(angle, bStation) - b).Length <= epsilon)
+                    return PcurveGeometry.Line(interval, new(angle, aStation), new(angle, bStation));
+            }
+            if (curve.Circle3 is { } ring && ring.Normal.ToVector().Cross(axis).Length <= angularRoundoff)
+            {
+                var offset = ring.Center - cone.Apex;
+                var station = offset.Dot(axis);
+                var epsilon = 1e-12d * double.Max(1d, double.Max(station, ring.Radius));
+                if (station > 0d && (offset - axis * station).Length <= epsilon
+                    && double.Abs(ring.Radius - station * double.Tan(cone.SemiAngleRadians)) <= epsilon)
+                {
+                    var start = new SurfaceParameterPoint(Azimuth(ring.Evaluate(interval.Start)), station);
+                    return PcurveGeometry.Line(interval, start,
+                        new(start.U + span * double.CopySign(1d, ring.Normal.ToVector().Dot(axis)), station));
+                }
+            }
+        }
+        if (preferExactNativeTrims && surface.Sphere is { } sphere && curve.Circle3 is { } latitude)
+        {
+            var axis = sphere.Axis.ToVector();
+            var normal = latitude.Normal.ToVector();
+            var offset = latitude.Center - sphere.Center;
+            var height = offset.Dot(axis);
+            var epsilon = 1e-12d * double.Max(1d, sphere.Radius);
+            if (normal.Cross(axis).Length <= angularRoundoff && (offset - axis * height).Length <= epsilon
+                && double.Abs(double.Hypot(height, latitude.Radius) - sphere.Radius) <= epsilon)
+            {
+                var elevation = double.Atan2(height, latitude.Radius);
+                var start = SphereUv(sphere, latitude.Evaluate(interval.Start)) with { V = elevation };
+                return PcurveGeometry.Line(interval, start,
+                    new(start.U + span * double.CopySign(1d, normal.Dot(axis)), elevation));
             }
         }
         if (surface.Torus is { } torus && torus.MajorRadius > torus.MinorRadius && curve.Circle3 is { } circle)

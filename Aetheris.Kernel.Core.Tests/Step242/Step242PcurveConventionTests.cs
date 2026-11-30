@@ -95,6 +95,7 @@ public sealed class Step242PcurveConventionTests
     {
         var exported = Step242Exporter.ExportBody(Import(WithPcurves(ExactDiskCircle, AxialPerSlant)));
         Assert.True(exported.IsSuccess, string.Join("\n", exported.Diagnostics.Select(d => d.Message)));
+        Assert.Contains("=PCURVE(", exported.Value, StringComparison.Ordinal);
         // The circle's pcurve on the cone is the line v = 0 in STEP's terms, not v = 1 (the apex distance).
         var points = Regex.Matches(exported.Value, @"CARTESIAN_POINT\((?:'[^']*'|\$),\(([^,()]+),([^,()]+)\)\)")
             .Select(m => double.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture)).ToArray();

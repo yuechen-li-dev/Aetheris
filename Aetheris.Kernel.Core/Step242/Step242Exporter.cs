@@ -136,10 +136,14 @@ public static class Step242Exporter
             && (body.PcurveRecoveryReport is { IsSuccess: false }
                 || body.Bindings.PcurveBindings.Any() && !BrepPcurveValidator.Validate(body,
                     options.ImportedRecoveryToleranceMillimetres ?? 1e-6).IsValid);
-        var pcurveContextId = options.EmitQualifiedPcurves && !omitUnqualifiedPcurves && body.Bindings.PcurveBindings.Any(binding =>
+        var emitPcurves = options.EmitQualifiedPcurves && !omitUnqualifiedPcurves && body.Bindings.PcurveBindings.Any(binding =>
             binding.Qualification?.Origin != PcurveBindingOrigin.DerivedAnalytic
             && (body.PcurveRecoveryReport is not { IsSuccess: false }
-            || binding.SourceStepPcurveEntityId is not null))
+            || binding.SourceStepPcurveEntityId is not null));
+        if (emitPcurves && (options.IsAuthoredAssemblyDefinition
+            || body is { SourceStepTextHash: null, FaceOrientationReport: null, ImportQualification: null }))
+            emitPcurves = !Step242AnalyticPcurveElision.CanOmit(body);
+        var pcurveContextId = emitPcurves
             ? writer.AddEntity("REPRESENTATION_CONTEXT", Step242TextWriter.String("2D"), Step242TextWriter.String("parameter space"))
             : null;
 

@@ -1,0 +1,32 @@
+Template<radius: Length> Struct Ball {
+  Sphere Body { radius: radius }
+  expose {
+    // The seat is at the north pole, with Z along the specified [1, -0.3, 6] bearing.
+    Semantic Seat {
+      DatumFrame Frame = [0mm, 0mm, radius]
+        x [0.986393923832144, 0, -0.16439898730535732]
+        y [0.008098264849205268, 0.9987859980686498, 0.0485895890952316]
+        z [0.16419940661725654, -0.04925982198517696, 0.9851964397035393];
+    }
+  }
+}
+
+Template<radius: Length, height: Length> Struct PointedCone {
+  Cone Body { bottomRadius: radius; topRadius: 0mm; height: height }
+  expose {
+    Semantic Apex { DatumFrame Frame = [0mm, 0mm, height] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; }
+  }
+}
+
+Interface<Fixed> ApexContact { }
+
+Assembly ConeOnBall {
+  <Assembly ConeOnBall>
+    <Part Host = Ball<radius: 2mm>>
+      Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, -2mm]; }
+    </Part>
+    <Part LeaningCone = PointedCone<radius: 5mm, height: 8mm>></Part>
+  </Assembly>
+  anchor: ConeOnBall;
+  Mate SeatCone: ApexContact { A: ConeOnBall.Host.Seat; B: ConeOnBall.LeaningCone.Apex; }
+}

@@ -144,9 +144,16 @@ public static class AssemblyIrAp242Exporter
         if (!compilation.IsSuccess || compilation.Ir is null || compilation.Geometry is null)
             return Failure("AssemblyIR must be successfully materialized before AP242 product-structure export.");
         var ir = compilation.Ir;
-        var artifactByIdentity = compilation.Geometry.Artifact.Definitions.ToDictionary(item => item.DefinitionIdentity, item => item.StableId, StringComparer.Ordinal);
+        var artifactByIdentity = compilation.Geometry.Artifact.Definitions.ToDictionary(item => item.DefinitionIdentity, StringComparer.Ordinal);
         var definitions = compilation.Geometry.DefinitionBodies.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-            .Select(pair => new Step242AssemblyDefinition(artifactByIdentity[pair.Key], pair.Key, pair.Value))
+            .Select(pair =>
+            {
+                var artifact = artifactByIdentity[pair.Key];
+                return new Step242AssemblyDefinition(artifact.StableId, pair.Key, pair.Value)
+                {
+                    IsAuthoredPart = artifact.Provenance.Any(item => item.Stage == "Firmament-definition")
+                };
+            })
             .Concat((ir.AssemblyDefinitions ?? []).Select(definition => new Step242AssemblyDefinition(definition.StableId, definition.DefinitionIdentity, null)))
             .OrderBy(definition => definition.StableId, StringComparer.Ordinal).ToArray();
         var byId = ir.Instances.ToDictionary(item => item.StableId, StringComparer.Ordinal);
@@ -183,7 +190,7 @@ public static class AssemblyIrAp242Exporter
                 local = (Transform3D.FromRowMajor(world.Matrix) * parent.Inverse()).ToRowMajor();
             }
             return new Step242AssemblyOccurrence(instance.StableId, instance.Path.Segments.Last(), instance.ParentStableId,
-                instance.Kind == AssemblyInstanceKind.Part ? artifactByIdentity[instance.DefinitionIdentity]
+                instance.Kind == AssemblyInstanceKind.Part ? artifactByIdentity[instance.DefinitionIdentity].StableId
                     : instance.IsEncapsulatedDefinition ? assemblyDefinitionByIdentity[instance.DefinitionIdentity] : null, local);
         }).ToArray();
         var notes = (ir.Annotations?.Notes ?? []).Select(note => new Step242AssemblyNote(

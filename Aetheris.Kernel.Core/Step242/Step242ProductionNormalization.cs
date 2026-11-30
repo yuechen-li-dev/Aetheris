@@ -48,7 +48,8 @@ public static class Step242ProductionNormalization
         var body = new BrepBody(source.Topology, geometry, bindings, points, source.SafeBooleanComposition,
             source.ShellRepresentation, source.FaceOrientationReport);
         var tolerance = source.ImportQualification?.PcurveToleranceMillimetres ?? 1e-3d;
-        body.PcurveRecoveryReport = BrepPcurveRecovery.Populate(body.Topology, geometry, bindings, tolerance);
+        body.PcurveRecoveryReport = BrepPcurveRecovery.Populate(body.Topology, geometry, bindings, tolerance,
+            sampleCount: 129, sourceTolerance: null, preferExactNativeTrims: false);
         var evidence = BrepPcurveValidator.Validate(body, tolerance, requireEveryCoedge: true);
         // Qualification of optional reconstructed UV data does not establish or
         // invalidate the normalized 3D boundary. Strict export omits a failed set.

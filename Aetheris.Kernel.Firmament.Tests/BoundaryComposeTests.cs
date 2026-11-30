@@ -198,6 +198,7 @@ public sealed class BoundaryComposeTests
         Assert.True(forward.IsSuccess, string.Join(" | ", forward.Diagnostics.Select(d => d.Message)));
         Assert.True(reverse.IsSuccess, string.Join(" | ", reverse.Diagnostics.Select(d => d.Message)));
         Assert.Equal(forward.Value.StepText, reverse.Value.StepText);
+        Assert.DoesNotContain("=PCURVE(", forward.Value.StepText, StringComparison.Ordinal);
 
         var body = Assert.IsType<BrepBody>(forward.Value.RuntimeBody);
         var supports = body.Topology.Faces.Select(face =>

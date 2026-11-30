@@ -75,6 +75,10 @@ public sealed class Step242ExportOptions
     /// <summary>Emit qualified coedge pcurves; false leaves STEP trim binding to the importer.</summary>
     public bool EmitQualifiedPcurves { get; init; } = true;
 
+    // Assembly definitions authored in Firmament pass through an internal
+    // STEP reimport before they are exported as part of the product graph.
+    internal bool IsAuthoredAssemblyDefinition { get; init; }
+
     public static Step242ExportOptions FromSourceMetadata(Step242SourceMetadata metadata,
         BrepExportPreflightPolicy preflightPolicy = BrepExportPreflightPolicy.LegacyRoute)
         => FromSourceMetadata(metadata, preflightPolicy, null);

@@ -11,7 +11,10 @@ using Aetheris.Kernel.Core.Results;
 
 namespace Aetheris.Kernel.Core.Step242;
 
-public sealed record Step242AssemblyDefinition(string StableId, string Name, BrepBody? Body);
+public sealed record Step242AssemblyDefinition(string StableId, string Name, BrepBody? Body)
+{
+    internal bool IsAuthoredPart { get; init; }
+}
 
 public sealed record Step242AssemblyOccurrence(
     string StableId,
@@ -72,7 +75,8 @@ public static class Step242AssemblyExporter
             {
                 ProductId = definition.StableId,
                 ProductName = definition.Name,
-                ProductDescription = "Aetheris shared assembly definition"
+                ProductDescription = "Aetheris shared assembly definition",
+                IsAuthoredAssemblyDefinition = definition.IsAuthoredPart
             });
             if (!exported.IsSuccess) return KernelResult<string>.Failure(exported.Diagnostics);
             var block = DataEntities(exported.Value);

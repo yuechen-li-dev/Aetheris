@@ -1,0 +1,32 @@
+Template<height: Length> Struct Block {
+  Box Body { size: [20mm, 20mm, height] }
+  expose {
+    // The seat is at the middle of the top face, with Z along [1, 0.3, 3].
+    Semantic Seat {
+      DatumFrame Frame = [0mm, 0mm, height]
+        x [0.9486832980505138, 0, -0.31622776601683794]
+        y [-0.029865904469013316, 0.9955301489671106, -0.08959771340703994]
+        z [0.3148142750102793, 0.09444428250308379, 0.9444428250308379];
+    }
+  }
+}
+
+Template<radius: Length, height: Length> Struct PointedCone {
+  Cone Body { bottomRadius: radius; topRadius: 0mm; height: height }
+  expose {
+    Semantic Apex { DatumFrame Frame = [0mm, 0mm, height] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; }
+  }
+}
+
+Interface<Fixed> ApexContact { }
+
+Assembly WideConeOnBlock {
+  <Assembly WideConeOnBlock>
+    <Part Host = Block<height: 4mm>>
+      Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, -4mm]; }
+    </Part>
+    <Part LeaningCone = PointedCone<radius: 3mm, height: 3mm>></Part>
+  </Assembly>
+  anchor: WideConeOnBlock;
+  Mate SeatCone: ApexContact { A: WideConeOnBlock.Host.Seat; B: WideConeOnBlock.LeaningCone.Apex; }
+}

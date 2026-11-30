@@ -27,9 +27,15 @@ internal static partial class BoundaryComposePlanner
         var stationA = delta.Dot(a);
         var stationB = -delta.Dot(b);
         var center = first.Origin + a * stationA;
+        var secondCenter = second.Origin + b * stationB;
         var radius = first.Radius;
+        var separation = (secondCenter - center).Length;
+        if (inside && radius == second.Radius && double.Abs(a.Dot(b)) <= 1e-12
+            && separation >= radius && separation < 2d * radius - LinearTolerance)
+            return PlanGrazingCylinders(name, trim, first, second, wallA, wallB,
+                center, secondCenter, stationA, stationB, separation);
         if (radius != second.Radius || double.Abs(a.Dot(b)) > 1e-12
-            || (center - (second.Origin + b * stationB)).Length > LinearTolerance || !EndsClear(first, stationA) || !EndsClear(second, stationB))
+            || separation > LinearTolerance || !EndsClear(first, stationA) || !EndsClear(second, stationB))
             return PlanTangentCylinders(name, faces, trim, firstName, first, wallA, secondName, second, wallB, inside);
 
         var normal = Direction3D.Create(a.Cross(b)).ToVector();

@@ -295,13 +295,19 @@ and exports it to STEP AP242.
   their shared vertices. Unequal radii on offset perpendicular axes also work
   when the cylinders share a crown. The four intersection branches meet at
   that crown. STEP stores these branches as bounded cubic trims on analytic
-  cylinders. The cylinder ends must clear the crossing.
+  cylinders. `AllOf` also admits equal-radius perpendicular cylinders that
+  overlap with their axes at least one radius apart. The
+  [grazing intersection](../../../fixtures/Canonical/BoundaryCompose/grazing-cylinders.firmament)
+  keeps one patch of each analytic cylinder with four fitted trim branches.
+  The cylinder ends must clear the crossing.
 
 ### Select a region from two Concept volumes
 
 Use `region` on `Compose` to derive the shared trim and decide which wall and
 cap regions form the body. `AllOf(A, B)` retains the volume shared by both
 guides. `AnyOf(A, B)` retains the volume covered by either or both guides.
+`Except(Stock, Tool)` retains stock outside the cutter for the supported
+spherical dish construction.
 
 ```firmament
 Compose Body { region: AnyOf(Layout.Main, Layout.Branch) }
@@ -313,11 +319,37 @@ use the same two construction cylinders. The compiler derives their shared
 junction, assigns each retained face its boundary and builds one oriented shell.
 The same selector works for two intersecting Concept spheres.
 
-A region takes two distinct guides of the same supported kind and uses the
-same geometric limits as face-based Compose. Mixed guide kinds, nested
-selectors, and a block with both `region` and explicit `Face` declarations are
-rejected. Use `Circle3` or `CurveSet3` with explicit `Face` declarations to
-name the trim and control the retained faces yourself.
+The [ice-cream cone](../../../fixtures/Canonical/BoundaryCompose/ice-cream-cone.firmament)
+uses `AnyOf` with a Concept sphere and cone. The cone guide takes an `axis`,
+a positive base `radius`, and increasing `from` and `to` stations for the
+apex and base. The sphere must be centered on the axis beyond the base and
+tangent to the cone along its base rim. The result has a cone wall and a
+spherical cap sharing that rim.
+
+- [Ball in a band](../../../fixtures/Canonical/BoundaryCompose/ball-in-band.firmament)
+  uses `AnyOf` with a sphere and a coaxial cylinder at least as wide. The
+  cylinder's ends cut the sphere on opposite sides of its center. The exposed
+  sphere caps share circular boundaries with the annular cylinder ends.
+- [Torus in a drum](../../../fixtures/Canonical/BoundaryCompose/torus-in-drum.firmament)
+  uses `AnyOf` with a ring torus and a coaxial cylinder that contains the full
+  outer diameter. The cylinder ends cut the tube on opposite sides of the
+  torus center. A construction `Torus` takes an `axis`, `majorRadius`, and
+  `minorRadius` and is centered on the axis origin.
+- [Cube midsphere](../../../fixtures/Canonical/BoundaryCompose/midsphere-common.firmament)
+  uses `AllOf` with a cube and a concentric sphere tangent to the cube's edge
+  midpoints. Six planar disks share quarter-circle trims with eight spherical
+  patches. Each edge midpoint is a vertex shared by four faces.
+- [Knife-edge dish](../../../fixtures/Canonical/BoundaryCompose/knife-edge-dish.firmament)
+  uses `Except(Cylinder, Sphere)`. The cutter has the cylinder's radius and
+  is centered on its `to` end. Stock must extend below the bottom of the
+  dish. The cylinder wall and reversed hemisphere share the upper rim.
+
+Region selectors take two distinct guides. Sphere pairs and cylinder pairs
+use the same geometric limits as face-based Compose where explicit trims
+are available. Other mixed pairs, nested selectors, and a block with both
+`region` and explicit `Face` declarations are rejected.
+Use `Circle3` or `CurveSet3` with explicit `Face` declarations to name a
+supported trim and control the retained faces yourself.
 
 ### Spherical pocket shortcut
 

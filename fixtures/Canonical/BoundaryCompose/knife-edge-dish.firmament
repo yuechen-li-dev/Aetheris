@@ -1,0 +1,9 @@
+Model KnifeEdgeDish {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Stock { axis: Vertical; radius: 5mm; from: 0mm; to: 10mm }
+    Sphere Dish { center: [0mm, 0mm, 10mm]; radius: 5mm }
+  }
+  Compose Body { region: Except(Layout.Stock, Layout.Dish) }
+}

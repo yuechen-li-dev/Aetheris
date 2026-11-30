@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Materializer;
 
@@ -107,7 +108,10 @@ public static partial class FirmamentV2Parser
         var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
         var axes = new Dictionary<string, (Point3D Origin, Direction3D Direction)>(StringComparer.Ordinal);
         var cylinders = new Dictionary<string, BoundaryCylinder>(StringComparer.Ordinal);
-        var cylinderGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, FirmamentV2SourceSpan Span)>();
+        var cones = new Dictionary<string, BoundaryCone>(StringComparer.Ordinal);
+        var tori = new Dictionary<string, BoundaryTorus>(StringComparer.Ordinal);
+        var axialGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, bool IsCone, FirmamentV2SourceSpan Span)>();
+        var torusGuides = new List<(string Key, string Layout, string Axis, double MajorRadius, double MinorRadius, FirmamentV2SourceSpan Span)>();
         var rims = new List<(string Name, string Layout, string First, string Second, bool CurveSet, FirmamentV2SourceSpan Span)>();
         var layoutNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var layout in modelMembers.Where(member => member != compose))
@@ -160,14 +164,28 @@ public static partial class FirmamentV2Parser
                         else axes.Add(key, (anchor, direction));
                         break;
                     case "Cylinder":
+                    case "Cone":
                         var axis = fields.Reference("Axis");
-                        var bore = fields.Number("Radius", "mm");
+                        var guideRadius = fields.Number("Radius", "mm");
                         var from = fields.Number("From", "mm");
                         var to = fields.Number("To", "mm");
-                        if (axis is not null && double.IsFinite(bore) && bore > BoundaryComposePlanner.LinearTolerance
-                            && (double.IsNaN(from) && double.IsNaN(to) || double.IsFinite(to - from) && to - from > BoundaryComposePlanner.LinearTolerance))
-                            cylinderGuides.Add((key, layoutName.Text, axis, bore, from, to, guide.Span));
+                        var isCone = guide.Type.Name.Text == "Cone";
+                        var hasSpan = double.IsFinite(to - from) && to - from > BoundaryComposePlanner.LinearTolerance;
+                        if (axis is not null && double.IsFinite(guideRadius) && guideRadius > BoundaryComposePlanner.LinearTolerance
+                            && (hasSpan || !isCone && double.IsNaN(from) && double.IsNaN(to)))
+                            axialGuides.Add((key, layoutName.Text, axis, guideRadius, from, to, isCone, guide.Span));
+                        else if (isCone)
+                            Error("cone-invalid", "Give the cone an axis, positive base radius and increasing from (apex) and to (base) stations.", guide.Span);
                         else Error("cylinder-invalid", "Give the cylinder an axis and positive radius. A finite cylinder also needs increasing from and to stations.", guide.Span);
+                        break;
+                    case "Torus":
+                        var torusAxis = fields.Reference("Axis");
+                        var major = fields.Number("MajorRadius", "mm");
+                        var minor = fields.Number("MinorRadius", "mm");
+                        if (torusAxis is not null && double.IsFinite(major + minor)
+                            && minor > BoundaryComposePlanner.LinearTolerance && major - minor > BoundaryComposePlanner.LinearTolerance)
+                            torusGuides.Add((key, layoutName.Text, torusAxis, major, minor, guide.Span));
+                        else Error("torus-invalid", "Give the ring torus an axis and radii satisfying majorRadius > minorRadius > 0.", guide.Span);
                         break;
                     case "Circle3":
                     case "CurveSet3":
@@ -177,17 +195,30 @@ public static partial class FirmamentV2Parser
                         else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive the shared trim.", guide.Span);
                         break;
                     default:
-                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Circle3 and CurveSet3 guides.", guide.Span);
+                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Cone, Torus, Circle3 and CurveSet3 guides.", guide.Span);
                         break;
                 }
                 fields.Complete();
             }
         }
-        foreach (var guide in cylinderGuides)
+        foreach (var guide in axialGuides)
+        {
+            if (!axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) && !axes.TryGetValue(guide.Axis, out axis))
+            {
+                Error("axis-unresolved", $"{(guide.IsCone ? "Cone" : "Cylinder")} axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                continue;
+            }
+            if (guide.IsCone)
+                cones.Add(guide.Key, new(axis.Origin + axis.Direction.ToVector() * guide.From,
+                    axis.Direction, guide.Radius, guide.To - guide.From));
+            else
+                cylinders.Add(guide.Key, new(axis.Origin, axis.Direction, guide.Radius, guide.From, guide.To));
+        }
+        foreach (var guide in torusGuides)
         {
             if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
-                cylinders.Add(guide.Key, new(axis.Origin, axis.Direction, guide.Radius, guide.From, guide.To));
-            else Error("axis-unresolved", $"Cylinder axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                tori.Add(guide.Key, new(axis.Origin, axis.Direction, guide.MajorRadius, guide.MinorRadius));
+            else Error("axis-unresolved", $"Torus axis '{guide.Axis}' must name an Axis guide.", guide.Span);
         }
 
         var faces = new List<BoundaryFaceRequest>();
@@ -205,16 +236,45 @@ public static partial class FirmamentV2Parser
                 return Failure();
             }
             if (selection is not CallSyntax { Target: ReferenceSyntax function, Arguments: [var left, var right] }
-                || function.Name.Text is not ("AllOf" or "AnyOf")
+                || function.Name.Text is not ("AllOf" or "AnyOf" or "Except")
                 || PositionalReference(left) is not { } first || PositionalReference(right) is not { } second || first == second)
             {
-                Error("region-invalid", "Use region: AllOf(A, B) or AnyOf(A, B) with two distinct Concept volume guides.", selection.Span);
+                Error("region-invalid", "Use AllOf(A, B), AnyOf(A, B), or the supported Except(Stock, Tool) pair with distinct Concept volume guides.", selection.Span);
                 return Failure();
+            }
+            if (function.Name.Text == "Except")
+            {
+                if (cylinders.TryGetValue(first, out var stock) && spheres.TryGetValue(second, out var cutter))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanKnifeEdgeDish(compose.Name!.Text, first, stock, second, cutter));
+                Error("region-support-unsupported", "Except supports a finite Concept cylinder and a spherical dish cutter, in that order.", selection.Span);
+                return Failure();
+            }
+            if (function.Name.Text == "AnyOf")
+            {
+                if (spheres.TryGetValue(first, out var sphere) && cones.TryGetValue(second, out var cone))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanTangentSphereCone(compose.Name!.Text, first, sphere, second, cone));
+                if (spheres.TryGetValue(second, out sphere) && cones.TryGetValue(first, out cone))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanTangentSphereCone(compose.Name!.Text, second, sphere, first, cone));
+                if (spheres.TryGetValue(first, out sphere) && cylinders.TryGetValue(second, out var cylinder))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBandedSphere(compose.Name!.Text, first, sphere, second, cylinder));
+                if (spheres.TryGetValue(second, out sphere) && cylinders.TryGetValue(first, out cylinder))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBandedSphere(compose.Name!.Text, second, sphere, first, cylinder));
+                if (tori.TryGetValue(first, out var torus) && cylinders.TryGetValue(second, out cylinder))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanCylinderWithTorus(compose.Name!.Text, first, torus, second, cylinder));
+                if (tori.TryGetValue(second, out torus) && cylinders.TryGetValue(first, out cylinder))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanCylinderWithTorus(compose.Name!.Text, second, torus, first, cylinder));
+            }
+            else
+            {
+                if (boxes.TryGetValue(first, out var box) && spheres.TryGetValue(second, out var sphere))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanCubeMidsphere(compose.Name!.Text, first, box, second, sphere));
+                if (boxes.TryGetValue(second, out box) && spheres.TryGetValue(first, out sphere))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanCubeMidsphere(compose.Name!.Text, second, box, first, sphere));
             }
             var cylinderPair = cylinders.ContainsKey(first) && cylinders.ContainsKey(second);
             if (!cylinderPair && !(spheres.ContainsKey(first) && spheres.ContainsKey(second)))
             {
-                Error("region-support-unsupported", "A region currently takes two named Concept spheres or two named Concept cylinders.", selection.Span);
+                Error("region-support-unsupported", "Use two named Concept spheres, two named Concept cylinders, or a supported mixed pair.", selection.Span);
                 return Failure();
             }
 
@@ -232,6 +292,10 @@ public static partial class FirmamentV2Parser
                 faces.Add(new("BEnd", second + ".End", null, BoundaryKeep.Whole, null, false));
             }
             rims.Add((trim, "", supportA, supportB, cylinderPair, selection.Span));
+
+            FirmamentV2ParseResult FinishRegion(Func<KernelResult<BoundaryComposePlan>> plan) =>
+                diagnostics.Any(IsFatalDiagnosticCode) ? Failure()
+                    : Finish(plan(), selection.Span, selection.Span);
         }
         foreach (var member in members)
         {
@@ -281,17 +345,25 @@ public static partial class FirmamentV2Parser
         var name = compose.Name!.Text;
         var bound = BoundaryComposePlanner.Plan(name, faces, rim.Name, Qualify(rim.First), Qualify(rim.Second), spheres, boxes,
             planes, cylinders, rim.CurveSet);
-        if (!bound.IsSuccess)
+        return Finish(bound, compose.Span, rim.Span, faces.Select(face => face.Name).ToArray());
+
+        FirmamentV2ParseResult Finish(KernelResult<BoundaryComposePlan> result, FirmamentV2SourceSpan errorSpan,
+            FirmamentV2SourceSpan intersectionSpan, IReadOnlyList<string>? authoredFaceNames = null)
         {
-            foreach (var diagnostic in bound.Diagnostics)
-                Error(diagnostic.Source ?? "invalid", diagnostic.Message, diagnostic.Source == "intersection-invalid" ? rim.Span : compose.Span);
-            return Failure();
+            if (!result.IsSuccess)
+            {
+                foreach (var diagnostic in result.Diagnostics)
+                    Error(diagnostic.Source ?? "invalid", diagnostic.Message,
+                        diagnostic.Source == "intersection-invalid" ? intersectionSpan : errorSpan);
+                return Failure();
+            }
+            var plan = result.Value;
+            var document = new FirmamentV2Document(model.Name!.Text, "mm",
+                [new(plan.Name, "Compose", new FirmamentV2AdvancedMaterialRecord("Compose"))],
+                Composes: [new(plan.Name, authoredFaceNames ?? plan.Faces.Select(face => face.Name).ToArray(), compose.Span)]);
+            return FirmamentV2ParseResult.Success(document, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+                with { BoundBoundaryComposition = plan, BoundSource = source };
         }
-        var document = new FirmamentV2Document(model.Name!.Text, "mm",
-            [new(name, "Compose", new FirmamentV2AdvancedMaterialRecord("Compose"))],
-            Composes: [new(name, faces.Select(face => face.Name).ToArray(), compose.Span)]);
-        return FirmamentV2ParseResult.Success(document, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
-            with { BoundBoundaryComposition = bound.Value, BoundSource = source };
 
         string Qualify(string support)
         {

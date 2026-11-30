@@ -1,0 +1,10 @@
+Model GrazingCylinders {
+  units: mm
+  Concept Struct Layout {
+    Axis AlongX { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+    Axis AlongY { origin: [0mm, 0mm, 9.99mm]; direction: [0, 1, 0] }
+    Cylinder A { axis: AlongX; radius: 5mm; from: -15mm; to: 15mm }
+    Cylinder B { axis: AlongY; radius: 5mm; from: -15mm; to: 15mm }
+  }
+  Compose Body { region: AllOf(Layout.A, Layout.B) }
+}

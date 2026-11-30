@@ -15,6 +15,7 @@ public sealed class BoundaryComposeTests
     [InlineData("spheres-union", 2, 938.2890058721515)]
     [InlineData("sphere-pocket", 7, 3738.2006122008506)]
     [InlineData("spherical-pocket-shortcut", 7, 3738.2006122008506)]
+    [InlineData("ice-cream-cone", 2, 4800d * Math.PI)]
     public void SharedRimBuildsOneOrientedStepSolid(string fixture, int faceCount, double expectedVolume)
     {
         var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
@@ -56,6 +57,16 @@ public sealed class BoundaryComposeTests
     [InlineData("tangent-tee-union", "0mm, 0mm, 2mm", "0mm, 0mm, 2.000001mm", "crossed-support-unsupported")]
     [InlineData("tangent-tee-union", "Layout.Main, Layout.Branch", "Layout.Main, Layout.Main", "region-invalid")]
     [InlineData("tangent-tee-union", "Layout.Main, Layout.Branch", "Layout.Main, Layout.Branch.Wall", "region-support-unsupported")]
+    [InlineData("ice-cream-cone", "from: -25mm", "from: -24mm", "sphere-cone-tangency-unsupported")]
+    [InlineData("ice-cream-cone", "center: [0mm, 0mm, 0mm]", "center: [1mm, 0mm, 0mm]", "sphere-cone-tangency-unsupported")]
+    [InlineData("ice-cream-cone", "AnyOf", "AllOf", "region-support-unsupported")]
+    [InlineData("ball-in-band", "Cylinder Band { axis: Vertical; radius: 5mm", "Cylinder Band { axis: Vertical; radius: 4.99mm", "sphere-cylinder-band-unsupported")]
+    [InlineData("grazing-cylinders", "9.99mm", "10mm", "crossed-support-unsupported")]
+    [InlineData("grazing-cylinders", "9.99mm", "10.01mm", "crossed-support-unsupported")]
+    [InlineData("torus-in-drum", "radius: 13mm", "radius: 12.99mm", "torus-cylinder-band-unsupported")]
+    [InlineData("midsphere-common", "7.0710678118654755mm", "7.07mm", "cube-midsphere-unsupported")]
+    [InlineData("knife-edge-dish", "Layout.Stock, Layout.Dish", "Layout.Dish, Layout.Stock", "region-support-unsupported")]
+    [InlineData("knife-edge-dish", "center: [0mm, 0mm, 10mm]", "center: [0mm, 0mm, 9mm]", "sphere-cylinder-dish-unsupported")]
     public void InvalidBoundaryRequestsReturnDiagnostics(string fixture, string from, string to, string diagnostic)
     {
         var source = Source(fixture);
@@ -173,6 +184,71 @@ public sealed class BoundaryComposeTests
         var built = FirmamentBuildAndExport.CompileForMeasurement(selection);
         Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
         Assert.Equal(faceCount, Assert.IsType<BrepBody>(built.Value.RuntimeBody).Topology.Faces.Count());
+    }
+
+    [Fact]
+    public void TangentSphereConeAnyOfUsesTheGuideAxisWithEitherOperandOrder()
+    {
+        var source = Source("ice-cream-cone")
+            .Replace("[0mm, 0mm, 0mm]", "[7mm, -4mm, 3mm]", StringComparison.Ordinal)
+            .Replace("[0, 0, 1]", "[3, 0, 4]", StringComparison.Ordinal);
+        var forward = FirmamentBuildAndExport.CompileForMeasurement(source);
+        var reverse = FirmamentBuildAndExport.CompileForMeasurement(
+            source.Replace("Layout.Scoop, Layout.Taper", "Layout.Taper, Layout.Scoop", StringComparison.Ordinal));
+        Assert.True(forward.IsSuccess, string.Join(" | ", forward.Diagnostics.Select(d => d.Message)));
+        Assert.True(reverse.IsSuccess, string.Join(" | ", reverse.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(forward.Value.StepText, reverse.Value.StepText);
+
+        var body = Assert.IsType<BrepBody>(forward.Value.RuntimeBody);
+        var supports = body.Topology.Faces.Select(face =>
+        {
+            Assert.True(body.TryGetFaceSurfaceGeometry(face.Id, out var support));
+            return support!;
+        }).ToArray();
+        var cone = Assert.Single(supports, support => support.Cone is not null).Cone!.Value;
+        var sphere = Assert.Single(supports, support => support.Sphere is not null).Sphere!.Value;
+        var rim = Assert.Single(body.Topology.Edges.Select(edge =>
+        {
+            Assert.True(body.TryGetEdgeCurveGeometry(edge.Id, out var curve));
+            return curve!;
+        }), curve => curve.Circle3 is not null).Circle3!.Value;
+        Assert.Equal(12d, rim.Radius);
+        Assert.InRange((rim.Center - new Point3D(1.6d, -4d, -4.2d)).Length, 0d, 1e-12);
+        var sphereNormal = (rim.Evaluate(0d) - sphere.Center) / sphere.Radius;
+        Assert.InRange((cone.Normal(0d).ToVector() - sphereNormal).Length, 0d, 1e-12);
+    }
+
+    [Theory]
+    [InlineData("ball-in-band", 5, 4, 4, SurfaceGeometryKind.Sphere, CurveGeometryKind.Circle3)]
+    [InlineData("grazing-cylinders", 2, 4, 4, SurfaceGeometryKind.Cylinder, CurveGeometryKind.BSpline3)]
+    [InlineData("knife-edge-dish", 3, 2, 2, SurfaceGeometryKind.Sphere, CurveGeometryKind.Circle3)]
+    [InlineData("midsphere-common", 14, 24, 12, SurfaceGeometryKind.Sphere, CurveGeometryKind.Circle3)]
+    [InlineData("torus-in-drum", 7, 6, 6, SurfaceGeometryKind.Torus, CurveGeometryKind.Circle3)]
+    public void RegionRetainsOneClosedShellWithSharedTrims(string fixture, int faceCount, int edgeCount, int vertexCount,
+        SurfaceGeometryKind supportKind, CurveGeometryKind trimKind)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        Assert.Contains(body.Topology.Faces,
+            face => body.TryGetFaceSurfaceGeometry(face.Id, out var support) && support?.Kind == supportKind);
+        Assert.Equal(vertexCount, body.Topology.Vertices.Count());
+        Assert.Equal(edgeCount, body.Topology.Edges.Count());
+        Assert.All(body.Topology.Edges, edge =>
+        {
+            Assert.True(body.TryGetEdgeCurveGeometry(edge.Id, out var curve));
+            Assert.Equal(trimKind, curve!.Kind);
+            var uses = body.Topology.Coedges.Where(use => use.EdgeId == edge.Id).ToArray();
+            Assert.Equal(2, uses.Length);
+            Assert.Single(uses, use => use.IsReversed);
+            Assert.All(uses, use => Assert.True(body.Bindings.TryGetPcurveBinding(use.Id, out _)));
+        });
+
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Bodies);
+        Assert.Single(imported.Value.Topology.Shells);
+        Assert.Equal(faceCount, imported.Value.Topology.Faces.Count());
     }
 
     private static string Source(string name) => File.ReadAllText(

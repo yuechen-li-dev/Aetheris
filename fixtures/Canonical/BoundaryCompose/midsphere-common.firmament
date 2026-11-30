@@ -1,0 +1,8 @@
+Model MidsphereCommon {
+  units: mm
+  Concept Struct Layout {
+    Box Cube { min: [-5mm, -5mm, -5mm]; max: [5mm, 5mm, 5mm] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 7.0710678118654755mm }
+  }
+  Compose Body { region: AllOf(Layout.Cube, Layout.Ball) }
+}

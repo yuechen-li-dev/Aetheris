@@ -214,6 +214,6 @@ internal static partial class BoundaryComposePlanner
     private static BoundaryEdge LineEdge(Point3D start, Point3D end)
     {
         var delta = end - start;
-        return new(null, CurveGeometry.FromLine(new(start, Direction3D.Create(delta))), new(0d, delta.Length), start, end);
+        return new(null, CurveGeometry.FromLine(new(start, Direction3D.FromNonzeroDisplacement(delta))), new(0d, delta.Length), start, end);
     }
 }

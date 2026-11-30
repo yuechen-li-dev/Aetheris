@@ -1,0 +1,9 @@
+Model BallInBand {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Cylinder Band { axis: Vertical; radius: 5mm; from: -3mm; to: 3mm }
+  }
+  Compose Body { region: AnyOf(Layout.Ball, Layout.Band) }
+}

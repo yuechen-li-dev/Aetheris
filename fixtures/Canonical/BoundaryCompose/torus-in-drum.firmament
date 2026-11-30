@@ -1,0 +1,9 @@
+Model TorusInDrum {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Drum { axis: Vertical; radius: 13mm; from: -1mm; to: 1mm }
+    Torus Ring { axis: Vertical; majorRadius: 10mm; minorRadius: 3mm }
+  }
+  Compose Body { region: AnyOf(Layout.Ring, Layout.Drum) }
+}

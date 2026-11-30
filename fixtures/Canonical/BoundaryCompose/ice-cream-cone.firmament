@@ -1,0 +1,11 @@
+Model IceCreamCone {
+  units: mm
+
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Scoop { center: [0mm, 0mm, 0mm]; radius: 15mm }
+    Cone Taper { axis: Vertical; radius: 12mm; from: -25mm; to: -9mm }
+  }
+
+  Compose Body { region: AnyOf(Layout.Scoop, Layout.Taper) }
+}

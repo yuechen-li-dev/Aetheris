@@ -24,7 +24,8 @@ public static partial class FirmamentBuildAndExport
             RuntimeCorrespondence = correspondence,
             MaterializedFeatures = plan.PocketName is { } pocket
                 ? [new(plan.Name, "Pocket", pocket)]
-                : plan.Faces.Select(face => new FirmamentFeatureReceipt(plan.Name, "Face", face.Name)).ToArray(),
+                : plan.Faces.Select(face => face.AuthoredName ?? face.Name).Distinct(StringComparer.Ordinal)
+                    .Select(name => new FirmamentFeatureReceipt(plan.Name, "Face", name)).ToArray(),
         });
     }
 }

@@ -1,0 +1,15 @@
+Model NapkinRing {
+  units: mm
+
+  Concept Struct Layout {
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Axis BoreAxis { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Bore { axis: BoreAxis; radius: 3mm }
+    CurveSet3 Rims { intersection: [Ball, Bore.Wall] }
+  }
+
+  Compose Body {
+    Face Exterior { trace: Layout.Ball; trim: Layout.Rims; keep: Outside(Layout.Bore) }
+    Face BoreWall { trace: Layout.Bore.Wall; trim: Layout.Rims; keep: Inside(Layout.Ball); orientation: Reverse }
+  }
+}

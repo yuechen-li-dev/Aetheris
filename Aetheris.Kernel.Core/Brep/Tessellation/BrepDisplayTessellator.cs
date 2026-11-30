@@ -2038,9 +2038,11 @@ public static partial class BrepDisplayTessellator
 
     private static KernelResult<DisplayFaceMeshPatch> TessellateSphereFace(BrepBody body, FaceId faceId, SphereSurface sphere, DisplayTessellationOptions options, DisplayTessellationExecutionBudget? executionBudget = null)
     {
+        var edgeLoops = body.GetLoopIds(faceId).Where(id => body.Topology.GetLoop(id).Kind == LoopKind.Edge).ToArray();
+        if (edgeLoops is [var loop] && TryTessellateSphereStrip(body, faceId, loop, sphere, options, executionBudget) is { } strip)
+            return strip;
         if (options.Presentation && TryTessellateEdgeBound(body, faceId, loops => EdgeBoundSurface.Of(sphere, loops), options, executionBudget, out var edgeBound))
             return KernelResult<DisplayFaceMeshPatch>.Success(edgeBound);
-        var edgeLoops = body.GetLoopIds(faceId).Where(id => body.Topology.GetLoop(id).Kind == LoopKind.Edge).ToArray();
         if (edgeLoops.Length > 0)
         {
             var sampledLoops = new List<(LoopId Id, IReadOnlyList<Point3D> Points)>();
@@ -2096,6 +2098,48 @@ public static partial class BrepDisplayTessellator
             2d * double.Pi,
             -double.Pi / 2d,
             double.Pi / 2d));
+    }
+
+    private static KernelResult<DisplayFaceMeshPatch>? TryTessellateSphereStrip(BrepBody body, FaceId faceId, LoopId loop,
+        SphereSurface sphere, DisplayTessellationOptions options, DisplayTessellationExecutionBudget? executionBudget)
+    {
+        // An offset bore's spherical strips are bounded by two meridians and
+        // two spatial trims. Their native chart avoids the distortion of a
+        // stereographic projection close to the narrow end of the bore.
+        var edges = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        if (edges.Length != 4 || !body.Bindings.GetFaceBinding(faceId).Orientation.IsAlignedWithSurface)
+            return null;
+        var kinds = edges.Select(edge => body.TryGetEdgeCurveGeometry(edge.EdgeId, out var curve) ? curve?.Kind : null).ToArray();
+        if (kinds.Count(kind => kind == CurveGeometryKind.Circle3) != 2 || kinds.Count(kind => kind == CurveGeometryKind.BSpline3) != 2)
+            return null;
+
+        var projected = TryBuildTrimmedSurfaceUvLoop(body, faceId, loop, Project, options, executionBudget, SurfaceGeometryKind.Sphere);
+        if (!projected.IsSuccess || projected.Value.Count < 3) return null;
+        var uv = projected.Value;
+        if (uv.Max(point => point.U) - uv.Min(point => point.U) >= double.Pi
+            || uv.Any(point => double.Abs(point.U) >= double.Pi || double.Abs(point.V) >= double.Pi / 2d - 1e-7))
+            return null;
+        var twiceArea = 0d;
+        for (var i = 0; i < uv.Count; i++)
+        {
+            var point = uv[i];
+            var next = uv[(i + 1) % uv.Count];
+            twiceArea += point.U * next.V - next.U * point.V;
+        }
+        if (twiceArea <= 1e-10) return null;
+        var patch = TrimmedSurfaceTessellator.Tessellate(faceId, [uv], sphere.Evaluate,
+            (u, v) => sphere.Normal(u, v).ToVector(), options, -double.Pi, double.Pi, -double.Pi / 2d, double.Pi / 2d,
+            (message, source) => new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning, message, source),
+            executionBudget, SurfaceGeometryKind.Sphere, 0);
+        return patch.IsSuccess && patch.Value.TriangleIndices.Count > 0 ? patch : null;
+
+        (double U, double V)? Project(Point3D point)
+        {
+            var direction = point - sphere.Center;
+            var x = direction.Dot(sphere.XAxis.ToVector());
+            var y = direction.Dot(sphere.YAxis.ToVector());
+            return (double.Atan2(y, x), double.Atan2(direction.Dot(sphere.Axis.ToVector()), double.Sqrt(x * x + y * y)));
+        }
     }
 
 

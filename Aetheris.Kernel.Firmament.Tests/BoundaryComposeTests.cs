@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
+using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Step242;
 
 namespace Aetheris.Kernel.Firmament.Tests;
@@ -46,6 +47,10 @@ public sealed class BoundaryComposeTests
     [InlineData("spherical-pocket-shortcut", "depth: 5mm", "depth: 10mm", "pocket-dimensions")]
     [InlineData("spherical-pocket-shortcut", "at: [0mm, 0mm]", "at: [6mm, 0mm]", "pocket-breakout")]
     [InlineData("spherical-pocket-shortcut", "Stock.Top", "Stock.Bottom", "pocket-support")]
+    [InlineData("hemisphere", "orientation: Reverse", "", "cap-faces-invalid")]
+    [InlineData("offset-hole-sphere", "5mm, 0mm, 0mm", "7mm, 0mm, 0mm", "bore-support-unsupported")]
+    [InlineData("napkin-ring", "radius: 3mm", "radius: 3mm; from: -4.5mm; to: 4.5mm", "bore-support-unsupported")]
+    [InlineData("steinmetz-common", "axis: YAxis; radius: 5mm", "axis: YAxis; radius: 4mm", "crossed-support-unsupported")]
     public void InvalidBoundaryRequestsReturnDiagnostics(string fixture, string from, string to, string diagnostic)
     {
         var source = Source(fixture);
@@ -71,6 +76,47 @@ public sealed class BoundaryComposeTests
         Assert.Equal((2d, -1d, centerZ), (sphere.Center.X, sphere.Center.Y, sphere.Center.Z));
         Assert.Equal(5d, sphere.Radius);
         Assert.Contains(built.Value.RuntimeCorrespondence!.Descendants, item => item.StableId == "Seat.Bowl" && item.Face == face.Id);
+    }
+
+    [Theory]
+    [InlineData("hemisphere", 2, 1, CurveGeometryKind.Circle3, 261.79938779914943)]
+    [InlineData("napkin-ring", 4, 4, CurveGeometryKind.Circle3, 268.082573106329)]
+    [InlineData("offset-hole-sphere", 8, 8, CurveGeometryKind.BSpline3, 29240.844399008805)]
+    [InlineData("steinmetz-common", 4, 4, CurveGeometryKind.Ellipse3, 666.6666666666666)]
+    [InlineData("steinmetz-union", 12, 4, CurveGeometryKind.Ellipse3, 4045.722313718023)]
+    public void IntersectionBranchesAreSharedAndReimportAsAnOrientedSolid(string fixture, int faceCount,
+        int trimCount, CurveGeometryKind trimKind, double expectedVolume)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
+        Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        Assert.Equal(faceCount, body.Topology.Faces.Count());
+        var trims = built.Value.RuntimeCorrespondence!.Descendants.Where(item => item.Edge is not null).ToArray();
+        Assert.Equal(trimCount, trims.Length);
+        foreach (var trim in trims)
+        {
+            Assert.True(body.TryGetEdgeCurveGeometry(trim.Edge!.Value, out var curve));
+            Assert.Equal(trimKind, curve!.Kind);
+            var uses = body.Topology.Coedges.Where(use => use.EdgeId == trim.Edge.Value).ToArray();
+            Assert.Equal(2, uses.Length);
+            Assert.Single(uses, use => use.IsReversed);
+            Assert.All(uses, use => Assert.True(body.Bindings.TryGetPcurveBinding(use.Id, out _)));
+        }
+        if (trimKind == CurveGeometryKind.Ellipse3)
+        {
+            var sharedVertices = trims.Select(item => body.Topology.GetEdge(item.Edge!.Value))
+                .SelectMany(edge => new[] { edge.StartVertexId, edge.EndVertexId }).Distinct();
+            Assert.Equal(2, sharedVertices.Count());
+        }
+
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Bodies);
+        var measured = BrepMassProperties.Evaluate(imported.Value);
+        Assert.True(measured.IsEnclosed && measured.IsOrientationConsistent, string.Join(" | ", measured.Diagnostics));
+        // This verifier integrates the tessellation. The independent STEP
+        // grader integrates the actual trimmed analytic faces.
+        Assert.InRange(measured.SignedVolume, expectedVolume * 0.985, expectedVolume * 1.015);
     }
 
     private static string Source(string name) => File.ReadAllText(

@@ -103,7 +103,11 @@ public static partial class FirmamentV2Parser
 
         var spheres = new Dictionary<string, BoundarySphere>(StringComparer.Ordinal);
         var boxes = new Dictionary<string, BoundaryBox>(StringComparer.Ordinal);
-        var rims = new List<(string Name, string Layout, string First, string Second, FirmamentV2SourceSpan Span)>();
+        var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
+        var axes = new Dictionary<string, (Point3D Origin, Direction3D Direction)>(StringComparer.Ordinal);
+        var cylinders = new Dictionary<string, BoundaryCylinder>(StringComparer.Ordinal);
+        var cylinderGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, FirmamentV2SourceSpan Span)>();
+        var rims = new List<(string Name, string Layout, string First, string Second, bool CurveSet, FirmamentV2SourceSpan Span)>();
         var layoutNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var layout in modelMembers.Where(member => member != compose))
         {
@@ -143,18 +147,46 @@ public static partial class FirmamentV2Parser
                             boxes.Add(key, new(lower, upper));
                         else Error("box-invalid", "Give the box finite min and max corners with positive extents above linear tolerance.", guide.Span);
                         break;
+                    case "Plane":
+                    case "Axis":
+                        var origin = Point(fields, "Origin");
+                        var isPlane = guide.Type.Name.Text == "Plane";
+                        var vectorField = isPlane ? "Normal" : "Direction";
+                        if (origin is not { } anchor || !fields.Vector(vectorField, "", out var vector)
+                            || vector is not [var x, var y, var z] || !Direction3D.TryCreate(new Vector3D(x, y, z), out var direction))
+                            Error("support-invalid", $"Give {guide.Type.Name.Text} a finite origin and a nonzero {vectorField.ToLowerInvariant()}.", guide.Span);
+                        else if (isPlane) planes.Add(key, new(anchor, direction));
+                        else axes.Add(key, (anchor, direction));
+                        break;
+                    case "Cylinder":
+                        var axis = fields.Reference("Axis");
+                        var bore = fields.Number("Radius", "mm");
+                        var from = fields.Number("From", "mm");
+                        var to = fields.Number("To", "mm");
+                        if (axis is not null && double.IsFinite(bore) && bore > BoundaryComposePlanner.LinearTolerance
+                            && (double.IsNaN(from) && double.IsNaN(to) || double.IsFinite(to - from) && to - from > BoundaryComposePlanner.LinearTolerance))
+                            cylinderGuides.Add((key, layoutName.Text, axis, bore, from, to, guide.Span));
+                        else Error("cylinder-invalid", "Give the cylinder an axis and positive radius. A finite cylinder also needs increasing from and to stations.", guide.Span);
+                        break;
                     case "Circle3":
+                    case "CurveSet3":
                         if (fields.Take("Intersection") is SequenceSyntax { Kind: SequenceKind.List, Items: [var first, var second] }
                             && PositionalReference(first) is { } firstName && PositionalReference(second) is { } secondName)
-                            rims.Add((key, layoutName.Text, firstName, secondName, guide.Span));
-                        else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive a Circle3.", guide.Span);
+                            rims.Add((key, layoutName.Text, firstName, secondName, guide.Type.Name.Text == "CurveSet3", guide.Span));
+                        else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive the shared trim.", guide.Span);
                         break;
                     default:
-                        Error("guide-unsupported", "Boundary Compose construction geometry admits Sphere, Box and intersection Circle3.", guide.Span);
+                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Circle3 and CurveSet3 guides.", guide.Span);
                         break;
                 }
                 fields.Complete();
             }
+        }
+        foreach (var guide in cylinderGuides)
+        {
+            if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
+                cylinders.Add(guide.Key, new(axis.Origin, axis.Direction, guide.Radius, guide.From, guide.To));
+            else Error("axis-unresolved", $"Cylinder axis '{guide.Axis}' must name an Axis guide.", guide.Span);
         }
 
         var faces = new List<BoundaryFaceRequest>();
@@ -186,10 +218,11 @@ public static partial class FirmamentV2Parser
                         "Inside" => BoundaryKeep.Inside,
                         "Outside" => BoundaryKeep.Outside,
                         "Below" => BoundaryKeep.Below,
+                        "Above" => BoundaryKeep.Above,
                         _ => BoundaryKeep.Whole
                     } : BoundaryKeep.Whole;
                 if (region == BoundaryKeep.Whole)
-                    Error("keep-invalid", "Use keep: Inside(sphere), Outside(sphere), or Below(box.Top).", keep.Span);
+                    Error("keep-invalid", "Use keep: Inside or Outside a solid guide, or Above or Below a plane.", keep.Span);
             }
             if (trace is null || orientation is not (null or "Reverse"))
                 Error("face-invalid", "Give every Face a trace reference. The optional orientation field admits Reverse.", member.Span);
@@ -197,17 +230,18 @@ public static partial class FirmamentV2Parser
             fields.Complete();
         }
         if (rims.Count != 1)
-            Error("rim-count", "This Compose requires one shared intersection Circle3.", compose.Span);
+            Error("rim-count", "This Compose requires one shared intersection declaration.", compose.Span);
         if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
 
         var rim = rims.Single();
         if (faces.Any(face => face.Trim is not null && face.Trim != rim.Name))
         {
-            Error("trim-unresolved", $"Trim faces with the shared Circle3 '{rim.Name}'.", compose.Span);
+            Error("trim-unresolved", $"Trim faces with the shared intersection '{rim.Name}'.", compose.Span);
             return Failure();
         }
         var name = compose.Name!.Text;
-        var bound = BoundaryComposePlanner.Plan(name, faces, rim.Name, Qualify(rim.First), Qualify(rim.Second), spheres, boxes);
+        var bound = BoundaryComposePlanner.Plan(name, faces, rim.Name, Qualify(rim.First), Qualify(rim.Second), spheres, boxes,
+            planes, cylinders, rim.CurveSet);
         if (!bound.IsSuccess)
         {
             foreach (var diagnostic in bound.Diagnostics)
@@ -223,7 +257,9 @@ public static partial class FirmamentV2Parser
         string Qualify(string support)
         {
             var local = rim.Layout + "." + support;
-            return spheres.ContainsKey(local) || local.EndsWith(".Top", StringComparison.Ordinal) && boxes.ContainsKey(local[..^4])
+            return spheres.ContainsKey(local) || planes.ContainsKey(local)
+                || local.EndsWith(".Top", StringComparison.Ordinal) && boxes.ContainsKey(local[..^4])
+                || local.EndsWith(".Wall", StringComparison.Ordinal) && cylinders.ContainsKey(local[..^5])
                 ? local : support;
         }
 

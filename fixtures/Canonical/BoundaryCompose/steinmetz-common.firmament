@@ -1,0 +1,16 @@
+Model SteinmetzCommon {
+  units: mm
+
+  Concept Struct Layout {
+    Axis XAxis { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+    Axis YAxis { origin: [0mm, 0mm, 0mm]; direction: [0, 1, 0] }
+    Cylinder A { axis: XAxis; radius: 5mm; from: -15mm; to: 15mm }
+    Cylinder B { axis: YAxis; radius: 5mm; from: -15mm; to: 15mm }
+    CurveSet3 Crossing { intersection: [A.Wall, B.Wall] }
+  }
+
+  Compose Body {
+    Face WallA { trace: Layout.A.Wall; trim: Layout.Crossing; keep: Inside(Layout.B) }
+    Face WallB { trace: Layout.B.Wall; trim: Layout.Crossing; keep: Inside(Layout.A) }
+  }
+}

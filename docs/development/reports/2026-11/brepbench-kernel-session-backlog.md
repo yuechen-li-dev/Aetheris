@@ -118,6 +118,32 @@ overrides were regenerated for the five exports identified by the STEP
 projection change. The local Windows full lane uses the existing serial
 release qualification schedule to avoid display-test contention.
 
+### Remaining Boolean-category refusals
+
+The hemisphere resolves a single plane–sphere circle. `CurveSet3` resolves the
+two sphere–cylinder branches for the bores and the four half-ellipses for the
+crossed cylinders. The offset bore fits its STEP curves to the analytic
+intersection with a cubic Hermite remainder bound. Its spherical faces use
+native parameter charts for display tessellation. The two crossed-cylinder
+recipes keep opposite wall regions and share the same two intersection vertices.
+
+| Case | Faces | Volume (mm³) | Area (mm²) |
+| --- | ---: | ---: | ---: |
+| `boolean/hemisphere` | 2 | 261.799388 | 235.619449 |
+| `boolean/napkin-ring` | 4 | 268.082573 | 402.123860 |
+| `boolean/offset-hole-sphere` | 8 | 29240.844400 | 6171.861947 |
+| `boolean/steinmetz-common` | 4 | 666.666667 | 400.000000 |
+| `boolean/steinmetz-union` | 12 | 4045.722314 | 1799.114858 |
+
+All five STEP files passed independent grading and reimported as closed,
+consistently oriented solids. Rotated axes also passed for the offset bore and
+both crossed-cylinder models. The 597-case replay on BREPBench `015d5d5` with
+a local fixture overlay yielded 100 passes, 48 refusals and 449 missing cases.
+The `boolean` category has 22 passes, zero refusals and 15 missing cases.
+Raw results are in `artifacts/local/brepbench/analytic-crossings/replay.json`.
+The full Windows Release lane passed with 7,024 tests, two skips, and zero
+failures.
+
 ## Follow-on kernel sessions
 
 Each row names a bounded opening scope. Keep the existing bounded solid

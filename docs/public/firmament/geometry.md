@@ -239,7 +239,7 @@ drilled Box.
 ## Compose with traced faces
 
 Use face-based `Compose` to build a solid from named analytic face regions.
-The source declares the supports in a `Concept Struct`, derives a shared circular rim,
+The source declares the supports in a `Concept Struct`, derives shared trims,
 and traces the face regions that form the material boundary.
 
 The [sphere lens](../../../fixtures/Canonical/BoundaryCompose/sphere-lens.firmament)
@@ -250,8 +250,8 @@ uses the same guides with `keep: Outside(...)`.
 - A construction `Sphere` takes `center: [x, y, z]` and `radius`. A construction
   `Box` takes `min: [x, y, z]` and `max: [x, y, z]`.
 - `Circle3` takes `intersection: [supportA, supportB]`. The admitted pairs are two
-  spheres or `Box.Top` and a sphere. A referenced support in the same Concept
-  Struct may use its local name.
+  spheres or a sphere and a plane, including `Box.Top`. A referenced support in
+  the same Concept Struct may use its local name.
 - In `Compose`, a `Face` names its support with `trace`. A trimmed face also
   references the shared circle with `trim` and chooses the retained region with
   `keep`. Use `Inside(sphere)` or `Outside(sphere)` on the appropriate support.
@@ -261,10 +261,39 @@ uses the same guides with `keep: Outside(...)`.
   bowl keeps the sphere below the top plane. `orientation: Reverse` points the
   bowl's normal into the cavity. The top and bowl share the rim edge.
 
-The supports must cross in one positive-radius circle. Tangency, containment in a
-sphere pair, cavities that reach another stock face, and arbitrary face networks
-are refused. The face-based route produces one oriented analytic shell with
-face-local trims and exports it to STEP AP242.
+The `Circle3` supports must cross in one positive-radius circle. Tangency,
+containment in a sphere pair, and cavities that reach another stock face are
+refused. The face-based route produces one oriented shell with face-local trims
+and exports it to STEP AP242.
+
+### Spherical caps, through bores, and crossed cylinders
+
+- A [spherical cap](../../../fixtures/Canonical/BoundaryCompose/hemisphere.firmament)
+  traces the sphere `Above(plane)` or `Below(plane)` and the disk on the plane
+  `Inside(sphere)`. The disk points away from the cap. Use `orientation: Reverse`
+  when keeping the sphere on the positive side of the plane normal.
+- A construction `Cylinder` takes an `Axis` reference and a `radius`. It
+  publishes `.Wall`. With `from` and `to` stations it also publishes the
+  outward-facing `.Start` and `.End` disks.
+- `CurveSet3` derives the branches of an admitted support intersection using
+  `intersection: [supportA, supportB]`. Use the same named trim on the
+  participating faces. The compiler can split retained regions into more than
+  one face and splits trim curves at their shared vertices.
+- A [coaxial bore](../../../fixtures/Canonical/BoundaryCompose/napkin-ring.firmament)
+  or [offset bore](../../../fixtures/Canonical/BoundaryCompose/offset-hole-sphere.firmament)
+  keeps the sphere outside the cylinder and the reversed cylinder wall inside
+  the sphere. The bore must cover the point obtained by projecting the sphere
+  center into a cross-section of the cylinder and clear the projected sphere
+  silhouette. A finite bore must extend past both poles along its axis.
+  Coaxial trims are circular. The offset case uses polynomial STEP trims fitted
+  to the intersection with a bounded error.
+- The [common region](../../../fixtures/Canonical/BoundaryCompose/steinmetz-common.firmament)
+  of two crossed cylinders keeps both walls inside the other cylinder. The
+  [combined exterior](../../../fixtures/Canonical/BoundaryCompose/steinmetz-union.firmament)
+  keeps both walls outside and includes all four disks. This construction
+  requires equal radii, intersecting perpendicular axes, and finite ends
+  beyond the crossing. The two intersection ellipses split at their two shared
+  vertices.
 
 ### Spherical pocket shortcut
 

@@ -1,6 +1,8 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 
 namespace Aetheris.Kernel.Firmament.Tests;
@@ -51,6 +53,9 @@ public sealed class BoundaryComposeTests
     [InlineData("offset-hole-sphere", "5mm, 0mm, 0mm", "7mm, 0mm, 0mm", "bore-support-unsupported")]
     [InlineData("napkin-ring", "radius: 3mm", "radius: 3mm; from: -4.5mm; to: 4.5mm", "bore-support-unsupported")]
     [InlineData("steinmetz-common", "axis: YAxis; radius: 5mm", "axis: YAxis; radius: 4mm", "crossed-support-unsupported")]
+    [InlineData("tangent-tee-union", "0mm, 0mm, 2mm", "0mm, 0mm, 2.000001mm", "crossed-support-unsupported")]
+    [InlineData("tangent-tee-union", "Layout.Main, Layout.Branch", "Layout.Main, Layout.Main", "region-invalid")]
+    [InlineData("tangent-tee-union", "Layout.Main, Layout.Branch", "Layout.Main, Layout.Branch.Wall", "region-support-unsupported")]
     public void InvalidBoundaryRequestsReturnDiagnostics(string fixture, string from, string to, string diagnostic)
     {
         var source = Source(fixture);
@@ -117,6 +122,57 @@ public sealed class BoundaryComposeTests
         // This verifier integrates the tessellation. The independent STEP
         // grader integrates the actual trimmed analytic faces.
         Assert.InRange(measured.SignedVolume, expectedVolume * 0.985, expectedVolume * 1.015);
+    }
+
+    [Theory]
+    [InlineData("tangent-tee-common", 4, false)]
+    [InlineData("tangent-tee-union", 12, false)]
+    [InlineData("tangent-tee-union", 12, true)]
+    public void RegionDerivesTangentTeeWithOneSharedCrown(string fixture, int faceCount, bool swapGuides)
+    {
+        var source = Source(fixture);
+        if (swapGuides)
+            source = source.Replace("Layout.Main, Layout.Branch", "Layout.Branch, Layout.Main", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        Assert.Equal(faceCount, body.Topology.Faces.Count());
+        var crown = Assert.Single(body.Topology.Vertices, vertex =>
+            body.TryGetVertexPoint(vertex.Id, out var point) && point == new Point3D(0, 0, 5));
+        var trims = built.Value.RuntimeCorrespondence!.Descendants.Where(item => item.Edge is not null).ToArray();
+        Assert.Equal(8, trims.Length);
+        Assert.Equal(4, trims.Count(trim => body.Topology.GetEdge(trim.Edge!.Value).StartVertexId == crown.Id));
+        foreach (var trim in trims)
+        {
+            var uses = body.Topology.Coedges.Where(use => use.EdgeId == trim.Edge!.Value).ToArray();
+            Assert.Equal(2, uses.Length);
+            Assert.Single(uses, use => use.IsReversed);
+            Assert.All(uses, use => Assert.True(body.Bindings.TryGetPcurveBinding(use.Id, out _)));
+        }
+
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Bodies);
+        Assert.Single(imported.Value.Topology.Shells);
+        Assert.Equal(faceCount, imported.Value.Topology.Faces.Count());
+        var meshPolicy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(imported.Value, meshPolicy, out _, out var meshFailure), meshFailure);
+    }
+
+    [Theory]
+    [InlineData("sphere-lens", "AllOf", "Rim", 2)]
+    [InlineData("spheres-union", "AnyOf", "Rim", 2)]
+    [InlineData("steinmetz-common", "AllOf", "Crossing", 4)]
+    [InlineData("steinmetz-union", "AnyOf", "Crossing", 12)]
+    public void RegionUsesTheExistingPairPlanners(string fixture, string region, string trim, int faceCount)
+    {
+        var source = Source(fixture);
+        var trimStart = source.LastIndexOf('\n', source.IndexOf(trim + " { intersection", StringComparison.Ordinal));
+        var selection = source[..trimStart] + "\n  }\n\n  Compose Body { region: "
+            + region + "(Layout.A, Layout.B) }\n}\n";
+        var built = FirmamentBuildAndExport.CompileForMeasurement(selection);
+        Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(faceCount, Assert.IsType<BrepBody>(built.Value.RuntimeBody).Topology.Faces.Count());
     }
 
     private static string Source(string name) => File.ReadAllText(

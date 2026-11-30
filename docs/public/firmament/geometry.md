@@ -290,10 +290,34 @@ and exports it to STEP AP242.
 - The [common region](../../../fixtures/Canonical/BoundaryCompose/steinmetz-common.firmament)
   of two crossed cylinders keeps both walls inside the other cylinder. The
   [combined exterior](../../../fixtures/Canonical/BoundaryCompose/steinmetz-union.firmament)
-  keeps both walls outside and includes all four disks. This construction
-  requires equal radii, intersecting perpendicular axes, and finite ends
-  beyond the crossing. The two intersection ellipses split at their two shared
-  vertices.
+  keeps both walls outside and includes all four disks. Equal radii with
+  intersecting perpendicular axes give two intersection ellipses that split at
+  their shared vertices. Unequal radii on offset perpendicular axes also work
+  when the cylinders share a crown. The four intersection branches meet at
+  that crown. STEP stores these branches as bounded cubic trims on analytic
+  cylinders. The cylinder ends must clear the crossing.
+
+### Select a region from two Concept volumes
+
+Use `region` on `Compose` to derive the shared trim and decide which wall and
+cap regions form the body. `AllOf(A, B)` retains the volume shared by both
+guides. `AnyOf(A, B)` retains the volume covered by either or both guides.
+
+```firmament
+Compose Body { region: AnyOf(Layout.Main, Layout.Branch) }
+```
+
+The [tee exterior](../../../fixtures/Canonical/BoundaryCompose/tangent-tee-union.firmament)
+and [common tee](../../../fixtures/Canonical/BoundaryCompose/tangent-tee-common.firmament)
+use the same two construction cylinders. The compiler derives their shared
+junction, assigns each retained face its boundary and builds one oriented shell.
+The same selector works for two intersecting Concept spheres.
+
+A region takes two distinct guides of the same supported kind and uses the
+same geometric limits as face-based Compose. Mixed guide kinds, nested
+selectors, and a block with both `region` and explicit `Face` declarations are
+rejected. Use `Circle3` or `CurveSet3` with explicit `Face` declarations to
+name the trim and control the retained faces yourself.
 
 ### Spherical pocket shortcut
 

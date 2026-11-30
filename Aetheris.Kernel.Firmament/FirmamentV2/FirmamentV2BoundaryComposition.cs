@@ -79,7 +79,8 @@ public static partial class FirmamentV2Parser
     }
 
     private static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
-        && compose.Body?.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Face") == true;
+        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" }
+            || statement is FieldSyntax field && FirmamentSyntaxFields.SameField(field.Name.Text, "Region")) == true;
 
     private static FirmamentV2ParseResult BindBoundaryComposition(DeclarationSyntax model, DeclarationSyntax compose,
         string source, List<string> diagnostics, IReadOnlyList<FirmamentV2BoundLet> values)
@@ -192,8 +193,46 @@ public static partial class FirmamentV2Parser
         var faces = new List<BoundaryFaceRequest>();
         var faceNames = new HashSet<string>(StringComparer.Ordinal);
         var members = compose.Body?.Statements.OfType<DeclarationSyntax>().ToArray() ?? [];
-        new FirmamentSyntaxFields(compose, diagnostics).Complete(members.ToHashSet<StatementSyntax>());
+        var composeFields = new FirmamentSyntaxFields(compose, diagnostics);
+        var selection = composeFields.Take("Region");
+        composeFields.Complete(members.ToHashSet<StatementSyntax>());
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        if (selection is not null)
+        {
+            if (members.Length != 0 || rims.Count != 0)
+            {
+                Error("region-mixed", "A region derives its own trim and faces. Use region by itself or use an explicit intersection and Face declarations.", selection.Span);
+                return Failure();
+            }
+            if (selection is not CallSyntax { Target: ReferenceSyntax function, Arguments: [var left, var right] }
+                || function.Name.Text is not ("AllOf" or "AnyOf")
+                || PositionalReference(left) is not { } first || PositionalReference(right) is not { } second || first == second)
+            {
+                Error("region-invalid", "Use region: AllOf(A, B) or AnyOf(A, B) with two distinct Concept volume guides.", selection.Span);
+                return Failure();
+            }
+            var cylinderPair = cylinders.ContainsKey(first) && cylinders.ContainsKey(second);
+            if (!cylinderPair && !(spheres.ContainsKey(first) && spheres.ContainsKey(second)))
+            {
+                Error("region-support-unsupported", "A region currently takes two named Concept spheres or two named Concept cylinders.", selection.Span);
+                return Failure();
+            }
+
+            var trim = compose.Name!.Text + ".Junction";
+            var keep = function.Name.Text == "AllOf" ? BoundaryKeep.Inside : BoundaryKeep.Outside;
+            var supportA = cylinderPair ? first + ".Wall" : first;
+            var supportB = cylinderPair ? second + ".Wall" : second;
+            faces.Add(new(cylinderPair ? "WallA" : "FaceA", supportA, trim, keep, second, false));
+            faces.Add(new(cylinderPair ? "WallB" : "FaceB", supportB, trim, keep, first, false));
+            if (cylinderPair && keep == BoundaryKeep.Outside)
+            {
+                faces.Add(new("AStart", first + ".Start", null, BoundaryKeep.Whole, null, false));
+                faces.Add(new("AEnd", first + ".End", null, BoundaryKeep.Whole, null, false));
+                faces.Add(new("BStart", second + ".Start", null, BoundaryKeep.Whole, null, false));
+                faces.Add(new("BEnd", second + ".End", null, BoundaryKeep.Whole, null, false));
+            }
+            rims.Add((trim, "", supportA, supportB, cylinderPair, selection.Span));
+        }
         foreach (var member in members)
         {
             if (member.Type.Name.Text != "Face")

@@ -30,7 +30,7 @@ internal static partial class BoundaryComposePlanner
         var radius = first.Radius;
         if (radius != second.Radius || double.Abs(a.Dot(b)) > 1e-12
             || (center - (second.Origin + b * stationB)).Length > LinearTolerance || !EndsClear(first, stationA) || !EndsClear(second, stationB))
-            return Fail("crossed-support-unsupported", "Use finite equal-radius cylinders with intersecting perpendicular axes and ends beyond the crossing.");
+            return PlanTangentCylinders(name, faces, trim, firstName, first, wallA, secondName, second, wallB, inside);
 
         var normal = Direction3D.Create(a.Cross(b)).ToVector();
         var north = center + normal * radius;

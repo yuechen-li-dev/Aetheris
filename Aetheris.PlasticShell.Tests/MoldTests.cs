@@ -189,6 +189,89 @@ public sealed class MoldTests
     }
 
     [Fact]
+    public void AutoRibJudgesTheNetworksAndEmitsRibsThatBuild()
+    {
+        var result = MoldFirmament.CompileFile(Fixture("Canonical", "autorib-cover"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        // The vertical standoffs are short of the rib draft; the ribs are proposed, not in the part.
+        OnlyWarnings(result, MoldDiagnosticCodes.AutoRibProposed, MoldDiagnosticCodes.DraftInsufficient, MoldDiagnosticCodes.SharpInsideCorner);
+        var autoRib = Assert.Single(result.Report!.AutoRibs!);
+        // Every candidate builds; the shortest tree has the highest utility, and each candidate's terms are kept.
+        Assert.Equal(["perimeter-ring", "gate-fan", "shortest-tree"], autoRib.Candidates.Select(c => c.Id));
+        Assert.All(autoRib.Candidates, c => Assert.True(c.Eligible, string.Join("; ", c.Rejections)));
+        Assert.Equal("shortest-tree", autoRib.Selected);
+        Assert.Equal(autoRib.Candidates.Max(c => c.Utility), autoRib.Candidates.Single(c => c.Id == "shortest-tree").Utility);
+        Assert.All(autoRib.Candidates, c => Assert.NotNull(c.Flow));
+        Assert.Equal(98d, autoRib.Candidates.Single(c => c.Id == "shortest-tree").Length, 9);
+        Assert.Equal(["braces_a_d", "braces_a_b", "braces_b_c"], autoRib.Selection.Select(r => r.Name));
+        Assert.All(autoRib.Selection, r => Assert.Equal("Proposed", r.Status));
+        // As wide as 0.6 of the 2 mm wall, three walls tall, as vertical as the standoffs, ending halfway into their walls.
+        Assert.All(autoRib.Selection, r => { Assert.Equal(1.2, r.Width, 9); Assert.Equal(6, r.Height, 9); Assert.Equal(0, r.DraftDegrees); });
+        var ab = autoRib.Selection.Single(r => r.Name == "braces_a_b");
+        Assert.Equal(-25 + (2.4 + 1.25) / 2, ab.Start[0], 9);
+        Assert.Equal(25 - (2.4 + 1.25) / 2, ab.End[0], 9);
+        // The part with them spliced in is the ribbed fixture, which declares them verbatim.
+        var ribbed = File.ReadAllText(Fixture("Canonical", "autorib-cover-ribbed"));
+        static string Body(string s) => s[s.IndexOf("Model StandoffCover", StringComparison.Ordinal)..];
+        Assert.Equal(Body(ribbed), Body(autoRib.PartSource!));
+        Assert.Contains(autoRib.Ribs!.Split('\n', StringSplitOptions.RemoveEmptyEntries), line => ribbed.Contains(line, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void DeclaredAutoRibsAreReportedAsDeclaredAndHeldToTheRibRules()
+    {
+        var result = MoldFirmament.CompileFile(Fixture("Canonical", "autorib-cover-ribbed"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        OnlyWarnings(result, MoldDiagnosticCodes.DraftInsufficient, MoldDiagnosticCodes.SharpInsideCorner);
+        var autoRib = Assert.Single(result.Report!.AutoRibs!);
+        Assert.Equal("shortest-tree", autoRib.Selected);
+        Assert.All(autoRib.Selection, r => Assert.Equal("Declared", r.Status));
+        Assert.Null(autoRib.PartSource);
+        var ribs = result.Report.Interior!.Where(i => i.Kind == "Rib").ToArray();
+        Assert.Equal(3, ribs.Length);
+        Assert.All(ribs, r => { Assert.Equal(1.2, r.RootThickness, 9); Assert.Equal(0.6, r.ThicknessRatio, 9); Assert.Null(r.Problem); Assert.Equal(3, r.FaceIds.Count); });
+    }
+
+    [Fact]
+    public void AutoRibRejectionsAreKeptAndAKeptOutNetworkLoses()
+    {
+        // Drafted standoffs: a rib meets each along a conic, which the drafted section stack refuses; every candidate
+        // says so.
+        var drafted = CompileVariant("autorib-cover", ("Standoff a { profile: postA; height: 12mm; draft: 0deg }", "Standoff a { profile: postA; height: 12mm; draft: 0.5deg }"),
+            ("Standoff b { profile: postB; height: 12mm; draft: 0deg }", "Standoff b { profile: postB; height: 12mm; draft: 0.5deg }"),
+            ("Standoff c { profile: postC; height: 12mm; draft: 0deg }", "Standoff c { profile: postC; height: 12mm; draft: 0.5deg }"),
+            ("Standoff d { profile: postD; height: 12mm; draft: 0deg }", "Standoff d { profile: postD; height: 12mm; draft: 0.5deg }"));
+        var none = Assert.Single(drafted.Report!.AutoRibs!);
+        Assert.Null(none.Selected);
+        Assert.All(none.Candidates, c => Assert.Contains(c.Rejections, r => r.Contains("does not build with these ribs", StringComparison.Ordinal)));
+        Assert.Equal(3, none.Rejections.Count);
+        Assert.Contains(drafted.Diagnostics, d => d.Code == MoldDiagnosticCodes.AutoRibNoEligibleNetwork && d.Severity == PlasticDiagnosticSeverity.Warning);
+
+        var kept = CompileVariant("autorib-cover", ("gate: main }", "gate: main; keepOut: [shortest-tree] }"));
+        var ring = Assert.Single(kept.Report!.AutoRibs!);
+        Assert.Equal("perimeter-ring", ring.Selected);
+        Assert.Contains(ring.Rejections, r => r.StartsWith("shortest-tree: kept out", StringComparison.Ordinal));
+        Assert.Equal(4, ring.Selection.Count);
+
+        // At the Tooling stage, ribs the part does not declare fail the review.
+        var tooling = CompileVariant("autorib-cover", ("stage: Prototype", "stage: Tooling"));
+        Assert.Contains(tooling.Diagnostics, d => d.Code == MoldDiagnosticCodes.AutoRibProposed && d.Severity == PlasticDiagnosticSeverity.Error);
+    }
+
+    [Theory]
+    [InlineData("supports: [a, b, c, d]", "supports: [a, e]", "e is not a Standoff of part StandoffCover")]
+    [InlineData("supports: [a, b, c, d]", "supports: [a]", "needs supports: two or more")]
+    [InlineData("gate: main }", "gate: side }", "gate side is not declared")]
+    [InlineData("gate: main }", "gate: main; keepOut: [spiral] }", "keepOut spiral is not a candidate network")]
+    [InlineData("gate: main }", "gate: main; spacing: 3mm }", "unknown field 'spacing'")]
+    public void AutoRibDeclarationsAreChecked(string from, string to, string message)
+    {
+        var result = CompileVariant("autorib-cover", (from, to));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.AutoRibInvalid && d.Message.Contains(message, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void DraftedHousingWithBossAndPocketReleases()
     {
         var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-housing"));

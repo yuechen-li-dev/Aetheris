@@ -209,4 +209,7 @@ meet behind obstacles or between gates.
 M5 step 1 is in ([report](mold-m5-hollow-interior-features.md)): `Rib` and `Standoff` inside `Compose<Hollow>`,
 grown from the cavity's closed end at their own draft. Step 2 adds the rib and boss rules
 ([report](mold-m5-rib-and-boss-rules.md)): rib-to-wall ratio, rib height and boss wall against the nominal wall, with
-interior faces at the rib draft and outside the wall rules. AutoRib and the PlasticShell X0a retirement follow.
+interior faces at the rib draft and outside the wall rules. Step 3 puts AutoRib on the Mold path
+([report](mold-m5-autorib.md)): an `AutoRib` in the Mold judges rib networks between the part's standoffs, gates them
+on the part building with them, and emits the selection as `Rib` declarations whose status the report keeps. The
+PlasticShell X0a retirement follows.

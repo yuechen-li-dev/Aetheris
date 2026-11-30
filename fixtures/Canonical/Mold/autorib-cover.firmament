@@ -1,0 +1,41 @@
+// The drafted cover with four screw standoffs under its ceiling, edge-gated on the parting line, and an AutoRib
+// over the standoffs. The Mold does not add the ribs to the part: it judges the candidate networks and emits the
+// selected ribs as declarations. autorib-cover-ribbed.firmament is this part with them declared.
+// The standoffs are vertical: a rib meets a standoff along a straight line only when both are, and a drafted
+// section stack builds straight junctions only. Their 0 deg walls are short of the rib draft (warnings).
+Model StandoffCover {
+  units: mm
+  Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [80mm, 50mm]; radius: 6mm }
+  Circle2 outerA { center: [-25mm, -12mm]; radius: 2.4mm }
+  Circle2 coreA { center: [-25mm, -12mm]; radius: 1.25mm }
+  Circle2 outerB { center: [25mm, -12mm]; radius: 2.4mm }
+  Circle2 coreB { center: [25mm, -12mm]; radius: 1.25mm }
+  Circle2 outerC { center: [25mm, 12mm]; radius: 2.4mm }
+  Circle2 coreC { center: [25mm, 12mm]; radius: 1.25mm }
+  Circle2 outerD { center: [-25mm, 12mm]; radius: 2.4mm }
+  Circle2 coreD { center: [-25mm, 12mm]; radius: 1.25mm }
+  Profile postA { Loop Outer { outerA |> TraceLoop } Loop Core { coreA |> TraceLoop } }
+  Profile postB { Loop Outer { outerB |> TraceLoop } Loop Core { coreB |> TraceLoop } }
+  Profile postC { Loop Outer { outerC |> TraceLoop } Loop Core { coreC |> TraceLoop } }
+  Profile postD { Loop Outer { outerD |> TraceLoop } Loop Core { coreD |> TraceLoop } }
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Bottom]
+    draft: 1.5deg
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Standoff a { profile: postA; height: 12mm; draft: 0deg }
+    Standoff b { profile: postB; height: 12mm; draft: 0deg }
+    Standoff c { profile: postC; height: 12mm; draft: 0deg }
+    Standoff d { profile: postD; height: 12mm; draft: 0deg }
+  }
+}
+
+Mold CoverTool {
+  part: StandoffCover
+  material: ABS
+  stage: Prototype
+  pull: +Z
+  parting: Plane { at: face(-Z) }
+  Gate main { kind: Edge; at: [0mm, -25mm, 0mm] }
+  AutoRib braces { supports: [a, b, c, d]; gate: main }
+}

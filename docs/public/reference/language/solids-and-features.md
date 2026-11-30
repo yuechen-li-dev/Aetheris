@@ -141,7 +141,9 @@ Model DraftedBlock {
   counterbore's floor.
 - Refused, each with a diagnostic:
   - a meeting between the walls of two operations where one wall is curved
-    (`compose-draft-curved-junction`);
+    and either is drafted (`compose-draft-curved-junction`): they meet along a
+    conic. Two vertical walls (`draft: 0deg`) meet along a vertical line
+    whatever their shapes, so a vertical rib joins a vertical standoff;
   - walls that meet or part within the height of a slab, such as a pocket that
     reaches the outer wall as both tilt (`compose-draft-walls-cross`);
   - a Boss wider than the drafted top it stands on (`compose-draft-overhang`);

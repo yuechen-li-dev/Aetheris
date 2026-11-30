@@ -18,6 +18,10 @@ Each file is an ordinary part `Model` plus one `Mold` block that reads it. Build
 - `ribbed-cover.firmament`: the drafted hollow cover with a rib (0.6 of the wall, three walls tall) and a screw
   standoff (a 1.15 mm wall) under its ceiling, each drafted 0.5°; within the rib and boss rules, their faces release
   into the −pull half, and only sharp inside edges remain (warnings).
+- `autorib-cover.firmament`: four vertical screw standoffs under a drafted cover, edge-gated, with an `AutoRib` over
+  them; the shortest tree is selected and proposed (a warning), and the build writes the part with it spliced in.
+- `autorib-cover-ribbed.firmament`: the same part with those ribs declared verbatim; AutoRib reports each as declared,
+  and the ribs pass the rib rules.
 - `cover-tool-layout.firmament`: the hollow cover with an edge gate, two ejector pins on its ceiling, a cosmetic
   top, and a house fill standard (flow ratio, knit lines on cosmetic faces) as a `Require`.
 - `gated-plate.firmament`: a plate with a hole gated at one end; the knit line behind the hole runs across the

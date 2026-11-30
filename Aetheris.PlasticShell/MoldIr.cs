@@ -56,6 +56,9 @@ public static class MoldDiagnosticCodes
     public const string RibTooThick = "mold-rib-too-thick";
     public const string RibTooTall = "mold-rib-too-tall";
     public const string BossWallTooThick = "mold-boss-wall-too-thick";
+    public const string AutoRibInvalid = "mold-autorib-invalid";
+    public const string AutoRibNoEligibleNetwork = "mold-autorib-no-eligible-network";
+    public const string AutoRibProposed = "mold-autorib-proposed";
 }
 
 /// <summary>How the melt enters the part.</summary>
@@ -118,11 +121,39 @@ public sealed record MoldIntent(
     IReadOnlyList<MoldRequirement>? Requirements = null,
     string? Source = null,
     IReadOnlyList<MoldGateIntent>? Gates = null,
-    IReadOnlyList<MoldEjectorIntent>? Ejectors = null)
+    IReadOnlyList<MoldEjectorIntent>? Ejectors = null,
+    IReadOnlyList<MoldAutoRibIntent>? AutoRibs = null)
 {
     /// <summary>The part's ribs and standoffs, as its compiler reported them; read with the part, not from the Mold block.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>? Interior { get; init; }
+
+    /// <summary>The directory the Mold source is read from, for the part's includes when AutoRib builds it again.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SourceDirectory { get; init; }
+}
+
+/// <summary><c>AutoRib name { supports: [...]; gate; keepOut; height; draft }</c>: a rib network between the part's
+/// standoffs, judged by the Mold and emitted as Rib declarations.</summary>
+public sealed record MoldAutoRibIntent(string Name, IReadOnlyList<string> Supports, string? Gate, IReadOnlyList<string> KeepOut, double? Height, double? DraftDegrees);
+
+/// <summary>One rib of a network: its centre line in the Compose's frame, from the wall of standoff <see cref="From"/> to
+/// that of <see cref="To"/>, and whether the part declares it (<c>Declared</c>, <c>Proposed</c>, or <c>Differs</c>: a
+/// Rib of that name with other geometry).</summary>
+public sealed record MoldAutoRibRib(string Name, string From, string To, double[] Start, double[] End, double Width, double Height, double DraftDegrees, string Status);
+
+/// <summary>A candidate network, its eligibility, the terms of its utility and why it was rejected.</summary>
+public sealed record MoldAutoRibCandidate(string Id, bool Eligible, double Support, double? Flow, double Sink, double Length, double Complexity, double Utility,
+    IReadOnlyList<MoldAutoRibRib> Ribs, IReadOnlyList<string> Rejections);
+
+/// <summary>An AutoRib's judgment: every candidate, the selection, and the selected ribs as Firmament declarations
+/// (<see cref="Profiles"/> at the Model's top level, <see cref="Ribs"/> inside the Compose).</summary>
+public sealed record MoldAutoRibEvidence(string Name, string Host, IReadOnlyList<MoldAutoRibCandidate> Candidates, string? Selected, IReadOnlyList<string> Rejections,
+    string Basis, IReadOnlyList<MoldAutoRibRib> Selection, string? Profiles, string? Ribs)
+{
+    /// <summary>The Mold's whole source with the selected ribs the part does not declare yet spliced in; null when it
+    /// declares them all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public string? PartSource { get; init; }
 }
 
 /// <summary><c>Require name => expression</c> in a Mold: a Concept applied to the review's measurements.</summary>
@@ -247,7 +278,8 @@ public sealed record MoldReport(
     IReadOnlyList<MoldGateEvidence>? Gates = null,
     IReadOnlyList<MoldEjectorEvidence>? Ejectors = null,
     MoldFlowEvidence? Flow = null,
-    IReadOnlyList<MoldInteriorEvidence>? Interior = null);
+    IReadOnlyList<MoldInteriorEvidence>? Interior = null,
+    IReadOnlyList<MoldAutoRibEvidence>? AutoRibs = null);
 
 public sealed record MoldCompileResult(
     bool IsSuccess,

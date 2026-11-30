@@ -153,6 +153,32 @@ public sealed class ComposeHollowTests
         Assert.InRange(both - shell, (ribVolume + postVolume) * (1 - 1e-4), (ribVolume + postVolume) * (1 + 1e-4));
     }
 
+    [Fact]
+    public void VerticalRibsJoinVerticalStandoffsInADraftedShell()
+    {
+        // A vertical rib meets a vertical standoff along a vertical line, so the drafted stack builds the junction.
+        static string Part(string name)
+        {
+            var text = File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, $"../../../../fixtures/Canonical/Mold/{name}.firmament")));
+            return text[..text.IndexOf("\nMold ", StringComparison.Ordinal)];
+        }
+        var bare = Volume(Part("autorib-cover"));
+        var ribbed = Volume(Part("autorib-cover-ribbed"));
+        // Each rib adds its 1.2 mm strip outside the two standoff circles (r 2.4) it ends in, 1.825 mm from their
+        // centres, 6 mm tall: the strip less the circular segments inside the circles.
+        const double r = 2.4, w = 1.2, d0 = 1.825, h = 6;
+        static double F(double y) => (y * double.Sqrt(r * r - y * y) + r * r * double.Asin(y / r)) / 2;
+        var insideOne = F(w / 2) - F(-w / 2) - d0 * w;
+        double Rib(double centres) => ((centres - 2 * d0) * w - 2 * insideOne) * h;
+        var expected = Rib(50) + 2 * Rib(24);
+        Assert.InRange(ribbed - bare, expected * (1 - 1e-4), expected * (1 + 1e-4));
+
+        // A drafted rib meets the vertical standoff along a conic: still refused.
+        var drafted = FirmamentBuildAndExport.CompileSource(Part("autorib-cover-ribbed").Replace("height: 6mm; draft: 0deg", "height: 6mm; draft: 0.5deg", StringComparison.Ordinal));
+        Assert.False(drafted.IsSuccess);
+        Assert.Contains(drafted.Diagnostics, x => x.Message.Contains("compose-draft-curved-junction", StringComparison.Ordinal));
+    }
+
     private static double Volume(string source)
     {
         var built = FirmamentBuildAndExport.CompileSource(source);

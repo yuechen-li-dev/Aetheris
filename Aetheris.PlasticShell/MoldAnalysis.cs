@@ -297,6 +297,9 @@ public static class MoldAnalysis
             KnitLines = flow?.KnitLines.Count ?? 0, KnitLinesOnCosmetic = flow?.KnitLines.Count(k => k.Cosmetic) ?? 0,
         };
 
+        // AutoRib: judged against the part as built, once (not again on the part cut for the inserts).
+        var autoRibs = formedBy is null && intent.AutoRibs is { Count: > 0 } ? MoldAutoRib.Judge(intent, faceMesh, measurements.NominalWall, eps, diagnostics) : null;
+
         // Findings, scaled by stage.
         foreach (var finding in layoutFindings)
             diagnostics.Add(new(finding.Code, finding.Declaration ? PlasticDiagnosticSeverity.Error : Severity(intent.Stage, finding.Hard), finding.Message, finding.Entity));
@@ -410,7 +413,7 @@ public static class MoldAnalysis
         }
         return new(intent, evidence, partingLine, summary,
             "Face normals against the pull (exact on planes, and on cylinders and cones about the pull; mesh extremes otherwise); release by casting the display mesh's samples along the pull, and along each action's pull, against the part; parting line from face adjacency, in loops. Undercuts between samples are not proven absent.",
-            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior);
+            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior, autoRibs);
     }
 
     /// <summary>

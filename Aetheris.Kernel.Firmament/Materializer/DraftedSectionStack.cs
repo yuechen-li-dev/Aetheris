@@ -36,7 +36,7 @@ public static class DraftedSectionStack
             if (lower.MaterialRegions.Count == 0) continue;
             var aligned = Align(lower.MaterialRegions, upper.MaterialRegions, pair.First, pair.Second, d);
             if (aligned is null) continue;
-            CheckJunctions(lower.MaterialRegions, pair.First, pair.Second, d);
+            CheckJunctions(lower.MaterialRegions, aligned, pair.First, pair.Second, d);
             // The section area is quadratic in height, so Simpson's rule is exact on each slab.
             volume += (pair.Second - pair.First) / 6d * (Area(lower.MaterialRegions) + 4d * Area(middle.MaterialRegions) + Area(upper.MaterialRegions));
             slabs.Add(new(pair.First, pair.Second, lower.MaterialRegions[0], active.Select(x => x.Name).Order().ToArray(), lower.Arrangement, lower.MaterialRegions)
@@ -374,24 +374,38 @@ public static class DraftedSectionStack
     }
 
     /// <summary>
-    /// Where the walls of two operations meet, the meeting line runs straight between its two sections only when
-    /// both walls are planes; a plane or cone meeting a cone does so along a conic, which is refused.
+    /// Where the walls of two operations meet, the meeting line runs straight between its two sections when both walls
+    /// are planes, or when both are vertical (each curve is the same in the slab's two sections); a drafted wall meeting
+    /// a curved one does so along a conic, which is refused.
     /// </summary>
-    private static void CheckJunctions(IReadOnlyList<PrismaticSectionRegion> regions, double from, double to, List<string> d)
+    private static void CheckJunctions(IReadOnlyList<PrismaticSectionRegion> regions, IReadOnlyList<PrismaticSectionRegion> upper, double from, double to, List<string> d)
     {
-        foreach (var loop in regions.SelectMany(r => r.Holes.Prepend(r.Outer)))
+        var lowerLoops = regions.SelectMany(r => r.Holes.Prepend(r.Outer)).ToArray();
+        var upperLoops = upper.SelectMany(r => r.Holes.Prepend(r.Outer)).ToArray();
+        for (var l = 0; l < lowerLoops.Length; l++)
         {
-            var segments = loop.Loops[0].Segments;
+            var segments = lowerLoops[l].Loops[0].Segments;
+            var above = l < upperLoops.Length ? upperLoops[l].Loops[0].Segments : null;
+            bool Vertical(int i) => above is not null && above.Count == segments.Count && Same(segments[i].Geometry, above[i].Geometry);
             for (var i = 0; i < segments.Count; i++)
             {
-                var a = segments[i]; var b = segments[(i + 1) % segments.Count];
+                var j = (i + 1) % segments.Count;
+                var a = segments[i]; var b = segments[j];
                 if (LoopOf(a) == LoopOf(b)) continue;
                 if (a.Geometry is LineArcLineSegment2D && b.Geometry is LineArcLineSegment2D) continue;
+                if (Vertical(i) && Vertical(j)) continue;
                 var p = End(a.Geometry);
-                d.Add($"compose-draft-curved-junction: drafted walls of two operations meet at ({p.X:0.###}, {p.Y:0.###}) mm between {from:0.###} and {to:0.###} mm, and one of them is curved; their meeting line is not straight. Keep curved walls of different operations apart.");
+                d.Add($"compose-draft-curved-junction: drafted walls of two operations meet at ({p.X:0.###}, {p.Y:0.###}) mm between {from:0.###} and {to:0.###} mm, and one of them is curved; their meeting line is not straight. Keep curved walls of different operations apart, or make both vertical (draft: 0deg).");
                 return;
             }
         }
+    }
+
+    /// <summary>The same curve: the same ends, and for an arc the same centre and radius.</summary>
+    private static bool Same(LineArcProfileCurve2D a, LineArcProfileCurve2D b)
+    {
+        if (a.GetType() != b.GetType() || Distance(Start(a), Start(b)) > Tol || Distance(End(a), End(b)) > Tol) return false;
+        return a is not LineArcCircularArc2D x || b is LineArcCircularArc2D y && Distance(x.Center, y.Center) <= Tol && Math.Abs(x.Radius - y.Radius) <= Tol;
     }
 
     private static string LoopOf(ResolvedProfileSegment2D segment)

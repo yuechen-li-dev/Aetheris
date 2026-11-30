@@ -935,12 +935,21 @@ public static class CliRunner
         var output = compile.PartStep is null ? null : Path.GetFullPath(outPath ?? Path.ChangeExtension(sourcePath, ".step"));
         string? reportPath = null, cavityPath = null, corePath = null;
         var slidePaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var autoRibPaths = new Dictionary<string, string>(StringComparer.Ordinal);
         if (output is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             File.WriteAllText(output, compile.PartStep);
             reportPath = Path.ChangeExtension(output, ".mold.json");
             File.WriteAllText(reportPath, JsonSerializer.Serialize(new { compile.Report, diagnostics = compile.Diagnostics }, JsonOptions));
+            // An AutoRib whose ribs the part does not declare yet: the source with them spliced in, beside the report.
+            foreach (var autoRib in compile.Report?.AutoRibs ?? [])
+                if (autoRib.PartSource is { } spliced)
+                {
+                    var path = Path.ChangeExtension(output, $".autorib-{autoRib.Name}.firmament");
+                    File.WriteAllText(path, spliced);
+                    autoRibPaths[autoRib.Name] = path;
+                }
             if (compile.CavityStep is not null && compile.CoreStep is not null)
             {
                 cavityPath = Path.ChangeExtension(output, ".cavity.step"); corePath = Path.ChangeExtension(output, ".core.step");
@@ -953,7 +962,7 @@ public static class CliRunner
             }
         }
         if (json)
-            stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = compile.IsSuccess, input = Path.GetFullPath(sourcePath), output, report = reportPath, cavity = cavityPath, core = corePath, slides = slidePaths, domain = "Mold",
+            stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = compile.IsSuccess, input = Path.GetFullPath(sourcePath), output, report = reportPath, cavity = cavityPath, core = corePath, slides = slidePaths, autoRibs = autoRibPaths, domain = "Mold",
                 mold = compile.Intent?.MoldName, part = compile.Intent?.PartName, stage = compile.Intent?.Stage.ToString(), summary = compile.Report?.Summary, diagnostics = compile.Diagnostics }, JsonOptions));
         else
         {
@@ -971,6 +980,7 @@ public static class CliRunner
             if (output is not null) { stdout.WriteLine($"STEP: {output}"); stdout.WriteLine($"Report: {reportPath}"); }
             if (cavityPath is not null) { stdout.WriteLine($"Cavity: {cavityPath}"); stdout.WriteLine($"Core: {corePath}"); }
             foreach (var (name, path) in slidePaths) stdout.WriteLine($"Slide {name}: {path}");
+            foreach (var (name, path) in autoRibPaths) stdout.WriteLine($"AutoRib {name}: {path}");
             foreach (var d in compile.Diagnostics) (d.Severity == PlasticDiagnosticSeverity.Error ? stderr : stdout).WriteLine($"{d.Severity.ToString().ToLowerInvariant()} {d.Code}: {d.Message}");
         }
         return compile.IsSuccess ? 0 : 1;

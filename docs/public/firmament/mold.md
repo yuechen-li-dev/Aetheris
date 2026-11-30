@@ -247,6 +247,61 @@ is a finding. Fronts meeting at less than 45° (meld lines) are not reported.
 The fill is sampled: it is a geometric proxy (shortest paths, no viscosity, no pressure, no cooling) that catches parts
 that will not fill and knit lines where they will show. It does not replace a flow simulation.
 
+## AutoRib
+
+`AutoRib` asks the review for a rib network between round standoffs of the part. The Mold never adds geometry to the
+part. It judges the candidate networks, writes the winner out as `Rib` declarations, and reports, rib by rib, whether
+the part declares them yet:
+
+```firmament
+Mold CoverTool {
+  part: StandoffCover
+  material: ABS
+  stage: Prototype
+  pull: +Z
+  parting: Plane { at: face(-Z) }
+  Gate main { kind: Edge; at: [0mm, -25mm, 0mm] }
+  AutoRib braces { supports: [a, b, c, d]; gate: main }
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `supports` | Two or more round `Standoff`s of the part, growing from the same closed end. |
+| `gate` | Optional: a `Gate` of this Mold. Ribs near it fill early and score better. |
+| `keepOut` | Optional: candidate networks not to use. |
+| `height` | Optional: defaults to the policy's rib height (three walls), capped at the shortest support. |
+| `draft` | Optional: defaults to the supports' own draft. |
+
+- **Candidates.** The perimeter ring around the supports (`perimeter-ring`), a fan from the support nearest the gate
+  (`gate-fan`), and the shortest tree joining them (`shortest-tree`). Each rib runs between two standoffs, ending
+  halfway into each one's wall, clear of its core. It is `RibThicknessRatio` of the nominal wall wide.
+- **Eligible** when every rib:
+  - fits the boss walls it ends in;
+  - clears the other standoffs;
+  - has at least two walls of length between its standoffs;
+  - hangs from the closed end inside the cavity along its whole length;
+  - and the part builds with the ribs declared. The review splices them into the part's source and compiles it, so
+    anything AutoRib emits builds.
+
+  A network in `keepOut` is not eligible.
+- **Selected** by utility among the eligible networks: support (the supports joined, and redundancy) 0.30, flow
+  (distance of the ribs from the gate) 0.25, sink (fewest ribs meeting at one boss) 0.15, total length 0.20,
+  simplicity 0.10. Ties go to the order above.
+- **Report.** Every candidate's terms, utility and rejections, the selection, and the selected ribs as declarations:
+  `Polygon2` outlines and `Profile`s for the Model's top level, `Rib`s for the Compose. Each selected rib is
+  `Declared` (the part has a Rib of that name with that footprint, height and draft), `Proposed`, or `Differs`.
+  `aetheris build` writes the whole source with the proposed ribs spliced in beside the report, as
+  `<part>.autorib-<name>.firmament`.
+- **Findings.** Proposed or differing ribs are a warning (`mold-autorib-proposed`), and an error at `Tooling`. No
+  eligible network is the same (`mold-autorib-no-eligible-network`), with every candidate's reasons. Once declared, the
+  ribs are ordinary interior features, held to the rib rules.
+
+A rib meets a standoff along a straight line only when both are vertical; a drafted section stack refuses the conic
+where a drafted rib meets a round standoff. With drafted standoffs, every candidate is rejected for that, and the
+report says so. The [AutoRib cover](../../../fixtures/Canonical/Mold/autorib-cover.firmament) uses vertical standoffs,
+and [its ribbed twin](../../../fixtures/Canonical/Mold/autorib-cover-ribbed.firmament) declares the emitted ribs.
+
 ## Stages
 
 | Finding | Concept | Prototype | Tooling |
@@ -275,6 +330,6 @@ an interior [rib and standoff](../reference/language/solids-and-features.md#inte
 ceiling, each drafted 0.5°, within the rib and boss rules.
 
 Lifters, slides for undercuts whose mouth is not flat, stepped and contoured parting surfaces, rib spacing and gussets,
-ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
+drafted ribs joining drafted or round standoffs, ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
 vertical walls as short of draft; the `Concept` stage keeps that a warning. `PlasticShell` remains the bounded route
 for its frustum enclosures.

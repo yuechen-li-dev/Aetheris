@@ -24,6 +24,20 @@ internal static class DisplayEdgeConformer
     {
         var polylines = edges.Where(e => e.Points.Count >= 2).ToDictionary(e => e.EdgeId, e => new Polyline(e.Points, tolerance));
         var boundaries = patches.Select(patch => MatchBoundary(body, patch, polylines, tolerance)).ToArray();
+
+        // Boundary vertices onto the nearest sample of the face's own edges, where the face put them on the surface
+        // instead: the nearest, not the first edge's, so two faces meeting at a corner pick the same one.
+        var samples = new SampleIndex(polylines, double.Max(chordTolerance / 5, 1e-9));
+        patches = patches.Select((patch, i) =>
+        {
+            var own = body.GetLoopIds(patch.FaceId).SelectMany(body.GetCoedgeIds).Select(id => body.Topology.GetCoedge(id).EdgeId).ToHashSet();
+            var positions = patch.Positions.ToArray();
+            var moved = false;
+            foreach (var v in boundaries[i].SelectMany(b => new[] { b.Segment.A, b.Segment.B }).Distinct())
+                if (samples.Snap(positions[v], own) is { } sample && sample != positions[v]) { positions[v] = sample; moved = true; }
+            return moved ? patch with { Positions = positions } : patch;
+        }).ToArray();
+
         var onEdge = new Dictionary<EdgeId, PointSet>();
         PointSet Set(EdgeId id)
         {

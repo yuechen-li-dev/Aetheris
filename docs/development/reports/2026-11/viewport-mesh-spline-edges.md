@@ -98,3 +98,28 @@ Remaining across the NIST set after these changes:
 - **stc_08:** 3 / 3, on a circle.
 - **ftc_09, ftc_11, stc_06:** 4 each, on lines.
 - **All other models:** zero.
+
+## Follow-up 3: reconciled with the bolt-tip fix
+
+`a63ecd90` (thread run-out conformance) did two things:
+- It removes near-collinear chart samples before ear clipping and restores them afterwards, which fixes face 283's
+  folds: the mechanism diagnosed above.
+- It matches each boundary segment to the one edge it lies along.
+
+Its merge dropped the sample snap from `DisplayEdgeConformer`: the `SampleIndex` class stayed, but nothing called
+it. Master CI failed on `NistModelsAreWatertight(stc_10)` with 48 open edges. The snap is restored, using the
+per-segment edge matching.
+
+| Model | Before the bolt-tip fix: open / daylight | Now |
+| --- | --- | --- |
+| ftc_07 | 54 / 34 | 4 / 0 |
+| ftc_06 | 15 / 11 | 6 / 0 |
+| stc_06 | 4 / 2 | 4 / 0 |
+| stc_07 | 6 / 3 | 5 / 1 (0.002 mm) |
+| stc_08 | 3 / 3 | 0 / 0 |
+| stc_10 | 0 / 0 | 0 / 0 (48 / 0 without the restored snap) |
+| ftc_09, ftc_11 | 4 / 0 | 4 / 0 |
+| the other eight models | 0 / 0 | 0 / 0 |
+
+Daylight ceilings are tightened to these values: 0 everywhere but stc_07's 1. stc_08 joins `NistModelsAreWatertight`.
+The remaining open edges are hairlines on lines and circles, with no visible gap. The open item is closed.

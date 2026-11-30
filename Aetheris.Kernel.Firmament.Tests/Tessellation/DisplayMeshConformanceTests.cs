@@ -153,20 +153,19 @@ public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
     }
 
     /// <summary>Visible daylight between faces of NIST models. Curved faces are meshed from their edges' own samples,
-    /// drawn edges end exactly on their vertices, and boundary vertices a face re-evaluated onto its surface are moved
-    /// back onto the edge's samples, so neighbours meet vertex for vertex. What remains: stc_08's three on a circle,
-    /// stc_07's on lines, and ftc_07's, mostly one quarter-turn cylinder strip whose spline edge wobbles 0.03 mm off a
-    /// straight ruling, which the edge-bound chart folds.</summary>
+    /// drawn edges end exactly on their vertices, boundary vertices a face re-evaluated onto its surface are moved
+    /// back onto the edge's samples, and near-collinear chart samples are set aside before ear clipping, so long thin
+    /// ears no longer fold once lifted. What remains is one hairline on stc_07.</summary>
     [Trait("Category", "Slow")]
     [Theory]
     [InlineData("CTC/nist_ctc_02_asme1_ap242-e2.stp", 0)]
     [InlineData("CTC/nist_ctc_03_asme1_ap242-e2.stp", 0)]
     [InlineData("CTC/nist_ctc_04_asme1_ap242-e1.stp", 0)]
-    [InlineData("FTC/nist_ftc_07_asme1_ap242-e2.stp", 34)]
+    [InlineData("FTC/nist_ftc_07_asme1_ap242-e2.stp", 0)]
     [InlineData("FTC/nist_ftc_08_asme1_ap242-e2.stp", 0)]
     [InlineData("FTC/nist_ftc_10_asme1_ap242-e2.stp", 0)]
-    [InlineData("STC/nist_stc_07_asme1_ap242-e3.stp", 3)]
-    [InlineData("STC/nist_stc_08_asme1_ap242-e3.stp", 3)]
+    [InlineData("STC/nist_stc_07_asme1_ap242-e3.stp", 1)]
+    [InlineData("STC/nist_stc_08_asme1_ap242-e3.stp", 0)]
     [InlineData("STC/nist_stc_09_asme1_ap242-e3.stp", 0)]
     [InlineData("STC/nist_stc_10_asme1_ap242-e2.stp", 0)]
     public void NistModelsShowNoDaylightBetweenFaces(string model, int ceiling)
@@ -193,6 +192,7 @@ public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
     [InlineData("CTC/nist_ctc_05_asme1_ap242-e1.stp")]
     [InlineData("FTC/nist_ftc_08_asme1_ap242-e2.stp")]
     [InlineData("FTC/nist_ftc_10_asme1_ap242-e2.stp")]
+    [InlineData("STC/nist_stc_08_asme1_ap242-e3.stp")]
     [InlineData("STC/nist_stc_09_asme1_ap242-e3.stp")]
     [InlineData("STC/nist_stc_10_asme1_ap242-e2.stp")]
     public void NistModelsAreWatertight(string model)

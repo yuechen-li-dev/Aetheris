@@ -1,0 +1,18 @@
+// The circles meet halfway between their axes.
+Model SlidCylinder {
+  units: mm
+  Concept Struct layout on XY {
+    Point2 leftCenter { position: [0mm, 0mm] }
+    Point2 rightCenter { position: [0.000015mm, 0mm] }
+    Point2 lower { position: [0.0000075mm, -0.0007499624990624531mm] }
+    Point2 upper { position: [0.0000075mm, 0.0007499624990624531mm] }
+    Point2 firstLeft { position: [-0.00075mm, 0mm] }
+    Point2 secondLeft { position: [-0.000735mm, 0mm] }
+    Circle2 left { center: leftCenter; radius: 0.00075mm }
+    Circle2 right { center: rightCenter; radius: 0.00075mm }
+  }
+  Profile section using layout {
+    Loop Outer { left from upper to firstLeft as A |> left to lower as B |> Reverse right to secondLeft as C |> Reverse right to upper as D |> Close }
+  }
+  Extrude body { profile: section; from: 0mm; to: 0.0015mm }
+}

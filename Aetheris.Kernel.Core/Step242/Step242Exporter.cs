@@ -1118,7 +1118,7 @@ public static class Step242Exporter
             if (!lineIds.TryGetValue(edgeId, out var lineId))
             {
                 var edgeVector = endPoint - startPoint;
-                if (edgeVector.LengthSquared <= 1e-24d || !edgeVector.TryNormalize(out var endpointDirection))
+                if (!edgeVector.TryNormalizeNonzero(out var endpointDirection))
                 {
                     return Failure("Edge endpoints resolve to a degenerate line direction.", $"Edge:{edgeId.Value}");
                 }

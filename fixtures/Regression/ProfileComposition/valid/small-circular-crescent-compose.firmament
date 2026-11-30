@@ -1,0 +1,15 @@
+Model SlidCylinderCut {
+  units: mm
+  Concept Struct layout on XY {
+    Point2 stockCenter { position: [0mm, 0mm] }
+    Point2 cutterCenter { position: [0.000015mm, 0mm] }
+    Circle2 stock { center: stockCenter; radius: 0.00075mm }
+    Circle2 cutter { center: cutterCenter; radius: 0.00075mm }
+  }
+  Profile blank using layout { Loop Outer { stock |> TraceLoop } }
+  Profile bore using layout { Loop Outer { cutter |> TraceLoop } }
+  Compose body {
+    Base initial { profile: blank; from: 0mm; to: 0.0015mm; role: Stock }
+    Remove cut { profile: bore; from: 0mm; to: 0.0015mm; role: ThroughCut }
+  }
+}

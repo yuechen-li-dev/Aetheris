@@ -55,4 +55,26 @@ public readonly record struct Vector3D(double X, double Y, double Z)
         normalized = this / length;
         return true;
     }
+
+    // Use for a displacement whose endpoints have already been resolved as distinct.
+    internal bool TryNormalizeNonzero(out Vector3D normalized)
+    {
+        var length = Length;
+        if (double.IsFinite(length) && length > ToleranceContext.Default.Linear)
+        {
+            normalized = this / length;
+            return true;
+        }
+
+        var scale = double.Max(double.Abs(X), double.Max(double.Abs(Y), double.Abs(Z)));
+        if (!double.IsFinite(scale) || scale == 0d)
+        {
+            normalized = Zero;
+            return false;
+        }
+
+        var scaled = new Vector3D(X / scale, Y / scale, Z / scale);
+        normalized = scaled / scaled.Length;
+        return true;
+    }
 }

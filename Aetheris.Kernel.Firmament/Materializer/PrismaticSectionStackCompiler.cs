@@ -121,8 +121,8 @@ public static class PrismaticSectionStackCompiler
         {
             foreach (var pair in parsed.Feature.CriticalLevels.Zip(parsed.Feature.CriticalLevels.Skip(1)).Where(p => p.First >= from - Tol && p.Second <= to + Tol))
             {
-                var mid = (pair.First + pair.Second) / 2d;
-                var active = parsed.Feature.Operations.Where(o => o.From < mid && mid < o.To && o.SemanticFeatureId != stableId).ToArray();
+                var active = parsed.Feature.Operations
+                    .Where(o => o.From <= pair.First && pair.Second <= o.To && o.SemanticFeatureId != stableId).ToArray();
                 var host = ProfileArrangementBuilder.Compose(parsed.Feature.Frame, active, parsed.Profiles, $"cavity-host:{stableId}:{pair.First:R}..{pair.Second:R}");
                 d.AddRange(host.Arrangement.Diagnostics);
                 var radius = radiusAt(pair.Second);
@@ -130,62 +130,78 @@ public static class PrismaticSectionStackCompiler
                     d.Add($"{code}:{name}:interval={pair.First:R}..{pair.Second:R}:radius={radius:R}:require=complete-contiguous-material");
             }
         }
+        var profiles = parsed.Feature.Operations.Select(operation => operation.ProfileReference).Distinct()
+            .ToDictionary(reference => reference, reference => parsed.Profiles[reference], StringComparer.Ordinal);
+        var scale = SectionArrangementWorkspace.ChooseScale(profiles.Values);
+        if (scale != 1d)
+            profiles = profiles.ToDictionary(pair => pair.Key,
+                pair => SectionArrangementWorkspace.Scale(pair.Value, scale), StringComparer.Ordinal);
         var slabs = new List<PrismaticSectionSlab>();
         foreach (var pair in parsed.Feature.CriticalLevels.Zip(parsed.Feature.CriticalLevels.Skip(1)))
         {
-            var mid = (pair.First + pair.Second) / 2d;
-            var active = parsed.Feature.Operations.Where(o => o.From < mid && mid < o.To).ToArray();
+            var active = parsed.Feature.Operations.Where(o => o.From <= pair.First && pair.Second <= o.To).ToArray();
             if (active.Length == 0) continue;
-            var arrangement = ProfileArrangementBuilder.Compose(parsed.Feature.Frame, active, parsed.Profiles, $"slab=({pair.First:R},{pair.Second:R})");
+            var arrangement = ProfileArrangementBuilder.Compose(parsed.Feature.Frame, active, profiles, $"slab=({pair.First:R},{pair.Second:R})", scale);
             d.AddRange(arrangement.Arrangement.Diagnostics);
             if (arrangement.MaterialRegions.Count > 0) slabs.Add(new(pair.First, pair.Second, arrangement.MaterialRegions[0], active.Select(x => x.Name).Order().ToArray(), arrangement.Arrangement, arrangement.MaterialRegions));
         }
         // An empty stack is usually the consequence of a rejected arrangement, which has already said why; reporting
         // the consequence as well used to make it the last and most visible line.
-        if (slabs.Count == 0 && !d.Any(x => x.StartsWith("arrangement-rejected", StringComparison.Ordinal))) d.Add("compose-no-material-slabs");
+        if (slabs.Count == 0)
+        {
+            if (!d.Any(x => x.StartsWith("arrangement-rejected", StringComparison.Ordinal))) d.Add("compose-no-material-slabs");
+            diagnostics = d.Distinct().ToArray();
+            return null;
+        }
         var transitions = new List<PrismaticSectionTransition>();
+        // Slab endpoints are taken directly from CriticalLevels. Their identity
+        // is exact even when the distance between two levels is sub-tolerance.
+        var endingAt = slabs.ToDictionary(slab => slab.To);
+        var startingAt = slabs.ToDictionary(slab => slab.From);
         foreach (var level in parsed.Feature.CriticalLevels)
         {
-            var below = slabs.SingleOrDefault(s => Math.Abs(s.To - level) < Tol)?.MaterialRegions ?? [];
-            var above = slabs.SingleOrDefault(s => Math.Abs(s.From - level) < Tol)?.MaterialRegions ?? [];
-            var upwardResult = ProfileArrangementBuilder.Difference(parsed.Feature.Frame, below, above, $"transition={level:R}:below-minus-above");
-            var downwardResult = ProfileArrangementBuilder.Difference(parsed.Feature.Frame, above, below, $"transition={level:R}:above-minus-below");
+            var below = endingAt.GetValueOrDefault(level)?.MaterialRegions ?? [];
+            var above = startingAt.GetValueOrDefault(level)?.MaterialRegions ?? [];
+            var upwardResult = ProfileArrangementBuilder.Difference(parsed.Feature.Frame, below, above, $"transition={level:R}:below-minus-above", scale);
+            var downwardResult = ProfileArrangementBuilder.Difference(parsed.Feature.Frame, above, below, $"transition={level:R}:above-minus-below", scale);
             d.AddRange(upwardResult.Arrangement.Diagnostics);
             d.AddRange(downwardResult.Arrangement.Diagnostics);
             var upward = upwardResult.MaterialRegions;
             var downward = downwardResult.MaterialRegions;
             if (upward.Count > 0 || downward.Count > 0) transitions.Add(new(level, upward, downward));
         }
+        diagnostics = d.Distinct().ToArray();
+        if (d.Any(x => x.Contains("rejected", StringComparison.Ordinal))) return null;
+        if (scale != 1d)
+        {
+            var factor = 1d / scale;
+            for (var i = 0; i < slabs.Count; i++)
+            {
+                var slab = slabs[i];
+                var regions = Unscale(slab.MaterialRegions);
+                slabs[i] = slab with
+                {
+                    Region = regions[0], RegionSet = regions,
+                    Arrangement = SectionArrangementWorkspace.Scale(slab.Arrangement!, factor)
+                };
+            }
+            for (var i = 0; i < transitions.Count; i++)
+            {
+                var cap = transitions[i];
+                transitions[i] = cap with { UpwardRegions = Unscale(cap.UpwardRegions), DownwardRegions = Unscale(cap.DownwardRegions) };
+            }
+            PrismaticSectionRegion[] Unscale(IReadOnlyList<PrismaticSectionRegion> regions) =>
+                regions.Select(region => SectionArrangementWorkspace.Scale(region, factor)).ToArray();
+        }
         var volume = slabs.Sum(s => s.MaterialRegions.Sum(Area) * (s.To - s.From))
             - (parsed.Feature.CountersinkHoles ?? []).Sum(h => h.AdditionalVoidVolume);
-        diagnostics = d.Distinct().ToArray();
-        return d.Any(x => x.Contains("rejected", StringComparison.Ordinal))
-            ? null
-            : new(parsed.Feature, slabs, transitions, volume, diagnostics);
+        return new(parsed.Feature, slabs, transitions, volume, diagnostics) { PlanarWorkspaceScale = scale };
     }
 
     public static double Area(PrismaticSectionRegion region) => Math.Abs(ProfileArea(region.Outer)) - region.Holes.Sum(x => Math.Abs(ProfileArea(x)));
     /// <summary>Signed source-loop area in the owning profile frame, retained for inspection evidence.</summary>
-    public static double ProfileArea(ResolvedProfile2D profile)
-    {
-        var sum = 0d;
-        foreach (var curve in profile.Loops[0].Segments.Select(s => s.Geometry))
-            sum += curve switch
-            {
-                LineArcLineSegment2D line => line.Start.X * line.End.Y - line.End.X * line.Start.Y,
-                LineArcCircularArc2D arc => ArcArea(arc),
-                LineArcFullCircle2D circle => 2d * Math.PI * circle.Radius * circle.Radius,
-                LineArcFullEllipse2D ellipse => 2d * Math.PI * ellipse.MajorRadius * ellipse.MinorRadius,
-                LineArcCubicBezier2D cubic => BezierSectionCurve2D.SignedDoubleArea(cubic),
-                _ => throw new NotSupportedException($"Unsupported section boundary: {curve.GetType().Name}")
-            };
-        return sum / 2d;
-    }
-    private static double ArcArea(LineArcCircularArc2D arc)
-    {
-        var a = arc.StartAngleRadians; var b = a + arc.SweepAngleRadians; var r = arc.Radius; var (x, y) = arc.Center;
-        return x * r * (Math.Sin(b) - Math.Sin(a)) - y * r * (Math.Cos(b) - Math.Cos(a)) + r * r * (b - a);
-    }
+    public static double ProfileArea(ResolvedProfile2D profile) =>
+        ResolvedProfile2DValidator.LoopArea(profile.Loops[0].Segments.Select(segment => segment.Geometry)).Area;
 }
 
 /// <summary>One topology plan and one body for the normalized stack.  Slab partitions are preserved for stable semantic selection.</summary>
@@ -212,7 +228,7 @@ public static class PrismaticSectionStackEmitter
             return new(null, d.Append(frameDiagnostic!).Distinct().ToArray());
         var frame = resolvedFrame!;
         var builder = new TopologyBuilder(); var points = new Dictionary<VertexId, Point3D>(); var curves = new Dictionary<EdgeId, CurveGeometry>(); var profileCurves = new Dictionary<EdgeId, LineArcProfileCurve2D>();
-        var vertices = new Dictionary<(long X, long Y, long Z), VertexId>(); var edges = new Dictionary<string, EdgeId>();
+        var vertices = new Dictionary<((long X, long Y) Planar, double Station), VertexId>(); var edges = new Dictionary<string, EdgeId>();
         var sideFaces = new List<(LoopId Loop, SurfaceGeometry Surface, bool SameSense, string Source, string Construction, double From, double To)>(); var capFaces = new List<(FaceId Face, double Z, bool Up)>();
         var capLoopRoles = new List<FaceBoundaryRoleBinding>();
         var countersinks = stack.Feature.CountersinkHoles ?? [];
@@ -231,15 +247,20 @@ public static class PrismaticSectionStackEmitter
         if (d.Any(x => x.StartsWith("VariableOuterSectionInterval", StringComparison.Ordinal)))
             return new(null, d.Distinct().ToArray());
         var drafted = stack.Slabs.Any(s => s.UpperRegionSet is not null);
+        var planarTolerance = Tol / stack.PlanarWorkspaceScale;
+        (long X, long Y) PlanarKey((double X, double Y) point) =>
+            (Quantize(point.X, planarTolerance), Quantize(point.Y, planarTolerance));
         var splitPoints = stack.Slabs.SelectMany(s => s.MaterialRegions.SelectMany(Loops)).Concat(stack.Transitions.SelectMany(t =>
                 t.UpwardRegions.Concat(t.DownwardRegions).SelectMany(Loops)))
             .SelectMany(x => x.Profile.Loops[0].Segments).Concat(variableIntervals.SelectMany(v => v.LowerOuter.Loops.Concat(v.UpperOuter.Loops).Concat(v.InnerLoops.SelectMany(i => i.LowerLoop.Loops))).SelectMany(x => x.Segments))
-            .SelectMany(x => Ends(x.Geometry)).DistinctBy(p => $"{Math.Round(p.X / Tol):F0},{Math.Round(p.Y / Tol):F0}").ToArray();
-        (long X, long Y, long Z) Key((double X, double Y) p, double z) => ((long)Math.Round(p.X / Tol), (long)Math.Round(p.Y / Tol), (long)Math.Round(z / Tol));
+            .SelectMany(x => Ends(x.Geometry)).DistinctBy(PlanarKey).ToArray();
+        ((long X, long Y) Planar, double Station) Key((double X, double Y) p, double z) => (PlanarKey(p), z == 0d ? 0d : z);
         VertexId Vertex((double X, double Y) p, double z) { var key = Key(p, z); if (vertices.TryGetValue(key, out var id)) return id; id = builder.AddVertex(); vertices[key] = id; points[id] = new(p.X, p.Y, z); return id; }
         (EdgeId Edge, bool Reverse) Edge(LineArcProfileCurve2D curve, double z)
         {
-            var endpoints = Ends(curve); var a = endpoints[0]; var b = endpoints[1]; var forward = CurveKey(curve, z, a, b); var reverse = CurveKey(curve, z, b, a);
+            var endpoints = Ends(curve); var a = endpoints[0]; var b = endpoints[1]; var station = z == 0d ? 0d : z;
+            var forward = CurveKey(curve, station, a, b, planarTolerance);
+            var reverse = CurveKey(curve, station, b, a, planarTolerance);
             if (edges.TryGetValue(forward, out var existing)) return (existing, false);
             if (edges.TryGetValue(reverse, out existing)) return (existing, true);
             var created = builder.AddEdge(Vertex(a, z), Vertex(b, z)); edges[forward] = created; curves[created] = Curve(curve, z); profileCurves[created] = curve; return (created, false);
@@ -248,7 +269,7 @@ public static class PrismaticSectionStackEmitter
         {
             var key = $"V:{Key(p, from)}:{Key(p, to)}"; var reverse = $"V:{Key(p, to)}:{Key(p, from)}";
             if (edges.TryGetValue(key, out var e)) return (e, false); if (edges.TryGetValue(reverse, out e)) return (e, true);
-            var created = builder.AddEdge(Vertex(p, from), Vertex(p, to)); edges[key] = created; curves[created] = CurveGeometry.FromLine(new Line3Curve(points[Vertex(p, from)], Direction3D.Create(points[Vertex(p, to)] - points[Vertex(p, from)]))); return (created, false);
+            var created = builder.AddEdge(Vertex(p, from), Vertex(p, to)); edges[key] = created; curves[created] = CurveGeometry.FromLine(new Line3Curve(points[Vertex(p, from)], Direction3D.FromNonzeroDisplacement(points[Vertex(p, to)] - points[Vertex(p, from)]))); return (created, false);
         }
         (EdgeId Edge, bool Reverse) Transition((double X, double Y) from, (double X, double Y) to, double lower, double upper)
         {
@@ -259,11 +280,11 @@ public static class PrismaticSectionStackEmitter
         }
         // A drafted stack's sections differ at every level, so a point splits curves only at its own level.
         IReadOnlyList<(double X, double Y)> LevelPoints(double z) => !drafted ? splitPoints
-            : stack.Slabs.Where(s => Math.Abs(s.From - z) <= Tol).SelectMany(s => s.MaterialRegions.SelectMany(Loops))
-                .Concat(stack.Slabs.Where(s => Math.Abs(s.To - z) <= Tol).SelectMany(s => s.UpperRegions.SelectMany(Loops)))
-                .Concat(stack.Transitions.Where(t => Math.Abs(t.Level - z) <= Tol).SelectMany(t => t.UpwardRegions.Concat(t.DownwardRegions).SelectMany(Loops)))
+            : stack.Slabs.Where(s => s.From == z).SelectMany(s => s.MaterialRegions.SelectMany(Loops))
+                .Concat(stack.Slabs.Where(s => s.To == z).SelectMany(s => s.UpperRegions.SelectMany(Loops)))
+                .Concat(stack.Transitions.Where(t => t.Level == z).SelectMany(t => t.UpwardRegions.Concat(t.DownwardRegions).SelectMany(Loops)))
                 .SelectMany(x => x.Profile.Loops[0].Segments).SelectMany(x => Ends(x.Geometry))
-                .DistinctBy(p => $"{Math.Round(p.X / Tol):F0},{Math.Round(p.Y / Tol):F0}").ToArray();
+                .DistinctBy(PlanarKey).ToArray();
         foreach (var slab in stack.Slabs.Where(s => s.UpperRegionSet is not null))
         {
             var lowerLoops = slab.MaterialRegions.SelectMany(Loops).ToArray(); var upperLoops = slab.UpperRegions.SelectMany(Loops).ToArray();
@@ -277,8 +298,8 @@ public static class PrismaticSectionStackEmitter
                     var a = Ends(lower); var b = Ends(upper);
                     // Another region meeting this wall at either level (a rib running into it) splits the wall's edge
                     // there, so the faces either side of the level share the same pieces.
-                    var bottom = Split(lower, LevelPoints(slab.From)).Select(c => Edge(c, slab.From)).Select(e => new Use(e.Edge, e.Reverse));
-                    var top = Split(upper, LevelPoints(slab.To)).Select(c => Edge(c, slab.To)).Reverse().Select(e => new Use(e.Edge, !e.Reverse));
+                    var bottom = Split(lower, LevelPoints(slab.From), planarTolerance).Select(c => Edge(c, slab.From)).Select(e => new Use(e.Edge, e.Reverse));
+                    var top = Split(upper, LevelPoints(slab.To), planarTolerance).Select(c => Edge(c, slab.To)).Reverse().Select(e => new Use(e.Edge, !e.Reverse));
                     var v0 = Transition(a[0], b[0], slab.From, slab.To); var v1 = Transition(a[1], b[1], slab.From, slab.To);
                     var loop = AddLoop(builder, [.. bottom, new(v1.Edge, v1.Reverse), .. top, new(v0.Edge, !v0.Reverse)]);
                     sideFaces.Add((loop, DraftedWall(lower, upper, slab.From, slab.To, lowerLoops[li].IsHole), !(lowerLoops[li].IsHole && lower is LineArcCircularArc2D), source,
@@ -290,9 +311,10 @@ public static class PrismaticSectionStackEmitter
             foreach (var item in slab.MaterialRegions.SelectMany(Loops))
             {
                 var segments = item.Profile.Loops[0].Segments;
-                var materialOnLeft = (segments.Sum(s => ResolvedProfile2DValidator.SignedAreaContribution(s.Geometry)) > 0d) != item.IsHole;
+                var (signedArea, _) = ResolvedProfile2DValidator.LoopArea(segments.Select(segment => segment.Geometry));
+                var materialOnLeft = (signedArea > 0d) != item.IsHole;
                 foreach (var segment in segments)
-                foreach (var curve in Split(segment.Geometry, splitPoints))
+                foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
                 {
                     var source = SourceId(segment.Provenance.StableId);
                     var lower = AtStation(curve, slab.From, source); var upper = AtStation(curve, slab.To, source);
@@ -318,7 +340,7 @@ public static class PrismaticSectionStackEmitter
             }
             foreach (var inner in interval.InnerLoops)
                 foreach (var segment in inner.LowerLoop.Loops[0].Segments)
-                foreach (var curve in Split(segment.Geometry, splitPoints))
+                foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
                 {
                     var source = SourceId(segment.Provenance.StableId);
                     var lowerCurve = AtStation(curve, interval.LowerStation, source); var upperCurve = AtStation(curve, interval.UpperStation, source);
@@ -333,8 +355,8 @@ public static class PrismaticSectionStackEmitter
         foreach (var transition in stack.Transitions)
         {
             var levelPoints = LevelPoints(transition.Level);
-            foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles), transition.Level, true));
-            foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles), transition.Level, false));
+            foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, true));
+            foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, false));
         }
         var faces = new List<FaceId>();
         foreach (var cap in capFaces) faces.Add(cap.Face);
@@ -411,7 +433,7 @@ public static class PrismaticSectionStackEmitter
                 var coedge = builder.Model.Coedges.Single(x => x.Id == coedgeId);
                 var edge = builder.Model.Edges.Single(x => x.Id == coedge.EdgeId);
                 // Horizontal uses are cap/boundary descendants; vertical uses are side descendants.
-                var horizontal = Math.Abs(points[edge.StartVertexId].Z - points[edge.EndVertexId].Z) <= Tol;
+                var horizontal = points[edge.StartVertexId].Z == points[edge.EndVertexId].Z;
                 if (!horizontal) continue;
                 var z = points[edge.StartVertexId].Z;
                 var profile = side.Source.StartsWith("profile:", StringComparison.Ordinal) ? side.Source["profile:".Length..].Split('.')[0] : string.Empty;
@@ -558,14 +580,14 @@ public static class PrismaticSectionStackEmitter
         return new(plan, d.Distinct().ToArray(), correspondence);
     }
     private static FaceId AddCap(TopologyBuilder builder, PrismaticSectionRegion region, double z, Func<LineArcProfileCurve2D, double, (EdgeId Edge, bool Reverse)> edge, IReadOnlyList<(double X, double Y)> splitPoints,
-        Func<LineArcProfileCurve2D, double, string, LineArcProfileCurve2D> atStation, List<FaceBoundaryRoleBinding> roles)
+        Func<LineArcProfileCurve2D, double, string, LineArcProfileCurve2D> atStation, List<FaceBoundaryRoleBinding> roles, double tolerance)
     {
         var loops = new List<LoopId>();
         var kinds = new List<FaceBoundaryRole>();
         foreach (var item in Loops(region))
         {
             var segments = item.IsHole ? item.Profile.Loops[0].Segments.Reverse() : item.Profile.Loops[0].Segments;
-            var curves = segments.SelectMany(s => Split(s.Geometry, splitPoints).Select(curve => atStation(curve, z, s.Provenance.StableId))).ToArray();
+            var curves = segments.SelectMany(s => Split(s.Geometry, splitPoints, tolerance).Select(curve => atStation(curve, z, s.Provenance.StableId))).ToArray();
             loops.Add(AddLoop(builder, curves.Select(curve => { var e = edge(curve, z); return new Use(e.Edge, item.IsHole ? !e.Reverse : e.Reverse); }).ToArray()));
             kinds.Add(item.IsHole ? FaceBoundaryRole.Inner : FaceBoundaryRole.Outer);
         }
@@ -575,32 +597,39 @@ public static class PrismaticSectionStackEmitter
     }
     private static IEnumerable<(ResolvedProfile2D Profile, bool IsHole)> Loops(PrismaticSectionRegion region) { yield return (region.Outer, false); foreach (var h in region.Holes) yield return (h, true); }
     private static (double X, double Y)[] Ends(LineArcProfileCurve2D curve) => curve switch { LineArcLineSegment2D l => [l.Start, l.End], LineArcCircularArc2D a => [(a.Center.X + a.Radius * Math.Cos(a.StartAngleRadians), a.Center.Y + a.Radius * Math.Sin(a.StartAngleRadians)), (a.Center.X + a.Radius * Math.Cos(a.StartAngleRadians + a.SweepAngleRadians), a.Center.Y + a.Radius * Math.Sin(a.StartAngleRadians + a.SweepAngleRadians))], LineArcCubicBezier2D c => [c.Start, c.End], _ => throw new NotSupportedException($"Unsupported section boundary: {curve.GetType().Name}") };
-    private static IEnumerable<LineArcProfileCurve2D> Split(LineArcProfileCurve2D curve, IReadOnlyList<(double X, double Y)> points)
+    private static IEnumerable<LineArcProfileCurve2D> Split(LineArcProfileCurve2D curve, IReadOnlyList<(double X, double Y)> points, double tolerance)
     {
-        var parameters = points.Select(p => Parameter(curve, p)).Where(x => x is not null).Select(x => x!.Value).Append(0d).Append(1d).Order().Aggregate(new List<double>(), (list, value) => { if (list.Count == 0 || Math.Abs(list[^1] - value) > Tol) list.Add(value); return list; });
-        for (var i = 0; i < parameters.Count - 1; i++) if (parameters[i + 1] - parameters[i] > Tol) yield return Trim(curve, parameters[i], parameters[i + 1]);
+        var parameters = points.Select(p => Parameter(curve, p, tolerance)).Where(x => x is not null).Select(x => x!.Value).Append(0d).Append(1d).Order().Aggregate(new List<double>(), (list, value) => { if (list.Count == 0 || Math.Abs(list[^1] - value) > tolerance) list.Add(value); return list; });
+        for (var i = 0; i < parameters.Count - 1; i++) if (parameters[i + 1] - parameters[i] > tolerance) yield return Trim(curve, parameters[i], parameters[i + 1]);
     }
-    private static double? Parameter(LineArcProfileCurve2D curve, (double X, double Y) p)
+    private static double? Parameter(LineArcProfileCurve2D curve, (double X, double Y) p, double tolerance)
     {
-        if (curve is LineArcLineSegment2D line) { var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; var length2 = dx * dx + dy * dy; var t = ((p.X - line.Start.X) * dx + (p.Y - line.Start.Y) * dy) / length2; return t >= -Tol && t <= 1d + Tol && Math.Abs((line.Start.X + t * dx - p.X)) <= Tol && Math.Abs((line.Start.Y + t * dy - p.Y)) <= Tol ? Math.Clamp(t, 0d, 1d) : null; }
-        if (curve is LineArcCircularArc2D arc) { if (Math.Abs(Math.Sqrt((p.X - arc.Center.X) * (p.X - arc.Center.X) + (p.Y - arc.Center.Y) * (p.Y - arc.Center.Y)) - arc.Radius) > Tol) return null; var delta = Math.Atan2(p.Y - arc.Center.Y, p.X - arc.Center.X) - arc.StartAngleRadians; if (arc.SweepAngleRadians >= 0d) while (delta < 0d) delta += 2d * Math.PI; else while (delta > 0d) delta -= 2d * Math.PI; var t = delta / arc.SweepAngleRadians; return t >= -Tol && t <= 1d + Tol ? Math.Clamp(t, 0d, 1d) : null; }
-        if (curve is LineArcCubicBezier2D cubic && BezierSectionCurve2D.OnCurve(cubic, p, Tol, out var parameter)) return parameter;
+        if (curve is LineArcLineSegment2D line) { var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; var length2 = dx * dx + dy * dy; var t = ((p.X - line.Start.X) * dx + (p.Y - line.Start.Y) * dy) / length2; return t >= -tolerance && t <= 1d + tolerance && Math.Abs((line.Start.X + t * dx - p.X)) <= tolerance && Math.Abs((line.Start.Y + t * dy - p.Y)) <= tolerance ? Math.Clamp(t, 0d, 1d) : null; }
+        if (curve is LineArcCircularArc2D arc) { if (Math.Abs(Math.Sqrt((p.X - arc.Center.X) * (p.X - arc.Center.X) + (p.Y - arc.Center.Y) * (p.Y - arc.Center.Y)) - arc.Radius) > tolerance) return null; var delta = Math.Atan2(p.Y - arc.Center.Y, p.X - arc.Center.X) - arc.StartAngleRadians; if (arc.SweepAngleRadians >= 0d) while (delta < 0d) delta += 2d * Math.PI; else while (delta > 0d) delta -= 2d * Math.PI; var t = delta / arc.SweepAngleRadians; return t >= -tolerance && t <= 1d + tolerance ? Math.Clamp(t, 0d, 1d) : null; }
+        if (curve is LineArcCubicBezier2D cubic && BezierSectionCurve2D.OnCurve(cubic, p, tolerance, out var parameter)) return parameter;
         return null;
     }
     private static LineArcProfileCurve2D Trim(LineArcProfileCurve2D curve, double from, double to) => curve switch { LineArcLineSegment2D line => new LineArcLineSegment2D((line.Start.X + (line.End.X - line.Start.X) * from, line.Start.Y + (line.End.Y - line.Start.Y) * from), (line.Start.X + (line.End.X - line.Start.X) * to, line.Start.Y + (line.End.Y - line.Start.Y) * to)), LineArcCircularArc2D arc => new LineArcCircularArc2D(arc.Center, arc.Radius, arc.StartAngleRadians + arc.SweepAngleRadians * from, arc.SweepAngleRadians * (to - from)), LineArcCubicBezier2D c => BezierSectionCurve2D.Trim(c, from, to), _ => throw new NotSupportedException() };
     private static LineArcProfileCurve2D Reverse(LineArcProfileCurve2D curve) => curve switch { LineArcLineSegment2D line => new LineArcLineSegment2D(line.End, line.Start), LineArcCircularArc2D arc => new LineArcCircularArc2D(arc.Center, arc.Radius, arc.StartAngleRadians + arc.SweepAngleRadians, -arc.SweepAngleRadians), LineArcCubicBezier2D c => new LineArcCubicBezier2D(c.End, c.Control2, c.Control1, c.Start), _ => throw new NotSupportedException() };
-    private static string CurveKey(LineArcProfileCurve2D curve, double z, (double X, double Y) a, (double X, double Y) b) => curve switch
+    private static string CurveKey(LineArcProfileCurve2D curve, double z, (double X, double Y) a, (double X, double Y) b, double tolerance)
     {
-        LineArcLineSegment2D => $"L:{P(a)}:{P(b)}:{Q(z)}",
-        // Endpoints alone do not identify a bounded circular arc: complementary
-        // semicircles share the same unordered endpoint pair. Include the exact
-        // domain midpoint so distinct cut-loop arcs never collapse to one edge.
-        LineArcCircularArc2D arc => $"A:{P(arc.Center)}:{Q(arc.Radius)}:{P(a)}:{P(b)}:{P((arc.Center.X+arc.Radius*Math.Cos(arc.StartAngleRadians+arc.SweepAngleRadians*.5d),arc.Center.Y+arc.Radius*Math.Sin(arc.StartAngleRadians+arc.SweepAngleRadians*.5d)))}:{Q(z)}",
-        LineArcCubicBezier2D c => $"B:{P(a)}:{P(c.Control1)}:{P(c.Control2)}:{P(b)}:{Q(z)}",
-        _ => throw new NotSupportedException()
-    };
-    private static string P((double X, double Y) point) => $"{Q(point.X)},{Q(point.Y)}";
-    private static long Q(double value) => (long)Math.Round(value / Tol);
+        string P((double X, double Y) point) => $"{Quantize(point.X, tolerance)},{Quantize(point.Y, tolerance)}";
+        return curve switch
+        {
+            LineArcLineSegment2D => $"L:{P(a)}:{P(b)}:{z:R}",
+            // Complementary arcs can share endpoints. Include the domain midpoint.
+            LineArcCircularArc2D arc => $"A:{P(arc.Center)}:{Quantize(arc.Radius, tolerance)}:{P(a)}:{P(b)}:{P(Midpoint(arc))}:{z:R}",
+            LineArcCubicBezier2D c => $"B:{P(a)}:{P(c.Control1)}:{P(c.Control2)}:{P(b)}:{z:R}",
+            _ => throw new NotSupportedException()
+        };
+
+        static (double X, double Y) Midpoint(LineArcCircularArc2D arc)
+        {
+            var angle = arc.StartAngleRadians + arc.SweepAngleRadians * 0.5d;
+            return (arc.Center.X + arc.Radius * Math.Cos(angle), arc.Center.Y + arc.Radius * Math.Sin(angle));
+        }
+    }
+    private static long Quantize(double value, double tolerance) => (long)Math.Round(value / tolerance);
     private static string SourceId(string stableId)
     {
         const string marker = ".arrangement.";
@@ -615,7 +644,7 @@ public static class PrismaticSectionStackEmitter
         LineArcCubicBezier2D => (new ParameterInterval(0d, 1d), true),
         _ => throw new NotSupportedException()
     };
-    private static CurveGeometry Curve(LineArcProfileCurve2D curve, double z) => curve switch { LineArcLineSegment2D l => CurveGeometry.FromLine(new Line3Curve(new Point3D(l.Start.X, l.Start.Y, z), Direction3D.Create(new Vector3D(l.End.X - l.Start.X, l.End.Y - l.Start.Y, 0)))), LineArcCircularArc2D a => CurveGeometry.FromCircle(new Circle3Curve(new Point3D(a.Center.X, a.Center.Y, z), Direction3D.Create(new Vector3D(0, 0, 1)), a.Radius, Direction3D.Create(new Vector3D(1, 0, 0)))), LineArcCubicBezier2D c => CurveGeometry.FromBSpline(new BSpline3Curve(3, [new(c.Start.X,c.Start.Y,z),new(c.Control1.X,c.Control1.Y,z),new(c.Control2.X,c.Control2.Y,z),new(c.End.X,c.End.Y,z)], [4,4], [0d,1d], "UNSPECIFIED", false, false, "PIECEWISE_BEZIER_KNOTS")), _ => throw new NotSupportedException() };
+    private static CurveGeometry Curve(LineArcProfileCurve2D curve, double z) => curve switch { LineArcLineSegment2D l => CurveGeometry.FromLine(new Line3Curve(new Point3D(l.Start.X, l.Start.Y, z), Direction3D.FromNonzeroDisplacement(new Vector3D(l.End.X - l.Start.X, l.End.Y - l.Start.Y, 0)))), LineArcCircularArc2D a => CurveGeometry.FromCircle(new Circle3Curve(new Point3D(a.Center.X, a.Center.Y, z), Direction3D.Create(new Vector3D(0, 0, 1)), a.Radius, Direction3D.Create(new Vector3D(1, 0, 0)))), LineArcCubicBezier2D c => CurveGeometry.FromBSpline(new BSpline3Curve(3, [new(c.Start.X,c.Start.Y,z),new(c.Control1.X,c.Control1.Y,z),new(c.Control2.X,c.Control2.Y,z),new(c.End.X,c.End.Y,z)], [4,4], [0d,1d], "UNSPECIFIED", false, false, "PIECEWISE_BEZIER_KNOTS")), _ => throw new NotSupportedException() };
     /// <summary>
     /// The wall between a drafted slab's two sections, oriented as the vertical wall of the same curve would be:
     /// a line gives the plane through both lines, an arc the right cone through both circles (the cylinder when
@@ -642,7 +671,7 @@ public static class PrismaticSectionStackEmitter
                 throw new NotSupportedException($"A drafted wall needs lines and circular arcs, not {lower.GetType().Name}.");
         }
     }
-    private static SurfaceGeometry SideSurface(LineArcProfileCurve2D curve, double z, bool hole) => curve switch { LineArcLineSegment2D l => SurfaceGeometry.FromPlane(new PlaneSurface(new Point3D(l.Start.X, l.Start.Y, z), Direction3D.Create(new Vector3D(hole ? l.Start.Y - l.End.Y : l.End.Y - l.Start.Y, hole ? l.End.X - l.Start.X : l.Start.X - l.End.X, 0)), Direction3D.Create(new Vector3D(0, 0, 1)))), LineArcCircularArc2D a => SurfaceGeometry.FromCylinder(new CylinderSurface(new Point3D(a.Center.X, a.Center.Y, z), Direction3D.Create(new Vector3D(0, 0, 1)), a.Radius, Direction3D.Create(new Vector3D(1, 0, 0)))), LineArcCubicBezier2D => SurfaceGeometry.FromLinearExtrusion(new LinearExtrusionSurface(Curve(curve,z),new Vector3D(0,0,1))), _ => throw new NotSupportedException() };
+    private static SurfaceGeometry SideSurface(LineArcProfileCurve2D curve, double z, bool hole) => curve switch { LineArcLineSegment2D l => SurfaceGeometry.FromPlane(new PlaneSurface(new Point3D(l.Start.X, l.Start.Y, z), Direction3D.FromNonzeroDisplacement(new Vector3D(hole ? l.Start.Y - l.End.Y : l.End.Y - l.Start.Y, hole ? l.End.X - l.Start.X : l.Start.X - l.End.X, 0)), Direction3D.Create(new Vector3D(0, 0, 1)))), LineArcCircularArc2D a => SurfaceGeometry.FromCylinder(new CylinderSurface(new Point3D(a.Center.X, a.Center.Y, z), Direction3D.Create(new Vector3D(0, 0, 1)), a.Radius, Direction3D.Create(new Vector3D(1, 0, 0)))), LineArcCubicBezier2D => SurfaceGeometry.FromLinearExtrusion(new LinearExtrusionSurface(Curve(curve,z),new Vector3D(0,0,1))), _ => throw new NotSupportedException() };
     private static CurveGeometry Transform(CurveGeometry curve, ConstructionPlane frame) => curve.Kind switch
     {
         CurveGeometryKind.Line3 => CurveGeometry.FromLine(new Line3Curve(frame.ToWorld((curve.Line3!.Value.Origin.X, curve.Line3.Value.Origin.Y), curve.Line3.Value.Origin.Z), Direction3D.Create(frame.ToWorldDirection(curve.Line3.Value.Direction.ToVector())))),

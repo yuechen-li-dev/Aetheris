@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Brep.Queries;
@@ -234,6 +235,65 @@ public sealed class PrismaticProfileCompositionRoundTripTests
         var stack = PrismaticSectionStackCompiler.Normalize(parsed, out var diagnostics);
         Assert.Null(stack);
         Assert.Contains(diagnostics, diagnostic => diagnostic.Contains(expectedDiagnostic, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("thin-offset-box-union.firmament", 240.00062940002218d)]
+    [InlineData("small-circular-crescent-compose.firmament", 3.3749437490436075e-11d)]
+    public void SectionStackRetainsSmallPositiveMaterial(string fixture, double expectedVolume)
+    {
+        var source = File.ReadAllText(CompositionFixture(Path.Combine("valid", fixture)));
+        var parsed = PrismaticProfileCompositionParser.Parse(source);
+        var stack = Assert.IsType<PrismaticSectionStackConstruction>(
+            PrismaticSectionStackCompiler.Normalize(parsed, out var diagnostics));
+        Assert.Empty(diagnostics);
+        Assert.InRange(stack.AnalyticVolume, expectedVolume * (1d - 1e-8), expectedVolume * (1d + 1e-8));
+
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Bodies);
+        Assert.Single(imported.Value.Topology.Shells);
+    }
+
+    [Fact]
+    public void ThinBoxStepRetainsBothTopStations()
+    {
+        var source = File.ReadAllText(CompositionFixture(Path.Combine("valid", "thin-offset-box-union.firmament")));
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var stations = imported.Value.Topology.Vertices.Select(vertex =>
+        {
+            Assert.True(imported.Value.TryGetVertexPoint(vertex.Id, out var point));
+            return point.Z;
+        }).Distinct().Order();
+        Assert.Equal(new[] { -0.00001d, 0d, 4d, 4.00000005d }, stations);
+    }
+
+    [Fact]
+    public void TracedCircularCrescentSharesTheAnalyticProfileJunctions()
+    {
+        var source = File.ReadAllText(CompositionFixture(Path.Combine("valid", "small-circular-crescent-extrude.firmament")));
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        Assert.Equal(8, body.Topology.Vertices.Count());
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Shells);
+    }
+
+    [Fact]
+    public void IdenticalCircularCutLeavesNoMaterial()
+    {
+        var source = File.ReadAllText(CompositionFixture(Path.Combine("valid", "small-circular-crescent-compose.firmament")))
+            .Replace("[0.000015mm, 0mm]", "[0mm, 0mm]", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, diagnostic => diagnostic.Message == "compose-no-material-slabs");
     }
 
     [Fact]

@@ -94,29 +94,38 @@ public static class ProfileExtrusionBRepPlanner
         var surfaces = new List<ProfileExtrusionPlanSurface>(); var faces = new List<ProfileExtrusionPlanFace>();
         var descendants = new List<SemanticTopologyDescendant>();
         var vertexByPoint = new Dictionary<(long X, long Y, bool End), ProfileExtrusionPlanVertex>();
-        var verticalByPoint = new Dictionary<(long X, long Y), ProfileExtrusionPlanEdge>();
+        var vertexByJunction = new Dictionary<(int Loop, int Junction, bool End), ProfileExtrusionPlanVertex>();
+        var verticalByVertices = new Dictionary<(VertexId Start, VertexId End), ProfileExtrusionPlanEdge>();
         var nextVertex = 1; var nextCurve = 1; var nextEdge = 1; var nextCoedge = 1; var nextLoop = 1; var nextSurface = 1; var nextFace = 1;
         (long X, long Y) Key((double X, double Y) p) => ((long)Math.Round(p.X / Tol), (long)Math.Round(p.Y / Tol));
         string LoopSource(int li) => sourceProfile is null ? $"profile:{sourceId}.Loop{li}" : $"profile:{sourceProfile.Name}.{sourceProfile.Loops[li].Name}";
         string SegmentSource(int li, int si) => sourceProfile?.Loops[li].Segments[si].Provenance.StableId ?? $"{LoopSource(li)}.Segment{si}";
 
-        ProfileExtrusionPlanVertex Vertex((double X, double Y) point, bool isEnd, string source)
+        ProfileExtrusionPlanVertex Vertex((double X, double Y) point, bool isEnd, string source, int loop, int junction)
         {
+            // Adjoining spans already share a validated loop junction. The
+            // two evaluations of its coordinate can straddle a grid boundary.
+            var incidence = (loop, junction, isEnd);
+            if (vertexByJunction.TryGetValue(incidence, out var existing)) return existing;
             var key = (Key(point).X, Key(point).Y, isEnd);
-            if (vertexByPoint.TryGetValue(key, out var existing)) return existing;
+            if (vertexByPoint.TryGetValue(key, out existing))
+            {
+                vertexByJunction.Add(incidence, existing);
+                return existing;
+            }
             var role = isEnd ? ProfileExtrusionPlanRole.LocalEndVertex : ProfileExtrusionPlanRole.LocalStartVertex;
             var created = new ProfileExtrusionPlanVertex($"plan:{source}:vertex:{(isEnd ? "local-end" : "local-start")}", new VertexId(nextVertex++), frame.ToWorld(point, isEnd ? end : start), role, source);
-            vertices.Add(created); vertexByPoint.Add(key, created); return created;
+            vertices.Add(created); vertexByPoint.Add(key, created); vertexByJunction.Add(incidence, created); return created;
         }
         ProfileExtrusionPlanCurve Curve(string stable, CurveGeometry geometry, ParameterInterval trim, string source, bool orientedEdgeSense = true)
         { var created = new ProfileExtrusionPlanCurve(stable, new CurveGeometryId(nextCurve++), geometry, trim, orientedEdgeSense, source); curves.Add(created); return created; }
         ProfileExtrusionPlanEdge Edge(string stable, ProfileExtrusionPlanVertex a, ProfileExtrusionPlanVertex b, ProfileExtrusionPlanCurve curve, string source, ProfileExtrusionPlanRole role)
         { var created = new ProfileExtrusionPlanEdge(stable, new EdgeId(nextEdge++), a.Id, b.Id, curve.Id, source, role); edges.Add(created); return created; }
-        ProfileExtrusionPlanEdge Vertical((double X, double Y) point, ProfileExtrusionPlanVertex a, ProfileExtrusionPlanVertex b, string source)
+        ProfileExtrusionPlanEdge Vertical(ProfileExtrusionPlanVertex a, ProfileExtrusionPlanVertex b, string source)
         {
-            var key = Key(point); if (verticalByPoint.TryGetValue(key, out var existing)) return existing;
+            var key = (a.Id, b.Id); if (verticalByVertices.TryGetValue(key, out var existing)) return existing;
             var curve = Curve($"plan:{source}:curve:longitudinal", CurveGeometry.FromLine(new Line3Curve(a.WorldPoint, Direction3D.Create(b.WorldPoint - a.WorldPoint))), new(0, Math.Abs(end - start)), source);
-            var created = Edge($"plan:{source}:edge:longitudinal", a, b, curve, source, ProfileExtrusionPlanRole.LongitudinalBoundary); verticalByPoint.Add(key, created); return created;
+            var created = Edge($"plan:{source}:edge:longitudinal", a, b, curve, source, ProfileExtrusionPlanRole.LongitudinalBoundary); verticalByVertices.Add(key, created); return created;
         }
         ProfileExtrusionPlanLoop Loop(string stable, IReadOnlyList<(ProfileExtrusionPlanEdge Edge, bool Reverse)> uses, string source, ProfileExtrusionPlanRole role)
         {
@@ -134,6 +143,7 @@ public static class ProfileExtrusionBRepPlanner
             for (var si = 0; si < loop.Curves.Count; si++)
             {
                 var curve = bottomLoops[li].Curves[si]; var top = topLoops[li].Curves[si]; var segmentSource = SegmentSource(li, si); var prefix = $"plan:{segmentSource}";
+                var next = (si + 1) % loop.Curves.Count;
                 var sideSameSense = !loop.IsHole;
                 ProfileExtrusionPlanVertex sv0; ProfileExtrusionPlanVertex sv1; ProfileExtrusionPlanVertex ev0; ProfileExtrusionPlanVertex ev1;
                 ProfileExtrusionPlanEdge startEdge; ProfileExtrusionPlanEdge endEdge; ProfileExtrusionPlanEdge startLongitudinal; ProfileExtrusionPlanEdge endLongitudinal; SurfaceGeometry sideSurface;
@@ -142,10 +152,10 @@ public static class ProfileExtrusionBRepPlanner
                     case LineArcLineSegment2D line:
                     {
                         var topLine = (LineArcLineSegment2D)top;
-                        sv0 = Vertex(line.Start, false, segmentSource); sv1 = Vertex(line.End, false, segmentSource); ev0 = Vertex(topLine.Start, true, segmentSource); ev1 = Vertex(topLine.End, true, segmentSource);
+                        sv0 = Vertex(line.Start, false, segmentSource, li, si); sv1 = Vertex(line.End, false, segmentSource, li, next); ev0 = Vertex(topLine.Start, true, segmentSource, li, si); ev1 = Vertex(topLine.End, true, segmentSource, li, next);
                         startEdge = Edge(prefix + ":edge:local-start", sv0, sv1, Curve(prefix + ":curve:local-start", CurveGeometry.FromLine(new Line3Curve(sv0.WorldPoint, Direction3D.Create(sv1.WorldPoint - sv0.WorldPoint))), new(0, (sv1.WorldPoint - sv0.WorldPoint).Length), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
                         endEdge = Edge(prefix + ":edge:local-end", ev0, ev1, Curve(prefix + ":curve:local-end", CurveGeometry.FromLine(new Line3Curve(ev0.WorldPoint, Direction3D.Create(ev1.WorldPoint - ev0.WorldPoint))), new(0, (ev1.WorldPoint - ev0.WorldPoint).Length), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
-                        startLongitudinal = Vertical(line.Start, sv0, ev0, segmentSource); endLongitudinal = Vertical(line.End, sv1, ev1, segmentSource);
+                        startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = Vertical(sv1, ev1, segmentSource);
                         var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; var nx = loop.IsHole ? -dy : dy; var ny = loop.IsHole ? dx : -dx;
                         if (draft is null)
                             sideSurface = SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld(line.Start, start), Direction3D.Create(frame.ToWorldDirection(new Vector3D(nx, ny, 0))), frame.AxisZ));
@@ -167,12 +177,12 @@ public static class ProfileExtrusionBRepPlanner
                         var s = (arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians)); var e = (arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians + arc.SweepAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians + arc.SweepAngleRadians));
                         var topArc = (LineArcCircularArc2D)top;
                         var ts = (topArc.Center.X + topArc.Radius * Math.Cos(topArc.StartAngleRadians), topArc.Center.Y + topArc.Radius * Math.Sin(topArc.StartAngleRadians)); var te = (topArc.Center.X + topArc.Radius * Math.Cos(topArc.StartAngleRadians + topArc.SweepAngleRadians), topArc.Center.Y + topArc.Radius * Math.Sin(topArc.StartAngleRadians + topArc.SweepAngleRadians));
-                        sv0 = Vertex(s, false, segmentSource); sv1 = Vertex(e, false, segmentSource); ev0 = Vertex(ts, true, segmentSource); ev1 = Vertex(te, true, segmentSource);
+                        sv0 = Vertex(s, false, segmentSource, li, si); sv1 = Vertex(e, false, segmentSource, li, next); ev0 = Vertex(ts, true, segmentSource, li, si); ev1 = Vertex(te, true, segmentSource, li, next);
                         var rawEnd = arc.StartAngleRadians + arc.SweepAngleRadians; var trim = new ParameterInterval(Math.Min(arc.StartAngleRadians, rawEnd), Math.Max(arc.StartAngleRadians, rawEnd)); var oriented = arc.SweepAngleRadians > 0d;
                         var topRawEnd = topArc.StartAngleRadians + topArc.SweepAngleRadians; var topTrim = new ParameterInterval(Math.Min(topArc.StartAngleRadians, topRawEnd), Math.Max(topArc.StartAngleRadians, topRawEnd));
                         startEdge = Edge(prefix + ":edge:local-start", sv0, sv1, Curve(prefix + ":curve:local-start", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(arc.Center, start), frame.AxisZ, arc.Radius, frame.AxisX)), trim, segmentSource, oriented), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
                         endEdge = Edge(prefix + ":edge:local-end", ev0, ev1, Curve(prefix + ":curve:local-end", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(topArc.Center, end), frame.AxisZ, topArc.Radius, frame.AxisX)), topTrim, segmentSource, oriented), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
-                        startLongitudinal = Vertical(s, sv0, ev0, segmentSource); endLongitudinal = Vertical(e, sv1, ev1, segmentSource);
+                        startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = Vertical(sv1, ev1, segmentSource);
                         if (draft is null)
                             sideSurface = SurfaceGeometry.FromCylinder(new CylinderSurface(frame.ToWorld(arc.Center, start), frame.AxisZ, arc.Radius, frame.AxisX));
                         else
@@ -186,11 +196,11 @@ public static class ProfileExtrusionBRepPlanner
                     {
                         var topCircle = (LineArcFullCircle2D)top;
                         var seam = (circle.Center.X + circle.Radius, circle.Center.Y); var topSeam = (topCircle.Center.X + topCircle.Radius, topCircle.Center.Y);
-                        sv0 = Vertex(seam, false, segmentSource); sv1 = sv0; ev0 = Vertex(topSeam, true, segmentSource); ev1 = ev0;
+                        sv0 = Vertex(seam, false, segmentSource, li, si); sv1 = sv0; ev0 = Vertex(topSeam, true, segmentSource, li, si); ev1 = ev0;
                         var trim = new ParameterInterval(0, 2 * Math.PI);
                         startEdge = Edge(prefix + ":edge:local-start", sv0, sv0, Curve(prefix + ":curve:local-start", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(circle.Center, start), frame.AxisZ, circle.Radius, frame.AxisX)), trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
                         endEdge = Edge(prefix + ":edge:local-end", ev0, ev0, Curve(prefix + ":curve:local-end", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(topCircle.Center, end), frame.AxisZ, topCircle.Radius, frame.AxisX)), trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
-                        startLongitudinal = Vertical(seam, sv0, ev0, segmentSource); endLongitudinal = startLongitudinal;
+                        startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = startLongitudinal;
                         sideSurface = draft is null
                             ? SurfaceGeometry.FromCylinder(new CylinderSurface(frame.ToWorld(circle.Center, start), frame.AxisZ, circle.Radius, frame.AxisX))
                             : DraftCone(frame, circle.Center, start, circle.Radius, topCircle.Radius, draft);
@@ -201,7 +211,7 @@ public static class ProfileExtrusionBRepPlanner
                     case LineArcFullEllipse2D ellipse:
                     {
                         var seam = (ellipse.Center.X + ellipse.MajorRadius * Math.Cos(ellipse.RotationRadians), ellipse.Center.Y + ellipse.MajorRadius * Math.Sin(ellipse.RotationRadians));
-                        sv0 = Vertex(seam, false, segmentSource); sv1 = sv0; ev0 = Vertex(seam, true, segmentSource); ev1 = ev0;
+                        sv0 = Vertex(seam, false, segmentSource, li, si); sv1 = sv0; ev0 = Vertex(seam, true, segmentSource, li, si); ev1 = ev0;
                         var trim = new ParameterInterval(0, 2 * Math.PI);
                         var localAxis = new Vector3D(Math.Cos(ellipse.RotationRadians), Math.Sin(ellipse.RotationRadians), 0);
                         var axis = Direction3D.Create(frame.ToWorldDirection(localAxis));
@@ -209,14 +219,14 @@ public static class ProfileExtrusionBRepPlanner
                         var endEllipse = CurveGeometry.FromEllipse(new Ellipse3Curve(frame.ToWorld(ellipse.Center, end), frame.AxisZ, ellipse.MajorRadius, ellipse.MinorRadius, axis));
                         startEdge = Edge(prefix + ":edge:local-start", sv0, sv0, Curve(prefix + ":curve:local-start", startEllipse, trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
                         endEdge = Edge(prefix + ":edge:local-end", ev0, ev0, Curve(prefix + ":curve:local-end", endEllipse, trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
-                        startLongitudinal = Vertical(seam, sv0, ev0, segmentSource); endLongitudinal = startLongitudinal;
+                        startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = startLongitudinal;
                         sideSurface = SurfaceGeometry.FromLinearExtrusion(new LinearExtrusionSurface(startEllipse, frame.AxisZ.ToVector() * (end - start)));
                         break;
                     }
                     case LineArcCubicBezier2D bezier:
                     {
-                        sv0 = Vertex(bezier.Start, false, segmentSource); sv1 = Vertex(bezier.End, false, segmentSource);
-                        ev0 = Vertex(bezier.Start, true, segmentSource); ev1 = Vertex(bezier.End, true, segmentSource);
+                        sv0 = Vertex(bezier.Start, false, segmentSource, li, si); sv1 = Vertex(bezier.End, false, segmentSource, li, next);
+                        ev0 = Vertex(bezier.Start, true, segmentSource, li, si); ev1 = Vertex(bezier.End, true, segmentSource, li, next);
                         BSpline3Curve Spline(double depth) => new(3,
                             [frame.ToWorld(bezier.Start, depth), frame.ToWorld(bezier.Control1, depth), frame.ToWorld(bezier.Control2, depth), frame.ToWorld(bezier.End, depth)],
                             [4, 4], [0d, 1d], "UNSPECIFIED", false, false, "PIECEWISE_BEZIER_KNOTS");
@@ -226,8 +236,8 @@ public static class ProfileExtrusionBRepPlanner
                             Curve(prefix + ":curve:local-start", startSpline, new(0d, 1d), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
                         endEdge = Edge(prefix + ":edge:local-end", ev0, ev1,
                             Curve(prefix + ":curve:local-end", endSpline, new(0d, 1d), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
-                        startLongitudinal = Vertical(bezier.Start, sv0, ev0, segmentSource);
-                        endLongitudinal = Vertical(bezier.End, sv1, ev1, segmentSource);
+                        startLongitudinal = Vertical(sv0, ev0, segmentSource);
+                        endLongitudinal = Vertical(sv1, ev1, segmentSource);
                         sideSurface = SurfaceGeometry.FromLinearExtrusion(new LinearExtrusionSurface(startSpline, frame.AxisZ.ToVector() * (end - start)));
                         break;
                     }
@@ -318,6 +328,18 @@ public static class ProfileExtrusionBRepPlanner
                     case LineArcCubicBezier2D bezier when !Finite(bezier.Start) || !Finite(bezier.Control1) || !Finite(bezier.Control2) || !Finite(bezier.End) || Distance(bezier.Start, bezier.End) <= Tol: d.Add("ProfileExtrusionUnsupportedCurve: invalid cubic bezier"); return false;
                     case not (LineArcLineSegment2D or LineArcCircularArc2D or LineArcFullCircle2D or LineArcFullEllipse2D or LineArcCubicBezier2D): d.Add("ProfileExtrusionUnsupportedCurve"); return false;
                 }
+            if (loop.Curves is [LineArcFullCircle2D or LineArcFullEllipse2D]) continue;
+            for (var i = 0; i < loop.Curves.Count; i++)
+            {
+                var following = loop.Curves[(i + 1) % loop.Curves.Count];
+                if (!ResolvedProfile2DValidator.Endpoints(loop.Curves[i], out _, out var finish)
+                    || !ResolvedProfile2DValidator.Endpoints(following, out var begin, out _)
+                    || Distance(finish, begin) > Tol)
+                {
+                    d.Add($"ProfileExtrusionLoopOpen: span {i} does not meet the following span");
+                    return false;
+                }
+            }
         }
         return true;
     }

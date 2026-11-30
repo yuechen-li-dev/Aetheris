@@ -227,7 +227,10 @@ public sealed record PrismaticSectionTransition(
 public sealed record PrismaticSectionStackConstruction(
     PrismaticProfileCompositionFeature Feature, IReadOnlyList<PrismaticSectionSlab> Slabs,
     IReadOnlyList<PrismaticSectionTransition> Transitions, double AnalyticVolume, IReadOnlyList<string> Diagnostics,
-    IReadOnlyList<VariableOuterSectionInterval>? VariableOuterIntervals = null);
+    IReadOnlyList<VariableOuterSectionInterval>? VariableOuterIntervals = null)
+{
+    internal double PlanarWorkspaceScale { get; init; } = 1d;
+}
 public sealed record PrismaticProfileCompositionParseResult(
     PrismaticProfileCompositionFeature? Feature, IReadOnlyDictionary<string, ResolvedProfile2D> Profiles, IReadOnlyList<string> Diagnostics,
     StaticGeometryExpansionEvidence? Expansion = null);

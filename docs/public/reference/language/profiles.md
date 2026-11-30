@@ -210,6 +210,12 @@ Profile and requires every Base/Add/Remove operand to share it. On a plane other
 than XY, Compose currently rejects Boss, Pocket, Hole, Slot and EdgeFinish,
 because their supports are defined in world XY.
 
+Profile-based `Compose` keeps distinct authored depths as separate section
+stations. Thin sections from supported rectangular or circular profiles can
+form a solid when the remaining material has positive area and is connected in
+3D. A cut that removes all material reports `compose-no-material-slabs`.
+Material touching only at a point or along a zero-width ligament is rejected.
+
 The layout plane applies only to that layout's 2D guides. It does not move
 unrelated 3D members, and it does not change any other consumer's support.
 

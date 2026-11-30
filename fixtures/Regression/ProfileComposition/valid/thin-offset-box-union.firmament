@@ -1,0 +1,13 @@
+Model OffsetBoxes {
+  units: mm
+  Concept Struct layout on XY {
+    Rect2 first { center: [5mm, 3mm]; size: [10mm, 6mm] }
+    Rect2 second { center: [5.00000045mm, 3.000000095mm]; size: [10.0000011mm, 5.99999979mm] }
+  }
+  Profile stock using layout { Loop Outer { first |> TraceLoop } }
+  Profile shifted using layout { Loop Outer { second |> TraceLoop } }
+  Compose body {
+    Base initial { profile: stock; from: 0mm; to: 4mm; role: Stock }
+    Add extended { profile: shifted; from: -0.00001mm; to: 4.00000005mm }
+  }
+}

@@ -53,7 +53,7 @@ public static class ProfileArrangementBuilder
     // support geometry remains unmodified while graph vertices use this explicit
     // topology bucket. Profile intersections still use the stricter analytic Tol.
     private const double VertexTol = 1e-5;
-    private const double SideSample = 1e-5;
+    internal const double SideSample = 1e-5;
 
     /// <summary>
     /// Shared bounded intersection entry point for Profile, Drawing, and
@@ -98,7 +98,14 @@ public static class ProfileArrangementBuilder
         string frame,
         IReadOnlyList<PrismaticProfileOperation> active,
         IReadOnlyDictionary<string, ResolvedProfile2D> profiles,
-        string context)
+        string context) => Compose(frame, active, profiles, context, 1d);
+
+    internal static ProfileArrangementResult Compose(
+        string frame,
+        IReadOnlyList<PrismaticProfileOperation> active,
+        IReadOnlyDictionary<string, ResolvedProfile2D> profiles,
+        string context,
+        double workspaceScale)
     {
         var sources = active.SelectMany(operation => profiles[operation.ProfileReference].Loops.SelectMany(loop => loop.Segments.Select(segment =>
             new ArrangementSourceCurve2D(
@@ -111,9 +118,17 @@ public static class ProfileArrangementBuilder
         var negative = active.Where(x => x.Intent == PrismaticProfileIntent.Remove)
             .Select(x => profiles[x.ProfileReference]).ToArray();
         var interior = active.Where(HollowInterior.IsInterior).Select(x => profiles[x.ProfileReference]).ToArray();
-        return Build(frame, sources, p => positive.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside)
-            && !negative.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside)
-            || interior.Any(profile => PointInProfile(profile, p) == ArrangementPointLocation.Inside), context, rejectAmbiguousTangencies: true, allowMultipleRegions: true);
+        if (positive is [var stock] && negative is [var cutter] && interior.Length == 0
+            && WholeCircle(stock) is { } circle && circle == WholeCircle(cutter))
+            return Empty(frame, context);
+        var distanceBased = workspaceScale != 1d;
+        return Build(frame, sources, p => positive.Any(profile => PointInProfile(profile, p, distanceBased) == ArrangementPointLocation.Inside)
+            && !negative.Any(profile => PointInProfile(profile, p, distanceBased) == ArrangementPointLocation.Inside)
+            || interior.Any(profile => PointInProfile(profile, p, distanceBased) == ArrangementPointLocation.Inside), context,
+            rejectAmbiguousTangencies: true, allowMultipleRegions: true, workspaceScale);
+
+        static LineArcFullCircle2D? WholeCircle(ResolvedProfile2D profile) =>
+            profile.Loops is [{ IsOuter: true, Segments: [{ Geometry: LineArcFullCircle2D circle }] }] ? circle : null;
     }
 
     /// <summary>Exact region subtraction used only to derive horizontal section transitions.</summary>
@@ -121,11 +136,16 @@ public static class ProfileArrangementBuilder
         => Difference(frame, left is null ? [] : [left], right is null ? [] : [right], context);
 
     public static ProfileArrangementResult Difference(string frame, IReadOnlyList<PrismaticSectionRegion> left, IReadOnlyList<PrismaticSectionRegion> right, string context)
+        => Difference(frame, left, right, context, 1d);
+
+    internal static ProfileArrangementResult Difference(string frame, IReadOnlyList<PrismaticSectionRegion> left, IReadOnlyList<PrismaticSectionRegion> right, string context, double workspaceScale)
     {
         if (left.Count == 0) return Empty(frame, context);
         var sources = left.SelectMany((region, index) => RegionSources($"left{index}", region))
             .Concat(right.SelectMany((region, index) => RegionSources($"right{index}", region))).ToArray();
-        return Build(frame, sources, p => left.Any(region => InRegion(region, p)) && !right.Any(region => InRegion(region, p)), context, rejectAmbiguousTangencies: false, allowMultipleRegions: true);
+        var distanceBased = workspaceScale != 1d;
+        return Build(frame, sources, p => left.Any(region => InRegion(region, p, distanceBased)) && !right.Any(region => InRegion(region, p, distanceBased)), context,
+            rejectAmbiguousTangencies: false, allowMultipleRegions: true, workspaceScale);
     }
 
     /// <summary>Exact intersection of region sets: the points inside some region of every set.</summary>
@@ -137,18 +157,21 @@ public static class ProfileArrangementBuilder
     }
 
     public static ArrangementPointLocation PointInProfile(ResolvedProfile2D profile, (double X, double Y) point)
+        => PointInProfile(profile, point, distanceBased: false);
+
+    private static ArrangementPointLocation PointInProfile(ResolvedProfile2D profile, (double X, double Y) point, bool distanceBased)
     {
         // A PrismaticSectionRegion stores each hole as a one-loop profile whose
         // loop is intentionally tagged non-outer. In that established contract
         // the profile itself still denotes the bounded region for nesting tests.
-        if(profile.Loops.Count==1)return PointInLoop(profile.Loops[0].Segments.Select(x=>x.Geometry).ToArray(),point);
+        if(profile.Loops.Count==1)return PointInLoop(profile.Loops[0].Segments.Select(x=>x.Geometry).ToArray(),point,distanceBased);
         var outer = profile.Loops.SingleOrDefault(x=>x.IsOuter);
         if (outer is null) return ArrangementPointLocation.Outside;
-        var outerLocation=PointInLoop(outer.Segments.Select(x => x.Geometry).ToArray(), point);
+        var outerLocation=PointInLoop(outer.Segments.Select(x => x.Geometry).ToArray(), point, distanceBased);
         if(outerLocation is not ArrangementPointLocation.Inside)return outerLocation;
         foreach(var inner in profile.Loops.Where(x=>!x.IsOuter))
         {
-            var innerLocation=PointInLoop(inner.Segments.Select(x=>x.Geometry).ToArray(),point);
+            var innerLocation=PointInLoop(inner.Segments.Select(x=>x.Geometry).ToArray(),point,distanceBased);
             if(innerLocation==ArrangementPointLocation.OnBoundary)return innerLocation;
             if(innerLocation==ArrangementPointLocation.Inside)return ArrangementPointLocation.Outside;
         }
@@ -212,7 +235,7 @@ public static class ProfileArrangementBuilder
         var graphClock = Stopwatch.StartNew();
         var incident = retained.SelectMany(x => new[] { (Key: VertexKey(Ends(x.Geometry).Start), Fragment: x), (Key: VertexKey(Ends(x.Geometry).End), Fragment: x) })
             .GroupBy(x => x.Key, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Select(y => y.Fragment).DistinctBy(y => y.StableId).OrderBy(y => y.StableId, StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
-        ValidateBoundaryVertexIncidence(retained, diagnostics, context);
+        ValidateBoundaryVertexIncidence(retained, diagnostics, context, 1d);
         graphClock.Stop();
         var walkClock = Stopwatch.StartNew();
         var loops = diagnostics.Any(x => x.StartsWith("DuplicateCoincidentFragmentConflict", StringComparison.Ordinal)) ? [] : Reconstruct(retained, diagnostics, context).ToList();
@@ -231,14 +254,16 @@ public static class ProfileArrangementBuilder
                     segment.Name, segment.Geometry, segment.Provenance);
     }
 
-    private static bool InRegion(PrismaticSectionRegion? region, (double X, double Y) point)
+    private static bool InRegion(PrismaticSectionRegion? region, (double X, double Y) point, bool distanceBased = false)
     {
-        if (region is null || PointInProfile(region.Outer, point) != ArrangementPointLocation.Inside) return false;
-        return !region.Holes.Any(hole => PointInProfile(hole, point) == ArrangementPointLocation.Inside);
+        if (region is null || PointInProfile(region.Outer, point, distanceBased) != ArrangementPointLocation.Inside) return false;
+        return !region.Holes.Any(hole => PointInProfile(hole, point, distanceBased) == ArrangementPointLocation.Inside);
     }
 
-    private static ProfileArrangementResult Build(string frame, IReadOnlyList<ArrangementSourceCurve2D> sources, Func<(double X, double Y), bool> material, string context, bool rejectAmbiguousTangencies, bool allowMultipleRegions)
+    private static ProfileArrangementResult Build(string frame, IReadOnlyList<ArrangementSourceCurve2D> sources, Func<(double X, double Y), bool> material, string context, bool rejectAmbiguousTangencies, bool allowMultipleRegions, double workspaceScale = 1d)
     {
+        var distanceBased = workspaceScale != 1d;
+        var minimumParameterGap = distanceBased ? 0d : Tol;
         // Full circles are exact profile boundaries. Adapt them into finite arcs
         // before the existing line/arc intersection and graph machinery runs.
         sources = sources.SelectMany(source => source.Geometry is LineArcFullCircle2D circle
@@ -254,7 +279,7 @@ public static class ProfileArrangementBuilder
         for (var i = 0; i < sources.Count; i++)
         for (var j = i + 1; j < sources.Count; j++)
         {
-            var intersections = Intersections(sources[i].Geometry, sources[j].Geometry, out var coincident, out var tangent);
+            var intersections = Intersections(sources[i].Geometry, sources[j].Geometry, out var coincident, out var tangent, distanceBased);
             if (coincident)
             {
                 if ((sources[i].Intent == PrismaticProfileIntent.Remove ^ sources[j].Intent == PrismaticProfileIntent.Remove)
@@ -264,16 +289,16 @@ public static class ProfileArrangementBuilder
                 // classification; otherwise an internal shared interval can leave a
                 // mismatched fragment at a transition boundary.
                 foreach (var point in new[] { Ends(sources[i].Geometry).Start, Ends(sources[i].Geometry).End })
-                    if (OnCurve(sources[j].Geometry, point, out var parameter)) { parameters[sources[j].StableId].Add(parameter); vertices.Add(point); }
+                    if (OnCurve(sources[j].Geometry, point, out var parameter, distanceBased)) { parameters[sources[j].StableId].Add(parameter); vertices.Add(point); }
                 foreach (var point in new[] { Ends(sources[j].Geometry).Start, Ends(sources[j].Geometry).End })
-                    if (OnCurve(sources[i].Geometry, point, out var parameter)) { parameters[sources[i].StableId].Add(parameter); vertices.Add(point); }
+                    if (OnCurve(sources[i].Geometry, point, out var parameter, distanceBased)) { parameters[sources[i].StableId].Add(parameter); vertices.Add(point); }
                 continue;
             }
             if (rejectAmbiguousTangencies && tangent && sources[i].Operation != sources[j].Operation)
                 diagnostics.Add($"arrangement-rejected:ambiguous-tangent-crossing:{sources[i].StableId}:{sources[j].StableId}:context={context}");
             foreach (var hit in intersections)
             {
-                if (!OnCurve(sources[i].Geometry, hit, out var a) || !OnCurve(sources[j].Geometry, hit, out var b)) continue;
+                if (!OnCurve(sources[i].Geometry, hit, out var a, distanceBased) || !OnCurve(sources[j].Geometry, hit, out var b, distanceBased)) continue;
                 parameters[sources[i].StableId].Add(a); parameters[sources[j].StableId].Add(b); vertices.Add(hit);
             }
         }
@@ -285,11 +310,10 @@ public static class ProfileArrangementBuilder
         {
             var ordered = parameters[source.StableId].OrderBy(x => x).Aggregate(new List<double>(), (list, value) =>
             {
-                // Nearby parameters whose points fall within the existing
-                // geometric tolerance are the same arrangement vertex. Keep
-                // distant parameters even on a closed curve with coincident ends.
-                if (list.Count == 0 || (Math.Abs(list[^1] - value) > Tol &&
-                    (Math.Abs(list[^1] - value) > 100d * Tol ||
+                // In the scaled workspace a tiny fraction of a long edge can
+                // still be a real interval. Identify repeated splits by distance.
+                if (list.Count == 0 || (value - list[^1] > minimumParameterGap &&
+                    (value - list[^1] > 100d * Tol ||
                      Distance(At(source.Geometry, list[^1]), At(source.Geometry, value)) > Tol)))
                     list.Add(Math.Clamp(value, 0d, 1d));
                 else if (value >= 1d)
@@ -298,7 +322,7 @@ public static class ProfileArrangementBuilder
             });
             for (var i = 0; i < ordered.Count - 1; i++)
             {
-                if (ordered[i + 1] - ordered[i] <= Tol) continue;
+                if (ordered[i + 1] - ordered[i] <= minimumParameterGap) continue;
                 var geometry = Trim(source.Geometry, ordered[i], ordered[i + 1]);
                 fragments.Add(new ArrangementFragment2D($"{source.StableId}.part{i}", source, ordered[i], ordered[i + 1], geometry, false, false));
             }
@@ -319,7 +343,7 @@ public static class ProfileArrangementBuilder
                 tangent = (ends.End.X - ends.Start.X, ends.End.Y - ends.Start.Y);
                 length = Math.Sqrt(tangent.X * tangent.X + tangent.Y * tangent.Y);
             }
-            if (length <= Tol) { diagnostics.Add($"arrangement-rejected:degenerate-fragment:{fragment.StableId}:length={length:R}"); continue; }
+            if (length <= Tol) { diagnostics.Add($"arrangement-rejected:degenerate-fragment:{fragment.StableId}:length={length / workspaceScale:R}"); continue; }
             var offset = SideSample;
             var left = (midpoint.X - tangent.Y / length * offset, midpoint.Y + tangent.X / length * offset);
             var right = (midpoint.X + tangent.Y / length * offset, midpoint.Y - tangent.X / length * offset);
@@ -331,7 +355,7 @@ public static class ProfileArrangementBuilder
         // Multiple source curves can normalize to the same material-oriented support interval.  Keep the lowest semantic id.
         var retained = oriented.GroupBy(x => GeometryKey(x.Geometry), StringComparer.Ordinal).Select(x => x.OrderBy(y => y.StableId, StringComparer.Ordinal).First()).ToArray();
         var coincidentCount = oriented.Count - retained.Length;
-        ValidateBoundaryVertexIncidence(retained, diagnostics, context);
+        ValidateBoundaryVertexIncidence(retained, diagnostics, context, workspaceScale);
         classificationClock.Stop();
 
         var reconstructionClock = Stopwatch.StartNew();
@@ -350,7 +374,7 @@ public static class ProfileArrangementBuilder
         return new(arrangement with { Diagnostics = diagnostics.Distinct().ToArray() }, region);
     }
 
-    private static void ValidateBoundaryVertexIncidence(IReadOnlyList<ArrangementFragment2D> fragments, List<string> diagnostics, string context)
+    private static void ValidateBoundaryVertexIncidence(IReadOnlyList<ArrangementFragment2D> fragments, List<string> diagnostics, string context, double workspaceScale)
     {
         var incoming = fragments.GroupBy(x => VertexKey(Ends(x.Geometry).End), StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Count(), StringComparer.Ordinal);
         var outgoing = fragments.GroupBy(x => VertexKey(Ends(x.Geometry).Start), StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Count(), StringComparer.Ordinal);
@@ -361,11 +385,11 @@ public static class ProfileArrangementBuilder
             if (inCount == 1 && outCount == 1) continue;
             if (inCount == 0 || outCount == 0)
                 diagnostics.Add($"arrangement-rejected:dangling-arrangement-fragment:vertex={vertex}:incoming={inCount}:outgoing={outCount}:context={context}: "
-                    + $"a boundary ends at {VertexMillimetres(vertex)} without continuing. This is an internal arrangement failure rather than a modelling error; please report it with the source.");
+                    + $"a boundary ends at {VertexMillimetres(vertex, workspaceScale)} without continuing. This is an internal arrangement failure rather than a modelling error; please report it with the source.");
             else
             {
                 diagnostics.Add($"arrangement-rejected:point-only-tangent-or-zero-width-ligament:vertex={vertex}:incoming={inCount}:outgoing={outCount}:context={context}: "
-                    + $"two boundaries touch only at the point {VertexMillimetres(vertex)}, which would leave a wall of zero width there. Move one so they either stay apart or overlap by a real width.");
+                    + $"two boundaries touch only at the point {VertexMillimetres(vertex, workspaceScale)}, which would leave a wall of zero width there. Move one so they either stay apart or overlap by a real width.");
                 diagnostics.Add($"arrangement-rejected:unresolved-angular-order:vertex={vertex}:incoming={inCount}:outgoing={outCount}:context={context}");
             }
         }
@@ -461,7 +485,7 @@ public static class ProfileArrangementBuilder
         return delta;
     }
 
-    private static IReadOnlyList<(double X, double Y)> Intersections(LineArcProfileCurve2D a, LineArcProfileCurve2D b, out bool coincident, out bool tangent)
+    private static IReadOnlyList<(double X, double Y)> Intersections(LineArcProfileCurve2D a, LineArcProfileCurve2D b, out bool coincident, out bool tangent, bool distanceBased = false)
     {
         coincident = false;
         tangent = false;
@@ -476,7 +500,7 @@ public static class ProfileArrangementBuilder
         }
         return (a, b) switch
         {
-            (LineArcLineSegment2D x, LineArcLineSegment2D y) => LineLine(x, y, ref coincident),
+            (LineArcLineSegment2D x, LineArcLineSegment2D y) => LineLine(x, y, ref coincident, distanceBased),
             (LineArcLineSegment2D x, LineArcCircularArc2D y) => LineCircle(x, y, ref tangent),
             (LineArcCircularArc2D x, LineArcLineSegment2D y) => LineCircle(y, x, ref tangent),
             (LineArcCircularArc2D x, LineArcCircularArc2D y) => CircleCircle(x, y, ref coincident, ref tangent),
@@ -522,13 +546,20 @@ public static class ProfileArrangementBuilder
         return end <= turn ? [(start, end)] : [(start, turn), (0d, end - turn)];
     }
 
-    private static IReadOnlyList<(double X, double Y)> LineLine(LineArcLineSegment2D a, LineArcLineSegment2D b, ref bool coincident)
+    private static IReadOnlyList<(double X, double Y)> LineLine(LineArcLineSegment2D a, LineArcLineSegment2D b, ref bool coincident, bool distanceBased)
     {
         var r = (X: a.End.X - a.Start.X, Y: a.End.Y - a.Start.Y); var s = (X: b.End.X - b.Start.X, Y: b.End.Y - b.Start.Y);
         var cross = Cross(r, s); var delta = (X: b.Start.X - a.Start.X, Y: b.Start.Y - a.Start.Y);
         if (Math.Abs(cross) <= Tol) { coincident = Math.Abs(Cross(delta, r)) <= Tol; return []; }
         var t = Cross(delta, s) / cross; var u = Cross(delta, r) / cross;
-        return t >= -Tol && t <= 1d + Tol && u >= -Tol && u <= 1d + Tol ? [(a.Start.X + t * r.X, a.Start.Y + t * r.Y)] : [];
+        return InLineDomain(t, r.X, r.Y, distanceBased) && InLineDomain(u, s.X, s.Y, distanceBased)
+            ? [(a.Start.X + t * r.X, a.Start.Y + t * r.Y)] : [];
+    }
+
+    private static bool InLineDomain(double parameter, double dx, double dy, bool distanceBased)
+    {
+        var allowance = distanceBased ? Tol / double.Hypot(dx, dy) : Tol;
+        return parameter >= -allowance && parameter <= 1d + allowance;
     }
 
     private static IReadOnlyList<(double X, double Y)> LineCircle(LineArcLineSegment2D line, LineArcCircularArc2D arc, ref bool tangent)
@@ -555,7 +586,7 @@ public static class ProfileArrangementBuilder
         return result;
     }
 
-    private static bool OnCurve(LineArcProfileCurve2D curve, (double X, double Y) p, out double parameter)
+    private static bool OnCurve(LineArcProfileCurve2D curve, (double X, double Y) p, out double parameter, bool distanceBased = false)
     {
         switch (curve)
         {
@@ -563,7 +594,7 @@ public static class ProfileArrangementBuilder
                 var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; var length2 = dx * dx + dy * dy;
                 parameter = ((p.X - line.Start.X) * dx + (p.Y - line.Start.Y) * dy) / length2;
                 var projection = (line.Start.X + parameter * dx, line.Start.Y + parameter * dy);
-                return parameter >= -Tol && parameter <= 1d + Tol && Distance(projection, p) <= Tol;
+                return InLineDomain(parameter, dx, dy, distanceBased) && Distance(projection, p) <= Tol;
             case LineArcCircularArc2D arc:
                 if (Math.Abs(Distance(arc.Center, p) - arc.Radius) > Tol) { parameter = 0; return false; }
                 var angle = Math.Atan2(p.Y - arc.Center.Y, p.X - arc.Center.X); parameter = ArcParameter(arc, angle);
@@ -642,7 +673,7 @@ public static class ProfileArrangementBuilder
     };
     private static double ArcArea(LineArcCircularArc2D arc) { var a = arc.StartAngleRadians; var b = a + arc.SweepAngleRadians; return arc.Center.X * arc.Radius * (Math.Sin(b) - Math.Sin(a)) - arc.Center.Y * arc.Radius * (Math.Cos(b) - Math.Cos(a)) + arc.Radius * arc.Radius * (b - a); }
     private static double Length(LineArcProfileCurve2D curve) => curve switch { LineArcLineSegment2D line => Distance(line.Start, line.End), LineArcCircularArc2D arc => Math.Abs(arc.Radius * arc.SweepAngleRadians), LineArcCubicBezier2D cubic => Enumerable.Range(0, 32).Sum(i => { var t=(i+.5d)/32d;var d=BezierSectionCurve2D.Tangent(cubic,t);return Math.Sqrt(d.X*d.X+d.Y*d.Y)/32d; }), _ => 0d };
-    private static ArrangementPointLocation PointInLoop(IReadOnlyList<LineArcProfileCurve2D> curves, (double X, double Y) point)
+    private static ArrangementPointLocation PointInLoop(IReadOnlyList<LineArcProfileCurve2D> curves, (double X, double Y) point, bool distanceBased)
     {
         if (curves.Count == 1 && curves[0] is LineArcFullCircle2D circle)
         {
@@ -650,7 +681,7 @@ public static class ProfileArrangementBuilder
             return Math.Abs(radialDistance) <= Tol ? ArrangementPointLocation.OnBoundary
                 : radialDistance < 0 ? ArrangementPointLocation.Inside : ArrangementPointLocation.Outside;
         }
-        if (curves.Any(curve => OnCurve(curve, point, out _))) return ArrangementPointLocation.OnBoundary;
+        if (curves.Any(curve => OnCurve(curve, point, out _, distanceBased))) return ArrangementPointLocation.OnBoundary;
         // Shared arc/line endpoints can differ by roundoff. Choose a nearby ray
         // away from endpoint Y values only for mixed analytic loops, after the
         // boundary test. The shift stays below the classification tolerance.
@@ -722,12 +753,12 @@ public static class ProfileArrangementBuilder
             };
     }
     /// <summary>Renders a <see cref="VertexKey"/> back into model coordinates for people reading a diagnostic.</summary>
-    private static string VertexMillimetres(string key)
+    private static string VertexMillimetres(string key, double workspaceScale)
     {
         var parts = key.Split(',');
         return parts.Length == 2 && double.TryParse(parts[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x)
             && double.TryParse(parts[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var y)
-            ? $"({x * VertexTol:0.#####}, {y * VertexTol:0.#####})" : key;
+            ? $"({x * VertexTol / workspaceScale:0.###########}, {y * VertexTol / workspaceScale:0.###########})" : key;
     }
 
     private static string VertexKey((double X, double Y) p)

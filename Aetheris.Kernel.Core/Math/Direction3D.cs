@@ -40,4 +40,14 @@ public readonly record struct Direction3D
         direction = new Direction3D(normalized.X, normalized.Y, normalized.Z);
         return true;
     }
+
+    internal static Direction3D FromNonzeroDisplacement(Vector3D displacement)
+    {
+        if (!displacement.TryNormalizeNonzero(out var normalized))
+        {
+            throw new ArgumentOutOfRangeException(nameof(displacement), "Direction requires a finite, non-zero displacement.");
+        }
+
+        return new Direction3D(normalized.X, normalized.Y, normalized.Z);
+    }
 }

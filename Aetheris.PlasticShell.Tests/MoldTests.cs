@@ -107,26 +107,85 @@ public sealed class MoldTests
     }
 
     [Fact]
-    public void InteriorRibAndStandoffReleaseIntoTheCore()
+    public void InteriorRibAndStandoffReleaseIntoTheCoreAndKeepTheirSections()
     {
         var result = MoldFirmament.CompileFile(Fixture("Canonical", "ribbed-cover"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
-        // ABS asks 1 deg and the rib is thinner than its minimum wall: warnings at the Prototype stage.
-        OnlyWarnings(result, MoldDiagnosticCodes.DraftInsufficient, MoldDiagnosticCodes.WallTooThin, MoldDiagnosticCodes.SharpInsideCorner);
+        // A rib at 0.6 of the wall and three walls tall, a standoff wall of 1.15 mm, both at the rib draft: only the
+        // sharp inside edges remain.
+        OnlyWarnings(result, MoldDiagnosticCodes.SharpInsideCorner);
         var report = result.Report!;
-        // The rib's sides and the standoff's outer and core cones narrow toward the opening at 0.5 deg: they face
-        // down into the core, exactly, and nothing is undercut.
-        var interior = report.Faces.Where(f => double.Abs(f.MinimumDraftDegrees - 0.5) < 1e-6).ToArray();
-        Assert.NotEmpty(interior);
-        Assert.All(interior, f => Assert.Equal(MoldFaceSide.Negative, f.Side));
-        Assert.All(interior, f => Assert.Equal(MoldEvidenceStrength.ExactAnalytic, f.Strength));
-        Assert.Contains(interior, f => f.Surface == "Plane");
-        Assert.Contains(interior, f => f.Surface == "Cone");
+        var t5 = double.Tan(0.5 * double.Pi / 180);
+        var rib = Assert.Single(report.Interior!, i => i.Kind == "Rib");
+        Assert.Equal(1.2, rib.RootThickness, 9);
+        Assert.Equal(1.2 - 2 * 6 * t5, rib.TipThickness, 9);
+        Assert.Equal(0.6, rib.ThicknessRatio, 9);
+        Assert.Equal(3, rib.HeightRatio, 9);
+        Assert.Null(rib.Problem);
+        var post = Assert.Single(report.Interior!, i => i.Kind == "Standoff");
+        Assert.Equal(1.15, post.RootThickness, 9);
+        Assert.Equal(1.15 - 2 * 12 * t5, post.TipThickness, 9);
+        Assert.Null(post.Problem);
+        // Their faces: the rib's two sides and tip, the standoff's outer and core cones and its tip, all on the -pull
+        // half at exactly the 0.5 deg they were drafted, which the rib draft accepts. Nothing is undercut.
+        var interior = rib.FaceIds.Concat(post.FaceIds).ToHashSet();
+        Assert.Equal(3, rib.FaceIds.Count);
+        var faces = report.Faces.Where(f => interior.Contains(f.FaceId)).ToArray();
+        var walls = faces.Where(f => f.MinimumDraftDegrees < 90).ToArray();
+        Assert.All(walls, f => Assert.Equal(0.5, f.MinimumDraftDegrees, 6));
+        Assert.All(faces, f => Assert.Equal(MoldFaceSide.Negative, f.Side));
+        Assert.All(faces, f => Assert.True(f.DraftSatisfied));
+        Assert.Contains(walls, f => f.Surface == "Plane");
+        Assert.Contains(walls, f => f.Surface == "Cone");
         Assert.Equal(0, report.Summary.UndercutFaces);
-        // The rib is 1.2 mm at the ceiling and 1.025 mm at its foot; sampled at mid-height it reads under the
-        // 1.14 mm minimum.
-        var thin = Assert.Single(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.WallTooThin);
-        Assert.Contains("1.084 mm", thin.Message, StringComparison.Ordinal);
+        // The nominal wall is the shell's, measured without the interior faces.
+        Assert.Equal(2d, report.Measurements!.NominalWall, 6);
+        Assert.Equal(0.6, report.Measurements.RibRatio!.Value, 9);
+        Assert.Equal(0.575, report.Measurements.BossWallRatio!.Value, 9);
+        Assert.Equal("0.6", MoldFirmament.MeasurementValues(report.Measurements)["rib.ratio"][..3]);
+    }
+
+    [Fact]
+    public void RibsAndStandoffsThatSinkAreRefusedAtTooling()
+    {
+        var result = MoldFirmament.CompileFile(Fixture("Invalid", "ribbed-cover-sinks"));
+        Assert.False(result.IsSuccess);
+        string Error(string code) => Assert.Single(result.Diagnostics, d => d.Code == code && d.Severity == PlasticDiagnosticSeverity.Error).Message;
+        Assert.Contains("1.6 mm at its root, 0.8 of the 2 mm wall", Error(MoldDiagnosticCodes.RibTooThick), StringComparison.Ordinal);
+        Assert.Contains("10 mm tall, 5 walls", Error(MoldDiagnosticCodes.RibTooTall), StringComparison.Ordinal);
+        Assert.Contains("is solid, 7 mm across", Error(MoldDiagnosticCodes.BossWallTooThick), StringComparison.Ordinal);
+        // The interior faces are held to their own rules, not the wall's.
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code is MoldDiagnosticCodes.WallTooThick or MoldDiagnosticCodes.WallTooThin);
+    }
+
+    [Fact]
+    public void SemiCrystallineResinsKeepRibsAndBossWallsToHalfTheWall()
+    {
+        var result = CompileVariant("ribbed-cover", ("material: ABS", "material: PP"));
+        Assert.Contains(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.RibTooThick && d.Message.Contains("PP keeps a rib to 0.5 of the wall (1 mm)", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.BossWallTooThick && d.Message.Contains("wall is 1.15 mm at its root", StringComparison.Ordinal) && d.Message.Contains("(1 mm)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void APolicyStaticSetsTheRibRules()
+    {
+        var path = Fixture("Invalid", "ribbed-cover-sinks");
+        var source = """
+            Record RibRule {
+              MinimumDraft: Angle
+              RibThicknessRatio: Float
+              RibHeightRatio: Float
+            }
+            Static HouseRibs: RibRule = RibRule {
+              MinimumDraft: 1deg
+              RibThicknessRatio: 0.8
+              RibHeightRatio: 5
+            }
+
+            """ + File.ReadAllText(path).Replace("material: ABS", "material: ABS\n  policy: HouseRibs", StringComparison.Ordinal);
+        var result = MoldFirmament.Compile(source, path);
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code is MoldDiagnosticCodes.RibTooThick or MoldDiagnosticCodes.RibTooTall or MoldDiagnosticCodes.PolicyInvalid);
+        Assert.Contains(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.BossWallTooThick);
     }
 
     [Fact]

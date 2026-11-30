@@ -1,10 +1,11 @@
 // The drafted hollow cover with a rib and a screw standoff under its ceiling. Each is drafted 0.5 deg from its
 // full footprint at the ceiling, narrowing toward the opening, so the core that forms it releases along -pull.
+// The rib is 0.6 of the 2 mm wall and three walls tall; the standoff's wall is 1.15 mm, under 0.6 of the wall.
 Model RibbedCover {
   units: mm
   Profile outline = RoundedRect2 { center: [0mm, 0mm]; size: [80mm, 50mm]; radius: 6mm }
   Profile web = Rect2 { center: [0mm, 0mm]; size: [1.2mm, 48mm] }
-  Circle2 bossOuter { center: [25mm, 12mm]; radius: 3.5mm }
+  Circle2 bossOuter { center: [25mm, 12mm]; radius: 2.4mm }
   Circle2 bossCore { center: [25mm, 12mm]; radius: 1.25mm }
   Profile post {
     Loop Outer { bossOuter |> TraceLoop }
@@ -15,7 +16,7 @@ Model RibbedCover {
     openings: [Bottom]
     draft: 1.5deg
     Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
-    Rib stiffener { profile: web; height: 10mm; draft: 0.5deg }
+    Rib stiffener { profile: web; height: 6mm; draft: 0.5deg }
     Standoff screw { profile: post; height: 12mm; draft: 0.5deg }
   }
 }

@@ -236,6 +236,10 @@ Model RibbedEnclosure {
   smaller, draft (`draft: 0.5deg`).
 - The cavity's walls are not moved around a rib or standoff, so the material
   where one meets a wall or the closed end is thicker than the wall.
+- A [Mold](../../firmament/mold.md#what-is-checked) review holds ribs and
+  standoffs to the rib and boss rules: a rib at most 0.6 of the wall at its
+  root and three walls tall, a standoff wall at most 0.6 of the wall (0.5 in
+  semi-crystalline resins).
 
 The build refuses an interior feature outside the body's outline
 (`hollow-interior-outside-body`), one as tall as the cavity is deep

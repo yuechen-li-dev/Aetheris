@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Brep.Verification;
@@ -161,9 +162,12 @@ public static class MoldAnalysis
             .SelectMany(x => sideOf.Where(p => p.Value == (x.Contains('+') ? MoldFaceSide.Positive : MoldFaceSide.Negative)).Select(p => p.Key)).ToHashSet();
         cosmetic.UnionWith(Side(intent.Cosmetic));
         textured.UnionWith(Side(intent.Texture?.Selectors ?? []));
+        // Ribs and standoffs: their faces take the rib draft and their own section rules, not the wall's.
+        var interiorOf = InteriorFaces(intent.Interior ?? [], trianglesOf, eps);
         evidence = evidence.Select(f =>
         {
-            var required = intent.Policy.MinimumDraftDegrees + (textured.Contains(f.FaceId) ? intent.Policy.TextureDraftDegreesPerMillimetre * intent.Texture!.Depth : 0d);
+            var required = interiorOf.ContainsKey(f.FaceId) ? intent.Policy.MinimumRibDraftDegrees
+                : intent.Policy.MinimumDraftDegrees + (textured.Contains(f.FaceId) ? intent.Policy.TextureDraftDegreesPerMillimetre * intent.Texture!.Depth : 0d);
             return f with { RequiredDraftDegrees = required, DraftSatisfied = f.MinimumDraftDegrees + 1e-9 >= required, Cosmetic = cosmetic.Contains(f.FaceId) };
         }).ToList();
 
@@ -266,7 +270,13 @@ public static class MoldAnalysis
         var (corners, smooth) = InsideCorners(body, mesh.Value.EdgePolylines, edgeFaces, trianglesOf);
         var walls = WallThickness(body, patches, evidence, samplesOf, surfaceOf, smooth, eps);
         evidence = evidence.Select(f => walls.TryGetValue(f.FaceId, out var w) ? f with { MinimumWall = w.Min, MaximumWall = w.Max, WallStrength = w.Strength } : f).ToList();
-        var measurements = Measure(evidence, corners, groups, actionOf.Count, body, surfaceOf);
+        var measurements = Measure(evidence, corners, groups, actionOf.Count, body, surfaceOf, interiorOf.Keys.ToHashSet());
+        var (interior, interiorFindings) = Interior(intent, interiorOf, measurements.NominalWall);
+        measurements = measurements with
+        {
+            RibRatio = interior.Where(i => i.Kind == "Rib").Select(i => (double?)i.ThicknessRatio).Max(),
+            BossWallRatio = interior.Where(i => i.Kind == "Standoff").Select(i => (double?)i.ThicknessRatio).Max(),
+        };
 
         // Tool layout: gates and ejector pins against the halves, then the fill from the gates.
         var faceMesh = new MoldMeshRays(patches);
@@ -337,13 +347,15 @@ public static class MoldAnalysis
             diagnostics.Add(new(MoldDiagnosticCodes.PartingLineOffPlane, Severity(intent.Stage, hard: false),
                 $"The parting line leaves the declared parting plane at {partingHeight:0.###} mm ({string.Join("; ", stepped)}); the part needs a stepped parting surface or a different plane.", intent.MoldName));
         }
-        var thin = evidence.Where(f => f.MinimumWall is { } w && w < intent.Policy.MinimumWall - 1e-9).ToArray();
+        foreach (var (code, message, entity) in interiorFindings)
+            diagnostics.Add(new(code, Severity(intent.Stage, hard: false), message, entity));
+        var thin = evidence.Where(f => f.MinimumWall is { } w && w < intent.Policy.MinimumWall - 1e-9 && !interiorOf.ContainsKey(f.FaceId)).ToArray();
         if (thin.Length > 0)
             diagnostics.Add(new(MoldDiagnosticCodes.WallTooThin, Severity(intent.Stage, hard: false),
                 $"{thin.Length} face(s) are thinner than the {intent.Policy.MinimumWall:0.###} mm wall {intent.Policy.Name} fills: "
                 + string.Join("; ", thin.Select(f => $"{f.FaceId} ({f.Surface} near {Format(f.Representative)}, {f.MinimumWall:0.###} mm{(f.WallStrength == MoldEvidenceStrength.ExactAnalytic ? "" : " sampled")})")) + ".",
                 "faces:" + string.Join(",", thin.Select(f => f.FaceId))));
-        var thick = evidence.Where(f => f.MaximumWall is { } w && w > intent.Policy.MaximumWall + 1e-9).ToArray();
+        var thick = evidence.Where(f => f.MaximumWall is { } w && w > intent.Policy.MaximumWall + 1e-9 && !interiorOf.ContainsKey(f.FaceId)).ToArray();
         if (thick.Length > 0)
             diagnostics.Add(new(MoldDiagnosticCodes.WallTooThick, Severity(intent.Stage, hard: false),
                 $"{thick.Length} face(s) back onto sections thicker than {intent.Policy.MaximumWall:0.###} mm, which sink and void in {intent.Policy.Name}; core them out to an even wall: "
@@ -398,7 +410,99 @@ public static class MoldAnalysis
         }
         return new(intent, evidence, partingLine, summary,
             "Face normals against the pull (exact on planes, and on cylinders and cones about the pull; mesh extremes otherwise); release by casting the display mesh's samples along the pull, and along each action's pull, against the part; parting line from face adjacency, in loops. Undercuts between samples are not proven absent.",
-            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow);
+            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior);
+    }
+
+    /// <summary>
+    /// The faces each rib or standoff forms: every mesh triangle of the face lies between the feature's root and tip
+    /// and on or inside its footprint (in the Compose's frame, to within a few chords). A drafted feature narrows
+    /// inside its footprint, so its faces stay there; a core hole of the footprint is outside it.
+    /// </summary>
+    private static Dictionary<int, FirmamentInteriorFeatureReport> InteriorFaces(IReadOnlyList<FirmamentInteriorFeatureReport> features,
+        IReadOnlyDictionary<int, (Point3D Centroid, Vector3D Normal, double Area)[]> trianglesOf, double tolerance)
+    {
+        var result = new Dictionary<int, FirmamentInteriorFeatureReport>();
+        foreach (var feature in features)
+        {
+            var origin = new Point3D(feature.Origin[0], feature.Origin[1], feature.Origin[2]);
+            var (ax, ay, az) = (new Vector3D(feature.AxisX[0], feature.AxisX[1], feature.AxisX[2]), new Vector3D(feature.AxisY[0], feature.AxisY[1], feature.AxisY[2]),
+                new Vector3D(feature.AxisZ[0], feature.AxisZ[1], feature.AxisZ[2]));
+            var (low, high) = (double.Min(feature.Root, feature.Tip) - tolerance, double.Max(feature.Root, feature.Tip) + tolerance);
+            bool Within(Point3D p)
+            {
+                var d = p - origin;
+                var (x, y, z) = (d.Dot(ax), d.Dot(ay), d.Dot(az));
+                return z >= low && z <= high && (InFootprint(feature.Footprint, x, y) || ToFootprint(feature.Footprint, x, y) <= tolerance);
+            }
+            foreach (var (face, triangles) in trianglesOf)
+                if (triangles.Length > 0 && !result.ContainsKey(face) && triangles.All(t => Within(t.Centroid))) result[face] = feature;
+        }
+        return result;
+    }
+
+    private static bool InFootprint(IReadOnlyList<FirmamentInteriorLoop> loops, double x, double y)
+    {
+        var inside = false;
+        foreach (var loop in loops)
+        {
+            var p = loop.Points;
+            for (int i = 0, j = p.Length - 1; i < p.Length; j = i++)
+                if ((p[i][1] > y) != (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) inside = !inside;
+        }
+        return inside;
+    }
+
+    private static double ToFootprint(IReadOnlyList<FirmamentInteriorLoop> loops, double x, double y)
+    {
+        var best = double.PositiveInfinity;
+        foreach (var loop in loops)
+        {
+            var p = loop.Points;
+            for (int i = 0, j = p.Length - 1; i < p.Length; j = i++)
+            {
+                var (dx, dy) = (p[i][0] - p[j][0], p[i][1] - p[j][1]);
+                var length = dx * dx + dy * dy;
+                var t = length == 0 ? 0 : double.Clamp(((x - p[j][0]) * dx + (y - p[j][1]) * dy) / length, 0, 1);
+                best = double.Min(best, double.Hypot(p[j][0] + t * dx - x, p[j][1] + t * dy - y));
+            }
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// Each rib and standoff against the nominal wall. A rib thicker at its root than the policy's share of the wall
+    /// sinks the face behind it; one taller than its multiple of the wall is hard to fill and to eject. A standoff's wall
+    /// (its section between core and outside) is held to the boss share; a standoff with no core is a solid section.
+    /// </summary>
+    private static (IReadOnlyList<MoldInteriorEvidence> Evidence, IReadOnlyList<(string Code, string Message, string Entity)> Findings) Interior(
+        MoldIntent intent, IReadOnlyDictionary<int, FirmamentInteriorFeatureReport> faces, double nominal)
+    {
+        var result = new List<MoldInteriorEvidence>();
+        var findings = new List<(string, string, string)>();
+        var policy = intent.Policy;
+        foreach (var feature in intent.Interior ?? [])
+        {
+            var ids = faces.Where(p => ReferenceEquals(p.Value, feature)).Select(p => p.Key).Order().ToArray();
+            var ratio = nominal > 0 ? feature.RootThickness / nominal : double.PositiveInfinity;
+            var heightRatio = nominal > 0 ? feature.Height / nominal : double.PositiveInfinity;
+            var problems = new List<string>();
+            var entity = $"{feature.Kind.ToLowerInvariant()}:{feature.Name}";
+            void Problem(string code, string message) { problems.Add(message); findings.Add((code, message, entity)); }
+            if (feature.Kind == "Rib")
+            {
+                if (ratio > policy.RibThicknessRatio + 1e-9)
+                    Problem(MoldDiagnosticCodes.RibTooThick, $"Rib {feature.Name} is {feature.RootThickness:0.###} mm at its root, {ratio:0.##} of the {nominal:0.###} mm wall; {policy.Name} keeps a rib to {policy.RibThicknessRatio:0.##} of the wall ({policy.RibThicknessRatio * nominal:0.###} mm), or the face behind it sinks.");
+                if (heightRatio > policy.RibHeightRatio + 1e-9)
+                    Problem(MoldDiagnosticCodes.RibTooTall, $"Rib {feature.Name} is {feature.Height:0.###} mm tall, {heightRatio:0.##} walls; {policy.Name} keeps a rib to {policy.RibHeightRatio:0.##} walls ({policy.RibHeightRatio * nominal:0.###} mm): taller, it fills short and sticks in the core. Use two shorter ribs.");
+            }
+            else if (ratio > policy.BossWallRatio + 1e-9)
+                Problem(MoldDiagnosticCodes.BossWallTooThick, feature.Footprint.Count(l => !l.IsOuter) == 0
+                    ? $"Standoff {feature.Name} is solid, {feature.RootThickness:0.###} mm across at its root against the {nominal:0.###} mm wall; core it out so its wall is at most {policy.BossWallRatio:0.##} of the wall ({policy.BossWallRatio * nominal:0.###} mm), or the face behind it sinks."
+                    : $"Standoff {feature.Name}'s wall is {feature.RootThickness:0.###} mm at its root, {ratio:0.##} of the {nominal:0.###} mm wall; {policy.Name} keeps a boss wall to {policy.BossWallRatio:0.##} of the wall ({policy.BossWallRatio * nominal:0.###} mm), or the face behind it sinks.");
+            result.Add(new(feature.Name, feature.Kind, feature.RootThickness, feature.TipThickness, feature.Height, feature.DraftDegrees, ratio, heightRatio, ids,
+                problems.Count == 0 ? null : string.Join(" ", problems)));
+        }
+        return (result, findings);
     }
 
     /// <summary>
@@ -504,11 +608,13 @@ public static class MoldAnalysis
 
     /// <summary>The scalar measurements a Mold Require can name.</summary>
     private static MoldMeasurements Measure(IReadOnlyList<MoldFaceEvidence> evidence, IReadOnlyList<MoldCornerEvidence> corners,
-        IReadOnlyList<MoldUndercutGroup> groups, int actionFaces, BrepBody body, IReadOnlyDictionary<int, (SurfaceGeometry? Surface, bool Aligned)> surfaceOf)
+        IReadOnlyList<MoldUndercutGroup> groups, int actionFaces, BrepBody body, IReadOnlyDictionary<int, (SurfaceGeometry? Surface, bool Aligned)> surfaceOf,
+        IReadOnlySet<int> interior)
     {
         var halves = evidence.Where(f => f.Action is null && f.Side != MoldFaceSide.Straddling).ToArray();
         var draft = halves.Length == 0 ? 90d : halves.Min(f => f.MinimumDraftDegrees);
-        var walls = evidence.Where(f => f.MinimumWall is not null).ToArray();
+        // A rib or standoff is held to its own section rules; the wall is everything else.
+        var walls = evidence.Where(f => f.MinimumWall is not null && !interior.Contains(f.FaceId)).ToArray();
         // The nominal wall is the area-weighted median of each face's thinnest wall.
         var ordered = walls.OrderBy(f => f.MinimumWall!.Value).ToArray();
         var half = ordered.Sum(f => f.Area) / 2; var running = 0d; var nominal = 0d;

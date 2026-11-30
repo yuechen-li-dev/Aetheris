@@ -58,6 +58,7 @@ public sealed record FirmamentStepExportResult(
     public FirmamentMakerMarkReport? MakerMark { get; init; }
     public ProfileEdgeFinishEvidence? EdgeFinishPlanning { get; init; }
     public RibPlanningReport? RibPlanning { get; init; }
+    public IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>? Interior { get; init; }
 }
 
 public sealed record FirmamentMakerMarkReport(string Content, double HeightMm, double DepthMm, int CounterCount);

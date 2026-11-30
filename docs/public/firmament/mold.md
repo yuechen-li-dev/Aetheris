@@ -39,7 +39,7 @@ Mold TrayTool on RoundedTray (ABS, Concept, pull [0, 0, 1])
 | --- | --- |
 | `part` | The `Model` in the same file. Optional when the file has one Model. |
 | `material` | Default rules: `ABS`, `PC`, `PC_ABS`, `PP`, `HDPE`, `PA66`, `PA66_GF30`, `POM`, `PMMA`. |
-| `policy` | Optional `Static` whose fields override the material: `MinimumDraft`, `MinimumWall`, `MaximumWall`, `MinimumInsideRadius`, `MaximumFlowRatio`, `EjectorClearance`. |
+| `policy` | Optional `Static` whose fields override the material: `MinimumDraft`, `MinimumWall`, `MaximumWall`, `MinimumInsideRadius`, `MaximumFlowRatio`, `EjectorClearance`, `RibThicknessRatio`, `BossWallRatio`, `RibHeightRatio`, `MinimumRibDraft`. |
 | `minimumDraft` | Optional angle overriding the policy's minimum draft. |
 | `stage` | `Concept` (default), `Prototype` or `Tooling`: how hard findings are (below). |
 | `pull` | The direction one half opens: `+Z`, `-X` … or a vector `[0, 0, 1]`. The other half opens the opposite way. |
@@ -55,7 +55,8 @@ Mold TrayTool on RoundedTray (ABS, Concept, pull [0, 0, 1])
 Faces are named by `face(+X)` … `face(-Z)` (the planar faces lying in the part's extreme plane in that direction) or
 by half: `side(+pull)` is every face the +pull half forms, `side(-pull)` every face the other half forms.
 
-The material defaults are common design-guide values (ABS: 1° draft, 1.14–3.56 mm wall). They are a starting policy;
+The material defaults are common design-guide values (ABS: 1° draft, 1.14–3.56 mm wall; ribs and boss walls at most
+0.6 of the wall, 0.5 in PP, HDPE, nylon and acetal). They are a starting policy;
 a house rule goes in a typed Static:
 
 ```firmament
@@ -98,6 +99,15 @@ Mold CupTool { part: Cup; material: PP; policy: HouseRule; pull: +Z }
   a pocket, a ceiling meeting a wall) is a sharp inside corner: it concentrates stress and stops flow. Round it to
   at least the policy's `MinimumInsideRadius` (0.5 mm by default), with the outside radius the inside plus the wall.
   A sharp corner is a warning at every stage; a `Require` makes it binding.
+- **Ribs and standoffs.** The [interior features](../reference/language/solids-and-features.md#interior-ribs-and-standoffs)
+  of a hollow part are checked by their own rules, not the wall's. Each one's section is exact from its declaration:
+  the diameter of the largest circle in its footprint at the root (a rib's width, a standoff's wall between core and
+  outside) and at the tip. A rib thicker at the root than `RibThicknessRatio` of the nominal wall sinks the face behind
+  it; one taller than `RibHeightRatio` walls (3) fills short and sticks. A standoff's wall is held to `BossWallRatio`
+  of the nominal wall; a standoff with no core is a solid section. Their faces take `MinimumRibDraft` (0.5°; 0.25° in
+  nylon and acetal) instead of the wall's draft, and are left out of the wall measurements. The faces are found
+  geometrically, as those lying within the feature's footprint between its root and tip. Rib spacing and gussets are
+  not checked.
 - **Report.** Projected area along the pull (for clamp tonnage), volume and shot mass from the material's density.
 
 ## Requirements
@@ -125,8 +135,8 @@ these measurements:
 | Name | Type | Value |
 | --- | --- | --- |
 | `draft.minimum` | Angle | The least draft of any face either half forms. |
-| `wall.minimum`, `wall.maximum` | Length | The thinnest and thickest wall measured. |
-| `wall.nominal` | Length | The area-weighted median of the faces' thinnest walls. |
+| `wall.minimum`, `wall.maximum` | Length | The thinnest and thickest wall measured, ribs and standoffs aside. |
+| `wall.nominal` | Length | The area-weighted median of the faces' thinnest walls, ribs and standoffs aside. |
 | `corner.sharp` | Int | The number of sharp inside corners. |
 | `corner.minimumRadius` | Length | The smallest inside radius: 0 with a sharp corner. |
 | `undercuts` | Int | Undercuts no action forms. |
@@ -135,6 +145,8 @@ these measurements:
 | `flow.ratio` | Float | The largest flow ratio (path over wall) from the gates; only when a gate is declared. |
 | `flow.length` | Length | The longest flow path from the gates; only when a gate is declared. |
 | `knit.count`, `knit.cosmetic` | Int | Knit lines, and those that reach a cosmetic face. |
+| `rib.ratio` | Float | The thickest rib root over the nominal wall; only on a part with ribs. |
+| `boss.wallRatio` | Float | The thickest standoff wall over the nominal wall; only on a part with standoffs. |
 
 A requirement that fails is an error at every stage, and names the Concept member that failed
 (`HouseCorners.rounded`). One that names an unknown Concept or measurement, or is not Boolean, is an error too. The
@@ -260,9 +272,9 @@ drafted Compose does not yet round them. The
 [drafted housing](../../../fixtures/Canonical/Mold/drafted-housing.firmament), a hollow shell with a hollow
 boss and a pocket, passes too. The [ribbed cover](../../../fixtures/Canonical/Mold/ribbed-cover.firmament) adds
 an interior [rib and standoff](../reference/language/solids-and-features.md#interior-ribs-and-standoffs) under the
-ceiling, each drafted 0.5°: their faces release into the −pull half at that angle.
+ceiling, each drafted 0.5°, within the rib and boss rules.
 
-Lifters, slides for undercuts whose mouth is not flat, stepped and contoured parting surfaces, rib and boss rules (a rib is
-held to the minimum wall like any other face, so a rib at about half the wall reads as thin), ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
+Lifters, slides for undercuts whose mouth is not flat, stepped and contoured parting surfaces, rib spacing and gussets,
+ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
 vertical walls as short of draft; the `Concept` stage keeps that a warning. `PlasticShell` remains the bounded route
 for its frustum enclosures.

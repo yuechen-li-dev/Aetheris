@@ -53,6 +53,9 @@ public static class MoldDiagnosticCodes
     public const string FlowTooLong = "mold-flow-too-long";
     public const string FlowUnfilled = "mold-flow-unfilled";
     public const string KnitLineOnCosmetic = "mold-knit-line-on-cosmetic-face";
+    public const string RibTooThick = "mold-rib-too-thick";
+    public const string RibTooTall = "mold-rib-too-tall";
+    public const string BossWallTooThick = "mold-boss-wall-too-thick";
 }
 
 /// <summary>How the melt enters the part.</summary>
@@ -91,7 +94,11 @@ public sealed record MoldingPolicy(
     double Shrinkage,
     double Density,
     double MinimumInsideRadius = 0.5,
-    double EjectorClearance = 0.5);
+    double EjectorClearance = 0.5,
+    double RibThicknessRatio = 0.6,
+    double BossWallRatio = 0.6,
+    double RibHeightRatio = 3.0,
+    double MinimumRibDraftDegrees = 0.5);
 
 public sealed record MoldPartingPlane(Point3D Origin, Direction3D Normal, string Source);
 
@@ -111,7 +118,12 @@ public sealed record MoldIntent(
     IReadOnlyList<MoldRequirement>? Requirements = null,
     string? Source = null,
     IReadOnlyList<MoldGateIntent>? Gates = null,
-    IReadOnlyList<MoldEjectorIntent>? Ejectors = null);
+    IReadOnlyList<MoldEjectorIntent>? Ejectors = null)
+{
+    /// <summary>The part's ribs and standoffs, as its compiler reported them; read with the part, not from the Mold block.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>? Interior { get; init; }
+}
 
 /// <summary><c>Require name => expression</c> in a Mold: a Concept applied to the review's measurements.</summary>
 public sealed record MoldRequirement(string Name, string Expression);
@@ -141,7 +153,16 @@ public sealed record MoldCornerEvidence(int EdgeId, IReadOnlyList<int> FaceIds, 
 /// <summary>The review's measurements, as the names a Mold <c>Require</c> can use.</summary>
 public sealed record MoldMeasurements(double MinimumDraftDegrees, double MinimumWall, double MaximumWall, double NominalWall,
     int SharpInsideCorners, double MinimumInsideRadius, int Undercuts, int Actions,
-    int Gates = 0, int Ejectors = 0, double EjectorArea = 0, double? FlowRatio = null, double? FlowLength = null, int KnitLines = 0, int KnitLinesOnCosmetic = 0);
+    int Gates = 0, int Ejectors = 0, double EjectorArea = 0, double? FlowRatio = null, double? FlowLength = null, int KnitLines = 0, int KnitLinesOnCosmetic = 0,
+    double? RibRatio = null, double? BossWallRatio = null);
+
+/// <summary>
+/// A rib or standoff of the part, with the faces it forms. Its section is exact from its declaration: the diameter of
+/// the largest circle in its footprint at the root (a rib's width, a standoff's wall) and at the tip. The ratios are
+/// to the part's nominal wall, measured on the faces that are not interior features.
+/// </summary>
+public sealed record MoldInteriorEvidence(string Name, string Kind, double RootThickness, double TipThickness, double Height, double DraftDegrees,
+    double ThicknessRatio, double HeightRatio, IReadOnlyList<int> FaceIds, string? Problem);
 
 /// <summary>A gate, snapped to the part: the face it lands on, and the problem with it, if any.</summary>
 public sealed record MoldGateEvidence(string Name, MoldGateKind Kind, Point3D At, int? FaceId, MoldFaceSide? Side, double Offset,
@@ -225,7 +246,8 @@ public sealed record MoldReport(
     IReadOnlyList<MoldRequirementEvidence>? Requirements = null,
     IReadOnlyList<MoldGateEvidence>? Gates = null,
     IReadOnlyList<MoldEjectorEvidence>? Ejectors = null,
-    MoldFlowEvidence? Flow = null);
+    MoldFlowEvidence? Flow = null,
+    IReadOnlyList<MoldInteriorEvidence>? Interior = null);
 
 public sealed record MoldCompileResult(
     bool IsSuccess,

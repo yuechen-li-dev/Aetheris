@@ -132,7 +132,7 @@ public sealed class ComposeHollowTests
         var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures/Canonical/Mold/ribbed-cover.firmament"));
         var full = File.ReadAllText(path);
         full = full[..full.IndexOf("\nMold ", StringComparison.Ordinal)];
-        const string rib = "    Rib stiffener { profile: web; height: 10mm; draft: 0.5deg }\n";
+        const string rib = "    Rib stiffener { profile: web; height: 6mm; draft: 0.5deg }\n";
         const string post = "    Standoff screw { profile: post; height: 12mm; draft: 0.5deg }\n";
         Assert.Contains(rib, full, StringComparison.Ordinal);
         Assert.Contains(post, full, StringComparison.Ordinal);
@@ -146,8 +146,8 @@ public sealed class ComposeHollowTests
         // Each area is a product of two linear functions of z, so Simpson's rule is exact.
         double t5 = double.Tan(0.5 * double.Pi / 180), t15 = double.Tan(1.5 * double.Pi / 180);
         static double Simpson(Func<double, double> f, double a, double b) => (b - a) / 6 * (f(a) + 4 * f((a + b) / 2) + f(b));
-        var ribVolume = Simpson(z => (1.2 - 2 * (18 - z) * t5) * 2 * (25 - 2 / double.Cos(1.5 * double.Pi / 180) - z * t15), 8, 18);
-        var postVolume = Simpson(z => double.Pi * (double.Pow(3.5 - (18 - z) * t5, 2) - double.Pow(1.25 + (18 - z) * t5, 2)), 6, 18);
+        var ribVolume = Simpson(z => (1.2 - 2 * (18 - z) * t5) * 2 * (25 - 2 / double.Cos(1.5 * double.Pi / 180) - z * t15), 12, 18);
+        var postVolume = Simpson(z => double.Pi * (double.Pow(2.4 - (18 - z) * t5, 2) - double.Pow(1.25 + (18 - z) * t5, 2)), 6, 18);
         Assert.InRange(withRib - shell, ribVolume * (1 - 1e-4), ribVolume * (1 + 1e-4));
         Assert.InRange(withPost - shell, postVolume * (1 - 1e-4), postVolume * (1 + 1e-4));
         Assert.InRange(both - shell, (ribVolume + postVolume) * (1 - 1e-4), (ribVolume + postVolume) * (1 + 1e-4));

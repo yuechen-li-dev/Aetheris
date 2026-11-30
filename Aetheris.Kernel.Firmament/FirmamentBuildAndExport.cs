@@ -578,7 +578,11 @@ public static partial class FirmamentBuildAndExport
                 DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? [],
                 Features: CompositionHoleReports(stack.Feature, completedBody, named),
                 EngineeringFeatures: EngineeringFeatureReports(stack.Feature))
-            { RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, named) });
+            {
+                RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, named),
+                Interior = stack.Feature.Operations.Any(HollowInterior.IsInterior) && stack.Feature.Placement.TryResolveConstructionPlane(out var interiorFrame, out _)
+                    ? HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!) : null,
+            });
         }
         if (v2Parse.BoundProfile is not null || (!v2Parse.OwnsUnifiedAdmission && ProfileAuthoringParser.IsProfileSource(materializerSource)))
         {

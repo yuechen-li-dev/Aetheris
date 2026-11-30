@@ -45,6 +45,7 @@ public static partial class MoldFirmament
         if (!body.IsSuccess)
             return Fail(diagnostics, MoldDiagnosticCodes.PartBuildFailed, "The part's STEP did not import as one closed body: " + string.Join("; ", body.Diagnostics.Select(d => d.Message)), intent.PartName, intent);
 
+        intent = intent with { Interior = built.Value.Interior };
         var report = MoldAnalysis.Analyze(body.Value, intent, diagnostics, out var inserts);
         if (report is not null && intent.Requirements is { Count: > 0 } requires && report.Measurements is { } measured)
             report = report with { Requirements = CheckRequirements(source, requires, measured, diagnostics, intent.MoldName) };
@@ -82,6 +83,9 @@ public static partial class MoldFirmament
         // The fill is measured only from declared gates.
         if (m.FlowRatio is { } ratio) values["flow.ratio"] = ratio.ToString("0.#########", CultureInfo.InvariantCulture);
         if (m.FlowLength is { } length) values["flow.length"] = Mm(length);
+        // The interior-feature ratios exist only on a part with ribs or standoffs.
+        if (m.RibRatio is { } rib) values["rib.ratio"] = rib.ToString("0.#########", CultureInfo.InvariantCulture);
+        if (m.BossWallRatio is { } boss) values["boss.wallRatio"] = boss.ToString("0.#########", CultureInfo.InvariantCulture);
         return values;
     }
 
@@ -253,6 +257,10 @@ public static partial class MoldFirmament
             MaximumFlowRatio = Value("MaximumFlowRatio", "") ?? policy.MaximumFlowRatio,
             MinimumInsideRadius = Value("MinimumInsideRadius", "mm") ?? policy.MinimumInsideRadius,
             EjectorClearance = Value("EjectorClearance", "mm") ?? policy.EjectorClearance,
+            RibThicknessRatio = Value("RibThicknessRatio", "") ?? policy.RibThicknessRatio,
+            BossWallRatio = Value("BossWallRatio", "") ?? policy.BossWallRatio,
+            RibHeightRatio = Value("RibHeightRatio", "") ?? policy.RibHeightRatio,
+            MinimumRibDraftDegrees = Value("MinimumRibDraft", "deg") ?? policy.MinimumRibDraftDegrees,
         };
     }
 

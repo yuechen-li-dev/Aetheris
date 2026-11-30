@@ -196,7 +196,7 @@ loops classified as parting line, shut-off or stepped, and core/cavity inserts c
 M3's wall and corner rules are in ([report](mold-m3-walls-corners-requirements.md)): rolling-ball wall thickness,
 exact on parallel and coaxial walls; sharp inside corners against `MinimumInsideRadius`; and `Require` in the Mold
 block, evaluated by the ordinary Concept checker over the review's measurements, which replaces the planned
-`InjectionMoldingPolicy` Concept. Rib and boss rules remain.
+`InjectionMoldingPolicy` Concept. Rib and boss rules came with M5.
 
 The M2 insert gaps are closed ([report](mold-m2-split-and-slide-inserts.md)): faces crossing the parting plane are
 cut there before the inserts are assembled, and each side action gets a capped pin, with block = cavity + core +
@@ -207,5 +207,6 @@ parting line and cosmetic faces; a voxel fill from the gates gives flow ratio an
 meet behind obstacles or between gates.
 
 M5 step 1 is in ([report](mold-m5-hollow-interior-features.md)): `Rib` and `Standoff` inside `Compose<Hollow>`,
-grown from the cavity's closed end at their own draft. Mold rib and boss rules, AutoRib and the PlasticShell X0a
-retirement follow.
+grown from the cavity's closed end at their own draft. Step 2 adds the rib and boss rules
+([report](mold-m5-rib-and-boss-rules.md)): rib-to-wall ratio, rib height and boss wall against the nominal wall, with
+interior faces at the rib draft and outside the wall rules. AutoRib and the PlasticShell X0a retirement follow.

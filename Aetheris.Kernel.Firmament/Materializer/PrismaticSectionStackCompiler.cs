@@ -248,7 +248,10 @@ public static class PrismaticSectionStackEmitter
         }
         foreach (var slab in stack.Slabs)
             foreach (var item in slab.MaterialRegions.SelectMany(Loops))
-                foreach (var segment in item.Profile.Loops[0].Segments)
+            {
+                var segments = item.Profile.Loops[0].Segments;
+                var materialOnLeft = (segments.Sum(s => ResolvedProfile2DValidator.SignedAreaContribution(s.Geometry)) > 0d) != item.IsHole;
+                foreach (var segment in segments)
                 foreach (var curve in Split(segment.Geometry, splitPoints))
                 {
                     var source = SourceId(segment.Provenance.StableId);
@@ -257,8 +260,11 @@ public static class PrismaticSectionStackEmitter
                     var v0 = CountersinkFor(source) is null ? Vertical(a[0], slab.From, slab.To) : Transition(a[0], b[0], slab.From, slab.To);
                     var v1 = CountersinkFor(source) is null ? Vertical(a[1], slab.From, slab.To) : Transition(a[1], b[1], slab.From, slab.To);
                     var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), new(v1.Edge, v1.Reverse), new(top.Edge, !top.Reverse), new(v0.Edge, !v0.Reverse)]);
-                    sideFaces.Add((loop, WallSurface(curve, slab.From, slab.To, item.IsHole, source), !(item.IsHole && curve is LineArcCircularArc2D), source, $"slab:{slab.From:R}..{slab.To:R}:{segment.Provenance.Derivation}", slab.From, slab.To));
+                    // A trimmed arc on the outer contour can still be the wall of a cut.
+                    var sameSense = curve is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == materialOnLeft;
+                    sideFaces.Add((loop, WallSurface(curve, slab.From, slab.To, item.IsHole, source), sameSense, source, $"slab:{slab.From:R}..{slab.To:R}:{segment.Provenance.Derivation}", slab.From, slab.To));
                 }
+            }
         foreach (var interval in variableIntervals)
         {
             var lower = interval.LowerOuter.Loops.Single(x => x.IsOuter); var upper = interval.UpperOuter.Loops.Single(x => x.IsOuter);

@@ -1,0 +1,18 @@
+Model ConcaveExtrusion {
+  units: mm
+  Concept Struct layout on XZ {
+    Path outline {
+      start: Point2(0mm, 0mm)
+      heading: 0deg
+      Line foot { length: 10mm }
+      Line leg { Turn: 90deg; length: 15mm }
+      Arc inside { Radius: 3mm; Turn: -90deg }
+      Line underside { length: 12mm }
+      Line end { Turn: 90deg; length: 6mm }
+      Line top { Turn: 90deg; length: 25mm }
+      Close back
+    }
+  }
+  Profile section using layout { Loop Outer { outline |> TraceLoop } }
+  Extrude bracket { profile: section; from: -2mm; to: 2mm }
+}

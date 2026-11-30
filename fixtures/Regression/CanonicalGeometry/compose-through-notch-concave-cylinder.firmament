@@ -1,0 +1,9 @@
+Model ConcaveThroughNotch {
+  units: mm
+  Profile stockSection = Circle2 { center: [0mm, 0mm]; radius: 6mm }
+  Profile cutter = Slot2 { center: [12.5mm, 0mm]; length: 16mm; width: 4mm }
+  Compose part {
+    Base stock { profile: stockSection; from: 0mm; to: 8mm; role: Stock }
+    RemoveOffset<Prism> notch { Target: part; On: Top; Profile: cutter; Termination: ThroughAll }
+  }
+}

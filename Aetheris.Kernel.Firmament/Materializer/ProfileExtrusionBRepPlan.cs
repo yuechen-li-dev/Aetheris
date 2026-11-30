@@ -176,12 +176,10 @@ public static class ProfileExtrusionBRepPlanner
                         if (draft is null)
                             sideSurface = SurfaceGeometry.FromCylinder(new CylinderSurface(frame.ToWorld(arc.Center, start), frame.AxisZ, arc.Radius, frame.AxisX));
                         else
-                        {
                             sideSurface = DraftCone(frame, arc.Center, start, arc.Radius, topArc.Radius, draft);
-                            // The cone's normal points away from its axis: away from material when the arc's
-                            // centre lies on the material side.
-                            sideSameSense = arc.SweepAngleRadians > 0d == materialOnLeft[li];
-                        }
+                        // A cylinder or cone's radial normal points away from material only if the arc
+                        // centre is on the material side. A concave arc can belong to an outer loop.
+                        sideSameSense = oriented == materialOnLeft[li];
                         break;
                     }
                     case LineArcFullCircle2D circle:

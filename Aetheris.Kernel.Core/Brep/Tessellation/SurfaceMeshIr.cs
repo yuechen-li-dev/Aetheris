@@ -431,6 +431,7 @@ public static partial class SurfaceMeshIrTessellator
                     break;
                 case SurfaceGeometryKind.Cone:
                     var conePatch = TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
+                    conePatch ??= TryBuildConicalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, vertices, ref nextVertexId);
                     if (conePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on conical face {face.Id.Value}."; return false; }
                     patches.Add(conePatch);
                     break;
@@ -490,7 +491,7 @@ public static partial class SurfaceMeshIrTessellator
         var vertexById = vertices.ToDictionary(v => v.Id);
         patches = patches.Select(patch =>
         {
-            if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ToroidalHalfTurnChart
+            if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart
                 or CylinderTrimChart or SphereTrimChart) return patch;
             var normal = ResolvePatchNormal(builtDocument, patch, vertexById);
             return patch with { Cells = patch.Cells.Select(cell =>

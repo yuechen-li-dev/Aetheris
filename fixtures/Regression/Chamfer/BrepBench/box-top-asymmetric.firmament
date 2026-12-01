@@ -1,0 +1,7 @@
+Model BoxTopAsymmetric {
+  units: mm
+  Box Body { size: [20mm, 10mm, 6mm] }
+  Modify Body {
+    EdgeFinish<Chamfer> Rim { face: +Z; target: Boundary; distance: 1mm; sideDistance: 2mm }
+  }
+}

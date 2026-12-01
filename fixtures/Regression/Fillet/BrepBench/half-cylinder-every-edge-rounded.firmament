@@ -1,0 +1,13 @@
+Model RoundedD {
+    units: mm
+    Path Outline {
+        start: Point2(5mm, 0mm)
+        heading: 90deg
+        Arc Round { turn: 180deg; radius: 5mm }
+        Close Flat
+    }
+    Profile Section from Outline
+    Struct Body { Extrude Stock { profile: Section; from: 0mm; to: 10mm } }
+    Modify Body { EdgeFinish<Fillet> Edges { target: AllEdges; radius: 1mm } }
+}
+

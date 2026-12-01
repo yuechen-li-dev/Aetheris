@@ -97,7 +97,7 @@ internal static class AirLocalizedPlanarReplacementChamferCompiler
     }
 
     private static AirChamferFeature Feature(AirLocalizedPlanarReplacementChamferCompileRequest input, ChamferLoweringError? error) => new(
-        input.FeatureId, input.FeatureName, input.BodyId, new AirFaceBoundarySelection("+X", "SharedEdge(+X,+Z)", false), new AirEqualDistanceChamferRule(input.Distance), input.SourceSpan,
+        input.FeatureId, input.FeatureName, input.BodyId, new AirFaceBoundarySelection("+X", "SharedEdge(+X,+Z)", false), new AirFaceBoundaryChamferRule(input.Distance), input.SourceSpan,
         input.HistoryKnown ? "generated/history-known-axis-aligned-rectangular-prism" : "imported/no-history",
         error is null ? AirFeatureAdmissionStatus.Admitted : error.Kind == ChamferLoweringErrorKind.UnsupportedHistory ? AirFeatureAdmissionStatus.Deferred : AirFeatureAdmissionStatus.Rejected,
         error?.Code ?? "localized-chamfer-planar-single-edge-admitted");

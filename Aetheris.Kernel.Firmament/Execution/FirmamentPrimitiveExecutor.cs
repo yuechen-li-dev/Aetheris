@@ -1,5 +1,6 @@
 using System.Globalization;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Blends;
 using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep.EdgeFinishing;
 using Aetheris.Kernel.Core.Brep.Features;
@@ -54,7 +55,7 @@ internal static class FirmamentPrimitiveExecutor
             booleanExecutionBodiesByFeatureId[primitive.FeatureId] = bodyResult.Value.LegacyForBoolean;
             featureGraphStates[primitive.FeatureId] = primitive.Kind switch
             {
-                FirmamentLoweredPrimitiveKind.Box when primitive.Parameters is FirmamentLoweredBoxParameters { UniformFilletRadius: null } => FirmamentSafeSubtractFeatureGraphState.BoxRoot,
+                FirmamentLoweredPrimitiveKind.Box when primitive.StockChamfer is null && primitive.Parameters is FirmamentLoweredBoxParameters { UniformFilletRadius: null } => FirmamentSafeSubtractFeatureGraphState.BoxRoot,
                 FirmamentLoweredPrimitiveKind.Cylinder => FirmamentSafeSubtractFeatureGraphState.CylinderRoot,
                 _ => FirmamentSafeSubtractFeatureGraphState.Other
             };
@@ -634,6 +635,7 @@ internal static class FirmamentPrimitiveExecutor
         if (primitive.Kind == FirmamentLoweredPrimitiveKind.Box)
         {
             var box = (FirmamentLoweredBoxParameters)primitive.Parameters;
+            if (primitive.StockChamfer is { } chamfer) return ConvexStockPrimitives.CreateChamferedBox(box.SizeX, box.SizeY, box.SizeZ, chamfer.Distance, chamfer.Corner);
             if (box.UniformFilletRadius is { } rounding) return ConvexStockPrimitives.CreateRoundedBox(box.SizeX, box.SizeY, box.SizeZ, rounding);
             return BrepPrimitives.CreateBoxWithTopology(box.SizeX, box.SizeY, box.SizeZ, out boxTopology);
         }
@@ -643,7 +645,10 @@ internal static class FirmamentPrimitiveExecutor
             FirmamentLoweredPrimitiveKind.Cone => ExecuteCone((FirmamentLoweredConeParameters)primitive.Parameters),
             FirmamentLoweredPrimitiveKind.Torus => BrepPrimitives.CreateTorus(((FirmamentLoweredTorusParameters)primitive.Parameters).MajorRadius, ((FirmamentLoweredTorusParameters)primitive.Parameters).MinorRadius),
             FirmamentLoweredPrimitiveKind.Ellipsoid => EllipsoidPrimitive.Create(((FirmamentLoweredEllipsoidParameters)primitive.Parameters).RadiusX, ((FirmamentLoweredEllipsoidParameters)primitive.Parameters).RadiusY, ((FirmamentLoweredEllipsoidParameters)primitive.Parameters).RadiusZ),
-            FirmamentLoweredPrimitiveKind.Polyhedron => ConvexStockPrimitives.CreateRegular(((FirmamentLoweredPolyhedronParameters)primitive.Parameters).FaceCount, ((FirmamentLoweredPolyhedronParameters)primitive.Parameters).EdgeLength, ((FirmamentLoweredPolyhedronParameters)primitive.Parameters).UniformFilletRadius ?? 0),
+            FirmamentLoweredPrimitiveKind.Polyhedron when primitive.Parameters is FirmamentLoweredPolyhedronParameters regular =>
+                ConvexStockPrimitives.CreateRegular(regular.FaceCount, regular.EdgeLength, regular.UniformFilletRadius ?? 0,
+                    primitive.StockChamfer?.Corner, primitive.StockChamfer?.Distance ?? 0),
+            FirmamentLoweredPrimitiveKind.ConvexHull when primitive.Parameters is FirmamentLoweredConvexHullParameters hull => ExecuteConvexHull(hull),
             FirmamentLoweredPrimitiveKind.Sphere => BrepPrimitives.CreateSphere(((FirmamentLoweredSphereParameters)primitive.Parameters).Radius),
             FirmamentLoweredPrimitiveKind.TriangularPrism => BrepPrimitives.CreateTriangularPrism(
                 ((FirmamentLoweredTriangularPrismParameters)primitive.Parameters).BaseWidth,
@@ -670,6 +675,12 @@ internal static class FirmamentPrimitiveExecutor
                 ((FirmamentLoweredLibraryPartParameters)primitive.Parameters).PartReference),
             _ => KernelResult<BrepBody>.Failure([new KernelDiagnostic(KernelDiagnosticCode.NotImplemented, KernelDiagnosticSeverity.Error, $"Primitive execution for kind '{primitive.Kind}' is not implemented.")])
         };
+    }
+
+    private static KernelResult<BrepBody> ExecuteConvexHull(FirmamentLoweredConvexHullParameters hull)
+    {
+        var stock = ConvexStockPrimitives.CreateHull(hull.Points);
+        return stock.IsSuccess && hull.UniformFilletRadius is { } radius ? UniformRounding.RoundAllEdges(stock.Value, radius) : stock;
     }
 
     internal static KernelResult<BrepBody> ExecuteCone(FirmamentLoweredConeParameters parameters)

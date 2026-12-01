@@ -1,4 +1,6 @@
 using Aetheris.Kernel.Firmament.ParsedModel;
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Firmament.Lowering;
 
@@ -12,7 +14,12 @@ public sealed record FirmamentLoweredPrimitive(
     string FeatureId,
     FirmamentLoweredPrimitiveKind Kind,
     FirmamentLoweredPrimitiveParameters Parameters,
-    FirmamentLoweredPlacement? Placement);
+    FirmamentLoweredPlacement? Placement)
+{
+    internal FirmamentLoweredStockChamfer? StockChamfer { get; init; }
+}
+
+internal sealed record FirmamentLoweredStockChamfer(double Distance, ConvexChamferCorner Corner);
 
 public sealed record FirmamentLoweredPlacement(
     FirmamentLoweredPlacementAnchor? On,
@@ -62,7 +69,8 @@ public enum FirmamentLoweredPrimitiveKind
     SlotCut,
     LibraryPart,
     Ellipsoid,
-    Polyhedron
+    Polyhedron,
+    ConvexHull
 }
 
 public abstract record FirmamentLoweredPrimitiveParameters;
@@ -85,6 +93,7 @@ public sealed record FirmamentLoweredTorusParameters(double MajorRadius, double 
 public sealed record FirmamentLoweredEllipsoidParameters(double RadiusX, double RadiusY, double RadiusZ) : FirmamentLoweredPrimitiveParameters;
 
 public sealed record FirmamentLoweredPolyhedronParameters(int FaceCount, double EdgeLength, double? UniformFilletRadius = null) : FirmamentLoweredPrimitiveParameters;
+public sealed record FirmamentLoweredConvexHullParameters(IReadOnlyList<Point3D> Points, double? UniformFilletRadius) : FirmamentLoweredPrimitiveParameters;
 
 public sealed record FirmamentLoweredSphereParameters(double Radius)
     : FirmamentLoweredPrimitiveParameters;

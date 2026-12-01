@@ -1,0 +1,7 @@
+Model CubeMiter {
+  units: mm
+  Box Body { size: [10mm, 10mm, 10mm] }
+  Modify Body {
+    EdgeFinish<Chamfer> Bevels { target: AllEdges; distance: 2mm; corner: Miter }
+  }
+}

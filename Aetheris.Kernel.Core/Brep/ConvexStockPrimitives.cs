@@ -13,11 +13,14 @@ namespace Aetheris.Kernel.Core.Brep;
 /// ball finish on those stocks or a Box. This is deliberately not a general BRep
 /// fillet: the original convex face lattice is the construction authority.
 /// </summary>
-public static class ConvexStockPrimitives
+public static partial class ConvexStockPrimitives
 {
     public static bool IsRegularFaceCount(int count) => count is 4 or 6 or 8 or 12 or 20;
 
     public static KernelResult<BrepBody> CreateRegular(int faceCount, double edgeLength, double filletRadius = 0)
+        => CreateRegular(faceCount, edgeLength, filletRadius, null, 0);
+
+    internal static KernelResult<BrepBody> CreateRegular(int faceCount, double edgeLength, double filletRadius, ConvexChamferCorner? corner, double setback)
     {
         if (!IsRegularFaceCount(faceCount)) return Failure("PolyhedronFaceCountUnsupported: Regular convex Polyhedron<N> admits 4, 6, 8, 12 or 20 faces.");
         if (!Positive(edgeLength)) return Failure("PolyhedronEdgeLengthInvalid: edgeLength must be finite and positive.");
@@ -45,7 +48,8 @@ public static class ConvexStockPrimitives
         }
         var length = vertices.SelectMany((p, i) => vertices.Skip(i + 1).Select(q => (p - q).Length)).Min();
         var scale = edgeLength / length;
-        return Build(vertices.Select(p => new Point3D(p.X * scale, p.Y * scale, p.Z * scale)).ToArray(), filletRadius, faceCount);
+        var points = vertices.Select(p => new Point3D(p.X * scale, p.Y * scale, p.Z * scale)).ToArray();
+        return corner is { } policy ? Chamfer(points, setback, policy) : Build(points, filletRadius, faceCount);
     }
 
     /// <summary>The convex hull of the points as a solid bounded by planes (coplanar points share one face).</summary>
@@ -54,12 +58,20 @@ public static class ConvexStockPrimitives
         ArgumentNullException.ThrowIfNull(points);
         if (points.Count < 4) return Failure("ConvexHullInvalid: a solid hull needs at least four points.");
         var extent = points.Max(p => (p - Point3D.Origin).Length);
+        if (!double.IsFinite(extent) || points.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)))
+            return Failure("ConvexHullInvalid: corner coordinates must be finite and within the construction range.");
         var tolerance = System.Math.Max(1e-9, extent * 1e-10);
         var local = points.ToArray();
+        if (local.SelectMany((p, i) => local.Skip(i + 1).Select(q => (p - q).Length)).Any(distance => distance <= tolerance))
+            return Failure("ConvexHullInvalid: the input contains coincident corners.");
         var faces = Hull(local, tolerance);
         if (faces.Count < 4) return Failure("ConvexHullInvalid: the points do not span a solid.");
-        var used = faces.SelectMany(f => f.Vertices).Distinct().Order().ToArray();
-        if (used.Length != local.Length) return Failure("ConvexHullInvalid: some points are inside the hull; give its corners only.");
+        for (var i = 0; i < local.Length; i++)
+        {
+            var incident = Enumerable.Range(0, faces.Count).Where(f => faces[f].Vertices.Contains(i)).ToArray();
+            if (!double.IsFinite(OffsetVertex(incident, faces, 0).X))
+                return Failure("ConvexHullInvalid: an input point is not a hull corner.");
+        }
         return Sweep(faces, local, 0);
     }
 
@@ -68,10 +80,15 @@ public static class ConvexStockPrimitives
     {
         if (!Positive(x) || !Positive(y) || !Positive(z)) return Failure("BoxSizeInvalid: dimensions must be finite and positive.");
         if (!Positive(radius)) return Failure("UniformFilletRadiusInvalid: radius must be finite and positive.");
+        return Build(BoxPoints(x, y, z), radius, 6);
+    }
+
+    private static List<Point3D> BoxPoints(double x, double y, double z)
+    {
         var points = new List<Point3D>();
         foreach (var a in new[] { -1, 1 }) foreach (var b in new[] { -1, 1 }) foreach (var c in new[] { -1, 1 })
             points.Add(new(a * x / 2, b * y / 2, c * z / 2));
-        return Build(points, radius, 6);
+        return points;
     }
 
     private sealed record StockFace(int[] Vertices, Vector3D Normal, double Offset);
@@ -222,13 +239,18 @@ public static class ConvexStockPrimitives
             if (points.Any(p => normal.Dot(p - Point3D.Origin) > d + tolerance)) continue;
             var coplanar = Enumerable.Range(0, points.Count).Where(i => double.Abs(normal.Dot(points[i] - Point3D.Origin) - d) <= tolerance).ToArray();
             var key = string.Join(',', coplanar); if (found.ContainsKey(key)) continue;
-            var x = Tangent(normal); var y = normal.Cross(x);
-            // Around the face's own centre: the origin's projection need not be inside the face.
-            var centre = coplanar.Aggregate(Vector3D.Zero, (sum, i) => sum + (points[i] - Point3D.Origin)) * (1d / coplanar.Length);
-            var ordered = coplanar.OrderBy(i => double.Atan2((points[i] - Point3D.Origin - centre).Dot(y), (points[i] - Point3D.Origin - centre).Dot(x))).ToArray();
-            found.Add(key, new(ordered, normal, d));
+            found.Add(key, OrderFace(points, coplanar, normal, d));
         }
         return found.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => k.Value).ToList();
+    }
+
+    private static StockFace OrderFace(IReadOnlyList<Point3D> points, int[] coplanar, Vector3D normal, double offset)
+    {
+        var x = Tangent(normal);
+        var y = normal.Cross(x);
+        var centre = coplanar.Aggregate(Vector3D.Zero, (sum, i) => sum + (points[i] - Point3D.Origin)) * (1d / coplanar.Length);
+        var ordered = coplanar.OrderBy(i => double.Atan2((points[i] - Point3D.Origin - centre).Dot(y), (points[i] - Point3D.Origin - centre).Dot(x))).ToArray();
+        return new(ordered, normal, offset);
     }
 
     private static Point3D OffsetVertex(IReadOnlyList<int> incident, IReadOnlyList<StockFace> faces, double radius)

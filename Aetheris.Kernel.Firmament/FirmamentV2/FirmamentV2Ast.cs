@@ -1,3 +1,5 @@
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Surfacing;
 
@@ -83,6 +85,7 @@ public sealed record FirmamentV2ConeRecord(double BottomRadius, double TopRadius
 public sealed record FirmamentV2SphereRecord(double Radius) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2EllipsoidRecord(IReadOnlyList<double> Radii) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2PolyhedronRecord(int FaceCount, double EdgeLength) : FirmamentV2PrimitiveRecord;
+public sealed record FirmamentV2ConvexHullRecord(IReadOnlyList<Point3D> Points) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2TorusRecord(double MajorRadius, double MinorRadius) : FirmamentV2PrimitiveRecord;
 /// <summary>Silhouette-defined rounded rectangle swept along +Z; CornerRadius is not an edge finish.</summary>
 public sealed record FirmamentV2RoundedBoxRecord(IReadOnlyList<double> Size, double CornerRadius) : FirmamentV2PrimitiveRecord;
@@ -234,6 +237,8 @@ public sealed record FirmamentV2EdgeFinishDecl(
     FirmamentV2SourceSpan SourceSpan,
     IReadOnlyDictionary<string, string>? Provenance = null)
 {
+    internal double? SideDistance { get; init; }
+    internal ConvexChamferCorner? Corner { get; init; }
     internal FirmamentV2ImportedFinishTarget? ImportedTarget { get; init; }
 }
 internal sealed record FirmamentV2ImportedFinishTarget(int StepEntity, bool IsBoundary, double Clearance);

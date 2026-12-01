@@ -1,0 +1,23 @@
+Model LobedPlate {
+  units: mm
+  Path StockPath {
+    start: Point2(0mm, 0mm)
+    heading: 0deg
+    Arc Lobe1 { turn: 123.51372771859472467669092723deg; radius: 8mm }
+    Arc Hollow1 { turn: -63.51372771859472467669092723deg; radius: 30mm }
+    Arc Lobe2 { turn: 123.51372771859472467669092723deg; radius: 8mm }
+    Arc Hollow2 { turn: -63.51372771859472467669092723deg; radius: 30mm }
+    Arc Lobe3 { turn: 123.51372771859472467669092723deg; radius: 8mm }
+    Arc Hollow3 { turn: -63.51372771859472467669092723deg; radius: 30mm }
+    Arc Lobe4 { turn: 123.51372771859472467669092723deg; radius: 8mm }
+    Arc Hollow4 { turn: -63.51372771859472467669092723deg; radius: 30mm }
+    Arc Lobe5 { turn: 123.51372771859472467669092723deg; radius: 8mm }
+    Arc Hollow5 { turn: -63.51372771859472467669092723deg; radius: 30mm }
+    Arc Lobe6 { turn: 123.51372771859472467669092723deg; radius: 8mm }
+    Arc Hollow6 { turn: -63.51372771859472467669092723deg; radius: 30mm }
+  }
+  Profile Outline from StockPath
+  Struct Body { Extrude Stock { profile: Outline; from: 0mm; to: 12mm } }
+  Modify Body { EdgeFinish<Fillet> Rims { target: AllEdges; radius: 1mm } }
+}
+

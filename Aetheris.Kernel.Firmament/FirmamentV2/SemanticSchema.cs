@@ -12,7 +12,7 @@ public sealed class FirmamentConstructAttribute(string stableId, string name) : 
     public string? CompatibilityAlias { get; init; }
 }
 
-public enum FirmamentSchemaValueKind { Length, Angle, Scalar, Count, Boolean, String, Choice, Vector, Point, Profile, ConstructionPlane, FaceSelector, BodySelector, ConstructReference, Box3, TypeRequirement }
+public enum FirmamentSchemaValueKind { Length, Angle, Scalar, Count, Boolean, String, Choice, Vector, Point, Profile, ConstructionPlane, FaceSelector, BodySelector, ConstructReference, Box3, TypeRequirement, PointList }
 public enum FirmamentUnitKind { None, Length, Angle }
 
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]

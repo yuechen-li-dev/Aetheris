@@ -309,7 +309,7 @@ internal static class AirTopFaceLoopChamferBRepPlanner
     private static AirDiagnostic? ValidateRequest(PrismaticTopFaceLoopChamferRequest request, FaceLoopChamferSelection selection)
     {
         if (selection.SelectionKind != FaceLoopChamferSelectionKind.FaceBoundaryLoop) return D("air-x4-non-face-boundary-loop-rejected", AirDiagnosticSeverity.Error);
-        if (request.Rule != FaceLoopChamferRuleKind.UniformSymmetric) return D("air-x4-non-uniform-chamfer-rule-rejected", AirDiagnosticSeverity.Error);
+        if (!request.HasUniformSetbacks) return D("air-x4-non-uniform-chamfer-rule-rejected", AirDiagnosticSeverity.Error);
         if (selection.OwningFace != FaceLoopChamferOwningFaceKind.TopCap || selection.LoopKind != FaceLoopChamferLoopKind.Outer) return D("air-x4-non-top-face-loop-deferred", AirDiagnosticSeverity.Warning);
         return null;
     }

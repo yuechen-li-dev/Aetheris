@@ -1,0 +1,7 @@
+Model CylinderRim {
+  units: mm
+  Cylinder Body { radius: 5mm; height: 10mm }
+  Modify Body {
+    EdgeFinish<Fillet> Rim { face: +Z; target: Boundary; radius: 1mm }
+  }
+}

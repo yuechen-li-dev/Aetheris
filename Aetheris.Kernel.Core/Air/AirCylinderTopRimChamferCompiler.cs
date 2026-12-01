@@ -124,7 +124,7 @@ internal static class AirCylinderTopRimChamferCompiler
     }
 
     private static AirChamferFeature Feature(AirCylinderTopRimChamferCompileRequest input, ChamferLoweringError? error) => new(
-        input.FeatureId, input.FeatureName, input.BodyId, new AirFaceBoundarySelection(input.FaceAxis), new AirEqualDistanceChamferRule(input.Distance), input.SourceSpan,
+        input.FeatureId, input.FeatureName, input.BodyId, new AirFaceBoundarySelection(input.FaceAxis), new AirFaceBoundaryChamferRule(input.Distance), input.SourceSpan,
         input.HistoryKnown ? "generated/history-known-right-circular-cylinder" : "imported/no-history",
         error is null ? AirFeatureAdmissionStatus.Admitted : error.Kind == ChamferLoweringErrorKind.UnsupportedHistory ? AirFeatureAdmissionStatus.Deferred : AirFeatureAdmissionStatus.Rejected,
         error?.Code ?? "chamfer-bounded-circular-top-rim-admitted");

@@ -1,5 +1,7 @@
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Materializer;
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
@@ -17,7 +19,7 @@ public static partial class FirmamentV2Parser
     }
 
     internal static bool IsPrimitiveDeclaration(DeclarationSyntax d) => d.Type.Name.Text is
-        "Box" or "Cylinder" or "Cone" or "Sphere" or "Ellipsoid" or "Polyhedron" or "Torus" or "RoundedBox" or "Frustum" or "StandardPart" or "ExactCoaxialPart";
+        "Box" or "Cylinder" or "Cone" or "Sphere" or "Ellipsoid" or "Polyhedron" or "ConvexHull" or "Torus" or "RoundedBox" or "Frustum" or "StandardPart" or "ExactCoaxialPart";
 
     private static FirmamentV2ParseResult? RejectMultipleMaterialBodies(IReadOnlyList<DeclarationSyntax> bodies,
         string model, List<string> diagnostics)
@@ -221,6 +223,12 @@ public static partial class FirmamentV2Parser
                 diagnostics.Add("firmament-v2-hollow-modify-unsupported");
             modifies.Add(new(solid.Name, [], holes, finishes, perforations));
         }
+        if (modifies.Any(m => (m.EdgeFinishes ?? []).Any(f => f.SideDistance is not null))
+            && (solids.Count != 1 || solids.Values.Single().Primitive is not FirmamentV2BoxRecord
+                || modifies.Count != 1 || modifies[0].EdgeFinishes?.Count != 1 || modifies[0].SemanticHoles.Count != 0
+                || modifies[0].Perforations is { Count: > 0 } || pathFeatures.Count != 0
+                || declarations.Any(d => d.Type.Name.Text == "Thread")))
+            diagnostics.Add("chamfer-side-distance-unsupported: requires a single chamfer on the complete top boundary of an untouched Box.");
         if (pathFeatures.Count > 0)
         {
             var stock = solids.Values.SingleOrDefault();
@@ -387,6 +395,21 @@ public static partial class FirmamentV2Parser
                 if (!double.IsFinite(edgeLength) || edgeLength <= 0)
                 { diagnostics.Add("firmament-v2-polyhedron-edge-length-invalid: edgeLength must be a finite positive length."); return null; }
                 return new FirmamentV2PolyhedronRecord((int)faceCount, edgeLength);
+            case "ConvexHull":
+            {
+                if (f.Take("Points") is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: >= 4 and <= 32 } sequence)
+                { f.Invalid("Points"); return null; }
+                var points = new List<Point3D>();
+                foreach (var item in sequence.Items)
+                {
+                    if (item.Name is not null || item.Default is not null
+                        || item.Value is not CallSyntax { Target: ReferenceSyntax { Name.Text: "Point3" } }
+                        || !FirmamentSyntaxValues.Vector(item.Value, "mm", out var xyz) || xyz.Length != 3 || xyz.Any(v => !double.IsFinite(v)))
+                    { f.Invalid("Points"); return null; }
+                    points.Add(new(xyz[0], xyz[1], xyz[2]));
+                }
+                return new FirmamentV2ConvexHullRecord(points);
+            }
             case "Torus":
                 var major = Length("MajorRadius"); var minor = Length("MinorRadius");
                 return major > minor && minor > 0 ? new FirmamentV2TorusRecord(major, minor) : null;
@@ -585,6 +608,8 @@ public static partial class FirmamentV2Parser
         var kind = MechanicalFinishKind(f, diagnostics);
         var face = f.Take("Face"); var axis = FirmamentSyntaxValues.Reference(face); var target = f.Word("Target");
         var distance = f.Take("Distance"); var radius = f.Take("Radius");
+        var sideDistance = f.Take("SideDistance");
+        var corner = f.Take("Corner");
         if (face is not null && (axis is null || target == "AllEdges")) { f.Invalid("Face"); return null; }
         if (target == "AllEdges" && kind == "Fillet" && radius is null) { f.Invalid("Radius"); return null; }
         if ((distance is not null && radius is not null) || f.Declaration.Name is null || axis is null && target != "AllEdges" || target is null || kind is null
@@ -592,7 +617,25 @@ public static partial class FirmamentV2Parser
         { diagnostics.Add(CanonicalModifyMalformed); return null; }
         // The selected feature admission owner diagnoses nonpositive distances and
         // radii with its existing capability-specific explanation during preflight.
-        return new(f.Declaration.Name.Text, axis ?? "", target, kind, value, f.Declaration.Span);
+        double? side = null;
+        if (sideDistance is not null)
+        {
+            if (kind != "Chamfer" || target != "Boundary" || axis != "+Z" || distance is null
+                || !FirmamentSyntaxValues.TryMeasure(sideDistance, "mm", out var setback) || !double.IsFinite(setback) || setback <= 0)
+            { f.Invalid("SideDistance"); return null; }
+            side = setback;
+        }
+        ConvexChamferCorner? policy = FirmamentSyntaxValues.Reference(corner) switch
+        {
+            "Flat" => ConvexChamferCorner.Flat,
+            "Miter" => ConvexChamferCorner.Miter,
+            _ => null,
+        };
+        if (corner is not null && (kind != "Chamfer" || target != "AllEdges" || policy is null))
+        { f.Invalid("Corner"); return null; }
+        if (kind == "Chamfer" && target == "AllEdges" && (policy is null || distance is null))
+        { diagnostics.Add("firmament-v2-all-edge-chamfer-requires-corner: supply distance and corner: Flat or Miter."); return null; }
+        return new(f.Declaration.Name.Text, axis ?? "", target, kind, value, f.Declaration.Span) { SideDistance = side, Corner = policy };
     }
 
     private static FirmamentV2PerforationDecl? BindMechanicalPerforation(FirmamentSyntaxFields f, List<string> diagnostics)
@@ -677,7 +720,7 @@ public static partial class FirmamentV2Parser
                     Assembly.AssemblyPublishedPorts.ValidatePublicationSyntax(declaration, "inline", publications);
                     diagnostics.AddRange(publications.Select(d => d.Code + ": " + d.Message));
                     break;
-                case "Box" or "Cylinder" or "Cone" or "Sphere" or "Ellipsoid" or "Polyhedron" or "Torus" or "RoundedBox" or "Frustum" or "StandardPart" or "ExactCoaxialPart":
+                case "Box" or "Cylinder" or "Cone" or "Sphere" or "Ellipsoid" or "Polyhedron" or "ConvexHull" or "Torus" or "RoundedBox" or "Frustum" or "StandardPart" or "ExactCoaxialPart":
                 case "Plane" or "Axis" or "Axis2" or "Point2" or "Line2" or "Arc2" or "CubicBezier2" or "Rect2" or "Square2" or "Triangle2" or "Polygon2" or "RegularPolygon2" or "Circle2" or "Ellipse2" or "Ellipse2Guide" or "Slot2" or "RoundedRect2" or "SmoothRoundedRect2" or "Path":
                 case "Plateau" or "Concept" or "Struct" or "Profile" or "Span" or "Compose" or "Boss" or "Pocket" or "AddOffset" or "RemoveOffset" or "EdgeFinish":
                 case "Enum" or "Record" or "Template" or "template" or "Feature" or "Pattern" or "ProfileDelta" or "Selection" or "InlineStep" or "Recognize" or "Replace" or "Remove" or "Pmi" or "Match" or "Require" or "Assert" or "Thread":

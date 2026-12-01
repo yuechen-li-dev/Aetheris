@@ -17,6 +17,7 @@ objects belong in separate parts of an [assembly](assemblies-and-motion.md).
 | `RoundedBox` | `size`, `cornerRadius` | centred on the origin in all three axes; vertical corners rounded |
 | `Ellipsoid` | `radii: [x, y, z]` (semi-axes, not diameters) | centred on the origin |
 | `Polyhedron<N>` | `edgeLength` | centred on the origin |
+| `ConvexHull` | `points` | uses the supplied `Point3` coordinates |
 
 The placements are not uniform. In particular, `Torus` lies in the XZ plane, and
 `RoundedBox` is centred where `Box` sits on the XY plane. Check bounds with
@@ -457,9 +458,11 @@ What you can select depends on the body:
 | Body | Selection |
 | --- | --- |
 | An unmodified Box | `face: +X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` with `target: Boundary`: that face's rim |
+| An unmodified Cylinder | `face: +Z` with `target: Boundary`: its top rim |
 | An extruded Profile | `target: section.Outer` or `Boundary` with `on: Top` or `on: Bottom`: the whole rim |
 | A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
-| An untouched Box or `Polyhedron<N>`, or any body of plane, cylinder and cone faces | `target: AllEdges`, fillet only: every edge |
+| An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
+| A `ConvexHull` or a supported body of plane, cylinder and cone faces | `target: AllEdges` with a fillet |
 
 The details that trip people up:
 
@@ -471,6 +474,22 @@ The details that trip people up:
   `ThroughAll` holes in the same Modify, if the hole entries stay strictly inside
   the inset top face. Blind and side holes sharing a rim finish are not supported.
   The fillet keeps sharp vertical corners; it is not whole-box rounding.
+- **Unequal Box top setbacks.** On an untouched Box, `distance` sets the inset
+  across the top face and `sideDistance` sets the drop on each side. Omit
+  `sideDistance` to use the same setback on both faces.
+- **Cylinder top rim.** A fillet places a circular round between the cap and
+  wall. A chamfer places a conical bevel there. The radius or setback must be
+  positive, at most the cylinder radius, and smaller than its height. At the
+  cylinder radius the cap becomes a hemisphere for a fillet or a cone apex for
+  a chamfer. Tiny positive caps below construction tolerance reject.
+- **Whole-stock chamfer.** `EdgeFinish<Chamfer> { target: AllEdges; distance: 2mm;
+  corner: Flat }` cuts an extra planar face across each corner. `corner: Miter`
+  extends adjacent bevels until they meet. The corner policy is required. Flat
+  corners require coplanar inset points, and both policies require every stock
+  face and bevel to retain area.
+- **Convex hull stock.** Supply 4 to 32 distinct `Point3` corner points spanning
+  a volume. Coplanar corners share a face. A constant all-edge fillet can round
+  the hull, including corners that split into several patches.
 - **Compose with holes.** A top-rim chamfer can coexist with pockets and holes as
   long as its corridor does not cross a counterbore shoulder or countersink
   transition. One constant-stock Base with disjoint through round holes also

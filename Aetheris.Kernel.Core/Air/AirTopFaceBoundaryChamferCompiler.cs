@@ -7,14 +7,14 @@ namespace Aetheris.Kernel.Core.Air;
 internal enum AirFeatureAdmissionStatus { Admitted, Rejected, Deferred }
 internal sealed record AirSourceSpan(int Start, int Length, string SourceName);
 internal sealed record AirFaceBoundarySelection(string FaceAxis, string BoundaryKind = "Outer", bool CompleteLoop = true);
-internal sealed record AirEqualDistanceChamferRule(double Distance, string Unit = "mm");
+internal sealed record AirFaceBoundaryChamferRule(double Distance, string Unit = "mm", double? SideDistance = null);
 
 internal sealed record AirChamferFeature(
     string FeatureId,
     string FeatureName,
     string BodyId,
     AirFaceBoundarySelection Selection,
-    AirEqualDistanceChamferRule Rule,
+    AirFaceBoundaryChamferRule Rule,
     AirSourceSpan SourceSpan,
     string ConstructionHistoryKind,
     AirFeatureAdmissionStatus Admission,
@@ -41,7 +41,8 @@ internal sealed record AirTopFaceBoundaryChamferCompileRequest(
     string Kind,
     double Distance,
     AirSourceSpan SourceSpan,
-    bool HistoryKnown = true);
+    bool HistoryKnown = true,
+    double? SideDistance = null);
 
 internal sealed record AirTopFaceBoundaryChamferCompileResult(
     bool Succeeded,
@@ -68,7 +69,7 @@ internal static class AirTopFaceBoundaryChamferCompiler
             input.FeatureName,
             input.BodyId,
             new AirFaceBoundarySelection(input.FaceAxis),
-            new AirEqualDistanceChamferRule(input.Distance),
+            new AirFaceBoundaryChamferRule(input.Distance, SideDistance: input.SideDistance),
             input.SourceSpan,
             input.HistoryKnown ? "generated/history-known-axis-aligned-rectangular-prism" : "imported/no-history",
             status,
@@ -80,9 +81,6 @@ internal static class AirTopFaceBoundaryChamferCompiler
         if (!lowered.IsSuccess)
             return new(false, feature, null, null, null, null, [lowered.Error!.Code]);
         var construction = lowered.Value!;
-        var geometricRequest = construction.Request;
-        var sections = geometricRequest.Sections;
-
         var featureContext = new AirBRepPlanFeatureContext(
             AirNodeKind.TopFaceLoopChamfer,
             AirRouteKind.TopFaceLoopChamferPrismatic,
@@ -90,8 +88,8 @@ internal static class AirTopFaceBoundaryChamferCompiler
             AirRuleKind.UniformChamfer,
             feature.ConstructionHistoryKind,
             "BoundedProductionAdmission",
-            ["complete +Z outer boundary loop", "uniform equal-distance rule"]);
-        var planned = AirTopFaceLoopChamferBRepPlanner.Plan(new PrismaticTopFaceLoopChamferRequest(input.Width, input.Depth, input.Height, input.Distance), featureContext, input.FeatureId);
+            ["complete +Z outer boundary loop", "uniform setbacks on each support"]);
+        var planned = AirTopFaceLoopChamferBRepPlanner.Plan(SectionRequest(input), featureContext, input.FeatureId);
         if (!planned.Succeeded || planned.Plan?.RealizationPlan is null)
             return new(false, feature, construction, planned.Plan, null, null, planned.Validation.Diagnostics.Select(d => d.Code).ToArray());
 
@@ -136,8 +134,7 @@ internal static class AirTopFaceBoundaryChamferCompiler
             return ChamferLoweringResult<AirChamferConstruction>.Err(new(kind, reason, "Rectangular loop chamfer input is outside the exact admitted domain.", "FeatureAIR->ConstructionAIR"));
         }
 
-        var geometricRequest = new PrismaticTopFaceLoopChamferRequest(input.Width, input.Depth, input.Height, input.Distance);
-        var sections = PrismaticTopFaceLoopChamferPrototype.CreateSectionStack(geometricRequest);
+        var sections = PrismaticTopFaceLoopChamferPrototype.CreateSectionStack(SectionRequest(input));
         var profiles = sections.Select((section, index) => new AirPlanarProfileNode(
             $"{input.FeatureId}:profile:{index}", index, section.Z, section.OuterLoop.ToArray())).ToArray();
         var request = new PrismaticSectionTransitionRequest(
@@ -150,6 +147,11 @@ internal static class AirTopFaceBoundaryChamferCompiler
         return ChamferLoweringResult<AirChamferConstruction>.Ok(new($"construction:{input.FeatureId}", input.FeatureId, profiles, transition, request));
     }
 
+    private static PrismaticTopFaceLoopChamferRequest SectionRequest(AirTopFaceBoundaryChamferCompileRequest input) =>
+        new(input.Width, input.Depth, input.Height, input.Distance,
+            Rule: input.SideDistance is null ? FaceLoopChamferRuleKind.UniformSymmetric : FaceLoopChamferRuleKind.UniformAsymmetric,
+            SideDistance: input.SideDistance);
+
     private static (AirFeatureAdmissionStatus Status, string Reason) Admit(AirTopFaceBoundaryChamferCompileRequest input)
     {
         if (!input.HistoryKnown) return (AirFeatureAdmissionStatus.Deferred, "air-chamfer-imported-no-history-body-deferred");
@@ -158,8 +160,10 @@ internal static class AirTopFaceBoundaryChamferCompiler
         if (!string.Equals(input.Kind, "Chamfer", StringComparison.Ordinal)) return (AirFeatureAdmissionStatus.Rejected, "air-chamfer-unsupported-edge-finish-kind-rejected:expected-Chamfer");
         if (!double.IsFinite(input.Width) || !double.IsFinite(input.Depth) || !double.IsFinite(input.Height) || input.Width <= Tol || input.Depth <= Tol || input.Height <= Tol)
             return (AirFeatureAdmissionStatus.Rejected, "air-chamfer-invalid-host-dimensions-rejected");
-        if (!double.IsFinite(input.Distance) || input.Distance <= Tol) return (AirFeatureAdmissionStatus.Rejected, "air-chamfer-distance-must-be-positive");
-        if (input.Distance >= input.Width / 2d - Tol || input.Distance >= input.Depth / 2d - Tol || input.Distance >= input.Height - Tol)
+        var sideDistance = input.SideDistance ?? input.Distance;
+        if (!double.IsFinite(input.Distance) || input.Distance <= Tol || !double.IsFinite(sideDistance) || sideDistance <= Tol)
+            return (AirFeatureAdmissionStatus.Rejected, "air-chamfer-distance-must-be-positive");
+        if (input.Distance >= input.Width / 2d - Tol || input.Distance >= input.Depth / 2d - Tol || sideDistance >= input.Height - Tol)
             return (AirFeatureAdmissionStatus.Rejected, "air-chamfer-distance-too-large-rejected");
         return (AirFeatureAdmissionStatus.Admitted, "air-chamfer-bounded-top-face-boundary-admitted");
     }

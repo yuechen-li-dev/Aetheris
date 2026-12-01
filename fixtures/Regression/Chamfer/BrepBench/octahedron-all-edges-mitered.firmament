@@ -1,0 +1,7 @@
+Model OctahedronMiter {
+  units: mm
+  Polyhedron<8> Body { edgeLength: 14.142135623730951mm }
+  Modify Body {
+    EdgeFinish<Chamfer> Bevels { target: AllEdges; distance: 2.449489742783178mm; corner: Miter }
+  }
+}

@@ -1886,7 +1886,11 @@ public static partial class FirmamentBuildAndExport
         var (modify, finish) = finishes[0];
         var solid = document.Solids.SingleOrDefault(s => s.Name == modify.TargetSolid);
         if (solid?.Primitive is FirmamentV2CylinderRecord cylinder)
+        {
+            if (finish.Kind == "Fillet" || finish.Kind == "Chamfer" && finish.Distance == cylinder.Radius)
+                return ExportV2CylinderRimFinish(document, solid, finish, cylinder);
             return ExportV2CircularRimChamfer(document, solid, finish, cylinder);
+        }
         if (solid?.Primitive is not FirmamentV2BoxRecord box || box.Size.Count != 3)
             return AirChamferFailure("chamfer-unsupported-history:expected-history-known-box-or-right-circular-cylinder");
 
@@ -1914,7 +1918,7 @@ public static partial class FirmamentBuildAndExport
             finish.Name,
             box.Size[0], box.Size[1], box.Size[2],
             finish.FaceAxis, finish.Target, finish.Kind, finish.Distance,
-            new AirSourceSpan(finish.SourceSpan.Start, finish.SourceSpan.Length, document.ModelName)));
+            new AirSourceSpan(finish.SourceSpan.Start, finish.SourceSpan.Length, document.ModelName), SideDistance: finish.SideDistance));
         if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.RealizationPlan is null || compiled.Topology is null)
             return AirChamferFailure(compiled.Feature.AdmissionReason, compiled.Diagnostics);
 
@@ -1944,6 +1948,7 @@ public static partial class FirmamentBuildAndExport
         if (solid.Provenance?.TryGetValue("Bounds", out var boundsProvenance) == true) featureProvenance["Bounds"] = boundsProvenance;
         if (finish.Provenance?.TryGetValue("Face", out var faceProvenance) == true) featureProvenance["Selection"] = faceProvenance;
         if (finish.Provenance?.TryGetValue("Distance", out var distanceProvenance) == true) featureProvenance["Distance"] = distanceProvenance;
+        if (finish.SideDistance is { } sideDistance) featureProvenance["SideDistance"] = FormattableString.Invariant($"{sideDistance:R} mm");
         var report = new FirmamentAirChamferReport(
             new("Chamfer", compiled.Feature.BodyId, compiled.Feature.FeatureId, compiled.Feature.FeatureName, $"FaceBoundary({compiled.Feature.Selection.FaceAxis})", compiled.Feature.Rule.Distance, compiled.Feature.Rule.Unit, $"{compiled.Feature.SourceSpan.Start}:{compiled.Feature.SourceSpan.Length}", compiled.Feature.Admission.ToString(), compiled.Feature.AdmissionReason, featureProvenance),
             new("SectionTransition", compiled.Construction.Profiles.Count, compiled.Construction.Profiles.Select(p => p.Z).ToArray(), compiled.Construction.Transition.Correspondence, compiled.Construction.Transition.SplitPolicy),
@@ -2450,6 +2455,29 @@ public static partial class FirmamentBuildAndExport
             LocalizedFillet: new("SharedEdge(+X,+Z)", "ConstantRadius", finish.Distance, "LocalizedTangentBlend", "QuarterCircle", "Linear", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false),
             LocalizedEdgeFinish: new("Fillet", "SharedEdge(+X,+Z)", "ConstantRadius", finish.Distance, "LocalizedEdgeReplacement", "CylindricalFillet", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false));
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-fillet", "localized-tangent-blend-single-edge-fillet", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name) });
+    }
+
+    private static KernelResult<FirmamentStepExportResult> ExportV2CylinderRimFinish(
+        FirmamentV2Document document,
+        FirmamentV2SolidBinding solid,
+        FirmamentV2EdgeFinishDecl finish,
+        FirmamentV2CylinderRecord cylinder)
+    {
+        if (finish.FaceAxis != "+Z" || finish.Target != "Boundary")
+            return AirChamferFailure("cylinder-rim-finish-unsupported-selection: expected the complete +Z boundary");
+        var fillet = finish.Kind == "Fillet";
+        var built = Kernel.Core.Brep.Features.CylinderTopRimFinish.Build(cylinder.Radius, cylinder.Height, finish.Distance, fillet);
+        if (!built.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(built.Diagnostics);
+        if (!FirmamentManifoldChecker.IsManifold(built.Value)) return AirChamferFailure("cylinder-rim-finish-body-is-not-manifold");
+        var step = Step242Exporter.ExportBody(built.Value, PartNotes(document, solid.Name));
+        if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
+            step.Value, solid.Name, 0, fillet ? "air-fillet" : "air-chamfer",
+            fillet ? "circular-top-rim-fillet" : "circular-top-rim-pointed-chamfer", ConceptIr: document.ConceptIr)
+        {
+            RuntimeBody = built.Value,
+            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name),
+        });
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportV2CircularRimChamfer(

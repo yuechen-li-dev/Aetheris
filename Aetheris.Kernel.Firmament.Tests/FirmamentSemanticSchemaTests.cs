@@ -12,12 +12,14 @@ public sealed class FirmamentSemanticSchemaTests
         string[] expectedNames =
         [
             "Appearance", "FrameTransform", "Placement", "Pmi", "Note", "Provenance",
-            "Box", "Circle2", "Compose", "Base", "Concept", "Points", "Cone", "Cylinder", "Door", "Drape", "EdgeFinish", "Ellipsoid", "Extrude", "Fabric", "FigureFit", "Fitting", "Frustum", "Garment",
+            "Box", "Circle2", "Compose", "Base", "Concept", "Points", "Cone", "ConvexHull", "Cylinder", "Door", "Drape", "EdgeFinish", "Ellipsoid", "Extrude", "Fabric", "FigureFit", "Fitting", "Frustum", "Garment",
             "Groove", "Helix", "Hole", "Interface<Fixed>", "Interface<Prismatic>", "Interface<Revolute>",
             "Interface<Stitch>", "Inventory", "Joint", "Loft", "Model", "Modify", "Panel", "Perforation", "Material", "Linear", "Series", "Polyhedron", "Pose", "PoseTransition",
             "Profile", "Rect2", "Rib", "Room", "RoundedBox", "RoundedRect2", "Scene", "Camera", "Section", "Slot2", "Sphere", "Thread", "Torus", "Window", "Follow", "WireRoute",
         ];
         Assert.Equal(expectedNames, FirmamentSemanticSchemas.All.Select(schema => schema.Name));
+        var hull = Assert.IsType<FirmamentConstructSchema>(FirmamentSemanticSchemas.Get("ConvexHull"));
+        Assert.Equal(FirmamentSchemaValueKind.PointList, Assert.Single(hull.Fields, f => f.Name == "Points").Kind);
         var hole = Assert.IsType<FirmamentConstructSchema>(FirmamentSemanticSchemas.Get("Hole"));
         var diameter = Assert.Single(hole.Fields, f => f.Name == "Diameter");
         Assert.Equal("Hole.Diameter", diameter.Id.Value);
@@ -60,7 +62,10 @@ public sealed class FirmamentSemanticSchemaTests
         var completionSource = "Model M { Box B { size: [40mm,30mm,10mm] } Modify B { EdgeFinish F { ";
         var completion = FirmamentLanguageService.Complete(completionSource, "graph.firmament", "1", completionSource.Length);
         Assert.Equal("EdgeFinish", completion.Context);
-        Assert.Equal(finish.Fields.Select(f => f.Name), completion.Fields.Select(f => f.Name));
+        Assert.Equal(finish.Fields.Where(f => f.AppliesTo(null)).Select(f => f.Name), completion.Fields.Select(f => f.Name));
+        var chamferSource = completionSource.Replace("EdgeFinish F", "EdgeFinish<Chamfer> F", StringComparison.Ordinal);
+        var chamfer = FirmamentLanguageService.Complete(chamferSource, "graph.firmament", "1", chamferSource.Length);
+        Assert.Equal(finish.Fields.Where(f => f.AppliesTo("Chamfer")).Select(f => f.Name), chamfer.Fields.Select(f => f.Name));
         foreach (var kind in new[] { "Chamfer", "Fillet" })
         {
             var source = $"Model Preset {{ units: mm Box Body {{ size: [40mm, 30mm, 10mm] }} Modify Body {{ EdgeFinish F {{ face: +Z target: Boundary kind: {kind} {(kind == "Chamfer" ? "distance" : "radius")}: 1mm }} }} }}";

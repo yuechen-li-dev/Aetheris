@@ -1,0 +1,15 @@
+Model KnifeEdge {
+  units: mm
+  Concept Struct Layout on XY {
+    Point2 A { position: [0mm, 0mm] }
+    Point2 B { position: [10mm, 0mm] }
+    Point2 C { position: [10mm, 0.87488663525924mm] }
+    Line2 Floor { from: A; to: B }
+    Line2 End { from: B; to: C }
+    Line2 Slope { from: C; to: A }
+  }
+  Profile Outline using Layout { Loop Outer {
+    Floor as Floor |> End as End |> Slope as Slope |> Round(0.1mm) as KnifeRound |> Close
+  } }
+  Extrude Body { profile: Outline; from: 0mm; to: 6mm }
+}

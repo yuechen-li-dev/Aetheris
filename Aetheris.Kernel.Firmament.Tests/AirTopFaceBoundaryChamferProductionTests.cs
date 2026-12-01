@@ -72,6 +72,19 @@ public sealed class AirTopFaceBoundaryChamferProductionTests
         Assert.Null(result.Body);
     }
 
+    [Fact]
+    public void SideDistanceChangesTheShoulderAndLeavesTheTopInsetUnchanged()
+    {
+        var result = AirTopFaceBoundaryChamferCompiler.Compile(Request(20, 10, 6, 1) with { SideDistance = 2 });
+        Assert.True(result.Succeeded, string.Join("\n", result.Diagnostics));
+        Assert.Equal([0, 4, 6], result.Construction!.Profiles.Select(p => p.Z));
+        Assert.Equal(2, result.Feature.Rule.SideDistance);
+        var top = result.BRepPlan!.RealizationPlan!.Vertices.Where(v => v.SectionIndex == 2).Select(v => v.Point).ToArray();
+        Assert.Equal(9, top.Max(p => p.X));
+        Assert.Equal(4, top.Max(p => p.Y));
+        Assert.True(BrepExportPreflight.Validate(result.Body!).IsValid);
+    }
+
     private static AirTopFaceBoundaryChamferCompileRequest Request(double width, double depth, double height, double distance) =>
         new("Base", "Base.TopBreak", "TopBreak", width, depth, height, "+Z", "Boundary", "Chamfer", distance, new AirSourceSpan(10, 20, "test"));
 

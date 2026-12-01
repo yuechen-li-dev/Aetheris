@@ -13,7 +13,7 @@ public sealed class SemanticSchemaGenerator : IIncrementalGenerator
     private static readonly DiagnosticDescriptor Invalid = new("FMS001", "Invalid Firmament schema", "{0}",
         "Firmament schema", DiagnosticSeverity.Error, true);
     private static readonly HashSet<string> Kinds = new(StringComparer.Ordinal)
-    { "Length", "Angle", "Scalar", "Count", "Boolean", "String", "Choice", "Vector", "Point", "Profile", "ConstructionPlane", "FaceSelector", "BodySelector", "ConstructReference", "Box3", "TypeRequirement" };
+    { "Length", "Angle", "Scalar", "Count", "Boolean", "String", "Choice", "Vector", "Point", "Profile", "ConstructionPlane", "FaceSelector", "BodySelector", "ConstructReference", "Box3", "TypeRequirement", "PointList" };
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {

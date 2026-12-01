@@ -35,6 +35,7 @@ internal enum FaceLoopChamferRuleKind
 {
     UniformSymmetric,
     NonUniform,
+    UniformAsymmetric,
 }
 
 internal sealed record FaceLoopChamferSelection(
@@ -52,7 +53,12 @@ internal sealed record PrismaticTopFaceLoopChamferRequest(
     double ChamferDistance,
     FaceLoopChamferSelection? Selection = null,
     FaceLoopChamferRuleKind Rule = FaceLoopChamferRuleKind.UniformSymmetric,
-    bool ExportStep = false);
+    bool ExportStep = false,
+    double? SideDistance = null)
+{
+    public bool HasUniformSetbacks => Rule == (SideDistance is null
+        ? FaceLoopChamferRuleKind.UniformSymmetric : FaceLoopChamferRuleKind.UniformAsymmetric);
+}
 
 internal sealed record FaceLoopChamferTopologySummary(
     bool BodyProduced,
@@ -185,7 +191,7 @@ internal static class PrismaticTopFaceLoopChamferPrototype
         var y1 = request.Depth * 0.5d;
         var d = request.ChamferDistance;
         var z0 = 0d;
-        var z1 = request.Height - d;
+        var z1 = request.Height - (request.SideDistance ?? d);
         var z2 = request.Height;
 
         return
@@ -204,13 +210,13 @@ internal static class PrismaticTopFaceLoopChamferPrototype
             return (FaceLoopChamferStatus.Rejected, "face-loop-chamfer-invalid-rejected");
         }
 
-        if (!FinitePositive(request.ChamferDistance))
+        if (!FinitePositive(request.ChamferDistance) || request.SideDistance is { } side && !FinitePositive(side))
         {
             diagnostics.Add("edge-loop-x1-invalid-chamfer-distance-rejected");
             return (FaceLoopChamferStatus.Rejected, "face-loop-chamfer-invalid-rejected");
         }
 
-        if (request.Rule != FaceLoopChamferRuleKind.UniformSymmetric)
+        if (!request.HasUniformSetbacks)
         {
             diagnostics.Add("edge-loop-x1-non-uniform-rule-rejected");
             return (FaceLoopChamferStatus.Rejected, "face-loop-chamfer-invalid-rejected");
@@ -260,7 +266,7 @@ internal static class PrismaticTopFaceLoopChamferPrototype
 
         if ((2d * request.ChamferDistance) >= request.Width - Tol
             || (2d * request.ChamferDistance) >= request.Depth - Tol
-            || request.ChamferDistance >= request.Height - Tol)
+            || (request.SideDistance ?? request.ChamferDistance) >= request.Height - Tol)
         {
             diagnostics.Add("edge-loop-x1-chamfer-distance-too-large-rejected");
             return (FaceLoopChamferStatus.Rejected, "face-loop-chamfer-invalid-rejected");

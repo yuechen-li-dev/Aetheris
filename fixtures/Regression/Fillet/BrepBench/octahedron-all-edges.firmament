@@ -1,0 +1,6 @@
+Model Die8 {
+    units: mm
+    Polyhedron<8> stock { edgeLength: 14.142135623730951mm }
+    Modify stock { EdgeFinish<Fillet> rounding { target: AllEdges; radius: 2mm } }
+}
+

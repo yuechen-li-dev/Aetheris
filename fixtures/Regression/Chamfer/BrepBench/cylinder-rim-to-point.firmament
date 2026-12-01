@@ -1,0 +1,7 @@
+Model CylinderRimToPoint {
+  units: mm
+  Cylinder Body { radius: 5mm; height: 10mm }
+  Modify Body {
+    EdgeFinish<Chamfer> Rim { face: +Z; target: Boundary; distance: 5mm }
+  }
+}

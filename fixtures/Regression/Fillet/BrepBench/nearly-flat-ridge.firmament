@@ -1,0 +1,20 @@
+Model NearlyFlatRidge {
+  units: mm
+  Concept Struct Layout on XY {
+    Point2 A { position: [0mm, 0mm] }
+    Point2 B { position: [8mm, 0mm] }
+    Point2 C { position: [8mm, 5mm] }
+    Point2 D { position: [4mm, 5.034907471163035mm] }
+    Point2 E { position: [0mm, 5mm] }
+    Line2 Floor { from: A; to: B }
+    Line2 Right { from: B; to: C }
+    Line2 RightSlope { from: C; to: D }
+    Line2 LeftSlope { from: D; to: E }
+    Line2 Left { from: E; to: A }
+  }
+  Profile Outline using Layout { Loop Outer {
+    Floor as Floor |> Right as Right |> RightSlope as RightSlope |> Round(180mm) as RidgeRound
+    |> LeftSlope as LeftSlope |> Left as Left |> Close
+  } }
+  Extrude Body { profile: Outline; from: 0mm; to: 6mm }
+}

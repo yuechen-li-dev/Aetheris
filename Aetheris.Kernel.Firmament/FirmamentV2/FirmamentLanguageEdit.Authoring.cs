@@ -202,7 +202,7 @@ public static partial class FirmamentLanguageEditService
         return InsertDeclaration(text, parse, new("insertDeclaration") { Parent = target.Id, Source = source });
     }
 
-    private static bool IsAuthoringBody(DeclarationSyntax d) => d.Type.Name.Text is "Box" or "Cylinder" or "Sphere" or "Ellipsoid" or "Polyhedron" or "Extrude" or "Compose" or "Revolve" or "Sweep" or "Loft";
+    private static bool IsAuthoringBody(DeclarationSyntax d) => d.Type.Name.Text is "Box" or "Cylinder" or "Sphere" or "Ellipsoid" or "Polyhedron" or "ConvexHull" or "Extrude" or "Compose" or "Revolve" or "Sweep" or "Loft";
     private static string Slice(string source, FirmamentV2SourceSpan span) => source.Substring(span.Start, span.Length);
     private static string Number(double value) => value.ToString("G17", CultureInfo.InvariantCulture);
 }

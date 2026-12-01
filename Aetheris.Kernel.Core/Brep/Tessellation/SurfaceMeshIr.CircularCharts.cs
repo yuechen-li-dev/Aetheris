@@ -11,7 +11,28 @@ public static partial class SurfaceMeshIrTessellator
     private const string ParaboloidChart = "Paraboloid";
     private const string SphericalLuneChart = "SphericalLune";
     private const string SphericalCapChart = "SphericalCap";
+    private const string ConicalCapChart = "ConicalCap";
     private const string ToroidalHalfTurnChart = "ToroidalHalfTurn";
+
+    private static SurfacePatch? TryBuildConicalCap(BrepBody body, FaceId face, bool sameSense, ConeSurface cone,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (body.GetLoopIds(face) is not [var loop]) return null;
+        (double U, double V)? Project(Point3D point)
+        {
+            var uv = TryProjectPointToConeUv(cone, point);
+            if (uv is not { } p || p.V <= Epsilon
+                || (cone.Evaluate(p.U, p.V) - point).Length > 1e-8d * double.Max(1d, p.V)) return null;
+            return p;
+        }
+        if (ReadCircularRing(body, loop, plans, Project) is not { } rim || rim.Forward == sameSense) return null;
+        var apex = nextId++;
+        vertices.Add(new(apex, cone.Apex));
+        var cells = new List<SurfaceMeshCell>(rim.Samples.Length);
+        for (var i = 0; i < rim.Samples.Length; i++)
+            cells.Add(new TriangleCell(Orient([rim.Samples[i].Id, rim.Samples[(i + 1) % rim.Samples.Length].Id, apex], rim.Forward)));
+        return new(face, new(SurfaceMeshSupportKind.Cone, Cone: cone), [loop], cells, sameSense, ChartId: ConicalCapChart);
+    }
 
     private static SurfacePatch? TryBuildSphericalCap(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)

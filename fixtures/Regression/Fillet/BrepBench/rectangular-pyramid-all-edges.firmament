@@ -1,0 +1,13 @@
+Model RectangularPyramid {
+  units: mm
+  ConvexHull Body {
+    points: [
+      Point3(-10mm, -6mm, 0mm), Point3(10mm, -6mm, 0mm),
+      Point3(10mm, 6mm, 0mm), Point3(-10mm, 6mm, 0mm),
+      Point3(0mm, 0mm, 12mm)
+    ]
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Rounds { target: AllEdges; radius: 1.5mm }
+  }
+}

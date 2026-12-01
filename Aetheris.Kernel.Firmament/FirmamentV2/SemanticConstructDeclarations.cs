@@ -72,6 +72,10 @@ public static class EllipsoidSemanticDeclaration { }
 [FirmamentField("EdgeLength", "EdgeLength", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Required = true, Description = "Length of each original straight edge.")]
 public static class PolyhedronSemanticDeclaration { }
 
+[FirmamentConstruct("ConvexHull", "ConvexHull", Context = "Model or Struct", Entry = "ConvexHull Body { points: [Point3(0mm,0mm,0mm), Point3(10mm,0mm,0mm), Point3(0mm,10mm,0mm), Point3(0mm,0mm,10mm)] }", Description = "Convex planar solid from its corner points in model coordinates.")]
+[FirmamentField("Points", "Points", FirmamentSchemaValueKind.PointList, Required = true, Description = "List of 4 to 32 Point3 corners spanning a solid.")]
+public static class ConvexHullSemanticDeclaration { }
+
 [FirmamentConstruct("Hole", "Hole", Context = "Modify body", Entry = "Modify Body { Hole<Shaft> H { On: +Z; Center: Point2(0mm, 0mm); Diameter: 6mm; End: ThroughAll } }", Description = "Semantic drilled hole.")]
 [FirmamentField("On", "On", FirmamentSchemaValueKind.FaceSelector, Required = true, Choices = ["+Z", "-Z"], Description = "Entry face. On an oriented Extrude or Compose, +Z is the Profile's local extrusion axis; only a Shaft with ThroughAll is admitted there. Source Side faces also support separated through shafts, counterbores and countersinks, with circular openings retained as clearance exclusions. Center X/Y are local support coordinates, not screen coordinates.")]
 [FirmamentField("Center", "Center", FirmamentSchemaValueKind.Point, Required = true, Description = "Center in the support face.")]
@@ -95,7 +99,9 @@ public static class HoleSemanticDeclaration
 [FirmamentField("On", "On", FirmamentSchemaValueKind.ConstructReference, Description = "Pinned STEP selection for an InlineStep body. Use Body.Edge for SingleEdge or Body.Face for Boundary.")]
 [FirmamentField("Clearance", "Clearance", FirmamentSchemaValueKind.Length, Default = "0.1mm", Unit = FirmamentUnitKind.Length, Description = "Minimum clearance to unrelated geometry for imported edge finishes.")]
 [FirmamentField("Kind", "Kind", FirmamentSchemaValueKind.Choice, Choices = ["Chamfer", "Fillet"], Description = "Chamfer makes a bevel; Fillet makes a circular round. May also be specified by EdgeFinish<Chamfer> or EdgeFinish<Fillet>.")]
-[FirmamentField("Distance", "Distance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Chamfer distance. Supply Distance or Radius, not both.")]
+[FirmamentField("Distance", "Distance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Chamfer setback on the selected face. Also applies on the adjacent face unless SideDistance is given.")]
+[FirmamentField("SideDistance", "SideDistance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Variants = ["Chamfer"], Description = "Separate setback down the side faces for a Box top boundary chamfer.")]
+[FirmamentField("Corner", "Corner", FirmamentSchemaValueKind.Choice, Variants = ["Chamfer"], Choices = ["Flat", "Miter"], Description = "Required for an all-edge chamfer. Flat cuts an extra planar corner face; Miter extends bevels to meet.")]
 [FirmamentField("Radius", "Radius", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Fillet radius. Supply Radius or Distance, not both.")]
 public static class EdgeFinishSemanticDeclaration { }
 

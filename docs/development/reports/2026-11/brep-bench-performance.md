@@ -124,20 +124,31 @@ helix's screw motion, S(u, v) = M(u)(C(v)):
   | 12 | 2.1e-3 mm | 5.1e-6 mm |
   | 16 | 6.8e-4 mm | 1.1e-6 mm |
 
-- **Round it (v):** a polynomial quarter circle per face, of degree 6, matched to the circle's curvature at the
-  quarter points and through its midpoint. It is 2.5e-6 of the wire's radius (degree 8 where the tolerance asks).
-  The section cannot be the exact rational circle: the importer reduces any rational surface to a polynomial one
-  (0.01 mm here), by design.
+- **Round it (v):** a polynomial quarter circle per face, of degree 8, matched to the circle's derivatives at the
+  quarter points and through its midpoint (1.7e-8 of the wire's radius). The section cannot be the exact rational
+  circle: the importer reduces any rational surface to a polynomial one (0.01 mm here), by design.
 - **Each face is one surface over the whole coil:** 4 faces and 2 planar caps, 12 edges.
 - **Span count:** the spans per turn are the fewest of 4, 6, 8, 12, 16, 24, 32, 48, 64 that keep the tube within the
-  coil's tolerance and within 1e-6 of R + r. One span is measured; a screw carries it onto the others.
+  coil's tolerance and within 1.5e-7 of R + r. One span is measured; a screw carries it onto the others.
 - **Traces:** each face carries its four trims as exact iso-line PCURVEs.
 
-Results:
+**The balance, measured.** brep-bench grades a written STEP's volume and area to 1e-6, measured by its own exact
+measurer (harness/mass). On helical-pipe, relative volume error:
 
-- helical-pipe: every sampled point is within 7.0e-6 mm of the true tube (budget 1.1e-5).
-- Faces 98 → 6. Warm build plus re-import 2.5 s → 1.07 s.
-- helical-pipe-forty-turns: 13.8 s → 2.3 s.
+| section | 12 spans/turn | 16 | 24 | 32 |
+| --- | --- | --- | --- | --- |
+| degree 6 | −2.4e-6 | −2.4e-6 | −2.4e-6 | −2.4e-6 |
+| degree 8 | +3.7e-7 | +5.3e-8 | −1.0e-8 | −1.5e-8 |
+
+Degree 6 sits inside the circle on average and fails at any span count (a first version shipped it and the bench
+graded both helices wrong). Degree 8 at 16 spans per turn gives:
+
+- helical-pipe: volume +5.3e-8, area +4.3e-8;
+- helical-pipe-forty-turns: volume +5.3e-8, area +4.3e-8.
+
+That is about 19× inside the grade. The surface target 1.5e-7·(R + r) selects it.
+
+Faces 98 → 6.
 
 ### PCURVEs on B-spline faces
 

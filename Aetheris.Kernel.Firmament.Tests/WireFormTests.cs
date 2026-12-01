@@ -225,13 +225,13 @@ public sealed class WireFormTests
         var built = WireFormBRepMaterializer.Build(authored.Value); Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(x => x.Message)));
         var body = built.Value.Body;
         // A screw-swept tube: four faces round the wire, each one polynomial surface over the whole coil (cubic along
-        // it, degree 6 round it), and two end caps.
+        // it, degree 8 round it), and two end caps.
         var tubeFaces = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots).Where(surface => surface is not null).ToArray();
         Assert.Equal(6, body.Topology.Faces.Count());
         Assert.Equal(4, tubeFaces.Length);
-        Assert.All(tubeFaces, surface => { Assert.Equal(3, surface!.DegreeU); Assert.Equal(6, surface.DegreeV); Assert.False(surface.IsRational); });
-        // Every point of the tube within the coil's budget of the true tube: a millionth of R + r here.
-        var budget = 1e-6d * (coil.RadiusMm + authored.Value.WireRadiusMm);
+        Assert.All(tubeFaces, surface => { Assert.Equal(3, surface!.DegreeU); Assert.Equal(8, surface.DegreeV); Assert.False(surface.IsRational); });
+        // Every point of the tube within the coil's budget of the true tube: 1.5e-7 of R + r here.
+        var budget = 1.5e-7d * (coil.RadiusMm + authored.Value.WireRadiusMm);
         foreach (var surface in tubeFaces)
             for (var i = 0; i <= 96; i++)
                 foreach (var v in new[] { 0d, 0.2d, 0.5d, 0.8d, 1d })
@@ -249,7 +249,7 @@ public sealed class WireFormTests
                 }
         // Each tube face carries its trims as iso-lines, which the STEP writes so a reader need not project them.
         Assert.Equal(16, body.Bindings.PcurveBindings.Count());
-        Assert.Contains("wireform-helix-section-degree:6", built.Value.ValidationEvidence);
+        Assert.Contains("wireform-helix-section-degree:8", built.Value.ValidationEvidence);
         Assert.All(built.Value.Body.Topology.Edges, edge => Assert.Equal(2, built.Value.Body.Topology.Coedges.Count(use => use.EdgeId == edge.Id)));
         var step = Step242Exporter.ExportBody(built.Value.Body); Assert.True(step.IsSuccess);
         Assert.Equal(16, System.Text.RegularExpressions.Regex.Matches(step.Value!, @"\bPCURVE\(").Count);

@@ -341,13 +341,13 @@ internal static class WireCoilBRepMaterializer
     /// applied to the section. At every knot the map is the exact screw. Within a span the rotation follows the best
     /// cubic for a circular arc, handles of 4/3·tan(h/4) of the span's turn h, and the rise along the axis the same
     /// blend. The section is a polynomial quarter circle per face, matched to the circle's curvature at the quarter
-    /// points and through its midpoint: degree 6 (2.5e-6 of the wire's radius), or 8 where the tolerance asks for it.
+    /// points and through its midpoint: degree 8, 1.7e-8 of the wire's radius.
     /// It is polynomial because a rational surface does not enter the kernel: an import reduces it. Each face is one
     /// surface over the whole coil: four faces round the wire and two end caps.
     /// <para>
-    /// The section's degree and the spans per turn (the fewest of 4, 6, 8, 12, 16, 24, 32, 48 or 64) keep every
-    /// point of the tube within the coil's approximation tolerance of the true tube, and within a millionth of the
-    /// coil's outer radius (R + r). A screw motion carries each span onto the next, so measuring one span measures
+    /// The spans per turn (the fewest of 4, 6, 8, 12, 16, 24, 32, 48 or 64) keep every point of the tube within the
+    /// coil's approximation tolerance of the true tube, and within 1.5e-7 of the coil's outer radius (R + r), so its
+    /// volume and area hold to about 5e-8. A screw motion carries each span onto the next, so measuring one span measures
     /// them all.
     /// </para>
     /// </summary>
@@ -379,9 +379,12 @@ internal static class WireCoilBRepMaterializer
             var up = helix.Input.Up.ToVector();
             _up = Direction3D.Create(up - tangent * WireFormAuthoring.Dot(up, tangent)).ToVector();
             _right = Direction3D.Create(WireFormAuthoring.Cross(tangent, _up)).ToVector();
-            var target = Math.Min(helix.ApproximationToleranceMm, 1e-6d * (helix.RadiusMm + wireRadiusMm));
-            // Half the budget to the section, half to the screw.
-            SectionDegree = 2.6e-6d * wireRadiusMm <= target / 2d ? 6 : 8;
+            // 1.5e-7 of the outer radius: the deviation oscillates about the true tube, and at this bound the volume and
+            // area hold to about 5e-8 (measured on 3- and 40-turn pipes by an independent STEP measurer), well inside the
+            // millionth exchange grades them to.
+            var target = Math.Min(helix.ApproximationToleranceMm, 1.5e-7d * (helix.RadiusMm + wireRadiusMm));
+            // Degree 6 sits inside the circle on average: 2.4e-6 of the volume whatever the spans. Degree 8 does not.
+            SectionDegree = 8;
             _quarter = UnitQuarter(SectionDegree);
             foreach (var perTurn in Ladder)
             {

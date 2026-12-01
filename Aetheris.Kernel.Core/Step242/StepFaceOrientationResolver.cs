@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Diagnostics;
@@ -170,6 +171,14 @@ internal static class StepFaceOrientationResolver
         var signOptions = SignOptionsFor(localCandidate);
         var tessellationSucceeded = false;
         var signedVolumeByComponent = new Dictionary<int, double>();
+        // Each component's volume from its exact boundary under the candidate orientation (no mesh), when every face
+        // has a boundary integral and each deciding volume is clear of its quadrature's error.
+        if (BoundaryVolumes(localCandidate, componentByFace, decidingComponents) is { } exact)
+        {
+            signedVolumeByComponent = exact;
+            tessellationSucceeded = true;
+            signOptions = null;
+        }
         // A pass decides when every deciding component's volume dwarfs what its chord can move. A coarse pass that
         // does not decide says how fine one must be: its volumes and areas give the chord at which they would (an
         // eighth of volume over area, half the bound), so one finer pass is tried before the display mesh.
@@ -306,6 +315,17 @@ internal static class StepFaceOrientationResolver
         return result;
     }
 
+    private static BrepBindingModel CopyBindings(BrepBindingModel source)
+    {
+        var bindings = new BrepBindingModel();
+        foreach (var edge in source.EdgeBindings) bindings.AddEdgeBinding(edge);
+        foreach (var pcurve in source.PcurveBindings) bindings.AddPcurveBinding(pcurve);
+        foreach (var role in source.FaceBoundaryRoleBindings) bindings.AddFaceBoundaryRoleBinding(role);
+        foreach (var vertexLoop in source.VertexLoopParameterBindings) bindings.AddVertexLoopParameterBinding(vertexLoop);
+        foreach (var face in source.FaceBindings) bindings.AddFaceBinding(face);
+        return bindings;
+    }
+
     private static BrepBody CloneWithOrientations(
         BrepBody body,
         IReadOnlyDictionary<FaceId, bool> orientations,
@@ -356,6 +376,38 @@ internal static class StepFaceOrientationResolver
             ChordTolerance: chord,
             MinimumSegments: 4,
             MaximumSegments: 256) { VolumeOnly = true };
+    }
+
+    private static Dictionary<int, double>? BoundaryVolumes(BrepBody candidate, IReadOnlyDictionary<FaceId, int> componentByFace,
+        IReadOnlySet<int> deciding)
+    {
+        if (componentByFace.Keys.Any(face => !candidate.TryGetFaceSurfaceGeometry(face, out var surface) || surface is null
+                || !BrepBoundaryVolume.CanIntegrate(surface)))
+            return null;
+        // Traces the file left out (an analytic face's) are built from their edges, on a copy, as recovery will.
+        if (candidate.Topology.Coedges.Any(coedge => !candidate.Bindings.TryGetPcurveBinding(coedge.Id, out _)))
+        {
+            var bindings = CopyBindings(candidate.Bindings);
+            if (!BrepPcurveRecovery.Populate(candidate.Topology, candidate.Geometry, bindings).IsSuccess) return null;
+            var points = candidate.Topology.Vertices
+                .Where(vertex => candidate.TryGetVertexPoint(vertex.Id, out _))
+                .ToDictionary(vertex => vertex.Id, vertex => { candidate.TryGetVertexPoint(vertex.Id, out var point); return point; });
+            candidate = new BrepBody(candidate.Topology, candidate.Geometry, bindings, points, candidate.SafeBooleanComposition, candidate.ShellRepresentation);
+        }
+        var volumes = new Dictionary<int, double>();
+        var errors = new Dictionary<int, double>();
+        foreach (var (face, component) in componentByFace)
+        {
+            if (!candidate.Bindings.TryGetFaceBinding(face, out var binding)
+                || !BrepBoundaryVolume.TryFaceTerm(candidate, face, binding.Orientation.IsAlignedWithSurface, out var term, out _))
+                return null;
+            volumes[component] = volumes.GetValueOrDefault(component) + term.Share;
+            errors[component] = errors.GetValueOrDefault(component) + term.ErrorEstimate;
+        }
+        foreach (var component in deciding)
+            if (!volumes.TryGetValue(component, out var volume) || System.Math.Abs(volume) <= System.Math.Max(VolumeTolerance, 100d * errors[component]))
+                return null;
+        return volumes;
     }
 
     private static (bool Succeeded, Dictionary<int, double> Volumes) MeasureComponents(

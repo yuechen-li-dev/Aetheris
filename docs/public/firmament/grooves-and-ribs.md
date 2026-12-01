@@ -156,9 +156,8 @@ requirements; a groove is not an automatic seal-design approval.
   rejected for these support-local feature consumers.
 - Feature names and source provenance are retained. This does not introduce
   public selectors such as `face(Stiffener.Top)`.
-- Authoritative volume assertions and SDF measurement are not yet qualified for
-  these composite bodies. The CLI reports that limitation; topology inspection
-  and explicitly numerical mesh comparisons remain available.
+- Volume assertions on these composite bodies use the exact boundary integral;
+  SDF measurement is not qualified for them.
 
 Related: [Profiles and construction](../reference/language/profiles.md),
 [material offsets](material-offsets.md), [PlasticShell](plastic-shell.md),

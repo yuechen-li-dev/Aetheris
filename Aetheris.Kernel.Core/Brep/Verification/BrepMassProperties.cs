@@ -95,7 +95,72 @@ public static class BrepMassProperties
         BrepMassPropertiesTopologyDiagnostics topology, out BrepMassPropertiesResult result) =>
         TryEvaluateExactSphereCylinderSeamBody(body, options, topology, out result)
         || TryEvaluateExactVerticalLineArcPrism(body, options, topology, out result)
-        || TryEvaluateExactAxisAlignedBoxQuarterCylinderFillet(body, options, topology, out result);
+        || TryEvaluateExactAxisAlignedBoxQuarterCylinderFillet(body, options, topology, out result)
+        || TryEvaluateExactBoundaryIntegral(body, options, topology, out result);
+
+    /// <summary>
+    /// Any closed body whose every face has a boundary-integral evaluator and every coedge a pcurve: volume, area and
+    /// centroid by the divergence theorem over the exact surfaces and trims (<see cref="BrepBoundaryVolume"/>). The bound
+    /// adds the quadrature's estimate to what the trims can move: each pcurve's measured lift deviation, swept along its
+    /// edge at the part's reach.
+    /// </summary>
+    private static bool TryEvaluateExactBoundaryIntegral(BrepBody body, BrepMassPropertiesOptions options,
+        BrepMassPropertiesTopologyDiagnostics topology, out BrepMassPropertiesResult result)
+    {
+        result = null!;
+        var faces = body.Topology.Faces.Select(face => face.Id).ToArray();
+        var contributions = new List<BrepMassPropertiesFaceContribution>(faces.Length);
+        double volume = 0d, area = 0d, error = 0d;
+        var moment = new Vector3D(0d, 0d, 0d);
+        bool reads = false, against = false;
+        foreach (var faceId in faces)
+        {
+            if (!BrepBoundaryVolume.TryFaceTerm(body, faceId, out var term, out _)) return false;
+            volume += term.Share; area += term.Area; moment += term.Moment; error += term.ErrorEstimate;
+            reads |= term.ReadsLoopDirection; against |= term.AgainstLoops;
+            body.Bindings.TryGetFaceBinding(faceId, out var binding);
+            contributions.Add(new(faceId, body.TryGetFaceSurfaceGeometry(faceId, out var surface) ? surface?.Kind : null, term.Share, term.Area, 0,
+                true, binding.Orientation.IsAlignedWithSurface, true));
+        }
+        // A body whose loops run against its faces' normals cannot have a closed surface's face read from them.
+        if ((reads && against) || volume <= 0d) return false;
+        var reach = 0d;
+        foreach (var vertex in body.Topology.Vertices)
+            if (body.TryGetVertexPoint(vertex.Id, out var point)) reach = System.Math.Max(reach, new Vector3D(point.X, point.Y, point.Z).Length);
+        var trims = 0d;
+        foreach (var binding in body.Bindings.PcurveBindings)
+        {
+            var deviation = binding.Qualification?.MaximumLiftDeviationMillimetres ?? 0d;
+            if (deviation <= 0d || !body.Bindings.TryGetEdgeBinding(body.Topology.GetCoedge(binding.CoedgeId).EdgeId, out var edge)
+                || edge.TrimInterval is not { } interval || !body.Geometry.TryGetCurve(edge.CurveGeometryId, out var curve) || curve is null)
+                continue;
+            var length = 0d;
+            Point3D? previous = null;
+            for (var k = 0; k <= 16; k++)
+            {
+                if (BrepPcurveValidator.Evaluate(curve, interval.Start + (interval.End - interval.Start) * k / 16d) is not { } p) continue;
+                if (previous is { } q) length += (p - q).Length;
+                previous = p;
+            }
+            trims += deviation * length * reach / 3d;
+        }
+        var centroid = new Point3D(moment.X / volume, moment.Y / volume, moment.Z / volume);
+        result = new BrepMassPropertiesResult(
+            BrepMassPropertiesStatus.NumericalConverged,
+            volume,
+            volume,
+            area,
+            centroid,
+            topology.IsEnclosed,
+            topology.IsOrientationConsistent,
+            contributions,
+            "ExactBoundaryIntegral",
+            error + trims,
+            options,
+            topology,
+            topology.Messages.Append("Volume, area and centroid by the divergence theorem over the exact surfaces and pcurve trims; no tessellation.").ToArray());
+        return true;
+    }
 
     public static BrepMassPropertiesResult Evaluate(BrepBody body, BrepMassPropertiesOptions? options = null)
     {

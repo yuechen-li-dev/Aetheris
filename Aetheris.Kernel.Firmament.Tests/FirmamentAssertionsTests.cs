@@ -9,16 +9,22 @@ public sealed class FirmamentAssertionsTests
     private static string Source(string name) => File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/Assertions/" + name + ".firmament"));
 
     [Fact]
-    public void HistoricalFilletGeometryBuildsButAnUnprovableVolumeAssertionStillRejects()
+    public void FilletVolumeIsMeasuredFromItsBoundaryAndAWrongAssertionFails()
     {
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/CanonicalGeometry/profile-fillet-convex-two-segment-top.firmament");
         var source = File.ReadAllText(path);
         var accepted = FirmamentBuildAndExport.CompileSource(source);
         Assert.True(accepted.IsSuccess, string.Join("; ", accepted.Diagnostics.Select(d => d.Message)));
+        var measurements = new FirmamentMeasurements(accepted.Value);
+        var measured = measurements.Volume();
+        Assert.Equal("ExactBoundaryIntegral", measured.Method);
+        // Against the independent tessellated estimate of the same body.
+        var mesh = Aetheris.Kernel.Core.Brep.Verification.BrepMassProperties.Evaluate(measurements.Body);
+        Assert.InRange(measured.ValueMm3!.Value / mesh.AbsoluteVolume, 0.995, 1.005);
         source = source.Insert(source.LastIndexOf('}'), "Assert Volume Body { expected: 1mm^3 tolerance: 0mm^3 }\n");
         var rejected = FirmamentBuildAndExport.CompileSource(source);
         Assert.False(rejected.IsSuccess);
-        Assert.Contains(rejected.Diagnostics, d => d.Message.StartsWith("firmament-v2-assert-volume-measurement-unavailable:", StringComparison.Ordinal));
+        Assert.Contains(rejected.Diagnostics, d => d.Message.StartsWith("firmament-v2-assert-volume-failed:", StringComparison.Ordinal));
         Assert.Equal(accepted.Value.StepText, FirmamentBuildAndExport.CompileForMeasurement(source).Value.StepText);
     }
 
@@ -110,15 +116,16 @@ public sealed class FirmamentAssertionsTests
     }
 
     [Fact]
-    public void TightSdfAssertionGatesCompilationAndLeavesStepGeometryUnchanged()
+    public void TightSphereAssertionIsExactAndLeavesStepGeometryUnchanged()
     {
         var source = Source("sphere-tight");
         var built = FirmamentBuildAndExport.CompileSource(source);
         Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics.Select(d => d.Message)));
         var assertion = Assert.Single(built.Value.Assertions!);
         Assert.True(assertion.Passed);
-        Assert.Equal("SdfAdaptiveOccupiedVolumeInterval", assertion.MeasurementMethod);
-        Assert.InRange(assertion.MeasurementErrorBoundMm3!.Value, 0, 1);
+        // The exact boundary integral takes precedence over the field; the field route is covered with forceSdf.
+        Assert.Equal("ExactBoundaryIntegral", assertion.MeasurementMethod);
+        Assert.InRange(assertion.MeasurementErrorBoundMm3!.Value, 0, 1e-6);
         Assert.Equal(FirmamentBuildAndExport.CompileForMeasurement(source).Value.StepText, built.Value.StepText);
     }
 

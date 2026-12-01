@@ -74,7 +74,9 @@ public sealed class FirmamentMeasurements
     private static readonly JudgmentEngine<VolumeContext> VolumePolicy = new();
     private static readonly JudgmentCandidate<VolumeContext>[] VolumeStrategies =
     [
-        new("ExactBrep", c => !c.ForceSdf && c.Exact is not null, _ => 2,
+        // A closed-form recognizer is exact; the general boundary integral states a (tiny) bound, so a closed form
+        // that admits the body is preferred, and either is preferred to a bounded field.
+        new("ExactBrep", c => !c.ForceSdf && c.Exact is not null, c => c.Exact!.EvaluationMethod == "ExactBoundaryIntegral" ? 1.5 : 2,
             RejectionReason: _ => "No admitted exact volume recognizer, or SDF was explicitly requested.", TieBreakerPriority: 0),
         new("ExactRectangularPlate", c => !c.ForceSdf && c.Plate is not null, _ => 2,
             RejectionReason: _ => "The complete rectangular-stock/through-hole query did not admit this body, or SDF was explicitly requested.", TieBreakerPriority: 1),
@@ -93,7 +95,12 @@ public sealed class FirmamentMeasurements
         if (!decision.IsSuccess) return new(null, null, null, "Unavailable", false, Diagnostic:
             "firmament-v2-assert-volume-measurement-unavailable: " + string.Join(" ", decision.Rejections.Select(r => r.Reason)));
         if (decision.Selection!.Value.Candidate.Name == "ExactBrep")
-            return new(exact!.AbsoluteVolume, exact.AbsoluteVolume, exact.AbsoluteVolume, exact.EvaluationMethod, true);
+        {
+            // A closed form has no error; the boundary integral states its quadrature's and its trims' bound. (Other
+            // recognizers' bounds cover the area and centroid they complete from a mesh, not their volume.)
+            var bound = exact!.EvaluationMethod == "ExactBoundaryIntegral" ? exact.ErrorBound ?? 0d : 0d;
+            return new(exact.AbsoluteVolume, exact.AbsoluteVolume - bound, exact.AbsoluteVolume + bound, exact.EvaluationMethod, true);
+        }
         if (decision.Selection.Value.Candidate.Name == "ExactRectangularPlate")
         {
             var plate = rectangularPlate!;

@@ -63,13 +63,18 @@ Model CheckedBox {
 ```
 
 `Assert Volume` accepts finite nonnegative `expected` and `tolerance` literals in
-`mm^3`, plus an optional string `note`. Exact BRep recognizers take precedence.
+`mm^3`, plus an optional string `note`. Exact BRep methods take precedence: a few
+closed-form recognizers, then the boundary integral, which applies to any closed body
+whose faces are planes, cylinders, cones, spheres, tori, ellipsoids, linear extrusions
+or B-spline surfaces and whose every edge has a trim curve on its faces. It integrates
+the divergence theorem over the exact surfaces and trims, with no mesh, and reports an
+error bound from its quadrature and from how closely each trim curve follows its edge.
 Otherwise, a compiler-retained analytic SDF qualified against the exported primitive supplies an adaptive occupied
 volume interval. The entire interval must lie inside `expected ± tolerance` to
 pass. A disjoint interval fails; an overlapping but inconclusive interval rejects
 as **unverified**, including when the deterministic subdivision budget runs out.
 The midpoint is an estimate, not an exact volume. Display-mesh mass estimates do
-not gate an assertion. A part without an admitted exact recognizer or complete
+not gate an assertion. A part without an exact method or complete
 SDF reports that limitation instead of silently accepting its volume assertion.
 The SDF assertion route covers qualified single Box, Cylinder, Cone, Sphere and
 Torus primitives, plus complete final-boundary recognition of axis-aligned
@@ -133,14 +138,17 @@ reported interval remains usable at its actual uncertainty. Suggested tolerances
 design's acceptance range independently. `--compare-mesh` exposes the older mass
 estimate for diagnosis, never as a substitute assertion authority.
 
-The default engineering volume path prefers admitted exact BRep formulas, then
-bounded SDF integration when the compiler retains a field qualified to represent
-the **final exported body**. `--sdf` requests that field path explicitly. A field
-for stock before holes or edits is insufficient. Complete rectangular-stock/through-hole
-recognition derives its field from the final exported BRep, independently of feature
-history. Other STEP imports without a qualified complete field report volume
+The default engineering volume path prefers exact BRep methods (the closed-form
+recognizers, then the boundary integral), then bounded SDF integration when the
+compiler retains a field qualified to represent the **final exported body**. `--sdf`
+requests that field path explicitly. A field for stock before holes or edits is
+insufficient. Complete rectangular-stock/through-hole recognition derives its field
+from the final exported BRep, independently of feature history. A body the boundary
+integral cannot read (a surface kind without an evaluator, an edge without a trim
+curve on one of its faces, or, on a sphere or torus, loops that do not run round
+their faces' normals) and that has no qualified complete field reports volume
 unavailable; display meshes and sampled point-cloud fields do not silently become
-volume authority. This bounded recognizer does not admit slots, blind holes,
+volume authority. The field recognizer does not admit slots, blind holes,
 counterbores, countersinks, side holes, ribs, blends or arbitrary rotated stock.
 
 For SDF measurements, `fieldQualification` names the evidence family,

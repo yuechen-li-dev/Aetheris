@@ -87,8 +87,13 @@ public sealed class BrepPathFeatureTests
         var deltaTolerance = double.Abs(built.Value.MaterialVolumeDelta) * .02;
         Assert.InRange(mass.SignedVolume - 30000, built.Value.MaterialVolumeDelta - deltaTolerance, built.Value.MaterialVolumeDelta + deltaTolerance);
         Assert.All(body.Topology.Edges, edge => Assert.Equal(2, body.Topology.Coedges.Count(c => c.EdgeId == edge.Id)));
-        if (kind == PlanarGuideKind.Line && section == PathSectionKind.Semicircular && !round)
-            Assert.False(BrepMassProperties.TryEvaluateExactVolume(body, out _)); // Must not masquerade as a convex quarter-cylinder fillet.
+        if (kind == PlanarGuideKind.Line && section == PathSectionKind.Semicircular && !round
+            && BrepMassProperties.TryEvaluateExactVolume(body, out var exact))
+        {
+            // Must not masquerade as a convex quarter-cylinder fillet: only the general boundary integral applies.
+            Assert.Equal("ExactBoundaryIntegral", exact.EvaluationMethod);
+            Assert.InRange(exact.AbsoluteVolume / mass.SignedVolume, .995, 1.005);
+        }
         Assert.All(body.Geometry.Surfaces, s => Assert.Null(s.Value.BSplineSurfaceWithKnots));
         var exported = Step242Exporter.ExportBody(body, new Step242ExportOptions { BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute });
         Assert.True(exported.IsSuccess, string.Join("; ", exported.Diagnostics.Select(d => d.Message)));

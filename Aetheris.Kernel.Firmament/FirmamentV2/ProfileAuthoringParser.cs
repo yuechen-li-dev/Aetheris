@@ -176,16 +176,20 @@ public static class ProfileAuthoringParser
     public static IReadOnlyList<ConceptPathInspection> InspectConceptPaths(string source)
     {
         var diagnostics = new List<string>();
-        source = ExpandBuiltInPolygons(source, diagnostics);
-        var expansion = FirmamentV2TemplateExpansion.Expand(source, diagnostics);
+        var values = new FirmamentCompileTimeValues(source);
+        source = ExpandBuiltInPolygons(source, diagnostics, values);
+        var expansion = FirmamentV2TemplateExpansion.Expand(source, diagnostics, values);
         if (expansion is not null) source = expansion.Source;
+        if (source.Contains("Radial", StringComparison.Ordinal)
+            && CanonicalStaticAuthoring.Expand(source, diagnostics, values) is { } patterns)
+            source = patterns.Source;
         var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
         var guides = new Dictionary<string, LineArcProfileCurve2D>(StringComparer.Ordinal);
-        AddOrdinaryGuides(source, points, guides, diagnostics);
+        AddOrdinaryGuides(source, points, guides, diagnostics, bind: values.NominalExpression);
         var profiles = FindProfiles(source).Where(profile => profile.FromPath is not null).ToArray();
         var operations = Regex.Matches(source, @"\b(?:Base|Add|Remove)\s+(?<name>[A-Za-z_]\w*)\s*\{[\s\S]*?\bProfile\s*:\s*(?<profile>[A-Za-z_]\w*)", RegexOptions.CultureInvariant)
             .Cast<Match>().Select(match => (Name: match.Groups["name"].Value, Profile: match.Groups["profile"].Value, Offset: match.Index)).ToArray();
-        return BindPaths(source, points, guides, diagnostics).Values.Select(path =>
+        return BindPaths(source, points, guides, diagnostics, values.NominalExpression).Values.Select(path =>
         {
             var pathProfiles = profiles.Where(profile => profile.FromPath == path.Name).ToArray();
             var profileNames = pathProfiles.Select(profile => profile.Name).ToHashSet(StringComparer.Ordinal);
@@ -606,6 +610,7 @@ public static class ProfileAuthoringParser
         Dictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
     {
         var result = new Dictionary<string, BoundPath>(StringComparer.Ordinal);
+        var pathNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var declaration in SourceDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
             .Where(d => d.Type.Name.Text == "Path"))
         {
@@ -623,7 +628,7 @@ public static class ProfileAuthoringParser
             var steps = declaration.Body.Statements.Where(s => s is DeclarationSyntax d && recognizedSteps.Contains(d.Span.Start)
                 || s is ExpressionStatementSyntax).ToHashSet();
             pathFields.Complete(steps);
-            if (!result.TryAdd(name, default!)) { diagnostics.Add($"concept-path-duplicate:{name}"); continue; }
+            if (!pathNames.Add(name)) { diagnostics.Add($"concept-path-duplicate:{name}"); continue; }
             if (pathBody.Contains("|>", StringComparison.Ordinal))
             {
                 var pipelinePath = BindPathPipeline(name, pathBody, points, guides, diagnostics);

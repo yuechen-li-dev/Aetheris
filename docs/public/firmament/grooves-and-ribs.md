@@ -117,6 +117,20 @@ offsets must remain simple, disjoint and enclosed by the stock. The depth must
 leave a positive floor. Omit `ends` for a closed path. A through hole on the
 retained island needs a distinct support plan and currently rejects.
 
+### Bull-nose channels
+
+`Groove<BullNose>` follows a closed chain of tangent circular arcs on a Box
+top. Its `width` and `depth` describe the full opening and deepest cut.
+`cornerRadius` rounds both floor edges, leaving a floor of width
+`width - 2 * cornerRadius` and straight wall height
+`depth - cornerRadius`. Both must be positive. The round must remain a regular
+torus along every arc, and the complete channel must fit on the support.
+
+The [bull-nose flower groove](../../../fixtures/Canonical/Features/PathFeatures/bull-nose-flower-groove.firmament)
+uses a lobe circle and a valley circle to trace one sector. A full
+`Radial Pattern` joins six sectors into one centerline with the cutter's start
+at the tip of the first lobe.
+
 ## Cylindrical grooves
 
 [shaft-seal-groove.firmament](../../../fixtures/Canonical/Features/PathFeatures/shaft-seal-groove.firmament)
@@ -154,8 +168,8 @@ requirements; a groove is not an automatic seal-design approval.
   top-open `Cylinder<Hollow>`, with no bottom blend. Cylindrical ribs,
   axial/helical cylinder channels and arbitrary surface paths reject.
 - Open arcs require Flat ends and a positive sweep of at most 180 degrees.
-  Only closed rectangular grooves on Box tops admit compound Paths. Arbitrary
-  sections reject; junctions use separate named ribs.
+  Closed rectangular and bull-nose grooves on Box tops admit compound Paths.
+  Arbitrary sections reject; junctions use separate named ribs.
 - Planar footprints must remain strictly inside the support. Rib networks use
   exact line/arc arrangements. Grooves remain separate; their interactions reject.
   Groove-only sets retain conservative disjoint XY envelope admission.

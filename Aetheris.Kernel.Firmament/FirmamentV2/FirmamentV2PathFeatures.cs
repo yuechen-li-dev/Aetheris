@@ -24,16 +24,18 @@ public static partial class FirmamentV2Parser
         if (support == host + ".InnerWall") support = "InnerWall";
         var guideReference = fields.Reference("Path");
         var semicircle = variant == "Semicircular";
+        var bullNose = variant == "BullNose";
         var width = semicircle ? fields.Number("Radius", "mm") * 2 : fields.Number(add ? "Thickness" : "Width", "mm");
         var extent = semicircle ? width / 2 : fields.Number(add ? "Height" : "Depth", "mm");
+        var cornerRadius = bullNose ? fields.Number("CornerRadius", "mm") : 0d;
         var draft = add ? fields.Number("Draft", "deg", 0) : 0;
         var endsExpression = fields.Take("Ends");
         var ends = endsExpression is null ? "Flat" : FirmamentSyntaxValues.Reference(endsExpression);
         var station = support is "OuterWall" or "InnerWall" ? fields.Number("Station", "mm") : 0;
-        if (declaration.Name is null || variant is not ("Rectangular" or "Semicircular") || add && semicircle
+        if (declaration.Name is null || variant is not ("Rectangular" or "Semicircular" or "BullNose") || add && variant != "Rectangular"
             || support is not ("+Z" or "OuterWall" or "InnerWall") || guideReference is null || ends is not ("Flat" or "Round"))
         {
-            diagnostics.Add("firmament-path-feature-contract: Use Rib<Rectangular> or Groove<Rectangular|Semicircular>, an explicit supported on face, and a named path; ends is Flat or Round.");
+            diagnostics.Add("firmament-path-feature-contract: Use Rib<Rectangular> or Groove<Rectangular|Semicircular|BullNose>, an explicit supported on face, and a named path; ends is Flat or Round.");
             return null;
         }
         if (!double.IsFinite(width + extent + draft + station) || width <= 0 || extent <= 0 || draft < 0)
@@ -118,20 +120,38 @@ public static partial class FirmamentV2Parser
             LineArcFullCircle2D circle => new(PlanarGuideKind.Circle, default, default, new(circle.Center.X, circle.Center.Y), circle.Radius),
             _ => null
         };
+        PlanarClosedBand? floor = null;
         if (chain is not null)
         {
             if (add || semicircle || support != "+Z" || endsExpression is not null)
             {
-                diagnostics.Add("firmament-path-feature-guide: A compound closed guide requires Groove<Rectangular> on +Z without ends.");
+                diagnostics.Add("firmament-path-feature-guide: A compound closed guide requires Groove<Rectangular> or Groove<BullNose> on +Z without ends.");
                 return null;
             }
             if (ClosedGrooveBand.Plan(declaration.Name.Text, chain, width, diagnostics) is not { } band) return null;
             guide = new(PlanarGuideKind.ClosedChain, default, default, default) { ClosedBand = band };
+            if (bullNose)
+            {
+                if (!double.IsFinite(cornerRadius) || cornerRadius <= 0d || cornerRadius >= Math.Min(width / 2d, extent))
+                { diagnostics.Add("firmament-path-feature-bull-nose: CornerRadius must leave positive floor width and wall height."); return null; }
+                if (chain.Any(segment => segment is not LineArcCircularArc2D))
+                { diagnostics.Add("firmament-path-feature-bull-nose: The closed guide must consist of tangent circular arcs."); return null; }
+                floor = ClosedGrooveBand.Plan(declaration.Name.Text, chain, width - 2d * cornerRadius, diagnostics);
+                if (floor is null) return null;
+            }
         }
+        if (bullNose && floor is null)
+        { diagnostics.Add("firmament-path-feature-bull-nose: Use a closed chain of tangent circular arcs on the Box top."); return null; }
         if (guide is null) { diagnostics.Add("firmament-path-feature-guide: Only analytic line, arc and circle guides are admitted."); return null; }
         if (guide.Kind == PlanarGuideKind.Circle && endsExpression is not null)
             diagnostics.Add("firmament-path-feature-ends: Closed guides have no end condition; omit ends.");
-        return new(host, support!, guideReference, new(declaration.Name.Text, add,
-            semicircle ? PathSectionKind.Semicircular : PathSectionKind.Rectangular, guide, width, extent, draft, ends == "Round"), declaration.Span, station);
+        var section = variant switch
+        {
+            "Semicircular" => PathSectionKind.Semicircular,
+            "BullNose" => PathSectionKind.BullNose,
+            _ => PathSectionKind.Rectangular,
+        };
+        return new(host, support!, guideReference, new(declaration.Name.Text, add, section, guide, width, extent, draft, ends == "Round")
+        { CornerRadius = cornerRadius, FloorBand = floor }, declaration.Span, station);
     }
 }

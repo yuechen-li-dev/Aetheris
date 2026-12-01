@@ -133,7 +133,7 @@ public static partial class FirmamentV2Parser
         }
         foreach (var path in declarations.Where(d => d.Type.Name.Text == "Path" && d.Name is not null))
         {
-            _ = ProfileAuthoringParser.ResolveConceptPath(source, path.Name!.Text, out var pathDiagnostics);
+            _ = ProfileAuthoringParser.ResolveConceptPathCore(source, path.Name!.Text, out var pathDiagnostics, compileTime);
             diagnostics.AddRange(pathDiagnostics);
         }
         var solids = new Dictionary<string, FirmamentV2SolidBinding>(StringComparer.Ordinal);

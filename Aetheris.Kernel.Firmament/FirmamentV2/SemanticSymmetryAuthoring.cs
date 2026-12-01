@@ -9,7 +9,7 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 /// <summary>
 /// Bounded authoring-time Mirror and radial Pattern expansion. Every admitted declaration
-/// becomes ordinary Profile/Feature source before AIR and BRep materialization.
+/// becomes ordinary Path, Profile or Feature source before materialization.
 /// </summary>
 internal static class SemanticSymmetryAuthoring
 {
@@ -26,7 +26,7 @@ internal static class SemanticSymmetryAuthoring
 
     internal sealed record Result(string Source, IReadOnlyList<FirmamentV2MirrorDerivation> Mirrors, IReadOnlyList<FirmamentV2RadialPatternDecl> RadialPatterns);
 
-    public static Result? Expand(string source, List<string> diagnostics)
+    public static Result? Expand(string source, List<string> diagnostics, FirmamentCompileTimeValues? values = null)
     {
         // Negative fast path only. Positive recognition and admission belong to AST nodes.
         if (!source.Contains("Mirrored", StringComparison.Ordinal) && !source.Contains("Radial", StringComparison.Ordinal)) return new(source, [], []);
@@ -97,6 +97,18 @@ internal static class SemanticSymmetryAuthoring
             { diagnostics.Add(Prefix + "radial-angle-invalid:" + name); continue; }
             if (!TryResolveAxis(source, axisName, diagnostics, out var axis))
             { diagnostics.Add(Prefix + "radial-axis-invalid:" + name + ":" + axisName); continue; }
+            var axisDeclaration = radialDeclarations.Single(d => d.Type.Name.Text == "Axis" && d.Name?.Text == axisName);
+            if (radialDeclarations.Any(d => d.Type.Name.Text == "Path" && d.Name?.Text == sourceName))
+            {
+                if (radialDeclarations.Count(d => d.Name?.Text == name) != 1)
+                { diagnostics.Add(Prefix + "identity-collision:" + name); continue; }
+                if (RadialPath(source, name, sourceName, axisName, axis!, count, angle, values ?? new(source), diagnostics, out var pathInstances) is not { } path)
+                    continue;
+                radialChanges.Add(new(declaration.Span.Start, declaration.Span.Length, path));
+                axisRemovals[axisDeclaration.Span.Start] = Remove(axisDeclaration);
+                radialPatterns.Add(new(name, sourceName, axisName, count, angle, "FullOpenEndpoint", pathInstances, declaration.Span));
+                continue;
+            }
             var feature = FindFeature(source, sourceName, radialDeclarations);
             if (feature is null) { diagnostics.Add(Prefix + "radial-source-unsupported:" + name + ":" + sourceName); continue; }
             if (!TryPoint2(feature, out var center)) { diagnostics.Add(Prefix + "feature-center-unsupported:" + sourceName); continue; }
@@ -117,12 +129,67 @@ internal static class SemanticSymmetryAuthoring
             }
             radialChanges.Add(new(declaration.Span.Start, declaration.Span.Length, string.Join(Environment.NewLine, emitted)));
             sourceRemovals[feature.Start] = new(feature.Start, feature.Length, string.Empty);
-            var axisDeclaration = radialDeclarations.Single(d => d.Type.Name.Text == "Axis" && d.Name?.Text == axisName);
             axisRemovals[axisDeclaration.Span.Start] = Remove(axisDeclaration);
             radialPatterns.Add(new(name, sourceName, axisName, count, angle, NearlyFull(angle) ? "FullOpenEndpoint" : "PartialInclusiveEndpoints", instances, declaration.Span));
         }
         if (diagnostics.Count != before) return null;
         return new(Apply(source, radialChanges.Concat(sourceRemovals.Values).Concat(axisRemovals.Values)), mirrors, radialPatterns);
+    }
+
+    private static string? RadialPath(string source, string name, string seed, string axisName, SemanticSymmetryTransform.Axis axis,
+        int count, double angle, FirmamentCompileTimeValues values, List<string> diagnostics,
+        out IReadOnlyList<FirmamentV2RadialInstance> instances)
+    {
+        instances = [];
+        string? Reject(string reason) { diagnostics.Add(Prefix + "radial-path-" + reason + ":" + name); return null; }
+        if (!NearlyFull(angle) || count < 2) return Reject("requires-full-turn");
+        if (Math.Abs(Math.Abs(axis.Direction.Z) - 1d) > Tolerance) return Reject("axis-not-xy-normal");
+        var path = ProfileAuthoringParser.ResolveConceptPathCore(source, seed, out var reported, values);
+        if (path is null || reported.Count > 0) { diagnostics.AddRange(reported); return Reject("source-invalid"); }
+        var segments = path.Segments.Select(segment => segment.Geometry).ToArray();
+        if (segments.Length == 0 || segments.Any(curve => curve is not (LineArcLineSegment2D or LineArcCircularArc2D)))
+            return Reject("requires-lines-and-arcs");
+        ResolvedProfile2DValidator.Endpoints(segments[0], out var start, out _);
+        ResolvedProfile2DValidator.Endpoints(segments[^1], out _, out var end);
+        var increment = angle / count;
+        var next = Rotate(start, increment);
+        if (double.Hypot(start.X - end.X, start.Y - end.Y) <= Tolerance
+            || double.Hypot(next.X - end.X, next.Y - end.Y) > Tolerance)
+            return Reject("endpoints-do-not-join");
+        var heading = Heading(segments[0], atEnd: false);
+        var thetaLocal = increment * Math.Sign(axis.Direction.Z) * 180d / Math.PI;
+        if (Math.Abs(Math.IEEERemainder(Heading(segments[^1], atEnd: true) - heading - thetaLocal, 360d)) > 1e-7
+            || segments.Zip(segments.Skip(1)).Any(pair => !ProfileDraftOffset.IsTangentJunction(pair.First, pair.Second)))
+            return Reject("requires-tangent-joins");
+
+        var output = new StringBuilder($"Path {name} {{\n Start: Point2({F(start.X)}mm, {F(start.Y)}mm)\n Heading: {F(heading)}deg\n");
+        var evidence = new List<FirmamentV2RadialInstance>();
+        for (var index = 0; index < count; index++)
+        {
+            var theta = index * increment;
+            var entry = Rotate(start, theta);
+            var identity = $"{name}.Instance{index}";
+            evidence.Add(new(identity, index, theta, entry.X, entry.Y, [seed, $"Rotate({axisName},{theta:R})", identity]));
+            foreach (var segment in path.Segments)
+            {
+                var step = $"Instance{index}_{Safe(segment.Name)}";
+                if (segment.Geometry is LineArcCircularArc2D arc)
+                    output.AppendLine($" Arc {step} {{ Turn: {F(arc.SweepAngleRadians * 180d / Math.PI)}deg; Radius: {F(arc.Radius)}mm }}");
+                else if (segment.Geometry is LineArcLineSegment2D line)
+                    output.AppendLine($" Line {step} {{ Length: {F(double.Hypot(line.End.X - line.Start.X, line.End.Y - line.Start.Y))}mm }}");
+            }
+        }
+        instances = evidence;
+        return output.Append('}').ToString();
+
+        Point3D Rotate((double X, double Y) point, double theta) =>
+            SemanticSymmetryTransform.Rotate(new Point3D(point.X, point.Y, 0d), axis, theta);
+        static double Heading(LineArcProfileCurve2D curve, bool atEnd) => curve switch
+        {
+            LineArcLineSegment2D line => Math.Atan2(line.End.Y - line.Start.Y, line.End.X - line.Start.X) * 180d / Math.PI,
+            LineArcCircularArc2D arc => (arc.StartAngleRadians + (atEnd ? arc.SweepAngleRadians : 0d)) * 180d / Math.PI + Math.Sign(arc.SweepAngleRadians) * 90d,
+            _ => throw new InvalidOperationException("Unsupported radial path curve."),
+        };
     }
 
     private static string? MirrorProfile(string source, string destination, string sourceName, SemanticSymmetryTransform.Plane across,

@@ -95,6 +95,46 @@ public sealed class FirmamentPathFeatureTests
     }
 
     [Fact]
+    public void RadialPathBuildsTheBullNoseFlowerWithAnalyticRounds()
+    {
+        var source = Fixture("bull-nose-flower-groove.firmament");
+        var parsed = FirmamentV2Parser.Parse(source);
+        var pattern = Assert.Single(parsed.Document!.StaticAuthoring!.RadialPatterns!);
+        Assert.Equal("Petal", pattern.Source);
+        Assert.Equal(6, pattern.Instances.Count);
+        Assert.Equal(42d, pattern.Instances[0].CenterX, 9);
+        Assert.Equal(0d, pattern.Instances[0].CenterY, 9);
+        Assert.Equal(Math.PI / 3, pattern.Instances[1].RotationAngleRadians, 9);
+        var feature = Assert.Single(parsed.Document.PathFeatures).Feature;
+        Assert.Equal(5d, feature.FloorBand!.Width, 9);
+
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, Messages(built));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, Messages(imported));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        var rounds = body.Geometry.Surfaces.Where(surface => surface.Value.Torus is not null).ToArray();
+        Assert.Equal(36, rounds.Length);
+        Assert.All(rounds, surface => Assert.Equal(1.5d, surface.Value.Torus!.Value.MinorRadius, 9));
+        var mass = BrepMassProperties.Evaluate(body);
+        Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent);
+    }
+
+    [Theory]
+    [InlineData("count: 6", "count: 5", "radial-path-endpoints-do-not-join")]
+    [InlineData("angle: full", "angle: 300deg", "radial-path-requires-full-turn")]
+    [InlineData("Reverse Valley", "Valley", "radial-path-requires-tangent-joins")]
+    [InlineData("cornerRadius: 1.5mm", "cornerRadius: 4mm", "positive floor width")]
+    public void BullNosePatternRejectsInvalidSectorOrSection(string before, string after, string expected)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(
+            Fixture("bull-nose-flower-groove.firmament").Replace(before, after, StringComparison.Ordinal));
+        Assert.False(built.IsSuccess);
+        Assert.Contains(expected, Messages(built), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void ClockwisePathCanDriveAClosedRectangularGroove()
     {
         const string source = """

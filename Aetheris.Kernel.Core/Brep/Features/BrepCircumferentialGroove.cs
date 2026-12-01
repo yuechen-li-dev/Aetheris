@@ -28,7 +28,8 @@ public static class BrepCircumferentialGroove
         {
             var half = g.Width / 2;
             if (!names.Add(g.Name)) return BrepPlanarPathFeature.Failure("duplicate", $"Duplicate groove '{g.Name}'.");
-            if (!Enum.IsDefined(g.Section) || !double.IsFinite(g.Width + g.Depth + g.Station) || g.Width <= 0 || g.Depth <= 0
+            if (g.Section is not (PathSectionKind.Rectangular or PathSectionKind.Semicircular)
+                || !double.IsFinite(g.Width + g.Depth + g.Station) || g.Width <= 0 || g.Depth <= 0
                 || g.Section == PathSectionKind.Semicircular && double.Abs(g.Width - 2 * g.Depth) > 1e-9)
                 return BrepPlanarPathFeature.Failure("dimensions", $"{g.Name}: positive dimensions are required; a semicircle has width = 2 × depth.");
             if (g.Inner && wallThickness is null) return BrepPlanarPathFeature.Failure("support", $"{g.Name}: InnerWall requires a hollow cylindrical host.");

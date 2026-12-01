@@ -204,4 +204,12 @@ route re-imports, and our importer reduces rational surfaces to 0.01 mm, so the 
 
 - Orientation by exact volume: the divergence theorem over each face's PCURVE loops (as `harness/mass` and cad-kernel
   do) instead of a mesh. Removes the remaining orientation cost on partial tori, spheres and spline tubes.
-- PCURVE lift certificates in closed form for analytic pairs (affine or single-frequency trigonometric lift).
+
+### PCURVE lift certificates (landed after)
+
+`BrepPcurveLiftBounds.TryAnalyticBound`: where the lift `S(P(t)) − C(t)` has a closed form it is bounded, not sampled.
+A line on a plane, or a cylinder's or cone's straight generator, lifts affinely (largest at an end); a circle traced
+by an ellipse on a plane, or along a parallel or meridian of a cylinder, cone, sphere or torus at the angle's own rate,
+lifts as `A + B cos t + D sin t` (no more than `|A| + √(|B|² + |D|²)`). Coefficients come from three points and two
+more must agree, or the sampled qualification runs as before. Across the 104 passes: PCURVE recovery 781 → 163 ms,
+median re-import 7.1 → 3.5 ms (`boolean/drilled-plate` 174 → 21 ms).

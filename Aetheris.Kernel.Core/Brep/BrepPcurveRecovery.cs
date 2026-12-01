@@ -50,7 +50,9 @@ public static class BrepPcurveRecovery
                 var qualificationTolerance = ResolveQualificationTolerance(surface, curve, tolerance);
                 if (bindings.TryGetPcurveBinding(coedge.Id, out var retained))
                 {
-                    var residual = MaximumResidual(surface, curve, retained.Pcurve, interval, sampleCount, retained.SameSense);
+                    var residual = retained.SameSense && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, retained.Pcurve, interval, out var retainedBound)
+                        && retainedBound <= qualificationTolerance
+                        ? retainedBound : MaximumResidual(surface, curve, retained.Pcurve, interval, sampleCount, retained.SameSense);
                     if (retained.FaceId != face.Id || retained.SurfaceGeometryId != faceBinding.SurfaceGeometryId || residual > qualificationTolerance)
                         diagnostics.Add(new("surf-pcurve-invalid", "Retained pcurve has inconsistent ownership or geometry.", coedge.Id.Value.ToString()));
                     maximum = double.Max(maximum, residual); count++; continue;
@@ -84,6 +86,11 @@ public static class BrepPcurveRecovery
                 }
                 var boundaryBounded = BrepPcurveLiftBounds.TryBoundaryBound(surface, curve, built.Pcurve, interval, out var bound)
                     && bound <= qualificationTolerance;
+                var analyticBound = double.PositiveInfinity;
+                var analyticBounded = !boundaryBounded
+                    && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, built.Pcurve, interval, out analyticBound)
+                    && analyticBound <= qualificationTolerance;
+                if (analyticBounded) { boundaryBounded = true; bound = analyticBound; }
                 var liftSamples = boundaryBounded ? 0 : surface.BSplineSurfaceWithKnots is null ? 1025 : 8193;
                 var liftResidual = boundaryBounded ? bound : MaximumResidual(surface, curve, built.Pcurve, interval, liftSamples);
                 // An exact construction (a plane's projection) always yields a trace; the edge's own gap to the
@@ -110,7 +117,7 @@ public static class BrepPcurveRecovery
                 var bindingTolerance = tolerant ? double.Min(qualificationTolerance, double.Max(tolerance, liftResidual * 1.01d)) : qualificationTolerance;
                 bindings.AddPcurveBinding(new(coedge.Id, face.Id, faceBinding.SurfaceGeometryId, built.Pcurve,
                     Qualification: new(origin, liftResidual, bindingTolerance, liftSamples,
-                        tolerant ? $"{SourceTolerantMethod}:{built.Pcurve.Kind}" : boundaryBounded ? "BezierBoundaryControlHull" : built.Pcurve.Kind.ToString(), surface.Kind.ToString())));
+                        tolerant ? $"{SourceTolerantMethod}:{built.Pcurve.Kind}" : analyticBounded ? "AnalyticClosedForm" : boundaryBounded ? "BezierBoundaryControlHull" : built.Pcurve.Kind.ToString(), surface.Kind.ToString())));
                 maximum = double.Max(maximum, liftResidual);
                 count++;
             }

@@ -388,7 +388,7 @@ internal static class WireCoilBRepMaterializer
             _quarter = UnitQuarter(SectionDegree);
             foreach (var perTurn in Ladder)
             {
-                Spans = Math.Max(1, (int)Math.Ceiling(helix.Turns * perTurn));
+                Spans = SpansFor(perTurn);
                 MaximumErrorMm = MeasureSpan(out var centerline);
                 Centerline = (centerline, centerline);
                 if (MaximumErrorMm <= target) break;
@@ -396,6 +396,8 @@ internal static class WireCoilBRepMaterializer
         }
 
         private double Turn => _angle / Spans;
+
+        private int SpansFor(int perTurn) => Math.Max(1, (int)Math.Ceiling(_helix.Turns * perTurn));
 
         /// <summary>The exact screw motion at turn angle θ (rise proportional), applied to a point.</summary>
         private Point3D Screw(Point3D point, double theta) => _helix.AxisOrigin
@@ -486,20 +488,25 @@ internal static class WireCoilBRepMaterializer
             return new(x, y, z);
         }
 
-        /// <summary>The distance from a point to the helix, minimised near a parameter by golden-section search.</summary>
+        /// <summary>The distance from a point to the helix, by Newton's method on the screw angle from a nearby one: the
+        /// helix is the screw's path of the start centre, so its derivatives are closed forms.</summary>
         private double DistanceToHelix(Point3D point, double near)
         {
-            var span = 1d / Spans;
-            double lo = Math.Max(0d, near - span), hi = Math.Min(1d, near + span);
-            double F(double t) => (_helix.Evaluate(t) - point).Length;
-            const double g = 0.6180339887498949;
-            double c = hi - g * (hi - lo), d = lo + g * (hi - lo), fc = F(c), fd = F(d);
-            for (var i = 0; i < 50; i++)
+            var theta = near * _angle;
+            var rise = _axis * (_helix.HeightMm / _angle);
+            for (var i = 0; i < 8; i++)
             {
-                if (fc < fd) { hi = d; d = c; fd = fc; c = hi - g * (hi - lo); fc = F(c); }
-                else { lo = c; c = d; fc = fd; d = lo + g * (hi - lo); fd = F(d); }
+                var onHelix = Screw(_center, theta);
+                var fromAxis = onHelix - _helix.AxisOrigin;
+                var radial = fromAxis - _axis * WireFormAuthoring.Dot(fromAxis, _axis);
+                var d1 = _axis.Cross(fromAxis) + rise;
+                var offset = onHelix - point;
+                var slope = WireFormAuthoring.Dot(d1, d1) - WireFormAuthoring.Dot(offset, radial);
+                var step = WireFormAuthoring.Dot(offset, d1) / slope;
+                theta -= step;
+                if (Math.Abs(step) <= 1e-15 * Math.Abs(_angle)) break;
             }
-            return Math.Min(fc, fd);
+            return (Screw(_center, theta) - point).Length;
         }
 
         /// <summary>

@@ -160,11 +160,33 @@ internal static class TrimmedSurfaceTessellator
         // A trim that is exactly the UV rectangle (a hole-wall strip between two section levels, say)
         // needs no trim fidelity from the grid: size it by the surface's turning, not by the chord
         // tolerance read as a parameter step, which made a straight ruling hundreds of cells long.
-        if (splineSupport is null && simplifiedLoops.Count == 1 && IsDisplayRectangle(simplifiedLoops[0]))
+        var wholeRectangle = splineSupport is null && simplifiedLoops.Count == 1 && IsDisplayRectangle(simplifiedLoops[0]);
+        // A torus face bounded by one loop that encloses a whole period in both directions is the whole torus: its
+        // seams arrive unwrapped as a staircase over two periods. Measured for its volume, it is one period's
+        // rectangle, not the staircase's bounding box.
+        if (!wholeRectangle && options.VolumeOnly && surfaceKind == SurfaceGeometryKind.Torus && simplifiedLoops.Count == 1
+            && double.Abs(double.Abs(ComputeSignedArea(simplifiedLoops[0])) - 4d * double.Pi * double.Pi) <= 1e-9d * 4d * double.Pi * double.Pi)
         {
-            // Only a straight direction is coarsened; the curved one keeps the samples its edges were cut with.
+            uEnd = uStart + 2d * double.Pi;
+            vStart = vEnd - 2d * double.Pi;
+            simplifiedLoops[0] = [(uStart, vStart), (uEnd, vStart), (uEnd, vEnd), (uStart, vEnd)];
+            uSegments = ResolveSegmentCount(uEnd - uStart, options);
+            vSegments = ResolveSegmentCount(vEnd - vStart, options);
+            (curvedU, curvedV) = EstimateCurvatureSegments(evaluate, evaluateNormal, uStart, uEnd, vStart, vEnd, options);
+            wholeRectangle = true;
+        }
+        if (wholeRectangle)
+        {
+            // Only a straight direction is coarsened; the curved one keeps the samples its edges were cut with, so
+            // the face meets its neighbours. A mesh read only for its volume has no neighbour to meet: it is sampled
+            // by the surface's turning in both directions.
             if (curvedU <= 1) uSegments = 1;
             if (curvedV <= 1) vSegments = 1;
+            if (options.VolumeOnly)
+            {
+                if (curvedU > 1) uSegments = System.Math.Max(options.MinimumSegments, curvedU);
+                if (curvedV > 1) vSegments = System.Math.Max(options.MinimumSegments, curvedV);
+            }
         }
         var positions = new List<Point3D>((uSegments + 1) * (vSegments + 1));
         var normals = new List<Vector3D>((uSegments + 1) * (vSegments + 1));
@@ -246,6 +268,8 @@ internal static class TrimmedSurfaceTessellator
 
         void TryAppendTriangle(int ia, int ib, int ic)
         {
+            // The grid spans the trim's own rectangle, so each of its triangles is inside it.
+            if (wholeRectangle) { indices.Add(ia); indices.Add(ib); indices.Add(ic); return; }
             AppendTriangleWithBoundaryRefinement(ia, ib, ic, remainingDepth: BoundaryRefinementDepth);
         }
 

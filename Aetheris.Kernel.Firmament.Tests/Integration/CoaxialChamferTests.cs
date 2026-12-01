@@ -3,6 +3,7 @@ using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Surfacing;
 
 namespace Aetheris.Kernel.Firmament.Tests.Integration;
 
@@ -112,8 +113,6 @@ public sealed class CoaxialChamferTests
     [InlineData("elliptic-hole-rim", 8, 0)]
     [InlineData("spline-boss-rim", 16, 0)]
     [InlineData("hole-through-post-at-plate-edge", 0, 2)]
-    [InlineData("variable-distance-edge", 1, 0)]
-    [InlineData("variable-distance-semicircular-rim", 4, 0)]
     public void RuledRimsAndOverhangingPostReimportWithClosedNativeAndStepMeshes(string fixture, int splines, int cones)
     {
         var built = FirmamentBuildAndExport.CompileSource(Fixture("Chamfer", fixture));
@@ -125,6 +124,48 @@ public sealed class CoaxialChamferTests
         Assert.Equal(splines, surfaces.Count(surface => surface.BSplineSurfaceWithKnots is not null));
         Assert.Equal(cones, surfaces.Count(surface => surface.Cone is not null));
         AssertWatertight(imported.Value);
+    }
+
+    [Theory]
+    [InlineData("variable-distance-edge", "section-chain", 1)]
+    [InlineData("variable-distance-semicircular-rim", "sculpting", 4)]
+    public void VariableTransitionsUseTheirSurfaceAuthoringRoutesAndMeshAfterReimport(string fixture, string route, int splines)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Fixture("Chamfer", fixture));
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        Assert.Equal(route, built.Value.ExportedBodyCategory);
+        Assert.DoesNotContain(built.Value.MaterializedFeatures, receipt => receipt.Kind == "EdgeFinish");
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        Assert.Equal(splines, imported.Value.Geometry.Surfaces.Count(entry => entry.Value.BSplineSurfaceWithKnots is not null));
+        AssertWatertight(imported.Value);
+    }
+
+    [Fact]
+    public void SculptingBlendReplaysFromTheAuthoredSetbacks()
+    {
+        var sculpt = SculptingAuthoring.Compile(Fixture("Chamfer", "variable-distance-semicircular-rim"));
+        Assert.True(sculpt.IsSuccess, string.Join("\n", sculpt.Diagnostics));
+        var state = Assert.IsType<BodyState>(sculpt.OutputState);
+        var replay = ConstructionStateReplayer.Replay(Assert.IsType<ConstructionState>(state.ConstructionAuthority));
+        Assert.True(replay.IsSuccess, string.Join("\n", replay.Diagnostics));
+        Assert.Equal(state.StateId, replay.OutputState!.StateId);
+        AssertWatertight(replay.OutputState.Body);
+    }
+
+    [Theory]
+    [InlineData("face: +X; target: SharedEdgePlusY; sideDistance: 2mm")]
+    [InlineData("face: +Z; target: Boundary")]
+    public void MechanicalChamferRejectsLinearSetbacks(string selection)
+    {
+        var source = $$"""
+            Model VariableFinish {
+              units: mm
+              Box Body { size: [10mm, 10mm, 10mm] }
+              Modify Body { EdgeFinish<Chamfer> Bevel { {{selection}}; distance: Linear(1mm, 3mm) } }
+            }
+            """;
+        Assert.False(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
     }
 
     private static string Fixture(string kind, string name) => File.ReadAllText(

@@ -14,6 +14,21 @@ Sculpting supports bounded mathematical shaping and locality-preserving region m
 
 Sculpting is a lower-authority escape hatch for geometry that an engineering feature such as `Boss`, `Pocket`, `Hole`, `Sweep`, `Fillet`, or `Chamfer` cannot express. Prefer those features whenever they carry the intended engineering meaning.
 
+## Ruled semicircular blend
+
+A `BodyState` can construct a semicircular solid with a ruled top rim. In its
+[complete Firmament model](../../../fixtures/Regression/Chamfer/BrepBench/variable-distance-semicircular-rim.firmament),
+`Blend` selects `kind: Chamfer` and `section: Semicircle`. The stock extends
+from Z = 0 to `height` with the given `radius`. The arc runs counterclockwise
+through 180 degrees from `startAngle` about +Z.
+
+`setbacks` gives the two positive endpoint lengths. Both the radial and
+vertical setbacks vary linearly by angle, pairing the same angle on the upper
+spiral and the side helix. Both values must be smaller than the radius and
+height. The compiler fits matching spline rails and gives them to the same
+ruled lowerer as SectionChain. This form admits one semicircular rim per
+constructed body.
+
 ## Body states
 
 There are now two explicit representations. `BodyState` / `SculptState` retain

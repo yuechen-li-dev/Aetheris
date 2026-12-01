@@ -64,6 +64,13 @@ A Sweep transports one profile through a trajectory. A SectionChain allows the p
 
 ## Firmament authoring
 
+For parallel world-XY sections, write `Section Bottom { at: 0mm; profile: BaseProfile }`
+and give each section a Z elevation. Use `frame` for a named construction frame
+with its own origin and axes. A section takes exactly one placement field. The
+[tapered box edge](../../../fixtures/Regression/Chamfer/BrepBench/variable-distance-edge.firmament)
+uses corresponding pentagons with a ruled transition and planar end caps. Its
+changing corner produces an exact bilinear face.
+
 SectionChain authoring reuses ordinary `Concept Path` and `Profile` declarations, including `Profile ... Using` an explicit `Concept Struct ... On XY` sketch. A `Section` associates that reusable 2D profile with a named right-handed `Construction Plane`; it does not expose vertices, faces, or raw BRep surfaces. The [explicit sketch fixture](../../../fixtures/Canonical/SectionChain/explicit-sketch-ruled.firmament) shows two differently sized sections on tilted frames.
 
 ```firmament

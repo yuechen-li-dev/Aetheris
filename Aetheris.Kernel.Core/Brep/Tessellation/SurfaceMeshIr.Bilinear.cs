@@ -56,14 +56,15 @@ public static partial class SurfaceMeshIrTessellator
 
     private static SurfacePatch? TryBuildBilinearPatch(BrepBody body, FaceId face, bool sameSense,
         BSplineSurfaceWithKnots surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
-        List<SurfaceMeshVertex> vertices, ref int nextVertexId)
+        SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextVertexId)
     {
         if (BilinearEdges(body, face, surface) is not { } rectangle) return null;
+        var minimum = BilinearSegments(surface, policy);
         var edges = rectangle.Select(edge => edge.Reversed ? plans[edge.Edge].Samples.Reverse().ToArray()
             : plans[edge.Edge].Samples.ToArray()).ToArray();
         var columns = edges[0].Length;
         var rows = edges[1].Length;
-        if (columns != edges[2].Length || rows != edges[3].Length
+        if (minimum == 0 || columns <= minimum || rows <= minimum || columns != edges[2].Length || rows != edges[3].Length
             || Enumerable.Range(0, 4).Any(i => edges[i][^1].Id != edges[(i + 1) % 4][0].Id)) return null;
 
         var boundary = new Dictionary<Point3D, (double U, double V)>();

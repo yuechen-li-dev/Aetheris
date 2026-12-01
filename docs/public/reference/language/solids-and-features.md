@@ -507,13 +507,9 @@ The details that trip people up:
   inside a straight-sided convex outer loop. The same distance sets the drop
   and the planar normal offset, inward on stock and outward around a hole.
   The bevel and its shared rails use fitted splines.
-- **Variable setbacks.** `distance: Linear(start, end)` tapers a chamfer.
-  On an [untouched Box](../../../../fixtures/Regression/Chamfer/BrepBench/variable-distance-edge.firmament),
-  select `face: +X` and `target: SharedEdgePlusY`. The setback on the +X face
-  changes from bottom to top, and `sideDistance` sets a constant setback on +Y.
-  On an [extruded semicircular Profile](../../../../fixtures/Regression/Chamfer/BrepBench/variable-distance-semicircular-rim.firmament),
-  select the named arc on `Top`. The radial and axial setbacks both vary
-  linearly in angle from the arc's start to its end.
+- **Variable setbacks.** Use a [ruled SectionChain](../../firmament/section-chains.md#firmament-authoring)
+  when corresponding sections define the shape. For a semicircular rim with
+  nonplanar rails, use a [ruled Sculpting Blend](../../firmament/sculpting.md#ruled-semicircular-blend).
 - **Axial transitions.** Build spherical caps, sectors, seats and flared bores
   from their finished supports using [coaxial Compose](#coaxial-primitive-compose).
 - **Overhanging post with a through bore.** Compose a Box plate and a coaxially

@@ -9,6 +9,10 @@ public enum SemanticEdgeAnchorKind { FromStart, FromEnd, CenteredAt }
 
 public sealed record SemanticEdgeAnchorIr(SemanticEdgeAnchorKind Kind, double Offset);
 
+public sealed record SemanticEdgeTraceIr(string Name, string StableId, SemanticEdgeAnchorIr Anchor,
+    double Width, double MaximumOffset, IReadOnlyList<ResolvedConceptPathSegment2D> Segments, string SourceSpan)
+    : SemanticEdgeFragmentIr(Name, StableId, "Trace", Anchor, Width, MaximumOffset, 1, SourceSpan);
+
 public abstract record SemanticEdgeFragmentIr(
     string Name, string StableId, string Kind, SemanticEdgeAnchorIr Anchor,
     double Span, double Depth, int Side, string SourceSpan);
@@ -173,6 +177,25 @@ public static class SemanticEdgeProfileResolver
 
         ResolvedSemanticEdgeMemberIr Fragment(SemanticEdgeFragmentIr f, double a, double b)
         {
+            if (f is SemanticEdgeTraceIr trace)
+            {
+                var angle = Math.Atan2(ty, tx);
+                var descendants = trace.Segments.Select(segment =>
+                {
+                    LineArcProfileCurve2D geometry = segment.Geometry switch
+                    {
+                        LineArcLineSegment2D line => new LineArcLineSegment2D(
+                            ToWorld(a + line.Start.X, line.Start.Y), ToWorld(a + line.End.X, line.End.Y)),
+                        LineArcCircularArc2D arc => new LineArcCircularArc2D(
+                            ToWorld(a + arc.Center.X, arc.Center.Y), arc.Radius,
+                            arc.StartAngleRadians + angle, arc.SweepAngleRadians),
+                        _ => throw new InvalidOperationException("An edge trace requires line or circular arc segments."),
+                    };
+                    return new ResolvedSemanticProfileCurveIr($"{trace.StableId}.{segment.Name}.curve00", 0,
+                        geometry, $"lowered-from:{trace.StableId}.{segment.Name}");
+                }).ToArray();
+                return new(trace.Name, trace.StableId, trace.Kind, a, b, descendants, trace.SourceSpan, false);
+            }
             if(f is SemanticProfileDeltaIr delta)
             {
                 var deltaCurves=ProfileDelta(delta,a);

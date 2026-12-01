@@ -109,7 +109,7 @@ public static class ProfileAuthoringParser
         var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
         var guides = new Dictionary<string, LineArcProfileCurve2D>(StringComparer.Ordinal);
         AddOrdinaryGuides(source, points, guides, diagnostics, applySpans: false,bind:scalars is null?null:scalars.NominalExpression);
-        var paths = BindPaths(source, points, guides, diagnostics);
+        var paths = BindPaths(source, points, guides, diagnostics, scalars is null ? null : scalars.NominalExpression);
         var plane = ResolveConstructionPlane(source, declaration.Frame, diagnostics);
         var loops = BindProfileLoops(declaration, paths, points, guides, diagnostics);
         var profile = plane is null || loops.Count == 0 ? null : new ResolvedProfile2D(declaration.Name, declaration.Frame ?? "XY", loops, plane);
@@ -142,15 +142,20 @@ public static class ProfileAuthoringParser
     /// and provenance survive independently of the profile-extrusion frontend.
     /// </summary>
     public static ResolvedConceptPath2D? ResolveConceptPath(string source, string pathName, out IReadOnlyList<string> reportedDiagnostics)
+        => ResolveConceptPathCore(source, pathName, out reportedDiagnostics);
+
+    internal static ResolvedConceptPath2D? ResolveConceptPathCore(string source, string pathName,
+        out IReadOnlyList<string> reportedDiagnostics, FirmamentCompileTimeValues? values = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(pathName);
         var diagnostics = new List<string>();
-        source = ExpandBuiltInPolygons(source, diagnostics);
+        source = ExpandBuiltInPolygons(source, diagnostics, values);
         var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
         var guides = new Dictionary<string, LineArcProfileCurve2D>(StringComparer.Ordinal);
-        AddOrdinaryGuides(source, points, guides, diagnostics);
-        var paths = BindPaths(source, points, guides, diagnostics);
+        Func<ExpressionSyntax, ExpressionSyntax>? bind = values is null ? null : values.NominalExpression;
+        AddOrdinaryGuides(source, points, guides, diagnostics, bind: bind);
+        var paths = BindPaths(source, points, guides, diagnostics, bind);
         if (!paths.TryGetValue(pathName, out var path))
             diagnostics.Add($"concept-path-missing:{pathName}");
         reportedDiagnostics = diagnostics;
@@ -597,7 +602,8 @@ public static class ProfileAuthoringParser
         return new ConceptIrPlaneValue(stableId, new(foot.X, foot.Y, 0d), new(inward.X, inward.Y, 0d), $"derived from {provenance}", new(0d, 0d, 1d));
     }
 
-    private static IReadOnlyDictionary<string, BoundPath> BindPaths(string source, Dictionary<string, (double X, double Y)> points, Dictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    private static IReadOnlyDictionary<string, BoundPath> BindPaths(string source, Dictionary<string, (double X, double Y)> points,
+        Dictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
     {
         var result = new Dictionary<string, BoundPath>(StringComparer.Ordinal);
         foreach (var declaration in SourceDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
@@ -610,7 +616,7 @@ public static class ProfileAuthoringParser
             { diagnostics.Add($"concept-path-header-invalid:{name}"); continue; }
             var content = declaration.Body.ContentSpan;
             var pathBody = source.Substring(content.Start, content.Length);
-            var pathFields = new FirmamentSyntaxFields(declaration with { Modifiers = [] }, diagnostics);
+            var pathFields = new FirmamentSyntaxFields(declaration with { Modifiers = [] }, diagnostics, bind: bind);
             var startExpression = pathFields.Take("Start");
             var headingExpression = pathFields.Take("Heading");
             var recognizedSteps = FindPathSteps(pathBody).Select(s => content.Start + s.Index).ToHashSet();
@@ -650,7 +656,7 @@ public static class ProfileAuthoringParser
                 // A path whose last step already returns to the start needs no closing edge: Close then only marks
                 // the loop closed, adds no segment and names no guide.
                 if (step.Kind == "Close" && path.Steps.Count > 0 && Distance(current, path.Start) <= Tolerance) { points[endpointName] = path.Start; continue; }
-                if (!TryBindStep(name, step, current, ref heading, path.Start, points, out var curves, out var endpoint, out var diagnostic)) { diagnostics.Add(diagnostic!); continue; }
+                if (!TryBindStep(name, step, current, ref heading, path.Start, points, out var curves, out var endpoint, out var diagnostic, bind)) { diagnostics.Add(diagnostic!); continue; }
                 if (curves!.Count == 1) guides[guideName] = curves[0];
                 points[endpointName] = endpoint; path.Steps.Add(new BoundPathStep(step.Name, step.Kind == "Line" ? "Span" : step.Kind == "Arc" ? "ArcTransition" : step.Kind, guideName, endpointName, curves, current, endpoint, heading)); current = endpoint;
             }
@@ -797,7 +803,8 @@ public static class ProfileAuthoringParser
             diagnostics.Add($"semantic-corner-owner-member-missing:{program.Match.Groups["owner"].Value}.{program.Match.Groups["corner"].Value}:available=BottomRight,TopRight,TopLeft,BottomLeft");
     }
 
-    private static bool TryBindStep(string path, PathStep step, (double X, double Y) current, ref double headingDegrees, (double X, double Y) start, IReadOnlyDictionary<string, (double X, double Y)> points, out IReadOnlyList<LineArcProfileCurve2D>? curves, out (double X, double Y) endpoint, out string? diagnostic)
+    private static bool TryBindStep(string path, PathStep step, (double X, double Y) current, ref double headingDegrees, (double X, double Y) start, IReadOnlyDictionary<string, (double X, double Y)> points, out IReadOnlyList<LineArcProfileCurve2D>? curves, out (double X, double Y) endpoint, out string? diagnostic,
+        Func<ExpressionSyntax, ExpressionSyntax>? bind)
     {
         curves = null; endpoint = default; diagnostic = null;
         var prefix = $"concept-path-{step.Kind.ToLowerInvariant()}-invalid:{path}:{step.Name}";
@@ -808,7 +815,7 @@ public static class ProfileAuthoringParser
             curves = [new LineArcLineSegment2D(current, endpoint)]; headingDegrees = Heading(current, endpoint); return true;
         }
         var body = step.Body;
-        Dictionary<string, string?>? boundFields = null;
+        Dictionary<string, ExpressionSyntax?>? boundFields = null;
         if (step.Kind is "Line" or "Span" or "Arc")
         {
             // Read the same AST fields after compile-time serialization as before it.
@@ -821,12 +828,13 @@ public static class ProfileAuthoringParser
             var unknown = declaration.Body.Statements.OfType<FieldSyntax>().Select(f => f.Name.Text)
                 .FirstOrDefault(n => !allowed.Any(a => FirmamentSyntaxFields.SameField(n, a)));
             if (unknown is not null) { diagnostic = $"concept-path-field-unknown:{path}:{step.Name}:{unknown}:allowed={string.Join(",", allowed)}"; return false; }
-            var fieldDiagnostics = new List<string>(); var fields = new FirmamentSyntaxFields(declaration, fieldDiagnostics);
-            boundFields = allowed.ToDictionary(n => n, n => fields.Take(n) is { } value ? FirmamentSyntaxWriter.Expression(value) : null);
+            var fieldDiagnostics = new List<string>(); var fields = new FirmamentSyntaxFields(declaration, fieldDiagnostics, bind: bind);
+            boundFields = allowed.ToDictionary(n => n, n => fields.Take(n));
             fields.Complete();
             if (fieldDiagnostics.Count > 0) { diagnostic = prefix + ":" + string.Join("; ", fieldDiagnostics); return false; }
         }
-        string? Read(string name) => boundFields is null ? Property(body, name) : boundFields.GetValueOrDefault(name);
+        string? Read(string name) => boundFields is null ? Property(body, name)
+            : boundFields.GetValueOrDefault(name) is { } value ? FirmamentSyntaxWriter.Expression(value) : null;
         var turn = Read("Turn"); var absolute = Read("Heading"); var length = Read("Length"); var to = Read("To");
         if (step.Kind is "Line" or "Span")
         {
@@ -835,7 +843,10 @@ public static class ProfileAuthoringParser
             if (to is not null)
             {
                 var targetName = string.Equals(to, "Start", StringComparison.Ordinal) ? $"{path}.Start" : to;
-                if (!points.TryGetValue(targetName, out endpoint)) { diagnostic = $"concept-path-unknown-target:{path}:{step.Name}:{to}"; return false; }
+                if (FirmamentSyntaxValues.Vector(boundFields?.GetValueOrDefault("To"), "mm", out var coordinates)
+                    && coordinates is [var x, var y] && double.IsFinite(x) && double.IsFinite(y))
+                    endpoint = (x, y);
+                else if (!points.TryGetValue(targetName, out endpoint)) { diagnostic = $"concept-path-unknown-target:{path}:{step.Name}:{to}"; return false; }
                 if (Distance(current, endpoint) <= Tolerance) { diagnostic = $"concept-path-zero-length:{path}:{step.Name}"; return false; }
                 curves = [new LineArcLineSegment2D(current, endpoint)]; headingDegrees = Heading(current, endpoint); return true;
             }

@@ -41,6 +41,10 @@ closed. In that case it names no edge either.
 for its `Base` and `Cut` operations, within its own limits (a rectangular base,
 line and arc cuts).
 
+A Path `Line` or `Span` can end at a named point or an explicit coordinate such
+as `Line shoulder { to: Point2(35mm, 4mm) }`. The next step inherits the heading
+of that line.
+
 ## Layouts and loops
 
 Use the loop form when a Profile has inner loops, combines several guides, or

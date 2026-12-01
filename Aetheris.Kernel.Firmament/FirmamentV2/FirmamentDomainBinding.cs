@@ -12,6 +12,7 @@ public sealed class FirmamentDomainBinding
     private readonly FirmamentSyntaxOrigins inputOrigins;
     private readonly bool inputExpanded;
     private readonly DocumentSyntax inputDocument;
+    private readonly string profileSource;
     public bool IsExpanded { get; }
     public string Source { get; }
     public DocumentSyntax Document { get; }
@@ -21,7 +22,11 @@ public sealed class FirmamentDomainBinding
           LocationNote=IsExpanded?"Location identifies the original enclosing declaration; the check evaluated expanded values.":d.LocationNote })).DistinctBy(d=>(d.Code,d.SourceSpan,d.Message)).ToArray();
     private readonly List<FirmamentV2ValidationDiagnostic> errors = [];
 
-    public FirmamentDomainBinding(string source, string sourceFile, string ownerType, IReadOnlySet<string> domainResults, string? originalSource=null)
+    public FirmamentDomainBinding(string source, string sourceFile, string ownerType, IReadOnlySet<string> domainResults,
+        string? originalSource = null) : this(source, sourceFile, ownerType, domainResults, originalSource, null) { }
+
+    public FirmamentDomainBinding(string source, string sourceFile, string ownerType, IReadOnlySet<string> domainResults,
+        string? originalSource, Func<DeclarationSyntax, bool>? ownsProfileEdit)
     {
         originalSource ??= source;
         var frontend=FirmamentFrontendSchemas.Select(source);
@@ -37,6 +42,17 @@ public sealed class FirmamentDomainBinding
         Instantiations = expansion?.Instantiations ?? [];
         var syntax = FirmamentSyntaxParser.Parse(Source, sourceFile);
         Document = syntax.Document;
+        profileSource = Source;
+        if (ownsProfileEdit is not null)
+        {
+            // The shared profile parser sees construction guides. Domain-owned
+            // edge edits keep their locations and are consumed by their owner.
+            var text = Source.ToCharArray();
+            foreach (var edit in FirmamentSyntaxTraversal.Declarations(Document).Where(ownsProfileEdit))
+                for (var i = edit.Span.Start; i < edit.Span.Start + edit.Span.Length; i++)
+                    if (text[i] is not ('\r' or '\n')) text[i] = ' ';
+            profileSource = new string(text);
+        }
         originalSource ??= source;
         IsExpanded = Source != originalSource;
         inputExpanded=source!=originalSource;
@@ -65,7 +81,9 @@ public sealed class FirmamentDomainBinding
     internal (Dictionary<string, (double X, double Y)> Points, Dictionary<string, Materializer.LineArcProfileCurve2D> Guides, IReadOnlyList<string> Diagnostics)
         InspectConstruction() => ProfileAuthoringParser.InspectConstruction(Source, values);
     public Materializer.ResolvedProfile2D? ResolveProfile(string name,out IReadOnlyList<string> diagnostics) =>
-        ProfileAuthoringParser.ResolveNamedProfileCore(Source,name,new(StringComparer.Ordinal),out diagnostics,values);
+        ProfileAuthoringParser.ResolveNamedProfileCore(profileSource,name,new(StringComparer.Ordinal),out diagnostics,values);
+    public ResolvedConceptPath2D? ResolvePath(string name, out IReadOnlyList<string> diagnostics) =>
+        ProfileAuthoringParser.ResolveConceptPathCore(profileSource, name, out diagnostics, values);
     public bool OwnsConstruction(DeclarationSyntax declaration) => ClosedBoundary2Authoring.IsBoundaryType(declaration.Type.Name.Text)
         || ProfileAuthoringParser.OwnsConstructionGuide(declaration.Type.Name.Text);
     public bool OwnsProfileData(DeclarationSyntax declaration) => ProfileAuthoringParser.OwnsDeclaration(declaration);

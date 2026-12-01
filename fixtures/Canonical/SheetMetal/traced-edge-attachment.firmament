@@ -1,0 +1,27 @@
+Profile deckBlank = Rect2 { center: [50mm, 30mm]; size: [100mm, 60mm] }
+Static inset: Length = 4mm
+
+Path serviceRecess {
+    start: Point2(0mm, 0mm)
+    Line leadIn { to: Point2(5mm, inset) }
+    Line land { to: Point2(35mm, inset) }
+    Line leadOut { to: Point2(40mm, 0mm) }
+}
+
+Concept Struct layout {
+    CornerProfile wall.OuterEnd { Chamfer endCut { setback: 4mm } }
+}
+
+SheetMetal ServicePanel {
+    thickness: 1mm
+    Base deck { profile: deckBlank }
+    Flange wall { from: deck.Front; length: 20mm; angle: 90deg; insideRadius: 2mm }
+    EdgeProfile wall.Outer {
+        Replace recess {
+            anchor: CenteredAt(50mm)
+            trace: serviceRecess
+            expose: [lipSeat: land]
+        }
+    }
+    Flange lip { from: wall.lipSeat; length: 12mm; angle: 45deg; insideRadius: 2mm }
+}

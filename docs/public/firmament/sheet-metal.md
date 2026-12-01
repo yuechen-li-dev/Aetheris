@@ -101,6 +101,36 @@ ProfileDelta fields use the same AST consumption and dimensional binding.
 Prefer `anchor: FromStart(0mm)` / `FromEnd(...)` / `CenteredAt(...)`; the historic
 `Anchor: FromStart 0mm` spelling remains a local compatibility production.
 
+### Trace a flange edge and attach another bend
+
+A named open `Path` can replace a bounded span of a flange's free edge.
+In the [service panel](../../../fixtures/Canonical/SheetMetal/traced-edge-attachment.firmament),
+the path cuts an inset into the wall and supplies the straight land for the
+next flange.
+
+```firmament
+EdgeProfile wall.Outer {
+    Replace recess {
+        anchor: CenteredAt(50mm)
+        trace: serviceRecess
+        expose: [lipSeat: land]
+    }
+}
+Flange lip { from: wall.lipSeat; length: 12mm; angle: 45deg; insideRadius: 2mm }
+```
+
+The trace uses carrier-local coordinates. U advances from the carrier's start
+toward its end. Positive V is inset into the flange and negative V extends out
+from it. Both endpoints must return to V = 0. `anchor` places the trace's U span
+with `FromStart`, `FromEnd`, or `CenteredAt`. The path may use lines and circular
+arcs. Backtracking, overlap with other edge edits or corner consumption, and
+crossing the bend root reject.
+
+`expose: [land]` publishes a span under its own name. `expose: [lipSeat: land]`
+publishes the same span as `wall.lipSeat`, while retaining the traced span's
+identity. Exposed spans must be straight, parallel to the carrier, and positively
+inset. The formed and flat contours derive from the same trace.
+
 ### Coordinates and capability admission
 
 A Base currently admits one axis-aligned rectangular Profile in local XY. Its

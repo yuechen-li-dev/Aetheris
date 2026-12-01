@@ -32,7 +32,8 @@ public sealed record SheetMetalSemanticLayout(
     IReadOnlyList<SheetMetalSemanticSteppedNotch>? SteppedNotches = null,
     IReadOnlyList<SheetMetalSemanticCornerProfile>? Corners = null,
     IReadOnlyList<SheetMetalSemanticAttachmentPath>? AttachmentPaths = null,
-    IReadOnlyList<SheetMetalSemanticProfileDelta>? ProfileDeltas = null)
+    IReadOnlyList<SheetMetalSemanticProfileDelta>? ProfileDeltas = null,
+    IReadOnlyList<SheetMetalTracedEdge>? TracedEdges = null)
 {
     public static SheetMetalSemanticLayout Empty { get; } = new([],[],[],[],[]);
 }
@@ -50,7 +51,7 @@ internal sealed record SheetMetalSemanticLayoutParseResult(
 internal static class SheetMetalSemanticLayoutParser
 {
     internal static bool OwnsDeclaration(string type) => type is "AttachmentPath" or "Datum" or "Tab" or "SteppedNotch"
-        or "CornerProfile" or "Pattern" or "Require" or "ProfileDelta";
+        or "CornerProfile" or "Pattern" or "Require" or "ProfileDelta" or "EdgeProfile";
     private const RegexOptions Rx=RegexOptions.IgnoreCase|RegexOptions.CultureInvariant|RegexOptions.Singleline;
     private sealed record Block(DeclarationSyntax Syntax, FirmamentSyntaxFields Fields, string? Struct)
     {
@@ -61,7 +62,7 @@ internal static class SheetMetalSemanticLayoutParser
 
     internal static SheetMetalSemanticLayoutParseResult Parse(
         AuthoredSheetBaseSpec baseSpec,IReadOnlyList<AuthoredSheetFlangeSpec> flanges,
-        IReadOnlyList<AuthoredSheetCutSpec> authoredCuts, FirmamentDomainBinding binding)
+        IReadOnlyList<AuthoredSheetCutSpec> authoredCuts, FirmamentDomainBinding binding, IReadOnlyList<SheetMetalTracedEdge> traces)
     {
         var diagnostics=new List<SheetMetalDiagnostic>();
         var errors = new List<string>();
@@ -69,13 +70,13 @@ internal static class SheetMetalSemanticLayoutParser
         var scopes = binding.Document.Statements.OfType<DeclarationSyntax>()
             .Where(d => d.Type.Name.Text == "SheetMetal" || d.Type.Name.Text == "Struct" && d.Modifiers.Any(m=>m.Name.Text=="Concept")).ToArray();
         var structNames=scopes.Where(d=>d.Type.Name.Text=="Struct").Select(d=>d.Name!.Text).Order(StringComparer.Ordinal).ToArray();
-        var materialScopes = scopes.Where(d=>d.Type.Name.Text=="Struct" && d.Body?.Statements.OfType<DeclarationSyntax>().Any(c=>c.Type.Name.Text is "Pattern" or "Tab" or "SteppedNotch" or "CornerProfile" or "ProfileDelta") == true).ToArray();
+        var materialScopes = scopes.Where(d=>d.Type.Name.Text=="Struct" && d.Body?.Statements.OfType<DeclarationSyntax>().Any(c=>c.Type.Name.Text is "Pattern" or "Tab" or "SteppedNotch" or "CornerProfile" or "ProfileDelta" or "EdgeProfile") == true).ToArray();
         var root = scopes.Single(d=>d.Type.Name.Text=="SheetMetal" && !d.Modifiers.Any(m=>m.Name.Text=="Extend"));
         // Historical module-level semantic operations have one unambiguous sheet
         // owner. Keep that compatibility without scanning unrelated nested scopes.
         var module=root with { Type=root.Type with { Name=root.Type.Name with { Text="module" } },
             Body=root.Body! with { Statements=binding.Document.Statements.OfType<DeclarationSyntax>()
-                .Where(d=>OwnsDeclaration(d.Type.Name.Text) && d.Type.Name.Text!="ProfileDelta" && !(d.Type.Name.Text=="Require" && d.Body is null)).Cast<StatementSyntax>().ToArray() } };
+                .Where(d=>OwnsDeclaration(d.Type.Name.Text) && d.Type.Name.Text is not ("ProfileDelta" or "EdgeProfile") && !(d.Type.Name.Text=="Require" && d.Body is null)).Cast<StatementSyntax>().ToArray() } };
         scopes=[..scopes,module];
         if (materialScopes.Length>1)
             return Fail("sheetmetal-layout-owner-ambiguous", "Multiple Concept Structs contain material operations. Move material operations into the owning SheetMetal body and keep reusable layout data in Concept Structs; implicit ownership of multiple legacy effect bundles is not admitted.");
@@ -91,7 +92,7 @@ internal static class SheetMetalSemanticLayoutParser
                     s is not DeclarationSyntax d || !OwnsDeclaration(d.Type.Name.Text) && !binding.OwnsData(d) && !binding.OwnsProfileData(d)).ToArray() } },errors,bind:binding.Nominal);
                 fields.Complete();
             }
-            foreach (var child in children.Where(d=>OwnsDeclaration(d.Type.Name.Text) && d.Type.Name.Text!="ProfileDelta"))
+            foreach (var child in children.Where(d=>OwnsDeclaration(d.Type.Name.Text) && d.Type.Name.Text is not ("ProfileDelta" or "EdgeProfile")))
             {
                 if(child.Type.Arguments.Count>0 || child.Modifiers.Count>0)
                     return Fail("sheetmetal-semantic-header-invalid",$"{child.Type.Name.Text} does not admit generic arguments or declaration modifiers.");
@@ -192,6 +193,8 @@ internal static class SheetMetalSemanticLayoutParser
             var attachment=attachmentPaths.SingleOrDefault(x=>x.Path.Equals($"{flange.ParentRegion}.{flange.EdgeName}",StringComparison.OrdinalIgnoreCase));
             if(attachment is not null)regionSizes[flange.Name]=(attachment.Span,flange.Length);
         }
+        if (traces.Count > 0 && PlaceTracedEdges(baseSpec, flanges, traces, attachmentPaths, regionSizes) is { } traceError)
+            return Fail("sheetmetal-edge-trace-invalid", traceError);
 
         var pendingDatums = blocks.Where(b=>b.Syntax.Type.Name.Text=="Datum").ToList();
         if (pendingDatums.Select(Path).Distinct(StringComparer.Ordinal).Count()!=pendingDatums.Count)
@@ -346,11 +349,74 @@ internal static class SheetMetalSemanticLayoutParser
 
         foreach (var block in blocks) block.Fields.Complete();
         if (errors.Count>0) return SyntaxFailure();
-        return new(true,new(structNames,datums.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),tabs.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),patterns.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),constraints.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),steppedNotches.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),corners.OrderBy(x=>x.CornerPath,StringComparer.Ordinal).ToArray(),attachmentPaths.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),profileDeltas.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray()),generated,diagnostics);
+        return new(true,new(structNames,datums.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),tabs.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),patterns.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),constraints.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),steppedNotches.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),corners.OrderBy(x=>x.CornerPath,StringComparer.Ordinal).ToArray(),attachmentPaths.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),profileDeltas.OrderBy(x=>x.Path,StringComparer.Ordinal).ToArray(),traces.Count == 0 ? null : traces),generated,diagnostics);
 
         SheetMetalSemanticLayoutParseResult Fail(string code,string message)=>new(false,SheetMetalSemanticLayout.Empty,[],[SheetMetalSyntaxDiagnostics.At(binding,code,message,root.Span)]);
         SheetMetalSemanticLayoutParseResult SyntaxFailure()=>new(false,SheetMetalSemanticLayout.Empty,[],SheetMetalSyntaxDiagnostics.Codes(errors,binding));
         SheetMetalSemanticLayoutParseResult BindingFailure()=>new(false,SheetMetalSemanticLayout.Empty,[],SheetMetalSyntaxDiagnostics.Binding(binding));
+    }
+
+    private static string? PlaceTracedEdges(AuthoredSheetBaseSpec baseSpec, IReadOnlyList<AuthoredSheetFlangeSpec> flanges,
+        IReadOnlyList<SheetMetalTracedEdge> traces, List<SheetMetalSemanticAttachmentPath> attachments,
+        Dictionary<string, (double Width, double Height)> regionSizes)
+    {
+        const double tolerance = 1e-8;
+        var groups = traces.ToLookup(trace => trace.Region, StringComparer.OrdinalIgnoreCase);
+        foreach (var group in groups)
+        {
+            if (!flanges.Any(flange => flange.Name.Equals(group.Key, StringComparison.OrdinalIgnoreCase)))
+                return $"EdgeProfile '{group.Key}.Outer' requires an authored flange.";
+            if (group.Select(trace => trace.Program.Name).Distinct(StringComparer.Ordinal).Count() != group.Count())
+                return $"EdgeProfile '{group.Key}.Outer' has duplicate replacement names.";
+        }
+        var ready = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { baseSpec.Name };
+        var pending = flanges.ToList();
+        while (pending.Count > 0)
+        {
+            var before = pending.Count;
+            foreach (var flange in pending.ToArray())
+            {
+                if (!ready.Contains(flange.ParentRegion)) continue;
+                var from = $"{flange.ParentRegion}.{flange.EdgeName}";
+                var attachment = attachments.FirstOrDefault(path => path.Path.Equals(from, StringComparison.OrdinalIgnoreCase));
+                var fromBase = flange.ParentRegion.Equals(baseSpec.Name, StringComparison.OrdinalIgnoreCase);
+                if (attachment is null && !fromBase && !flange.EdgeName.Equals("Outer", StringComparison.OrdinalIgnoreCase)) continue;
+                var width = flange.SpanLength ?? attachment?.Span ?? (fromBase
+                    ? flange.EdgeName is "Front" or "Rear" ? baseSpec.Width : baseSpec.Depth
+                    : regionSizes[flange.ParentRegion].Width);
+                foreach (var trace in groups[flange.Name])
+                {
+                    var program = trace.Program;
+                    var start = program.Anchor.Kind switch
+                    {
+                        SemanticEdgeAnchorKind.FromStart => program.Anchor.Offset,
+                        SemanticEdgeAnchorKind.FromEnd => width - program.Anchor.Offset - program.Width,
+                        _ => program.Anchor.Offset - program.Width / 2d,
+                    };
+                    if (start < -tolerance || start + program.Width > width + tolerance)
+                        return $"Trace '{program.StableId}' exceeds the flange's outer edge.";
+                    if (trace.MaximumInset >= flange.Length - tolerance)
+                        return $"Trace '{program.StableId}' reaches or crosses the flange's bend root.";
+                    foreach (var exposure in trace.Exposures)
+                    {
+                        var path = $"{flange.Name}.{exposure.Path}";
+                        if (attachments.Any(existing => existing.Path.Equals(path, StringComparison.OrdinalIgnoreCase)) ||
+                            SheetMetalConceptPaths.AvailableMembers("SheetFlange").Contains(exposure.Path, StringComparer.OrdinalIgnoreCase) ||
+                            exposure.Path.Equals("Top", StringComparison.OrdinalIgnoreCase))
+                            return $"Attachment path '{path}' is already declared.";
+                        var center = start + (exposure.StartU + exposure.EndU) / 2d;
+                        attachments.Add(new(path, flange.Name, "Outer", exposure.Offset, exposure.EndU - exposure.StartU,
+                            center - width / 2d, false, program.StableId, exposure.MemberPath));
+                    }
+                }
+                regionSizes[flange.Name] = (width, flange.Length);
+                ready.Add(flange.Name);
+                pending.Remove(flange);
+            }
+            if (pending.Count == before)
+                return $"Could not resolve the parent flange or attachment span for '{pending[0].Name}'.";
+        }
+        return null;
     }
 
     private static Dictionary<string,(double Width,double Height)> RegionSizes(AuthoredSheetBaseSpec baseSpec,IReadOnlyList<AuthoredSheetFlangeSpec> flanges)

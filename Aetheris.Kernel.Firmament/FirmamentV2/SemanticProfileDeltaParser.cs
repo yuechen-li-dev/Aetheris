@@ -33,7 +33,7 @@ public static class SemanticProfileDeltaParser
             { diagnostics.Add("semantic-profile-delta-header-invalid: requires a concrete named ProfileDelta body");continue; }
             var id=block.Name?.Text ?? "<unnamed>";var fields = Fields(block, diagnostics, bind);var on=fields.Reference("On");
             var anchorText=fields.Take("Anchor");var sideText=fields.Reference("Side");
-            if(on is null||anchorText is null||!TryAnchor(anchorText,out var anchor)||sideText is not ("Inward" or "Outward"))
+            if(on is null||!TryParseAnchor(anchorText,out var anchor)||sideText is not ("Inward" or "Outward"))
             {diagnostics.Add($"semantic-profile-delta-header-invalid:{id}:requires On, Anchor, and Side");continue;}
             var side=sideText=="Outward"?1:-1;
             var levels=new List<SemanticProfileDeltaLevelIr>();
@@ -98,7 +98,7 @@ public static class SemanticProfileDeltaParser
         if(FirmamentSyntaxValues.TryMeasure(expression,"mm",out value))return true;
         fields.Invalid(name);return false;
     }
-    private static bool TryAnchor(ExpressionSyntax expression,out SemanticEdgeAnchorIr anchor)
+    public static bool TryParseAnchor(ExpressionSyntax? expression,out SemanticEdgeAnchorIr anchor)
     {
         anchor=new(SemanticEdgeAnchorKind.FromStart,0);
         if (expression is not CallSyntax { Target: ReferenceSyntax kind, Arguments.Count: 1 } call

@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Firmament.Materializer;
 using Xunit;
 
 namespace Aetheris.SheetMetal.Tests;
@@ -20,6 +21,11 @@ public sealed class SheetMetalManufacturingReleaseTests
         Assert.Equal(15, result.Part.Regions.Count);
         Assert.Equal(7, result.Part.Bends.Count);
         Assert.Equal(17, result.Part.Features.Count);
+        var serviceSeat = Assert.Single(result.Part.AttachmentPaths!, path => path.StableId == "RightWall.ServiceFlangeAttachment");
+        Assert.Equal(3d, serviceSeat.Inset, 8);
+        Assert.Equal(125d, (serviceSeat.End - serviceSeat.Start).Length, 8);
+        Assert.Contains(result.Spec.SemanticLayout.TracedEdges!, trace => trace.Program.StableId == "AngledServiceFlange.ServiceConnectorProfile"
+            && trace.Program.Segments.Count(segment => segment.Geometry is LineArcCircularArc2D) == 2);
         Assert.Equal(3, result.Spec.Manufacturing.Datums.Count);
         Assert.Equal(13, result.Spec.Manufacturing.Dimensions.Count);
         Assert.Equal(5, result.Spec.Manufacturing.GeometricTolerances.Count);

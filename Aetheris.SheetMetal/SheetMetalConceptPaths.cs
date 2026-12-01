@@ -59,6 +59,18 @@ public static class SheetMetalConceptPaths
             foreach(var level in delta.Program.Levels)Add($"{delta.Path}.{level.Name}","SemanticProfileLevel",level.StableId,delta.Region,$"flat-{delta.Region}","named local profile offset","ProfileLandmark","StableSemanticIdentity");
             foreach(var member in delta.Program.Members)Add($"{delta.Path}.{member.Name}","SemanticProfileDeltaMember",member.StableId,delta.Region,$"flat-{delta.Region}","exact descendant of semantic profile delta","ManufacturingContour","StableSemanticIdentity");
         }
+        foreach (var trace in spec.SemanticLayout.TracedEdges ?? [])
+        {
+            var program = trace.Program;
+            Add(program.StableId, "SheetEdgeTrace", program.StableId, trace.Region, $"flat-{trace.Region}",
+                "traced replacement of a bounded flange edge", "EdgeFeature", "ManufacturingContour", "StableSemanticIdentity");
+            foreach (var segment in program.Segments)
+            {
+                var path = $"{program.StableId}.{segment.Name}";
+                Add(path, "SheetEdgeTraceSpan", path, trace.Region, $"flat-{trace.Region}",
+                    segment.StableId, "ManufacturingContour", "StableSemanticIdentity");
+            }
+        }
         foreach(var tab in spec.SemanticLayout.Tabs)
             Add(tab.Path,"SheetTab",tab.Path,tab.Region,$"flat-{tab.Region}","exact outer-edge contour extension","EdgeFeature","ManufacturingContour","StableSemanticIdentity");
         foreach(var notch in spec.SemanticLayout.SteppedNotches??[])

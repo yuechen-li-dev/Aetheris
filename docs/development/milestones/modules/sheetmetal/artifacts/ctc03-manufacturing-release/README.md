@@ -37,6 +37,8 @@ See [engineering-interpretation.md](engineering-interpretation.md) for feature p
 
 The retained base origin is explicitly provenance/comparison state, not controlled PMI. Tangency coordinates, flat extents, and BRep placement coordinates are derived and deliberately absent from the manufacturing contract.
 
+The vent capsule uses a 20 mm diameter and a 90 mm straight run, for 110 mm overall. The existing 90 mm PMI callout is retained by the authoring refactor.
+
 ## Datum and GD&T rationale
 
 Datum A is the broad `MainDeck` support plane. Datum B is the formed `FrontWall`, establishing the longitudinal end orientation. Datum C is the formed `LeftWall`, establishing transverse orientation. This single A|B|C frame is enough to locate the installation interfaces.

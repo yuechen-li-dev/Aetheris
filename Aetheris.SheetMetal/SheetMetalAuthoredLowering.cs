@@ -53,7 +53,8 @@ internal static class AuthoredSheetMetalCompiler
     {
         var parseStarted=Stopwatch.GetTimestamp();
         var diagnostics = new List<SheetMetalDiagnostic>();
-        var binding = new FirmamentDomainBinding(source,sourcePath,"SheetMetal",new HashSet<string>(StringComparer.Ordinal) { "Hole","Cut" },originalSource);
+        var binding = new FirmamentDomainBinding(source,sourcePath,"SheetMetal",new HashSet<string>(StringComparer.Ordinal) { "Hole","Cut" },
+            originalSource, ownsProfileEdit: d => d.Type.Name.Text is "CornerProfile" or "EdgeProfile" or "ProfileDelta");
         if(binding.Diagnostics.Any(d=>d.Severity is "error" or "fatal"))return new(false,null,null,null,SheetMetalSyntaxDiagnostics.Binding(binding));
         source=binding.Source;
         var unresolvedDirective=binding.Document.Statements.OfType<DirectiveSyntax>().FirstOrDefault(d=>d.Kind!=DirectiveKind.Schema);
@@ -134,6 +135,13 @@ internal static class AuthoredSheetMetalCompiler
             .Select(b=>(Block:b,On:b.Fields.Reference("On")?.Split('.')))
             .Where(x=>x.On is { Length:2 }).Select(x=>$"{x.On![0]}.{x.Block.Name}").ToHashSet(StringComparer.Ordinal);
         var deltaDeclarations=SemanticProfileDeltaParser.ParseDeclarations(DeltaDeclarations(binding.Document),binding.Nominal);
+        var traceErrors = new List<string>();
+        var traces = SheetMetalEdgeTraceParser.Parse(binding, traceErrors);
+        if (traceErrors.Count > 0)
+            return Fail(string.Join("\n", traceErrors), "sheetmetal-edge-trace-invalid");
+        foreach (var trace in traces)
+            foreach (var exposure in trace.Exposures)
+                declaredAttachmentPaths.Add($"{trace.Region}.{exposure.Path}");
         foreach(var delta in deltaDeclarations.Deltas)
         {
             var region=delta.OwnerPath.Split('.')[0];
@@ -238,7 +246,7 @@ internal static class AuthoredSheetMetalCompiler
         if (syntaxErrors.Count > 0) return new(false,null,null,null,SheetMetalSyntaxDiagnostics.Codes(syntaxErrors,binding));
 
         var semanticStarted=Stopwatch.GetTimestamp();
-        var semanticLayout=SheetMetalSemanticLayoutParser.Parse(baseSpec,flanges,cuts,binding);
+        var semanticLayout=SheetMetalSemanticLayoutParser.Parse(baseSpec,flanges,cuts,binding,traces);
         var semanticMs=Stopwatch.GetElapsedTime(semanticStarted).TotalMilliseconds;
         if(!semanticLayout.IsSuccess)return new(false,null,null,null,semanticLayout.Diagnostics);
         var manufacturing = SheetMetalManufacturingParser.Parse(binding, documentName, baseSpec, flanges, semanticLayout.Layout, cuts.Concat(semanticLayout.GeneratedCuts).ToArray(), selectedRelease);
@@ -493,7 +501,9 @@ internal static class AuthoredSheetMetalLowering
                         new(SemanticEdgeAnchorKind.CenteredAt,ownerLength-tab.Center),tab.Width,tab.Extension,-1,"SheetMetalSemanticLayout"))
                     .Concat(steppedNotches.Select(notch=>(SemanticEdgeFragmentIr)new SemanticEdgeSteppedNotchIr(notch.Path.Split('.').Last(),notch.Path,
                         new(SemanticEdgeAnchorKind.CenteredAt,ownerLength-notch.Center),notch.Width,notch.Depth,notch.ShoulderDepth,notch.OuterChamfer,notch.InnerChamfer,-notch.Side,"SheetMetalSemanticLayout")))
-                    .Concat(profileDeltas.Select(delta=>(SemanticEdgeFragmentIr)ReverseDelta(delta.Program,ownerLength))).ToArray(),
+                    .Concat(profileDeltas.Select(delta=>(SemanticEdgeFragmentIr)ReverseDelta(delta.Program,ownerLength)))
+                    .Concat((spec.SemanticLayout.TracedEdges ?? []).Where(trace => trace.Region.Equals(flange.Name, StringComparison.OrdinalIgnoreCase))
+                        .Select(trace => trace.ForOuterTraversal(ownerLength))).ToArray(),
                     "SheetRegionLocal[u=OuterB->OuterA,v=material-left]","Sheet Metal semantic edge attachment");
                 SemanticEdgeProfileResolution Edge(string edgeName,SemanticProfilePoint start,SemanticProfilePoint end,IReadOnlyList<SemanticEdgeFragmentIr> fragments,ResolvedSemanticCornerProfileIr? startCorner,ResolvedSemanticCornerProfileIr? endCorner)
                     =>SemanticEdgeProfileResolver.Resolve(new($"{flange.Name}.{edgeName}",$"{flange.Name}.{edgeName}",start,end,fragments,$"{flange.Name}.{edgeName}[u,v]","Sheet Metal profile edge"),

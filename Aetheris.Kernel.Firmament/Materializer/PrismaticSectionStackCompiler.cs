@@ -374,10 +374,16 @@ public static class PrismaticSectionStackEmitter
         var surfaceId = 1;
         foreach (var role in capLoopRoles) bindings.AddFaceBoundaryRoleBinding(role);
         foreach (var cap in capFaces) { geometry.AddSurface(new SurfaceGeometryId(surfaceId), SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld((0d, 0d), cap.Z), cap.Up ? frame.AxisZ : Direction3D.Create(-frame.AxisZ.ToVector()), frame.AxisX))); bindings.AddFaceBinding(new FaceGeometryBinding(cap.Face, new SurfaceGeometryId(surfaceId++))); }
-        foreach (var side in sideFaces) { var face = faces[capFaces.Count + sideFaces.IndexOf(side)]; geometry.AddSurface(new SurfaceGeometryId(surfaceId), Transform(side.Surface, frame)); bindings.AddFaceBinding(new FaceGeometryBinding(face, new SurfaceGeometryId(surfaceId++), side.SameSense)); }
+        for (var i = 0; i < sideFaces.Count; i++)
+        {
+            var side = sideFaces[i];
+            var id = new SurfaceGeometryId(surfaceId++);
+            geometry.AddSurface(id, Transform(side.Surface, frame));
+            bindings.AddFaceBinding(new FaceGeometryBinding(faces[capFaces.Count + i], id, side.SameSense));
+        }
         foreach (var incidence in builder.Model.Coedges.GroupBy(x => x.EdgeId).Where(x => x.Count() != 2))
         {
-            var edge = builder.Model.Edges.Single(x => x.Id == incidence.Key);
+            var edge = builder.Model.GetEdge(incidence.Key);
             var a = points[edge.StartVertexId]; var b = points[edge.EndVertexId];
             if (drafted) d.Add("compose-draft-coincident-walls: a drafted wall's edge is not shared by exactly two faces; two operations' walls or a feature and a cap coincide where they do not at their other end. Move the features apart.");
             d.Add($"compose-rejected:non-manifold-edge-use:edge={incidence.Key.Value}:uses={incidence.Count()}:curve={curves[incidence.Key].Kind}:from=({a.X:R},{a.Y:R},{a.Z:R}):to=({b.X:R},{b.Y:R},{b.Z:R})");
@@ -385,8 +391,8 @@ public static class PrismaticSectionStackEmitter
         // Sections may have many material islands; only the completed shell must
         // be connected. Shared topological edges link faces through slab floors.
         var edgeFaces = builder.Model.Faces.SelectMany(face => face.LoopIds.SelectMany(loopId =>
-            builder.Model.Loops.Single(loop => loop.Id == loopId).CoedgeIds.Select(coedgeId =>
-                (Edge: builder.Model.Coedges.Single(coedge => coedge.Id == coedgeId).EdgeId, Face: face.Id))))
+            builder.Model.GetLoop(loopId).CoedgeIds.Select(coedgeId =>
+                (Edge: builder.Model.GetCoedge(coedgeId).EdgeId, Face: face.Id))))
             .GroupBy(x => x.Edge).ToDictionary(x => x.Key, x => x.Select(y => y.Face).Distinct().ToArray());
         var neighbours = faces.ToDictionary(face => face, _ => new HashSet<FaceId>());
         foreach (var incident in edgeFaces.Values)
@@ -408,6 +414,18 @@ public static class PrismaticSectionStackEmitter
             d.Add($"compose-rejected:disconnected-3d-solid:components={components}");
             return new(null, d.Distinct().ToArray());
         }
+        // A matching loop must use the boundary's first edge. Index incidences once, preserving
+        // exact set matching and the ambiguity check for loops with the same boundary.
+        ILookup<EdgeId, (LoopId Loop, HashSet<EdgeId> Edges)>? loopsByEdge = null;
+        LoopId? LoopFor(IReadOnlyList<EdgeId> boundary)
+        {
+            loopsByEdge ??= builder.Model.Loops
+                .Select(loop => (Loop: loop.Id, Edges: loop.CoedgeIds.Select(id => builder.Model.GetCoedge(id).EdgeId).ToHashSet()))
+                .SelectMany(loop => loop.Edges.Select(edge => (Edge: edge, Loop: loop)))
+                .ToLookup(item => item.Edge, item => item.Loop);
+            return loopsByEdge[boundary[0]].Where(loop => loop.Edges.SetEquals(boundary))
+                .Select(loop => (LoopId?)loop.Loop).SingleOrDefault();
+        }
         var descendants = new List<SemanticTopologyDescendant>();
         void AddFeatureDescendant(SemanticTopologyDescendant descendant)
         {
@@ -423,15 +441,16 @@ public static class PrismaticSectionStackEmitter
             }
             descendants.Add(descendant);
         }
+        var sidesBySource = sideFaces.ToLookup(side => side.Source, StringComparer.Ordinal);
         var topLevels = stack.Feature.Operations.GroupBy(x => x.ProfileReference, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Max(y => y.To), StringComparer.Ordinal);
         var bottomLevels = stack.Feature.Operations.GroupBy(x => x.ProfileReference, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Min(y => y.From), StringComparer.Ordinal);
         for (var i = 0; i < sideFaces.Count; i++)
         {
-            var side = sideFaces[i]; var face = faces[capFaces.Count + i]; var loop = builder.Model.Loops.Single(x => x.Id == side.Loop);
+            var side = sideFaces[i]; var face = faces[capFaces.Count + i]; var loop = builder.Model.GetLoop(side.Loop);
             foreach (var coedgeId in loop.CoedgeIds)
             {
-                var coedge = builder.Model.Coedges.Single(x => x.Id == coedgeId);
-                var edge = builder.Model.Edges.Single(x => x.Id == coedge.EdgeId);
+                var coedge = builder.Model.GetCoedge(coedgeId);
+                var edge = builder.Model.GetEdge(coedge.EdgeId);
                 // Horizontal uses are cap/boundary descendants; vertical uses are side descendants.
                 var horizontal = points[edge.StartVertexId].Z == points[edge.EndVertexId].Z;
                 if (!horizontal) continue;
@@ -440,7 +459,7 @@ public static class PrismaticSectionStackEmitter
                 if (Math.Abs(z - side.To) <= Tol && topLevels.TryGetValue(profile, out var topLevel) && Math.Abs(z - topLevel) <= Tol) descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:edge:{edge.Id.Value}:top", "Edge", SemanticTopologyRole.TopBoundary, side.Source, Edge: edge.Id, ParentStableId: side.Construction));
                 if (Math.Abs(z - side.From) <= Tol && bottomLevels.TryGetValue(profile, out var bottomLevel) && Math.Abs(z - bottomLevel) <= Tol) descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:edge:{edge.Id.Value}:bottom", "Edge", SemanticTopologyRole.BottomBoundary, side.Source, Edge: edge.Id, ParentStableId: side.Construction));
             }
-            var selector = sideFaces.Count(s => s.Source == side.Source) == 1 && geometry.Surfaces.Any(s => s.Key == bindings.FaceBindings.Single(b => b.FaceId == face).SurfaceGeometryId && s.Value.Plane is not null)
+            var selector = sidesBySource[side.Source].Count() == 1 && geometry.GetSurface(bindings.GetFaceBinding(face).SurfaceGeometryId).Plane is not null
                 ? $"face({stack.Feature.Name}.Side({System.Text.Json.JsonSerializer.Serialize(side.Source, FirmamentJsonContext.Default.String)}))" : null;
             descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:face:{face.Value}", "Face", SemanticTopologyRole.ExtrusionSideFace, side.Source, Face: face, ParentStableId: side.Construction,
                 FirmamentSelector: selector, Addressability: selector is null ? SemanticTopologyAddressability.RuntimeOnly : SemanticTopologyAddressability.DerivedStable));
@@ -471,9 +490,9 @@ public static class PrismaticSectionStackEmitter
             var holeSides = sideFaces.Select((side, index) => (Side: side, Face: faces[capFaces.Count + index]))
                 .Where(x => x.Side.Source.StartsWith(profilePrefix, StringComparison.Ordinal)).ToArray();
             if (holeSides.Length == 0) return new(null, d.Append($"ComposeHoleSemanticSourceMissing:{hole.Name}:requested-shaft-has-no-materialized-wall").ToArray());
-            var horizontalEdges = holeSides.SelectMany(x => builder.Model.Loops.Single(loop => loop.Id == x.Side.Loop).CoedgeIds)
-                .Select(id => builder.Model.Coedges.Single(coedge => coedge.Id == id).EdgeId).Distinct()
-                .Select(id => (Edge: id, Topology: builder.Model.Edges.Single(edge => edge.Id == id)))
+            var horizontalEdges = holeSides.SelectMany(x => builder.Model.GetLoop(x.Side.Loop).CoedgeIds)
+                .Select(id => builder.Model.GetCoedge(id).EdgeId).Distinct()
+                .Select(id => (Edge: id, Topology: builder.Model.GetEdge(id)))
                 .Where(x => Math.Abs(points[x.Topology.StartVertexId].Z - points[x.Topology.EndVertexId].Z) <= Tol)
                 .Select(x => (x.Edge, Z: points[x.Topology.StartVertexId].Z)).ToArray();
             var entryZ = horizontalEdges.Max(x => x.Z);
@@ -489,12 +508,6 @@ public static class PrismaticSectionStackEmitter
                 AddFeatureDescendant(new($"material:{hole.StableId}:wall:{side.Face.Value}", "Face", cone ? SemanticTopologyRole.HoleCountersinkWallFace : SemanticTopologyRole.HoleWallFace,
                     hole.StableId, Face: side.Face, ParentStableId: hole.StableId, GeometryPreview: cone ? "conical-entry" : $"diameter={hole.Diameter:R}"));
             }
-            LoopId? LoopFor(IReadOnlyList<EdgeId> boundary)
-            {
-                var expected = boundary.ToHashSet();
-                return builder.Model.Loops.Select(loop => (loop.Id, Edges: loop.CoedgeIds.Select(id => builder.Model.Coedges.Single(x => x.Id == id).EdgeId).ToHashSet()))
-                    .Where(x => x.Edges.SetEquals(expected)).Select(x => (LoopId?)x.Id).SingleOrDefault();
-            }
             if (entryEdges.Length > 0 && LoopFor(entryEdges) is { } entryLoop) AddFeatureDescendant(new($"material:{hole.StableId}:entry-loop", "Loop", SemanticTopologyRole.HoleEntryLoop, hole.StableId, Loop: entryLoop, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.Diameter:R}"));
             if (exitEdges.Length > 0 && LoopFor(exitEdges) is { } exitLoop) AddFeatureDescendant(new($"material:{hole.StableId}:exit-loop", "Loop", SemanticTopologyRole.HoleExitLoop, hole.StableId, Loop: exitLoop, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.Diameter:R}"));
         }
@@ -508,22 +521,20 @@ public static class PrismaticSectionStackEmitter
                 .Where(item => item.Side.Source.StartsWith(shaftPrefix, StringComparison.Ordinal)).ToArray();
             if (boreSides.Length == 0 || shaftSides.Length == 0)
                 return new(null, d.Append($"ComposeCounterboreSemanticSourceMissing:{hole.Name}:both-recess-and-shaft-walls-are-required").ToArray());
-            var boreEdges = boreSides.SelectMany(item => builder.Model.Loops.Single(loop => loop.Id == item.Side.Loop).CoedgeIds)
-                .Select(id => builder.Model.Coedges.Single(coedge => coedge.Id == id).EdgeId).Distinct()
-                .Select(id => (Edge: id, Topology: builder.Model.Edges.Single(edge => edge.Id == id)))
+            var boreEdges = boreSides.SelectMany(item => builder.Model.GetLoop(item.Side.Loop).CoedgeIds)
+                .Select(id => builder.Model.GetCoedge(id).EdgeId).Distinct()
+                .Select(id => (Edge: id, Topology: builder.Model.GetEdge(id)))
                 .Where(item => Math.Abs(points[item.Topology.StartVertexId].Z - points[item.Topology.EndVertexId].Z) <= Tol)
                 .Select(item => (item.Edge, points[item.Topology.StartVertexId].Z)).ToArray();
-            var shaftEdges = shaftSides.SelectMany(item => builder.Model.Loops.Single(loop => loop.Id == item.Side.Loop).CoedgeIds)
-                .Select(id => builder.Model.Coedges.Single(coedge => coedge.Id == id).EdgeId).Distinct()
-                .Select(id => (Edge: id, Topology: builder.Model.Edges.Single(edge => edge.Id == id)))
+            var shaftEdges = shaftSides.SelectMany(item => builder.Model.GetLoop(item.Side.Loop).CoedgeIds)
+                .Select(id => builder.Model.GetCoedge(id).EdgeId).Distinct()
+                .Select(id => (Edge: id, Topology: builder.Model.GetEdge(id)))
                 .Where(item => Math.Abs(points[item.Topology.StartVertexId].Z - points[item.Topology.EndVertexId].Z) <= Tol)
                 .Select(item => (item.Edge, points[item.Topology.StartVertexId].Z)).ToArray();
             var mouthZ = boreEdges.Max(item => item.Z); var shoulderZ = boreEdges.Min(item => item.Z); var exitZ = shaftEdges.Min(item => item.Z);
             var mouthEdges = boreEdges.Where(item => Math.Abs(item.Z - mouthZ) <= Tol).Select(item => item.Edge).Distinct().OrderBy(id => id.Value).ToArray();
             var shoulderEdges = boreEdges.Where(item => Math.Abs(item.Z - shoulderZ) <= Tol).Select(item => item.Edge).Distinct().OrderBy(id => id.Value).ToArray();
             var exitEdges = shaftEdges.Where(item => Math.Abs(item.Z - exitZ) <= Tol).Select(item => item.Edge).Distinct().OrderBy(id => id.Value).ToArray();
-            LoopId? LoopFor(IReadOnlyList<EdgeId> boundary) => builder.Model.Loops.Select(loop => (loop.Id, Edges: loop.CoedgeIds.Select(id => builder.Model.Coedges.Single(x => x.Id == id).EdgeId).ToHashSet()))
-                .Where(item => item.Edges.SetEquals(boundary.ToHashSet())).Select(item => (LoopId?)item.Id).SingleOrDefault();
             foreach (var face in boreSides.Select(item => item.Face).Distinct().OrderBy(id => id.Value)) AddFeatureDescendant(new($"material:{hole.StableId}:counterbore-wall:{face.Value}", "Face", SemanticTopologyRole.HoleCounterboreWallFace, hole.StableId, Face: face, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.CounterboreDiameter:R}"));
             foreach (var face in shaftSides.Select(item => item.Face).Distinct().OrderBy(id => id.Value)) AddFeatureDescendant(new($"material:{hole.StableId}:shaft-wall:{face.Value}", "Face", SemanticTopologyRole.HoleCounterboreShaftWallFace, hole.StableId, Face: face, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.Diameter:R}"));
             if (mouthEdges.Length > 0 && LoopFor(mouthEdges) is { } mouthLoop) AddFeatureDescendant(new($"material:{hole.StableId}:mouth", "Loop", SemanticTopologyRole.HoleCounterboreMouthLoop, hole.StableId, Loop: mouthLoop, ParentStableId: hole.StableId));
@@ -536,9 +547,9 @@ public static class PrismaticSectionStackEmitter
             var slotSides = sideFaces.Select((side, index) => (Side: side, Face: faces[capFaces.Count + index]))
                 .Where(x => x.Side.Source.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
             if (slotSides.Length == 0) return new(null, d.Append($"SlotCorrespondenceMissing:{slot.Name}:requested-slot-has-no-materialized-wall").ToArray());
-            var horizontalEdges = slotSides.SelectMany(x => builder.Model.Loops.Single(loop => loop.Id == x.Side.Loop).CoedgeIds)
-                .Select(id => builder.Model.Coedges.Single(coedge => coedge.Id == id).EdgeId).Distinct()
-                .Select(id => (Edge: id, Topology: builder.Model.Edges.Single(edge => edge.Id == id)))
+            var horizontalEdges = slotSides.SelectMany(x => builder.Model.GetLoop(x.Side.Loop).CoedgeIds)
+                .Select(id => builder.Model.GetCoedge(id).EdgeId).Distinct()
+                .Select(id => (Edge: id, Topology: builder.Model.GetEdge(id)))
                 .Where(x => Math.Abs(points[x.Topology.StartVertexId].Z - points[x.Topology.EndVertexId].Z) <= Tol)
                 .Select(x => (x.Edge, Z: points[x.Topology.StartVertexId].Z)).ToArray();
             var entryZ=horizontalEdges.Max(x=>x.Z); var exitZ=horizontalEdges.Min(x=>x.Z);
@@ -552,7 +563,6 @@ public static class PrismaticSectionStackEmitter
                 AddFeatureDescendant(new($"material:{slot.StableId}:wall:{side.Face.Value}","Face",SemanticTopologyRole.SlotWallFace,slot.StableId,Face:side.Face,ParentStableId:slot.StableId,IsTopologyAlias:true));
                 AddFeatureDescendant(new($"material:{slot.StableId}:{role}:{side.Face.Value}","Face",role,slot.StableId,Face:side.Face,ParentStableId:slot.StableId));
             }
-            LoopId? LoopFor(IReadOnlyList<EdgeId> boundary) => builder.Model.Loops.Select(loop => (loop.Id, Edges: loop.CoedgeIds.Select(id => builder.Model.Coedges.Single(x => x.Id == id).EdgeId).ToHashSet())).Where(x => x.Edges.SetEquals(boundary.ToHashSet())).Select(x => (LoopId?)x.Id).SingleOrDefault();
             if (entryEdges.Length > 0 && LoopFor(entryEdges) is { } entryLoop) AddFeatureDescendant(new($"material:{slot.StableId}:entry-loop","Loop",SemanticTopologyRole.SlotEntryLoop,slot.StableId,Loop:entryLoop,ParentStableId:slot.StableId));
             if (exitEdges.Length > 0 && LoopFor(exitEdges) is { } exitLoop) AddFeatureDescendant(new($"material:{slot.StableId}:exit-loop","Loop",SemanticTopologyRole.SlotExitLoop,slot.StableId,Loop:exitLoop,ParentStableId:slot.StableId));
         }

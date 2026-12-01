@@ -66,32 +66,52 @@ internal static class JunctionFilletRoute
             if (mine.Length == 0) continue;
             if (mine.Length == owner.Body.Statements.Count) removals.Add(owner.Span); else removals.AddRange(mine.Select(m => m.Span));
         }
-        var stripped = removals.OrderByDescending(r => r.Start).Aggregate(source, (text, span) => text.Remove(span.Start, span.Length));
+        foreach (var finish in finishes)
+            if (!removals.Any(span => span.Start <= finish.Span.Start && span.Start + span.Length >= finish.Span.Start + finish.Span.Length))
+                errors.Add(($"{Code}-host-invalid: a junction fillet belongs inside the Modify block of a Compose body.", finish.Span));
+        // Preserve authored offsets for diagnostics and reports while eliding the junction syntax.
+        var stripped = source.ToCharArray();
+        foreach (var span in removals)
+            for (var i = span.Start; i < span.Start + span.Length; i++)
+                if (stripped[i] is not ('\r' or '\n')) stripped[i] = ' ';
         var host = declarations.FirstOrDefault(d => d.Type.Name.Text == "Modify" && d.Body?.Statements.Any(s => finishes.Contains(s)) == true)?.Name?.Text;
-        return new(stripped, found, errors, host);
+        return new(new string(stripped), found, errors, host);
     }
 
-    internal static KernelResult<FirmamentStepExportResult> Export(Request request, Func<string, KernelResult<FirmamentStepExportResult>> build, string? sourceDirectory)
+    internal sealed record BodyInput(
+        BrepBody Body, string FeatureId, BrepBody? NamedBody, SemanticTopologyCorrespondence? Correspondence,
+        Func<string, FirmamentStepExportResult> Complete);
+
+    internal static KernelResult<FirmamentStepExportResult> Export(Request request,
+        Func<string, (KernelResult<FirmamentStepExportResult> Export, FirmamentV2ParseResult Admission, bool Filleted)> build)
     {
         if (request.Errors.Count > 0)
             return KernelResult<FirmamentStepExportResult>.Failure(request.Errors.Select(e => Error(e.Message, e.Span)).ToArray());
-        var unfinished = build(request.Stripped);
-        if (!unfinished.IsSuccess) return unfinished;
+        var (unfinished, parsed, filleted) = build(request.Stripped);
+        if (!unfinished.IsSuccess || filleted) return unfinished;
+
+        // Older routes can retain topology that predates their last finish. Use their exported body.
+        var artifact = unfinished.Value;
+        var imported = Step242Importer.ImportBody(artifact.StepText);
+        var body = imported.IsSuccess ? imported.Value : artifact.RuntimeBody;
+        if (body is null) return Refuse(request.Finishes[0], "the body before filleting could not be read back: " + string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
+        var result = Apply(request, parsed, new(body, artifact.ExportedFeatureId, artifact.RuntimeBody,
+            artifact.RuntimeCorrespondence, step => artifact with { StepText = step }));
+        return result.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(result.Value, unfinished.Diagnostics) : result;
+    }
+
+    internal static KernelResult<FirmamentStepExportResult> Apply(Request request, FirmamentV2ParseResult parsed, BodyInput input)
+    {
+        var body = input.Body;
         // The Compose operations as the build bound them (the regex reader is the fallback for sources the V2 parser
         // does not bind).
-        var parsed = FirmamentV2Parser.Parse(request.Stripped, sourceDirectory);
-        var composition = parsed.BoundComposition ?? PrismaticProfileCompositionParser.Parse(request.Stripped);
+        var composition = parsed.BoundComposition ?? PrismaticProfileCompositionParser.Parse(parsed.BoundSource ?? request.Stripped);
         if (composition.Feature is not { } feature)
             return Refuse(request.Finishes[0], "a junction fillet selects edges between the operations of a Compose body, and this source has none"
                 + (composition.Diagnostics.Count > 0 ? $" ({string.Join("; ", composition.Diagnostics.Take(3))})" : ""));
         // Its walls are found as vertical prisms; a drafted wall is not rounded as if it were one.
         if (DraftedSectionStack.IsDrafted(feature))
             return KernelResult<FirmamentStepExportResult>.Failure([Error("compose-draft-unsupported:EdgeFinish: a drafted Compose cannot carry edge finishes yet; remove draft or the finish.", request.Finishes[0].Span)]);
-        // Fillet the body exactly as it was exported: some routes' in-memory body is an intermediate (a drilled
-        // body's runtime handle can predate the drills' final topology).
-        var imported = Step242Importer.ImportBody(unfinished.Value.StepText);
-        var body = imported.IsSuccess ? imported.Value : unfinished.Value.RuntimeBody;
-        if (body is null) return Refuse(request.Finishes[0], "the body before filleting could not be read back: " + string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
         // Every finish's edges are rounded in one construction, each by its own radius: a later finish never has
         // to round a body an earlier one already rounded.
         var sides = new List<(Finish Finish, IReadOnlyList<Prism> Left, IReadOnlyList<Prism> Right)>();
@@ -130,9 +150,9 @@ internal static class JunctionFilletRoute
         if (!rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
         // Faces the construction left split on one surface go back together before export.
         body = BrepSplitFaceMerge.Merge(rounded.Value);
-        var receipts = request.Finishes.Select(f => new FirmamentFeatureReceipt(request.Host ?? unfinished.Value.ExportedFeatureId, "EdgeFinish", f.Name)).ToList();
+        var receipts = request.Finishes.Select(f => new FirmamentFeatureReceipt(request.Host ?? input.FeatureId, "EdgeFinish", f.Name)).ToList();
         // Faces the fillet kept are the faces they were; a rounding face belongs to the finish whose radius it has.
-        var correspondence = unfinished.Value.RuntimeCorrespondence is { } before && unfinished.Value.RuntimeBody is { } built
+        var correspondence = input.Correspondence is { } before && input.NamedBody is { } built
             ? FaceCorrespondenceTransfer.Transfer(built, before, body, request.Finishes.Max(f => f.Radius), surface =>
                 FaceCorrespondenceTransfer.RoundingRadius(surface) is { } r && request.Finishes.Where(f => Math.Abs(f.Radius - r) < 1e-7).ToArray() is [var only]
                     ? ($"face({only.Name}.Fillet)", $"edgefinish:{only.Name}") : null)
@@ -146,17 +166,18 @@ internal static class JunctionFilletRoute
             pmi = FirmamentBuildAndExport.BuildV2SemanticPmi(document, [], feature.Name, holes, correspondence, body,
                 FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, correspondence), feature).ToArray();
         }
-        var step = Step242Exporter.ExportBody(body, pmi, new Step242ExportOptions { ProductName = unfinished.Value.ExportedFeatureId });
+        var step = Step242Exporter.ExportBody(body, pmi, new Step242ExportOptions { ProductName = input.FeatureId });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        return KernelResult<FirmamentStepExportResult>.Success(unfinished.Value with
+        var export = input.Complete(step.Value);
+        return KernelResult<FirmamentStepExportResult>.Success(export with
         {
-            StepText = step.Value,
             RuntimeBody = body,
             RuntimeCorrespondence = correspondence,
+            RuntimeAdmissionDocument = export.RuntimeAdmissionDocument ?? parsed.Document,
             // Retained CIR described the body before filleting; it no longer holds.
             Cir = null,
-            MaterializedFeatures = [.. unfinished.Value.MaterializedFeatures ?? [], .. receipts],
-        }, unfinished.Diagnostics);
+            MaterializedFeatures = [.. export.MaterializedFeatures, .. receipts],
+        });
     }
 
     /// <summary>One Compose operation's prism: its profile's region swept between two heights along +Z.</summary>

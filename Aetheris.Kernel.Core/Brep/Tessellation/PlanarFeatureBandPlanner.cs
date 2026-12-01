@@ -78,16 +78,23 @@ internal static class PlanarFeatureBandPlanner
             for (var attempt = 0; attempt < 6 && band is null; attempt++)
             {
                 var width = proposedWidth * double.Pow(0.65d, attempt);
+                var firstGuideVertex = vertices.Count;
+                var firstGuideId = nextVertexId;
                 if (TryCreateBand(loop, feature?.Kind, isOuter, width, targetCount, domain, plane, vertices, uv, ref nextVertexId, sameSense, out var candidate, out lastBandFailure))
                 {
-                    if (bands.Any(existing => LoopsIntersect(candidate.GuideCoordinates, existing.GuideCoordinates)))
+                    if (!bands.Any(existing => LoopsIntersect(candidate.GuideCoordinates, existing.GuideCoordinates)))
                     {
-                        collisionResolution = "ShrunkForNeighbor";
-                        continue;
+                        band = candidate;
+                        if (attempt > 0) collisionResolution = "ShrunkForDomainOrNeighbor";
+                        break;
                     }
-                    band = candidate;
-                    if (attempt > 0) collisionResolution = "ShrunkForDomainOrNeighbor";
+                    collisionResolution = "ShrunkForNeighbor";
+                    lastBandFailure = "guide intersects a neighboring band";
                 }
+                for (var index = firstGuideVertex; index < vertices.Count; index++)
+                    uv.Remove(vertices[index].Id);
+                vertices.RemoveRange(firstGuideVertex, vertices.Count - firstGuideVertex);
+                nextVertexId = firstGuideId;
             }
             if (band is null)
                 return Fail($"loop {loop.LoopId.Value} could not construct a simple non-overlapping guide: {lastBandFailure}", classificationMs, totalWatch, out plan, out failure);
@@ -225,39 +232,50 @@ internal static class PlanarFeatureBandPlanner
             var path = new List<int> { loop.VertexIds[start] };
             for (var index = (start + 1) % source.Count; index != (end + 1) % source.Count; index = (index + 1) % source.Count) path.Add(loop.VertexIds[index]);
             path.Add(guideIds[(selectedIndex + 1) % selected.Count]); path.Add(guideIds[selectedIndex]);
-            cells.AddRange(PartitionLocalPolygon(path, plane, uv, sameSense));
+            var sector = PartitionLocalPolygon(path, plane, uv, double.Sign(signedWidth), sameSense);
+            if (sector is null) { failure = "guide sector is degenerate, self-crossing, or inconsistently wound"; return false; }
+            cells.AddRange(sector);
         }
         band = new(loop, kind, isOuter, width, [], guideIds, guideCoordinates, cells);
         return true;
     }
 
-    private static IReadOnlyList<SurfaceMeshCell> PartitionLocalPolygon(
-        IReadOnlyList<int> ids, PlaneSurface plane, IReadOnlyDictionary<int, (double U, double V)> uv, bool sameSense)
+    private static IReadOnlyList<SurfaceMeshCell>? PartitionLocalPolygon(
+        IReadOnlyList<int> ids, PlaneSurface plane, IReadOnlyDictionary<int, (double U, double V)> uv, int winding, bool sameSense)
     {
         // A sector bounded by one coarse guide edge and one authoritative trim
         // chain is already the ideal planar cell.  Preserve it as a local safe
         // polygon whenever Aetheris can prove its own deterministic lowering;
         // sampled curvature does not justify exposing the lowering diagonals in
         // SurfaceMeshIR/OBJ.
-        if (ids.Count >= 3 && ids.Distinct().Count() == ids.Count
-            && PlanarPolygonTriangulator.TryTriangulate(ids.Select(id => plane.Evaluate(uv[id].U, uv[id].V)).ToArray(),
-                plane.Normal.ToVector(), out _, out _))
+        var local = ids.Select(id => uv[id]).ToArray();
+        if (ids.Count < 4 || ids.Distinct().Count() != ids.Count || winding * SignedArea(local) <= Epsilon)
+            return null;
+        if (PlanarPolygonTriangulator.TryTriangulate(local.Select(point => plane.Evaluate(point.U, point.V)).ToArray(),
+            plane.Normal.ToVector(), out _, out var failure))
             return [CreateCell(ids, uv, sameSense, SurfaceMeshCellProvenance.FeatureBand)];
+        if (failure == PlanarPolygonTriangulationFailure.NonSimple)
+            return null;
 
-        // The polygon is one open dense guide path closed by one coarse guide
-        // edge. Split it into two bounded local fans plus a central transition.
-        // This retains every dense boundary segment and cannot leave a sector
-        // uncovered when generic ear clipping rejects near-collinear offsets.
+        // Near-collinear samples may defeat ear clipping. The two fans are
+        // admissible only when every triangle preserves the sector winding.
         var path = ids.Take(ids.Count - 2).ToArray();
         var guideNext = ids[^2]; var guide = ids[^1];
-        if (path.Length < 2 || guide == guideNext) return [];
         var pivot = (path.Length - 1) / 2;
         var triangles = new List<SurfaceMeshCell>();
-        for (var index = 0; index + 1 < path.Length; index++)
-            triangles.Add(CreateCell([path[index], path[index + 1], index < pivot ? guide : guideNext], uv, sameSense,
+        bool AddTriangle(int a, int b, int c)
+        {
+            var (p, q, r) = (uv[a], uv[b], uv[c]);
+            var twiceArea = (q.U - p.U) * (r.V - p.V) - (q.V - p.V) * (r.U - p.U);
+            if (winding * twiceArea <= Epsilon) return false;
+            triangles.Add(CreateCell([a, b, c], uv, sameSense,
                 SurfaceMeshCellProvenance.ResidualTransition, "unequal feature-band sample transition"));
-        triangles.Add(CreateCell([guide, path[pivot], guideNext], uv, sameSense,
-            SurfaceMeshCellProvenance.ResidualTransition, "unequal feature-band sample transition"));
+            return true;
+        }
+
+        for (var index = 0; index + 1 < path.Length; index++)
+            if (!AddTriangle(path[index], path[index + 1], index < pivot ? guide : guideNext)) return null;
+        if (!AddTriangle(guide, path[pivot], guideNext)) return null;
         return PlanarDomainPlanner.MergeConformingCells(triangles, uv, sameSense).Select(cell => cell with
         {
             Provenance = cell.Kind == SurfaceMeshCellKind.Triangle ? SurfaceMeshCellProvenance.ResidualTransition : SurfaceMeshCellProvenance.FeatureBand,

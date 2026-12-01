@@ -94,14 +94,13 @@ public static partial class FirmamentBuildAndExport
             return KernelResult<FirmamentBuildAndExportResult>.Failure(exportResult.Diagnostics);
         }
 
-        var enrichedExport = AttachAuthoredFeatureReports(sourceText, Path.GetDirectoryName(fullSourcePath), exportResult.Value);
-        var pmiParity = VerifyV2PmiExportParity(sourceText, Path.GetDirectoryName(fullSourcePath), enrichedExport);
+        var pmiParity = VerifyV2PmiExportParity(sourceText, Path.GetDirectoryName(fullSourcePath), exportResult.Value);
         if (!pmiParity.IsSuccess)
         {
             return KernelResult<FirmamentBuildAndExportResult>.Failure(pmiParity.Diagnostics);
         }
 
-        var assertions = EvaluateAssertions(sourceText, Path.GetDirectoryName(fullSourcePath), enrichedExport);
+        var assertions = EvaluateAssertions(sourceText, Path.GetDirectoryName(fullSourcePath), exportResult.Value);
         if (!assertions.IsSuccess)
         {
             return KernelResult<FirmamentBuildAndExportResult>.Failure(assertions.Diagnostics);
@@ -183,11 +182,10 @@ public static partial class FirmamentBuildAndExport
         // available only to the explicitly versioned file compatibility route.
         var export = ExportSource(normalized, sourceDirectory, allowV1Compatibility: false, frontend.Schema, resources, sourceText);
         if (!export.IsSuccess) return export;
-        var enrichedExport = AttachAuthoredFeatureReports(normalized, sourceDirectory, export.Value, resources);
-        var pmiParity = VerifyV2PmiExportParity(normalized, sourceDirectory, enrichedExport, resources);
+        var pmiParity = VerifyV2PmiExportParity(normalized, sourceDirectory, export.Value, resources);
         if (!pmiParity.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(pmiParity.Diagnostics);
-        if (!enforceAssertions) return KernelResult<FirmamentStepExportResult>.Success(enrichedExport, export.Diagnostics);
-        var assertions = EvaluateAssertions(normalized, sourceDirectory, enrichedExport);
+        if (!enforceAssertions) return export;
+        var assertions = EvaluateAssertions(normalized, sourceDirectory, export.Value);
         return assertions.IsSuccess
             ? KernelResult<FirmamentStepExportResult>.Success(assertions.Value, export.Diagnostics)
             : KernelResult<FirmamentStepExportResult>.Failure(assertions.Diagnostics);
@@ -195,10 +193,9 @@ public static partial class FirmamentBuildAndExport
 
     private static FirmamentStepExportResult AttachAuthoredFeatureReports(
         string source,
-        string? sourceDirectory,
-        FirmamentStepExportResult export, IReadOnlyDictionary<string, string>? resources = null)
+        FirmamentStepExportResult export,
+        FirmamentV2ParseResult parsed)
     {
-        var parsed = FirmamentV2Parser.Parse(source, sourceDirectory, null, null, resources);
         if (!parsed.IsSuccess || parsed.Document is null) return export;
         export = export with
         {
@@ -307,22 +304,42 @@ public static partial class FirmamentBuildAndExport
         string? authoredSource = null)
     {
         authoredSource ??= sourceText;
-        // Production mechanical execution consumes the result of AST admission.
-        // Its expansion pipeline runs once in the frontend. Unmigrated domain owners
-        // retain their existing expansion boundary until their own cutover.
+        var reportSource = sourceText;
         sourceText = ProfileModificationTemplateLibrary.ResolveImports(sourceText);
-        // Fillets where two Compose operations meet (`where: A meets B`): build the body without them, then round the
-        // edges between the two operations' faces.
+        // A junction fillet shares the underlying Compose admission between
+        // materialization, finish selection, assertions and authored reports.
+        FirmamentV2ParseResult? reportAdmission = null;
+        KernelResult<FirmamentStepExportResult> built;
         if (JunctionFilletRoute.Find(sourceText) is { } junction)
         {
-            var filleted = JunctionFilletRoute.Export(junction, stripped => ExportSource(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource), sourceDirectory);
-            return filleted.IsSuccess && filleted.Value.RuntimeAdmissionDocument is null && ParseSemanticSource(junction.Stripped, sourceDirectory).Document is { } admittedJunction
-                ? KernelResult<FirmamentStepExportResult>.Success(filleted.Value with { RuntimeAdmissionDocument = admittedJunction }, filleted.Diagnostics)
-                : filleted;
+            built = JunctionFilletRoute.Export(junction, stripped =>
+            {
+                stripped = ProfileModificationTemplateLibrary.ResolveImports(stripped);
+                var body = ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out var filleted, junction);
+                reportAdmission = admission;
+                return (body, admission, filleted);
+            });
         }
+        else
+        {
+            built = ExportWithAdmission(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out _, out _);
+        }
+        if (!built.IsSuccess) return built;
+        reportAdmission ??= FirmamentV2Parser.Parse(reportSource, sourceDirectory, null, null, resources);
+        return KernelResult<FirmamentStepExportResult>.Success(AttachAuthoredFeatureReports(reportSource, built.Value, reportAdmission), built.Diagnostics);
+    }
+
+    private static KernelResult<FirmamentStepExportResult> ExportWithAdmission(
+        string sourceText, string? sourceDirectory, bool allowV1Compatibility, FirmamentFrontendSchema? explicitSchema,
+        IReadOnlyDictionary<string, string>? resources, string authoredSource, out FirmamentV2ParseResult admission,
+        out bool junctionApplied, JunctionFilletRoute.Request? junction = null)
+    {
+        junctionApplied = false;
+        // Production mechanical execution consumes the result of AST admission.
         var canonicalParseWatch = System.Diagnostics.Stopwatch.StartNew();
         var v2Parse = FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, explicitSchema, resources);
         canonicalParseWatch.Stop();
+        admission = v2Parse;
         // Fillet every edge on a body no dedicated route takes: the source fails only because of the finish (without
         // it, it parses), or it parses but the edge-finish lowering refuses the whole-body selector. Build the body
         // without the finish, then round it whole, or refuse with the rounding's reason, at the finish. The
@@ -331,7 +348,11 @@ public static partial class FirmamentBuildAndExport
         {
             // The admitted document (bodies, assertions) is the one without the finish; assertions then measure the
             // rounded body.
-            var rounded = UniformRoundingRoute.Export(rounding, stripped => ExportSource(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources));
+            var rounded = UniformRoundingRoute.Export(rounding, stripped =>
+            {
+                stripped = ProfileModificationTemplateLibrary.ResolveImports(stripped);
+                return ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, stripped, out _, out _);
+            });
             return rounded.IsSuccess && rounded.Value.RuntimeAdmissionDocument is null && ParseSemanticSource(rounding.Stripped, sourceDirectory).Document is { } admitted
                 ? KernelResult<FirmamentStepExportResult>.Success(rounded.Value with { RuntimeAdmissionDocument = admitted }, rounded.Diagnostics)
                 : rounded;
@@ -339,8 +360,8 @@ public static partial class FirmamentBuildAndExport
         if (!v2Parse.IsSuccess && UniformRoundingRoute.Find(sourceText) is { } unparsed
             && FirmamentV2Parser.Parse(unparsed.Stripped, sourceDirectory, null, explicitSchema, resources).IsSuccess)
             return Round(unparsed);
-        var built = ExportAdmittedSource(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, v2Parse, canonicalParseWatch);
-        if (!built.IsSuccess && !built.Diagnostics.Any(d => d.Message.StartsWith("UniformFillet", StringComparison.Ordinal))
+        var built = ExportAdmittedSource(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, v2Parse, canonicalParseWatch, junction, out junctionApplied);
+        if (!junctionApplied && !built.IsSuccess && !built.Diagnostics.Any(d => d.Message.StartsWith("UniformFillet", StringComparison.Ordinal))
             && UniformRoundingRoute.Find(sourceText) is { } unbuilt)
             return Round(unbuilt);
         if (!built.IsSuccess) return built;
@@ -350,8 +371,10 @@ public static partial class FirmamentBuildAndExport
 
     private static KernelResult<FirmamentStepExportResult> ExportAdmittedSource(
         string sourceText, string? sourceDirectory, bool allowV1Compatibility, FirmamentFrontendSchema? explicitSchema,
-        IReadOnlyDictionary<string, string>? resources, FirmamentV2ParseResult v2Parse, Stopwatch canonicalParseWatch)
+        IReadOnlyDictionary<string, string>? resources, FirmamentV2ParseResult v2Parse, Stopwatch canonicalParseWatch,
+        JunctionFilletRoute.Request? junction, out bool junctionApplied)
     {
+        junctionApplied = false;
         var templateBindWatch = new System.Diagnostics.Stopwatch();
         string materializerSource;
         if (v2Parse.OwnsUnifiedAdmission)
@@ -574,13 +597,29 @@ public static partial class FirmamentBuildAndExport
                     return KernelResult<FirmamentStepExportResult>.Failure(emitted.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.FaceHole")).ToArray());
             }
             if (materializerSource.Contains("EdgeFinish", StringComparison.Ordinal))
-                return ExportComposedSemanticTopBoundaryChamfer(materializerSource, parsed, stack, emitted, v2Parse.Document);
+                return ExportComposedSemanticTopBoundaryChamfer(materializerSource, parsed, stack, emitted, v2Parse, junction, out junctionApplied);
             // The composition route either retained the checked body above or
             // replaced it with a checked blind-drill materialization.
             var completedBody = emitted.Body;
             if (completedBody is null)
                 return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, "profile-composition-materialization-missing-body", "FirmamentV2.ProfileComposition")]);
             var named = emitted.Correspondence is { } stackCorrespondence ? NameComposeFaces(stackCorrespondence, completedBody, stack.Feature) : null;
+            FirmamentStepExportResult Complete(string stepText) => new(stepText, stack.Feature.Name, 0, "prismatic-section-stack", "line-arc-profile-composition",
+                DatumInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
+                DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? [],
+                Features: CompositionHoleReports(stack.Feature, completedBody, named),
+                EngineeringFeatures: EngineeringFeatureReports(stack.Feature))
+            {
+                RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, named),
+                InteriorReport = stack.Feature.Operations.Any(HollowInterior.IsInterior) && stack.Feature.Placement.TryResolveConstructionPlane(out var interiorFrame, out _)
+                    ? new(() => HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!)) : null,
+            };
+
+            if (junction is not null)
+            {
+                junctionApplied = true;
+                return JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete));
+            }
             var semanticPmi = Array.Empty<Step242SemanticPmi>();
             if (v2Parse.IsSuccess && v2Parse.Document is not null)
             {
@@ -594,16 +633,7 @@ public static partial class FirmamentBuildAndExport
             }
             var step = Step242Exporter.ExportBody(completedBody, semanticPmi);
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-            return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, stack.Feature.Name, 0, "prismatic-section-stack", "line-arc-profile-composition",
-                DatumInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
-                DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? [],
-                Features: CompositionHoleReports(stack.Feature, completedBody, named),
-                EngineeringFeatures: EngineeringFeatureReports(stack.Feature))
-            {
-                RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, named),
-                InteriorReport = stack.Feature.Operations.Any(HollowInterior.IsInterior) && stack.Feature.Placement.TryResolveConstructionPlane(out var interiorFrame, out _)
-                    ? new(() => HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!)) : null,
-            });
+            return KernelResult<FirmamentStepExportResult>.Success(Complete(step.Value));
         }
         if (v2Parse.BoundProfile is not null || (!v2Parse.OwnsUnifiedAdmission && ProfileAuthoringParser.IsProfileSource(materializerSource)))
         {
@@ -1264,8 +1294,10 @@ public static partial class FirmamentBuildAndExport
 
     private static KernelResult<FirmamentStepExportResult> ExportComposedSemanticTopBoundaryChamfer(
         string source, PrismaticProfileCompositionParseResult parsed, PrismaticSectionStackConstruction stack, PrismaticSectionStackEmissionResult emitted,
-        FirmamentV2Document? canonicalDocument)
+        FirmamentV2ParseResult v2Parse, JunctionFilletRoute.Request? junction, out bool junctionApplied)
     {
+        junctionApplied = false;
+        var canonicalDocument = v2Parse.Document;
         var finishSpan = ProfileBoundaryChamferSourceBinder.FinishDeclarations(source).FirstOrDefault()?.Span;
         KernelResult<FirmamentStepExportResult> Fail(string code) => KernelResult<FirmamentStepExportResult>.Failure([
             new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, code, "FirmamentV2.ComposeSemanticSelection")
@@ -1308,27 +1340,12 @@ public static partial class FirmamentBuildAndExport
             // The chamfer re-emits the adjusted stack, so construction-plane drills apply again to that plan.
             if (ApplyConstructionPlaneBlindDrills(adjusted, plannedEmission, out var drilledEmission) is { } chamferDrillFailure) return chamferDrillFailure;
             plannedEmission = drilledEmission;
-            if (!FirmamentManifoldChecker.IsManifold(plannedEmission.Body)) return Fail("ProfileBoundaryChamferNonManifold");
-            var plannedNamed = plannedEmission.Correspondence is { } plannedCorrespondence ? NameComposeFaces(plannedCorrespondence, plannedEmission.Body, stack.Feature, target.StableId["edgefinish:".Length..]) : null;
-            var semanticPmi = Array.Empty<Step242SemanticPmi>();
-            if (canonicalDocument is not null)
-            {
-                var support = ValidateV2PmiExportSupport(canonicalDocument);
-                if (!support.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(support.Diagnostics);
-                var features = (stack.Feature.ShaftHoles ?? []).ToDictionary(hole => hole.Name, hole => hole.StableId, StringComparer.Ordinal);
-                foreach (var hole in stack.Feature.CounterboreHoles ?? []) features[hole.Name] = hole.StableId;
-                foreach (var hole in stack.Feature.CountersinkHoles ?? []) features[hole.Name] = hole.StableId;
-                semanticPmi = BuildV2SemanticPmi(canonicalDocument, [], stack.Feature.Name, features, plannedNamed, plannedEmission.Body,
-                    ComposeOperationCapFaces(stack.Feature, plannedEmission.Body, plannedNamed), stack.Feature).ToArray();
-            }
-            var plannedStep = Step242Exporter.ExportBody(plannedEmission.Body, semanticPmi, new Step242ExportOptions { ProductName = target.StableId, ApplicationName = "Aetheris.Firmament.ComposedProfileBoundaryChamfer.M3", BrepExportPreflightMode = BrepExportPreflightMode.Enforce, BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute });
-            if (!plannedStep.IsSuccess || plannedStep.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(plannedStep.Diagnostics);
-            var plannedReimport = Step242Importer.ImportBody(plannedStep.Value);
-            if (!plannedReimport.IsSuccess || plannedReimport.Value is null || !FirmamentManifoldChecker.IsManifold(plannedReimport.Value)) return Fail("ProfileBoundaryChamferStepReimportFailed");
-            return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(plannedStep.Value, target.StableId, 0, "composed-profile-boundary-chamfer-section-stack", "source-grounded-composed-profile-boundary-chamfer",
+            if (plannedEmission.Body is not { } plannedBody || !FirmamentManifoldChecker.IsManifold(plannedBody)) return Fail("ProfileBoundaryChamferNonManifold");
+            var plannedNamed = plannedEmission.Correspondence is { } plannedCorrespondence ? NameComposeFaces(plannedCorrespondence, plannedBody, stack.Feature, target.StableId["edgefinish:".Length..]) : null;
+            FirmamentStepExportResult Complete(string stepText) => new(stepText, target.StableId, 0, "composed-profile-boundary-chamfer-section-stack", "source-grounded-composed-profile-boundary-chamfer",
                 DatumInspection: canonicalDocument?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
                 DimensionInspection: canonicalDocument?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? [],
-                Features: CompositionHoleReports(stack.Feature, plannedEmission.Body!, plannedNamed),
+                Features: CompositionHoleReports(stack.Feature, plannedBody, plannedNamed),
                 EngineeringFeatures: EngineeringFeatureReports(stack.Feature).Append(new FirmamentEngineeringFeatureReport(
                     target.StableId["edgefinish:".Length..],
                     "EdgeFinish",
@@ -1340,7 +1357,29 @@ public static partial class FirmamentBuildAndExport
                     "Distance",
                     "Remove",
                     PolicySource: "Chamfer",
-                    MaterializationRoute: "ComposedProfileBoundaryChamfer")).ToArray()) { RuntimeBody = plannedEmission.Body, RuntimeCorrespondence = plannedNamed, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, plannedNamed).Concat(FirmamentFeatureAccounting.ProfileFinish(source, target.StableId["edgefinish:".Length..], target.HostBodyId)).ToArray() });
+                    MaterializationRoute: "ComposedProfileBoundaryChamfer")).ToArray()) { RuntimeBody = plannedBody, RuntimeCorrespondence = plannedNamed, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, plannedNamed).Concat(FirmamentFeatureAccounting.ProfileFinish(source, target.StableId["edgefinish:".Length..], target.HostBodyId)).ToArray() };
+
+            if (junction is not null)
+            {
+                junctionApplied = true;
+                return JunctionFilletRoute.Apply(junction, v2Parse, new(plannedBody, target.StableId, plannedBody, plannedNamed, Complete));
+            }
+            var semanticPmi = Array.Empty<Step242SemanticPmi>();
+            if (canonicalDocument is not null)
+            {
+                var support = ValidateV2PmiExportSupport(canonicalDocument);
+                if (!support.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(support.Diagnostics);
+                var features = (stack.Feature.ShaftHoles ?? []).ToDictionary(hole => hole.Name, hole => hole.StableId, StringComparer.Ordinal);
+                foreach (var hole in stack.Feature.CounterboreHoles ?? []) features[hole.Name] = hole.StableId;
+                foreach (var hole in stack.Feature.CountersinkHoles ?? []) features[hole.Name] = hole.StableId;
+                semanticPmi = BuildV2SemanticPmi(canonicalDocument, [], stack.Feature.Name, features, plannedNamed, plannedBody,
+                    ComposeOperationCapFaces(stack.Feature, plannedBody, plannedNamed), stack.Feature).ToArray();
+            }
+            var plannedStep = Step242Exporter.ExportBody(plannedBody, semanticPmi, new Step242ExportOptions { ProductName = target.StableId, ApplicationName = "Aetheris.Firmament.ComposedProfileBoundaryChamfer.M3", BrepExportPreflightMode = BrepExportPreflightMode.Enforce, BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute });
+            if (!plannedStep.IsSuccess || plannedStep.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(plannedStep.Diagnostics);
+            var plannedReimport = Step242Importer.ImportBody(plannedStep.Value);
+            if (!plannedReimport.IsSuccess || plannedReimport.Value is null || !FirmamentManifoldChecker.IsManifold(plannedReimport.Value)) return Fail("ProfileBoundaryChamferStepReimportFailed");
+            return KernelResult<FirmamentStepExportResult>.Success(Complete(plannedStep.Value));
         }
         if (emitted.Body is null || emitted.Correspondence is null) return Fail("MissingCorrespondenceEvidence");
         // The legacy rectangular-face compiler below rebuilds a single stock prism.

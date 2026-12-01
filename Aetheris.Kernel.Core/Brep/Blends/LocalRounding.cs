@@ -220,7 +220,9 @@ internal static class LocalRounding
             supports.Add(face.Id, new Support(face.Id, surface, binding.Orientation.IsAlignedWithSurface ? 1 : -1));
         }
         var faceOfLoop = topology.Faces.SelectMany(f => f.LoopIds.Select(l => (l, f.Id))).ToDictionary(x => x.l, x => x.Id);
-        var uses = topology.Coedges.GroupBy(c => c.EdgeId).ToDictionary(g => g.Key, g => g.ToArray());
+        // Feature edits can retain superseded loop records. The faces own the current coedge uses.
+        var uses = faceOfLoop.Keys.SelectMany(id => topology.GetLoop(id).CoedgeIds)
+            .Select(topology.GetCoedge).GroupBy(c => c.EdgeId).ToDictionary(g => g.Key, g => g.ToArray());
 
         // Edges: shapes, seams (one face on both sides) and pairs of faces.
         var shapes = new Dictionary<EdgeId, Shape>();

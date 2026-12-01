@@ -106,6 +106,24 @@ public sealed class ShapeComparisonCliTests
     }
 
     [Fact]
+    public void Ctc01ExportsAnOutwardWatertightStl()
+    {
+        var step = Ctc01.Value;
+        var output = Path.ChangeExtension(step, ".stl");
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exit = CliRunner.Run(["mesh", step, "--format", "stl", "--output", output, "--json"], stdout, stderr);
+
+        Assert.True(exit == 0, $"{stdout}{stderr}");
+        using var document = JsonDocument.Parse(stdout.ToString());
+        var report = document.RootElement;
+        Assert.True(report.GetProperty("watertight").GetBoolean());
+        Assert.True(report.GetProperty("outwardOriented").GetBoolean());
+        Assert.Equal(0, report.GetProperty("orientationConflictEdgeCount").GetInt32());
+        Assert.True(new FileInfo(output).Length > 84);
+    }
+
+    [Fact]
     public void RoundStagesBuildTheSameSolidAsRoundedRect2()
     {
         var reference = Build("fixtures/Regression/AuthoringConvenience/rounded-rect-reference.firmament");

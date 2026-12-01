@@ -1020,24 +1020,31 @@ public static class ProfileAuthoringParser
         var traceStages = close ? stages.Take(stages.Count - 1).ToArray() : stages.ToArray();
         var result = new List<ResolvedProfileSegment2D>();
         var names = new HashSet<string>(StringComparer.Ordinal);
-        (double X, double Y)? first = null;
         (double X, double Y)? current = null;
-        string? currentIdentity = null;
+        var firstTraceConsumed = false;
+        var lastTraceConsumed = false;
         PipelineStage? pendingRound = null;
         var roundCount = 0;
-        ResolvedProfileSegment2D? Rounded(PipelineStage round, int previousIndex, ref LineArcProfileCurve2D next, int index)
+        ResolvedProfileSegment2D? RoundLast(PipelineStage round, LineArcProfileCurve2D next, int index, out LineArcProfileCurve2D? retainedNext)
         {
-            var previous = result[previousIndex];
-            var rounded = ProfileCornerRound.TryRound(previous.Geometry, next, round.Radius!.Value, out var failure);
+            retainedNext = next;
+            var previous = result[^1];
+            var rounded = ProfileCornerRound.TryRound(previous.Geometry, next, round.Radius!.Value, out var failure, allowLineConsumption: true);
             if (rounded is null)
             {
                 diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}:{previous.Name}: Round({round.Radius.Value:0.###}mm) after '{previous.Name}': {failure}.");
                 return null;
             }
-            result[previousIndex] = previous with { Geometry = rounded.Previous };
-            next = rounded.Next;
             var arcName = round.Alias ?? $"{previous.Name}Round{++roundCount}";
             if (!names.Add(arcName)) { diagnostics.Add($"firmament-profile-pipeline-identity-collision:{arcName}"); return null; }
+            if (rounded.Previous is { } retainedPrevious)
+                result[^1] = previous with { Geometry = retainedPrevious };
+            else
+            {
+                if (result.Count == 1) firstTraceConsumed = true;
+                result.RemoveAt(result.Count - 1);
+            }
+            retainedNext = rounded.Next;
             return PipelineSegment(profile, loopName, arcName, rounded.Arc, $"concept:{profile.Frame ?? "XY"}.Round:{arcName}", "Round", false, index, expression.Span.Start + round.Offset);
         }
         for (var index = 0; index < traceStages.Length; index++)
@@ -1047,6 +1054,8 @@ public static class ProfileAuthoringParser
             {
                 if (result.Count == 0 || pendingRound is not null)
                 { diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}: Round must follow a traced stage and precede another stage or Close."); continue; }
+                if (lastTraceConsumed)
+                { diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}: The preceding Round already consumed this trace span."); continue; }
                 pendingRound = stage;
                 continue;
             }
@@ -1067,42 +1076,47 @@ public static class ProfileAuthoringParser
                 ? OrientPipelineCurve(source, stage.Reverse, current, stage.Reference!, points, diagnostics, out reversed)
                 : SelectPipelineSubspan(source, stage, current, points, diagnostics, out reversed);
             if (oriented is null) continue;
-            ResolvedProfileSegment2D? roundArc = null;
+            current = End(oriented);
+            LineArcProfileCurve2D? retained = oriented;
             if (pendingRound is not null)
             {
-                roundArc = Rounded(pendingRound, result.Count - 1, ref oriented, index);
+                var roundArc = RoundLast(pendingRound, oriented, index, out retained);
                 pendingRound = null;
                 if (roundArc is not null) result.Add(roundArc);
             }
-            var start = Start(oriented); var end = End(oriented);
-            first ??= start;
-            current = end;
-            currentIdentity = DescribeEndpoint(end, points);
+            lastTraceConsumed = retained is null;
             var inheritedName = stage.Reference!.Split('.').Last();
             var name = stage.Alias ?? inheritedName;
             if (!names.Add(name)) { diagnostics.Add($"firmament-profile-pipeline-identity-collision:{name}"); continue; }
-            result.Add(PipelineSegment(profile, loopName, name, oriented, $"concept:{profile.Frame ?? "XY"}.{stage.Reference}", stage.Reference!, reversed, index, expression.Span.Start + stage.Offset));
+            if (retained is not null)
+                result.Add(PipelineSegment(profile, loopName, name, retained, $"concept:{profile.Frame ?? "XY"}.{stage.Reference}", stage.Reference!, reversed, index, expression.Span.Start + stage.Offset));
         }
         if (pendingRound is not null)
         {
             // A Round before Close fillets the junction where the loop closes, between the last and first stages.
             if (!close || result.Count < 2)
                 diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}: Round must follow a traced stage and precede another stage or Close.");
+            else if (firstTraceConsumed)
+                diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}: A preceding Round already consumed the first trace span.");
             else
             {
-                var firstCurve = result[0].Geometry;
-                if (Rounded(pendingRound, result.Count - 1, ref firstCurve, traceStages.Length) is { } closingArc)
+                if (RoundLast(pendingRound, result[0].Geometry, traceStages.Length, out var firstCurve) is { } closingArc)
                 {
-                    result[0] = result[0] with { Geometry = firstCurve };
+                    if (firstCurve is not null)
+                        result[0] = result[0] with { Geometry = firstCurve };
+                    else
+                        result.RemoveAt(0);
                     result.Add(closingArc);
-                    first = Start(firstCurve);
-                    current = End(closingArc.Geometry);
-                    currentIdentity = DescribeEndpoint(current.Value, points);
                 }
             }
         }
-        if (close && first is not null && current is not null && Distance(first.Value, current.Value) > Tolerance)
-            diagnostics.Add($"firmament-pipeline-close-open:{loopName}:first={DescribeEndpoint(first.Value, points)}:current={currentIdentity}");
+        if (close && result.Count > 0)
+        {
+            var first = Start(result[0].Geometry);
+            var end = End(result[^1].Geometry);
+            if (Distance(first, end) > Tolerance)
+                diagnostics.Add($"firmament-pipeline-close-open:{loopName}:first={DescribeEndpoint(first, points)}:current={DescribeEndpoint(end, points)}");
+        }
         return result;
     }
 

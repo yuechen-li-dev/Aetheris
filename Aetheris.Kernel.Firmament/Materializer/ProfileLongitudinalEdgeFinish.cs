@@ -80,8 +80,9 @@ public static class ProfileLongitudinalEdgeFinish
         if (kind == "Fillet")
         {
             var round = ProfileCornerRound.TryRound(previous, next, amount, out var reason);
-            if (round is null) return Fail(reason ?? "This corner cannot be rounded.");
-            previous = (LineArcLineSegment2D)round.Previous; next = (LineArcLineSegment2D)round.Next; replacement = round.Arc;
+            if (round is not { Previous: LineArcLineSegment2D before, Next: LineArcLineSegment2D after })
+                return Fail(reason ?? "This corner cannot be rounded.");
+            previous = before; next = after; replacement = round.Arc;
         }
         else
         {

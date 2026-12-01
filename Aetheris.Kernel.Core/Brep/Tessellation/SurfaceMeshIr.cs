@@ -657,6 +657,9 @@ public static partial class SurfaceMeshIrTessellator
                 break;
             default: return false;
         }
+        // Trim intervals are in increasing curve parameter order. The shared
+        // sample chain must follow the topological edge before any face reversal.
+        if (!binding.OrientedEdgeSense) sampled.Reverse();
         var samples = new SurfaceMeshVertex[sampled.Count];
         for (var i = 0; i < sampled.Count; i++)
         {

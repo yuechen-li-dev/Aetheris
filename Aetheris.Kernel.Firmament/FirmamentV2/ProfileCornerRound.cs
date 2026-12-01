@@ -11,9 +11,10 @@ internal static class ProfileCornerRound
 {
     private const double Tolerance = 1e-9;
 
-    internal sealed record Result(LineArcProfileCurve2D Previous, LineArcCircularArc2D Arc, LineArcProfileCurve2D Next);
+    internal sealed record Result(LineArcProfileCurve2D? Previous, LineArcCircularArc2D Arc, LineArcProfileCurve2D? Next);
 
-    internal static Result? TryRound(LineArcProfileCurve2D previous, LineArcProfileCurve2D next, double radius, out string? failure)
+    internal static Result? TryRound(LineArcProfileCurve2D previous, LineArcProfileCurve2D next, double radius, out string? failure,
+        bool allowLineConsumption = false)
     {
         failure = null;
         if (!(radius > 0) || !double.IsFinite(radius)) { failure = "radius must be a positive length"; return null; }
@@ -35,7 +36,13 @@ internal static class ProfileCornerRound
         var b = Foot(next, centre.Value);
         var trimmedPrevious = TrimEnd(previous, a);
         var trimmedNext = TrimStart(next, b);
-        if (trimmedPrevious is null || trimmedNext is null)
+        // An exact endpoint hit can erase a straight trace span. Overshoot
+        // remains invalid, and callers that need both edges keep the strict rule.
+        var consumesPrevious = allowLineConsumption && previous is LineArcLineSegment2D
+            && Distance(a, Start(previous)) <= Tolerance;
+        var consumesNext = allowLineConsumption && next is LineArcLineSegment2D
+            && Distance(b, End(next)) <= Tolerance;
+        if (trimmedPrevious is null && !consumesPrevious || trimmedNext is null && !consumesNext)
         { failure = "the radius is too large: a tangent point falls outside a neighbouring stage"; return null; }
 
         var start = Math.Atan2(a.Y - centre.Value.Y, a.X - centre.Value.X);

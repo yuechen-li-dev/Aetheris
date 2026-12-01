@@ -163,7 +163,8 @@ public static class ProfileFilletContactShellMaterializer
             var reverse = builder.Model.Edges.Single(item => item.Id == edge).StartVertexId != start;
             return new(edge, reverse);
         }
-        FaceId Face(string stableId, IReadOnlyList<Use> uses, SurfaceGeometry surface, SemanticTopologyRole role, string source)
+        FaceId Face(string stableId, IReadOnlyList<Use> uses, SurfaceGeometry surface, SemanticTopologyRole role, string source,
+            bool sameSense = true)
         {
             if (!top) uses = uses.Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray();
             if (uses.Count < 3) throw new InvalidOperationException($"ProfileFilletContactShellFaceBoundaryInvalid:face={stableId}");
@@ -175,7 +176,7 @@ public static class ProfileFilletContactShellMaterializer
             }
             builder.AddLoop(new Loop(loopId, coedges)); var face = builder.AddFace([loopId]);
             var surfaceGeometry = new SurfaceGeometryId(surfaceId++); geometry.AddSurface(surfaceGeometry, surface);
-            bindings.AddFaceBinding(new FaceGeometryBinding(face, surfaceGeometry, true));
+            bindings.AddFaceBinding(new FaceGeometryBinding(face, surfaceGeometry, sameSense));
             descendants.Add(new(stableId, "Face", role, source, Face: face, ParentStableId: target.StableId));
             return face;
         }
@@ -294,8 +295,11 @@ public static class ProfileFilletContactShellMaterializer
                 sideUses.Add(UseFrom(sideContacts[i], sideEnds[i]));
                 if (junctions[i].ParentHasSupport && supportOutgoing[i] is { } outgoingSupport) sideUses.Add(UseFrom(outgoingSupport, sideStarts[i]));
                 sideUses.Add(UseFrom(verticalStart, startDepth));
-                Face($"{target.StableId}:side:{loop.Segments[i].Name}:fragment:0", sideUses,
-                    SideSurface(loop.Segments[i].Geometry, lowerDepth, frame), SemanticTopologyRole.ExtrusionSideFace, loop.Segments[i].Provenance.StableId);
+                var segment = loop.Segments[i];
+                // The support's radial normal points into the material on a concave arc.
+                var sameSense = segment.Geometry is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == (area > 0d);
+                Face($"{target.StableId}:side:{segment.Name}:fragment:0", sideUses,
+                    SideSurface(segment.Geometry, lowerDepth, frame), SemanticTopologyRole.ExtrusionSideFace, segment.Provenance.StableId, sameSense);
 
                 var patchUses = new List<Use> { UseFrom(sideContacts[i], sideStarts[i]), UseFrom(incomingInterfaces[next], sideEnds[i]) };
                 if (junctions[next].Kind == JunctionKind.ReflexCompatibilitySphere)

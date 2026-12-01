@@ -1,0 +1,37 @@
+Model FrameRim {
+    units: mm
+
+    Concept Struct Layout on XY {
+        RoundedRect2 Envelope { center: [40mm, 20mm]; size: [80mm, 40mm]; radius: 5mm }
+        Rect2 Terrace { center: [67.5mm, 22.5mm]; size: [25mm, 35mm] }
+        Slot2 Lobe { center: [45mm, 2.5mm]; length: 35mm; width: 20mm; rotation: 90deg }
+        Point2 DipEntry { position: [35mm, 0mm] }
+        Point2 StepCorner { position: [55mm, 5mm] }
+        Point2 EastShoulder { position: [80mm, 35mm] }
+    }
+
+    Profile Outline using Layout {
+        Loop Outer {
+            Envelope.Bottom to DipEntry as South
+            |> Round(5mm) as DipArc
+            // The dip reaches the slot's lower cap and consumes this flank.
+            |> Lobe.Bottom from DipEntry as DipFlank
+            |> Lobe.StartArc as LobeArc
+            |> Lobe.Top to StepCorner as LobeRise
+            |> Round(5mm) as ReverseArc
+            |> Terrace.Bottom as Step
+            |> Round(5mm) as Southeast
+            |> Terrace.Right to EastShoulder as East
+            |> Envelope.TopRightCorner as Northeast
+            |> Envelope.Top as North
+            |> Envelope.TopLeftCorner as Northwest
+            |> Envelope.Left as West
+            |> Envelope.BottomLeftCorner as Southwest
+            |> Close
+        }
+    }
+    Extrude Body { profile: Outline; from: 0mm; to: 10mm }
+    Modify Body {
+        EdgeFinish<Fillet> Rim { target: Outline.Outer; on: Top; radius: 2mm }
+    }
+}

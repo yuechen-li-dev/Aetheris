@@ -28,8 +28,8 @@ public sealed class ProfileCornerRoundTests
         var result = ProfileCornerRound.TryRound(previous, next, radius, out var failure);
         Assert.True(result is not null, $"{name}: {failure}");
         Assert.Equal(radius, result.Arc.Radius, 12);
-        AssertJoin(result.Previous, result.Arc, name + " entry");
-        AssertJoin(result.Arc, result.Next, name + " exit");
+        AssertJoin(Assert.IsAssignableFrom<LineArcProfileCurve2D>(result.Previous), result.Arc, name + " entry");
+        AssertJoin(result.Arc, Assert.IsAssignableFrom<LineArcProfileCurve2D>(result.Next), name + " exit");
         // The centre is exactly one radius from both neighbours' carriers.
         Assert.Equal(radius, CarrierDistance(previous, result.Arc.Center), 9);
         Assert.Equal(radius, CarrierDistance(next, result.Arc.Center), 9);
@@ -47,6 +47,36 @@ public sealed class ProfileCornerRoundTests
         Assert.Contains("too large", large);
         Assert.Null(ProfileCornerRound.TryRound(line, new LineArcLineSegment2D((1, 0), (1, 5)), 1, out var apart));
         Assert.Contains("do not meet", apart);
+    }
+
+    [Theory]
+    [InlineData("Blank.Bottom |> Blank.Right as Short |> Round(5mm) as Corner |> Blank.Top |> Blank.Left")]
+    [InlineData("Blank.Right as Short |> Blank.Top |> Blank.Left |> Blank.Bottom |> Round(5mm) as Corner")]
+    public void TraceOmitsExactlyConsumedStraightSpan(string chain)
+    {
+        var source = $$"""
+            Model ConsumedSpan {
+                units: mm
+                Concept Struct Layout on XY {
+                    Rect2 Blank { center: [5mm, 2.5mm]; size: [10mm, 5mm] }
+                }
+                Profile Outline using Layout {
+                    Loop Outer { {{chain}} |> Close }
+                }
+                Extrude Body { profile: Outline; from: 0mm; to: 1mm }
+            }
+            """;
+        var profile = ProfileAuthoringParser.ResolveNamedProfile(source, "Outline", out var diagnostics);
+        Assert.True(profile is not null, string.Join("\n", diagnostics));
+        var loop = Assert.Single(profile.Loops);
+        Assert.Equal(4, loop.Segments.Count);
+        Assert.DoesNotContain(loop.Segments, segment => segment.Name == "Short");
+        Assert.IsType<LineArcCircularArc2D>(Assert.Single(loop.Segments, segment => segment.Name == "Corner").Geometry);
+
+        var oversized = source.Replace("Round(5mm)", "Round(5.001mm)", StringComparison.Ordinal);
+        var refused = FirmamentBuildAndExport.CompileSource(oversized);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains(refused.Diagnostics, diagnostic => diagnostic.Message.Contains("tangent point falls outside", StringComparison.Ordinal));
     }
 
     private static void AssertJoin(LineArcProfileCurve2D a, LineArcProfileCurve2D b, string where)

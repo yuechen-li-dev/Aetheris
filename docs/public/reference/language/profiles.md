@@ -147,6 +147,11 @@ builds the same solid as a `RoundedRect2`. `Round(r)` is rejected when its
 neighbours already meet tangentially, when they do not meet, when `r` is not a
 positive length, and when the arc would not fit on either neighbour.
 
+If a tangent point lands exactly at the far end of a straight traced span,
+that span drops out of the loop. The round joins the adjoining span at
+the same endpoint. A second round cannot use a span already consumed by the
+first.
+
 `|>` is only for tracing. It is not a general map, filter or function
 composition operator. Manual `Segment` declarations remain available for
 low-level control.

@@ -22,14 +22,17 @@ public static partial class SurfaceMeshIrTessellator
 
         RuledRailVertex[]? Rail(SharedEdgeSamplePlan edge, double v)
         {
-            if (edge.SplineParameters is not { Count: > 1 } parameters || double.Abs(parameters[0] - surface.DomainStartU) > 1e-9
-                || double.Abs(parameters[^1] - surface.DomainEndU) > 1e-9) return null;
+            if (edge.SplineParameters is not { Count: > 1 } parameters) return null;
+            var reversed = parameters[0] > parameters[^1];
+            if (double.Abs((reversed ? parameters[^1] : parameters[0]) - surface.DomainStartU) > 1e-9
+                || double.Abs((reversed ? parameters[0] : parameters[^1]) - surface.DomainEndU) > 1e-9) return null;
             var rail = new RuledRailVertex[parameters.Count];
             for (var i = 0; i < rail.Length; i++)
             {
-                var sample = edge.Samples[i];
-                if ((surface.Evaluate(parameters[i], v) - sample.Position).Length > 1e-7) return null;
-                rail[i] = new(sample.Id, parameters[i], sample.Position);
+                var index = reversed ? rail.Length - 1 - i : i;
+                var sample = edge.Samples[index];
+                if ((surface.Evaluate(parameters[index], v) - sample.Position).Length > 1e-7) return null;
+                rail[i] = new(sample.Id, parameters[index], sample.Position);
             }
             return rail;
         }

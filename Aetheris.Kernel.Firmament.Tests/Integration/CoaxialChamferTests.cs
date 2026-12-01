@@ -188,6 +188,28 @@ public sealed class CoaxialChamferTests
     }
 
     [Theory]
+    [InlineData(false, 33213.4954084936d)]
+    [InlineData(true, 33002.55648871564d)]
+    public void TracedFrameRimPreservesConcaveCylinderSenseAndMeshesItsCaps(bool withFillet, double volume)
+    {
+        var source = Fixture("Fillet", "frame-rim-lobe-into-reverse-arc");
+        if (!withFillet)
+            source = source[..source.IndexOf("    Modify Body {", StringComparison.Ordinal)] + "}";
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var body = imported.Value;
+        var reverseWalls = body.Topology.Faces.Count(face =>
+            body.GetFaceSurface(face.Id).Cylinder is { } cylinder
+            && Math.Abs(cylinder.Axis.Z) == 1d
+            && !body.Bindings.GetFaceBinding(face.Id).Orientation.IsAlignedWithSurface);
+        Assert.Equal(2, reverseWalls);
+        var topology = AssertWatertight(body);
+        Assert.InRange(topology.SignedVolume, volume - 1d, volume + 1d);
+    }
+
+    [Theory]
     [InlineData("face: +X; target: SharedEdgePlusY; sideDistance: 2mm")]
     [InlineData("face: +Z; target: Boundary")]
     public void MechanicalChamferRejectsLinearSetbacks(string selection)

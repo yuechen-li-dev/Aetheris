@@ -66,8 +66,8 @@ public static class ProfileDraftOffset
             // Junction i joins the end of curve i to the start of curve i + 1.
             var a = loop.Curves[i]; var b = loop.Curves[(i + 1) % count];
             var p = End(a);
-            var ta = TangentAtEnd(a); var tb = TangentAtStart(b);
-            var tangent = Math.Abs(Cross(ta, tb)) <= 1e-9 && Dot(ta, tb) > 0d;
+            var ta = TangentAtEnd(a);
+            var tangent = SameDirection(ta, TangentAtStart(b));
             tangentAt[i] = tangent;
             if (tangent) { var n = Left(ta); corners[i] = (p.X + n.X * d, p.Y + n.Y * d); continue; }
             // A sharp corner between two lines moves along the line where their drafted planes meet; a corner on
@@ -127,6 +127,12 @@ public static class ProfileDraftOffset
     /// clockwise hole.</summary>
     public static bool MaterialOnLeft(LineArcProfileLoop2D loop)
         => loop.Curves.Sum(ResolvedProfile2DValidator.SignedAreaContribution) > 0d != loop.IsHole;
+
+    internal static bool IsTangentJunction(LineArcProfileCurve2D first, LineArcProfileCurve2D second) =>
+        SameDirection(TangentAtEnd(first), TangentAtStart(second));
+
+    private static bool SameDirection((double X, double Y) first, (double X, double Y) second) =>
+        Math.Abs(Cross(first, second)) <= 1e-9 && Dot(first, second) > 0d;
 
     /// <summary>A curve offset to its left, unbounded: a line as (point, direction), an arc as (centre, radius).</summary>
     private abstract record Carrier;

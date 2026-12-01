@@ -30,12 +30,21 @@ public static partial class FirmamentBuildAndExport
         var margin = finishes.SingleOrDefault()?.Distance ?? 0;
         foreach (var f in document.PathFeatures)
         {
-            var bounds = RibNetworkPlanner.Bounds(profiles[f.Feature.Name]);
+            var profile = profiles[f.Feature.Name];
+            var bounds = RibNetworkPlanner.Bounds(profile);
             if (bounds.MinX <= -size[0] / 2 + margin + 1e-7 || bounds.MaxX >= size[0] / 2 - margin - 1e-7 || bounds.MinY <= -size[1] / 2 + margin + 1e-7 || bounds.MaxY >= size[1] / 2 - margin - 1e-7)
                 return Fail(f.Feature.Name + ": footprint enters the perimeter finish or leaves the support.");
+            // Existing hole mouths belong to the stock face. A closed band
+            // creates a new face for its island, which needs its own hole plan.
+            var island = f.Feature.Guide.Kind == PlanarGuideKind.ClosedChain
+                ? profile with { Loops = [profile.Loops[1] with { IsOuter = true }] } : null;
             foreach (var hole in holes)
-                if (!Disjoint(profiles[f.Feature.Name], HoleProfile(hole)))
+            {
+                if (!Disjoint(profile, HoleProfile(hole)))
                     return Fail(f.Feature.Name + ": intersects Hole '" + hole.Name + "'. A hole through a rib needs an explicit higher support; it is not silently drilled from the stock datum.");
+                if (island is not null && ProfileArrangementBuilder.PointInProfile(island, (hole.Center.U, hole.Center.V)) == ArrangementPointLocation.Inside)
+                    return Fail(f.Feature.Name + ": Hole '" + hole.Name + "' is on the retained groove island, which needs its own support plan.");
+            }
         }
         foreach (var groove in document.PathFeatures.Where(f => !f.Feature.Add))
             foreach (var other in document.PathFeatures.Where(f => f.Feature.Name != groove.Feature.Name))

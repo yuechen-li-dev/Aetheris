@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Step242;
@@ -68,6 +69,97 @@ public sealed class FirmamentPathFeatureTests
         Assert.Contains(built.Value.RuntimeBody!.Geometry.Surfaces, s => s.Value.Cylinder is not null);
         Assert.Contains(built.Value.RuntimeBody!.Geometry.Surfaces, s => s.Value.Sphere is not null);
         Assert.True(BrepMassProperties.Evaluate(built.Value.RuntimeBody!).IsEnclosed);
+    }
+
+    [Fact]
+    public void TracedCrossGrooveExportsTheClosedLineArcBand()
+    {
+        var source = Fixture("flat-end-cross-groove.firmament");
+        var parsed = FirmamentV2Parser.Parse(source);
+        var feature = Assert.Single(parsed.Document!.PathFeatures);
+        Assert.Equal("Centerline.Outer", feature.GuideReference);
+        var band = Assert.IsType<PlanarClosedBand>(feature.Feature.Guide.ClosedBand);
+        Assert.Equal(156d + 36d * Math.PI, band.CenterlineLength, 8);
+
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, Messages(built));
+        Assert.Equal("Cross", Assert.Single(built.Value.MaterializedFeatures).Name);
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, Messages(imported));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(24, body.Geometry.Surfaces.Count(surface => surface.Value.Cylinder is not null));
+        Assert.All(body.Geometry.Surfaces, surface => Assert.True(surface.Value.Plane is not null || surface.Value.Cylinder is not null));
+        var mass = BrepMassProperties.Evaluate(body);
+        Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent);
+    }
+
+    [Fact]
+    public void ClockwisePathCanDriveAClosedRectangularGroove()
+    {
+        const string source = """
+            Model OvalGroove {
+                units: mm
+                Path Centerline {
+                    start: Point2(-10mm, 5mm)
+                    heading: 0deg
+                    Line North { length: 20mm }
+                    Arc East { turn: -180deg; radius: 5mm }
+                    Line South { length: 20mm }
+                    Arc West { turn: -180deg; radius: 5mm }
+                    Close Seam
+                }
+                Box Plate { size: [50mm, 30mm, 10mm] }
+                Modify Plate {
+                    Groove<Rectangular> Track { on: Top; path: Centerline; width: 4mm; depth: 3mm }
+                }
+            }
+            """;
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, Messages(built));
+        var open = source.Replace("Arc West { turn: -180deg; radius: 5mm }", "", StringComparison.Ordinal)
+            .Replace("Close Seam", "", StringComparison.Ordinal);
+        var rejected = FirmamentBuildAndExport.CompileForMeasurement(open);
+        Assert.False(rejected.IsSuccess);
+        Assert.Contains("endpoint authority mismatch", Messages(rejected), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ClosedGrooveRejectsAPathThatTraversesItsCircleTwice()
+    {
+        const string source = """
+            Model RepeatedCircle {
+                units: mm
+                Path Centerline {
+                    start: Point2(0mm, 5mm)
+                    heading: 0deg
+                    Arc First { turn: -240deg; radius: 5mm }
+                    Arc Second { turn: -240deg; radius: 5mm }
+                    Arc Third { turn: -240deg; radius: 5mm }
+                    Close Seam
+                }
+                Box Plate { size: [30mm, 30mm, 10mm] }
+                Modify Plate {
+                    Groove<Rectangular> Track { on: Top; path: Centerline; width: 4mm; depth: 3mm }
+                }
+            }
+            """;
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains("Adjacent centerline segments overlap", Messages(built), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("width: 6mm", "width: 12mm", "offset-collapse")]
+    [InlineData("depth: 9mm", "depth: 15mm", "positive floor")]
+    [InlineData("width: 6mm", "width: 6mm; ends: Flat", "without ends")]
+    [InlineData("Modify Plate {", "Modify Plate { Hole<Shaft> Bore { on: Top; center: [0mm, 0mm]; diameter: 4mm; end: ThroughAll }", "retained groove island")]
+    public void ClosedGrooveRejectsInvalidBandOrSupport(string before, string after, string expected)
+    {
+        var source = Fixture("flat-end-cross-groove.firmament").Replace(before, after, StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(expected, Messages(built), StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

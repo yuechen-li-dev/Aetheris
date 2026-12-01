@@ -36,6 +36,11 @@ public static partial class FirmamentV2Parser
             diagnostics.Add("firmament-path-feature-contract: Use Rib<Rectangular> or Groove<Rectangular|Semicircular>, an explicit supported on face, and a named path; ends is Flat or Round.");
             return null;
         }
+        if (!double.IsFinite(width + extent + draft + station) || width <= 0 || extent <= 0 || draft < 0)
+        {
+            diagnostics.Add("firmament-path-feature-dimensions: Section dimensions must be finite and positive; draft must be nonnegative.");
+            return null;
+        }
         var construction = ProfileAuthoringParser.InspectConstruction(source, values ?? new(source));
         diagnostics.AddRange(construction.Diagnostics);
         var authoredDeclarations = FirmamentSyntaxTraversal.Declarations(authoredSyntax).ToArray();
@@ -51,7 +56,7 @@ public static partial class FirmamentV2Parser
             && d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray();
         var rootName = explicitOwner.Length == 1 && guideParts.Length > 1 ? guideParts[1] : guideParts[0];
         var guideDeclarations = authoredDeclarations.Where(d => d.Name?.Text == rootName
-            && d.Type.Name.Text is "Line2" or "Arc2" or "Circle2" or "Rect2" or "Path").ToArray();
+            && d.Type.Name.Text is "Line2" or "Arc2" or "Circle2" or "Rect2" or "Path" or "Profile").ToArray();
         if (guideDeclarations.Length > 1)
             diagnostics.Add("firmament-path-feature-guide-ambiguous: Reused guide names are not yet scope-qualified by the legacy guide owner. Use unique guide names.");
         foreach (var owner in authoredDeclarations.Where(d => d.Type.Name.Text == "Struct" && d.Modifiers.Any(m => m.Name.Text == "Concept")
@@ -72,6 +77,26 @@ public static partial class FirmamentV2Parser
             if (!construction.Guides.ContainsKey(guideKey)) guideKey = string.Join('.', guideParts.Skip(1));
         }
         LineArcProfileCurve2D? curve = construction.Guides.GetValueOrDefault(guideKey);
+        IReadOnlyList<LineArcProfileCurve2D>? chain = null;
+        if (curve is null && explicitOwner.Length == 0 && guideParts.Length == 2
+            && guideDeclarations is [{ Type.Name.Text: "Profile" }])
+        {
+            var profile = ProfileAuthoringParser.ResolveNamedProfileCore(source, rootName, new(StringComparer.Ordinal), out var reported, values);
+            diagnostics.AddRange(reported);
+            if (profile?.Loops.SingleOrDefault(loop => loop.Name == guideParts[1]) is not { } traced)
+            {
+                diagnostics.Add("firmament-path-feature-guide: '" + guideReference + "' does not identify a Profile loop.");
+                return null;
+            }
+            var frame = profile.EffectiveConstructionPlane;
+            var xy = ConstructionPlane.WorldXY;
+            if (frame.Origin != xy.Origin || frame.AxisX != xy.AxisX || frame.AxisY != xy.AxisY)
+            {
+                diagnostics.Add("firmament-path-feature-frame: Profile loop guides must use the XY construction frame.");
+                return null;
+            }
+            chain = traced.Segments.Select(segment => segment.Geometry).ToArray();
+        }
         if (curve is null)
         {
             // ClosedBoundary2 owns the dimensions erased by its earlier expansion.
@@ -79,11 +104,12 @@ public static partial class FirmamentV2Parser
             var shapes = boundaries.Where(b => b.Name == guideKey && b.ShapeType == "Circle2").ToArray();
             if (shapes.Length == 1) curve = new LineArcFullCircle2D((shapes[0].CenterX, shapes[0].CenterY), shapes[0].Dimensions["Radius"]);
         }
-        if (curve is null)
+        if (curve is null && chain is null)
         {
-            var path = ProfileAuthoringParser.ResolveConceptPath(source, guideReference, out var reported);
+            var path = ProfileAuthoringParser.ResolveConceptPathCore(source, guideReference, out var reported, values);
             if (path?.Segments.Count == 1) curve = path.Segments[0].Geometry;
-            else diagnostics.Add("firmament-path-feature-guide: Path '" + guideReference + "' must resolve to one line, arc or circle. Multi-segment junctions are not yet admitted. " + string.Join("; ", reported));
+            else if (path is not null && reported.Count == 0) chain = path.Segments.Select(segment => segment.Geometry).ToArray();
+            else diagnostics.Add("firmament-path-feature-guide: Could not resolve '" + guideReference + "'. " + string.Join("; ", reported));
         }
         PlanarFeatureGuide? guide = curve switch
         {
@@ -92,11 +118,19 @@ public static partial class FirmamentV2Parser
             LineArcFullCircle2D circle => new(PlanarGuideKind.Circle, default, default, new(circle.Center.X, circle.Center.Y), circle.Radius),
             _ => null
         };
+        if (chain is not null)
+        {
+            if (add || semicircle || support != "+Z" || endsExpression is not null)
+            {
+                diagnostics.Add("firmament-path-feature-guide: A compound closed guide requires Groove<Rectangular> on +Z without ends.");
+                return null;
+            }
+            if (ClosedGrooveBand.Plan(declaration.Name.Text, chain, width, diagnostics) is not { } band) return null;
+            guide = new(PlanarGuideKind.ClosedChain, default, default, default) { ClosedBand = band };
+        }
         if (guide is null) { diagnostics.Add("firmament-path-feature-guide: Only analytic line, arc and circle guides are admitted."); return null; }
         if (guide.Kind == PlanarGuideKind.Circle && endsExpression is not null)
             diagnostics.Add("firmament-path-feature-ends: Closed guides have no end condition; omit ends.");
-        if (!double.IsFinite(width + extent + draft + station) || width <= 0 || extent <= 0 || draft < 0)
-            diagnostics.Add("firmament-path-feature-dimensions: Section dimensions must be finite and positive; draft must be nonnegative.");
         return new(host, support!, guideReference, new(declaration.Name.Text, add,
             semicircle ? PathSectionKind.Semicircular : PathSectionKind.Rectangular, guide, width, extent, draft, ends == "Round"), declaration.Span, station);
     }

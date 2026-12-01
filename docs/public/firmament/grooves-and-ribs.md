@@ -103,6 +103,20 @@ spherical end patches. A circular or arc channel has a toroidal bottom.
 [plate-seal-groove.firmament](../../../fixtures/Canonical/Features/PathFeatures/plate-seal-groove.firmament)
 demonstrates a circular face groove.
 
+### Closed rectangular channels
+
+On a Box top, a rectangular groove can follow a closed line-and-arc Path or a
+named Profile loop such as `Centerline.Outer`. The
+[flat-end cross groove](../../../fixtures/Canonical/Features/PathFeatures/flat-end-cross-groove.firmament)
+traces two `Rect2` guides and rounds their turns. The resulting curve is the
+centerline of a 6 mm wide, 9 mm deep channel. The compiler derives both walls
+from that curve, and the island inside the channel remains part of the plate.
+
+The centerline must be tangent through every join, including closure. Both
+offsets must remain simple, disjoint and enclosed by the stock. The depth must
+leave a positive floor. Omit `ends` for a closed path. A through hole on the
+retained island needs a distinct support plan and currently rejects.
+
 ## Cylindrical grooves
 
 [shaft-seal-groove.firmament](../../../fixtures/Canonical/Features/PathFeatures/shaft-seal-groove.firmament)
@@ -140,7 +154,8 @@ requirements; a groove is not an automatic seal-design approval.
   top-open `Cylinder<Hollow>`, with no bottom blend. Cylindrical ribs,
   axial/helical cylinder channels and arbitrary surface paths reject.
 - Open arcs require Flat ends and a positive sweep of at most 180 degrees.
-  Compound Paths and arbitrary sections reject; junctions use separate named ribs.
+  Only closed rectangular grooves on Box tops admit compound Paths. Arbitrary
+  sections reject; junctions use separate named ribs.
 - Planar footprints must remain strictly inside the support. Rib networks use
   exact line/arc arrangements. Grooves remain separate; their interactions reject.
   Groove-only sets retain conservative disjoint XY envelope admission.

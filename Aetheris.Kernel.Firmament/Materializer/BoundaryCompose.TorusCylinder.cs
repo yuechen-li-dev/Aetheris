@@ -41,8 +41,7 @@ internal static partial class BoundaryComposePlanner
         var endOuter = Rim("EndOuterJunction", upperCenter, torus.MajorRadius + upperHalfWidth);
         var startInner = Rim("StartInnerJunction", lowerCenter, torus.MajorRadius - lowerHalfWidth);
         var endInner = Rim("EndInnerJunction", upperCenter, torus.MajorRadius - upperHalfWidth);
-        var tubeReference = startRim.Curve.Circle3!.Value.XAxis;
-        var tube = SurfaceGeometry.FromTorus(new TorusSurface(torus.Center, cylinder.Axis, torus.MajorRadius, torus.MinorRadius, tubeReference));
+        var tube = TorusSupport(torus, cylinder.Axis, startRim.Curve.Circle3!.Value.XAxis);
         return KernelResult<BoundaryComposePlan>.Success(new(name,
         [
             CylinderWall(cylinderName, cylinder, reference, startRim, endRim),
@@ -50,8 +49,8 @@ internal static partial class BoundaryComposePlanner
             CylinderEndFace("StartDisk", cylinderName, reference, atEnd: false, startInner),
             CylinderEndFace("EndLedge", cylinderName, reference, atEnd: true, endRim, endOuter),
             CylinderEndFace("EndDisk", cylinderName, reference, atEnd: true, endInner),
-            new("LowerTube", torusName, tube, [], [startInner.Forward], SecondTrim: [startOuter.Backward]),
-            new("UpperTube", torusName, tube, [], [endOuter.Forward], SecondTrim: [endInner.Backward])
+            TorusTube("LowerTube", torusName, tube, startInner, startOuter),
+            TorusTube("UpperTube", torusName, tube, endOuter, endInner)
         ]));
 
         bool HasThreeDistinctRadii(double halfWidth) => halfWidth > LinearTolerance
@@ -61,4 +60,49 @@ internal static partial class BoundaryComposePlanner
         BoundaryEdge Rim(string suffix, Point3D center, double radius) =>
             BoundaryEdge.Circle(name + "." + suffix, new Circle3Curve(center, cylinder.Axis, radius, reference));
     }
+
+    internal static KernelResult<BoundaryComposePlan> PlanBoxWithTorus(string name,
+        string boxName, BoundaryBox box, string torusName, BoundaryTorus torus)
+    {
+        var center = torus.Center;
+        var radius = torus.MajorRadius + torus.MinorRadius;
+        var lower = box.Min.Z - center.Z;
+        var upper = box.Max.Z - center.Z;
+        if (torus.Axis.X != 0d || torus.Axis.Y != 0d
+            || center.X - radius < box.Min.X || center.X + radius > box.Max.X
+            || center.Y - radius < box.Min.Y || center.Y + radius > box.Max.Y
+            || lower <= -torus.MinorRadius + LinearTolerance || lower >= -LinearTolerance
+            || upper <= LinearTolerance || upper >= torus.MinorRadius - LinearTolerance)
+            return Fail("torus-box-band-unsupported", "Use a vertical ring torus contained by the four box sides, with the top and bottom cutting the tube on opposite sides of its center.");
+
+        var lowerWidth = CircleRadius(torus.MinorRadius, lower);
+        var upperWidth = CircleRadius(torus.MinorRadius, upper);
+        if (radius - (torus.MajorRadius + lowerWidth) <= LinearTolerance
+            || radius - (torus.MajorRadius + upperWidth) <= LinearTolerance)
+            return Fail("torus-box-band-unsupported", "Both circular openings must clear the outside edges of the box.");
+
+        // Keep the periodic seam clear of contacts on the four side planes.
+        var reference = Direction3D.Create(new Vector3D(1, 1, 0));
+        var bottomOuter = Rim("BottomOuterJunction", box.Min.Z, torus.MajorRadius + lowerWidth);
+        var bottomInner = Rim("BottomInnerJunction", box.Min.Z, torus.MajorRadius - lowerWidth);
+        var topOuter = Rim("TopOuterJunction", box.Max.Z, torus.MajorRadius + upperWidth);
+        var topInner = Rim("TopInnerJunction", box.Max.Z, torus.MajorRadius - upperWidth);
+        var tube = TorusSupport(torus, Up, reference);
+        var patches = BoxPerimeters(box).Select(side => PlanarBoxFace(side.Side, boxName + "." + side.Side,
+            side.Perimeter, side.Side switch { "Bottom" => bottomOuter.Forward, "Top" => topOuter.Backward, _ => null })).ToList();
+        patches.Add(CylinderEndFace("BottomDisk", boxName, reference, atEnd: false, bottomInner) with { Trace = boxName + ".Bottom" });
+        patches.Add(CylinderEndFace("TopDisk", boxName, reference, atEnd: true, topInner) with { Trace = boxName + ".Top" });
+        patches.Add(TorusTube("LowerTube", torusName, tube, bottomInner, bottomOuter));
+        patches.Add(TorusTube("UpperTube", torusName, tube, topOuter, topInner));
+        return KernelResult<BoundaryComposePlan>.Success(new(name, patches));
+
+        BoundaryEdge Rim(string suffix, double z, double rimRadius) =>
+            BoundaryEdge.Circle(name + "." + suffix, new Circle3Curve(new(center.X, center.Y, z), Up, rimRadius, reference));
+    }
+
+    private static SurfaceGeometry TorusSupport(BoundaryTorus torus, Direction3D axis, Direction3D reference) =>
+        SurfaceGeometry.FromTorus(new TorusSurface(torus.Center, axis, torus.MajorRadius, torus.MinorRadius, reference));
+
+    private static BoundaryComposeFace TorusTube(string name, string trace, SurfaceGeometry tube, BoundaryEdge first, BoundaryEdge second) =>
+        new(name, trace, tube, [], [first.Forward], SecondTrim: [second.Backward]);
 }

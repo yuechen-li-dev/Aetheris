@@ -185,22 +185,28 @@ internal static partial class BoundaryComposePlanner
     private static BSpline3Curve FitBoundaryTrim(ParameterInterval interval, Point3D start, Point3D end, int spans,
         Func<double, (Point3D Point, Vector3D Tangent)> sample)
     {
+        var width = (interval.End - interval.Start) / spans;
+        var knots = Enumerable.Range(0, spans + 1).Select(i => i == spans ? interval.End : interval.Start + i * width).ToArray();
+        return FitBoundaryTrim(knots, start, end, sample);
+    }
+
+    private static BSpline3Curve FitBoundaryTrim(IReadOnlyList<double> knots, Point3D start, Point3D end,
+        Func<double, (Point3D Point, Vector3D Tangent)> sample)
+    {
+        var spans = knots.Count - 1;
         var points = new List<Point3D>(3 * spans + 1) { start };
-        var knots = new List<double>(spans + 1) { interval.Start };
         var multiplicities = new List<int>(spans + 1) { 4 };
         var previous = start;
-        var previousTangent = sample(interval.Start).Tangent;
-        var width = (interval.End - interval.Start) / spans;
+        var previousTangent = sample(knots[0]).Tangent;
         for (var i = 1; i <= spans; i++)
         {
-            var parameter = i == spans ? interval.End : interval.Start + i * width;
+            var parameter = knots[i];
             var (point, tangent) = sample(parameter);
             if (i == spans) point = end;
-            var third = (parameter - knots[^1]) / 3d;
+            var third = (parameter - knots[i - 1]) / 3d;
             points.Add(previous + previousTangent * third);
             points.Add(point - tangent * third);
             points.Add(point);
-            knots.Add(parameter);
             multiplicities.Add(i == spans ? 4 : 3);
             previous = point;
             previousTangent = tangent;

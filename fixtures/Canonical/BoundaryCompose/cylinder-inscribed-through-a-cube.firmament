@@ -1,0 +1,9 @@
+Model InscribedCylinderThroughBlock {
+  units: mm
+  Concept Struct Layout {
+    Axis AlongX { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+    Cylinder Shaft { axis: AlongX; radius: 5mm; from: -10mm; to: 10mm }
+    Box Block { min: [-5mm, -5mm, -5mm]; max: [5mm, 5mm, 5mm] }
+  }
+  Compose Body { region: AnyOf(Layout.Block, Layout.Shaft) }
+}

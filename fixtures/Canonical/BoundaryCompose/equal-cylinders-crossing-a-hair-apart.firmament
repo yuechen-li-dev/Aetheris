@@ -1,0 +1,10 @@
+Model NearlyIntersectingCylinderAxes {
+  units: mm
+  Concept Struct Layout {
+    Axis AlongX { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+    Axis AlongY { origin: [0mm, 0mm, 0.0002mm]; direction: [0, 1, 0] }
+    Cylinder A { axis: AlongX; radius: 3.5mm; from: -7mm; to: 7mm }
+    Cylinder B { axis: AlongY; radius: 3.5mm; from: -7mm; to: 7mm }
+  }
+  Compose Body { region: AllOf(Layout.A, Layout.B) }
+}

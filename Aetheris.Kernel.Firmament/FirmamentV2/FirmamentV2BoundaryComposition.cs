@@ -235,6 +235,24 @@ public static partial class FirmamentV2Parser
                 Error("region-mixed", "A region derives its own trim and faces. Use region by itself or use an explicit intersection and Face declarations.", selection.Span);
                 return Failure();
             }
+            if (selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "AnyOf" },
+                    Arguments: [{ Name: null, Default: null, Value: CallSyntax halfA }, { Name: null, Default: null, Value: CallSyntax halfB }] }
+                && TryHalfRegion(halfA, out var supportAName, out var planeAName)
+                && TryHalfRegion(halfB, out var supportBName, out var planeBName))
+            {
+                if (supportAName == supportBName && planes.TryGetValue(planeAName, out var planeA)
+                    && planes.TryGetValue(planeBName, out var planeB))
+                {
+                    if (spheres.TryGetValue(supportAName, out var ball))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanOverlappingHalfSphere(compose.Name!.Text, supportAName, ball,
+                            planeAName, planeA, planeBName, planeB));
+                    if (tori.TryGetValue(supportAName, out var ring))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanOverlappingHalfTorus(compose.Name!.Text, supportAName, ring,
+                            planeAName, planeA, planeBName, planeB));
+                }
+                Error("half-region-support-unsupported", "Use two Above regions of the same Concept sphere or ring torus, each with a named plane.", selection.Span);
+                return Failure();
+            }
             if (selection is not CallSyntax { Target: ReferenceSyntax function, Arguments: [var left, var right] }
                 || function.Name.Text is not ("AllOf" or "AnyOf" or "Except")
                 || PositionalReference(left) is not { } first || PositionalReference(right) is not { } second || first == second)
@@ -263,6 +281,14 @@ public static partial class FirmamentV2Parser
                     return FinishRegion(() => BoundaryComposePlanner.PlanCylinderWithTorus(compose.Name!.Text, first, torus, second, cylinder));
                 if (tori.TryGetValue(second, out torus) && cylinders.TryGetValue(first, out cylinder))
                     return FinishRegion(() => BoundaryComposePlanner.PlanCylinderWithTorus(compose.Name!.Text, second, torus, first, cylinder));
+                if (tori.TryGetValue(first, out torus) && boxes.TryGetValue(second, out var box))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBoxWithTorus(compose.Name!.Text, second, box, first, torus));
+                if (tori.TryGetValue(second, out torus) && boxes.TryGetValue(first, out box))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBoxWithTorus(compose.Name!.Text, first, box, second, torus));
+                if (cylinders.TryGetValue(first, out cylinder) && boxes.TryGetValue(second, out box))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBoxWithInscribedCylinder(compose.Name!.Text, second, box, first, cylinder));
+                if (cylinders.TryGetValue(second, out cylinder) && boxes.TryGetValue(first, out box))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBoxWithInscribedCylinder(compose.Name!.Text, first, box, second, cylinder));
             }
             else
             {
@@ -385,6 +411,19 @@ public static partial class FirmamentV2Parser
 
     private static string? PositionalReference(ArgumentSyntax argument) =>
         argument is { Name: null, Default: null } ? FirmamentSyntaxValues.Reference(argument.Value) : null;
+
+    private static bool TryHalfRegion(CallSyntax call, out string support, out string plane)
+    {
+        if (call is { Target: ReferenceSyntax { Name.Text: "Above" }, Arguments: [var region, var boundary] }
+            && PositionalReference(region) is { } supportName && PositionalReference(boundary) is { } planeName)
+        {
+            support = supportName;
+            plane = planeName;
+            return true;
+        }
+        support = plane = "";
+        return false;
+    }
 
     private static Point3D? Point(FirmamentSyntaxFields fields, string name) =>
         fields.Vector(name, "mm", out var values) && values is [var x, var y, var z] && values.All(double.IsFinite)

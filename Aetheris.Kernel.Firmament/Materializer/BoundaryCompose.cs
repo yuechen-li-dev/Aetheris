@@ -158,27 +158,37 @@ internal static partial class BoundaryComposePlanner
         if (faces.Count != 7 || top is null || bowl is null)
             return Fail("pocket-faces-invalid", "Trace the six box faces and a reversed spherical bowl. Trim the top Outside the sphere and the bowl Below the top.");
 
-        var corners = new Point3D[]
-        {
-            min, new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
-            new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), max, new(min.X, max.Y, max.Z),
-        };
         var patches = new List<BoundaryComposeFace>();
-        foreach (var (side, indices) in BoxSides)
+        foreach (var (side, perimeter) in BoxPerimeters(box))
         {
             var trace = boxName + "." + side;
             var face = side == "Top" ? top : faces.FirstOrDefault(candidate => candidate.Trace == trace
                 && candidate.Trim is null && candidate.Keep == BoundaryKeep.Whole && !candidate.Reverse);
             if (face is null)
                 return Fail("pocket-faces-invalid", $"Trace the whole stock face '{trace}' once.");
-            var perimeter = indices.Select(index => corners[index]).ToArray();
-            var direction = perimeter[1] - perimeter[0];
-            var normal = Direction3D.Create(direction.Cross(perimeter[2] - perimeter[0]));
-            var support = SurfaceGeometry.FromPlane(new PlaneSurface(perimeter[0], normal, Direction3D.Create(direction)));
-            patches.Add(new(face.Name, trace, support, perimeter, Trim: side == "Top" ? [rim.Backward] : null));
+            patches.Add(PlanarBoxFace(face.Name, trace, perimeter, side == "Top" ? rim.Backward : null));
         }
         patches.Add(SphericalFace(bowl, sphere, rim, positiveSide: false));
         return KernelResult<BoundaryComposePlan>.Success(new(name, patches));
+    }
+
+    private static IEnumerable<(string Side, Point3D[] Perimeter)> BoxPerimeters(BoundaryBox box)
+    {
+        var (min, max) = box;
+        Point3D[] corners =
+        [
+            min, new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z),
+            new(min.X, min.Y, max.Z), new(max.X, min.Y, max.Z), max, new(min.X, max.Y, max.Z),
+        ];
+        return BoxSides.Select(side => (side.Name, side.Corners.Select(index => corners[index]).ToArray()));
+    }
+
+    private static BoundaryComposeFace PlanarBoxFace(string name, string trace, Point3D[] perimeter, BoundaryUse? hole = null)
+    {
+        var direction = perimeter[1] - perimeter[0];
+        var normal = Direction3D.Create(direction.Cross(perimeter[2] - perimeter[0]));
+        var support = SurfaceGeometry.FromPlane(new PlaneSurface(perimeter[0], normal, Direction3D.Create(direction)));
+        return new(name, trace, support, perimeter, Trim: hole is { } use ? [use] : null);
     }
 
     private static BoundaryComposeFace SphericalFace(BoundaryFaceRequest face, BoundarySphere sphere, BoundaryEdge rim, bool positiveSide)

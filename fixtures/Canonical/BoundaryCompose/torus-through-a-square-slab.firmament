@@ -1,0 +1,9 @@
+Model TorusThroughSlab {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Torus Ring { axis: Vertical; majorRadius: 10mm; minorRadius: 3mm }
+    Box Slab { min: [-13mm, -13mm, -1mm]; max: [13mm, 13mm, 1mm] }
+  }
+  Compose Body { region: AnyOf(Layout.Ring, Layout.Slab) }
+}

@@ -1,0 +1,9 @@
+Model OverlappingHalfBalls {
+  units: mm
+  Concept Struct Layout {
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Plane Equator { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Plane Meridian { origin: [0mm, 0mm, 0mm]; normal: [1, 0, 0] }
+  }
+  Compose Body { region: AnyOf(Above(Layout.Ball, Layout.Equator), Above(Layout.Ball, Layout.Meridian)) }
+}

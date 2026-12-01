@@ -30,10 +30,11 @@ internal static partial class BoundaryComposePlanner
         var secondCenter = second.Origin + b * stationB;
         var radius = first.Radius;
         var separation = (secondCenter - center).Length;
-        if (inside && radius == second.Radius && double.Abs(a.Dot(b)) <= 1e-12
-            && separation >= radius && separation < 2d * radius - LinearTolerance)
-            return PlanGrazingCylinders(name, trim, first, second, wallA, wallB,
-                center, secondCenter, stationA, stationB, separation);
+        if (double.Abs(a.Dot(b)) <= 1e-12 && separation < radius + second.Radius - LinearTolerance
+            && (separation >= double.Max(radius, second.Radius)
+                || inside && radius == second.Radius && separation > LinearTolerance))
+            return PlanGrazingCylinders(name, faces, trim, firstName, first, secondName, second, wallA, wallB,
+                center, secondCenter, stationA, stationB, separation, inside);
         if (radius != second.Radius || double.Abs(a.Dot(b)) > 1e-12
             || separation > LinearTolerance || !EndsClear(first, stationA) || !EndsClear(second, stationB))
             return PlanTangentCylinders(name, faces, trim, firstName, first, wallA, secondName, second, wallB, inside);

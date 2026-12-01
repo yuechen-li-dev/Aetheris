@@ -1,0 +1,10 @@
+Model OverlappingHalfTori {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Torus Ring { axis: Vertical; majorRadius: 10mm; minorRadius: 3mm }
+    Plane Equator { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Plane Meridian { origin: [0mm, 0mm, 0mm]; normal: [1, 0, 0] }
+  }
+  Compose Body { region: AnyOf(Above(Layout.Ring, Layout.Equator), Above(Layout.Ring, Layout.Meridian)) }
+}

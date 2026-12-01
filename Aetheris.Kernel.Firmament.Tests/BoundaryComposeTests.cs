@@ -64,6 +64,9 @@ public sealed class BoundaryComposeTests
     [InlineData("grazing-cylinders", "9.99mm", "10mm", "crossed-support-unsupported")]
     [InlineData("grazing-cylinders", "9.99mm", "10.01mm", "crossed-support-unsupported")]
     [InlineData("torus-in-drum", "radius: 13mm", "radius: 12.99mm", "torus-cylinder-band-unsupported")]
+    [InlineData("torus-through-a-square-slab", "max: [13mm", "max: [12.99mm", "torus-box-band-unsupported")]
+    [InlineData("cylinder-inscribed-through-a-cube", "radius: 5mm", "radius: 5.01mm", "inscribed-cylinder-unsupported")]
+    [InlineData("half-balls-overlapping", "Plane Meridian { origin: [0mm", "Plane Meridian { origin: [1mm", "half-region-planes-unsupported")]
     [InlineData("midsphere-common", "7.0710678118654755mm", "7.07mm", "cube-midsphere-unsupported")]
     [InlineData("knife-edge-dish", "Layout.Stock, Layout.Dish", "Layout.Dish, Layout.Stock", "region-support-unsupported")]
     [InlineData("knife-edge-dish", "center: [0mm, 0mm, 10mm]", "center: [0mm, 0mm, 9mm]", "sphere-cylinder-dish-unsupported")]
@@ -222,6 +225,7 @@ public sealed class BoundaryComposeTests
     [Theory]
     [InlineData("ball-in-band", 5, 4, 4, SurfaceGeometryKind.Sphere, CurveGeometryKind.Circle3)]
     [InlineData("grazing-cylinders", 2, 4, 4, SurfaceGeometryKind.Cylinder, CurveGeometryKind.BSpline3)]
+    [InlineData("equal-cylinders-crossing-a-hair-apart", 2, 12, 12, SurfaceGeometryKind.Cylinder, CurveGeometryKind.BSpline3)]
     [InlineData("knife-edge-dish", 3, 2, 2, SurfaceGeometryKind.Sphere, CurveGeometryKind.Circle3)]
     [InlineData("midsphere-common", 14, 24, 12, SurfaceGeometryKind.Sphere, CurveGeometryKind.Circle3)]
     [InlineData("torus-in-drum", 7, 6, 6, SurfaceGeometryKind.Torus, CurveGeometryKind.Circle3)]
@@ -250,6 +254,55 @@ public sealed class BoundaryComposeTests
         Assert.Single(imported.Value.Topology.Bodies);
         Assert.Single(imported.Value.Topology.Shells);
         Assert.Equal(faceCount, imported.Value.Topology.Faces.Count());
+    }
+
+    [Fact]
+    public void TorusThroughSlabRetainsWholeSidesAndFourCircularJunctions()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source("torus-through-a-square-slab"));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(10, body.Topology.Faces.Count());
+        Assert.Equal(4, body.Topology.Edges.Count(edge => body.TryGetEdgeCurveGeometry(edge.Id, out var curve)
+            && curve?.Kind == CurveGeometryKind.Circle3));
+        var sideFaces = body.Topology.Faces.Where(face => body.GetFaceSurface(face.Id).Plane is { Normal.Z: 0d });
+        Assert.Equal(4, sideFaces.Count());
+        Assert.All(sideFaces, face => Assert.Equal(4, body.Topology.GetLoop(Assert.Single(face.LoopIds)).CoedgeIds.Count));
+    }
+
+    [Theory]
+    [InlineData("cylinder-inscribed-through-a-cube", 16, 2, 0)]
+    [InlineData("crossed-cylinders-a-hair-deep-united", 8, 4, 4)]
+    public void ExteriorCompositionRoundTripsWithAnalyticCylinders(string fixture, int faceCount, int cylinders, int splineTrims)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(faceCount, body.Topology.Faces.Count());
+        Assert.Equal(cylinders, body.Topology.Faces.Count(face => body.GetFaceSurface(face.Id).Cylinder is not null));
+        Assert.Equal(splineTrims, body.Topology.Edges.Count(edge => body.TryGetEdgeCurveGeometry(edge.Id, out var curve)
+            && curve?.Kind == CurveGeometryKind.BSpline3));
+    }
+
+    [Theory]
+    [InlineData("half-balls-overlapping", SurfaceGeometryKind.Sphere, 1, 2)]
+    [InlineData("half-tori-overlapping", SurfaceGeometryKind.Torus, 3, 3)]
+    public void CoincidentHalfRegionsTraceTheSharedSupportOnce(string fixture, SurfaceGeometryKind support, int curvedFaces, int caps)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(curvedFaces, body.Topology.Faces.Count(face => body.GetFaceSurface(face.Id).Kind == support));
+        Assert.Equal(caps, body.Topology.Faces.Count(face => body.GetFaceSurface(face.Id).Plane is not null));
     }
 
     private static string Source(string name) => File.ReadAllText(

@@ -295,11 +295,18 @@ and exports it to STEP AP242.
   their shared vertices. Unequal radii on offset perpendicular axes also work
   when the cylinders share a crown. The four intersection branches meet at
   that crown. STEP stores these branches as bounded cubic trims on analytic
-  cylinders. `AllOf` also admits equal-radius perpendicular cylinders that
-  overlap with their axes at least one radius apart. The
+  cylinders. `AllOf` also admits equal-radius perpendicular cylinders with
+  offset axes. The
   [grazing intersection](../../../fixtures/Canonical/BoundaryCompose/grazing-cylinders.firmament)
   keeps one patch of each analytic cylinder with four fitted trim branches.
-  The cylinder ends must clear the crossing.
+  When the [axes nearly meet](../../../fixtures/Canonical/BoundaryCompose/equal-cylinders-crossing-a-hair-apart.firmament),
+  the compiler uses shorter spans near sharp bends.
+  For perpendicular cylinders whose axis separation is at least the larger
+  radius, `AllOf` and `AnyOf` both admit unequal radii. The
+  [grazing union](../../../fixtures/Canonical/BoundaryCompose/crossed-cylinders-a-hair-deep-united.firmament)
+  retains both cylinder walls outside the shared junction and all four ends.
+  The cylinder ends must clear the crossing and the junction must fit within
+  the bounded trim budget.
 
 ### Select a region from two Concept volumes
 
@@ -335,6 +342,16 @@ spherical cap sharing that rim.
   outer diameter. The cylinder ends cut the tube on opposite sides of the
   torus center. A construction `Torus` takes an `axis`, `majorRadius`, and
   `minorRadius` and is centered on the axis origin.
+- [Torus through a slab](../../../fixtures/Canonical/BoundaryCompose/torus-through-a-square-slab.firmament)
+  uses `AnyOf` with a vertical ring torus and a box. The box sides must
+  contain the torus's full diameter and may touch its outer equator. Its top
+  and bottom cut the tube on opposite sides of its center and leave four
+  circular junctions with the exposed torus patches.
+- [Inscribed cylinder through a block](../../../fixtures/Canonical/BoundaryCompose/cylinder-inscribed-through-a-cube.firmament)
+  uses `AnyOf` with a box and a cylinder centered on one of its axes. The
+  cylinder must touch all four side planes from inside and extend past both
+  end planes. Each side stays a whole face. The ends retain the four corners
+  around each exposed stub.
 - [Cube midsphere](../../../fixtures/Canonical/BoundaryCompose/midsphere-common.firmament)
   uses `AllOf` with a cube and a concentric sphere tangent to the cube's edge
   midpoints. Six planar disks share quarter-circle trims with eight spherical
@@ -346,10 +363,21 @@ spherical cap sharing that rim.
 
 Region selectors take two distinct guides. Sphere pairs and cylinder pairs
 use the same geometric limits as face-based Compose where explicit trims
-are available. Other mixed pairs, nested selectors, and a block with both
-`region` and explicit `Face` declarations are rejected.
+are available. A region can also use `AnyOf` with two `Above(Support, Plane)`
+arguments that share a [sphere](../../../fixtures/Canonical/BoundaryCompose/half-balls-overlapping.firmament)
+or [ring torus](../../../fixtures/Canonical/BoundaryCompose/half-tori-overlapping.firmament).
+Both planes must pass through the support center and meet at a right angle.
+For a torus, one plane contains the axis and the other is perpendicular to it.
+Each `Above` keeps the side pointed to by its plane normal. The compiler traces
+the retained patches on the common support and closes the plane cuts.
+Other mixed pairs and nested selectors are rejected. Use `region` or explicit
+`Face` declarations in a Compose block.
 Use `Circle3` or `CurveSet3` with explicit `Face` declarations to name a
 supported trim and control the retained faces yourself.
+
+The overlapping halves, torus through a slab, inscribed cylinder, grazing
+union, and nearly intersecting cylinder examples export as STEP solids on
+analytic surfaces. Native STL tessellation currently rejects their trim layouts.
 
 ### Spherical pocket shortcut
 

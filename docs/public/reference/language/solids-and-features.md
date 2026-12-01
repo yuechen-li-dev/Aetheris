@@ -476,6 +476,12 @@ rounds a hexagonal boss's foot this way.
   edges than a mitre; and a radius that does not fit, which is refused with the
   largest that does.
 
+An axial `Compose` with `region: AnyOf(Layout.Ball, Layout.Post)` can also round the junction
+of a Concept sphere and finite coaxial cylinder. In `where: Ball meets Post`,
+use the guide names without the Concept prefix. The post must start inside the
+sphere, be narrower than it, and extend beyond the toroidal round. See the
+[ball and post model](../../../../fixtures/Regression/Fillet/BrepBench/ball-and-post.firmament).
+
 What you can select depends on the body:
 
 | Body | Selection |
@@ -489,10 +495,12 @@ What you can select depends on the body:
 
 The details that trip people up:
 
-- **One finish per construction.** Several finish requests on one Profile or
-  Compose body reject, rather than building only the first. Uncalled Feature and
-  Template definitions do not count. `where` fillets are the exception: any number
-  of them can sit alongside one other finish.
+- **Multiple finishes.** A Profile or Compose normally takes one finish.
+  Prismatic junctions support several `where` fillets together with one other finish.
+  A round boss on rectangular XY stock can also take two closed-loop fillets on
+  its profile, one on `Top` and one on `Bottom`. The rounds may share a tangent
+  circle when their radii sum to the boss height. Overlapping rounds reject.
+  See the [paired boss model](../../../../fixtures/Regression/Fillet/BrepBench/boss-s-curve.firmament).
 - **Box rim with holes.** One Box top-rim chamfer or fillet can sit with top
   `ThroughAll` holes in the same Modify, if the hole entries stay strictly inside
   the inset top face. Blind and side holes sharing a rim finish are not supported.
@@ -512,6 +520,13 @@ The details that trip people up:
   nonplanar rails, use a [ruled Sculpting Blend](../../firmament/sculpting.md#ruled-semicircular-blend).
 - **Axial transitions.** Build spherical caps, sectors, seats and flared bores
   from their finished supports using [coaxial Compose](#coaxial-primitive-compose).
+- **Waisted through bore.** `Except(Layout.Plate, Bore(Layout.Waist))` uses the
+  inner branch of a Concept ring torus to cut a rectangular plate. The torus
+  axis must be parallel to Z, its tube must reach both caps, and its major
+  radius must clear all four sides. See the
+  [waisted bore model](../../../../fixtures/Regression/Fillet/BrepBench/hole-waist.firmament).
+- **Variable-radius box corner.** Use a
+  [ruled Sculpting Blend](../../firmament/sculpting.md#ruled-box-edge-blend).
 - **Overhanging post with a through bore.** Compose a Box plate and a coaxially
   bored Cylinder whose base is flush with the plate and whose footprint crosses
   only the plate's +X side. In `Modify`, use `face: Bore` and

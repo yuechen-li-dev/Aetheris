@@ -104,11 +104,22 @@ public static class ProfileBoundaryChamferSourceBinder
     /// </summary>
     public static bool TryBindFillet(string source, ResolvedProfile2D profile, string hostBodyId, out ProfileBoundaryChamferTarget? target, out double radius, out double endClearance, out string? diagnostic)
     {
-        target = null; radius = 0d; endClearance = 0d; diagnostic = null;
         var finishes = FinishDeclarations(source).ToArray();
-        if (SequenceDiagnostic(finishes) is { } sequenceDiagnostic) { diagnostic = sequenceDiagnostic; return false; }
-        var finish = finishes.FirstOrDefault(d => IsCapWord(SupportWord(d)) && FinishKind(d) == "Fillet");
-        if (finish?.Body is null) { diagnostic = "ProfileBoundaryFilletBoundaryRequired"; return false; }
+        if (SequenceDiagnostic(finishes) is { } sequenceDiagnostic)
+        {
+            target = null; radius = endClearance = 0d; diagnostic = sequenceDiagnostic;
+            return false;
+        }
+        return TryBindFilletDeclaration(source, finishes.FirstOrDefault(d => IsCapWord(SupportWord(d)) && FinishKind(d) == "Fillet"),
+            profile, hostBodyId, out target, out radius, out endClearance, out diagnostic);
+    }
+
+    internal static bool TryBindFilletDeclaration(string source, DeclarationSyntax? finish, ResolvedProfile2D profile,
+        string hostBodyId, out ProfileBoundaryChamferTarget? target, out double radius, out double endClearance, out string? diagnostic)
+    {
+        target = null; radius = 0d; endClearance = 0d; diagnostic = null;
+        if (finish?.Body is null || FinishKind(finish) != "Fillet" || !IsCapWord(SupportWord(finish)))
+        { diagnostic = "ProfileBoundaryFilletBoundaryRequired"; return false; }
         var fields = new FinishFields(finish);
         fields.Read("Kind", Kind);
         var profileMode = fields.Read("Profile", new Regex(@"\bProfile\s*:\s*(?<mode>[^\s;}]+)", RegexOptions.CultureInvariant));

@@ -29,6 +29,16 @@ height. The compiler fits matching spline rails and gives them to the same
 ruled lowerer as SectionChain. This form admits one semicircular rim per
 constructed body.
 
+## Ruled box edge blend
+
+A `BodyState` with `Blend` of `kind: Fillet` and `section: BoxEdge` rounds
+the vertical edge between the +X and +Y faces of a box starting at the origin.
+The [complete Firmament model](../../../fixtures/Regression/Fillet/BrepBench/variable-radius-edge.firmament)
+sets `size` to the X, Y, and Z lengths and `radii` to the two quarter-circle
+radii at Z = 0 and Z = height. Both radii must be positive and smaller than
+the width and depth. The compiler fits compatible spline rails to the two
+quarter circles and joins points at equal angles by straight generators.
+
 ## Body states
 
 There are now two explicit representations. `BodyState` / `SculptState` retain
@@ -48,7 +58,7 @@ Base -> CrownHigh
 
 Both variants can share `Base`; neither mutates it or the other. State IDs are deterministic hashes of the predecessor and canonical operation contract. Ordinary authoring always references the current predecessor, not topology from an arbitrary historical state.
 
-`BodyState` is reconstructed from a versioned typed `ConstructionState`. Its authority is a `BaseConstruction` plus an ordered list of semantic operations such as `OffsetRegion`, `ReplaceRegion`, `BlendBoundary`, `HoleFeature`, `AddSectionChain`, and `RemoveSectionChain`. A base is either the established `Housing` recipe or an `EngineeringSource` recipe retaining the engineering source, source file and selected body. Each retained operation records stable identity, payload version, authored inputs, predecessor/output relationship, reads, `MayModify`, authorized envelope, preservation contracts, `GeometricDelta`, and validation evidence. The BRep, retained STEP and effective housing recipe are realized evidence, not design-history authority.
+`BodyState` is reconstructed from a versioned typed `ConstructionState`. Its authority is a `BaseConstruction` plus an ordered list of semantic operations such as `OffsetRegion`, `ReplaceRegion`, `BlendBoundary`, `HoleFeature`, `AddSectionChain`, and `RemoveSectionChain`. Base recipes cover a `Housing`, an `EngineeringSource` retaining its engineering source, source file and selected body, or an authored ruled blend. Each retained operation records stable identity, payload version, authored inputs, predecessor/output relationship, reads, `MayModify`, authorized envelope, preservation contracts, `GeometricDelta`, and validation evidence. The BRep, retained STEP and effective housing recipe are realized evidence, not design-history authority.
 
 Rebuild means realizing the base and replaying operations in order. Each operation validates against its newly realized predecessor. If operation N fails, no State N is returned and State N-1 remains authoritative with `bodystate-operation-replay-failed` evidence. Serialization uses the explicit `aetheris.surfacing.construction-state` schema; typed BSpline patch data round-trips along with housing, source and SectionChain recipes. Opaque delegates and generic Boolean history are not admitted. Patch fingerprints include the effective support/control net; SectionChain fingerprints include frames, knots, seam and correspondence, so equal names and control counts do not imply equal states.
 

@@ -1,0 +1,9 @@
+Model HoleWaist {
+    units: mm
+    Concept Struct Layout {
+        Box Plate { min: [-10mm, -10mm, 0mm]; max: [10mm, 10mm, 2mm] }
+        Axis Z { origin: [0mm, 0mm, 1mm]; direction: [0, 0, 1] }
+        Torus Waist { axis: Z; majorRadius: 4mm; minorRadius: 1mm }
+    }
+    Compose Body { region: Except(Layout.Plate, Bore(Layout.Waist)) }
+}

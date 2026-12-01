@@ -34,6 +34,7 @@ internal static class JunctionFilletRoute
     {
         var document = FirmamentSyntaxParser.Parse(source).Document;
         var declarations = FirmamentSyntaxTraversal.Declarations(document).ToArray();
+        if (declarations.Any(FirmamentV2Parser.IsBoundaryComposition)) return null;
         var finishes = declarations.Where(d => d.Type.Name.Text == "EdgeFinish" && Field(d, "Where") is not null).ToArray();
         if (finishes.Length == 0) return null;
         var found = new List<Finish>();

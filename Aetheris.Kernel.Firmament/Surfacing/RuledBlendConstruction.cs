@@ -72,13 +72,77 @@ internal static class RuledBlendConstruction
             Face("FlatWall", bottomChord.Start, chordNormal, up,
                 [bottomChord.Forward, first[0].Forward, first[1].Forward, topChord.Backward, last[1].Backward, last[0].Backward]),
         ];
+        return BuildState(recipe, faces, string.Create(CultureInfo.InvariantCulture,
+            $"SemicircularBlend|{name}|{blend}|{radius:R}|{height:R}|{startAngle:R}|{startDistance:R}|{endDistance:R}"),
+            "Semicircular ruled blend body.");
+    }
+
+    internal static SculptResult Realize(BoxEdgeBlendConstruction recipe)
+    {
+        var (name, blend, width, depth, height, start, end, _) = recipe;
+        const double tolerance = 1e-7;
+        SculptResult Fail(string message) => SculptResult.Failure([new("sculpt-ruled-blend-invalid", message, name)]);
+        if (!double.IsFinite(width) || !double.IsFinite(depth) || !double.IsFinite(height) || !double.IsFinite(start) || !double.IsFinite(end)
+            || height <= tolerance || double.Min(start, end) <= tolerance || double.Max(start, end) >= double.Min(width, depth) - tolerance)
+            return Fail("Both blend radii must be positive and fit within the width and depth of a box with positive height.");
+
+        var axis = new Vector3D(0, 0, 1);
+        var up = Direction3D.Create(axis);
+        var across = Direction3D.Create(new Vector3D(1, 0, 0));
+        var center = new Point3D(width - start, depth - start, 0d);
+        const double sweep = double.Pi / 2d;
+        if (Fit(t =>
+            {
+                var (sin, cos) = t == 1d ? (1d, 0d) : double.SinCos(t * sweep);
+                var radial = new Vector3D(start * cos, start * sin, 0);
+                return new(center + radial, axis.Cross(radial) * sweep, -radial * (sweep * sweep));
+            }, axis, end - start) is not { } fitted)
+            return Fail("The angularly paired fillet rails could not be fitted.");
+
+        var displacement = new Vector3D(start - end, start - end, height);
+        var topControls = fitted.Offset.Select(point => point + displacement).ToArray();
+        var bottom = Rim(fitted.Stock, 0d, start);
+        var top = Rim(topControls, height, end);
+        var seams = bottom.Select((edge, i) => Line(edge.Start, top[i].Start)).ToArray();
+        var faces = new List<BoundaryComposeFace>
+        {
+            Face("Bottom", Point3D.Origin, Direction3D.Create(-axis), across, bottom.Reverse().Select(edge => edge.Backward).ToArray()),
+            Face("Top", new(0d, 0d, height), up, across, top.Select(edge => edge.Forward).ToArray()),
+            Strip(blend, blend, bottom[2], top[2], seams[2], seams[3]),
+        };
+        foreach (var (edge, label) in new[] { (0, "MinusY"), (1, "PlusX"), (3, "PlusY"), (4, "MinusX") })
+        {
+            var next = (edge + 1) % bottom.Length;
+            var normal = Direction3D.Create((bottom[edge].End - bottom[edge].Start).Cross(axis));
+            faces.Add(Face(label, bottom[edge].Start, normal, up,
+                [bottom[edge].Forward, seams[next].Forward, top[edge].Backward, seams[edge].Backward]));
+        }
+
+        return BuildState(recipe, faces, string.Create(CultureInfo.InvariantCulture,
+            $"BoxEdgeBlend|{name}|{blend}|{width:R}|{depth:R}|{height:R}|{start:R}|{end:R}"), "Box-edge ruled fillet body.");
+
+        BoundaryEdge[] Rim(Point3D[] controls, double z, double radius)
+        {
+            controls[0] = new(width, depth - radius, z);
+            controls[^1] = new(width - radius, depth, z);
+            var arc = SplineEdge(null, controls, fitted.Knots, fitted.Multiplicities, 3);
+            var origin = new Point3D(0d, 0d, z);
+            var x = new Point3D(width, 0d, z);
+            var y = new Point3D(0d, depth, z);
+            return [Line(origin, x), Line(x, arc.Start), arc, Line(arc.End, y), Line(y, origin)];
+        }
+    }
+
+    private static SculptResult BuildState(IBaseConstruction recipe, IReadOnlyList<BoundaryComposeFace> faces, string identity, string description)
+    {
+        var name = recipe.BaseId;
         var built = BoundaryComposeMaterializer.Build(new(name, faces));
-        if (!built.IsSuccess) return Fail(string.Join(" | ", built.Diagnostics.Select(item => item.Message)));
-        var stateId = BodyStateId.Derive(string.Create(CultureInfo.InvariantCulture,
-            $"SemicircularBlend|{name}|{blend}|{radius:R}|{height:R}|{startAngle:R}|{startDistance:R}|{endDistance:R}"));
+        if (!built.IsSuccess)
+            return SculptResult.Failure([new("sculpt-ruled-blend-invalid", string.Join(" | ", built.Diagnostics.Select(item => item.Message)), name)]);
+        var stateId = BodyStateId.Derive(identity);
         var inventory = new Dictionary<string, SculptSemanticEntity>(StringComparer.Ordinal)
         {
-            [name] = new(name, SculptEntityKind.Body, stateId.Value, "Semicircular ruled blend body."),
+            [name] = new(name, SculptEntityKind.Body, stateId.Value, description),
         };
         var authority = new ConstructionState(ConstructionState.CurrentSchemaId, ConstructionState.CurrentSchemaVersion, recipe, []);
         var evidence = new SculptValidationEvidence("RuledRails", true, LocalityEvidenceLevel.SampledConservative, null, 5e-8,

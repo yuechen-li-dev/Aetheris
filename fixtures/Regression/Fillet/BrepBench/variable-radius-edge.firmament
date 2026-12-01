@@ -1,0 +1,14 @@
+schema Sculpting
+
+Model VariableRadiusEdge {
+    units: mm
+    BodyState Body {
+        Blend Corner {
+            kind: Fillet
+            section: BoxEdge
+            size: [10mm, 10mm, 10mm]
+            radii: [1mm, 2mm]
+        }
+    }
+    output: Body
+}

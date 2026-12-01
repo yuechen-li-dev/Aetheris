@@ -25,7 +25,7 @@ public static partial class FirmamentBuildAndExport
             ? FirmamentFeatureAccounting.Receipts(plan.Name, "Pocket", pocket)
             : FirmamentFeatureAccounting.Receipts(plan.Name, "Face",
                 plan.Meridian is { } meridian
-                    ? meridian.Spans.Select(span => span.Name).OfType<string>().ToArray()
+                    ? meridian.Spans.Select(span => span.Name).OfType<string>().Where(name => name != plan.RimFinish).ToArray()
                     : plan.Faces.Where(face => face.Name != plan.RimFinish)
                         .Select(face => face.AuthoredName ?? face.Name).ToArray());
         if (plan.RimFinish is { } finish)

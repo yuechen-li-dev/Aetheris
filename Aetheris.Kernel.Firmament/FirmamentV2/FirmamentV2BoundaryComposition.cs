@@ -79,7 +79,7 @@ public static partial class FirmamentV2Parser
             with { BoundBoundaryComposition = bound.Value, BoundSource = source };
     }
 
-    private static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
+    internal static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
         && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" }
             || statement is FieldSyntax field && FirmamentSyntaxFields.SameField(field.Name.Text, "Region")) == true;
 
@@ -105,31 +105,45 @@ public static partial class FirmamentV2Parser
 
         var modifies = modelMembers.Where(member => member.Type.Name.Text == "Modify").ToArray();
         BoundaryBoreChamfer? chamfer = null;
-        FirmamentV2SourceSpan? chamferSpan = null;
+        BoundaryJunctionRound? round = null;
+        FirmamentV2SourceSpan? requestedFinishSpan = null;
         if (modifies.Length != 0)
         {
             if (modifies is not [{ Type.Arguments.Count: 0, Modifiers.Count: 0 } modify] || modify.Name?.Text != compose.Name?.Text
                 || modify.Body?.Statements is not [DeclarationSyntax { Type.Name.Text: "EdgeFinish", Name: { } finishName, Body: not null, Modifiers.Count: 0 } finish])
             {
-                Error("chamfer-modify-unsupported", "The overhanging post bore admits one named EdgeFinish<Chamfer>.", modifies[0].Span);
+                Error("chamfer-modify-unsupported", "Use one named EdgeFinish on an admitted boundary composition.", modifies[0].Span);
                 return Failure();
             }
 
             var fields = new FirmamentSyntaxFields(finish, diagnostics);
             var kind = MechanicalFinishKind(fields, diagnostics);
-            var face = fields.Reference("Face");
-            var target = fields.Reference("Target");
-            var distance = fields.Number("Distance", "mm");
-            var side = fields.Take("SideDistance");
-            double? sideDistance = FirmamentSyntaxValues.TryMeasure(side, "mm", out var setback) ? setback : null;
-            fields.Complete();
-            if (kind != "Chamfer" || face != "Bore" && face != compose.Name?.Text + ".Bore" || target != "BothBoundaries"
-                || !(distance > 0d) || !double.IsFinite(distance)
-                || side is not null && !(sideDistance is > 0d && double.IsFinite(sideDistance.Value)))
-                Error("chamfer-rule-invalid", "Use face: Bore, target: BothBoundaries, a positive distance and an optional positive sideDistance. Build axial finishes from their final supports in Compose.", finish.Span);
+            if (kind == "Fillet")
+            {
+                var where = fields.Take("Where");
+                var radius = fields.Number("Radius", "mm");
+                fields.Complete();
+                if (where is JunctionSyntax { Left.Role: false, Right.Role: false } junction
+                    && junction.Left.Name.Text != junction.Right.Name.Text && double.IsFinite(radius) && radius > 0d)
+                    round = new(finishName.Text, junction.Left.Name.Text, junction.Right.Name.Text, radius);
+                else Error("junction-round-invalid", "Select the two guides with where: Ball meets Post and give a positive radius.", finish.Span);
+            }
+            else
+            {
+                var face = fields.Reference("Face");
+                var target = fields.Reference("Target");
+                var distance = fields.Number("Distance", "mm");
+                var side = fields.Take("SideDistance");
+                double? sideDistance = FirmamentSyntaxValues.TryMeasure(side, "mm", out var setback) ? setback : null;
+                fields.Complete();
+                if (kind != "Chamfer" || face != "Bore" && face != compose.Name?.Text + ".Bore" || target != "BothBoundaries"
+                    || !(distance > 0d) || !double.IsFinite(distance)
+                    || side is not null && !(sideDistance is > 0d && double.IsFinite(sideDistance.Value)))
+                    Error("chamfer-rule-invalid", "Use face: Bore, target: BothBoundaries, a positive distance and an optional positive sideDistance. Build axial finishes from their final supports in Compose.", finish.Span);
+                chamfer = new(finishName.Text, distance, sideDistance ?? distance);
+            }
             if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
-            chamfer = new(finishName.Text, distance, sideDistance ?? distance);
-            chamferSpan = finish.Span;
+            requestedFinishSpan = finish.Span;
         }
 
         var spheres = new Dictionary<string, BoundarySphere>(StringComparer.Ordinal);
@@ -305,7 +319,7 @@ public static partial class FirmamentV2Parser
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
         if (axialTrace is not null)
         {
-            if (selection is not null || unsafeMode is not null || chamfer is not null || rims.Count != 0
+            if (selection is not null || unsafeMode is not null || chamfer is not null || round is not null || rims.Count != 0
                 || !axes.TryGetValue(axialTrace, out var frame))
             {
                 Error("axial-trace-invalid", "Select a named Concept Axis and ordered Face traces for an axial boundary.", compose.Span);
@@ -326,7 +340,7 @@ public static partial class FirmamentV2Parser
                 Error("region-mixed", "A region derives its own trim and faces. Use region by itself or use an explicit intersection and Face declarations.", selection.Span);
                 return Failure();
             }
-            if (chamfer is not null && chamferSpan is { } finishSpan)
+            if (chamfer is not null && requestedFinishSpan is { } finishSpan)
             {
                 if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
                 var finished = unsafeMode is null
@@ -336,6 +350,18 @@ public static partial class FirmamentV2Parser
                 Error("chamfer-region-unsupported", "The bore finish requires a supported overhanging post region. Build axial finishes from their final supports in Compose.", finishSpan);
                 return Failure();
             }
+            if (round is not null && requestedFinishSpan is { } roundSpan)
+            {
+                var finished = unsafeMode is null
+                    ? BindSpherePostRound(compose.Name!.Text, selection, round, spheres, cylinders)
+                    : null;
+                if (finished is not null) return Finish(finished, roundSpan, selection.Span);
+                Error("junction-round-unsupported", "The junction must identify the sphere and finite post in the same axial AnyOf region.", roundSpan);
+                return Failure();
+            }
+            if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
+                && BindToroidalBore(compose.Name!.Text, selection, boxes, tori) is { } toroidalBore)
+                return Finish(toroidalBore, selection.Span, selection.Span);
             if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
                 && BindAxialStack(compose.Name!.Text, selection, cylinders, cones, frustums, spheres, planes) is { } stack)
                 return Finish(stack, selection.Span, selection.Span);
@@ -517,8 +543,9 @@ public static partial class FirmamentV2Parser
         }
         if (rims.Count != 1)
             Error("rim-count", "This Compose requires one shared intersection declaration.", compose.Span);
-        if (chamferSpan is { } unsupportedFinish)
-            Error("chamfer-region-unsupported", "The bore finish requires an overhanging post region.", unsupportedFinish);
+        if (requestedFinishSpan is { } unsupportedFinish)
+            Error(round is null ? "chamfer-region-unsupported" : "junction-round-unsupported",
+                "Select an admitted volume region for this finish.", unsupportedFinish);
         if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
 
         var rim = rims.Single();

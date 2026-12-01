@@ -90,19 +90,8 @@ public static partial class SculptingAuthoring
                     diagnostics.Add(new("sculpt-ruled-blend-invalid", "A ruled blend body declares one Blend and no engineering input.", block.Name));
                     continue;
                 }
-                var shape = ScalarText(blend, "Section");
-                var kind = ScalarText(blend, "Kind");
-                var radius = Length(blend, "Radius", diagnostics);
-                var height = Length(blend, "Height", diagnostics);
-                var setbacks = Vector(blend, "Setbacks", 2, diagnostics);
-                if (shape != "Semicircle" || kind != "Chamfer" || blend.Declaration.Name is null
-                    || !FirmamentSyntaxValues.TryMeasure(blend.Take("StartAngle"), "deg", out var angle))
-                {
-                    diagnostics.Add(new("sculpt-ruled-blend-invalid", "Use a named Blend with kind: Chamfer, section: Semicircle, and startAngle in degrees.", block.Name));
-                    continue;
-                }
-                if (radius is null || height is null || setbacks is not [var first, var last]) continue;
-                var realized = RuledBlendConstruction.Realize(new(block.Name, blend.Name, radius.Value, height.Value, angle, first, last));
+                var realized = BindRuledBlend(block.Name, blend, diagnostics);
+                if (realized is null) continue;
                 if (!realized.IsSuccess || realized.OutputState is null) diagnostics.AddRange(realized.Diagnostics);
                 else if (!states.TryAdd(block.Name, realized.OutputState)) diagnostics.Add(new("sculpt-state-duplicate", $"BodyState '{block.Name}' is declared more than once.", block.Name));
                 continue;
@@ -346,6 +335,37 @@ public static partial class SculptingAuthoring
     }
     private static SculptDiagnostic Located(FirmamentV2ValidationDiagnostic d) => new(d.Code, d.Message, d.Target)
         { SourceFile = d.SourceFile, SourceSpan = d.SourceSpan is {} span ? new(span.Start,span.Length) { LocationNote=d.LocationNote } : null };
+    private static SculptResult? BindRuledBlend(string state, Block blend, List<SculptDiagnostic> diagnostics)
+    {
+        var section = ScalarText(blend, "Section");
+        var kind = ScalarText(blend, "Kind");
+        if (blend.Declaration.Name is not null && (kind, section) == ("Fillet", "BoxEdge"))
+        {
+            var size = Vector(blend, "Size", 3, diagnostics);
+            var radii = Vector(blend, "Radii", 2, diagnostics);
+            return size is [var width, var depth, var height] && radii is [var start, var end]
+                ? RuledBlendConstruction.Realize(new BoxEdgeBlendConstruction(state, blend.Name, width, depth, height, start, end))
+                : null;
+        }
+        if (blend.Declaration.Name is not null && (kind, section) == ("Chamfer", "Semicircle"))
+        {
+            var radius = Length(blend, "Radius", diagnostics);
+            var height = Length(blend, "Height", diagnostics);
+            var setbacks = Vector(blend, "Setbacks", 2, diagnostics);
+            if (!FirmamentSyntaxValues.TryMeasure(blend.Take("StartAngle"), "deg", out var angle))
+            {
+                diagnostics.Add(new("sculpt-ruled-blend-invalid", "A semicircular Blend requires startAngle in degrees.", state));
+                return null;
+            }
+            return radius is { } r && height is { } h && setbacks is [var first, var last]
+                ? RuledBlendConstruction.Realize(new SemicircularBlendConstruction(state, blend.Name, r, h, angle, first, last))
+                : null;
+        }
+        diagnostics.Add(new("sculpt-ruled-blend-invalid",
+            "Use a named Blend with kind: Chamfer and section: Semicircle, or kind: Fillet and section: BoxEdge.", state));
+        return null;
+    }
+
     private static string? ScalarText(Block body, string field) => body.Word(field);
     private static int? Integer(Block body, string field)
     {

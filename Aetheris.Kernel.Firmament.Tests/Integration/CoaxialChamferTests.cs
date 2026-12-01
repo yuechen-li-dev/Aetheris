@@ -141,16 +141,50 @@ public sealed class CoaxialChamferTests
         AssertWatertight(imported.Value);
     }
 
-    [Fact]
-    public void SculptingBlendReplaysFromTheAuthoredSetbacks()
+    [Theory]
+    [InlineData("Chamfer", "variable-distance-semicircular-rim")]
+    [InlineData("Fillet", "variable-radius-edge")]
+    public void SculptingBlendReplaysFromTheAuthoredSections(string kind, string fixture)
     {
-        var sculpt = SculptingAuthoring.Compile(Fixture("Chamfer", "variable-distance-semicircular-rim"));
+        var sculpt = SculptingAuthoring.Compile(Fixture(kind, fixture));
         Assert.True(sculpt.IsSuccess, string.Join("\n", sculpt.Diagnostics));
         var state = Assert.IsType<BodyState>(sculpt.OutputState);
         var replay = ConstructionStateReplayer.Replay(Assert.IsType<ConstructionState>(state.ConstructionAuthority));
         Assert.True(replay.IsSuccess, string.Join("\n", replay.Diagnostics));
         Assert.Equal(state.StateId, replay.OutputState!.StateId);
         AssertWatertight(replay.OutputState.Body);
+    }
+
+    [Theory]
+    [InlineData("ball-and-post", 1, 1, 1, 0, 1)]
+    [InlineData("boss-s-curve", 0, 2, 0, 0, 2)]
+    [InlineData("hole-waist", 0, 1, 0, 0, 0)]
+    [InlineData("variable-radius-edge", 0, 0, 0, 1, 0)]
+    public void FilletConstructionsPreserveTheirSupportsInStepAndMesh(
+        string fixture, int spheres, int tori, int cylinders, int splines, int finishes)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Fixture("Fillet", fixture));
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        Assert.Equal(finishes, built.Value.MaterializedFeatures.Count(receipt => receipt.Kind == "EdgeFinish"));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var surfaces = imported.Value.Geometry.Surfaces.Select(entry => entry.Value).ToArray();
+        Assert.Equal(spheres, surfaces.Count(surface => surface.Kind == SurfaceGeometryKind.Sphere));
+        Assert.Equal(tori, surfaces.Count(surface => surface.Kind == SurfaceGeometryKind.Torus));
+        Assert.Equal(cylinders, surfaces.Count(surface => surface.Kind == SurfaceGeometryKind.Cylinder));
+        Assert.Equal(splines, surfaces.Count(surface => surface.BSplineSurfaceWithKnots is not null));
+        var topology = AssertWatertight(imported.Value);
+        if (fixture == "hole-waist")
+            Assert.InRange(topology.SignedVolume, 734.65d, 734.87d);
+    }
+
+    [Fact]
+    public void PairedBossRoundsRejectOverlap()
+    {
+        var source = Fixture("Fillet", "boss-s-curve").Replace("height: 4mm", "height: 3mm", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, diagnostic => diagnostic.Source == "boss-paired-rounds-unsupported");
     }
 
     [Theory]
@@ -171,12 +205,13 @@ public sealed class CoaxialChamferTests
     private static string Fixture(string kind, string name) => File.ReadAllText(
         FirmamentCorpusHarness.ResolveFixtureFullPath($"fixtures/Regression/{kind}/BrepBench/{name}.firmament"));
 
-    private static void AssertWatertight(BrepBody body)
+    private static TriangleMeshTopologyReport AssertWatertight(BrepBody body)
     {
         var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
         { ChordTolerance = 0.002d, AngularToleranceRadians = double.Pi / 90d, MaximumSegments = 1024 });
         Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var topology), topology.ToString());
         Assert.True(topology.IsWatertight && topology.IsOutwardOriented, topology.ToString());
+        return topology;
     }
 }

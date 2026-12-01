@@ -213,7 +213,7 @@ public sealed class WireFormTests
 
     [Fact]
     [Trait("Category", "SlowCorpus")]
-    public void AxisCoil_LowersSemanticHelixToNonRationalSplineTube()
+    public void AxisCoil_LowersSemanticHelixToScrewSweptSplineTube()
     {
         var source = File.ReadAllText(Fixture("Canonical", "WireForm", "axis-coil.firmament"));
         var authored = WireFormAuthoring.Parse(source);
@@ -224,23 +224,35 @@ public sealed class WireFormTests
         Assert.Equal(3d, coil.MinimumSelfClearanceMm, 10);
         var built = WireFormBRepMaterializer.Build(authored.Value); Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(x => x.Message)));
         var body = built.Value.Body;
-        var firstTubeFace = body.Topology.Faces.OrderBy(face => face.Id.Value)
-            .Select(face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots)
-            .First(surface => surface is not null)!;
-        foreach (var u in new[] { 0.125d, 0.5d, 0.875d })
-        {
-            var parameter = u / WireCoilBRepMaterializer.StandaloneHelixSpanCount(coil);
-            var center = coil.Evaluate(parameter);
-            var tangent = coil.Tangent(parameter).ToVector();
-            foreach (var v in new[] { 0d, 0.25d, 0.5d, 0.75d, 1d })
-            {
-                var radial = firstTubeFace.Evaluate(u, v) - center;
-                Assert.InRange(radial.Length, authored.Value.WireRadiusMm - 1e-7d, authored.Value.WireRadiusMm + 1e-7d);
-                Assert.InRange(radial.Dot(tangent), -1e-7d, 1e-7d);
-            }
-        }
+        // A screw-swept tube: four faces round the wire, each one polynomial surface over the whole coil (cubic along
+        // it, degree 6 round it), and two end caps.
+        var tubeFaces = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots).Where(surface => surface is not null).ToArray();
+        Assert.Equal(6, body.Topology.Faces.Count());
+        Assert.Equal(4, tubeFaces.Length);
+        Assert.All(tubeFaces, surface => { Assert.Equal(3, surface!.DegreeU); Assert.Equal(6, surface.DegreeV); Assert.False(surface.IsRational); });
+        // Every point of the tube within the coil's budget of the true tube: a millionth of R + r here.
+        var budget = 1e-6d * (coil.RadiusMm + authored.Value.WireRadiusMm);
+        foreach (var surface in tubeFaces)
+            for (var i = 0; i <= 96; i++)
+                foreach (var v in new[] { 0d, 0.2d, 0.5d, 0.8d, 1d })
+                {
+                    var point = surface!.Evaluate(i / 96d, v);
+                    // nearest point of the centreline, by golden-section search about the same parameter
+                    double lo = Math.Max(0d, i / 96d - 0.02d), hi = Math.Min(1d, i / 96d + 0.02d);
+                    for (var iteration = 0; iteration < 100; iteration++)
+                    {
+                        var (a, b) = (lo + (hi - lo) / 3d, hi - (hi - lo) / 3d);
+                        if ((coil.Evaluate(a) - point).Length < (coil.Evaluate(b) - point).Length) hi = b; else lo = a;
+                    }
+                    var distance = (coil.Evaluate((lo + hi) / 2d) - point).Length;
+                    Assert.InRange(distance, authored.Value.WireRadiusMm - budget, authored.Value.WireRadiusMm + budget);
+                }
+        // Each tube face carries its trims as iso-lines, which the STEP writes so a reader need not project them.
+        Assert.Equal(16, body.Bindings.PcurveBindings.Count());
+        Assert.Contains("wireform-helix-section-degree:6", built.Value.ValidationEvidence);
         Assert.All(built.Value.Body.Topology.Edges, edge => Assert.Equal(2, built.Value.Body.Topology.Coedges.Count(use => use.EdgeId == edge.Id)));
         var step = Step242Exporter.ExportBody(built.Value.Body); Assert.True(step.IsSuccess);
+        Assert.Equal(16, System.Text.RegularExpressions.Regex.Matches(step.Value!, @"\bPCURVE\(").Count);
         var imported = Step242Importer.ImportBody(step.Value); Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(x => x.Message)));
         var bad = imported.Value!.Topology.Edges.Select(edge => (edge, count: imported.Value.Topology.Coedges.Count(use => use.EdgeId == edge.Id))).Where(x => x.count != 2).ToArray();
         Assert.True(bad.Length == 0, $"Nonmanifold imported edges: {string.Join(",", bad.Take(20).Select(x => $"{x.edge.Id.Value}:{x.count}"))}; edges={imported.Value.Topology.Edges.Count()}, coedges={imported.Value.Topology.Coedges.Count()}");

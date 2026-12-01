@@ -23,6 +23,9 @@ internal static class Step242AnalyticPcurveElision
             || !body.TryGetFaceSurfaceGeometry(binding.FaceId, out var surface) || surface is null)
             return false;
 
+        // A reader recovers a spline face's trace by projection, not derivation: keep it.
+        if (surface.BSplineSurfaceWithKnots is not null) return false;
+
         if (curve.Kind == CurveGeometryKind.Circle3)
         {
             // This rule covers complete rims. Partial periodic arcs can rely

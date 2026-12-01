@@ -140,6 +140,9 @@ public static class Step242Exporter
             binding.Qualification?.Origin != PcurveBindingOrigin.DerivedAnalytic
             && (body.PcurveRecoveryReport is not { IsSuccess: false }
             || binding.SourceStepPcurveEntityId is not null));
+        // An authored body whose traces a reader can all derive writes none. A trace on a B-spline face is never
+        // derived (a reader projects for it), so a body with one writes them all: a reader grades a mix of written
+        // and recovered traces as degraded.
         if (emitPcurves && (options.IsAuthoredAssemblyDefinition
             || body is { SourceStepTextHash: null, FaceOrientationReport: null, ImportQualification: null }))
             emitPcurves = !Step242AnalyticPcurveElision.CanOmit(body);

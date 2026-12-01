@@ -450,7 +450,7 @@ public static class WireFormBRepMaterializer
             if (operation is WireCoilAir approximated)
             {
                 var error = feature.Operations is [WireAxisCoilAir helix]
-                    ? WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(helix)
+                    ? WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(helix, feature.WireRadiusMm)
                     : approximated.ApproximationError;
                 if (error.MaxMm > approximated.ApproximationToleranceMm)
                     diagnostics.Add($"wireform-coil-approximation-tolerance:{approximated.Name}: measured centerline error {error.MaxMm:G6} mm exceeds {approximated.ApproximationToleranceMm:G6} mm.");
@@ -555,9 +555,9 @@ public static class WireFormReportFactory
         var maxDegree = supports.Select(support => support.BSplineSurfaceWithKnots is { } spline
             ? Math.Max(spline.DegreeU, spline.DegreeV) : 0).DefaultIfEmpty(0).Max();
         var standaloneHelix = feature.Operations is [WireAxisCoilAir axisHelix] ? axisHelix : null;
-        int? standaloneSpans = standaloneHelix is null ? null : WireCoilBRepMaterializer.StandaloneHelixSpanCount(standaloneHelix);
+        int? standaloneSpans = standaloneHelix is null ? null : WireCoilBRepMaterializer.StandaloneHelixSpanCount(standaloneHelix, feature.WireRadiusMm);
         (double MaxMm, double RmsMm)? standaloneError = standaloneHelix is null
-            ? null : WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(standaloneHelix);
+            ? null : WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(standaloneHelix, feature.WireRadiusMm);
         var representation = feature.Operations switch
         {
             [WireAxisCoilAir] => "ExactEvaluableWindingLaw->ScrewTransportNonRationalBSplineTube",

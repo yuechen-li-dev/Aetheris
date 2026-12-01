@@ -379,6 +379,29 @@ The overlapping halves, torus through a slab, inscribed cylinder, grazing
 union, and nearly intersecting cylinder examples export as STEP solids on
 analytic surfaces. Native STL tessellation currently rejects their trim layouts.
 
+### Compose with a paraboloid
+
+A `Paraboloid` in a `Concept Struct` uses the `axis` origin as its vertex and
+the axis direction as its opening direction. `focalLength` is the positive
+distance from the vertex to the focus. `height` is the cap station measured
+from the vertex. At station `z`, the section radius satisfies
+`r² = 4 × focalLength × z`.
+
+- [Clip the tip with a plane](../../../fixtures/Canonical/BoundaryCompose/paraboloid-tip-a-ten-thousandth-high.firmament)
+  using `AllOf(Paraboloid, Plane)`. The plane normal points back along the
+  paraboloid axis. Its station must be above the vertex and at or below the cap.
+- [Combine the paraboloid with a box](../../../fixtures/Canonical/BoundaryCompose/paraboloid-tip-on-face.firmament)
+  using `AnyOf(Paraboloid, Box)`. The paraboloid opens along `+Z`. Its vertex
+  sits inside the box or on its bottom, and the wall crosses the top face in
+  a circle clear of the box sides.
+- [Combine the paraboloid with a sphere](../../../fixtures/Canonical/BoundaryCompose/ball-in-a-paraboloid-cup.firmament)
+  using `AnyOf(Paraboloid, Sphere)`. The sphere center sits at the cap center.
+  Its lower hemisphere fits inside the paraboloid and leaves a positive-width
+  ring around the equator. The vertex may touch the sphere internally.
+
+STEP carries the paraboloid as an exact polynomial quadric with circular
+trims. Native STL tessellation currently rejects the paraboloid wall.
+
 ### Spherical pocket shortcut
 
 Use `Pocket<Spherical>` inside `Modify` to place a spherical recess on a

@@ -1,0 +1,9 @@
+Model TinyParaboloidTip {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Paraboloid Bowl { axis: Vertical; focalLength: 2mm; height: 8mm }
+    Plane Limit { origin: [0mm, 0mm, 0.0001mm]; normal: [0, 0, -1] }
+  }
+  Compose Body { region: AllOf(Layout.Bowl, Layout.Limit) }
+}

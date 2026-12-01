@@ -41,11 +41,11 @@ internal sealed record BoundaryEdge(string? Name, CurveGeometry Curve, Parameter
     public BoundaryUse Backward => new(this, true);
 }
 
-internal readonly record struct BoundaryUse(BoundaryEdge Edge, bool Reversed);
+internal readonly record struct BoundaryUse(BoundaryEdge Edge, bool Reversed, PcurveGeometry? Pcurve = null);
 
 internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeometry Support,
     IReadOnlyList<Point3D> Perimeter, IReadOnlyList<BoundaryUse>? Trim = null, bool ReverseSurface = false,
-    string? AuthoredName = null, IReadOnlyList<BoundaryUse>? SecondTrim = null);
+    string? AuthoredName = null, IReadOnlyList<BoundaryUse>? SecondTrim = null, bool SecondTrimIsHole = false);
 
 internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null);
 
@@ -239,7 +239,8 @@ internal static class BoundaryComposeMaterializer
             if (patch.SecondTrim is { } secondTrim)
                 loops.Add(Loop(secondTrim.Select(use => (TrimEdge(use.Edge), use.Reversed)).ToArray()));
             var face = topology.AddFace(loops);
-            if (patch.SecondTrim is not null && patch.Support.Kind == SurfaceGeometryKind.Plane && loops is [var outer, var inner])
+            if (patch.SecondTrim is not null && (patch.SecondTrimIsHole || patch.Support.Kind == SurfaceGeometryKind.Plane)
+                && loops is [var outer, var inner])
             {
                 bindings.AddFaceBoundaryRoleBinding(new(face, outer, FaceBoundaryRole.Outer));
                 bindings.AddFaceBoundaryRoleBinding(new(face, inner, FaceBoundaryRole.Inner));
@@ -247,6 +248,8 @@ internal static class BoundaryComposeMaterializer
             var surface = new SurfaceGeometryId(face.Value);
             geometry.AddSurface(surface, patch.Support);
             bindings.AddFaceBinding(new(face, surface, IsAlignedWithSurface: !patch.ReverseSurface));
+            if (patch.Trim is { } primary) BindPcurves(primary, loops[patch.Perimeter.Count > 0 ? 1 : 0], face, surface);
+            if (patch.SecondTrim is { } secondary) BindPcurves(secondary, loops[^1], face, surface);
             faces.Add(face);
             descendants.Add(new(patch.Name, "Face", SemanticTopologyRole.Unknown, patch.Trace,
                 Face: face, ParentStableId: plan.Name));
@@ -283,6 +286,13 @@ internal static class BoundaryComposeMaterializer
             Bind(edge, trim.Curve, trim.Interval);
             if (trim.Name is { } name) descendants.Add(new(name, "Edge", SemanticTopologyRole.Unknown, name, Edge: edge));
             return edge;
+        }
+        void BindPcurves(IReadOnlyList<BoundaryUse> uses, LoopId loop, FaceId face, SurfaceGeometryId surface)
+        {
+            var coedges = topology.Model.GetLoop(loop).CoedgeIds;
+            for (var i = 0; i < uses.Count; i++)
+                if (uses[i].Pcurve is { } pcurve)
+                    bindings.AddPcurveBinding(new(coedges[i], face, surface, pcurve));
         }
         (EdgeId Edge, bool Reversed) Line(Point3D a, Point3D b)
         {

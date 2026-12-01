@@ -1,0 +1,9 @@
+Model ParaboloidOnBlock {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Paraboloid Bowl { axis: Vertical; focalLength: 2mm; height: 12.5mm }
+    Box Block { min: [-10mm, -10mm, 0mm]; max: [10mm, 10mm, 10mm] }
+  }
+  Compose Body { region: AnyOf(Layout.Block, Layout.Bowl) }
+}

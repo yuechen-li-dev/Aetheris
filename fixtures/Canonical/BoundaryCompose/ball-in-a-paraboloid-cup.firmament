@@ -1,0 +1,9 @@
+Model BallInParaboloidCup {
+  units: mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Paraboloid Cup { axis: Vertical; focalLength: 2.5mm; height: 5mm }
+    Sphere Ball { center: [0mm, 0mm, 5mm]; radius: 5mm }
+  }
+  Compose Body { region: AnyOf(Layout.Cup, Layout.Ball) }
+}

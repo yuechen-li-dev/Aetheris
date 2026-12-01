@@ -67,6 +67,9 @@ public sealed class BoundaryComposeTests
     [InlineData("torus-through-a-square-slab", "max: [13mm", "max: [12.99mm", "torus-box-band-unsupported")]
     [InlineData("cylinder-inscribed-through-a-cube", "radius: 5mm", "radius: 5.01mm", "inscribed-cylinder-unsupported")]
     [InlineData("half-balls-overlapping", "Plane Meridian { origin: [0mm", "Plane Meridian { origin: [1mm", "half-region-planes-unsupported")]
+    [InlineData("paraboloid-tip-a-ten-thousandth-high", "normal: [0, 0, -1]", "normal: [0, 0, 1]", "paraboloid-plane-unsupported")]
+    [InlineData("paraboloid-tip-on-face", "max: [10mm", "max: [8mm", "paraboloid-box-unsupported")]
+    [InlineData("ball-in-a-paraboloid-cup", "focalLength: 2.5mm", "focalLength: 2.4mm", "paraboloid-ball-unsupported")]
     [InlineData("midsphere-common", "7.0710678118654755mm", "7.07mm", "cube-midsphere-unsupported")]
     [InlineData("knife-edge-dish", "Layout.Stock, Layout.Dish", "Layout.Dish, Layout.Stock", "region-support-unsupported")]
     [InlineData("knife-edge-dish", "center: [0mm, 0mm, 10mm]", "center: [0mm, 0mm, 9mm]", "sphere-cylinder-dish-unsupported")]
@@ -303,6 +306,64 @@ public sealed class BoundaryComposeTests
         Assert.Single(body.Topology.Shells);
         Assert.Equal(curvedFaces, body.Topology.Faces.Count(face => body.GetFaceSurface(face.Id).Kind == support));
         Assert.Equal(caps, body.Topology.Faces.Count(face => body.GetFaceSurface(face.Id).Plane is not null));
+    }
+
+    [Theory]
+    [InlineData("paraboloid-tip-a-ten-thousandth-high", 2, 1, 2d, 0.0001d)]
+    [InlineData("paraboloid-tip-on-face", 8, 2, 2d, 12.5d)]
+    [InlineData("ball-in-a-paraboloid-cup", 3, 1, 2.5d, 5d)]
+    public void ParaboloidRegionsRoundTripAnExactQuadricWithCircularTrims(string fixture,
+        int faces, int wallLoops, double focalLength, double height)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        Assert.DoesNotContain("=POLYLINE(", built.Value.StepText, StringComparison.Ordinal);
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Bodies);
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(faces, body.Topology.Faces.Count());
+        var face = Assert.Single(body.Topology.Faces, face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots is not null);
+        var patch = body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots!;
+        Assert.Equal("QUADRIC_SURF", patch.SurfaceForm);
+        Assert.Equal((2, 2, false), (patch.DegreeU, patch.DegreeV, patch.IsRational));
+        Assert.Equal(wallLoops, face.LoopIds.Count);
+        var r = double.Sqrt(4d * focalLength * height);
+        Assert.InRange((patch.Evaluate(0d, 0d) - Point3D.Origin).Length, 0d, 1e-11d);
+        Assert.InRange((patch.Evaluate(0.3d * r, 0.4d * r) - new Point3D(0.3d * r, 0.4d * r, height / 4d)).Length, 0d, 1e-11d);
+        foreach (var loop in face.LoopIds)
+        {
+            var coedge = body.Topology.GetCoedge(Assert.Single(body.Topology.GetLoop(loop).CoedgeIds));
+            Assert.True(body.TryGetEdgeCurveGeometry(coedge.EdgeId, out var curve));
+            Assert.Equal(CurveGeometryKind.Circle3, curve!.Kind);
+            Assert.Equal(2, body.Topology.Coedges.Count(use => use.EdgeId == coedge.EdgeId));
+        }
+        var evidence = BrepPcurveValidator.Validate(body, requireEveryCoedge: true);
+        Assert.True(evidence.IsValid, string.Join(" | ", evidence.Diagnostics));
+        Assert.InRange(evidence.MaximumReconstructionDeviation, 0d, 1e-10d);
+    }
+
+    [Fact]
+    public void PlaneClipsAParaboloidInItsOwnAxisFrame()
+    {
+        var vertex = new Point3D(3d, -4d, 5d);
+        var source = Source("paraboloid-tip-a-ten-thousandth-high")
+            .Replace("[0mm, 0mm, 0mm]", "[3mm, -4mm, 5mm]", StringComparison.Ordinal)
+            .Replace("[0, 0, 1]", "[3, 4, 0]", StringComparison.Ordinal)
+            .Replace("[0mm, 0mm, 0.0001mm]", "[6mm, 0mm, 5mm]", StringComparison.Ordinal)
+            .Replace("[0, 0, -1]", "[-3, -4, 0]", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(built.Value.RuntimeBody);
+        var patch = Assert.Single(body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots), patch => patch is not null)!;
+        var edge = Assert.Single(body.Topology.Edges);
+        Assert.True(body.TryGetEdgeCurveGeometry(edge.Id, out var curve));
+        var rim = curve!.Circle3!.Value;
+        Assert.InRange((patch.Evaluate(0d, 0d) - vertex).Length, 0d, 1e-12d);
+        Assert.InRange((rim.Center - new Point3D(6d, 0d, 5d)).Length, 0d, 1e-12d);
+        Assert.InRange(double.Abs(rim.Radius - double.Sqrt(40d)), 0d, 1e-12d);
+        Assert.True(BrepPcurveValidator.Validate(body, requireEveryCoedge: true).IsValid);
     }
 
     private static string Source(string name) => File.ReadAllText(

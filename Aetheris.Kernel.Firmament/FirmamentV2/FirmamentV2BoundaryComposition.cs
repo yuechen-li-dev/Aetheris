@@ -110,8 +110,10 @@ public static partial class FirmamentV2Parser
         var cylinders = new Dictionary<string, BoundaryCylinder>(StringComparer.Ordinal);
         var cones = new Dictionary<string, BoundaryCone>(StringComparer.Ordinal);
         var tori = new Dictionary<string, BoundaryTorus>(StringComparer.Ordinal);
+        var paraboloids = new Dictionary<string, BoundaryParaboloid>(StringComparer.Ordinal);
         var axialGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, bool IsCone, FirmamentV2SourceSpan Span)>();
         var torusGuides = new List<(string Key, string Layout, string Axis, double MajorRadius, double MinorRadius, FirmamentV2SourceSpan Span)>();
+        var paraboloidGuides = new List<(string Key, string Layout, string Axis, double FocalLength, double Height, FirmamentV2SourceSpan Span)>();
         var rims = new List<(string Name, string Layout, string First, string Second, bool CurveSet, FirmamentV2SourceSpan Span)>();
         var layoutNames = new HashSet<string>(StringComparer.Ordinal);
         foreach (var layout in modelMembers.Where(member => member != compose))
@@ -187,6 +189,15 @@ public static partial class FirmamentV2Parser
                             torusGuides.Add((key, layoutName.Text, torusAxis, major, minor, guide.Span));
                         else Error("torus-invalid", "Give the ring torus an axis and radii satisfying majorRadius > minorRadius > 0.", guide.Span);
                         break;
+                    case "Paraboloid":
+                        var paraboloidAxis = fields.Reference("Axis");
+                        var focalLength = fields.Number("FocalLength", "mm");
+                        var height = fields.Number("Height", "mm");
+                        if (paraboloidAxis is not null && focalLength > 0d && double.IsFinite(focalLength)
+                            && height > BoundaryComposePlanner.LinearTolerance && double.IsFinite(height))
+                            paraboloidGuides.Add((key, layoutName.Text, paraboloidAxis, focalLength, height, guide.Span));
+                        else Error("paraboloid-invalid", "Give the paraboloid an axis, a finite positive focalLength, and a finite cap height above linear tolerance.", guide.Span);
+                        break;
                     case "Circle3":
                     case "CurveSet3":
                         if (fields.Take("Intersection") is SequenceSyntax { Kind: SequenceKind.List, Items: [var first, var second] }
@@ -195,7 +206,7 @@ public static partial class FirmamentV2Parser
                         else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive the shared trim.", guide.Span);
                         break;
                     default:
-                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Cone, Torus, Circle3 and CurveSet3 guides.", guide.Span);
+                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Cone, Torus, Paraboloid, Circle3 and CurveSet3 guides.", guide.Span);
                         break;
                 }
                 fields.Complete();
@@ -219,6 +230,17 @@ public static partial class FirmamentV2Parser
             if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
                 tori.Add(guide.Key, new(axis.Origin, axis.Direction, guide.MajorRadius, guide.MinorRadius));
             else Error("axis-unresolved", $"Torus axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+        }
+        foreach (var guide in paraboloidGuides)
+        {
+            if (!axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) && !axes.TryGetValue(guide.Axis, out axis))
+            {
+                Error("axis-unresolved", $"Paraboloid axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                continue;
+            }
+            var paraboloid = new BoundaryParaboloid(axis.Origin, axis.Direction, guide.FocalLength, guide.Height);
+            if (BoundaryComposePlanner.HasParaboloidPatch(paraboloid, guide.Height)) paraboloids.Add(guide.Key, paraboloid);
+            else Error("paraboloid-invalid", "The paraboloid's cap must leave a finite rim above linear tolerance.", guide.Span);
         }
 
         var faces = new List<BoundaryFaceRequest>();
@@ -269,6 +291,14 @@ public static partial class FirmamentV2Parser
             }
             if (function.Name.Text == "AnyOf")
             {
+                if (paraboloids.TryGetValue(first, out var paraboloid) && boxes.TryGetValue(second, out var block))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidAboveBox(compose.Name!.Text, first, paraboloid, second, block));
+                if (paraboloids.TryGetValue(second, out paraboloid) && boxes.TryGetValue(first, out block))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidAboveBox(compose.Name!.Text, second, paraboloid, first, block));
+                if (paraboloids.TryGetValue(first, out paraboloid) && spheres.TryGetValue(second, out var capBall))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidWithBall(compose.Name!.Text, first, paraboloid, second, capBall));
+                if (paraboloids.TryGetValue(second, out paraboloid) && spheres.TryGetValue(first, out capBall))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidWithBall(compose.Name!.Text, second, paraboloid, first, capBall));
                 if (spheres.TryGetValue(first, out var sphere) && cones.TryGetValue(second, out var cone))
                     return FinishRegion(() => BoundaryComposePlanner.PlanTangentSphereCone(compose.Name!.Text, first, sphere, second, cone));
                 if (spheres.TryGetValue(second, out sphere) && cones.TryGetValue(first, out cone))
@@ -292,6 +322,10 @@ public static partial class FirmamentV2Parser
             }
             else
             {
+                if (paraboloids.TryGetValue(first, out var paraboloid) && planes.TryGetValue(second, out var clipPlane))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidBelowPlane(compose.Name!.Text, first, paraboloid, second, clipPlane));
+                if (paraboloids.TryGetValue(second, out paraboloid) && planes.TryGetValue(first, out clipPlane))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidBelowPlane(compose.Name!.Text, second, paraboloid, first, clipPlane));
                 if (boxes.TryGetValue(first, out var box) && spheres.TryGetValue(second, out var sphere))
                     return FinishRegion(() => BoundaryComposePlanner.PlanCubeMidsphere(compose.Name!.Text, first, box, second, sphere));
                 if (boxes.TryGetValue(second, out box) && spheres.TryGetValue(first, out sphere))

@@ -1411,7 +1411,9 @@ public static partial class FirmamentBuildAndExport
                 var filletStep = Step242Exporter.ExportBody(fillet.Body, new Step242ExportOptions
                 {
                     ProductName = filletTarget!.StableId,
-                    ApplicationName = fillet.Plan is null
+                    ApplicationName = fillet.MaterializationRoute is { } plannedRoute
+                        ? "Aetheris.Firmament." + plannedRoute
+                        : fillet.Plan is null
                         ? "Aetheris.Firmament.ProfileStraightEdgeFillet.M1"
                         : fillet.Plan.Junction is ProfileReflexFilletJunctionPlan
                             ? "Aetheris.Firmament.ProfileReflexFilletJunction.M3"
@@ -1424,13 +1426,13 @@ public static partial class FirmamentBuildAndExport
                 if (!filletStep.IsSuccess || filletStep.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(filletStep.Diagnostics);
                 var filletReimport = Step242Importer.ImportBody(filletStep.Value);
                 if (!filletReimport.IsSuccess || filletReimport.Value is null || !FirmamentManifoldChecker.IsManifold(filletReimport.Value)) return Fail("ProfileBoundaryFilletStepReimportFailed");
-                var route = fillet.Plan is null
+                var route = fillet.MaterializationRoute ?? (fillet.Plan is null
                     ? "profile-straight-edge-fillet"
                     : fillet.Plan.Junction is ProfileReflexFilletJunctionPlan
                         ? "profile-reflex-toroidal-fillet-junction"
                         : fillet.Plan.Junction is ProfileReflexSphereSeamCompatibilityJunctionPlan
                             ? "profile-reflex-sphere-seam-compatibility"
-                            : "profile-convex-fillet-junction";
+                            : "profile-convex-fillet-junction");
                 return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(filletStep.Value, filletTarget.StableId, fillet.Correspondence.Descendants.Count, route, "source-grounded-profile-fillet")
                 {
                     RuntimeBody = fillet.Body, RuntimeCorrespondence = fillet.Correspondence,

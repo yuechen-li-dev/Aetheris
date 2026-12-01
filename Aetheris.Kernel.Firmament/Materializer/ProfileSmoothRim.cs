@@ -9,29 +9,40 @@ using static Aetheris.Kernel.Firmament.Materializer.RuledBoundaryLoft;
 
 namespace Aetheris.Kernel.Firmament.Materializer;
 
-internal static class ProfileRuledChamfer
+internal static class ProfileSmoothRim
 {
-    internal static bool Supports(ResolvedProfileLoop2D loop) => loop.Segments is [{ Geometry: LineArcFullEllipse2D }]
-        || loop.Segments.Count >= 2 && loop.Segments.All(segment => segment.Geometry is LineArcCubicBezier2D);
+    private const int SectionDegree = 7;
+    private sealed record Section(Point3D[] Controls, double[] Knots, int[] Multiplicities);
+
+    internal static bool Supports(ResolvedProfileLoop2D loop) => IsEllipseLoop(loop)
+        || IsCubicLoop(loop);
+
+    internal static bool IsEllipseLoop(ResolvedProfileLoop2D loop) =>
+        loop.Segments is [{ Geometry: LineArcFullEllipse2D }];
+
+    private static bool IsCubicLoop(ResolvedProfileLoop2D loop) =>
+        loop.Segments.Count >= 2 && loop.Segments.All(segment => segment.Geometry is LineArcCubicBezier2D);
 
     internal static ProfileBoundaryChamferPlanResult TryPlan(ResolvedProfile2D profile, ResolvedProfileLoop2D loop,
-        ProfileBoundaryChamferTarget target, double distance)
+        ProfileBoundaryChamferTarget target, double distance, bool fillet = false)
     {
         ProfileBoundaryChamferPlanResult Fail(string detail) => new(false, null, null, target, [detail]);
+        ProfileBoundaryChamferPlanResult Reject(string reason) =>
+            Fail((fillet ? "ProfileSplineRimFillet" : "ProfileRuledChamfer") + reason);
         var bottom = profile.LocalStartDepth ?? -1d;
         var top = profile.LocalEndDepth ?? 1d;
         var frame = profile.EffectiveConstructionPlane;
         if (target.Side != ProfileBoundaryChamferSide.Top || target.ChainKind != ProfileBoundaryChamferChainKind.ClosedLoop
             || profile.Draft is not null || !(distance > 0 && distance < top - bottom - 1e-7))
-            return Fail("ProfileRuledChamferRequiresTopLoopAndPositiveWall");
+            return Reject("RequiresTopLoopAndPositiveWall");
         var outer = profile.Loops.Single(l => l.IsOuter);
         var polygon = outer.Segments.Select(segment => segment.Geometry).OfType<LineArcLineSegment2D>().ToArray();
         var ellipse = loop.Segments is [{ Geometry: LineArcFullEllipse2D e }] ? e : null;
         if (loop.IsOuter ? profile.Loops.Count != 1 : profile.Loops.Count != 2 || ellipse is null
             || polygon.Length != outer.Segments.Count || !FitsInside(ellipse, distance, polygon))
-            return Fail("ProfileRuledChamferUnsupportedHostOrBreakout");
+            return Reject("UnsupportedHostOrBreakout");
         if (loop.IsOuter && ellipse is not null && distance >= ellipse.MinorRadius * ellipse.MinorRadius / ellipse.MajorRadius - 1e-7)
-            return Fail("ProfileRuledChamferCrossesMinimumCurvatureRadius");
+            return Reject("CrossesMinimumCurvatureRadius");
 
         var rails = new List<FittedRail>();
         var signedDistance = loop.IsOuter ? -distance : distance;
@@ -50,7 +61,7 @@ internal static class ProfileRuledChamfer
                         var (sin, cos) = double.SinCos(start + t * scale);
                         var radial = major * cos + minor * sin;
                         return new(center + radial, (minor * cos - major * sin) * scale, -radial * (scale * scale));
-                    }, axis, signedDistance) is not { } fitted) return Fail("ProfileRuledChamferOffsetFitFailed");
+                    }, axis, signedDistance) is not { } fitted) return Reject("OffsetFitFailed");
                 rails.Add(fitted);
             }
         }
@@ -62,7 +73,7 @@ internal static class ProfileRuledChamfer
                 var curve = new BSpline3Curve(3, [frame.ToWorld(bezier.Start), frame.ToWorld(bezier.Control1),
                     frame.ToWorld(bezier.Control2), frame.ToWorld(bezier.End)], [4, 4], [0, 1], "UNSPECIFIED", false, false, "UNSPECIFIED");
                 if (Fit(t => new(curve.Evaluate(t), curve.EvaluateTangent(t), curve.EvaluateSecondDerivative(t)), axis, signedDistance) is not { } fitted)
-                    return Fail("ProfileRuledChamferOffsetFitFailed");
+                    return Reject("OffsetFitFailed");
                 rails.Add(fitted);
             }
         }
@@ -72,7 +83,7 @@ internal static class ProfileRuledChamfer
         {
             var next = rails[(i + 1) % rails.Count];
             if ((rails[i].Stock[^1] - next.Stock[0]).Length > 1e-7 || (rails[i].Offset[^1] - next.Offset[0]).Length > 1e-7)
-                return Fail("ProfileRuledChamferRequiresTangentContinuousLoop");
+                return Reject("RequiresTangentContinuousLoop");
             rails[i].Stock[^1] = next.Stock[0];
             rails[i].Offset[^1] = next.Offset[0];
         }
@@ -82,7 +93,33 @@ internal static class ProfileRuledChamfer
         var inset = rails.Select((rail, i) => Edge(rail, rail.Offset, top, $"{loop.Name}.Inset.{i}")).ToArray();
         var faces = new List<BoundaryComposeFace>();
         AddStrips(bottomRails, shoulder, "Wall");
-        AddStrips(shoulder, inset, "Bevel");
+        if (fillet)
+        {
+            if (QuarterSection(distance) is not { } section) return Reject("SectionFitFailed");
+            var floor = top - distance;
+            var sections = rails.Select(rail => SectionAt(rail.Stock[0], rail.Offset[0])).ToArray();
+            var seams = sections.Select(points => SplineEdge(null, points, section.Knots, section.Multiplicities, SectionDegree)).ToArray();
+            for (var i = 0; i < rails.Count; i++)
+            {
+                var rail = rails[i];
+                var net = rail.Stock.Zip(rail.Offset, SectionAt).ToArray();
+                var surface = SurfaceGeometry.FromBSplineSurfaceWithKnots(new BSplineSurfaceWithKnots(3, SectionDegree, net,
+                    "UNSPECIFIED", false, false, false, rail.Multiplicities, section.Multiplicities,
+                    rail.Knots, section.Knots, "UNSPECIFIED"));
+                var next = (i + 1) % rails.Count;
+                faces.Add(RectangularPatch($"Fillet.{i}", loop.Name, surface, shoulder[i], inset[i], seams[i], seams[next], !loop.IsOuter));
+            }
+
+            Point3D[] SectionAt(Point3D stock, Point3D offset)
+            {
+                var basePoint = stock + axis * floor;
+                var setback = offset - stock;
+                var controls = section.Controls.Select(p => basePoint + setback * (1d - p.X / distance) + axis * p.Y).ToArray();
+                controls[^1] = offset + axis * top;
+                return controls;
+            }
+        }
+        else AddStrips(shoulder, inset, "Bevel");
 
         BoundaryUse[] bottomOuter;
         BoundaryUse[] topOuter;
@@ -125,6 +162,46 @@ internal static class ProfileRuledChamfer
                 var next = (i + 1) % lower.Length;
                 faces.Add(Strip($"{name}.{i}", loop.Name, lower[i], upper[i], seams[i], seams[next], !loop.IsOuter));
             }
+        }
+    }
+
+    private static Section? QuarterSection(double radius)
+    {
+        var axis = new Vector3D(0d, 0d, 1d);
+        const double turn = double.Pi / 2d;
+        const double tolerance = 4e-8;
+        // Hermite matches derivatives through order three at both ends. The
+        // remainder is bounded componentwise by radius * step^8 / (8! * 4^4).
+        var count = double.Ceiling(turn * double.Pow(double.Sqrt(2d) * radius / (40320d * 256d * tolerance), 1d / 8d));
+        if (count is < 1 or > 32) return null;
+        var spans = (int)count;
+        var step = turn / spans;
+        var knots = Enumerable.Range(0, spans + 1).Select(i => (double)i / spans).ToArray();
+        var multiplicities = Enumerable.Repeat(SectionDegree, knots.Length).ToArray();
+        multiplicities[0] = multiplicities[^1] = SectionDegree + 1;
+        var controls = new List<Point3D>(SectionDegree * spans + 1);
+        for (var i = 0; i < spans; i++)
+        {
+            controls.AddRange(EndControls(Radial(i), step).Skip(i == 0 ? 0 : 1));
+            controls.AddRange(EndControls(Radial(i + 1), -step).Reverse());
+        }
+        return new(controls.ToArray(), knots, multiplicities);
+
+        Vector3D Radial(int i)
+        {
+            var (sin, cos) = i == spans ? (1d, 0d) : double.SinCos(i * step);
+            return new(radius * cos, radius * sin, 0d);
+        }
+
+        Point3D[] EndControls(Vector3D radial, double sweep)
+        {
+            const double degree = SectionDegree;
+            var tangent = axis.Cross(radial);
+            var p = Point3D.Origin + radial;
+            var first = tangent * (sweep / degree);
+            var second = -radial * (sweep * sweep / (degree * (degree - 1d)));
+            var third = -tangent * (sweep * sweep * sweep / (degree * (degree - 1d) * (degree - 2d)));
+            return [p, p + first, p + first * 2d + second, p + first * 3d + second * 3d + third];
         }
     }
 

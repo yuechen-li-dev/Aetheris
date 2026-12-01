@@ -2,6 +2,7 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Surfacing;
 
@@ -185,6 +186,52 @@ public sealed class CoaxialChamferTests
         var built = FirmamentBuildAndExport.CompileForMeasurement(source);
         Assert.False(built.IsSuccess);
         Assert.Contains(built.Diagnostics, diagnostic => diagnostic.Source == "boss-paired-rounds-unsupported");
+    }
+
+    [Theory]
+    [InlineData("spline-boss-rim", 8, 1d, false, 1280.739036d)]
+    [InlineData("elliptic-cylinder-rim", 4, 2d, false, 1466.548831d)]
+    [InlineData("elliptic-hole-rim", 4, 1d, true, 2167.266667d)]
+    public void SmoothRimFilletKeepsPolynomialSurfacesAndConstantRadiusSectionsAfterStepReimport(
+        string fixture, int patchCount, double radius, bool onHole, double volume)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(Fixture("Fillet", fixture));
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        Assert.Equal("profile-spline-rim-fillet", Assert.Single(built.Value.EngineeringFeatures!).MaterializationRoute);
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var body = imported.Value;
+        var splines = body.Topology.Faces.Select(face => (face.Id, Spline: body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots))
+            .Where(face => face.Spline is not null).Select(face => (face.Id, Spline: face.Spline!)).ToArray();
+        Assert.Equal(2 * patchCount, splines.Length);
+        Assert.All(splines, face => Assert.False(face.Spline.IsRational));
+        var rounds = splines.Where(face => face.Spline.DegreeV > 1).ToArray();
+        Assert.Equal(patchCount, rounds.Length);
+        foreach (var (faceId, round) in rounds)
+        {
+            Assert.Equal(!onHole, body.Bindings.GetFaceBinding(faceId).Orientation.IsAlignedWithSurface);
+            foreach (var u in new[] { 0d, 0.125d, 0.5d, 0.875d, 1d })
+            {
+                var wall = round.Evaluate(u, 0d);
+                var cap = round.Evaluate(u, 1d);
+                var center = new Point3D(cap.X, cap.Y, wall.Z);
+                for (var i = 0; i <= 16; i++)
+                    Assert.InRange((round.Evaluate(u, i / 16d) - center).Length, radius - 1e-7, radius + 1e-7);
+            }
+        }
+        Assert.InRange(AssertWatertight(body).SignedVolume, volume - 0.4d, volume + 0.4d);
+    }
+
+    [Theory]
+    [InlineData("spline-boss-rim", "radius: 1mm", "radius: 4mm", "OffsetFitFailed")]
+    [InlineData("elliptic-cylinder-rim", "radius: 2mm", "radius: 3.6mm", "CrossesMinimumCurvatureRadius")]
+    [InlineData("elliptic-hole-rim", "size: [30mm, 20mm]", "size: [30mm, 8mm]", "UnsupportedHostOrBreakout")]
+    public void SmoothRimFilletRejectsAnOffsetThatDoesNotFit(string fixture, string before, string after, string reason)
+    {
+        var source = Fixture("Fillet", fixture).Replace(before, after, StringComparison.Ordinal);
+        var oversized = FirmamentBuildAndExport.CompileSource(source);
+        Assert.False(oversized.IsSuccess);
+        Assert.Contains(oversized.Diagnostics, item => item.Message.Contains("ProfileSplineRimFillet" + reason, StringComparison.Ordinal));
     }
 
     [Theory]

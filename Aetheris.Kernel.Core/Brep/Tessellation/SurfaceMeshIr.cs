@@ -480,6 +480,8 @@ public static partial class SurfaceMeshIrTessellator
                         surface.BSplineSurfaceWithKnots!, byEdge);
                     paraboloid ??= TryBuildBilinearPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
+                    paraboloid ??= TryBuildRectangularSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     if (paraboloid is null) { failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
                     patches.Add(paraboloid);
                     break;

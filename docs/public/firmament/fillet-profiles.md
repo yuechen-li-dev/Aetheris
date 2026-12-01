@@ -22,6 +22,21 @@ guide and meets the slot's semicircular end. A separate `EdgeFinish<Fillet>`
 rolls the top rim across the resulting tangent line and arc chain, including
 both concave turns.
 
+On a straight extrusion with one tangent-continuous outer loop of cubic
+Bézier spans, `EdgeFinish<Fillet>` can select the whole top rim. The wall
+contact and the inset cap contact share fitted spline rails with their
+adjacent faces. Non-rational spline patches approximate the constant-radius
+sections between the rails. The radius must leave a positive wall and a
+regular inset. See the [spline boss model](../../../fixtures/Regression/Fillet/BrepBench/spline-boss-rim.firmament).
+
+The same top-rim construction rounds a single elliptical outer loop or the
+rim of one through elliptic hole in straight-sided convex stock. The cap
+contact follows an inward offset for the outer rim and an outward offset
+for the hole rim. The outer radius must be below the ellipse's least radius
+of curvature. The expanded hole must clear every outer wall. See the
+[elliptic cylinder](../../../fixtures/Regression/Fillet/BrepBench/elliptic-cylinder-rim.firmament)
+and [elliptic hole](../../../fixtures/Regression/Fillet/BrepBench/elliptic-hole-rim.firmament).
+
 On an unmodified `Box`, `face: +X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` with
 `target: Boundary` selects that face's entire rim. Both Chamfer and Fillet use
 the selected face's dimensions and the depth perpendicular to it when checking

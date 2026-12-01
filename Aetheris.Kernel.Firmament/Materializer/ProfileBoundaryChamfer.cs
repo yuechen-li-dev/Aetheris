@@ -161,7 +161,8 @@ public static class ProfileBoundaryChamferSourceBinder
         if (!string.Equals(requestedProfile, profile.Name, StringComparison.Ordinal)) { diagnostic = "ProfileBoundaryFilletProfileUnknown"; return false; }
         var loop = profile.Loops.SingleOrDefault(x => string.Equals(x.Name, requestedLoop, StringComparison.Ordinal));
         if (loop is null) { diagnostic = "ProfileBoundaryFilletLoopUnknown"; return false; }
-        if (!loop.IsOuter) { diagnostic = "ProfileBoundaryFilletInnerLoopUnsupported"; return false; }
+        if (!loop.IsOuter && !ProfileSmoothRim.IsEllipseLoop(loop))
+        { diagnostic = "ProfileBoundaryFilletInnerLoopUnsupported"; return false; }
         if (requestedSegments.Count == 0) requestedSegments = loop.Segments.Select(segment => segment.Name).ToArray();
         if (requestedSegments.Distinct(StringComparer.Ordinal).Count() != requestedSegments.Count) { diagnostic = "ProfileBoundaryFilletDuplicateSegment"; return false; }
         var indices = requestedSegments.Select(id => IndexOf(loop, id)).ToArray();
@@ -247,7 +248,7 @@ public static class ProfileBoundaryChamferSourceBinder
         if (!string.Equals(requestedProfile, profile.Name, StringComparison.Ordinal)) { diagnostic = "ProfileBoundaryChamferProfileUnknown"; return false; }
         var resolvedLoop = profile.Loops.SingleOrDefault(x => string.Equals(x.Name, loop, StringComparison.Ordinal));
         if (resolvedLoop is null) { diagnostic = "ProfileBoundaryChamferLoopUnknown"; return false; }
-        if (!resolvedLoop.IsOuter && !ProfileRuledChamfer.Supports(resolvedLoop))
+        if (!resolvedLoop.IsOuter && !ProfileSmoothRim.Supports(resolvedLoop))
         { diagnostic = "ProfileBoundaryChamferInnerLoopUnsupported"; return false; }
         if (segments.Count == 0) segments = resolvedLoop.Segments.Select(x => x.Name).ToArray();
         if (segments.Distinct(StringComparer.Ordinal).Count() != segments.Count) { diagnostic = "ProfileBoundaryChamferDuplicateSegment"; return false; }
@@ -365,8 +366,8 @@ public static class ProfileBoundaryChamferPlanner
         ProfileBoundaryChamferPlanResult Fail(string code) => new(false, null, null, target, [code]);
         var loop = profile.Loops.SingleOrDefault(x => x.Name == target.LoopId);
         if (loop is null) return Fail("ProfileBoundaryChamferLoopUnknown");
-        if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop && ProfileRuledChamfer.Supports(loop))
-            return ProfileRuledChamfer.TryPlan(profile, loop, target, distance);
+        if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop && ProfileSmoothRim.Supports(loop))
+            return ProfileSmoothRim.TryPlan(profile, loop, target, distance);
         if (!loop.IsOuter) return Fail("ProfileBoundaryChamferInnerLoopUnsupported");
         if (profile.Loops.Count != 1) return Fail("ProfileBoundaryChamferInnerLoopUnsupported");
         if (loop.Segments.Any(x => x.Geometry is not LineArcLineSegment2D))
@@ -1044,6 +1045,7 @@ public sealed record ProfileFilletShellPlan(ProfileBoundaryChamferTarget Target,
 public sealed record ProfileFilletShellPlanResult(bool Succeeded, BrepBody? Body, SemanticTopologyCorrespondence? Correspondence, ProfileFilletShellPlan? Plan, ProfileStraightEdgeFilletPlan? SingleSegmentPlan, IReadOnlyList<string> Diagnostics)
 {
     public ProfileEdgeFinishEvidence? PlanningEvidence { get; init; }
+    public string? MaterializationRoute { get; init; }
 }
 
 public static class ProfileFilletShellPlanner
@@ -1061,6 +1063,12 @@ public static class ProfileFilletShellPlanner
         }
         var loop = profile.Loops.SingleOrDefault(x => x.Name == target.LoopId);
         if (loop is null) return Fail("ProfileBoundaryFilletLoopUnknown");
+        if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop && ProfileSmoothRim.Supports(loop))
+        {
+            var spline = ProfileSmoothRim.TryPlan(profile, loop, target, radius, fillet: true);
+            return new(spline.Succeeded, spline.Body, spline.Correspondence, null, null, spline.Diagnostics)
+            { MaterializationRoute = "profile-spline-rim-fillet" };
+        }
         if (!loop.IsOuter || profile.Loops.Count != 1) return Fail("ProfileBoundaryFilletInnerLoopUnsupported");
         if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop)
         {

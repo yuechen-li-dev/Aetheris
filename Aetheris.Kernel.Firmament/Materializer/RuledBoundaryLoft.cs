@@ -83,7 +83,12 @@ internal static class RuledBoundaryLoft
             new(first.StableId, trace, "first-rail"), new(second.StableId, trace, "second-rail")));
         if (loft.Patch is not { MaterializationKind: SurfaceMaterializationKind.ExactPolynomialBSpline } patch)
             throw new InvalidOperationException("Ruled faces with shared spline parameters require exact compatible loft supports.");
-        var surface = patch.ExactSurface;
+        return RectangularPatch(name, trace, patch.ExactSurface, low, high, start, end, reversed);
+    }
+
+    internal static BoundaryComposeFace RectangularPatch(string name, string trace, SurfaceGeometry surface,
+        BoundaryEdge low, BoundaryEdge high, BoundaryEdge start, BoundaryEdge end, bool reversed = false)
+    {
         BoundaryUse[] trim = [Use(low, false, new(0, 0), new(1, 0)), Use(end, false, new(1, 0), new(1, 1)),
             Use(high, true, new(0, 1), new(1, 1)), Use(start, true, new(0, 0), new(0, 1))];
         if (reversed) trim = trim.Reverse().Select(use => use with { Reversed = !use.Reversed }).ToArray();

@@ -20,22 +20,8 @@ public static partial class SurfaceMeshIrTessellator
         var seams = edges.Where(edge => edge.CurveKind == CurveGeometryKind.Line3).ToArray();
         if (rails.Length != 2 || seams.Length != 2 || rails.Any(rail => rail.IsClosed) || seams.Any(seam => seam.Samples.Count != 2)) return null;
 
-        RuledRailVertex[]? Rail(SharedEdgeSamplePlan edge, double v)
-        {
-            if (edge.SplineParameters is not { Count: > 1 } parameters) return null;
-            var reversed = parameters[0] > parameters[^1];
-            if (double.Abs((reversed ? parameters[^1] : parameters[0]) - surface.DomainStartU) > 1e-9
-                || double.Abs((reversed ? parameters[0] : parameters[^1]) - surface.DomainEndU) > 1e-9) return null;
-            var rail = new RuledRailVertex[parameters.Count];
-            for (var i = 0; i < rail.Length; i++)
-            {
-                var index = reversed ? rail.Length - 1 - i : i;
-                var sample = edge.Samples[index];
-                if ((surface.Evaluate(parameters[index], v) - sample.Position).Length > 1e-7) return null;
-                rail[i] = new(sample.Id, parameters[index], sample.Position);
-            }
-            return rail;
-        }
+        RuledRailVertex[]? Rail(SharedEdgeSamplePlan edge, double v) =>
+            MatchSplineBoundary(edge, surface.DomainStartU, surface.DomainEndU, u => surface.Evaluate(u, v));
 
         var low = Rail(rails[0], surface.DomainStartV);
         var high = Rail(rails[1], surface.DomainEndV);
@@ -47,6 +33,37 @@ public static partial class SurfaceMeshIrTessellator
         if (low is null || high is null || !Joins(low[0].Id, high[0].Id) || !Joins(low[^1].Id, high[^1].Id)) return null;
 
         var cells = new List<SurfaceMeshCell>();
+        StitchSplineRows(low, high, sameSense, cells);
+        var boundary = new Dictionary<Point3D, (double U, double V)>();
+        foreach (var sample in low) if (!boundary.TryAdd(sample.Position, (sample.U, surface.DomainStartV))) return null;
+        foreach (var sample in high) if (!boundary.TryAdd(sample.Position, (sample.U, surface.DomainEndV))) return null;
+        var chart = new RuledSplineEvaluator(surface, boundary);
+        return new(face, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: chart), [loop], cells, sameSense, ChartId: RuledSplineChart);
+
+        bool Joins(int x, int y) => seams.Any(seam => (seam.Samples[0].Id == x && seam.Samples[^1].Id == y)
+            || (seam.Samples[0].Id == y && seam.Samples[^1].Id == x));
+    }
+
+    private static RuledRailVertex[]? MatchSplineBoundary(SharedEdgeSamplePlan edge, double start, double end,
+        Func<double, Point3D> evaluate)
+    {
+        if (edge.IsClosed || edge.SplineParameters is not { Count: > 1 } parameters) return null;
+        var reversed = parameters[0] > parameters[^1];
+        if (double.Abs((reversed ? parameters[^1] : parameters[0]) - start) > 1e-9
+            || double.Abs((reversed ? parameters[0] : parameters[^1]) - end) > 1e-9) return null;
+        var rail = new RuledRailVertex[parameters.Count];
+        for (var i = 0; i < rail.Length; i++)
+        {
+            var index = reversed ? rail.Length - 1 - i : i;
+            var sample = edge.Samples[index];
+            if ((evaluate(parameters[index]) - sample.Position).Length > 1e-7) return null;
+            rail[i] = new(sample.Id, parameters[index], sample.Position);
+        }
+        return rail;
+    }
+
+    private static void StitchSplineRows(RuledRailVertex[] low, RuledRailVertex[] high, bool sameSense, List<SurfaceMeshCell> cells)
+    {
         var a = 0;
         var b = 0;
         while (a < low.Length - 1 || b < high.Length - 1)
@@ -70,20 +87,12 @@ public static partial class SurfaceMeshIrTessellator
                 b++;
             }
         }
-        var boundary = new Dictionary<Point3D, (double U, double V)>();
-        foreach (var sample in low) if (!boundary.TryAdd(sample.Position, (sample.U, surface.DomainStartV))) return null;
-        foreach (var sample in high) if (!boundary.TryAdd(sample.Position, (sample.U, surface.DomainEndV))) return null;
-        var chart = new RuledSplineEvaluator(surface, boundary);
-        return new(face, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: chart), [loop], cells, sameSense, ChartId: RuledSplineChart);
-
-        bool Joins(int x, int y) => seams.Any(seam => (seam.Samples[0].Id == x && seam.Samples[^1].Id == y)
-            || (seam.Samples[0].Id == y && seam.Samples[^1].Id == x));
     }
 
-    private sealed record RuledSplineEvaluator(BSplineSurfaceWithKnots Surface, IReadOnlyDictionary<Point3D, (double U, double V)> Boundary)
+    private sealed record RuledSplineEvaluator(BSplineSurfaceWithKnots Surface, IReadOnlyDictionary<Point3D, (double U, double V)> Boundary,
+        string StableId = RuledSplineChart)
         : ISurfaceMeshBoundedPatch
     {
-        public string StableId => RuledSplineChart;
         public double MinimumU => Surface.DomainStartU;
         public double MaximumU => Surface.DomainEndU;
         public double MinimumV => Surface.DomainStartV;
@@ -95,7 +104,10 @@ public static partial class SurfaceMeshIrTessellator
             var lo = double.Max(MinimumU, u - step);
             var hi = double.Min(MaximumU, u + step);
             var du = (Surface.Evaluate(hi, v) - Surface.Evaluate(lo, v)) * (1d / (hi - lo));
-            var dv = (Surface.Evaluate(u, MaximumV) - Surface.Evaluate(u, MinimumV)) * (1d / (MaximumV - MinimumV));
+            var stepV = (MaximumV - MinimumV) * 1e-6;
+            var loV = Surface.DegreeV == 1 ? MinimumV : double.Max(MinimumV, v - stepV);
+            var hiV = Surface.DegreeV == 1 ? MaximumV : double.Min(MaximumV, v + stepV);
+            var dv = (Surface.Evaluate(u, hiV) - Surface.Evaluate(u, loV)) * (1d / (hiV - loV));
             return new(Surface.Evaluate(u, v), du, dv);
         }
 

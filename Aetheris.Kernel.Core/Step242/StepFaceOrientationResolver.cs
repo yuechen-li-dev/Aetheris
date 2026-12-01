@@ -170,14 +170,23 @@ internal static class StepFaceOrientationResolver
         var signOptions = SignOptionsFor(localCandidate);
         var tessellationSucceeded = false;
         var signedVolumeByComponent = new Dictionary<int, double>();
-        if (signOptions is not null)
+        // A pass decides when every deciding component's volume dwarfs what its chord can move. A coarse pass that
+        // does not decide says how fine one must be: its volumes and areas give the chord at which they would (an
+        // eighth of volume over area, half the bound), so one finer pass is tried before the display mesh.
+        for (var pass = 0; pass < 2 && signOptions is not null && !tessellationSucceeded; pass++)
         {
             (tessellationSucceeded, signedVolumeByComponent) = MeasureComponents(localCandidate, componentByFace, signOptions, out var area);
+            if (!tessellationSucceeded) break;
             var volumes = signedVolumeByComponent;
-            if (tessellationSucceeded && decidingComponents.Any(component =>
-                    !volumes.TryGetValue(component, out var volume)
-                    || System.Math.Abs(volume) <= 4d * signOptions.ChordTolerance * area.GetValueOrDefault(component)))
-                tessellationSucceeded = false;
+            var chord = signOptions.ChordTolerance;
+            var undecided = decidingComponents.Where(component =>
+                !volumes.TryGetValue(component, out var volume) || System.Math.Abs(volume) <= 4d * chord * area.GetValueOrDefault(component)).ToArray();
+            if (undecided.Length == 0) break;
+            tessellationSucceeded = false;
+            var needed = undecided.Select(component => volumes.TryGetValue(component, out var volume) && area.GetValueOrDefault(component) > 0
+                ? System.Math.Abs(volume) / (8d * area[component]) : 0d).Min();
+            signOptions = needed > DisplayTessellationOptions.Default.ChordTolerance && needed < chord / 2d
+                ? signOptions with { ChordTolerance = needed, MaximumSegments = 1024 } : null;
         }
         if (!tessellationSucceeded)
             (tessellationSucceeded, signedVolumeByComponent) = MeasureComponents(localCandidate, componentByFace, null, out _);
@@ -320,18 +329,25 @@ internal static class StepFaceOrientationResolver
     }
 
     /// <summary>A mesh for the volume sign only: coarse in angle, a chord of a fortieth of the part's smallest
-    /// vertex extent up to 0.5 mm, and enough segments to honour it; null when that is no coarser than the
-    /// display mesh.</summary>
+    /// extent (its vertices and its B-spline control nets) up to 0.5 mm, and enough segments to honour it; null when
+    /// that is no coarser than the display mesh.</summary>
     private static DisplayTessellationOptions? SignOptionsFor(BrepBody body)
     {
         double minX = double.PositiveInfinity, minY = double.PositiveInfinity, minZ = double.PositiveInfinity;
         double maxX = double.NegativeInfinity, maxY = double.NegativeInfinity, maxZ = double.NegativeInfinity;
-        foreach (var vertex in body.Topology.Vertices)
+        void Include(Aetheris.Kernel.Core.Math.Point3D p)
         {
-            if (!body.TryGetVertexPoint(vertex.Id, out var p)) continue;
             minX = System.Math.Min(minX, p.X); minY = System.Math.Min(minY, p.Y); minZ = System.Math.Min(minZ, p.Z);
             maxX = System.Math.Max(maxX, p.X); maxY = System.Math.Max(maxY, p.Y); maxZ = System.Math.Max(maxZ, p.Z);
         }
+        foreach (var vertex in body.Topology.Vertices)
+            if (body.TryGetVertexPoint(vertex.Id, out var p)) Include(p);
+        // A swept or lofted body may have vertices only at its ends; a B-spline surface lies in the hull of its
+        // control net, which bounds where it goes.
+        foreach (var face in body.Topology.Faces)
+            if (body.TryGetFaceSurfaceGeometry(face.Id, out var surface) && surface?.BSplineSurfaceWithKnots is { } spline)
+                foreach (var row in spline.ControlPoints)
+                    foreach (var p in row) Include(p);
         var extent = System.Math.Min(maxX - minX, System.Math.Min(maxY - minY, maxZ - minZ));
         var chord = double.IsFinite(extent) ? System.Math.Min(0.5d, extent / 40d) : 0d;
         return chord <= DisplayTessellationOptions.Default.ChordTolerance ? null : new(

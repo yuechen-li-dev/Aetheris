@@ -58,7 +58,13 @@ public sealed record FirmamentStepExportResult(
     public FirmamentMakerMarkReport? MakerMark { get; init; }
     public ProfileEdgeFinishEvidence? EdgeFinishPlanning { get; init; }
     public RibPlanningReport? RibPlanning { get; init; }
-    public IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>? Interior { get; init; }
+    /// <summary>The ribs and standoffs of a hollow Compose, for a molding review: computed on first read, since only
+    /// a review needs them.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>? Interior => InteriorReport?.Value;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Lazy<IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>>? InteriorReport { get; init; }
 }
 
 public sealed record FirmamentMakerMarkReport(string Content, double HeightMm, double DepthMm, int CounterCount);

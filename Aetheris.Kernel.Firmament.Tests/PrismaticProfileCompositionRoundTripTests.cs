@@ -10,6 +10,48 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Profile")]
 public sealed class PrismaticProfileCompositionRoundTripTests
 {
+    private static string IslandPocketSource() => File.ReadAllText(Path.GetFullPath(Path.Combine(
+        AppContext.BaseDirectory, "../../../../fixtures/Canonical/Features/Pocket/pocket-with-an-island.firmament")));
+
+    [Fact]
+    public void PocketIslandAndMirroredBlindDrillsExportAsOneAnalyticSolid()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(IslandPocketSource());
+        Assert.True(built.IsSuccess, string.Join(Environment.NewLine, built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(2, built.Value.MaterializedFeatures.Count(f => f.Kind == "Pocket"));
+        var body = built.Value.RuntimeBody!;
+        var tips = built.Value.RuntimeCorrespondence!.Descendants.Where(d => d.Role == SemanticTopologyRole.HoleTipVertex)
+            .Select(d =>
+            {
+                Assert.True(body.TryGetVertexPoint(d.Vertex!.Value, out var point));
+                return point;
+            }).ToArray();
+        Assert.Equal(4, tips.Length);
+        Assert.All(tips, tip => Assert.Equal(-14d, tip.Z, 8));
+        Assert.Equal(new[] { (8d, 8d), (8d, 102d), (152d, 8d), (152d, 102d) },
+            tips.Select(tip => (tip.X, tip.Y)).Order().ToArray());
+
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Shells);
+        Assert.Equal(4, imported.Value.Geometry.Surfaces.Count(s => s.Value.Cone is not null));
+        var mass = BrepMassProperties.Evaluate(imported.Value);
+        Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent);
+    }
+
+    [Theory]
+    [InlineData("size: [120mm, 70mm]", "size: [180mm, 70mm]", "feature-support-not-found:Recess")]
+    [InlineData("depth: 12mm", "end: ThroughAll", "firmament-pocket-through-island:Recess")]
+    [InlineData("Blind 10mm", "Blind 16mm", "BlindDrillToolCorridorAxialNoFloor")]
+    [InlineData("Point2(8mm, 8mm)", "Point2(20mm, 50mm)", "compose-top-blind-drill-support:Southwest")]
+    [InlineData("Point2(8mm, 8mm)", "Point2(79mm, 8mm)", "SectionStackBlindDrillToolEnvelopesIntersect")]
+    public void IslandPocketKeepsContainmentAndBlindDrillClearance(string before, string after, string expected)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(IslandPocketSource().Replace(before, after, StringComparison.Ordinal));
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, diagnostic => diagnostic.Message.Contains(expected, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void LProfileCounterbore_UsesSteppedSectionPlanAndPublishesSemanticDescendants()
     {

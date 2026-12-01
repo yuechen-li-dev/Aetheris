@@ -108,6 +108,11 @@ A Pocket always leaves a floor. Its required floor comes from
 default, and the build fails when the floor would be thinner. Do not mix `depth`
 or a floor requirement with `end: ThroughAll`.
 
+A finite Pocket Profile can have inner loops. The material inside those loops
+forms islands joined to the pocket floor. The entire cut must fit inside the
+support. A through Pocket rejects inner loops because the cut would detach
+the islands. See the [pocket with an island](../../../../fixtures/Canonical/Features/Pocket/pocket-with-an-island.firmament).
+
 ### Drafted Compose
 
 `draft:` on a `Compose` drafts the walls of every `Base`, `Add`, `Remove`,
@@ -404,8 +409,11 @@ In a Compose body, all three variants are supported on the `+Z` support with
   slots. Overlapping or tangent entries and breakouts through a wall reject.
 - A counterbore or countersink must leave a positive length of plain shaft below
   it. A countersink is an exact cone.
-- Blind holes on `+Z` of a Compose body, and holes on its other faces through
-  `on`, are not supported; drill side holes with `from`.
+- A top-entry `Hole<Shaft>` on a Compose body also accepts `Blind <depth>`,
+  `ShaftDepth(<depth>)`, or `TotalDepth(<depth>)` with a drill point. Its whole
+  mouth must fit on one exposed support. The full shaft radius must clear
+  material throughout the shaft and point depth and leave material past the tip.
+  Flat-bottom blind holes use a `Pocket` with a circular Profile.
 
 ## Edge finishes
 

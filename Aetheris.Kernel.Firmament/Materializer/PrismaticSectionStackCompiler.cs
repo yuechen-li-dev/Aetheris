@@ -10,7 +10,10 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 /// <summary>Construction-owned face identity used by feature planners; never recovered from final geometry.</summary>
 public sealed record PrismaticSectionStackFacePlanMapping(
     FaceId FaceId, string Kind, string SourceStableId, string ConstructionStableId,
-    double? SlabFrom, double? SlabTo, IReadOnlyList<string> Provenance);
+    double? SlabFrom, double? SlabTo, IReadOnlyList<string> Provenance)
+{
+    internal PrismaticSectionRegion? UpwardRegion { get; init; }
+}
 
 /// <summary>
 /// Immutable-by-convention entity plan for a normalized section stack.  The
@@ -229,7 +232,8 @@ public static class PrismaticSectionStackEmitter
         var frame = resolvedFrame!;
         var builder = new TopologyBuilder(); var points = new Dictionary<VertexId, Point3D>(); var curves = new Dictionary<EdgeId, CurveGeometry>(); var profileCurves = new Dictionary<EdgeId, LineArcProfileCurve2D>();
         var vertices = new Dictionary<((long X, long Y) Planar, double Station), VertexId>(); var edges = new Dictionary<string, EdgeId>();
-        var sideFaces = new List<(LoopId Loop, SurfaceGeometry Surface, bool SameSense, string Source, string Construction, double From, double To)>(); var capFaces = new List<(FaceId Face, double Z, bool Up)>();
+        var sideFaces = new List<(LoopId Loop, SurfaceGeometry Surface, bool SameSense, string Source, string Construction, double From, double To)>();
+        var capFaces = new List<(FaceId Face, double Z, bool Up, PrismaticSectionRegion Region)>();
         var capLoopRoles = new List<FaceBoundaryRoleBinding>();
         var countersinks = stack.Feature.CountersinkHoles ?? [];
         PrismaticCountersinkHoleFeature? CountersinkFor(string source) => countersinks.SingleOrDefault(h =>
@@ -355,8 +359,8 @@ public static class PrismaticSectionStackEmitter
         foreach (var transition in stack.Transitions)
         {
             var levelPoints = LevelPoints(transition.Level);
-            foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, true));
-            foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, false));
+            foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, true, region));
+            foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, false, region));
         }
         var faces = new List<FaceId>();
         foreach (var cap in capFaces) faces.Add(cap.Face);
@@ -565,7 +569,7 @@ public static class PrismaticSectionStackEmitter
         var faceMappings = new List<PrismaticSectionStackFacePlanMapping>();
         foreach (var cap in capFaces)
             faceMappings.Add(new(cap.Face, "TransitionCap", $"transition:{cap.Z:R}", $"transition:{cap.Z:R}", null, null,
-                ["PrismaticSectionTransition", cap.Up ? "UpwardRegion" : "DownwardRegion"]));
+                ["PrismaticSectionTransition", cap.Up ? "UpwardRegion" : "DownwardRegion"]) { UpwardRegion = cap.Up ? cap.Region : null });
         for (var i = 0; i < sideFaces.Count; i++)
         {
             var side = sideFaces[i]; var face = faces[capFaces.Count + i];

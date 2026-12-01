@@ -100,13 +100,16 @@ public sealed record PrismaticCountersinkHoleFeature(
     public double AdditionalVoidVolume => Math.PI * ConeDepth *
         (Math.Pow(CountersinkDiameter / 2d, 2) + CountersinkDiameter * Diameter / 4d - 2d * Math.Pow(Diameter / 2d, 2)) / 3d;
 }
-/// <summary>Source-owned transverse blind drill; its cavity is planned after host construction.</summary>
+/// <summary>Source-owned blind drill; its cavity is planned against the host section stack.</summary>
 public sealed record PrismaticConstructionPlaneBlindDrillFeature(
     string Name, string StableId, string ConstructionPlaneId, string SourceConceptPlaneId,
     Point3D FrameOrigin, Direction3D AxisX, Direction3D AxisY, Direction3D AxisZ,
     double LocalCenterX, double LocalCenterY, double Diameter, double DeclaredDepth,
     bool DeclaredDepthIsTotal, double PointAngleDegrees, string SemanticRole, string SourceSpan,
-    string Provenance);
+    string Provenance)
+{
+    public bool IsTopEntry { get; init; }
+}
 /// <summary>Compiler-owned capsule contract; the generated Profile remains lowering detail.</summary>
 public sealed record PrismaticCapsuleSlotFeature(
     string Name, string StableId, string ProfileReference, double CenterX, double CenterY,
@@ -550,6 +553,8 @@ public static class PrismaticProfileCompositionParser
                 var body = composeBody.Substring(declaration.Body!.Span.Start + 1, declaration.Body.Span.Length - 2);
                 if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
                 if (!profiles.TryGetValue(profileName, out var pocketProfile)) { diagnostics.Add($"firmament-pocket-invalid-profile:{name}:profile={profileName}"); continue; }
+                if (through && pocketProfile.Loops.Any(loop => !loop.IsOuter))
+                { diagnostics.Add($"firmament-pocket-through-island:{name}: Use a finite Depth to keep the island attached to the floor."); continue; }
                 if (!through && (!double.IsFinite(depth) || depth <= 0d)) { diagnostics.Add($"firmament-pocket-depth-must-be-positive:{name}:depth={depth:R}mm"); continue; }
                 surfaceSpans.TryGetValue(face, out var supportSpan);
                 if (supportSpan is null && !IsTopSelector(face)) { diagnostics.Add($"firmament-pocket-invalid-target:{name}:On={face}:supported=Top-or-<feature>.Top-or-Span<Plane>"); continue; }
@@ -937,6 +942,29 @@ public static class PrismaticProfileCompositionParser
                     { DraftRadians = holeDraft ?? 0d });
                 continue;
             }
+            if (schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z")
+            {
+                var angle = termination.Groups["angle"].Success ? N(termination, "angle") : 118d;
+                if (!center.Success || !diameter.Success || holeDraft is not (null or 0)
+                    || !termination.Success && Regex.IsMatch(body, @"\bTermination\s*:", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+                { diagnostics.Add($"compose-top-blind-drill-invalid-contract:{name}: Use a center, diameter, blind depth, and optional DrillPoint termination without draft."); continue; }
+                var cx = N(center, "x"); var cy = N(center, "y"); var dia = N(diameter, "d");
+                var declaredDepth = N(depthEnd, "depth");
+                if (!double.IsFinite(cx) || !double.IsFinite(cy) || !double.IsFinite(dia) || dia <= 0d
+                    || !double.IsFinite(declaredDepth) || declaredDepth <= 0d || !double.IsFinite(angle) || angle <= 0d || angle >= 180d)
+                { diagnostics.Add($"compose-top-blind-drill-invalid-geometry:{name}"); continue; }
+                if (!TryCircularHostInterval(name, cx, cy, dia / 2d, "compose-top-blind-drill-support", out _, out var entry)) continue;
+                if (!placement.TryResolveConstructionPlane(out var frame, out var frameDiagnostic))
+                { diagnostics.Add(frameDiagnostic!); continue; }
+                if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
+                constructionPlaneBlindDrills.Add(new(name, $"hole:{compose.Name.Text}.{name}",
+                    $"construction:{compose.Name.Text}.Top:{entry:R}", frame!.SourceConceptId, frame.ToWorld((0d, 0d), entry),
+                    frame.AxisX, Direction3D.Create(-frame.AxisY.ToVector()), Direction3D.Create(-frame.AxisZ.ToVector()),
+                    cx, -cy, dia, declaredDepth, string.Equals(depthEnd.Groups["kind"].Value, "TotalDepth", StringComparison.OrdinalIgnoreCase),
+                    angle, role.Success ? role.Groups["role"].Value : "BlindDrillPoint", $"offset:{declaration.Span.Start}", frame.Provenance)
+                    { IsTopEntry = true });
+                continue;
+            }
             if (!string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase)
                 || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
             { diagnostics.Add($"compose-hole-unsupported-variant-or-end:{name}"); continue; }
@@ -1274,10 +1302,15 @@ public static class PrismaticProfileCompositionParser
     {
         var probe = ProfileArrangementBuilder.Compose("XY", [stock with { From = 0d, To = 1d }, new("PocketContainmentProbe", PrismaticProfileIntent.Remove, pocket.Name, 0d, 1d, "Pocket", "generated")], profiles, "pocket-containment-probe");
         if (probe.MaterialRegions.Count == 0 || probe.Arrangement.Diagnostics.Count > 0) return false;
-        var stockArea = Math.Abs(PrismaticSectionStackCompiler.ProfileArea(profiles[stock.ProfileReference]));
-        var pocketArea = Math.Abs(PrismaticSectionStackCompiler.ProfileArea(pocket));
+        // The arrangement preserves the islands as material. Compare the same
+        // net area on both sides of the containment proof.
+        var stockArea = MaterialArea(profiles[stock.ProfileReference]);
+        var pocketArea = MaterialArea(pocket);
         var retainedArea = probe.MaterialRegions.Sum(PrismaticSectionStackCompiler.Area);
         return Math.Abs((stockArea - retainedArea) - pocketArea) <= Math.Max(1e-7d, pocketArea * 1e-8d);
+
+        static double MaterialArea(ResolvedProfile2D profile) => profile.Loops.Sum(loop =>
+            (loop.IsOuter ? 1d : -1d) * Math.Abs(ResolvedProfile2DValidator.LoopArea(loop.Segments.Select(segment => segment.Geometry)).Area));
     }
 
     private static (double Value, string Source) ResolveMinimumFloor(string source, string pocketBody)

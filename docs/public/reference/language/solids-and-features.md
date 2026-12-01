@@ -459,6 +459,7 @@ What you can select depends on the body:
 | --- | --- |
 | An unmodified Box | `face: +X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` with `target: Boundary`: that face's rim |
 | An unmodified Cylinder | `face: +Z` with `target: Boundary`: its top rim |
+| A spherical cap traced in a face-based `Compose` | `face: Base` with `target: Boundary`: the rim of the named disk |
 | An extruded Profile | `target: section.Outer` or `Boundary` with `on: Top` or `on: Bottom`: the whole rim |
 | A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
@@ -477,6 +478,15 @@ The details that trip people up:
 - **Unequal Box top setbacks.** On an untouched Box, `distance` sets the inset
   across the top face and `sideDistance` sets the drop on each side. Omit
   `sideDistance` to use the same setback on both faces.
+- **Spherical cap chamfer.** Select the named disk in `Modify` on the `Compose`.
+  The `distance` is the radial setback across that disk. Supply either
+  `sideDistance` as the straight chord from the original rim to the new contact
+  on the sphere, or `angle` as the bevel's inclination from the disk into the
+  retained cap. The angle must be strictly between 0 and 90 degrees. A setback
+  exactly equal to the disk radius makes the bevel terminate at the center as
+  a cone apex. Larger setbacks reject. See the complete
+  [two-distance](../../../../fixtures/Regression/Chamfer/BrepBench/hemisphere-rim-two-distances.firmament)
+  and [distance-angle](../../../../fixtures/Regression/Chamfer/BrepBench/hemisphere-rim-distance-1-angle-45.firmament) models.
 - **Cylinder top rim.** A fillet places a circular round between the cap and
   wall. A chamfer places a conical bevel there. The radius or setback must be
   positive, at most the cylinder radius, and smaller than its height. At the

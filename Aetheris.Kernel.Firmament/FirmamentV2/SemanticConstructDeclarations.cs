@@ -100,7 +100,8 @@ public static class HoleSemanticDeclaration
 [FirmamentField("Clearance", "Clearance", FirmamentSchemaValueKind.Length, Default = "0.1mm", Unit = FirmamentUnitKind.Length, Description = "Minimum clearance to unrelated geometry for imported edge finishes.")]
 [FirmamentField("Kind", "Kind", FirmamentSchemaValueKind.Choice, Choices = ["Chamfer", "Fillet"], Description = "Chamfer makes a bevel; Fillet makes a circular round. May also be specified by EdgeFinish<Chamfer> or EdgeFinish<Fillet>.")]
 [FirmamentField("Distance", "Distance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Chamfer setback on the selected face. Also applies on the adjacent face unless SideDistance is given.")]
-[FirmamentField("SideDistance", "SideDistance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Variants = ["Chamfer"], Description = "Separate setback down the side faces for a Box top boundary chamfer.")]
+[FirmamentField("SideDistance", "SideDistance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Variants = ["Chamfer"], Description = "Setback on the adjacent support. Measured as a straight chord in the axial section of a spherical cap.")]
+[FirmamentField("Angle", "Angle", FirmamentSchemaValueKind.Angle, Unit = FirmamentUnitKind.Angle, Variants = ["Chamfer"], Description = "Angle from the named disk of a spherical cap, used with Distance and in place of SideDistance.")]
 [FirmamentField("Corner", "Corner", FirmamentSchemaValueKind.Choice, Variants = ["Chamfer"], Choices = ["Flat", "Miter"], Description = "Required for an all-edge chamfer. Flat cuts an extra planar corner face; Miter extends bevels to meet.")]
 [FirmamentField("Radius", "Radius", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Fillet radius. Supply Radius or Distance, not both.")]
 public static class EdgeFinishSemanticDeclaration { }

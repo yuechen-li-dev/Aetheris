@@ -103,6 +103,36 @@ public static partial class FirmamentV2Parser
         if (values.Any(value => value.Tolerance is not null))
             Error("tolerance-unsupported", "Boundary Compose takes nominal dimensions without typed tolerances.", compose.Span);
 
+        var modifies = modelMembers.Where(member => member.Type.Name.Text == "Modify").ToArray();
+        BoundaryRimChamfer? chamfer = null;
+        FirmamentV2SourceSpan? chamferSpan = null;
+        if (modifies.Length != 0)
+        {
+            if (modifies is not [{ Type.Arguments.Count: 0, Modifiers.Count: 0 } modify] || modify.Name?.Text != compose.Name?.Text
+                || modify.Body?.Statements is not [DeclarationSyntax { Type.Name.Text: "EdgeFinish", Name: { } finishName, Body: not null, Modifiers.Count: 0 } finish])
+            {
+                Error("chamfer-modify-unsupported", "Use one Modify targeting the Compose with one named EdgeFinish<Chamfer>.", modifies[0].Span);
+                return Failure();
+            }
+
+            var fields = new FirmamentSyntaxFields(finish, diagnostics);
+            var kind = MechanicalFinishKind(fields, diagnostics);
+            var face = fields.Reference("Face");
+            var target = fields.Reference("Target");
+            var distance = fields.Number("Distance", "mm");
+            var side = fields.Take("SideDistance");
+            var angle = fields.Take("Angle");
+            double? sideDistance = FirmamentSyntaxValues.TryMeasure(side, "mm", out var setback) ? setback : null;
+            double? inclination = FirmamentSyntaxValues.TryMeasure(angle, "deg", out var degrees) ? double.DegreesToRadians(degrees) : null;
+            fields.Complete();
+            if (kind != "Chamfer" || face is null || target != "Boundary" || !(distance > 0d) || !double.IsFinite(distance)
+                || !(side is null && inclination is not null || angle is null && sideDistance is not null))
+                Error("chamfer-rule-invalid", "Select the disk face with target: Boundary. Supply distance and exactly one of sideDistance or angle.", finish.Span);
+            if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
+            chamfer = new(finishName.Text, face!, distance, sideDistance, inclination);
+            chamferSpan = finish.Span;
+        }
+
         var spheres = new Dictionary<string, BoundarySphere>(StringComparer.Ordinal);
         var boxes = new Dictionary<string, BoundaryBox>(StringComparer.Ordinal);
         var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
@@ -116,7 +146,7 @@ public static partial class FirmamentV2Parser
         var paraboloidGuides = new List<(string Key, string Layout, string Axis, double FocalLength, double Height, FirmamentV2SourceSpan Span)>();
         var rims = new List<(string Name, string Layout, string First, string Second, bool CurveSet, FirmamentV2SourceSpan Span)>();
         var layoutNames = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var layout in modelMembers.Where(member => member != compose))
+        foreach (var layout in modelMembers.Where(member => member != compose && member.Type.Name.Text != "Modify"))
         {
             if (layout.Type.Name.Text == "Static") continue; // Consumed by BindStaticValues.
             if (layout is not { Type.Name.Text: "Struct", Name: { } layoutName, Body: { } layoutBody }
@@ -258,6 +288,11 @@ public static partial class FirmamentV2Parser
         }
         if (selection is not null)
         {
+            if (chamferSpan is { } finishSpan)
+            {
+                Error("chamfer-region-unsupported", "Select the traced disk of an explicit face-based Compose.", finishSpan);
+                return Failure();
+            }
             if (members.Length != 0 || rims.Count != 0)
             {
                 Error("region-mixed", "A region derives its own trim and faces. Use region by itself or use an explicit intersection and Face declarations.", selection.Span);
@@ -441,6 +476,8 @@ public static partial class FirmamentV2Parser
         }
         if (rims.Count != 1)
             Error("rim-count", "This Compose requires one shared intersection declaration.", compose.Span);
+        if (chamfer is not null && faceNames.Contains(chamfer.Name))
+            Error("chamfer-name-conflict", "Use a chamfer name distinct from the traced face names.", chamferSpan!);
         if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
 
         var rim = rims.Single();
@@ -451,8 +488,8 @@ public static partial class FirmamentV2Parser
         }
         var name = compose.Name!.Text;
         var bound = BoundaryComposePlanner.Plan(name, faces, rim.Name, Qualify(rim.First), Qualify(rim.Second), spheres, boxes,
-            planes, cylinders, rim.CurveSet);
-        return Finish(bound, compose.Span, rim.Span, faces.Select(face => face.Name).ToArray());
+            planes, cylinders, rim.CurveSet, chamfer);
+        return Finish(bound, chamferSpan ?? compose.Span, rim.Span, faces.Select(face => face.Name).ToArray());
 
         FirmamentV2ParseResult Finish(KernelResult<BoundaryComposePlan> result, FirmamentV2SourceSpan errorSpan,
             FirmamentV2SourceSpan intersectionSpan, IReadOnlyList<string>? authoredFaceNames = null)

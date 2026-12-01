@@ -183,9 +183,16 @@ public static partial class SurfaceMeshIrTessellator
         if (body.GetLoopIds(face) is not [var first, var second]) return null;
         var torus = surface.Torus;
         var cylinder = surface.Cylinder;
-        (double U, double V)? Project(Point3D point) => torus is { } t ? TryProjectPointToTorusUv(t, point)
-            : TryProjectPointToCylinderUv(cylinder!.Value, point);
-        Point3D Evaluate(double u, double v) => torus is { } t ? t.Evaluate(u, v) : cylinder!.Value.Evaluate(u, v);
+        var cone = surface.Cone;
+        (double U, double V)? Project(Point3D point)
+        {
+            if (torus is { } t) return TryProjectPointToTorusUv(t, point);
+            if (cylinder is { } c) return TryProjectPointToCylinderUv(c, point);
+            if (cone is not { } taper || TryProjectPointToConeUv(taper, point) is not { } uv || uv.V <= Epsilon
+                || (taper.Evaluate(uv.U, uv.V) - point).Length > 1e-8d * double.Max(1d, uv.V)) return null;
+            return uv;
+        }
+        Point3D Evaluate(double u, double v) => torus is { } t ? t.Evaluate(u, v) : cylinder is { } c ? c.Evaluate(u, v) : cone!.Value.Evaluate(u, v);
         var a = ReadCircularRing(body, first, plans, Project, torus is not null);
         var b = ReadCircularRing(body, second, plans, Project, torus is not null);
         if (a is null || b is null || a.Forward == b.Forward) return null;
@@ -204,7 +211,8 @@ public static partial class SurfaceMeshIrTessellator
             previous = current;
         }
         var support = torus is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Torus, Torus: torus)
-            : new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder);
+            : cylinder is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder)
+            : new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone);
         return new(face, support, [first, second], cells, sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
     }
 

@@ -21,15 +21,21 @@ public static partial class FirmamentBuildAndExport
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
         });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+        var receipts = plan.PocketName is { } pocket
+            ? FirmamentFeatureAccounting.Receipts(plan.Name, "Pocket", pocket)
+            : FirmamentFeatureAccounting.Receipts(plan.Name, "Face", plan.Faces.Where(face => face.Name != plan.RimFinish?.Name)
+                .Select(face => face.AuthoredName ?? face.Name).ToArray());
+        if (plan.RimFinish is { } finish)
+        {
+            if (finish.ConsumedFace is { } consumed) receipts = [.. receipts, new(plan.Name, "Face", consumed)];
+            receipts = [.. receipts, new(plan.Name, "EdgeFinish", finish.Name)];
+        }
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, modelName, 0, "boundary-compose", "compose")
         {
             RuntimeBody = body,
             RuntimeBodySourceName = plan.Name,
             RuntimeCorrespondence = correspondence,
-            MaterializedFeatures = plan.PocketName is { } pocket
-                ? [new(plan.Name, "Pocket", pocket)]
-                : plan.Faces.Select(face => face.AuthoredName ?? face.Name).Distinct(StringComparer.Ordinal)
-                    .Select(name => new FirmamentFeatureReceipt(plan.Name, "Face", name)).ToArray(),
+            MaterializedFeatures = receipts,
         });
     }
 }

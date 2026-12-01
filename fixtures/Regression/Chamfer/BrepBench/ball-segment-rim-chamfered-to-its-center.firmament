@@ -1,0 +1,18 @@
+Model BallSegmentPointed {
+  units: mm
+
+  Concept Struct Layout {
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Plane Cut { origin: [0mm, 0mm, 3mm]; normal: [0, 0, 1] }
+    Circle3 Rim { intersection: [Ball, Cut] }
+  }
+
+  Compose Body {
+    Face Dome { trace: Layout.Ball; trim: Layout.Rim; keep: Below(Layout.Cut) }
+    Face Base { trace: Layout.Cut; trim: Layout.Rim; keep: Inside(Layout.Ball) }
+  }
+
+  Modify Body {
+    EdgeFinish<Chamfer> Break { face: Base; target: Boundary; distance: 4mm; sideDistance: 1mm }
+  }
+}

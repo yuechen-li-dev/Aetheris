@@ -1,0 +1,18 @@
+Model HemisphereTwoDistances {
+  units: mm
+
+  Concept Struct Layout {
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Plane Equator { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Circle3 Rim { intersection: [Ball, Equator] }
+  }
+
+  Compose Body {
+    Face Dome { trace: Layout.Ball; trim: Layout.Rim; keep: Above(Layout.Equator) }
+    Face Base { trace: Layout.Equator; trim: Layout.Rim; keep: Inside(Layout.Ball); orientation: Reverse }
+  }
+
+  Modify Body {
+    EdgeFinish<Chamfer> Break { face: Base; target: Boundary; distance: 2mm; sideDistance: 1mm }
+  }
+}

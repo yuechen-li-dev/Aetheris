@@ -28,6 +28,8 @@ internal readonly record struct BoundaryBox(Point3D Min, Point3D Max)
 internal enum BoundaryKeep { Whole, Inside, Outside, Below, Above }
 
 internal sealed record BoundaryFaceRequest(string Name, string Trace, string? Trim, BoundaryKeep Keep, string? Operand, bool Reverse);
+internal sealed record BoundaryRimChamfer(string Name, string Face, double Distance, double? SideDistance, double? Angle);
+internal sealed record BoundaryRimFinishReceipt(string Name, string? ConsumedFace);
 
 internal sealed record BoundaryEdge(string? Name, CurveGeometry Curve, ParameterInterval Interval, Point3D Start, Point3D End)
 {
@@ -47,7 +49,10 @@ internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeo
     IReadOnlyList<Point3D> Perimeter, IReadOnlyList<BoundaryUse>? Trim = null, bool ReverseSurface = false,
     string? AuthoredName = null, IReadOnlyList<BoundaryUse>? SecondTrim = null, bool SecondTrimIsHole = false);
 
-internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null, bool Pinched = false);
+internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null, bool Pinched = false)
+{
+    public BoundaryRimFinishReceipt? RimFinish { get; init; }
+}
 
 internal static partial class BoundaryComposePlanner
 {
@@ -64,8 +69,17 @@ internal static partial class BoundaryComposePlanner
     internal static KernelResult<BoundaryComposePlan> Plan(string name, IReadOnlyList<BoundaryFaceRequest> faces,
         string rimName, string first, string second, IReadOnlyDictionary<string, BoundarySphere> spheres,
         IReadOnlyDictionary<string, BoundaryBox> boxes, IReadOnlyDictionary<string, BoundaryPlane> planes,
-        IReadOnlyDictionary<string, BoundaryCylinder> cylinders, bool curveSet)
+        IReadOnlyDictionary<string, BoundaryCylinder> cylinders, bool curveSet, BoundaryRimChamfer? chamfer = null)
     {
+        if (!curveSet)
+        {
+            if (planes.TryGetValue(first, out var diskPlane) && spheres.TryGetValue(second, out var ball))
+                return PlanSphericalCap(name, faces, rimName, first, diskPlane, second, ball, chamfer);
+            if (planes.TryGetValue(second, out diskPlane) && spheres.TryGetValue(first, out ball))
+                return PlanSphericalCap(name, faces, rimName, second, diskPlane, first, ball, chamfer);
+        }
+        if (chamfer is not null)
+            return Fail("chamfer-support-unsupported", "This chamfer requires a spherical cap and its planar disk.");
         if (curveSet)
             return PlanCurveSet(name, faces, rimName, first, second, spheres, cylinders);
         if (spheres.TryGetValue(first, out var a) && spheres.TryGetValue(second, out var b))
@@ -74,10 +88,6 @@ internal static partial class BoundaryComposePlanner
             return PlanPocket(name, faces, rimName, first[..^4], box, second, sphere);
         if (TryTop(second, boxes, out box) && spheres.TryGetValue(first, out sphere))
             return PlanPocket(name, faces, rimName, second[..^4], box, first, sphere);
-        if (planes.TryGetValue(first, out var plane) && spheres.TryGetValue(second, out sphere))
-            return PlanSphericalCap(name, faces, rimName, first, plane, second, sphere);
-        if (planes.TryGetValue(second, out plane) && spheres.TryGetValue(first, out sphere))
-            return PlanSphericalCap(name, faces, rimName, second, plane, first, sphere);
         return Fail("intersection-invalid", "Circle3 requires two spheres or a planar support and a sphere.");
     }
 

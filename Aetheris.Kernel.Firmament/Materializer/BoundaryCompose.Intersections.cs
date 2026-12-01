@@ -9,7 +9,7 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 internal static partial class BoundaryComposePlanner
 {
     private static KernelResult<BoundaryComposePlan> PlanSphericalCap(string name, IReadOnlyList<BoundaryFaceRequest> faces,
-        string trim, string planeName, BoundaryPlane plane, string sphereName, BoundarySphere sphere)
+        string trim, string planeName, BoundaryPlane plane, string sphereName, BoundarySphere sphere, BoundaryRimChamfer? chamfer = null)
     {
         var normal = plane.Normal.ToVector();
         var offset = (plane.Origin - sphere.Center).Dot(normal);
@@ -23,6 +23,8 @@ internal static partial class BoundaryComposePlanner
             && face.Keep == BoundaryKeep.Inside && face.Trim == trim);
         if (faces.Count != 2 || cap is null || disk is null || disk.Reverse != (cap.Keep == BoundaryKeep.Above))
             return Fail("cap-faces-invalid", "Trace the spherical cap and the disk inside the sphere. Orient the disk away from the cap.");
+        if (chamfer is not null)
+            return PlanSphericalCapChamfer(name, plane, sphere, cap, disk, chamfer);
 
         var reference = TransverseReference(plane.Normal);
         var rim = BoundaryEdge.Circle(trim, new(sphere.Center + normal * offset, plane.Normal, radius, reference));

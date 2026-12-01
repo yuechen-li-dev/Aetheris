@@ -431,6 +431,7 @@ public static partial class SurfaceMeshIrTessellator
                     break;
                 case SurfaceGeometryKind.Cone:
                     var conePatch = TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
+                    conePatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildConicalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, vertices, ref nextVertexId);
                     if (conePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on conical face {face.Id.Value}."; return false; }
                     patches.Add(conePatch);
@@ -444,11 +445,13 @@ public static partial class SurfaceMeshIrTessellator
                 case SurfaceGeometryKind.Sphere:
                     if (body.GetLoopIds(face.Id).Count > 0)
                     {
-                        var cornerPatch = TryBuildConvexQuadricPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        // A latitude ring can bound either side of the sphere. Resolve its
+                        // directed cap before a convex chart chooses the smaller region.
+                        var cornerPatch = TryBuildSphericalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                            surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
+                        cornerPatch ??= TryBuildConvexQuadricPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: surface.Sphere), byEdge, policy, vertices, ref nextVertexId);
                         cornerPatch ??= TryBuildSphericalLune(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
-                            surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
-                        cornerPatch ??= TryBuildSphericalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
                         string? sphereFailure = null;
                         cornerPatch ??= TryBuildSphereTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
@@ -668,7 +671,9 @@ public static partial class SurfaceMeshIrTessellator
 
     private static IReadOnlyDictionary<EdgeId, int> BuildStructuredSegmentConstraints(BrepBody body, SurfaceMeshPolicy policy)
     {
-        var result = new Dictionary<EdgeId, int>();
+        var minimumSegments = new Dictionary<EdgeId, int>();
+        var oppositeEdges = new Dictionary<EdgeId, List<EdgeId>>();
+        var hasCircles = body.Geometry.Curves.Any(item => item.Value.Kind == CurveGeometryKind.Circle3);
         foreach (var face in body.Topology.Faces.OrderBy(face => face.Id.Value))
         {
             if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null ||
@@ -687,22 +692,41 @@ public static partial class SurfaceMeshIrTessellator
                 {
                     CurveGeometryKind.Circle3 when curve.Circle3 is { } circle => ResolveCircleSegments(circle.Radius, interval.End - interval.Start, policy),
                     CurveGeometryKind.Hyperbola3 when curve.Hyperbola3 is { } hyperbola => SampleHyperbola(hyperbola, interval, policy).Count - 1,
-                    CurveGeometryKind.Line3 => body.Geometry.Curves.Any(item => item.Value.Kind == CurveGeometryKind.Circle3) ? 9 : 1,
+                    CurveGeometryKind.Line3 => hasCircles ? 9 : 1,
                     _ => 0
                 };
                 if (count <= 0) { candidates.Clear(); break; }
                 candidates.Add((coedge.EdgeId, count));
             }
             if (candidates.Count != 4) continue;
-            // Opposing boundaries share a lattice direction.  Do not force the
-            // transverse direction to the same density: a root torus needs many
-            // samples around its major span but only a few across its minor arc.
-            var transverse = int.Max(candidates[0].Segments, candidates[2].Segments);
-            var longitudinal = int.Max(candidates[1].Segments, candidates[3].Segments);
-            foreach (var candidate in new[] { candidates[0], candidates[2] })
-                result[candidate.Edge] = int.Max(result.GetValueOrDefault(candidate.Edge), transverse);
-            foreach (var candidate in new[] { candidates[1], candidates[3] })
-                result[candidate.Edge] = int.Max(result.GetValueOrDefault(candidate.Edge), longitudinal);
+            // One equality per lattice direction. Shared edges carry these constraints
+            // across faces, so resolving each pair independently can leave a strip unmatched.
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var (edge, segments) = candidates[i];
+                if (!oppositeEdges.TryGetValue(edge, out var neighbors)) oppositeEdges.Add(edge, neighbors = []);
+                neighbors.Add(candidates[(i + 2) % candidates.Count].Edge);
+                minimumSegments[edge] = int.Max(minimumSegments.GetValueOrDefault(edge), segments);
+            }
+        }
+
+        var result = new Dictionary<EdgeId, int>();
+        var visited = new HashSet<EdgeId>();
+        var component = new List<EdgeId>();
+        foreach (var start in oppositeEdges.Keys)
+        {
+            if (!visited.Add(start)) continue;
+            component.Clear();
+            component.Add(start);
+            var maximum = 0;
+            for (var i = 0; i < component.Count; i++)
+            {
+                var edge = component[i];
+                maximum = int.Max(maximum, minimumSegments[edge]);
+                foreach (var opposite in oppositeEdges[edge])
+                    if (visited.Add(opposite)) component.Add(opposite);
+            }
+            foreach (var edge in component) result.Add(edge, maximum);
         }
         return result;
     }

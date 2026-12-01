@@ -315,17 +315,6 @@ internal static class StepFaceOrientationResolver
         return result;
     }
 
-    private static BrepBindingModel CopyBindings(BrepBindingModel source)
-    {
-        var bindings = new BrepBindingModel();
-        foreach (var edge in source.EdgeBindings) bindings.AddEdgeBinding(edge);
-        foreach (var pcurve in source.PcurveBindings) bindings.AddPcurveBinding(pcurve);
-        foreach (var role in source.FaceBoundaryRoleBindings) bindings.AddFaceBoundaryRoleBinding(role);
-        foreach (var vertexLoop in source.VertexLoopParameterBindings) bindings.AddVertexLoopParameterBinding(vertexLoop);
-        foreach (var face in source.FaceBindings) bindings.AddFaceBinding(face);
-        return bindings;
-    }
-
     private static BrepBody CloneWithOrientations(
         BrepBody body,
         IReadOnlyDictionary<FaceId, bool> orientations,
@@ -384,16 +373,10 @@ internal static class StepFaceOrientationResolver
         if (componentByFace.Keys.Any(face => !candidate.TryGetFaceSurfaceGeometry(face, out var surface) || surface is null
                 || !BrepBoundaryVolume.CanIntegrate(surface)))
             return null;
-        // Traces the file left out (an analytic face's) are built from their edges, on a copy, as recovery will.
+        // The importer recovers missing traces before resolving orientation; a face still without one is measured
+        // by the mesh.
         if (candidate.Topology.Coedges.Any(coedge => !candidate.Bindings.TryGetPcurveBinding(coedge.Id, out _)))
-        {
-            var bindings = CopyBindings(candidate.Bindings);
-            if (!BrepPcurveRecovery.Populate(candidate.Topology, candidate.Geometry, bindings).IsSuccess) return null;
-            var points = candidate.Topology.Vertices
-                .Where(vertex => candidate.TryGetVertexPoint(vertex.Id, out _))
-                .ToDictionary(vertex => vertex.Id, vertex => { candidate.TryGetVertexPoint(vertex.Id, out var point); return point; });
-            candidate = new BrepBody(candidate.Topology, candidate.Geometry, bindings, points, candidate.SafeBooleanComposition, candidate.ShellRepresentation);
-        }
+            return null;
         var volumes = new Dictionary<int, double>();
         var errors = new Dictionary<int, double>();
         foreach (var (face, component) in componentByFace)

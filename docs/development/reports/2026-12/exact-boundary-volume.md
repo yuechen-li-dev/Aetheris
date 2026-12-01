@@ -57,9 +57,18 @@ an interval from occupancy; on a general imported part its point queries return 
 Occupancy converges with cell size; the boundary integral converges with quadrature order and needs no
 inside/outside decision. The SDF route stays for explicit `--sdf` measurement.
 
+## Follow-up: pcurves once, splines along their iso-curves
+
+- The importer now validates and recovers pcurves before resolving orientation (they depend on topology,
+  geometry and bindings, not on which way faces run), so the resolver reads the recovered traces and nothing is
+  built twice. Re-reading our own STEP for the 104 sources: median 4.3 → 2.6 ms, orientation 1,141 → 714 ms.
+- A spline's inner integral holds one parameter fixed, so its basis there is the same at every point: the net is
+  collapsed once to that iso-curve and the derivative across it, and each point is a curve evaluation on flat
+  arrays (knots found by binary search, not filtered per call). 40-turn helical pipe 1,065 → 135 ms, 3-turn
+  32 → 11 ms; volumes unchanged (98 of 98 within 1e-6), largest area deviation 2.1e-6 → 2.1e-7.
+
 ## Not done
 
-- Recover pcurves before orientation in the importer, so they are built once.
 - Ellipse edges on ellipsoids and elliptic cylinders get no pcurve from recovery; those bodies stay on the mesh.
 - Surfaces of revolution have no evaluator yet.
 

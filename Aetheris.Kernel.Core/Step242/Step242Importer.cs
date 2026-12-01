@@ -778,33 +778,17 @@ public static class Step242Importer
         }
 
         var body = new BrepBody(builder.Model, geometry, bindings, vertexMap.Values.ToDictionary(entry => entry.VertexId, entry => entry.Point), shellRepresentation: shellRepresentation);
-        KernelResult<BrepBody> orientation;
-        using (BuildPerfTrace.Phase("step.orientation-qualification"))
-            orientation = StepFaceOrientationResolver.Resolve(body, importedFacePatches, supportAlignedBoundary, supportAlignedLoopBoundary);
-        if (!orientation.IsSuccess)
-        {
-            return KernelResult<BrepBody>.Failure(shellRoleDiagnostics
-                .Concat(surfaceBindingDiagnostics)
-                .Concat(orientation.Diagnostics));
-        }
-
-        if (reparameterizedPcurves > 0)
-        {
-            var message = $"{reparameterizedPcurves} pcurve(s) trace their edge but run at a different parameter speed; each was replaced by the pcurve built from the edge, which runs at the edge's own parameter.";
-            importRepairs.Add(new("step-import-pcurve-reparameterized", message));
-            surfaceBindingDiagnostics.Add(new(KernelDiagnosticCode.Unknown, KernelDiagnosticSeverity.Info,
-                "step-import-pcurve-reparameterized: " + message, "Importer.Pcurve.Reparameterized"));
-        }
-
+        // Pcurves first: they depend only on topology, geometry and bindings, not on which way the faces run, and
+        // the orientation resolver reads each face's volume from its trims.
         BrepPcurveEvidence? qualificationEvidence = null;
         HashSet<CoedgeId> setAsideSourcePcurves = [];
         KernelResult<BrepBody>? setAsideFailure = null;
-        if (orientation.Value.Bindings.PcurveBindings.Any())
+        if (body.Bindings.PcurveBindings.Any())
         {
             var pcurveTolerance = double.Max(1e-6d, document.SourceDistanceAccuracyMillimetres ?? 0d);
-            var pcurveEvidence = BrepPcurveValidator.Validate(orientation.Value, pcurveTolerance,
+            var pcurveEvidence = BrepPcurveValidator.Validate(body, pcurveTolerance,
                 sourceTopology: document.SourceDistanceAccuracyMillimetres is > 0d and var sourceAccuracy
-                    ? new BrepPcurveTopologyEvidence(orientation.Value.Topology.Vertices.ToDictionary(v => v.Id, _ => sourceAccuracy), new HashSet<(CoedgeId, CoedgeId)>())
+                    ? new BrepPcurveTopologyEvidence(body.Topology.Vertices.ToDictionary(v => v.Id, _ => sourceAccuracy), new HashSet<(CoedgeId, CoedgeId)>())
                     : null);
             qualificationEvidence = pcurveEvidence;
             if (!pcurveEvidence.IsValid)
@@ -822,13 +806,13 @@ public static class Step242Importer
                     .Where(match => match.Success)
                     .Select(match => new CoedgeId(int.Parse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)))
                     .ToHashSet();
-                if (failing.Count == 0 || failing.Any(coedge => !orientation.Value.Bindings.TryGetPcurveBinding(coedge, out var binding)
+                if (failing.Count == 0 || failing.Any(coedge => !body.Bindings.TryGetPcurveBinding(coedge, out var binding)
                         || binding.SourceStepPcurveEntityId is null))
                     return consistencyFailure;
-                foreach (var coedge in failing) orientation.Value.Bindings.RemovePcurveBinding(coedge);
-                var remaining = BrepPcurveValidator.Validate(orientation.Value, pcurveTolerance,
+                foreach (var coedge in failing) body.Bindings.RemovePcurveBinding(coedge);
+                var remaining = BrepPcurveValidator.Validate(body, pcurveTolerance,
                     sourceTopology: document.SourceDistanceAccuracyMillimetres is > 0d and var remainingAccuracy
-                        ? new BrepPcurveTopologyEvidence(orientation.Value.Topology.Vertices.ToDictionary(v => v.Id, _ => remainingAccuracy), new HashSet<(CoedgeId, CoedgeId)>())
+                        ? new BrepPcurveTopologyEvidence(body.Topology.Vertices.ToDictionary(v => v.Id, _ => remainingAccuracy), new HashSet<(CoedgeId, CoedgeId)>())
                         : null);
                 if (!remaining.IsValid) return consistencyFailure;
                 setAsideSourcePcurves = failing;
@@ -839,37 +823,56 @@ public static class Step242Importer
 
         // Pcurves describe face-local edge uses, including exact geometry. Geometry
         // recovery provenance must not decide whether those bindings are populated.
-        if (orientation.Value.Topology.Coedges.Any(coedge =>
-            !orientation.Value.Bindings.TryGetPcurveBinding(coedge.Id, out _)))
+        if (body.Topology.Coedges.Any(coedge =>
+            !body.Bindings.TryGetPcurveBinding(coedge.Id, out _)))
         {
             using var recoveryPhase = BuildPerfTrace.Phase("step.pcurve-recovery-and-qualification");
             // Tolerant edges: accept a measured curve-surface gap up to the file's declared accuracy, or 10 µm
             // when it declares none. Beyond that the source is wrong and the edge stays unqualified.
             var recovery = BrepPcurveRecovery.Populate(
-                orientation.Value.Topology, orientation.Value.Geometry, orientation.Value.Bindings,
+                body.Topology, body.Geometry, body.Bindings,
                 tolerance: document.PcurveQualificationToleranceMillimetres,
                 sourceTolerance: double.Max(document.SourceDistanceAccuracyMillimetres ?? 0d, BrepPcurveRecovery.TolerantGapFloorMillimetres));
             // Vertices only need to lie within the source's declared distance accuracy of their curves.
             var sourceVertexTolerance = document.SourceDistanceAccuracyMillimetres is > 0d and var accuracy
-                ? new BrepPcurveTopologyEvidence(orientation.Value.Topology.Vertices.ToDictionary(v => v.Id, _ => accuracy), new HashSet<(CoedgeId, CoedgeId)>())
+                ? new BrepPcurveTopologyEvidence(body.Topology.Vertices.ToDictionary(v => v.Id, _ => accuracy), new HashSet<(CoedgeId, CoedgeId)>())
                 : null;
-            var pcurveEvidence = BrepPcurveValidator.Validate(orientation.Value,
+            var pcurveEvidence = BrepPcurveValidator.Validate(body,
                 document.PcurveQualificationToleranceMillimetres, requireEveryCoedge: true, sourceTopology: sourceVertexTolerance);
             qualificationEvidence = pcurveEvidence;
             // A set-aside source pcurve must come back: rebuilt from its edge within the tolerant budget, and valid.
             if (setAsideFailure is not null && setAsideSourcePcurves.Any(coedge =>
-                    !orientation.Value.Bindings.TryGetPcurveBinding(coedge, out _)
+                    !body.Bindings.TryGetPcurveBinding(coedge, out _)
                     || pcurveEvidence.Diagnostics.Any(message => CoedgeInDiagnostic.Match(message) is { Success: true } match
                         && match.Groups[1].Value == coedge.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))))
                 return KernelResult<BrepBody>.Failure(setAsideFailure.Diagnostics.Concat(recovery.Diagnostics
                     .Where(d => setAsideSourcePcurves.Any(coedge => d.Entity == coedge.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)))
                     .Select(d => new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, d.Message, "Importer.Pcurve.Recovery"))).ToArray());
-            orientation.Value.PcurveRecoveryReport = pcurveEvidence.IsValid ? recovery : recovery with
+            body.PcurveRecoveryReport = pcurveEvidence.IsValid ? recovery : recovery with
             {
                 IsSuccess = false,
                 Diagnostics = recovery.Diagnostics.Concat(pcurveEvidence.Diagnostics.Select(message =>
                     new BrepPcurveRecoveryDiagnostic("surf-pcurve-invalid", message))).ToArray()
             };
+        }
+
+        KernelResult<BrepBody> orientation;
+        using (BuildPerfTrace.Phase("step.orientation-qualification"))
+            orientation = StepFaceOrientationResolver.Resolve(body, importedFacePatches, supportAlignedBoundary, supportAlignedLoopBoundary);
+        if (!orientation.IsSuccess)
+        {
+            return KernelResult<BrepBody>.Failure(shellRoleDiagnostics
+                .Concat(surfaceBindingDiagnostics)
+                .Concat(orientation.Diagnostics));
+        }
+        orientation.Value.PcurveRecoveryReport = body.PcurveRecoveryReport;
+
+        if (reparameterizedPcurves > 0)
+        {
+            var message = $"{reparameterizedPcurves} pcurve(s) trace their edge but run at a different parameter speed; each was replaced by the pcurve built from the edge, which runs at the edge's own parameter.";
+            importRepairs.Add(new("step-import-pcurve-reparameterized", message));
+            surfaceBindingDiagnostics.Add(new(KernelDiagnosticCode.Unknown, KernelDiagnosticSeverity.Info,
+                "step-import-pcurve-reparameterized: " + message, "Importer.Pcurve.Reparameterized"));
         }
 
         var validation = BrepBindingValidator.Validate(orientation.Value, requireAllEdgeAndFaceBindings: true);

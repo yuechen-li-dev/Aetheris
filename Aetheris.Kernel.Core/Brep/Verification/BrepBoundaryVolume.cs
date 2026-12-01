@@ -516,47 +516,171 @@ public static class BrepBoundaryVolume
 
         private static FaceSurface Spline(BSplineSurfaceWithKnots spline)
         {
-            var knotsU = spline.FullKnotsU; var knotsV = spline.FullKnotsV;
-            var pu = spline.DegreeU; var pv = spline.DegreeV;
-            var weights = spline.Weights;
-            (Vector3D, Vector3D, Vector3D) Jet(double u, double v)
-            {
-                u = double.Clamp(u, spline.DomainStartU, spline.DomainEndU);
-                v = double.Clamp(v, spline.DomainStartV, spline.DomainEndV);
-                var iu = Span(knotsU, pu, u); var iv = Span(knotsV, pv, v);
-                Span<double> nu = stackalloc double[pu + 1]; Span<double> du = stackalloc double[pu + 1];
-                Span<double> nv = stackalloc double[pv + 1]; Span<double> dv = stackalloc double[pv + 1];
-                Basis(knotsU, pu, iu, u, nu, du); Basis(knotsV, pv, iv, v, nv, dv);
-                Vector3D a = default, au = default, av = default; double w = 0, wu = 0, wv = 0;
-                for (var i = 0; i <= pu; i++)
-                    for (var j = 0; j <= pv; j++)
-                    {
-                        var row = iu - pu + i; var col = iv - pv + j;
-                        var p = spline.ControlPoints[row][col];
-                        var c = weights is null ? 1d : weights[row][col];
-                        var q = new Vector3D(p.X * c, p.Y * c, p.Z * c);
-                        a += q * (nu[i] * nv[j]); au += q * (du[i] * nv[j]); av += q * (nu[i] * dv[j]);
-                        w += c * nu[i] * nv[j]; wu += c * du[i] * nv[j]; wv += c * nu[i] * dv[j];
-                    }
-                var s = a * (1d / w);
-                return (s, (au - s * wu) * (1d / w), (av - s * wv) * (1d / w));
-            }
-            IEnumerable<double> Breaks(double from, double to, bool alongU)
-            {
-                var knots = alongU ? knotsU : knotsV;
-                var lo = double.Min(from, to); var hi = double.Max(from, to);
-                var inner = knots.Distinct().Where(k => k > lo && k < hi);
-                return from <= to ? inner : inner.Reverse();
-            }
+            var field = new SplineField(spline);
             // x (x·n) is of degree under 4p in each parameter on a knot span: Gauss with 2p + 1 points is exact; area's
             // integrand is a square root, and four points more keep it close.
-            return new FaceSurface(Jet, 0d, 0d, null, null, Breaks, alongU => int.Min(16, 2 * (alongU ? pu : pv) + 5),
-                null, knotsU.Distinct().ToArray(), knotsV.Distinct().ToArray()) { PolynomialDegrees = weights is null ? (pu, pv) : null };
+            int Nodes(bool alongU) => int.Min(16, 2 * (alongU ? spline.DegreeU : spline.DegreeV) + 5);
+            return new FaceSurface(field.Jet, 0d, 0d, null, null, field.Breaks, Nodes, null, field.UniqueU, field.UniqueV)
+            {
+                PolynomialDegrees = spline.Weights is null ? (spline.DegreeU, spline.DegreeV) : null,
+                InnerOverride = (to, from, fixedValue, alongU) => field.Inner(to, from, fixedValue, alongU, Nodes(alongU)),
+            };
         }
 
-        private static int Span(IReadOnlyList<double> knots, int degree, double t)
+        /// <summary>
+        /// A B-spline surface held in flat arrays (homogeneous control points, full and distinct knots). An inner
+        /// integral holds one parameter fixed: the fixed parameter's basis is the same at every point of it, so the
+        /// net is first collapsed to the iso-curve there and its derivative across, and each point is then a curve's
+        /// evaluation, not the surface's.
+        /// </summary>
+        private sealed class SplineField
         {
-            var n = knots.Count - degree - 2;
+            private readonly double[] _ku, _kv;
+            private readonly int _pu, _pv, _nu, _nv;
+            private readonly double[] _x, _y, _z, _w;
+            private readonly double _u0, _u1, _v0, _v1;
+
+            public SplineField(BSplineSurfaceWithKnots spline)
+            {
+                _ku = spline.FullKnotsU.ToArray(); _kv = spline.FullKnotsV.ToArray();
+                _pu = spline.DegreeU; _pv = spline.DegreeV;
+                _nu = spline.ControlPoints.Count; _nv = spline.ControlPoints[0].Count;
+                _x = new double[_nu * _nv]; _y = new double[_nu * _nv]; _z = new double[_nu * _nv]; _w = new double[_nu * _nv];
+                for (var i = 0; i < _nu; i++)
+                    for (var j = 0; j < _nv; j++)
+                    {
+                        var p = spline.ControlPoints[i][j];
+                        var c = spline.Weights is null ? 1d : spline.Weights[i][j];
+                        var k = i * _nv + j;
+                        _x[k] = p.X * c; _y[k] = p.Y * c; _z[k] = p.Z * c; _w[k] = c;
+                    }
+                _u0 = spline.DomainStartU; _u1 = spline.DomainEndU; _v0 = spline.DomainStartV; _v1 = spline.DomainEndV;
+                UniqueU = _ku.Distinct().ToArray(); UniqueV = _kv.Distinct().ToArray();
+            }
+
+            public double[] UniqueU { get; }
+            public double[] UniqueV { get; }
+
+            public (Vector3D, Vector3D, Vector3D) Jet(double u, double v)
+            {
+                u = double.Clamp(u, _u0, _u1); v = double.Clamp(v, _v0, _v1);
+                var iu = Span(_ku, _pu, u); var iv = Span(_kv, _pv, v);
+                Span<double> nu = stackalloc double[_pu + 1]; Span<double> du = stackalloc double[_pu + 1];
+                Span<double> nv = stackalloc double[_pv + 1]; Span<double> dv = stackalloc double[_pv + 1];
+                Basis(_ku, _pu, iu, u, nu, du); Basis(_kv, _pv, iv, v, nv, dv);
+                Span<double> h = stackalloc double[12];
+                h.Clear();
+                for (var i = 0; i <= _pu; i++)
+                {
+                    var row = (iu - _pu + i) * _nv + iv - _pv;
+                    for (var j = 0; j <= _pv; j++)
+                    {
+                        var k = row + j;
+                        Accumulate(h, 0, nu[i] * nv[j], k);
+                        Accumulate(h, 4, du[i] * nv[j], k);
+                        Accumulate(h, 8, nu[i] * dv[j], k);
+                    }
+                }
+                return Quotient(h);
+            }
+
+            private void Accumulate(Span<double> h, int at, double c, int k)
+            {
+                h[at] += c * _x[k]; h[at + 1] += c * _y[k]; h[at + 2] += c * _z[k]; h[at + 3] += c * _w[k];
+            }
+
+            /// <summary>Point and both derivatives from homogeneous sums: A, A_u, A_v in slots 0, 4 and 8, each with its
+            /// weight in the fourth place.</summary>
+            private static (Vector3D, Vector3D, Vector3D) Quotient(ReadOnlySpan<double> h)
+            {
+                var inverse = 1d / h[3];
+                var s = new Vector3D(h[0] * inverse, h[1] * inverse, h[2] * inverse);
+                var su = new Vector3D((h[4] - s.X * h[7]) * inverse, (h[5] - s.Y * h[7]) * inverse, (h[6] - s.Z * h[7]) * inverse);
+                var sv = new Vector3D((h[8] - s.X * h[11]) * inverse, (h[9] - s.Y * h[11]) * inverse, (h[10] - s.Z * h[11]) * inverse);
+                return (s, su, sv);
+            }
+
+            public IEnumerable<double> Breaks(double from, double to, bool alongU) => Interior(alongU ? UniqueU : UniqueV, from, to);
+
+            /// <summary>The distinct knots strictly between two parameters, in the order from the first to the second.</summary>
+            private static IEnumerable<double> Interior(double[] knots, double from, double to)
+            {
+                var lo = double.Min(from, to); var hi = double.Max(from, to);
+                var first = Array.BinarySearch(knots, lo); first = first < 0 ? ~first : first + 1;
+                var last = Array.BinarySearch(knots, hi); last = last < 0 ? ~last - 1 : last - 1;
+                if (from <= to) for (var k = first; k <= last; k++) yield return knots[k];
+                else for (var k = last; k >= first; k--) yield return knots[k];
+            }
+
+            /// <summary>The integrands along one parameter, the other fixed: the iso-curve and the derivative across it
+            /// are collapsed from the net once, then Gauss–Legendre runs on each knot span along it.</summary>
+            public Sample Inner(double to, double from, double fixedValue, bool alongU, int nodes)
+            {
+                if (to == from) return Sample.Zero;
+                var (fixedKnots, fixedDegree, varyKnots, varyDegree, varyCount) = alongU
+                    ? (_kv, _pv, _ku, _pu, _nu) : (_ku, _pu, _kv, _pv, _nv);
+                var fixedAt = alongU ? double.Clamp(fixedValue, _v0, _v1) : double.Clamp(fixedValue, _u0, _u1);
+                var span = Span(fixedKnots, fixedDegree, fixedAt);
+                Span<double> nf = stackalloc double[fixedDegree + 1]; Span<double> df = stackalloc double[fixedDegree + 1];
+                Basis(fixedKnots, fixedDegree, span, fixedAt, nf, df);
+                // Only the controls along the varying parameter whose spans the integral crosses.
+                var (low, high) = alongU ? (_u0, _u1) : (_v0, _v1);
+                var firstSpan = Span(varyKnots, varyDegree, double.Clamp(double.Min(from, to), low, high));
+                var lastSpan = Span(varyKnots, varyDegree, double.Clamp(double.Max(from, to), low, high));
+                var firstControl = firstSpan - varyDegree;
+                var count = lastSpan - firstControl + 1;
+                // Iso-curve C and derivative across it D, homogeneous: eight numbers per control.
+                Span<double> curve = count <= 64 ? stackalloc double[count * 8] : new double[count * 8];
+                curve.Clear();
+                for (var m = 0; m < count; m++)
+                    for (var f = 0; f <= fixedDegree; f++)
+                    {
+                        var fixedIndex = span - fixedDegree + f;
+                        var vary = firstControl + m;
+                        var k = alongU ? vary * _nv + fixedIndex : fixedIndex * _nv + vary;
+                        var at = m * 8;
+                        curve[at] += nf[f] * _x[k]; curve[at + 1] += nf[f] * _y[k]; curve[at + 2] += nf[f] * _z[k]; curve[at + 3] += nf[f] * _w[k];
+                        curve[at + 4] += df[f] * _x[k]; curve[at + 5] += df[f] * _y[k]; curve[at + 6] += df[f] * _z[k]; curve[at + 7] += df[f] * _w[k];
+                    }
+                var (gaussNodes, gaussWeights) = Quadrature.Gauss(nodes);
+                Span<double> nb = stackalloc double[varyDegree + 1]; Span<double> db = stackalloc double[varyDegree + 1];
+                Span<double> h = stackalloc double[12];
+                var sum = Sample.Zero;
+                var a = from;
+                foreach (var b in Interior(alongU ? UniqueU : UniqueV, from, to).Append(to))
+                {
+                    var half = 0.5d * (b - a); var mid = 0.5d * (a + b);
+                    for (var g = 0; g < gaussNodes.Length; g++)
+                    {
+                        var t = double.Clamp(mid + half * gaussNodes[g], low, high);
+                        var vs = Span(varyKnots, varyDegree, t);
+                        Basis(varyKnots, varyDegree, vs, t, nb, db);
+                        h.Clear();
+                        for (var j = 0; j <= varyDegree; j++)
+                        {
+                            var at = (vs - varyDegree + j - firstControl) * 8;
+                            for (var c = 0; c < 4; c++)
+                            {
+                                var along = db[j] * curve[at + c];
+                                var across = nb[j] * curve[at + 4 + c];
+                                h[c] += nb[j] * curve[at + c];
+                                // Slot 4 holds the derivative in u, slot 8 the derivative in v.
+                                if (alongU) { h[4 + c] += along; h[8 + c] += across; }
+                                else { h[4 + c] += across; h[8 + c] += along; }
+                            }
+                        }
+                        var (point, su, sv) = Quotient(h);
+                        sum += FormOf(point, su, sv) * (gaussWeights[g] * half);
+                    }
+                    a = b;
+                }
+                return sum;
+            }
+        }
+
+        private static int Span(double[] knots, int degree, double t)
+        {
+            var n = knots.Length - degree - 2;
             if (t >= knots[n + 1]) return n;
             int lo = degree, hi = n + 1;
             while (hi - lo > 1) { var mid = (lo + hi) / 2; if (t < knots[mid]) hi = mid; else lo = mid; }
@@ -565,7 +689,7 @@ public static class BrepBoundaryVolume
 
         /// <summary>The nonzero basis functions at t and their first derivatives: N'_{i,p} = p (N_{i,p−1}/(u_{i+p}−u_i)
         /// − N_{i+1,p−1}/(u_{i+p+1}−u_{i+1})), from the degree p−1 functions.</summary>
-        private static void Basis(IReadOnlyList<double> knots, int p, int span, double t, Span<double> n, Span<double> d)
+        private static void Basis(double[] knots, int p, int span, double t, Span<double> n, Span<double> d)
         {
             Span<double> left = stackalloc double[p + 1]; Span<double> right = stackalloc double[p + 1];
             Span<double> m = stackalloc double[p];
@@ -597,8 +721,12 @@ public static class BrepBoundaryVolume
 
         /// <summary>The integrands along one parameter from <paramref name="from"/> to <paramref name="to"/>, the other
         /// held at <paramref name="fixedValue"/>; Gauss–Legendre on panels split where the surface's form changes.</summary>
+        /// <summary>A surface's own inner integral (a spline's, along its iso-curves), in place of the generic one.</summary>
+        public Func<double, double, double, bool, Sample>? InnerOverride { get; init; }
+
         public Sample Inner(double to, double from, double fixedValue, bool alongU)
         {
+            if (InnerOverride is { } inner) return inner(to, from, fixedValue, alongU);
             if (to == from) return Sample.Zero;
             var sum = Sample.Zero;
             var a = from;
@@ -637,6 +765,11 @@ public static class BrepBoundaryVolume
         private Sample Form(double u, double v)
         {
             var (s, su, sv) = _jet(u, v);
+            return FormOf(s, su, sv);
+        }
+
+        private static Sample FormOf(Vector3D s, Vector3D su, Vector3D sv)
+        {
             var n = su.Cross(sv);
             var f = s.Dot(n);
             return new(f, n.Length, s.X * f, s.Y * f, s.Z * f, 0d);
@@ -686,6 +819,8 @@ public static class BrepBoundaryVolume
             }
             return (nodes, weights);
         }
+
+        public static (double[] Nodes, double[] Weights) Gauss(int n) => Legendres[int.Clamp(n, 1, 16)];
 
         public static Sample Legendre(Func<double, Sample> f, double a, double b, int n)
         {

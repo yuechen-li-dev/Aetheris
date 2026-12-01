@@ -14,6 +14,11 @@ public sealed record DisplayTessellationOptions(
     /// mesh as samples of its surface and are calibrated against the per-face meshing.</summary>
     public bool Presentation { get; init; }
 
+    /// <summary>A mesh read only for the volume it encloses (an orientation's sign): a face whose trim is its whole
+    /// parameter rectangle is sampled by its surface's turning, not by the samples its edges were cut with, since no
+    /// neighbour has to meet it.</summary>
+    public bool VolumeOnly { get; init; }
+
     public static DisplayTessellationOptions Default { get; } = new(
         AngularToleranceRadians: double.Pi / 12d,
         ChordTolerance: 0.05d,

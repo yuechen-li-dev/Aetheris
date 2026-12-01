@@ -164,3 +164,52 @@ written and others recovered as Degraded, and the ctc01 hole-revision golden cau
 
 With the traces written, PCURVE recovery on the helix's re-import fell from 24% to 2%. What remains is the
 orientation step's tessellation (about 46%), the next item.
+
+## Follow-up 2: what cadrs does that we do not, and the self-reimport
+
+cadrs (556 of 581, median 2.8 ms, the three-turn helical pipe in 6.7 ms) writes its STEP and stops. Every Aetheris
+compile route exports its body and imports the file back (`firmament.step-reimport`): the runtime body is what the
+file says. Cold and native, that re-import is most of a curved case's time:
+
+| Case (AOT runner, own clock) | With re-import | Without (measured with a temporary switch) |
+| --- | --- | --- |
+| sweep/helical-pipe | 167 ms | 28 ms |
+| sweep/helical-pipe-forty-turns | 1,386 ms | 169 ms |
+
+Across the 104 passing sources, our own STEP read back with the cache defeated (warm): 4.8 s in all, median 7.3 ms;
+63% of it is orientation qualification (a display mesh measured only for its volume's sign) and 16% PCURVE recovery
+(1,025 lift samples per analytic coedge, 8,193 per spline coedge).
+
+### Landed
+
+- **Helix tube error measure.** The ladder measured each rung with a 50-step golden-section search per sample and
+  rebuilt a helix evaluator per evaluation. Newton on the screw angle, with the screw's closed-form derivatives:
+  26–184 ms → about 3 ms, the same rungs, a byte-identical STEP.
+- **Volume-only meshes.** `DisplayTessellationOptions.VolumeOnly` (set by the orientation resolver on every pass):
+  a face whose trim is its whole parameter rectangle is sampled by its surface's turning, since no neighbour must
+  meet it; and a single-loop torus face enclosing a whole period is meshed as one period, not the bounding box of
+  its seams' staircase (four times its area, every triangle classified). A whole torus: 178 ms → 0.9 ms
+  (31,752 → 980 triangles); `boolean/half-torus` orientation 99 → 2 ms.
+- **Rectangle grids skip classification.** A grid laid over a trim that is its own rectangle no longer tests each
+  triangle against the trim.
+
+### Rational section: our importer, not the bench
+
+The bench grades the STEP with `harness/mass`, which integrates rational surfaces exactly. A rational quarter-circle
+section carried by the screw cubic is exactly the cubic's image of the true circle (the carry is affine in the point),
+so the section error vanishes at degree 2: volume +6.8e-8, area +5.1e-8, STEP 3.2× smaller. It was not shipped: every
+route re-imports, and our importer reduces rational surfaces to 0.01 mm, so the runtime body would drift from the file.
+
+### Not done
+
+- Orientation by exact volume: the divergence theorem over each face's PCURVE loops (as `harness/mass` and cad-kernel
+  do) instead of a mesh. Removes the remaining orientation cost on partial tori, spheres and spline tubes.
+
+### PCURVE lift certificates (landed after)
+
+`BrepPcurveLiftBounds.TryAnalyticBound`: where the lift `S(P(t)) − C(t)` has a closed form it is bounded, not sampled.
+A line on a plane, or a cylinder's or cone's straight generator, lifts affinely (largest at an end); a circle traced
+by an ellipse on a plane, or along a parallel or meridian of a cylinder, cone, sphere or torus at the angle's own rate,
+lifts as `A + B cos t + D sin t` (no more than `|A| + √(|B|² + |D|²)`). Coefficients come from three points and two
+more must agree, or the sampled qualification runs as before. Across the 104 passes: PCURVE recovery 781 → 163 ms,
+median re-import 7.1 → 3.5 ms (`boolean/drilled-plate` 174 → 21 ms).

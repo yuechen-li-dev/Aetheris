@@ -189,7 +189,8 @@ internal static class StepFaceOrientationResolver
                 ? signOptions with { ChordTolerance = needed, MaximumSegments = 1024 } : null;
         }
         if (!tessellationSucceeded)
-            (tessellationSucceeded, signedVolumeByComponent) = MeasureComponents(localCandidate, componentByFace, null, out _);
+            (tessellationSucceeded, signedVolumeByComponent) = MeasureComponents(localCandidate, componentByFace,
+                DisplayTessellationOptions.Default with { VolumeOnly = true }, out _);
 
         var globalFlipByComponent = new Dictionary<int, bool>();
         foreach (var component in components)
@@ -354,7 +355,7 @@ internal static class StepFaceOrientationResolver
             AngularToleranceRadians: double.Pi / 4d,
             ChordTolerance: chord,
             MinimumSegments: 4,
-            MaximumSegments: 256);
+            MaximumSegments: 256) { VolumeOnly = true };
     }
 
     private static (bool Succeeded, Dictionary<int, double> Volumes) MeasureComponents(

@@ -167,7 +167,8 @@ public static class HollowInterior
     {
         var all = polylines.SelectMany(l => l.Points).ToArray();
         double x0 = all.Min(p => p[0]), x1 = all.Max(p => p[0]), y0 = all.Min(p => p[1]), y1 = all.Max(p => p[1]);
-        var step = double.Max(x1 - x0, y1 - y0) / 256;
+        // A dozen cells across the narrow side, at most 4096 in all: the search below refines the best of them.
+        var step = double.Max(double.Min(x1 - x0, y1 - y0) / 12, double.Sqrt((x1 - x0) * (y1 - y0) / 4096));
         double Value(double x, double y) => Inside(polylines, x, y) ? Distance(loops, x, y) : 0;
         var candidates = new List<(double X, double Y, double R)>();
         for (var x = x0 + step / 2; x < x1; x += step)

@@ -582,8 +582,8 @@ public static partial class FirmamentBuildAndExport
                 EngineeringFeatures: EngineeringFeatureReports(stack.Feature))
             {
                 RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, named),
-                Interior = stack.Feature.Operations.Any(HollowInterior.IsInterior) && stack.Feature.Placement.TryResolveConstructionPlane(out var interiorFrame, out _)
-                    ? HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!) : null,
+                InteriorReport = stack.Feature.Operations.Any(HollowInterior.IsInterior) && stack.Feature.Placement.TryResolveConstructionPlane(out var interiorFrame, out _)
+                    ? new(() => HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!)) : null,
             });
         }
         if (v2Parse.BoundProfile is not null || (!v2Parse.OwnsUnifiedAdmission && ProfileAuthoringParser.IsProfileSource(materializerSource)))

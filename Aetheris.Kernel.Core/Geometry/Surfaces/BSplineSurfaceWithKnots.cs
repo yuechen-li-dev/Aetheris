@@ -168,6 +168,26 @@ public sealed record BSplineSurfaceWithKnots
         // BUILD-PERF-M2: evaluation runs on flat arrays of the same data (no interface dispatch, no
         // heap scratch). The arithmetic and its order are unchanged, so results are bit-identical.
         var arrays = ReferenceEquals(lastSurface, this) ? lastArrays! : Remember(this);
+        // BUILD-PERF-M5: in the interior of a rectangular net, de Boor's blending factors depend only on the knots and
+        // the parameter, so each direction's are computed once and applied to every row, and to the weighted and the
+        // weight net alike. Each point is still blended by the same factors in the same order: bit-identical.
+        if (arrays.RowLength > 0 && arrays.DegreeU < 16 && arrays.DegreeV < 16
+            && !(double.Abs(uClamped - arrays.DomainEndU) <= 1e-12d) && !(double.Abs(vClamped - arrays.DomainEndV) <= 1e-12d))
+        {
+            var span = FindSpan(arrays.Net.Length, arrays.DegreeU, arrays.KnotsU, uClamped);
+            var vSpan = FindSpan(arrays.RowLength, arrays.DegreeV, arrays.KnotsV, vClamped);
+            Span<double> alphasU = stackalloc double[arrays.DegreeU * (arrays.DegreeU + 1) / 2];
+            Span<double> alphasV = stackalloc double[arrays.DegreeV * (arrays.DegreeV + 1) / 2];
+            Alphas(alphasU, span, arrays.DegreeU, arrays.KnotsU, uClamped);
+            Alphas(alphasV, vSpan, arrays.DegreeV, arrays.KnotsV, vClamped);
+            if (arrays.WeightedNet is not null && arrays.WeightNet is not null)
+            {
+                var numerator = Blend(arrays.WeightedNet, arrays, span, vSpan, alphasU, alphasV);
+                var weight = Blend(arrays.WeightNet, arrays, span, vSpan, alphasU, alphasV).X;
+                return new Point3D(numerator.X / weight, numerator.Y / weight, numerator.Z / weight);
+            }
+            return Blend(arrays.Net, arrays, span, vSpan, alphasU, alphasV);
+        }
         if (arrays.WeightedNet is not null && arrays.WeightNet is not null)
         {
             var numerator = EvaluateNet(arrays.WeightedNet, arrays, uClamped, vClamped);
@@ -176,6 +196,53 @@ public sealed record BSplineSurfaceWithKnots
         }
 
         return EvaluateNet(arrays.Net, arrays, uClamped, vClamped);
+    }
+
+    /// <summary>De Boor's blending factors at <paramref name="u"/>, in the order <see cref="BlendActiveSpan"/> uses
+    /// them, each clamped as <see cref="Lerp"/> clamps it.</summary>
+    private static void Alphas(Span<double> alphas, int span, int degree, double[] fullKnots, double u)
+    {
+        var k = 0;
+        for (var r = 1; r <= degree; r++)
+        {
+            for (var j = degree; j >= r; j--)
+            {
+                var leftKnot = fullKnots[span - degree + j];
+                var rightKnot = fullKnots[span + 1 + j - r];
+                var denominator = rightKnot - leftKnot;
+                var alpha = double.Abs(denominator) <= 1e-15d ? 0d : (u - leftKnot) / denominator;
+                alphas[k++] = System.Math.Clamp(alpha, 0d, 1d);
+            }
+        }
+    }
+
+    /// <summary><see cref="BlendActiveSpan"/> with its factors given.</summary>
+    private static Point3D BlendWith(Span<Point3D> d, int degree, ReadOnlySpan<double> alphas)
+    {
+        var k = 0;
+        for (var r = 1; r <= degree; r++)
+        {
+            for (var j = degree; j >= r; j--)
+            {
+                var left = d[j - 1];
+                d[j] = left + ((d[j] - left) * alphas[k++]);
+            }
+        }
+
+        return d[degree];
+    }
+
+    private static Point3D Blend(Point3D[][] net, Arrays a, int span, int vSpan, ReadOnlySpan<double> alphasU, ReadOnlySpan<double> alphasV)
+    {
+        Span<Point3D> rowPoints = stackalloc Point3D[a.DegreeU + 1];
+        Span<Point3D> d = stackalloc Point3D[a.DegreeV + 1];
+        for (var i = 0; i <= a.DegreeU; i++)
+        {
+            net[span - a.DegreeU + i].AsSpan(vSpan - a.DegreeV, a.DegreeV + 1).CopyTo(d);
+            rowPoints[i] = BlendWith(d, a.DegreeV, alphasV);
+        }
+
+        return BlendWith(rowPoints, a.DegreeU, alphasU);
     }
 
     // Kept beside the record, not in it: record equality and `with` copies stay as they were.

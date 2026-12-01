@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Brep.Queries;
@@ -15,6 +16,12 @@ using Aetheris.Surfacing;
 using Aetheris.Semantics;
 
 namespace Aetheris.Kernel.Firmament.Assembly;
+
+// Keep the artifact hash's established JSON property names and order.
+internal sealed record AssemblyGeometrySignature(
+    [property: JsonPropertyName("definitions")] IReadOnlyList<AssemblyDefinitionArtifactIr> Definitions,
+    [property: JsonPropertyName("instances")] IReadOnlyList<AssemblyInstanceGeometryIr> Instances,
+    [property: JsonPropertyName("residuals")] IReadOnlyList<AssemblyMateResidualIr> Residuals);
 
 public sealed record AssemblyExecutedGeometry(
     AssemblyGeometryArtifactIr Artifact,
@@ -573,8 +580,9 @@ public sealed class AssemblyM1Pipeline
         using (BuildPerfTrace.Phase("assembly.validate-datum-seats")) datumSeats = ValidateDatumSeats(ir, instances, diagnostics, worldKeys, cache);
         validatedIr = ir with { Schema = "aetheris/assembly-ir/m1", PlacementConstraints = constraints, Diagnostics = diagnostics };
         var definitionsIr = definitions.Values.Select(definition => definition.Artifact).OrderBy(definition => definition.StableId, StringComparer.Ordinal).ToArray();
-        var canonical = JsonSerializer.Serialize(new { definitions = definitionsIr, instances = instanceArtifacts, residuals });
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+        var signature = new AssemblyGeometrySignature(definitionsIr, instanceArtifacts, residuals);
+        var canonical = JsonSerializer.SerializeToUtf8Bytes(signature, FirmamentJsonContext.Default.AssemblyGeometrySignature);
+        var hash = Convert.ToHexString(SHA256.HashData(canonical));
         var artifact = new AssemblyGeometryArtifactIr("aetheris/assembly-geometry/m1", definitionsIr, instanceArtifacts, residuals, hash, datumSeats);
         return new(artifact, definitions.ToDictionary(pair => pair.Key, pair => pair.Value.Body, StringComparer.Ordinal), instances)
         {

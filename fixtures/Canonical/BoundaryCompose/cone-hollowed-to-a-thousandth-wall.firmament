@@ -1,0 +1,9 @@
+Model PinchedConeShell {
+  units: mm
+  Concept Struct Layout {
+    Axis Down { origin: [0mm, 0mm, 10mm]; direction: [0, 0, -1] }
+    Cone Outside { axis: Down; radius: 5mm; from: 0mm; to: 10mm }
+    Cone Inside { axis: Down; radius: 4.999mm; from: 0mm; to: 10mm }
+  }
+  Compose Body { region: Except(Layout.Outside, Layout.Inside); unsafe: Pinched }
+}

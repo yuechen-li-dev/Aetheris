@@ -1,0 +1,9 @@
+Model VivianiUnion {
+  units: mm
+  Concept Struct Layout {
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 10mm }
+    Axis Vertical { origin: [5mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Column { axis: Vertical; radius: 5mm; from: -12mm; to: 12mm }
+  }
+  Compose Body { region: AnyOf(Layout.Ball, Layout.Column) }
+}

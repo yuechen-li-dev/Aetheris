@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Firmament.Materializer;
 
 namespace Aetheris.Kernel.Firmament.Tests;
 
@@ -364,6 +365,59 @@ public sealed class BoundaryComposeTests
         Assert.InRange((rim.Center - new Point3D(6d, 0d, 5d)).Length, 0d, 1e-12d);
         Assert.InRange(double.Abs(rim.Radius - double.Sqrt(40d)), 0d, 1e-12d);
         Assert.True(BrepPcurveValidator.Validate(body, requireEveryCoedge: true).IsValid);
+    }
+
+    [Theory]
+    [InlineData("ball-in-a-paraboloid-cup", 654.49846949787359)]
+    [InlineData("paraboloid-tip-a-ten-thousandth-high", 1.2566370614359173e-7)]
+    [InlineData("paraboloid-tip-on-face", 4706.8583470577035)]
+    [InlineData("crossed-cylinders-a-hair-deep-united", 2797.5882580214504)]
+    [InlineData("cylinder-inscribed-through-a-cube", 1785.3981633974483)]
+    [InlineData("equal-cylinders-crossing-a-hair-apart", 228.66666348883531)]
+    [InlineData("half-balls-overlapping", 392.69908169872415)]
+    [InlineData("half-tori-overlapping", 1332.3965941470634)]
+    [InlineData("torus-through-a-square-slab", 2388.7516674059127)]
+    [InlineData("viviani-common", 1205.5062135043065)]
+    [InlineData("viviani-union", 4868.23958343596)]
+    public void TangentRegionsTessellateTheirReimportedStepAsOneClosedMesh(string fixture, double volume)
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source(fixture));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(imported.Value, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrValidator.TryValidate(document, out failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.Equal(0, report.NonManifoldVertexCount);
+        Assert.InRange(report.SignedVolume / volume, 0.965d, 1.035d);
+    }
+
+    [Theory]
+    [InlineData("viviani-common", 4, false)]
+    [InlineData("viviani-union", 8, false)]
+    [InlineData("viviani-cut", 4, true)]
+    [InlineData("cone-hollowed-to-a-thousandth-wall", 3, true)]
+    [InlineData("small-cone-widened-a-hundredth-cut", 3, true)]
+    [InlineData("villarceau-half-torus", 6, true)]
+    public void TangentBoundariesRoundTripWithTheirAuthoredVertexTopology(string fixture, int faceCount, bool pinched)
+    {
+        var source = Source(fixture);
+        if (pinched)
+        {
+            var safe = FirmamentBuildAndExport.CompileForMeasurement(source.Replace("; unsafe: Pinched", "", StringComparison.Ordinal));
+            Assert.False(safe.IsSuccess);
+            Assert.Contains(safe.Diagnostics, diagnostic => diagnostic.Message.StartsWith("firmament-compose-boundary-pinched-opt-in-required", StringComparison.Ordinal));
+        }
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(pinched, built.Value.StepText.Contains("Aetheris benchmark only: explicitly pinched boundary", StringComparison.Ordinal));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Bodies);
+        Assert.Single(imported.Value.Topology.Shells);
+        Assert.Equal(faceCount, imported.Value.Topology.Faces.Count());
+        Assert.Equal(pinched ? 1 : 0, BoundaryComposeMaterializer.CountPinchedVertices(imported.Value.Topology));
     }
 
     private static string Source(string name) => File.ReadAllText(

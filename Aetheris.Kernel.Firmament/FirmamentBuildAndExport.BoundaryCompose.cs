@@ -14,6 +14,10 @@ public static partial class FirmamentBuildAndExport
         var step = Step242Exporter.ExportBody(body, new Step242ExportOptions
         {
             ProductName = plan.Name,
+            HeaderMetadata = plan.Pinched ? Step242HeaderMetadata.Deterministic with
+            {
+                Description = "Aetheris benchmark only: explicitly pinched boundary, non-manifold at a vertex"
+            } : Step242HeaderMetadata.Deterministic,
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
         });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);

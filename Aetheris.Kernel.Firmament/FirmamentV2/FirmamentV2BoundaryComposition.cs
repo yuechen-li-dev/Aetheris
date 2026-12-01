@@ -248,8 +248,14 @@ public static partial class FirmamentV2Parser
         var members = compose.Body?.Statements.OfType<DeclarationSyntax>().ToArray() ?? [];
         var composeFields = new FirmamentSyntaxFields(compose, diagnostics);
         var selection = composeFields.Take("Region");
+        var unsafeMode = composeFields.Reference("Unsafe");
         composeFields.Complete(members.ToHashSet<StatementSyntax>());
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        if (unsafeMode is not null && (unsafeMode != "Pinched" || selection is null))
+        {
+            Error("topology-invalid", "Use unsafe: Pinched only with a supported pinched volume region.", compose.Span);
+            return Failure();
+        }
         if (selection is not null)
         {
             if (members.Length != 0 || rims.Count != 0)
@@ -257,7 +263,7 @@ public static partial class FirmamentV2Parser
                 Error("region-mixed", "A region derives its own trim and faces. Use region by itself or use an explicit intersection and Face declarations.", selection.Span);
                 return Failure();
             }
-            if (selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "AnyOf" },
+            if (unsafeMode is null && selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "AnyOf" },
                     Arguments: [{ Name: null, Default: null, Value: CallSyntax halfA }, { Name: null, Default: null, Value: CallSyntax halfB }] }
                 && TryHalfRegion(halfA, out var supportAName, out var planeAName)
                 && TryHalfRegion(halfB, out var supportBName, out var planeBName))
@@ -282,10 +288,36 @@ public static partial class FirmamentV2Parser
                 Error("region-invalid", "Use AllOf(A, B), AnyOf(A, B), or the supported Except(Stock, Tool) pair with distinct Concept volume guides.", selection.Span);
                 return Failure();
             }
+            if (unsafeMode == "Pinched")
+            {
+                if (function.Name.Text == "AllOf")
+                {
+                    if (tori.TryGetValue(first, out var ring) && planes.TryGetValue(second, out var split))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanVillarceau(compose.Name!.Text, first, ring, second, split));
+                    if (tori.TryGetValue(second, out ring) && planes.TryGetValue(first, out split))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanVillarceau(compose.Name!.Text, second, ring, first, split));
+                }
+                if (function.Name.Text == "Except")
+                {
+                    if (cones.TryGetValue(first, out var outer) && cones.TryGetValue(second, out var inner))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanPinchedConeShell(compose.Name!.Text, first, outer, second, inner));
+                    if (spheres.TryGetValue(first, out var hollowBall) && cylinders.TryGetValue(second, out var bore))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanViviani(compose.Name!.Text, first, hollowBall, second, bore, VivianiOperation.Cut));
+                }
+                Error("pinched-region-unsupported", "This volume region does not have a supported pinched construction.", selection.Span);
+                return Failure();
+            }
             if (function.Name.Text == "Except")
             {
                 if (cylinders.TryGetValue(first, out var stock) && spheres.TryGetValue(second, out var cutter))
                     return FinishRegion(() => BoundaryComposePlanner.PlanKnifeEdgeDish(compose.Name!.Text, first, stock, second, cutter));
+                if (cones.ContainsKey(first) && cones.ContainsKey(second)
+                    || spheres.TryGetValue(first, out var ball) && cylinders.TryGetValue(second, out var cylinder)
+                        && BoundaryComposePlanner.IsVivianiPair(ball, cylinder))
+                {
+                    Error("pinched-opt-in-required", "Use unsafe: Pinched to opt into a pinched boundary for a benchmark.", selection.Span);
+                    return Failure();
+                }
                 Error("region-support-unsupported", "Except supports a finite Concept cylinder and a spherical dish cutter, in that order.", selection.Span);
                 return Failure();
             }
@@ -304,9 +336,13 @@ public static partial class FirmamentV2Parser
                 if (spheres.TryGetValue(second, out sphere) && cones.TryGetValue(first, out cone))
                     return FinishRegion(() => BoundaryComposePlanner.PlanTangentSphereCone(compose.Name!.Text, second, sphere, first, cone));
                 if (spheres.TryGetValue(first, out sphere) && cylinders.TryGetValue(second, out var cylinder))
-                    return FinishRegion(() => BoundaryComposePlanner.PlanBandedSphere(compose.Name!.Text, first, sphere, second, cylinder));
+                    return FinishRegion(() => BoundaryComposePlanner.IsVivianiPair(sphere, cylinder)
+                        ? BoundaryComposePlanner.PlanViviani(compose.Name!.Text, first, sphere, second, cylinder, VivianiOperation.Union)
+                        : BoundaryComposePlanner.PlanBandedSphere(compose.Name!.Text, first, sphere, second, cylinder));
                 if (spheres.TryGetValue(second, out sphere) && cylinders.TryGetValue(first, out cylinder))
-                    return FinishRegion(() => BoundaryComposePlanner.PlanBandedSphere(compose.Name!.Text, second, sphere, first, cylinder));
+                    return FinishRegion(() => BoundaryComposePlanner.IsVivianiPair(sphere, cylinder)
+                        ? BoundaryComposePlanner.PlanViviani(compose.Name!.Text, second, sphere, first, cylinder, VivianiOperation.Union)
+                        : BoundaryComposePlanner.PlanBandedSphere(compose.Name!.Text, second, sphere, first, cylinder));
                 if (tori.TryGetValue(first, out var torus) && cylinders.TryGetValue(second, out cylinder))
                     return FinishRegion(() => BoundaryComposePlanner.PlanCylinderWithTorus(compose.Name!.Text, first, torus, second, cylinder));
                 if (tori.TryGetValue(second, out torus) && cylinders.TryGetValue(first, out cylinder))
@@ -322,6 +358,17 @@ public static partial class FirmamentV2Parser
             }
             else
             {
+                if (tori.ContainsKey(first) && planes.ContainsKey(second) || tori.ContainsKey(second) && planes.ContainsKey(first))
+                {
+                    Error("pinched-opt-in-required", "Use unsafe: Pinched to opt into a pinched torus section for a benchmark.", selection.Span);
+                    return Failure();
+                }
+                if (spheres.TryGetValue(first, out var vivianiBall) && cylinders.TryGetValue(second, out var vivianiCylinder)
+                    && BoundaryComposePlanner.IsVivianiPair(vivianiBall, vivianiCylinder))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanViviani(compose.Name!.Text, first, vivianiBall, second, vivianiCylinder, VivianiOperation.Common));
+                if (spheres.TryGetValue(second, out vivianiBall) && cylinders.TryGetValue(first, out vivianiCylinder)
+                    && BoundaryComposePlanner.IsVivianiPair(vivianiBall, vivianiCylinder))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanViviani(compose.Name!.Text, second, vivianiBall, first, vivianiCylinder, VivianiOperation.Common));
                 if (paraboloids.TryGetValue(first, out var paraboloid) && planes.TryGetValue(second, out var clipPlane))
                     return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidBelowPlane(compose.Name!.Text, first, paraboloid, second, clipPlane));
                 if (paraboloids.TryGetValue(second, out paraboloid) && planes.TryGetValue(first, out clipPlane))

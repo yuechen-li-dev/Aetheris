@@ -212,7 +212,7 @@ public static class SurfaceMeshIrDebug
 /// General trim remeshing remains a visible legacy fallback; supported patches retain
 /// quads until the final deterministic triangle lowering step.
 /// </summary>
-public static class SurfaceMeshIrTessellator
+public static partial class SurfaceMeshIrTessellator
 {
     private const double Epsilon = 1e-9d;
 
@@ -244,7 +244,9 @@ public static class SurfaceMeshIrTessellator
         var unsupportedSupports = 0;
         foreach (var face in body.Topology.Faces)
         {
-            if (body.TryGetFaceSurfaceGeometry(face.Id, out var surface) && surface?.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Ellipsoid) analytic++;
+            if (body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
+                && (surface?.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Ellipsoid
+                    || surface?.BSplineSurfaceWithKnots is { } patch && ParaboloidMeshChart.TryCreate(patch, out _))) analytic++;
             else unsupportedSupports++;
         }
         foreach (var edge in body.Topology.Edges.OrderBy(edge => edge.Id.Value))
@@ -406,10 +408,9 @@ public static class SurfaceMeshIrTessellator
         foreach (var face in body.Topology.Faces.OrderBy(f => f.Id.Value))
         {
             if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null ||
-                surface.Kind is not (SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Ellipsoid) ||
                 !body.Bindings.TryGetFaceBinding(face.Id, out var faceBinding))
             {
-                failure = $"SurfaceMeshIR does not support face {face.Id.Value}: the face has no bound Plane/Cylinder/Cone/Sphere/Torus/Ellipsoid support.";
+                failure = $"SurfaceMeshIR could not resolve exact geometry for face {face.Id.Value}.";
                 return false;
             }
             switch (surface.Kind)
@@ -421,7 +422,11 @@ public static class SurfaceMeshIrTessellator
                     break;
                 case SurfaceGeometryKind.Cylinder:
                     var cylinderPatch = TryBuildCylinderPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cylinder!.Value, byEdge, policy, vertices, ref nextVertexId);
-                    if (cylinderPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on cylindrical face {face.Id.Value}."; return false; }
+                    cylinderPatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
+                    string? cylinderFailure = null;
+                    cylinderPatch ??= TryBuildCylinderTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.Cylinder!.Value, byEdge, policy, vertices, ref nextVertexId, out cylinderFailure);
+                    if (cylinderPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on cylindrical face {face.Id.Value}. {cylinderFailure}".TrimEnd(); return false; }
                     patches.Add(cylinderPatch);
                     break;
                 case SurfaceGeometryKind.Cone:
@@ -440,7 +445,14 @@ public static class SurfaceMeshIrTessellator
                     {
                         var cornerPatch = TryBuildConvexQuadricPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: surface.Sphere), byEdge, policy, vertices, ref nextVertexId);
-                        if (cornerPatch is null) { failure = $"SurfaceMeshIR does not support convex spherical trim on face {face.Id.Value}."; return false; }
+                        cornerPatch ??= TryBuildSphericalLune(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                            surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
+                        cornerPatch ??= TryBuildSphericalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                            surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
+                        string? sphereFailure = null;
+                        cornerPatch ??= TryBuildSphereTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                            surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId, out sphereFailure);
+                        if (cornerPatch is null) { failure = $"SurfaceMeshIR does not support spherical trim on face {face.Id.Value}. {sphereFailure}".TrimEnd(); return false; }
                         patches.Add(cornerPatch); break;
                     }
                     if (!TryBuildSphereCharts(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Sphere!.Value, vertices, ref nextVertexId, out var spherePatches)) { failure = $"SurfaceMeshIR does not support chart/trim topology on spherical face {face.Id.Value}."; return false; }
@@ -448,9 +460,19 @@ public static class SurfaceMeshIrTessellator
                     break;
                 case SurfaceGeometryKind.Torus:
                     var torusPatch = TryBuildTorusPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Torus!.Value, byEdge, policy, vertices, ref nextVertexId);
+                    torusPatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
                     if (torusPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on toroidal face {face.Id.Value}."; return false; }
                     patches.Add(torusPatch);
                     break;
+                case SurfaceGeometryKind.BSplineSurfaceWithKnots:
+                    var paraboloid = TryBuildParaboloidPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
+                    if (paraboloid is null) { failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
+                    patches.Add(paraboloid);
+                    break;
+                default:
+                    failure = $"SurfaceMeshIR does not support face {face.Id.Value} with surface family {surface.Kind}.";
+                    return false;
             }
         }
 
@@ -468,6 +490,8 @@ public static class SurfaceMeshIrTessellator
         var vertexById = vertices.ToDictionary(v => v.Id);
         patches = patches.Select(patch =>
         {
+            if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ToroidalHalfTurnChart
+                or CylinderTrimChart or SphereTrimChart) return patch;
             var normal = ResolvePatchNormal(builtDocument, patch, vertexById);
             return patch with { Cells = patch.Cells.Select(cell =>
             {
@@ -555,6 +579,7 @@ public static class SurfaceMeshIrTessellator
     {
         plan = default!;
         if (!body.Bindings.TryGetEdgeBinding(edgeId, out var binding) || !body.TryGetEdgeCurveGeometry(edgeId, out var curve) || curve is null) return false;
+        if (!body.TryGetEdgeVertices(edgeId, out var startVertex, out var endVertex)) return false;
         var interval = binding.TrimInterval ?? new ParameterInterval(0d, 1d);
         List<(double Parameter, Point3D Point)> sampled;
         bool closed;
@@ -613,13 +638,12 @@ public static class SurfaceMeshIrTessellator
                 var splineSampling = BSplineTrimSampler.Sample(spline, interval, policy);
                 if (!splineSampling.IsSuccess) return false;
                 sampled = splineSampling.Samples.Select(sample => (sample.Parameter, sample.Point)).ToList();
-                closed = spline.ClosedCurve || (sampled[0].Point - sampled[^1].Point).Length <= policy.TargetChordalError;
+                closed = startVertex == endVertex;
                 chordError = splineSampling.MaxChordalDeviation;
                 tangentError = splineSampling.MaxTangentDeviationRadians;
                 break;
             default: return false;
         }
-        if (!body.TryGetEdgeVertices(edgeId, out var startVertex, out var endVertex)) return false;
         var samples = new SurfaceMeshVertex[sampled.Count];
         for (var i = 0; i < sampled.Count; i++)
         {
@@ -1214,6 +1238,9 @@ public static class SurfaceMeshIrTessellator
         var rawUv = outerIds.Select(id => project(vertexById[id].Position)).ToArray();
         if (rawUv.Any(uv => uv is null)) return null;
         var uv = UnwrapPeriodicU(rawUv.Select(value => value!.Value).ToArray());
+        if (support.Cylinder is not null && coedges.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)
+            && uv.Max(p => p.U) - uv.Min(p => p.U) >= double.Pi - Epsilon)
+            return null; // Wide charts require conforming interior subdivision.
         for (var index = 0; index < outerIds.Length; index++)
         {
             var reconstructed = support.Kind switch
@@ -1743,7 +1770,8 @@ public static class SurfaceMeshIrTessellator
             && bounded.TopKind == CurveGeometryKind.Circle3 && bounded.RightKind == CurveGeometryKind.Circle3
             && bounded.BottomKind == CurveGeometryKind.Circle3 && bounded.LeftKind == CurveGeometryKind.Circle3)
         {
-            return BuildFourSidedPatch(faceId, sameSense, new SurfaceMeshSupport(SurfaceMeshSupportKind.Torus, Torus: torus), body.GetLoopIds(faceId), bounded,
+            return TryBuildToroidalHalfTurn(body, faceId, sameSense, torus, plans, vertices, ref nextVertexId)
+                ?? BuildFourSidedPatch(faceId, sameSense, new SurfaceMeshSupport(SurfaceMeshSupportKind.Torus, Torus: torus), body.GetLoopIds(faceId), bounded,
                 point => TryProjectPointToTorusUv(torus, point), (u, v) => torus.Evaluate(u, v), vertices, ref nextVertexId,
                 hasPeriodicUSeam: false, periodicV: true);
         }
@@ -2179,6 +2207,12 @@ public static class SurfaceMeshIrTessellator
                 var uv = TryProjectPointToTorusUv(torus, p) ?? throw new InvalidOperationException("Torus mesh vertex is not on its exact support.");
                 var exact = torus.Normal(uv.U, uv.V).ToVector();
                 return patch.IsAlignedWithSupport ? exact : -exact;
+            },
+            SurfaceMeshSupportKind.BoundedParametricPatch when patch.Support.BoundedPatch is { } bounded => p =>
+            {
+                if (!bounded.TryProject(p, out var u, out var v) || !bounded.Evaluate(u, v).TryNormal(out var normal))
+                    throw new InvalidOperationException($"Patch {patch.FaceId.Value} has no normal at a mesh vertex.");
+                return patch.IsAlignedWithSupport ? normal : -normal;
             },
             _ => throw new InvalidOperationException($"Patch {patch.FaceId.Value} has no exact support evaluator."),
         };

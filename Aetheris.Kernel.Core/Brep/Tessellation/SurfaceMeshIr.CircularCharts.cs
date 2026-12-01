@@ -1,0 +1,355 @@
+using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
+using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Topology;
+
+namespace Aetheris.Kernel.Core.Brep.Tessellation;
+
+public static partial class SurfaceMeshIrTessellator
+{
+    private const string CircularWallChart = "CircularWall";
+    private const string ParaboloidChart = "Paraboloid";
+    private const string SphericalLuneChart = "SphericalLune";
+    private const string SphericalCapChart = "SphericalCap";
+    private const string ToroidalHalfTurnChart = "ToroidalHalfTurn";
+
+    private static SurfacePatch? TryBuildSphericalCap(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (body.GetLoopIds(face) is not [var loop] || body.GetCoedgeIds(loop).Count != 1) return null;
+        var axis = sphere.Axis.ToVector();
+        (double U, double V)? Project(Point3D point)
+        {
+            var delta = point - sphere.Center;
+            if (double.Abs(delta.Length - sphere.Radius) > 1e-8d * sphere.Radius) return null;
+            var height = delta.Dot(axis);
+            return (double.Atan2(delta.Dot(sphere.YAxis.ToVector()), delta.Dot(sphere.XAxis.ToVector())),
+                double.Asin(double.Clamp(height / sphere.Radius, -1d, 1d)));
+        }
+        if (ReadCircularRing(body, loop, plans, Project) is not { } rim) return null;
+        var north = rim.Forward == sameSense;
+        var pole = (north ? 1d : -1d) * double.Pi / 2d;
+        var span = pole - rim.Station;
+        if (double.Abs(span) < Epsilon) return null;
+        var rows = int.Max(2, ResolveCircleSegments(sphere.Radius, span, policy));
+        if (rows > policy.MaxBoundarySamples) return null;
+        var cells = new List<SurfaceMeshCell>();
+        var previous = rim.Samples;
+        var forward = north == sameSense;
+        for (var i = 1; i < rows; i++)
+        {
+            var current = AddRing(rim.Samples, rim.Station + span * i / rows, sphere.Evaluate, vertices, ref nextId);
+            StitchRings(previous, current, forward, cells);
+            previous = current;
+        }
+        var poleId = nextId++;
+        vertices.Add(new(poleId, sphere.Center + axis * (north ? sphere.Radius : -sphere.Radius)));
+        for (var i = 0; i < previous.Length; i++)
+            cells.Add(new TriangleCell(Orient([previous[i].Id, previous[(i + 1) % previous.Length].Id, poleId], forward)));
+        return new(face, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere), [loop], cells, sameSense, ChartId: SphericalCapChart);
+    }
+
+    private static SurfacePatch? TryBuildSphericalLune(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (body.GetLoopIds(face) is not [var loop] || body.GetCoedgeIds(loop) is not [var first, var second]) return null;
+        var axis = sphere.Axis.ToVector();
+        var a = ReadMeridian(first);
+        var b = ReadMeridian(second);
+        if (a is not { } ma || b is not { } mb || ma.Northward == mb.Northward || ma.Samples.Length != mb.Samples.Length
+            || ma.Samples[0].Id != mb.Samples[0].Id || ma.Samples[^1].Id != mb.Samples[^1].Id) return null;
+        var (left, right) = ma.Northward != sameSense ? (ma, mb) : (mb, ma);
+        var width = NormalizeAngle(right.Angle - left.Angle);
+        if (width <= Epsilon || double.Tau - width <= Epsilon) return null;
+        var columns = int.Max(2, ResolveCircleSegments(sphere.Radius, width, policy));
+        if (columns > policy.MaxBoundarySamples) return null;
+        var grid = new int[left.Samples.Length, columns + 1];
+        for (var row = 0; row < grid.GetLength(0); row++)
+        {
+            var latitude = Latitude(left.Samples[row].Position);
+            for (var column = 0; column <= columns; column++)
+            {
+                if (column == 0 || row == 0 || row == grid.GetLength(0) - 1) grid[row, column] = left.Samples[row].Id;
+                else if (column == columns) grid[row, column] = right.Samples[row].Id;
+                else
+                {
+                    var u = left.Angle + width * column / columns;
+                    grid[row, column] = nextId++;
+                    vertices.Add(new(grid[row, column], sphere.Evaluate(u, latitude), u, latitude));
+                }
+            }
+        }
+        var cells = BuildOrientedGrid(grid, sameSense);
+        return new(face, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere), [loop], cells, sameSense, ChartId: SphericalLuneChart);
+
+        double Latitude(Point3D point) => double.Asin(double.Clamp((point - sphere.Center).Dot(axis) / sphere.Radius, -1d, 1d));
+
+        (SurfaceMeshVertex[] Samples, double Angle, bool Northward)? ReadMeridian(CoedgeId coedgeId)
+        {
+            var c = body.Topology.GetCoedge(coedgeId);
+            var plan = plans[c.EdgeId];
+            if (!body.TryGetEdgeCurveGeometry(c.EdgeId, out var geometry) || geometry?.Circle3 is not { } circle
+                || (circle.Center - sphere.Center).Length > 1e-9d * sphere.Radius
+                || double.Abs(circle.Normal.ToVector().Dot(axis)) > 1e-9d
+                || double.Abs((plan.Interval.End - plan.Interval.Start) - double.Pi) > 1e-9d
+                || plan.Samples.Count < 3) return null;
+            var samples = plan.Samples.ToArray();
+            var increasing = Latitude(samples[0].Position) < Latitude(samples[^1].Position);
+            if (!increasing) Array.Reverse(samples);
+            if ((samples[0].Position - (sphere.Center - axis * sphere.Radius)).Length > 1e-9d * sphere.Radius
+                || (samples[^1].Position - (sphere.Center + axis * sphere.Radius)).Length > 1e-9d * sphere.Radius) return null;
+            var mid = samples[samples.Length / 2].Position - sphere.Center;
+            return (samples, double.Atan2(mid.Dot(sphere.YAxis.ToVector()), mid.Dot(sphere.XAxis.ToVector())), increasing != c.IsReversed);
+        }
+    }
+
+    private static SurfacePatch? TryBuildToroidalHalfTurn(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        // A half-turn can run through either side of the tube. Its endpoints
+        // are insufficient to select that side; use the sampled meridian.
+        for (var offset = 0; offset < 2; offset++)
+        {
+            if (!TryGetFourSidedBoundary(body, face, plans, out var boundary, offset)) continue;
+            var top = boundary.Top.Select(s => TryProjectPointToTorusUv(torus, s.Position)).ToArray();
+            var left = boundary.Left.Select(s => TryProjectPointToTorusUv(torus, s.Position)).ToArray();
+            if (top.Any(uv => uv is null) || left.Any(uv => uv is null)) continue;
+            var u = UnwrapPeriodicU(top.Select(uv => uv!.Value).ToArray()).Select(uv => uv.U).ToArray();
+            var v = UnwrapPeriodicU(left.Select(uv => (uv!.Value.V, uv.Value.U)).ToArray()).Select(uv => uv.U).ToArray();
+            if (double.Abs(double.Abs(v[^1] - v[0]) - double.Pi) > 1e-8d) continue;
+            var tolerance = 1e-9d * (torus.MajorRadius + torus.MinorRadius);
+            if (Enumerable.Range(0, u.Length).Any(i => (torus.Evaluate(u[i], v[0]) - boundary.Top[i].Position).Length > tolerance
+                || (torus.Evaluate(u[i], v[^1]) - boundary.Bottom[i].Position).Length > tolerance)
+                || Enumerable.Range(0, v.Length).Any(i => (torus.Evaluate(u[0], v[i]) - boundary.Left[i].Position).Length > tolerance
+                || (torus.Evaluate(u[^1], v[i]) - boundary.Right[i].Position).Length > tolerance)) continue;
+            var grid = new int[v.Length, u.Length];
+            for (var row = 0; row < v.Length; row++)
+            for (var column = 0; column < u.Length; column++)
+            {
+                if (row == 0) grid[row, column] = boundary.Top[column].Id;
+                else if (row == v.Length - 1) grid[row, column] = boundary.Bottom[column].Id;
+                else if (column == 0) grid[row, column] = boundary.Left[row].Id;
+                else if (column == u.Length - 1) grid[row, column] = boundary.Right[row].Id;
+                else
+                {
+                    grid[row, column] = nextId++;
+                    vertices.Add(new(grid[row, column], torus.Evaluate(u[column], v[row]), u[column], v[row]));
+                }
+            }
+            var chartAligned = ((u[^1] - u[0]) * (v[^1] - v[0])) > 0d;
+            return new(face, new(SurfaceMeshSupportKind.Torus, Torus: torus), body.GetLoopIds(face),
+                BuildOrientedGrid(grid, chartAligned == sameSense), sameSense, ChartId: ToroidalHalfTurnChart);
+        }
+        return null;
+    }
+
+    private static List<SurfaceMeshCell> BuildOrientedGrid(int[,] grid, bool forward)
+    {
+        var cells = new List<SurfaceMeshCell>();
+        for (var row = 0; row < grid.GetLength(0) - 1; row++)
+        for (var col = 0; col < grid.GetLength(1) - 1; col++)
+        {
+            int[] ids = [grid[row, col], grid[row, col + 1], grid[row + 1, col + 1], grid[row + 1, col]];
+            var distinct = ids.Distinct().ToArray();
+            cells.Add(distinct.Length == 3 ? new TriangleCell(Orient(distinct, forward)) : new QuadCell(Orient(ids, forward)));
+        }
+        return cells;
+    }
+
+    private static SurfacePatch? TryBuildCircularWall(BrepBody body, FaceId face, bool sameSense, SurfaceGeometry surface,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (body.GetLoopIds(face) is not [var first, var second]) return null;
+        var torus = surface.Torus;
+        var cylinder = surface.Cylinder;
+        (double U, double V)? Project(Point3D point) => torus is { } t ? TryProjectPointToTorusUv(t, point)
+            : TryProjectPointToCylinderUv(cylinder!.Value, point);
+        Point3D Evaluate(double u, double v) => torus is { } t ? t.Evaluate(u, v) : cylinder!.Value.Evaluate(u, v);
+        var a = ReadCircularRing(body, first, plans, Project, torus is not null);
+        var b = ReadCircularRing(body, second, plans, Project, torus is not null);
+        if (a is null || b is null || a.Forward == b.Forward) return null;
+        var (lower, upper) = a.Forward == sameSense ? (a, b) : (b, a);
+        var span = upper.Station - lower.Station;
+        if (torus is not null && span < 0d) span += double.Tau;
+        if (span <= 1e-9d) return null;
+        var rows = torus is { } pipe ? ResolveCircleSegments(pipe.MinorRadius, span, policy) : 1;
+        if (rows > policy.MaxBoundarySamples) return null;
+        var cells = new List<SurfaceMeshCell>();
+        var previous = lower.Samples;
+        for (var row = 1; row <= rows; row++)
+        {
+            var current = row == rows ? upper.Samples : AddRing(lower.Samples, lower.Station + span * row / rows, Evaluate, vertices, ref nextId);
+            StitchRings(previous, current, sameSense, cells);
+            previous = current;
+        }
+        var support = torus is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Torus, Torus: torus)
+            : new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder);
+        return new(face, support, [first, second], cells, sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
+    }
+
+    private static SurfacePatch? TryBuildParaboloidPatch(BrepBody body, FaceId face, bool sameSense, BSplineSurfaceWithKnots surface,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        var loops = body.GetLoopIds(face);
+        if (loops.Count is < 1 or > 2 || !ParaboloidMeshChart.TryCreate(surface, out var chart)) return null;
+        (double U, double V)? Project(Point3D point)
+        {
+            chart.TryProject(point, out var u, out var v);
+            var error = (chart.Evaluate(u, v).Point - point).Length;
+            if (error > 1e-9d * double.Max(1d, chart.MaximumU)) return null;
+            return (NormalizeAngle(double.Atan2(v, u)), double.Hypot(u, v));
+        }
+        var rings = loops.Select(loop => ReadCircularRing(body, loop, plans, Project)).ToArray();
+        if (rings.Any(ring => ring is null)) return null;
+        var outer = rings.MaxBy(ring => ring!.Station)!;
+        var inner = rings.Length == 2 ? rings.Single(ring => ring != outer) : null;
+        if (inner is not null && (inner.Forward == outer.Forward || outer.Station - inner.Station <= Epsilon)) return null;
+
+        var lower = inner?.Station ?? 0d;
+        var span = outer.Station - lower;
+        var byChord = double.Sqrt(chart.Curvature * span * span / (4d * policy.TargetChordalError));
+        var byNormal = 2d * chart.Curvature * span / policy.TargetNormalErrorRadians;
+        // Keep the characteristic meridian of a shallow tip even when its
+        // height falls below the absolute chord tolerance of a coarse mesh.
+        var profileRows = double.Max(12d, double.Pi / (2d * policy.TargetNormalErrorRadians));
+        var rows = double.Ceiling(double.Max(profileRows, double.Max(byChord, byNormal)));
+        if (!double.IsFinite(rows) || rows > policy.MaxBoundarySamples) return null;
+        // A disk gets an interior surface vertex even when its entire sag is
+        // below the policy tolerance. A boundary-only disk would be flat.
+        var poleId = -1;
+        if (inner is null)
+        {
+            poleId = nextId++;
+            vertices.Add(new(poleId, chart.Evaluate(0d, 0d).Point, 0d, 0d));
+        }
+        Point3D Evaluate(double angle, double radius) => chart.Evaluate(radius * double.Cos(angle), radius * double.Sin(angle)).Point;
+        var cells = new List<SurfaceMeshCell>();
+        var previous = inner?.Samples;
+        for (var row = 1; row <= (int)rows; row++)
+        {
+            var current = row == (int)rows ? outer.Samples : AddRing(outer.Samples, lower + span * row / rows, Evaluate, vertices, ref nextId);
+            if (previous is null)
+                for (var i = 0; i < current.Length; i++)
+                    cells.Add(new TriangleCell(Orient([poleId, current[i].Id, current[(i + 1) % current.Length].Id], sameSense)));
+            else StitchRings(previous, current, !sameSense, cells);
+            previous = current;
+        }
+        return new(face, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: chart, BoundedPatchStableId: chart.StableId),
+            loops, cells, sameSense, ChartId: ParaboloidChart);
+    }
+
+    private readonly record struct AngularVertex(int Id, double Angle);
+    private sealed record CircularRing(AngularVertex[] Samples, double Station, bool Forward);
+
+    private static CircularRing? ReadCircularRing(BrepBody body, LoopId loop, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        Func<Point3D, (double U, double V)?> project, bool periodicStation = false)
+    {
+        var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        if (uses.Length == 0 || uses.Any(use => plans[use.EdgeId].CurveKind != CurveGeometryKind.Circle3)) return null;
+        var samples = new List<AngularVertex>();
+        double? station = null;
+        foreach (var use in uses)
+        {
+            var plan = plans[use.EdgeId];
+            var sequence = use.IsReversed ? plan.Samples.Reverse() : plan.Samples;
+            foreach (var sample in sequence.Take(plan.Samples.Count - 1))
+            {
+                if (project(sample.Position) is not { } uv) return null;
+                station ??= uv.V;
+                var shift = uv.V - station.Value;
+                if (periodicStation) shift = double.Ieee754Remainder(shift, double.Tau);
+                if (double.Abs(shift) > 1e-8d * double.Max(1d, double.Abs(station.Value))) return null;
+                var u = NormalizeAngle(uv.U);
+                samples.Add(new(sample.Id, double.Tau - u < 1e-10d ? 0d : u));
+            }
+        }
+        if (samples.Count < 3 || samples.Select(sample => sample.Id).Distinct().Count() != samples.Count) return null;
+        var winding = 0d;
+        for (var i = 0; i < samples.Count; i++)
+            winding += double.Ieee754Remainder(samples[(i + 1) % samples.Count].Angle - samples[i].Angle, double.Tau);
+        if (double.Abs(double.Abs(winding) - double.Tau) > 1e-8d) return null;
+        return new(samples.OrderBy(sample => sample.Angle).ToArray(), station!.Value, winding > 0d);
+    }
+
+    private static AngularVertex[] AddRing(AngularVertex[] angles, double station, Func<double, double, Point3D> evaluate,
+        List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        var row = new AngularVertex[angles.Length];
+        for (var i = 0; i < row.Length; i++)
+        {
+            var angle = angles[i].Angle;
+            row[i] = new(nextId++, angle);
+            vertices.Add(new(row[i].Id, evaluate(angle, station)));
+        }
+        return row;
+    }
+
+    private static void StitchRings(AngularVertex[] lower, AngularVertex[] upper, bool sameSense, List<SurfaceMeshCell> cells)
+    {
+        static double NextAngle(AngularVertex[] ring, int i) => i >= ring.Length ? double.PositiveInfinity
+            : i == ring.Length - 1 ? ring[0].Angle + double.Tau : ring[i + 1].Angle;
+        var i = 0;
+        var j = 0;
+        while (i < lower.Length || j < upper.Length)
+        {
+            var a = lower[i % lower.Length].Id;
+            var b = upper[j % upper.Length].Id;
+            var nextLower = NextAngle(lower, i);
+            var nextUpper = NextAngle(upper, j);
+            if (double.Abs(nextLower - nextUpper) <= 1e-10d)
+            {
+                cells.Add(new QuadCell(Orient([a, lower[(i + 1) % lower.Length].Id, upper[(j + 1) % upper.Length].Id, b], sameSense)));
+                i++; j++;
+            }
+            else if (nextLower < nextUpper)
+                cells.Add(new TriangleCell(Orient([a, lower[++i % lower.Length].Id, b], sameSense)));
+            else
+                cells.Add(new TriangleCell(Orient([a, upper[++j % upper.Length].Id, b], sameSense)));
+        }
+    }
+
+    private sealed record ParaboloidMeshChart(Point3D Vertex, Vector3D X, Vector3D Y, Vector3D Axis, double Curvature, double Radius) : ISurfaceMeshBoundedPatch
+    {
+        public string StableId => "PolynomialParaboloid";
+        public double MinimumU => -Radius;
+        public double MaximumU => Radius;
+        public double MinimumV => -Radius;
+        public double MaximumV => Radius;
+
+        public SurfaceMeshParametricJet Evaluate(double u, double v) => new(Vertex + X * u + Y * v + Axis * (Curvature * (u * u + v * v)),
+            X + Axis * (2d * Curvature * u), Y + Axis * (2d * Curvature * v));
+
+        public bool TryProject(Point3D point, out double u, out double v)
+        {
+            var offset = point - Vertex;
+            u = offset.Dot(X);
+            v = offset.Dot(Y);
+            return true;
+        }
+
+        internal static bool TryCreate(BSplineSurfaceWithKnots surface, out ParaboloidMeshChart chart)
+        {
+            chart = default!;
+            if (surface is not { SurfaceForm: "QUADRIC_SURF", DegreeU: 2, DegreeV: 2, IsRational: false, UClosed: false, VClosed: false }
+                || surface.ControlPoints.Count != 3 || surface.ControlPoints[0].Count != 3) return false;
+            var radius = surface.DomainEndU;
+            if (radius <= 0d || surface.DomainStartU != -radius || surface.DomainStartV != -radius || surface.DomainEndV != radius) return false;
+            var net = surface.ControlPoints;
+            if (!(net[2][0] - net[0][0]).TryNormalize(out var x) || !(net[0][2] - net[0][0]).TryNormalize(out var y)
+                || double.Abs(x.Dot(y)) > 1e-10d || !x.Cross(y).TryNormalize(out var axis)) return false;
+            var vertex = surface.Evaluate(0d, 0d);
+            var height = (net[0][0] - vertex).Dot(axis) / 2d;
+            if (!(height > 0d)) return false;
+            var tolerance = 1e-10d * double.Max(1d, double.Max(radius, height));
+            for (var i = 0; i < 3; i++)
+            for (var j = 0; j < 3; j++)
+            {
+                var expected = vertex + x * ((i - 1) * radius) + y * ((j - 1) * radius)
+                    + axis * ((i == 1 ? -height : height) + (j == 1 ? -height : height));
+                if ((expected - net[i][j]).Length > tolerance) return false;
+            }
+            chart = new(vertex, x, y, axis, height / (radius * radius), radius);
+            return true;
+        }
+    }
+}

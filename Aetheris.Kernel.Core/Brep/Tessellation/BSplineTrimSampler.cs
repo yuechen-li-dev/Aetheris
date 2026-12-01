@@ -14,6 +14,11 @@ public static class BSplineTrimSampler
     {
         var spans = curve.GetNonZeroKnotSpans(interval);
         if (spans.Count == 0) return BSplineTrimSamplingResult.Failed("The requested interval contains no non-zero B-spline knot spans.");
+        if (spans.Count > 1 && curve.Degree == 3
+            && interval.Start == curve.DomainStart && interval.End == curve.DomainEnd
+            && curve.KnotMultiplicities[0] == 4 && curve.KnotMultiplicities[^1] == 4
+            && curve.KnotMultiplicities.Skip(1).SkipLast(1).All(count => count == 3))
+            return SampleDenseBezierChain(curve, spans, policy);
         var samples = new List<BSplineTrimSample>
         {
             new(spans[0].Start, curve.Evaluate(spans[0].Start))
@@ -29,6 +34,54 @@ public static class BSplineTrimSampler
                 return BSplineTrimSamplingResult.Failed(failure!);
         }
         return new BSplineTrimSamplingResult(true, samples, maximumChordalDeviation, maximumTangentDeviation, null);
+    }
+
+    private static BSplineTrimSamplingResult SampleDenseBezierChain(BSpline3Curve curve,
+        IReadOnlyList<ParameterInterval> spans, SurfaceMeshPolicy policy)
+    {
+        var controls = curve.ControlPoints;
+        var samples = new List<BSplineTrimSample> { new(spans[0].Start, controls[0]) };
+        var maximumChord = 0d;
+        var maximumTangent = 0d;
+        string? failure = null;
+        return Append(0, spans.Count)
+            ? new(true, samples, maximumChord, maximumTangent, null)
+            : BSplineTrimSamplingResult.Failed(failure ?? $"Dense B-spline trim exceeded the maximum of {policy.MaxBoundarySamples} samples.");
+
+        bool Append(int first, int end)
+        {
+            if (samples.Count >= policy.MaxBoundarySamples) return false;
+            var a = controls[first * 3];
+            var b = controls[end * 3];
+            var chord = b - a;
+            if (chord.TryNormalizeNonzero(out var direction))
+            {
+                // All Bezier spans lie in the convex tube around the chord if
+                // their controls do. Their derivatives lie in the convex cone
+                // of the control-leg vectors, so dense knots need not all emit.
+                var maxDistance = 0d;
+                var maxAngle = 0d;
+                for (var i = first * 3; i < end * 3; i++)
+                {
+                    maxDistance = double.Max(maxDistance, PointToSegmentDistance(controls[i], a, b));
+                    if ((controls[i + 1] - controls[i]).TryNormalizeNonzero(out var leg))
+                        maxAngle = double.Max(maxAngle, double.Atan2(leg.Cross(direction).Length, leg.Dot(direction)));
+                    if (maxDistance > policy.TargetChordalError || maxAngle * 2d > policy.TargetNormalErrorRadians) break;
+                }
+                if (maxDistance <= policy.TargetChordalError && maxAngle * 2d <= policy.TargetNormalErrorRadians)
+                {
+                    samples.Add(new(spans[end - 1].End, b));
+                    maximumChord = double.Max(maximumChord, maxDistance);
+                    maximumTangent = double.Max(maximumTangent, maxAngle * 2d);
+                    return true;
+                }
+            }
+            if (end - first == 1)
+                return AppendSegment(curve, spans[first].Start, spans[first].End, a, b, policy, samples, 0,
+                    ref maximumChord, ref maximumTangent, out failure);
+            var middle = first + (end - first) / 2;
+            return Append(first, middle) && Append(middle, end);
+        }
     }
 
     private static bool AppendSegment(

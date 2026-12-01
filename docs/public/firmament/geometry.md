@@ -376,8 +376,8 @@ Use `Circle3` or `CurveSet3` with explicit `Face` declarations to name a
 supported trim and control the retained faces yourself.
 
 The overlapping halves, torus through a slab, inscribed cylinder, grazing
-union, and nearly intersecting cylinder examples export as STEP solids on
-analytic surfaces. Native STL tessellation currently rejects their trim layouts.
+union, and nearly intersecting cylinder examples export as STEP solids and
+support native STL. Mesh faces reuse the same samples along shared trims.
 
 ### Compose with a paraboloid
 
@@ -400,7 +400,37 @@ from the vertex. At station `z`, the section radius satisfies
   ring around the equator. The vertex may touch the sphere internally.
 
 STEP carries the paraboloid as an exact polynomial quadric with circular
-trims. Native STL tessellation currently rejects the paraboloid wall.
+trims. Native STL samples the interior of the wall, including when the tip
+height is below the mesh chord tolerance.
+
+### Compose a sphere and cylinder at Viviani's curve
+
+Use a cylinder with half the sphere radius. Its axis is offset from the
+sphere center by the cylinder radius, and its two ends extend past the sphere.
+[Common](../../../fixtures/Canonical/BoundaryCompose/viviani-common.firmament)
+uses `AllOf(Sphere, Cylinder)` and
+[union](../../../fixtures/Canonical/BoundaryCompose/viviani-union.firmament)
+uses `AnyOf(Sphere, Cylinder)`. Both support native STL and keep one continuous face fan at the
+crossing. The compiler splits the two lobes into shared trim edges on the
+analytic sphere and cylinder.
+
+### Opt into a pinched boundary for a benchmark
+
+`unsafe: Pinched` in a region `Compose` opts into a boundary with disconnected
+face fans at a vertex. STEP files from this route carry a benchmark-only header
+description. Production solid and watertight STL workflows require one face
+fan at every vertex.
+
+- [Hollow cone with a shared apex](../../../fixtures/Canonical/BoundaryCompose/cone-hollowed-to-a-thousandth-wall.firmament)
+  uses `Except(OuterCone, InnerCone)`. The cones share their axis, apex, and
+  base plane, with a positive-width base annulus.
+- [Viviani cut](../../../fixtures/Canonical/BoundaryCompose/viviani-cut.firmament)
+  uses `Except(Sphere, Cylinder)` with the same guide placement as the
+  manifold cases.
+- [Villarceau half-torus](../../../fixtures/Canonical/BoundaryCompose/villarceau-half-torus.firmament)
+  uses `AllOf(Torus, Plane)`. The plane passes through the torus center and
+  the sine of its tilt from the equatorial plane equals `minorRadius / majorRadius`.
+  The plane normal selects the retained side. Two exact circles bound the cut.
 
 ### Spherical pocket shortcut
 

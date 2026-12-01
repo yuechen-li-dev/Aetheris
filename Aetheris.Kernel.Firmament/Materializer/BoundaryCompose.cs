@@ -47,7 +47,7 @@ internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeo
     IReadOnlyList<Point3D> Perimeter, IReadOnlyList<BoundaryUse>? Trim = null, bool ReverseSurface = false,
     string? AuthoredName = null, IReadOnlyList<BoundaryUse>? SecondTrim = null, bool SecondTrimIsHole = false);
 
-internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null);
+internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null, bool Pinched = false);
 
 internal static partial class BoundaryComposePlanner
 {
@@ -261,6 +261,10 @@ internal static class BoundaryComposeMaterializer
         if (topology.Model.Coedges.GroupBy(use => use.EdgeId).Any(uses => uses.Count() != 2
             || uses.Count(use => use.IsReversed) != 1))
             return Fail("boundary-compose-shell-open: The shell requires two oppositely oriented uses of every edge.");
+        var pinches = CountPinchedVertices(topology.Model);
+        if ((pinches > 0) != plan.Pinched)
+            return Fail(plan.Pinched ? "boundary-compose-pinch-absent: The selected region has no pinched vertex."
+                : "boundary-compose-pinch-unsupported: The boundary has a vertex with disconnected face fans.");
         var pcurves = BrepPcurveRecovery.Populate(topology.Model, geometry, bindings);
         if (!pcurves.IsSuccess)
             return Fail(string.Join("; ", pcurves.Diagnostics.Select(item => item.Code + ": " + item.Message)));
@@ -316,6 +320,37 @@ internal static class BoundaryComposeMaterializer
             topology.AddLoop(new Loop(id, coedges));
             return id;
         }
+    }
+
+    internal static int CountPinchedVertices(TopologyModel topology)
+    {
+        // Link oriented edge ends, keeping both ends distinct even for a
+        // closed edge. A manifold vertex has one connected cycle of corners.
+        var links = new Dictionary<VertexId, Dictionary<(EdgeId Edge, bool End), List<(EdgeId, bool)>>>();
+        foreach (var use in topology.Coedges)
+        {
+            var edge = topology.GetEdge(use.EdgeId);
+            var vertex = use.IsReversed ? edge.EndVertexId : edge.StartVertexId;
+            var prior = topology.GetCoedge(use.PrevCoedgeId);
+            var from = (prior.EdgeId, !prior.IsReversed);
+            var to = (use.EdgeId, use.IsReversed);
+            if (!links.TryGetValue(vertex, out var fan)) links.Add(vertex, fan = []);
+            if (!fan.TryGetValue(from, out var atFrom)) fan.Add(from, atFrom = []);
+            if (!fan.TryGetValue(to, out var atTo)) fan.Add(to, atTo = []);
+            atFrom.Add(to);
+            atTo.Add(from);
+        }
+        var pinches = 0;
+        foreach (var fan in links.Values)
+        {
+            var seen = new HashSet<(EdgeId, bool)>();
+            var pending = new Stack<(EdgeId, bool)>();
+            pending.Push(fan.Keys.First());
+            while (pending.TryPop(out var end))
+                if (seen.Add(end)) foreach (var next in fan[end]) pending.Push(next);
+            if (seen.Count != fan.Count) pinches++;
+        }
+        return pinches;
     }
 
     private static KernelResult<(BrepBody, SemanticTopologyCorrespondence)> Fail(string message) =>

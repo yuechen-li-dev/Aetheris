@@ -37,6 +37,19 @@ public sealed class TriangleMeshIntegrityTests
     }
 
     [Fact]
+    public void TwoClosedFansAtOneVertexAreNotWatertight()
+    {
+        var mesh = new TriangleMesh(
+            [new(0, 0, 0), new(1, 0, 0), new(0, 1, 0), new(0, 0, 1), new(-1, 0, 0), new(0, -1, 0), new(0, 0, -1)], [],
+            [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3, 0, 4, 5, 0, 6, 4, 0, 5, 6, 4, 6, 5], new HashSet<(int, int)>(), "test");
+        Assert.False(TriangleMeshValidator.TryValidateClosed(mesh, out var report, out var failure));
+        Assert.True(report.IsConnected);
+        Assert.Equal(0, report.NonManifoldEdgeCount);
+        Assert.Equal(1, report.NonManifoldVertexCount);
+        Assert.Contains("nonmanifoldVertices=1", failure);
+    }
+
+    [Fact]
     public void EntirelyInwardClosedMeshIsNotReportedOutward()
     {
         var mesh = Tetrahedron();

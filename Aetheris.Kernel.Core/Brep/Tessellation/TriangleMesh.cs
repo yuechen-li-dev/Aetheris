@@ -23,6 +23,7 @@ public sealed record TriangleMeshTopologyReport(
     double SignedVolume)
 {
     public int OrientationConflictEdgeCount { get; init; }
+    public int NonManifoldVertexCount { get; init; }
     public bool IsConsistentlyOriented { get; init; }
     public bool HasValidSignedVolume { get; init; }
 }
@@ -54,12 +55,13 @@ public static class TriangleMeshValidator
         var connected = IsConnected(mesh);
         var volume = SignedVolume(mesh);
         var consistent = cracks == 0 && nonmanifold == 0 && conflicts == 0;
-        var validVolume = consistent && connected && duplicate == 0 && zero == 0 && double.IsFinite(volume);
+        var splitFans = consistent && duplicate == 0 && zero == 0 ? CountSplitVertexFans(mesh) : 0;
+        var validVolume = consistent && splitFans == 0 && connected && duplicate == 0 && zero == 0 && double.IsFinite(volume);
         var outward = validVolume && volume > 0d;
         report = new TriangleMeshTopologyReport(outward, connected, outward, cracks, nonmanifold, duplicate, zero,
             mesh.TriangleIndices.Count / 3, mesh.Positions.Count, volume)
-        { OrientationConflictEdgeCount = conflicts, IsConsistentlyOriented = consistent, HasValidSignedVolume = validVolume };
-        failure = report.IsWatertight ? null : $"Triangle mesh topology failed: cracks={cracks}, nonmanifold={nonmanifold}, orientationConflicts={conflicts}, duplicates={duplicate}, zeroArea={zero}, connected={connected}, signedVolumeValid={validVolume}, signedVolume={volume:R}.";
+        { OrientationConflictEdgeCount = conflicts, NonManifoldVertexCount = splitFans, IsConsistentlyOriented = consistent, HasValidSignedVolume = validVolume };
+        failure = report.IsWatertight ? null : $"Triangle mesh topology failed: cracks={cracks}, nonmanifold={nonmanifold}, nonmanifoldVertices={splitFans}, orientationConflicts={conflicts}, duplicates={duplicate}, zeroArea={zero}, connected={connected}, signedVolumeValid={validVolume}, signedVolume={volume:R}.";
         return report.IsWatertight;
 
         void AddEdge(int x, int y)
@@ -71,6 +73,36 @@ public static class TriangleMeshValidator
     }
 
     private static TriangleMeshTopologyReport Empty(TriangleMesh mesh) => new(false, false, false, 0, 0, 0, 0, mesh.TriangleIndices.Count / 3, mesh.Positions.Count, 0d);
+
+    private static int CountSplitVertexFans(TriangleMesh mesh)
+    {
+        // At an edge-closed, consistently oriented vertex, the incident
+        // triangle corners must form one cycle.
+        var links = new List<(int From, int To)>?[mesh.Positions.Count];
+        for (var i = 0; i < mesh.TriangleIndices.Count; i += 3)
+        {
+            var a = mesh.TriangleIndices[i]; var b = mesh.TriangleIndices[i + 1]; var c = mesh.TriangleIndices[i + 2];
+            (links[a] ??= []).Add((b, c));
+            (links[b] ??= []).Add((c, a));
+            (links[c] ??= []).Add((a, b));
+        }
+        var count = 0;
+        foreach (var fan in links)
+        {
+            if (fan is null || fan.Count < 6) continue;
+            var successors = fan.ToDictionary(corner => corner.From, corner => corner.To);
+            var start = fan[0].From;
+            var next = successors[start];
+            var visited = 1;
+            while (next != start && visited < fan.Count)
+            {
+                next = successors[next];
+                visited++;
+            }
+            if (visited != fan.Count) count++;
+        }
+        return count;
+    }
 
     private static bool IsConnected(TriangleMesh mesh)
     {

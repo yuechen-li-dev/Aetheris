@@ -76,6 +76,7 @@ public sealed record HousingConstruction(
 [JsonDerivedType(typeof(EngineeringSourceConstruction), "EngineeringSource")]
 [JsonDerivedType(typeof(SemicircularBlendConstruction), "SemicircularBlend")]
 [JsonDerivedType(typeof(BoxEdgeBlendConstruction), "BoxEdgeBlend")]
+[JsonDerivedType(typeof(PatchStockConstruction), "PatchStock")]
 public interface IBaseConstruction
 {
     string BaseId { get; }
@@ -108,6 +109,14 @@ public sealed record BoxEdgeBlendConstruction(string BaseId, string BlendName, d
 {
     public string BaseKind => "BoxEdgeBlend";
 }
+
+public sealed record PatchStockConstruction(string BaseId, double Floor, IReadOnlyList<IReadOnlyList<Point3D>> ControlPoints,
+    PatchStockFillet? Fillet = null, int SchemaVersion = 1) : IBaseConstruction
+{
+    public string BaseKind => "PatchStock";
+}
+
+public sealed record PatchStockFillet(string Name, double Radius);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$operationKind")]
 [JsonDerivedType(typeof(OffsetRegionOperation), "OffsetRegion")]

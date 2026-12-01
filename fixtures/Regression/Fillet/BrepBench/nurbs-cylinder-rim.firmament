@@ -1,0 +1,8 @@
+// Aetheris represents cylinders and cones exclusively as exact analytic surfaces.
+Model NurbsCylinderRim {
+  units: mm
+  Cylinder Body { radius: 5mm; height: 10mm }
+  Modify Body {
+    EdgeFinish<Fillet> Rim { face: +Z; target: Boundary; radius: 1mm }
+  }
+}

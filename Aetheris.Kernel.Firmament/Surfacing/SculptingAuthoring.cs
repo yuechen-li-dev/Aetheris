@@ -83,6 +83,35 @@ public static partial class SculptingAuthoring
             var errorsBefore = diagnostics.Count;
             var engineeringInput = ScalarText(block, "Input");
             var blends = block.Children("Blend");
+            var stocks = block.Children("UnderPatch");
+            if (stocks.Count > 0)
+            {
+                if (engineeringInput is not null || blends.Count > 0 || stocks is not [var stock])
+                {
+                    diagnostics.Add(new("sculpt-patch-stock-invalid", "Declare one UnderPatch as the body base.", block.Name));
+                    continue;
+                }
+                var floor = Length(stock.Body, "Floor", diagnostics);
+                var rows = ControlRows(stock.Body, diagnostics);
+                PatchStockFillet? fillet = null;
+                var rounds = stock.Body.Children("Blend");
+                if (rounds.Count > 0)
+                {
+                    if (rounds is not [var round] || ScalarText(round.Body, "Side") != "South")
+                    {
+                        diagnostics.Add(new("sculpt-patch-stock-invalid", "UnderPatch supports one Blend on the South side.", block.Name));
+                        continue;
+                    }
+                    var radius = Length(round.Body, "Radius", diagnostics);
+                    if (radius is not { } value) continue;
+                    fillet = new(round.Name, value);
+                }
+                if (floor is null || rows is null || diagnostics.Count != errorsBefore) continue;
+                var realized = PatchStockMaterializer.Realize(new(block.Name, floor.Value, rows, fillet));
+                if (realized.OutputState is null) diagnostics.AddRange(realized.Diagnostics);
+                else if (!states.TryAdd(block.Name, realized.OutputState)) diagnostics.Add(new("sculpt-state-duplicate", $"BodyState '{block.Name}' is declared more than once.", block.Name));
+                continue;
+            }
             if (blends.Count > 0)
             {
                 if (engineeringInput is not null || blends is not [var blend])

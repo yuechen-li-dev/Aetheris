@@ -1,0 +1,14 @@
+Model BezierDomeOneEdge {
+  units: mm
+  BodyState Dome {
+    UnderPatch {
+      floor: 0mm
+      controlRow: [[0mm, 0mm, 4mm], [0mm, 6.666666666666667mm, 6mm], [0mm, 13.333333333333334mm, 7mm], [0mm, 20mm, 5mm]]
+      controlRow: [[6.666666666666667mm, 0mm, 6mm], [6.666666666666667mm, 6.666666666666667mm, 14mm], [6.666666666666667mm, 13.333333333333334mm, 12mm], [6.666666666666667mm, 20mm, 7mm]]
+      controlRow: [[13.333333333333334mm, 0mm, 5mm], [13.333333333333334mm, 6.666666666666667mm, 13mm], [13.333333333333334mm, 13.333333333333334mm, 16mm], [13.333333333333334mm, 20mm, 8mm]]
+      controlRow: [[20mm, 0mm, 3mm], [20mm, 6.666666666666667mm, 6mm], [20mm, 13.333333333333334mm, 8mm], [20mm, 20mm, 6mm]]
+      Blend Rim { side: South; radius: 1mm }
+    }
+  }
+  output: Dome
+}

@@ -53,7 +53,10 @@ public static class ConstructionStateReplayer
             case BoxEdgeBlendConstruction blend when blend.SchemaVersion == 1:
                 created = RuledBlendConstruction.Realize(blend);
                 break;
-            case SemicircularBlendConstruction or BoxEdgeBlendConstruction:
+            case PatchStockConstruction stock when stock.SchemaVersion == 1:
+                created = PatchStockMaterializer.Realize(stock);
+                break;
+            case SemicircularBlendConstruction or BoxEdgeBlendConstruction or PatchStockConstruction:
                 return Failure(null, null, null, [], "bodystate-base-version-unsupported",
                     $"BaseConstruction '{constructionState.Base.BaseId}' payload version {constructionState.Base.SchemaVersion} is unsupported.");
             default:

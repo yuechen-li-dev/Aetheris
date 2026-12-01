@@ -14,6 +14,24 @@ Sculpting supports bounded mathematical shaping and locality-preserving region m
 
 Sculpting is a lower-authority escape hatch for geometry that an engineering feature such as `Boss`, `Pocket`, `Hole`, `Sweep`, `Fillet`, or `Chamfer` cannot express. Prefer those features whenever they carry the intended engineering meaning.
 
+## Stock under a Bézier patch
+
+`BodyState` can build a solid with a bicubic Bézier roof, four vertical walls,
+and a planar floor. The walls end on the roof's four UV boundary curves. See
+the [Bézier dome model](../../../fixtures/Regression/Sculpting/BrepBench/bezier-dome.firmament).
+
+In `UnderPatch`, `floor` gives the floor's Z coordinate. Four `controlRow`
+entries give four XYZ points each. Rows advance along X and points within a
+row advance along Y on an even rectangular grid. All control heights must
+exceed `floor`.
+
+`Blend <name> { side: South; radius: <length> }` rounds the roof edge on the
+minimum-Y wall. The compiler solves rolling-ball contact, fits the trimmed roof
+and blend as non-rational B-splines, and shares their boundary. See the
+[rounded dome model](../../../fixtures/Regression/Fillet/BrepBench/bezier-dome-one-edge.firmament).
+The blend rejects radii that exceed the stock limits or fail the sampled fit
+and monotonicity checks. `UnderPatch` admits one blend on the south edge.
+
 ## Ruled semicircular blend
 
 A `BodyState` can construct a semicircular solid with a ruled top rim. In its
@@ -58,7 +76,7 @@ Base -> CrownHigh
 
 Both variants can share `Base`; neither mutates it or the other. State IDs are deterministic hashes of the predecessor and canonical operation contract. Ordinary authoring always references the current predecessor, not topology from an arbitrary historical state.
 
-`BodyState` is reconstructed from a versioned typed `ConstructionState`. Its authority is a `BaseConstruction` plus an ordered list of semantic operations such as `OffsetRegion`, `ReplaceRegion`, `BlendBoundary`, `HoleFeature`, `AddSectionChain`, and `RemoveSectionChain`. Base recipes cover a `Housing`, an `EngineeringSource` retaining its engineering source, source file and selected body, or an authored ruled blend. Each retained operation records stable identity, payload version, authored inputs, predecessor/output relationship, reads, `MayModify`, authorized envelope, preservation contracts, `GeometricDelta`, and validation evidence. The BRep, retained STEP and effective housing recipe are realized evidence, not design-history authority.
+`BodyState` is reconstructed from a versioned typed `ConstructionState`. Its authority is a `BaseConstruction` plus an ordered list of semantic operations such as `OffsetRegion`, `ReplaceRegion`, `BlendBoundary`, `HoleFeature`, `AddSectionChain`, and `RemoveSectionChain`. Base recipes cover a `Housing`, an `EngineeringSource` retaining its engineering source, source file and selected body, an authored ruled blend, or stock built with `UnderPatch`. Each retained operation records stable identity, payload version, authored inputs, predecessor/output relationship, reads, `MayModify`, authorized envelope, preservation contracts, `GeometricDelta`, and validation evidence. The BRep, retained STEP and effective housing recipe are realized evidence, not design-history authority.
 
 Rebuild means realizing the base and replaying operations in order. Each operation validates against its newly realized predecessor. If operation N fails, no State N is returned and State N-1 remains authoritative with `bodystate-operation-replay-failed` evidence. Serialization uses the explicit `aetheris.surfacing.construction-state` schema; typed BSpline patch data round-trips along with housing, source and SectionChain recipes. Opaque delegates and generic Boolean history are not admitted. Patch fingerprints include the effective support/control net; SectionChain fingerprints include frames, knots, seam and correspondence, so equal names and control counts do not imply equal states.
 

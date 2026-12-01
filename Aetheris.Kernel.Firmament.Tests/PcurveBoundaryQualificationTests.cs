@@ -20,12 +20,11 @@ public sealed class PcurveBoundaryQualificationTests
         var imported = Step242Importer.ImportBody(built.Value.StepText);
         Assert.True(imported.IsSuccess, string.Join("; ", imported.Diagnostics));
         var body = imported.Value;
-        var certified = body.Bindings.PcurveBindings.Where(p => p.Qualification?.RecoveryMethod == "BezierBoundaryControlHull").ToArray();
-        Assert.True(certified.Length > 100);
-        Assert.All(certified, p => {
-            Assert.Equal(0, p.Qualification!.LiftSamples);
-            Assert.InRange(p.Qualification.MaximumLiftDeviationMillimetres, 0d, p.Qualification.QualificationToleranceMillimetres);
-        });
+        // The tube's trims come with the file: four iso-lines on each of its four spline faces, read from their
+        // PCURVEs rather than recovered by projection. The dense check below holds them to the surface.
+        var fromFile = body.Bindings.PcurveBindings.Where(p => p.SourceStepPcurveEntityId is not null).ToArray();
+        Assert.Equal(16, fromFile.Length);
+        Assert.All(fromFile, p => Assert.Equal(PcurveGeometryKind.Line, p.Pcurve.Kind));
         // An independent grid, unrelated to the old 8193-point guard, verifies
         // the actual recovered trims and complete UV-loop closure.
         var evidence = BrepPcurveValidator.Validate(body, 1e-5, requireEveryCoedge: true, samples: 4099);

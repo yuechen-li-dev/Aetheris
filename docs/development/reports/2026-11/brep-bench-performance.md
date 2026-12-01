@@ -104,3 +104,63 @@ The board's 379× is almost all .NET cold start in a process-per-case harness; a
 identical output. The real algorithmic gap is about 6× on typical cases and larger on swept bodies. Its cause is
 recomputation the Rust kernels avoid: projection for PCURVEs, tessellation for orientation, and high-degree
 evaluation.
+
+## Follow-up: the helix tube and PCURVEs on spline faces
+
+### The helix tube
+
+A wire along a single helix was 8 spans per turn × 4 quadrants of degree-8 Bézier patches. For 3 turns that was 96
+faces and 196 edges with 9×9 nets, and its STEP carried no PCURVEs. It is now its normal section carried by the
+helix's screw motion, S(u, v) = M(u)(C(v)):
+
+- **Along the wire (u):** a C1 cubic spline (interior knots doubled) of the screw's affine maps. At every knot it is
+  the exact screw. Within a span the rotation uses the best cubic for a circular arc (handles of 4/3·tan(h/4) of the
+  span's turn h), and the rise the same blend. Measured on the bench's coil (R 10, r 1, pitch 5), distance to the
+  true tube:
+
+  | spans per turn | exact-derivative handles | best-arc handles |
+  | --- | --- | --- |
+  | 8 | 1.1e-2 mm | 5.2e-5 mm |
+  | 12 | 2.1e-3 mm | 5.1e-6 mm |
+  | 16 | 6.8e-4 mm | 1.1e-6 mm |
+
+- **Round it (v):** a polynomial quarter circle per face, of degree 8, matched to the circle's derivatives at the
+  quarter points and through its midpoint (1.7e-8 of the wire's radius). The section cannot be the exact rational
+  circle: the importer reduces any rational surface to a polynomial one (0.01 mm here), by design.
+- **Each face is one surface over the whole coil:** 4 faces and 2 planar caps, 12 edges.
+- **Span count:** the spans per turn are the fewest of 4, 6, 8, 12, 16, 24, 32, 48, 64 that keep the tube within the
+  coil's tolerance and within 1.5e-7 of R + r. One span is measured; a screw carries it onto the others.
+- **Traces:** each face carries its four trims as exact iso-line PCURVEs.
+
+**The balance, measured.** brep-bench grades a written STEP's volume and area to 1e-6, measured by its own exact
+measurer (harness/mass). On helical-pipe, relative volume error:
+
+| section | 12 spans/turn | 16 | 24 | 32 |
+| --- | --- | --- | --- | --- |
+| degree 6 | −2.4e-6 | −2.4e-6 | −2.4e-6 | −2.4e-6 |
+| degree 8 | +3.7e-7 | +5.3e-8 | −1.0e-8 | −1.5e-8 |
+
+Degree 6 sits inside the circle on average and fails at any span count (a first version shipped it and the bench
+graded both helices wrong). Degree 8 at 16 spans per turn gives:
+
+- helical-pipe: volume +5.3e-8, area +4.3e-8;
+- helical-pipe-forty-turns: volume +5.3e-8, area +4.3e-8.
+
+That is about 19× inside the grade. The surface target 1.5e-7·(R + r) selects it.
+
+Faces 98 → 6.
+
+### PCURVEs on B-spline faces
+
+The authored-export elision counted an iso-line trace on a B-spline face as derivable and dropped it. A reader
+projects for such a trace, which was 57% of the helix's re-import. A trace on a B-spline face is now never counted
+derivable:
+
+- an all-analytic body still writes no PCURVEs;
+- a body with spline traces writes all its traces, analytic ones included.
+
+A per-trace rule (write only the spline traces) was tried and dropped. The importer grades a body with some traces
+written and others recovered as Degraded, and the ctc01 hole-revision golden caught it.
+
+With the traces written, PCURVE recovery on the helix's re-import fell from 24% to 2%. What remains is the
+orientation step's tessellation (about 46%), the next item.

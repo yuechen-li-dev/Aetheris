@@ -37,7 +37,10 @@ public sealed class SheetMetalM11Tests
         Assert.Contains("WallBend.StartTermination",paths);
         Assert.Contains("WallBend.EndTermination.Finish",paths);
         Assert.Equal(SheetMetalDfmStatus.Pass,SheetMetalDfm.Evaluate(result.Part,result.FlatPattern).Overall);
-        var formedStep=Step242Exporter.ExportBody(result.Part.FormedBody!);Assert.True(formedStep.IsSuccess);Assert.True(Step242Importer.ImportBody(formedStep.Value).IsSuccess);
+        var formedStep=Step242Exporter.ExportBody(result.Part.FormedBody!);Assert.True(formedStep.IsSuccess);
+        var imported = Step242Importer.ImportBody(formedStep.Value);
+        Assert.True(imported.IsSuccess, string.Join('\n', imported.Diagnostics));
+        Assert.Equal(1, Assert.Single(imported.Value.ImportQualification!.Shells).ConnectedComponents);
         var flatBody=SheetMetalManufacturingArtifacts.BuildFlatBody(result.Part,result.FlatPattern);Assert.True(flatBody.IsSuccess,string.Join('\n',flatBody.Diagnostics.Select(x=>x.Message)));
         var flatStep=Step242Exporter.ExportBody(flatBody.Body!);Assert.True(flatStep.IsSuccess);Assert.True(Step242Importer.ImportBody(flatStep.Value).IsSuccess);
     }

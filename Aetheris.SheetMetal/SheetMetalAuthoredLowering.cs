@@ -322,7 +322,8 @@ internal static class AuthoredSheetMetalLowering
     }
     private sealed record Patch(string Id, SheetRegionKind Kind, IReadOnlyList<Point3D> Positive, IReadOnlyList<Point3D> Negative,
         SurfaceGeometry PositiveSurface, SurfaceGeometry NegativeSurface, Point3D? CylinderCenter = null, Vector3D? CylinderAxis = null,
-        SheetPlaneReference? Plane = null,PlanarContour2? ExactContour = null);
+        SheetPlaneReference? Plane = null,PlanarContour2? ExactContour = null,
+        string? BendParentId = null, string? BendChildId = null);
 
     public static AuthoredSheetLoweringResult Lower(SheetMetalConstructionSpec spec, string sourcePath)
     {
@@ -572,7 +573,8 @@ internal static class AuthoredSheetMetalLowering
                 var startTerminationIr=Termination(startTermination,SheetBendEnd.Start,bendEdge.A);var endTerminationIr=Termination(endTermination,SheetBendEnd.End,bendEdge.B);
                 bends.Add(new(bendId, center, axis, angle, flange.InsideRadius, t, flange.Direction, stableRegions[flange.ParentRegion], flangeId, SheetNeutralAxisPolicy.KFactorPolicy(spec.KFactor), source,
                     [new(SheetEvidenceKind.Authored, "bend-intent", "Axis, angle, inside radius, direction, and adjacency derive from the high-level flange declaration.")],startTerminationIr,endTerminationIr));
-                patches.Add(BendPatch(bendRegionId, bendEdge, parentNormal, flange, t));
+                patches.Add(BendPatch(bendRegionId, bendEdge, parentNormal, flange, t) with
+                { BendParentId = stableRegions[flange.ParentRegion], BendChildId = flangeId });
                 correspondence.Add(new(flange.Name, "Region", flangeId, $"flat-{flangeId}"));
                 correspondence.Add(new(bendId, "Bend", bendRegionId, $"flat-{bendId}"));
                 foreach(var termination in new[]{startTerminationIr,endTerminationIr}.OfType<SheetBendTerminationIr>())
@@ -786,6 +788,7 @@ internal static class AuthoredSheetMetalLowering
     private static class AuthoredSheetBrepEmitter
     {
         private readonly record struct Use(EdgeId Edge,bool Reverse);
+        private readonly record struct SkinEdge(int Index, Point3D PA, Point3D PB, Point3D NA, Point3D NB);
         private sealed record EdgeGeometry(CurveGeometry Curve,ParameterInterval Interval);
         private sealed record CutBoundary(SheetFeatureIr Feature,SheetPlaneReference Plane,IReadOnlyList<Point3D> Positive,IReadOnlyList<Point3D> Negative,IReadOnlyList<EdgeId> PositiveEdges,IReadOnlyList<EdgeId> NegativeEdges,bool Circle);
         private readonly record struct Key(long X,long Y,long Z){public static Key Of(Point3D p)=>new(Q(p.X),Q(p.Y),Q(p.Z));private static long Q(double v)=>(long)Math.Round(v*1e8);}
@@ -797,6 +800,7 @@ internal static class AuthoredSheetMetalLowering
             var vertices=new Dictionary<Key,VertexId>();var edges=new Dictionary<EdgeKey,EdgeId>();var edgeGeometry=new Dictionary<EdgeId,EdgeGeometry>();var useCount=new Dictionary<EdgeId,int>();var faces=new List<FaceId>();
             var boundaryCandidates=new List<(EdgeId Positive,EdgeId Negative,Point3D PA,Point3D PB,Point3D NA,Point3D NB,bool ProfileArc,Vector3D Outward)>();
             var cutsByRegion=new Dictionary<string,List<CutBoundary>>(StringComparer.Ordinal);
+            var tangentSplits = PlanBendTangentSplits(patches);
             VertexId Vertex(Point3D p){var key=Key.Of(p);if(vertices.TryGetValue(key,out var id))return id;id=b.AddVertex();vertices[key]=id;points[id]=p;return id;}
             EdgeId Edge(Point3D a,Point3D q,EdgeGeometry? geometry=null){var key=EdgeKey.Of(a,q);if(edges.TryGetValue(key,out var id))return id;id=b.AddEdge(Vertex(a),Vertex(q));edges[key]=id;edgeGeometry[id]=geometry??Line(a,q);return id;}
             Use DirectedEdge(Point3D a,Point3D q,EdgeGeometry? geometry=null){var id=Edge(a,q,geometry);useCount[id]=useCount.GetValueOrDefault(id)+1;var topology=b.Model.GetEdge(id);return new(id,topology.StartVertexId==Vertex(a));}
@@ -806,12 +810,20 @@ internal static class AuthoredSheetMetalLowering
             BuildCutBoundaries();
             foreach(var patch in patches)
             {
-                AddSkin(patch,true,patch.Positive,patch.PositiveSurface);AddSkin(patch,false,patch.Negative.Reverse().ToArray(),patch.NegativeSurface);
-                var count=patch.Positive.Count;for(var i=0;i<count;i++)
+                var spans = BoundarySpans(patch).ToArray();
+                AddSkin(patch, true, spans, patch.PositiveSurface);
+                var closing = patch.Negative.Count - 1;
+                AddSkin(patch, false, spans.Where(span => span.Index != closing).Reverse()
+                    .Concat(spans.Where(span => span.Index == closing).Reverse()), patch.NegativeSurface);
+                foreach (var span in spans)
                 {
-                    var j=(i+1)%count;var pg=CurveFor(patch,true,i,patch.Positive[i],patch.Positive[j]);var ng=CurveFor(patch,false,i,patch.Negative[i],patch.Negative[j]);
-                    var pe=Edge(patch.Positive[i],patch.Positive[j],pg);var ne=Edge(patch.Negative[i],patch.Negative[j],ng);
-                    boundaryCandidates.Add((pe,ne,patch.Positive[i],patch.Positive[j],patch.Negative[i],patch.Negative[j],patch.Kind==SheetRegionKind.Planar&&pg.Curve.Kind==CurveGeometryKind.Circle3,WallOutward(patch.Positive,patch.Negative,i)));
+                    var pg = CurveFor(patch, true, span.Index, span.PA, span.PB);
+                    var ng = CurveFor(patch, false, span.Index, span.NA, span.NB);
+                    var pe = Edge(span.PA, span.PB, pg);
+                    var ne = Edge(span.NA, span.NB, ng);
+                    boundaryCandidates.Add((pe, ne, span.PA, span.PB, span.NA, span.NB,
+                        patch.Kind == SheetRegionKind.Planar && pg.Curve.Kind == CurveGeometryKind.Circle3,
+                        WallOutward(patch.Positive, patch.Negative, span.Index)));
                 }
             }
             foreach(var candidate in boundaryCandidates)
@@ -825,14 +837,43 @@ internal static class AuthoredSheetMetalLowering
                 else{var u=candidate.PB-candidate.PA;var v=candidate.NA-candidate.PA;var normal=Unit(u.Cross(v));var wall=SurfaceGeometry.FromPlane(new PlaneSurface(candidate.PA,Direction3D.Create(normal),Direction3D.Create(Unit(u))));Face([loop],wall,Aligned(wall,Mid(candidate.PA,candidate.PB),candidate.Outward));}
             }
             AddCutWalls();
+            if (!HasConnectedFaces(b.Model, faces))
+                return KernelResult<BrepBody>.Failure([new(Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,
+                    Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error,
+                    "The formed sheet has disconnected faces. Check the shared tangent span at each bend.", "sheetmetal-formed-disconnected")]);
             foreach(var (edge,geometry) in edgeGeometry.OrderBy(x=>x.Key.Value)){var cid=new CurveGeometryId(g.Curves.Count()+1);g.AddCurve(cid,geometry.Curve);bindings.AddEdgeBinding(new(edge,cid,geometry.Interval));}
             var shell=b.AddShell(faces);b.AddBody([shell]);var body=new BrepBody(b.Model,g,bindings,points);var validation=BrepExportPreflight.Validate(body);
             if(!validation.IsValid)return KernelResult<BrepBody>.Failure(validation.Diagnostics.Where(x=>x.Severity==BrepExportPreflightSeverity.Error).Select(x=>new Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic(Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error,$"{x.Code}: {x.Message}",x.Context)).ToArray());
             return KernelResult<BrepBody>.Success(body);
 
-            void AddSkin(Patch patch,bool positive,IReadOnlyList<Point3D> loop,SurfaceGeometry surface)
+            IEnumerable<SkinEdge> BoundarySpans(Patch patch)
             {
-                var uses=new List<Use>();for(var i=0;i<loop.Count;i++){var j=(i+1)%loop.Count;var originalIndex=positive?i:(patch.Negative.Count-2-i+patch.Negative.Count)%patch.Negative.Count;uses.Add(DirectedEdge(loop[i],loop[j],CurveFor(patch,positive,originalIndex,loop[i],loop[j])));}
+                for (var i = 0; i < patch.Positive.Count; i++)
+                {
+                    var edge = BoundaryEdge(patch, i);
+                    if (!tangentSplits.TryGetValue((patch.Id, i), out var splits))
+                    {
+                        yield return edge;
+                        continue;
+                    }
+                    var (pa, na) = (edge.PA, edge.NA);
+                    foreach (var split in splits.OrderBy(s => s.Parameter))
+                    {
+                        if (Same(pa, split.Positive)) continue;
+                        yield return new(i, pa, split.Positive, na, split.Negative);
+                        (pa, na) = (split.Positive, split.Negative);
+                    }
+                    yield return new(i, pa, edge.PB, na, edge.NB);
+                }
+            }
+
+            void AddSkin(Patch patch,bool positive,IEnumerable<SkinEdge> spans,SurfaceGeometry surface)
+            {
+                var uses = spans.Select(span =>
+                {
+                    var (start, end) = positive ? (span.PA, span.PB) : (span.NB, span.NA);
+                    return DirectedEdge(start, end, CurveFor(patch, positive, span.Index, start, end));
+                }).ToArray();
                 var loops=new List<IReadOnlyList<Use>>{uses};
                 if(cutsByRegion.TryGetValue(patch.Id,out var patchCuts))foreach(var cut in patchCuts)
                 {
@@ -934,6 +975,87 @@ internal static class AuthoredSheetMetalLowering
             }
             EdgeGeometry Line(Point3D a,Point3D q){var d=q-a;return new(CurveGeometry.FromLine(new Line3Curve(a,Direction3D.Create(d))),new(0,d.Length));}
             Point3D ProjectToAxis(Point3D p,Point3D origin,Vector3D axis)=>origin+axis*((p-origin).Dot(axis));
+        }
+
+        private readonly record struct TangentSplit(double Parameter, Point3D Positive, Point3D Negative);
+
+        private static bool HasConnectedFaces(TopologyModel topology, IReadOnlyList<FaceId> faces)
+        {
+            var neighbors = faces.ToDictionary(face => face, _ => new List<FaceId>());
+            var firstUse = new Dictionary<EdgeId, FaceId>();
+            foreach (var face in faces)
+                foreach (var loop in topology.GetFace(face).LoopIds)
+                    foreach (var coedge in topology.GetLoop(loop).CoedgeIds)
+                    {
+                        var edge = topology.GetCoedge(coedge).EdgeId;
+                        if (firstUse.TryAdd(edge, face) || firstUse[edge] == face) continue;
+                        var other = firstUse[edge];
+                        neighbors[face].Add(other);
+                        neighbors[other].Add(face);
+                    }
+            if (faces.Count == 0) return false;
+            var seen = new HashSet<FaceId> { faces[0] };
+            var pending = new Queue<FaceId>();
+            pending.Enqueue(faces[0]);
+            while (pending.TryDequeue(out var face))
+                foreach (var other in neighbors[face])
+                    if (seen.Add(other)) pending.Enqueue(other);
+            return seen.Count == faces.Count;
+        }
+
+        private static SkinEdge BoundaryEdge(Patch patch, int index)
+        {
+            var next = (index + 1) % patch.Positive.Count;
+            return new(index, patch.Positive[index], patch.Positive[next], patch.Negative[index], patch.Negative[next]);
+        }
+
+        // Plan common axial spans on both sheet skins before assigning edge IDs.
+        // Bend setbacks and flange corner edits may end at different stations.
+        // Only their overlapping tangent interval is shared. The rest is free edge.
+        private static Dictionary<(string, int), List<TangentSplit>> PlanBendTangentSplits(IReadOnlyList<Patch> patches)
+        {
+            const double tolerance = 1e-8;
+            var byId = patches.ToDictionary(patch => patch.Id, StringComparer.Ordinal);
+            var splits = new Dictionary<(string, int), List<TangentSplit>>();
+            foreach (var bend in patches.Where(patch => patch.Kind == SheetRegionKind.CylindricalBend))
+            {
+                Match(bend, 0, byId[bend.BendParentId!]);
+                Match(bend, 2, byId[bend.BendChildId!]);
+            }
+            return splits;
+
+            void Match(Patch bend, int index, Patch planar)
+            {
+                var tangent = BoundaryEdge(bend, index);
+                var axis = Unit(tangent.PB - tangent.PA);
+                var length = (tangent.PB - tangent.PA).Length;
+                for (var i = 0; i < planar.Positive.Count; i++)
+                {
+                    var contour = planar.ExactContour?.OuterLoop.Segments;
+                    if (contour is not null && i < contour.Count && contour[i].Geometry is LineArcCircularArc2D) continue;
+                    var edge = BoundaryEdge(planar, i);
+                    var u = (edge.PA - tangent.PA).Dot(axis);
+                    var v = (edge.PB - tangent.PA).Dot(axis);
+                    if (Math.Min(length, Math.Max(u, v)) - Math.Max(0d, Math.Min(u, v)) <= tolerance ||
+                        !Same(edge.PA, tangent.PA + axis * u) || !Same(edge.PB, tangent.PA + axis * v) ||
+                        !Same(edge.NA, tangent.NA + axis * u) || !Same(edge.NB, tangent.NA + axis * v)) continue;
+
+                    Insert(bend.Id, index, u, length, edge.PA, edge.NA);
+                    Insert(bend.Id, index, v, length, edge.PB, edge.NB);
+                    var direction = Math.Sign(v - u);
+                    var planarLength = Math.Abs(v - u);
+                    Insert(planar.Id, i, -u * direction, planarLength, tangent.PA, tangent.NA);
+                    Insert(planar.Id, i, (length - u) * direction, planarLength, tangent.PB, tangent.NB);
+                }
+            }
+
+            void Insert(string id, int index, double station, double length, Point3D positive, Point3D negative)
+            {
+                if (station <= tolerance || station >= length - tolerance) return;
+                var key = (id, index);
+                if (!splits.TryGetValue(key, out var values)) splits.Add(key, values = []);
+                if (!values.Any(value => Same(value.Positive, positive))) values.Add(new(station / length, positive, negative));
+            }
         }
     }
 }

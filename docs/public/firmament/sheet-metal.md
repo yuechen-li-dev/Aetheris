@@ -157,6 +157,10 @@ Named regions, attachment paths, ProfileDelta programs and formed/flat identity
 remain useful sheet-metal concepts; ordinary Profile boundaries and edits now
 feed them through the shared boundary authority.
 
+Bend end setbacks trim the bend strip independently of the adjacent planar
+outlines. The formed sheet shares the overlap at each tangent edge and caps
+any remaining free span. A disconnected formed sheet is rejected.
+
 ### Compatibility
 
 Existing `Base: Rectangle(w, d)` and named

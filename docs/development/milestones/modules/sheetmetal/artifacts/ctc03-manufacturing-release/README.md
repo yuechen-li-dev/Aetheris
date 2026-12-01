@@ -2,7 +2,11 @@
 
 ## Release decision
 
-This directory is the manufacturing-authoritative successor to the M8 reconstruction in `../m8/ctc03-final.firmament`. The primary shop exchange artifact is `ctc03-manufacturing-ap242.step`; `ctc03-manufacturing.firmament` remains the source of design and manufacturing intent. The flat STEP and SVG are derived fabrication/review artifacts, not competing product definitions.
+This directory is the manufacturing-authoritative successor to the M8 reconstruction in `../m8/ctc03-final.firmament`. The Firmament source is the authority for the formed part and flat blank. The checked-in AP242 file is the original release snapshot and predates the bend connectivity fix. Build the current source for a connected formed solid with semantic PMI.
+
+```powershell
+aetheris build docs/development/milestones/modules/sheetmetal/artifacts/ctc03-manufacturing-release/ctc03-manufacturing.firmament --out artifacts/local/ctc03-manufacturing-ap242.step
+```
 
 Within the assumed general-purpose CNC laser/punch and press-brake capability, the release is suitable to manufacture and inspect without relying on the NIST source PMI. The recognizable M8 topology is retained: 15 regions, seven bends, 17 cut features, both mounting interfaces, the deck openings/slots, and the partial-span five-hole service interface.
 

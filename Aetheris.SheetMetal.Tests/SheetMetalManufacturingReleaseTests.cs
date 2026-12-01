@@ -49,7 +49,11 @@ public sealed class SheetMetalManufacturingReleaseTests
         var second = Step242Exporter.ExportBody(result.Part.FormedBody!, semanticPmi, options);
         Assert.True(first.IsSuccess, string.Join('\n', first.Diagnostics.Select(diagnostic => diagnostic.Message)));
         Assert.Equal(first.Value, second.Value);
-        Assert.True(Step242Importer.ImportBody(first.Value).IsSuccess);
+        var imported = Step242Importer.ImportBody(first.Value);
+        Assert.True(imported.IsSuccess, string.Join('\n', imported.Diagnostics));
+        var shell = Assert.Single(imported.Value.ImportQualification!.Shells);
+        Assert.Equal(1, shell.ConnectedComponents);
+        Assert.True(shell.Enclosed);
 
         var inspection = Step242SemanticPmiInspector.Inspect(first.Value);
         Assert.True(inspection.Success, string.Join('\n', inspection.Diagnostics));

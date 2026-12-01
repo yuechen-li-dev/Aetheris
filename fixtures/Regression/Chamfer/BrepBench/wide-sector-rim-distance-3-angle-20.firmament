@@ -1,0 +1,16 @@
+Model WideSectorThree20 {
+  units: mm
+  // Contact circles in the finished axial section.
+  Static shoulderZ: Length = 0.7692307692308mm
+  Static shoulderRadius: Length = 1.8461538461539mm
+  Static capZ: Length = 2.8504628249682mm
+  Static capRadius: Length = 4.1079023459029mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Cone Stock { axis: Z; from: 0mm; to: shoulderZ; radius: shoulderRadius }
+    Frustum Transition { axis: Z; from: shoulderZ; to: capZ; bottomRadius: shoulderRadius; topRadius: capRadius }
+    Plane BallJoin { origin: [0mm, 0mm, capZ]; normal: [0, 0, 1] }
+  }
+  Compose Body { region: AnyOf(Layout.Stock, Layout.Transition, Above(Layout.Ball, Layout.BallJoin)) }
+}

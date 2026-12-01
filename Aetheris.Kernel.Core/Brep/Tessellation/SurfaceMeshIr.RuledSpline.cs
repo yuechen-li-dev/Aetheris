@@ -1,0 +1,107 @@
+using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
+using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Topology;
+
+namespace Aetheris.Kernel.Core.Brep.Tessellation;
+
+public static partial class SurfaceMeshIrTessellator
+{
+    private const string RuledSplineChart = "RuledSpline";
+    private readonly record struct RuledRailVertex(int Id, double U, Point3D Position);
+
+    private static SurfacePatch? TryBuildRuledSplinePatch(BrepBody body, FaceId face, bool sameSense,
+        BSplineSurfaceWithKnots surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans)
+    {
+        if (surface.DegreeV != 1 || surface.ControlPoints[0].Count != 2 || surface.UClosed || surface.VClosed
+            || body.GetLoopIds(face) is not [var loop] || body.GetCoedgeIds(loop).Count != 4) return null;
+        var edges = body.GetCoedgeIds(loop).Select(id => plans[body.Topology.GetCoedge(id).EdgeId]).ToArray();
+        var rails = edges.Where(edge => edge.CurveKind == CurveGeometryKind.BSpline3).ToArray();
+        var seams = edges.Where(edge => edge.CurveKind == CurveGeometryKind.Line3).ToArray();
+        if (rails.Length != 2 || seams.Length != 2 || rails.Any(rail => rail.IsClosed) || seams.Any(seam => seam.Samples.Count != 2)) return null;
+
+        RuledRailVertex[]? Rail(SharedEdgeSamplePlan edge, double v)
+        {
+            if (edge.SplineParameters is not { Count: > 1 } parameters || double.Abs(parameters[0] - surface.DomainStartU) > 1e-9
+                || double.Abs(parameters[^1] - surface.DomainEndU) > 1e-9) return null;
+            var rail = new RuledRailVertex[parameters.Count];
+            for (var i = 0; i < rail.Length; i++)
+            {
+                var sample = edge.Samples[i];
+                if ((surface.Evaluate(parameters[i], v) - sample.Position).Length > 1e-7) return null;
+                rail[i] = new(sample.Id, parameters[i], sample.Position);
+            }
+            return rail;
+        }
+
+        var low = Rail(rails[0], surface.DomainStartV);
+        var high = Rail(rails[1], surface.DomainEndV);
+        if (low is null || high is null)
+        {
+            low = Rail(rails[1], surface.DomainStartV);
+            high = Rail(rails[0], surface.DomainEndV);
+        }
+        if (low is null || high is null || !Joins(low[0].Id, high[0].Id) || !Joins(low[^1].Id, high[^1].Id)) return null;
+
+        var cells = new List<SurfaceMeshCell>();
+        var a = 0;
+        var b = 0;
+        while (a < low.Length - 1 || b < high.Length - 1)
+        {
+            var nextLow = a + 1 < low.Length ? low[a + 1].U : double.PositiveInfinity;
+            var nextHigh = b + 1 < high.Length ? high[b + 1].U : double.PositiveInfinity;
+            if (double.Abs(nextLow - nextHigh) <= 1e-12)
+            {
+                cells.Add(new QuadCell(Orient([low[a].Id, low[a + 1].Id, high[b + 1].Id, high[b].Id], sameSense)));
+                a++;
+                b++;
+            }
+            else if (nextLow < nextHigh)
+            {
+                cells.Add(new TriangleCell(Orient([low[a].Id, low[a + 1].Id, high[b].Id], sameSense)));
+                a++;
+            }
+            else
+            {
+                cells.Add(new TriangleCell(Orient([low[a].Id, high[b + 1].Id, high[b].Id], sameSense)));
+                b++;
+            }
+        }
+        var boundary = new Dictionary<Point3D, (double U, double V)>();
+        foreach (var sample in low) if (!boundary.TryAdd(sample.Position, (sample.U, surface.DomainStartV))) return null;
+        foreach (var sample in high) if (!boundary.TryAdd(sample.Position, (sample.U, surface.DomainEndV))) return null;
+        var chart = new RuledSplineEvaluator(surface, boundary);
+        return new(face, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: chart), [loop], cells, sameSense, ChartId: RuledSplineChart);
+
+        bool Joins(int x, int y) => seams.Any(seam => (seam.Samples[0].Id == x && seam.Samples[^1].Id == y)
+            || (seam.Samples[0].Id == y && seam.Samples[^1].Id == x));
+    }
+
+    private sealed record RuledSplineEvaluator(BSplineSurfaceWithKnots Surface, IReadOnlyDictionary<Point3D, (double U, double V)> Boundary)
+        : ISurfaceMeshBoundedPatch
+    {
+        public string StableId => RuledSplineChart;
+        public double MinimumU => Surface.DomainStartU;
+        public double MaximumU => Surface.DomainEndU;
+        public double MinimumV => Surface.DomainStartV;
+        public double MaximumV => Surface.DomainEndV;
+
+        public SurfaceMeshParametricJet Evaluate(double u, double v)
+        {
+            var step = (MaximumU - MinimumU) * 1e-6;
+            var lo = double.Max(MinimumU, u - step);
+            var hi = double.Min(MaximumU, u + step);
+            var du = (Surface.Evaluate(hi, v) - Surface.Evaluate(lo, v)) * (1d / (hi - lo));
+            var dv = (Surface.Evaluate(u, MaximumV) - Surface.Evaluate(u, MinimumV)) * (1d / (MaximumV - MinimumV));
+            return new(Surface.Evaluate(u, v), du, dv);
+        }
+
+        public bool TryProject(Point3D point, out double u, out double v)
+        {
+            if (Boundary.TryGetValue(point, out var uv)) { (u, v) = uv; return true; }
+            var result = BrepPcurveRecovery.ProjectSplinePoint(Surface, point, null, 1e-7);
+            (u, v) = (result.Uv.U, result.Uv.V);
+            return result.Success;
+        }
+    }
+}

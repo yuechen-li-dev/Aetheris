@@ -1,0 +1,14 @@
+Model VariableSemicircularRim {
+    units: mm
+    Path Outline {
+        start: Point2(0mm, -5mm)
+        heading: 0deg
+        Arc Nose { turn: 180deg; radius: 5mm }
+        Close Flat
+    }
+    Profile Section from Outline
+    Struct Body { Extrude Stock { profile: Section; from: 0mm; to: 6mm } }
+    Modify Body {
+        EdgeFinish<Chamfer> Bevel { on: Top; target: Section.Outer.Nose; distance: Linear(1mm, 2mm) }
+    }
+}

@@ -276,7 +276,30 @@ Model CountersunkFastener {
 
 This produces exact cylindrical, conical and planar supports. A chamfer on an exposed terminal Cylinder rim removes equal axial and radial distance, giving a 45° lead-in. Its distance must be smaller than both cylinder radius and height. One chamfer per exposed end is admitted. For a reusable Record/Template and assembly seat, see the [fastener library](../../../../fixtures/Regression/CodeNativeAssembly/fastener-library.firmament).
 
-This bounded stack rejects arbitrary placements, mismatched joining radii, radial shoulders, overlapping or disjoint spans, mixed Profile/primitive operations, internal-rim finishes, Fillet, holes and part PMI on this Compose family. It also rejects typed tolerances that it cannot project. Other Compose families retain their own admitted operations.
+For a finished shape defined by axial spans, put finite `Cylinder`, `Cone`
+and `Frustum` guides in a `Concept Struct` and select them with
+`Compose Body { region: AnyOf(Layout.Shaft, Layout.Tip) }`. A tapered span
+or a spherical cap selects this form. Adjacent spans meet at the same station
+and share a disk of positive radius. Different radii at the join leave an
+annular shoulder. A cone may terminate the stack at an apex. Its guide axis
+runs from its apex toward its base. Close either end with a coaxial spherical
+cap using `Below(Layout.Ball, Layout.Join)` or `Above(Layout.Ball, Layout.Join)`.
+The clipping plane and the adjacent span must share the same rim.
+See the [cylinder and cone](../../../../fixtures/Regression/Chamfer/BrepBench/cylinder-rim-to-point.firmament)
+and [two-cap lens](../../../../fixtures/Regression/Chamfer/BrepBench/lens-rim-two-distances.firmament).
+
+For a seat or through bore, name the `axis` in `Compose` and list the `Face`
+traces in counterclockwise order in the radius–station section. Each face
+names its support with `trace`. On a cylinder, cone, frustum or sphere,
+`from` and `to` give signed stations along the Compose axis. On a plane
+perpendicular to that axis, they give radii. Adjacent traces must meet and the
+section must close without crossings. The axis closes a section whose first and
+last endpoints lie on it. See the [conical seat](../../../../fixtures/Regression/Chamfer/BrepBench/ball-in-conical-seat-distance-2-angle-30.firmament)
+and [bored ball](../../../../fixtures/Regression/Chamfer/BrepBench/bored-ball-rim-two-distances.firmament).
+
+Both forms materialize one axial shell. Stack operands with overlapping station
+intervals or gaps reject. The ordered child-span form shown in the fastener
+example requires matching radii and supports its own terminal cylinder finish.
 
 ## Holes
 
@@ -459,7 +482,6 @@ What you can select depends on the body:
 | --- | --- |
 | An unmodified Box | `face: +X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` with `target: Boundary`: that face's rim |
 | An unmodified Cylinder | `face: +Z` with `target: Boundary`: its top rim |
-| A spherical cap traced in a face-based `Compose` | `face: Base` with `target: Boundary`: the rim of the named disk |
 | An extruded Profile | `target: section.Outer` or `Boundary` with `on: Top` or `on: Bottom`: the whole rim |
 | A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
@@ -478,15 +500,28 @@ The details that trip people up:
 - **Unequal Box top setbacks.** On an untouched Box, `distance` sets the inset
   across the top face and `sideDistance` sets the drop on each side. Omit
   `sideDistance` to use the same setback on both faces.
-- **Spherical cap chamfer.** Select the named disk in `Modify` on the `Compose`.
-  The `distance` is the radial setback across that disk. Supply either
-  `sideDistance` as the straight chord from the original rim to the new contact
-  on the sphere, or `angle` as the bevel's inclination from the disk into the
-  retained cap. The angle must be strictly between 0 and 90 degrees. A setback
-  exactly equal to the disk radius makes the bevel terminate at the center as
-  a cone apex. Larger setbacks reject. See the complete
-  [two-distance](../../../../fixtures/Regression/Chamfer/BrepBench/hemisphere-rim-two-distances.firmament)
-  and [distance-angle](../../../../fixtures/Regression/Chamfer/BrepBench/hemisphere-rim-distance-1-angle-45.firmament) models.
+- **Smooth Profile rim chamfer.** On an undrafted extrusion, select the entire
+  top loop of a [closed ellipse](../../../../fixtures/Regression/Chamfer/BrepBench/elliptic-cylinder-rim.firmament),
+  a [tangent-continuous cubic Bézier outline](../../../../fixtures/Regression/Chamfer/BrepBench/spline-boss-rim.firmament),
+  or an [elliptic hole](../../../../fixtures/Regression/Chamfer/BrepBench/elliptic-hole-rim.firmament)
+  inside a straight-sided convex outer loop. The same distance sets the drop
+  and the planar normal offset, inward on stock and outward around a hole.
+  The bevel and its shared rails use fitted splines.
+- **Variable setbacks.** `distance: Linear(start, end)` tapers a chamfer.
+  On an [untouched Box](../../../../fixtures/Regression/Chamfer/BrepBench/variable-distance-edge.firmament),
+  select `face: +X` and `target: SharedEdgePlusY`. The setback on the +X face
+  changes from bottom to top, and `sideDistance` sets a constant setback on +Y.
+  On an [extruded semicircular Profile](../../../../fixtures/Regression/Chamfer/BrepBench/variable-distance-semicircular-rim.firmament),
+  select the named arc on `Top`. The radial and axial setbacks both vary
+  linearly in angle from the arc's start to its end.
+- **Axial transitions.** Build spherical caps, sectors, seats and flared bores
+  from their finished supports using [coaxial Compose](#coaxial-primitive-compose).
+- **Overhanging post with a through bore.** Compose a Box plate and a coaxially
+  bored Cylinder whose base is flush with the plate and whose footprint crosses
+  only the plate's +X side. In `Modify`, use `face: Bore` and
+  `target: BothBoundaries` to bevel both openings. `distance` sets the radial
+  setback and optional `sideDistance` sets the axial setback at each end.
+  See the [overhanging post model](../../../../fixtures/Regression/Chamfer/BrepBench/hole-through-post-at-plate-edge.firmament).
 - **Cylinder top rim.** A fillet places a circular round between the cap and
   wall. A chamfer places a conical bevel there. The radius or setback must be
   positive, at most the cylinder radius, and smaller than its height. At the

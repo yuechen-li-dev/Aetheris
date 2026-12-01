@@ -1,0 +1,14 @@
+Model BallOnPlateTwo40 {
+  units: mm
+  // Contact circles in the finished axial section.
+  Static capZ: Length = 2.0452582166819mm
+  Static capRadius: Length = 4.5625561724866mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Cylinder Plate { axis: Z; from: -6mm; to: 0mm; radius: 8mm }
+    Frustum Transition { axis: Z; from: 0mm; to: capZ; bottomRadius: 7mm; topRadius: capRadius }
+    Plane BallJoin { origin: [0mm, 0mm, capZ]; normal: [0, 0, 1] }
+  }
+  Compose Body { region: AnyOf(Layout.Plate, Layout.Transition, Above(Layout.Ball, Layout.BallJoin)) }
+}

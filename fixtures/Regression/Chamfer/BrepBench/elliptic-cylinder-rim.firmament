@@ -1,0 +1,9 @@
+Model EllipticCylinderRim {
+  units: mm
+  Ellipse2 Oval { center: [0mm, 0mm]; axisLengths: [20mm, 12mm] }
+  Profile Section { Loop Outer { Oval |> TraceLoop } }
+  Extrude Body { profile: Section; from: 0mm; to: 8mm }
+  Modify Body {
+    EdgeFinish<Chamfer> Bevel { on: Top; target: Section.Outer; distance: 2mm }
+  }
+}

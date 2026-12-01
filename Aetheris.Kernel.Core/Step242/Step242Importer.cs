@@ -2872,6 +2872,21 @@ public static class Step242Importer
             _ => null,
         };
         var projections = loops.ToDictionary(loop => loop.LoopId, Project);
+        // Two latitude rings bound a spherical band. A polygon normal on either ring
+        // describes its polar cap, so derive alignment from the band between the rings.
+        if (surface.Kind == SurfaceGeometryKind.Sphere && loops is [var firstRing, var secondRing]
+            && projections[firstRing.LoopId] is { } firstLatitude && projections[secondRing.LoopId] is { } secondLatitude
+            && TryDeriveFullPeriodTraversalAlignment(firstLatitude, SurfacePeriodicity.Of(surface), out var firstForward)
+            && TryDeriveFullPeriodTraversalAlignment(secondLatitude, SurfacePeriodicity.Of(surface), out var secondForward)
+            && firstForward != secondForward)
+        {
+            var delta = secondLatitude[0].Y - firstLatitude[0].Y;
+            if (double.Abs(delta) > ContainmentEps)
+            {
+                var bandAligned = delta > 0d ? firstForward : secondForward;
+                return (bandAligned, loops.ToDictionary(loop => loop.LoopId, _ => bandAligned));
+            }
+        }
         // The material side follows from the loops' winding, not from which one carries FACE_OUTER_BOUND. Some writers
         // put that label on a hole (NIST STC-06 does, on 23 planar faces), so on a plane the loop enclosing the most
         // area is the outer boundary whatever it is called.

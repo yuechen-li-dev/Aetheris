@@ -39,15 +39,7 @@ public static partial class SurfaceMeshIrTessellator
     {
         if (body.GetLoopIds(face) is not [var loop] || body.GetCoedgeIds(loop).Count != 1) return null;
         var axis = sphere.Axis.ToVector();
-        (double U, double V)? Project(Point3D point)
-        {
-            var delta = point - sphere.Center;
-            if (double.Abs(delta.Length - sphere.Radius) > 1e-8d * sphere.Radius) return null;
-            var height = delta.Dot(axis);
-            return (double.Atan2(delta.Dot(sphere.YAxis.ToVector()), delta.Dot(sphere.XAxis.ToVector())),
-                double.Asin(double.Clamp(height / sphere.Radius, -1d, 1d)));
-        }
-        if (ReadCircularRing(body, loop, plans, Project) is not { } rim) return null;
+        if (ReadCircularRing(body, loop, plans, point => ProjectSphereLatitude(sphere, point)) is not { } rim) return null;
         var north = rim.Forward == sameSense;
         var pole = (north ? 1d : -1d) * double.Pi / 2d;
         var span = pole - rim.Station;
@@ -68,6 +60,15 @@ public static partial class SurfaceMeshIrTessellator
         for (var i = 0; i < previous.Length; i++)
             cells.Add(new TriangleCell(Orient([previous[i].Id, previous[(i + 1) % previous.Length].Id, poleId], forward)));
         return new(face, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere), [loop], cells, sameSense, ChartId: SphericalCapChart);
+    }
+
+    private static (double U, double V)? ProjectSphereLatitude(SphereSurface sphere, Point3D point)
+    {
+        var delta = point - sphere.Center;
+        if (double.Abs(delta.Length - sphere.Radius) > 1e-8d * sphere.Radius) return null;
+        var height = delta.Dot(sphere.Axis.ToVector());
+        return (double.Atan2(delta.Dot(sphere.YAxis.ToVector()), delta.Dot(sphere.XAxis.ToVector())),
+            double.Asin(double.Clamp(height / sphere.Radius, -1d, 1d)));
     }
 
     private static SurfacePatch? TryBuildSphericalLune(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
@@ -184,15 +185,18 @@ public static partial class SurfaceMeshIrTessellator
         var torus = surface.Torus;
         var cylinder = surface.Cylinder;
         var cone = surface.Cone;
+        var sphere = surface.Sphere;
         (double U, double V)? Project(Point3D point)
         {
             if (torus is { } t) return TryProjectPointToTorusUv(t, point);
             if (cylinder is { } c) return TryProjectPointToCylinderUv(c, point);
+            if (sphere is { } s) return ProjectSphereLatitude(s, point);
             if (cone is not { } taper || TryProjectPointToConeUv(taper, point) is not { } uv || uv.V <= Epsilon
                 || (taper.Evaluate(uv.U, uv.V) - point).Length > 1e-8d * double.Max(1d, uv.V)) return null;
             return uv;
         }
-        Point3D Evaluate(double u, double v) => torus is { } t ? t.Evaluate(u, v) : cylinder is { } c ? c.Evaluate(u, v) : cone!.Value.Evaluate(u, v);
+        Point3D Evaluate(double u, double v) => torus is { } t ? t.Evaluate(u, v) : cylinder is { } c ? c.Evaluate(u, v)
+            : sphere is { } s ? s.Evaluate(u, v) : cone!.Value.Evaluate(u, v);
         var a = ReadCircularRing(body, first, plans, Project, torus is not null);
         var b = ReadCircularRing(body, second, plans, Project, torus is not null);
         if (a is null || b is null || a.Forward == b.Forward) return null;
@@ -200,7 +204,8 @@ public static partial class SurfaceMeshIrTessellator
         var span = upper.Station - lower.Station;
         if (torus is not null && span < 0d) span += double.Tau;
         if (span <= 1e-9d) return null;
-        var rows = torus is { } pipe ? ResolveCircleSegments(pipe.MinorRadius, span, policy) : 1;
+        var rows = torus is { } pipe ? ResolveCircleSegments(pipe.MinorRadius, span, policy)
+            : sphere is { } ball ? ResolveCircleSegments(ball.Radius, span, policy) : 1;
         if (rows > policy.MaxBoundarySamples) return null;
         var cells = new List<SurfaceMeshCell>();
         var previous = lower.Samples;
@@ -212,6 +217,7 @@ public static partial class SurfaceMeshIrTessellator
         }
         var support = torus is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Torus, Torus: torus)
             : cylinder is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder)
+            : sphere is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: sphere)
             : new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone);
         return new(face, support, [first, second], cells, sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
     }

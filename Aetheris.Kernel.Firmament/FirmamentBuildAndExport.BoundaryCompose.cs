@@ -23,13 +23,13 @@ public static partial class FirmamentBuildAndExport
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var receipts = plan.PocketName is { } pocket
             ? FirmamentFeatureAccounting.Receipts(plan.Name, "Pocket", pocket)
-            : FirmamentFeatureAccounting.Receipts(plan.Name, "Face", plan.Faces.Where(face => face.Name != plan.RimFinish?.Name)
-                .Select(face => face.AuthoredName ?? face.Name).ToArray());
+            : FirmamentFeatureAccounting.Receipts(plan.Name, "Face",
+                plan.Meridian is { } meridian
+                    ? meridian.Spans.Select(span => span.Name).OfType<string>().ToArray()
+                    : plan.Faces.Where(face => face.Name != plan.RimFinish)
+                        .Select(face => face.AuthoredName ?? face.Name).ToArray());
         if (plan.RimFinish is { } finish)
-        {
-            if (finish.ConsumedFace is { } consumed) receipts = [.. receipts, new(plan.Name, "Face", consumed)];
-            receipts = [.. receipts, new(plan.Name, "EdgeFinish", finish.Name)];
-        }
+            receipts = [.. receipts, new(plan.Name, "EdgeFinish", finish)];
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, modelName, 0, "boundary-compose", "compose")
         {
             RuntimeBody = body,

@@ -1,7 +1,10 @@
 Model CylinderRimToPoint {
   units: mm
-  Cylinder Body { radius: 5mm; height: 10mm }
-  Modify Body {
-    EdgeFinish<Chamfer> Rim { face: +Z; target: Boundary; distance: 5mm }
+  Concept Struct Layout {
+    Axis Up { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Axis Down { origin: [0mm, 0mm, 10mm]; direction: [0, 0, -1] }
+    Cylinder Shaft { axis: Up; from: 0mm; to: 5mm; radius: 5mm }
+    Cone Tip { axis: Down; from: 0mm; to: 5mm; radius: 5mm }
   }
+  Compose Body { region: AnyOf(Layout.Shaft, Layout.Tip) }
 }

@@ -1,0 +1,13 @@
+Model ChamferedOverhangingPost {
+  units: mm
+  Concept Struct Layout {
+    Box Plate { min: [-50mm, -50mm, 0mm]; max: [50mm, 50mm, 20mm] }
+    Axis PostAxis { origin: [45mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Post { axis: PostAxis; radius: 15mm; from: 0mm; to: 40mm }
+    Cylinder Bore { axis: PostAxis; radius: 6mm }
+  }
+  Compose Body { region: Except(AnyOf(Layout.Plate, Layout.Post), Layout.Bore) }
+  Modify Body {
+    EdgeFinish<Chamfer> Bevel { face: Bore; target: BothBoundaries; distance: 1.5mm }
+  }
+}

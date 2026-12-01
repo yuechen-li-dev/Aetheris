@@ -1,6 +1,7 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Step242;
 
 namespace Aetheris.Kernel.Firmament.Tests.Integration;
@@ -15,12 +16,12 @@ public sealed class CoaxialChamferTests
     [InlineData("hemisphere-rim-distance-2-angle-45", 1)]
     [InlineData("ball-segment-rim-two-distances", 1)]
     [InlineData("ball-segment-rim-chamfered-to-its-center", 0)]
-    public void SphericalCapChamferReimportsAndMeshesAsOneClosedSolid(string fixture, int planeCount)
+    public void SphericalCapComposeReimportsAndMeshesAsOneClosedSolid(string fixture, int planeCount)
     {
         var source = Fixture("Chamfer", fixture);
         var built = FirmamentBuildAndExport.CompileSource(source);
         Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
-        Assert.Contains(new FirmamentFeatureReceipt("Body", "EdgeFinish", "Break"), built.Value.MaterializedFeatures);
+        Assert.DoesNotContain(built.Value.MaterializedFeatures, receipt => receipt.Kind == "EdgeFinish");
         var step = Step242Importer.ImportBody(built.Value.StepText);
         Assert.True(step.IsSuccess, string.Join("\n", step.Diagnostics));
         var supports = step.Value.Geometry.Surfaces.Select(s => s.Value.Kind).ToArray();
@@ -30,14 +31,70 @@ public sealed class CoaxialChamferTests
         AssertWatertight(step.Value);
     }
 
-    [Fact]
-    public void DistanceAngleUsesTheSelectedDiskAsTheAngleReference()
+    [Theory]
+    [InlineData("capped-frustum-rim-distance-1-angle-60", 1, 2, 1, 0)]
+    [InlineData("wide-sector-rim-distance-3-angle-20", 1, 2, 0, 0)]
+    [InlineData("ball-in-conical-seat-distance-3-angle-15", 1, 2, 1, 1)]
+    [InlineData("ball-on-plate-rim-distance-1-angle-50", 1, 1, 2, 1)]
+    [InlineData("ball-on-post-two-distances", 1, 1, 1, 1)]
+    [InlineData("bored-ball-rim-two-distances", 1, 1, 0, 1)]
+    [InlineData("bored-ball-rim-chamfered-through-its-bore", 1, 1, 0, 0)]
+    [InlineData("lens-rim-two-distances", 2, 1, 0, 0)]
+    public void CoaxialRegionsEmitTheExpectedAnalyticFacesAndAClosedMesh(string fixture,
+        int spheres, int cones, int planes, int cylinders)
     {
-        var source = Fixture("Chamfer", "hemisphere-rim-distance-1-angle-45").Replace("45deg", "30deg", StringComparison.Ordinal);
-        var built = FirmamentBuildAndExport.CompileSource(source);
+        var built = FirmamentBuildAndExport.CompileSource(Fixture("Chamfer", fixture));
         Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
-        var cone = Assert.Single(built.Value.RuntimeBody!.Geometry.Surfaces.Select(s => s.Value), s => s.Cone is not null).Cone!.Value;
-        Assert.Equal(double.Pi / 3d, cone.SemiAngleRadians, 10);
+        Assert.DoesNotContain(built.Value.MaterializedFeatures, receipt => receipt.Kind == "EdgeFinish");
+        Assert.Contains(built.Value.MaterializedFeatures, receipt => receipt.Kind == "Face");
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var surfaces = imported.Value.Geometry.Surfaces.Select(s => s.Value.Kind).ToArray();
+        Assert.Equal(spheres, surfaces.Count(kind => kind == SurfaceGeometryKind.Sphere));
+        Assert.Equal(cones, surfaces.Count(kind => kind == SurfaceGeometryKind.Cone));
+        Assert.Equal(planes, surfaces.Count(kind => kind == SurfaceGeometryKind.Plane));
+        Assert.Equal(cylinders, surfaces.Count(kind => kind == SurfaceGeometryKind.Cylinder));
+        AssertWatertight(imported.Value);
+    }
+
+    [Theory]
+    [InlineData("cylinder-rim-to-point", 1, 1, 0)]
+    [InlineData("capped-frustum-rim-distance-1-angle-45", 0, 2, 1)]
+    public void AxialComposeEmitsTheSpecifiedContactRimsAndAnalyticShell(string fixture, int cylinders, int cones, int spheres)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(Fixture("Chamfer", fixture));
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        Assert.DoesNotContain(built.Value.MaterializedFeatures, receipt => receipt.Kind == "EdgeFinish");
+        Assert.Contains(built.Value.MaterializedFeatures, receipt => receipt.Kind == "Face");
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var surfaces = imported.Value.Geometry.Surfaces.Select(entry => entry.Value).ToArray();
+        Assert.Equal(cylinders, surfaces.Count(surface => surface.Cylinder is not null));
+        Assert.Equal(cones, surfaces.Count(surface => surface.Cone is not null));
+        Assert.Equal(spheres, surfaces.Count(surface => surface.Sphere is not null));
+        Assert.Single(surfaces, surface => surface.Plane is not null);
+        var rims = imported.Value.Geometry.Curves.Select(entry => entry.Value.Circle3).OfType<Circle3Curve>().ToArray();
+        var expected = spheres == 0
+            ? new[] { (0d, 5d), (5d, 5d) }
+            : new[] { (0d, 2d), (2.1679497056621564d, 3.4452998037747706d), (3.9283587450570825d, 3.0932179958957855d) };
+        Assert.Equal(expected.Length, rims.Length);
+        foreach (var (station, radius) in expected)
+            Assert.Single(rims, rim => double.Abs(rim.Center.Z - station) <= 1e-9 && double.Abs(rim.Radius - radius) <= 1e-9
+                && double.Hypot(rim.Center.X, rim.Center.Y) <= 1e-9);
+        AssertWatertight(imported.Value);
+    }
+
+    [Theory]
+    [InlineData("cylinder-rim-to-point", "axis: Up; from: 0mm; to: 5mm", "axis: Up; from: 0mm; to: 4mm", "axial-stack-rim-mismatch")]
+    [InlineData("capped-frustum-rim-distance-1-angle-45", "0mm, capZ]", "0mm, shoulderZ]", "axial-stack-cap-mismatch")]
+    [InlineData("ball-in-conical-seat-distance-2-angle-30", "from: capZ; to: 5mm", "from: shoulderZ; to: 5mm", "axial-trace-invalid")]
+    public void AxialComposeRejectsNonMatchingContacts(string fixture, string from, string to, string diagnostic)
+    {
+        var source = Fixture("Chamfer", fixture).Replace(from, to, StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, item => item.Source?.Contains(diagnostic, StringComparison.Ordinal) == true
+            || item.Message.Contains(diagnostic, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -48,6 +105,26 @@ public sealed class CoaxialChamferTests
         var step = Step242Importer.ImportBody(built.Value.StepText);
         Assert.True(step.IsSuccess, string.Join("\n", step.Diagnostics));
         AssertWatertight(step.Value);
+    }
+
+    [Theory]
+    [InlineData("elliptic-cylinder-rim", 8, 0)]
+    [InlineData("elliptic-hole-rim", 8, 0)]
+    [InlineData("spline-boss-rim", 16, 0)]
+    [InlineData("hole-through-post-at-plate-edge", 0, 2)]
+    [InlineData("variable-distance-edge", 1, 0)]
+    [InlineData("variable-distance-semicircular-rim", 4, 0)]
+    public void RuledRimsAndOverhangingPostReimportWithClosedNativeAndStepMeshes(string fixture, int splines, int cones)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(Fixture("Chamfer", fixture));
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        AssertWatertight(Assert.IsType<BrepBody>(built.Value.RuntimeBody));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var surfaces = imported.Value.Geometry.Surfaces.Select(entry => entry.Value).ToArray();
+        Assert.Equal(splines, surfaces.Count(surface => surface.BSplineSurfaceWithKnots is not null));
+        Assert.Equal(cones, surfaces.Count(surface => surface.Cone is not null));
+        AssertWatertight(imported.Value);
     }
 
     private static string Fixture(string kind, string name) => File.ReadAllText(

@@ -1,0 +1,17 @@
+Model ChamferedLens {
+  units: mm
+  // Contact circles in the finished axial section.
+  Static lowerZ: Length = -0.7359899496853mm
+  Static lowerRadius: Length = 3.323007537736mm
+  Static upperZ: Length = 1.3276734353812mm
+  Static upperRadius: Length = 2.5042449234641mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere LowerDome { center: [0mm, 0mm, 3mm]; radius: 5mm }
+    Sphere UpperDome { center: [0mm, 0mm, -3mm]; radius: 5mm }
+    Frustum Band { axis: Z; from: lowerZ; to: upperZ; bottomRadius: lowerRadius; topRadius: upperRadius }
+    Plane LowerDomeJoin { origin: [0mm, 0mm, lowerZ]; normal: [0, 0, 1] }
+    Plane UpperDomeJoin { origin: [0mm, 0mm, upperZ]; normal: [0, 0, 1] }
+  }
+  Compose Body { region: AnyOf(Below(Layout.LowerDome, Layout.LowerDomeJoin), Layout.Band, Above(Layout.UpperDome, Layout.UpperDomeJoin)) }
+}

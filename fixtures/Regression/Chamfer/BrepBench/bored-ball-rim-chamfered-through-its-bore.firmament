@@ -1,0 +1,18 @@
+Model BoreConsumed {
+  units: mm
+  // Contact circles in the finished axial section.
+  Static entryZ: Length = -4.5825756949558mm
+  Static entryRadius: Length = 2mm
+  Static exitZ: Length = 4.0929292062141mm
+  Static exitRadius: Length = 2.8719210492142mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Frustum Flare { axis: Z; from: entryZ; to: exitZ; bottomRadius: entryRadius; topRadius: exitRadius }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Ball { trace: Layout.Ball; from: entryZ; to: exitZ }
+    Face Flare { trace: Layout.Flare; from: exitZ; to: entryZ }
+  }
+}

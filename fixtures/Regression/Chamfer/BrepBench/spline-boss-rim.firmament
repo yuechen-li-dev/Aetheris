@@ -1,0 +1,41 @@
+Model SplineBossRim {
+  units: mm
+  // The periodic uniform cubic expressed as its eight equivalent Bezier spans.
+  Point2 P0 { position: [0mm, -6.333333333333333mm] }
+  Point2 A0 { position: [3.3333333333333335mm, -6.333333333333333mm] }
+  Point2 B0 { position: [6.666666666666667mm, -5.666666666666667mm] }
+  CubicBezier2 Arc0 { from: P0; control1: A0; control2: B0; to: P1 }
+  Point2 P1 { position: [8.666666666666666mm, -3.8333333333333335mm] }
+  Point2 A1 { position: [10.666666666666666mm, -2mm] }
+  Point2 B1 { position: [11.333333333333334mm, 1mm] }
+  CubicBezier2 Arc1 { from: P1; control1: A1; control2: B1; to: P2 }
+  Point2 P2 { position: [10.333333333333334mm, 3mm] }
+  Point2 A2 { position: [9.333333333333334mm, 5mm] }
+  Point2 B2 { position: [6.666666666666667mm, 6mm] }
+  CubicBezier2 Arc2 { from: P2; control1: A2; control2: B2; to: P3 }
+  Point2 P3 { position: [4.666666666666667mm, 5.833333333333333mm] }
+  Point2 A3 { position: [2.6666666666666665mm, 5.666666666666667mm] }
+  Point2 B3 { position: [1.3333333333333333mm, 4.333333333333333mm] }
+  CubicBezier2 Arc3 { from: P3; control1: A3; control2: B3; to: P4 }
+  Point2 P4 { position: [0mm, 4.333333333333333mm] }
+  Point2 A4 { position: [-1.3333333333333333mm, 4.333333333333333mm] }
+  Point2 B4 { position: [-2.6666666666666665mm, 5.666666666666667mm] }
+  CubicBezier2 Arc4 { from: P4; control1: A4; control2: B4; to: P5 }
+  Point2 P5 { position: [-4.666666666666667mm, 5.833333333333333mm] }
+  Point2 A5 { position: [-6.666666666666667mm, 6mm] }
+  Point2 B5 { position: [-9.333333333333334mm, 5mm] }
+  CubicBezier2 Arc5 { from: P5; control1: A5; control2: B5; to: P6 }
+  Point2 P6 { position: [-10.333333333333334mm, 3mm] }
+  Point2 A6 { position: [-11.333333333333334mm, 1mm] }
+  Point2 B6 { position: [-10.666666666666666mm, -2mm] }
+  CubicBezier2 Arc6 { from: P6; control1: A6; control2: B6; to: P7 }
+  Point2 P7 { position: [-8.666666666666666mm, -3.8333333333333335mm] }
+  Point2 A7 { position: [-6.666666666666667mm, -5.666666666666667mm] }
+  Point2 B7 { position: [-3.3333333333333335mm, -6.333333333333333mm] }
+  CubicBezier2 Arc7 { from: P7; control1: A7; control2: B7; to: P0 }
+  Profile Section {
+    Loop Outer { Arc0 |> Arc1 |> Arc2 |> Arc3 |> Arc4 |> Arc5 |> Arc6 |> Arc7 |> Close }
+  }
+  Extrude Body { profile: Section; from: 0mm; to: 6mm }
+  Modify Body { EdgeFinish<Chamfer> Bevel { on: Top; target: Section.Outer; distance: 1mm } }
+}

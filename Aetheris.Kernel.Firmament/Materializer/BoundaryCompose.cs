@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
@@ -28,8 +29,7 @@ internal readonly record struct BoundaryBox(Point3D Min, Point3D Max)
 internal enum BoundaryKeep { Whole, Inside, Outside, Below, Above }
 
 internal sealed record BoundaryFaceRequest(string Name, string Trace, string? Trim, BoundaryKeep Keep, string? Operand, bool Reverse);
-internal sealed record BoundaryRimChamfer(string Name, string Face, double Distance, double? SideDistance, double? Angle);
-internal sealed record BoundaryRimFinishReceipt(string Name, string? ConsumedFace);
+internal sealed record BoundaryBoreChamfer(string Name, double Radial, double Axial);
 
 internal sealed record BoundaryEdge(string? Name, CurveGeometry Curve, ParameterInterval Interval, Point3D Start, Point3D End)
 {
@@ -51,7 +51,8 @@ internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeo
 
 internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null, bool Pinched = false)
 {
-    public BoundaryRimFinishReceipt? RimFinish { get; init; }
+    public string? RimFinish { get; init; }
+    public BoundaryMeridianPlan? Meridian { get; init; }
 }
 
 internal static partial class BoundaryComposePlanner
@@ -69,17 +70,15 @@ internal static partial class BoundaryComposePlanner
     internal static KernelResult<BoundaryComposePlan> Plan(string name, IReadOnlyList<BoundaryFaceRequest> faces,
         string rimName, string first, string second, IReadOnlyDictionary<string, BoundarySphere> spheres,
         IReadOnlyDictionary<string, BoundaryBox> boxes, IReadOnlyDictionary<string, BoundaryPlane> planes,
-        IReadOnlyDictionary<string, BoundaryCylinder> cylinders, bool curveSet, BoundaryRimChamfer? chamfer = null)
+        IReadOnlyDictionary<string, BoundaryCylinder> cylinders, bool curveSet)
     {
         if (!curveSet)
         {
             if (planes.TryGetValue(first, out var diskPlane) && spheres.TryGetValue(second, out var ball))
-                return PlanSphericalCap(name, faces, rimName, first, diskPlane, second, ball, chamfer);
+                return PlanSphericalCap(name, faces, rimName, first, diskPlane, second, ball);
             if (planes.TryGetValue(second, out diskPlane) && spheres.TryGetValue(first, out ball))
-                return PlanSphericalCap(name, faces, rimName, second, diskPlane, first, ball, chamfer);
+                return PlanSphericalCap(name, faces, rimName, second, diskPlane, first, ball);
         }
-        if (chamfer is not null)
-            return Fail("chamfer-support-unsupported", "This chamfer requires a spherical cap and its planar disk.");
         if (curveSet)
             return PlanCurveSet(name, faces, rimName, first, second, spheres, cylinders);
         if (spheres.TryGetValue(first, out var a) && spheres.TryGetValue(second, out var b))
@@ -226,6 +225,20 @@ internal static class BoundaryComposeMaterializer
 {
     internal static KernelResult<(BrepBody Body, SemanticTopologyCorrespondence Correspondence)> Build(BoundaryComposePlan plan)
     {
+        if (plan.Meridian is { } meridian)
+        {
+            var revolved = BrepRevolvedShell.Build(meridian.Spans.Select(span => span.Geometry).ToArray(),
+                meridian.Frame, allowBoundedRimLimits: true);
+            if (!revolved.IsSuccess) return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Failure(revolved.Diagnostics);
+            var realized = revolved.Value.SpanFaces.OrderBy(face => face.Key).Where(face => meridian.Spans[face.Key].Name is not null).Select(face =>
+            {
+                var span = meridian.Spans[face.Key];
+                return new SemanticTopologyDescendant(span.Name!, "Face", SemanticTopologyRole.Unknown, span.Support,
+                    Face: face.Value, ParentStableId: plan.Name);
+            }).ToArray();
+            return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((revolved.Value.Body,
+                new(plan.Name, realized, ["BoundaryCompose", "AxialSection"])));
+        }
         var topology = new TopologyBuilder();
         var geometry = new BrepGeometryStore();
         var bindings = new BrepBindingModel();

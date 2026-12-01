@@ -1,0 +1,16 @@
+Model CappedFrustumOne60 {
+  units: mm
+  // Contact circles in the finished axial section.
+  Static shoulderZ: Length = 2.1679497056622mm
+  Static shoulderRadius: Length = 3.4452998037748mm
+  Static capZ: Length = 4.4240365278104mm
+  Static capRadius: Length = 2.3297855696608mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Frustum Stock { axis: Z; from: 0mm; to: shoulderZ; bottomRadius: 2mm; topRadius: shoulderRadius }
+    Frustum Transition { axis: Z; from: shoulderZ; to: capZ; bottomRadius: shoulderRadius; topRadius: capRadius }
+    Plane BallJoin { origin: [0mm, 0mm, capZ]; normal: [0, 0, 1] }
+  }
+  Compose Body { region: AnyOf(Layout.Stock, Layout.Transition, Above(Layout.Ball, Layout.BallJoin)) }
+}

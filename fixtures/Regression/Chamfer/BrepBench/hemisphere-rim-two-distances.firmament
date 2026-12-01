@@ -1,18 +1,13 @@
 Model HemisphereTwoDistances {
   units: mm
-
+  // Contact circles in the finished axial section.
+  Static capZ: Length = 0.9949874371066mm
+  Static capRadius: Length = 4.9mm
   Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
     Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
-    Plane Equator { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
-    Circle3 Rim { intersection: [Ball, Equator] }
+    Frustum Base { axis: Z; from: 0mm; to: capZ; bottomRadius: 3mm; topRadius: capRadius }
+    Plane BallJoin { origin: [0mm, 0mm, capZ]; normal: [0, 0, 1] }
   }
-
-  Compose Body {
-    Face Dome { trace: Layout.Ball; trim: Layout.Rim; keep: Above(Layout.Equator) }
-    Face Base { trace: Layout.Equator; trim: Layout.Rim; keep: Inside(Layout.Ball); orientation: Reverse }
-  }
-
-  Modify Body {
-    EdgeFinish<Chamfer> Break { face: Base; target: Boundary; distance: 2mm; sideDistance: 1mm }
-  }
+  Compose Body { region: AnyOf(Layout.Base, Above(Layout.Ball, Layout.BallJoin)) }
 }

@@ -1,18 +1,14 @@
 Model BallSegmentPointed {
   units: mm
-
+  // Contact circles in the finished axial section.
+  Static capZ: Length = 2.1440100503147mm
+  Static capRadius: Length = 4.516992462264mm
   Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
     Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
-    Plane Cut { origin: [0mm, 0mm, 3mm]; normal: [0, 0, 1] }
-    Circle3 Rim { intersection: [Ball, Cut] }
+    Axis Down { origin: [0mm, 0mm, 3mm]; direction: [0, 0, -1] }
+    Cone Tip { axis: Down; from: 0mm; to: (3mm - capZ); radius: capRadius }
+    Plane BallJoin { origin: [0mm, 0mm, capZ]; normal: [0, 0, 1] }
   }
-
-  Compose Body {
-    Face Dome { trace: Layout.Ball; trim: Layout.Rim; keep: Below(Layout.Cut) }
-    Face Base { trace: Layout.Cut; trim: Layout.Rim; keep: Inside(Layout.Ball) }
-  }
-
-  Modify Body {
-    EdgeFinish<Chamfer> Break { face: Base; target: Boundary; distance: 4mm; sideDistance: 1mm }
-  }
+  Compose Body { region: AnyOf(Below(Layout.Ball, Layout.BallJoin), Layout.Tip) }
 }

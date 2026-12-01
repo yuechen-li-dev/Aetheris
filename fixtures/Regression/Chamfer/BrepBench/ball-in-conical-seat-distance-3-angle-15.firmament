@@ -1,0 +1,24 @@
+Model ConicalSeatThree15 {
+  units: mm
+  // Contact circles in the finished axial section.
+  Static shoulderZ: Length = 4.3416407864999mm
+  Static shoulderRadius: Length = 6.6832815729998mm
+  Static capZ: Length = 3.6690962777842mm
+  Static capRadius: Length = 3.3967237898232mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Cylinder Stock { axis: Z; from: -6mm; to: 5mm; radius: 8mm }
+    Plane BasePlane { origin: [0mm, 0mm, -6mm]; normal: [0, 0, 1] }
+    Cone Seat { axis: Z; from: 1mm; to: 5mm; radius: 8mm }
+    Frustum Transition { axis: Z; from: capZ; to: shoulderZ; bottomRadius: capRadius; topRadius: shoulderRadius }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.BasePlane; from: 0mm; to: 8mm }
+    Face Wall { trace: Layout.Stock; from: -6mm; to: 5mm }
+    Face Seat { trace: Layout.Seat; from: 5mm; to: shoulderZ }
+    Face Transition { trace: Layout.Transition; from: shoulderZ; to: capZ }
+    Face Dome { trace: Layout.Ball; from: capZ; to: 5mm }
+  }
+}

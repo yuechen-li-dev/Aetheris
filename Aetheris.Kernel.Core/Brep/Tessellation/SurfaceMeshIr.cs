@@ -51,7 +51,10 @@ public sealed record SharedEdgeSamplePlan(
     IReadOnlyList<FaceBoundaryUse> Uses,
     bool IsClosed,
     double MaxChordalDeviation,
-    double MaxTangentDeviationRadians = 0d);
+    double MaxTangentDeviationRadians = 0d)
+{
+    internal IReadOnlyList<double>? SplineParameters { get; init; }
+}
 
 public enum ForeignTrimResolutionKind { ExistingAnalytic, RecoveredAnalytic, SampledBSpline }
 
@@ -449,6 +452,8 @@ public static partial class SurfaceMeshIrTessellator
                         // directed cap before a convex chart chooses the smaller region.
                         var cornerPatch = TryBuildSphericalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
+                        cornerPatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                            surface, byEdge, policy, vertices, ref nextVertexId);
                         cornerPatch ??= TryBuildConvexQuadricPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: surface.Sphere), byEdge, policy, vertices, ref nextVertexId);
                         cornerPatch ??= TryBuildSphericalLune(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
@@ -471,6 +476,8 @@ public static partial class SurfaceMeshIrTessellator
                 case SurfaceGeometryKind.BSplineSurfaceWithKnots:
                     var paraboloid = TryBuildParaboloidPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
+                    paraboloid ??= TryBuildRuledSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge);
                     if (paraboloid is null) { failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
                     patches.Add(paraboloid);
                     break;
@@ -494,7 +501,7 @@ public static partial class SurfaceMeshIrTessellator
         var vertexById = vertices.ToDictionary(v => v.Id);
         patches = patches.Select(patch =>
         {
-            if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart
+            if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart or RuledSplineChart
                 or CylinderTrimChart or SphereTrimChart) return patch;
             var normal = ResolvePatchNormal(builtDocument, patch, vertexById);
             return patch with { Cells = patch.Cells.Select(cell =>
@@ -665,7 +672,10 @@ public static partial class SurfaceMeshIrTessellator
         var uses = body.Topology.Faces.OrderBy(f => f.Id.Value).SelectMany(face => body.GetLoopIds(face.Id).SelectMany(loop => body.GetCoedgeIds(loop)
             .Select(coedgeId => body.Topology.GetCoedge(coedgeId)).Where(c => c.EdgeId == edgeId)
             .Select(c => new FaceBoundaryUse(face.Id, loop, c.Id, c.IsReversed)))).ToArray();
-        plan = new SharedEdgeSamplePlan(edgeId, curve.Kind, interval, samples, uses, closed, chordError, tangentError);
+        plan = new SharedEdgeSamplePlan(edgeId, curve.Kind, interval, samples, uses, closed, chordError, tangentError)
+        {
+            SplineParameters = curve.Kind == CurveGeometryKind.BSpline3 ? sampled.Select(sample => sample.Parameter).ToArray() : null,
+        };
         return true;
     }
 

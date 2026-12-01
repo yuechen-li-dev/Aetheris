@@ -113,7 +113,7 @@ public static partial class FirmamentV2Parser
             // unused Static is data, never a reason to reject a material owner.
             var construction = constructions switch
             {
-                [var compose] when IsBoundaryComposition(compose) => BindBoundaryComposition(model, compose, source, diagnostics, staticValues.Values),
+                [var compose] when IsBoundaryComposition(compose) => BindBoundaryComposition(model, compose, source, diagnostics, staticValues.Values, compileTime),
                 [var compose] when IsCoaxialComposition(compose) => BindCoaxialComposition(model, compose, source, diagnostics, staticValues.Values),
                 _ => BindMechanicalConstruction(source, model, diagnostics, templateInstantiations, compileTime, staticValues.Values),
             };
@@ -228,7 +228,7 @@ public static partial class FirmamentV2Parser
                 || modifies.Count != 1 || modifies[0].EdgeFinishes?.Count != 1 || modifies[0].SemanticHoles.Count != 0
                 || modifies[0].Perforations is { Count: > 0 } || pathFeatures.Count != 0
                 || declarations.Any(d => d.Type.Name.Text == "Thread")))
-            diagnostics.Add("chamfer-side-distance-unsupported: requires a single chamfer on the complete top boundary of an untouched Box.");
+            diagnostics.Add("chamfer-side-distance-unsupported: requires an untouched Box with a single top boundary chamfer or a linear chamfer on the +X/+Y edge.");
         if (pathFeatures.Count > 0)
         {
             var stock = solids.Values.SingleOrDefault();
@@ -613,14 +613,17 @@ public static partial class FirmamentV2Parser
         if (face is not null && (axis is null || target == "AllEdges")) { f.Invalid("Face"); return null; }
         if (target == "AllEdges" && kind == "Fillet" && radius is null) { f.Invalid("Radius"); return null; }
         if ((distance is not null && radius is not null) || f.Declaration.Name is null || axis is null && target != "AllEdges" || target is null || kind is null
-            || !FirmamentSyntaxValues.TryMeasure(distance ?? radius, "mm", out var value))
+            || !ChamferDistanceSyntax.TryRead(distance ?? radius, out var value, out var end))
         { diagnostics.Add(CanonicalModifyMalformed); return null; }
+        var variableBoxEdge = end is not null && axis == "+X" && target == "SharedEdgePlusY";
+        if (end is not null && (!variableBoxEdge || kind != "Chamfer" || distance is null || sideDistance is null))
+        { f.Invalid("Distance"); return null; }
         // The selected feature admission owner diagnoses nonpositive distances and
         // radii with its existing capability-specific explanation during preflight.
         double? side = null;
         if (sideDistance is not null)
         {
-            if (kind != "Chamfer" || target != "Boundary" || axis != "+Z" || distance is null
+            if (kind != "Chamfer" || !(variableBoxEdge || target == "Boundary" && axis == "+Z") || distance is null
                 || !FirmamentSyntaxValues.TryMeasure(sideDistance, "mm", out var setback) || !double.IsFinite(setback) || setback <= 0)
             { f.Invalid("SideDistance"); return null; }
             side = setback;
@@ -635,7 +638,7 @@ public static partial class FirmamentV2Parser
         { f.Invalid("Corner"); return null; }
         if (kind == "Chamfer" && target == "AllEdges" && (policy is null || distance is null))
         { diagnostics.Add("firmament-v2-all-edge-chamfer-requires-corner: supply distance and corner: Flat or Miter."); return null; }
-        return new(f.Declaration.Name.Text, axis ?? "", target, kind, value, f.Declaration.Span) { SideDistance = side, Corner = policy };
+        return new(f.Declaration.Name.Text, axis ?? "", target, kind, value, f.Declaration.Span) { SideDistance = side, EndDistance = end, Corner = policy };
     }
 
     private static FirmamentV2PerforationDecl? BindMechanicalPerforation(FirmamentSyntaxFields f, List<string> diagnostics)

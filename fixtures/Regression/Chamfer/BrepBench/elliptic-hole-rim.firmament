@@ -1,0 +1,13 @@
+Model EllipticHoleRim {
+  units: mm
+  Rect2 Plate { center: [0mm, 0mm]; size: [30mm, 20mm] }
+  Ellipse2 Oval { center: [0mm, 0mm]; axisLengths: [12mm, 6mm] }
+  Profile Section {
+    Loop Outer { Plate |> TraceLoop }
+    Loop Hole { Oval |> TraceLoop }
+  }
+  Extrude Body { profile: Section; from: 0mm; to: 4mm }
+  Modify Body {
+    EdgeFinish<Chamfer> Bevel { on: Top; target: Section.Hole; distance: 1mm }
+  }
+}

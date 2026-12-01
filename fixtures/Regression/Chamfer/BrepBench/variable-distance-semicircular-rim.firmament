@@ -1,14 +1,15 @@
+schema Sculpting
 Model VariableSemicircularRim {
     units: mm
-    Path Outline {
-        start: Point2(0mm, -5mm)
-        heading: 0deg
-        Arc Nose { turn: 180deg; radius: 5mm }
-        Close Flat
+    BodyState Body {
+        Blend Bevel {
+            kind: Chamfer
+            section: Semicircle
+            radius: 5mm
+            height: 6mm
+            startAngle: -90deg
+            setbacks: [1mm, 2mm]
+        }
     }
-    Profile Section from Outline
-    Struct Body { Extrude Stock { profile: Section; from: 0mm; to: 6mm } }
-    Modify Body {
-        EdgeFinish<Chamfer> Bevel { on: Top; target: Section.Outer.Nose; distance: Linear(1mm, 2mm) }
-    }
+    output: Body
 }

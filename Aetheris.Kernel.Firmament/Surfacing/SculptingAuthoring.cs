@@ -82,6 +82,31 @@ public static partial class SculptingAuthoring
         {
             var errorsBefore = diagnostics.Count;
             var engineeringInput = ScalarText(block, "Input");
+            var blends = block.Children("Blend");
+            if (blends.Count > 0)
+            {
+                if (engineeringInput is not null || blends is not [var blend])
+                {
+                    diagnostics.Add(new("sculpt-ruled-blend-invalid", "A ruled blend body declares one Blend and no engineering input.", block.Name));
+                    continue;
+                }
+                var shape = ScalarText(blend, "Section");
+                var kind = ScalarText(blend, "Kind");
+                var radius = Length(blend, "Radius", diagnostics);
+                var height = Length(blend, "Height", diagnostics);
+                var setbacks = Vector(blend, "Setbacks", 2, diagnostics);
+                if (shape != "Semicircle" || kind != "Chamfer" || blend.Declaration.Name is null
+                    || !FirmamentSyntaxValues.TryMeasure(blend.Take("StartAngle"), "deg", out var angle))
+                {
+                    diagnostics.Add(new("sculpt-ruled-blend-invalid", "Use a named Blend with kind: Chamfer, section: Semicircle, and startAngle in degrees.", block.Name));
+                    continue;
+                }
+                if (radius is null || height is null || setbacks is not [var first, var last]) continue;
+                var realized = RuledBlendConstruction.Realize(new(block.Name, blend.Name, radius.Value, height.Value, angle, first, last));
+                if (!realized.IsSuccess || realized.OutputState is null) diagnostics.AddRange(realized.Diagnostics);
+                else if (!states.TryAdd(block.Name, realized.OutputState)) diagnostics.Add(new("sculpt-state-duplicate", $"BodyState '{block.Name}' is declared more than once.", block.Name));
+                continue;
+            }
             if (engineeringInput is not null)
             {
                 var realized = EngineeringBodyStateConstruction.Realize(new(block.Name, binding.Source, sourceFile, engineeringInput));

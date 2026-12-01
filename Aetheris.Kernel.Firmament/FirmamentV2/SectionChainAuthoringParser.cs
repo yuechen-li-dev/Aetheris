@@ -126,10 +126,23 @@ public static class SectionChainAuthoringParser
             { diagnostics.Add("section-chain-section-header-invalid"); continue; }
             var sectionFields = new FirmamentSyntaxFields(authored, diagnostics);
             var frameName = sectionFields.Reference("Frame");
+            var at = sectionFields.Take("At");
             var profileName = sectionFields.Reference("Profile");
             var seam = sectionFields.Reference("Seam");
             sectionFields.Complete();
-            if (frameName is null) diagnostics.Add($"section-chain-frame-missing:{authored.Name!.Text}");
+            ConstructionPlane? plane = null;
+            if (at is not null)
+            {
+                if (frameName is not null || !FirmamentSyntaxValues.TryMeasure(at, "mm", out var station) || !double.IsFinite(station))
+                    diagnostics.Add($"section-chain-at-invalid:{authored.Name!.Text}:use either a world XY elevation or a named frame");
+                else plane = ConstructionPlane.WorldXY with { Origin = new(0d, 0d, station) };
+            }
+            else if (frameName is null) diagnostics.Add($"section-chain-frame-missing:{authored.Name!.Text}");
+            else
+            {
+                plane = ProfileAuthoringParser.ResolveNamedConstructionPlane(source, frameName, diagnostics);
+                if (plane is null) diagnostics.Add($"section-chain-frame-unresolved:{authored.Name!.Text}:{frameName}");
+            }
             ResolvedProfile2D? profile = null;
             if (profileName is not null && !profiles.TryGetValue(profileName, out profile))
             {
@@ -138,8 +151,6 @@ public static class SectionChainAuthoringParser
             }
             if (profile is null)
                 diagnostics.Add($"section-chain-profile-unresolved:{authored.Name!.Text}:{profileName ?? "<missing>"}");
-            var plane = frameName is null ? null : ProfileAuthoringParser.ResolveNamedConstructionPlane(source, frameName, diagnostics);
-            if (frameName is not null && plane is null) diagnostics.Add($"section-chain-frame-unresolved:{authored.Name!.Text}:{frameName}");
             if (plane is null || profile is null) continue;
             var outer = profile.Loops.Single(loop => loop.IsOuter);
             if (profile.BoundaryEdits is { Count: > 0 }) boundaryEdits.Add(new(authored.Name!.Text, profile.Name, profile.BoundaryEdits));

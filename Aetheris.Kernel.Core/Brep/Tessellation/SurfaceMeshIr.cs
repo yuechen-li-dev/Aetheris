@@ -478,6 +478,8 @@ public static partial class SurfaceMeshIrTessellator
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildRuledSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge);
+                    paraboloid ??= TryBuildBilinearPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge, vertices, ref nextVertexId);
                     if (paraboloid is null) { failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
                     patches.Add(paraboloid);
                     break;
@@ -686,8 +688,15 @@ public static partial class SurfaceMeshIrTessellator
         var hasCircles = body.Geometry.Curves.Any(item => item.Value.Kind == CurveGeometryKind.Circle3);
         foreach (var face in body.Topology.Faces.OrderBy(face => face.Id.Value))
         {
-            if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null ||
-                surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus)) continue;
+            if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null) continue;
+            if (surface.BSplineSurfaceWithKnots is { } spline && BilinearEdges(body, face.Id, spline) is { } rectangle)
+            {
+                var segments = BilinearSegments(spline, policy);
+                if (segments > 0)
+                    Register(rectangle.Select(boundary => (boundary.Edge, segments)).ToArray());
+                continue;
+            }
+            if (surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus)) continue;
             var loops = body.GetLoopIds(face.Id);
             if (loops.Count != 1) continue;
             var coedges = body.GetCoedgeIds(loops[0]).Select(body.Topology.GetCoedge).ToArray();
@@ -708,16 +717,7 @@ public static partial class SurfaceMeshIrTessellator
                 if (count <= 0) { candidates.Clear(); break; }
                 candidates.Add((coedge.EdgeId, count));
             }
-            if (candidates.Count != 4) continue;
-            // One equality per lattice direction. Shared edges carry these constraints
-            // across faces, so resolving each pair independently can leave a strip unmatched.
-            for (var i = 0; i < candidates.Count; i++)
-            {
-                var (edge, segments) = candidates[i];
-                if (!oppositeEdges.TryGetValue(edge, out var neighbors)) oppositeEdges.Add(edge, neighbors = []);
-                neighbors.Add(candidates[(i + 2) % candidates.Count].Edge);
-                minimumSegments[edge] = int.Max(minimumSegments.GetValueOrDefault(edge), segments);
-            }
+            if (candidates.Count == 4) Register(candidates);
         }
 
         var result = new Dictionary<EdgeId, int>();
@@ -739,6 +739,18 @@ public static partial class SurfaceMeshIrTessellator
             foreach (var edge in component) result.Add(edge, maximum);
         }
         return result;
+
+        void Register(IReadOnlyList<(EdgeId Edge, int Segments)> candidates)
+        {
+            // Shared edge identities propagate an equality in each lattice direction.
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var (edge, segments) = candidates[i];
+                if (!oppositeEdges.TryGetValue(edge, out var neighbors)) oppositeEdges.Add(edge, neighbors = []);
+                neighbors.Add(candidates[(i + 2) % candidates.Count].Edge);
+                minimumSegments[edge] = int.Max(minimumSegments.GetValueOrDefault(edge), segments);
+            }
+        }
     }
 
     private static int ResolveCircleSegments(double radius, double span, SurfaceMeshPolicy policy)

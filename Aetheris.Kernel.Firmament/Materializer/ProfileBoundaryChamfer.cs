@@ -27,10 +27,7 @@ public sealed record ProfileBoundaryChamferTarget(
     string StableId, string HostBodyId, string ProfileId, string LoopId,
     IReadOnlyList<string> SegmentIds, ProfileBoundaryChamferSide Side,
     ProfileBoundaryChamferChainKind ChainKind, string SourceSpan, string SelectionProvenance,
-    ProfileReflexJunctionStyle ReflexJunctionStyle = ProfileReflexJunctionStyle.ToroidalRolling)
-{
-    internal double? EndDistance { get; init; }
-}
+    ProfileReflexJunctionStyle ReflexJunctionStyle = ProfileReflexJunctionStyle.ToroidalRolling);
 public sealed record ProfileBoundaryChamferPlanResult(
     bool Succeeded, BrepBody? Body, SemanticTopologyCorrespondence? Correspondence,
     ProfileBoundaryChamferTarget? Target, IReadOnlyList<string> Diagnostics)
@@ -201,7 +198,7 @@ public static class ProfileBoundaryChamferSourceBinder
         var targetMatch = fields.Read("Target", Target);
         if (!fields.ReadSide(profile, out var side, out diagnostic)) return false;
         var kind = fields.Read("Kind", Kind);
-        var hasAmount = fields.ReadDistance(out distance, out var endDistance);
+        var hasAmount = fields.ReadDistance(out distance);
         if (!targetMatch.Success || !kind.Success) { diagnostic = "ProfileBoundaryChamferDeclarationInvalid"; return false; }
         if (string.Equals(kind.Groups["value"].Value, "Fillet", StringComparison.Ordinal))
         {
@@ -253,7 +250,7 @@ public static class ProfileBoundaryChamferSourceBinder
         else if (ordered.Count == 1) chainKind = ProfileBoundaryChamferChainKind.SingleSegment;
         if (!fields.Complete(out diagnostic)) return false;
         target = new($"edgefinish:{name}", hostBodyId, profile.Name, loop, ordered.Select(index => resolvedLoop.Segments[index].Name).ToArray(),
-            side, chainKind, $"offset:{finish.Span.Start}", provenance) { EndDistance = endDistance };
+            side, chainKind, $"offset:{finish.Span.Start}", provenance);
         return true;
     }
 
@@ -268,7 +265,7 @@ public static class ProfileBoundaryChamferSourceBinder
             fields = new(declaration, diagnostics);
             fields.Take("PatternIdentity"); // Compiler-owned finite expansion receipt.
         }
-        internal bool ReadDistance(out double start, out double? end) => ChamferDistanceSyntax.TryRead(fields.Take("Distance"), out start, out end);
+        internal bool ReadDistance(out double distance) => FirmamentSyntaxValues.TryMeasure(fields.Take("Distance"), "mm", out distance);
         internal Match Read(string name, Regex reader)
         {
             var value = fields.Take(name);
@@ -357,7 +354,6 @@ public static class ProfileBoundaryChamferPlanner
         ProfileBoundaryChamferPlanResult Fail(string code) => new(false, null, null, target, [code]);
         var loop = profile.Loops.SingleOrDefault(x => x.Name == target.LoopId);
         if (loop is null) return Fail("ProfileBoundaryChamferLoopUnknown");
-        if (target.EndDistance is { } endDistance) return ProfileRuledChamfer.TryPlanVariableArc(profile, loop, target, distance, endDistance);
         if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop && ProfileRuledChamfer.Supports(loop))
             return ProfileRuledChamfer.TryPlan(profile, loop, target, distance);
         if (!loop.IsOuter) return Fail("ProfileBoundaryChamferInnerLoopUnsupported");

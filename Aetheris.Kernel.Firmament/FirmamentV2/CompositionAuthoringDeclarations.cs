@@ -16,7 +16,8 @@ public static class WireRouteSemanticDeclaration { }
 public static class WireFollowSemanticDeclaration { }
 
 [FirmamentConstruct("Section", "Section", Context = "SectionChain or keyed Pattern", Description = "A closed profile at a Concept frame, with stable span correspondence.")]
-[FirmamentField("Frame", "Frame", FirmamentSchemaValueKind.ConstructReference, Required = true)]
+[FirmamentField("Frame", "Frame", FirmamentSchemaValueKind.ConstructReference, Description = "Named construction frame. A SectionChain can supply At instead for a world XY station.")]
+[FirmamentField("At", "At", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "SectionChain elevation along world +Z with the profile in world XY. Use either At or Frame.")]
 [FirmamentField("Profile", "Profile", FirmamentSchemaValueKind.ConstructReference, Required = true)]
 [FirmamentField("Seam", "Seam", FirmamentSchemaValueKind.ConstructReference, Description = "Optional explicit first span; omission uses the first authored span.")]
 public static class SectionSemanticDeclaration { }

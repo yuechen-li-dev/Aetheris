@@ -47,6 +47,12 @@ public static class ConstructionStateReplayer
             case HousingBaseConstruction housing:
                 return Failure(null, null, null, [], "bodystate-base-version-unsupported",
                     $"BaseConstruction '{housing.BaseId}' payload version {housing.SchemaVersion} is unsupported.");
+            case SemicircularBlendConstruction blend when blend.SchemaVersion == 1:
+                created = RuledBlendConstruction.Realize(blend);
+                break;
+            case SemicircularBlendConstruction blend:
+                return Failure(null, null, null, [], "bodystate-base-version-unsupported",
+                    $"BaseConstruction '{blend.BaseId}' payload version {blend.SchemaVersion} is unsupported.");
             default:
                 return Failure(null, null, null, [], "bodystate-base-kind-unsupported",
                     $"BaseConstruction kind '{constructionState.Base.BaseKind}' is not admitted by this runtime.");

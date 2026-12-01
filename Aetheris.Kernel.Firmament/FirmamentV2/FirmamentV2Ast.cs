@@ -238,7 +238,6 @@ public sealed record FirmamentV2EdgeFinishDecl(
     IReadOnlyDictionary<string, string>? Provenance = null)
 {
     internal double? SideDistance { get; init; }
-    internal double? EndDistance { get; init; }
     internal ConvexChamferCorner? Corner { get; init; }
     internal FirmamentV2ImportedFinishTarget? ImportedTarget { get; init; }
 }

@@ -74,6 +74,7 @@ public sealed record HousingConstruction(
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$baseKind")]
 [JsonDerivedType(typeof(HousingBaseConstruction), "Housing")]
 [JsonDerivedType(typeof(EngineeringSourceConstruction), "EngineeringSource")]
+[JsonDerivedType(typeof(SemicircularBlendConstruction), "SemicircularBlend")]
 public interface IBaseConstruction
 {
     string BaseId { get; }
@@ -93,6 +94,12 @@ public sealed record EngineeringSourceConstruction(string BaseId, string Source,
     int SchemaVersion = 1) : IBaseConstruction
 {
     public string BaseKind => "EngineeringSource";
+}
+
+public sealed record SemicircularBlendConstruction(string BaseId, string BlendName, double Radius, double Height,
+    double StartAngleDegrees, double StartSetback, double EndSetback, int SchemaVersion = 1) : IBaseConstruction
+{
+    public string BaseKind => "SemicircularBlend";
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$operationKind")]

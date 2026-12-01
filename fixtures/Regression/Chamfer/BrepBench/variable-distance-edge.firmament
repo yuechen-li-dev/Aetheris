@@ -1,12 +1,17 @@
+schema SectionChain
 Model VariableBoxEdge {
     units: mm
-    Box Body { size: [10mm, 10mm, 10mm] }
-    Modify Body {
-        EdgeFinish<Chamfer> Bevel {
-            face: +X
-            target: SharedEdgePlusY
-            distance: Linear(1mm, 3mm)
-            sideDistance: 2mm
-        }
+    Polygon2 BaseOutline { points: [[-5mm, -5mm], [5mm, -5mm], [5mm, 4mm], [3mm, 5mm], [-5mm, 5mm]] }
+    Polygon2 TopOutline { points: [[-5mm, -5mm], [5mm, -5mm], [5mm, 2mm], [3mm, 5mm], [-5mm, 5mm]] }
+    Profile BaseProfile { Loop Outer { BaseOutline |> TraceLoop } }
+    Profile TopProfile { Loop Outer { TopOutline |> TraceLoop } }
+
+    SectionChain Body {
+        continuity: G0
+        transition: Ruled
+        Section Bottom { at: 0mm; profile: BaseProfile }
+        Section Top { at: 10mm; profile: TopProfile }
+        start: Cap
+        end: Cap
     }
 }

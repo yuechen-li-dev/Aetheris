@@ -24,6 +24,7 @@ using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.StandardLibrary;
 using Aetheris.Kernel.Firmament.Structural;
 using Aetheris.Kernel.Firmament.Piping;
+using Aetheris.Surfacing;
 
 namespace Aetheris.Kernel.Firmament;
 
@@ -132,7 +133,23 @@ public static partial class FirmamentBuildAndExport
     /// <summary>Explicit inspection boundary: admit and build geometry, but do not
     /// claim that its declared assertions passed. Used to discover assertion inputs.</summary>
     public static KernelResult<FirmamentStepExportResult> CompileForMeasurement(string sourceText, string? sourceDirectory = null)
-        => CompileSourceCore(sourceText, sourceDirectory, false);
+    {
+        ArgumentNullException.ThrowIfNull(sourceText);
+        if (!SculptingAuthoring.IsSculptingSource(sourceText))
+            return CompileSourceCore(sourceText, sourceDirectory, false);
+
+        var sculpt = SculptingAuthoring.Compile(sourceText,
+            sourceDirectory is null ? "memory" : Path.Combine(sourceDirectory, "measurement.firmament"));
+        if (!sculpt.IsSuccess)
+            return KernelResult<FirmamentStepExportResult>.Failure(SculptingAuthoring.KernelDiagnostics(sculpt));
+        if (sculpt.OutputState is not { } state)
+            return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic("sculpt-measurement-requires-exact-body")]);
+        var step = SculptStepExporter.Export(state, state.RealizedStepProductName ?? sculpt.ModelName);
+        return step.IsSuccess && step.Step is { } text
+            ? KernelResult<FirmamentStepExportResult>.Success(new(text, state.BodyStableId, 0, "sculpting", "exact-body")
+                { RuntimeBody = state.Body, RuntimeBodySourceName = state.AuthoredName })
+            : KernelResult<FirmamentStepExportResult>.Failure(SculptingAuthoring.KernelDiagnostics(sculpt with { Diagnostics = step.Diagnostics }));
+    }
 
     private static KernelResult<FirmamentStepExportResult> CompileSourceCore(string sourceText, string? sourceDirectory, bool enforceAssertions,
         IReadOnlyDictionary<string, string>? resources = null)
@@ -1278,7 +1295,6 @@ public static partial class FirmamentBuildAndExport
                 if (ProfileBoundaryChamferSourceBinder.TryBind(source, candidate, stack.Feature.Name, out target, out distance, out bindingDiagnostic)) { profile = candidate; break; }
             }
             if (profile is null || target is null) return Fail(bindingDiagnostic ?? "ProfileBoundaryChamferProfileUnknown");
-            if (target.EndDistance is not null) return Fail("ProfileVariableChamferRequiresStandaloneExtrude");
             if (target.Side == ProfileBoundaryChamferSide.Bottom || profile.Loops.Any(l => l.Segments.Any(s => s.Geometry is LineArcCircularArc2D)))
                 return ExportComposedProfileRim(source, stack, profile, target, distance, false, distance, emitted, canonicalDocument);
             var admission = ComposedProfileBoundaryChamferAdmissionChecker.Check(stack, profile, target, distance);
@@ -1894,23 +1910,6 @@ public static partial class FirmamentBuildAndExport
         }
         if (solid?.Primitive is not FirmamentV2BoxRecord box || box.Size.Count != 3)
             return AirChamferFailure("chamfer-unsupported-history:expected-history-known-box-or-right-circular-cylinder");
-
-        if (finish.EndDistance is { } end)
-        {
-            if (finish.SideDistance is not { } side || double.Max(finish.Distance, end) >= box.Size[1] - 1e-7 || side >= box.Size[0] - 1e-7)
-                return AirChamferFailure("variable-box-chamfer-setbacks-must-fit-on-both-supports");
-            var built = ProfileRuledChamfer.BuildVariableBox(solid.Name, box.Size, finish.Distance, end, side);
-            if (!built.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(built.Diagnostics);
-            var variableStep = Step242Exporter.ExportBody(built.Value.Body, PartNotes(document, solid.Name));
-            if (!variableStep.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(variableStep.Diagnostics);
-            return KernelResult<FirmamentStepExportResult>.Success(new(
-                variableStep.Value, solid.Name, 0, "variable-box-chamfer", "ruled-single-edge-chamfer", ConceptIr: document.ConceptIr)
-            {
-                RuntimeBody = built.Value.Body,
-                RuntimeCorrespondence = built.Value.Correspondence,
-                MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name),
-            });
-        }
 
         if (finish.Target == "Boundary" && finish.FaceAxis != "+Z" && finish.Kind is "Chamfer" or "Fillet")
             return ExportV2BoxFaceBoundaryFinish(document, solid, finish, box);

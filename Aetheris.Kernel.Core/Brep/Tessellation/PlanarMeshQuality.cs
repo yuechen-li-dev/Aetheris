@@ -4,7 +4,7 @@ namespace Aetheris.Kernel.Core.Brep.Tessellation;
 
 public sealed record PlanarMeshFillResult(IReadOnlyList<Point3D> Points, IReadOnlyList<int> Indices);
 
-/// <summary>Bounded point-distribution refinement and Lawson flips on an XY triangulation.
+/// <summary>Bounded point-distribution refinement and angle-improving flips on an XY triangulation.
 /// Existing boundary segments and vertex identities remain unchanged.</summary>
 public static class PlanarMeshQuality
 {
@@ -14,11 +14,32 @@ public static class PlanarMeshQuality
     /// this is size/point-distribution control, not a guaranteed minimum-angle mesher.</summary>
     public static PlanarMeshFillResult FillInterior(IReadOnlyList<Point3D> sourcePoints,
         IReadOnlyList<int> sourceIndices, double spacing, int maximumVertices = 8192)
+        => FillInterior(sourcePoints, sourceIndices, spacing, maximumVertices, requireConvergence: true);
+
+    internal static PlanarMeshFillResult? TryFillChartInterior(IReadOnlyList<Point3D> sourcePoints,
+        IReadOnlyList<int> sourceIndices, double spacing)
+    {
+        try
+        {
+            return FillInterior(sourcePoints, sourceIndices, spacing, 8192, requireConvergence: false);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException ex) when (ex.Message.StartsWith("planar-mesh-fill-budget:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+    }
+
+    private static PlanarMeshFillResult FillInterior(IReadOnlyList<Point3D> sourcePoints,
+        IReadOnlyList<int> sourceIndices, double spacing, int maximumVertices, bool requireConvergence)
     {
         ArgumentNullException.ThrowIfNull(sourceIndices);
         var grid = FillGrid(sourcePoints, spacing, maximumVertices);
         var points = sourcePoints.ToList();
-        var indices = Improve(sourcePoints, sourceIndices).ToList();
+        var indices = Improve(sourcePoints, sourceIndices, requireConvergence).ToList();
         if (indices.Count == 0)
         {
             throw new ArgumentException("Planar fill requires a nonempty constant-Z triangulation.");
@@ -89,7 +110,7 @@ public static class PlanarMeshQuality
                 }
             }
         }
-        return new(points, Improve(points, indices));
+        return new(points, Improve(points, indices, requireConvergence));
 
         static double Cross(Point3D a, Point3D b, Point3D c)
         {
@@ -144,6 +165,10 @@ public static class PlanarMeshQuality
     }
 
     public static IReadOnlyList<int> Improve(IReadOnlyList<Point3D> points, IReadOnlyList<int> source)
+        => Improve(points, source, requireConvergence: true);
+
+    private static IReadOnlyList<int> Improve(IReadOnlyList<Point3D> points, IReadOnlyList<int> source,
+        bool requireConvergence)
     {
         ArgumentNullException.ThrowIfNull(points);
         ArgumentNullException.ThrowIfNull(source);
@@ -160,81 +185,89 @@ public static class PlanarMeshQuality
                 throw new ArgumentException("Expected nondegenerate counterclockwise XY triangles.");
             }
         }
-        for (int pass = 0; pass < 128; pass++)
+        var sides = new Dictionary<(int Start, int End), (int Face, int Opposite)>(indices.Length);
+        for (var face = 0; face < indices.Length; face += 3)
+            AddSides(face);
+
+        // A flip only changes the four surrounding candidates. Shared boundary
+        // segments have one owner and cannot enter the flip.
+        var pending = new Stack<(int Start, int End)>(
+            sides.Keys.Where(side => side.Start < side.End && sides.ContainsKey((side.End, side.Start))).Order());
+        var remaining = 64L * indices.Length;
+        while (pending.TryPop(out var edge))
         {
-            var edges = new Dictionary<(int, int), List<(int Face, int Opposite)>>();
-            for (int face = 0; face < indices.Length; face += 3)
+            if (remaining-- == 0)
             {
-                for (int edge = 0; edge < 3; edge++)
-                {
-                    int a = indices[face + edge];
-                    int b = indices[face + (edge + 1) % 3];
-                    var key = (System.Math.Min(a, b), System.Math.Max(a, b));
-                    if (!edges.TryGetValue(key, out var neighbors))
-                    {
-                        edges.Add(key, neighbors = []);
-                    }
-                    neighbors.Add((face, indices[face + (edge + 2) % 3]));
-                }
+                if (requireConvergence)
+                    throw new InvalidOperationException("planar-mesh-quality-budget: Delaunay flips exceeded the work budget.");
+                break;
             }
-            var changed = new HashSet<int>();
-            foreach (var (edge, neighbors) in edges.OrderBy(entry => entry.Key))
-            {
-                if (neighbors.Count != 2 || neighbors.Any(neighbor => changed.Contains(neighbor.Face)))
-                {
-                    continue;
-                }
-                int a = edge.Item1;
-                int b = edge.Item2;
-                int c = neighbors[0].Opposite;
-                int d = neighbors[1].Opposite;
-                if (c == d || Cross(a, b, c) * Cross(a, b, d) >= 0 || Cross(c, d, a) * Cross(c, d, b) >= 0)
-                {
-                    continue;
-                }
-                double cotangents = Cotangent(a, c, b) + Cotangent(a, d, b);
-                if (cotangents >= -1e-8)
-                {
-                    continue;
-                }
-                Set(neighbors[0].Face, c, d, a);
-                Set(neighbors[1].Face, d, c, b);
-                changed.Add(neighbors[0].Face);
-                changed.Add(neighbors[1].Face);
-            }
-            if (changed.Count == 0)
-            {
-                return indices;
-            }
+
+            var (a, b) = edge;
+            if (!sides.TryGetValue((a, b), out var left) || !sides.TryGetValue((b, a), out var right))
+                continue;
+
+            var (c, d) = (left.Opposite, right.Opposite);
+            if (c == d || Cross(a, d, c) <= 1e-13 || Cross(d, b, c) <= 1e-13
+                || sides.ContainsKey((c, d)) || sides.ContainsKey((d, c)))
+                continue;
+            var before = double.Min(SmallestAngleSine(a, b, c), SmallestAngleSine(b, a, d));
+            var after = double.Min(SmallestAngleSine(a, d, c), SmallestAngleSine(d, b, c));
+            if (after <= before + 1e-10)
+                continue;
+
+            RemoveSides(left.Face);
+            RemoveSides(right.Face);
+            Set(left.Face, a, d, c);
+            Set(right.Face, d, b, c);
+            AddSides(left.Face);
+            AddSides(right.Face);
+            pending.Push((a, d));
+            pending.Push((d, b));
+            pending.Push((b, c));
+            pending.Push((c, a));
         }
-        throw new InvalidOperationException("planar-mesh-quality-budget: Delaunay flips exceeded 128 passes.");
+        return indices;
 
         double Cross(int a, int b, int c)
         {
             return (points[b].X - points[a].X) * (points[c].Y - points[a].Y)
                 - (points[b].Y - points[a].Y) * (points[c].X - points[a].X);
         }
-        double Cotangent(int a, int center, int b)
+
+        double SmallestAngleSine(int a, int b, int c)
         {
-            double ax = points[a].X - points[center].X;
-            double ay = points[a].Y - points[center].Y;
-            double bx = points[b].X - points[center].X;
-            double by = points[b].Y - points[center].Y;
-            return (ax * bx + ay * by) / System.Math.Abs(ax * by - ay * bx);
+            var ab = DistanceSquared(a, b);
+            var bc = DistanceSquared(b, c);
+            var ca = DistanceSquared(c, a);
+            return Cross(a, b, c) / double.Sqrt(double.Max(ab * bc, double.Max(bc * ca, ca * ab)));
         }
+        double DistanceSquared(int a, int b)
+        {
+            var delta = points[a] - points[b];
+            return delta.X * delta.X + delta.Y * delta.Y;
+        }
+
+        void AddSides(int face)
+        {
+            var (a, b, c) = (indices[face], indices[face + 1], indices[face + 2]);
+            if (!sides.TryAdd((a, b), (face, c)) || !sides.TryAdd((b, c), (face, a)) || !sides.TryAdd((c, a), (face, b)))
+                throw new ArgumentException("Expected manifold directed triangle sides.");
+        }
+
+        void RemoveSides(int face)
+        {
+            var (a, b, c) = (indices[face], indices[face + 1], indices[face + 2]);
+            sides.Remove((a, b));
+            sides.Remove((b, c));
+            sides.Remove((c, a));
+        }
+
         void Set(int face, int a, int b, int c)
         {
             indices[face] = a;
-            if (Cross(a, b, c) > 0)
-            {
-                indices[face + 1] = b;
-                indices[face + 2] = c;
-            }
-            else
-            {
-                indices[face + 1] = c;
-                indices[face + 2] = b;
-            }
+            indices[face + 1] = b;
+            indices[face + 2] = c;
         }
     }
 }

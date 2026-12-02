@@ -36,6 +36,10 @@ public static class TriangleMeshValidator
     {
         var edges = new Dictionary<(int A, int B), (int Count, int Balance)>();
         var triangles = new HashSet<(int A, int B, int C)>();
+        const int Unseen = int.MinValue;
+        var parentOrSize = new int[mesh.Positions.Count];
+        Array.Fill(parentOrSize, Unseen);
+        var components = 0;
         var zero = 0; var duplicate = 0;
         if (mesh.Positions.Any(p => !double.IsFinite(p.X) || !double.IsFinite(p.Y) || !double.IsFinite(p.Z)))
         { failure = "Triangle mesh contains a nonfinite position."; report = Empty(mesh); return false; }
@@ -44,15 +48,20 @@ public static class TriangleMeshValidator
             if (i + 2 >= mesh.TriangleIndices.Count) { failure = "Triangle index buffer is not a multiple of three."; report = Empty(mesh); return false; }
             var a = mesh.TriangleIndices[i]; var b = mesh.TriangleIndices[i + 1]; var c = mesh.TriangleIndices[i + 2];
             if (a < 0 || b < 0 || c < 0 || a >= mesh.Positions.Count || b >= mesh.Positions.Count || c >= mesh.Positions.Count) { failure = "Triangle references an invalid vertex."; report = Empty(mesh); return false; }
-            var canonical = new[] { a, b, c }; Array.Sort(canonical);
-            if (!triangles.Add((canonical[0], canonical[1], canonical[2]))) duplicate++;
+            var (low, middle, high) = (a, b, c);
+            if (low > middle) (low, middle) = (middle, low);
+            if (middle > high) (middle, high) = (high, middle);
+            if (low > middle) (low, middle) = (middle, low);
+            if (!triangles.Add((low, middle, high))) duplicate++;
             if (((mesh.Positions[b] - mesh.Positions[a]).Cross(mesh.Positions[c] - mesh.Positions[a])).Length <= AreaEpsilon) zero++;
             AddEdge(a, b); AddEdge(b, c); AddEdge(c, a);
+            Join(a, b);
+            Join(b, c);
         }
         var cracks = edges.Count(pair => pair.Value.Count == 1);
         var nonmanifold = edges.Count(pair => pair.Value.Count != 2);
         var conflicts = edges.Count(pair => pair.Value.Count == 2 && pair.Value.Balance != 0);
-        var connected = IsConnected(mesh);
+        var connected = components == 1;
         var volume = SignedVolume(mesh);
         var consistent = cracks == 0 && nonmanifold == 0 && conflicts == 0;
         var splitFans = consistent && duplicate == 0 && zero == 0 ? CountSplitVertexFans(mesh) : 0;
@@ -69,6 +78,38 @@ public static class TriangleMeshValidator
             var edge = x < y ? (x, y) : (y, x);
             var old = edges.GetValueOrDefault(edge);
             edges[edge] = (old.Count + 1, old.Balance + (x < y ? 1 : -1));
+        }
+
+        // Track connectivity as triangles arrive. A negative root stores the
+        // component size, and unused positions never enter a component.
+        int Root(int vertex)
+        {
+            if (parentOrSize[vertex] == Unseen)
+            {
+                parentOrSize[vertex] = -1;
+                components++;
+                return vertex;
+            }
+            var root = vertex;
+            while (parentOrSize[root] >= 0) root = parentOrSize[root];
+            while (vertex != root)
+            {
+                var next = parentOrSize[vertex];
+                parentOrSize[vertex] = root;
+                vertex = next;
+            }
+            return root;
+        }
+
+        void Join(int a, int b)
+        {
+            var first = Root(a);
+            var second = Root(b);
+            if (first == second) return;
+            if (parentOrSize[first] > parentOrSize[second]) (first, second) = (second, first);
+            parentOrSize[first] += parentOrSize[second];
+            parentOrSize[second] = first;
+            components--;
         }
     }
 
@@ -102,26 +143,6 @@ public static class TriangleMeshValidator
             if (visited != fan.Count) count++;
         }
         return count;
-    }
-
-    private static bool IsConnected(TriangleMesh mesh)
-    {
-        if (mesh.TriangleIndices.Count == 0) return false;
-        var adjacency = new Dictionary<int, HashSet<int>>();
-        for (var i = 0; i < mesh.TriangleIndices.Count; i += 3)
-        {
-            for (var j = 0; j < 3; j++)
-            {
-                var a = mesh.TriangleIndices[i + j]; var b = mesh.TriangleIndices[i + ((j + 1) % 3)];
-                if (!adjacency.TryGetValue(a, out var linked)) adjacency[a] = linked = [];
-                linked.Add(b);
-                if (!adjacency.TryGetValue(b, out linked)) adjacency[b] = linked = [];
-                linked.Add(a);
-            }
-        }
-        var seen = new HashSet<int>(); var pending = new Stack<int>(); pending.Push(adjacency.Keys.Min());
-        while (pending.Count > 0) foreach (var next in adjacency[pending.Pop()]) if (seen.Add(next)) pending.Push(next);
-        return seen.Count == adjacency.Count;
     }
 
     private static double SignedVolume(TriangleMesh mesh)

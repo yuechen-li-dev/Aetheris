@@ -281,14 +281,18 @@ public static partial class SurfaceMeshIrTessellator
     /// <summary>Final deterministic lowering seam used by export.  Consumers only see triangles.</summary>
     public static bool TryLowerToTriangleMesh(SurfaceMeshDocument document, out TriangleMesh mesh, out TriangleMeshTopologyReport report)
     {
-        var positions = document.Vertices.OrderBy(v => v.Id).Select(v => v.Position).ToList();
-        var normals = document.Vertices.OrderBy(v => v.Id).Select(_ => new Vector3D(0d, 0d, 0d)).ToList();
-        var indexById = document.Vertices.OrderBy(v => v.Id).Select((vertex, index) => (vertex.Id, index)).ToDictionary(item => item.Id, item => item.index);
+        var vertices = document.Vertices.OrderBy(v => v.Id).ToArray();
+        var positions = vertices.Select(v => v.Position).ToArray();
+        var normals = new Vector3D[vertices.Length];
+        var indexById = vertices.Select((vertex, index) => (vertex.Id, index)).ToDictionary(item => item.Id, item => item.index);
+        var vertexById = vertices.ToDictionary(v => v.Id);
+        var normalPatch = new int[vertices.Length];
+        var patchNumber = 0;
         var indices = new List<int>();
         foreach (var patch in document.Patches.OrderBy(p => p.FaceId.Value))
         {
-            var vertexById = document.Vertices.ToDictionary(v => v.Id);
-            var exactNormal = ResolvePatchNormal(document, patch, vertexById);
+            patchNumber++;
+            var exactNormal = ResolvePatchNormal(patch);
             foreach (var cell in patch.Cells)
             {
                 var ids = cell.VertexIds;
@@ -299,12 +303,13 @@ public static partial class SurfaceMeshIrTessellator
                     var acValid = TriangleAreaMagnitude(positions[a], positions[b], positions[c]) > Epsilon && TriangleAreaMagnitude(positions[a], positions[c], positions[d]) > Epsilon;
                     var bdValid = TriangleAreaMagnitude(positions[a], positions[b], positions[d]) > Epsilon && TriangleAreaMagnitude(positions[b], positions[c], positions[d]) > Epsilon;
                     if (acValid && (!bdValid || ac <= bd)) indices.AddRange([a, b, c, a, c, d]); else indices.AddRange([a, b, d, b, c, d]);
-                    normals[a] = exactNormal(positions[a]); normals[b] = exactNormal(positions[b]); normals[c] = exactNormal(positions[c]); normals[d] = exactNormal(positions[d]);
+                    SetNormal(a); SetNormal(b); SetNormal(c); SetNormal(d);
                 }
                 else if (cell.Kind == SurfaceMeshCellKind.Triangle)
                 {
                     var a = indexById[ids[0]]; var b = indexById[ids[1]]; var c = indexById[ids[2]];
-                    indices.AddRange([a, b, c]); normals[a] = exactNormal(positions[a]); normals[b] = exactNormal(positions[b]); normals[c] = exactNormal(positions[c]);
+                    indices.AddRange([a, b, c]);
+                    SetNormal(a); SetNormal(b); SetNormal(c);
                 }
                 else
                 {
@@ -313,7 +318,8 @@ public static partial class SurfaceMeshIrTessellator
                         for (var i = 0; i < localIndices.Count; i += 3)
                         {
                             var a = indexById[ids[localIndices[i]]]; var b = indexById[ids[localIndices[i + 1]]]; var c = indexById[ids[localIndices[i + 2]]];
-                            indices.AddRange([a, b, c]); normals[a] = exactNormal(positions[a]); normals[b] = exactNormal(positions[b]); normals[c] = exactNormal(positions[c]);
+                            indices.AddRange([a, b, c]);
+                            SetNormal(a); SetNormal(b); SetNormal(c);
                         }
                     }
                     else
@@ -321,10 +327,17 @@ public static partial class SurfaceMeshIrTessellator
                         // No general centre fan: an untriangulable cell rejects this
                         // optional IR route, allowing the caller's diagnostic fallback.
                         mesh = new TriangleMesh(positions, normals, [], new HashSet<(int, int)>(), "");
-                        report = new(false, false, false, 0, 0, 0, 0, 0, positions.Count, 0);
+                        report = new(false, false, false, 0, 0, 0, 0, 0, positions.Length, 0);
                         return false;
                     }
                 }
+            }
+
+            void SetNormal(int index)
+            {
+                if (normalPatch[index] == patchNumber) return;
+                normals[index] = exactNormal(positions[index]);
+                normalPatch[index] = patchNumber;
             }
         }
         var hard = BuildHardEdges(document, indexById);
@@ -501,9 +514,7 @@ public static partial class SurfaceMeshIrTessellator
         // replacement trim has been emitted.  They have no face use and are not a
         // mesh boundary contract, so keep them out of the SurfaceMeshIR document.
         var sharedPlans = plans.Where(plan => plan.Uses.Count > 0).ToArray();
-        var preMetrics = ComputeMetrics(vertices, patches, sharedPlans, triangleCount: 0);
         var foreignTrimResolutions = BuildForeignTrimResolutions(body, sharedPlans, policy);
-        var builtDocument = new SurfaceMeshDocument(vertices, patches, sharedPlans, preMetrics, foreignTrimResolutions);
         // Chart traversal is not material orientation. Strip/bridge planners may
         // walk their local chart either way; publish every cell in the resolved
         // BRep support orientation once, before OBJ, display or STL consumes it.
@@ -512,7 +523,7 @@ public static partial class SurfaceMeshIrTessellator
         {
             if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart or RuledSplineChart
                 or CylinderTrimChart or SphereTrimChart or TorusTrimChart or SplineTrimChart) return patch;
-            var normal = ResolvePatchNormal(builtDocument, patch, vertexById);
+            var normal = ResolvePatchNormal(patch);
             return patch with { Cells = patch.Cells.Select(cell =>
             {
                 if (cell.VertexIds.Count < 3) return cell;
@@ -548,9 +559,9 @@ public static partial class SurfaceMeshIrTessellator
                     ? cell with { VertexIds = ids.Take(1).Concat(ids.Skip(1).Reverse()).ToArray() } : cell;
             }).ToArray() };
         }).ToList();
-        builtDocument = builtDocument with { Patches = patches };
-        var triangleCount = builtDocument.Patches.Sum(p => CountLoweredTriangles(builtDocument, p));
-        document = builtDocument with { Metrics = ComputeMetrics(vertices, patches, sharedPlans, triangleCount) };
+        var triangleCount = patches.Sum(CountLoweredTriangles);
+        document = new SurfaceMeshDocument(vertices, patches, sharedPlans,
+            ComputeMetrics(vertices, patches, sharedPlans, triangleCount), foreignTrimResolutions);
         return true;
     }
 
@@ -2182,7 +2193,7 @@ public static partial class SurfaceMeshIrTessellator
     {
         var vertexById = document.Vertices.ToDictionary(v => v.Id);
         var positions = new List<Point3D>(); var normals = new List<Vector3D>(); var indices = new List<int>(); var local = new Dictionary<int, int>();
-        var normal = ResolvePatchNormal(document, patch, vertexById);
+        var normal = ResolvePatchNormal(patch);
         int Add(int id) { if (local.TryGetValue(id, out var existing)) return existing; var index = positions.Count; positions.Add(vertexById[id].Position); normals.Add(normal(vertexById[id].Position)); local[id] = index; return index; }
         foreach (var cell in patch.Cells)
         {
@@ -2240,7 +2251,7 @@ public static partial class SurfaceMeshIrTessellator
         else indices.AddRange([a, b, d, b, c, d]);
     }
 
-    private static Func<Point3D, Vector3D> ResolvePatchNormal(SurfaceMeshDocument document, SurfacePatch patch, IReadOnlyDictionary<int, SurfaceMeshVertex> vertices)
+    private static Func<Point3D, Vector3D> ResolvePatchNormal(SurfacePatch patch)
     {
         return patch.Support.Kind switch
         {
@@ -2287,7 +2298,7 @@ public static partial class SurfaceMeshIrTessellator
         };
     }
 
-    private static int CountLoweredTriangles(SurfaceMeshDocument document, SurfacePatch patch) => patch.Cells.Sum(c => c.Kind switch { SurfaceMeshCellKind.Quad => 2, SurfaceMeshCellKind.Triangle => 1, _ => c.VertexIds.Count >= 3 ? c.VertexIds.Count - 2 : 0 });
+    private static int CountLoweredTriangles(SurfacePatch patch) => patch.Cells.Sum(c => c.Kind switch { SurfaceMeshCellKind.Quad => 2, SurfaceMeshCellKind.Triangle => 1, _ => c.VertexIds.Count >= 3 ? c.VertexIds.Count - 2 : 0 });
     private static double TriangleAreaMagnitude(Point3D a, Point3D b, Point3D c) => (b - a).Cross(c - a).Length * 0.5d;
     private static SurfaceMeshMetrics ComputeMetrics(IReadOnlyList<SurfaceMeshVertex> vertices, IReadOnlyList<SurfacePatch> patches, IReadOnlyList<SharedEdgeSamplePlan> plans, int triangleCount)
     {

@@ -149,8 +149,12 @@ Model DraftedBlock {
   - walls that meet or part within the height of a slab, such as a pocket that
     reaches the outer wall as both tilt (`compose-draft-walls-cross`);
   - a Boss wider than the drafted top it stands on (`compose-draft-overhang`);
-  - countersinks, holes on side faces or construction planes, and edge
+  - countersinks, recessed side holes, construction-plane holes, and edge
     finishes on a drafted Compose (`compose-draft-unsupported`).
+
+A simple through shaft on a drafted side face can cross a single wall where the
+entry and exit are parallel planar supports. The side-hole planner checks both
+openings and the finite cutting corridor before it builds the hole.
 
 A drafted `Compose<Hollow>` (and `Extrude<Hollow>`) keeps every inner wall
 parallel to its outer wall and exactly `wallThickness` from it: each Profile

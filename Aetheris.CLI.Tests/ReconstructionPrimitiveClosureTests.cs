@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Features;
+using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Materializer;
@@ -8,6 +10,31 @@ namespace Aetheris.CLI.Tests;
 
 public sealed class ReconstructionPrimitiveClosureTests
 {
+    [Fact]
+    public void StepEdgeInspectionReportsTheSourceCylinderTraceAlongsideTheSpline()
+    {
+        var parameters = new HelicalRibParameters(Point3D.Origin, Direction3D.Create(new Vector3D(0, 0, 1)),
+            Direction3D.Create(new Vector3D(1, 0, 0)), -1, 4, 3.2, 4, 1.25, .55, 1.8, 1.1, .1);
+        var body = BrepHelicalRib.Create(HelicalRibGeometry.Create(parameters).Value).Value.Body;
+        var step = WriteStep(body, "cylindrical-trace");
+        try
+        {
+            var imported = Step242Importer.ImportBody(File.ReadAllText(step)).Value;
+            var traces = imported.Bindings.PcurveBindings.Where(binding => binding.SourceStepPcurveEntityId.HasValue
+                && imported.Geometry.GetSurface(binding.SurfaceGeometryId).Cylinder is not null);
+            var edges = traces.Select(b => imported.Topology.GetCoedge(b.CoedgeId).EdgeId.Value).Distinct();
+            var details = edges.Select(id => StepAnalyzer.Analyze(step, edgeId: id).Edge!).Where(e => e.CylindricalTrace is not null).ToArray();
+            Assert.Equal(2, details.Length);
+            Assert.All(details, detail =>
+            {
+                Assert.Equal("BSpline3", detail.CurveType);
+                Assert.Equal(3.2, detail.CylindricalTrace!.RadiusMm, 9);
+                Assert.Equal(1.25, detail.CylindricalTrace.SignedPitchMm, 9);
+            });
+        }
+        finally { File.Delete(step); }
+    }
+
     [Fact]
     public void MajorArc_BoundsAndSectionRetainTrimmedAnalyticExtrema()
     {

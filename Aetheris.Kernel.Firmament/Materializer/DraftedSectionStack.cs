@@ -255,7 +255,10 @@ public static class DraftedSectionStack
     {
         foreach (var hole in feature.CountersinkHoles ?? []) yield return ("Hole<Countersink>", hole.Name);
         foreach (var hole in feature.ConstructionPlaneBlindDrills ?? []) yield return ("a hole on a construction plane", hole.Name);
-        foreach (var hole in feature.FaceHoles) yield return ("a hole on a side face", hole.Name);
+        // A through shaft is applied after materialization. The side-hole planner
+        // proves parallel planar supports, clearance and the finite cutting corridor.
+        foreach (var hole in feature.FaceHoles.Where(h => h.Variant != "Shaft"))
+            yield return ("a recessed hole on a side face", hole.Name);
     }
 
     /// <summary>The section at height <paramref name="z"/>: each active operation's region eroded by its own draft.</summary>

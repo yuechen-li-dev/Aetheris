@@ -1,10 +1,43 @@
 using Aetheris.PlasticShell;
+using Aetheris.Kernel.Firmament.Materializer;
 using Xunit;
 
 namespace Aetheris.PlasticShell.Tests;
 
 public sealed class MoldTests
 {
+    [Fact]
+    public void RibbedCoverKeepsCeilingOwnershipWhenTheRibSplitsIt()
+    {
+        foreach (var (width, expectedPieces) in new[] { ("48mm", 3), ("35mm", 2) })
+        {
+            var result = CompileVariant("ribbed-cover", ("size: [1.2mm, 48mm]", $"size: [1.2mm, {width}]"));
+            Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+            var provenance = result.Report!.Provenance!;
+            var ceiling = Assert.Single(provenance.FaceGroups, group => group.Operation == "stock" && group.Role == ComposeFaceRole.Ceiling);
+            Assert.Equal(expectedPieces, ceiling.FaceIds.Count);
+            Assert.Contains("stiffener", ceiling.TrimmedBy);
+            Assert.Contains("screw", ceiling.TrimmedBy);
+            Assert.Single(provenance.FaceGroups, group => group.Operation == "stiffener" && group.Role == ComposeFaceRole.Tip);
+            Assert.Single(provenance.FaceGroups, group => group.Operation == "screw" && group.Role == ComposeFaceRole.Bore);
+            Assert.Empty(provenance.SampledDisagreements);
+        }
+    }
+
+    [Fact]
+    public void TallerPostKeepsItsBoreAndSeatRoles()
+    {
+        var result = CompileVariant("drafted-cover-standoff", ("height: 7mm", "height: 8mm"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        var provenance = result.Report!.Provenance!;
+        var seat = Assert.Single(provenance.FaceGroups, group => group.Operation == "Mount" && group.Role == ComposeFaceRole.Tip);
+        Assert.Single(seat.FaceIds);
+        var bore = Assert.Single(provenance.FaceGroups, group => group.Operation == "Mount" && group.Role == ComposeFaceRole.Bore);
+        Assert.NotEmpty(bore.FaceIds);
+        Assert.All(bore.FaceIds, id => Assert.DoesNotContain(id, seat.FaceIds));
+        Assert.Empty(provenance.SampledDisagreements);
+    }
+
     private static string Fixture(string kind, string name) => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "fixtures", kind, "Mold", name + ".firmament"));
 
     // The only findings are warnings with these codes.

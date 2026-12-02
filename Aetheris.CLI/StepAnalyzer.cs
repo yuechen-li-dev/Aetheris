@@ -2082,7 +2082,29 @@ public sealed record VolumeAnalysisResult(
             ? faces.Select(id => id.Value).OrderBy(v => v).ToArray()
             : [];
 
-        return new EdgeDetail(edgeId.Value, curveType, edge.StartVertexId.Value, startPoint, edge.EndVertexId.Value, endPoint, adjacentFaces, parameterRange, arcLength, arcLengthStatus, center, direction, planeNormal, radius, sweepRadians, orientation);
+        var cylindricalTrace = curveType == nameof(CurveGeometryKind.BSpline3) ? ReadCylindricalTrace(body, edgeId) : null;
+        return new EdgeDetail(edgeId.Value, curveType, edge.StartVertexId.Value, startPoint, edge.EndVertexId.Value, endPoint, adjacentFaces, parameterRange, arcLength, arcLengthStatus, center, direction, planeNormal, radius, sweepRadians, orientation, cylindricalTrace);
+    }
+
+    private static CylindricalTraceEvidence? ReadCylindricalTrace(BrepBody body, EdgeId edge)
+    {
+        CylindricalTraceEvidence? evidence = null;
+        foreach (var use in body.Topology.Coedges.Where(c => c.EdgeId == edge))
+        {
+            if (!body.Bindings.TryGetPcurveBinding(use.Id, out var binding) || binding.SourceStepPcurveEntityId is not { } entity
+                || binding.Pcurve.Kind != PcurveGeometryKind.Line
+                || body.Geometry.GetSurface(binding.SurfaceGeometryId).Cylinder is not { } cylinder)
+                continue;
+            var start = binding.Pcurve.Evaluate(binding.Pcurve.Domain.Start);
+            var end = binding.Pcurve.Evaluate(binding.Pcurve.Domain.End);
+            var angle = end.U - start.U;
+            var rise = end.V - start.V;
+            if (double.Abs(angle) <= 1e-9 || double.Abs(rise) <= 1e-9) continue;
+            if (evidence is not null) return null;
+            evidence = new(entity, cylinder.Origin, cylinder.Axis.ToVector(), cylinder.XAxis.ToVector(),
+                cylinder.Radius, 2d * double.Pi * (rise / angle), start.U, start.V, end.U, end.V);
+        }
+        return evidence;
     }
 
     private static VertexDetail BuildVertexDetail(BrepBody body, VertexId vertexId, ICollection<string> notes)

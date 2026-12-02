@@ -86,6 +86,7 @@ public static class MoldAnalysis
 
         var evidence = new List<MoldFaceEvidence>();
         var sideOf = new Dictionary<int, MoldFaceSide>();
+        var ambiguousWalls = new HashSet<int>();
         var samplesOf = new Dictionary<int, (Point3D Start, Vector3D Normal)[]>();
         var trianglesOf = new Dictionary<int, (Point3D Centroid, Vector3D Normal, double Area)[]>();
         var surfaceOf = new Dictionary<int, (SurfaceGeometry? Surface, bool Aligned)>();
@@ -149,6 +150,7 @@ public static class MoldAnalysis
                     : freeNegative > 0 && freePositive == 0 ? MoldFaceSide.Negative
                     : partingHeight is { } h ? (height > h ? MoldFaceSide.Positive : MoldFaceSide.Negative)
                     : MoldFaceSide.Vertical;
+                if (freePositive > 0 && freeNegative > 0) ambiguousWalls.Add(face);
             }
             else sideOf[face] = side;
 
@@ -163,7 +165,13 @@ public static class MoldAnalysis
         cosmetic.UnionWith(Side(intent.Cosmetic));
         textured.UnionWith(Side(intent.Texture?.Selectors ?? []));
         // Ribs and standoffs: their faces take the rib draft and their own section rules, not the wall's.
-        var interiorOf = InteriorFaces(intent.Interior ?? [], trianglesOf, eps);
+        var sampledInterior = InteriorFaces(intent.Interior ?? [], trianglesOf, eps);
+        var interiorOf = intent.ComposeFaceOrigins is { } origins
+            ? MoldFaceProvenance.Interior(origins, intent.Interior ?? []) : sampledInterior;
+        var provenance = MoldFaceProvenance.Report(intent.ComposeFaceOrigins, interiorOf, sampledInterior, intent.Interior is { Count: > 0 });
+        if (formedBy is null && provenance is { SampledDisagreements.Count: > 0 })
+            diagnostics.Add(new(MoldDiagnosticCodes.InteriorProvenanceDisagreement, PlasticDiagnosticSeverity.Warning,
+                $"Compose ownership differs from the footprint sample on {provenance.SampledDisagreements.Count} face(s). The report lists both owners.", intent.PartName));
         evidence = evidence.Select(f =>
         {
             var required = interiorOf.ContainsKey(f.FaceId) ? intent.Policy.MinimumRibDraftDegrees
@@ -232,25 +240,67 @@ public static class MoldAnalysis
 
         // Parting line: edges between the two halves, in closed loops.
         var polylines = mesh.Value.EdgePolylines.ToDictionary(e => e.EdgeId);
-        var partingEdges = edgeFaces.Where(e => e.Value.Length == 2
-                && sideOf.GetValueOrDefault(e.Value[0], MoldFaceSide.Vertical) is var a && sideOf.GetValueOrDefault(e.Value[1], MoldFaceSide.Vertical) is var b
+        EdgeId[] FindPartingEdges(Func<int, MoldFaceSide> halfOf) =>
+            edgeFaces.Where(e => e.Value.Length == 2
+                && halfOf(e.Value[0]) is var a && halfOf(e.Value[1]) is var b
                 && ((a == MoldFaceSide.Positive && b == MoldFaceSide.Negative) || (a == MoldFaceSide.Negative && b == MoldFaceSide.Positive)))
             .Select(e => e.Key).OrderBy(e => e.Value).ToArray();
+
         double Height(Point3D p) => (p - Point3D.Origin).Dot(pull);
-        var loops = new List<MoldPartingLoop>();
-        foreach (var chain in Chains(body, partingEdges))
+        var planeTolerance = 1e-6 * size + 1e-6;
+        List<MoldPartingLoop> FindLoops(EdgeId[] edges, bool useDeclaredPlane)
         {
-            var points = chain.SelectMany(e => polylines.TryGetValue(e, out var line) ? line.Points : []).ToArray();
-            if (points.Length == 0) continue;
-            var (lo, hi) = (points.Min(Height), points.Max(Height));
-            var flat = hi - lo <= 1e-6 * size + 1e-6;
-            var kind = !flat ? MoldPartingLoopKind.Stepped
-                : partingHeight is not null && OnPlane(lo) ? MoldPartingLoopKind.Parting
-                : EnclosesOpening(points, pull, across, across2, rays, eps) ? MoldPartingLoopKind.ShutOff
-                : partingHeight is null ? MoldPartingLoopKind.Parting
-                : MoldPartingLoopKind.Stepped;
-            loops.Add(new(chain.Select(e => e.Value).ToArray(), lo, hi, kind));
+            var result = new List<MoldPartingLoop>();
+            foreach (var chain in Chains(body, edges))
+            {
+                var points = useDeclaredPlane
+                    ? chain.SelectMany(e => polylines.TryGetValue(e, out var line) ? line.Points : []).ToArray()
+                    : WalkLoop(chain).ToArray();
+                if (points.Length == 0) continue;
+                var (lo, hi) = (points.Min(Height), points.Max(Height));
+                var flat = hi - lo <= planeTolerance;
+                var kind = !flat ? MoldPartingLoopKind.Stepped
+                    : useDeclaredPlane && partingHeight is not null && OnPlane(lo) ? MoldPartingLoopKind.Parting
+                    : (useDeclaredPlane ? EnclosesOpening(points, pull, across, across2, rays, eps) : IsThroughOpening(points, lo))
+                        ? MoldPartingLoopKind.ShutOff
+                    : !useDeclaredPlane || partingHeight is null ? MoldPartingLoopKind.Parting
+                    : MoldPartingLoopKind.Stepped;
+                result.Add(new(chain.Select(e => e.Value).ToArray(), lo, hi, kind));
+            }
+            return result;
         }
+
+        IEnumerable<Point3D> WalkLoop(IReadOnlyList<EdgeId> chain)
+        {
+            var current = body.Topology.GetEdge(chain[0]).StartVertexId;
+            foreach (var id in chain)
+            {
+                var edge = body.Topology.GetEdge(id);
+                var forward = edge.StartVertexId == current;
+                current = forward ? edge.EndVertexId : edge.StartVertexId;
+                if (!polylines.TryGetValue(id, out var line)) continue;
+                foreach (var p in forward ? line.Points : line.Points.Reverse()) yield return p;
+            }
+        }
+
+        // A blind cavity may look open at its rim, but its outer silhouette still needs a parting plane.
+        // Sample the projected interior away from the centroid so a central bore does not mask the outline.
+        bool IsThroughOpening(IReadOnlyList<Point3D> points, double height)
+        {
+            var plane = points.Select(p => ((p - Point3D.Origin).Dot(across), (p - Point3D.Origin).Dot(across2))).ToArray();
+            var (x, y) = (plane.Average(p => p.Item1), plane.Average(p => p.Item2));
+            var probes = MoldSuggestions.Evenly(plane, 12).Select(p => (.75 * p.Item1 + .25 * x, .75 * p.Item2 + .25 * y))
+                .Prepend((x, y)).Where(p => Inside(plane, p)).ToArray();
+            return probes.Length > 0 && probes.All(p =>
+            {
+                var at = Point3D.Origin + across * p.Item1 + across2 * p.Item2 + pull * height;
+                return !rays.Hits(at, pull, eps) && !rays.Hits(at, -pull, eps);
+            });
+        }
+
+        MoldFaceSide HalfOf(int f) => sideOf.GetValueOrDefault(f, MoldFaceSide.Vertical);
+        var partingEdges = FindPartingEdges(HalfOf);
+        var loops = FindLoops(partingEdges, useDeclaredPlane: true);
         // Without a declared plane, one flat loop is the parting line and the others must be shut-offs.
         if (partingHeight is null && loops.Count(l => l.Kind == MoldPartingLoopKind.Parting) > 1)
         {
@@ -282,14 +332,108 @@ public static class MoldAnalysis
         var faceMesh = new MoldMeshRays(patches);
         var partingPolylines = partingEdges.Where(polylines.ContainsKey).Select(e => polylines[e].Points.ToArray()).ToArray();
         var silhouetteOf = splits.ToDictionary(f => f.FaceId, f => f.SilhouetteHeight!.Value);
-        var (gateEvidence, ejectorEvidence, layoutFindings) = MoldLayout.Check(intent, faceMesh, orientation, pull, f => sideOf.GetValueOrDefault(f, MoldFaceSide.Vertical),
-            cosmetic, actionOf, partingPolylines, (face, p) => silhouetteOf.TryGetValue(face, out var h) ? double.Abs(Height(p) - h) : null, chord);
+        var (gateEvidence, ejectorEvidence, layoutFindings) = CheckLayout(intent);
         var wallOfFace = evidence.ToDictionary(f => f.FaceId, f => f.MinimumWall);
         var fallbackWall = measurements.NominalWall > 0 ? measurements.NominalWall : size;
+        var thinnest = measurements.MinimumWall > 0 ? double.Min(measurements.MinimumWall, fallbackWall) : fallbackWall;
+        MoldFlow.Grid? fillGrid = null;
         // The cut part's second review (for the inserts) does not fill again.
-        var flow = formedBy is not null ? null : MoldFlow.Fill(faceMesh, min, max, measurements.MinimumWall > 0 ? double.Min(measurements.MinimumWall, fallbackWall) : fallbackWall,
-            gateEvidence.Where(g => g.Problem is null).Select(g => (g.Name, g.At)).ToArray(),
-            f => wallOfFace.GetValueOrDefault(f) ?? fallbackWall, cosmetic);
+        var activeGates = gateEvidence.Where(g => g.Problem is null).ToArray();
+        var flow = formedBy is null ? Fill(activeGates) : null;
+
+        MoldLayout.Review CheckLayout(MoldIntent request) =>
+            MoldLayout.Check(request, faceMesh, orientation, pull, HalfOf, cosmetic, actionOf, partingPolylines,
+                (face, p) => silhouetteOf.TryGetValue(face, out var h) ? double.Abs(Height(p) - h) : null, chord);
+
+        MoldFlowEvidence? Fill(IReadOnlyList<MoldGateEvidence> gates)
+        {
+            if (gates.Count == 0) return null;
+            fillGrid ??= MoldFlow.Sample(faceMesh, min, max, thinnest, f => wallOfFace.GetValueOrDefault(f) ?? fallbackWall);
+            return MoldFlow.Fill(faceMesh, fillGrid, gates.Select(g => (g.Name, g.At)).ToArray(), cosmetic);
+        }
+
+        List<MoldPartingLoop>? naturalLoops = null;
+        IReadOnlyList<MoldPartingLoop> NaturalLoops() => naturalLoops ??= FindLoops(FindPartingEdges(f =>
+            ambiguousWalls.Contains(f) || actionOf.ContainsKey(f) ? MoldFaceSide.Vertical : HalfOf(f)), useDeclaredPlane: false);
+
+        IReadOnlyList<MoldSuggestionEvidence>? suggestions = null;
+        if (formedBy is null && intent.Suggest is { Count: > 0 } requested)
+        {
+            var gate = requested.Contains(MoldSuggestionKind.Gate)
+                ? MoldSuggestions.Gate(intent, faceMesh, pull, evidence, GateRim(), measurements.NominalWall, size, chord, CheckLayout,
+                    gates => gates.SequenceEqual(activeGates) ? flow : Fill(gates))
+                : null;
+            suggestions = requested.Select(kind => kind switch
+            {
+                MoldSuggestionKind.Gate => gate!,
+                MoldSuggestionKind.Ejector => MoldSuggestions.Ejector(intent, faceMesh, pull, size, evidence, trianglesOf, ProjectedCentroid(), gate, CheckLayout),
+                MoldSuggestionKind.Parting => MoldSuggestions.Parting(pull, NaturalLoops(), SilhouetteHeights(), partingHeight, planeTolerance, CheckPartingSplit),
+                _ => throw new ArgumentOutOfRangeException(nameof(kind)),
+            }).ToArray();
+        }
+
+        IReadOnlyList<MoldSuggestions.RimSegment> GateRim()
+        {
+            var rim = new List<MoldSuggestions.RimSegment>();
+            var rimLoops = partingHeight is null ? NaturalLoops() : loops;
+            foreach (var id in rimLoops.Where(l => l.Kind == MoldPartingLoopKind.Parting).SelectMany(l => l.EdgeIds))
+            {
+                var edge = new EdgeId(id);
+                if (polylines.TryGetValue(edge, out var line) && line.Points.Count > 0)
+                    rim.Add(new(line.Points.ToArray(), edgeFaces[edge]));
+            }
+            foreach (var patch in patches)
+            {
+                if (!silhouetteOf.TryGetValue(patch.FaceId.Value, out var height) || !OnPlane(height)) continue;
+                var points = MeshSection(patch, i => Height(patch.Positions[i]) - height, planeTolerance);
+                rim.AddRange(MoldSuggestions.Evenly(points.Distinct().OrderBy(p => p.X).ThenBy(p => p.Y).ThenBy(p => p.Z).ToArray(), 8)
+                    .Select(at => new MoldSuggestions.RimSegment([at], [patch.FaceId.Value])));
+            }
+            return rim;
+        }
+
+        IEnumerable<double> SilhouetteHeights()
+        {
+            foreach (var patch in patches)
+            {
+                if (!silhouetteOf.TryGetValue(patch.FaceId.Value, out var analyticHeight)) continue;
+                var surface = surfaceOf[patch.FaceId.Value].Surface;
+                if (surface?.Sphere is not null || surface?.Cylinder is { } cylinder && double.Abs(cylinder.Axis.ToVector().Dot(pull)) < 1e-12)
+                {
+                    yield return analyticHeight;
+                    continue;
+                }
+                foreach (var point in MeshSection(patch, i => patch.Normals[i].Dot(pull), 1e-10))
+                    yield return Height(point);
+            }
+        }
+
+        Point3D ProjectedCentroid()
+        {
+            var visible = trianglesOf.Values.SelectMany(ts => ts).Select(t => (t.Centroid, t.Normal, Area: t.Area * t.Normal.Dot(pull)))
+                .Where(t => t.Area > 0 && !rays.Hits(t.Centroid + pull * eps, pull, eps)).ToArray();
+            return visible.Length > 0 ? Weighted(visible) : min + (max - min) * .5;
+        }
+
+        string? CheckPartingSplit(double h)
+        {
+            if (evidence.Any(f => f.Action is null && f.Side == MoldFaceSide.Straddling
+                && (f.UndercutFraction > 0 || f.SilhouetteHeight is null)))
+                return "A straddling face has no qualified silhouette or cannot release along the pull.";
+            if (groups.Any(g => g.Action is null)) return "The part has an undercut with no releasing action.";
+            var cut = MoldSplit.AtPlane(body, pull, h, planeTolerance,
+                (face, p) => faceMesh.Closest(p, f => f != face)?.Distance ?? double.PositiveInfinity, eps, out var reason);
+            if (cut is null) return reason ?? "The part cannot be split at this plane.";
+            if (cut.SplitFaces.Count == 0) return null;
+            var findings = new List<MoldDiagnostic>();
+            Analyze(cut.Body, intent with { InsertMargin = null, Suggest = null, AutoRibs = null, Gates = null, Ejectors = null,
+                Parting = new(Point3D.Origin + pull * h, intent.Pull, "suggestion"), ResolvedProtection = null,
+                ComposeFaceOrigins = MoldFaceProvenance.AfterPartingSplit(intent.ComposeFaceOrigins, cut) },
+                findings, out _, cut.Pieces);
+            return findings.FirstOrDefault(d => d.Code is MoldDiagnosticCodes.Undercut or MoldDiagnosticCodes.UndercutOnCosmetic
+                or MoldDiagnosticCodes.PartBuildFailed or MoldDiagnosticCodes.StraddlingFace)?.Message;
+        }
+
         measurements = measurements with
         {
             Gates = gateEvidence.Count, Ejectors = ejectorEvidence.Count, EjectorArea = ejectorEvidence.Sum(e => double.Pi * e.Diameter * e.Diameter / 4),
@@ -397,7 +541,12 @@ public static class MoldAnalysis
             if (cut is { SplitFaces.Count: > 0 })
             {
                 var inner = new List<MoldDiagnostic>();
-                Analyze(cut.Body, intent with { Requirements = null, ResolvedProtection = null }, inner, out inserts, cut.Pieces);
+                Analyze(cut.Body, intent with
+                {
+                    Requirements = null,
+                    ResolvedProtection = null,
+                    ComposeFaceOrigins = MoldFaceProvenance.AfterPartingSplit(intent.ComposeFaceOrigins, cut),
+                }, inner, out inserts, cut.Pieces);
                 var undercut = inner.FirstOrDefault(d => d.Code is MoldDiagnosticCodes.Undercut or MoldDiagnosticCodes.UndercutOnCosmetic);
                 var refused = inner.FirstOrDefault(d => d.Code == MoldDiagnosticCodes.InsertsUnavailable);
                 if (undercut is not null) { inserts = null; reason = $"cut at the parting plane (faces {string.Join(", ", cut.SplitFaces)}), a piece cannot leave the half on its side of the plane (face ids of the cut part follow): {undercut.Message}"; }
@@ -414,7 +563,22 @@ public static class MoldAnalysis
         }
         return new(intent, evidence, partingLine, summary,
             "Face normals against the pull (exact on planes, and on cylinders and cones about the pull; mesh extremes otherwise); release by casting the display mesh's samples along the pull, and along each action's pull, against the part; parting line from face adjacency, in loops. Undercuts between samples are not proven absent.",
-            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior, autoRibs, intent.ResolvedProtection);
+            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior, autoRibs, intent.ResolvedProtection, provenance, suggestions);
+    }
+
+    private static IEnumerable<Point3D> MeshSection(DisplayFaceMeshPatch patch, Func<int, double> ordinate, double zeroTolerance)
+    {
+        for (var i = 0; i < patch.TriangleIndices.Count; i += 3)
+            for (var j = 0; j < 3; j++)
+            {
+                var a = patch.TriangleIndices[i + j];
+                var b = patch.TriangleIndices[i + (j + 1) % 3];
+                var da = ordinate(a);
+                var db = ordinate(b);
+                if (double.Abs(da) <= zeroTolerance) yield return patch.Positions[a];
+                else if (da * db < 0)
+                    yield return patch.Positions[a] + (patch.Positions[b] - patch.Positions[a]) * (da / (da - db));
+            }
     }
 
     /// <summary>

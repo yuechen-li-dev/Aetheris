@@ -21,7 +21,8 @@ namespace Aetheris.PlasticShell;
 internal static class MoldSplit
 {
     /// <param name="Pieces">Each piece of a cut face, and the side of the plane it lies on: +1 above, −1 below.</param>
-    public sealed record Result(BrepBody Body, IReadOnlyList<int> SplitFaces, IReadOnlyDictionary<int, int> Pieces);
+    public sealed record Result(BrepBody Body, IReadOnlyList<int> SplitFaces, IReadOnlyDictionary<int, int> Pieces,
+        IReadOnlyDictionary<int, int>? OriginalFaceByPiece = null);
 
     /// <param name="onFace">The distance from a point to a face's mesh.</param>
     /// <param name="meshTolerance">How far a point on a face may lie from its mesh.</param>
@@ -256,6 +257,7 @@ internal static class MoldSplit
         foreach (var id in points.Keys) topology.AddVertex(new Vertex(id));
         var usedEdges = new HashSet<EdgeId>();
         var faceIds = new List<FaceId>();
+        var originals = new Dictionary<int, int>();
         LoopId AddLoop(IReadOnlyList<(EdgeId Edge, bool Reversed)> cycle, LoopId? keep = null)
         {
             var loop = keep ?? new LoopId(next++);
@@ -280,6 +282,7 @@ internal static class MoldSplit
                     bindings.AddFaceBinding(binding with { FaceId = id });
                     bindings.AddFaceBoundaryRoleBinding(new(id, loopIds[0], FaceBoundaryRole.Outer));
                     faceIds.Add(id);
+                    originals.Add(id.Value, face.Id.Value);
                 }
                 continue;
             }
@@ -302,7 +305,7 @@ internal static class MoldSplit
         topology.AddShell(new Shell(shell, faceIds.ToArray()));
         topology.AddBody(new Body(new BodyId(next++), [shell]));
         BrepPcurveRecovery.Populate(topology, geometry, bindings);
-        return new(new BrepBody(topology, geometry, bindings, points), split, pieceSides);
+        return new(new BrepBody(topology, geometry, bindings, points), split, pieceSides, originals);
     }
 
     /// <summary>The parameters strictly inside <paramref name="trim"/> where a line or circle crosses the plane, or null for other curves.</summary>

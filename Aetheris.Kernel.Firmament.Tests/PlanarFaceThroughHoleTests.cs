@@ -10,6 +10,34 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class PlanarFaceThroughHoleTests
 {
     [Theory]
+    [InlineData(1.5)]
+    [InlineData(2.5)]
+    public void DraftedHollowWallHoleRetainsTheStockOrigin(double draft)
+    {
+        var fixture = FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/Mold/drafted-hollow-cover.firmament");
+        var source = fixture[..fixture.IndexOf("\nMold ", StringComparison.Ordinal)]
+            .Replace("draft: 1.5deg", FormattableString.Invariant($"draft: {draft}deg"), StringComparison.Ordinal);
+        var original = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(original.IsSuccess, string.Join("\n", original.Diagnostics.Select(d => d.Message)));
+        var entry = original.Value.RuntimeCorrespondence!.Descendants.Where(d => d.Face.HasValue && d.FirmamentSelector is not null
+                && d.SourceStableId.StartsWith("profile:bodyCavity0.", StringComparison.Ordinal))
+            .Select(d => (Face: d, Frame: PlanarFaceThroughHole.Support(original.Value.RuntimeBody!, d.Face!.Value, d.SupportOrigin)))
+            .First(d => d.Frame is not null);
+        var u = entry.Frame!.Boundary.Average(p => p[0]);
+        var v = entry.Frame.Boundary.Average(p => p[1]);
+        var hole = FormattableString.Invariant($"    Hole<Shaft> vent {{ on: {entry.Face.FirmamentSelector}; center: Point2({u:R}mm, {v:R}mm); diameter: 4mm; end: ThroughAll }}\n");
+        var cut = FirmamentBuildAndExport.CompileSource(source.Replace("    Base stock", hole + "    Base stock", StringComparison.Ordinal));
+        Assert.True(cut.IsSuccess, string.Join("\n", cut.Diagnostics.Select(d => d.Message)));
+        var origins = cut.Value.RuntimeComposeFaceOrigins!;
+        Assert.Single(origins, pair => pair.Value.Operation == "vent" && pair.Value.Role == ComposeFaceRole.HoleWall);
+        Assert.Single(origins, pair => pair.Value.Operation == "stock" && pair.Value.Role == ComposeFaceRole.Side
+            && pair.Value.TrimmedBy?.Contains("vent", StringComparer.Ordinal) == true);
+        Assert.Single(origins, pair => pair.Value.Operation == "bodyCavity0" && pair.Value.Role == ComposeFaceRole.Side
+            && pair.Value.TrimmedBy?.Contains("vent", StringComparer.Ordinal) == true);
+        Assert.True(Step242Importer.ImportBody(cut.Value.StepText).IsSuccess);
+    }
+
+    [Theory]
     [InlineData(16d, -10d, 6d, true)]
     [InlineData(6d, -10d, 6d, false)] // Tangent to the upright: no zero-width wall.
     [InlineData(16d, -2d, 6d, false)]

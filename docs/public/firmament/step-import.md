@@ -185,3 +185,10 @@ directions, wrong argument types, dangling or duplicate references). A file with
 `MANIFOLD_SOLID_BREP` or `BREP_WITH_VOIDS` says what it holds instead: open surface
 models, faceted B-reps, constructive (CSG or swept) solids, wireframe, mapped items or
 tessellated geometry.
+
+
+When `aetheris analyze part.step --edge <id> --json` inspects a B-spline edge with
+a single source line pcurve on an analytic cylinder, `cylindricalTrace` reports
+that trace's cylinder frame, radius, signed pitch and angular and axial bounds.
+Those values come from the STEP pcurve and cylinder. The edge's `curveType` still
+describes the exchanged 3D curve.

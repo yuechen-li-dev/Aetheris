@@ -17,6 +17,8 @@ public sealed class MoldRetirementTests
         var result = MoldFirmament.CompileFile(Fixture(fixture));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var report = result.Report!;
+        Assert.Equal("ComposePlan", report.Provenance!.InteriorOwnership);
+        Assert.Empty(report.Provenance.SampledDisagreements);
         Assert.True(report.Summary.VolumeEvaluation!.Exact);
         Assert.Equal(referenceVolume, report.Summary.Volume, 1e-6);
         Assert.Equal(0, report.Summary.UndercutFaces);

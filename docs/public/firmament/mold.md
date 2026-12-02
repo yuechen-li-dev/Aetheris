@@ -51,6 +51,7 @@ Mold TrayTool on RoundedTray (ABS, Concept, pull [0, 0, 1])
 | `Gate name { kind; at; size }` | Where the melt enters, with optional size metadata. |
 | `Protect name { faces: […] }` | Named Compose surfaces reserved from gate and ejector contact. |
 | `Ejector name { at; diameter }` | A round ejector pin (below). |
+| `suggest` | Optional list of tooling suggestions to generate, using `Gate`, `Ejector`, or `Parting`. |
 | `Action name { … }` | A side action (slide, side core): `pull: -Y` is the direction it withdraws along; `near: [x, y, z]` picks among undercuts more than one action could release. |
 
 Faces are named by `face(+X)` … `face(-Z)` (the planar faces lying in the part's extreme plane in that direction) or
@@ -233,6 +234,48 @@ square to the pull (within 1°). Its footprint, and the policy's `EjectorClearan
 lie on such faces at its height: clear of walls, holes and edges. The report gives each pin's seat faces and the pins'
 total area. A pin on a cosmetic face leaves a witness mark, which is a finding.
 
+## Tooling suggestions
+
+Request a gate, a set of ejector pins, or a parting plane in a `Mold` block. For example, paste this block
+in place of the existing `Mold` block in the
+[drafted hollow cover](../../../fixtures/Canonical/Mold/drafted-hollow-cover.firmament).
+
+```firmament
+Mold CoverTool {
+  part: HollowCover
+  material: ABS
+  stage: Tooling
+  pull: +Z
+  suggest: [Gate, Ejector, Parting]
+}
+```
+
+`aetheris build` writes the comparisons to `.mold.json`. Every request records its candidates, measurements,
+and reasons for rejection. An eligible choice produces a `.suggest-gate.firmament`,
+`.suggest-ejector.firmament`, or `.suggest-parting.firmament` beside the STEP. The files contain
+declarations to copy into the `Mold` block. Review them, replace any existing declarations of the same kind,
+and rebuild to check the authored tooling. The build uses the author's declarations for its checks and exports.
+
+| Status | Meaning |
+|---|---|
+| `Proposed` | An eligible choice for tooling you have yet to declare. |
+| `Declared` | The authored tooling is the highest-ranked eligible choice. |
+| `Differs` | The selected choice differs from the authored tooling. Both appear in the report with their measurements and any rejections. |
+| `Unavailable` | Every candidate was rejected or the part provided no candidate sites. |
+
+- **Gate** samples the parting rim for edge gates and core-face centroids for submarine gates. It requires a
+  measured wall at least nominal within sampling tolerance. It checks access, cosmetic and protected contact,
+  and clearance to authored pins. The sampled fill ranks candidates by flow, knit lines, and how evenly the gates
+  feed the part. With several authored gates, the review varies the first gate and retains the others.
+- **Ejector** checks pin seats, footprints, clearances and separation from gates. It ranks sets by coverage of
+  deep features, balance around the projected centroid, count and spacing. With no authored pins, it proposes
+  at least two 4 mm pins where they fit. With authored pins, proposals use their largest diameter and at least
+  their count. When requested together, the ejector review also clears the selected gate layout.
+- **Parting** uses the boundary between pull classes and the silhouettes of faces that point both ways. It checks
+  one plane perpendicular to the pull and tests crossing faces with the insert splitter. A silhouette with
+  several heights or a surface that the splitter cannot cut is reported as unavailable. Some parts with
+  parallel walls leave the plane to the author.
+
 ## Fill and knit lines
 
 With a gate declared, the review fills the part from its gates. The interior is sampled in cells a third of the
@@ -254,6 +297,19 @@ that will not fill and knit lines where they will show. It does not replace a fl
 For Compose parts with exported face provenance, `aetheris build` includes AP242 notes for the Mold review, gates,
 ejector seats, standoffs and declared AutoRib networks. Contact and feature notes attach to their exported faces.
 The `.mold.json` report carries measurements, findings and candidate edits.
+
+## Compose face ownership
+
+For parts built by the section-stack plan, the `provenance` report groups faces by
+their authored Compose operation and role. Rib sides and tips and standoff walls,
+bores and seats keep their owner when other operations split them. A cavity floor
+or ceiling belongs to the base. Its group records the features that trim it.
+Mold reports discrepancies with the sampled footprint check and uses the
+plan's ownership for tooling rules and feature notes.
+
+The group keys are the operation name and role. Face IDs refer to the current
+build's imported STEP faces. AP242 notes retain their face associations in the
+STEP file. The construction groups are available in the Mold report.
 
 ## Protected Compose faces
 

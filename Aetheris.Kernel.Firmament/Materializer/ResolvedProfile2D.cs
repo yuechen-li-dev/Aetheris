@@ -10,7 +10,12 @@ public sealed record ProfileSegmentProvenance(
     string? TracedFrom = null,
     bool Reversed = false,
     int? PipelineIndex = null,
-    string? InvocationSourceRange = null);
+    string? InvocationSourceRange = null)
+{
+    internal ComposeBoundaryOrigin? ComposeOrigin { get; init; }
+}
+
+internal sealed record ComposeBoundaryOrigin(string Operation, bool IsOuter);
 public sealed record ResolvedProfileSegment2D(string Name, LineArcProfileCurve2D Geometry, ProfileSegmentProvenance Provenance);
 public sealed record ResolvedProfileLoop2D(string Name, bool IsOuter, IReadOnlyList<ResolvedProfileSegment2D> Segments);
 public sealed record ResolvedProfile2D(string Name, string PlaneFrame, IReadOnlyList<ResolvedProfileLoop2D> Loops, ConstructionPlane? ConstructionPlane = null, double? LocalStartDepth = null, double? LocalEndDepth = null,

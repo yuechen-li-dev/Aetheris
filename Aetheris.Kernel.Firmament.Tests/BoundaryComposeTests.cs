@@ -77,6 +77,7 @@ public sealed class BoundaryComposeTests
     [InlineData("round-cornered-pipe", "axis: inletAxis; radius: pipeRadius", "axis: inletAxis; radius: 2mm", "rounded-corner-guides-invalid")]
     [InlineData("round-cornered-pipe", "direction: [0, 1, 0]", "direction: [1, 0, 0]", "rounded-corner-angle-invalid")]
     [InlineData("round-cornered-pipe", "to: runLength", "to: 2mm", "rounded-corner-ends-too-close")]
+    [InlineData("coil-united-with-a-leaning-rod", "to: 15mm", "to: 14mm", "screw-rod-contact-unsupported")]
     public void InvalidBoundaryRequestsReturnDiagnostics(string fixture, string from, string to, string diagnostic)
     {
         var source = Source(fixture);
@@ -394,6 +395,32 @@ public sealed class BoundaryComposeTests
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
         Assert.Equal(0, report.NonManifoldVertexCount);
         Assert.InRange(report.SignedVolume / volume, 0.965d, 1.035d);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void CoilAndRodShareBothJunctionsThroughStepAndStl()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source("coil-united-with-a-leaning-rod"));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        var junctions = body.Topology.Faces.Where(face => face.LoopIds.Count == 2).ToArray();
+        Assert.Equal(4, junctions.Length);
+        var shared = junctions.SelectMany(face => face.LoopIds
+            .Where(loop => body.Bindings.TryGetFaceBoundaryRoleBinding(loop, out var binding) && binding.Role == FaceBoundaryRole.Inner)
+            .SelectMany(loop => body.GetCoedgeIds(loop)).Select(id => body.Topology.GetCoedge(id)))
+            .GroupBy(coedge => coedge.EdgeId).ToArray();
+        Assert.Equal(8, shared.Length);
+        Assert.All(shared, group => { Assert.Equal(2, group.Count()); Assert.Single(group, use => use.IsReversed); });
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+            { ChordTolerance = 0.002d, AngularToleranceRadians = Math.PI / 90d, MaximumSegments = 1024 });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.True(report.IsWatertight);
+        Assert.InRange(report.SignedVolume, 255.0d, 255.5d);
     }
 
     [Theory]

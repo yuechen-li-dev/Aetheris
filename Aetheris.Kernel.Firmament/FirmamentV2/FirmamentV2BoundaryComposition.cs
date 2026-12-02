@@ -151,11 +151,14 @@ public static partial class FirmamentV2Parser
         var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
         var axes = new Dictionary<string, (Point3D Origin, Direction3D Direction)>(StringComparer.Ordinal);
         var cylinders = new Dictionary<string, BoundaryCylinder>(StringComparer.Ordinal);
+        var screws = new Dictionary<string, BoundaryScrewTube>(StringComparer.Ordinal);
         var cones = new Dictionary<string, BoundaryCone>(StringComparer.Ordinal);
         var frustums = new Dictionary<string, BoundaryFrustum>(StringComparer.Ordinal);
         var tori = new Dictionary<string, BoundaryTorus>(StringComparer.Ordinal);
         var paraboloids = new Dictionary<string, BoundaryParaboloid>(StringComparer.Ordinal);
         var axialGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, bool IsCone, FirmamentV2SourceSpan Span)>();
+        var screwGuides = new List<(string Key, string Layout, string Axis, Vector3D Reference, double Radius, double SectionRadius,
+            double Pitch, double Turns, FirmamentV2SourceSpan Span)>();
         var frustumGuides = new List<(string Key, string Layout, string Axis, double Bottom, double Top, double From, double To, FirmamentV2SourceSpan Span)>();
         var torusGuides = new List<(string Key, string Layout, string Axis, double MajorRadius, double MinorRadius, FirmamentV2SourceSpan Span)>();
         var paraboloidGuides = new List<(string Key, string Layout, string Axis, double FocalLength, double Height, FirmamentV2SourceSpan Span)>();
@@ -239,6 +242,20 @@ public static partial class FirmamentV2Parser
                             frustumGuides.Add((key, layoutName.Text, frustumAxis, bottomRadius, topRadius, fromStation, toStation, guide.Span));
                         else Error("frustum-invalid", "Give the frustum an axis, two positive radii and increasing from and to stations.", guide.Span);
                         break;
+                    case "Coil":
+                        var screwAxis = fields.Reference("Axis");
+                        var sectionPlane = fields.Word("SectionPlane");
+                        var screwRadius = fields.Number("Radius", "mm");
+                        var sectionRadius = fields.Number("SectionRadius", "mm");
+                        var pitch = fields.Number("Pitch", "mm");
+                        var turns = fields.Number("Turns", "");
+                        if (screwAxis is not null && sectionPlane == "Radial" && fields.Vector("Reference", "", out var radial)
+                            && radial is [var rx, var ry, var rz] && double.IsFinite(screwRadius + sectionRadius + pitch + turns)
+                            && sectionRadius > BoundaryComposePlanner.LinearTolerance && screwRadius > sectionRadius
+                            && double.Abs(pitch) > 2d * sectionRadius && turns is > 0d and <= 8d)
+                            screwGuides.Add((key, layoutName.Text, screwAxis, new(rx, ry, rz), screwRadius, sectionRadius, pitch, turns, guide.Span));
+                        else Error("coil-guide-invalid", "Use sectionPlane: Radial, a winding axis, radial Reference, valid tube radii, pitch exceeding the section diameter, and up to eight turns.", guide.Span);
+                        break;
                     case "Torus":
                         var torusAxis = fields.Reference("Axis");
                         var major = fields.Number("MajorRadius", "mm");
@@ -265,7 +282,7 @@ public static partial class FirmamentV2Parser
                         else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive the shared trim.", guide.Span);
                         break;
                     default:
-                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Cone, Frustum, Torus, Paraboloid, Circle3 and CurveSet3 guides.", guide.Span);
+                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Cone, Frustum, Torus, Paraboloid, Coil, Circle3 and CurveSet3 guides.", guide.Span);
                         break;
                 }
                 fields.Complete();
@@ -289,6 +306,21 @@ public static partial class FirmamentV2Parser
             if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
                 tori.Add(guide.Key, new(axis.Origin, axis.Direction, guide.MajorRadius, guide.MinorRadius));
             else Error("axis-unresolved", $"Torus axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+        }
+        foreach (var guide in screwGuides)
+        {
+            if (!axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) && !axes.TryGetValue(guide.Axis, out axis))
+            {
+                Error("axis-unresolved", $"Coil axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                continue;
+            }
+            var direction = axis.Direction.ToVector();
+            if (!Direction3D.TryCreate(guide.Reference - direction * guide.Reference.Dot(direction), out var radial))
+            {
+                Error("coil-guide-reference-invalid", "The radial Reference must have a component perpendicular to the winding axis.", guide.Span);
+                continue;
+            }
+            screws.Add(guide.Key, new(axis.Origin, axis.Direction, radial, guide.Radius, guide.SectionRadius, guide.Pitch, guide.Turns));
         }
         foreach (var guide in frustumGuides)
         {
@@ -433,6 +465,10 @@ public static partial class FirmamentV2Parser
             }
             if (function.Name.Text == "AnyOf")
             {
+                if (screws.TryGetValue(first, out var coil) && cylinders.TryGetValue(second, out var rod))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanScrewTubeWithRod(compose.Name!.Text, first, coil, second, rod));
+                if (screws.TryGetValue(second, out coil) && cylinders.TryGetValue(first, out rod))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanScrewTubeWithRod(compose.Name!.Text, second, coil, first, rod));
                 if (paraboloids.TryGetValue(first, out var paraboloid) && boxes.TryGetValue(second, out var block))
                     return FinishRegion(() => BoundaryComposePlanner.PlanParaboloidAboveBox(compose.Name!.Text, first, paraboloid, second, block));
                 if (paraboloids.TryGetValue(second, out paraboloid) && boxes.TryGetValue(first, out block))

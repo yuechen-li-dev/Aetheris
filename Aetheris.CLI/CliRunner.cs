@@ -786,6 +786,7 @@ public static class CliRunner
                 profileDerivations,
                 boundaryEdits,
                 patterns,
+                chain.CircularGuide,
                 sections = chain.Sections.Select(section => new { section.SectionId, section.Frame, profile = section.Profile.StableId, spans = section.Profile.Spans.Select(span => span.SpanId), seam = section.Profile.SeamSpanId }),
                 chain.Correspondence,
                 resolvedCorrespondence = Enumerable.Range(0, chain.Sections.Count - 1).Select(index => new

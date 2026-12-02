@@ -1,6 +1,8 @@
 # Two-section loft
 
-`Loft` makes a capped solid between two named 2D outlines on independently framed construction planes. `Loft<Hollow>` derives inner outlines from a positive nominal thickness to make a thin-wall solid. The admitted outlines are a `Circle2` or `Ellipse2` used as the sole outer loop of a named `Profile`. Both forms lower to the existing G0 `SectionChain` ruled materializer, pcurve validator, BRep, and AP242 exporter; there is no second loft kernel.
+`Loft` makes a capped solid between two named 2D outlines. `Loft<Hollow>` derives inner outlines from a positive nominal thickness to make a thin-wall solid. Both forms use the G0 `SectionChain` ruled materializer and support STEP AP242. Use explicit frames for a `Circle2` or `Ellipse2`, or a circular guide for centered square profiles.
+
+## Explicit frames
 
 ```firmament
 schema SectionChain
@@ -39,4 +41,47 @@ The materializer currently admits one outer loop per section, so the generated w
 
 The [lamp shade](../../../fixtures/Canonical/ThreeDm/lamp-shade-loft.firmament) is the `Twist: 0deg` circle-to-tilted-ellipse case. The [63° witness](../../../fixtures/Canonical/SectionChain/hollow-loft-twist.firmament) exercises the optional twist. Both use `aetheris build <file> --out artifacts/local/<name>.step --json`; `aetheris section-chain build` also reports the underlying correspondence, pcurves, topology, and STEP reimport. A loft source may be an assembly part via `LoftFile<"relative-source.firmament">`.
 
-These are bounded two-section lofts. Arbitrary profile topology, open loft sheets, rails, multi-section global fairing, exact normal ellipse offset, and arbitrary twist laws remain unsupported.
+## Circular guide
+
+The [narrowing duct](../../../fixtures/Canonical/SectionChain/narrowing-bend.firmament)
+goes from an 18 mm square to a 12 mm square along a quarter turn.
+
+```firmament
+Model NarrowingBend {
+  units: mm
+
+  Profile inlet = Square2 { center: [0mm, 0mm]; size: 18mm }
+  Profile outlet = Square2 { center: [0mm, 0mm]; size: 12mm }
+
+  Path centerline {
+    start: Point2(30mm, 0mm)
+    heading: 90deg
+    Arc bend { radius: 30mm; turn: 90deg }
+  }
+
+  Loft<Hollow> duct {
+    rearProfile: inlet
+    frontProfile: outlet
+    guide: centerline
+    rule: Ruled
+    thickness: 2mm
+  }
+}
+```
+
+`guide` places the sections at the two ends of an XY circular arc. Section
+planes stay normal to the arc, and the square size changes linearly with the
+angle. `thickness` insets each square in its section plane. A hollow duct has
+a continuous bore and a planar rim at each end. The side faces are straight
+across the section, with non-rational spline fits to the corner rails along
+the guide.
+
+The guided form accepts one circular arc of up to 180° and two centered,
+axis-aligned square profiles. For a solid use `Loft` and omit `thickness`.
+The guide determines the frames and correspondence. It rejects explicit
+frames, twist, and seam gaps. The sections must clear the guide axis, and
+the thickness must leave room for the bore.
+
+Arbitrary profile topology, open loft sheets, user-authored rails,
+multi-section global fairing, exact normal ellipse offset, and arbitrary
+twist laws remain unsupported.

@@ -98,18 +98,7 @@ public static partial class SurfaceMeshIrTessellator
         public double MinimumV => Surface.DomainStartV;
         public double MaximumV => Surface.DomainEndV;
 
-        public SurfaceMeshParametricJet Evaluate(double u, double v)
-        {
-            var step = (MaximumU - MinimumU) * 1e-6;
-            var lo = double.Max(MinimumU, u - step);
-            var hi = double.Min(MaximumU, u + step);
-            var du = (Surface.Evaluate(hi, v) - Surface.Evaluate(lo, v)) * (1d / (hi - lo));
-            var stepV = (MaximumV - MinimumV) * 1e-6;
-            var loV = Surface.DegreeV == 1 ? MinimumV : double.Max(MinimumV, v - stepV);
-            var hiV = Surface.DegreeV == 1 ? MaximumV : double.Min(MaximumV, v + stepV);
-            var dv = (Surface.Evaluate(u, hiV) - Surface.Evaluate(u, loV)) * (1d / (hiV - loV));
-            return new(Surface.Evaluate(u, v), du, dv);
-        }
+        public SurfaceMeshParametricJet Evaluate(double u, double v) => SplineJet(Surface, u, v);
 
         public bool TryProject(Point3D point, out double u, out double v)
         {
@@ -118,5 +107,18 @@ public static partial class SurfaceMeshIrTessellator
             (u, v) = (result.Uv.U, result.Uv.V);
             return result.Success;
         }
+    }
+
+    private static SurfaceMeshParametricJet SplineJet(BSplineSurfaceWithKnots surface, double u, double v)
+    {
+        var stepU = (surface.DomainEndU - surface.DomainStartU) * 1e-6d;
+        var loU = double.Max(surface.DomainStartU, u - stepU);
+        var hiU = double.Min(surface.DomainEndU, u + stepU);
+        var du = (surface.Evaluate(hiU, v) - surface.Evaluate(loU, v)) * (1d / (hiU - loU));
+        var stepV = (surface.DomainEndV - surface.DomainStartV) * 1e-6d;
+        var loV = surface.DegreeV == 1 ? surface.DomainStartV : double.Max(surface.DomainStartV, v - stepV);
+        var hiV = surface.DegreeV == 1 ? surface.DomainEndV : double.Min(surface.DomainEndV, v + stepV);
+        var dv = (surface.Evaluate(u, hiV) - surface.Evaluate(u, loV)) * (1d / (hiV - loV));
+        return new(surface.Evaluate(u, v), du, dv);
     }
 }

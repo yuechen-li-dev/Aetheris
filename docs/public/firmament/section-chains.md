@@ -2,7 +2,7 @@
 
 A SectionChain builds a surface or closed body from an ordered sequence of framed profiles. G1 is the normal freeform authoring default; explicit G0/Ruled remains available when straight generators are intentional.
 
-For two framed circle or ellipse profiles, [`Loft` and `Loft<Hollow>`](loft.md) provide concise ruled authoring with explicit point correspondence and optional twist. They lower into the same SectionChain path.
+[`Loft` and `Loft<Hollow>`](loft.md) provide concise ruled authoring. Two framed circle or ellipse profiles use explicit point correspondence and optional twist. Two square profiles can use a circular guide to taper around a bend. Both lower into the SectionChain path.
 
 ## Circular stations and checked dimensions
 

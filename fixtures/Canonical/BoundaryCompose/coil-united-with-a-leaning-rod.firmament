@@ -1,0 +1,20 @@
+Model CoilAndLeaningRod {
+  units: mm
+
+  Concept Struct layout {
+    Axis winding { origin: [0mm, 0mm, 0.75mm]; direction: [0, 0, 1] }
+    Coil coil {
+      axis: winding
+      sectionPlane: Radial
+      reference: [1, 0, 0]
+      radius: 7mm
+      sectionRadius: 0.5mm
+      pitch: 2.5mm
+      turns: 2
+    }
+    Axis lean { origin: [2.5mm, -6.5mm, 0.5mm]; direction: [-1, 2.5, 1] }
+    Cylinder rod { axis: lean; radius: 2mm; from: 0mm; to: 15mm }
+  }
+
+  Compose body { region: AnyOf(layout.coil, layout.rod) }
+}

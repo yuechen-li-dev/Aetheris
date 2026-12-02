@@ -2004,6 +2004,7 @@ Model CanonicalPanel {
                 instance.Template,
                 instance.Instance,
                 instance.SpecializationIdentity,
+                instance.InputOrigins,
                 records = instance.RecordArguments?.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToDictionary(pair => pair.Key, pair => new
                 {
                     pair.Value.RecordType,
@@ -2037,6 +2038,9 @@ Model CanonicalPanel {
                 invocation.DefinitionOrigin,
                 invocation.InvocationOrigin,
                 invocation.ExpansionChain,
+                invocation.DerivedFrom,
+                invocation.InputOrigins,
+                invocation.Captures,
                 invocation.Status
             }).ToArray() ?? [],
             featureExpansion = document?.FeatureExpansion,

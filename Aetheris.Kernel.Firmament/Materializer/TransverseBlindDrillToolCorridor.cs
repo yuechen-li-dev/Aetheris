@@ -69,6 +69,12 @@ internal static class TransverseBlindDrillToolCorridor
             // Include a small interval beyond the tip so contact with the bottom
             // never passes as a blind cut. Every crossed slab must clear the disk.
             var clearanceBottom = bottom - 2d * Tol;
+            if (stack.Feature.Operations.Any(o => (o.DraftRadians != 0d || o.LoopDraft is not null || o.Transition is not null)
+                    && o.From < local.Z - Tol && o.To > clearanceBottom))
+                return Fail("BlindDrillToolCorridorAxialVaryingSection: the tool interval must clear drafted or varying walls.", BlindDrillToolCorridorClassification.Unsupported);
+            if (stack.Feature.Roof is { BandBase: { } roofBase } roof && local.Z > roofBase && clearanceBottom < roof.Top
+                && !roof.InFlatStrip(local.Y, radius + EntryInset))
+                return Fail("BlindDrillToolCorridorAxialRoofStrip: the tool disk must clear the edge of the milled strip.", BlindDrillToolCorridorClassification.Unsupported);
             var axialSlabs = stack.Slabs.Where(s => s.To > clearanceBottom && s.From < local.Z - Tol)
                 .OrderBy(s => s.From).ToArray();
             if (!Covers(axialSlabs, clearanceBottom, local.Z))
@@ -83,6 +89,13 @@ internal static class TransverseBlindDrillToolCorridor
                 ["PrismaticSectionStackConstruction", "AxialDiskClearance", "FullRadiusThroughTotalDepth"]);
         }
         var radialZMin = mouth.Z - radius; var radialZMax = mouth.Z + radius;
+        if (DraftedSectionStack.HasVaryingSections(stack.Feature) &&
+            (!stack.Feature.Placement.TryResolveConstructionPlane(out var frame, out _) || frame is null
+             || frame.Origin != default || frame.AxisX != ConstructionPlane.WorldXY.AxisX || frame.AxisY != ConstructionPlane.WorldXY.AxisY
+             || stack.PlanarWorkspaceScale != 1d))
+            return Fail("BlindDrillToolCorridorVaryingFrameUnsupported: varying side-drilled stacks must use the world XY frame.", BlindDrillToolCorridorClassification.Unsupported);
+        if (stack.Feature.Roof is { BandBase: { } bandBase } roofAtSide && radialZMax >= bandBase - Tol && radialZMin <= roofAtSide.Top + Tol)
+            return Fail("BlindDrillToolCorridorTransverseRoofUnsupported: the side drill overlaps the crown interval.", BlindDrillToolCorridorClassification.Unsupported);
         var slabs = stack.Slabs.Where(s => s.To > radialZMin + Tol && s.From < radialZMax - Tol).OrderBy(s => s.From).ToArray();
         if (!Covers(slabs, radialZMin, radialZMax)) return Fail("DisconnectedHostCorridor: host material slabs do not cover the tool Z support.", BlindDrillToolCorridorClassification.DisconnectedHostCorridor);
 
@@ -98,8 +111,8 @@ internal static class TransverseBlindDrillToolCorridor
             // closure supplies the exact circular Mouth support separately in a
             // host-integrated plan. No alternative mouth is searched for here.
             var insideMouth = axialMouth + (positive ? EntryInset : -EntryInset);
-            clearanceProofs.Add(QueryRectangle(slab.Region, z0, z1, insideMouth, tipEnd,
-                crossCenter - maxChord, crossCenter + maxChord, xAxis, "FullRadiusClearance"));
+            clearanceProofs.Add(QueryRectangle(slab, z0, z1, insideMouth, tipEnd,
+                crossCenter - maxChord, crossCenter + maxChord, xAxis));
         }
 
         var classification = Classify(clearanceProofs, diagnostics);
@@ -138,10 +151,51 @@ internal static class TransverseBlindDrillToolCorridor
         };
     }
 
-    private static SectionRectangleCorridorProof QueryRectangle(PrismaticSectionRegion region, double z0, double z1, double a, double b, double c, double d, bool xAxis, string part)
+    private static SectionRectangleCorridorProof QueryRectangle(PrismaticSectionSlab slab, double z0, double z1, double a, double b, double c, double d, bool xAxis)
     {
         var xmin = xAxis ? Math.Min(a, b) : Math.Min(c, d); var xmax = xAxis ? Math.Max(a, b) : Math.Max(c, d);
         var ymin = xAxis ? Math.Min(c, d) : Math.Min(a, b); var ymax = xAxis ? Math.Max(c, d) : Math.Max(a, b);
+        var region = slab.Region;
+        if (slab.UpperRegionSet is { } upper)
+        {
+            var atStart = (z0 - slab.From) / (slab.To - slab.From);
+            var atEnd = (z1 - slab.From) / (slab.To - slab.From);
+            if (VaryingSection(region.Outer, upper[0].Outer, out var outerAtStart) is { } outerFailure) return outerFailure;
+            var holes = new List<ResolvedProfile2D>(region.Holes.Count);
+            foreach (var (lowerHole, upperHole) in region.Holes.Zip(upper[0].Holes))
+            {
+                if (VaryingSection(lowerHole, upperHole, out var holeAtStart) is { } holeFailure) return holeFailure;
+                holes.Add(holeAtStart!);
+            }
+            region = region with { Outer = outerAtStart!, Holes = holes };
+
+            SectionRectangleCorridorProof? VaryingSection(ResolvedProfile2D lower, ResolvedProfile2D higher, out ResolvedProfile2D? section)
+            {
+                section = null;
+                var segments = new List<ResolvedProfileSegment2D>();
+                foreach (var (below, above) in lower.Loops[0].Segments.Zip(higher.Loops[0].Segments))
+                {
+                    if (below.Geometry == above.Geometry && below.Geometry is LineArcLineSegment2D or LineArcCircularArc2D)
+                    { segments.Add(below); continue; }
+                    if (below.Geometry is not LineArcLineSegment2D l || above.Geometry is not LineArcLineSegment2D u)
+                        return Proof(SectionRectangleCorridorClassification.UnsupportedBoundary, "varying-curved-wall");
+
+                    var lowStart = Interpolate(l.Start, u.Start, atStart);
+                    var lowEnd = Interpolate(l.End, u.End, atStart);
+                    var highStart = Interpolate(l.Start, u.Start, atEnd);
+                    var highEnd = Interpolate(l.End, u.End, atEnd);
+                    // The whole planar wall over the tool's Z interval projects inside this box.
+                    // If it clears the corridor, containment at z0 holds throughout the interval.
+                    var ends = new[] { lowStart, lowEnd, highStart, highEnd };
+                    if (ends.Min(p => p.X) <= xmax + Tol && ends.Max(p => p.X) >= xmin - Tol
+                        && ends.Min(p => p.Y) <= ymax + Tol && ends.Max(p => p.Y) >= ymin - Tol)
+                        return Proof(SectionRectangleCorridorClassification.Ambiguous, "moving-wall-bounds-overlap-corridor");
+                    segments.Add(below with { Geometry = new LineArcLineSegment2D(lowStart, lowEnd) });
+                }
+                section = lower with { Loops = [lower.Loops[0] with { Segments = segments }] };
+                return null;
+            }
+        }
         var corners = new[] { (xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax) };
         var outer = corners.Select(p => ProfileArrangementBuilder.PointInProfile(region.Outer, p)).ToArray();
         if (outer.Any(x => x == ArrangementPointLocation.OnBoundary)) return Proof(SectionRectangleCorridorClassification.Tangential, "outer-corner-on-boundary");
@@ -154,9 +208,14 @@ internal static class TransverseBlindDrillToolCorridor
         foreach (var curve in Curves(region.Outer)) if (IntersectsOrLiesInside(curve, xmin, xmax, ymin, ymax, out var tangent)) return Proof(tangent ? SectionRectangleCorridorClassification.Tangential : SectionRectangleCorridorClassification.CrossesOuterBoundary, "outer-boundary-intersects-corridor");
         foreach (var hole in region.Holes)
             foreach (var curve in Curves(hole)) if (IntersectsOrLiesInside(curve, xmin, xmax, ymin, ymax, out var tangent)) return Proof(tangent ? SectionRectangleCorridorClassification.Tangential : SectionRectangleCorridorClassification.IntersectsInnerVoid, "inner-void-intersects-corridor");
-        return Proof(SectionRectangleCorridorClassification.FullyContained, "exact-line-arc-boundary-clear");
+        return Proof(SectionRectangleCorridorClassification.FullyContained, slab.UpperRegionSet is null
+            ? "exact-line-arc-boundary-clear" : "section-and-moving-wall-bounds-clear");
 
-        SectionRectangleCorridorProof Proof(SectionRectangleCorridorClassification classification, string detail) => new(z0, z1, a, b, c, d, part, classification, region.Provenance, detail);
+        SectionRectangleCorridorProof Proof(SectionRectangleCorridorClassification classification, string detail) =>
+            new(z0, z1, a, b, c, d, "FullRadiusClearance", classification, region.Provenance, detail);
+
+        static (double X, double Y) Interpolate((double X, double Y) lower, (double X, double Y) upper, double t) =>
+            (double.Lerp(lower.X, upper.X, t), double.Lerp(lower.Y, upper.Y, t));
     }
 
     private static IEnumerable<LineArcProfileCurve2D> Curves(ResolvedProfile2D profile) => profile.Loops.Single().Segments.Select(x => x.Geometry);

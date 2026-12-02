@@ -559,7 +559,8 @@ public static class ProfileAuthoringParser
     /// up along +Z. It is computed from source alone, so the plane moves with the outline and never refers to a body
     /// face.
     /// </summary>
-    internal static bool TryDerivePathStepPlane(string source, string path, string step, out ConceptIrPlaneValue? plane, out string? diagnostic)
+    internal static bool TryDerivePathStepPlane(string source, string path, string step,
+        IReadOnlyDictionary<string, ResolvedProfile2D> profiles, out ConceptIrPlaneValue? plane, out string? diagnostic)
     {
         plane = null; diagnostic = null;
         var diagnostics = new List<string>();
@@ -577,7 +578,6 @@ public static class ProfileAuthoringParser
 
         // A named straight edge of a closed Profile's outer loop (for example one traced with `as Front`)
         // sweeps the same plane; the Profile must lie in the XY sketch, as an extruded Path does.
-        var profiles = BindPathDerivedProfiles(source, diagnostics);
         if (!profiles.TryGetValue(path, out var profile))
         { diagnostic = $"path-step-plane-path-unknown:{path}.{step}: '{path}' is not a Path or a traced Profile in this model."; return false; }
         if (profile.ConstructionPlane is { } frame && frame != ConstructionPlane.WorldXY)

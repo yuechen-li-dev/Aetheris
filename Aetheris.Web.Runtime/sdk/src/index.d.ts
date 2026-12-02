@@ -1,7 +1,21 @@
 export type DiagnosticSeverity = 'info' | 'warning' | 'error';
 export type Unit = 'mm' | 'cm' | 'm' | 'deg' | 'rad' | 's' | 'ms';
 export interface SourceReference { readonly source: string; readonly line: number; readonly column: number; readonly start: number; readonly length: number }
-export interface Diagnostic { readonly severity: DiagnosticSeverity; readonly code: string; readonly message: string; readonly source?: SourceReference; readonly details?: string }
+export interface InputOrigin {
+  readonly input: string;
+  readonly kind: 'Argument' | 'Override' | 'Default' | 'PatternRow' | 'Capture' | 'Missing';
+  readonly sourceSpan: { readonly start: number; readonly length: number } | null;
+  readonly dependency: string | null;
+}
+export interface Diagnostic {
+  readonly severity: DiagnosticSeverity;
+  readonly code: string;
+  readonly message: string;
+  readonly source?: SourceReference;
+  readonly details?: string;
+  readonly applicationIdentity?: string | null;
+  readonly inputOrigins?: readonly InputOrigin[];
+}
 export interface UnitValue { readonly value: number; readonly unit: Unit }
 export interface EditableProperty { readonly id: string; readonly ownerEntityId: string; readonly name: string; readonly type: 'Length' | 'Angle' | 'Integer' | 'Number' | 'Boolean' | 'Enum'; readonly unit: Unit; readonly value: number; readonly writable: boolean; readonly source: SourceReference }
 export interface ModelTreeNode { readonly id: string; readonly kind: string; readonly name: string; readonly parentId?: string; readonly children: readonly string[]; readonly visible: boolean; readonly source?: SourceReference; readonly holeDiameterMm?: number | null; readonly semanticConstruct?: string | null; /** A hole's support face, its center in that face's local frame, and the world point when resolved. */ readonly holePlacement?: { readonly face: string; readonly u: number; readonly v: number; readonly pointMm: readonly number[] | null } | null }

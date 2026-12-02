@@ -9,12 +9,15 @@ public static class FirmamentBuildAdmissionValidation
     public static FirmamentV2ValidationReport Admit(
         FirmamentV2ValidationReport report, string source, string? sourceDirectory = null)
     {
+        var mark = MakerMarkRoute.Bind(source);
+        if (!mark.IsSuccess || mark.Value is not null)
+            return BuildFeatureRoute(report, source, sourceDirectory, MakerMarkRoute.Code);
         // A junction fillet is validated the way build answers it: the body built without it, then filleted.
         if (JunctionFilletRoute.Find(source) is { } junction && FirmamentV2Parser.Parse(junction.Stripped, sourceDirectory).IsSuccess)
-            return Rounded(report, source, sourceDirectory, JunctionFilletRoute.Code);
+            return BuildFeatureRoute(report, source, sourceDirectory, JunctionFilletRoute.Code);
         if (report.Status == "invalid" && UniformRoundingRoute.Find(source) is { } rounding
             && FirmamentV2Parser.Parse(rounding.Stripped, sourceDirectory).IsSuccess)
-            return Rounded(report, source, sourceDirectory);
+            return BuildFeatureRoute(report, source, sourceDirectory, UniformRoundingRoute.Code);
         if (report.Status == "invalid") return report;
         var compilation = FirmamentBuildAndExport.CompileSource(source, sourceDirectory);
         var diagnostics = report.Diagnostics.Concat(compilation.Diagnostics.Select(diagnostic =>
@@ -33,13 +36,11 @@ public static class FirmamentBuildAdmissionValidation
         };
     }
 
-    /// <summary>An AllEdges fillet that is all that stops the source parsing (the stock route refuses it, or the
-    /// body's construction takes no Modify) is validated the way build answers it: by building the body and
-    /// rounding it.</summary>
-    private static FirmamentV2ValidationReport Rounded(FirmamentV2ValidationReport report, string source, string? sourceDirectory, string route = UniformRoundingRoute.Code)
+    /// <summary>Validates features that have their own engineering build route.</summary>
+    private static FirmamentV2ValidationReport BuildFeatureRoute(FirmamentV2ValidationReport report, string source, string? sourceDirectory, string route)
     {
         var built = FirmamentBuildAndExport.CompileSource(source, sourceDirectory);
-        // Only the finish failed the parse, so the parse's diagnostics give way to the build's answer.
+        // This route admits the whole source through the build, including its feature-specific checks.
         var diagnostics = report.Diagnostics.Where(d => d.Severity is not ("fatal" or "error"))
             .Concat(built.Diagnostics.Select(d => Present(d, report.Source, source))).Distinct().ToArray();
         var fatal = diagnostics.Count(d => d.Severity is "fatal" or "error");
@@ -73,7 +74,10 @@ public static class FirmamentBuildAdmissionValidation
         if (source is not null)
         {
             var parsed = FirmamentV2Parser.Parse(source);
-            var original = parsed.SyntaxDiagnostics.FirstOrDefault(d => d.Code == code || d.Code.StartsWith(code + ":", StringComparison.Ordinal));
+            var original = parsed.SyntaxDiagnostics.FirstOrDefault(d => diagnostic.Message == d.MatchCode
+                || diagnostic.Message.StartsWith(d.MatchCode + ": ", StringComparison.Ordinal))
+                ?? parsed.SyntaxDiagnostics.FirstOrDefault(d => d.ApplicationIdentity is null
+                    && (d.Code == code || d.Code.StartsWith(code + ":", StringComparison.Ordinal)));
             if (original is not null) return Locate(original, source, sourceFile);
             if (diagnostic.SourceSpan is { } produced && parsed.DiagnosticSource is { } input)
             {

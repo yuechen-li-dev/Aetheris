@@ -48,7 +48,8 @@ internal class FirmamentSyntaxRewriter
         ProvenanceSyntax p => p with { Value = Expression(p.Value) },
         TypeParameterSyntax p => p with { Constraint = Optional(p.Constraint) },
         MatchSyntax m => m with { Scrutinee = Expression(m.Scrutinee), Arms = m.Arms.Select(a => a with { Pattern = Expression(a.Pattern), Value = Expression(a.Value) }).ToArray() },
-        ReferenceSyntax or LiteralSyntax => e,
+        JunctionSyntax j => j with { Left = (JunctionOperandSyntax)Expression(j.Left), Right = (JunctionOperandSyntax)Expression(j.Right) },
+        ReferenceSyntax or LiteralSyntax or JunctionOperandSyntax => e,
         _ => throw new InvalidOperationException($"Unowned expression transformation: {e.GetType().Name}.")
     };
 }

@@ -29,8 +29,9 @@ internal static class FirmamentV2FeatureExpansion
     internal const int MaximumInvocations = 4096;
     internal const int MaximumOutputCharacters = 4 * 1024 * 1024;
 
-    private sealed record PatternRecord(ExpressionSyntax Value, string Type, IReadOnlyDictionary<string, string> Fields, string Identity, bool Keyed);
-    private sealed record Variant(DeclarationSyntax Source, CallSyntax Call, Definition Producer);
+    private sealed record PatternRecord(ExpressionSyntax Value, string Type, IReadOnlyDictionary<string, string> Fields,
+        string Identity, bool Keyed, string Binder, FirmamentV2SourceSpan? RowSpan);
+    private sealed record Variant(DeclarationSyntax Source, CallSyntax Call, Definition Producer, IReadOnlySet<string> Overrides);
     private sealed record Definition(DeclarationSyntax Syntax, FirmamentBindingScope Scope, string ResultType,
         ReturnSyntax Return, IReadOnlyList<DeclarationSyntax> Locals, IReadOnlyList<DeclarationSyntax> Construction);
     internal sealed record Result(string Source, IReadOnlyList<FirmamentV2FeatureDefinition> Definitions,
@@ -39,36 +40,41 @@ internal static class FirmamentV2FeatureExpansion
         internal DocumentSyntax? Document { get; init; }
         internal IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics { get; init; } = [];
         internal IReadOnlyList<FirmamentV2CanonicalPatternDecl> RecordPatterns { get; init; } = [];
+        internal IReadOnlyDictionary<int, IReadOnlyDictionary<string, IReadOnlyList<FirmamentV2InputOrigin>>> ResultInputs { get; init; }
+            = new Dictionary<int, IReadOnlyDictionary<string, IReadOnlyList<FirmamentV2InputOrigin>>>();
     }
 
     internal static Result? Expand(string source, List<string> diagnostics, FirmamentCompileTimeValues? scalars = null,
-        string? originalSource = null, IReadOnlySet<string>? domainResults = null)
+        string? originalSource = null, IReadOnlySet<string>? domainResults = null,
+        IReadOnlyDictionary<string, List<FirmamentV2Capture>>? templateCaptures = null)
     {
         var parsed = FirmamentSyntaxParser.Parse(source);
         var declarations = FirmamentSyntaxTraversal.Declarations(parsed.Document)
             .Where(d => d.Type.Name.Text == "Feature" && d.ResultType is not null).ToArray();
         if (declarations.Length == 0) return new(source, [], [], new(0, 0, 0, "BoundedSourceOrder")) { Document = parsed.Document };
         var located = new List<FirmamentV2ValidationDiagnostic>();
-        var original = FirmamentSyntaxParser.Parse(originalSource ?? source).Document;
-        var origins = new FirmamentSyntaxOrigins(original, parsed.Document);
+        var unchanged = originalSource is null || originalSource == source;
+        var origins = new FirmamentSyntaxOrigins(unchanged ? parsed.Document : FirmamentSyntaxParser.Parse(originalSource!).Document, parsed.Document);
+        FirmamentV2SourceSpan? OriginalSpan(FirmamentV2SourceSpan span) => unchanged ? span : origins.Find(span);
         FirmamentV2SourceSpan? OriginalDefinition(DeclarationSyntax d)
         {
-            if (originalSource is null || originalSource == source) return d.Span;
-            return origins.Find(d.Span);
+            return OriginalSpan(d.Span);
         }
-        void Error(string code, string message, FirmamentV2SourceSpan span, DeclarationSyntax? definition = null)
+        void Error(string code, string message, FirmamentV2SourceSpan span, DeclarationSyntax? definition = null,
+            string? application = null, IReadOnlyList<FirmamentV2InputOrigin>? inputs = null)
         {
             diagnostics.Add(code);
             var invocation = origins.Find(span);
             var anchor = invocation ?? (definition is null ? null : OriginalDefinition(definition));
-            var unchanged = originalSource is null || originalSource == source;
-            located.Add(new(code, "fatal", message, Target: definition?.Name?.Text)
+            var diagnostic = new FirmamentV2ValidationDiagnostic(code, "fatal", message, Target: definition?.Name?.Text)
             {
                 SourceFile = unchanged || anchor is not null ? "inline" : "inline#pre-feature-expansion",
                 SourceSpan = unchanged ? span : anchor ?? span, IsOriginalSource = unchanged || anchor is not null, Stage = "Feature binding",
                 LocationNote = anchor is not null && !unchanged ? invocation is not null ? "Location identifies the original Feature use." : "Location identifies the original Feature definition; its invocation is in expanded source."
                     : unchanged ? null : "Location is in the input to Feature expansion; original-file mapping is unavailable."
-            });
+            };
+            located.Add(application is null ? diagnostic : FirmamentInputProvenance.Locate(
+                diagnostic with { FieldName = inputs?.FirstOrDefault()?.Input }, application, inputs ?? [], OriginalSpan(span)));
         }
         Result? Failure()
         {
@@ -177,11 +183,13 @@ internal static class FirmamentV2FeatureExpansion
         var changes = new List<(FirmamentV2SourceSpan Span, string Text)>();
         var replacements = new Dictionary<StatementSyntax, IReadOnlyList<StatementSyntax>>(ReferenceEqualityComparer.Instance);
         var recordPatterns = new List<FirmamentV2CanonicalPatternDecl>();
+        var resultInputs = new Dictionary<int, IReadOnlyDictionary<string, IReadOnlyList<FirmamentV2InputOrigin>>>();
 
         IReadOnlyList<StatementSyntax> ExpandCall(Definition definition, CallSyntax call, FirmamentBindingScope callScope,
             IReadOnlyList<Definition> stack, bool pattern, string? resultName = null, string? patternName = null,
             string? applicationIdentity = null, FirmamentV2ValueOrigin? applicationOrigin = null, string? derivedFrom = null,
-            PatternRecord? patternRecord = null)
+            PatternRecord? patternRecord = null, IReadOnlySet<string>? overrides = null, CallSyntax? authoredCall = null,
+            IReadOnlyList<FirmamentV2InputOrigin>[]? forwardedArguments = null)
         {
             if (stack.Contains(definition)) { Error(Recursion + ":" + string.Join(":", stack.Append(definition).Select(d => d.Syntax.Name!.Text)), "Recursive Feature invocation is not admitted.", call.Span, definition.Syntax); return []; }
             if (stack.Count >= MaximumDepth || ordinal >= MaximumInvocations)
@@ -193,13 +201,53 @@ internal static class FirmamentV2FeatureExpansion
                 : definition.Syntax.Name!.Text + "__" + invocationOrdinal.ToString(CultureInfo.InvariantCulture)));
             var environment = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal);
             var bindings = new Dictionary<string, string>(StringComparer.Ordinal);
-            var supplied = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal); var position = 0;
-            foreach (var arg in call.Arguments)
+            var inputOrigins = new Dictionary<string, IReadOnlyList<FirmamentV2InputOrigin>>(StringComparer.Ordinal);
+            var captures = new Dictionary<string, FirmamentV2Capture>(StringComparer.Ordinal);
+            IReadOnlyList<FirmamentV2InputOrigin> Dependencies(ExpressionSyntax expression) =>
+                FirmamentInputProvenance.References(expression).SelectMany(r => inputOrigins.GetValueOrDefault(r)
+                    ?? inputOrigins.GetValueOrDefault(r.Split('.')[0])
+                    ?? (captures.TryGetValue(r, out var capture) ? [new(r, "Capture", capture.SourceSpan, capture.Binding)] : []))
+                    .Distinct().ToArray();
+            void Capture(ExpressionSyntax expression)
             {
+                foreach (var reference in FirmamentInputProvenance.References(expression))
+                {
+                    var rootName = reference.Split('.')[0];
+                    if (inputOrigins.ContainsKey(rootName) || definition.Syntax.Parameters.Any(p => p.Name!.Text == rootName)
+                        || definition.Locals.Any(l => l.Name!.Text == rootName) || definition.Construction.Any(c => c.Name!.Text == rootName)) continue;
+                    if (definition.Scope.Resolve("Static", rootName) is { } declaration)
+                    {
+                        var binding = (scalars?.DataBindings.FirstOrDefault(s => s.Identity == rootName)?.Name ?? rootName)
+                            + reference[rootName.Length..];
+                        captures.TryAdd(reference, new(binding, scopes[declaration].Identity + "/" + binding, "Static",
+                            OriginalSpan(declaration.Initializer?.Span ?? declaration.Span)));
+                    }
+                }
+            }
+            void ArgumentError(string code, string message, string name, FirmamentV2SourceSpan span)
+                => Error(code, message, span, definition.Syntax, applicationIdentity, inputOrigins.GetValueOrDefault(name)
+                    ?? [new(name, "Argument", OriginalSpan(span))]);
+            var supplied = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal); var position = 0;
+            for (var index = 0; index < call.Arguments.Count; index++)
+            {
+                var arg = call.Arguments[index];
                 var name = arg.Name?.Text ?? (position < definition.Syntax.Parameters.Count ? definition.Syntax.Parameters[position++].Name!.Text : null);
-                if (name is null) { Error(ArgumentCount + ":" + definition.Syntax.Name!.Text, "Too many positional Feature arguments.", arg.Span, definition.Syntax); continue; }
-                if (!definition.Syntax.Parameters.Any(p => p.Name?.Text == name)) { Error(UnknownArgument + $":{definition.Syntax.Name!.Text}:{name}", $"Unknown Feature argument '{name}'.", arg.Span, definition.Syntax); continue; }
-                if (!supplied.TryAdd(name, arg.Value)) Error(DuplicateArgument + $":{definition.Syntax.Name!.Text}:{name}", $"Duplicate Feature argument '{name}'.", arg.Span, definition.Syntax);
+                var authored = authoredCall?.Arguments[index] ?? arg;
+                if (name is null) { ArgumentError(ArgumentCount + ":" + definition.Syntax.Name!.Text, "Too many positional Feature arguments.", "positional argument", authored.Value.Span); continue; }
+                if (!definition.Syntax.Parameters.Any(p => p.Name?.Text == name)) { ArgumentError(UnknownArgument + $":{definition.Syntax.Name!.Text}:{name}", $"Unknown Feature argument '{name}'.", name, authored.Value.Span); continue; }
+                if (!supplied.TryAdd(name, arg.Value))
+                {
+                    Error(DuplicateArgument + $":{definition.Syntax.Name!.Text}:{name}", $"Duplicate Feature argument '{name}'.", authored.Span,
+                        definition.Syntax, applicationIdentity, [new(name, "Argument", OriginalSpan(authored.Value.Span))]);
+                    continue;
+                }
+                var path = patternRecord is { } row ? FirmamentInputProvenance.References(authored.Value)
+                    .FirstOrDefault(r => r == row.Binder || r.StartsWith(row.Binder + ".", StringComparison.Ordinal)) : null;
+                inputOrigins[name] = forwardedArguments is not null && forwardedArguments[index].Count > 0
+                    ? forwardedArguments[index]
+                    : path is not null
+                        ? [new(name, "PatternRow", patternRecord!.RowSpan, patternRecord.Identity + path[patternRecord.Binder.Length..])]
+                        : [new(name, overrides?.Contains(name) == true ? "Override" : "Argument", OriginalSpan(authored.Value.Span))];
             }
             bool BindValue(ExpressionSyntax expression, string type, string name, FirmamentV2SourceSpan span, out ExpressionSyntax bound)
             {
@@ -210,7 +258,12 @@ internal static class FirmamentV2FeatureExpansion
                     var choiceTransferred = scalars.TryChoiceTransfer(text, type, diagnostics, out var tag);
                     scalars.LocateChoiceErrors(before, OriginalDefinition(definition.Syntax),
                         "Location identifies the original enclosing Feature definition; the argument was decoded at its invocation.");
-                    if (!choiceTransferred) return false;
+                    if (!choiceTransferred)
+                    {
+                        ArgumentError(ArgumentType + $":{definition.Syntax.Name!.Text}:{name}:expected-{type}",
+                            $"Feature input '{name}' requires a value of {type}; supplied {text}.", name, span);
+                        return false;
+                    }
                     bound = ParseValue(tag); return true;
                 }
                 if (scalars?.IsRecordType(type) == true)
@@ -219,39 +272,54 @@ internal static class FirmamentV2FeatureExpansion
                     if (patternRecord is { } record && expression == record.Value && record.Type == type)
                         fields = record.Fields;
                     else if (!scalars.TryRecordTransfer(text, type, $"Feature {definition.Syntax.Name!.Text}.{name}", call.Span, diagnostics, out fields))
-                    { Error(ArgumentType + $":{definition.Syntax.Name!.Text}:{name}:expected-{type}", $"Feature input '{name}' requires Record {type}.", span, definition.Syntax); return false; }
+                    { ArgumentError(ArgumentType + $":{definition.Syntax.Name!.Text}:{name}:expected-{type}", $"Feature input '{name}' requires Record {type}.", name, span); return false; }
                     foreach (var field in fields)
                     {
                         environment[name + "." + field.Key] = ParseValue(field.Value);
                         bindings[name + "." + field.Key] = field.Value;
+                        if (inputOrigins.TryGetValue(name, out var fieldOrigins))
+                            inputOrigins[name + "." + field.Key] = fieldOrigins.Select(origin => origin with
+                            {
+                                Input = name + "." + field.Key,
+                                Dependency = origin.Kind == "PatternRow" ? origin.Dependency + "." + field.Key : origin.Dependency,
+                            }).ToArray();
                     }
                     return true;
                 }
                 if (scalars?.IsScalar(type) == true && scalars.TryTransfer(text, type, $"Feature {definition.Syntax.Name!.Text}.{name}", call.Span, diagnostics, out var transferred))
                 { bound = ParseValue(transferred); return true; }
                 if (!Matches(expression, type))
-                { Error(ArgumentType + $":{definition.Syntax.Name!.Text}:{name}:expected-{type}", $"Feature input '{name}' requires {type}; supplied {text}.", span, definition.Syntax); return false; }
+                { ArgumentError(ArgumentType + $":{definition.Syntax.Name!.Text}:{name}:expected-{type}", $"Feature input '{name}' requires {type}; supplied {text}.", name, span); return false; }
                 bound = Normalize(expression, type); return true;
             }
             var resolving = new HashSet<string>(StringComparer.Ordinal);
+            var attempted = new HashSet<string>(StringComparer.Ordinal);
             void BindParameter(ArgumentSyntax p)
             {
                 var name = p.Name!.Text;
-                if (environment.ContainsKey(name)) return;
+                if (resolving.Contains(name))
+                { Error(Prefix + "default-cycle:" + name, $"Feature default for '{name}' contains a dependency cycle.", p.Span, definition.Syntax); return; }
+                if (!attempted.Add(name)) return;
                 if (resolving.Count >= MaximumDepth)
                 { Error(Prefix + "default-depth-limit:" + name, $"Feature defaults exceed dependency depth {MaximumDepth}.", p.Span, definition.Syntax); return; }
-                if (!resolving.Add(name)) { Error(Prefix + "default-cycle:" + name, $"Feature default for '{name}' contains a dependency cycle.", p.Span, definition.Syntax); return; }
+                resolving.Add(name);
                 var explicitArgument = supplied.TryGetValue(name, out var value);
                 if (!explicitArgument)
                 {
-                    if (p.Default is null) { Error(ArgumentCount + $":{definition.Syntax.Name!.Text}:missing-{name}", $"Missing required Feature argument '{name}'.", call.Span, definition.Syntax); resolving.Remove(name); return; }
-                    foreach (var dependency in FirmamentSyntaxTraversal.Expressions(p.Default).OfType<ReferenceSyntax>())
-                        if (definition.Syntax.Parameters.FirstOrDefault(x => x.Name!.Text == dependency.Name.Text) is { } other) BindParameter(other);
+                    if (p.Default is null) { ArgumentError(ArgumentCount + $":{definition.Syntax.Name!.Text}:missing-{name}", $"Missing required Feature argument '{name}'.", name, call.Span); resolving.Remove(name); return; }
+                    var dependencies = FirmamentSyntaxTraversal.Expressions(p.Default).OfType<ReferenceSyntax>()
+                        .Select(reference => definition.Syntax.Parameters.FirstOrDefault(parameter => parameter.Name!.Text == reference.Name.Text))
+                        .OfType<ArgumentSyntax>().Distinct().ToArray();
+                    foreach (var dependency in dependencies) BindParameter(dependency);
+                    if (dependencies.Any(dependency => !environment.ContainsKey(dependency.Name!.Text)))
+                    { resolving.Remove(name); return; }
                     var defaults = definition.Syntax.Parameters.Where(p => p.Name is not null && environment.ContainsKey(p.Name.Text))
                         .ToDictionary(p => p.Name!.Text, p => scalars?.CheckedChoiceInput(TypeName(p.Value), environment[p.Name!.Text]) ?? new(TypeName(p.Value), environment[p.Name!.Text]), StringComparer.Ordinal);
                     var before = scalars?.Diagnostics.Count ?? 0;
                     var resolved = scalars?.ResolveChoices(p.Default, diagnostics, defaults, expected: TypeName(p.Value)) ?? p.Default;
                     scalars?.LocateChoiceErrors(before, OriginalDefinition(definition.Syntax), "Location identifies the original enclosing Feature default.");
+                    Capture(resolved);
+                    inputOrigins[name] = [new(name, "Default", OriginalSpan(p.Default.Span)), .. Dependencies(resolved)];
                     value = new FirmamentSyntaxSubstitution(environment).Expression(resolved);
                 }
                 var type = TypeName(p.Value);
@@ -260,6 +328,7 @@ internal static class FirmamentV2FeatureExpansion
                 resolving.Remove(name);
             }
             foreach (var p in definition.Syntax.Parameters) BindParameter(p);
+            if (Failed()) return [];
             var choiceInputs = new Dictionary<string, FirmamentCompileTimeValues.ChoiceInput>(StringComparer.Ordinal);
             foreach (var parameter in definition.Syntax.Parameters)
             {
@@ -279,7 +348,10 @@ internal static class FirmamentV2FeatureExpansion
             }
             foreach (var local in definition.Locals)
             {
-                var expression = new FirmamentSyntaxSubstitution(environment).Expression(ResolveChoices(local.Initializer!));
+                var initializer = ResolveChoices(local.Initializer!);
+                Capture(initializer);
+                inputOrigins[local.Name!.Text] = Dependencies(initializer);
+                var expression = new FirmamentSyntaxSubstitution(environment).Expression(initializer);
                 var type = TypeName(local.Annotation!);
                 if (BindValue(expression, type, local.Name!.Text, local.Span, out var bound))
                 { environment[local.Name.Text] = bound; choiceInputs[local.Name.Text] = scalars?.CheckedChoiceInput(type, bound) ?? new(type, bound); }
@@ -291,12 +363,20 @@ internal static class FirmamentV2FeatureExpansion
             var renames = definition.Construction.ToDictionary(d => d.Name!.Text, d => prefix + "__" + d.Name!.Text, StringComparer.Ordinal);
             var transform = new FirmamentSyntaxSubstitution(environment, renames);
             var output = definition.Construction.Select(transform.Statement).ToList();
-            var returned = transform.Expression(ResolveChoices(definition.Return.Value));
+            var authoredReturn = ResolveChoices(definition.Return.Value);
+            var returned = transform.Expression(authoredReturn);
+            Capture(authoredReturn);
             if (returned is CallSyntax { Target: ReferenceSyntax nestedName } nestedCall
                 && definition.Scope.Resolve("Feature", nestedName.Name.Text) is { } nestedSyntax && definitions.TryGetValue(nestedSyntax, out var nested))
             {
                 if (!SameType(definition.ResultType, nested.ResultType)) Error(ReturnType + $":{definition.Syntax.Name!.Text}:expected-{definition.ResultType}:actual-{nested.ResultType}", "Delegated Feature result does not match the declared return type.", definition.Return.Span, definition.Syntax);
-                else output.AddRange(ExpandCall(nested, nestedCall, definition.Scope, stack.Append(definition).ToArray(), pattern, resultName, patternName, applicationIdentity, applicationOrigin, derivedFrom, patternRecord));
+                else
+                {
+                    var sourceCall = authoredReturn as CallSyntax;
+                    output.AddRange(ExpandCall(nested, nestedCall, definition.Scope, stack.Append(definition).ToArray(),
+                        pattern, resultName, patternName, applicationIdentity, applicationOrigin, derivedFrom, patternRecord,
+                        authoredCall: sourceCall, forwardedArguments: sourceCall?.Arguments.Select(a => Dependencies(a.Value)).ToArray()));
+                }
             }
             else if (returned is ObjectSyntax { Type: not null, Name: null } obj && SameType(definition.ResultType, TypeName(obj.Type)))
             {
@@ -305,6 +385,14 @@ internal static class FirmamentV2FeatureExpansion
                 var generated = pattern ? PatternItemName(obj, definition.Syntax.Name!.Text, invocationOrdinal)
                     : resultName ?? definition.Syntax.Name!.Text + "__" + invocationOrdinal.ToString(CultureInfo.InvariantCulture);
                 output.Add(new DeclarationSyntax(ToType(obj.Type), new(generated, call.Span), [], [], null, null, [], null, obj.Body, false, definition.Return.Span));
+                if (authoredReturn is ObjectSyntax constructor)
+                {
+                    foreach (var field in constructor.Body.Statements.OfType<FieldSyntax>()) Capture(field.Value);
+                    resultInputs[invocationOrdinal] = constructor.Body.Statements.OfType<FieldSyntax>()
+                        .GroupBy(field => field.Name.Text, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(group => group.Key, group => (IReadOnlyList<FirmamentV2InputOrigin>)group
+                            .SelectMany(field => Dependencies(field.Value)).Distinct().ToArray(), StringComparer.OrdinalIgnoreCase);
+                }
             }
             else Error(ReturnType + $":{definition.Syntax.Name!.Text}:expected-{definition.ResultType}", $"Feature '{definition.Syntax.Name!.Text}' must return {definition.ResultType} construction or a Feature with that result type.", definition.Return.Span, definition.Syntax);
             invocations.Add(new(definition.Syntax.Name!.Text, invocationOrdinal, definition.ResultType, bindings.ToImmutableDictionary(StringComparer.Ordinal), call.Span, definition.ResultType, "ExpandedBeforeFeatureAir", resultName)
@@ -321,7 +409,11 @@ internal static class FirmamentV2FeatureExpansion
                 DefinitionOrigin = new(OriginalDefinition(definition.Syntax) is null ? "inline#pre-feature-expansion" : "inline", OriginalDefinition(definition.Syntax) ?? definition.Syntax.Span, definition.Syntax.Name.Text,
                     OriginalDefinition(definition.Syntax) is null ? "Definition is in expanded input; original-file mapping unavailable." : null),
                 InvocationOrigin = applicationOrigin,
-                ExpansionChain = stack.Select(d => d.Syntax.Name!.Text).Append(definition.Syntax.Name.Text).ToArray()
+                ExpansionChain = stack.Select(d => d.Syntax.Name!.Text).Append(definition.Syntax.Name.Text).ToArray(),
+                InputOrigins = inputOrigins.Where(pair => definition.Locals.All(l => l.Name!.Text != pair.Key))
+                    .SelectMany(pair => pair.Value).Distinct().ToArray(),
+                Captures = captures.Values.Concat(templateCaptures?.GetValueOrDefault(definition.Scope.Identity + "/Feature " + definition.Syntax.Name!.Text) ?? [])
+                    .Distinct().ToArray(),
             });
             // Account only this invocation's own nodes; delegated nodes were already
             // charged by their owner. Reject before retaining another large expansion.
@@ -348,7 +440,7 @@ internal static class FirmamentV2FeatureExpansion
             Variant? basis = variants.GetValueOrDefault(previous);
             if (basis is null && previous.Initializer is CallSyntax { Target: ReferenceSyntax target } call
                 && scopes[previous].Resolve("Feature", target.Name.Text) is { } function && definitions.TryGetValue(function, out var producer))
-                basis = new(previous, call, producer);
+                basis = new(previous, call, producer, new HashSet<string>(StringComparer.Ordinal));
             if (basis is null) continue;
 
             if (previous.Span.Start >= derived.Span.Start || !ReferenceEquals(scopes[previous], scope) || superseded.Contains(previous))
@@ -359,6 +451,9 @@ internal static class FirmamentV2FeatureExpansion
             }
 
             var parameterNames = basis.Producer.Syntax.Parameters.Select(p => p.Name!.Text).ToArray();
+            var application = scope.Identity + "/" + derived.Name!.Text;
+            void OverrideError(string code, string message, string name, FirmamentV2SourceSpan span) =>
+                Error(code, message, span, basis.Producer.Syntax, application, [new(name, "Override", OriginalSpan(span))]);
             var arguments = new Dictionary<string, ArgumentSyntax>(StringComparer.Ordinal);
             var position = 0;
             foreach (var argument in basis.Call.Arguments)
@@ -380,13 +475,14 @@ internal static class FirmamentV2FeatureExpansion
                 }
                 var parameter = field.Name.Text;
                 if (!seen.Add(parameter))
-                    Error(DuplicateArgument + ":" + parameter, $"Feature argument '{parameter}' is overridden twice.", field.Span);
+                    OverrideError(DuplicateArgument + ":" + parameter, $"Feature argument '{parameter}' is overridden twice.", parameter, field.Value.Span);
                 else if (!parameterNames.Contains(parameter, StringComparer.Ordinal))
-                    Error(UnknownArgument + ":" + parameter,
-                        $"Unknown Feature argument '{parameter}'. Available arguments: {string.Join(", ", parameterNames)}.", field.Span);
+                    OverrideError(UnknownArgument + ":" + parameter,
+                        $"Unknown Feature argument '{parameter}'. Available arguments: {string.Join(", ", parameterNames)}.", parameter, field.Name.Span);
                 else arguments[parameter] = new(field.Name, field.Value, null, field.Span);
             }
-            variants.Add(derived, new(previous, new CallSyntax(basis.Call.Target, arguments.Values.ToArray(), derived.Span), basis.Producer));
+            variants.Add(derived, new(previous, new CallSyntax(basis.Call.Target, arguments.Values.ToArray(), derived.Span),
+                basis.Producer, basis.Overrides.Concat(seen).ToHashSet(StringComparer.Ordinal)));
             superseded.Add(previous);
         }
 
@@ -459,7 +555,9 @@ internal static class FirmamentV2FeatureExpansion
                 foreach (var field in fields) inputs[mapping.Key.Text + "." + field.Key] = ParseValue(field.Value);
                 var specialized = (CallSyntax)new FirmamentSyntaxSubstitution(inputs).Expression(call);
                 var result = ExpandCall(definition, specialized, scope, [], false, physicalId, name.Text,
-                    scope.Identity + "/" + semanticId, patternRecord: new(entry.Value, elementType.Name.Text, fields, semanticId, keyed));
+                    scope.Identity + "/" + semanticId,
+                    patternRecord: new(entry.Value, elementType.Name.Text, fields, semanticId, keyed, mapping.Key.Text, OriginalSpan(entry.Span)),
+                    authoredCall: call);
                 if (Failed()) return true;
                 if (keyed && result.LastOrDefault() is DeclarationSyntax { Body: { } resultBody } member)
                 {
@@ -499,7 +597,7 @@ internal static class FirmamentV2FeatureExpansion
                 if (statement is DeclarationSyntax derived && variants.TryGetValue(derived, out var variant))
                 {
                     var nodes = ExpandCall(variant.Producer, variant.Call, scope, [], pattern, derived.Name!.Text, patternName,
-                        derivedFrom: scope.Identity + "/" + variant.Source.Name!.Text);
+                        derivedFrom: scope.Identity + "/" + variant.Source.Name!.Text, overrides: variant.Overrides);
                     changes.Add((statement.Span, FirmamentSyntaxWriter.Statements(nodes)));
                     replacements[statement] = nodes;
                     continue;
@@ -535,7 +633,8 @@ internal static class FirmamentV2FeatureExpansion
         var summaries = definitions.Values.Select(d => new FirmamentV2FeatureDefinition(d.Syntax.Name!.Text,
             d.Syntax.Parameters.Select(p => new FirmamentV2FeatureParameter(p.Name!.Text, TypeName(p.Value), p.Default is null ? null : FirmamentSyntaxWriter.Expression(p.Default))).ToArray(),
             d.ResultType, d.Syntax.Span, d.Scope.Identity, "PureTerminalReturn")).ToArray();
-        return new(source, summaries, invocations.OrderBy(i => i.Ordinal).ToArray(), new(summaries.Length, invocations.Count, emittedDeclarations, "BoundedSourceOrder")) { Document = projected, Diagnostics = located, RecordPatterns = recordPatterns };
+        return new(source, summaries, invocations.OrderBy(i => i.Ordinal).ToArray(), new(summaries.Length, invocations.Count, emittedDeclarations, "BoundedSourceOrder"))
+        { Document = projected, Diagnostics = located, RecordPatterns = recordPatterns, ResultInputs = resultInputs };
     }
 
     private sealed class ExpansionProjection(IReadOnlyDictionary<StatementSyntax, IReadOnlyList<StatementSyntax>> replacements) : FirmamentSyntaxRewriter

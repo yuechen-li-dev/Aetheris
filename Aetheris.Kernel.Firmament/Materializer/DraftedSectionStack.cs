@@ -14,11 +14,17 @@ public static class DraftedSectionStack
 
     public static bool IsDrafted(PrismaticProfileCompositionFeature feature) => feature.Operations.Any(o => o.DraftRadians != 0d);
 
+    internal static bool HasVaryingSections(PrismaticProfileCompositionFeature feature)
+        => IsDrafted(feature) || feature.Roof?.BandBase is not null || feature.Operations.Any(o => o.Transition is not null);
+
     public static PrismaticSectionStackConstruction? Normalize(PrismaticProfileCompositionParseResult parsed, List<string> d, out IReadOnlyList<string> diagnostics)
     {
         var feature = parsed.Feature!;
         foreach (var (kind, name) in UnsupportedFeatures(feature))
             d.Add($"compose-draft-unsupported:{kind}:{name}: a drafted Compose cannot carry {kind}; remove draft or the feature.");
+        foreach (var operation in feature.Operations.Where(o => o.Transition is not null))
+            if (feature.Operations.Any(other => other != operation && other.From < operation.To && other.To > operation.From))
+                d.Add($"compose-top-profile-overlap:{operation.Name}: A varying Add needs a clear interval between its two stations.");
         if (d.Count != 0) { diagnostics = d.Distinct().ToArray(); return null; }
 
         var slabs = new List<PrismaticSectionSlab>();
@@ -248,13 +254,11 @@ public static class DraftedSectionStack
     };
 
     /// <summary>
-    /// Features a drafted Compose does not draft: a countersink's cone is a machined form, and holes drilled from
-    /// a side face or a construction plane are not along the pull, which takes a side action rather than draft.
+    /// Machining features that still lack a clearance proof on a drafted Compose.
     /// </summary>
     private static IEnumerable<(string Kind, string Name)> UnsupportedFeatures(PrismaticProfileCompositionFeature feature)
     {
         foreach (var hole in feature.CountersinkHoles ?? []) yield return ("Hole<Countersink>", hole.Name);
-        foreach (var hole in feature.ConstructionPlaneBlindDrills ?? []) yield return ("a hole on a construction plane", hole.Name);
         // A through shaft is applied after materialization. The side-hole planner
         // proves parallel planar supports, clearance and the finite cutting corridor.
         foreach (var hole in feature.FaceHoles.Where(h => h.Variant != "Shaft"))
@@ -273,7 +277,9 @@ public static class DraftedSectionStack
             var key = $"{operation.ProfileReference}@{operation.Name}";
             var profile = profiles[operation.ProfileReference];
             var erosion = operation.DraftErosionAt(z);
-            if (operation.LoopDraft is { } laws)
+            if (operation.Transition is { } transition)
+                profile = transition.At(profile, (z - operation.From) / (operation.To - operation.From));
+            else if (operation.LoopDraft is { } laws)
             {
                 // Loops that follow different operations move by their own laws, each group offset together.
                 var loops = profile.Loops.ToArray();

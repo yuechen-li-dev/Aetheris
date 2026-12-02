@@ -36,17 +36,56 @@ internal sealed class FirmamentSyntaxOrigins(DocumentSyntax original, DocumentSy
                 if (statement is FieldSyntax field)
                 {
                     result[identity + "/name"] = field.Name.Span;
-                    result[identity + "/value"] = field.Value.Span;
+                    Expression(field.Value, identity + "/value");
                 }
                 if (statement is DeclarationSyntax d)
                 {
                     if (d.Name is {} name) result[identity + "/name"] = name.Span;
                     if (d.Body is not null) Scope(d.Body.Statements, identity);
-                    if (d.Initializer is CallSyntax call) result[identity + "/invocation"] = call.Span;
+                    Arguments(d.Parameters, identity + "/parameters");
+                    foreach (var modifier in d.Modifiers.Where(m => m.Name.Text == "Template"))
+                        Arguments(modifier.Arguments, identity + "/template");
+                    if (d.Initializer is not null) Expression(d.Initializer, identity + "/initializer");
                 }
-                if (statement is ExpressionStatementSyntax { Value: CallSyntax c }) result[identity + "/invocation"] = c.Span;
+                if (statement is ExpressionStatementSyntax e) Expression(e.Value, identity + "/expression");
+                if (statement is ReturnSyntax returned) Expression(returned.Value, identity + "/return");
                 if (statement is MappingSyntax m) Scope([m.Value], identity);
                 if (statement is StatementBlockSyntax b) Scope(b.Body.Statements, identity);
+            }
+        }
+        void Arguments(IReadOnlyList<ArgumentSyntax> arguments, string path)
+        {
+            for (var index = 0; index < arguments.Count; index++)
+            {
+                var argument = arguments[index];
+                var identity = path + "/" + index + ":" + argument.Name?.Text;
+                result[identity] = argument.Span;
+                Expression(argument.Value, identity + "/value");
+                if (argument.Default is not null) Expression(argument.Default, identity + "/default");
+            }
+        }
+        void Expression(ExpressionSyntax expression, string path)
+        {
+            result[path] = expression.Span;
+            switch (expression)
+            {
+                case CallSyntax call: Arguments(call.Arguments, path); break;
+                case SpecializationSyntax specialization: Arguments(specialization.Arguments, path); break;
+                case WithSyntax with: Scope(with.Body.Statements, path); break;
+                case ObjectSyntax obj: Scope(obj.Body.Statements, path); break;
+                case SequenceSyntax sequence: Arguments(sequence.Items, path); break;
+                case MemberSyntax member: Expression(member.Target, path + "/target"); break;
+                case MatchSyntax match:
+                    Expression(match.Scrutinee, path + "/scrutinee");
+                    for (var index = 0; index < match.Arms.Count; index++)
+                    {
+                        var arm = match.Arms[index];
+                        var identity = path + "/arm/" + index;
+                        result[identity] = arm.Span;
+                        Expression(arm.Pattern, identity + "/pattern");
+                        Expression(arm.Value, identity + "/value");
+                    }
+                    break;
             }
         }
         Scope(syntax.Statements, "document"); return result;

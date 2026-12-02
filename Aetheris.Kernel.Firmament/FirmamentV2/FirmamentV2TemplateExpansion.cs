@@ -29,7 +29,10 @@ internal sealed record TemplateApplicationIr(string TargetKind, string InstanceN
     internal string? BindingScope { get; init; }
     internal string? DerivedFrom { get; init; }
 }
-internal sealed record TemplateArgumentIr(string Name, string Expression, FirmamentV2SourceSpan SourceSpan);
+internal sealed record TemplateArgumentIr(string Name, string Expression, FirmamentV2SourceSpan SourceSpan)
+{
+    internal bool IsOverride { get; init; }
+}
 internal sealed record TemplateRecordTypeIr(string Name, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan);
 internal sealed record TemplateStaticRecordIr(string Name, string TypeName, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan, string Provenance = "StaticRecord")
 {
@@ -37,7 +40,10 @@ internal sealed record TemplateStaticRecordIr(string Name, string TypeName, Immu
 }
 internal sealed record TemplateStaticTableIr(string Name, string RowType, string? KeyField, ImmutableDictionary<string, ImmutableArray<string>> Columns, FirmamentV2SourceSpan SourceSpan);
 internal sealed record BoundTemplateRecordIr(string Parameter, string TypeName, string StaticName, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan, string Provenance);
-internal sealed record BoundTemplateArguments(ImmutableDictionary<string, string> TypeArguments, ImmutableDictionary<string, string> ValueArguments, ImmutableDictionary<string, BoundTemplateRecordIr> RecordArguments, ImmutableArray<string> DefaultedArguments);
+internal sealed record BoundTemplateArguments(ImmutableDictionary<string, string> TypeArguments, ImmutableDictionary<string, string> ValueArguments, ImmutableDictionary<string, BoundTemplateRecordIr> RecordArguments, ImmutableArray<string> DefaultedArguments)
+{
+    internal IReadOnlyList<FirmamentV2InputOrigin> InputOrigins { get; init; } = [];
+}
 internal sealed record TemplateSpecializationIr(TemplateDeclarationIr Template, TemplateApplicationIr Application, BoundTemplateArguments Arguments, string SpecializationIdentity, ImmutableArray<string> GeneratedDeclarationPaths);
 
 /// <summary>Authoritative, finite template specialization phase. It produces concrete declarations only.</summary>
@@ -85,7 +91,11 @@ internal static class FirmamentV2TemplateExpansion
     internal const string TableKeyNotFound = Prefix + "table-key-not-found";
     internal const string TableIndexOutOfRange = Prefix + "table-index-out-of-range";
 
-    internal sealed record Result(string Source, IReadOnlyList<ConceptIrTemplateInstantiation> Instantiations);
+    internal sealed record Result(string Source, IReadOnlyList<ConceptIrTemplateInstantiation> Instantiations)
+    {
+        internal IReadOnlyDictionary<string, List<FirmamentV2Capture>> FeatureCaptures { get; init; }
+            = new Dictionary<string, List<FirmamentV2Capture>>(StringComparer.Ordinal);
+    }
 
     internal sealed record HostArgument(
         string Expression,
@@ -368,6 +378,8 @@ internal static class FirmamentV2TemplateExpansion
                 var anchor = d.SourceSpan is { } span ? origins.Find(span) : null;
                 return d with { SourceSpan = anchor ?? d.SourceSpan, IsOriginalSource = anchor is not null,
                     SourceFile = anchor is null ? d.SourceFile : "inline",
+                    InputOrigins = d.InputOrigins.Select(origin => origin with
+                    { SourceSpan = origin.SourceSpan is { } value ? origins.Find(value) : null }).ToArray(),
                     LocationNote = anchor is null ? d.LocationNote : "Location identifies the original enclosing Template declaration or application." };
             }));
         }
@@ -402,38 +414,36 @@ internal static class FirmamentV2TemplateExpansion
         if (HasErrors(diagnostics)) return null;
         var changes = declarations.Select(d => (d.SourceSpan.Start, d.SourceSpan.Length, Text: string.Empty)).ToList();
         var instantiations = new List<ConceptIrTemplateInstantiation>();
+        var captures = new Dictionary<string, List<FirmamentV2Capture>>(StringComparer.Ordinal);
+        var templateOrigins = applications.Count == 0 ? null : new FirmamentSyntaxOrigins(
+            FirmamentSyntaxParser.Parse(originalSource ?? dataBinding.OriginalSource).Document, FirmamentSyntaxParser.Parse(source).Document);
+        FirmamentV2SourceSpan? OriginalSpan(FirmamentV2SourceSpan span) => templateOrigins?.Find(span);
         foreach (var application in applications)
         {
             var template = application.BoundTemplate!;
             if (!string.Equals(application.TargetKind, template.TargetKind, StringComparison.Ordinal)) { diagnostics.Add(FirmamentV2Parser.UnsupportedConstruct); continue; }
-            var bound = Bind(template, application, source, enums, recordTypes, staticRecords, diagnostics, scalars);
+            var bound = Bind(template, application, source, enums, recordTypes, staticRecords, diagnostics, scalars, OriginalSpan);
             if (bound is null) continue;
             var specialization = new TemplateSpecializationIr(template, application, bound, Identity(template, application, bound, scalars), GeneratedPaths(template.Body, application.InstanceName));
             if (!ValidateRecordMembers(template.Body, bound, diagnostics)) continue;
             if (!EvaluateRequires(Substitute(template.Body, bound, scalars), application.InstanceName,
-                    DisplaySignature(template), diagnostics, out var requireResults, source, scalars))
+                    DisplaySignature(template), diagnostics, out var requireResults, source, scalars, specialization, OriginalSpan))
             {
-                if (application.DerivedFrom is not null)
-                {
-                    var location = scalars?.OriginalDeclaration(application.TargetKind, application.InstanceName);
-                    scalars?.AddExpansionDiagnostics([new(RequireFailed, "error",
-                        $"Derived family '{application.InstanceName}' does not satisfy the requirements of '{template.Name}'.", Target: application.InstanceName)
-                        { SourceSpan = location, IsOriginalSource = location is not null, Stage = "Template binding" }]);
-                }
                 continue;
             }
             var body = ResolveTemplateMatches(template.Body, bound, diagnostics, out var selectedMatches, template, scalars ?? new(source));
             if (body is null) continue;
-            body = Substitute(body, bound);
+            var familyPath = ConcreteScope(application.BindingScope ?? "document") + "/" + application.TargetKind + " " + application.InstanceName;
+            body = Substitute(body, bound, substituted: FeatureCaptureObserver(body, familyPath, specialization, captures));
             body = RemoveRequires(body);
             var recordArguments = bound.RecordArguments.ToDictionary(pair => pair.Key, pair => new ConceptIrTemplateRecordArgument(
                 pair.Value.TypeName, pair.Value.StaticName, pair.Value.Fields, pair.Value.SourceSpan, pair.Value.Provenance), StringComparer.Ordinal);
             instantiations.Add(new(template.Name, application.InstanceName, bound.TypeArguments, bound.ValueArguments, bound.DefaultedArguments,
                 specialization.SpecializationIdentity, specialization.GeneratedDeclarationPaths, template.SourceSpan, application.SourceSpan,
                 SelectedMatchArms: selectedMatches, RecordArguments: recordArguments, RequireResults: requireResults)
-            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope, DerivedFrom = application.DerivedFrom });
+            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope, DerivedFrom = application.DerivedFrom, InputOrigins = bound.InputOrigins });
             body = ExpandNestedApplications(body, template, source, enums, recordTypes, staticRecords,
-                diagnostics, instantiations, [template], scalars);
+                diagnostics, instantiations, [template], scalars, familyPath, captures);
             var liftedPmi = LiftPmi(body, out body);
             changes.Add((application.SourceSpan.Start, application.SourceSpan.Length, RenderOutput(template.TargetKind, application.InstanceName, template.HeaderTail, body, diagnostics) + liftedPmi));
         }
@@ -454,7 +464,7 @@ internal static class FirmamentV2TemplateExpansion
             _ = ReadDataCatalog(source, diagnostics, scalars);
         }
         if (HasErrors(diagnostics) || scalars.Diagnostics.Any(d => d.Severity is "error" or "fatal")) return null;
-        return new(source, instantiations);
+        return new(source, instantiations) { FeatureCaptures = captures };
     }
 
     internal static IReadOnlyList<FirmamentV2SourceSpan> DeclarationSpans(string source, List<string> diagnostics)
@@ -477,13 +487,35 @@ internal static class FirmamentV2TemplateExpansion
 
     private static BoundTemplateArguments? Bind(TemplateDeclarationIr template, TemplateApplicationIr application, string source, IReadOnlyDictionary<string, ImmutableHashSet<string>> enums,
         IReadOnlyDictionary<string, TemplateRecordTypeIr> recordTypes, IReadOnlyDictionary<string, TemplateStaticRecordIr> staticRecords, List<string> diagnostics,
-        FirmamentCompileTimeValues? scalars = null)
+        FirmamentCompileTimeValues? scalars = null, Func<FirmamentV2SourceSpan, FirmamentV2SourceSpan?>? originalSpan = null)
     {
         var supplied = application.Arguments.ToDictionary(a => a.Name, a => a.Expression, StringComparer.Ordinal);
         var concepts = new FirmamentConcepts(source, scalars);
         diagnostics.AddRange(concepts.Diagnostics.Select(d => d.Code + ": " + d.Message));
         scalars?.AddConceptDiagnostics(concepts.Diagnostics, producerSource: source);
         var expectedSignature = DisplaySignature(template);
+        var inputOrigins = template.Parameters.Select(parameter =>
+        {
+            var argument = application.Arguments.FirstOrDefault(input => input.Name == parameter.Name);
+            var defaultSpan = (parameter as TemplateValueParameterIr)?.DefaultSpan;
+            return argument is not null
+                ? new FirmamentV2InputOrigin(parameter.Name, argument.IsOverride ? "Override" : "Argument", originalSpan?.Invoke(argument.SourceSpan))
+                : new FirmamentV2InputOrigin(parameter.Name, defaultSpan is not null ? "Default" : "Missing",
+                    originalSpan?.Invoke(defaultSpan ?? application.SourceSpan));
+        }).ToArray();
+        void ArgumentError(string code, string message, string input)
+        {
+            var id = application.BindingScope + "/" + application.InstanceName;
+            var selected = inputOrigins.Where(origin => origin.Input == input).ToArray();
+            scalars?.AddExpansionDiagnostics([FirmamentInputProvenance.Locate(new(code.Split(':', 2)[0], "error", message, FieldName: input, Target: application.InstanceName)
+                { Stage = "Template binding", ProducerCode = code }, id, selected, originalSpan?.Invoke(application.SourceSpan))]);
+        }
+        void Missing(TemplateParameterIr parameter)
+        {
+            var code = MissingArgument + ":" + parameter.Name + ":expected-signature:" + expectedSignature;
+            diagnostics.Add(code);
+            ArgumentError(code, $"Missing required Template argument '{parameter.Name}'.", parameter.Name);
+        }
         foreach (var unknown in supplied.Keys.Where(name => template.Parameters.All(p => p.Name != name))) diagnostics.Add(UnknownArgument + ":" + unknown + ":expected-signature:" + expectedSignature);
         var types = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal); var values = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
         var records = ImmutableDictionary.CreateBuilder<string, BoundTemplateRecordIr>(StringComparer.Ordinal); var defaults = ImmutableArray.CreateBuilder<string>();
@@ -493,7 +525,11 @@ internal static class FirmamentV2TemplateExpansion
             if (values.TryGetValue(p.Name, out var existing)) return existing;
             if (resolving.Contains(p.Name, StringComparer.Ordinal)) { diagnostics.Add(DefaultCycle + ":" + string.Join(" -> ", resolving.Append(p.Name))); return null; }
             var expression = supplied.TryGetValue(p.Name, out var suppliedValue) ? suppliedValue : p.DefaultExpression;
-            if (expression is null) { diagnostics.Add(MissingArgument + ":" + p.Name + ":expected-signature:" + expectedSignature); return null; }
+            if (expression is null)
+            {
+                Missing(p);
+                return null;
+            }
             resolving.Add(p.Name);
             if (!supplied.ContainsKey(p.Name) && scalars is not null && FirmamentSyntaxParser.ParseExpression(expression).Expression is { } defaultSyntax
                 && FirmamentSyntaxTraversal.Expressions(defaultSyntax).Any(e => e is MatchSyntax))
@@ -524,12 +560,10 @@ internal static class FirmamentV2TemplateExpansion
                     $"Template {template.Name}.{p.Name}", application.SourceSpan, diagnostics, out var checkedValue)) value = checkedValue;
             if (!TypeMatches(value, p.TypeName, enums, scalars: scalars))
             {
-                var code = supplied.ContainsKey(p.Name) ? TypeMismatch : BadDefault;
-                diagnostics.Add(code + $":{p.Name}:expected-{p.TypeName}:actual-{value}:expected-signature:{expectedSignature}");
-                var location = scalars?.OriginalDeclaration(application.TargetKind, application.InstanceName);
-                scalars?.AddExpansionDiagnostics([new(code, "error", $"Template input '{p.Name}' requires {p.TypeName}; supplied '{value}'.", Target: p.Name)
-                    { SourceSpan = location, IsOriginalSource = location is not null, Stage = "Template binding",
-                        LocationNote = "Location identifies the original Template application." }]);
+                var kind = supplied.ContainsKey(p.Name) ? TypeMismatch : BadDefault;
+                var code = kind + $":{p.Name}:expected-{p.TypeName}:actual-{value}:expected-signature:{expectedSignature}";
+                diagnostics.Add(code);
+                ArgumentError(code, $"Template input '{p.Name}' requires {p.TypeName}; supplied '{value}'.", p.Name);
                 return null;
             }
             values[p.Name] = value;
@@ -540,7 +574,7 @@ internal static class FirmamentV2TemplateExpansion
         {
             if (parameter is TemplateTypeParameterIr type)
             {
-                if (!supplied.TryGetValue(type.Name, out var value)) { diagnostics.Add(MissingArgument + ":" + type.Name + ":expected-signature:" + expectedSignature); continue; }
+                if (!supplied.TryGetValue(type.Name, out var value)) { Missing(type); continue; }
                 if (!concepts.HasContract(type.ConstraintConcept)) diagnostics.Add(UnknownConstraint + ":" + type.ConstraintConcept);
                 else if (!concepts.Satisfies(value, type.ConstraintConcept))
                 {
@@ -563,12 +597,13 @@ internal static class FirmamentV2TemplateExpansion
                 else diagnostics.Add(UnknownRecordType + $":{valueParameter.Name}:{valueParameter.TypeName}");
             }
         }
-        return HasErrors(diagnostics) ? null : new(types.ToImmutable(), values.ToImmutable(), records.ToImmutable(), defaults.ToImmutable());
+        return HasErrors(diagnostics) ? null : new(types.ToImmutable(), values.ToImmutable(), records.ToImmutable(), defaults.ToImmutable())
+        { InputOrigins = inputOrigins };
 
         void BindRecord(TemplateValueParameterIr parameter, TemplateRecordTypeIr recordType)
         {
             var expression = supplied.TryGetValue(parameter.Name, out var suppliedValue) ? suppliedValue : parameter.DefaultExpression;
-            if (expression is null) { diagnostics.Add(MissingArgument + ":" + parameter.Name + ":expected-signature:" + expectedSignature); return; }
+            if (expression is null) { Missing(parameter); return; }
             if (!supplied.ContainsKey(parameter.Name)) defaults.Add(parameter.Name);
             if (Regex.IsMatch(source, $@"\bStatic\s+{Regex.Escape(expression)}\s*:\s*{Regex.Escape(recordType.Name)}\s*\[", RegexOptions.CultureInvariant))
             { diagnostics.Add(RecordCollectionMismatch + $":{parameter.Name}:expected-{recordType.Name}:actual-collection"); return; }
@@ -940,13 +975,43 @@ internal static class FirmamentV2TemplateExpansion
         }
         return result;
     }
-    private static string Substitute(string body, BoundTemplateArguments bound, FirmamentCompileTimeValues? nominalScalars = null)
+    private static string Substitute(string body, BoundTemplateArguments bound, FirmamentCompileTimeValues? nominalScalars = null,
+        Action<int, string>? substituted = null)
     {
         var values = bound.TypeArguments.Concat(bound.ValueArguments)
             .ToDictionary(p => p.Key, p => nominalScalars?.NominalExpression(p.Value) ?? p.Value, StringComparer.Ordinal);
         foreach (var record in bound.RecordArguments.Values)
             foreach (var field in record.Fields) values[record.Parameter + "." + field.Key] = nominalScalars?.NominalExpression(field.Value) ?? field.Value;
-        return FirmamentValueSubstitution.Apply(body, values);
+        return FirmamentValueSubstitution.Apply(body, values, substituted);
+    }
+
+    private static string ConcreteScope(string identity) => Regex.Replace(identity, @"@\d+(?=/|$)", "", RegexOptions.CultureInvariant);
+
+    private static Action<int, string>? FeatureCaptureObserver(string body, string scope, TemplateSpecializationIr specialization,
+        Dictionary<string, List<FirmamentV2Capture>> captures)
+    {
+        if (!body.Contains("Feature", StringComparison.Ordinal)) return null;
+        var features = new List<(FirmamentV2SourceSpan Span, string Path)>();
+        void Visit(IReadOnlyList<StatementSyntax> statements, string owner)
+        {
+            foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(d => d.Body is not null))
+            {
+                var path = owner + "/" + declaration.Type.Name.Text + " " + declaration.Name?.Text;
+                if (declaration.Type.Name.Text == "Feature" && declaration.ResultType is not null)
+                    features.Add((declaration.Span, path));
+                else Visit(declaration.Body!.Statements, path);
+            }
+        }
+        Visit(FirmamentSyntaxParser.Parse(body).Document.Statements, scope);
+        return (position, name) =>
+        {
+            var feature = features.Find(entry => entry.Span.Start <= position && position < entry.Span.Start + entry.Span.Length);
+            if (feature.Path is null || !specialization.Arguments.ValueArguments.ContainsKey(name.Split('.')[0])) return;
+            var argument = specialization.Arguments.InputOrigins.FirstOrDefault(origin => origin.Input == name.Split('.')[0]);
+            if (!captures.TryGetValue(feature.Path, out var entries)) captures.Add(feature.Path, entries = []);
+            var capture = new FirmamentV2Capture(name, specialization.Application.InstanceName + "." + name, "TemplateParameter", argument?.SourceSpan);
+            if (!entries.Contains(capture)) entries.Add(capture);
+        };
     }
     private static bool ValidateRecordMembers(string body, BoundTemplateArguments bound, List<string> diagnostics)
     {
@@ -997,13 +1062,15 @@ internal static class FirmamentV2TemplateExpansion
     }
 
     private static bool EvaluateRequires(string body, string instance, string signature, List<string> diagnostics,
-        out IReadOnlyDictionary<string, string> results, string moduleSource, FirmamentCompileTimeValues? scalars = null)
+        out IReadOnlyDictionary<string, string> results, string moduleSource, FirmamentCompileTimeValues? scalars = null,
+        TemplateSpecializationIr? specialization = null, Func<FirmamentV2SourceSpan, FirmamentV2SourceSpan?>? originalSpan = null)
     {
         var evidence = new Dictionary<string, string>(StringComparer.Ordinal);
         var concepts = new FirmamentConcepts(moduleSource, scalars);
         var templateName = signature.Split('<')[0];
         var original = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(moduleSource).Document)
             .FirstOrDefault(d => d.Name?.Text == templateName && d.Modifiers.Any(m => m.Name.Text == "Template"));
+        var authoredRequirements = specialization is null ? null : FirmamentSyntaxParser.Parse(specialization.Template.Body).Document;
         foreach (var require in FirmamentSyntaxParser.Parse(body).Document.Statements.OfType<DeclarationSyntax>()
             .Where(d => d.Type.Name.Text == "Require" && d.Body is null))
         {
@@ -1015,8 +1082,32 @@ internal static class FirmamentV2TemplateExpansion
             else if (!concepts.Check(require.Initializer, instance + "." + name, location))
             {
                 var failed = concepts.Diagnostics.LastOrDefault()?.Code == "firmament-concept-requirement-failed";
-                diagnostics.Add(failed ? RequireFailed + $":{instance}.{name}:{expression}:template-signature:{signature}"
-                    : RequireNonBool + ":" + name + ":template-signature:" + signature);
+                var code = failed ? RequireFailed + $":{instance}.{name}:{expression}:template-signature:{signature}"
+                    : RequireNonBool + ":" + name + ":template-signature:" + signature;
+                diagnostics.Add(code);
+                if (specialization is { } family && authoredRequirements?.Statements.OfType<DeclarationSyntax>()
+                    .FirstOrDefault(d => d.Type.Name.Text == "Require" && d.Name?.Text == name)?.Initializer is { } authored)
+                {
+                    var references = new HashSet<string>(StringComparer.Ordinal);
+                    void AddInputs(ExpressionSyntax value)
+                    {
+                        foreach (var reference in FirmamentInputProvenance.References(value))
+                        {
+                            var root = reference.Split('.')[0];
+                            if (references.Add(root) && family.Arguments.DefaultedArguments.Contains(root)
+                                && family.Template.Parameters.OfType<TemplateValueParameterIr>().FirstOrDefault(p => p.Name == root)?.DefaultExpression is { } defaultExpression
+                                && FirmamentSyntaxParser.ParseExpression(defaultExpression).Expression is { } initializer)
+                                AddInputs(initializer);
+                        }
+                    }
+                    AddInputs(authored);
+                    var inputs = family.Arguments.InputOrigins.Where(origin => references.Contains(origin.Input)).ToArray();
+                    scalars?.AddExpansionDiagnostics([FirmamentInputProvenance.Locate(new(failed ? RequireFailed : RequireNonBool, "error",
+                        $"Family '{instance}' fails requirement '{name}' ({expression}).", Target: instance)
+                        { Stage = "Template requirement", ProducerCode = code },
+                        family.Application.BindingScope + "/" + instance, inputs,
+                        originalSpan?.Invoke(family.Application.SourceSpan))]);
+                }
                 evidence[name] = (failed ? "Failed:" : "Invalid:") + expression;
             }
             else evidence[name] = "Passed:" + expression;
@@ -1093,7 +1184,8 @@ internal static class FirmamentV2TemplateExpansion
         IReadOnlyDictionary<string, TemplateStaticRecordIr> staticRecords,
         List<string> diagnostics,
         ICollection<ConceptIrTemplateInstantiation> instantiations,
-        IReadOnlyList<TemplateDeclarationIr> stack, FirmamentCompileTimeValues? scalars = null)
+        IReadOnlyList<TemplateDeclarationIr> stack, FirmamentCompileTimeValues? scalars = null,
+        string? concreteScope = null, Dictionary<string, List<FirmamentV2Capture>>? captures = null)
     {
         if (stack.Count > 64) { diagnostics.Add(Prefix + "depth-limit:" + enclosingTemplate.Name); return body; }
         var syntax = new FirmamentTemplateSyntax(body, diagnostics, enclosingTemplate.BodyScope);
@@ -1114,19 +1206,34 @@ internal static class FirmamentV2TemplateExpansion
                     DisplaySignature(template), diagnostics, out var requireResults, moduleSource, scalars)) continue;
             var specializedBody = ResolveTemplateMatches(template.Body, bound, diagnostics, out var selectedMatches, template, scalars ?? new(moduleSource));
             if (specializedBody is null) continue;
-            specializedBody = Substitute(specializedBody, bound);
-            specializedBody = RemoveRequires(specializedBody);
             var specialization = new TemplateSpecializationIr(template, application, bound,
                 Identity(template, application, bound, scalars), GeneratedPaths(template.Body, application.InstanceName));
+            var nestedScope = concreteScope + RelativeSpecializationScope(application.BindingScope);
+            if (concreteScope is not null && captures is not null
+                && RelativeSpecializationScope(template.DefinitionScope?.Identity) is { } definitionPath)
+            {
+                // A nested family is flattened at its application site. Move the
+                // enclosing parameter references with the recipe declarations.
+                var prefix = concreteScope + definitionPath + "/" + template.TargetKind + " " + template.Name;
+                foreach (var (path, inherited) in captures.Where(entry => entry.Key.StartsWith(prefix + "/", StringComparison.Ordinal)).ToArray())
+                {
+                    var key = nestedScope + path[prefix.Length..];
+                    if (!captures.TryGetValue(key, out var entries)) captures.Add(key, entries = []);
+                    entries.AddRange(inherited);
+                }
+            }
+            specializedBody = Substitute(specializedBody, bound, substituted: nestedScope is not null && captures is not null
+                ? FeatureCaptureObserver(specializedBody, nestedScope, specialization, captures) : null);
+            specializedBody = RemoveRequires(specializedBody);
             var recordArguments = bound.RecordArguments.ToDictionary(pair => pair.Key, pair => new ConceptIrTemplateRecordArgument(
                 pair.Value.TypeName, pair.Value.StaticName, pair.Value.Fields, pair.Value.SourceSpan, pair.Value.Provenance), StringComparer.Ordinal);
             instantiations.Add(new(template.Name, application.InstanceName, bound.TypeArguments, bound.ValueArguments,
                 bound.DefaultedArguments, specialization.SpecializationIdentity, specialization.GeneratedDeclarationPaths,
                 template.SourceSpan, application.SourceSpan, SelectedMatchArms: selectedMatches,
                 RecordArguments: recordArguments, RequireResults: requireResults)
-            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope, DerivedFrom = application.DerivedFrom });
+            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope, DerivedFrom = application.DerivedFrom, InputOrigins = bound.InputOrigins });
             specializedBody = ExpandNestedApplications(specializedBody, template, moduleSource, enums, recordTypes,
-                staticRecords, diagnostics, instantiations, stack.Append(template).ToArray(), scalars);
+                staticRecords, diagnostics, instantiations, stack.Append(template).ToArray(), scalars, nestedScope, captures);
             var liftedPmi = LiftPmi(specializedBody, out specializedBody);
             // Nested finite specializations flatten into the containing declaration before
             // Feature AIR. The instantiation record above preserves the semantic boundary;
@@ -1137,6 +1244,12 @@ internal static class FirmamentV2TemplateExpansion
         foreach (var change in changes.OrderByDescending(change => change.Start))
             body = body.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
         return body;
+    }
+    private static string? RelativeSpecializationScope(string? identity)
+    {
+        const string marker = "/specialization";
+        var start = identity?.LastIndexOf(marker, StringComparison.Ordinal) ?? -1;
+        return start < 0 ? null : ConcreteScope(identity![(start + marker.Length)..]);
     }
     private static bool HasErrors(IEnumerable<string> diagnostics) => diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal));
     private static int Matching(string source, int open, char begin, char end) { var depth = 0; for (var i = open; i < source.Length; i++) { if (source[i] == begin) depth++; else if (source[i] == end && --depth == 0) return i; } return -1; }

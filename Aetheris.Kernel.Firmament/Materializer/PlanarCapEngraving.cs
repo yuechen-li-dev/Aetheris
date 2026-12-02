@@ -5,7 +5,7 @@ using Aetheris.Kernel.Core.Topology;
 namespace Aetheris.Kernel.Firmament.Materializer;
 
 /// <summary>Bounded engraving on a circular YZ cap, using the existing text profiles and section-stack emitter.</summary>
-public static class PlanarCapEngraving
+public static partial class PlanarCapEngraving
 {
     public sealed record Result(BrepBody Body, string StepText, PrismaticSectionStackConstruction Section,
         PlanarTextProfileResult Text, double Depth, FaceId OriginalTopFace)

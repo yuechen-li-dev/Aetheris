@@ -503,7 +503,8 @@ public static partial class FirmamentV2Parser
         // Feature is Firmament's bounded function-like abstraction. It is expanded once,
         // after typed Template specialization and before static pattern lowering, so every command consumes the
         // same concrete semantic declarations and no geometry callback can bypass AIR.
-        var featureExpansion = FirmamentV2FeatureExpansion.Expand(source, diagnostics, compileTime, authoredSourceText);
+        var featureExpansion = FirmamentV2FeatureExpansion.Expand(source, diagnostics, compileTime, authoredSourceText,
+            templateCaptures: templateExpansion.FeatureCaptures);
         if (featureExpansion is null || compileTime.Diagnostics.Any(d => d.Severity is "error" or "fatal"))
         {
             diagnostics.Add("firmament-v2-parse-failed");
@@ -513,9 +514,11 @@ public static partial class FirmamentV2Parser
                     OwnsUnifiedAdmission = compileTime.Diagnostics.Any(d => d.Severity is "error" or "fatal") };
         }
         source = featureExpansion.Source;
-
-
-
+        var selectors = SelectorBundleAuthoring.Bind(source, authoredSourceText, compileTime, featureExpansion.Invocations);
+        if (selectors is { Diagnostics.Count: > 0 })
+            return FirmamentV2ParseResult.Failure(selectors.Diagnostics.Select(d => d.Code).ToArray())
+                with { SyntaxDiagnostics = selectors.Diagnostics, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedMechanical" };
+        source = selectors?.Source ?? source;
         var specializedBoundaries = ClosedBoundary2Authoring.Expand(source, diagnostics, compileTime);
         if (specializedBoundaries is null)
         {
@@ -627,7 +630,18 @@ public static partial class FirmamentV2Parser
                     with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true, SyntaxDiagnostics = syntax.Diagnostics };
             var parsed = Recognized(BindMechanicalModel(syntax.Document, modelSyntax, source, diagnostics, sourceDirectory, templateExpansion.Instantiations, compileTime, resources, polygonExpansion.Boundaries, authoredSyntax.Document))
                 with { DiagnosticSource = source };
+            if (!parsed.IsSuccess) parsed = FirmamentInputProvenance.LocateFootprintErrors(parsed, featureExpansion);
             if (parsed.Document is null) return parsed with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true };
+            if (selectors is not null)
+            {
+                if (parsed.BoundComposition?.Feature is not { } selectedBody)
+                    return CanonicalFailure(diagnostics, SelectorBundleAuthoring.Prefix + "host: Selection expressions require a prismatic Compose body.")
+                        with { OwnsUnifiedAdmission = true };
+                if (selectors.EntryFillet is { } finish && finish.Host != selectedBody.Name)
+                    return CanonicalFailure(diagnostics, SelectorBundleAuthoring.Prefix + "host: The selector fillet must modify the selected hole's body.")
+                        with { OwnsUnifiedAdmission = true };
+                parsed = parsed with { Document = parsed.Document with { SelectorBindings = selectors } };
+            }
             if (domainDeclarations.Any(d => d.Type.Name.Text == "Plateau"))
             {
                 var plateauDiagnostics = new List<string>();

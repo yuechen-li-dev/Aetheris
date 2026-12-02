@@ -9,6 +9,56 @@ public static partial class SurfaceMeshIrTessellator
 {
     private const string CylinderTrimChart = "CylinderTrim";
     private const string SphereTrimChart = "SphereTrim";
+    private const string TorusTrimChart = "TorusTrim";
+    private const string SplineTrimChart = "SplineTrim";
+
+    private static SurfacePatch? TryBuildSplineTrimChart(BrepBody body, FaceId face, bool sameSense, BSplineSurfaceWithKnots spline,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices,
+        ref int nextId, out string? failure)
+    {
+        failure = null;
+        if (spline.UClosed || spline.VClosed || body.GetLoopIds(face) is not [var loop]) return null;
+        var coordinates = new Dictionary<int, (double U, double V)>();
+        var boundary = new Dictionary<Point3D, (double U, double V)>();
+        var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        foreach (var use in uses)
+        {
+            var plan = plans[use.EdgeId];
+            if (plan.SplineParameters is not { } parameters || !body.Bindings.TryGetPcurveBinding(use.Id, out var binding)) return null;
+            for (var i = 0; i < plan.Samples.Count; i++)
+            {
+                var sample = plan.Samples[i];
+                var parameter = binding.SameSense ? parameters[i] : plan.Interval.End - (parameters[i] - plan.Interval.Start);
+                var uv = binding.Pcurve.Evaluate(parameter);
+                if (!double.IsFinite(uv.U) || !double.IsFinite(uv.V)
+                    || uv.U < spline.DomainStartU - 1e-9 || uv.U > spline.DomainEndU + 1e-9
+                    || uv.V < spline.DomainStartV - 1e-9 || uv.V > spline.DomainEndV + 1e-9) return null;
+                if (coordinates.TryGetValue(sample.Id, out var previous)
+                    && double.Hypot(previous.U - uv.U, previous.V - uv.V) > 1e-7) return null;
+                coordinates[sample.Id] = (uv.U, uv.V);
+                boundary[sample.Position] = (uv.U, uv.V);
+            }
+        }
+        var ids = FlattenLoop(uses, plans);
+        if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
+        var chart = ids.Select(id => coordinates[id]).ToArray();
+        var area = SignedArea(chart);
+        if (double.Abs(area) <= Epsilon || (area > 0d) != sameSense) return null;
+        var evaluator = new RuledSplineEvaluator(spline, boundary, SplineTrimChart);
+        var normalLimit = double.Cos(policy.TargetNormalErrorRadians);
+        return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator),
+            [new(loop, ids, chart, false, area)], 1d, spline.Evaluate, ExceedsStep,
+            policy, vertices, ref nextId, SplineTrimChart, out failure);
+
+        bool ExceedsStep(Point3D a, Point3D b)
+        {
+            var first = evaluator.Evaluate(a.X, a.Y);
+            var last = evaluator.Evaluate(b.X, b.Y);
+            var mid = spline.Evaluate((a.X + b.X) / 2d, (a.Y + b.Y) / 2d);
+            return (mid - (first.Point + (last.Point - first.Point) / 2d)).Length > policy.TargetChordalError
+                   || !first.TryNormal(out var firstNormal) || !last.TryNormal(out var lastNormal) || firstNormal.Dot(lastNormal) < normalLimit;
+        }
+    }
 
     private static SurfacePatch? TryBuildSphereTrimChart(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId,
@@ -94,6 +144,45 @@ public static partial class SurfaceMeshIrTessellator
         return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder), ordered,
             cylinder.Radius, cylinder.Evaluate, (a, b) => double.Abs(a.X - b.X) > step * cylinder.Radius,
             policy, vertices, ref nextId, CylinderTrimChart, out failure);
+    }
+
+    private static SurfacePatch? TryBuildTorusTrimChart(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId,
+        out string? failure)
+    {
+        failure = null;
+        if (body.GetLoopIds(face) is not [var loop] || torus.MajorRadius <= torus.MinorRadius) return null;
+        var ids = FlattenLoop(body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans);
+        if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
+        var byId = vertices.ToDictionary(vertex => vertex.Id);
+        var projected = ids.Select(id => TryProjectPointToTorusUv(torus, byId[id].Position)).ToArray();
+        if (projected.Any(point => point is null)) return null;
+        var u = UnwrapPeriodicU(projected.Select(point => point!.Value).ToArray());
+        var chart = UnwrapPeriodicU(u.Select(point => (point.V, point.U)).ToArray()).Select(point => (U: point.V, V: point.U)).ToArray();
+        if (double.Abs(chart[0].U - chart[^1].U) >= double.Pi || double.Abs(chart[0].V - chart[^1].V) >= double.Pi
+            || chart.Max(point => point.U) - chart.Min(point => point.U) >= double.Tau - Epsilon
+            || chart.Max(point => point.V) - chart.Min(point => point.V) >= double.Tau - Epsilon) return null;
+        var area = SignedArea(chart);
+        if (double.Abs(area) <= Epsilon || (area > 0d) != sameSense) return null;
+
+        var scale = torus.MajorRadius + torus.MinorRadius;
+        var stepU = double.Tau / ResolveCircleSegments(scale, double.Tau, policy);
+        var stepV = double.Tau / ResolveCircleSegments(torus.MinorRadius, double.Tau, policy);
+        var normalLimit = double.Cos(policy.TargetNormalErrorRadians);
+        return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Torus, Torus: torus),
+            [new(loop, ids, chart, false, area)], scale, torus.Evaluate, ExceedsStep, policy, vertices, ref nextId, TorusTrimChart, out failure);
+
+        bool ExceedsStep(Point3D a, Point3D b)
+        {
+            var u0 = a.X / scale;
+            var u1 = b.X / scale;
+            if (double.Abs(u0 - u1) > stepU || double.Abs(a.Y - b.Y) > stepV
+                || torus.Normal(u0, a.Y).ToVector().Dot(torus.Normal(u1, b.Y).ToVector()) < normalLimit) return true;
+            var p = torus.Evaluate(u0, a.Y);
+            var q = torus.Evaluate(u1, b.Y);
+            var middle = torus.Evaluate((u0 + u1) / 2d, (a.Y + b.Y) / 2d);
+            return (middle - (p + (q - p) / 2d)).Length > policy.TargetChordalError;
+        }
     }
 
     private static SurfacePatch? TryBuildConformingChart(FaceId face, bool sameSense, SurfaceMeshSupport support,

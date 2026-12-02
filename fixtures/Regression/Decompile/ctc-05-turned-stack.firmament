@@ -1,0 +1,196 @@
+Model Ctc05TurnedStack {
+    units: mm
+
+    // NIST CTC-05 uses inch dimensions. Keep its nominal ratios in one frame.
+    Static inch: Length = 25.4mm
+    Static flatX: Length = 10.375 * inch
+    // The flange flats intersect the R11 circle at these Y stations.
+    Static flatY: Length = Sqrt(121 - 10.375 * 10.375) * inch
+    Static flangeTop: Length = inch
+    Static crownShoulder: Length = (Sqrt(64 - 2.75 * 2.75) - 5.75) * inch
+    Static hubBevelStart: Length = 4.75 * inch
+    Static hubTop: Length = 5 * inch
+    Static blockTop: Length = 11 * inch
+    Static shaftBevelStart: Length = 18.75 * inch
+    Static shaftTop: Length = 19 * inch
+    Static boreLead: Length = 0.375 * inch
+    Static boreFloor: Length = 4 * inch
+    Static wingX: Length = 3.5 * inch
+    Static middleX: Length = 2.5 * inch
+    Static blockFrontAtHub: Length = -3.33 * inch
+    Static wingDepth: Length = 2 * inch / Cos(12.5deg)
+    Static blockFrontAtShaft: Length = blockFrontAtHub + (blockTop - hubTop) * Tan(12.5deg)
+    Static wingBackAtHub: Length = blockFrontAtHub + wingDepth
+    Static wingBackAtShaft: Length = blockFrontAtShaft + wingDepth
+    Static rearCylinderY: Length = -2 * inch
+    Static arcEndY: Length = rearCylinderY + Sqrt(25 - 2.5 * 2.5) * inch
+
+    Concept Struct Layout on XY {
+        Point2 AxisOrigin { position: [0mm, 0mm] }
+        Point2 RightLower { position: [flatX, -flatY] }
+        Point2 RightUpper { position: [flatX, flatY] }
+        Point2 LeftUpper { position: [-flatX, flatY] }
+        Point2 LeftLower { position: [-flatX, -flatY] }
+        Line2 RightFlat { from: RightLower; to: RightUpper }
+        Arc2 UpperRim { center: AxisOrigin; from: RightUpper; to: LeftUpper }
+        Line2 LeftFlat { from: LeftUpper; to: LeftLower }
+        Arc2 LowerRim { center: AxisOrigin; from: LeftLower; to: RightLower }
+    }
+
+    Profile Flange using Layout {
+        Loop Outer { RightFlat |> UpperRim |> LeftFlat |> LowerRim |> Close }
+    }
+    Profile Hub = Circle2 { center: [0mm, 0mm]; radius: 152.4mm }
+    Profile Bore = Circle2 { center: [0mm, 0mm]; radius: 127mm }
+    Profile BridgeFoot = Rect2 { center: [0mm, 0mm]; size: [527.05mm, 139.7mm] }
+    Profile ShaftSection = Circle2 { center: [0mm, 0mm]; radius: 31.75mm }
+    Profile BridgeSlot = Slot2 { center: [241.3mm, 0mm]; length: 114.3mm; width: 38.1mm }
+
+    Concept Struct MachiningDatums {
+        center: Plane { origin: [0mm, 0mm, 0mm]; normal: [1, 0, 0]; up: [0, 0, 1] }
+        markFace: Plane { origin: [63.5mm, 0mm, 0mm]; normal: [1, 0, 0]; up: [0, 0, 1] }
+    }
+    Construction Plane CenterPlane { trace: MachiningDatums.center }
+    Construction Plane MarkPlane { trace: MachiningDatums.markFace }
+    Mirrored Profile OppositeBridgeSlot from BridgeSlot { across: CenterPlane }
+    Feature BridgeRecess(outline: Profile) -> Pocket {
+        return Pocket { on: Bridge.Top; profile: outline; depth: 8.89mm }
+    }
+
+    Concept Struct CrownLayout on YZ {
+        // R8 centered at Z = -5.75 in, bounded by Y = ±2.75 in and Z = 2.15 in.
+        Point2 Center { position: [0mm, -146.05mm] }
+        Point2 ShoulderRight { position: [69.85mm, 44.76723585672234mm] }
+        Point2 TopRight { position: [32.02818134081293mm, 54.61mm] }
+        Point2 TopLeft { position: [-32.02818134081293mm, 54.61mm] }
+        Point2 ShoulderLeft { position: [-69.85mm, 44.76723585672234mm] }
+        Arc2 RightCrown { center: Center; from: ShoulderRight; to: TopRight }
+        Line2 Top { from: TopRight; to: TopLeft }
+        Arc2 LeftCrown { center: Center; from: TopLeft; to: ShoulderLeft }
+        Line2 Shoulder { from: ShoulderLeft; to: ShoulderRight }
+    }
+    Profile BridgeCrown using CrownLayout {
+        Loop Outer { RightCrown |> Top |> LeftCrown |> Shoulder |> Close }
+    }
+
+    // The signed X stations give both wings one set of dimensions.
+    Concept Struct BlockLayout on XY {
+        Point2 RearCenter { position: [0mm, rearCylinderY] }
+        Point2 RearRight { position: [middleX, arcEndY] }
+        Point2 RearLeft { position: [-middleX, arcEndY] }
+        Arc2 RearWall { center: RearCenter; from: RearRight; to: RearLeft }
+
+        Polygon2 Foot {
+            points: [[-wingX, blockFrontAtHub], [wingX, blockFrontAtHub],
+                     [wingX, wingBackAtHub], [middleX, wingBackAtHub],
+                     [middleX, arcEndY], [-middleX, arcEndY],
+                     [-middleX, wingBackAtHub], [-wingX, wingBackAtHub]]
+        }
+        Polygon2 Head {
+            points: [[-wingX, blockFrontAtShaft], [wingX, blockFrontAtShaft],
+                     [wingX, wingBackAtShaft], [middleX, wingBackAtShaft],
+                     [middleX, arcEndY], [-middleX, arcEndY],
+                     [-middleX, wingBackAtShaft], [-wingX, wingBackAtShaft]]
+        }
+    }
+    // Trace the rear arc across the polygon's back chord at both stations.
+    Profile BlockFoot using BlockLayout {
+        Loop Outer {
+            Foot.Vertex0_Vertex1 as Front |> Foot.Vertex1_Vertex2 as RightWing
+            |> Foot.Vertex2_Vertex3 as RightWingBack |> Foot.Vertex3_Vertex4 as RightMiddle
+            |> RearWall
+            |> Foot.Vertex5_Vertex6 as LeftMiddle |> Foot.Vertex6_Vertex7 as LeftWingBack
+            |> Foot.Vertex7_Vertex0 as LeftWing |> Close
+        }
+    }
+    Profile BlockHead using BlockLayout {
+        Loop Outer {
+            Head.Vertex0_Vertex1 as Front |> Head.Vertex1_Vertex2 as RightWing
+            |> Head.Vertex2_Vertex3 as RightWingBack |> Head.Vertex3_Vertex4 as RightMiddle
+            |> RearWall
+            |> Head.Vertex5_Vertex6 as LeftMiddle |> Head.Vertex6_Vertex7 as LeftWingBack
+            |> Head.Vertex7_Vertex0 as LeftWing |> Close
+        }
+    }
+
+    Static wingDrillFirstZ: Length = 6.75 * inch
+    Static wingDrillStepZ: Length = 1.375 * inch
+    Static wingDrillFirstY: Length = blockFrontAtHub + (wingDrillFirstZ - hubTop) * Tan(12.5deg) + wingDepth / 2
+    Static wingDrillStepY: Length = wingDrillStepZ * Tan(12.5deg)
+    Static wingDrillDiameter: Length = 0.4219 * inch
+    Static wingDrillDepth: Length = 1.2 * inch
+
+    Concept Struct WingDrillLayout {
+        Points<Point2> Sites {
+            keys: [Lower, Middle, Upper]
+            Linear { start: Point2(-wingDrillFirstY, wingDrillFirstZ); step: [-wingDrillStepY, wingDrillStepZ] }
+        }
+    }
+    Feature RightWingDrill(site: Point2) -> Hole<Shaft> {
+        return Hole<Shaft> { from: BlockFoot.RightWing; center: site; diameter: wingDrillDiameter; end: ShaftDepth(wingDrillDepth) }
+    }
+    Feature LeftWingDrill(site: Point2) -> Hole<Shaft> {
+        // Reflect across YZ while keeping each inward-facing plane right-handed.
+        return Hole<Shaft> { from: BlockFoot.LeftWing; center: Point2(-site.X, site.Y); diameter: wingDrillDiameter; end: ShaftDepth(wingDrillDepth) }
+    }
+
+    Record BoltSite { center: Point2 }
+    // The four sites at Y = ±7.578 in retain their STEP positions.
+    Static boltSites: Set<BoltSite> {
+        NorthEastLow => BoltSite { center: Point2(192.4741459882mm, 111.125mm) }
+        NorthEastHigh => BoltSite { center: Point2(111.112781203mm, 192.4812mm) }
+        North => BoltSite { center: Point2(0mm, 222.25mm) }
+        NorthWestHigh => BoltSite { center: Point2(-111.112781203mm, 192.4812mm) }
+        NorthWestLow => BoltSite { center: Point2(-192.4741459882mm, 111.125mm) }
+        SouthWestLow => BoltSite { center: Point2(-192.4741459882mm, -111.125mm) }
+        SouthWestHigh => BoltSite { center: Point2(-111.112781203mm, -192.4812mm) }
+        South => BoltSite { center: Point2(0mm, -222.25mm) }
+        SouthEastHigh => BoltSite { center: Point2(111.112781203mm, -192.4812mm) }
+        SouthEastLow => BoltSite { center: Point2(192.4741459882mm, -111.125mm) }
+    }
+    Feature BoltHole(site: BoltSite) -> Hole<Counterbore> {
+        return Hole<Counterbore> {
+            on: +Z
+            center: site.center
+            diameter: 19.05mm
+            counterboreDiameter: 38.1mm
+            counterboreDepth: 12.7mm
+            end: ThroughAll
+        }
+    }
+
+    Compose Body {
+        Base FlangeStock { profile: Flange; from: 0mm; to: flangeTop }
+        Add Bridge { profile: BridgeFoot; from: flangeTop; to: crownShoulder; roof: BridgeCrown }
+        Add TurnedHub { profile: Hub; from: flangeTop; to: hubBevelStart }
+        Add HubLead { profile: Hub; from: hubBevelStart; to: hubTop; draft: 45deg }
+        Add Block { profile: BlockFoot; topProfile: BlockHead; from: hubTop; to: blockTop }
+        Add Shaft { profile: ShaftSection; from: blockTop; to: shaftBevelStart }
+        Add ShaftLead { profile: ShaftSection; from: shaftBevelStart; to: shaftTop; draft: 45deg }
+        Feature BridgePocket = BridgeRecess(outline: BridgeSlot)
+        Feature OppositeBridgePocket = BridgeRecess(outline: OppositeBridgeSlot)
+        Hole<Shaft> BridgeInnerDrill { on: +Z; center: Point2(203.2mm, 0mm); diameter: 7.9375mm; end: Blind 30.48mm }
+        Hole<Shaft> BridgeOuterDrill { on: +Z; center: Point2(234.95mm, 0mm); diameter: 7.9375mm; end: Blind 30.48mm }
+        Mirrored Feature OppositeBridgeInnerDrill from BridgeInnerDrill { across: CenterPlane }
+        Mirrored Feature OppositeBridgeOuterDrill from BridgeOuterDrill { across: CenterPlane }
+        Pattern RightWingDrills over WingDrillLayout.Sites { site => RightWingDrill(site: site) }
+        Pattern LeftWingDrills over WingDrillLayout.Sites { site => LeftWingDrill(site: site) }
+        Remove UndersideBore { profile: Bore; from: boreLead; to: boreFloor }
+        Remove BoreLeadIn { profile: Bore; from: 0mm; to: boreLead; draft: -45deg }
+        Pattern flangeBolts over boltSites { site => BoltHole(site: site) }
+    }
+    Modify Body {
+        EdgeFinish<Fillet> BridgeFootRound { where: Bridge meets FlangeStock; radius: 6.35mm }
+        EdgeFinish<Fillet> HubFootRound { where: TurnedHub meets FlangeStock; radius: 6.35mm }
+        EdgeFinish<Fillet> BridgeHubRound { where: Bridge meets TurnedHub; radius: 6.35mm }
+        EdgeFinish<Fillet> BlockFootRound { where: Block meets HubLead; radius: 6.35mm }
+        EdgeFinish<Fillet> ShaftFoot { where: Shaft meets Block; radius: 6.35mm }
+        MakerMark NistLogo {
+            on: MarkPlane
+            svg: "ctc-05-nist-mark.svg"
+            sha256: "fa737476b371b0302f618090201447dc60525c82212d08ba6752f66fe9534584"
+            origin: Point2(31.75mm, 266.7mm)
+            depth: 2.032mm
+        }
+    }
+}

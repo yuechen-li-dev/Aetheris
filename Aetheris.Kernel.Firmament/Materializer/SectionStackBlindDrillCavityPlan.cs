@@ -339,6 +339,7 @@ internal static class SectionStackBlindDrillCavityPlanner
         var copy = new BrepBindingModel();
         foreach (var binding in source.EdgeBindings) copy.AddEdgeBinding(binding);
         foreach (var binding in source.FaceBindings.Where(binding => !excluded.Contains(binding.FaceId))) copy.AddFaceBinding(binding);
+        foreach (var binding in source.PcurveBindings.Where(binding => !excluded.Contains(binding.FaceId))) copy.AddPcurveBinding(binding);
         foreach (var binding in source.FaceBoundaryRoleBindings.Where(binding => !excluded.Contains(binding.FaceId))) copy.AddFaceBoundaryRoleBinding(binding);
         return copy;
     }

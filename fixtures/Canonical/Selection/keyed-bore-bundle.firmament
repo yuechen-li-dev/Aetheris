@@ -1,0 +1,31 @@
+Model KeyedBoreBundle {
+    units: mm
+    Options BoreSide { Left Right }
+    Static side: BoreSide = Left
+
+    Record MountSpec { center: Point2 }
+    Static sites: Set<MountSpec> {
+        left => MountSpec { center: Point2(-15mm, 0mm) }
+        right => MountSpec { center: Point2(15mm, 0mm) }
+    }
+    Feature Drill(spec: MountSpec) -> Hole<Shaft> {
+        return Hole<Shaft> { on: +Z; center: spec.center; diameter: 6mm; end: ThroughAll }
+    }
+
+    Profile Outline = Rect2 { center: [0mm, 0mm]; size: [60mm, 30mm] }
+    Compose Plate {
+        Base Stock { profile: Outline; from: 0mm; to: 8mm }
+        Pattern mounts over sites { site => Drill(spec: site) }
+    }
+
+    Selection bore = match side {
+        Left => mounts.left
+        Right => mounts.right
+    }
+    Modify Plate {
+        EdgeFinish<Fillet> EntryRound { target: bore.Entry; radius: 0.5mm }
+    }
+    Pmi {
+        HoleDiameter BoreDiameter { target: bore.Wall; value: 6mm }
+    }
+}

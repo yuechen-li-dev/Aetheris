@@ -195,6 +195,14 @@ recipe twice with distinct placements to apply both variants. The
 [bore variant](../../../../fixtures/Regression/Reuse/recipe-with.firmament)
 shows a pilot change propagating to a dependent default and the finished diameter.
 
+`aetheris validate --json` and `aetheris inspect --json` report the inputs of
+recipe applications and family specializations. Recipe captures identify a
+visible Static or an enclosing family's input, including its authored location
+when available. A typed argument error highlights the argument, override, or
+default expression. A family `Require` failure reports the contributing inputs.
+If a bore in a record Pattern crosses its support span, the diagnostic identifies
+the instance and source row along with the other inputs that affect the footprint.
+
 Template variants each have their own name. In the
 [profile family](../../../../fixtures/Regression/Reuse/family-with.firmament),
 both profiles are available and the extrusion uses the derived one.

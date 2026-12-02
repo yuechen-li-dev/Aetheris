@@ -39,7 +39,10 @@ public static class UniformRounding
 
     /// <summary>A sharp edge offered to <see cref="RoundSelectedEdges"/>: its midpoint, a point just inside each of its
     /// two faces with that face's surface, and whether it is concave.</summary>
-    public sealed record EdgeCandidate(Point3D Midpoint, Point3D InsideA, SurfaceGeometry SurfaceA, Point3D InsideB, SurfaceGeometry SurfaceB, bool Concave);
+    public sealed record EdgeCandidate(Point3D Midpoint, Point3D InsideA, SurfaceGeometry SurfaceA, Point3D InsideB, SurfaceGeometry SurfaceB, bool Concave)
+    {
+        public EdgeId Edge { get; init; }
+    }
 
     /// <summary>
     /// Rounds only the sharp edges <paramref name="radiusOf"/> gives a radius, each by a rolling ball of that radius,
@@ -55,7 +58,7 @@ public static class UniformRounding
         var scale = 1d;
         double? Select(LocalRounding.EdgeQuery q)
         {
-            if (radiusOf(new EdgeCandidate(q.Midpoint, q.InsideA, q.SurfaceA, q.InsideB, q.SurfaceB, q.Concave)) is not { } r) return null;
+            if (radiusOf(new EdgeCandidate(q.Midpoint, q.InsideA, q.SurfaceA, q.InsideB, q.SurfaceB, q.Concave) { Edge = q.Edge }) is not { } r) return null;
             chosen.Add(r); return r * scale;
         }
         // Each chosen radius is checked against the construction tolerance as it is chosen.

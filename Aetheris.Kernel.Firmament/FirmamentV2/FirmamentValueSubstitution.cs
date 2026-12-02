@@ -6,7 +6,8 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// spans protect local binders; lexer spans protect labels, members, strings and comments.</summary>
 internal static class FirmamentValueSubstitution
 {
-    internal static string Apply(string source, IReadOnlyDictionary<string, string> values)
+    internal static string Apply(string source, IReadOnlyDictionary<string, string> values,
+        Action<int, string>? substituted = null)
     {
         if (values.Count == 0) return source;
         const string prefix = "Struct Binding {\n";
@@ -30,14 +31,16 @@ internal static class FirmamentValueSubstitution
             var key = tokens[i].Text;
             var last = i;
             var matched = values.TryGetValue(key, out var replacement);
+            var matchedKey = key;
             var matchedLast = i;
             while (last + 2 < tokens.Length && tokens[last + 1].Text == ".")
             {
                 key += "." + tokens[last + 2].Text;
                 last += 2;
-                if (values.TryGetValue(key, out var member)) { matched = true; matchedLast = last; replacement = member; }
+                if (values.TryGetValue(key, out var member)) { matched = true; matchedLast = last; matchedKey = key; replacement = member; }
             }
             if (!matched) continue;
+            substituted?.Invoke(tokens[i].Start, matchedKey);
             changes.Add((tokens[i].Start, tokens[matchedLast].Start + tokens[matchedLast].Length - tokens[i].Start, replacement!));
             i = matchedLast;
         }

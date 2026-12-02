@@ -470,7 +470,10 @@ public static partial class SurfaceMeshIrTessellator
                 case SurfaceGeometryKind.Torus:
                     var torusPatch = TryBuildTorusPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Torus!.Value, byEdge, policy, vertices, ref nextVertexId);
                     torusPatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
-                    if (torusPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on toroidal face {face.Id.Value}."; return false; }
+                    string? torusFailure = null;
+                    torusPatch ??= TryBuildTorusTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.Torus!.Value, byEdge, policy, vertices, ref nextVertexId, out torusFailure);
+                    if (torusPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on toroidal face {face.Id.Value}. {torusFailure}".TrimEnd(); return false; }
                     patches.Add(torusPatch);
                     break;
                 case SurfaceGeometryKind.BSplineSurfaceWithKnots:
@@ -482,7 +485,9 @@ public static partial class SurfaceMeshIrTessellator
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildRectangularSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
-                    if (paraboloid is null) { failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
+                    paraboloid ??= TryBuildSplineTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId, out failure);
+                    if (paraboloid is null) { failure ??= $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
                     patches.Add(paraboloid);
                     break;
                 default:
@@ -506,7 +511,7 @@ public static partial class SurfaceMeshIrTessellator
         patches = patches.Select(patch =>
         {
             if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart or RuledSplineChart
-                or CylinderTrimChart or SphereTrimChart) return patch;
+                or CylinderTrimChart or SphereTrimChart or TorusTrimChart or SplineTrimChart) return patch;
             var normal = ResolvePatchNormal(builtDocument, patch, vertexById);
             return patch with { Cells = patch.Cells.Select(cell =>
             {
@@ -1306,9 +1311,15 @@ public static partial class SurfaceMeshIrTessellator
         }
         if (double.Abs(SignedArea(uv)) <= Epsilon) return null;
         var trimLoop = new SurfaceMeshTrimLoop(loops[0], outerIds, uv, false, SignedArea(uv));
-        if (support.Cylinder is { } cylinder
-            && TryBuildMonotoneCylinderStrip(faceId, sameSense, support, loops, trimLoop, cylinder, vertices, ref nextVertexId, out var structured))
-            return structured;
+        if (support.Cylinder is { } cylinder)
+        {
+            if (TryBuildMonotoneCylinderStrip(faceId, sameSense, support, loops, trimLoop, cylinder, vertices, ref nextVertexId, out var structured))
+                return structured;
+            // Trim samples resolve the boundary but do not bound the error of
+            // chords spanning a curved interior. Subdivide in the cylinder chart.
+            if (uv.Max(p => p.U) - uv.Min(p => p.U) > double.Tau / ResolveCircleSegments(cylinder.Radius, double.Tau, policy))
+                return null;
+        }
         var flatBoundary = uv.Select(value => new Point3D(value.U, value.V, 0d)).ToArray();
         var idByFlatPoint = flatBoundary.Select((point, index) => (point, index))
             .GroupBy(item => item.point)
@@ -1354,6 +1365,9 @@ public static partial class SurfaceMeshIrTessellator
         var lower = SelectLowerPath(ids, uv, lowerLeft, lowerRight);
         var upper = SelectUpperPath(ids, uv, upperLeft, upperRight);
         if (lower is null || upper is null) return false;
+        // A generator inside a rail would be treated as several points at the same
+        // station. Interpolating a row there can create collinear triangles.
+        if (HasRepeatedStation(lower) || HasRepeatedStation(upper)) return false;
         var leftSide = leftIndices.OrderBy(index => uv[index].V).Select(index => (Id: ids[index], Uv: uv[index])).ToArray();
         var rightSide = rightIndices.OrderBy(index => uv[index].V).Select(index => (Id: ids[index], Uv: uv[index])).ToArray();
         if (leftSide.Length != rightSide.Length || leftSide.Length < 2) return false;
@@ -1400,6 +1414,9 @@ public static partial class SurfaceMeshIrTessellator
             ConnectStripRows(rows[row], rows[row + 1], sameSense, cells);
         patch = new SurfacePatch(faceId, support, loops, cells, sameSense, MaxRefinementLevel: 1, TrimLoopData: [trimLoop]);
         return true;
+
+        bool HasRepeatedStation(IReadOnlyList<(int Id, (double U, double V) Uv)> rail) =>
+            rail.Zip(rail.Skip(1)).Any(pair => pair.Second.Uv.U - pair.First.Uv.U <= uTolerance);
     }
 
     private sealed record StripRow(IReadOnlyList<int> Ids, IReadOnlyList<double> Progress);
@@ -2297,12 +2314,13 @@ public static class SurfaceMeshIrValidator
             if (boundary.Samples.Any(sample => !vertices.Contains(sample.Id))) { failure = $"Shared edge {boundary.EdgeId.Value} references a missing vertex."; return false; }
             if (boundary.IsClosed && boundary.Samples[0].Id != boundary.Samples[^1].Id) { failure = $"Closed shared edge {boundary.EdgeId.Value} does not reuse its endpoint vertex."; return false; }
         }
-        foreach (var cell in document.Patches.SelectMany(p => p.Cells))
+        foreach (var patch in document.Patches)
+        foreach (var cell in patch.Cells)
         {
             if (cell.VertexIds.Count < 3 || cell.VertexIds.Any(id => !vertices.Contains(id))) { failure = "A cell references an invalid or insufficient vertex set."; return false; }
             if (cell.VertexIds.Distinct().Count() != cell.VertexIds.Count) { failure = "A cell repeats a vertex."; return false; }
             var points = cell.VertexIds.Select(id => vertexById[id].Position).ToArray();
-            if (PolygonAreaMagnitude(points) <= 1e-14d) { failure = "A cell has zero area."; return false; }
+            if (PolygonAreaMagnitude(points) <= 1e-14d) { failure = $"A cell on face {patch.FaceId.Value} has zero area."; return false; }
         }
         if (document.Patches.Any(patch => patch.TrimLoopData is { Count: > 1 } && patch.Cells.Count == 0)) { failure = "A trimmed patch has no covering cells."; return false; }
         failure = null; return true;
@@ -2311,7 +2329,8 @@ public static class SurfaceMeshIrValidator
     private static double PolygonAreaMagnitude(IReadOnlyList<Point3D> points)
     {
         var normal = new Vector3D(0d, 0d, 0d);
-        for (var i = 0; i < points.Count; i++) normal += new Vector3D(points[i].X, points[i].Y, points[i].Z).Cross(new Vector3D(points[(i + 1) % points.Count].X, points[(i + 1) % points.Count].Y, points[(i + 1) % points.Count].Z));
+        var origin = points[0];
+        for (var i = 1; i < points.Count - 1; i++) normal += (points[i] - origin).Cross(points[i + 1] - origin);
         return normal.Length * 0.5d;
     }
 }

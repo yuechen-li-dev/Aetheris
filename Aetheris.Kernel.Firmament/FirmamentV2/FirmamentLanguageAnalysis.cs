@@ -6,7 +6,11 @@ using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 public sealed record FirmamentLanguageToken(int Start, int Length, string Kind);
-public sealed record FirmamentLanguageDiagnostic(string Severity, string Code, string Message, int Start, int Length);
+public sealed record FirmamentLanguageDiagnostic(string Severity, string Code, string Message, int Start, int Length)
+{
+    public string? ApplicationIdentity { get; init; }
+    public IReadOnlyList<FirmamentV2InputOrigin> InputOrigins { get; init; } = [];
+}
 public sealed record FirmamentLanguageAnalysis(string Document, string Revision,
     IReadOnlyList<FirmamentLanguageToken> Tokens, IReadOnlyList<FirmamentLanguageDiagnostic> Diagnostics);
 public sealed record FirmamentLanguageLocation(string Document, int Start, int Length);
@@ -95,8 +99,10 @@ public static class FirmamentLanguageAnalysisService
         var failures = parse.Diagnostics.Where(item => FirmamentV2Parser.IsFatalDiagnosticCode(item) || parse.SyntaxDiagnostics.Any(d => d.Code == item && d.Severity == "warning") ||
             item == "firmament-v2-parse-failed").Distinct(StringComparer.Ordinal).ToArray();
         if (failures.Length > 1) failures = failures.Where(item => item != "firmament-v2-parse-failed").ToArray();
-        var diagnostics = failures.Select(item => parse.SyntaxDiagnostics.FirstOrDefault(d => d.Code == item || item.StartsWith(d.Code + ":", StringComparison.Ordinal)) is { SourceSpan: { } span } located
+        var diagnostics = failures.Select(item => (parse.SyntaxDiagnostics.FirstOrDefault(d => d.MatchCode == item)
+            ?? parse.SyntaxDiagnostics.FirstOrDefault(d => d.ProducerCode is null && item.StartsWith(d.Code + ":", StringComparison.Ordinal))) is { SourceSpan: { } span } located
             ? new FirmamentLanguageDiagnostic(located.Severity == "warning" ? "warning" : "error", located.Code, located.Message, span.Start, span.Length)
+                { ApplicationIdentity = located.ApplicationIdentity, InputOrigins = located.InputOrigins }
             : LocateDiagnostic(source, lexemes, item)).ToArray();
         return new(document, revision, tokens, diagnostics);
     }

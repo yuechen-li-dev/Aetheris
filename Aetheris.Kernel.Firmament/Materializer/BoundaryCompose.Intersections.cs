@@ -181,7 +181,7 @@ internal static partial class BoundaryComposePlanner
         }
     }
 
-    private static BSpline3Curve FitBoundaryTrim(ParameterInterval interval, Point3D start, Point3D end, int spans,
+    internal static BSpline3Curve FitBoundaryTrim(ParameterInterval interval, Point3D start, Point3D end, int spans,
         Func<double, (Point3D Point, Vector3D Tangent)> sample)
     {
         var width = (interval.End - interval.Start) / spans;

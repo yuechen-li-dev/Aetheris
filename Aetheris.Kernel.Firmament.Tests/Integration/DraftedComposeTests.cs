@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Materializer;
@@ -69,6 +70,129 @@ public sealed class DraftedComposeTests
         var mass = BrepMassProperties.Evaluate(imported.Value);
         Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent && mass.SignedVolume > 0);
         Assert.True(double.Abs(mass.SignedVolume - volume) <= relative * volume, $"{mass.SignedVolume} vs {volume}");
+    }
+
+    [Fact]
+    public void Ctc05Stack_RoundTripsTheCrownLeaningBlockAndMirroredBridgeMachining()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+            "fixtures", "Regression", "Decompile", "ctc-05-turned-stack.firmament");
+        var result = Build(File.ReadAllText(path));
+        var drafts = SideDrafts(result);
+        var cones = drafts.Where(draft => draft.Kind == SurfaceGeometryKind.Cone).ToArray();
+        Assert.Equal(12, cones.Count(draft => double.Abs(draft.DraftDegrees - 45d) < 1e-9));
+        Assert.Equal(4, cones.Count(draft => double.Abs(draft.DraftDegrees - 59d) < 1e-9));
+        var leaning = drafts.Where(draft => draft.Kind == SurfaceGeometryKind.Plane && draft.DraftDegrees > 1e-9).ToArray();
+        Assert.Equal(3, leaning.Length);
+        Assert.All(leaning, draft => Assert.Equal(12.5d, draft.DraftDegrees, 9));
+
+        // Evaluate the nominal section integrals in inches and convert the volume to mm³.
+        var flangeArea = 2 * (10.375 * double.Sqrt(121 - 10.375 * 10.375) + 121 * double.Asin(10.375 / 11));
+        var bridgeAreaOutsideHub = 20.75 * 5.5
+            - 2 * (2.75 * double.Sqrt(36 - 2.75 * 2.75) + 36 * double.Asin(2.75 / 6));
+        var shoulder = double.Sqrt(64 - 2.75 * 2.75);
+        var flatEnd = double.Sqrt(64 - 7.9 * 7.9);
+        double RoofSection(double y) => (20.75 - 2 * double.Sqrt(36 - y * y)) * (double.Min(7.9, double.Sqrt(64 - y * y)) - shoulder);
+        var bridgeVolume = bridgeAreaOutsideHub * (shoulder - 6.75)
+            + 2 * (Simpson(RoofSection, 0, flatEnd, 256) + Simpson(RoofSection, flatEnd, 2.75, 256));
+        var hubVolume = double.Pi * 36 * 3.75 + FrustumVolume(6, 5.75, 0.25);
+        var boreVolume = double.Pi * 25 * 3.625 + FrustumVolume(5.375, 5, 0.375);
+        var boltVolume = 10 * double.Pi * 0.5 * (0.375 * 0.375 + 0.75 * 0.75);
+        var lean = 12.5 * double.Pi / 180;
+        var averageFront = -3.33 + 3 * double.Tan(lean);
+        var curvedMiddleArea = 2.5 * double.Sqrt(25 - 2.5 * 2.5) + 25 * double.Asin(2.5 / 5) + 5 * (-2 - averageFront);
+        var wingArea = 4 / double.Cos(lean);
+        var blockVolume = 6 * (curvedMiddleArea + wingArea);
+        var shaftVolume = double.Pi * 1.25 * 1.25 * 7.75 + FrustumVolume(1.25, 1, 0.25);
+        var pocketVolume = 2 * 0.35 * (1.5 * (10.375 - 8) + double.Pi * 0.75 * 0.75 / 2);
+        var drillRadius = 0.15625;
+        var drillVolume = 4 * double.Pi * drillRadius * drillRadius * (1.2 + drillRadius / double.Tan(59 * double.Pi / 180) / 3);
+        var expectedVolume = (flangeArea + bridgeVolume + hubVolume - boreVolume - boltVolume + blockVolume + shaftVolume - pocketVolume - drillVolume)
+            * double.Pow(25.4, 3);
+
+        var imported = Step242Importer.ImportBody(result.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics.Select(d => d.Message)));
+        Assert.DoesNotContain(imported.Diagnostics, d => d.Message.StartsWith("step-orientation-source-mismatch", StringComparison.Ordinal));
+        var body = imported.Value;
+        var shoulders = body.Geometry.Surfaces.Select(s => s.Value.Cylinder).OfType<CylinderSurface>()
+            .Where(s => double.Abs(s.Axis.ToVector().X) > 0.999999).ToArray();
+        Assert.Equal(4, shoulders.Length);
+        Assert.All(shoulders, s => Assert.Equal(203.2d, s.Radius, 8));
+        Assert.Contains(body.Geometry.Surfaces.Select(item => item.Value.Cylinder).OfType<CylinderSurface>(),
+            cylinder => double.Abs(cylinder.Origin.Y + 50.8d) < 1e-8 && double.Abs(cylinder.Radius - 127d) < 1e-8);
+        var trimEdges = body.Topology.Edges.Where(edge => body.TryGetEdgeCurveGeometry(edge.Id, out var curve) && curve?.BSpline3 is not null);
+        var crownJunctionCount = 0;
+        foreach (var edge in trimEdges)
+        {
+            var axes = body.Topology.Faces.Where(face => face.LoopIds.Select(body.Topology.GetLoop).SelectMany(loop => loop.CoedgeIds)
+                    .Select(body.Topology.GetCoedge).Any(use => use.EdgeId == edge.Id))
+                .Select(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface) ? surface?.Cylinder?.Axis.ToVector() : null).ToArray();
+            Assert.Equal(2, axes.Length);
+            if (axes.Any(axis => axis is { X: > 0.999999 }) && axes.Any(axis => axis is { Z: > 0.999999 })) crownJunctionCount++;
+        }
+        Assert.Equal(4, crownJunctionCount);
+        var floors = body.Topology.Faces.Where(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
+            && surface?.Plane is { } plane && double.Abs(plane.Origin.Z - 45.72) < 1e-8 && double.Abs(plane.Normal.ToVector().Z) > 0.999999).ToArray();
+        Assert.Equal(2, floors.Length);
+        Assert.All(floors, face => Assert.Equal(3, face.LoopIds.Count));
+        var drilledX = body.Geometry.Surfaces.Select(item => item.Value.Cylinder).OfType<CylinderSurface>()
+            .Where(cylinder => double.Abs(cylinder.Radius - 3.96875) < 1e-8).Select(cylinder => double.Round(cylinder.Origin.X, 6)).Order().ToArray();
+        Assert.Equal(new[] { -234.95, -203.2, 203.2, 234.95 }, drilledX);
+        Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var mass));
+        Assert.Equal(1, mass.Topology.ConnectedShellCount);
+        Assert.InRange(double.Abs(expectedVolume - mass.SignedVolume), 0, 0.02);
+
+        static double FrustumVolume(double r1, double r2, double height)
+            => double.Pi * height * (r1 * r1 + r1 * r2 + r2 * r2) / 3;
+    }
+
+    [Fact]
+    public void ComposeRoofPocketRefusesAFloorBelowTheShoulder()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+            "fixtures", "Regression", "Decompile", "ctc-05-turned-stack.firmament");
+        var built = FirmamentBuildAndExport.CompileSource(File.ReadAllText(path).Replace("depth: 8.89mm", "depth: 12.7mm", StringComparison.Ordinal));
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, d => d.Message.Contains("compose-roof-pocket-unsupported", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ComposeRoofRefusesAnAxialProfile()
+    {
+        var built = FirmamentBuildAndExport.CompileSource("""
+            Model T {
+              units: mm
+              Profile outline = Rect2 { center: [0mm, 0mm]; size: [10mm, 10mm] }
+              Compose body {
+                Base stock { profile: outline; from: 0mm; to: 10mm }
+                Add bridge { profile: outline; from: 10mm; to: 20mm; roof: outline }
+              }
+            }
+            """);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, d => d.Message.Contains("compose-roof-invalid", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(1, "", "compose-top-profile-invalid")]
+    [InlineData(0, "Add overlap { profile: foot; from: 15mm; to: 18mm }", "compose-top-profile-overlap")]
+    public void ComposeTopProfileRefusesUnsupportedMotionOrOverlap(int shiftX, string extra, string code)
+    {
+        var built = FirmamentBuildAndExport.CompileSource($$"""
+            Model T {
+              units: mm
+              Profile stock = Rect2 { center: [0mm, 0mm]; size: [30mm, 30mm] }
+              Profile foot = Rect2 { center: [0mm, 0mm]; size: [10mm, 10mm] }
+              Profile head = Rect2 { center: [{{shiftX}}mm, 4mm]; size: [10mm, 10mm] }
+              Compose body {
+                Base plate { profile: stock; from: 0mm; to: 10mm }
+                Add leaning { profile: foot; topProfile: head; from: 10mm; to: 20mm }
+                {{extra}}
+              }
+            }
+            """);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, d => d.Message.Contains(code, StringComparison.Ordinal));
     }
 
     [Fact]

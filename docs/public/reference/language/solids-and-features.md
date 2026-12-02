@@ -113,6 +113,86 @@ forms islands joined to the pocket floor. The entire cut must fit inside the
 support. A through Pocket rejects inner loops because the cut would detach
 the islands. See the [pocket with an island](../../../../fixtures/Canonical/Features/Pocket/pocket-with-an-island.firmament).
 
+### Varying the profile of a Compose addition
+
+Use `topProfile:` on an `Add` when the outline changes between its bottom and
+top. The stack uses both sections to build the walls and the connections to
+the layers above and below.
+
+```firmament
+Model LeaningBlock {
+  units: mm
+  Profile Plate = Rect2 { center: [0mm, 0mm]; size: [30mm, 30mm] }
+  Profile Foot = Rect2 { center: [0mm, 0mm]; size: [10mm, 10mm] }
+  Profile Head = Rect2 { center: [0mm, 4mm]; size: [10mm, 10mm] }
+  Compose Body {
+    Base Stock { profile: Plate; from: 0mm; to: 10mm }
+    Add Block { profile: Foot; topProfile: Head; from: 10mm; to: 20mm }
+  }
+}
+```
+
+- Both profiles use the same frame and each has one closed outer loop. At any
+  local X through either profile, the material is a single interval along Y.
+- Start the traces at corresponding spans and keep their order. Vertices keep
+  their local X and move linearly along Y. Corresponding straight edges stay
+  parallel and form planar walls. Use the same circular arc in both profiles
+  to form a cylindrical wall.
+- The interval can touch adjoining layers at its ends. Overlapping operations,
+  `draft:`, `roof:`, and hollow Compose are rejected for a varying addition.
+
+### Cylindrical roof on a Compose addition
+
+Use `roof:` on a rectangular `Add` to form a crossbar with a flat top and two
+cylindrical shoulders. Its XY profile sets the footprint. A second profile in
+YZ gives the roof section, which runs along X across the footprint.
+
+```firmament
+Model CrownedBridge {
+  units: mm
+  Concept Struct Section on YZ {
+    Point2 Center { position: [0mm, 6mm] }
+    Point2 Right { position: [3mm, 10mm] }
+    Point2 UpperRight { position: [1.4mm, 10.8mm] }
+    Point2 UpperLeft { position: [-1.4mm, 10.8mm] }
+    Point2 Left { position: [-3mm, 10mm] }
+    Arc2 RightCrown { center: Center; from: Right; to: UpperRight }
+    Line2 Flat { from: UpperRight; to: UpperLeft }
+    Arc2 LeftCrown { center: Center; from: UpperLeft; to: Left }
+    Line2 Shoulder { from: Left; to: Right }
+  }
+  Profile Crown using Section { Loop Outer { RightCrown |> Flat |> LeftCrown |> Shoulder |> Close } }
+  Profile Plate = Rect2 { center: [0mm, 0mm]; size: [20mm, 12mm] }
+  Profile Bridge = Rect2 { center: [0mm, 0mm]; size: [16mm, 6mm] }
+  Profile Hub = Circle2 { center: [0mm, 0mm]; radius: 4mm }
+  Profile Tool = Slot2 { center: [7.6mm, 0mm]; length: 3.2mm; width: 0.8mm }
+  Compose Body {
+    Base Stock { profile: Plate; from: 0mm; to: 5mm }
+    Add Crossbar { profile: Bridge; from: 5mm; to: 10mm; roof: Crown }
+    Add AxialHub { profile: Hub; from: 5mm; to: 13mm }
+    Pocket Relief { on: Crossbar.Top; profile: Tool; depth: 0.4mm }
+    Hole<Shaft> Drill { on: +Z; center: Point2(7.4mm, 0mm); diameter: 0.3mm; end: Blind 1mm }
+  }
+}
+```
+
+- The section's bottom line spans the footprint in Y at the `Add`'s `to`
+  height. Its two short arcs share a circle with its center below that line.
+  The horizontal top joins the arcs across the center of the circle.
+- A Compose takes one roof. Its footprint must be an axis-aligned rectangle
+  in XY with vertical walls. The roof must clear the next station and may
+  meet vertical neighboring walls bounded by lines and circular arcs. An
+  overhang, adjacent draft, hollow Compose, or a countersink on the same
+  Compose is rejected. A plain roof needs its own shoulder station.
+- The crown and hub share trim edges. Their cylindrical supports stay analytic.
+  The noncircular intersection edges use bounded polynomial spline trims.
+- A finite `Pocket { on: Crossbar.Top; ... }` can cut the milled flat. Keep
+  its profile inside the flat's Y strip and its floor above the shoulder.
+  The profile may extend across either X end to open the pocket through the
+  side. Use line-and-arc profiles for the stack. The bridge stations between
+  its base and flat can only carry these pockets. See the
+  [CTC-05 bridge pockets](../../../../fixtures/Regression/Decompile/ctc-05-turned-stack.firmament).
+
 ### Drafted Compose
 
 `draft:` on a `Compose` drafts the walls of every `Base`, `Add`, `Remove`,
@@ -139,6 +219,8 @@ Model DraftedBlock {
   move that height. Removals (`Pocket`, `Remove`) are their Profile at their
   mouth and narrow downward, so a pocket opens toward +Z. With a positive draft
   every wall releases along +Z.
+- Compose draft angles range from −45° to +45°, inclusive. A 45° draft
+  gives a one-to-one change in wall offset with height.
 - Walls are exact: lines become drafted planes and arcs right cones. Where the
   walls of two operations meet (overlapping bosses), both must be straight, so
   that they meet along a line.
@@ -417,6 +499,9 @@ In a Compose body, all three variants are supported on the `+Z` support with
   `ShaftDepth(<depth>)`, or `TotalDepth(<depth>)` with a drill point. Its whole
   mouth must fit on one exposed support. The full shaft radius must clear
   material throughout the shaft and point depth and leave material past the tip.
+  An axial drill may enter a pocket floor on a milled roof. The tool disk must
+  clear the milled strip's sides, and its depth interval must have vertical,
+  fixed-profile walls. Drafted or varying sections at other heights are allowed.
   Flat-bottom blind holes use a `Pocket` with a circular Profile.
 
 ## Selection values

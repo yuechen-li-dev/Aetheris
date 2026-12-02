@@ -85,6 +85,7 @@ public static class PrismaticSectionStackBrepMaterializer
         var clone = new BrepBindingModel();
         foreach (var binding in source.EdgeBindings.OrderBy(x => x.EdgeId.Value)) clone.AddEdgeBinding(binding);
         foreach (var binding in source.FaceBindings.OrderBy(x => x.FaceId.Value)) clone.AddFaceBinding(binding);
+        foreach (var binding in source.PcurveBindings.OrderBy(x => x.CoedgeId.Value)) clone.AddPcurveBinding(binding);
         foreach (var binding in source.FaceBoundaryRoleBindings.OrderBy(x => x.LoopId.Value)) clone.AddFaceBoundaryRoleBinding(binding);
         return clone;
     }
@@ -99,7 +100,7 @@ public static class PrismaticSectionStackCompiler
     {
         var d = parsed.Diagnostics.ToList();
         if (parsed.Feature is null) { diagnostics = d; return null; }
-        if (DraftedSectionStack.IsDrafted(parsed.Feature))
+        if (DraftedSectionStack.HasVaryingSections(parsed.Feature))
         {
             if (parsed.Feature.Hollow is not null)
             {
@@ -236,10 +237,18 @@ public static class PrismaticSectionStackEmitter
         if (!stack.Feature.Placement.TryResolveConstructionPlane(out var resolvedFrame, out var frameDiagnostic))
             return new(null, d.Append(frameDiagnostic!).Distinct().ToArray());
         var frame = resolvedFrame!;
+        var roof = stack.Feature.Roof;
+        var roofPatches = roof?.Partition(stack, d);
+        if (roof is not null && roofPatches is null) return new(null, d.Distinct().ToArray());
+        bool OnRoof((double X, double Y) point, double station) => roofPatches is not null && roof!.AffectsStation(station)
+            && (roof.BandBase.HasValue || roofPatches.Any(patch => ProfileArrangementBuilder.PointInProfile(patch.Region.Outer, point) != ArrangementPointLocation.Outside
+                && patch.Region.Holes.All(hole => ProfileArrangementBuilder.PointInProfile(hole, point) != ArrangementPointLocation.Inside)));
         var builder = new TopologyBuilder(); var points = new Dictionary<VertexId, Point3D>(); var curves = new Dictionary<EdgeId, CurveGeometry>(); var profileCurves = new Dictionary<EdgeId, LineArcProfileCurve2D>();
+        var liftedTrims = new Dictionary<EdgeId, (ParameterInterval Trim, bool Sense)>();
         var vertices = new Dictionary<((long X, long Y) Planar, double Station), VertexId>(); var edges = new Dictionary<string, EdgeId>();
         var sideFaces = new List<(LoopId Loop, SurfaceGeometry Surface, bool SameSense, string Source, string Construction, double From, double To, ComposeBoundaryOrigin? Origin)>();
         var capFaces = new List<(FaceId Face, double Z, bool Up, PrismaticSectionRegion Region)>();
+        var roofSurfaces = new Dictionary<FaceId, SurfaceGeometry>();
         var capLoopRoles = new List<FaceBoundaryRoleBinding>();
         var countersinks = stack.Feature.CountersinkHoles ?? [];
         PrismaticCountersinkHoleFeature? CountersinkFor(string source) => countersinks.SingleOrDefault(h =>
@@ -262,10 +271,11 @@ public static class PrismaticSectionStackEmitter
             (Quantize(point.X, planarTolerance), Quantize(point.Y, planarTolerance));
         var splitPoints = stack.Slabs.SelectMany(s => s.MaterialRegions.SelectMany(Loops)).Concat(stack.Transitions.SelectMany(t =>
                 t.UpwardRegions.Concat(t.DownwardRegions).SelectMany(Loops)))
+            .Concat((roofPatches ?? []).SelectMany(patch => Loops(patch.Region)))
             .SelectMany(x => x.Profile.Loops[0].Segments).Concat(variableIntervals.SelectMany(v => v.LowerOuter.Loops.Concat(v.UpperOuter.Loops).Concat(v.InnerLoops.SelectMany(i => i.LowerLoop.Loops))).SelectMany(x => x.Segments))
             .SelectMany(x => Ends(x.Geometry)).DistinctBy(PlanarKey).ToArray();
         ((long X, long Y) Planar, double Station) Key((double X, double Y) p, double z) => (PlanarKey(p), z == 0d ? 0d : z);
-        VertexId Vertex((double X, double Y) p, double z) { var key = Key(p, z); if (vertices.TryGetValue(key, out var id)) return id; id = builder.AddVertex(); vertices[key] = id; points[id] = new(p.X, p.Y, z); return id; }
+        VertexId Vertex((double X, double Y) p, double z) { var key = Key(p, z); if (vertices.TryGetValue(key, out var id)) return id; id = builder.AddVertex(); vertices[key] = id; points[id] = new(p.X, p.Y, OnRoof(p, z) ? roof!.Height(p.Y, z) : z); return id; }
         (EdgeId Edge, bool Reverse) Edge(LineArcProfileCurve2D curve, double z)
         {
             var endpoints = Ends(curve); var a = endpoints[0]; var b = endpoints[1]; var station = z == 0d ? 0d : z;
@@ -273,7 +283,30 @@ public static class PrismaticSectionStackEmitter
             var reverse = CurveKey(curve, station, b, a, planarTolerance);
             if (edges.TryGetValue(forward, out var existing)) return (existing, false);
             if (edges.TryGetValue(reverse, out existing)) return (existing, true);
-            var created = builder.AddEdge(Vertex(a, z), Vertex(b, z)); edges[forward] = created; curves[created] = Curve(curve, z); profileCurves[created] = curve; return (created, false);
+            var start = Vertex(a, z); var end = Vertex(b, z);
+            var created = builder.AddEdge(start, end);
+            edges[forward] = created;
+            curves[created] = Curve(curve, z);
+            profileCurves[created] = curve;
+            if (roof is not null && roof.AffectsStation(z))
+            {
+                var mid = ((a.X + b.X) / 2d, (a.Y + b.Y) / 2d);
+                if (curve is LineArcCircularArc2D arc)
+                {
+                    var sample = PrismaticCylindricalRoof.OnArc(arc, 0.5d);
+                    mid = (sample.X, sample.Y);
+                }
+                if (OnRoof(mid, z))
+                {
+                    if (roof.Lift(curve, mid, points[start], points[end], z) is { } lifted)
+                    {
+                        curves[created] = lifted.Curve;
+                        liftedTrims.Add(created, (lifted.Trim, lifted.Sense));
+                    }
+                    else d.Add($"compose-roof-trim-unsupported:{roof.Owner}: A lifted boundary exceeds the supported trim complexity.");
+                }
+            }
+            return (created, false);
         }
         (EdgeId Edge, bool Reverse) Vertical((double X, double Y) p, double from, double to)
         {
@@ -289,18 +322,27 @@ public static class PrismaticSectionStackEmitter
             curves[created] = CurveGeometry.FromLine(new Line3Curve(points[Vertex(from, lower)], Direction3D.Create(points[Vertex(to, upper)] - points[Vertex(from, lower)]))); return (created, false);
         }
         // A drafted stack's sections differ at every level, so a point splits curves only at its own level.
-        IReadOnlyList<(double X, double Y)> LevelPoints(double z) => !drafted ? splitPoints
-            : stack.Slabs.Where(s => s.From == z).SelectMany(s => s.MaterialRegions.SelectMany(Loops))
+        IReadOnlyList<(double X, double Y)> LevelPoints(double z)
+        {
+            if (!drafted) return splitPoints;
+            var segments = stack.Slabs.Where(s => s.From == z).SelectMany(s => s.MaterialRegions.SelectMany(Loops))
                 .Concat(stack.Slabs.Where(s => s.To == z).SelectMany(s => s.UpperRegions.SelectMany(Loops)))
                 .Concat(stack.Transitions.Where(t => t.Level == z).SelectMany(t => t.UpwardRegions.Concat(t.DownwardRegions).SelectMany(Loops)))
-                .SelectMany(x => x.Profile.Loops[0].Segments).SelectMany(x => Ends(x.Geometry))
-                .DistinctBy(PlanarKey).ToArray();
+                .Concat(roof is not null && roof.AffectsStation(z) ? roofPatches!.SelectMany(patch => Loops(patch.Region)) : [])
+                .SelectMany(x => x.Profile.Loops[0].Segments).Select(x => x.Geometry).ToArray();
+            var pointsAtLevel = segments.SelectMany(Ends);
+            if (roof?.BandBase is not null && roof.AffectsStation(z))
+                pointsAtLevel = pointsAtLevel.Concat(segments.SelectMany(roof.SeamPoints));
+            return pointsAtLevel.DistinctBy(PlanarKey).ToArray();
+        }
         foreach (var slab in stack.Slabs.Where(s => s.UpperRegionSet is not null))
         {
             var lowerLoops = slab.MaterialRegions.SelectMany(Loops).ToArray(); var upperLoops = slab.UpperRegions.SelectMany(Loops).ToArray();
             for (var li = 0; li < lowerLoops.Length; li++)
             {
                 var lowerSegments = lowerLoops[li].Profile.Loops[0].Segments; var upperSegments = upperLoops[li].Profile.Loops[0].Segments;
+                var (signedArea, _) = ResolvedProfile2DValidator.LoopArea(lowerSegments.Select(segment => segment.Geometry));
+                var materialOnLeft = (signedArea > 0d) != lowerLoops[li].IsHole;
                 for (var si = 0; si < lowerSegments.Count; si++)
                 {
                     var lower = lowerSegments[si].Geometry; var upper = upperSegments[si].Geometry;
@@ -312,7 +354,8 @@ public static class PrismaticSectionStackEmitter
                     var top = Split(upper, LevelPoints(slab.To), planarTolerance).Select(c => Edge(c, slab.To)).Reverse().Select(e => new Use(e.Edge, !e.Reverse));
                     var v0 = Transition(a[0], b[0], slab.From, slab.To); var v1 = Transition(a[1], b[1], slab.From, slab.To);
                     var loop = AddLoop(builder, [.. bottom, new(v1.Edge, v1.Reverse), .. top, new(v0.Edge, !v0.Reverse)]);
-                    sideFaces.Add((loop, DraftedWall(lower, upper, slab.From, slab.To, lowerLoops[li].IsHole), !(lowerLoops[li].IsHole && lower is LineArcCircularArc2D), source,
+                    var sameSense = lower is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == materialOnLeft;
+                    sideFaces.Add((loop, DraftedWall(lower, upper, slab.From, slab.To, lowerLoops[li].IsHole), sameSense, source,
                         $"slab:{slab.From:R}..{slab.To:R}:{lowerSegments[si].Provenance.Derivation}", slab.From, slab.To, lowerSegments[si].Provenance.ComposeOrigin));
                 }
             }
@@ -365,9 +408,20 @@ public static class PrismaticSectionStackEmitter
         foreach (var transition in stack.Transitions)
         {
             var levelPoints = LevelPoints(transition.Level);
+            if (roof is not null && transition.Level == roof.CapStation)
+            {
+                foreach (var patch in roofPatches!)
+                {
+                    var face = AddCap(builder, patch.Region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance);
+                    capFaces.Add((face, transition.Level, true, patch.Region));
+                    roofSurfaces.Add(face, patch.Surface);
+                }
+                continue;
+            }
             foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, true, region));
             foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, false, region));
         }
+        if (d.Any(item => item.StartsWith("compose-roof-trim-unsupported", StringComparison.Ordinal))) return new(null, d.Distinct().ToArray());
         var faces = new List<FaceId>();
         foreach (var cap in capFaces) faces.Add(cap.Face);
         foreach (var side in sideFaces) faces.Add(builder.AddFace([side.Loop]));
@@ -377,13 +431,22 @@ public static class PrismaticSectionStackEmitter
         {
             var curve = curves[edge.Id];
             geometry.AddCurve(new CurveGeometryId(curveId), Transform(curve, frame));
-            var (trim, oriented) = profileCurves.TryGetValue(edge.Id, out var sourceCurve) ? CurveTrim(sourceCurve) : (new ParameterInterval(0d, (points[edge.EndVertexId] - points[edge.StartVertexId]).Length), true);
+            var (trim, oriented) = liftedTrims.TryGetValue(edge.Id, out var liftedTrim) ? liftedTrim
+                : profileCurves.TryGetValue(edge.Id, out var sourceCurve) ? CurveTrim(sourceCurve) : (new ParameterInterval(0d, (points[edge.EndVertexId] - points[edge.StartVertexId]).Length), true);
             bindings.AddEdgeBinding(new EdgeGeometryBinding(edge.Id, new CurveGeometryId(curveId), trim, OrientedEdgeSense: oriented));
             curveId++;
         }
         var surfaceId = 1;
         foreach (var role in capLoopRoles) bindings.AddFaceBoundaryRoleBinding(role);
-        foreach (var cap in capFaces) { geometry.AddSurface(new SurfaceGeometryId(surfaceId), SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld((0d, 0d), cap.Z), cap.Up ? frame.AxisZ : Direction3D.Create(-frame.AxisZ.ToVector()), frame.AxisX))); bindings.AddFaceBinding(new FaceGeometryBinding(cap.Face, new SurfaceGeometryId(surfaceId++))); }
+        foreach (var cap in capFaces)
+        {
+            var normal = cap.Up ? frame.AxisZ : Direction3D.Create(-frame.AxisZ.ToVector());
+            var surface = roofSurfaces.TryGetValue(cap.Face, out var roofSurface) ? roofSurface
+                : SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld((0d, 0d), cap.Z), normal, frame.AxisX));
+            var id = new SurfaceGeometryId(surfaceId++);
+            geometry.AddSurface(id, surface);
+            bindings.AddFaceBinding(new FaceGeometryBinding(cap.Face, id));
+        }
         for (var i = 0; i < sideFaces.Count; i++)
         {
             var side = sideFaces[i];
@@ -391,6 +454,8 @@ public static class PrismaticSectionStackEmitter
             geometry.AddSurface(id, Transform(side.Surface, frame));
             bindings.AddFaceBinding(new FaceGeometryBinding(faces[capFaces.Count + i], id, side.SameSense));
         }
+        if (roof is not null && !BindRoofTrims(builder.Model, geometry, bindings, liftedTrims.Keys, d))
+            return new(null, d.Distinct().ToArray());
         foreach (var incidence in builder.Model.Coedges.GroupBy(x => x.EdgeId).Where(x => x.Count() != 2))
         {
             var edge = builder.Model.GetEdge(incidence.Key);
@@ -586,12 +651,26 @@ public static class PrismaticSectionStackEmitter
         var operations = stack.Feature.Operations.ToDictionary(o => o.Name, StringComparer.Ordinal);
         var baseOperations = operations.Values.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray();
         foreach (var cap in capFaces)
-            faceMappings.Add(new(cap.Face, "TransitionCap", $"transition:{cap.Z:R}", $"transition:{cap.Z:R}", null, null,
-                ["PrismaticSectionTransition", cap.Up ? "UpwardRegion" : "DownwardRegion"])
+        {
+            if (roofSurfaces.TryGetValue(cap.Face, out var roofSurface))
             {
-                ComposeOrigin = ComposeCapOrigin(cap.Region, cap.Z, cap.Up, operations, baseOperations),
-                UpwardRegion = cap.Up ? cap.Region : null,
-            });
+                var planar = roofSurface.Plane is not null;
+                faceMappings.Add(new(cap.Face, planar ? "TransitionCap" : "CylindricalRoof", roof!.Owner, $"roof:{roof.Owner}", null, null, ["PrismaticCylindricalRoof"])
+                {
+                    ComposeOrigin = new(roof.Owner, ComposeFaceRole.Cap),
+                    UpwardRegion = planar ? cap.Region : null,
+                });
+            }
+            else
+            {
+                faceMappings.Add(new(cap.Face, "TransitionCap", $"transition:{cap.Z:R}", $"transition:{cap.Z:R}", null, null,
+                    ["PrismaticSectionTransition", cap.Up ? "UpwardRegion" : "DownwardRegion"])
+                {
+                    ComposeOrigin = ComposeCapOrigin(cap.Region, cap.Z, cap.Up, operations, baseOperations),
+                    UpwardRegion = cap.Up ? cap.Region : null,
+                });
+            }
+        }
         for (var i = 0; i < sideFaces.Count; i++)
         {
             var side = sideFaces[i]; var face = faces[capFaces.Count + i];
@@ -610,6 +689,32 @@ public static class PrismaticSectionStackEmitter
         d.Add("compose-plan-first-materialization-boundary");
         return new(plan, d.Distinct().ToArray(), correspondence);
     }
+
+    private static bool BindRoofTrims(TopologyModel topology, BrepGeometryStore geometry, BrepBindingModel bindings,
+        IEnumerable<EdgeId> liftedEdges, List<string> diagnostics)
+    {
+        var trims = liftedEdges.Select(bindings.GetEdgeBinding)
+            .Where(edge => geometry.GetCurve(edge.CurveGeometryId).BSpline3 is not null)
+            .ToDictionary(edge => edge.EdgeId);
+        foreach (var face in topology.Faces)
+        {
+            var surfaceId = bindings.GetFaceBinding(face.Id).SurfaceGeometryId;
+            var surface = geometry.GetSurface(surfaceId);
+            foreach (var use in face.LoopIds.Select(topology.GetLoop).SelectMany(loop => loop.CoedgeIds.Select(topology.GetCoedge)))
+            {
+                if (!trims.TryGetValue(use.EdgeId, out var edge)) continue;
+                var curve = geometry.GetCurve(edge.CurveGeometryId);
+                if (BrepPcurveRecovery.TryBuildAtEdgeParameter(surface, curve, edge.TrimInterval!.Value, 1e-7) is not { } pcurve)
+                {
+                    diagnostics.Add($"compose-roof-trim-unsupported: The lifted edge {edge.EdgeId.Value} could not be qualified on face {face.Id.Value}.");
+                    return false;
+                }
+                bindings.AddPcurveBinding(new(use.Id, face.Id, surfaceId, pcurve));
+            }
+        }
+        return true;
+    }
+
     private static ComposeFaceOrigin? ComposeCapOrigin(PrismaticSectionRegion region, double level, bool up,
         IReadOnlyDictionary<string, PrismaticProfileOperation> operations, IReadOnlyList<PrismaticProfileOperation> bases)
     {
@@ -743,6 +848,7 @@ public static class PrismaticSectionStackEmitter
     {
         CurveGeometryKind.Line3 => CurveGeometry.FromLine(new Line3Curve(frame.ToWorld((curve.Line3!.Value.Origin.X, curve.Line3.Value.Origin.Y), curve.Line3.Value.Origin.Z), Direction3D.Create(frame.ToWorldDirection(curve.Line3.Value.Direction.ToVector())))),
         CurveGeometryKind.Circle3 => CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld((curve.Circle3!.Value.Center.X, curve.Circle3.Value.Center.Y), curve.Circle3.Value.Center.Z), Direction3D.Create(frame.ToWorldDirection(curve.Circle3.Value.Normal.ToVector())), curve.Circle3.Value.Radius, Direction3D.Create(frame.ToWorldDirection(curve.Circle3.Value.XAxis.ToVector())))),
+        CurveGeometryKind.Ellipse3 => CurveGeometry.FromEllipse(new Ellipse3Curve(frame.ToWorld((curve.Ellipse3!.Value.Center.X, curve.Ellipse3.Value.Center.Y), curve.Ellipse3.Value.Center.Z), Direction3D.Create(frame.ToWorldDirection(curve.Ellipse3.Value.Normal.ToVector())), curve.Ellipse3.Value.MajorRadius, curve.Ellipse3.Value.MinorRadius, Direction3D.Create(frame.ToWorldDirection(curve.Ellipse3.Value.XAxis.ToVector())))),
         CurveGeometryKind.BSpline3 => CurveGeometry.FromBSpline(new BSpline3Curve(curve.BSpline3!.Value.Degree, curve.BSpline3.Value.ControlPoints.Select(p => frame.ToWorld((p.X,p.Y),p.Z)).ToArray(), curve.BSpline3.Value.KnotMultiplicities, curve.BSpline3.Value.KnotValues, curve.BSpline3.Value.CurveForm, curve.BSpline3.Value.ClosedCurve, curve.BSpline3.Value.SelfIntersect, curve.BSpline3.Value.KnotSpec)),
         _ => throw new NotSupportedException($"Section-stack frame transform does not support curve {curve.Kind}.")
     };

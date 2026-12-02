@@ -69,6 +69,12 @@ internal static class TransverseBlindDrillToolCorridor
             // Include a small interval beyond the tip so contact with the bottom
             // never passes as a blind cut. Every crossed slab must clear the disk.
             var clearanceBottom = bottom - 2d * Tol;
+            if (stack.Feature.Operations.Any(o => (o.DraftRadians != 0d || o.LoopDraft is not null || o.Transition is not null)
+                    && o.From < local.Z - Tol && o.To > clearanceBottom))
+                return Fail("BlindDrillToolCorridorAxialVaryingSection: the tool interval must clear drafted or varying walls.", BlindDrillToolCorridorClassification.Unsupported);
+            if (stack.Feature.Roof is { BandBase: { } roofBase } roof && local.Z > roofBase && clearanceBottom < roof.Top
+                && !roof.InFlatStrip(local.Y, radius + EntryInset))
+                return Fail("BlindDrillToolCorridorAxialRoofStrip: the tool disk must clear the edge of the milled strip.", BlindDrillToolCorridorClassification.Unsupported);
             var axialSlabs = stack.Slabs.Where(s => s.To > clearanceBottom && s.From < local.Z - Tol)
                 .OrderBy(s => s.From).ToArray();
             if (!Covers(axialSlabs, clearanceBottom, local.Z))

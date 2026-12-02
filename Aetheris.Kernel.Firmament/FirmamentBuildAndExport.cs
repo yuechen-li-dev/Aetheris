@@ -585,11 +585,20 @@ public static partial class FirmamentBuildAndExport
                 return KernelResult<FirmamentStepExportResult>.Failure(diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.ProfileComposition")).ToArray());
             if (TryExportPairedBossRounds(materializerSource, parsed, stack, v2Parse.Document) is { } pairedRounds)
                 return pairedRounds;
-            var emitted = PrismaticSectionStackEmitter.Emit(stack);
+            PrismaticSectionStackEmissionResult emitted;
+            if (stack.Feature.ConstructionPlaneBlindDrills is { Count: > 0 })
+            {
+                var planned = PrismaticSectionStackEmitter.TryPlan(stack);
+                emitted = new(null, planned.Plan, planned.Diagnostics, planned.Correspondence);
+                if (planned.Plan?.TopologyPlan is not null)
+                {
+                    if (ApplyConstructionPlaneBlindDrills(stack, emitted, out var drilled) is { } drillFailure) return drillFailure;
+                    emitted = drilled;
+                }
+            }
+            else emitted = PrismaticSectionStackEmitter.Emit(stack);
             if (emitted.Body is null)
                 return KernelResult<FirmamentStepExportResult>.Failure(emitted.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.ProfileComposition")).ToArray());
-            if (ApplyConstructionPlaneBlindDrills(stack, emitted, out var drilled) is { } drillFailure) return drillFailure;
-            emitted = drilled;
             foreach (var faceHole in stack.Feature.FaceHoles)
             {
                 emitted = PlanarFaceThroughHole.Apply(emitted, faceHole);

@@ -68,16 +68,18 @@ public sealed record VolumeAnalysisResult(
         foreach (var (root, index) in imported.Value.Select((root, index) => (root, index)))
         {
             var summary = AnalyzeImportedBody(root.Body, fullPath).Summary;
-            var mass = Aetheris.Kernel.Core.Brep.Verification.BrepMassProperties.Evaluate(root.Body);
+            var mass = Aetheris.Kernel.Core.Brep.Verification.BrepMassProperties.EvaluatePreferredVolume(root.Body);
             var center = mass.Centroid ?? (summary.BoundingBox is { } bounds
                 ? new Point3D((bounds.Min.X + bounds.Max.X) / 2d, (bounds.Min.Y + bounds.Max.Y) / 2d, (bounds.Min.Z + bounds.Max.Z) / 2d)
                 : Point3D.Origin);
             firstCenter ??= center;
-            var exact = mass.Status != Aetheris.Kernel.Core.Brep.Verification.BrepMassPropertiesStatus.Unavailable
+            var available = mass.Status != Aetheris.Kernel.Core.Brep.Verification.BrepMassPropertiesStatus.Unavailable
                 && mass.IsEnclosed && mass.IsOrientationConsistent;
+            var exact = available && mass.IsAuthoritativeForVolumeAssertion;
             entries.Add(new(index + 1, root.StepEntityId, root.StepEntityKind, root.Body.Topology.Bodies.Count(), summary.BoundingBox,
-                exact ? mass.AbsoluteVolume : null, exact, summary.SurfaceFamilies, center, center - firstCenter.Value, root.Body.ImportQualification));
-            if (!exact) notes.Add($"Root #{root.StepEntityId} exact volume unavailable: {mass.Status}.");
+                available ? mass.AbsoluteVolume : null, exact, summary.SurfaceFamilies, center, center - firstCenter.Value, root.Body.ImportQualification,
+                available ? mass.EvaluationMethod : null, available ? mass.ErrorBound : null));
+            if (!exact) notes.Add($"Root #{root.StepEntityId} volume {(available ? $"estimated by {mass.EvaluationMethod}" : $"unavailable ({mass.Status})")}.");
         }
         var boxes = entries.Where(entry => entry.BoundingBox is not null).Select(entry => entry.BoundingBox!.Value).ToArray();
         var aggregateBounds = boxes.Length == 0 ? (BoundingBox3D?)null : new BoundingBox3D(
@@ -85,8 +87,10 @@ public sealed record VolumeAnalysisResult(
             new Point3D(boxes.Max(b => b.Max.X), boxes.Max(b => b.Max.Y), boxes.Max(b => b.Max.Z)));
         var surfaces = entries.SelectMany(entry => entry.SurfaceFamilies).GroupBy(pair => pair.Key, StringComparer.Ordinal)
             .ToDictionary(group => group.Key, group => group.Sum(pair => pair.Value), StringComparer.Ordinal);
-        var aggregateVolume = entries.All(entry => entry.VolumeExact) ? entries.Sum(entry => entry.Volume!.Value) : (double?)null;
-        return new(fullPath, entries.Count, entries.Sum(entry => entry.SolidCount), entries, aggregateBounds, aggregateVolume, surfaces, notes);
+        var aggregateVolume = entries.Count > 0 && entries.All(entry => entry.Volume.HasValue) ? entries.Sum(entry => entry.Volume!.Value) : (double?)null;
+        return new(fullPath, entries.Count, entries.Sum(entry => entry.SolidCount), entries, aggregateBounds, aggregateVolume, surfaces, notes,
+            aggregateVolume.HasValue && entries.All(entry => entry.VolumeExact),
+            aggregateVolume.HasValue && entries.All(entry => entry.VolumeErrorBound.HasValue) ? entries.Sum(entry => entry.VolumeErrorBound!.Value) : null);
     }
 
     public static AnalyzeResult AnalyzeImportedBody(BrepBody body, string stepPath, int? faceId = null, int? edgeId = null, int? vertexId = null)

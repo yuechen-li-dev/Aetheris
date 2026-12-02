@@ -43,7 +43,7 @@ public sealed class BodyStateDebtCliTests
     [Theory]
     [InlineData("Sculpting/sculpted-housing")]
     [InlineData("Structural/square-tube-member")]
-    [InlineData("PlasticShell/plastic-shell-basic")]
+    [InlineData("Mold/drafted-round-cup")]
     public void CommonScalarRequirementsAreAdmittedAndEnforced(string fixture)
     {
         var original = File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical", fixture + ".firmament"));
@@ -78,7 +78,7 @@ public sealed class BodyStateDebtCliTests
 
     [Theory]
     [InlineData("Sculpting/sculpted-housing")]
-    [InlineData("PlasticShell/plastic-shell-basic")]
+    [InlineData("Mold/drafted-round-cup")]
     public void StaticOnlyOptionCannotSilentlyRunTheGeometryCompiler(string fixture)
     {
         var path = Path.Combine(Root(), "fixtures/Canonical", fixture + ".firmament");

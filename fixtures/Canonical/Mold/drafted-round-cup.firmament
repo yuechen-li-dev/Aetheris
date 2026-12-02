@@ -1,0 +1,26 @@
+Record WallRule { MinimumDraft: Angle; MinimumWall: Length; MaximumWall: Length; RibThicknessRatio: Float }
+Static DraftedCupPolicy: WallRule = WallRule { MinimumDraft: 3deg; MinimumWall: 1.9mm; MaximumWall: 2.1mm; RibThicknessRatio: 1.0 }
+
+Model DraftedCup {
+  units: mm
+  Profile outline = Circle2 { center: [0mm, 0mm]; radius: 30mm }
+
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Top]
+    draft: -5.7105931375deg
+    Base stock { profile: outline; from: 0mm; to: 15mm; role: Stock }
+  }
+}
+
+Mold DraftedCupTool {
+  part: DraftedCup
+  material: ABS
+  policy: DraftedCupPolicy
+  stage: Prototype
+  pull: -Z
+  parting: Plane { at: face(+Z) }
+  Protect ExteriorDesignSurface { faces: [face(stock.Bottom), baseSides(stock)] }
+  Gate RearGate { kind: Edge; size: 1mm; at: [0mm, 31.5mm, 15mm] }
+  Ejector CenterPin { at: [0mm, 0mm, 2mm]; diameter: 3mm }
+}

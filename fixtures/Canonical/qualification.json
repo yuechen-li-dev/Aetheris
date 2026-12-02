@@ -2,39 +2,168 @@
   "schemaVersion": 1,
   "expectedDiagnostics": [
     {
-      "path": "PlasticShell/plastic-shell-autorib-materialized.firmament",
+      "path": "Mold/autorib-cover-ribbed.firmament",
       "codes": [
-        "plastic-shell-constant-section-feature-zero-draft"
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner"
       ]
     },
     {
-      "path": "PlasticShell/plastic-shell-enclosure.firmament",
+      "path": "Mold/autorib-cover.firmament",
       "codes": [
-        "plastic-shell-constant-section-feature-zero-draft"
+        "mold-autorib-proposed",
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner"
       ]
     },
     {
-      "path": "PlasticShell/plastic-shell-materialized-enclosure.firmament",
+      "path": "Mold/block-mid-parting.firmament",
       "codes": [
-        "plastic-shell-constant-section-feature-zero-draft"
+        "mold-draft-insufficient",
+        "mold-parting-line-off-plane",
+        "mold-wall-too-thick"
       ]
     },
     {
-      "path": "PlasticShell/plastic-shell-materialized-rib.firmament",
+      "path": "Mold/cover-requirements.firmament",
       "codes": [
-        "plastic-shell-constant-section-feature-zero-draft"
+        "mold-sharp-inside-corner"
       ]
     },
     {
-      "path": "PlasticShell/plastic-shell-materialized-standoff.firmament",
+      "path": "Mold/cover-tool-layout.firmament",
       "codes": [
-        "plastic-shell-constant-section-feature-zero-draft"
+        "mold-sharp-inside-corner"
       ]
     },
     {
-      "path": "PlasticShell/plastic-shell-rib-standoff-junction.firmament",
+      "path": "Mold/cup-textured-policy.firmament",
       "codes": [
-        "plastic-shell-constant-section-feature-zero-draft"
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner"
+      ]
+    },
+    {
+      "path": "Mold/drafted-compose-block.firmament",
+      "codes": [
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/drafted-cover-rib-fan.firmament",
+      "codes": [
+        "mold-boss-wall-too-thick",
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/drafted-cover-rib.firmament",
+      "codes": [
+        "mold-boss-wall-too-thick",
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick",
+        "mold-wall-too-thin"
+      ]
+    },
+    {
+      "path": "Mold/drafted-cover-standoff.firmament",
+      "codes": [
+        "mold-boss-wall-too-thick",
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/drafted-cover.firmament",
+      "codes": [
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/drafted-cup.firmament",
+      "codes": [
+        "mold-sharp-inside-corner"
+      ]
+    },
+    {
+      "path": "Mold/drafted-electronics-enclosure.firmament",
+      "codes": [
+        "mold-boss-wall-too-thick",
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/drafted-hollow-cover.firmament",
+      "codes": [
+        "mold-sharp-inside-corner"
+      ]
+    },
+    {
+      "path": "Mold/drafted-housing.firmament",
+      "codes": [
+        "mold-sharp-inside-corner"
+      ]
+    },
+    {
+      "path": "Mold/drafted-round-cup.firmament",
+      "codes": [
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/gated-plate.firmament",
+      "codes": [
+        "mold-knit-line-on-cosmetic-face"
+      ]
+    },
+    {
+      "path": "Mold/housing-inserts.firmament",
+      "codes": [
+        "mold-sharp-inside-corner"
+      ]
+    },
+    {
+      "path": "Mold/rib-standoff-junction.firmament",
+      "codes": [
+        "mold-boss-wall-too-thick",
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/ribbed-cover.firmament",
+      "codes": [
+        "mold-sharp-inside-corner"
+      ]
+    },
+    {
+      "path": "Mold/rod-split.firmament",
+      "codes": [
+        "mold-draft-insufficient"
+      ]
+    },
+    {
+      "path": "Mold/side-action-latch.firmament",
+      "codes": [
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner",
+        "mold-wall-too-thick"
+      ]
+    },
+    {
+      "path": "Mold/tray-concept.firmament",
+      "codes": [
+        "mold-draft-insufficient",
+        "mold-sharp-inside-corner"
       ]
     }
   ],
@@ -192,7 +321,7 @@
       "operation": "build-step"
     },
     {
-      "path": "PlasticShell",
+      "path": "Mold",
       "operation": "build-step"
     },
     {

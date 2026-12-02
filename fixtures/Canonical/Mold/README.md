@@ -22,6 +22,13 @@ Each file is an ordinary part `Model` plus one `Mold` block that reads it. Build
   them; the shortest tree is selected and proposed (a warning), and the build writes the part with it spliced in.
 - `autorib-cover-ribbed.firmament`: the same part with those ribs declared verbatim; AutoRib reports each as declared,
   and the ribs pass the rib rules.
+- `drafted-round-cup.firmament`: a round drafted cup with a sized edge gate and a central ejector.
+- `drafted-cover-standoff.firmament`, `drafted-cover-rib.firmament` and `drafted-cover-rib-fan.firmament`:
+  round drafted covers with one annular post, a two-post rib, and a four-post fan.
+- `drafted-electronics-enclosure.firmament` and `rib-standoff-junction.firmament`: top-open drafted shells with
+  annular standoffs and vertical fan ribs, reviewed with their rim gates and floor ejectors at the Prototype stage.
+  Both reviews select the declared fan. They carry their original gate sizes and resolve the protected exterior faces.
+  The enclosure also protects the standoff seats and bores used for PCB mounting.
 - `cover-tool-layout.firmament`: the hollow cover with an edge gate, two ejector pins on its ceiling, a cosmetic
   top, and a house fill standard (flow ratio, knit lines on cosmetic faces) as a `Require`.
 - `gated-plate.firmament`: a plate with a hole gated at one end; the knit line behind the hole runs across the

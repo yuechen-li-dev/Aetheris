@@ -23,11 +23,10 @@ stays in the domain it was admitted to.
 | `Piping` | [Ports, connections and routing](../../firmament/piping.md) |
 | `Structural` | [Nodes, straight members and weldments](../../firmament/structural.md) |
 | `Sculpting` | [Immutable body and surfacing states](../../firmament/sculpting.md) |
-| `PlasticShell` | [Molded shell manufacturing intent](../../firmament/plastic-shell.md) |
 | `Analysis` | [Linear-elastic analysis](../../firmament/fea.md) |
 | `Garment` | [Panels and stitches](../../experimental/garments/garments.md) (experimental) |
 
-Assembly, Scene, SheetMetal and Drawing are not schemas; each has its own entry
+Assembly, Scene, SheetMetal, Drawing and Mold are not schemas; each has its own entry
 form, described in its guide. Piping uses its documented Model/PipingSystem form,
 with `schema Piping` optional. Do not invent `schema Assembly`, and do not wrap
 another domain's declarations in a Model.
@@ -37,6 +36,7 @@ another domain's declarations in a Model.
 | Parts, ports, constraints, occurrences | [Assemblies](../../firmament/assemblies.md), [components and sites](../../firmament/assembly-components-and-sites.md) |
 | Spatial layout and presentation | [Scenes](../../firmament/scenes.md) |
 | Sheet parts, regions and bends | [Sheet metal](../../firmament/sheet-metal.md) |
+| Mold tooling | [Mold review of a Firmament part](../../firmament/mold.md) |
 | Engineering annotation | [PMI](../../firmament/pmi.md) |
 | Body states and bounded surface edits | [Sculpting](../../firmament/sculpting.md) |
 | Multi-file projects | [Project snapshots](../../firmament/project-snapshots.md), [Inventory](../../firmament/inventory.md) |

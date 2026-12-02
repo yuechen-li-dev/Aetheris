@@ -1,0 +1,30 @@
+Record WallRule { MinimumDraft: Angle; MinimumWall: Length; MaximumWall: Length; RibThicknessRatio: Float }
+Static DraftedCoverStandoffPolicy: WallRule = WallRule { MinimumDraft: 3deg; MinimumWall: 1.9mm; MaximumWall: 2.1mm; RibThicknessRatio: 1.0 }
+
+Model DraftedCoverStandoff {
+  units: mm
+  Profile outline = Circle2 { center: [0mm, 0mm]; radius: 40mm }
+  Circle2 MountOuter { center: [0mm, 0mm]; radius: 3.5mm }
+  Circle2 MountBore { center: [0mm, 0mm]; radius: 1.5mm }
+  Profile MountPost { Loop Outer { MountOuter |> TraceLoop } Loop Bore { MountBore |> TraceLoop } }
+
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Top]
+    draft: -6.34019174591deg
+    Base stock { profile: outline; from: 0mm; to: 18mm; role: Stock }
+    Standoff Mount { profile: MountPost; height: 7mm; draft: 0deg }
+  }
+}
+
+Mold DraftedCoverStandoffTool {
+  part: DraftedCoverStandoff
+  material: ABS
+  policy: DraftedCoverStandoffPolicy
+  stage: Prototype
+  pull: -Z
+  parting: Plane { at: face(+Z) }
+  Protect ExteriorDesignSurface { faces: [face(stock.Bottom), baseSides(stock)] }
+  Gate RearGate { kind: Edge; size: 1mm; at: [0mm, 42mm, 18mm] }
+  Ejector E1 { at: [12mm, 0mm, 2mm]; diameter: 3mm }
+}

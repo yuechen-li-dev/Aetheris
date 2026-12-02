@@ -301,6 +301,7 @@ internal static class MoldSplit
         var shell = new ShellId(next++);
         topology.AddShell(new Shell(shell, faceIds.ToArray()));
         topology.AddBody(new Body(new BodyId(next++), [shell]));
+        BrepPcurveRecovery.Populate(topology, geometry, bindings);
         return new(new BrepBody(topology, geometry, bindings, points), split, pieceSides);
     }
 

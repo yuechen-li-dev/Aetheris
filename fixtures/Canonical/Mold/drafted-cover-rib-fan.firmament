@@ -1,0 +1,50 @@
+Record WallRule { MinimumDraft: Angle; MinimumWall: Length; MaximumWall: Length; RibThicknessRatio: Float }
+Static DraftedCoverRibFanPolicy: WallRule = WallRule { MinimumDraft: 3deg; MinimumWall: 2.1mm; MaximumWall: 2.3mm; RibThicknessRatio: 1.0 }
+
+Model DraftedCoverRibFan {
+  units: mm
+  Profile outline = Circle2 { center: [0mm, 0mm]; radius: 50mm }
+  Circle2 AOuter { center: [-20mm, -20mm]; radius: 3.5mm }
+  Circle2 ABore { center: [-20mm, -20mm]; radius: 1.5mm }
+  Profile APost { Loop Outer { AOuter |> TraceLoop } Loop Bore { ABore |> TraceLoop } }
+  Circle2 BOuter { center: [20mm, -20mm]; radius: 3.5mm }
+  Circle2 BBore { center: [20mm, -20mm]; radius: 1.5mm }
+  Profile BPost { Loop Outer { BOuter |> TraceLoop } Loop Bore { BBore |> TraceLoop } }
+  Circle2 COuter { center: [20mm, 20mm]; radius: 3.5mm }
+  Circle2 CBore { center: [20mm, 20mm]; radius: 1.5mm }
+  Profile CPost { Loop Outer { COuter |> TraceLoop } Loop Bore { CBore |> TraceLoop } }
+  Circle2 DOuter { center: [-20mm, 20mm]; radius: 3.5mm }
+  Circle2 DBore { center: [-20mm, 20mm]; radius: 1.5mm }
+  Profile DPost { Loop Outer { DOuter |> TraceLoop } Loop Bore { DBore |> TraceLoop } }
+  Polygon2 Support_A_COutline { points: [[-17.454415587728mm, -19.010050506339mm], [19.010050506339mm, 17.454415587728mm], [17.454415587728mm, 19.010050506339mm], [-19.010050506339mm, -17.454415587728mm]] }
+  Profile Support_A_CFootprint { Loop Outer { Support_A_COutline |> TraceLoop } }
+  Profile Support_B_CFootprint = Rect2 { center: [20mm, 0mm]; size: [2.2mm, 35mm] }
+  Profile Support_C_DFootprint = Rect2 { center: [0mm, 20mm]; size: [35mm, 2.2mm] }
+
+  Compose<Hollow> body {
+    wallThickness: 2.2mm
+    openings: [Top]
+    draft: -5.7105931375deg
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Standoff A { profile: APost; height: 8mm; draft: 0deg }
+    Standoff B { profile: BPost; height: 8mm; draft: 0deg }
+    Standoff C { profile: CPost; height: 8mm; draft: 0deg }
+    Standoff D { profile: DPost; height: 8mm; draft: 0deg }
+    Rib Support_A_C { profile: Support_A_CFootprint; height: 5mm; draft: 0deg }
+    Rib Support_B_C { profile: Support_B_CFootprint; height: 5mm; draft: 0deg }
+    Rib Support_C_D { profile: Support_C_DFootprint; height: 5mm; draft: 0deg }
+  }
+}
+
+Mold DraftedCoverRibFanTool {
+  part: DraftedCoverRibFan
+  material: ABS
+  policy: DraftedCoverRibFanPolicy
+  stage: Prototype
+  pull: -Z
+  parting: Plane { at: face(+Z) }
+  Protect ExteriorDesignSurface { faces: [face(stock.Bottom), baseSides(stock)] }
+  Gate RearGate { kind: Edge; size: 1mm; at: [0mm, 52mm, 20mm] }
+  Ejector E1 { at: [0mm, -30mm, 2.2mm]; diameter: 3mm }
+  AutoRib Support { supports: [A, B, C, D]; gate: RearGate; width: 2.2mm; height: 5mm; draft: 0deg }
+}

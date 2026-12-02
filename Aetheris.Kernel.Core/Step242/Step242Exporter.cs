@@ -18,7 +18,16 @@ public static class Step242Exporter
         BrepBody body,
         IReadOnlyList<Step242SemanticPmi>? semanticPmi,
         Step242ExportOptions? options = null)
+        => ExportBody(body, semanticPmi, out _, options, captureFaceEntities: false);
+
+    internal static KernelResult<string> ExportBodyWithFaceEntities(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
+        out IReadOnlyDictionary<FaceId, int>? faceEntities)
+        => ExportBody(body, semanticPmi, out faceEntities, null, captureFaceEntities: true);
+
+    private static KernelResult<string> ExportBody(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
+        out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options, bool captureFaceEntities)
     {
+        faceEntities = null;
         options ??= new Step242ExportOptions();
         var declaredDatums = (semanticPmi ?? []).OfType<Step242SemanticPmiDatum>().Select(d => d.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if ((options.ImportedPmi?.DatumLabels ?? []).Any(declaredDatums.Contains))
@@ -236,6 +245,9 @@ public static class Step242Exporter
             ? [new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning,
                 "step-export-recovered-pcurves-omitted: Unqualified UV traces were not emitted; STEP boundaries use their 3D curves and vertices. Source trim qualification has not been promoted.", "Step242.Export")]
             : [];
+        if (captureFaceEntities)
+            faceEntities = advancedFaceIds.ToDictionary(pair => pair.Key,
+                pair => int.Parse(pair.Value.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture));
         return KernelResult<string>.Success(
             writer.Build(options.HeaderMetadata),
             normalizationDiagnostics.Concat(orientationDiagnostics).Concat(importedPmiDiagnostics).Concat(repairDiagnostics).Concat(trimDiagnostics).Concat(preflight is null ? [] : ToKernelDiagnostics(preflight, errorsAsWarnings: true)).ToArray());

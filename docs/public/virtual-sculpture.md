@@ -62,6 +62,3 @@ produced exactly the same sculpture.
 
 - [Mathematical knots](firmament/mathematical-knots.md): trefoils, figure-eights
   and torus knots as smooth WireForm tubes.
-- The older `experimental heightfield-art` command is documented with
-  [PlasticShell](firmament/plastic-shell.md). It is a retired experiment and is
-  unrelated to Sol 1.

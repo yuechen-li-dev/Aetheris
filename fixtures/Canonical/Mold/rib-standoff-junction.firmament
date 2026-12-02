@@ -1,0 +1,47 @@
+// The shell stations, bores, gate, ejectors and declared fan match the corresponding PlasticShell fixture.
+Record WallRule { MinimumDraft: Angle; MinimumWall: Length; MaximumWall: Length; RibThicknessRatio: Float }
+Static RibStandoffJunctionPolicy: WallRule = WallRule { MinimumDraft: 3deg; MinimumWall: 1.9mm; MaximumWall: 2.1mm; RibThicknessRatio: 1.0 }
+
+Model RibStandoffJunction {
+  units: mm
+  Profile outline = Circle2 { center: [0mm, 0mm]; radius: 45mm }
+  Circle2 AOuter { center: [-18mm, -12mm]; radius: 3.5mm }
+  Circle2 ABore { center: [-18mm, -12mm]; radius: 1.5mm }
+  Profile APost { Loop Outer { AOuter |> TraceLoop } Loop Bore { ABore |> TraceLoop } }
+  Circle2 BOuter { center: [18mm, -12mm]; radius: 3.5mm }
+  Circle2 BBore { center: [18mm, -12mm]; radius: 1.5mm }
+  Profile BPost { Loop Outer { BOuter |> TraceLoop } Loop Bore { BBore |> TraceLoop } }
+  Circle2 COuter { center: [0mm, 18mm]; radius: 3.5mm }
+  Circle2 CBore { center: [0mm, 18mm]; radius: 1.5mm }
+  Profile CPost { Loop Outer { COuter |> TraceLoop } Loop Bore { CBore |> TraceLoop } }
+  Polygon2 Support_A_C_outline { points: [[-17.5712535371mm, -9.3417719303mm], [-2.1437323143mm, 16.3707634411mm], [-0.4287464629mm, 15.3417719303mm], [-15.8562676857mm, -10.3707634411mm]] }
+  Profile Support_A_C_footprint { Loop Outer { Support_A_C_outline |> TraceLoop } }
+  Polygon2 Support_B_C_outline { points: [[15.8562676857mm, -10.3707634411mm], [0.4287464629mm, 15.3417719303mm], [2.1437323143mm, 16.3707634411mm], [17.5712535371mm, -9.3417719303mm]] }
+  Profile Support_B_C_footprint { Loop Outer { Support_B_C_outline |> TraceLoop } }
+
+  Compose<Hollow> body {
+    wallThickness: 2mm
+    openings: [Top]
+    draft: -6.340191745910deg
+    Base stock { profile: outline; from: 0mm; to: 18mm; role: Stock }
+    Standoff A { profile: APost; height: 7mm; draft: 0deg }
+    Standoff B { profile: BPost; height: 7mm; draft: 0deg }
+    Standoff C { profile: CPost; height: 7mm; draft: 0deg }
+    Rib Support_A_C { profile: Support_A_C_footprint; height: 4mm; draft: 0deg }
+    Rib Support_B_C { profile: Support_B_C_footprint; height: 4mm; draft: 0deg }
+  }
+}
+
+Mold RibStandoffJunctionTool {
+  part: RibStandoffJunction
+  material: ABS
+  policy: RibStandoffJunctionPolicy
+  stage: Prototype
+  // Mold's core is the negative-pull half. Here it withdraws toward the +Z opening.
+  pull: -Z
+  parting: Plane { at: face(+Z) }
+  Protect ExteriorDesignSurface { faces: [face(stock.Bottom), baseSides(stock)] }
+  Gate RearGate { kind: Edge; size: 1mm; at: [0mm, 47mm, 18mm] }
+  Ejector E1 { at: [0mm, -25mm, 2mm]; diameter: 3mm }
+  AutoRib Support { supports: [A, B, C]; gate: RearGate; width: 2mm; height: 4mm; draft: 0deg }
+}

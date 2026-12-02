@@ -98,20 +98,23 @@ internal static class MoldInserts
         }
 
         var block = (u1 - u0) * (v1 - v0) * (h1 - h0);
-        var cavityMass = BrepMassProperties.Evaluate(cavity);
-        var coreMass = BrepMassProperties.Evaluate(core);
+        var cavityMass = BrepMassProperties.EvaluatePreferredVolume(cavity);
+        var coreMass = BrepMassProperties.EvaluatePreferredVolume(core);
         if (!cavityMass.IsEnclosed || !cavityMass.IsOrientationConsistent || !coreMass.IsEnclosed || !coreMass.IsOrientationConsistent)
         { reason = "an insert did not close into a consistently oriented solid"; return null; }
         var slideEvidence = new List<MoldSlideEvidence>();
         foreach (var (name, pin) in pins)
         {
-            var mass = BrepMassProperties.Evaluate(pin);
+            var mass = BrepMassProperties.EvaluatePreferredVolume(pin);
             if (!mass.IsEnclosed || !mass.IsOrientationConsistent || mass.SignedVolume <= 0) { reason = $"action {name}'s pin did not close into a consistently oriented solid"; return null; }
             var slide = slides.First(s => s.Name == name);
-            slideEvidence.Add(new(name, Direction3D.Create(slide.Pull), mass.SignedVolume, pin.Topology.Faces.Count(), slide.Faces));
+            slideEvidence.Add(new(name, Direction3D.Create(slide.Pull), mass.SignedVolume, pin.Topology.Faces.Count(), slide.Faces, MoldVolumeEvidence.From(mass)));
         }
+        var partMass = BrepMassProperties.EvaluatePreferredVolume(part);
         return new(cavity, core, pins, new(margin, At(u0, v0, h0), At(u1, v1, h1), block, cavityMass.SignedVolume, coreMass.SignedVolume,
-            BrepMassProperties.Evaluate(part).AbsoluteVolume, cavity.Topology.Faces.Count(), core.Topology.Faces.Count(), shutOffs.Length, slideEvidence));
+            partMass.AbsoluteVolume, cavity.Topology.Faces.Count(), core.Topology.Faces.Count(), shutOffs.Length, slideEvidence,
+            CavityVolumeEvaluation: MoldVolumeEvidence.From(cavityMass), CoreVolumeEvaluation: MoldVolumeEvidence.From(coreMass),
+            PartVolumeEvaluation: MoldVolumeEvidence.From(partMass)));
     }
 
     /// <summary>
@@ -174,6 +177,7 @@ internal static class MoldInserts
                         PrevCoedgeId = coedges[(i - 1 + coedges.Length) % coedges.Length].Id,
                         IsReversed = !coedges[i].IsReversed,
                     });
+                    if (part.Bindings.TryGetPcurveBinding(coedges[i].Id, out var trim)) bindings.AddPcurveBinding(trim);
                 }
                 topology.AddLoop(new Loop(loopId, coedges.Select(c => c.Id).ToArray()));
                 if (part.Bindings.TryGetFaceBoundaryRoleBinding(loopId, out var role)) bindings.AddFaceBoundaryRoleBinding(role);
@@ -321,6 +325,7 @@ internal static class MoldInserts
             var shell = new ShellId(next++);
             topology.AddShell(new Shell(shell, faceIds.ToArray()));
             topology.AddBody(new Body(new BodyId(next++), [shell]));
+            BrepPcurveRecovery.Populate(topology, geometry, bindings);
             return new BrepBody(topology, geometry, bindings, points);
         }
     }

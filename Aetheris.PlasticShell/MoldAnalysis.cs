@@ -297,9 +297,6 @@ public static class MoldAnalysis
             KnitLines = flow?.KnitLines.Count ?? 0, KnitLinesOnCosmetic = flow?.KnitLines.Count(k => k.Cosmetic) ?? 0,
         };
 
-        // AutoRib: judged against the part as built, once (not again on the part cut for the inserts).
-        var autoRibs = formedBy is null && intent.AutoRibs is { Count: > 0 } ? MoldAutoRib.Judge(intent, faceMesh, measurements.NominalWall, eps, diagnostics) : null;
-
         // Findings, scaled by stage.
         foreach (var finding in layoutFindings)
             diagnostics.Add(new(finding.Code, finding.Declaration ? PlasticDiagnosticSeverity.Error : Severity(intent.Stage, finding.Hard), finding.Message, finding.Entity));
@@ -374,16 +371,20 @@ public static class MoldAnalysis
             diagnostics.Add(new(MoldDiagnosticCodes.PartingLineOnCosmetic, Severity(intent.Stage, hard: false),
                 $"The parting line runs along cosmetic face(s) {string.Join(", ", cosmeticTouched)}; it leaves a witness line there.", intent.MoldName));
 
+        var autoRibs = formedBy is null && intent.ReviewAutoRib is not null && intent.AutoRibs is { Count: > 0 }
+            ? MoldAutoRib.Judge(intent, faceMesh, measurements, eps, layoutFindings, flow, diagnostics) : null;
+
         // Projected along the pull: the +pull half's faces, and the upward part of each face split at its silhouette.
         var splitIds = splits.Select(f => f.FaceId).ToHashSet();
         var projected = patches.Where(p => sideOf.GetValueOrDefault(p.FaceId.Value, MoldFaceSide.Vertical) == MoldFaceSide.Positive || splitIds.Contains(p.FaceId.Value))
             .SelectMany(p => Triangles(p, orientation)).Sum(t => t.Area * double.Max(0d, t.Normal.Dot(pull)));
-        var volume = BrepMassProperties.Evaluate(body).AbsoluteVolume;
+        var mass = BrepMassProperties.EvaluatePreferredVolume(body);
+        var volume = mass.AbsoluteVolume;
         var summary = new MoldSummary(evidence.Count,
             evidence.Count(f => f.Side == MoldFaceSide.Positive && f.Action is null), evidence.Count(f => f.Side == MoldFaceSide.Negative && f.Action is null),
             evidence.Count(f => f.Side == MoldFaceSide.Vertical && f.Action is null), evidence.Count(f => f.Side == MoldFaceSide.Straddling && f.Action is null),
             evidence.Count(f => !f.DraftSatisfied && f.Action is null && f.Side != MoldFaceSide.Straddling), groups.Where(g => g.Action is null).Sum(g => g.FaceIds.Count),
-            projected, volume, volume * intent.Policy.Density / 1000d, actionOf.Count);
+            projected, volume, volume * intent.Policy.Density / 1000d, actionOf.Count, MoldVolumeEvidence.From(mass));
         // The core and cavity inserts, when asked for.
         if (intent.InsertMargin is { } margin)
         {
@@ -396,7 +397,7 @@ public static class MoldAnalysis
             if (cut is { SplitFaces.Count: > 0 })
             {
                 var inner = new List<MoldDiagnostic>();
-                Analyze(cut.Body, intent with { Requirements = null }, inner, out inserts, cut.Pieces);
+                Analyze(cut.Body, intent with { Requirements = null, ResolvedProtection = null }, inner, out inserts, cut.Pieces);
                 var undercut = inner.FirstOrDefault(d => d.Code is MoldDiagnosticCodes.Undercut or MoldDiagnosticCodes.UndercutOnCosmetic);
                 var refused = inner.FirstOrDefault(d => d.Code == MoldDiagnosticCodes.InsertsUnavailable);
                 if (undercut is not null) { inserts = null; reason = $"cut at the parting plane (faces {string.Join(", ", cut.SplitFaces)}), a piece cannot leave the half on its side of the plane (face ids of the cut part follow): {undercut.Message}"; }
@@ -413,7 +414,7 @@ public static class MoldAnalysis
         }
         return new(intent, evidence, partingLine, summary,
             "Face normals against the pull (exact on planes, and on cylinders and cones about the pull; mesh extremes otherwise); release by casting the display mesh's samples along the pull, and along each action's pull, against the part; parting line from face adjacency, in loops. Undercuts between samples are not proven absent.",
-            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior, autoRibs);
+            groups, actionEvidence, inserts?.Evidence, corners, measurements, null, gateEvidence, ejectorEvidence, flow, interior.Count == 0 ? null : interior, autoRibs, intent.ResolvedProtection);
     }
 
     /// <summary>

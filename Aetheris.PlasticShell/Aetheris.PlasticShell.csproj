@@ -3,12 +3,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Description>Manufacturing-first molded plastic shell semantics, analysis, and bounded realization.</Description>
+    <Description>Mold tooling review and insert realization for Firmament parts.</Description>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Aetheris.Kernel.Core\Aetheris.Kernel.Core.csproj" />
     <ProjectReference Include="..\Aetheris.Modules\Aetheris.Modules.csproj" />
     <ProjectReference Include="..\Aetheris.Kernel.Firmament\Aetheris.Kernel.Firmament.csproj" />
-    <ProjectReference Include="..\Aetheris.Surfacing\Aetheris.Surfacing.csproj" />
   </ItemGroup>
 </Project>

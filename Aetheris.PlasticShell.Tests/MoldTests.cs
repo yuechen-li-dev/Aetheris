@@ -233,6 +233,70 @@ public sealed class MoldTests
     }
 
     [Fact]
+    public void AutoRibReviewsTheActualAddOnlyEditForEjectorClearance()
+    {
+        var result = CompileVariant("drafted-electronics-enclosure", ("[-12mm, 0mm, 2.2mm]", "[0mm, -25mm, 2.2mm]"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        Assert.Null(result.Report!.Ejectors!.Single(e => e.Name == "E1").Problem);
+
+        var proposal = Assert.Single(result.Report.AutoRibs!);
+        var ring = proposal.Candidates.Single(c => c.Id == "perimeter-ring");
+        Assert.False(ring.Eligible);
+        Assert.Equal(5, ring.ActiveRibs.Count);
+        Assert.Contains(ring.Rejections, reason => reason.StartsWith(MoldDiagnosticCodes.EjectorMisplaced, StringComparison.Ordinal) && reason.Contains("E1", StringComparison.Ordinal));
+        Assert.NotNull(ring.Review);
+        Assert.Equal("gate-fan", proposal.Selected);
+        Assert.Null(proposal.PartSource);
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void AutoRibReplacesOnlyAuthorizedRibsAndTheQualifiedSourceRebuilds()
+    {
+        var path = Fixture("Canonical", "rib-standoff-junction");
+        var source = File.ReadAllText(path);
+        var replacement = source.Replace("width: 2mm; height: 4mm", "width: 1.8mm; replaceRibs: [Support_A_C, Support_B_C]; height: 4mm", StringComparison.Ordinal);
+        var result = MoldFirmament.Compile(replacement, path);
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        var proposal = Assert.Single(result.Report!.AutoRibs!);
+        var chosen = proposal.Candidates.Single(c => c.Id == proposal.Selected);
+        Assert.Equal(new[] { "Support_A_C", "Support_B_C" }, chosen.RemovedRibs);
+        Assert.Equal(2, chosen.AddedRibs.Count);
+        Assert.NotNull(proposal.PartSource);
+        Assert.Contains("Support_A_C_autorib1_footprint", proposal.PartSource, StringComparison.Ordinal);
+        var adopted = MoldFirmament.Compile(proposal.PartSource, path);
+        Assert.True(adopted.IsSuccess, string.Join("\n", adopted.Diagnostics.Select(d => d.Message)));
+        var applied = Assert.Single(adopted.Report!.AutoRibs!);
+        Assert.Null(applied.PartSource);
+        Assert.All(applied.Selection, rib => Assert.Equal("Declared", rib.Status));
+        Assert.All(adopted.Report.Interior!.Where(f => f.Kind == "Rib"), f => Assert.Equal(1.8, f.RootThickness, 9));
+
+        var addOnly = MoldFirmament.Compile(replacement.Replace(" replaceRibs: [Support_A_C, Support_B_C];", "", StringComparison.Ordinal), path);
+        Assert.All(Assert.Single(addOnly.Report!.AutoRibs!).Candidates, c => Assert.False(c.Eligible));
+    }
+
+    [Fact]
+    public void DraftedMoldWitnessPreservesGateSizeProtectedFacesAndPreciseRibs()
+    {
+        var result = MoldFirmament.CompileFile(Fixture("Canonical", "rib-standoff-junction"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(1d, Assert.Single(result.Report!.Gates!).Size);
+        var exterior = Assert.Single(result.Report.ProtectedRegions!);
+        Assert.Single(exterior.FacesBySelector["face(stock.Bottom)"]);
+        Assert.NotEmpty(exterior.FacesBySelector["baseSides(stock)"]);
+        Assert.All(Assert.Single(result.Report.AutoRibs!).Selection, rib => Assert.Equal("Declared", rib.Status));
+        Assert.DoesNotContain(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.RibTooThick);
+        Assert.Equal(23020.13322115, result.Report.Summary.Volume, 5);
+        Assert.True(result.Report.Summary.VolumeEvaluation!.Exact);
+
+        var gateOnExterior = CompileVariant("rib-standoff-junction",
+            ("kind: Edge; size: 1mm; at: [0mm, 47mm, 18mm]", "kind: Direct; size: 1mm; at: [0mm, 0mm, 0mm]"));
+        Assert.False(gateOnExterior.IsSuccess);
+        Assert.Contains(gateOnExterior.Diagnostics, d => d.Code == MoldDiagnosticCodes.ToolContactOnProtectedRegion && d.Entity == "gate:RearGate");
+        Assert.DoesNotContain(gateOnExterior.Diagnostics, d => d.Code == MoldDiagnosticCodes.GateMisplaced);
+    }
+
+    [Fact]
     public void AutoRibRejectionsAreKeptAndAKeptOutNetworkLoses()
     {
         // Drafted standoffs: a rib meets each along a conic, which the drafted section stack refuses; every candidate
@@ -476,6 +540,11 @@ public sealed class MoldTests
         var inserts = result.Report!.Inserts!;
         // The cylinder along its silhouette lines, and both end faces across.
         Assert.Equal(3, inserts.SplitFaces!.Count);
+        Assert.True(inserts.CavityVolumeEvaluation!.Exact);
+        Assert.True(inserts.CoreVolumeEvaluation!.Exact);
+        Assert.True(inserts.PartVolumeEvaluation!.Exact);
+        Assert.DoesNotContain("=PCURVE(", result.CavityStep!, StringComparison.Ordinal);
+        Assert.DoesNotContain("=PCURVE(", result.CoreStep!, StringComparison.Ordinal);
         AssertInsertsFillTheBlock(result);
     }
 

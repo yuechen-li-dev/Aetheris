@@ -79,6 +79,12 @@ public sealed class ReconstructionPrimitiveClosureTests
             Assert.Equal(2, result.RootCount);
             Assert.Equal(2, result.SolidCount);
             Assert.NotNull(result.AggregateVolume);
+            Assert.True(result.AggregateVolumeExact);
+            Assert.All(result.Solids, solid =>
+            {
+                Assert.True(solid.VolumeExact);
+                Assert.StartsWith("Exact", solid.VolumeMethod);
+            });
             Assert.Equal(0d, result.Solids[1].OffsetFromFirst.Z, 8);
             Assert.Equal(3d, result.AggregateBoundingBox!.Value.Max.Z, 8);
         }

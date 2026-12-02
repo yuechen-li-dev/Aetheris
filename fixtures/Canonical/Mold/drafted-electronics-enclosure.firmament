@@ -1,0 +1,56 @@
+// The shell stations, bores, gate, ejectors and declared fan match the corresponding PlasticShell fixture.
+Record WallRule { MinimumDraft: Angle; MinimumWall: Length; MaximumWall: Length; RibThicknessRatio: Float }
+Static DraftedElectronicsEnclosurePolicy: WallRule = WallRule { MinimumDraft: 3deg; MinimumWall: 2.1mm; MaximumWall: 2.3mm; RibThicknessRatio: 1.0 }
+
+Model DraftedElectronicsEnclosure {
+  units: mm
+  Profile outline = Circle2 { center: [0mm, 0mm]; radius: 55mm }
+  Circle2 PcbAOuter { center: [-25mm, -25mm]; radius: 3.5mm }
+  Circle2 PcbABore { center: [-25mm, -25mm]; radius: 1.5mm }
+  Profile PcbAPost { Loop Outer { PcbAOuter |> TraceLoop } Loop Bore { PcbABore |> TraceLoop } }
+  Circle2 PcbBOuter { center: [25mm, -25mm]; radius: 3.5mm }
+  Circle2 PcbBBore { center: [25mm, -25mm]; radius: 1.5mm }
+  Profile PcbBPost { Loop Outer { PcbBOuter |> TraceLoop } Loop Bore { PcbBBore |> TraceLoop } }
+  Circle2 PcbCOuter { center: [25mm, 25mm]; radius: 3.5mm }
+  Circle2 PcbCBore { center: [25mm, 25mm]; radius: 1.5mm }
+  Profile PcbCPost { Loop Outer { PcbCOuter |> TraceLoop } Loop Bore { PcbCBore |> TraceLoop } }
+  Circle2 PcbDOuter { center: [-25mm, 25mm]; radius: 3.5mm }
+  Circle2 PcbDBore { center: [-25mm, 25mm]; radius: 1.5mm }
+  Profile PcbDPost { Loop Outer { PcbDOuter |> TraceLoop } Loop Bore { PcbDBore |> TraceLoop } }
+  Polygon2 PcbSupportNetwork_PcbA_PcbC_outline { points: [[-24.0100505063mm, -22.4544155877mm], [22.4544155877mm, 24.0100505063mm], [24.0100505063mm, 22.4544155877mm], [-22.4544155877mm, -24.0100505063mm]] }
+  Profile PcbSupportNetwork_PcbA_PcbC_footprint { Loop Outer { PcbSupportNetwork_PcbA_PcbC_outline |> TraceLoop } }
+  Profile PcbSupportNetwork_PcbB_PcbC_footprint = Rect2 { center: [25mm, 0mm]; size: [2.2mm, 45mm] }
+  Profile PcbSupportNetwork_PcbC_PcbD_footprint = Rect2 { center: [0mm, 25mm]; size: [45mm, 2.2mm] }
+
+  Compose<Hollow> body {
+    wallThickness: 2.2mm
+    openings: [Top]
+    draft: -5.710593137500deg
+    Base stock { profile: outline; from: 0mm; to: 20mm; role: Stock }
+    Standoff PcbA { profile: PcbAPost; height: 8mm; draft: 0deg }
+    Standoff PcbB { profile: PcbBPost; height: 8mm; draft: 0deg }
+    Standoff PcbC { profile: PcbCPost; height: 8mm; draft: 0deg }
+    Standoff PcbD { profile: PcbDPost; height: 8mm; draft: 0deg }
+    Rib PcbSupportNetwork_PcbA_PcbC { profile: PcbSupportNetwork_PcbA_PcbC_footprint; height: 5mm; draft: 0deg }
+    Rib PcbSupportNetwork_PcbB_PcbC { profile: PcbSupportNetwork_PcbB_PcbC_footprint; height: 5mm; draft: 0deg }
+    Rib PcbSupportNetwork_PcbC_PcbD { profile: PcbSupportNetwork_PcbC_PcbD_footprint; height: 5mm; draft: 0deg }
+  }
+}
+
+Mold DraftedElectronicsEnclosureTool {
+  part: DraftedElectronicsEnclosure
+  material: ABS
+  policy: DraftedElectronicsEnclosurePolicy
+  stage: Prototype
+  // Mold's core is the negative-pull half. Here it withdraws toward the +Z opening.
+  pull: -Z
+  parting: Plane { at: face(+Z) }
+  Protect ExteriorDesignSurface { faces: [face(stock.Bottom), baseSides(stock)] }
+  Protect MountingInterface { faces: [standoffTop(PcbA), profile(PcbAPost.Bore), standoffTop(PcbB), profile(PcbBPost.Bore), standoffTop(PcbC), profile(PcbCPost.Bore), standoffTop(PcbD), profile(PcbDPost.Bore)] }
+  Gate MainGate { kind: Edge; size: 1.2mm; at: [0mm, 57mm, 20mm] }
+  Ejector E1 { at: [-12mm, 0mm, 2.2mm]; diameter: 4mm }
+  Ejector E2 { at: [12mm, 0mm, 2.2mm]; diameter: 4mm }
+  Ejector E3 { at: [0mm, -12mm, 2.2mm]; diameter: 4mm }
+  Ejector E4 { at: [0mm, 12mm, 2.2mm]; diameter: 4mm }
+  AutoRib PcbSupportNetwork { supports: [PcbA, PcbB, PcbC, PcbD]; gate: MainGate; width: 2.2mm; height: 5mm; draft: 0deg }
+}

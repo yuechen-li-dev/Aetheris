@@ -53,7 +53,7 @@ cannot honour.
 ### Manufacturing domains
 
 - [Sheet metal](firmament/sheet-metal.md)
-- [Molded plastic shells](firmament/plastic-shell.md)
+- [Mold tooling review](firmament/mold.md)
 - [Formed wire](firmament/wire-form.md), [point wire routes](firmament/wire-point-routes.md),
   [mathematical knots](firmament/mathematical-knots.md)
 - [Structural members and weldments](firmament/structural.md)

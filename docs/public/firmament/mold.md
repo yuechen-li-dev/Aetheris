@@ -48,7 +48,8 @@ Mold TrayTool on RoundedTray (ABS, Concept, pull [0, 0, 1])
 | `texture` | `{ faces: [...]; depth: 0.025mm }`: textured faces need 1° more draft per 0.025 mm of depth. |
 | `inserts` | A margin such as `10mm`: cut the core and cavity inserts from a block that much larger than the part (below). |
 | `Require name => Concept(…)` | A requirement the review's measurements must meet (below). |
-| `Gate name { kind; at }` | Where the melt enters (below). |
+| `Gate name { kind; at; size }` | Where the melt enters, with optional size metadata. |
+| `Protect name { faces: […] }` | Named Compose surfaces reserved from gate and ejector contact. |
 | `Ejector name { at; diameter }` | A round ejector pin (below). |
 | `Action name { … }` | A side action (slide, side core): `pull: -Y` is the direction it withdraws along; `near: [x, y, z]` picks among undercuts more than one action could release. |
 
@@ -108,7 +109,7 @@ Mold CupTool { part: Cup; material: PP; policy: HouseRule; pull: +Z }
   nylon and acetal) instead of the wall's draft, and are left out of the wall measurements. The faces are found
   geometrically, as those lying within the feature's footprint between its root and tip. Rib spacing and gussets are
   not checked.
-- **Report.** Projected area along the pull (for clamp tonnage), volume and shot mass from the material's density.
+- **Report.** Projected area along the pull (for clamp tonnage), volume and shot mass from the material's density. Volume uses exact boundary geometry when admitted. Reports identify the method, whether it is exact, and the error bound when available.
 
 ## Requirements
 
@@ -225,6 +226,7 @@ A gate's `at` is a point on the part (within 0.1 mm). Its `kind` says where it c
 | `Direct` | On a face the +pull half forms, straight from the sprue. |
 
 No gate may be on a side action's face. A gate on a cosmetic face leaves a vestige there, which is a finding.
+Optional `size: 1.2mm` records a positive gate size in the report. Voxel flow still starts at the gate point.
 
 An ejector's `at` is a point on the part where the pin pushes. The pin must push on a face the −pull half forms,
 square to the pull (within 1°). Its footprint, and the policy's `EjectorClearance` around it (0.5 mm by default), must
@@ -247,11 +249,38 @@ is a finding. Fronts meeting at less than 45° (meld lines) are not reported.
 The fill is sampled: it is a geometric proxy (shortest paths, no viscosity, no pressure, no cooling) that catches parts
 that will not fill and knit lines where they will show. It does not replace a flow simulation.
 
+## STEP tooling notes
+
+For Compose parts with exported face provenance, `aetheris build` includes AP242 notes for the Mold review, gates,
+ejector seats, standoffs and declared AutoRib networks. Contact and feature notes attach to their exported faces.
+The `.mold.json` report carries measurements, findings and candidate edits.
+
+## Protected Compose faces
+
+`Protect` names surfaces that must stay free of gate and ejector contact. The
+[drafted enclosure](../../../fixtures/Canonical/Mold/drafted-electronics-enclosure.firmament) protects its exterior
+as follows.
+
+```firmament
+Protect ExteriorDesignSurface { faces: [face(stock.Bottom), baseSides(stock)] }
+```
+
+| Selector | Faces |
+| --- | --- |
+| `face(stock.Bottom)` | A face named by the Compose materializer, here the base's outside bottom. |
+| `baseSides(stock)` | The sides descended from the named Base operation's profile. |
+| `profile(PcbAPost.Bore)` | Sides descended from a traced profile and loop. Omit the loop name to select all its sides. |
+| `standoffTop(PcbA)` | The tip face of an authored standoff, bounded by its profile walls. |
+
+Mold resolves each selector through the materializer's provenance and reports the reimported face IDs. An unresolved
+selector or a gate or ejector seat contacting one of these faces is an error at every stage. Protected regions and
+cosmetic faces have separate checks.
+
 ## AutoRib
 
-`AutoRib` asks the review for a rib network between round standoffs of the part. The Mold never adds geometry to the
-part. It judges the candidate networks, writes the winner out as `Rib` declarations, and reports, rib by rib, whether
-the part declares them yet:
+`AutoRib` reviews source edits that connect round standoffs. Use the generated sidecar to adopt an edit. The
+[AutoRib cover](../../../fixtures/Canonical/Mold/autorib-cover.firmament) proposes a network and
+[its ribbed twin](../../../fixtures/Canonical/Mold/autorib-cover-ribbed.firmament) declares it.
 
 ```firmament
 Mold CoverTool {
@@ -267,40 +296,29 @@ Mold CoverTool {
 
 | Field | Value |
 | --- | --- |
-| `supports` | Two or more round `Standoff`s of the part, growing from the same closed end. |
-| `gate` | Optional: a `Gate` of this Mold. Ribs near it fill early and score better. |
-| `keepOut` | Optional: candidate networks not to use. |
-| `height` | Optional: defaults to the policy's rib height (three walls), capped at the shortest support. |
-| `draft` | Optional: defaults to the supports' own draft. |
+| `supports` | Two or more distinct round `Standoff`s growing from the same closed end. |
+| `gate` | Optional gate used to choose the center of the fan. |
+| `keepOut` | Optional candidate IDs to exclude. |
+| `width` | Optional positive length. Defaults to the policy's rib thickness ratio times the nominal wall, which is also the upper limit. |
+| `height` | Optional length. Defaults to the policy's rib height, capped at the shortest support. |
+| `draft` | Optional angle. Defaults to the supports' shared draft or the policy minimum when they differ. |
+| `replaceRibs` | Optional list of generated rib names that this request may replace or remove. With no list, the edit is add-only. |
 
-- **Candidates.** The perimeter ring around the supports (`perimeter-ring`), a fan from the support nearest the gate
-  (`gate-fan`), and the shortest tree joining them (`shortest-tree`). Each rib runs between two standoffs, ending
-  halfway into each one's wall, clear of its core. It is `RibThicknessRatio` of the nominal wall wide.
-- **Eligible** when every rib:
-  - fits the boss walls it ends in;
-  - clears the other standoffs;
-  - has at least two walls of length between its standoffs;
-  - hangs from the closed end inside the cavity along its whole length;
-  - and the part builds with the ribs declared. The review splices them into the part's source and compiles it, so
-    anything AutoRib emits builds.
+The candidates are `perimeter-ring`, `gate-fan`, and `shortest-tree`. Each rib runs between two standoffs, ends
+halfway inside their walls and stays clear of their cores. AutoRib checks the rib's fit, length and floor support,
+then compiles the actual edit and reviews it with Mold. An edit introducing a gate or ejector problem is rejected.
+The report includes each candidate's active, added and removed ribs, measured walls and voxel flow, and reasons for
+rejection. Utility uses connectivity, redundancy, voxel flow when available, length and simplicity. The graph terms
+describe links between supports. The voxel terms estimate fill on a sampled grid.
 
-  A network in `keepOut` is not eligible.
-- **Selected** by utility among the eligible networks: support (the supports joined, and redundancy) 0.30, flow
-  (distance of the ribs from the gate) 0.25, sink (fewest ribs meeting at one boss) 0.15, total length 0.20,
-  simplicity 0.10. Ties go to the order above.
-- **Report.** Every candidate's terms, utility and rejections, the selection, and the selected ribs as declarations:
-  `Polygon2` outlines and `Profile`s for the Model's top level, `Rib`s for the Compose. Each selected rib is
-  `Declared` (the part has a Rib of that name with that footprint, height and draft), `Proposed`, or `Differs`.
-  `aetheris build` writes the whole source with the proposed ribs spliced in beside the report, as
-  `<part>.autorib-<name>.firmament`.
-- **Findings.** Proposed or differing ribs are a warning (`mold-autorib-proposed`), and an error at `Tooling`. No
-  eligible network is the same (`mold-autorib-no-eligible-network`), with every candidate's reasons. Once declared, the
-  ribs are ordinary interior features, held to the rib rules.
+The report identifies a matching authored rib as `Declared`, a new one as `Proposed`, and an authored rib with
+different geometry as `Differs`. Use `replaceRibs` to authorize edits to differing ribs. Their existing profiles remain
+available to any other declarations. `aetheris build` writes the exact qualified source edit to
+`<part>.autorib-<name>.firmament`. A selected edit or lack of an eligible network is a warning that becomes an error
+at `Tooling`.
 
-A rib meets a standoff along a straight line only when both are vertical; a drafted section stack refuses the conic
-where a drafted rib meets a round standoff. With drafted standoffs, every candidate is rejected for that, and the
-report says so. The [AutoRib cover](../../../fixtures/Canonical/Mold/autorib-cover.firmament) uses vertical standoffs,
-and [its ribbed twin](../../../fixtures/Canonical/Mold/autorib-cover-ribbed.firmament) declares the emitted ribs.
+The drafted section stack rejects the conic junction where a drafted rib meets a round standoff. Use vertical ribs
+and standoffs for this construction.
 
 ## Stages
 
@@ -331,5 +349,4 @@ ceiling, each drafted 0.5°, within the rib and boss rules.
 
 Lifters, slides for undercuts whose mouth is not flat, stepped and contoured parting surfaces, rib spacing and gussets,
 drafted ribs joining drafted or round standoffs, ejector sleeves and blades, runner and cooling layout, and fillets and chamfers on drafted walls are later phases. An undrafted part reports its
-vertical walls as short of draft; the `Concept` stage keeps that a warning. `PlasticShell` remains the bounded route
-for its frustum enclosures.
+vertical walls as short of draft; the `Concept` stage keeps that a warning.

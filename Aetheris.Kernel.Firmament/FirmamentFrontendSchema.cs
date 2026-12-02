@@ -6,7 +6,7 @@ namespace Aetheris.Kernel.Firmament;
 
 /// <summary>Program-level selection of an existing Firmament frontend.  This is deliberately
 /// not a second parser or semantic IR: it only makes the current parser boundary explicit.</summary>
-public enum FirmamentFrontendSchema { Mechanical, WireForm, Sweep, SectionChain, Garment, Piping, Structural, Sculpting, Analysis, PlasticShell }
+public enum FirmamentFrontendSchema { Mechanical, WireForm, Sweep, SectionChain, Garment, Piping, Structural, Sculpting, Analysis }
 
 public sealed record FirmamentFrontendSelection(FirmamentFrontendSchema? Schema, string Source, IReadOnlyList<string> Diagnostics)
 {
@@ -22,7 +22,9 @@ public sealed record FirmamentFrontendSelection(FirmamentFrontendSchema? Schema,
 
 public static class FirmamentFrontendSchemas
 {
-    public static readonly IReadOnlyList<string> Names = ["Mechanical", "WireForm", "Sweep", "SectionChain", "Garment", "Piping", "Structural", "Sculpting", "Analysis", "PlasticShell"];
+    public static readonly IReadOnlyList<string> Names = ["Mechanical", "WireForm", "Sweep", "SectionChain", "Garment", "Piping", "Structural", "Sculpting", "Analysis"];
+
+    private const string RetiredPlasticShellMessage = "PlasticShell has been retired. Define the part with Compose<Hollow> and review it with a Mold block.";
 
     public static FirmamentFrontendSelection Select(string source)
     {
@@ -37,6 +39,9 @@ public static class FirmamentFrontendSchemas
         // boundary; structural parsing does not perform domain capability checks.
         if (!syntax.IsSuccess && FirmamentV2Parser.IsV2AdmissionCandidate(source))
             return new(null, source, syntax.Diagnostics.Select(d => d.Code).ToArray()) { LocatedDiagnostics = syntax.Diagnostics };
+        if (source.Contains("PlasticShell", StringComparison.Ordinal)
+            && FirmamentSyntaxTraversal.Declarations(syntax.Document).FirstOrDefault(d => d.Type.Name.Text == "PlasticShell") is { } legacy)
+            return Reject("firmament-plastic-shell-retired", RetiredPlasticShellMessage, legacy.Span);
         var declarations = FirmamentSyntaxTraversal.Statements(syntax.Document).OfType<DirectiveSyntax>()
             .Where(d => d.Kind == DirectiveKind.Schema).ToArray();
         if (declarations.Length == 0) return new(null, source, []);
@@ -48,6 +53,8 @@ public static class FirmamentFrontendSchemas
         if (declaration.Value is not ReferenceSyntax reference)
             return Reject("firmament-schema-malformed", "A schema name must be an unqualified frontend identifier.", declaration.Value.Span);
         var name = reference.Name.Text;
+        if (name == "PlasticShell")
+            return Reject("firmament-plastic-shell-retired", RetiredPlasticShellMessage, reference.Span);
         if (!Enum.TryParse<FirmamentFrontendSchema>(name, false, out var schema))
             return Reject($"firmament-schema-unknown:{name}:available={string.Join(',', Names)}", $"Unknown schema '{name}'. Available schemas: {string.Join(", ", Names)}.", reference.Span);
         // Erase the selector without moving author-source diagnostic offsets.
@@ -90,7 +97,6 @@ public static class FirmamentFrontendSchemas
 
     private static FirmamentFrontendSchema? DetectDistinctFrontend(string source) =>
         FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d=>d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis")) ? FirmamentFrontendSchema.Analysis :
-        FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d=>d.Type.Name.Text=="PlasticShell") ? FirmamentFrontendSchema.PlasticShell :
         Structural.StructuralAuthoring.IsStructuralSource(source) ? FirmamentFrontendSchema.Structural :
         Aetheris.Surfacing.SculptingAuthoring.IsSculptingSource(source) ? FirmamentFrontendSchema.Sculpting :
         Piping.PipingAuthoring.IsPipingSource(source) ? FirmamentFrontendSchema.Piping :

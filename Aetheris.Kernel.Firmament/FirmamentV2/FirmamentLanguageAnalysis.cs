@@ -38,6 +38,9 @@ public static class FirmamentLanguageAnalysisService
             d.Type.Name.Text is "Model" or "model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Template" or "Concept"));
         var tokens = lexemes.Select((lexeme, index) => new FirmamentLanguageToken(
             lexeme.Start, lexeme.Length, Classify(lexemes, index))).ToArray();
+        if (source.Contains("PlasticShell", StringComparison.Ordinal)
+            && FirmamentFrontendSchemas.Select(source).LocatedDiagnostics.FirstOrDefault(d => d.Code == "firmament-plastic-shell-retired") is { } retired)
+            return new(document, revision, tokens, [new("error", retired.Code, retired.Message, retired.SourceSpan?.Start ?? 0, retired.SourceSpan?.Length ?? 0)]);
         if(Structural.StructuralAuthoring.IsStructuralSource(source))
             return new(document,revision,tokens,Structural.StructuralAuthoring.Analyze(source,document).Select(d=>
             {
@@ -66,7 +69,7 @@ public static class FirmamentLanguageAnalysisService
             var assembly = new AssemblyM0Parser().Parse(source, document);
             return new(document, revision, tokens, assembly.Diagnostics.Select(d => new FirmamentLanguageDiagnostic(d.Severity == AssemblyDiagnosticSeverity.Error ? "error" : "information", d.Code, d.Message, 0, 0)).ToArray());
         }
-        if(Syntax.FirmamentSyntaxTraversal.Declarations(documentSyntax).FirstOrDefault(d=>d.Type.Name.Text is "PlasticShell" or "BodyState" or "SculptState" or "MeshState"
+        if(Syntax.FirmamentSyntaxTraversal.Declarations(documentSyntax).FirstOrDefault(d=>d.Type.Name.Text is "Mold" or "BodyState" or "SculptState" or "MeshState"
             || d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis")) is {} externalDomain)
         {
             // Editor analysis never materializes sculpt states or runs engineering.

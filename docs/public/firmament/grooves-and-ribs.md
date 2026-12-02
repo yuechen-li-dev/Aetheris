@@ -150,7 +150,7 @@ requirements; a groove is not an automatic seal-design approval.
   remain unsupported. No requested operation is silently dropped.
 - A rib top may not collapse under draft; a groove must leave positive material.
   No base fillet, molding-release certification or automatic rib placement is
-  implied. Existing PlasticShell AutoRib retains its separate qualified limits.
+  implied. Mold AutoRib reviews eligible source edits between declared standoffs.
 - Construction points and guides must have unique names, including across
   Concept Struct scopes. Non-XY construction frames are
   rejected for these support-local feature consumers.
@@ -160,5 +160,5 @@ requirements; a groove is not an automatic seal-design approval.
   SDF measurement is not qualified for them.
 
 Related: [Profiles and construction](../reference/language/profiles.md),
-[material offsets](material-offsets.md), [PlasticShell](plastic-shell.md),
+[material offsets](material-offsets.md), [Mold](mold.md),
 and [solids and features](../reference/language/solids-and-features.md).

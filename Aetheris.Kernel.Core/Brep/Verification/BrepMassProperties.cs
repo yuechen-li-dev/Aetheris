@@ -162,6 +162,10 @@ public static class BrepMassProperties
         return true;
     }
 
+    /// <summary>Prefer an integral over the original boundary, with the refined numerical estimate as fallback.</summary>
+    public static BrepMassPropertiesResult EvaluatePreferredVolume(BrepBody body) =>
+        TryEvaluateExactVolume(body, out var exact) ? exact : Evaluate(body);
+
     public static BrepMassPropertiesResult Evaluate(BrepBody body, BrepMassPropertiesOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(body);

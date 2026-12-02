@@ -147,7 +147,7 @@
     "name": "molded-enclosure",
     "operation": "build",
     "intent": "frustum enclosure, four taller standoffs, ribs and core holes",
-    "origin": "parameter variation of PlasticShell/plastic-shell-enclosure.firmament"
+    "origin": "parameter variation of Mold/drafted-electronics-enclosure.firmament"
   },
   {
     "name": "mount-counterbore",

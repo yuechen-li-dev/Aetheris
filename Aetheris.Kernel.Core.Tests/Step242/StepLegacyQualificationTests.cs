@@ -70,7 +70,10 @@ public sealed class StepLegacyQualificationTests
     public void MissingDisplayPatch_IsSeparateFromEngineering_WithSourceFaceIdentity()
     {
         var body = Box.Value;
-        var mesh = BrepDisplayTessellator.TessellateBoundedPartial(body);
+        // Remove one patch from a complete mesh so the result does not depend on the display budget.
+        var complete = BrepDisplayTessellator.Tessellate(body);
+        Assert.True(complete.IsSuccess);
+        var mesh = complete.Value;
         var omitted = mesh.FacePatches[0];
         var partial = mesh with { FacePatches = mesh.FacePatches.Skip(1).ToArray() };
         var report = BrepImportQualification.WithDisplay(body, partial);

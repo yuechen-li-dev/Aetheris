@@ -631,9 +631,17 @@ public static partial class FirmamentBuildAndExport
                 semanticPmi = BuildV2SemanticPmi(v2Parse.Document, [], stack.Feature.Name, features, named, completedBody,
                     ComposeOperationCapFaces(stack.Feature, completedBody, named), stack.Feature).ToArray();
             }
-            var step = Step242Exporter.ExportBody(completedBody, semanticPmi);
+            var step = Step242Exporter.ExportBodyWithFaceEntities(completedBody, semanticPmi, out var faceEntities);
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-            return KernelResult<FirmamentStepExportResult>.Success(Complete(step.Value));
+            return KernelResult<FirmamentStepExportResult>.Success(Complete(step.Value) with
+            {
+                RuntimeStepPmi = semanticPmi,
+                RuntimeStepFaceEntities = faceEntities,
+                RuntimeComposeBaseSides = stack.Feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base)
+                    .ToDictionary(o => o.Name,
+                        o => (IReadOnlyList<FaceId>)Walls(completedBody, named, o.ProfileReference).Select(id => new FaceId(id)).ToArray(),
+                        StringComparer.Ordinal),
+            });
         }
         if (v2Parse.BoundProfile is not null || (!v2Parse.OwnsUnifiedAdmission && ProfileAuthoringParser.IsProfileSource(materializerSource)))
         {

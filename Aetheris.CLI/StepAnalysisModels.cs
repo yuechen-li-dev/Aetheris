@@ -132,7 +132,9 @@ public sealed record CompoundSolidInspection(
     IReadOnlyDictionary<string, int> SurfaceFamilies,
     Point3D PlacementCenter,
     Vector3D OffsetFromFirst,
-    Aetheris.Kernel.Core.Import.BrepImportQualificationReport? ImportQualification = null);
+    Aetheris.Kernel.Core.Import.BrepImportQualificationReport? ImportQualification = null,
+    string? VolumeMethod = null,
+    double? VolumeErrorBound = null);
 
 public sealed record CompoundAnalysisResult(
     string StepPath,
@@ -142,7 +144,10 @@ public sealed record CompoundAnalysisResult(
     BoundingBox3D? AggregateBoundingBox,
     double? AggregateVolume,
     IReadOnlyDictionary<string, int> AggregateSurfaceFamilies,
-    IReadOnlyList<string> Notes);
+    IReadOnlyList<string> Notes,
+    bool AggregateVolumeExact = false,
+    double? AggregateVolumeErrorBound = null,
+    string VolumeUnits = "mm³");
 
 public enum OrthographicView
 {

@@ -22,6 +22,17 @@ internal static class MoldLayout
     {
         var findings = new List<Finding>();
         var tolerance = PointTolerance + chord;
+        var protection = (intent.ResolvedProtection ?? []).SelectMany(region => region.FacesBySelector.Values.SelectMany(ids => ids)
+            .Distinct().Select(id => (Face: id, region.Name))).ToLookup(p => p.Face, p => p.Name);
+
+        bool CheckContact(string tool, string entity, IEnumerable<int> faces)
+        {
+            var regions = faces.SelectMany(face => protection[face]).Distinct(StringComparer.Ordinal).ToArray();
+            if (regions.Length == 0) return false;
+            findings.Add(new(MoldDiagnosticCodes.ToolContactOnProtectedRegion, true, true,
+                $"{tool} contacts protected region(s) {string.Join(", ", regions)}.", entity));
+            return true;
+        }
         static string Half(MoldFaceSide side) => side switch { MoldFaceSide.Positive => "+pull", MoldFaceSide.Negative => "−pull", _ => "neither" };
 
         var gates = new List<MoldGateEvidence>();
@@ -46,9 +57,11 @@ internal static class MoldLayout
                     _ => null,
                 };
             }
+            var protectedContact = hit is { } contact && contact.Distance <= tolerance
+                && CheckContact($"Gate {gate.Name}", $"gate:{gate.Name}", [contact.Face]);
             var onCosmetic = hit is { } h && h.Distance <= tolerance && cosmetic.Contains(h.Face);
             gates.Add(new(gate.Name, gate.Kind, hit?.Point ?? gate.At, hit is { } g && g.Distance <= tolerance ? g.Face : null,
-                hit is { } s && s.Distance <= tolerance ? halfOf(s.Face) : null, hit?.Distance ?? double.PositiveInfinity, toParting, onCosmetic, problem));
+                hit is { } s && s.Distance <= tolerance ? halfOf(s.Face) : null, hit?.Distance ?? double.PositiveInfinity, toParting, onCosmetic, problem ?? (protectedContact ? "contacts a protected region" : null), gate.Size));
             if (problem is not null) findings.Add(new(MoldDiagnosticCodes.GateMisplaced, true, true, $"Gate {gate.Name} {problem}.", $"gate:{gate.Name}"));
             else if (onCosmetic) findings.Add(new(MoldDiagnosticCodes.GateOnCosmetic, false, false,
                 $"Gate {gate.Name} is on cosmetic face {hit!.Value.Face}; it leaves a vestige there.", $"gate:{gate.Name}"));
@@ -91,8 +104,10 @@ internal static class MoldLayout
                     }
                 }
             }
+            var protectedContact = CheckContact($"Ejector {pin.Name}", $"ejector:{pin.Name}",
+                hit is { } contact && contact.Distance <= tolerance ? seats.Append(contact.Face) : seats);
             var seatCosmetic = seats.Any(cosmetic.Contains) || hit is { } c && cosmetic.Contains(c.Face);
-            ejectors.Add(new(pin.Name, hit?.Point ?? pin.At, pin.Diameter, hit is { } f && f.Distance <= tolerance ? f.Face : null, seats.ToArray(), seatCosmetic, problem));
+            ejectors.Add(new(pin.Name, hit?.Point ?? pin.At, pin.Diameter, hit is { } f && f.Distance <= tolerance ? f.Face : null, seats.ToArray(), seatCosmetic, problem ?? (protectedContact ? "contacts a protected region" : null)));
             if (problem is not null) findings.Add(new(MoldDiagnosticCodes.EjectorMisplaced, hard, hard, $"Ejector {pin.Name} {problem}.", $"ejector:{pin.Name}"));
             else if (seatCosmetic) findings.Add(new(MoldDiagnosticCodes.EjectorOnCosmetic, false, false,
                 $"Ejector {pin.Name} pushes on cosmetic face(s) {string.Join(", ", seats.Where(cosmetic.Contains))}; it leaves a witness mark there.", $"ejector:{pin.Name}"));

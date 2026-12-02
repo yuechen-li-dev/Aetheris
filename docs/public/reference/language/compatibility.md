@@ -49,11 +49,10 @@ bugs that are being worked down. You will still meet differences in:
 - two distinct SectionChain forms, Drawing policy Concepts and Structural table
   column conventions.
 
-Structural, Sculpting, PlasticShell, Analysis, Drawing and Review share the
+Structural, Sculpting, Mold, Analysis, Drawing and Review share the
 mechanical parser. Each still owns its statements and fields, and rejects unknown
 fields, duplicate aliases, unknown statements and misplaced headers. Structural,
-Sculpting and PlasticShell accept predicate and structural `Concept`
-declarations and `Require` checks at their product scopes.
+Sculpting and Mold accept `Require` checks over their own source data and measurements.
 
 Two rules hold regardless:
 

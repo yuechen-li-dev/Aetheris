@@ -49,6 +49,9 @@ public sealed record FirmamentStepExportResult(
     [JsonIgnore] public BrepBody? RuntimeBody { get; init; }
     [JsonIgnore] internal Aetheris.Surfacing.SectionChainMaterializationResult? NativeSectionChain { get; init; }
     [JsonIgnore] public SemanticTopologyCorrespondence? RuntimeCorrespondence { get; init; }
+    [JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Core.Step242.Step242SemanticPmi>? RuntimeStepPmi { get; init; }
+    [JsonIgnore] public IReadOnlyDictionary<Aetheris.Kernel.Core.Topology.FaceId, int>? RuntimeStepFaceEntities { get; init; }
+    [JsonIgnore] public IReadOnlyDictionary<string, IReadOnlyList<Aetheris.Kernel.Core.Topology.FaceId>>? RuntimeComposeBaseSides { get; init; }
     // Named product identity supplied by the actual native materializer. Separate
     // from diagnostic feature ids such as "gear:Name" and primitive bridge names.
     [JsonIgnore] public string? RuntimeBodySourceName { get; init; }

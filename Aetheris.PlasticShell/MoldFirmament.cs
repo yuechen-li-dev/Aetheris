@@ -22,7 +22,9 @@ public static partial class MoldFirmament
 
     public static MoldCompileResult CompileFile(string path) => Compile(File.ReadAllText(path), Path.GetFullPath(path));
 
-    public static MoldCompileResult Compile(string source, string sourcePath = "authored.firmament")
+    public static MoldCompileResult Compile(string source, string sourcePath = "authored.firmament") => Compile(source, sourcePath, reviewAutoRibs: true);
+
+    private static MoldCompileResult Compile(string source, string sourcePath, bool reviewAutoRibs)
     {
         var diagnostics = new List<MoldDiagnostic>();
         var document = FirmamentSyntaxParser.Parse(source, sourcePath).Document;
@@ -45,7 +47,18 @@ public static partial class MoldFirmament
         if (!body.IsSuccess)
             return Fail(diagnostics, MoldDiagnosticCodes.PartBuildFailed, "The part's STEP did not import as one closed body: " + string.Join("; ", body.Diagnostics.Select(d => d.Message)), intent.PartName, intent);
 
-        intent = intent with { Interior = built.Value.Interior, SourceDirectory = Path.GetDirectoryName(sourcePath) };
+        intent = intent with
+        {
+            Interior = built.Value.Interior,
+            ReviewAutoRib = reviewAutoRibs ? candidate => Compile(candidate, sourcePath, reviewAutoRibs: false) : null,
+            InsertMargin = reviewAutoRibs ? intent.InsertMargin : null,
+        };
+        if (intent.ProtectedRegions is { Count: > 0 } regions)
+        {
+            var protection = MoldProtection.Resolve(built.Value, body.Value, regions, diagnostics);
+            if (protection is null) return new(false, intent, null, built.Value.StepText, diagnostics);
+            intent = intent with { ResolvedProtection = protection };
+        }
         var report = MoldAnalysis.Analyze(body.Value, intent, diagnostics, out var inserts);
         if (report is not null && intent.Requirements is { Count: > 0 } requires && report.Measurements is { } measured)
             report = report with { Requirements = CheckRequirements(source, requires, measured, diagnostics, intent.MoldName) };
@@ -53,9 +66,11 @@ public static partial class MoldFirmament
         Dictionary<string, string>? slideSteps = null;
         if (inserts is not null)
         {
-            var cavity = Step242Exporter.ExportBody(inserts.Cavity);
-            var core = Step242Exporter.ExportBody(inserts.Core);
-            var slides = inserts.Slides.Select(s => (s.Name, Step: Step242Exporter.ExportBody(s.Body))).ToArray();
+            // Keep the insert STEP boundary in its compact 3D form. The recovered UV traces serve the internal volume integral.
+            var export = new Step242ExportOptions { EmitQualifiedPcurves = false };
+            var cavity = Step242Exporter.ExportBody(inserts.Cavity, export);
+            var core = Step242Exporter.ExportBody(inserts.Core, export);
+            var slides = inserts.Slides.Select(s => (s.Name, Step: Step242Exporter.ExportBody(s.Body, export))).ToArray();
             if (cavity.IsSuccess && core.IsSuccess && slides.All(s => s.Step.IsSuccess))
             {
                 cavityStep = cavity.Value; coreStep = core.Value;
@@ -64,7 +79,17 @@ public static partial class MoldFirmament
             else diagnostics.Add(new(MoldDiagnosticCodes.InsertsUnavailable, PlasticDiagnosticSeverity.Error,
                 "The inserts were cut but did not export: " + string.Join("; ", cavity.Diagnostics.Concat(core.Diagnostics).Concat(slides.SelectMany(s => s.Step.Diagnostics)).Select(d => d.Message)), intent.MoldName));
         }
-        return new(report is not null && !diagnostics.Any(d => d.Severity == PlasticDiagnosticSeverity.Error), intent, report, built.Value.StepText, diagnostics, cavityStep, coreStep, slideSteps);
+        var step = built.Value.StepText;
+        if (reviewAutoRibs && report is not null && !diagnostics.Any(d => d.Severity == PlasticDiagnosticSeverity.Error)
+            && MoldStepPmi.Export(built.Value, body.Value, report) is { } annotated)
+        {
+            if (!annotated.IsSuccess)
+                diagnostics.AddRange(annotated.Diagnostics.Select(d => new MoldDiagnostic(MoldDiagnosticCodes.PartBuildFailed,
+                    PlasticDiagnosticSeverity.Error, d.Message, intent.PartName)));
+            else
+                step = annotated.Value;
+        }
+        return new(report is not null && !diagnostics.Any(d => d.Severity == PlasticDiagnosticSeverity.Error), intent, report, step, diagnostics, cavityStep, coreStep, slideSteps);
     }
 
     /// <summary>The measurement names a Mold <c>Require</c> can use, and their values as quantities.</summary>
@@ -89,7 +114,7 @@ public static partial class MoldFirmament
         return values;
     }
 
-    private static IReadOnlyList<MoldRequirementEvidence> CheckRequirements(string source, IReadOnlyList<MoldRequirement> requires, MoldMeasurements measured,
+    internal static IReadOnlyList<MoldRequirementEvidence> CheckRequirements(string source, IReadOnlyList<MoldRequirement> requires, MoldMeasurements measured,
         List<MoldDiagnostic> diagnostics, string owner)
     {
         var results = FirmamentRequirements.Check(source, requires.Select(r => (r.Name, r.Expression)).ToArray(), MeasurementValues(measured));
@@ -107,6 +132,7 @@ public static partial class MoldFirmament
         var gateDeclarations = new List<DeclarationSyntax>();
         var ejectorDeclarations = new List<DeclarationSyntax>();
         var autoRibDeclarations = new List<DeclarationSyntax>();
+        var protectDeclarations = new List<DeclarationSyntax>();
         var requirements = new List<MoldRequirement>();
         foreach (var statement in mold.Body?.Statements ?? [])
         {
@@ -114,6 +140,7 @@ public static partial class MoldFirmament
             if (statement is DeclarationSyntax { Type.Name.Text: "Gate" } gate) { gateDeclarations.Add(gate); continue; }
             if (statement is DeclarationSyntax { Type.Name.Text: "Ejector" } ejector) { ejectorDeclarations.Add(ejector); continue; }
             if (statement is DeclarationSyntax { Type.Name.Text: "AutoRib" } autoRib) { autoRibDeclarations.Add(autoRib); continue; }
+            if (statement is DeclarationSyntax { Type.Name.Text: "Protect" } protect) { protectDeclarations.Add(protect); continue; }
             if (statement is DeclarationSyntax { Type.Name.Text: "Require" } require)
             {
                 if (require.Name is null || require.Initializer is null || require.Body is not null)
@@ -123,7 +150,7 @@ public static partial class MoldFirmament
                 else requirements.Add(new(require.Name.Text, source.Substring(require.Initializer.Span.Start, require.Initializer.Span.Length)));
                 continue;
             }
-            if (statement is not FieldSyntax field) { Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, $"Mold {name} takes fields, and Action, Gate, Ejector, AutoRib and Require declarations.", name); continue; }
+            if (statement is not FieldSyntax field) { Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, $"Mold {name} takes fields, and Action, Gate, Ejector, AutoRib, Protect and Require declarations.", name); continue; }
             if (!Fields.Contains(field.Name.Text)) { Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, $"Unknown Mold field '{field.Name.Text}'. Known fields: {string.Join(", ", Fields.Order())}.", name); continue; }
             if (!fields.TryAdd(field.Name.Text, field)) Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, $"Mold field '{field.Name.Text}' is declared twice.", name);
         }
@@ -200,14 +227,21 @@ public static partial class MoldFirmament
             var gateName = declaration.Name?.Text;
             if (gateName is null) { Error(diagnostics, MoldDiagnosticCodes.GateInvalid, "A Gate needs a name: Gate main { kind: Edge; at: [x, y, z] }.", name); continue; }
             var inner = (declaration.Body?.Statements ?? []).OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, StringComparer.OrdinalIgnoreCase);
-            foreach (var key in inner.Keys.Where(k => k is not ("kind" or "at")))
-                Error(diagnostics, MoldDiagnosticCodes.GateInvalid, $"Gate {gateName}: unknown field '{key}'. A Gate takes kind and at.", name);
+            foreach (var key in inner.Keys.Where(k => k is not ("kind" or "at" or "size")))
+                Error(diagnostics, MoldDiagnosticCodes.GateInvalid, $"Gate {gateName}: unknown field '{key}'. A Gate takes kind, at and optional size.", name);
             if (!inner.TryGetValue("kind", out var kindField) || !Enum.TryParse<MoldGateKind>(Text(kindField.Value), false, out var kind))
             { Error(diagnostics, MoldDiagnosticCodes.GateInvalid, $"Gate {gateName} needs kind: Edge, Submarine, Pin or Direct.", name); continue; }
             if (!inner.TryGetValue("at", out var atField) || !TryPoint(Text(atField.Value), out var at))
             { Error(diagnostics, MoldDiagnosticCodes.GateInvalid, $"Gate {gateName} needs at: a point [x, y, z] in mm on the part.", name); continue; }
             if (gates.Any(g => g.Name == gateName)) { Error(diagnostics, MoldDiagnosticCodes.GateInvalid, $"Gate {gateName} is declared twice.", name); continue; }
-            gates.Add(new(gateName, kind, at));
+            double? size = null;
+            if (inner.TryGetValue("size", out var sizeField))
+            {
+                if (!TryLength(Text(sizeField.Value), out var mm) || mm <= 0)
+                { Error(diagnostics, MoldDiagnosticCodes.GateInvalid, $"Gate {gateName}: size is a positive length.", name); continue; }
+                size = mm;
+            }
+            gates.Add(new(gateName, kind, at, size));
         }
         var ejectors = new List<MoldEjectorIntent>();
         foreach (var declaration in ejectorDeclarations)
@@ -231,11 +265,17 @@ public static partial class MoldFirmament
             var ribName = declaration.Name?.Text;
             if (ribName is null) { Error(diagnostics, MoldDiagnosticCodes.AutoRibInvalid, "An AutoRib needs a name: AutoRib braces { supports: [a, b]; gate: main }.", name); continue; }
             var inner = (declaration.Body?.Statements ?? []).OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, StringComparer.OrdinalIgnoreCase);
-            foreach (var key in inner.Keys.Where(k => k is not ("supports" or "gate" or "keepOut" or "height" or "draft")))
-                Error(diagnostics, MoldDiagnosticCodes.AutoRibInvalid, $"AutoRib {ribName}: unknown field '{key}'. An AutoRib takes supports, gate, keepOut, height and draft.", name);
+            foreach (var key in inner.Keys.Where(k => k is not ("supports" or "gate" or "keepOut" or "height" or "draft" or "width" or "replaceRibs")))
+                Error(diagnostics, MoldDiagnosticCodes.AutoRibInvalid, $"AutoRib {ribName}: unknown field '{key}'. An AutoRib takes supports, gate, keepOut, height, draft, width and replaceRibs.", name);
             if (!inner.TryGetValue("supports", out var supportsField) || Names(Text(supportsField.Value)) is not { Count: >= 2 } supports)
             { Error(diagnostics, MoldDiagnosticCodes.AutoRibInvalid, $"AutoRib {ribName} needs supports: two or more of the part's standoffs, [a, b].", name); continue; }
-            double? ribHeight = null, ribDraft = null;
+            double? ribHeight = null, ribDraft = null, ribWidth = null;
+            if (inner.TryGetValue("width", out var widthField))
+            {
+                if (!TryLength(Text(widthField.Value), out var width) || width <= 0)
+                { Error(diagnostics, MoldDiagnosticCodes.AutoRibInvalid, $"AutoRib {ribName}: width is a positive length.", name); continue; }
+                ribWidth = width;
+            }
             if (inner.TryGetValue("height", out var heightField))
             {
                 if (TryLength(Text(heightField.Value), out var h) && h > 0) ribHeight = h;
@@ -248,7 +288,19 @@ public static partial class MoldFirmament
             }
             if (autoRibs.Any(r => r.Name == ribName)) { Error(diagnostics, MoldDiagnosticCodes.AutoRibInvalid, $"AutoRib {ribName} is declared twice.", name); continue; }
             autoRibs.Add(new(ribName, supports, inner.TryGetValue("gate", out var gateField) ? Text(gateField.Value) : null,
-                inner.TryGetValue("keepOut", out var keepField) ? Names(Text(keepField.Value)) : [], ribHeight, ribDraft));
+                inner.TryGetValue("keepOut", out var keepField) ? Names(Text(keepField.Value)) : [], ribHeight, ribDraft, ribWidth,
+                inner.TryGetValue("replaceRibs", out var replaceField) ? Names(Text(replaceField.Value)) : null));
+        }
+        var protectedRegions = new List<MoldProtectedRegion>();
+        foreach (var declaration in protectDeclarations)
+        {
+            if (declaration.Name is null || declaration.Body?.Statements is not [FieldSyntax { Name.Text: "faces" } faceField]
+                || faceField.Value is not SequenceSyntax { Items.Count: > 0 } selectors)
+            { Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, "Use Protect name { faces: [face(stock.Bottom), baseSides(stock)] }.", name); continue; }
+            var region = declaration.Name.Text;
+            if (protectedRegions.Any(r => r.Name == region))
+            { Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, $"Protect {region} is declared twice.", name); continue; }
+            protectedRegions.Add(new(region, selectors.Items.Select(i => Text(i.Value)).ToArray()));
         }
         double? margin = null;
         if (fields.TryGetValue("inserts", out var insertsField))
@@ -256,7 +308,7 @@ public static partial class MoldFirmament
             if (TryLength(Text(insertsField.Value), out var mm) && mm > 0) margin = mm;
             else Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, "inserts takes the block's margin around the part, a positive length such as 10mm.", name);
         }
-        return pull is null || part is null ? null : new MoldIntent(name, part, policy, stage, pull.Value, parting, cosmetic, texture, actions, margin, requirements, source, gates, ejectors, autoRibs);
+        return pull is null || part is null ? null : new MoldIntent(name, part, policy, stage, pull.Value, parting, cosmetic, texture, actions, margin, requirements, source, gates, ejectors, autoRibs, protectedRegions);
     }
 
     /// <summary>A typed policy Static overrides the material's defaults field by field.</summary>
@@ -378,7 +430,7 @@ public static partial class MoldFirmament
         value = double.NaN;
         var m = Regex.Match(text.Trim(), @"^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([A-Za-z]*)$");
         if (!m.Success || !string.Equals(m.Groups[2].Value, unit, StringComparison.Ordinal)) return false;
-        return double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        return double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out value) && double.IsFinite(value);
     }
 
     private static void Error(List<MoldDiagnostic> diagnostics, string code, string message, string? entity) =>

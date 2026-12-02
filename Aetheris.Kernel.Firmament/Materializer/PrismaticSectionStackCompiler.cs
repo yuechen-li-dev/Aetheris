@@ -10,7 +10,16 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 /// <summary>Construction-owned face identity used by feature planners; never recovered from final geometry.</summary>
 public sealed record PrismaticSectionStackFacePlanMapping(
     FaceId FaceId, string Kind, string SourceStableId, string ConstructionStableId,
-    double? SlabFrom, double? SlabTo, IReadOnlyList<string> Provenance);
+    double? SlabFrom, double? SlabTo, IReadOnlyList<string> Provenance)
+{
+    public ComposeFaceOrigin? ComposeOrigin { get; init; }
+    internal PrismaticSectionRegion? UpwardRegion { get; init; }
+}
+
+public enum ComposeFaceRole { Side, Bore, Tip, Floor, Ceiling, Cap, HoleWall }
+
+// Owner and role identify a face group across edits. Face IDs identify its pieces in this materialization.
+public sealed record ComposeFaceOrigin(string Operation, ComposeFaceRole Role, IReadOnlyList<string>? TrimmedBy = null);
 
 /// <summary>
 /// Immutable-by-convention entity plan for a normalized section stack.  The
@@ -229,7 +238,8 @@ public static class PrismaticSectionStackEmitter
         var frame = resolvedFrame!;
         var builder = new TopologyBuilder(); var points = new Dictionary<VertexId, Point3D>(); var curves = new Dictionary<EdgeId, CurveGeometry>(); var profileCurves = new Dictionary<EdgeId, LineArcProfileCurve2D>();
         var vertices = new Dictionary<((long X, long Y) Planar, double Station), VertexId>(); var edges = new Dictionary<string, EdgeId>();
-        var sideFaces = new List<(LoopId Loop, SurfaceGeometry Surface, bool SameSense, string Source, string Construction, double From, double To)>(); var capFaces = new List<(FaceId Face, double Z, bool Up)>();
+        var sideFaces = new List<(LoopId Loop, SurfaceGeometry Surface, bool SameSense, string Source, string Construction, double From, double To, ComposeBoundaryOrigin? Origin)>();
+        var capFaces = new List<(FaceId Face, double Z, bool Up, PrismaticSectionRegion Region)>();
         var capLoopRoles = new List<FaceBoundaryRoleBinding>();
         var countersinks = stack.Feature.CountersinkHoles ?? [];
         PrismaticCountersinkHoleFeature? CountersinkFor(string source) => countersinks.SingleOrDefault(h =>
@@ -303,7 +313,7 @@ public static class PrismaticSectionStackEmitter
                     var v0 = Transition(a[0], b[0], slab.From, slab.To); var v1 = Transition(a[1], b[1], slab.From, slab.To);
                     var loop = AddLoop(builder, [.. bottom, new(v1.Edge, v1.Reverse), .. top, new(v0.Edge, !v0.Reverse)]);
                     sideFaces.Add((loop, DraftedWall(lower, upper, slab.From, slab.To, lowerLoops[li].IsHole), !(lowerLoops[li].IsHole && lower is LineArcCircularArc2D), source,
-                        $"slab:{slab.From:R}..{slab.To:R}:{lowerSegments[si].Provenance.Derivation}", slab.From, slab.To));
+                        $"slab:{slab.From:R}..{slab.To:R}:{lowerSegments[si].Provenance.Derivation}", slab.From, slab.To, lowerSegments[si].Provenance.ComposeOrigin));
                 }
             }
         }
@@ -324,7 +334,7 @@ public static class PrismaticSectionStackEmitter
                     var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), new(v1.Edge, v1.Reverse), new(top.Edge, !top.Reverse), new(v0.Edge, !v0.Reverse)]);
                     // A trimmed arc on the outer contour can still be the wall of a cut.
                     var sameSense = curve is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == materialOnLeft;
-                    sideFaces.Add((loop, WallSurface(curve, slab.From, slab.To, item.IsHole, source), sameSense, source, $"slab:{slab.From:R}..{slab.To:R}:{segment.Provenance.Derivation}", slab.From, slab.To));
+                    sideFaces.Add((loop, WallSurface(curve, slab.From, slab.To, item.IsHole, source), sameSense, source, $"slab:{slab.From:R}..{slab.To:R}:{segment.Provenance.Derivation}", slab.From, slab.To, segment.Provenance.ComposeOrigin));
                 }
             }
         foreach (var interval in variableIntervals)
@@ -336,7 +346,7 @@ public static class PrismaticSectionStackEmitter
                 var bottom = Edge(l, interval.LowerStation); var top = Edge(u, interval.UpperStation); var end = Transition(l.End, u.End, interval.LowerStation, interval.UpperStation); var start = Transition(l.Start, u.Start, interval.LowerStation, interval.UpperStation);
                 var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), new(end.Edge, end.Reverse), new(top.Edge, !top.Reverse), new(start.Edge, !start.Reverse)]);
                 var origin = points[Vertex(l.Start, interval.LowerStation)]; var normal = (points[Vertex(l.End, interval.LowerStation)] - origin).Cross(points[Vertex(u.Start, interval.UpperStation)] - origin);
-                sideFaces.Add((loop, SurfaceGeometry.FromPlane(new PlaneSurface(origin, Direction3D.Create(normal), Direction3D.Create(points[Vertex(l.End, interval.LowerStation)] - origin))), true, SourceId(lower.Segments[i].Provenance.StableId), $"variable:{interval.StableId}:{i}", interval.LowerStation, interval.UpperStation));
+                sideFaces.Add((loop, SurfaceGeometry.FromPlane(new PlaneSurface(origin, Direction3D.Create(normal), Direction3D.Create(points[Vertex(l.End, interval.LowerStation)] - origin))), true, SourceId(lower.Segments[i].Provenance.StableId), $"variable:{interval.StableId}:{i}", interval.LowerStation, interval.UpperStation, lower.Segments[i].Provenance.ComposeOrigin));
             }
             foreach (var inner in interval.InnerLoops)
                 foreach (var segment in inner.LowerLoop.Loops[0].Segments)
@@ -349,14 +359,14 @@ public static class PrismaticSectionStackEmitter
                     var v0 = CountersinkFor(source) is null ? Vertical(lowerEnds[0], interval.LowerStation, interval.UpperStation) : Transition(lowerEnds[0], upperEnds[0], interval.LowerStation, interval.UpperStation);
                     var v1 = CountersinkFor(source) is null ? Vertical(lowerEnds[1], interval.LowerStation, interval.UpperStation) : Transition(lowerEnds[1], upperEnds[1], interval.LowerStation, interval.UpperStation);
                     var loop = AddLoop(builder, [new(bottom.Edge, !bottom.Reverse), new(v0.Edge, v0.Reverse), new(top.Edge, top.Reverse), new(v1.Edge, !v1.Reverse)]);
-                    sideFaces.Add((loop, WallSurface(curve, interval.LowerStation, interval.UpperStation, true, source), false, source, $"variable:{interval.StableId}:inner:{inner.FeatureId}", interval.LowerStation, interval.UpperStation));
+                    sideFaces.Add((loop, WallSurface(curve, interval.LowerStation, interval.UpperStation, true, source), false, source, $"variable:{interval.StableId}:inner:{inner.FeatureId}", interval.LowerStation, interval.UpperStation, segment.Provenance.ComposeOrigin));
                 }
         }
         foreach (var transition in stack.Transitions)
         {
             var levelPoints = LevelPoints(transition.Level);
-            foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, true));
-            foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, false));
+            foreach (var region in transition.UpwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, true, region));
+            foreach (var region in transition.DownwardRegions) capFaces.Add((AddCap(builder, region, transition.Level, Edge, levelPoints, AtStation, capLoopRoles, planarTolerance), transition.Level, false, region));
         }
         var faces = new List<FaceId>();
         foreach (var cap in capFaces) faces.Add(cap.Face);
@@ -573,14 +583,25 @@ public static class PrismaticSectionStackEmitter
         if (stack.Feature.AllSlotProfiles.Any()) provenance.Insert(0, "SemanticSlotComposeLowering");
         var correspondence = new SemanticTopologyCorrespondence(stack.Feature.Name, descendants.DistinctBy(x => x.StableId).ToArray(), provenance);
         var faceMappings = new List<PrismaticSectionStackFacePlanMapping>();
+        var operations = stack.Feature.Operations.ToDictionary(o => o.Name, StringComparer.Ordinal);
+        var baseOperations = operations.Values.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray();
         foreach (var cap in capFaces)
             faceMappings.Add(new(cap.Face, "TransitionCap", $"transition:{cap.Z:R}", $"transition:{cap.Z:R}", null, null,
-                ["PrismaticSectionTransition", cap.Up ? "UpwardRegion" : "DownwardRegion"]));
+                ["PrismaticSectionTransition", cap.Up ? "UpwardRegion" : "DownwardRegion"])
+            {
+                ComposeOrigin = ComposeCapOrigin(cap.Region, cap.Z, cap.Up, operations, baseOperations),
+                UpwardRegion = cap.Up ? cap.Region : null,
+            });
         for (var i = 0; i < sideFaces.Count; i++)
         {
             var side = sideFaces[i]; var face = faces[capFaces.Count + i];
             faceMappings.Add(new(face, "PrismaticSide", side.Source, side.Construction, side.From, side.To,
-                ["PrismaticSectionStackConstruction", "ProfileArrangement2D", side.Source, side.Construction]));
+                ["PrismaticSectionStackConstruction", "ProfileArrangement2D", side.Source, side.Construction])
+            {
+                ComposeOrigin = side.Origin is { } origin ? new(origin.Operation,
+                    !origin.IsOuter && operations.GetValueOrDefault(origin.Operation)?.SemanticFeatureKind == "Standoff"
+                        ? ComposeFaceRole.Bore : ComposeFaceRole.Side) : null,
+            });
         }
         var topologyPlan = new PrismaticSectionStackTopologyPlan($"compose-plan:{stack.Feature.Name}", builder.Model, geometry, bindings,
             points.ToDictionary(x => x.Key, x => frame.ToWorld((x.Value.X, x.Value.Y), x.Value.Z)), faceMappings, correspondence, provenance);
@@ -589,6 +610,42 @@ public static class PrismaticSectionStackEmitter
         d.Add("compose-plan-first-materialization-boundary");
         return new(plan, d.Distinct().ToArray(), correspondence);
     }
+    private static ComposeFaceOrigin? ComposeCapOrigin(PrismaticSectionRegion region, double level, bool up,
+        IReadOnlyDictionary<string, PrismaticProfileOperation> operations, IReadOnlyList<PrismaticProfileOperation> bases)
+    {
+        static IEnumerable<string> Owners(ResolvedProfile2D profile) => profile.Loops.SelectMany(l => l.Segments)
+            .Select(s => s.Provenance.ComposeOrigin?.Operation).OfType<string>();
+        var outsideSources = Owners(region.Outer).Distinct(StringComparer.Ordinal).ToArray();
+        var boundary = outsideSources.Concat(region.Holes.SelectMany(Owners)).Distinct(StringComparer.Ordinal)
+            .Select(operations.GetValueOrDefault).OfType<PrismaticProfileOperation>().ToArray();
+        var inside = boundary.Where(HollowInterior.IsInterior).ToArray();
+        bool At(double station) => Math.Abs(level - station) <= Tol;
+
+        // A tip comes from the material operation ending at this transition, in the direction it grows.
+        // A shared cap can still have a single different owner, or be ambiguous; never choose from multiple tips.
+        var tips = inside.Where(o => outsideSources.Contains(o.Name, StringComparer.Ordinal)
+            && (up ? o.DraftNarrowsUpward != false && At(o.To) : o.DraftNarrowsUpward == false && At(o.From))).ToArray();
+        bool MaterialEndsHere(PrismaticProfileOperation o) =>
+            At(up == (o.Intent == PrismaticProfileIntent.Remove) ? o.From : o.To);
+        if (tips is [var tip] && !boundary.Any(o => !HollowInterior.IsInterior(o) && MaterialEndsHere(o)))
+            return new(tip.Name, ComposeFaceRole.Tip,
+                inside.Where(o => o.Name != tip.Name).Select(o => o.Name).Order(StringComparer.Ordinal).ToArray());
+
+        // Opening a cavity exposes the base's floor (or ceiling). Interior operations at their roots
+        // cut holes in it or split it, including enclosed patches bounded only by those operations.
+        bool AtInteriorRoot(PrismaticProfileOperation op) => up ? op.DraftNarrowsUpward != false && At(op.From)
+            : op.DraftNarrowsUpward == false && At(op.To);
+        if (bases is [var stock] && operations.Values.Any(o => o.SemanticFeatureKind == "Hollow"
+                && (up ? At(o.From) && level > stock.From + Tol : At(o.To) && level < stock.To - Tol))
+            && (boundary.Any(o => o.SemanticFeatureKind == "Hollow" && (up ? At(o.From) : At(o.To)))
+                || inside.Length > 0 && boundary.All(o => HollowInterior.IsInterior(o) && AtInteriorRoot(o))))
+            return new(stock.Name, up ? ComposeFaceRole.Floor : ComposeFaceRole.Ceiling,
+                inside.Where(AtInteriorRoot).Select(o => o.Name).Order(StringComparer.Ordinal).ToArray());
+
+        return outsideSources is [var owner] && operations.GetValueOrDefault(owner) is { } operation && !HollowInterior.IsInterior(operation)
+            ? new(owner, ComposeFaceRole.Cap) : null;
+    }
+
     private static FaceId AddCap(TopologyBuilder builder, PrismaticSectionRegion region, double z, Func<LineArcProfileCurve2D, double, (EdgeId Edge, bool Reverse)> edge, IReadOnlyList<(double X, double Y)> splitPoints,
         Func<LineArcProfileCurve2D, double, string, LineArcProfileCurve2D> atStation, List<FaceBoundaryRoleBinding> roles, double tolerance)
     {

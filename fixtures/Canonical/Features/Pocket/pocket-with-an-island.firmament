@@ -1,0 +1,35 @@
+Model PocketWithIsland {
+    units: mm
+
+    Plane MidX { origin: [80mm, 55mm, 0mm]; normal: [1, 0, 0]; up: [0, 0, 1] }
+    Plane MidY { origin: [80mm, 55mm, 0mm]; normal: [0, 1, 0]; up: [0, 0, 1] }
+
+    Concept Struct Layout on XY {
+        RoundedRect2 Rim { center: [80mm, 55mm]; size: [120mm, 70mm]; radius: 12mm }
+        Circle2 Island { center: [60mm, 55mm]; radius: 15mm }
+    }
+
+    Profile Stock = Rect2 { center: [80mm, 55mm]; size: [160mm, 110mm] }
+    Profile IslandPocket using Layout {
+        Loop Outer { Rim |> TraceLoop }
+        Loop Inner { Island |> TraceLoop }
+    }
+    Profile IslandBore = Circle2 { center: [60mm, 55mm]; radius: 9mm }
+
+    Compose Plate {
+        Base Blank { profile: Stock; from: -20mm; to: 0mm }
+        Pocket Recess { on: Top; profile: IslandPocket; depth: 12mm }
+        Pocket Bore { on: Top; profile: IslandBore; depth: 6mm }
+
+        Hole<Shaft> Southwest {
+            on: Top
+            center: Point2(8mm, 8mm)
+            diameter: 8mm
+            end: Blind 10mm
+            termination: DrillPoint { pointAngle: 90deg }
+        }
+        Mirrored Feature Southeast from Southwest { across: MidX }
+        Mirrored Feature Northwest from Southwest { across: MidY }
+        Mirrored Feature Northeast from Southeast { across: MidY }
+    }
+}

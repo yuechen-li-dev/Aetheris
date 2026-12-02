@@ -353,12 +353,8 @@ public static class BrepWireframeSvgRenderer
     private static Point3D EvaluateLinearExtrusion(LinearExtrusionSurface surface, double u, double v) =>
         EvaluateCurve(surface.Directrix, u) + surface.ExtrusionVector * v;
 
-    private static Point3D EvaluateRevolution(SurfaceOfRevolutionSurface surface, double u, double v)
-    {
-        var point = EvaluateCurve(surface.Directrix, u); var axis = surface.AxisDirection.ToVector();
-        var offset = point - surface.AxisOrigin; var axial = axis * offset.Dot(axis); var radial = offset - axial;
-        return surface.AxisOrigin + axial + radial * System.Math.Cos(v) + axis.Cross(radial) * System.Math.Sin(v);
-    }
+    private static Point3D EvaluateRevolution(SurfaceOfRevolutionSurface surface, double u, double v) =>
+        surface.AxisOrigin + surface.Rotate(EvaluateCurve(surface.Directrix, u) - surface.AxisOrigin, v);
 
     private static IEnumerable<Point3D> SampleCurve(CurveGeometry curve, ParameterInterval interval, int samples)
     {

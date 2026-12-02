@@ -633,14 +633,17 @@ public static partial class FirmamentBuildAndExport
             }
             var step = Step242Exporter.ExportBodyWithFaceEntities(completedBody, semanticPmi, out var faceEntities);
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+            var faceOrigins = emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
+                .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
+            var sidesByOperation = (faceOrigins ?? []).Where(p => p.Value.Role == ComposeFaceRole.Side)
+                .ToLookup(p => p.Value.Operation, p => p.Key, StringComparer.Ordinal);
             return KernelResult<FirmamentStepExportResult>.Success(Complete(step.Value) with
             {
                 RuntimeStepPmi = semanticPmi,
                 RuntimeStepFaceEntities = faceEntities,
+                RuntimeComposeFaceOrigins = faceOrigins,
                 RuntimeComposeBaseSides = stack.Feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base)
-                    .ToDictionary(o => o.Name,
-                        o => (IReadOnlyList<FaceId>)Walls(completedBody, named, o.ProfileReference).Select(id => new FaceId(id)).ToArray(),
-                        StringComparer.Ordinal),
+                    .ToDictionary(o => o.Name, o => (IReadOnlyList<FaceId>)sidesByOperation[o.Name].ToArray(), StringComparer.Ordinal),
             });
         }
         if (v2Parse.BoundProfile is not null || (!v2Parse.OwnsUnifiedAdmission && ProfileAuthoringParser.IsProfileSource(materializerSource)))

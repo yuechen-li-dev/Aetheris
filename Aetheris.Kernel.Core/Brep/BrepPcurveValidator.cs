@@ -233,6 +233,9 @@ public static class BrepPcurveValidator
         // ISO 10303-42: the directrix at u, moved v times the extrusion vector.
         SurfaceGeometryKind.LinearExtrusion => Evaluate(surface.LinearExtrusion!.Value.Directrix, uv.U) is { } onDirectrix
             ? onDirectrix + surface.LinearExtrusion!.Value.ExtrusionVector * uv.V : null,
+        SurfaceGeometryKind.SurfaceOfRevolution when surface.SurfaceOfRevolution is { } revolution =>
+            Evaluate(revolution.Directrix, uv.U) is { } profile
+                ? revolution.AxisOrigin + revolution.Rotate(profile - revolution.AxisOrigin, uv.V) : null,
         _ => null
     };
 

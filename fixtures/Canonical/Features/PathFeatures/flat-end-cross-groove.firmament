@@ -1,0 +1,59 @@
+Model FlatEndCrossGroove {
+    units: mm
+
+    Static armWidth: Length = 30mm
+    Static armHalf: Length = armWidth / 2
+    Static verticalLength: Length = 70mm
+
+    Concept Struct Layout on XY {
+        Rect2 Vertical { center: [0mm, 0mm]; size: [armWidth, verticalLength] }
+        Rect2 Horizontal { center: [0mm, 0mm]; size: [80mm, armWidth] }
+        Point2 Start { position: [0mm, -verticalLength / 2] }
+        Point2 Southeast { position: [armHalf, -armHalf] }
+        Point2 Northeast { position: [armHalf, armHalf] }
+        Point2 Northwest { position: [-armHalf, armHalf] }
+        Point2 Southwest { position: [-armHalf, -armHalf] }
+    }
+
+    Profile Centerline using Layout {
+        Loop Outer {
+            Vertical.Bottom from Start as Lead
+            |> Round(6mm)
+            |> Vertical.Right to Southeast as LowerRight
+            |> Round(6mm)
+            |> Horizontal.Bottom from Southeast as EastLower
+            |> Round(6mm)
+            |> Horizontal.Right as East
+            |> Round(6mm)
+            |> Horizontal.Top to Northeast as EastUpper
+            |> Round(6mm)
+            |> Vertical.Right from Northeast as UpperRight
+            |> Round(6mm)
+            |> Vertical.Top as North
+            |> Round(6mm)
+            |> Vertical.Left to Northwest as UpperLeft
+            |> Round(6mm)
+            |> Horizontal.Top from Northwest as WestUpper
+            |> Round(6mm)
+            |> Horizontal.Left as West
+            |> Round(6mm)
+            |> Horizontal.Bottom to Southwest as WestLower
+            |> Round(6mm)
+            |> Vertical.Left from Southwest as LowerLeft
+            |> Round(6mm)
+            |> Vertical.Bottom to Start as Return
+            |> Close
+        }
+    }
+
+    Box Plate { size: [120mm, 90mm, 15mm] }
+    Modify Plate {
+        // Each shallower lap is contained in this final rectangular channel.
+        Groove<Rectangular> Cross {
+            on: Top
+            path: Centerline.Outer
+            width: 6mm
+            depth: 9mm
+        }
+    }
+}

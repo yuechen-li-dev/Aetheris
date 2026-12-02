@@ -21,10 +21,14 @@ internal static class MoldFlow
     private const int CellBudget = 600_000;
     private const double MeldAngleDegrees = 45;
 
-    public static MoldFlowEvidence? Fill(MoldMeshRays mesh, Point3D min, Point3D max, double thinnest,
-        IReadOnlyList<(string Name, Point3D At)> gates, Func<int, double> wallOf, IReadOnlySet<int> cosmetic)
+    internal sealed record Grid(Point3D Origin, Point3D Minimum, double Step, int Nx, int Ny, int Nz, bool[] Inside, double[] Wall, int Cells)
     {
-        if (gates.Count == 0) return null;
+        public int Index(int i, int j, int k) => (k * Ny + j) * Nx + i;
+        public Point3D Centre(int c) => Origin + new Vector3D((c % Nx + 0.5) * Step, (c / Nx % Ny + 0.5) * Step, (c / (Nx * Ny) + 0.5) * Step);
+    }
+
+    public static Grid Sample(MoldMeshRays mesh, Point3D min, Point3D max, double thinnest, Func<int, double> wallOf)
+    {
         var extent = max - min;
         var h = double.Max(thinnest / 3, double.Cbrt(extent.X * extent.Y * extent.Z / CellBudget));
         h = double.Max(h, 1e-3);
@@ -56,12 +60,23 @@ internal static class MoldFlow
                 }
             }
         var cells = inside.Count(b => b);
-        if (cells == 0) return null;
 
         // The wall at each cell: the wall measured behind the face nearest it.
         var wall = new double[count];
         for (var c = 0; c < count; c++)
             if (inside[c]) wall[c] = double.Max(wallOf(mesh.Locate(Centre(c))?.Face ?? -1), h);
+
+        return new(origin, min, h, nx, ny, nz, inside, wall, cells);
+    }
+
+    public static MoldFlowEvidence? Fill(MoldMeshRays mesh, Grid grid,
+        IReadOnlyList<(string Name, Point3D At)> gates, IReadOnlySet<int> cosmetic)
+    {
+        if (gates.Count == 0 || grid.Cells == 0) return null;
+        var (origin, min, h, nx, ny, nz, inside, wall, cells) = grid;
+        var count = inside.Length;
+        int Index(int i, int j, int k) => grid.Index(i, j, k);
+        Point3D Centre(int c) => grid.Centre(c);
 
         // Shortest-path fill over the 26 neighbours from every gate at once.
         var ratio = new double[count]; Array.Fill(ratio, double.PositiveInfinity);
@@ -108,11 +123,13 @@ internal static class MoldFlow
             }
         }
 
+        var cellsByGate = new int[gates.Count];
         var filled = 0; var worst = -1; var longest = -1;
         for (var c = 0; c < count; c++)
         {
             if (!inside[c] || double.IsPositiveInfinity(ratio[c])) continue;
             filled++;
+            cellsByGate[label[c]]++;
             if (worst < 0 || ratio[c] > ratio[worst]) worst = c;
             if (longest < 0 || length[c] > length[longest]) longest = c;
         }
@@ -212,6 +229,6 @@ internal static class MoldFlow
         var last = Centre(longest);
         return new($"Shortest-path fill over {cells} voxel cells of {h:0.###} mm inside the part (26 neighbours), each step over the wall measured behind the nearest face; knit lines where neighbouring cells are reached from different gates, or by paths round opposite sides of an obstacle. Sampled: a cell is a third of the thinnest wall or coarser.",
             h, cells, ratio[worst], length[longest], last, mesh.Locate(last)?.Face, 1 - (double)filled / cells,
-            lines.OrderByDescending(l => l.Length).ToArray());
+            lines.OrderByDescending(l => l.Length).ToArray()) { CellsByGate = cellsByGate };
     }
 }

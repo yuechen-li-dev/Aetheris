@@ -17,4 +17,13 @@ public readonly record struct SurfaceOfRevolutionSurface
     public Point3D AxisOrigin { get; }
 
     public Direction3D AxisDirection { get; }
+
+    internal Vector3D Rotate(Vector3D vector, double angle)
+    {
+        var axis = AxisDirection.ToVector();
+        var axial = axis * vector.Dot(axis);
+        var radial = vector - axial;
+        var (sin, cos) = double.SinCos(angle);
+        return axial + radial * cos + axis.Cross(radial) * sin;
+    }
 }

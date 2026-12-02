@@ -983,6 +983,7 @@ public static class CliRunner
         string? reportPath = null, cavityPath = null, corePath = null;
         var slidePaths = new Dictionary<string, string>(StringComparer.Ordinal);
         var autoRibPaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var suggestionPaths = new Dictionary<string, string>(StringComparer.Ordinal);
         if (output is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
@@ -997,6 +998,14 @@ public static class CliRunner
                     File.WriteAllText(path, spliced);
                     autoRibPaths[autoRib.Name] = path;
                 }
+            foreach (var suggestion in compile.Report?.Suggestions ?? [])
+            {
+                var name = suggestion.Kind.ToString().ToLowerInvariant();
+                if (suggestion.Sidecar is not { } declarations) continue;
+                var path = Path.ChangeExtension(output, $".suggest-{name}.firmament");
+                File.WriteAllText(path, declarations);
+                suggestionPaths[name] = path;
+            }
             if (compile.CavityStep is not null && compile.CoreStep is not null)
             {
                 cavityPath = Path.ChangeExtension(output, ".cavity.step"); corePath = Path.ChangeExtension(output, ".core.step");
@@ -1009,7 +1018,7 @@ public static class CliRunner
             }
         }
         if (json)
-            stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = compile.IsSuccess, input = Path.GetFullPath(sourcePath), output, report = reportPath, cavity = cavityPath, core = corePath, slides = slidePaths, autoRibs = autoRibPaths, domain = "Mold",
+            stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = compile.IsSuccess, input = Path.GetFullPath(sourcePath), output, report = reportPath, cavity = cavityPath, core = corePath, slides = slidePaths, autoRibs = autoRibPaths, suggestions = suggestionPaths, domain = "Mold",
                 mold = compile.Intent?.MoldName, part = compile.Intent?.PartName, stage = compile.Intent?.Stage.ToString(), summary = compile.Report?.Summary, diagnostics = compile.Diagnostics }, JsonOptions));
         else
         {
@@ -1028,6 +1037,11 @@ public static class CliRunner
             if (cavityPath is not null) { stdout.WriteLine($"Cavity: {cavityPath}"); stdout.WriteLine($"Core: {corePath}"); }
             foreach (var (name, path) in slidePaths) stdout.WriteLine($"Slide {name}: {path}");
             foreach (var (name, path) in autoRibPaths) stdout.WriteLine($"AutoRib {name}: {path}");
+            foreach (var suggestion in compile.Report?.Suggestions ?? [])
+            {
+                var path = suggestionPaths.GetValueOrDefault(suggestion.Kind.ToString().ToLowerInvariant());
+                stdout.WriteLine($"Suggestion {suggestion.Kind}: {suggestion.Status}" + (path is null ? " (see report for reasons)" : $" ({path})"));
+            }
             foreach (var d in compile.Diagnostics) (d.Severity == PlasticDiagnosticSeverity.Error ? stderr : stdout).WriteLine($"{d.Severity.ToString().ToLowerInvariant()} {d.Code}: {d.Message}");
         }
         return compile.IsSuccess ? 0 : 1;

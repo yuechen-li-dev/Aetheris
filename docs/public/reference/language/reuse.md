@@ -240,9 +240,14 @@ Radial Pattern boltCircle { source: boltSeed; about: mainAxis; count: 6; angle: 
   end. A partial `angle` includes both ends: `i × angle/(count − 1)`.
 - Angles accept `deg`, `radians`, `quarter`, `half` and `full`.
 - Supported for planar holes with a `Point2` centre, about their support's
-  normal axis. Profiles, Boss, Pocket, whole Structs and assemblies are not
-  supported.
+  normal axis. An open Path in XY also supports a full turn about an axis
+  normal to XY, with two or more instances. Each copy must end where the next
+  begins, with matching tangents. The result is one ordered, closed Path, with
+  the seed's start and direction preserved. Use `pattern |> TraceLoop` inside a
+  Profile loop.
+  Profiles, Boss, Pocket, whole Structs and assemblies are not pattern sources.
 
 Complete examples: [mirrored hole](../../../../fixtures/Canonical/Symmetry/mirrored-hole.firmament),
 [mirror with override](../../../../fixtures/Canonical/Symmetry/mirrored-feature-with-override.firmament),
-[radial bolt circle](../../../../fixtures/Canonical/Symmetry/radial-bolt-circle.firmament).
+[radial bolt circle](../../../../fixtures/Canonical/Symmetry/radial-bolt-circle.firmament),
+[patterned flower guide](../../../../fixtures/Canonical/Features/PathFeatures/bull-nose-flower-groove.firmament).

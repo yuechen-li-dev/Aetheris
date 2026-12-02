@@ -42,7 +42,7 @@ internal sealed record SectionStackBlindDrillCavityPlan(
 
 /// <summary>
 /// Exact topology insertion for one proven blind cavity whose circular mouth is
-/// wholly inside one construction-provided planar host side face.  This is not
+/// wholly inside one construction-provided planar host face.  This is not
 /// a Boolean: the original face is replaced in the plan and the cylinder/cone
 /// walls are wired directly into the same shell.
 /// </summary>
@@ -73,7 +73,7 @@ internal static class SectionStackBlindDrillCavityPlanner
         if (d.Count != 0) { diagnostics = d; return null; }
 
         var mouthHostFaceId = input.MouthHostFaceIds[0];
-        var mapping = source!.FaceMappings.SingleOrDefault(x => x.FaceId == mouthHostFaceId && x.Kind is "PrismaticSide" or "HostFaceReplacement");
+        var mapping = source!.FaceMappings.SingleOrDefault(x => x.FaceId == mouthHostFaceId && x.Kind is "PrismaticSide" or "TransitionCap" or "HostFaceReplacement");
         if (mapping is null) d.Add("SectionStackBlindDrillMouthFaceProvenanceMissing");
         if (!source.Topology.TryGetFace(mouthHostFaceId, out var originalFace) || originalFace is null) d.Add("SectionStackBlindDrillMouthFaceMissing");
         SurfaceGeometry? originalSurface = null;
@@ -128,6 +128,12 @@ internal static class SectionStackBlindDrillCavityPlanner
         var shaftLoop = Loop((mouthArcA, false), (mouthArcB, false), (shaftSeam, false), (transitionArcB, true), (transitionArcA, true), (shaftSeam, true));
         var coneLoop = Loop((transitionArcA, false), (transitionArcB, false), (coneSeam, false), (coneSeam, true));
         var replacementFace = Face(originalFace!.LoopIds.Concat([mouthLoop]).ToArray(), originalSurface, originalBinding.Orientation.IsAlignedWithSurface);
+        if (mapping!.UpwardRegion is not null)
+        {
+            foreach (var role in source.Bindings.FaceBoundaryRoleBindings.Where(role => role.FaceId == mouthHostFaceId))
+                bindings.AddFaceBoundaryRoleBinding(role with { FaceId = replacementFace });
+            bindings.AddFaceBoundaryRoleBinding(new(replacementFace, mouthLoop, FaceBoundaryRole.Inner));
+        }
         var shaftFace = Face([shaftLoop], SurfaceGeometry.FromCylinder(new CylinderSurface(mouth, input.Placement.AxisZ, r, input.Placement.AxisX)), false);
         var coneFace = Face([coneLoop], SurfaceGeometry.FromCone(new ConeSurface(points[tip], Direction3D.Create(-axis), point!.PointAngleDegrees * Math.PI / 360d, input.Placement.AxisX)), false);
 
@@ -145,10 +151,13 @@ internal static class SectionStackBlindDrillCavityPlanner
             new($"plan:{input.Hole.FeatureId}:tip", "Vertex", SemanticTopologyRole.HoleTipVertex, input.Hole.FeatureId, Vertex: tip, ParentStableId: input.Hole.FeatureId)
         }).ToArray();
         var correspondence = new SemanticTopologyCorrespondence(source.Correspondence.BodyStableId, descendants, source.Correspondence.ProvenanceChain.Concat(["SectionStackBlindDrillCavityPlan", "ConstructionProvenanceMouthFace", "NoInternalCaps"]).ToArray());
-        var mappings = source.FaceMappings.Where(x => x.FaceId != mouthHostFaceId).Append(new PrismaticSectionStackFacePlanMapping(replacementFace, "HostFaceReplacement", mapping!.SourceStableId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, mapping.Provenance))
+        var mappings = source.FaceMappings.Where(x => x.FaceId != mouthHostFaceId).Append(mapping with { FaceId = replacementFace, Kind = "HostFaceReplacement" })
             .Append(new PrismaticSectionStackFacePlanMapping(shaftFace, "BlindDrillShaft", input.Hole.FeatureId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"]))
             .Append(new PrismaticSectionStackFacePlanMapping(coneFace, "BlindDrillPoint", input.Hole.FeatureId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"])) .ToArray();
-        var topologyPlan = new PrismaticSectionStackTopologyPlan($"{source.StableId}:blind:{input.Hole.FeatureId}", topology, geometry, bindings, points, mappings, correspondence, correspondence.ProvenanceChain);
+        var topologyPlan = new PrismaticSectionStackTopologyPlan($"{source.StableId}:blind:{input.Hole.FeatureId}", topology, geometry, bindings, points, mappings, correspondence, correspondence.ProvenanceChain)
+        {
+            FaceHoleCavities = source.FaceHoleCavities.Append(new(input.Hole.FeatureId, mouth, axis, shaft + tipLength, r, [shaftFace, coneFace])).ToArray()
+        };
         var replacement = new PrismaticSectionStackBrepPlan($"{input.HostPlan.Signature}:blind:{input.Hole.FeatureId}", points.Count, topology.Edges.Count(), topology.Faces.Count(), input.HostPlan.Policy, true, correspondence, topologyPlan);
         d.Add("SectionStackBlindDrillCavityPlanCreated"); d.Add("SectionStackBlindDrillNoInternalCaps"); diagnostics = d;
         return new($"section-stack-blind:{input.Hole.FeatureId}", input.HostPlan, replacement, [new(mouthHostFaceId, [replacementFace])], d);
@@ -310,7 +319,10 @@ internal static class SectionStackBlindDrillCavityPlanner
         var faceMappings = source.FaceMappings.Where(mapping => !faceIds.Contains(mapping.FaceId)).Concat(replacementFaces.Select((face, index) => new PrismaticSectionStackFacePlanMapping(face, "HostFaceReplacement", mappings[index]!.SourceStableId, mappings[index]!.ConstructionStableId, mappings[index]!.SlabFrom, mappings[index]!.SlabTo, mappings[index]!.Provenance.Concat(["MultiFaceCoplanarMouth"]).ToArray())))
             .Append(new PrismaticSectionStackFacePlanMapping(shaftFace, "BlindDrillShaft", input.Hole.FeatureId, mappings[0]!.ConstructionStableId, mappings[0]!.SlabFrom, mappings[1]!.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"]))
             .Append(new PrismaticSectionStackFacePlanMapping(coneFace, "BlindDrillPoint", input.Hole.FeatureId, mappings[0]!.ConstructionStableId, mappings[0]!.SlabFrom, mappings[1]!.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"])) .ToArray();
-        var topologyPlan = new PrismaticSectionStackTopologyPlan($"{source.StableId}:blind:{input.Hole.FeatureId}:seam", topology, geometry, resultBindings, points, faceMappings, correspondence, provenance);
+        var topologyPlan = new PrismaticSectionStackTopologyPlan($"{source.StableId}:blind:{input.Hole.FeatureId}:seam", topology, geometry, resultBindings, points, faceMappings, correspondence, provenance)
+        {
+            FaceHoleCavities = source.FaceHoleCavities.Append(new(input.Hole.FeatureId, mouth, axis, shaft + tipLength, input.Hole.Shaft.Radius, [shaftFace, coneFace])).ToArray()
+        };
         var replacement = new PrismaticSectionStackBrepPlan($"{input.HostPlan.Signature}:blind:{input.Hole.FeatureId}:seam", points.Count, topology.Edges.Count(), topology.Faces.Count(), input.HostPlan.Policy, true, correspondence, topologyPlan);
         d.AddRange(["SectionStackMouthSeamAdmitted", "SectionStackMouthTwoIntersections", "SectionStackMouthOwnershipMultiFaceCoplanar", "SectionStackMouthSeamRemovedThroughOpening", "SectionStackBlindDrillNoInternalCaps"]);
         diagnostics = d;
@@ -321,7 +333,15 @@ internal static class SectionStackBlindDrillCavityPlanner
     { var excluded = excludedFaces.ToHashSet(); var copy = new TopologyModel(); foreach (var x in source.Vertices) copy.AddVertex(x); foreach (var x in source.Edges) copy.AddEdge(x); foreach (var x in source.Coedges) copy.AddCoedge(x); foreach (var x in source.Loops) copy.AddLoop(x); foreach (var x in source.Faces.Where(x => !excluded.Contains(x.Id))) copy.AddFace(x); return copy; }
     private static BrepGeometryStore CopyGeometry(BrepGeometryStore source) { var copy = new BrepGeometryStore(); foreach (var x in source.Curves) copy.AddCurve(x.Key, x.Value); foreach (var x in source.Surfaces) copy.AddSurface(x.Key, x.Value); return copy; }
     // Bindings of replaced faces are dropped with the faces; a binding to a missing face fails STEP preflight.
-    private static BrepBindingModel CopyBindings(BrepBindingModel source, params FaceId[] excludedFaces) { var excluded = excludedFaces.ToHashSet(); var copy = new BrepBindingModel(); foreach (var x in source.EdgeBindings) copy.AddEdgeBinding(x); foreach (var x in source.FaceBindings.Where(x => !excluded.Contains(x.FaceId))) copy.AddFaceBinding(x); return copy; }
+    private static BrepBindingModel CopyBindings(BrepBindingModel source, params FaceId[] excludedFaces)
+    {
+        var excluded = excludedFaces.ToHashSet();
+        var copy = new BrepBindingModel();
+        foreach (var binding in source.EdgeBindings) copy.AddEdgeBinding(binding);
+        foreach (var binding in source.FaceBindings.Where(binding => !excluded.Contains(binding.FaceId))) copy.AddFaceBinding(binding);
+        foreach (var binding in source.FaceBoundaryRoleBindings.Where(binding => !excluded.Contains(binding.FaceId))) copy.AddFaceBoundaryRoleBinding(binding);
+        return copy;
+    }
 }
 
 /// <summary>
@@ -381,7 +401,10 @@ public static class SectionStackBlindDrillComposeBridge
                 declaration.StableId, nameof(AirConstructionPlaneHolePlacement), AirSelectionClass.None, AirRuleKind.None,
                 "FullRadiusThroughTotalDepth", true, ["construction-plane:" + declaration.ConstructionPlaneId, "source-concept-plane:" + declaration.SourceConceptPlaneId]),
             new AirHoleTermination.DrillPoint(declaration.PointAngleDegrees));
-        var corridor = TransverseBlindDrillToolCorridor.Prove(feature, stack, placement);
+        ConstructionPlane? topEntryFrame = null;
+        if (declaration.IsTopEntry && !stack.Feature.Placement.TryResolveConstructionPlane(out topEntryFrame, out var frameDiagnostic))
+        { d.Add(frameDiagnostic!); return null; }
+        var corridor = TransverseBlindDrillToolCorridor.Prove(feature, stack, placement, topEntryFrame);
         evidence = corridor;
         if (corridor.Classification != BlindDrillToolCorridorClassification.CorridorProven)
         { d.AddRange(corridor.Diagnostics); d.Add("SectionStackBlindDrillClearanceContractRejected"); return null; }
@@ -395,7 +418,9 @@ public static class SectionStackBlindDrillComposeBridge
             { d.Add($"SectionStackBlindDrillToolEnvelopesIntersect:{other.FeatureId}:{feature.FeatureId}"); return null; }
         }
 
-        var faces = FindMouthFaces(hostPlan.TopologyPlan!, placement, feature.Shaft.Radius, d);
+        var faces = topEntryFrame is null
+            ? FindMouthFaces(hostPlan.TopologyPlan!, placement, feature.Shaft.Radius, d)
+            : FindTopMouthFace(hostPlan.TopologyPlan!, topEntryFrame, mouth, feature.Shaft.Radius, d);
         if (faces is null) return null;
         var cavity = SectionStackBlindDrillCavityPlanner.TryPlan(new(stack, hostPlan, feature, placement, corridor, faces), out var cavityDiagnostics);
         d.AddRange(cavityDiagnostics);
@@ -414,6 +439,21 @@ public static class SectionStackBlindDrillComposeBridge
         var t = c < 1e-12 ? 0 : Math.Clamp((b * s + e) / c, 0, 1);
         s = a < 1e-12 ? 0 : Math.Clamp((b * t - dd) / a, 0, 1);
         return ((p0 + u * s) - (q0 + v * t)).Length;
+    }
+
+    private static IReadOnlyList<FaceId>? FindTopMouthFace(PrismaticSectionStackTopologyPlan plan, ConstructionPlane frame,
+        Point3D mouth, double radius, List<string> diagnostics)
+    {
+        var local = frame.ToLocal(mouth);
+        var candidates = plan.FaceMappings.Where(mapping => mapping.UpwardRegion is { } region
+            && plan.Bindings.TryGetFaceBinding(mapping.FaceId, out var binding)
+            && plan.Geometry.GetSurface(binding.SurfaceGeometryId).Plane is { } plane
+            && Math.Abs(frame.ToLocal(plane.Origin).Z - local.Z) <= Tol
+            && PrismaticSectionStackHoleTraversal.CheckDisk(region, (local.X, local.Y), radius, local.Z, local.Z)
+                .Classification == SectionStackFootprintClassification.InsideMaterial).ToArray();
+        if (candidates.Length == 1) return [candidates[0].FaceId];
+        diagnostics.Add("SectionStackTopBlindDrillMouthRequiresOneEnclosingCap");
+        return null;
     }
 
     private enum DiskContainment { Inside, Crossing, Outside }

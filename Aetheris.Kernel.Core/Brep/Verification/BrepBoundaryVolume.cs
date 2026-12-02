@@ -110,7 +110,13 @@ public static class BrepBoundaryVolume
                 if (!body.Bindings.TryGetPcurveBinding(coedgeId, out var pcurve) || pcurve.FaceId != faceId)
                 { reason = $"coedge {coedgeId.Value} has no pcurve on face {faceId.Value}"; return false; }
                 // The coedge runs against its curve when its use of the edge and the edge's own sense disagree.
-                pieces.Add(new Piece(pcurve.Pcurve, interval, pcurve.SameSense, coedge.IsReversed ^ !edge.OrientedEdgeSense));
+                var vertices = body.Topology.GetEdge(coedge.EdgeId);
+                pieces.Add(new Piece(pcurve.Pcurve, interval, pcurve.SameSense, coedge.IsReversed ^ !edge.OrientedEdgeSense)
+                {
+                    StartVertex = coedge.IsReversed ? vertices.EndVertexId : vertices.StartVertexId,
+                    EndVertex = coedge.IsReversed ? vertices.StartVertexId : vertices.EndVertexId,
+                    Qualification = pcurve.Qualification,
+                });
             }
             if (pieces.Count > 0) loops.Add(pieces);
         }
@@ -130,6 +136,7 @@ public static class BrepBoundaryVolume
         for (var l = 0; l < loops.Count; l++)
         {
             var unwrapped = new List<Piece>();
+            Piece? previous = null;
             SurfaceParameterPoint? previousEnd = null;
             foreach (var piece in loops[l])
             {
@@ -141,12 +148,12 @@ public static class BrepBoundaryVolume
                     var shifted = piece.Uv(piece.From);
                     if (!Joins(end, shifted))
                     {
-                        if (!field.SamePolePoint(end, shifted))
+                        if (!TryJoin(body, surface, field, previous!, piece, end, shifted, unwrapped))
                         { reason = $"loop does not join in (u, v) between pieces ({end.U:G6},{end.V:G6}) → ({shifted.U:G6},{shifted.V:G6})"; return false; }
-                        unwrapped.Add(Piece.Straight(end, shifted));
                     }
                 }
                 unwrapped.Add(piece);
+                previous = piece;
                 previousEnd = piece.Uv(piece.To);
             }
             var first = unwrapped[0].Uv(unwrapped[0].From);
@@ -154,11 +161,8 @@ public static class BrepBoundaryVolume
             var wu = field.PeriodU > 0 ? Nearest(last.U - first.U, field.PeriodU) : 0d;
             var wv = field.PeriodV > 0 ? Nearest(last.V - first.V, field.PeriodV) : 0d;
             var closing = new SurfaceParameterPoint(first.U + wu, first.V + wv);
-            if (!Joins(last, closing))
-            {
-                if (!field.SamePolePoint(last, closing)) { reason = "loop does not close in (u, v)"; return false; }
-                unwrapped.Add(Piece.Straight(last, closing));
-            }
+            if (!Joins(last, closing) && !TryJoin(body, surface, field, previous!, unwrapped[0], last, closing, unwrapped))
+            { reason = "loop does not close in (u, v)"; return false; }
             if (wu != 0 && wv != 0) { reason = "loop winds round both directions"; return false; }
             windings.Add((wu, wv));
             loops[l] = unwrapped;
@@ -240,6 +244,86 @@ public static class BrepBoundaryVolume
     private static bool Joins(SurfaceParameterPoint a, SurfaceParameterPoint b)
         => double.Abs(a.U - b.U) <= 1e-6 * double.Max(1d, double.Abs(a.U)) && double.Abs(a.V - b.V) <= 1e-6 * double.Max(1d, double.Abs(a.V));
 
+    private static bool TryJoin(BrepBody body, SurfaceGeometry surface, FaceSurface field, Piece from, Piece to,
+        SurfaceParameterPoint a, SurfaceParameterPoint b, List<Piece> loop)
+    {
+        if (field.SamePolePoint(a, b))
+        {
+            loop.Add(Piece.Straight(a, b));
+            return true;
+        }
+
+        if (from.EndVertex != to.StartVertex || !body.TryGetVertexPoint(from.EndVertex, out var vertex))
+            return false;
+
+        if (surface.BSplineSurfaceWithKnots is { } spline && TryCollapsedBoundary(spline, vertex, a, b, out var boundary))
+        {
+            var aOnBoundary = boundary.U ? a with { U = boundary.Value } : a with { V = boundary.Value };
+            var bOnBoundary = boundary.U ? b with { U = boundary.Value } : b with { V = boundary.Value };
+            if (a != aOnBoundary) loop.Add(Piece.Straight(a, aOnBoundary));
+            loop.Add(Piece.Straight(aOnBoundary, bOnBoundary));
+            if (b != bOnBoundary) loop.Add(Piece.Straight(bOnBoundary, b));
+            return true;
+        }
+
+        if (from.Qualification is not { } first || to.Qualification is not { } second) return false;
+
+        // This connector is only for nanometre-scale rounding at a common vertex. For these
+        // supports the lifted length of the straight UV segment is known in model units.
+        var du = a.U - b.U;
+        var dv = a.V - b.V;
+        var length = surface.Kind switch
+        {
+            SurfaceGeometryKind.Plane => double.Hypot(du, dv),
+            SurfaceGeometryKind.Cylinder when surface.Cylinder is { } cylinder => double.Hypot(cylinder.Radius * du, dv),
+            _ => double.PositiveInfinity,
+        };
+        const double roundingMillimetres = 1e-5;
+        var limit = double.Min(roundingMillimetres,
+            double.Min(first.QualificationToleranceMillimetres, second.QualificationToleranceMillimetres));
+        if (length > limit || BrepPcurveValidator.Evaluate(surface, a) is not { } pa || BrepPcurveValidator.Evaluate(surface, b) is not { } pb
+            || (pa - vertex).Length > limit || (pb - vertex).Length > limit)
+            return false;
+
+        loop.Add(Piece.Straight(a, b));
+        return true;
+    }
+
+    private static bool TryCollapsedBoundary(BSplineSurfaceWithKnots spline, Point3D vertex, SurfaceParameterPoint a,
+        SurfaceParameterPoint b, out (bool U, double Value) boundary)
+    {
+        // On a clamped boundary, equal control points collapse the whole isocurve to
+        // one vertex, also for positive rational weights. UV endpoints may differ by
+        // a full domain span even though the face has no 3D edge there.
+        const double vertexRoundoff = 1e-9;
+        bool Meets(Point3D p) => (p - vertex).Length <= vertexRoundoff;
+
+        static bool At(double x, double y, double end, double span) =>
+            double.Abs(x - end) <= 1e-8 * span && double.Abs(y - end) <= 1e-8 * span;
+        var uSpan = spline.DomainEndU - spline.DomainStartU;
+        var vSpan = spline.DomainEndV - spline.DomainStartV;
+        if (At(a.U, b.U, spline.DomainStartU, uSpan) && spline.KnotMultiplicitiesU[0] > spline.DegreeU
+            && spline.ControlPoints[0].All(Meets))
+            boundary = (true, spline.DomainStartU);
+        else if (At(a.U, b.U, spline.DomainEndU, uSpan) && spline.KnotMultiplicitiesU[^1] > spline.DegreeU
+            && spline.ControlPoints[^1].All(Meets))
+            boundary = (true, spline.DomainEndU);
+        else if (At(a.V, b.V, spline.DomainStartV, vSpan) && spline.KnotMultiplicitiesV[0] > spline.DegreeV
+            && spline.ControlPoints.All(row => Meets(row[0])))
+            boundary = (false, spline.DomainStartV);
+        else if (At(a.V, b.V, spline.DomainEndV, vSpan) && spline.KnotMultiplicitiesV[^1] > spline.DegreeV
+            && spline.ControlPoints.All(row => Meets(row[^1])))
+            boundary = (false, spline.DomainEndV);
+        else
+        {
+            boundary = default;
+            return false;
+        }
+
+        return (spline.Evaluate(a.U, a.V) - vertex).Length <= 1e-6
+            && (spline.Evaluate(b.U, b.V) - vertex).Length <= 1e-6;
+    }
+
     /// <summary>The integrands carried together: volume <c>x·n</c>, area <c>|n|</c>, first moment <c>x (x·n)</c>, and the
     /// (u, v) area that orients the region.</summary>
     private readonly record struct Sample(double V, double A, double X, double Y, double Z, double P)
@@ -255,6 +339,10 @@ public static class BrepBoundaryVolume
         /// <summary>A straight run in (u, v), parameterised over [0, 1].</summary>
         public static Piece Straight(SurfaceParameterPoint from, SurfaceParameterPoint to)
             => new(PcurveGeometry.Line(new(0d, 1d), from, to), new(0d, 1d), true, false);
+
+        public VertexId StartVertex { get; init; }
+        public VertexId EndVertex { get; init; }
+        public PcurveQualification? Qualification { get; init; }
 
         public double ShiftU;
         public double ShiftV;
@@ -476,11 +564,55 @@ public static class BrepBoundaryVolume
                 }
                 case SurfaceGeometryKind.LinearExtrusion:
                     return Differenced(surface);
+                case SurfaceGeometryKind.SurfaceOfRevolution when surface.SurfaceOfRevolution is { } revolution:
+                    return Revolved(revolution);
                 case SurfaceGeometryKind.BSplineSurfaceWithKnots when surface.BSplineSurfaceWithKnots is { } spline:
                     return Spline(spline);
                 default:
                     return null;
             }
+        }
+
+        private static FaceSurface? Revolved(SurfaceOfRevolutionSurface revolution)
+        {
+            var directrix = revolution.Directrix;
+            Func<double, Vector3D>? derivative = directrix.Kind switch
+            {
+                CurveGeometryKind.Line3 => _ => directrix.Line3!.Value.Direction.ToVector(),
+                CurveGeometryKind.Circle3 => t =>
+                {
+                    var c = directrix.Circle3!.Value;
+                    return (c.YAxis.ToVector() * double.Cos(t) - c.XAxis.ToVector() * double.Sin(t)) * c.Radius;
+                },
+                CurveGeometryKind.Ellipse3 => t =>
+                {
+                    var e = directrix.Ellipse3!.Value;
+                    return e.YAxis.ToVector() * (e.MinorRadius * double.Cos(t)) - e.XAxis.ToVector() * (e.MajorRadius * double.Sin(t));
+                },
+                CurveGeometryKind.Hyperbola3 => directrix.Hyperbola3!.Value.FirstDerivative,
+                CurveGeometryKind.BSpline3 => directrix.BSpline3!.Value.EvaluateTangent,
+                _ => null,
+            };
+            if (derivative is null) return null;
+
+            var axis = revolution.AxisDirection.ToVector();
+            var origin = V(revolution.AxisOrigin);
+            var knots = directrix.BSpline3?.KnotValues;
+            (Vector3D, Vector3D, Vector3D) Jet(double u, double v)
+            {
+                var profilePoint = BrepPcurveValidator.Evaluate(directrix, u)!.Value;
+                var offset = revolution.Rotate(profilePoint - revolution.AxisOrigin, v);
+                return (origin + offset, revolution.Rotate(derivative(u), v), axis.Cross(offset));
+            }
+
+            IEnumerable<double> Breaks(double from, double to, bool alongU)
+            {
+                if (alongU && knots is not null)
+                    return knots.Where(k => k > double.Min(from, to) && k < double.Max(from, to));
+                return AngularBreaks(from, to, !alongU || directrix.Kind != CurveGeometryKind.Line3);
+            }
+
+            return new FaceSurface(Jet, 0d, TwoPi, null, null, Breaks, alongU => alongU ? 16 : 8, knotsU: knots);
         }
 
         private static Vector3D V(Point3D p) => new(p.X, p.Y, p.Z);

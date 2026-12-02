@@ -108,6 +108,11 @@ A Pocket always leaves a floor. Its required floor comes from
 default, and the build fails when the floor would be thinner. Do not mix `depth`
 or a floor requirement with `end: ThroughAll`.
 
+A finite Pocket Profile can have inner loops. The material inside those loops
+forms islands joined to the pocket floor. The entire cut must fit inside the
+support. A through Pocket rejects inner loops because the cut would detach
+the islands. See the [pocket with an island](../../../../fixtures/Canonical/Features/Pocket/pocket-with-an-island.firmament).
+
 ### Drafted Compose
 
 `draft:` on a `Compose` drafts the walls of every `Base`, `Add`, `Remove`,
@@ -149,8 +154,12 @@ Model DraftedBlock {
   - walls that meet or part within the height of a slab, such as a pocket that
     reaches the outer wall as both tilt (`compose-draft-walls-cross`);
   - a Boss wider than the drafted top it stands on (`compose-draft-overhang`);
-  - countersinks, holes on side faces or construction planes, and edge
+  - countersinks, recessed side holes, construction-plane holes, and edge
     finishes on a drafted Compose (`compose-draft-unsupported`).
+
+A simple through shaft on a drafted side face can cross a single wall where the
+entry and exit are parallel planar supports. The side-hole planner checks both
+openings and the finite cutting corridor before it builds the hole.
 
 A drafted `Compose<Hollow>` (and `Extrude<Hollow>`) keeps every inner wall
 parallel to its outer wall and exactly `wallThickness` from it: each Profile
@@ -404,8 +413,11 @@ In a Compose body, all three variants are supported on the `+Z` support with
   slots. Overlapping or tangent entries and breakouts through a wall reject.
 - A counterbore or countersink must leave a positive length of plain shaft below
   it. A countersink is an exact cone.
-- Blind holes on `+Z` of a Compose body, and holes on its other faces through
-  `on`, are not supported; drill side holes with `from`.
+- A top-entry `Hole<Shaft>` on a Compose body also accepts `Blind <depth>`,
+  `ShaftDepth(<depth>)`, or `TotalDepth(<depth>)` with a drill point. Its whole
+  mouth must fit on one exposed support. The full shaft radius must clear
+  material throughout the shaft and point depth and leave material past the tip.
+  Flat-bottom blind holes use a `Pocket` with a circular Profile.
 
 ## Edge finishes
 

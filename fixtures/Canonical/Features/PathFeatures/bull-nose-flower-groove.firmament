@@ -1,0 +1,55 @@
+Model BullNoseFlowerGroove {
+    units: mm
+
+    Static lobeRadius: Length = 12mm
+    Static orbitUnit: Length = 10mm
+    Static lobeOrbit: Length = 3 * orbitUnit
+    Static valleyOrbit: Length = 4 * orbitUnit
+    Static valleyX: Length = valleyOrbit * Cos(30deg)
+    Static valleyY: Length = valleyOrbit * Sin(30deg)
+    Static nextX: Length = lobeOrbit * Cos(60deg)
+    Static nextY: Length = lobeOrbit * Sin(60deg)
+    // Law of cosines for the 3:4 orbit radii, separated by 30 degrees.
+    Static centerDistance: Length = orbitUnit * Sqrt(25 - 12 * Sqrt(3))
+    Static fraction: Float = lobeRadius / centerDistance
+    Static tipReach: Length = lobeOrbit + lobeRadius
+
+    Concept Struct Guides on XY {
+        Point2 LobeCenter { position: [lobeOrbit, 0mm] }
+        Point2 ValleyCenter { position: [valleyX, valleyY] }
+        Point2 NextLobeCenter { position: [nextX, nextY] }
+        Circle2 Lobe { center: LobeCenter; radius: lobeRadius }
+        Circle2 Valley { center: ValleyCenter; radius: centerDistance - lobeRadius }
+        // The same lobe guide placed one sector ahead.
+        Circle2 NextLobe { center: NextLobeCenter; radius: lobeRadius }
+
+        Point2 LobeTip { position: [tipReach, 0mm] }
+        Point2 EnterValley { position: [lobeOrbit + fraction * (valleyX - lobeOrbit), fraction * valleyY] }
+        Point2 ExitValley { position: [nextX + fraction * (valleyX - nextX), nextY + fraction * (valleyY - nextY)] }
+        Point2 NextTip { position: [tipReach * Cos(60deg), tipReach * Sin(60deg)] }
+    }
+
+    Path Petal {
+        Lobe from LobeTip to EnterValley as ExitLobe
+        |> Reverse Valley to ExitValley as ValleyArc
+        |> NextLobe to NextTip as EnterLobe
+    }
+    Axis MillAxis { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Radial Pattern Petals { source: Petal; about: MillAxis; count: 6; angle: full }
+
+    Profile Flower {
+        Loop Outer { Petals |> TraceLoop }
+    }
+
+    Box Plate { size: [120mm, 120mm, 16mm] }
+    Modify Plate {
+        // The deepest lap contains the two shallower cuts.
+        Groove<BullNose> Channel {
+            on: Top
+            path: Flower.Outer
+            width: 8mm
+            depth: 10mm
+            cornerRadius: 1.5mm
+        }
+    }
+}

@@ -132,6 +132,26 @@ public sealed class CanonicalCliWorkflowTests
     }
 
     [Fact]
+    public void Inspect_RadialPath_ReportsOrderedLapAndStart()
+    {
+        var source = Path.Combine(FindRepositoryRoot(), "fixtures", "Canonical", "Features", "PathFeatures", "bull-nose-flower-groove.firmament");
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var exitCode = Aetheris.CLI.CliRunner.Run(["inspect", source, "--json"], stdout, stderr);
+        Assert.Equal(0, exitCode);
+        Assert.True(string.IsNullOrWhiteSpace(stderr.ToString()), stderr.ToString());
+        using var document = JsonDocument.Parse(stdout.ToString());
+        var paths = document.RootElement.GetProperty("conceptPaths").EnumerateArray().ToArray();
+        var lap = Assert.Single(paths, path => path.GetProperty("name").GetString() == "Petals");
+        Assert.Equal(42d, lap.GetProperty("startX").GetDouble(), 9);
+        Assert.Equal(0d, lap.GetProperty("startY").GetDouble(), 9);
+        var entries = lap.GetProperty("entries").EnumerateArray().ToArray();
+        Assert.Equal(18, entries.Length);
+        Assert.Equal(42d, entries[^1].GetProperty("endX").GetDouble(), 9);
+        Assert.Equal(0d, entries[^1].GetProperty("endY").GetDouble(), 9);
+    }
+
+    [Fact]
     public void Analyze_Rejects_Firmament_With_A_Clear_Route_Hint()
     {
         var stdout = new StringWriter();

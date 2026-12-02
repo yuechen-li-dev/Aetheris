@@ -56,9 +56,11 @@ public static class MoldDiagnosticCodes
     public const string FlowTooLong = "mold-flow-too-long";
     public const string FlowUnfilled = "mold-flow-unfilled";
     public const string KnitLineOnCosmetic = "mold-knit-line-on-cosmetic-face";
+    public const string InteriorProvenanceDisagreement = "mold-interior-provenance-disagreement";
     public const string RibTooThick = "mold-rib-too-thick";
     public const string RibTooTall = "mold-rib-too-tall";
     public const string BossWallTooThick = "mold-boss-wall-too-thick";
+    public const string SuggestionInvalid = "mold-suggestion-invalid";
     public const string AutoRibInvalid = "mold-autorib-invalid";
     public const string AutoRibNoEligibleNetwork = "mold-autorib-no-eligible-network";
     public const string AutoRibProposed = "mold-autorib-proposed";
@@ -128,6 +130,8 @@ public sealed record MoldIntent(
     IReadOnlyList<MoldAutoRibIntent>? AutoRibs = null,
     IReadOnlyList<MoldProtectedRegion>? ProtectedRegions = null)
 {
+    public IReadOnlyList<MoldSuggestionKind>? Suggest { get; init; }
+
     /// <summary>The part's ribs and standoffs, as its compiler reported them; read with the part, not from the Mold block.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<Aetheris.Kernel.Firmament.Materializer.FirmamentInteriorFeatureReport>? Interior { get; init; }
@@ -137,6 +141,9 @@ public sealed record MoldIntent(
 
     [System.Text.Json.Serialization.JsonIgnore]
     internal IReadOnlyList<MoldProtectedRegionEvidence>? ResolvedProtection { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyDictionary<int, Aetheris.Kernel.Firmament.Materializer.ComposeFaceOrigin>? ComposeFaceOrigins { get; init; }
 }
 
 /// <summary><c>AutoRib name { supports: [...]; gate; keepOut; height; draft }</c>: a rib network between the part's
@@ -220,7 +227,11 @@ public sealed record MoldKnitLineEvidence(IReadOnlyList<string> Gates, Point3D C
 /// <summary>The fill from the gates over a voxel sampling of the part's interior: path length and the flow ratio
 /// (path length over local wall, summed along the path) to the last point filled.</summary>
 public sealed record MoldFlowEvidence(string Method, double VoxelSize, int Cells, double MaximumFlowRatio, double MaximumFlowLength,
-    Point3D LastToFill, int? LastToFillFace, double UnfilledFraction, IReadOnlyList<MoldKnitLineEvidence> KnitLines);
+    Point3D LastToFill, int? LastToFillFace, double UnfilledFraction, IReadOnlyList<MoldKnitLineEvidence> KnitLines)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<int> CellsByGate { get; init; } = [];
+}
 
 public sealed record MoldProtectedRegion(string Name, IReadOnlyList<string> Faces);
 public sealed record MoldProtectedRegionEvidence(string Name, IReadOnlyDictionary<string, IReadOnlyList<int>> FacesBySelector);
@@ -284,6 +295,29 @@ public sealed record MoldVolumeEvidence(string Method, double? ErrorBound, bool 
         new(mass.EvaluationMethod, mass.ErrorBound, mass.IsAuthoritativeForVolumeAssertion && mass.IsEnclosed && mass.IsOrientationConsistent);
 }
 
+public enum MoldSuggestionKind { Gate, Ejector, Parting }
+
+public enum MoldSuggestionStatus { Declared, Proposed, Differs, Unavailable }
+
+/// <summary>A scored layout or plane, including eligibility and the measurements used to rank it.</summary>
+public sealed record MoldSuggestionCandidate(string Id, string Description, bool Eligible, double? Utility,
+    IReadOnlyDictionary<string, double> Metrics, IReadOnlyList<string> Rejections, string Declarations)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IReadOnlyList<MoldGateIntent>? GateLayout { get; init; }
+}
+
+public sealed record MoldSuggestionEvidence(MoldSuggestionKind Kind, MoldSuggestionStatus Status, string Method,
+    MoldSuggestionCandidate? Selected, MoldSuggestionCandidate? Declared, IReadOnlyList<MoldSuggestionCandidate> Candidates)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? Sidecar => Selected is { } winner
+        ? $"// {Kind} suggestion ({Status}). Copy these {Kind} declarations into the Mold block.\n"
+            + "// Replace the existing declarations of this kind. Review the layout and rebuild.\n"
+            + winner.Declarations + "\n"
+        : null;
+}
+
 public sealed record MoldReport(
     MoldIntent Intent,
     IReadOnlyList<MoldFaceEvidence> Faces,
@@ -301,7 +335,17 @@ public sealed record MoldReport(
     MoldFlowEvidence? Flow = null,
     IReadOnlyList<MoldInteriorEvidence>? Interior = null,
     IReadOnlyList<MoldAutoRibEvidence>? AutoRibs = null,
-    IReadOnlyList<MoldProtectedRegionEvidence>? ProtectedRegions = null);
+    IReadOnlyList<MoldProtectedRegionEvidence>? ProtectedRegions = null,
+    MoldProvenanceEvidence? Provenance = null,
+    IReadOnlyList<MoldSuggestionEvidence>? Suggestions = null);
+
+public sealed record MoldFaceGroup(string Operation, Aetheris.Kernel.Firmament.Materializer.ComposeFaceRole Role,
+    IReadOnlyList<int> FaceIds, IReadOnlyList<string> TrimmedBy);
+
+public sealed record MoldOwnershipDisagreement(int FaceId, string? ComposeOwner, string? SampledOwner);
+
+public sealed record MoldProvenanceEvidence(string InteriorOwnership, IReadOnlyList<MoldFaceGroup> FaceGroups,
+    IReadOnlyList<MoldOwnershipDisagreement> SampledDisagreements);
 
 public sealed record MoldCompileResult(
     bool IsSuccess,

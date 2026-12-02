@@ -104,7 +104,12 @@ public sealed record EdgeDetail(
     Vector3D? PlaneNormal = null,
     double? Radius = null,
     double? SweepRadians = null,
-    string? Orientation = null);
+    string? Orientation = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CylindricalTraceEvidence? CylindricalTrace = null);
+
+public sealed record CylindricalTraceEvidence(int StepPcurveEntityId, Point3D AxisOrigin, Vector3D Axis,
+    Vector3D ZeroAngleDirection, double RadiusMm, double SignedPitchMm,
+    double StartAngleRadians, double StartAxialMm, double EndAngleRadians, double EndAxialMm);
 
 public sealed record VertexDetail(
     int VertexId,

@@ -217,7 +217,7 @@ internal static class CanonicalStaticAuthoring
         var linear = LinearFeatureAuthoring.Expand(source, diagnostics);
         if (linear is null) return null;
         source = linear.Source;
-        var symmetry = SemanticSymmetryAuthoring.Expand(source, diagnostics);
+        var symmetry = SemanticSymmetryAuthoring.Expand(source, diagnostics, scalars);
         if (symmetry is null) return null;
         source = symmetry.Source;
         var canonicalRoot = Regex.IsMatch(source, @"^\s*Model\s+[A-Za-z_]\w*\s*\{", RegexOptions.CultureInvariant);

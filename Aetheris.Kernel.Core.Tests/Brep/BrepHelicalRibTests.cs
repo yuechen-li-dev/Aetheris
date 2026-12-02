@@ -70,6 +70,25 @@ public sealed class BrepHelicalRibTests
         Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics));
         Assert.True(BrepExportPreflight.Validate(imported.Value).IsValid);
         Assert.Equal(body.Topology.Faces.Count(), imported.Value.Topology.Faces.Count());
+        // The cylinder's original STEP pcurve is an exact helix, even though the interchange edge
+        // also carries a polynomial B-spline. Radius and pitch can be read from the support and UV line.
+        var exactRootTraces = imported.Value.Bindings.PcurveBindings.Where(binding =>
+        {
+            var edge = imported.Value.Topology.GetCoedge(binding.CoedgeId).EdgeId;
+            var curve = imported.Value.Geometry.GetCurve(imported.Value.Bindings.GetEdgeBinding(edge).CurveGeometryId);
+            return curve.Kind == CurveGeometryKind.BSpline3 && binding.SourceStepPcurveEntityId.HasValue
+                && binding.Pcurve.Kind == PcurveGeometryKind.Line
+                && imported.Value.Geometry.GetSurface(binding.SurfaceGeometryId).Cylinder is not null;
+        }).ToArray();
+        Assert.Equal(2 * turns, exactRootTraces.Length);
+        Assert.All(exactRootTraces, binding =>
+        {
+            var cylinder = imported.Value.Geometry.GetSurface(binding.SurfaceGeometryId).Cylinder!.Value;
+            var start = binding.Pcurve.Points[0];
+            var end = binding.Pcurve.Points[^1];
+            Assert.Equal(parameters.RootRadiusMm, cylinder.Radius, 9);
+            Assert.Equal(parameters.PitchMm, (end.V - start.V) * (2d * System.Math.PI) / (end.U - start.U), 9);
+        });
         var points = imported.Value.Topology.Vertices.Select(vertex =>
         {
             Assert.True(imported.Value.TryGetVertexPoint(vertex.Id, out var point));

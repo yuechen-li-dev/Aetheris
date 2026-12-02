@@ -15,7 +15,9 @@ internal static class MoldLayout
 
     public sealed record Finding(string Code, bool Hard, bool Declaration, string Message, string Entity);
 
-    public static (IReadOnlyList<MoldGateEvidence> Gates, IReadOnlyList<MoldEjectorEvidence> Ejectors, IReadOnlyList<Finding> Findings) Check(
+    public sealed record Review(IReadOnlyList<MoldGateEvidence> Gates, IReadOnlyList<MoldEjectorEvidence> Ejectors, IReadOnlyList<Finding> Findings);
+
+    public static Review Check(
         MoldIntent intent, MoldMeshRays mesh, double orientation, Vector3D pull, Func<int, MoldFaceSide> halfOf,
         IReadOnlySet<int> cosmetic, IReadOnlyDictionary<int, string> actionOf, IReadOnlyList<Point3D[]> partingPolylines,
         Func<int, Point3D, double?> toSilhouette, double chord)
@@ -112,7 +114,7 @@ internal static class MoldLayout
             else if (seatCosmetic) findings.Add(new(MoldDiagnosticCodes.EjectorOnCosmetic, false, false,
                 $"Ejector {pin.Name} pushes on cosmetic face(s) {string.Join(", ", seats.Where(cosmetic.Contains))}; it leaves a witness mark there.", $"ejector:{pin.Name}"));
         }
-        return (gates, ejectors, findings);
+        return new(gates, ejectors, findings);
     }
 
     public static (Vector3D U, Vector3D V) Across(Vector3D pull)
@@ -123,7 +125,7 @@ internal static class MoldLayout
         return (u, v);
     }
 
-    private static double DistanceToPolyline(Point3D p, Point3D[] line)
+    internal static double DistanceToPolyline(Point3D p, Point3D[] line)
     {
         var best = double.PositiveInfinity;
         for (var i = 0; i + 1 < line.Length; i++)

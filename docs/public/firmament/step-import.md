@@ -78,6 +78,16 @@ Use `aetheris analyze part.step --json` to inspect STEP topology, analytic surfa
 
 For bound geometry, `pcurveQualification` reports the face-edge use count, source and reconstructed pcurves, failed uses, worst sampled 3D lift deviation, and surface-family counts. `qualified` means every coedge is bound and the independent pcurve validator accepts edge/surface agreement, endpoint sense, and loop closure. `inspectable-unqualified` means the body can still be inspected, but its recovered pcurves do not form a complete qualified trim set; STEP export then omits that partial set while retaining valid source pcurves. `ImportPolicy.PcurveQualificationToleranceMillimetres` defaults to 0.001 mm. A recovered curve or support can use a larger local allowance based on its measured geometry-recovery deviations, capped by the separate 0.1 mm geometry recovery budget. The CLI reports the observed lift deviation separately from geometry recovery deviation.
 
+For reference inspection, run `aetheris imported-features inspect part.step --import-tolerance 0.02 --json`
+with an explicit millimetre tolerance when the source's edge and surface geometry disagree. Check the
+measured lift deviation before relying on the trim. Failed recovery can identify the STEP face and edge
+entities and report whether spline projection or the full sampled lift exceeded the allowance.
+
+The analytic trim recovery covers principal ellipse sections of an ellipsoid. Native trims also support
+affine conic projection onto a plane. Boundary integration can also measure traced faces of revolution with a supported directrix.
+A spline boundary that collapses to a shared vertex can contribute a parameter-space connector even when
+the two trace endpoints have different UV values.
+
 Native part exports can omit generated pcurves when every face use is
 recoverable from its straight 3D edge or complete circular rim. This also
 applies to native part definitions inside an AP242 assembly. Aetheris keeps
@@ -185,3 +195,10 @@ directions, wrong argument types, dangling or duplicate references). A file with
 `MANIFOLD_SOLID_BREP` or `BREP_WITH_VOIDS` says what it holds instead: open surface
 models, faceted B-reps, constructive (CSG or swept) solids, wireframe, mapped items or
 tessellated geometry.
+
+
+When `aetheris analyze part.step --edge <id> --json` inspects a B-spline edge with
+a single source line pcurve on an analytic cylinder, `cylindricalTrace` reports
+that trace's cylinder frame, radius, signed pitch and angular and axial bounds.
+Those values come from the STEP pcurve and cylinder. The edge's `curveType` still
+describes the exchanged 3D curve.

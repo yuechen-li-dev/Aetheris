@@ -9,13 +9,11 @@ internal static class MoldStepPmi
 {
     public static KernelResult<string>? Export(FirmamentStepExportResult part, BrepBody imported, MoldReport report)
     {
-        if (part.RuntimeBody is not { } body || part.RuntimeStepFaceEntities is not { } entities
-            || part.RuntimeStepPmi is not { } authored)
+        if (part.RuntimeBody is not { } body || part.RuntimeStepPmi is not { } authored
+            || MoldFaceProvenance.NativeToImported(part, imported) is not { } mapped)
             return null;
 
-        var nativeByEntity = entities.ToDictionary(pair => pair.Value, pair => pair.Key.Value);
-        var faces = imported.Bindings.FaceBindings.Where(f => f.SourceStepEntityId is { } id && nativeByEntity.ContainsKey(id))
-            .ToDictionary(f => f.FaceId.Value, f => nativeByEntity[f.SourceStepEntityId!.Value]);
+        var faces = mapped.ToDictionary(pair => pair.Value.Value, pair => pair.Key.Value);
         int[] Native(IEnumerable<int> ids) => ids.Where(faces.ContainsKey).Select(id => faces[id]).Distinct().Order().ToArray();
         var notes = new List<Step242SemanticPmi>(authored);
         void Add(string key, FormattableString text, IEnumerable<int> ids) =>

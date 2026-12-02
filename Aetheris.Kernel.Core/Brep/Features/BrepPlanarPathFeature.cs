@@ -8,16 +8,26 @@ using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Features;
 
-public enum PathSectionKind { Rectangular, Semicircular }
-public enum PlanarGuideKind { Line, Arc, Circle }
+public enum PathSectionKind { Rectangular, Semicircular, BullNose }
+public enum PlanarGuideKind { Line, Arc, Circle, ClosedChain }
 public sealed record PlanarFeatureGuide(PlanarGuideKind Kind, ProfilePoint2D Start, ProfilePoint2D End,
-    ProfilePoint2D Center, double Radius = 0, double StartAngle = 0, double Sweep = 0);
+    ProfilePoint2D Center, double Radius = 0, double StartAngle = 0, double Sweep = 0)
+{
+    public PlanarClosedBand? ClosedBand { get; init; }
+}
 public sealed record PlanarPathFeature(string Name, bool Add, PathSectionKind Section, PlanarFeatureGuide Guide,
-    double Width, double Extent, double DraftDegrees = 0, bool RoundEnds = false);
+    double Width, double Extent, double DraftDegrees = 0, bool RoundEnds = false)
+{
+    public double CornerRadius { get; init; }
+    public PlanarClosedBand? FloorBand { get; init; }
+}
 public sealed record PathFeatureBody(BrepBody Body, IReadOnlyDictionary<string, IReadOnlyList<FaceId>> Faces,
     double MaterialVolumeDelta);
 public sealed record PlanarBandSpan(ProfilePoint2D Start, ProfilePoint2D End, ProfilePoint2D Center,
     double Radius, double StartAngle, double Sweep);
+/// <summary>A planned, constant rectangular band. Outer spans run CCW and inner spans run CW.</summary>
+public sealed record PlanarClosedBand(IReadOnlyList<PlanarBandSpan> Outer, IReadOnlyList<PlanarBandSpan> Inner,
+    double Width, double CenterlineLength);
 
 /// <summary>Analytic local bands on a Box top. Footprints are integrated into the
 /// support face, not emitted as intersecting tool solids. Disjoint bounds are a
@@ -45,7 +55,24 @@ public static class BrepPlanarPathFeature
             if (f.Section == PathSectionKind.Semicircular && (f.Add || double.Abs(f.Extent - f.Width / 2) > 1e-9 || f.DraftDegrees != 0))
                 return Invalid("section", $"{f.Name}: semicircular removal requires depth = radius = width/2 and no draft.");
             if (!f.Add && (f.Extent >= z - 1e-8 || f.DraftDegrees != 0)) return Invalid("floor", $"{f.Name}: groove must leave a positive floor; groove draft is unsupported.");
-            if (f.Guide.Kind != PlanarGuideKind.Line && (f.Guide.Radius <= f.Width / 2 + 1e-8
+            if (f.Section == PathSectionKind.BullNose && (f.Guide.Kind != PlanarGuideKind.ClosedChain
+                || f.Guide.ClosedBand is not { } walls || f.FloorBand is not { } floor
+                || !double.IsFinite(f.CornerRadius) || f.CornerRadius <= 1e-8
+                || f.CornerRadius >= double.Min(f.Width / 2, f.Extent) - 1e-8
+                || floor.Width != f.Width - 2d * f.CornerRadius
+                || floor.Outer.Count != walls.Outer.Count || floor.Inner.Count != walls.Inner.Count
+                || walls.Outer.Concat(walls.Inner).Any(span => span.Radius <= 0d)
+                || floor.Outer.Concat(floor.Inner).Any(span => span.Radius <= f.CornerRadius)))
+                return Invalid("bull-nose", $"{f.Name}: use a closed arc chain with positive floor width, wall height and regular corner radii.");
+            if (f.Guide.Kind == PlanarGuideKind.ClosedChain)
+            {
+                if (f.Add || f.Section is not (PathSectionKind.Rectangular or PathSectionKind.BullNose) || f.RoundEnds
+                    || f.Guide.ClosedBand is not { } band || band.Width != f.Width
+                    || !double.IsFinite(band.CenterlineLength) || band.CenterlineLength <= 0
+                    || band.Outer.Count < 2 || band.Inner.Count < 2)
+                    return Invalid("closed-band", $"{f.Name}: a closed chain requires a planned groove band without end caps.");
+            }
+            else if (f.Guide.Kind != PlanarGuideKind.Line && (f.Guide.Radius <= f.Width / 2 + 1e-8
                 || !double.IsFinite(f.Guide.Radius + f.Guide.StartAngle + f.Guide.Sweep)))
                 return Invalid("offset-collapse", $"{f.Name}: guide radius must exceed half the section width.");
             if (f.Guide.Kind == PlanarGuideKind.Arc && (f.RoundEnds || f.Guide.Sweep <= 0 || f.Guide.Sweep > double.Pi))
@@ -100,10 +127,11 @@ public static class BrepPlanarPathFeature
             if (baseEdges.Length == 2) p.Face([p.Loop(baseEdges[1].Select(e => (e, true)).Reverse().ToArray())],
                 SurfaceGeometry.FromPlane(new(new(f.Guide.Center.X, f.Guide.Center.Y, z / 2), Z, X)), true, f.Name + ".SupportIsland");
             var level = z / 2 + (f.Add ? f.Extent : -f.Extent);
-            if (f.Section == PathSectionKind.Rectangular)
+            if (f.Section is PathSectionKind.Rectangular or PathSectionKind.BullNose)
             {
                 var topOutline = Outline(f.Guide, widthTop / 2, f.RoundEnds)!;
-                var topEdges = topOutline.Select(loop => p.Edges(loop, level)).ToArray();
+                var wallLevel = f.Section == PathSectionKind.BullNose ? level + f.CornerRadius : level;
+                var topEdges = topOutline.Select(loop => p.Edges(loop, wallLevel)).ToArray();
                 for (var loop = 0; loop < baseOutline.Count; loop++)
                 {
                     var connectors = baseOutline[loop].Select((edge, i) => p.Line(p.Start(baseEdges[loop][i]), p.Start(topEdges[loop][i]))).ToArray();
@@ -121,7 +149,7 @@ public static class BrepPlanarPathFeature
                         else
                         {
                             var center = new Point3D(edge.Cx, edge.Cy, z / 2);
-                            var slope = (top.Radius - edge.Radius) / (level - z / 2);
+                            var slope = (top.Radius - edge.Radius) / (wallLevel - z / 2);
                             surface = double.Abs(slope) < 1e-12
                                 ? SurfaceGeometry.FromCylinder(new(center, Z, edge.Radius, X))
                                 : SurfaceGeometry.FromCone(new(center + new Vector3D(0, 0, -edge.Radius / slope), slope > 0 ? Z : D(new(0, 0, -1)), double.Atan(double.Abs(slope)), X));
@@ -130,11 +158,16 @@ public static class BrepPlanarPathFeature
                         p.Face([p.Loop([(baseEdges[loop][i], false), (connectors[j], false), (topEdges[loop][i], true), (connectors[i], true)])], surface, aligned, f.Name + ".Side" + loop + "_" + i);
                     }
                 }
-                p.Face(topEdges.Select(edges => p.Loop(edges.Select(e => (e, false)).ToArray())).ToArray(),
+                var floorEdges = f.Section == PathSectionKind.BullNose
+                    ? BuildBullNoseCorners(p, f, topOutline, topEdges, wallLevel, level)
+                    : topEdges;
+                p.Face(floorEdges.Select(edges => p.Loop(edges.Select(e => (e, false)).ToArray())).ToArray(),
                     SurfaceGeometry.FromPlane(new(new(0, 0, level), Z, X)), true, f.Name + (f.Add ? ".Top" : ".Floor"));
                 var length = Length(f.Guide);
                 volume += (f.Add ? 1 : -1) * f.Extent * (length * (f.Width + widthTop) / 2
                     + (f.RoundEnds ? double.Pi * (f.Width * f.Width + f.Width * widthTop + widthTop * widthTop) / 12 : 0));
+                if (f.Section == PathSectionKind.BullNose)
+                    volume += length * (2d - double.Pi / 2d) * f.CornerRadius * f.CornerRadius;
             }
             else
             {
@@ -152,6 +185,35 @@ public static class BrepPlanarPathFeature
         var preflight = BrepExportPreflight.Validate(body);
         if (!preflight.IsValid) return Failure("boundary", string.Join("; ", preflight.Diagnostics.Where(d => d.Severity == BrepExportPreflightSeverity.Error).Select(d => d.Code + ": " + d.Message)));
         return KernelResult<PathFeatureBody>.Success(new(body, faces, volume));
+    }
+
+    private static EdgeId[][] BuildBullNoseCorners(AnalyticPatchBuilder p, PlanarPathFeature feature,
+        List<List<BandEdge>> walls, EdgeId[][] wallEdges, double wallLevel, double floorLevel)
+    {
+        var floor = BandOutline(feature.FloorBand!);
+        var floorEdges = floor.Select(loop => p.Edges(loop, floorLevel)).ToArray();
+        var down = new Vector3D(0d, 0d, -1d);
+        for (var side = 0; side < walls.Count; side++)
+        {
+            var wall = walls[side];
+            var lower = floor[side];
+            var sections = new EdgeId[wall.Count];
+            for (var i = 0; i < wall.Count; i++)
+            {
+                var floorStart = p.Point(p.Start(floorEdges[side][i]));
+                var center = new Point3D(floorStart.X, floorStart.Y, wallLevel);
+                var outward = p.Point(p.Start(wallEdges[side][i])) - center;
+                sections[i] = p.Circle(center, D(outward.Cross(down)), feature.CornerRadius, D(outward), 0d, double.Pi / 2d);
+            }
+            for (var i = 0; i < wall.Count; i++)
+            {
+                var next = (i + 1) % wall.Count;
+                var boundary = p.Loop([(wallEdges[side][i], false), (sections[next], false), (floorEdges[side][i], true), (sections[i], true)]);
+                var torus = new TorusSurface(new(lower[i].Cx, lower[i].Cy, wallLevel), Z, lower[i].Radius, feature.CornerRadius, X);
+                p.Face([boundary], SurfaceGeometry.FromTorus(torus), false, feature.Name + ".Corner" + side + "_" + i);
+            }
+        }
+        return floorEdges;
     }
 
     private static void BuildSemicircle(AnalyticPatchBuilder p, PlanarPathFeature f, EdgeId[][] baseEdges, double z)
@@ -204,13 +266,22 @@ public static class BrepPlanarPathFeature
     internal static readonly Direction3D Z = D(new(0, 0, 1)), X = D(new(1, 0, 0));
     internal static KernelResult<PathFeatureBody> Failure(string code, string message) => KernelResult<PathFeatureBody>.Failure([
         new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, "path-feature-" + code + ": " + message, "Brep.PathFeature")]);
-    private static double Length(PlanarFeatureGuide g) => g.Kind == PlanarGuideKind.Line
-        ? double.Sqrt(double.Pow(g.End.X - g.Start.X, 2) + double.Pow(g.End.Y - g.Start.Y, 2)) : g.Radius * (g.Kind == PlanarGuideKind.Circle ? 2 * double.Pi : g.Sweep);
+    private static double Length(PlanarFeatureGuide g) => g.Kind switch
+    {
+        PlanarGuideKind.Line => double.Sqrt(double.Pow(g.End.X - g.Start.X, 2) + double.Pow(g.End.Y - g.Start.Y, 2)),
+        PlanarGuideKind.ClosedChain => g.ClosedBand!.CenterlineLength,
+        _ => g.Radius * (g.Kind == PlanarGuideKind.Circle ? 2 * double.Pi : g.Sweep),
+    };
 
     // CCW outer footprint, optional clockwise inner footprint. Offsets are exact;
     // no sampling is used to decide topology or intersections.
     private static List<List<BandEdge>>? Outline(PlanarFeatureGuide g, double half, bool round)
     {
+        if (g.Kind == PlanarGuideKind.ClosedChain)
+        {
+            if (g.ClosedBand is not { } band || band.Width / 2 != half || round) return null;
+            return BandOutline(band);
+        }
         if (g.Kind == PlanarGuideKind.Line)
         {
             var l = Length(g); if (!double.IsFinite(l) || l <= 1e-8) return null;
@@ -227,7 +298,15 @@ public static class BrepPlanarPathFeature
         var outer = BandEdge.Arc(g.Center.X, g.Center.Y, g.Radius + half, g.StartAngle, g.Sweep);
         var inner = BandEdge.Arc(g.Center.X, g.Center.Y, g.Radius - half, g.StartAngle + g.Sweep, -g.Sweep);
         return [[new(inner.End, outer.Start), outer, new(outer.End, inner.Start), inner]];
+
     }
+    private static List<List<BandEdge>> BandOutline(PlanarClosedBand band) =>
+        [Convert(band.Outer), Convert(band.Inner)];
+
+    private static List<BandEdge> Convert(IReadOnlyList<PlanarBandSpan> spans) =>
+        spans.Select(span => span.Radius == 0
+            ? new BandEdge(span.Start, span.End)
+            : BandEdge.Arc(span.Center.X, span.Center.Y, span.Radius, span.StartAngle, span.Sweep)).ToList();
     private static (double MinX, double MinY, double MaxX, double MaxY) Bounds(List<List<BandEdge>> outline)
     {
         var points = outline.SelectMany(l => l).SelectMany(e => e.Extrema()).ToArray();

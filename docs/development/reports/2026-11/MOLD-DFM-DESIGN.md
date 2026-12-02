@@ -141,7 +141,7 @@ fill.
 | M3 | wall/junction, sharp inside corners, rib and boss rules | the classic DFM review |
 | M4 | gates, ejectors, flow length, knit lines | tool layout checked |
 | M5 | interior ribs and bosses on Hollow; AutoRib on Mold; PlasticShell X0a reproduced and retired | one plastics route |
-| M6 | suggestions: ejector layout and gate position by Judgment Engine, parting from silhouette | assist, never silent placement |
+| M6 | Gate and ejector selection and planar parting suggestions. See [tooling suggestions](../2026-12/mold-tooling-suggestions.md). | Report and explicit Firmament sidecars |
 
 M0 needs no new geometry and works on parts that already exist, which is why it goes first.
 

@@ -295,7 +295,21 @@ public static class PlanarFaceThroughHole
                 new($"{hole.StableId}:entry", "Loop", SemanticTopologyRole.HoleEntryLoop, hole.StableId, Loop: entryLoop, ParentStableId: hole.StableId),
                 new($"{hole.StableId}:exit", "Loop", SemanticTopologyRole.HoleExitLoop, hole.StableId, Loop: exitLoop, ParentStableId: hole.StableId)
             }).Concat(cavityDescendants).ToArray(), source.Provenance.Concat(["PlanarFaceThroughHole", "PositiveEntryExitClearance", "SeparatedCavityEnvelopes", "ConservativeFiniteCorridor"]).ToArray());
-        var mappings = source.FaceMappings.Select(m => m.FaceId == entryId ? m with { FaceId = entryFace, Kind = "HostFaceReplacement" } : m.FaceId == exit.Id ? m with { FaceId = exitFace, Kind = "HostFaceReplacement" } : m).ToArray();
+        PrismaticSectionStackFacePlanMapping TrimmedHost(PrismaticSectionStackFacePlanMapping mapping, FaceId replacement) =>
+            mapping with
+            {
+                FaceId = replacement,
+                Kind = "HostFaceReplacement",
+                ComposeOrigin = mapping.ComposeOrigin is { } origin
+                    ? origin with { TrimmedBy = (origin.TrimmedBy ?? []).Append(hole.Name).Distinct(StringComparer.Ordinal).ToArray() }
+                    : null,
+            };
+        var mappings = source.FaceMappings.Select(m => m.FaceId == entryId ? TrimmedHost(m, entryFace)
+                : m.FaceId == exit.Id ? TrimmedHost(m, exitFace) : m)
+            .Concat(cavityFaces.Select(face => new PrismaticSectionStackFacePlanMapping(face, "FaceHoleWall", hole.StableId,
+                hole.StableId, null, null, correspondence.ProvenanceChain)
+                { ComposeOrigin = new(hole.Name, ComposeFaceRole.HoleWall) }))
+            .ToArray();
         var plan = new PrismaticSectionStackTopologyPlan(source.StableId, topology, geometry, bindings, points, mappings, correspondence, correspondence.ProvenanceChain)
             { FaceHoleCavities = source.FaceHoleCavities.Append(new(hole.StableId, mouth, axis, exit.Depth, outerRadius, cavityFaces)).ToArray() };
         var materialized = PrismaticSectionStackBrepMaterializer.TryMaterialize(plan);

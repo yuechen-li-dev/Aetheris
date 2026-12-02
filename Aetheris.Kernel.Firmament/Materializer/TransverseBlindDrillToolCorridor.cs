@@ -42,12 +42,13 @@ internal static class TransverseBlindDrillToolCorridor
     private const double Tol = 1e-8;
     private const double EntryInset = 1e-5;
 
-    public static BlindDrillToolCorridorEvidence Prove(AirHoleFeature feature, PrismaticSectionStackConstruction stack, AirConstructionPlaneHolePlacement placement)
+    public static BlindDrillToolCorridorEvidence Prove(AirHoleFeature feature, PrismaticSectionStackConstruction stack, AirConstructionPlaneHolePlacement placement,
+        ConstructionPlane? topEntryFrame = null)
     {
         var diagnostics = new List<string>(); var mouth = placement.WorldMouthCenter; var axis = placement.AxisZ.ToVector();
         if (feature.Termination is not AirHoleTermination.DrillPoint point || feature.EndCondition is AirHoleEndCondition.ThroughAll)
             return Fail("BlindDrillToolCorridorRequiresBlindDrillPoint", BlindDrillToolCorridorClassification.Unsupported);
-        if (!SignedTransverse(axis, placement)) return Fail("BlindDrillToolCorridorOrientationUnsupported: admitted axes are signed world +/-X and +/-Y.", BlindDrillToolCorridorClassification.Unsupported);
+        if (topEntryFrame is null && !SignedTransverse(axis, placement)) return Fail("BlindDrillToolCorridorOrientationUnsupported: admitted axes are signed world +/-X and +/-Y.", BlindDrillToolCorridorClassification.Unsupported);
         var tip = feature.Shaft.Radius / Math.Tan(point.PointAngleDegrees * Math.PI / 360d);
         var shaft = feature.EndCondition switch
         {
@@ -59,6 +60,28 @@ internal static class TransverseBlindDrillToolCorridor
             return Fail("BlindDrillToolCorridorDepthInvalid", BlindDrillToolCorridorClassification.Unsupported);
 
         var total = shaft + tip; var radius = feature.Shaft.Radius;
+        if (topEntryFrame is not null)
+        {
+            if (shaft <= Tol || !double.IsFinite(total))
+                return Fail("BlindDrillToolCorridorDepthInvalid: a top drill must leave a positive cylindrical shaft.", BlindDrillToolCorridorClassification.Unsupported);
+            var local = topEntryFrame.ToLocal(mouth);
+            var bottom = local.Z - total;
+            // Include a small interval beyond the tip so contact with the bottom
+            // never passes as a blind cut. Every crossed slab must clear the disk.
+            var clearanceBottom = bottom - 2d * Tol;
+            var axialSlabs = stack.Slabs.Where(s => s.To > clearanceBottom && s.From < local.Z - Tol)
+                .OrderBy(s => s.From).ToArray();
+            if (!Covers(axialSlabs, clearanceBottom, local.Z))
+                return Fail("BlindDrillToolCorridorAxialNoFloor: the drill point would reach or cross a free surface.", BlindDrillToolCorridorClassification.DisconnectedHostCorridor);
+            foreach (var slab in axialSlabs)
+                if (!slab.MaterialRegions.Any(region => PrismaticSectionStackHoleTraversal.CheckDisk(
+                    region, (local.X, local.Y), radius, slab.From, slab.To).Classification == SectionStackFootprintClassification.InsideMaterial))
+                    return Fail($"BlindDrillToolCorridorAxialInterference: interval=[{slab.From:R},{slab.To:R}].", BlindDrillToolCorridorClassification.FullRadiusTipClearanceFailed);
+            return new(feature.FeatureId, stack.Feature.Name, placement.ConstructionPlaneId, [mouth.X, mouth.Y, mouth.Z],
+                [axis.X, axis.Y, axis.Z], radius, shaft, tip, total, point.PointAngleDegrees, [], [],
+                BlindDrillClearancePolicy.FullRadiusThroughTotalDepth, null, BlindDrillToolCorridorClassification.CorridorProven, [],
+                ["PrismaticSectionStackConstruction", "AxialDiskClearance", "FullRadiusThroughTotalDepth"]);
+        }
         var radialZMin = mouth.Z - radius; var radialZMax = mouth.Z + radius;
         var slabs = stack.Slabs.Where(s => s.To > radialZMin + Tol && s.From < radialZMax - Tol).OrderBy(s => s.From).ToArray();
         if (!Covers(slabs, radialZMin, radialZMax)) return Fail("DisconnectedHostCorridor: host material slabs do not cover the tool Z support.", BlindDrillToolCorridorClassification.DisconnectedHostCorridor);

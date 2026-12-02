@@ -94,8 +94,8 @@ internal static class BrepPcurveLiftBounds
     /// A closed-form lift bound for an analytic trace whose lift and edge share one form in the edge's parameter. The
     /// lift <c>S(P(t)) − C(t)</c> is then either affine in <c>t</c> (a line traced by a line on a plane, or along a
     /// cylinder's or a cone's straight generator), so it is largest at an end; or a constant plus a cosine and a sine of
-    /// <c>t</c> (a circle traced by an ellipse on a plane, or along a parallel or meridian circle of a cylinder, cone,
-    /// sphere or torus at the angle's own rate), so it is no more than <c>|A| + √(|B|² + |D|²)</c>. The form comes from
+    /// <c>t</c> (a conic traced by an ellipse on a plane, or along a parallel or meridian of a cylinder, cone,
+    /// sphere, ellipsoid or torus at the angle's own rate), so it is no more than <c>|A| + √(|B|² + |D|²)</c>. The form comes from
     /// the representations; its coefficients come from the lift at the ends and middle, and two more points must agree
     /// with them, or no bound is claimed and the sampled qualification runs as before.
     /// </summary>
@@ -159,7 +159,7 @@ internal static class BrepPcurveLiftBounds
         if (surface.Kind == SurfaceGeometryKind.Plane)
         {
             if (curve.Kind == CurveGeometryKind.Line3 && pcurve.Kind == PcurveGeometryKind.Line) return LiftForm.Affine;
-            if (curve.Kind == CurveGeometryKind.Circle3 && pcurve.Kind == PcurveGeometryKind.Ellipse) return LiftForm.Trigonometric;
+            if (curve.Kind is CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3 && pcurve.Kind == PcurveGeometryKind.Ellipse) return LiftForm.Trigonometric;
             return LiftForm.None;
         }
         if (pcurve.Kind != PcurveGeometryKind.Line || pcurve.Points.Count != 2) return LiftForm.None;
@@ -172,13 +172,13 @@ internal static class BrepPcurveLiftBounds
         var rate = (alongU ? du : dv) / span;
         // About the axis, every one of these surfaces turns by its U angle; along V a cylinder and a cone run straight,
         // a sphere and a torus turn by their V angle.
-        var angular = alongU || surface.Kind is SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus;
+        var angular = alongU || surface.Kind is SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Ellipsoid;
         var straight = alongV && surface.Kind is SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone;
-        if (surface.Kind is not (SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus))
+        if (surface.Kind is not (SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Ellipsoid))
             return LiftForm.None;
         if (straight && curve.Kind == CurveGeometryKind.Line3) return LiftForm.Affine;
         // A circle at the angle's own rate: one frequency in both.
-        if (angular && curve.Kind == CurveGeometryKind.Circle3 && double.Abs(double.Abs(rate) - 1d) <= 1e-12d) return LiftForm.Trigonometric;
+        if (angular && curve.Kind is CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3 && double.Abs(double.Abs(rate) - 1d) <= 1e-12d) return LiftForm.Trigonometric;
         return LiftForm.None;
     }
 

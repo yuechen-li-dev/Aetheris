@@ -15,7 +15,7 @@ namespace Aetheris.PlasticShell;
 public static partial class MoldFirmament
 {
     private static readonly HashSet<string> Fields = new(StringComparer.OrdinalIgnoreCase)
-        { "part", "material", "policy", "stage", "pull", "parting", "cosmetic", "texture", "minimumDraft", "inserts" };
+        { "part", "material", "policy", "stage", "pull", "parting", "cosmetic", "texture", "minimumDraft", "inserts", "suggest" };
 
     public static bool LooksLikeMold(string? source) => source is not null && source.Contains("Mold", StringComparison.Ordinal)
         && FirmamentSyntaxParser.Parse(source).Document.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Mold");
@@ -50,8 +50,10 @@ public static partial class MoldFirmament
         intent = intent with
         {
             Interior = built.Value.Interior,
+            ComposeFaceOrigins = MoldFaceProvenance.Reimport(built.Value, body.Value),
             ReviewAutoRib = reviewAutoRibs ? candidate => Compile(candidate, sourcePath, reviewAutoRibs: false) : null,
             InsertMargin = reviewAutoRibs ? intent.InsertMargin : null,
+            Suggest = reviewAutoRibs ? intent.Suggest : null,
         };
         if (intent.ProtectedRegions is { Count: > 0 } regions)
         {
@@ -308,7 +310,23 @@ public static partial class MoldFirmament
             if (TryLength(Text(insertsField.Value), out var mm) && mm > 0) margin = mm;
             else Error(diagnostics, MoldDiagnosticCodes.SourceInvalid, "inserts takes the block's margin around the part, a positive length such as 10mm.", name);
         }
-        return pull is null || part is null ? null : new MoldIntent(name, part, policy, stage, pull.Value, parting, cosmetic, texture, actions, margin, requirements, source, gates, ejectors, autoRibs, protectedRegions);
+        List<MoldSuggestionKind>? suggest = null;
+        if (fields.TryGetValue("suggest", out var suggestField))
+        {
+            suggest = [];
+            if (suggestField.Value is not SequenceSyntax { Kind: SequenceKind.List } list)
+                Error(diagnostics, MoldDiagnosticCodes.SuggestionInvalid, "suggest takes a list such as [Gate, Ejector, Parting].", name);
+            else
+                foreach (var item in list.Items)
+                {
+                    if (item is not { Name: null, Default: null, Value: ReferenceSyntax reference }
+                        || !Enum.TryParse<MoldSuggestionKind>(reference.Name.Text, out var kind) || suggest.Contains(kind))
+                        Error(diagnostics, MoldDiagnosticCodes.SuggestionInvalid, $"suggest: '{Text(item.Value)}' must be one of Gate, Ejector or Parting, each requested at most once.", name);
+                    else
+                        suggest.Add(kind);
+                }
+        }
+        return pull is null || part is null ? null : new MoldIntent(name, part, policy, stage, pull.Value, parting, cosmetic, texture, actions, margin, requirements, source, gates, ejectors, autoRibs, protectedRegions) { Suggest = suggest };
     }
 
     /// <summary>A typed policy Static overrides the material's defaults field by field.</summary>

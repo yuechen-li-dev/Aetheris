@@ -47,22 +47,15 @@ Record shadows its enclosing name while retaining a distinct nominal type;
 sibling-private data is invisible. Defaults resolve in the definition scope and
 explicit arguments in the caller scope. The geometry operations remain unchanged.
 
-A finite feature Template used by `Pattern ... Over` has the same generic visual form:
+Use a [Feature recipe](../reference/language/reuse.md#feature-a-typed-recipe)
+when a record Pattern produces one hole or slot per element. The
+[four-hole Pattern](../../../fixtures/Canonical/Patterns/four-hole-pattern.firmament)
+is a complete example.
 
-```text
-Template<spec: MountSpec> MountHole {
-    Hole<Shaft> Mount {
-        On: +Z
-        Center: spec.Center
-        Diameter: spec.Diameter
-        End: ThroughAll
-    }
-}
-
-Pattern MountPattern Over Mounts { MountHole<Current> }
-```
-
-The older `Template MountHole(MountSpec spec)` and `MountHole(Current)` spellings remain warning-free compatibility aliases. Current docs, fixtures, and snippets use angle brackets.
+Compatible hole and slot Patterns using the old feature-Template spelling
+emit a migration warning. Run `aetheris migrate-feature-templates part.firmament`
+to preview a mechanical part rewrite. Add `--write` to apply it after the command verifies
+identical STEP output and Pattern identities.
 
 `Template<>` is valid. It exists for uniform specialization and compatibility, but a declaration with no variable engineering input is usually clearer as an ordinary `Struct`.
 
@@ -137,7 +130,7 @@ Struct BracketFamily {
 | `ProfilePath` | Supported in the profile-delta lane | `Owner: ProfilePath` | qualified semantic path | typed string boundary |
 | semantic/type parameter | Supported | `type T satisfies Concept` | language Concept conformance; no default | category and constraint exposed |
 | material reference | Not a distinct Template type | use a supported semantic material identity in the consuming domain | resolution stays in Firmament/Forge/C# | no catalog query surface |
-| arrays/lists | Not a direct product-Template parameter | consume finite `Static` arrays through feature Templates/Patterns | element Record checked | not exposed as a parameter |
+| arrays/lists | Not a direct product-Template parameter | consume finite `Static` arrays through recipe Patterns | element Record checked | not exposed as a parameter |
 | `Table` | Not a direct parameter | select a row into a `Static Record` first | key and row checked | selected Record can cross the host seam |
 | `Force` and other quantities | Not supported by the generic binder | — | `Length` and `Angle` are the admitted dimensions | — |
 | `Profile`, feature kind, or Template | Not supported as generic parameters | — | no higher-order Templates | — |
@@ -221,7 +214,7 @@ Firmament has no `Select`, `Where`, `GroupBy`, joins, query comprehensions, SQL 
 
 ## Output boundary
 
-The modern generic specializer admits `Struct`, `Model`, `Concept Struct`, `Panel`, `SheetMetal`, `Profile`, and `ProfileDelta` output declarations. Finite feature Templates admit the currently documented `Hole<Shaft>`, capsule/rounded-rectangle `Slot`, `Profile`, and `StandardPart` outputs. Templates can thereby influence existing geometry, Sheet Metal, semantic PMI inputs, and an Analysis contained in an admitted concrete model, but Preview 3 has no separate generic FEA or Drawing output contract and no new PMI feature kinds.
+The modern generic specializer admits `Struct`, `Model`, `Concept Struct`, `Panel`, `SheetMetal`, `Profile`, and `ProfileDelta` output declarations. Persisted finite feature Templates still admit their existing outputs. Author new record Patterns with a Feature recipe for hole and capsule-slot results. Templates can thereby influence existing geometry, Sheet Metal, semantic PMI inputs, and an Analysis contained in an admitted concrete model, but Preview 3 has no separate generic FEA or Drawing output contract and no new PMI feature kinds.
 
 `Struct`, `Compose`, and `Modify` keep their ordinary meanings after specialization: `Struct` owns construction intent, `Compose` creates an admitted profile-based body, and `Modify` applies admitted post-construction semantic features. Template is not a geometry subsystem.
 

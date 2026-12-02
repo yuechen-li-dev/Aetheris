@@ -24,7 +24,7 @@ The embedded [`SheetMetalProductFamilies.firmament`](../../../Aetheris.SheetMeta
 
 ## Pattern-specialized features
 
-[`four-hole-pattern.firmament`](../../../fixtures/Canonical/Patterns/four-hole-pattern.firmament) combines `Static` Record data, `Template<spec: MountSpec>`, and `Pattern ... Over`. The same feature Template expands any bounded mounting list into deterministic semantic holes without recursion or a loop language.
+[`four-hole-pattern.firmament`](../../../fixtures/Canonical/Patterns/four-hole-pattern.firmament) passes each mounting record to a Feature recipe. The Pattern expands the list into holes with stable instance names.
 
 ## Semantic type specialization
 

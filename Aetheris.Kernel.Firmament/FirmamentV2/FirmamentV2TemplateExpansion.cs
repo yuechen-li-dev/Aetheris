@@ -27,6 +27,7 @@ internal sealed record TemplateApplicationIr(string TargetKind, string InstanceN
 {
     internal TemplateDeclarationIr? BoundTemplate { get; init; }
     internal string? BindingScope { get; init; }
+    internal string? DerivedFrom { get; init; }
 }
 internal sealed record TemplateArgumentIr(string Name, string Expression, FirmamentV2SourceSpan SourceSpan);
 internal sealed record TemplateRecordTypeIr(string Name, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan);
@@ -410,7 +411,17 @@ internal static class FirmamentV2TemplateExpansion
             var specialization = new TemplateSpecializationIr(template, application, bound, Identity(template, application, bound, scalars), GeneratedPaths(template.Body, application.InstanceName));
             if (!ValidateRecordMembers(template.Body, bound, diagnostics)) continue;
             if (!EvaluateRequires(Substitute(template.Body, bound, scalars), application.InstanceName,
-                    DisplaySignature(template), diagnostics, out var requireResults, source, scalars)) continue;
+                    DisplaySignature(template), diagnostics, out var requireResults, source, scalars))
+            {
+                if (application.DerivedFrom is not null)
+                {
+                    var location = scalars?.OriginalDeclaration(application.TargetKind, application.InstanceName);
+                    scalars?.AddExpansionDiagnostics([new(RequireFailed, "error",
+                        $"Derived family '{application.InstanceName}' does not satisfy the requirements of '{template.Name}'.", Target: application.InstanceName)
+                        { SourceSpan = location, IsOriginalSource = location is not null, Stage = "Template binding" }]);
+                }
+                continue;
+            }
             var body = ResolveTemplateMatches(template.Body, bound, diagnostics, out var selectedMatches, template, scalars ?? new(source));
             if (body is null) continue;
             body = Substitute(body, bound);
@@ -420,7 +431,7 @@ internal static class FirmamentV2TemplateExpansion
             instantiations.Add(new(template.Name, application.InstanceName, bound.TypeArguments, bound.ValueArguments, bound.DefaultedArguments,
                 specialization.SpecializationIdentity, specialization.GeneratedDeclarationPaths, template.SourceSpan, application.SourceSpan,
                 SelectedMatchArms: selectedMatches, RecordArguments: recordArguments, RequireResults: requireResults)
-            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope });
+            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope, DerivedFrom = application.DerivedFrom });
             body = ExpandNestedApplications(body, template, source, enums, recordTypes, staticRecords,
                 diagnostics, instantiations, [template], scalars);
             var liftedPmi = LiftPmi(body, out body);
@@ -1113,7 +1124,7 @@ internal static class FirmamentV2TemplateExpansion
                 bound.DefaultedArguments, specialization.SpecializationIdentity, specialization.GeneratedDeclarationPaths,
                 template.SourceSpan, application.SourceSpan, SelectedMatchArms: selectedMatches,
                 RecordArguments: recordArguments, RequireResults: requireResults)
-            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope });
+            { DefinitionScope = template.DefinitionScope?.Identity, BindingScope = application.BindingScope, DerivedFrom = application.DerivedFrom });
             specializedBody = ExpandNestedApplications(specializedBody, template, moduleSource, enums, recordTypes,
                 staticRecords, diagnostics, instantiations, stack.Append(template).ToArray(), scalars);
             var liftedPmi = LiftPmi(specializedBody, out specializedBody);

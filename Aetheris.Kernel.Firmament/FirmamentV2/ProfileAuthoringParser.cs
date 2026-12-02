@@ -56,10 +56,7 @@ public static class ProfileAuthoringParser
         ArgumentNullException.ThrowIfNull(source);
         var diagnostics = new List<string>();
         source = ExpandBuiltInPolygons(source, diagnostics);
-        var expansion = FirmamentV2TemplateExpansion.Expand(source, diagnostics);
-        if (expansion is not null) source = expansion.Source;
-        var staticExpansion = CanonicalStaticAuthoring.Expand(source, diagnostics);
-        if (staticExpansion is not null) source = staticExpansion.Source;
+        source = FirmamentV2Parser.ExpandCanonicalStaticAuthoringForInspection(source, diagnostics, compileTime) ?? source;
         var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
         var guides = new Dictionary<string, LineArcProfileCurve2D>(StringComparer.Ordinal);
         AddOrdinaryGuides(source, points, guides, diagnostics, applySpans: false,

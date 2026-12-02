@@ -410,6 +410,16 @@ public static partial class FirmamentV2Parser
                     : expanded.Select(d => d with { SourceSpan = null, Line = null, Column = null,
                         LocationNote = "The error occurs after expansion; original-source provenance is unavailable." })).ToArray() };
         }
+        if (result.IsSuccess && originalSource.Contains("Current", StringComparison.Ordinal)
+            && originalSource.Contains("Template", StringComparison.Ordinal))
+        {
+            var legacy = FirmamentRecipeMigration.Rewrite(originalSource);
+            if (legacy.Patterns > 0)
+                result = result with { SyntaxDiagnostics = result.SyntaxDiagnostics.Concat(legacy.CallSites.Select(span =>
+                    new FirmamentV2ValidationDiagnostic("firmament-feature-template-pattern-deprecated", "warning",
+                        "This Pattern uses a feature Template. Prefer a Feature recipe with a named element binder.")
+                    { SourceSpan = span, IsOriginalSource = true, Stage = "Pattern binding" })).ToArray() };
+        }
         var hasErrors = result.Diagnostics.Any(IsFatalDiagnosticCode);
         return result with
         {
@@ -517,7 +527,7 @@ public static partial class FirmamentV2Parser
                 .Where(boundary => !polygonExpansion.GeneratedDeclarationNames.Contains(boundary.Name, StringComparer.Ordinal)))
             .DistinctBy(boundary => boundary.Name, StringComparer.Ordinal).ToArray());
 
-        var canonicalStaticExpansion = CanonicalStaticAuthoring.Expand(source, diagnostics, compileTime);
+        var canonicalStaticExpansion = CanonicalStaticAuthoring.Expand(source, diagnostics, compileTime, featureExpansion.RecordPatterns);
         if (canonicalStaticExpansion is null)
         {
             diagnostics.Add("firmament-v2-parse-failed");
@@ -715,7 +725,7 @@ public static partial class FirmamentV2Parser
         if (result.Document is null) return result;
         FirmamentV2FeatureInvocation BindResults(FirmamentV2FeatureInvocation invocation)
         {
-            if (invocation.Pattern is null) return invocation;
+            if (invocation.Pattern is null || invocation.IdentityKind is "KeyedPattern" or "PositionalPattern") return invocation;
             var patterns = result.Document.StaticAuthoring?.Patterns?.Where(p => p.Name == invocation.Pattern).ToArray() ?? [];
             if (patterns.Length == 1)
                 return invocation with
@@ -2847,10 +2857,21 @@ public static partial class FirmamentV2Parser
     public static bool TryExpandCanonicalStaticAuthoring(string source, out string expandedSource, out IReadOnlyList<string> diagnostics)
     {
         var collected = new List<string>();
-        var expanded = CanonicalStaticAuthoring.Expand(source, collected);
-        expandedSource = expanded?.Source ?? source;
+        var expanded = ExpandCanonicalStaticAuthoringForInspection(source, collected);
+        expandedSource = expanded ?? source;
         diagnostics = collected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         return expanded is not null;
+    }
+
+    internal static string? ExpandCanonicalStaticAuthoringForInspection(string source, List<string> diagnostics,
+        FirmamentCompileTimeValues? values = null)
+    {
+        values ??= new(source);
+        var templates = FirmamentV2TemplateExpansion.Expand(source, diagnostics, values);
+        if (templates is null) return null;
+        values.BindExpandedScalars(templates.Source, diagnostics);
+        var features = FirmamentV2FeatureExpansion.Expand(templates.Source, diagnostics, values, source);
+        return features is null ? null : CanonicalStaticAuthoring.Expand(features.Source, diagnostics, values, features.RecordPatterns)?.Source;
     }
 
     private static string MaskCommentTrivia(string sourceText)

@@ -5,6 +5,13 @@ write construction once and use it many times. All of them are expanded by the
 compiler into ordinary, finite construction. None of them adds mutable state,
 exceptions, unbounded recursion, `for`/`while` loops or `if`/`else` statements.
 
+Records hold inputs. A **recipe** produces one result. Call a Function or Feature
+with parentheses. A **family** specializes a named declaration, with its own
+members and requirements. Specialize a Template with angle brackets.
+
+Use `with` to change the inputs that produced a named value or declaration.
+The compiler evaluates the variant using those changes.
+
 ## Feature: a typed recipe
 
 A Feature definition describes one result; calling it produces that result where
@@ -24,7 +31,7 @@ Feature Drill(center: Point2, diameter: Length = 6mm) -> Hole<Shaft> {
   one `return`.
 - A Feature may call another Feature with the same result type. Recursion is
   rejected.
-- Result kinds include the Hole variants, `Boss`, `Pocket`, `EdgeFinish` and
+- Result kinds include the Hole variants, `Boss`, `Pocket`, `Slot<Capsule>`, `EdgeFinish` and
   `Profile`. Wrapping a feature in a Feature does not make it supported anywhere
   it was not already.
 - WireForm, Sweep and SectionChain do not accept Feature declarations.
@@ -32,7 +39,9 @@ Feature Drill(center: Point2, diameter: Length = 6mm) -> Hole<Shaft> {
 **Scope.** Feature names resolve lexically. A Feature in a Model shadows an outer
 one with the same name; a Feature inside a Struct is invisible outside it; two
 definitions in one scope are an error. Calls inside a Feature resolve where the
-Feature was defined. A Feature and a Profile may share a name.
+Feature was defined. Recipes can read enclosing Template parameters and immutable
+Model Statics. A parameter with the same name takes precedence. A Feature and
+a Profile may share a name.
 
 **Limits.** Expansion is bounded: 64 levels of nested calls or default
 dependencies, 4,096 invocations, 65,536 expanded declarations and 4 MiB of
@@ -134,11 +143,10 @@ name are not interchangeable:
 
 | Source | Form |
 | --- | --- |
-| Named Set to a Feature | `Pattern name over values { value => Recipe(value) }` |
+| Named Set or record array to a Feature | `Pattern name over values { value => Recipe(value) }` |
 | Concept points from Linear, Stations or Series | `Pattern name over Layout.Points { point => Recipe(point) }` |
 | Keyed assembly sites | `Pattern name over sites { site => <Part Member = Definition> ... </Part> }` |
 | Semantic PointSet or Grid | `Pattern name { Source: layout.Points ... Item ... }` |
-| Record array with a feature Template | `Pattern name over records { Recipe<Current> }` |
 | Radial symmetry | `Radial Pattern name { source: seed; about: axis; count: n; angle: full }` |
 
 In Helios, **Patterns…** edits the source layout, law and recipe, previews the
@@ -169,8 +177,29 @@ Struct standardPlate = PlateFamily<width: 80mm, height: 50mm, thickness: 8mm>
 - Forge Host and other tools discover file-level product Templates.
 - A specialization header cannot silently drop placement or other clauses.
 
-A separate, smaller feature-Template form is used by record-array Patterns. See
-[Templates](../../firmament/templates.md) for argument types and Tables.
+See [Templates](../../firmament/templates.md) for typed arguments and Tables.
+
+## Derive a variant with `with`
+
+| Source | Names to override |
+| --- | --- |
+| Record value | Record fields |
+| Named Feature recipe application | Recipe parameters. Omitted defaults and derived fields are evaluated again. |
+| Named literal hole, boss or pocket | Fields admitted by the feature kind |
+| Mirrored feature | Fields in the mirrored feature's frame |
+| Named Template specialization | Family parameters. Defaults and `Require` checks run again. |
+| Typed tolerance | Its checked tolerance fields |
+
+A feature variant replaces the earlier application in the same owner. Call the
+recipe twice with distinct placements to apply both variants. The
+[bore variant](../../../../fixtures/Regression/Reuse/recipe-with.firmament)
+shows a pilot change propagating to a dependent default and the finished diameter.
+
+Template variants each have their own name. In the
+[profile family](../../../../fixtures/Regression/Reuse/family-with.firmament),
+both profiles are available and the extrusion uses the derived one.
+For a Pattern instance, edit the record or point in the Pattern's source.
+A plain body declaration has no family parameters to override.
 
 ## Mirror and radial symmetry
 
@@ -190,8 +219,9 @@ Feature largerMount = rightMount with { diameter: 8mm }
   form.
 - Materials, scalar values and enum values are unchanged by reflection.
   `Mirrored Material` is not an operation.
-- `with` derives a feature with overrides and keeps its source and mirror
-  provenance.
+- `with` on a mirrored feature applies overrides in the mirrored frame. To
+  vary a source before reflection, derive the source first and mirror the
+  resulting feature.
 - A mirrored feature that would land exactly on its source is rejected as a
   redundant duplicate. A Profile lying on the mirror plane may remain as a named
   derivation.

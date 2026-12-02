@@ -16,6 +16,8 @@ internal sealed class FirmamentTemplateSyntax
             declarations[syntax] = template;
             return symbols.Declare("Template", syntax);
         }
+        internal void DeclareFamily(DeclarationSyntax syntax) => symbols.Declare("FamilyInstance", syntax);
+        internal DeclarationSyntax? ResolveFamily(string name) => symbols.Resolve("FamilyInstance", name);
         internal TemplateDeclarationIr? Resolve(string name) => symbols.Resolve("Template", name) is { } syntax
             ? declarations[syntax] : null;
     }
@@ -33,6 +35,9 @@ internal sealed class FirmamentTemplateSyntax
         Root = new(parent, parent is null ? "document" : parent.Identity + "/specialization");
         ExportScope = Root;
         var bodyScopes = new Dictionary<DeclarationSyntax, Scope>();
+        var instanceScopes = new Dictionary<DeclarationSyntax, Scope>();
+        var applications = new Dictionary<DeclarationSyntax, TemplateApplicationIr?>();
+        var resolving = new HashSet<DeclarationSyntax>();
         var parsed = FirmamentSyntaxParser.Parse(source);
         if (!parsed.IsSuccess)
         {
@@ -108,6 +113,11 @@ internal sealed class FirmamentTemplateSyntax
                 Declarations.Add(template);
                 if (owner is null) RemovableDeclarations.Add(template);
             }
+            foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(d => !definitions.ContainsKey(d) && Kind(d) is not null && d.Name is not null))
+            {
+                scope.DeclareFamily(declaration);
+                instanceScopes[declaration] = scope;
+            }
             foreach (var statement in statements)
             {
                 if (statement is StatementBlockSyntax block) { Visit(block.Body.Statements, scope, owner); continue; }
@@ -122,32 +132,8 @@ internal sealed class FirmamentTemplateSyntax
                     Visit(declaration.Body!.Statements, definition.BodyScope!, definition);
                     continue;
                 }
-                if (Kind(declaration) is { } kind && declaration.Name is not null
-                    && declaration.Initializer is SpecializationSyntax { Target: ReferenceSyntax target } application)
+                if (instanceScopes.ContainsKey(declaration) && ReadApplication(declaration) is { } bound)
                 {
-                    var template = scope.Resolve(target.Name.Text);
-                    if (template is null)
-                    {
-                        Error(FirmamentV2TemplateExpansion.Prefix + "not-found:" + target.Name.Text, $"Template '{target.Name.Text}' is not visible from scope '{scope.Identity}'. Declare it in this scope or an enclosing scope.", declaration);
-                        continue;
-                    }
-                    if (declaration.HasParameterList || declaration.Annotation is not null || declaration.ResultType is not null
-                        || declaration.Body is not null || declaration.Clauses.Count != 0 || declaration.Modifiers.Any(m => m.Name.Text != "Concept"))
-                    {
-                        Error(FirmamentV2TemplateExpansion.Prefix + "invalid-application-header:" + declaration.Name.Text, "A Template application cannot carry ignored placement, parameter, annotation or body clauses. Put supported placement in the resulting construction.", declaration);
-                        continue;
-                    }
-                    var arguments = ImmutableArray.CreateBuilder<TemplateArgumentIr>();
-                    var seen = new HashSet<string>(StringComparer.Ordinal);
-                    foreach (var argument in application.Arguments)
-                    {
-                        if (argument.Name is null || argument.Default is not null)
-                            diagnostics.Add(FirmamentV2TemplateExpansion.UnknownArgument + ":" + Text(argument.Span));
-                        else if (!seen.Add(argument.Name.Text)) diagnostics.Add(FirmamentV2TemplateExpansion.DuplicateArgument + ":" + argument.Name.Text);
-                        else arguments.Add(new(argument.Name.Text, Text(argument.Value.Span), argument.Span));
-                    }
-                    var bound = new TemplateApplicationIr(kind, declaration.Name.Text, target.Name.Text, arguments.ToImmutable(), declaration.Span)
-                        { BoundTemplate = template, BindingScope = scope.Identity };
                     if (owner is null) Applications.Add(bound);
                     else owner.BodyApplications.Add(bound);
                 }
@@ -159,6 +145,95 @@ internal sealed class FirmamentTemplateSyntax
                 }
             }
         }
+        TemplateApplicationIr? ReadApplication(DeclarationSyntax declaration)
+        {
+            if (applications.TryGetValue(declaration, out var cached)) return cached;
+            if (resolving.Count >= 64)
+            {
+                Error(FirmamentV2TemplateExpansion.Prefix + "with-depth", "Family derivation exceeds 64 links.", declaration);
+                return null;
+            }
+            if (!resolving.Add(declaration))
+            {
+                Error(FirmamentV2TemplateExpansion.Prefix + "with-cycle", "Family derivations cannot depend on one another in a cycle.", declaration);
+                return null;
+            }
+            var application = BindApplication(declaration, instanceScopes[declaration]);
+            resolving.Remove(declaration);
+            applications[declaration] = application;
+            return application;
+        }
+
+        TemplateApplicationIr? BindApplication(DeclarationSyntax declaration, Scope scope)
+        {
+            if (declaration.Initializer is not (SpecializationSyntax or WithSyntax)) return null;
+            var name = declaration.Name!.Text;
+            var kind = Kind(declaration)!;
+            if (declaration.HasParameterList || declaration.Annotation is not null || declaration.ResultType is not null
+                || declaration.Body is not null || declaration.Clauses.Count != 0 || declaration.Modifiers.Any(m => m.Name.Text != "Concept"))
+            {
+                Error(FirmamentV2TemplateExpansion.Prefix + "invalid-application-header:" + name,
+                    "A Template application cannot carry placement, parameter, annotation or body clauses. Put supported placement in the resulting construction.", declaration);
+                return null;
+            }
+            var arguments = new Dictionary<string, TemplateArgumentIr>(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            TemplateDeclarationIr template;
+            string? derivedFrom = null;
+            if (declaration.Initializer is WithSyntax with)
+            {
+                if (with.Target is not ReferenceSyntax reference || scope.ResolveFamily(reference.Name.Text) is not { } previous
+                    || Kind(previous) != kind || ReadApplication(previous) is not { BoundTemplate: { } producer } input)
+                {
+                    Error(FirmamentV2TemplateExpansion.Prefix + "with-source:" + name,
+                        "Family with requires a visible, named Template specialization of the same declaration kind.", declaration);
+                    return null;
+                }
+                template = producer;
+                derivedFrom = input.BindingScope + "/" + input.InstanceName;
+                foreach (var argument in input.Arguments) arguments.Add(argument.Name, argument);
+                foreach (var statement in with.Body.Statements)
+                {
+                    if (statement is not FieldSyntax field)
+                    {
+                        Error(FirmamentV2TemplateExpansion.Prefix + "with-field:" + name,
+                            "A family override takes named Template arguments.", declaration);
+                        continue;
+                    }
+                    var parameter = field.Name.Text;
+                    if (!seen.Add(parameter))
+                        Error(FirmamentV2TemplateExpansion.DuplicateArgument + ":" + parameter,
+                            $"Template argument '{parameter}' is overridden twice.", declaration);
+                    else if (template.Parameters.All(p => p.Name != parameter))
+                        Error(FirmamentV2TemplateExpansion.UnknownArgument + ":" + parameter,
+                            $"Unknown Template argument '{parameter}'. Available arguments: {string.Join(", ", template.Parameters.Select(p => p.Name))}.", declaration);
+                    else arguments[parameter] = new(parameter, Text(field.Value.Span), field.Span);
+                }
+            }
+            else if (declaration.Initializer is SpecializationSyntax { Target: ReferenceSyntax target } specialization)
+            {
+                if (scope.Resolve(target.Name.Text) is not { } producer)
+                {
+                    Error(FirmamentV2TemplateExpansion.Prefix + "not-found:" + target.Name.Text,
+                        $"Template '{target.Name.Text}' is not visible from scope '{scope.Identity}'. Declare it in this scope or an enclosing scope.", declaration);
+                    return null;
+                }
+                template = producer;
+                foreach (var argument in specialization.Arguments)
+                {
+                    if (argument.Name is null || argument.Default is not null)
+                        diagnostics.Add(FirmamentV2TemplateExpansion.UnknownArgument + ":" + Text(argument.Span));
+                    else if (!seen.Add(argument.Name.Text))
+                        diagnostics.Add(FirmamentV2TemplateExpansion.DuplicateArgument + ":" + argument.Name.Text);
+                    else arguments.Add(argument.Name.Text, new(argument.Name.Text, Text(argument.Value.Span), argument.Span));
+                }
+            }
+            else return null;
+
+            return new(kind, name, template.Name, arguments.Values.ToImmutableArray(), declaration.Span)
+                { BoundTemplate = template, BindingScope = scope.Identity, DerivedFrom = derivedFrom };
+        }
+
         void Error(string code, string message, DeclarationSyntax declaration)
         {
             diagnostics.Add(code);

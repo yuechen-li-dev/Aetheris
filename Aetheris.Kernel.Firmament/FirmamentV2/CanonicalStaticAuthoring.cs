@@ -193,7 +193,8 @@ internal static class CanonicalStaticAuthoring
         return new(values);
     }
 
-    public static Result? Expand(string source, List<string> diagnostics, FirmamentCompileTimeValues? scalars = null)
+    public static Result? Expand(string source, List<string> diagnostics, FirmamentCompileTimeValues? scalars = null,
+        IReadOnlyList<FirmamentV2CanonicalPatternDecl>? recordPatterns = null)
     {
         var binding = new FirmamentDataBinding(source);
         diagnostics.AddRange(binding.Diagnostics.Select(d => scalars is null ? d.Code + ": " + d.Message : d.Code));
@@ -235,7 +236,7 @@ internal static class CanonicalStaticAuthoring
         var staticRecords = new List<FirmamentV2StaticRecordDecl>();
         var tables = new List<FirmamentV2StaticTableDecl>();
         var templates = new List<Template>();
-        var patterns = new List<FirmamentV2CanonicalPatternDecl>();
+        var patterns = new List<FirmamentV2CanonicalPatternDecl>(recordPatterns ?? []);
         var requires = new List<FirmamentV2RequireDecl>();
 
         // Enums are static type declarations. Modern template binding has consumed their

@@ -6,8 +6,8 @@ Model GeneratedMounts {
         MountSpec { Center: Point2(20mm, 0mm) Diameter: 8mm }
     ]
     Require ValidDiameter => 8mm > 0mm
-    Template<spec: MountSpec> MountHole {
-        Hole<Shaft> Mount {
+    Feature MountHole(spec: MountSpec) -> Hole<Shaft> {
+        return Hole<Shaft> {
             on: +Z
             center: spec.Center
             diameter: spec.Diameter
@@ -16,6 +16,6 @@ Model GeneratedMounts {
     }
     Box Base { size: [80mm, 40mm, 10mm] }
     Modify Base {
-        Pattern MountPattern over Mounts { MountHole<Current> }
+        Pattern MountPattern over Mounts { row => MountHole(spec: row) }
     }
 }

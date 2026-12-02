@@ -15,8 +15,8 @@ Model PlaneHoleSupport {
         MountSpec { Center: Point2(-16mm, 9mm) }
         MountSpec { Center: Point2(16mm, 9mm) }
     ]
-    Template<spec: MountSpec> M8Counterbore {
-        Hole<Counterbore> Mount {
+    Feature M8Counterbore(spec: MountSpec) -> Hole<Counterbore> {
+        return Hole<Counterbore> {
             on: MountingArea
             center: spec.Center
             diameter: 8mm
@@ -50,7 +50,7 @@ Model PlaneHoleSupport {
     Struct Part {
         Compose Plate {
             Base StockBody { profile: StockProfile; from: 0mm; to: 8mm; role: Stock }
-            Pattern MountPattern over Mounts { M8Counterbore<Current> }
+            Pattern MountPattern over Mounts { row => M8Counterbore(spec: row) }
         }
     }
 }

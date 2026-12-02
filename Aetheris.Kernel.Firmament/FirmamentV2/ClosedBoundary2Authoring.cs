@@ -136,7 +136,7 @@ internal static class ClosedBoundary2Authoring
             .Where(d => d.Type.Name.Text == "Profile" && d.Name is not null && d.Initializer is not null
                 // Specializations and historical Template calls belong to the
                 // existing Template owner, before compact value admission.
-                && d.Initializer is not (SpecializationSyntax or CallSyntax)
+                && d.Initializer is not (SpecializationSyntax or CallSyntax or WithSyntax)
                 && !d.Modifiers.Any(m => m.Name.Text == "Template"))
             .OrderBy(d => d.Span.Start).ThenByDescending(d => d.Span.Length))
         {

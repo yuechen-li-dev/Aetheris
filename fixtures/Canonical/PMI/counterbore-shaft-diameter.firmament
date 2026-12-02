@@ -6,8 +6,8 @@ Model ProfileComposeLBracketCounterborePmi {
         MountSpec { Center: Point2(20mm, -10mm) Diameter: 6mm }
         MountSpec { Center: Point2(-30mm, 20mm) Diameter: 6mm }
     ]
-    Template<spec: MountSpec> ShaftHole {
-        Hole<Shaft> Mount {
+    Feature ShaftHole(spec: MountSpec) -> Hole<Shaft> {
+        return Hole<Shaft> {
             on: +Z
             center: spec.Center
             diameter: spec.Diameter
@@ -34,7 +34,7 @@ Model ProfileComposeLBracketCounterborePmi {
     Struct BracketBody {
         Compose BracketBody {
             Base Stock { profile: Bracket; from: 0mm; to: 12mm; role: Stock }
-            Pattern MountPattern over Mounts { ShaftHole<Current> }
+            Pattern MountPattern over Mounts { row => ShaftHole(spec: row) }
             Hole<Counterbore> CounterboredMount {
                 on: +Z
                 center: Point2(-30mm, -10mm)

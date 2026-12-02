@@ -1,0 +1,12 @@
+Model ReboundBore {
+    units: mm
+    Feature Bore(center: Point2, pilot: Length, diameter: Length = pilot * 2) -> Hole<Shaft> {
+        let finished: Length = diameter + 1mm
+        return Hole<Shaft> { on: +Z; center: center; diameter: finished; end: ThroughAll }
+    }
+    Box Stock { size: [40mm, 30mm, 8mm] }
+    Modify Stock {
+        Feature standard = Bore(center: Point2(0mm, 0mm), pilot: 3mm)
+        Feature heavy = standard with { pilot: 4mm }
+    }
+}

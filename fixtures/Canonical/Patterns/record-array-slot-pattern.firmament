@@ -11,8 +11,8 @@ Model GeneratedSlots {
         }
     ]
 
-    Template<spec: SlotSpec> Vent {
-        Slot<Capsule> Vent {
+    Feature Vent(spec: SlotSpec) -> Slot<Capsule> {
+        return Slot<Capsule> {
             Center: spec.Center
             Direction: spec.Direction
             Length: spec.Length
@@ -37,7 +37,7 @@ Model GeneratedSlots {
     Struct Plate {
         Compose Body {
             Base Stock { profile: Plate; from: -10mm; to: 10mm; role: Stock }
-            Pattern SlotPattern over Vents { Vent<Current> }
+            Pattern SlotPattern over Vents { row => Vent(spec: row) }
         }
     }
 }

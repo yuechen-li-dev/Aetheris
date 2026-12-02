@@ -173,6 +173,7 @@ public sealed record FirmamentV2FeatureInvocation(string Feature, int Ordinal, s
 {
     public string GeneratedByFeature => Feature;
     public string? BindingScope { get; init; }
+    public string? DerivedFrom { get; init; }
     /// <summary>Lexical application address. Named applications survive sibling reordering.</summary>
     public string? ApplicationIdentity { get; init; }
     public string IdentityKind { get; init; } = "Positional";

@@ -1,0 +1,11 @@
+Template<width: Length, height: Length = width> Profile Blank {
+    Require positive => width > 0mm
+    Rect2 guide { center: [0mm, 0mm]; size: [width, height] }
+    Loop Outer { guide |> TraceLoop }
+}
+Model DerivedProfile {
+    units: mm
+    Profile standard = Blank<width: 20mm>
+    Profile wide = standard with { width: 30mm }
+    Extrude body { profile: wide; from: 0mm; to: 4mm }
+}

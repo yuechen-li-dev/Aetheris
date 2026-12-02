@@ -233,6 +233,7 @@ public static class CliRunner
                 "validate" => RunValidate(args.Skip(1).ToArray(), stdout, stderr),
                 "frontend-shadow" => FrontendShadowCommand.Run(args.Skip(1).ToArray(), stdout, stderr),
                 "format" => RunFormat(args.Skip(1).ToArray(), stdout, stderr),
+                "migrate-feature-templates" => RunRecipeMigration(args.Skip(1).ToArray(), stdout, stderr),
                 "imported-features" => ImportedFeaturesCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
@@ -283,6 +284,52 @@ public static class CliRunner
             stderr.WriteLine(ex.Message);
             return 1;
         }
+    }
+
+    private static int RunRecipeMigration(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        const string usage = "Usage: aetheris migrate-feature-templates <part.firmament> [--write] [--json]";
+        if (args.Length == 0 || IsHelpFlag(args[0]))
+        {
+            CommandHelp.Write(stdout, usage, "Preview a recipe rewrite after verifying identical STEP and Pattern IDs.", "aetheris migrate-feature-templates part.firmament --write");
+            return args.Length == 0 ? 1 : 0;
+        }
+        if (!args[0].EndsWith(".firmament", StringComparison.OrdinalIgnoreCase) || args[0].StartsWith('-')
+            || args.Skip(1).Any(a => a is not ("--write" or "--json")))
+        { stderr.WriteLine(usage); return 1; }
+
+        var path = Path.GetFullPath(args[0]);
+        var source = File.ReadAllText(path);
+        var rewrite = FirmamentRecipeMigration.Rewrite(source);
+        var write = args.Contains("--write");
+        if (rewrite.Patterns > 0)
+        {
+            var directory = Path.GetDirectoryName(path);
+            var before = FirmamentBuildAndExport.CompileSource(source, directory);
+            var after = FirmamentBuildAndExport.CompileSource(rewrite.Source, directory);
+            if (!before.IsSuccess || !after.IsSuccess || before.Value.StepText != after.Value.StepText
+                || !PatternIds(before.Value).SequenceEqual(PatternIds(after.Value)))
+            {
+                stderr.WriteLine("Recipe rewrite could not prove identical STEP and Pattern identities. Source was kept.");
+                foreach (var diagnostic in before.Diagnostics.Concat(after.Diagnostics))
+                    stderr.WriteLine(diagnostic.Message);
+                return 1;
+            }
+            if (write) File.WriteAllText(path, rewrite.Source, new System.Text.UTF8Encoding(false));
+        }
+
+        if (args.Contains("--json")) stdout.WriteLine(JsonSerializer.Serialize(new
+        {
+            command = "migrate-feature-templates", input = path, patterns = rewrite.Patterns,
+            written = write && rewrite.Patterns > 0, source = write ? null : rewrite.Source,
+        }, JsonOptions));
+        else if (!write) stdout.Write(rewrite.Source);
+        else stdout.WriteLine($"Migrated {rewrite.Patterns} Pattern(s) in {path}.");
+        return 0;
+
+        static IEnumerable<string> PatternIds(FirmamentStepExportResult build) =>
+            (build.Patterns ?? []).OrderBy(pattern => pattern.Name, StringComparer.Ordinal)
+                .SelectMany(pattern => pattern.GeneratedInstances);
     }
 
     private static int RunFormat(string[] args, TextWriter stdout, TextWriter stderr)
@@ -5504,6 +5551,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  mesh       Export a supported exact B-rep as STL or topology-preserving OBJ.");
         stdout.WriteLine("  view       Build/open a model in Cadmata.");
         stdout.WriteLine("  imported-features Discover proved imported-hole candidates and build named revision plans.");
+        stdout.WriteLine("  migrate-feature-templates Verify and rewrite compatible record Patterns as Feature recipes.");
         stdout.WriteLine("  lock          Generate or explicitly update firmament.lock.toml dependency receipts.");
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
         stdout.WriteLine("  measure    Measure a compiled part and print assertion templates without claiming its assertions passed.");

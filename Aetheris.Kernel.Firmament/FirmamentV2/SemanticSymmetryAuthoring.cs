@@ -29,10 +29,13 @@ internal static class SemanticSymmetryAuthoring
     public static Result? Expand(string source, List<string> diagnostics)
     {
         // Negative fast path only. Positive recognition and admission belong to AST nodes.
-        if (!source.Contains("Mirrored", StringComparison.Ordinal) && !source.Contains("Radial", StringComparison.Ordinal)) return new(source, [], []);
+        if (!source.Contains("Mirrored", StringComparison.Ordinal) && !source.Contains("Radial", StringComparison.Ordinal)
+            && !(source.Contains("Feature", StringComparison.Ordinal) && source.Contains("with", StringComparison.Ordinal)))
+            return new(source, [], []);
         var declarations = Declarations(source);
         var mirrorDeclarations = declarations.Where(d => d.Modifiers.Any(m => m.Name.Text == "Mirrored")).ToArray();
-        if (mirrorDeclarations.Length == 0 && !declarations.Any(d => d.Modifiers.Any(m => m.Name.Text == "Radial"))) return new(source, [], []);
+        if (mirrorDeclarations.Length == 0 && !declarations.Any(d => d.Modifiers.Any(m => m.Name.Text == "Radial")
+            || d.Type.Name.Text == "Feature" && d.Initializer is WithSyntax)) return new(source, [], []);
         var before = diagnostics.Count;
         var mirrors = new List<FirmamentV2MirrorDerivation>();
         var radialPatterns = new List<FirmamentV2RadialPatternDecl>();
@@ -209,12 +212,17 @@ internal static class SemanticSymmetryAuthoring
         {
             var derived = (WithSyntax)declaration.Initializer!;
             var sourceName = FirmamentSyntaxValues.Reference(derived.Target);
-            var feature = sourceName is null ? null : FindFeature(source, sourceName);
+            if (derived.Target is MemberSyntax or IndexSyntax)
+            { diagnostics.Add(Prefix + "with-pattern-instance:" + declaration.Name?.Text + ":vary-the-pattern-source-data"); return source; }
+            var owner = Declarations(source).FirstOrDefault(d => d.Body?.Statements.Any(s => s.Span == declaration.Span) == true);
+            var feature = sourceName is null || owner?.Body is not { } bodyScope ? null
+                : FindFeature(source, sourceName, bodyScope.Statements.OfType<DeclarationSyntax>().ToArray());
             if (feature is null || declaration.Name is null)
             { diagnostics.Add(Prefix + "with-source-invalid:" + sourceName); return source; }
             if (declaration.Span.Start < feature.Start + feature.Length && feature.Start < declaration.Span.Start + declaration.Span.Length)
             { diagnostics.Add(Prefix + "with-source-cycle:" + sourceName); return source; }
             var replacements = new List<Change>();
+            var additions = new List<string>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var statement in derived.Body.Statements)
             {
@@ -222,21 +230,22 @@ internal static class SemanticSymmetryAuthoring
                 { diagnostics.Add(Prefix + "with-statement-unsupported:" + declaration.Name.Text); continue; }
                 var candidates = feature.Declaration.Body!.Statements.OfType<FieldSyntax>()
                     .Where(f => FirmamentSyntaxFields.SameField(field.Name.Text, f.Name.Text) || FirmamentSyntaxFields.SameField(f.Name.Text, field.Name.Text)).ToArray();
-                if (candidates.Length != 1)
-                { diagnostics.Add(Prefix + "with-field-unknown:" + declaration.Name.Text + ":" + field.Name.Text); continue; }
-                var target = candidates[0];
-                if (!seen.Add(target.Name.Text)) { diagnostics.Add(Prefix + "with-field-duplicate:" + field.Name.Text); continue; }
-                replacements.Add(new(target.Value.Span.Start - feature.BodyStart, target.Value.Span.Length,
+                var target = candidates.SingleOrDefault();
+                var name = target?.Name.Text ?? field.Name.Text;
+                if (!seen.Add(name)) { diagnostics.Add(Prefix + "with-field-duplicate:" + name); continue; }
+                if (target is null) additions.Add(FirmamentSyntaxWriter.Statement(field));
+                else replacements.Add(new(target.Value.Span.Start - feature.BodyStart, target.Value.Span.Length,
                     source.Substring(field.Value.Span.Start, field.Value.Span.Length)));
             }
-            if (replacements.Count == 0 || declaration.Type.Arguments.Count > 0 || declaration.Parameters.Count > 0 || declaration.Clauses.Count > 0)
+            if (replacements.Count + additions.Count == 0 || declaration.Type.Arguments.Count > 0 || declaration.Parameters.Count > 0 || declaration.Clauses.Count > 0)
             { diagnostics.Add(Prefix + "with-malformed:" + declaration.Name.Text); return source; }
-            var body = Apply(feature.Body, replacements);
+            var body = Apply(feature.Body, replacements) + "\n" + string.Join("\n", additions) + "\n";
             var destination = declaration.Name.Text;
             var lowered = feature.Kind + " " + destination + " {" + body + "}";
             source = Apply(source, [new(declaration.Span.Start, declaration.Span.Length, lowered), new(feature.Start, feature.Length, string.Empty)]);
             var origin = mirrors.FirstOrDefault(item => item.Destination == sourceName);
             if (origin is not null) mirrors.Add(origin with { Destination = destination, Kind = "FeatureWith", Provenance = origin.Provenance.Concat([$"with({destination})"]).ToArray() });
+            else mirrors.Add(new(destination, "FeatureWith", sourceName!, string.Empty, "RetainedFeatureFrame", [], declaration.Span, [sourceName!, $"with({destination})"]));
         }
         return source;
     }

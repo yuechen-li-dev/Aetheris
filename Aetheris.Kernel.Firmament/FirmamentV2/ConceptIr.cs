@@ -144,6 +144,7 @@ public sealed record ConceptIrTemplateInstantiation(
 {
     public string? DefinitionScope { get; init; }
     public string? BindingScope { get; init; }
+    public string? DerivedFrom { get; init; }
 }
 public sealed record ConceptIrDocument(
     IReadOnlyList<ConceptIrDefinition> Concepts,

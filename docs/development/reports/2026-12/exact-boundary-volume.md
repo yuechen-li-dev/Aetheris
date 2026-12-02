@@ -69,8 +69,8 @@ inside/outside decision. The SDF route stays for explicit `--sdf` measurement.
 
 ## Not done
 
-- Ellipse edges on ellipsoids and elliptic cylinders get no pcurve from recovery; those bodies stay on the mesh.
-- Surfaces of revolution have no evaluator yet.
+- See [CTC boundary recovery](ctc-boundary-recovery.md) for subsequent fixes to ellipsoid trims, collapsed spline
+  boundaries, and the traced surface of revolution evaluator. The remaining corpus cases need a separate audit.
 
 Verdict: success. Exact volume, area and centroid for any closed body with traced faces of the supported kinds,
 and the importer's orientation sign without a mesh.

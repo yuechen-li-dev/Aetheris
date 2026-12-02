@@ -12,6 +12,7 @@ public readonly record struct SurfacePeriodicity(double? UPeriod, double? VPerio
     {
         SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere
             => new(double.Tau, null),
+        SurfaceGeometryKind.SurfaceOfRevolution => new(null, double.Tau),
         SurfaceGeometryKind.Torus => new(double.Tau, double.Tau),
         SurfaceGeometryKind.BSplineSurfaceWithKnots => new(
             surface.BSplineSurfaceWithKnots!.UClosed

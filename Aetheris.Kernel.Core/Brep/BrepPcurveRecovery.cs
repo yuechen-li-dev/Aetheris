@@ -69,7 +69,13 @@ public static class BrepPcurveRecovery
                         var retry = Build(surface, curve, interval, cap, sampleCount, preferExactNativeTrims);
                         // A looser fit must still be a trace on the surface: on a B-spline support it may not
                         // wander outside the parameter domain.
-                        if (retry.Pcurve is not null && WithinDomain(surface, retry.Pcurve)) { built = retry; tolerant = true; qualificationTolerance = cap; }
+                        if (retry.Pcurve is not null && WithinDomain(surface, retry.Pcurve))
+                        { built = retry; tolerant = true; qualificationTolerance = cap; }
+                        else
+                        {
+                            var reason = retry.Diagnostic ?? "The fitted trace leaves its surface domain.";
+                            built = (null, retry.MaximumResidual, $"Source tolerance {cap:R} mm: {reason}");
+                        }
                     }
                 }
                 catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
@@ -81,7 +87,10 @@ public static class BrepPcurveRecovery
                 }
                 if (built.Pcurve is null)
                 {
-                    diagnostics.Add(new("surf-pcurve-invalid", built.Diagnostic ?? "Pcurve construction failed.", coedge.Id.Value.ToString()));
+                    var faceLabel = faceBinding.SourceStepEntityId is { } stepFace ? $"STEP face #{stepFace}" : $"face {face.Id.Value}";
+                    var edgeLabel = edgeBinding.SourceStepEntityId is { } stepEdge ? $"STEP edge #{stepEdge}" : $"edge {coedge.EdgeId.Value}";
+                    diagnostics.Add(new("surf-pcurve-invalid",
+                        $"{faceLabel}, {edgeLabel}: {built.Diagnostic ?? "Pcurve construction failed."}", coedge.Id.Value.ToString()));
                     continue;
                 }
                 var boundaryBounded = BrepPcurveLiftBounds.TryBoundaryBound(surface, curve, built.Pcurve, interval, out var bound)
@@ -110,7 +119,7 @@ public static class BrepPcurveRecovery
                     continue;
                 }
                 var exactPlanarProjection = surface.Plane is not null
-                    && (curve.Kind is CurveGeometryKind.Line3 or CurveGeometryKind.Circle3 || curve.BSpline3 is not null);
+                    && (curve.Kind is CurveGeometryKind.Line3 or CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3 || curve.BSpline3 is not null);
                 var origin = exactPlanarProjection ? PcurveBindingOrigin.DerivedAnalytic
                     : surface.BSplineSurfaceWithKnots is null ? PcurveBindingOrigin.RecoveredAnalytic : PcurveBindingOrigin.RecoveredSpline;
                 // A tolerant edge is qualified at its measured gap (with a little headroom), not at the cap.
@@ -177,11 +186,14 @@ public static class BrepPcurveRecovery
             var start = PlaneUv(plane, EvaluateCurve(curve, interval.Start));
             var end = PlaneUv(plane, EvaluateCurve(curve, interval.End));
             if (curve.Kind == CurveGeometryKind.Line3) return (PcurveGeometry.Line(interval, start, end), 0d, null);
-            if (curve.Kind == CurveGeometryKind.Circle3 && curve.Circle3 is { } circle)
+            // Imported planar ellipses already have a qualified sampled representation.
+            // Keep their canonical interchange stable while using the analytic trace for native trims.
+            var conicCenter = curve.Circle3?.Center ?? (preferExactNativeTrims ? curve.Ellipse3?.Center : null);
+            if (conicCenter is { } center3)
             {
-                var center = PlaneUv(plane, circle.Center);
-                var cosinePoint = PlaneUv(plane, circle.Evaluate(0d));
-                var sinePoint = PlaneUv(plane, circle.Evaluate(double.Pi / 2d));
+                var center = PlaneUv(plane, center3);
+                var cosinePoint = PlaneUv(plane, EvaluateCurve(curve, 0d));
+                var sinePoint = PlaneUv(plane, EvaluateCurve(curve, double.Pi / 2d));
                 return (PcurveGeometry.Ellipse(interval, center,
                     new(cosinePoint.U - center.U, cosinePoint.V - center.V),
                     new(sinePoint.U - center.U, sinePoint.V - center.V)), 0d, null);
@@ -230,6 +242,10 @@ public static class BrepPcurveRecovery
         if (surface.Sphere is { } sphere)
             return BuildPeriodicAnalytic(surface, curve, interval, tolerance, point => SphereUv(sphere, point),
                 singular: point => (point - sphere.Center - sphere.Axis.ToVector() * (point - sphere.Center).Dot(sphere.Axis.ToVector())).Length <= 1e-9 * sphere.Radius);
+        if (surface.Ellipsoid is { } ellipsoid)
+            return BuildPeriodicAnalytic(surface, curve, interval, tolerance,
+                point => EllipsoidUv(ellipsoid.UnitCoordinates(point)),
+                singular: point => ellipsoid.UnitCoordinates(point) is var unit && double.Hypot(unit.X, unit.Y) <= 1e-9);
         if (surface.Torus is { } torus)
             return BuildPeriodicAnalytic(surface, curve, interval, tolerance, point => TorusUv(torus, point), unwrapV: true);
         if (surface.BSplineSurfaceWithKnots is not { } spline)
@@ -244,7 +260,8 @@ public static class BrepPcurveRecovery
             if (lineResidual <= tolerance) return (lineCandidate, lineResidual, null);
         }
 
-        var bestResidual = double.PositiveInfinity;
+        var nearestFailedProjection = double.PositiveInfinity;
+        var bestLiftResidual = double.PositiveInfinity;
         for (var inverseSamples = 129; inverseSamples <= 4097; inverseSamples = (inverseSamples - 1) * 2 + 1)
         {
             var uv = new List<SurfaceParameterPoint>(inverseSamples);
@@ -256,7 +273,7 @@ public static class BrepPcurveRecovery
                 var inverse = ProjectSplinePoint(spline, EvaluateCurve(curve, t), seed, tolerance);
                 if (!inverse.Success)
                 {
-                    bestResidual = double.Min(bestResidual, inverse.Residual);
+                    nearestFailedProjection = double.Min(nearestFailedProjection, inverse.Residual);
                     inversionFailed = true;
                     break;
                 }
@@ -266,11 +283,14 @@ public static class BrepPcurveRecovery
             if (inversionFailed) continue;
             var candidate = PcurveGeometry.Polyline(interval, uv);
             var residual = MaximumResidual(surface, curve, candidate, interval, (inverseSamples - 1) * 2 + 1);
-            bestResidual = double.Min(bestResidual, residual);
+            bestLiftResidual = double.Min(bestLiftResidual, residual);
             if (residual <= tolerance) return (candidate, residual, null);
         }
-        return (null, bestResidual,
-            $"Spline pcurve inversion/refinement exceeded 4097 samples; best lifted residual={bestResidual:R} mm, tolerance={tolerance:R} mm.");
+        var detail = double.IsFinite(bestLiftResidual)
+            ? $"best complete sampled lift residual {bestLiftResidual:R} mm"
+            : $"a sampled inverse missed the surface by {nearestFailedProjection:R} mm";
+        return (null, double.Min(bestLiftResidual, nearestFailedProjection),
+            $"Spline pcurve refinement exceeded 4097 samples at tolerance {tolerance:R} mm: {detail}.");
     }
 
     internal static (bool Success, SurfaceParameterPoint Uv, double Residual) ProjectSplinePoint(BSplineSurfaceWithKnots spline, Point3D target, SurfaceParameterPoint? prior, double tolerance)
@@ -450,6 +470,9 @@ public static class BrepPcurveRecovery
         var axial = d.Dot(torus.Axis.ToVector());
         return new(double.Atan2(y, x), double.Atan2(axial, double.Sqrt(x * x + y * y) - torus.MajorRadius));
     }
+    private static SurfaceParameterPoint EllipsoidUv(Vector3D unit)
+        => new(double.Atan2(unit.Y, unit.X), double.Atan2(unit.Z, double.Hypot(unit.X, unit.Y)));
+
     // Recognize analytic isoparametric edges before the general inverse/fit path.
     // Geometry identities, rather than the import tolerance, establish this case.
     // Populate still independently validates the lifted curve over its full span.
@@ -535,6 +558,20 @@ public static class BrepPcurveRecovery
                 var start = SphereUv(sphere, latitude.Evaluate(interval.Start)) with { V = elevation };
                 return PcurveGeometry.Line(interval, start,
                     new(start.U + span * double.CopySign(1d, normal.Dot(axis)), elevation));
+            }
+        }
+        if (surface.Ellipsoid is { } ellipsoid && curve.Kind is CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3)
+        {
+            // A principal section travels at the edge's angular rate on the scaled unit sphere.
+            // Recover its phase away from the poles, and let the analytic lift bound prove the full arc.
+            var mid = EllipsoidUv(ellipsoid.UnitCoordinates(EvaluateCurve(curve, interval.Start + span / 2)));
+            foreach (var halfSpan in new[] { span / 2, -span / 2 })
+            {
+                var parallel = PcurveGeometry.Line(interval, mid with { U = mid.U - halfSpan }, mid with { U = mid.U + halfSpan });
+                var meridian = PcurveGeometry.Line(interval, mid with { V = mid.V - halfSpan }, mid with { V = mid.V + halfSpan });
+                foreach (var trace in new[] { parallel, meridian })
+                    if (BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, trace, interval, out var bound) && bound <= 1e-7)
+                        return trace;
             }
         }
         if (surface.Torus is { } torus && torus.MajorRadius > torus.MinorRadius && curve.Circle3 is { } circle)

@@ -1,5 +1,10 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
+using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Curves;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
+using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Tests.Brep;
@@ -65,6 +70,64 @@ public sealed class BrepBoundaryVolumeTests
         var properties = Measure(Traced(BrepPrimitives.CreateTorus(10, 2)));
         Near(2 * double.Pi * double.Pi * 10 * 4, properties.Volume);
         Near(4 * double.Pi * double.Pi * 10 * 2, properties.Area);
+    }
+
+    [Fact]
+    public void EllipsoidRoundTripRecoversAllOctantArcs()
+    {
+        var exported = Step242Exporter.ExportBody(EllipsoidPrimitive.Create(18, 12, 25).Value);
+        Assert.True(exported.IsSuccess);
+        var imported = Step242Importer.ImportBody(exported.Value);
+        Assert.True(imported.IsSuccess);
+        Assert.All(imported.Value.Bindings.PcurveBindings, trace =>
+        {
+            Assert.Equal(PcurveGeometryKind.Line, trace.Pcurve.Kind);
+            Assert.Equal("AnalyticClosedForm", trace.Qualification!.RecoveryMethod);
+            Assert.Equal(0, trace.Qualification.LiftSamples);
+        });
+        Assert.Equal(24, imported.Value.Bindings.PcurveBindings.Count());
+        var properties = Measure(imported.Value);
+        Near(4d / 3 * double.Pi * 18 * 12 * 25, properties.Volume);
+        Assert.InRange((properties.Centroid - Point3D.Origin).Length, 0, 1e-10);
+    }
+
+    [Fact]
+    public void RevolvedSplineDirectrixIntegratesAClosedCylinder()
+    {
+        var original = Traced(BrepPrimitives.CreateCylinder(3, 7));
+        var side = Assert.Single(original.Geometry.Surfaces, s => s.Value.Cylinder.HasValue);
+        var cylinder = side.Value.Cylinder!.Value;
+        var axis = cylinder.Axis.ToVector();
+        var start = cylinder.Origin + cylinder.XAxis.ToVector() * cylinder.Radius;
+        // Degree-elevated axial line, with the same parameter as the cylinder's ruling.
+        var curve = new BSpline3Curve(2, [start, start + axis * 3.5, start + axis * 7],
+            [3, 3], [0d, 7d], "UNSPECIFIED", false, false, "UNSPECIFIED");
+        var geometry = new BrepGeometryStore();
+        foreach (var (id, value) in original.Geometry.Curves) geometry.AddCurve(id, value);
+        foreach (var (id, value) in original.Geometry.Surfaces)
+            geometry.AddSurface(id, id == side.Key
+                ? SurfaceGeometry.FromSurfaceOfRevolution(new(CurveGeometry.FromBSpline(curve), cylinder.Origin, cylinder.Axis))
+                : value);
+        var bindings = new BrepBindingModel();
+        foreach (var edge in original.Bindings.EdgeBindings) bindings.AddEdgeBinding(edge);
+        foreach (var face in original.Bindings.FaceBindings)
+            bindings.AddFaceBinding(face.SurfaceGeometryId == side.Key
+                ? new FaceGeometryBinding(face.FaceId, face.SurfaceGeometryId, !face.Orientation.IsAlignedWithSurface)
+                : face);
+        foreach (var trim in original.Bindings.PcurveBindings)
+        {
+            if (trim.SurfaceGeometryId != side.Key) { bindings.AddPcurveBinding(trim); continue; }
+            var a = trim.Pcurve.Evaluate(trim.Pcurve.Domain.Start);
+            var b = trim.Pcurve.Evaluate(trim.Pcurve.Domain.End);
+            bindings.AddPcurveBinding(trim with { Pcurve = PcurveGeometry.Line(trim.Pcurve.Domain,
+                new(a.V, a.U), new(b.V, b.U)) });
+        }
+
+        var properties = Measure(new(original.Topology, geometry, bindings));
+        var analytic = Measure(original);
+        Near(analytic.Volume, properties.Volume);
+        Near(analytic.Area, properties.Area);
+        Assert.InRange((analytic.Centroid - properties.Centroid).Length, 0, 1e-10);
     }
 
     [Fact]

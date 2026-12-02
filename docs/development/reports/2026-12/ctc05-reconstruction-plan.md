@@ -349,3 +349,37 @@ from the engraved sharp model. The optional per-surface diagnostic still
 reports the bore cone chart refusal observed in the sharp model.
 
 The full Release test lane passed with 7,253 tests and 2 skips.
+
+## Fine STL qualification
+
+At the BREPBench STL settings of 0.002 mm chord tolerance and 2° normal
+tolerance, the original torus chart hit the triangle budget. Its initial
+triangulation joined distant points on the boundary and refinement repeatedly
+bisected those diagonals. The cylinder trim charts had the same failure at
+that resolution.
+
+The trim mesher now distributes a coarse staggered lattice in tolerance-scaled
+surface coordinates before refinement. An edge flip can improve the smaller
+of the two triangles' minimum angles while the shared trim edges retain their
+samples. The torus layout scales both angular directions independently.
+Cylinders use only a few rows along their straight generators. The existing
+chord, angle, and refinement limits still govern the final triangles. A seeded
+chart that cannot meet them retries the boundary-only layout at the same
+tolerances. This retains the tangent tee's cylindrical chart. Triangle lowering
+indexes the vertices once and evaluates each patch normal once per vertex.
+Connectivity is checked as triangles arrive during validation.
+
+CTC-05 passes the BREPBench mesh grader with 1,066,382 triangles at the fine
+settings. The original failing torus uses 10,933 triangles. The default CLI
+STL also passes and uses 81,580 triangles, down from 176,662. Both meshes
+are closed and consistently outward oriented. The regression covers both
+the default and fine policies.
+
+The unmodified BREPBench runner, rebuilt with the mesher changes under Linux
+NativeAOT, writes the fine STL in 56.4 s. The grader found zero degenerate
+triangles and unmatched edges in the binary output. The runner's STEP output
+is byte-identical to the previous export.
+
+The full serial Windows Release lane passed 7,245 tests with nine skips.
+This included the assembly USD test, which had reached its 5 s display
+tessellation timeout in the parallel run.

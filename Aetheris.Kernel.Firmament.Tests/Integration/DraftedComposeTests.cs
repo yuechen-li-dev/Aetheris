@@ -213,6 +213,18 @@ public sealed class DraftedComposeTests
         Assert.True(topology.IsWatertight && topology.IsOutwardOriented, topology.ToString());
         Assert.InRange(double.Abs(topology.SignedVolume - mass.SignedVolume) / mass.SignedVolume, 0, 1e-3);
 
+        var finePolicy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+        {
+            ChordTolerance = 0.002,
+            AngularToleranceRadians = double.Pi / 90,
+            MaximumSegments = 1024
+        });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, finePolicy, out var fineMesh, out failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(fineMesh, out _, out var fineTopology), fineTopology.ToString());
+        Assert.True(fineTopology.IsWatertight && fineTopology.IsConsistentlyOriented && fineTopology.IsOutwardOriented,
+            fineTopology.ToString());
+        Assert.InRange(double.Abs(fineTopology.SignedVolume - mass.SignedVolume) / mass.SignedVolume, 0, 1e-3);
+
         double FootVolume()
         {
             const double footRadius = 0.25;

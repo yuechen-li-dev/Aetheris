@@ -11,6 +11,9 @@ public static partial class SurfaceMeshIrTessellator
     private const string SphereTrimChart = "SphereTrim";
     private const string TorusTrimChart = "TorusTrim";
     private const string SplineTrimChart = "SplineTrim";
+    private const int TrimChartTriangleLimit = 65_536;
+
+    private readonly record struct TrimChartLayout(double ScaleU, double ScaleV = 1d, bool SeedInterior = false);
 
     private static SurfacePatch? TryBuildSplineTrimChart(BrepBody body, FaceId face, bool sameSense, BSplineSurfaceWithKnots spline,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices,
@@ -20,6 +23,7 @@ public static partial class SurfaceMeshIrTessellator
         if (spline.UClosed || spline.VClosed || body.GetLoopIds(face) is not [var loop]) return null;
         var coordinates = new Dictionary<int, (double U, double V)>();
         var boundary = new Dictionary<Point3D, (double U, double V)>();
+        var positions = new Dictionary<int, Point3D>();
         var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
         foreach (var use in uses)
         {
@@ -37,6 +41,7 @@ public static partial class SurfaceMeshIrTessellator
                     && double.Hypot(previous.U - uv.U, previous.V - uv.V) > 1e-7) return null;
                 coordinates[sample.Id] = (uv.U, uv.V);
                 boundary[sample.Position] = (uv.U, uv.V);
+                positions[sample.Id] = sample.Position;
             }
         }
         var ids = FlattenLoop(uses, plans);
@@ -47,7 +52,7 @@ public static partial class SurfaceMeshIrTessellator
         var evaluator = new RuledSplineEvaluator(spline, boundary, SplineTrimChart);
         var normalLimit = double.Cos(policy.TargetNormalErrorRadians);
         return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator),
-            [new(loop, ids, chart, false, area)], 1d, spline.Evaluate, ExceedsStep,
+            [new(loop, ids, chart, false, area)], positions, new(1d), spline.Evaluate, ExceedsStep,
             policy, vertices, ref nextId, SplineTrimChart, out failure);
 
         bool ExceedsStep(Point3D a, Point3D b)
@@ -70,7 +75,7 @@ public static partial class SurfaceMeshIrTessellator
         if (!coedges.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)) return null;
         var ids = FlattenLoop(coedges, plans);
         if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
-        var positions = vertices.ToDictionary(vertex => vertex.Id, vertex => vertex.Position);
+        var positions = ChartBoundaryPositions(body, [loop], plans);
         var directions = ids.Select(id => (positions[id] - sphere.Center) / sphere.Radius).ToArray();
         var pole = sphere.Axis.ToVector();
         var mean = directions.Aggregate(Vector3D.Zero, (sum, direction) => sum + direction);
@@ -88,7 +93,7 @@ public static partial class SurfaceMeshIrTessellator
             if (double.Abs(area) <= Epsilon || (area > 0d) != sameSense)
             { failure ??= "The spherical trim does not enclose the support side of the chart."; continue; }
             var candidate = TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere),
-                [new(loop, ids, uv, false, area)], 1d, Evaluate, ExceedsStep,
+                [new(loop, ids, uv, false, area)], positions, new(1d), Evaluate, ExceedsStep,
                 policy, vertices, ref nextId, SphereTrimChart, out var chartFailure);
             if (candidate is not null) return candidate;
             failure = chartFailure ?? "The spherical trim could not be lifted in a shared chart.";
@@ -120,13 +125,13 @@ public static partial class SurfaceMeshIrTessellator
         failure = null;
         var loops = body.GetLoopIds(face);
         if (loops.Count is < 1 or > 2) return null;
-        var byId = vertices.ToDictionary(vertex => vertex.Id);
+        var positions = ChartBoundaryPositions(body, loops, plans);
         var trims = new List<SurfaceMeshTrimLoop>(loops.Count);
         foreach (var loop in loops)
         {
             var ids = FlattenLoop(body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans);
             if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
-            var projected = ids.Select(id => TryProjectPointToCylinderUv(cylinder, byId[id].Position)).ToArray();
+            var projected = ids.Select(id => TryProjectPointToCylinderUv(cylinder, positions[id])).ToArray();
             if (projected.Any(uv => uv is null)) return null;
             var chart = UnwrapPeriodicU(projected.Select(uv => uv!.Value).ToArray());
             if (double.Abs(chart[0].U - chart[^1].U) >= double.Pi
@@ -141,9 +146,16 @@ public static partial class SurfaceMeshIrTessellator
         }).ToArray();
         var ordered = new[] { outer }.Concat(holes).ToArray();
         var step = double.Tau / ResolveCircleSegments(cylinder.Radius, double.Tau, policy);
-        return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder), ordered,
-            cylinder.Radius, cylinder.Evaluate, (a, b) => double.Abs(a.X - b.X) > step * cylinder.Radius,
-            policy, vertices, ref nextId, CylinderTrimChart, out failure);
+        var height = outer.LocalCoordinates.Max(uv => uv.V) - outer.LocalCoordinates.Min(uv => uv.V);
+        if (height <= 0d) return null;
+        // Only the angular direction curves. Use a few rows along the straight
+        // generators so the seed follows the contour without overfilling them.
+        var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder);
+        return TryBuildConformingChart(face, sameSense, support, ordered,
+            positions, new(1d / step, 4d / height, SeedInterior: true), cylinder.Evaluate,
+            (a, b) => double.Abs(a.X - b.X) > 1d, policy, vertices, ref nextId, CylinderTrimChart, out failure)
+            ?? TryBuildConformingChart(face, sameSense, support, ordered, positions, new(cylinder.Radius), cylinder.Evaluate,
+                (a, b) => double.Abs(a.X - b.X) > step * cylinder.Radius, policy, vertices, ref nextId, CylinderTrimChart, out failure);
     }
 
     private static SurfacePatch? TryBuildTorusTrimChart(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
@@ -154,8 +166,8 @@ public static partial class SurfaceMeshIrTessellator
         if (body.GetLoopIds(face) is not [var loop] || torus.MajorRadius <= torus.MinorRadius) return null;
         var ids = FlattenLoop(body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans);
         if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
-        var byId = vertices.ToDictionary(vertex => vertex.Id);
-        var projected = ids.Select(id => TryProjectPointToTorusUv(torus, byId[id].Position)).ToArray();
+        var positions = ChartBoundaryPositions(body, [loop], plans);
+        var projected = ids.Select(id => TryProjectPointToTorusUv(torus, positions[id])).ToArray();
         if (projected.Any(point => point is null)) return null;
         var u = UnwrapPeriodicU(projected.Select(point => point!.Value).ToArray());
         var chart = UnwrapPeriodicU(u.Select(point => (point.V, point.U)).ToArray()).Select(point => (U: point.V, V: point.U)).ToArray();
@@ -169,29 +181,47 @@ public static partial class SurfaceMeshIrTessellator
         var stepU = double.Tau / ResolveCircleSegments(scale, double.Tau, policy);
         var stepV = double.Tau / ResolveCircleSegments(torus.MinorRadius, double.Tau, policy);
         var normalLimit = double.Cos(policy.TargetNormalErrorRadians);
-        return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Torus, Torus: torus),
-            [new(loop, ids, chart, false, area)], scale, torus.Evaluate, ExceedsStep, policy, vertices, ref nextId, TorusTrimChart, out failure);
+        // Measure distance in tolerated angular steps on each axis, so the
+        // major and minor directions contribute at comparable resolution.
+        var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.Torus, Torus: torus);
+        SurfaceMeshTrimLoop[] trim = [new(loop, ids, chart, false, area)];
+        return TryBuildConformingChart(face, sameSense, support, trim, positions, new(1d / stepU, 1d / stepV, SeedInterior: true),
+            torus.Evaluate, (a, b) => double.Abs(a.X - b.X) > 1d || double.Abs(a.Y - b.Y) > 1d
+                || ExceedsSurfaceError(a.X * stepU, a.Y * stepV, b.X * stepU, b.Y * stepV),
+            policy, vertices, ref nextId, TorusTrimChart, out failure)
+            ?? TryBuildConformingChart(face, sameSense, support, trim, positions, new(scale), torus.Evaluate,
+                (a, b) => double.Abs(a.X / scale - b.X / scale) > stepU || double.Abs(a.Y - b.Y) > stepV
+                    || ExceedsSurfaceError(a.X / scale, a.Y, b.X / scale, b.Y),
+                policy, vertices, ref nextId, TorusTrimChart, out failure);
 
-        bool ExceedsStep(Point3D a, Point3D b)
+        bool ExceedsSurfaceError(double u0, double v0, double u1, double v1)
         {
-            var u0 = a.X / scale;
-            var u1 = b.X / scale;
-            if (double.Abs(u0 - u1) > stepU || double.Abs(a.Y - b.Y) > stepV
-                || torus.Normal(u0, a.Y).ToVector().Dot(torus.Normal(u1, b.Y).ToVector()) < normalLimit) return true;
-            var p = torus.Evaluate(u0, a.Y);
-            var q = torus.Evaluate(u1, b.Y);
-            var middle = torus.Evaluate((u0 + u1) / 2d, (a.Y + b.Y) / 2d);
+            if (torus.Normal(u0, v0).ToVector().Dot(torus.Normal(u1, v1).ToVector()) < normalLimit) return true;
+            var p = torus.Evaluate(u0, v0);
+            var q = torus.Evaluate(u1, v1);
+            var middle = torus.Evaluate((u0 + u1) / 2d, (v0 + v1) / 2d);
             return (middle - (p + (q - p) / 2d)).Length > policy.TargetChordalError;
         }
     }
 
+    private static Dictionary<int, Point3D> ChartBoundaryPositions(BrepBody body, IReadOnlyList<LoopId> loops,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans)
+    {
+        var positions = new Dictionary<int, Point3D>();
+        foreach (var loop in loops)
+        foreach (var id in body.GetCoedgeIds(loop))
+        foreach (var sample in plans[body.Topology.GetCoedge(id).EdgeId].Samples)
+            positions.TryAdd(sample.Id, sample.Position);
+        return positions;
+    }
+
     private static SurfacePatch? TryBuildConformingChart(FaceId face, bool sameSense, SurfaceMeshSupport support,
-        IReadOnlyList<SurfaceMeshTrimLoop> ordered, double scaleU, Func<double, double, Point3D> evaluate,
+        IReadOnlyList<SurfaceMeshTrimLoop> ordered, IReadOnlyDictionary<int, Point3D> positions, TrimChartLayout layout,
+        Func<double, double, Point3D> evaluate,
         Func<Point3D, Point3D, bool> exceedsStep, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices,
         ref int nextId, string chartId, out string? failure)
     {
         failure = null;
-        var byId = vertices.ToDictionary(vertex => vertex.Id);
         var outer = ordered[0];
         var flatById = new Dictionary<int, Point3D>();
         foreach (var trim in ordered)
@@ -199,8 +229,8 @@ public static partial class SurfaceMeshIrTessellator
         {
             var uv = trim.LocalCoordinates[i];
             var id = trim.VertexIds[i];
-            if ((evaluate(uv.U, uv.V) - byId[id].Position).Length > policy.TargetChordalError
-                || !flatById.TryAdd(id, new(uv.U * scaleU, uv.V, 0d))) return null;
+            if ((evaluate(uv.U, uv.V) - positions[id]).Length > policy.TargetChordalError
+                || !flatById.TryAdd(id, new(uv.U * layout.ScaleU, uv.V * layout.ScaleV, 0d))) return null;
         }
         var idByFlat = new Dictionary<Point3D, int>();
         foreach (var (id, point) in flatById)
@@ -225,6 +255,23 @@ public static partial class SurfaceMeshIrTessellator
         var boundaryVertices = flatById.Keys.ToHashSet();
         var added = new List<SurfaceMeshVertex>();
         var firstNewId = nextId;
+        if (layout.SeedInterior)
+        {
+            // A coarse staggered lattice breaks up ear-clipping fans before
+            // adaptive refinement. Boundary points keep their IDs and positions.
+            var ids = flatById.Keys.ToList();
+            var byIndex = ids.Select((id, index) => (id, index)).ToDictionary(pair => pair.id, pair => pair.index);
+            var fill = PlanarMeshQuality.TryFillChartInterior(ids.Select(id => flatById[id]).ToArray(),
+                triangles.SelectMany(t => new[] { byIndex[t.A], byIndex[t.B], byIndex[t.C] }).ToArray(), 2d);
+            if (fill is not null)
+            {
+                for (var i = ids.Count; i < fill.Points.Count; i++)
+                    ids.Add(AddInterior(fill.Points[i]));
+                triangles.Clear();
+                for (var i = 0; i < fill.Indices.Count; i += 3)
+                    triangles.Add((ids[fill.Indices[i]], ids[fill.Indices[i + 1]], ids[fill.Indices[i + 2]]));
+            }
+        }
         for (var level = 0; ; level++)
         {
             var split = new Dictionary<(int, int), int>();
@@ -235,9 +282,18 @@ public static partial class SurfaceMeshIrTessellator
                 Mark(c, a);
             }
             if (split.Count == 0) break;
-            if (level >= policy.MaxRefinementDepth || triangles.Count + 2 * split.Count > 65_536)
-            { failure = $"Chart did not meet angular tolerance at refinement level {level} with {triangles.Count} triangles."; return null; }
-            var refined = new List<(int, int, int)>(triangles.Count + 2 * split.Count);
+            var nextCount = triangles.Count + 2 * split.Count;
+            if (nextCount > TrimChartTriangleLimit)
+            {
+                failure = $"Chart refinement would need {nextCount} triangles at level {level + 1}, above the {TrimChartTriangleLimit} triangle limit.";
+                return null;
+            }
+            if (level >= policy.MaxRefinementDepth)
+            {
+                failure = $"Chart did not meet chordal and angular tolerances after {level} refinement levels.";
+                return null;
+            }
+            var refined = new List<(int, int, int)>(nextCount);
             foreach (var (a, b, c) in triangles) SplitTriangle(a, b, c);
             triangles = refined;
 
@@ -252,11 +308,7 @@ public static partial class SurfaceMeshIrTessellator
                 if (!exceedsStep(pa, pb)
                     && !(boundaryVertices.Contains(a) && boundaryVertices.Contains(b))) return;
                 var mid = new Point3D((pa.X + pb.X) / 2d, (pa.Y + pb.Y) / 2d, 0d);
-                var id = firstNewId + added.Count;
-                split.Add(key, id);
-                flatById.Add(id, mid);
-                var u = mid.X / scaleU;
-                added.Add(new(id, evaluate(u, mid.Y), u, mid.Y));
+                split.Add(key, AddInterior(mid));
             }
 
             void SplitTriangle(int a, int b, int c)
@@ -288,6 +340,16 @@ public static partial class SurfaceMeshIrTessellator
         var oriented = triangles.Select(t => (SurfaceMeshCell)new TriangleCell(Orient([t.A, t.B, t.C], sameSense))).ToArray();
         return new(face, support, ordered.Select(trim => trim.LoopId).ToArray(), oriented, sameSense,
             TrimLoopData: ordered, ChartId: chartId);
+
+        int AddInterior(Point3D point)
+        {
+            var id = firstNewId + added.Count;
+            flatById.Add(id, point);
+            var u = point.X / layout.ScaleU;
+            var v = point.Y / layout.ScaleV;
+            added.Add(new(id, evaluate(u, v), u, v));
+            return id;
+        }
 
         static (int, int) Key(int a, int b) => a < b ? (a, b) : (b, a);
     }

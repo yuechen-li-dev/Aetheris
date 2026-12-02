@@ -2048,6 +2048,15 @@ public static class Step242Importer
             return KernelResult<ParameterInterval>.Failure(endAngleResult.Diagnostics);
         }
 
+        // A closed elliptical rim can meet a generator at any longitude.
+        // Preserve that vertex as the start of the full turn, as for circles.
+        if ((startPoint - endPoint).Length <= tolerance)
+        {
+            var seam = NormalizeAngle(startAngleResult.Value);
+            if (seam >= double.Tau - 1e-9 || seam <= 1e-9) seam = 0d;
+            return KernelResult<ParameterInterval>.Success(new ParameterInterval(seam, seam + double.Tau));
+        }
+
         var intervalResult = CanonicalizeCircleTrimInterval(startAngleResult.Value, endAngleResult.Value, tolerance, edgeSameSense);
         if (!intervalResult.IsSuccess)
         {

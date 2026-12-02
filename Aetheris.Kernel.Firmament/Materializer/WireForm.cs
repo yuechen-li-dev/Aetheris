@@ -91,7 +91,7 @@ public sealed record WireSurfaceCoilAir(string Name, int Ordinal, string Support
 /// <summary>WireForm semantic AIR. Bend radii are centerline radii.</summary>
 public sealed record WireFormFeatureAir(string Name, double DiameterMm, string MaterialReference, ResolvedMaterial Material,
     WireState StartState, IReadOnlyList<WireFormOperationAir> Operations, string FrameTransportPolicy,
-    IReadOnlyList<WireFormOperationProvenance>? AuthoredOperations = null)
+    IReadOnlyList<WireFormOperationProvenance>? AuthoredOperations = null, bool RoundEndCaps = false)
 {
     public double WireRadiusMm => DiameterMm / 2d;
     public double TotalStraightLengthMm => Operations.OfType<WireStraightAir>().Sum(x => x.LengthMm);
@@ -200,6 +200,9 @@ public static class WireFormAuthoring
 
         if (!TryLength(wireFields.Read("Diameter"), out var diameter) || diameter <= 0d)
             return Fail("wireform-diameter-invalid", $"WireForm '{name}' Diameter must be a finite length greater than zero.");
+        var endCaps = wireFields.Read("EndCaps");
+        if (endCaps is not (null or "Round" or "Flat"))
+            return Fail("wireform-end-caps-invalid", "EndCaps must be Flat or Round.");
         var materialReference = (wireFields.Read("Material") ?? "Standard.Materials.StainlessSteel.304_Annealed").Trim('"');
         var material = new MaterialResolver().Resolve(materialReference);
         if (!material.IsSuccess || material.Material is null)
@@ -288,7 +291,7 @@ public static class WireFormAuthoring
         var authoredStart = new WireState(new(origin.X, origin.Y, origin.Z), tangent, up, 0d);
         return KernelResult<WireFormFeatureAir>.Success(new(name, diameter, materialReference, material.Material,
             operations[0] is WireKnotPathAir ? operations[0].Input : authoredStart, operations,
-            operations[0] is WireKnotPathAir knot ? knot.FrameClosure.Policy : FrameTransportPolicy, provenance));
+            operations[0] is WireKnotPathAir knot ? knot.FrameClosure.Policy : FrameTransportPolicy, provenance, endCaps == "Round"));
     }
 
     private static bool UnsupportedHeader(DeclarationSyntax declaration) => declaration.Clauses.Count > 0
@@ -440,6 +443,8 @@ public static class WireFormBRepMaterializer
     {
         var diagnostics = new List<string>();
         if (feature.Operations.Count == 0) diagnostics.Add("wireform-operations-empty: at least one operation is required.");
+        if (feature.RoundEndCaps && feature.Operations is not [WireAxisCoilAir])
+            diagnostics.Add("wireform-round-end-caps-unsupported: EndCaps: Round currently requires a standalone axis Helix.");
         foreach (var operation in feature.Operations)
         {
             if (operation.LengthMm <= Tolerance.Linear) diagnostics.Add($"wireform-operation-degenerate:{operation.Name}");
@@ -525,7 +530,7 @@ public static class WireFormBRepMaterializer
         WireEvaluablePathAir path => Enumerable.Range(0, count + 1).Select(i => path.Evaluate((double)i / count)).ToArray(),
         _ => []
     };
-    private static double SegmentDistance(Point3D p1, Point3D q1, Point3D p2, Point3D q2)
+    internal static double SegmentDistance(Point3D p1, Point3D q1, Point3D p2, Point3D q2)
     {
         var d1 = q1 - p1; var d2 = q2 - p2; var r = p1 - p2; var a = Dot(d1, d1); var e = Dot(d2, d2); var f = Dot(d2, r); double s, t;
         if (a <= 1e-24 && e <= 1e-24) return (p1 - p2).Length;

@@ -16,8 +16,13 @@ public static partial class SurfaceMeshIrTessellator
         if (surface is not { DegreeV: > 1, IsRational: false, UClosed: false, VClosed: false, SelfIntersect: false }
             || body.GetLoopIds(face) is not [var loop] || body.GetCoedgeIds(loop).Count != 4) return null;
         var sharedSection = surface.DegreeU == 3 && HasSharedSectionLaw(surface.ControlPoints);
-        if (!sharedSection && !HasMonotoneGraph(surface)) return null;
-        var edges = body.GetCoedgeIds(loop).Select(id => plans[body.Topology.GetCoedge(id).EdgeId]).ToArray();
+        var monotoneGraph = !sharedSection && HasMonotoneGraph(surface);
+        var coedges = body.GetCoedgeIds(loop);
+        // Isoparametric pcurves back the complete rectangle on transported tube
+        // patches whose control net does not form a graph over world coordinates.
+        if (!sharedSection && !monotoneGraph && !coedges.All(id =>
+                body.Bindings.TryGetPcurveBinding(id, out var trace) && trace.Pcurve.Kind == PcurveGeometryKind.Line)) return null;
+        var edges = coedges.Select(id => plans[body.Topology.GetCoedge(id).EdgeId]).ToArray();
         if (edges.Any(edge => edge.CurveKind != CurveGeometryKind.BSpline3) || edges.Select(edge => edge.EdgeId).Distinct().Count() != 4)
             return null;
 
@@ -42,8 +47,12 @@ public static partial class SurfaceMeshIrTessellator
         {
             // The four neighboring faces need not sample their edges at matching
             // stations. Connect each exact edge plan to its own interior grid side.
-            var options = new DisplayTessellationOptions(policy.TargetNormalErrorRadians, policy.TargetChordalError, 8, policy.MaxBoundarySamples);
-            var grid = SplineRectangleTessellator.PlanGrid(surface, u0, u1, v0, v1, options, null, 200_000, out var incomplete);
+            const int maximumTriangles = 200_000;
+            // The tube's interior grid can be denser than the independently
+            // sampled shared edges. Its total triangle budget bounds that work.
+            var maximumSegments = monotoneGraph ? policy.MaxBoundarySamples : maximumTriangles / 2;
+            var options = new DisplayTessellationOptions(policy.TargetNormalErrorRadians, policy.TargetChordalError, 8, maximumSegments);
+            var grid = SplineRectangleTessellator.PlanGrid(surface, u0, u1, v0, v1, options, null, maximumTriangles, out var incomplete);
             if (grid is null || incomplete) return null;
             var us = grid.Value.U.Skip(1).SkipLast(1).ToArray();
             var vs = grid.Value.V.Skip(1).SkipLast(1).ToArray();

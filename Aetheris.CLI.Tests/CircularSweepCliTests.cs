@@ -5,6 +5,29 @@ namespace Aetheris.CLI.Tests;
 public sealed class CircularSweepCliTests
 {
     [Fact]
+    public void ProfileSweepValidateAndInspectReportTheNamedSection()
+    {
+        var fixture = Path.Combine(RepoRoot(), "fixtures", "Canonical", "Features", "Sweep", "square-duct-elbow.firmament");
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.Equal(0, Aetheris.CLI.CliRunner.Run(["validate", fixture, "--json"], output, error));
+        Assert.Empty(error.ToString());
+        using var validation = JsonDocument.Parse(output.ToString());
+        var report = validation.RootElement.GetProperty("firmamentV2Validation");
+        Assert.Equal("valid", report.GetProperty("status").GetString());
+        Assert.Equal("ProfileArcSweep", report.GetProperty("domain").GetString());
+        Assert.Equal(1, report.GetProperty("summary").GetProperty("segmentCount").GetInt32());
+
+        output.GetStringBuilder().Clear();
+        Assert.Equal(0, Aetheris.CLI.CliRunner.Run(["inspect", fixture, "--json"], output, error));
+        Assert.Empty(error.ToString());
+        using var inspection = JsonDocument.Parse(output.ToString());
+        var sweep = inspection.RootElement.GetProperty("sweep");
+        Assert.Equal("Section", sweep.GetProperty("profile").GetString());
+        Assert.Equal(2d, sweep.GetProperty("wallThickness").GetDouble());
+    }
+
+    [Fact]
     public void AxisCoilInspectExposesWindingAndApproximationEvidence()
     {
         var fixture = Path.Combine(RepoRoot(), "fixtures", "Canonical", "WireForm", "axis-coil.firmament");

@@ -37,9 +37,12 @@ public static partial class SurfaceMeshIrTessellator
     private static SurfacePatch? TryBuildSphericalCap(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
     {
-        if (body.GetLoopIds(face) is not [var loop] || body.GetCoedgeIds(loop).Count != 1) return null;
+        if (body.GetLoopIds(face) is not [var loop]) return null;
         var axis = sphere.Axis.ToVector();
-        if (ReadCircularRing(body, loop, plans, point => ProjectSphereLatitude(sphere, point)) is not { } rim) return null;
+        // A polynomial tube can share its equator with an analytic hemisphere.
+        // Check the sampled loop against the support before using the latitude chart.
+        if (ReadCircularRing(body, loop, plans, point => ProjectSphereLatitude(sphere, point, 1e-7d),
+                allowSplineEdges: true) is not { } rim) return null;
         var north = rim.Forward == sameSense;
         var pole = (north ? 1d : -1d) * double.Pi / 2d;
         var span = pole - rim.Station;
@@ -62,10 +65,10 @@ public static partial class SurfaceMeshIrTessellator
         return new(face, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere), [loop], cells, sameSense, ChartId: SphericalCapChart);
     }
 
-    private static (double U, double V)? ProjectSphereLatitude(SphereSurface sphere, Point3D point)
+    private static (double U, double V)? ProjectSphereLatitude(SphereSurface sphere, Point3D point, double relativeTolerance = 1e-8d)
     {
         var delta = point - sphere.Center;
-        if (double.Abs(delta.Length - sphere.Radius) > 1e-8d * sphere.Radius) return null;
+        if (double.Abs(delta.Length - sphere.Radius) > relativeTolerance * sphere.Radius) return null;
         var height = delta.Dot(sphere.Axis.ToVector());
         return (double.Atan2(delta.Dot(sphere.YAxis.ToVector()), delta.Dot(sphere.XAxis.ToVector())),
             double.Asin(double.Clamp(height / sphere.Radius, -1d, 1d)));
@@ -277,10 +280,11 @@ public static partial class SurfaceMeshIrTessellator
     private sealed record CircularRing(AngularVertex[] Samples, double Station, bool Forward);
 
     private static CircularRing? ReadCircularRing(BrepBody body, LoopId loop, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
-        Func<Point3D, (double U, double V)?> project, bool periodicStation = false)
+        Func<Point3D, (double U, double V)?> project, bool periodicStation = false, bool allowSplineEdges = false)
     {
         var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
-        if (uses.Length == 0 || uses.Any(use => plans[use.EdgeId].CurveKind != CurveGeometryKind.Circle3)) return null;
+        if (uses.Length == 0 || uses.Any(use => plans[use.EdgeId].CurveKind != CurveGeometryKind.Circle3
+                && !(allowSplineEdges && plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3))) return null;
         var samples = new List<AngularVertex>();
         double? station = null;
         foreach (var use in uses)

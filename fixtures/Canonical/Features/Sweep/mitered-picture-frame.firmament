@@ -1,0 +1,17 @@
+Model MiteredPictureFrame {
+    units: mm
+    Profile Rabbet = Polygon2 {
+        points: [[0mm, 2mm], [3mm, 2mm], [3mm, 0mm], [8mm, 0mm], [8mm, 6mm], [0mm, 6mm]]
+    }
+
+    Path Perimeter {
+        start: Point2(-30mm, -20mm)
+        heading: 0deg
+        Line Bottom { length: 60mm }
+        Line Right { turn: 90deg; length: 40mm }
+        Line Top { turn: 90deg; length: 60mm }
+        Close Left
+    }
+
+    Sweep Frame { path: Perimeter; profile: Rabbet; join: Miter }
+}

@@ -1,4 +1,6 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Tessellation;
+using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.FirmamentV2;
@@ -104,6 +106,108 @@ public sealed class CircularSweepTests
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, item => item.Message.Contains("firmament-sweep-path-disconnected", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData(90, true)]
+    [InlineData(-90, true)]
+    [InlineData(90, false)]
+    public void ProfileArcSweep_ExportsAnalyticWallsAndExpectedEndLoops(int turn, bool hollow)
+    {
+        var source = SquareDuctElbow.Replace("heading: 90deg", $"heading: {turn}deg", StringComparison.Ordinal)
+            .Replace("turn: 90deg", $"turn: {turn}deg", StringComparison.Ordinal);
+        if (!hollow)
+            source = source.Replace("Sweep<Hollow>", "Sweep", StringComparison.Ordinal)
+                .Replace("wallThickness: 2mm", "", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Equal(hollow ? 10 : 6, body.Topology.Faces.Count());
+        var radii = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).Cylinder)
+            .Where(cylinder => cylinder.HasValue).Select(cylinder => cylinder!.Value.Radius).Order().ToArray();
+        Assert.Equal(hollow ? [21d, 23d, 37d, 39d] : new[] { 21d, 39d }, radii);
+        var rims = body.Topology.Faces.Where(face => face.LoopIds.Count == 2).ToArray();
+        Assert.Equal(hollow ? 2 : 0, rims.Length);
+        Assert.All(rims, face => Assert.Equal(SurfaceGeometryKind.Plane, body.GetFaceSurface(face.Id).Kind));
+        Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var mass));
+        Assert.Equal(Math.PI / 2 * 30 * (hollow ? 324 - 196 : 324), mass.SignedVolume, 7);
+    }
+
+    [Theory]
+    [InlineData("wallThickness: 2mm", "wallThickness: 9mm", "firmament-sweep-wall-offset-invalid")]
+    [InlineData("radius: 30mm", "radius: 9mm", "firmament-sweep-bend-radius-too-small")]
+    public void ProfileArcSweep_RejectsDegenerateWallOrBend(string original, string replacement, string diagnostic)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(SquareDuctElbow.Replace(original, replacement, StringComparison.Ordinal));
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, item => item.Message.Contains(diagnostic, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("mitered-elbow", 10, 0)]
+    [InlineData("mitered-picture-frame", 24, 0)]
+    [InlineData("mitered-pipe-on-cube-edges", 5, 2)]
+    public void MiterSweep_SharesAnalyticJunctionsAcrossStepAndStl(string fixture, int faceCount, int ellipseCount)
+    {
+        var body = RoundTrip(SweepFixture(fixture));
+        Assert.Equal(faceCount, body.Topology.Faces.Count());
+        var ellipses = body.Topology.Edges.Select(edge => body.TryGetEdgeCurveGeometry(edge.Id, out var curve) ? curve?.Ellipse3 : null)
+            .Where(ellipse => ellipse.HasValue).Select(ellipse => ellipse!.Value).ToArray();
+        Assert.Equal(ellipseCount, ellipses.Length);
+        Assert.All(ellipses, ellipse =>
+        {
+            Assert.Equal(2, ellipse.MinorRadius, 9);
+            Assert.Equal(2 * Math.Sqrt(2), ellipse.MajorRadius, 9);
+        });
+        AssertWatertightMesh(body);
+    }
+
+    [Fact]
+    public void MiterSweep_RejectsOverlappingCuts()
+    {
+        var source = SweepFixture("mitered-elbow").Replace("length: 40mm", "length: 5mm", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, d => d.Message.Contains("Miter cuts meet inside the section", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void RoundEndedHelix_ReimportsBothHemispheresAndMeshesTheirSharedRims()
+    {
+        var body = RoundTrip(SweepFixture("helical-pipe-round-ends"));
+        var hemispheres = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).Sphere)
+            .Where(sphere => sphere.HasValue).Select(sphere => sphere!.Value).OrderBy(sphere => sphere.Center.Z).ToArray();
+        Assert.Equal(2, hemispheres.Length);
+        Assert.All(hemispheres, sphere => Assert.Equal(1d, sphere.Radius));
+        Assert.True(hemispheres[0].Axis.Y < 0d);
+        Assert.True(hemispheres[1].Axis.Y > 0d);
+        AssertWatertightMesh(body);
+    }
+
+    private static BrepBody RoundTrip(string source)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics.Select(d => d.Message)));
+        return imported.Value;
+    }
+
+    private static void AssertWatertightMesh(BrepBody body)
+    {
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+            { ChordTolerance = 0.002, AngularToleranceRadians = Math.PI / 90, MaximumSegments = 1024 });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var mesh, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var topology), topology.ToString());
+        Assert.True(topology.IsWatertight);
+    }
+
+    private static string SquareDuctElbow => SweepFixture("square-duct-elbow");
+
+    private static string SweepFixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory,
+        "..", "..", "..", "..", "fixtures", "Canonical", "Features", "Sweep", name + ".firmament"));
 
     private const string SimpleSweep = """
         Model BentWire {

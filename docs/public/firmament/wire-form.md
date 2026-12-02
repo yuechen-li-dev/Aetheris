@@ -83,7 +83,11 @@ span covers up to 45°, and four polynomial quarter patches form a section. The 
 rotation-minimizing transport.
 
 Mixed wire forms and surface coils use rotation-minimizing frame transport and cubic non-rational B-spline
-tube patches. Both coil routes have planar end caps. Coil-free forms use exact cylinders and tori. The compiler
+tube patches. Coils have planar end caps by default. A standalone `Helix` also
+accepts `endCaps: Round` on its `WireForm` to add a hemisphere at each terminal,
+with the radius of the wire and the terminal tangent as its axis. See the
+[round-ended helix](../../../fixtures/Canonical/Features/Sweep/helical-pipe-round-ends.firmament).
+Coil-free forms use exact cylinders and tori. The compiler
 checks the centerline approximation against the winding law and reports the sampled maximum and RMS errors.
 
 Coils remain continuous, unbranched, open paths. A distinct closed `Knot` operation for named mathematical knot families; it does not turn coils into closed paths or force Straight/Bend through spline approximation. See [Mathematical Knots](mathematical-knots.md). Arbitrary/freeform supports, variable pitch or section, intentional contact, spring mechanics, contact dynamics, and branching remain unsupported. Surface support identity is authored rather than imported-face-ID based. Direct `Concept Path` plus `Sweep` remains the lower-level choice for explicitly authored line/arc trajectories.

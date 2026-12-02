@@ -74,6 +74,9 @@ public sealed class BoundaryComposeTests
     [InlineData("midsphere-common", "7.0710678118654755mm", "7.07mm", "cube-midsphere-unsupported")]
     [InlineData("knife-edge-dish", "Layout.Stock, Layout.Dish", "Layout.Dish, Layout.Stock", "region-support-unsupported")]
     [InlineData("knife-edge-dish", "center: [0mm, 0mm, 10mm]", "center: [0mm, 0mm, 9mm]", "sphere-cylinder-dish-unsupported")]
+    [InlineData("round-cornered-pipe", "axis: inletAxis; radius: pipeRadius", "axis: inletAxis; radius: 2mm", "rounded-corner-guides-invalid")]
+    [InlineData("round-cornered-pipe", "direction: [0, 1, 0]", "direction: [1, 0, 0]", "rounded-corner-angle-invalid")]
+    [InlineData("round-cornered-pipe", "to: runLength", "to: 2mm", "rounded-corner-ends-too-close")]
     public void InvalidBoundaryRequestsReturnDiagnostics(string fixture, string from, string to, string diagnostic)
     {
         var source = Source(fixture);
@@ -391,6 +394,35 @@ public sealed class BoundaryComposeTests
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
         Assert.Equal(0, report.NonManifoldVertexCount);
         Assert.InRange(report.SignedVolume / volume, 0.965d, 1.035d);
+    }
+
+    [Theory]
+    [InlineData("0, 1, 0", 1.4142135623730951)]
+    [InlineData("0.5, 0, 0.8660254037844386", 1.1547005383792517)]
+    public void RoundedCornerSharesTheInsideEllipseAndTwoGreatSemicircles(string outletDirection, double axisRatio)
+    {
+        var source = Source("round-cornered-pipe").Replace("0, 1, 0", outletDirection, StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(7, body.Topology.Faces.Count());
+        var sphere = Assert.Single(body.Topology.Faces, face => body.GetFaceSurface(face.Id).Sphere.HasValue);
+        Assert.Equal(2, body.GetCoedgeIds(Assert.Single(sphere.LoopIds)).Count);
+        var ellipseEdge = Assert.Single(body.Topology.Edges, edge =>
+            body.TryGetEdgeCurveGeometry(edge.Id, out var curve) && curve?.Ellipse3 is not null);
+        Assert.True(body.TryGetEdgeCurveGeometry(ellipseEdge.Id, out var ellipseCurve));
+        Assert.Equal(3d * axisRatio, ellipseCurve!.Ellipse3!.Value.MajorRadius, 10);
+        Assert.Equal(3d, ellipseCurve.Ellipse3.Value.MinorRadius, 10);
+        var uses = body.Topology.Coedges.Where(use => use.EdgeId == ellipseEdge.Id).ToArray();
+        Assert.Equal(2, uses.Length);
+        Assert.Single(uses, use => use.IsReversed);
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.True(report.IsWatertight);
     }
 
     [Theory]

@@ -308,7 +308,7 @@ and exports it to STEP AP242.
   The cylinder ends must clear the crossing and the junction must fit within
   the bounded trim budget.
 
-### Select a region from two Concept volumes
+### Select a region from Concept volumes
 
 Use `region` on `Compose` to derive the shared trim and decide which wall and
 cap regions form the body. `AllOf(A, B)` retains the volume shared by both
@@ -361,7 +361,15 @@ spherical cap sharing that rim.
   is centered on its `to` end. Stock must extend below the bottom of the
   dish. The cylinder wall and reversed hemisphere share the upper rim.
 
-Region selectors take two distinct guides. Sphere pairs and cylinder pairs
+Most region selectors take two distinct guides. A [rounded pipe corner](../../../fixtures/Canonical/BoundaryCompose/round-cornered-pipe.firmament)
+uses `AnyOf(inlet, outlet, corner)` with two finite cylinders and a sphere.
+Each cylinder has the sphere's radius and one end centered on the sphere.
+The axes meet at a non-collinear angle, and the far ends must clear the sphere
+and the intersection of the cylinder walls. The outside of the turn is a
+spherical patch between two great semicircles. The inside walls share a
+half-ellipse at the angle bisector, and the far ends are flat.
+
+Sphere pairs and cylinder pairs
 use the same geometric limits as face-based Compose where explicit trims
 are available. A region can also use `AnyOf` with two `Above(Support, Plane)`
 arguments that share a [sphere](../../../fixtures/Canonical/BoundaryCompose/half-balls-overlapping.firmament)

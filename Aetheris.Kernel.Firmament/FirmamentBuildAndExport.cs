@@ -544,6 +544,46 @@ public static partial class FirmamentBuildAndExport
         }
         if (explicitSchema == FirmamentFrontendSchema.Sweep || !v2Parse.OwnsUnifiedAdmission && CircularSweepAuthoring.IsSweepSource(materializerSource))
         {
+            if (MiterSweep.TryBuild(materializerSource) is { } miterSweep)
+            {
+                if (!miterSweep.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(miterSweep.Diagnostics);
+                var route = miterSweep.Value;
+                var artifact = Step242Exporter.ExportBody(route.Body, new Step242ExportOptions
+                {
+                    ProductName = route.Name,
+                    BrepExportPreflightMode = BrepExportPreflightMode.Enforce
+                });
+                if (!artifact.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(artifact.Diagnostics);
+                return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
+                    artifact.Value, route.Name, 0, "miter-sweep", "sweep",
+                    EngineeringFeatures: [new(route.Name, "Sweep", "sweep:" + route.Name, route.Name,
+                        route.Path, route.Section, route.Length, "CenterlineLength", "Add",
+                        PolicySource: "Miter", MaterializationRoute: "BoundaryCompose")])
+                    { RuntimeBody = route.Body, RuntimeBodySourceName = route.Name });
+            }
+            if (ProfileArcSweep.TryParse(materializerSource) is { } profileSweep)
+            {
+                if (!profileSweep.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(profileSweep.Diagnostics);
+                var sectionSweep = profileSweep.Value;
+                var plan = ResolvedProfileRevolveEmitter.TryEmitProfileArc(sectionSweep.Revolution);
+                if (!plan.Succeeded)
+                    return KernelResult<FirmamentStepExportResult>.Failure(plan.Diagnostics.Select(reason => new KernelDiagnostic(
+                        KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, reason, "FirmamentV2.Sweep")).ToArray());
+                var artifact = Step242Exporter.ExportBody(plan.Body!, new Step242ExportOptions
+                {
+                    ProductName = sectionSweep.Name,
+                    BrepExportPreflightMode = BrepExportPreflightMode.Enforce
+                });
+                if (!artifact.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(artifact.Diagnostics);
+                var kind = sectionSweep.WallThickness.HasValue ? "Sweep<Hollow>" : "Sweep";
+                return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
+                    artifact.Value, sectionSweep.Name, 0, "profile-arc-sweep", "sweep",
+                    EngineeringFeatures: [new(sectionSweep.Name, kind, sectionSweep.Revolution.StableId, sectionSweep.Name,
+                        sectionSweep.Path.StableId, sectionSweep.Profile, sectionSweep.WallThickness ?? sectionSweep.PathLength,
+                        sectionSweep.WallThickness.HasValue ? "WallThickness" : "CenterlineLength", "Add",
+                        PolicySource: "ProfileArcSweep", MaterializationRoute: "ResolvedProfileRevolveEmitter")])
+                    { RuntimeBody = plan.Body, RuntimeBodySourceName = sectionSweep.Name });
+            }
             var airWatch = System.Diagnostics.Stopwatch.StartNew();
             var authored = CircularSweepAuthoring.Parse(materializerSource);
             airWatch.Stop();

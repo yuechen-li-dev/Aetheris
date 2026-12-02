@@ -1,0 +1,16 @@
+Model SquareDuctElbow {
+    units: mm
+    Profile Section = Square2 { center: [0mm, 0mm]; size: 18mm }
+
+    Path Centerline {
+        start: Point2(30mm, 0mm)
+        heading: 90deg
+        Arc Bend { radius: 30mm; turn: 90deg }
+    }
+
+    Sweep<Hollow> Duct {
+        path: Centerline
+        profile: Section
+        wallThickness: 2mm
+    }
+}

@@ -1,0 +1,13 @@
+Model MiteredElbow {
+    units: mm
+    Profile Section = Square2 { center: [0mm, 0mm]; size: 10mm }
+
+    Path Centerline {
+        start: Point2(0mm, 0mm)
+        heading: 0deg
+        Line First { length: 40mm }
+        Line Second { turn: 120deg; length: 40mm }
+    }
+
+    Sweep Elbow { path: Centerline; profile: Section; join: Miter }
+}

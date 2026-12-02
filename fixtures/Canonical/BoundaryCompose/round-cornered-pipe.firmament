@@ -1,0 +1,16 @@
+Model RoundCorneredPipe {
+  units: mm
+
+  Static pipeRadius: Length = 3mm
+  Static runLength: Length = 30mm
+
+  Concept Struct layout {
+    Axis inletAxis { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+    Axis outletAxis { origin: [0mm, 0mm, 0mm]; direction: [0, 1, 0] }
+    Cylinder inlet { axis: inletAxis; radius: pipeRadius; from: -runLength; to: 0mm }
+    Cylinder outlet { axis: outletAxis; radius: pipeRadius; from: 0mm; to: runLength }
+    Sphere corner { center: [0mm, 0mm, 0mm]; radius: pipeRadius }
+  }
+
+  Compose pipe { region: AnyOf(layout.inlet, layout.outlet, layout.corner) }
+}

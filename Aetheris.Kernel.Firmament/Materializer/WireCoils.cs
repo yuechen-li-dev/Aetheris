@@ -601,10 +601,8 @@ internal static class WireCoilBRepMaterializer
                 Trace(coedges[2], new(1, 0), new(1, 1));
                 Trace(coedges[3], new(0, 0), new(1, 0));
             }
-            var startPlane = new PlaneSurface(_center, Direction3D.Create(_helix.Tangent(0d).ToVector() * -1d), Direction3D.Create(_up));
-            var endPlane = new PlaneSurface(Screw(_center, _angle), _helix.Tangent(1d), Direction3D.Create(WireCoilGeometry.Rotate(_up, _axis, _angle)));
-            var start = AddFace(builder, Enumerable.Range(0, 4).Select(q => (startRing[3 - q], true)).ToArray()); geometry.AddSurface(new(surfaces), SurfaceGeometry.FromPlane(startPlane)); bindings.AddFaceBinding(new(start, new(surfaces++))); faces.Add(start);
-            var end = AddFace(builder, Enumerable.Range(0, 4).Select(q => (endRing[q], false)).ToArray()); geometry.AddSurface(new(surfaces), SurfaceGeometry.FromPlane(endPlane)); bindings.AddFaceBinding(new(end, new(surfaces++))); faces.Add(end);
+            AddCap(_center, Direction3D.Create(-_helix.Tangent(0d).ToVector()), Direction3D.Create(_up), startRing, true);
+            AddCap(Screw(_center, _angle), _helix.Tangent(1d), Direction3D.Create(WireCoilGeometry.Rotate(_up, _axis, _angle)), endRing, false);
             var shell = builder.AddShell(faces); builder.AddBody([shell]); var body = new BrepBody(builder.Model, geometry, bindings, points);
             phase.Dispose();
             var validation = BrepBindingValidator.Validate(body, true);
@@ -613,10 +611,24 @@ internal static class WireCoilBRepMaterializer
             if (!traces.IsValid) return KernelResult<WireFormBuildResult>.Failure(traces.Diagnostics.Select(x => new Core.Diagnostics.KernelDiagnostic(Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.WireForm.Coil")).ToArray());
             var samples = Enumerable.Range(0, 8 * Spans + 1).Select(i => _helix.Evaluate((double)i / (8 * Spans))).ToArray();
             var bounds = new[] { samples.Min(p => p.X) - _r, samples.Min(p => p.Y) - _r, samples.Min(p => p.Z) - _r, samples.Max(p => p.X) + _r, samples.Max(p => p.Y) + _r, samples.Max(p => p.Z) + _r };
-            var volume = Math.PI * _r * _r * feature.TotalWireLengthMm; var mass = volume * 1e-9 * feature.Material.Structural!.Density.SiValue;
+            var volume = Math.PI * _r * _r * feature.TotalWireLengthMm;
+            if (feature.RoundEndCaps) volume += 4d * Math.PI / 3d * _r * _r * _r;
+            var mass = volume * 1e-9 * feature.Material.Structural!.Density.SiValue;
             return KernelResult<WireFormBuildResult>.Success(new(feature, body, volume, mass, bounds,
                 ["wireform-coil-evaluable-centerline-authority", "wireform-helix-screw-transport", "wireform-coil-non-rational-bspline-sweep",
                     $"wireform-helix-section-degree:{SectionDegree}", $"wireform-helix-spans:{Spans}", $"wireform-helix-tube-error-mm:{MaximumErrorMm:G3}"]));
+
+            void AddCap(Point3D center, Direction3D outward, Direction3D reference, EdgeId[] ring, bool start)
+            {
+                var uses = start ? ring.Reverse().Select(edge => (edge, true)) : ring.Select(edge => (edge, false));
+                var cap = AddFace(builder, uses.ToArray());
+                var surface = new SurfaceGeometryId(surfaces++);
+                geometry.AddSurface(surface, feature.RoundEndCaps
+                    ? SurfaceGeometry.FromSphere(new SphereSurface(center, outward, _r, reference))
+                    : SurfaceGeometry.FromPlane(new PlaneSurface(center, outward, reference)));
+                bindings.AddFaceBinding(new(cap, surface));
+                faces.Add(cap);
+            }
         }
     }
     private static Point3D[] Quarter(Point3D center, Direction3D up, Direction3D right, double radius, int quarter) { var a = quarter * Math.PI / 2d; var b = a + Math.PI / 2d; const double k = .5522847498307936; Vector3D E(double x) => up.ToVector() * Math.Cos(x) + right.ToVector() * Math.Sin(x); Vector3D D(double x) => up.ToVector() * -Math.Sin(x) + right.ToVector() * Math.Cos(x); return [center + E(a) * radius, center + (E(a) + D(a) * k) * radius, center + (E(b) - D(b) * k) * radius, center + E(b) * radius]; }

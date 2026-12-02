@@ -1,0 +1,9 @@
+Model MiteredPipeOnCubeEdges {
+    units: mm
+
+    Sweep Pipe {
+        points: [[0mm, 0mm, 0mm], [30mm, 0mm, 0mm], [30mm, 30mm, 0mm], [30mm, 30mm, 30mm]]
+        diameter: 4mm
+        join: Miter
+    }
+}

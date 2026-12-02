@@ -33,15 +33,23 @@ public static class ResolvedProfileRevolveEmitter
     private const double Tol = 1e-7;
 
     public static ResolvedProfileRevolveResult TryEmit(ResolvedRevolve revolve)
+        => TryEmit(revolve, allowPartialInnerLoops: false);
+
+    internal static ResolvedProfileRevolveResult TryEmitProfileArc(ResolvedRevolve revolve)
+        => TryEmit(revolve, allowPartialInnerLoops: true);
+
+    private static ResolvedProfileRevolveResult TryEmit(ResolvedRevolve revolve, bool allowPartialInnerLoops)
     {
         var diagnostics = new List<string>();
         var validation = ResolvedProfile2DValidator.Validate(revolve.Profile);
         if (!validation.IsValid) diagnostics.AddRange(validation.Diagnostics);
-        if (revolve.Profile.Loops.Count != 1) diagnostics.Add($"firmament-revolve-inner-loops-not-supported:{revolve.Name}");
         var sourceOrigin = new Point3D(revolve.Axis.Origin.X, revolve.Axis.Origin.Y, revolve.Axis.Origin.Z);
         var sourceDirection = new Vector3D(revolve.Axis.Direction.X, revolve.Axis.Direction.Y, revolve.Axis.Direction.Z);
         if (!Direction3D.TryCreate(sourceDirection, out var sourceAxis)) diagnostics.Add($"firmament-revolve-axis-zero-direction:{revolve.Name}");
         var sweepMagnitude = Math.Abs(revolve.SweepRadians);
+        var isFull = Math.Abs(sweepMagnitude - 2d * Math.PI) <= Tol;
+        if (revolve.Profile.Loops.Count != 1 && (!allowPartialInnerLoops || isFull))
+            diagnostics.Add($"firmament-revolve-inner-loops-not-supported:{revolve.Name}");
         if (!double.IsFinite(sweepMagnitude) || sweepMagnitude <= Tol) diagnostics.Add($"firmament-revolve-zero-angle:{revolve.Name}");
         if (sweepMagnitude > 2d * Math.PI + Tol) diagnostics.Add($"firmament-revolve-angle-out-of-range:{revolve.Name}");
         if (diagnostics.Count != 0) return new(null, null, diagnostics.Distinct(StringComparer.Ordinal).ToArray());
@@ -63,12 +71,12 @@ public static class ResolvedProfileRevolveEmitter
         var radialVector = frame.ToWorldVector((-localDy * sideSign, localDx * sideSign));
         var radialDirection = Direction3D.Create(radialVector);
         var axisDirection = sourceAxis;
-        var isFull = Math.Abs(sweepMagnitude - 2d * Math.PI) <= Tol;
-        var roles = revolve.Profile.Loops[0].Segments.Select(segment => "RevolvedSpan:" + segment.Name)
+        var segments = revolve.Profile.Loops.SelectMany(loop => loop.Segments).ToArray();
+        var roles = segments.Select(segment => "RevolvedSpan:" + segment.Name)
             .Concat(isFull ? [] : ["Start", "End"]).ToArray();
         var signatureText = string.Join("|", revolve.StableId, revolve.Profile.Name, revolve.Axis.StableId,
             revolve.SweepRadians.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
-            string.Join(";", revolve.Profile.Loops[0].Segments.Select(s => s.Name + ":" + s.Geometry)));
+            string.Join(";", segments.Select(s => s.Name + ":" + s.Geometry)));
         var signature = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(signatureText)));
         var plan = new RevolveBRepPlan(revolve.StableId, "profile:" + revolve.Profile.Name, revolve.Axis.StableId, frame,
             sourceOrigin, axisDirection, radialDirection, revolve.SweepRadians, isFull, signature, roles,
@@ -125,7 +133,8 @@ public static class ResolvedProfileRevolveEmitter
     private static ResolvedProfileRevolveResult EmitGeneral(ResolvedRevolve revolve, RevolveBRepPlan plan,
         (double X, double Y, double Z) localAxisOrigin, double localDx, double localDy, int sideSign, double sweep)
     {
-        var segments = revolve.Profile.Loops[0].Segments;
+        var loops = revolve.Profile.Loops.OrderByDescending(loop => loop.IsOuter).ToArray();
+        IReadOnlyList<ResolvedProfileSegment2D> segments = loops.SelectMany(loop => loop.Segments).ToArray();
         var rotationAxis = revolve.SweepRadians < 0d ? Direction3D.Create(-plan.AxisDirection.ToVector()) : plan.AxisDirection;
         if (segments.Any(segment => segment.Geometry is LineArcFullCircle2D or LineArcFullEllipse2D))
             return new(null, plan, [$"firmament-revolve-full-closed-curve-materialization-not-supported:{revolve.Name}"]);
@@ -150,6 +159,16 @@ public static class ResolvedProfileRevolveEmitter
         var vertexPoints = new Dictionary<VertexId, Point3D>();
         var curveId = 1;
         var surfaceId = 1;
+        var ranges = new List<(int Start, int Count)>(loops.Length);
+        var successors = new int[segments.Count];
+        var first = 0;
+        foreach (var loop in loops)
+        {
+            var count = loop.Segments.Count;
+            ranges.Add((first, count));
+            for (var i = 0; i < count; i++) successors[first + i] = first + (i + 1) % count;
+            first += count;
+        }
 
         for (var i = 0; i < starts.Length; i++)
         {
@@ -167,7 +186,7 @@ public static class ResolvedProfileRevolveEmitter
 
         for (var i = 0; i < segments.Count; i++)
         {
-            var next = (i + 1) % segments.Count;
+            var next = successors[i];
             var periodicPlanarAnnulus = plan.IsFull && segments[i].Geometry is LineArcLineSegment2D radial
                 && Math.Abs(Axial(radial.Start) - Axial(radial.End)) <= Tol;
             if (!periodicPlanarAnnulus)
@@ -186,7 +205,7 @@ public static class ResolvedProfileRevolveEmitter
         var sideFaces = new List<FaceId>();
         for (var i = 0; i < segments.Count; i++)
         {
-            var next = (i + 1) % segments.Count;
+            var next = successors[i];
             var face = startEdges[i].HasValue
                 ? AddFace(builder,
                 [
@@ -205,8 +224,8 @@ public static class ResolvedProfileRevolveEmitter
         var faces = new List<FaceId>(sideFaces);
         if (!plan.IsFull)
         {
-            var startFace = AddFace(builder, startEdges.Reverse().Select(edge => Use.Reversed(edge!.Value)).ToArray());
-            var endFace = AddFace(builder, endEdges.Select(edge => Use.Forward(edge!.Value)).ToArray());
+            var startFace = AddTerminal(startEdges, reverse: true);
+            var endFace = AddTerminal(endEdges, reverse: false);
             faces.Add(startFace); faces.Add(endFace);
             semanticFaces["Start"] = startFace; semanticFaces["End"] = endFace;
             var startNormal = Direction3D.Create(-rotationAxis.ToVector().Cross(plan.RadialDirection.ToVector()));
@@ -221,6 +240,25 @@ public static class ResolvedProfileRevolveEmitter
         return validation.IsSuccess
             ? new(body, plan, plan.Diagnostics.Concat(["revolve-brep-plan-consumed"]).ToArray(), semanticFaces)
             : new(null, plan, validation.Diagnostics.Select(d => d.Message).ToArray());
+
+        FaceId AddTerminal(EdgeId?[] edges, bool reverse)
+        {
+            var boundaries = ranges.Select(range =>
+            {
+                var span = edges.Skip(range.Start).Take(range.Count);
+                return (IReadOnlyList<Use>)(reverse
+                    ? span.Reverse().Select(edge => Use.Reversed(edge!.Value)).ToArray()
+                    : span.Select(edge => Use.Forward(edge!.Value)).ToArray());
+            }).ToArray();
+            var face = AddFaceWithLoops(builder, boundaries);
+            if (boundaries.Length > 1)
+            {
+                var loopIds = builder.Model.GetFace(face).LoopIds;
+                for (var i = 0; i < loopIds.Count; i++)
+                    bindings.AddFaceBoundaryRoleBinding(new(face, loopIds[i], i == 0 ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
+            }
+            return face;
+        }
 
         double Radius((double X, double Y) point) => sideSign * (localDx * (point.Y - localAxisOrigin.Y) - localDy * (point.X - localAxisOrigin.X));
         double Axial((double X, double Y) point) => localDx * (point.X - localAxisOrigin.X) + localDy * (point.Y - localAxisOrigin.Y);

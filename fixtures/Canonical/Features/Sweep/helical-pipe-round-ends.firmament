@@ -1,0 +1,14 @@
+Model HelicalPipeRoundEnds {
+    units: mm
+
+    WireForm Pipe {
+        diameter: 2mm
+        endCaps: Round
+        StartFrame {
+            origin: [10mm, 0mm, 0mm]
+            tangent: [0, 62.83185307179586, 5]
+            up: [0, -5, 62.83185307179586]
+        }
+        Helix Coil { radius: 10mm; turns: 3; pitch: 5mm; handedness: RightHanded; startPhase: 0deg }
+    }
+}

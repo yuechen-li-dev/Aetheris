@@ -1864,20 +1864,32 @@ Model CanonicalPanel {
         }
         if (CircularSweepAuthoring.IsSweepSource(source))
         {
-            var authored = sweepSource is null ? null : CircularSweepAuthoring.Parse(sweepSource);
-            var sweepDiagnostics = sweepExpansionDiagnostics.Concat(authored is null ? [] : authored.IsSuccess ? CircularSweepBRepMaterializer.Validate(authored.Value) : authored.Diagnostics.Select(item => item.Message)).ToArray();
-            var sweepSuccess = authored?.IsSuccess == true && sweepDiagnostics.Length == 0;
+            var miter = sweepSource is null ? null : MiterSweep.TryBuild(sweepSource);
+            var profile = sweepSource is null || miter is not null ? null : ProfileArcSweep.TryParse(sweepSource);
+            var authored = sweepSource is null || miter is not null || profile is not null ? null : CircularSweepAuthoring.Parse(sweepSource);
+            var sweepDiagnostics = sweepExpansionDiagnostics.Concat(miter is not null ? miter.Diagnostics.Select(item => item.Message) : profile is not null
+                ? profile.Diagnostics.Select(item => item.Message)
+                : authored is null ? [] : authored.IsSuccess ? CircularSweepBRepMaterializer.Validate(authored.Value) : authored.Diagnostics.Select(item => item.Message)).ToArray();
+            var sweepSuccess = (miter?.IsSuccess ?? profile?.IsSuccess ?? authored?.IsSuccess) == true && sweepDiagnostics.Length == 0;
+            object? sweep = miter?.IsSuccess == true
+                ? new { miter.Value.Name, miter.Value.Path, miter.Value.Section, miter.Value.SegmentCount, miter.Value.Length, join = "Miter" }
+                : profile?.IsSuccess == true
+                ? new { profile.Value.Name, profile.Value.Profile, profile.Value.WallThickness, path = profile.Value.Path.Name,
+                    segments = profile.Value.Path.Segments.Select(segment => new { segment.Name, segment.SemanticKind, geometry = segment.Geometry.GetType().Name, segment.StableId }) }
+                : authored?.IsSuccess == true ? new { authored.Value.Name, diameter = authored.Value.Diameter, radius = authored.Value.Radius,
+                    material = authored.Value.Material.Identity.FirmamentPath, path = authored.Value.Path.Name,
+                    segments = authored.Value.Path.Segments.Select(segment => new { segment.Name, segment.SemanticKind, geometry = segment.Geometry.GetType().Name, segment.StableId }),
+                    provenance = authored.Value.Provenance } : null;
             var sweepReport = new
             {
                 command = "inspect", success = sweepSuccess, input = fullPath,
                 model = Path.GetFileNameWithoutExtension(fullPath), units = "mm",
-                sweep = authored?.IsSuccess == true ? new { authored.Value.Name, diameter = authored.Value.Diameter, radius = authored.Value.Radius,
-                    material = authored.Value.Material.Identity.FirmamentPath, path = authored.Value.Path.Name,
-                    segments = authored.Value.Path.Segments.Select(segment => new { segment.Name, segment.SemanticKind, geometry = segment.Geometry.GetType().Name, segment.StableId }),
-                    provenance = authored.Value.Provenance } : null,
+                sweep,
                 conceptPaths = sweepSource is null ? [] : ProfileAuthoringParser.InspectConceptPaths(sweepSource), diagnostics = sweepDiagnostics
             };
             if (json) stdout.WriteLine(JsonSerializer.Serialize(sweepReport, JsonOptions));
+            else if (sweepSuccess && miter is not null) stdout.WriteLine($"Sweep {miter.Value.Name}: {miter.Value.SegmentCount} mitered runs");
+            else if (sweepSuccess && profile is not null) stdout.WriteLine($"Sweep {profile.Value.Name}: profile {profile.Value.Profile} along {profile.Value.Path.Name}");
             else if (sweepSuccess) stdout.WriteLine($"Sweep {authored!.Value.Name}: {authored.Value.Path.Segments.Count} segments, {authored.Value.Diameter:G6} mm diameter");
             else foreach (var diagnostic in sweepDiagnostics) stderr.WriteLine($"error: {diagnostic}");
             return sweepSuccess ? 0 : 1;
@@ -2829,9 +2841,13 @@ Model CanonicalPanel {
         if (domain == FirmamentCommandDomain.Sweep)
         {
             var sweepSource = ExpandSweepInspectionSource(validationSource, out var sweepExpansionDiagnostics);
-            var authored = sweepSource is null ? null : CircularSweepAuthoring.Parse(sweepSource);
-            var sweepFailures = sweepExpansionDiagnostics.Concat(authored is null ? [] : authored.IsSuccess ? CircularSweepBRepMaterializer.Validate(authored.Value) : authored.Diagnostics.Select(item => item.Message)).ToList();
-            var valid = authored?.IsSuccess == true && sweepFailures.Count == 0;
+            var miter = sweepSource is null ? null : MiterSweep.TryBuild(sweepSource);
+            var profile = sweepSource is null || miter is not null ? null : ProfileArcSweep.TryParse(sweepSource);
+            var authored = sweepSource is null || miter is not null || profile is not null ? null : CircularSweepAuthoring.Parse(sweepSource);
+            var sweepFailures = sweepExpansionDiagnostics.Concat(miter is not null ? miter.Diagnostics.Select(item => item.Message) : profile is not null
+                ? profile.Diagnostics.Select(item => item.Message)
+                : authored is null ? [] : authored.IsSuccess ? CircularSweepBRepMaterializer.Validate(authored.Value) : authored.Diagnostics.Select(item => item.Message)).ToList();
+            var valid = (miter?.IsSuccess ?? profile?.IsSuccess ?? authored?.IsSuccess) == true && sweepFailures.Count == 0;
             if (valid && !parseOnly)
             {
                 var compilation = FirmamentBuildAndExport.CompileSource(validationSource, Path.GetDirectoryName(Path.GetFullPath(sourcePath)));
@@ -2840,14 +2856,17 @@ Model CanonicalPanel {
             }
             var sweepDiagnostics = sweepFailures.Select(message => FirmamentBuildAdmissionValidation.Present(new KernelDiagnostic(
                 KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message, "Firmament.Sweep"), sourcePath, validationSource)).ToArray();
-            var payload = new { source = sourcePath, status = valid ? (parseOnly ? "parsed-not-built" : "valid") : "invalid", domain = "CircularSweep",
+            var domainName = miter is not null ? "MiterSweep" : profile is null ? "CircularSweep" : "ProfileArcSweep";
+            var payload = new { source = sourcePath, status = valid ? (parseOnly ? "parsed-not-built" : "valid") : "invalid", domain = domainName,
                 validationLevel = valid ? (parseOnly ? "ParsedNotBuilt" : "Built") : "BuildRejected", parserRoute = "UnifiedSweep",
                 summary = new { fatalDiagnosticCount = sweepDiagnostics.Length, warningDiagnosticCount = 0,
-                    segmentCount = authored?.IsSuccess == true ? authored.Value.Path.Segments.Count : 0 }, diagnostics = sweepDiagnostics };
+                    segmentCount = miter?.IsSuccess == true ? miter.Value.SegmentCount : profile?.IsSuccess == true ? profile.Value.Path.Segments.Count
+                        : authored?.IsSuccess == true ? authored.Value.Path.Segments.Count : 0 }, diagnostics = sweepDiagnostics };
             if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = payload }, JsonOptions));
             else
             {
-                stdout.WriteLine($"Firmament V2 Circular Sweep validation: {payload.status} ({payload.summary.fatalDiagnosticCount} fatal, 0 warning)");
+                var description = miter is not null ? "Miter Sweep" : profile is null ? "Circular Sweep" : "Profile Sweep";
+                stdout.WriteLine($"Firmament V2 {description} validation: {payload.status} ({payload.summary.fatalDiagnosticCount} fatal, 0 warning)");
                 foreach (var diagnostic in sweepDiagnostics)
                     stdout.WriteLine($"{diagnostic.SourceFile}:{diagnostic.Line}:{diagnostic.Column} {diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}");
             }

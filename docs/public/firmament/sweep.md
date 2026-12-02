@@ -1,6 +1,8 @@
-# Circular Sweep
+# Sweep
 
-Sweep is a deliberately bounded wire-geometry primitive: a constant circular section transported along a semantic `Concept Path`.
+Sweep transports a constant section along a path. Use `Diameter` for a
+circular wire or `Profile` for a polygonal section. `join: Miter` joins
+straight runs at sharp corners.
 
 ```firmament
 Concept Path Centerline {
@@ -19,7 +21,75 @@ Sweep Wire {
 
 `Diameter` is canonical and must be a positive finite `Length`. The path is resolved through the same domain-neutral Concept Path frontend used by profiles; Sweep does not introduce a second path model.
 
-## Limits
+## Polygonal bends and hollow ducts
+
+The [square duct elbow](../../../fixtures/Canonical/Features/Sweep/square-duct-elbow.firmament)
+uses a square profile and a quarter-circle path.
+
+```firmament
+Model SquareDuctElbow {
+    units: mm
+    Profile Section = Square2 { center: [0mm, 0mm]; size: 18mm }
+
+    Path Centerline {
+        start: Point2(30mm, 0mm)
+        heading: 90deg
+        Arc Bend { radius: 30mm; turn: 90deg }
+    }
+
+    Sweep<Hollow> Duct {
+        path: Centerline
+        profile: Section
+        wallThickness: 2mm
+    }
+}
+```
+
+For a solid, write `Sweep` and omit `wallThickness`. For a duct, `Sweep<Hollow>`
+insets the convex profile by the wall thickness and carries both boundaries
+along the bend. The two ends have solid rims around the open bore.
+
+Author the section in local XY with a single line-only outer loop. The path
+places local +X radially outward and local +Y upward. The section must stay
+clear of the bend axis and the inset must leave a nonempty opening. The
+polygonal form accepts one clockwise or counterclockwise open circular arc in
+world XY. It rejects multi-segment paths, preplaced profiles, and authored holes.
+
+## Miter joins
+
+`join: Miter` cuts adjoining runs at the plane that bisects their directions.
+The runs share the boundary of that cut and form one enclosed body.
+
+```firmament
+Model MiteredElbow {
+    units: mm
+    Profile Section = Square2 { center: [0mm, 0mm]; size: 10mm }
+
+    Path Centerline {
+        start: Point2(0mm, 0mm)
+        heading: 0deg
+        Line First { length: 40mm }
+        Line Second { turn: 120deg; length: 40mm }
+    }
+
+    Sweep Elbow { path: Centerline; profile: Section; join: Miter }
+}
+```
+
+For a polygonal section, author one outer loop in local XY. At each run,
+local +X points to the right along the path and local +Y points up. Use
+`Close` on the XY path to make a continuous frame without end caps. Circular
+sections use `diameter` and an open `path` or `points` list. Each entry in
+`points` specifies three lengths and consecutive points define straight runs in
+3D. Oblique joints on a circular sweep share an elliptical edge.
+
+Miter joins reject hollow sections, arcs, path reversals, cuts that meet
+inside a run, and nonadjacent runs without sufficient clearance. See the
+[picture frame](../../../fixtures/Canonical/Features/Sweep/mitered-picture-frame.firmament)
+and [3D pipe](../../../fixtures/Canonical/Features/Sweep/mitered-pipe-on-cube-edges.firmament)
+for complete examples.
+
+## Tangent circular sweep limits
 
 Supported:
 

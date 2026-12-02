@@ -596,7 +596,12 @@ public static partial class FirmamentBuildAndExport
                 if (emitted.Body is null)
                     return KernelResult<FirmamentStepExportResult>.Failure(emitted.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.FaceHole")).ToArray());
             }
-            if (materializerSource.Contains("EdgeFinish", StringComparison.Ordinal))
+            var selectors = v2Parse.Document?.SelectorBindings;
+            var otherFinishes = materializerSource.Contains("EdgeFinish", StringComparison.Ordinal);
+            if (selectors is ({ EntryFillet: not null } or { Walls.Count: > 0 }) && (otherFinishes || junction is not null))
+                return KernelResult<FirmamentStepExportResult>.Failure([SelectorBundleConsumers.Error("finish-combination", stack.Feature.Name,
+                    "Selector consumers currently take a Compose with at most one selector fillet.", selectors.EntryFillet?.Span ?? selectors.Walls.FirstOrDefault()?.Span)]);
+            if (otherFinishes)
                 return ExportComposedSemanticTopBoundaryChamfer(materializerSource, parsed, stack, emitted, v2Parse, junction, out junctionApplied);
             // The composition route either retained the checked body above or
             // replaced it with a checked blind-drill materialization.
@@ -604,13 +609,31 @@ public static partial class FirmamentBuildAndExport
             if (completedBody is null)
                 return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, "profile-composition-materialization-missing-body", "FirmamentV2.ProfileComposition")]);
             var named = emitted.Correspondence is { } stackCorrespondence ? NameComposeFaces(stackCorrespondence, completedBody, stack.Feature) : null;
+            if (selectors?.EntryFillet is { } selectedFinish)
+            {
+                if (named is null || DraftedSectionStack.IsDrafted(stack.Feature))
+                    return KernelResult<FirmamentStepExportResult>.Failure([SelectorBundleConsumers.Error("fillet", selectedFinish.Hole.Identity,
+                        "An entry fillet requires an undrafted Compose with hole correspondence.", selectedFinish.Span)]);
+                var finished = SelectorBundleConsumers.Fillet(completedBody, named, selectedFinish);
+                if (!finished.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(finished.Diagnostics);
+                (completedBody, named) = (finished.Value.Body, finished.Value.Correspondence);
+            }
+            var receipts = FirmamentFeatureAccounting.Composition(stack, named);
+            var engineering = EngineeringFeatureReports(stack.Feature);
+            if (selectors?.EntryFillet is { } fillet)
+            {
+                receipts = [.. receipts, new(stack.Feature.Name, "EdgeFinish", fillet.Name)];
+                engineering = [.. engineering, new(fillet.Name, "EdgeFinish", "edgefinish:" + fillet.Name, fillet.Host,
+                    fillet.Hole.Identity + ".Entry", "ClosedLoop", fillet.Radius, "Radius", "Remove",
+                    PolicySource: "Fillet", MaterializationRoute: "SelectedEdges")];
+            }
             FirmamentStepExportResult Complete(string stepText) => new(stepText, stack.Feature.Name, 0, "prismatic-section-stack", "line-arc-profile-composition",
                 DatumInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
                 DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? [],
                 Features: CompositionHoleReports(stack.Feature, completedBody, named),
-                EngineeringFeatures: EngineeringFeatureReports(stack.Feature))
+                EngineeringFeatures: engineering)
             {
-                RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, named),
+                RuntimeBody = completedBody, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name, MaterializedFeatures = receipts,
                 InteriorReport = stack.Feature.Operations.Any(HollowInterior.IsInterior) && stack.Feature.Placement.TryResolveConstructionPlane(out var interiorFrame, out _)
                     ? new(() => HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!)) : null,
             };
@@ -631,9 +654,17 @@ public static partial class FirmamentBuildAndExport
                 semanticPmi = BuildV2SemanticPmi(v2Parse.Document, [], stack.Feature.Name, features, named, completedBody,
                     ComposeOperationCapFaces(stack.Feature, completedBody, named), stack.Feature).ToArray();
             }
+            if (selectors?.Walls is { Count: > 0 } walls)
+            {
+                if (named is null)
+                    return KernelResult<FirmamentStepExportResult>.Failure([SelectorBundleConsumers.Error("wall", walls[0].Hole.Identity,
+                        "The body supplied no hole correspondence.", walls[0].Span)]);
+                var attached = SelectorBundleConsumers.AttachWalls(semanticPmi, completedBody, named, walls);
+                if (!attached.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(attached.Diagnostics);
+            }
             var step = Step242Exporter.ExportBodyWithFaceEntities(completedBody, semanticPmi, out var faceEntities);
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-            var faceOrigins = emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
+            var faceOrigins = selectors?.EntryFillet is not null ? null : emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
                 .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
             var sidesByOperation = (faceOrigins ?? []).Where(p => p.Value.Role == ComposeFaceRole.Side)
                 .ToLookup(p => p.Value.Operation, p => p.Key, StringComparer.Ordinal);

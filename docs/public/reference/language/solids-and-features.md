@@ -419,6 +419,46 @@ In a Compose body, all three variants are supported on the `+Z` support with
   material throughout the shaft and point depth and leave material past the tip.
   Flat-bottom blind holes use a `Pocket` with a circular Profile.
 
+## Selection values
+
+Use `Selection name = expression` in the owning Model or Struct to name a
+keyed shaft hole or one of its topology roles. A hole publishes `.Entry` for the
+closed entry loop and `.Wall` for the shaft faces. Select the hole with `match`
+when multiple consumers should follow the same choice.
+
+```firmament
+Selection bore = match side {
+    Left => mounts.left
+    Right => mounts.right
+}
+
+Modify Plate {
+    EdgeFinish<Fillet> EntryRound { target: bore.Entry; radius: 0.5mm }
+}
+Pmi {
+    HoleDiameter BoreDiameter { target: bore.Wall; value: 6mm }
+}
+```
+
+The [complete keyed bore model](../../../../fixtures/Canonical/Selection/keyed-bore-bundle.firmament)
+defines the choice and the Pattern. Changing `side` moves both the rounded
+entry and the diameter callout. Reordering the Pattern rows preserves their keys.
+
+- All `match` arms must bind and return the same kind of selection. The chosen
+  bundle resolves against the body's construction correspondence.
+- Use `AnyOf`, `AllOf`, or `Except` to combine two or more selections of the
+  same role kind. `Except` subtracts all later operands from the first.
+- A selector fillet requires one closed entry loop and a positive radius. A
+  selector `HoleDiameter` requires the shaft wall of one hole, including all
+  faces that represent that wall.
+- The supported host is a prismatic Compose with keyed `Hole<Shaft>` recipe
+  instances. The fillet requires undrafted stock. Use at most one selector
+  fillet with this route. Missing keys, incompatible roles, and empty or
+  multiple targets at these consumers are rejected.
+
+See [compile-time choices](data-and-choices.md#choices-options-and-match) and
+[PMI](../../firmament/pmi.md).
+
 ## Edge finishes
 
 `EdgeFinish<Chamfer>` takes `distance`; `EdgeFinish<Fillet>` takes `radius`.

@@ -141,7 +141,7 @@ internal static class LocalRounding
 
     /// <summary>A sharp edge offered to a selective rounding: its midpoint, a point just inside each of its two faces
     /// with that face's surface, and whether it is concave.</summary>
-    internal sealed record EdgeQuery(Point3D Midpoint, Point3D InsideA, SurfaceGeometry SurfaceA, Point3D InsideB, SurfaceGeometry SurfaceB, bool Concave);
+    internal sealed record EdgeQuery(EdgeId Edge, Point3D Midpoint, Point3D InsideA, SurfaceGeometry SurfaceA, Point3D InsideB, SurfaceGeometry SurfaceB, bool Concave);
 
     internal const string MixedCode = "uniform-rounding-mixed-vertex-unsupported";
 
@@ -331,7 +331,7 @@ internal static class LocalRounding
             {
                 // Interiors lie left of each face's walking direction about its outward normal: A walks the edge forward.
                 var t = shape.Tangent(p); var step = 1e-4 * (extent + 1);
-                var query = new EdgeQuery(p, a.Foot(p + Unit(na.Cross(t)) * step), a.Surface, b.Foot(p + Unit(nb.Cross(t * -1)) * step), b.Surface, side < 0);
+                var query = new EdgeQuery(edgeId, p, a.Foot(p + Unit(na.Cross(t)) * step), a.Surface, b.Foot(p + Unit(nb.Cross(t * -1)) * step), b.Surface, side < 0);
                 if (select!(query) is not { } chosen) { kept.Add(edgeId, (f0, f1, side)); continue; }
                 if (chosen <= 1e3 * tol) return Refuse("uniform-rounding-radius-invalid", $"radius {chosen:G6} mm is below the construction tolerance");
                 if (!Shares(a, shape, tol) || !Shares(b, shape, tol))

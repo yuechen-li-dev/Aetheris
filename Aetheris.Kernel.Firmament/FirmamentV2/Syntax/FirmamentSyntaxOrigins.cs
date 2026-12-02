@@ -36,7 +36,7 @@ internal sealed class FirmamentSyntaxOrigins(DocumentSyntax original, DocumentSy
                 if (statement is FieldSyntax field)
                 {
                     result[identity + "/name"] = field.Name.Span;
-                    result[identity + "/value"] = field.Value.Span;
+                    Expression(field.Value, identity + "/value");
                 }
                 if (statement is DeclarationSyntax d)
                 {
@@ -74,6 +74,18 @@ internal sealed class FirmamentSyntaxOrigins(DocumentSyntax original, DocumentSy
                 case WithSyntax with: Scope(with.Body.Statements, path); break;
                 case ObjectSyntax obj: Scope(obj.Body.Statements, path); break;
                 case SequenceSyntax sequence: Arguments(sequence.Items, path); break;
+                case MemberSyntax member: Expression(member.Target, path + "/target"); break;
+                case MatchSyntax match:
+                    Expression(match.Scrutinee, path + "/scrutinee");
+                    for (var index = 0; index < match.Arms.Count; index++)
+                    {
+                        var arm = match.Arms[index];
+                        var identity = path + "/arm/" + index;
+                        result[identity] = arm.Span;
+                        Expression(arm.Pattern, identity + "/pattern");
+                        Expression(arm.Value, identity + "/value");
+                    }
+                    break;
             }
         }
         Scope(syntax.Statements, "document"); return result;

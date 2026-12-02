@@ -11,6 +11,7 @@ public sealed record FirmamentV2Document(string ModelName, string Units, IReadOn
     public IReadOnlyList<FirmamentV2PathFeature> PathFeatures { get; init; } = [];
     public IReadOnlyList<FirmamentGeometryAssertion> GeometryAssertions { get; init; } = [];
     public IReadOnlyList<FirmamentV2RemovalDecl> Removals { get; init; } = [];
+    internal SelectorBundleAuthoring.Result? SelectorBindings { get; init; }
     public FirmamentV2SolidBinding Solid => Solids[^1];
     public FirmamentV2SideHoleIntent? SideHoleIntent => ModifyBlocks?.SelectMany(m => m.Regions.Select(r =>
     {

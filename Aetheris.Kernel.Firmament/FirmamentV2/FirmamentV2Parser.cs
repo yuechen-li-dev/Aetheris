@@ -514,9 +514,11 @@ public static partial class FirmamentV2Parser
                     OwnsUnifiedAdmission = compileTime.Diagnostics.Any(d => d.Severity is "error" or "fatal") };
         }
         source = featureExpansion.Source;
-
-
-
+        var selectors = SelectorBundleAuthoring.Bind(source, authoredSourceText, compileTime, featureExpansion.Invocations);
+        if (selectors is { Diagnostics.Count: > 0 })
+            return FirmamentV2ParseResult.Failure(selectors.Diagnostics.Select(d => d.Code).ToArray())
+                with { SyntaxDiagnostics = selectors.Diagnostics, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedMechanical" };
+        source = selectors?.Source ?? source;
         var specializedBoundaries = ClosedBoundary2Authoring.Expand(source, diagnostics, compileTime);
         if (specializedBoundaries is null)
         {
@@ -630,6 +632,16 @@ public static partial class FirmamentV2Parser
                 with { DiagnosticSource = source };
             if (!parsed.IsSuccess) parsed = FirmamentInputProvenance.LocateFootprintErrors(parsed, featureExpansion);
             if (parsed.Document is null) return parsed with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true };
+            if (selectors is not null)
+            {
+                if (parsed.BoundComposition?.Feature is not { } selectedBody)
+                    return CanonicalFailure(diagnostics, SelectorBundleAuthoring.Prefix + "host: Selection expressions require a prismatic Compose body.")
+                        with { OwnsUnifiedAdmission = true };
+                if (selectors.EntryFillet is { } finish && finish.Host != selectedBody.Name)
+                    return CanonicalFailure(diagnostics, SelectorBundleAuthoring.Prefix + "host: The selector fillet must modify the selected hole's body.")
+                        with { OwnsUnifiedAdmission = true };
+                parsed = parsed with { Document = parsed.Document with { SelectorBindings = selectors } };
+            }
             if (domainDeclarations.Any(d => d.Type.Name.Text == "Plateau"))
             {
                 var plateauDiagnostics = new List<string>();

@@ -73,7 +73,10 @@ public static class FirmamentBuildAdmissionValidation
         if (source is not null)
         {
             var parsed = FirmamentV2Parser.Parse(source);
-            var original = parsed.SyntaxDiagnostics.FirstOrDefault(d => d.Code == code || d.Code.StartsWith(code + ":", StringComparison.Ordinal));
+            var original = parsed.SyntaxDiagnostics.FirstOrDefault(d => diagnostic.Message == d.MatchCode
+                || diagnostic.Message.StartsWith(d.MatchCode + ": ", StringComparison.Ordinal))
+                ?? parsed.SyntaxDiagnostics.FirstOrDefault(d => d.ApplicationIdentity is null
+                    && (d.Code == code || d.Code.StartsWith(code + ":", StringComparison.Ordinal)));
             if (original is not null) return Locate(original, source, sourceFile);
             if (diagnostic.SourceSpan is { } produced && parsed.DiagnosticSource is { } input)
             {

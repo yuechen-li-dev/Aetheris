@@ -202,12 +202,12 @@ internal sealed class FirmamentTemplateSyntax
                     }
                     var parameter = field.Name.Text;
                     if (!seen.Add(parameter))
-                        Error(FirmamentV2TemplateExpansion.DuplicateArgument + ":" + parameter,
-                            $"Template argument '{parameter}' is overridden twice.", declaration);
+                        ArgumentError(FirmamentV2TemplateExpansion.DuplicateArgument, parameter,
+                            $"Template argument '{parameter}' is overridden twice.", field.Value.Span, "Override");
                     else if (template.Parameters.All(p => p.Name != parameter))
-                        Error(FirmamentV2TemplateExpansion.UnknownArgument + ":" + parameter,
-                            $"Unknown Template argument '{parameter}'. Available arguments: {string.Join(", ", template.Parameters.Select(p => p.Name))}.", declaration);
-                    else arguments[parameter] = new(parameter, Text(field.Value.Span), field.Span);
+                        ArgumentError(FirmamentV2TemplateExpansion.UnknownArgument, parameter,
+                            $"Unknown Template argument '{parameter}'. Available arguments: {string.Join(", ", template.Parameters.Select(p => p.Name))}.", field.Name.Span, "Override");
+                    else arguments[parameter] = new(parameter, Text(field.Value.Span), field.Value.Span) { IsOverride = true };
                 }
             }
             else if (declaration.Initializer is SpecializationSyntax { Target: ReferenceSyntax target } specialization)
@@ -224,14 +224,32 @@ internal sealed class FirmamentTemplateSyntax
                     if (argument.Name is null || argument.Default is not null)
                         diagnostics.Add(FirmamentV2TemplateExpansion.UnknownArgument + ":" + Text(argument.Span));
                     else if (!seen.Add(argument.Name.Text))
-                        diagnostics.Add(FirmamentV2TemplateExpansion.DuplicateArgument + ":" + argument.Name.Text);
-                    else arguments.Add(argument.Name.Text, new(argument.Name.Text, Text(argument.Value.Span), argument.Span));
+                        ArgumentError(FirmamentV2TemplateExpansion.DuplicateArgument, argument.Name.Text,
+                            $"Duplicate Template argument '{argument.Name.Text}'.", argument.Value.Span, "Argument");
+                    else if (template.Parameters.All(p => p.Name != argument.Name.Text))
+                        ArgumentError(FirmamentV2TemplateExpansion.UnknownArgument, argument.Name.Text,
+                            $"Unknown Template argument '{argument.Name.Text}'. Available arguments: {string.Join(", ", template.Parameters.Select(p => p.Name))}.",
+                            argument.Value.Span, "Argument");
+                    else arguments.Add(argument.Name.Text, new(argument.Name.Text, Text(argument.Value.Span), argument.Value.Span));
                 }
             }
             else return null;
 
             return new(kind, name, template.Name, arguments.Values.ToImmutableArray(), declaration.Span)
                 { BoundTemplate = template, BindingScope = scope.Identity, DerivedFrom = derivedFrom };
+
+            void ArgumentError(string prefix, string input, string message, FirmamentV2SourceSpan span, string sourceKind)
+            {
+                var code = prefix + ":" + input;
+                diagnostics.Add(code);
+                Diagnostics.Add(new(code, "fatal", message, FieldName: input, Target: name)
+                {
+                    Stage = "Template binding",
+                    SourceSpan = span,
+                    ApplicationIdentity = scope.Identity + "/" + name,
+                    InputOrigins = [new(input, sourceKind, span)],
+                });
+            }
         }
 
         void Error(string code, string message, DeclarationSyntax declaration)

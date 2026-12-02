@@ -31,6 +31,10 @@ public sealed record FirmamentV2ValidationDiagnostic(string Code, string Severit
     public string? Source { get; init; }
     public int? Line { get; init; }
     public int? Column { get; init; }
+    public string? ApplicationIdentity { get; init; }
+    public IReadOnlyList<FirmamentV2InputOrigin> InputOrigins { get; init; } = [];
+    internal string? ProducerCode { get; init; }
+    internal string MatchCode => ProducerCode ?? Code;
 }
 public sealed record FirmamentV2ValidationExportSupport(int SupportedPmiCount, int DeferredPmiCount, IReadOnlyDictionary<string, string> Matrix);
 public sealed record FirmamentV2ValidationLet(string Name, string Type, string Nominal, FirmamentV2ValidationTolerance? Tolerance, string Source, IReadOnlyList<string> Dependencies, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
@@ -64,7 +68,7 @@ public static class FirmamentV2ValidationReportBuilder
         var diagnostics = parse.Diagnostics
             .Distinct(StringComparer.Ordinal)
             .Where(code => !IsParserTraceDiagnostic(code))
-            .Where(code => !parse.SyntaxDiagnostics.Any(d => d.Code == code))
+            .Where(code => !parse.SyntaxDiagnostics.Any(d => d.MatchCode == code))
             .Select(ToParserDiagnostic)
             .Concat(parse.SyntaxDiagnostics)
             .Concat(runtimeValidation.Diagnostics.Select(ToRuntimeDiagnostic))

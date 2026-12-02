@@ -182,7 +182,11 @@ public static partial class Program
             : FirmamentLanguageAnalysisService.Analyze(request.Source, name, request.SourceRevision);
         return new { document = name, revision = request.SourceRevision, analysis.Tokens,
             diagnostics = analysis.Diagnostics.Select(item => new WebDiagnostic(item.Severity, item.Code, item.Message,
-                SourceRefAt(name, request.Source, item.Start, item.Length))).ToArray() };
+                SourceRefAt(name, request.Source, item.Start, item.Length))
+            {
+                ApplicationIdentity = item.ApplicationIdentity,
+                InputOrigins = item.InputOrigins,
+            }).ToArray() };
     }
 
     private static object LanguageOutline(WebRequest request)
@@ -796,7 +800,11 @@ public static partial class Program
                 ? new WebSourceRef(presented.SourceFile ?? source, presented.Line ?? 0, presented.Column ?? 0, span.Start, span.Length)
                 : null;
             return new WebDiagnostic(presented.Severity is "fatal" or "error" ? "error" : presented.Severity,
-                presented.Code, presented.Message, location, presented.LocationNote ?? diagnostic.Source);
+                presented.Code, presented.Message, location, presented.LocationNote ?? diagnostic.Source)
+            {
+                ApplicationIdentity = presented.ApplicationIdentity,
+                InputOrigins = presented.InputOrigins,
+            };
         }).ToArray();
 
     private static WebSourceRef SourceRef(string source, int start, int length) => new(source, 1, 1, start, length);
@@ -995,7 +1003,11 @@ internal sealed record WebTreeNode(string Id, string Kind, string Name, string? 
     WebHolePlacement? HolePlacement = null);
 /// <summary>Where a built hole sits: its support face, the center in that face's local frame, and the world point when resolved.</summary>
 internal sealed record WebHolePlacement(string Face, double U, double V, IReadOnlyList<double>? PointMm);
-internal sealed record WebDiagnostic(string Severity, string Code, string Message, WebSourceRef? Source = null, string? Details = null);
+internal sealed record WebDiagnostic(string Severity, string Code, string Message, WebSourceRef? Source = null, string? Details = null)
+{
+    public string? ApplicationIdentity { get; init; }
+    public IReadOnlyList<FirmamentV2InputOrigin> InputOrigins { get; init; } = [];
+}
 internal sealed record WebBuildResult(bool Success, int Revision, object? Model, IReadOnlyList<WebDiagnostic> Diagnostics, bool RetainedPreviousGeometry,
     object? Tree = null, object? Mesh = null, IReadOnlyList<string>? EntityIds = null, object? Timings = null, object? Changes = null, string? StepText = null,
     IReadOnlyList<FirmamentConstructProjection>? Projections = null, double CompileMilliseconds = 0, double MeshMilliseconds = 0)

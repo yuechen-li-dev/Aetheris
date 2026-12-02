@@ -503,7 +503,8 @@ public static partial class FirmamentV2Parser
         // Feature is Firmament's bounded function-like abstraction. It is expanded once,
         // after typed Template specialization and before static pattern lowering, so every command consumes the
         // same concrete semantic declarations and no geometry callback can bypass AIR.
-        var featureExpansion = FirmamentV2FeatureExpansion.Expand(source, diagnostics, compileTime, authoredSourceText);
+        var featureExpansion = FirmamentV2FeatureExpansion.Expand(source, diagnostics, compileTime, authoredSourceText,
+            templateCaptures: templateExpansion.FeatureCaptures);
         if (featureExpansion is null || compileTime.Diagnostics.Any(d => d.Severity is "error" or "fatal"))
         {
             diagnostics.Add("firmament-v2-parse-failed");
@@ -627,6 +628,7 @@ public static partial class FirmamentV2Parser
                     with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true, SyntaxDiagnostics = syntax.Diagnostics };
             var parsed = Recognized(BindMechanicalModel(syntax.Document, modelSyntax, source, diagnostics, sourceDirectory, templateExpansion.Instantiations, compileTime, resources, polygonExpansion.Boundaries, authoredSyntax.Document))
                 with { DiagnosticSource = source };
+            if (!parsed.IsSuccess) parsed = FirmamentInputProvenance.LocateFootprintErrors(parsed, featureExpansion);
             if (parsed.Document is null) return parsed with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true };
             if (domainDeclarations.Any(d => d.Type.Name.Text == "Plateau"))
             {

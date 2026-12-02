@@ -165,6 +165,8 @@ public sealed record FirmamentV2ClosedBoundary2Decl(
     FirmamentV2SourceSpan SourceSpan);
 
 public sealed record FirmamentV2FeatureParameter(string Name, string Type, string? DefaultExpression = null);
+public sealed record FirmamentV2InputOrigin(string Input, string Kind, FirmamentV2SourceSpan? SourceSpan, string? Dependency = null);
+public sealed record FirmamentV2Capture(string Name, string Binding, string Kind, FirmamentV2SourceSpan? SourceSpan);
 public sealed record FirmamentV2FeatureDefinition(string Name, IReadOnlyList<FirmamentV2FeatureParameter> Parameters,
     string ReturnType, FirmamentV2SourceSpan SourceSpan, string Scope, string Evaluation);
 public sealed record FirmamentV2FeatureInvocation(string Feature, int Ordinal, string ReturnType,
@@ -183,6 +185,8 @@ public sealed record FirmamentV2FeatureInvocation(string Feature, int Ordinal, s
     public FirmamentV2ValueOrigin? DefinitionOrigin { get; init; }
     public FirmamentV2ValueOrigin? InvocationOrigin { get; init; }
     public IReadOnlyList<string> ExpansionChain { get; init; } = [];
+    public IReadOnlyList<FirmamentV2InputOrigin> InputOrigins { get; init; } = [];
+    public IReadOnlyList<FirmamentV2Capture> Captures { get; init; } = [];
 }
 public sealed record FirmamentV2FeatureExpansionMetrics(int DefinitionCount, int InvocationCount,
     int ExpandedSemanticNodeCount, string ExpansionOrder);

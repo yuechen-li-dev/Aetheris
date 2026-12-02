@@ -932,10 +932,10 @@ public static partial class FirmamentBuildAndExport
 
     private static KernelResult<FirmamentStepExportResult> V2ParseFailure(FirmamentV2ParseResult parse)
     {
-        var syntaxCodes = parse.SyntaxDiagnostics.Select(d => d.Code).ToHashSet(StringComparer.Ordinal);
+        var syntaxCodes = parse.SyntaxDiagnostics.Select(d => d.MatchCode).ToHashSet(StringComparer.Ordinal);
         // parse-failed is a result status, used only when the producer supplied no explanation.
         var errors = parse.Diagnostics.Where(FirmamentV2Parser.IsFatalDiagnosticCode).Where(code => code != "firmament-v2-parse-failed" && !syntaxCodes.Contains(code))
-            .Concat(parse.SyntaxDiagnostics.Select(d => d.Code + ": " + d.Message)).Distinct(StringComparer.Ordinal).ToArray();
+            .Concat(parse.SyntaxDiagnostics.Select(d => d.MatchCode + ": " + d.Message)).Distinct(StringComparer.Ordinal).ToArray();
         // A bare code is redundant beside the same code with its parameters and explanation.
         errors = errors.Where(code => code.Contains(':') || !errors.Any(other => other.StartsWith(code + ":", StringComparison.Ordinal))).ToArray();
         if (errors.Length == 0) errors = ["firmament-v2-parse-failed"];

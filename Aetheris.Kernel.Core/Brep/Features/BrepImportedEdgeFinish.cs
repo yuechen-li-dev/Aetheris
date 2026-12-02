@@ -262,9 +262,11 @@ internal static partial class BrepImportedEdgeFinish
     }
 
     private static Range CurveRange(BrepBody body, EdgeId id, Point3D origin, Vector3D axis)
+        => CurveRange(Curve(body, id), body.Bindings.GetEdgeBinding(id).TrimInterval, origin, axis);
+
+    private static Range CurveRange(CurveGeometry curve, ParameterInterval? interval, Point3D origin, Vector3D axis)
     {
-        var curve = Curve(body, id);
-        if (body.Bindings.GetEdgeBinding(id).TrimInterval is { } trim)
+        if (interval is { } trim)
         {
             if (curve.Line3 is { } line)
                 return Project([line.Evaluate(trim.Start), line.Evaluate(trim.End)], origin, axis);

@@ -160,3 +160,192 @@ recovered edges. See `bridge-machined-compound.json` and
 
 Upper wing drills, junction rounds, and SVG engraving remain open. Full-part
 BREPBench parity is still pending.
+
+## Shaft foot and crossed-cylinder blend experiment
+
+`ShaftFoot` rounds the closed `Shaft meets Block` rim at R6.35 mm. Junction
+operands now survive syntax expansion, and the varying stack selects the rim
+from its Compose face ownership. A local splice replaces the floor and shaft
+rims with concentric circular trims on one toroidal support. The four sectors
+follow the existing shaft seams. The reimport has one qualified solid and
+257 faces with no orientation disagreements, repairs, or missing pcurves.
+STL is watertight with zero orientation conflicts. The fixture checks the
+torus radii, axial station, and analytic volume increment.
+
+In the crossed-cylinder experiment the ball center runs on both supporting
+cylinders offset by R6.35 mm. A sampled polynomial fit spans the angular fan
+between the two contact directions. JudgmentEngine evaluated five bounded
+control nets, rejecting candidates outside the sampled position, rail and
+normal budgets before scoring by control count. It selected degree 7 × 10
+with 88 controls. On a 241 × 241 grid the measured deviation from the ideal
+roll was 0.000000483 mm, and the sampled maximum contact radius and normal
+deviations were 0.000000434 mm and 0.0000135°. The kernel evaluated the
+selected nonrational net at independent witness parameters. The standalone
+experiment and net live under `artifacts/local/ctc05-reconstruction-notes/`.
+A single exact rolling torus requires a planar circle of ball centers. A
+least-squares plane through 501 centers over the same guide interval had a
+maximum sampled residual of 0.0180 mm.
+
+Independently fitting the four archived rational supports yielded a sampled
+gap under 0.000020 mm at degree 6 × 8. The source supports depart from the
+nominal rolling-ball law by up to 0.01677 mm across their untrimmed domains.
+The end-trim probe found two roots at some stations on the full flat torus or
+upright cylinder. Clipping to the flat torus kept one root throughout the
+sample. The upright-cylinder root left its physical sector near the crown
+contact. The later five-boundary probe identifies the continuation.
+The support experiment does not establish the closed body's BREPBench accuracy.
+
+A reduced hub seat and inclined block isolate the block-foot corner failure.
+`UniformRounding` selects all eight concave footprint edges at Z = 127 mm
+and refuses at the first inclined corner. `uniform-rounding-vertex-unsupported`
+identifies the kept edge and the two filleted edges whose mitre requires an
+oblique corner construction. The reduced probe omits the crown and its spline
+trims. See `block-foot-fillet-result.json` in the local artifact directory.
+The R6.35 mm strip on the leaning front meets its wall at Z = 131.9756 mm.
+The upright and leaning back strips meet their walls at Z = 133.35 mm and
+134.7244 mm. An exact trim plan must therefore cover cylinder-to-plane runs
+between tangency stations as well as cylinder-to-cylinder runs below them.
+
+BREPBench's STEP classifier accepts the shaft-foot stage as one advanced
+B-rep. Its mass tool reports a relative volume error of 1.59 × 10⁻⁶ and a
+relative area error of 1.48 × 10⁻³ against the case tolerance of 4 × 10⁻⁶.
+It also reports an empty-region error on a bore lead-in cone face. The
+pre-fillet stage and `bore-lead-in-probe.firmament` reproduce that cone
+diagnostic. The reduced part's aggregate volume and area agree with the
+closed-form cylinder and frustum calculations within 3 × 10⁻⁸ mm³ and
+2 × 10⁻¹⁰ mm². At this checkpoint the block-foot and lower junction rounds,
+wing drilling, and engraving were still open.
+
+## Wing drilling
+
+`WingDrillLayout.Sites` generates three points at 34.925 mm vertical pitch
+along the wing midline. The two patterns use that same layout on the opposing
+planes swept by the named `BlockFoot` edges. The second recipe reflects the
+local horizontal coordinate so the inward facing planes stay right-handed.
+Every cavity has a Ø10.71626 mm shaft, 30.48 mm full-diameter depth and a
+118° point.
+
+The transverse clearance planner evaluates the section at the start of the
+tool's clipped height span and bounds the moving planar walls throughout that
+span. The reduced breakout case shifts the wing pattern by 22 mm toward a
+leaning wall and fails the corridor proof. STEP reimport finds all six shafts
+and cones at their reflected positions in one 269-face solid. The six STEP
+mouth centers and tip apices agree with the reference to within 10⁻⁹ mm. The
+STL has 76,742 triangles and zero unmatched or orientation-conflict edges.
+
+BREPBench measured 866,214.145353 mm² and 12,677,807.520780 mm³. The six
+drills added 6,247.036430 mm² and removed 17,075.385535 mm³ relative to the
+shaft-foot stage, which agrees with independent cylindrical and conical area
+and volume calculations. The part is now 4,971.824892 mm² above reference
+area and 17,095.616129 mm³ below reference volume. The bore-cone per-surface
+diagnostic still reproduces. BREPBench mesh likeness rose from 0.9968 to
+0.9982. The next checkpoint added the block-foot round.
+
+## Constant-radius block foot
+
+`BlockFootRound` uses `where: Block meets HubLead` at R6.35 mm, with the
+existing `EdgeFinish<Fillet>` form. The splice builds seven cylindrical
+strips and one torus with a 133.35 mm major radius and 6.35 mm minor
+radius. It also retains the shaft-foot fillet. The eight block-foot supports
+match the axes and radii in the reference STEP within 10⁻⁹ mm, and all 22
+trim vertices agree within the same bound.
+
+The floor and tangent rails are planar lines or circles. Oblique corners
+use an exact cylinder–cylinder ellipse up to the first tangency station and
+an exact cylinder–plane ellipse up to the second. Two rear trims follow
+the intersection of a cylinder and the torus. Their nonrational cubic
+B-splines have a Hermite remainder bound below 0.00000025 mm. The same
+edge is used on both supports through each trim. The planner checks the
+trim branches, strip clearance, and the circular seat before export.
+Across 4,001 samples per rear trim, the rebuilt curves deviate from the
+analytic supports by at most 0.000000090 mm. The corresponding reference
+curves deviate by up to 0.000234 mm on the same supports.
+
+STEP reimport qualifies one 277-face solid with no repairs or missing
+pcurves. The shared UV tessellator now handles the bounded torus chart.
+STL is watertight and consistently oriented. BREPBench measured a volume
+increase of 5,332.7668 mm³, which agrees with an independent section integral
+of 5,332.7668 mm³, and an area reduction of 1,637.3179 mm². Mesh likeness
+rose from 0.9982 to 0.9986. Area is still 3,334.51 mm² above the reference
+and volume is 11,762.85 mm³ below it at this checkpoint.
+
+## SVG maker mark
+
+`MakerMark NistLogo` cuts the two outlines on the +X face at X = 63.5 mm.
+The 2.032 mm recess ends at X = 61.468 mm. The sibling SVG reproduces
+the straight and circular edges of NIST's AP242 floor faces `#1453` and
+`#1466`. Its hash pins the UTF-8 content with canonical LF line endings.
+The file encodes millimetres from Y = 31.75 mm and Z = 266.7 mm, with SVG Y
+increasing downward. The asset was extracted by reading the STEP faces'
+oriented edge loops and resolving each line or circle into SVG path commands.
+Build it with `aetheris build fixtures/Regression/Decompile/ctc-05-turned-stack.firmament`.
+
+The feature adds blind contour pockets to the existing planar face after
+junction finishing. The corridor proof checks the mouth against its planar
+trim and separates the complete depth from all other faces. The original
+loops and unrelated face IDs are retained. CLI validation, STEP reimport,
+and STL export pass. The STEP contains one qualified 311-face solid with no
+repairs or missing pcurves. STL has 86,422 triangles and no orientation
+conflicts.
+
+BREPBench measured 905.360015 mm³ removed and 601.378120 mm² added, matching
+the independent area and perimeter integrals of the reference outlines.
+Mesh likeness is 0.9986. The area is 3,935.885 mm² above the reference and
+volume is 12,668.209 mm³ below it with the lower blend network absent.
+
+## Lower blend isolation
+
+Rounding the flange-foot edges alone on a reduced flat bridge fails where
+the toroidal and cylindrical strips meet an unrounded upright edge. Including
+the upright strips moves the refusal to the mixed corner at the bridge roof.
+Giving the reduced hub and bridge a common planar ceiling isolates and closes
+the bottom network with the existing uniform-rounding route. It reimports
+as one 28-face solid with four spherical corner patches and two toroidal
+strips. The four sphere centers agree with the reference within 4 × 10⁻¹³ mm
+and their radii agree exactly. The reduced OBJ mesh is watertight. Binary STL
+validation finds nine triangles on planar face 4 that become collinear at
+float32 precision.
+The full host's uniform-rounding route refuses its
+existing block-foot torus before it offers lower edges for selection.
+
+The NIST reference uses five edges per crossed-cylinder patch. The side
+trim follows the upright fillet cylinder through the first 0.76982353 of
+the rolling arc, then continues on the bridge side plane. The three surfaces
+meet at (139.26637247, 69.85, 45.12271740) mm in the +X,+Y quadrant. The
+nominal rolling geometry recovers all five reference vertices in all four
+quadrants within 4 × 10⁻¹³ mm. Polynomial trims paired with the 7 × 10
+polynomial support have at most 0.00000043 mm sampled lift mismatch over
+the three end boundaries. See `lower-crown-five-boundary-probe.json` and
+`lower-crown-trim-fit.json` in the local artifact directory.
+
+## Complete lower junction
+
+The fixture declares the three adjoining 6.35 mm junction fillets with
+`EdgeFinish<Fillet>`. The bounded route obtains the flange, centered bridge,
+and round hub dimensions from Compose. It applies one local patch network
+after the upper foot fillets and before the SVG engraving. Four cylinders
+round the bridge feet, two tori round the hub foot, and four spheres join the
+feet to the upright rounds. Two tori round the milled roof. Four non-rational
+spline patches follow the rolling ball where the crossing cylindrical walls
+meet. Each has five shared trim edges.
+
+A 0.8-scale source witness without engraving produces one solid and 0.512
+times the full-scale volume with the same junction declarations. The polar
+frame on each corner sphere puts its trims on the equator and meridians.
+STEP reimport reports the same tolerant-edge disclosures as on the sharp
+engraved model.
+
+The STL path tessellates the canal patches in their stored trim charts, reusing
+edge samples from their neighbors. The adjacent hub panels subdivide the curved
+interior in their cylinder charts. The final binary STL has 176,662 triangles,
+zero degenerate triangles and zero unmatched edges. It passes the BREPBench
+mesh grader with likeness 0.9996.
+
+The local BREPBench STEP grader passes the 305-face AP242 solid. Relative errors
+against the pinned reference are 4.81 × 10⁻⁷ for volume, 6.68 × 10⁻⁷ for area,
+6.42 × 10⁻⁷ for centroid, and 1.62 × 10⁻⁶ for inertia. The case tolerance is
+4 × 10⁻⁶. The 6.35 mm rounds add 12,674.317 mm³ and remove 3,935.310 mm²
+from the engraved sharp model. The optional per-surface diagnostic still
+reports the bore cone chart refusal observed in the sharp model.
+
+The full Release test lane passed with 7,253 tests and 2 skips.

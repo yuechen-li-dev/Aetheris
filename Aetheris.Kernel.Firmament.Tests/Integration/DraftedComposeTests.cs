@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
@@ -25,9 +26,9 @@ public sealed class DraftedComposeTests
         return text[..text.IndexOf("\nMold ", StringComparison.Ordinal)];
     }
 
-    private static FirmamentStepExportResult Build(string source)
+    private static FirmamentStepExportResult Build(string source, string? sourceDirectory = null)
     {
-        var built = FirmamentBuildAndExport.CompileSource(source);
+        var built = FirmamentBuildAndExport.CompileSource(source, sourceDirectory);
         Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics.Select(d => d.Message)));
         return built.Value;
     }
@@ -43,7 +44,7 @@ public sealed class DraftedComposeTests
     }
 
     /// <summary>Each non-horizontal face's draft: a plane's tilt from the axis, a cone's semi-angle.</summary>
-    private static IReadOnlyList<(SurfaceGeometryKind Kind, double DraftDegrees)> SideDrafts(FirmamentStepExportResult result)
+    private static IReadOnlyList<(SurfaceGeometryKind Kind, double DraftDegrees)> SideDrafts(FirmamentStepExportResult result, bool allowTorus = false)
     {
         var body = result.RuntimeBody!;
         var drafts = new List<(SurfaceGeometryKind, double)>();
@@ -57,6 +58,7 @@ public sealed class DraftedComposeTests
             }
             else if (surface.Cone is { } cone) drafts.Add((surface.Kind, cone.SemiAngleRadians * 180 / double.Pi));
             else if (surface.Cylinder is not null) drafts.Add((surface.Kind, 0d));
+            else if (allowTorus && surface.Torus is not null) continue;
             else Assert.Fail($"unexpected side surface {surface.Kind}");
         }
         return drafts;
@@ -73,18 +75,21 @@ public sealed class DraftedComposeTests
     }
 
     [Fact]
-    public void Ctc05Stack_RoundTripsTheCrownLeaningBlockAndMirroredBridgeMachining()
+    [Trait("Category", "Slow")]
+    public void Ctc05Stack_RoundTripsTheMachinedAndFilletedStack()
     {
         var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
             "fixtures", "Regression", "Decompile", "ctc-05-turned-stack.firmament");
-        var result = Build(File.ReadAllText(path));
-        var drafts = SideDrafts(result);
+        var source = File.ReadAllText(path);
+        string[] lowerFinishes = ["BridgeFootRound", "HubFootRound", "BridgeHubRound"];
+        var sharp = Build(string.Join('\n', source.Split('\n').Where(line => !lowerFinishes.Any(name =>
+            line.Contains($"EdgeFinish<Fillet> {name} ", StringComparison.Ordinal)))), Path.GetDirectoryName(path));
+        var result = Build(source, Path.GetDirectoryName(path));
+        var drafts = SideDrafts(sharp, allowTorus: true);
         var cones = drafts.Where(draft => draft.Kind == SurfaceGeometryKind.Cone).ToArray();
         Assert.Equal(12, cones.Count(draft => double.Abs(draft.DraftDegrees - 45d) < 1e-9));
-        Assert.Equal(4, cones.Count(draft => double.Abs(draft.DraftDegrees - 59d) < 1e-9));
-        var leaning = drafts.Where(draft => draft.Kind == SurfaceGeometryKind.Plane && draft.DraftDegrees > 1e-9).ToArray();
-        Assert.Equal(3, leaning.Length);
-        Assert.All(leaning, draft => Assert.Equal(12.5d, draft.DraftDegrees, 9));
+        Assert.Equal(10, cones.Count(draft => double.Abs(draft.DraftDegrees - 59d) < 1e-9));
+        Assert.Equal(3, drafts.Count(draft => draft.Kind == SurfaceGeometryKind.Plane && double.Abs(draft.DraftDegrees - 12.5d) < 1e-9));
 
         // Evaluate the nominal section integrals in inches and convert the volume to mm³.
         var flangeArea = 2 * (10.375 * double.Sqrt(121 - 10.375 * 10.375) + 121 * double.Asin(10.375 / 11));
@@ -107,30 +112,72 @@ public sealed class DraftedComposeTests
         var pocketVolume = 2 * 0.35 * (1.5 * (10.375 - 8) + double.Pi * 0.75 * 0.75 / 2);
         var drillRadius = 0.15625;
         var drillVolume = 4 * double.Pi * drillRadius * drillRadius * (1.2 + drillRadius / double.Tan(59 * double.Pi / 180) / 3);
-        var expectedVolume = (flangeArea + bridgeVolume + hubVolume - boreVolume - boltVolume + blockVolume + shaftVolume - pocketVolume - drillVolume)
-            * double.Pow(25.4, 3);
+        const double wingDrillRadius = 0.21095;
+        const double wingDrillDepth = 1.2;
+        var wingDrillTip = wingDrillRadius / double.Tan(59 * double.Pi / 180);
+        var wingDrillVolume = 6 * double.Pi * wingDrillRadius * wingDrillRadius * (wingDrillDepth + wingDrillTip / 3);
+        const double shaftFillet = 0.25;
+        const double majorRadius = 1.5;
+        var shaftFilletVolume = double.Pi * (shaftFillet * (majorRadius * majorRadius - 1.25 * 1.25)
+            - majorRadius * double.Pi * shaftFillet * shaftFillet / 2 + 2 * shaftFillet * shaftFillet * shaftFillet / 3);
+        // Integrating the STEP outline's original straight and circular edges gives these two pocket areas.
+        const double markVolume = (297.4133195588498 + 148.13786902483076) * 2.032;
+        var expectedVolume = (flangeArea + bridgeVolume + hubVolume - boreVolume - boltVolume + blockVolume + shaftVolume
+            + shaftFilletVolume - pocketVolume - drillVolume - wingDrillVolume + FootVolume())
+            * double.Pow(25.4, 3) - markVolume;
 
         var imported = Step242Importer.ImportBody(result.StepText);
         Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics.Select(d => d.Message)));
         Assert.DoesNotContain(imported.Diagnostics, d => d.Message.StartsWith("step-orientation-source-mismatch", StringComparison.Ordinal));
         var body = imported.Value;
+        foreach (var name in lowerFinishes)
+            Assert.Contains(result.MaterializedFeatures!, feature => feature.Kind == "EdgeFinish" && feature.Name == name);
+        Assert.Contains(result.MaterializedFeatures!, feature => feature.Kind == "MakerMark" && feature.Name == "NistLogo");
+        var engravingFloors = body.Topology.Faces.Where(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
+            && surface?.Plane is { } plane && double.Abs(plane.Origin.X - 61.468) < 1e-8 && plane.Normal.ToVector().X > 1d - 1e-9).ToArray();
+        Assert.Equal(2, engravingFloors.Length);
+        var shaftTorii = body.Topology.Faces.Select(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface) ? surface?.Torus : null)
+            .OfType<TorusSurface>().Where(torus => double.Abs(torus.MajorRadius - 38.1) < 1e-8).ToArray();
+        Assert.Equal(4, shaftTorii.Length);
+        Assert.All(shaftTorii, torus =>
+        {
+            Assert.Equal(38.1, torus.MajorRadius, 8);
+            Assert.Equal(6.35, torus.MinorRadius, 8);
+            Assert.Equal(285.75, torus.Center.Z, 8);
+        });
+        var rearFillet = Assert.Single(body.Geometry.Surfaces.Select(entry => entry.Value.Torus).OfType<TorusSurface>(),
+            torus => double.Abs(torus.MajorRadius - 133.35) < 1e-8);
+        Assert.Equal(6.35, rearFillet.MinorRadius, 8);
+        Assert.Equal(133.35, rearFillet.Center.Z, 8);
+        Assert.Equal(-50.8, rearFillet.Center.Y, 8);
+        var footStrips = body.Geometry.Surfaces.Select(entry => entry.Value.Cylinder).OfType<CylinderSurface>()
+            .Where(cylinder => double.Abs(cylinder.Radius - 6.35) < 1e-8).ToArray();
+        Assert.Equal(15, footStrips.Length);
+        Assert.Equal(7, footStrips.Count(strip => double.Abs(strip.Origin.Z - 133.35) < 1e-8));
+        Assert.Equal(8, footStrips.Count(strip => double.Abs(strip.Origin.Z - 31.75) < 1e-8));
+        var corners = body.Geometry.Surfaces.Select(entry => entry.Value.Sphere).OfType<SphereSurface>().ToArray();
+        Assert.Equal(4, corners.Length);
+        Assert.All(corners, corner => Assert.Equal(6.35, corner.Radius, 8));
         var shoulders = body.Geometry.Surfaces.Select(s => s.Value.Cylinder).OfType<CylinderSurface>()
-            .Where(s => double.Abs(s.Axis.ToVector().X) > 0.999999).ToArray();
+            .Where(s => double.Abs(s.Radius - 203.2) < 1e-8).ToArray();
         Assert.Equal(4, shoulders.Length);
-        Assert.All(shoulders, s => Assert.Equal(203.2d, s.Radius, 8));
+        Assert.All(shoulders, s => Assert.Equal(1d, double.Abs(s.Axis.ToVector().X), 8));
         Assert.Contains(body.Geometry.Surfaces.Select(item => item.Value.Cylinder).OfType<CylinderSurface>(),
             cylinder => double.Abs(cylinder.Origin.Y + 50.8d) < 1e-8 && double.Abs(cylinder.Radius - 127d) < 1e-8);
         var trimEdges = body.Topology.Edges.Where(edge => body.TryGetEdgeCurveGeometry(edge.Id, out var curve) && curve?.BSpline3 is not null);
-        var crownJunctionCount = 0;
+        var canalPatches = body.Topology.Faces.Where(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
+            && surface?.BSplineSurfaceWithKnots is not null).ToArray();
+        Assert.Equal(4, canalPatches.Length);
+        Assert.All(canalPatches, patch =>
+        {
+            Assert.True(body.TryGetFaceSurfaceGeometry(patch.Id, out var support));
+            Assert.Null(support!.BSplineSurfaceWithKnots!.Weights);
+            Assert.Equal(5, body.Topology.GetLoop(Assert.Single(patch.LoopIds)).CoedgeIds.Count);
+        });
         foreach (var edge in trimEdges)
         {
-            var axes = body.Topology.Faces.Where(face => face.LoopIds.Select(body.Topology.GetLoop).SelectMany(loop => loop.CoedgeIds)
-                    .Select(body.Topology.GetCoedge).Any(use => use.EdgeId == edge.Id))
-                .Select(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface) ? surface?.Cylinder?.Axis.ToVector() : null).ToArray();
-            Assert.Equal(2, axes.Length);
-            if (axes.Any(axis => axis is { X: > 0.999999 }) && axes.Any(axis => axis is { Z: > 0.999999 })) crownJunctionCount++;
+            Assert.Equal(2, body.Topology.Coedges.Count(use => use.EdgeId == edge.Id));
         }
-        Assert.Equal(4, crownJunctionCount);
         var floors = body.Topology.Faces.Where(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
             && surface?.Plane is { } plane && double.Abs(plane.Origin.Z - 45.72) < 1e-8 && double.Abs(plane.Normal.ToVector().Z) > 0.999999).ToArray();
         Assert.Equal(2, floors.Length);
@@ -138,12 +185,91 @@ public sealed class DraftedComposeTests
         var drilledX = body.Geometry.Surfaces.Select(item => item.Value.Cylinder).OfType<CylinderSurface>()
             .Where(cylinder => double.Abs(cylinder.Radius - 3.96875) < 1e-8).Select(cylinder => double.Round(cylinder.Origin.X, 6)).Order().ToArray();
         Assert.Equal(new[] { -234.95, -203.2, 203.2, 234.95 }, drilledX);
+        var wingShafts = body.Geometry.Surfaces.Select(item => item.Value.Cylinder).OfType<CylinderSurface>()
+            .Where(cylinder => double.Abs(cylinder.Radius - wingDrillRadius * 25.4) < 1e-8).ToArray();
+        var wingTips = body.Geometry.Surfaces.Select(item => item.Value.Cone).OfType<ConeSurface>()
+            .Where(cone => double.Abs(cone.Axis.ToVector().X) > 0.999999).ToArray();
+        Assert.Equal(6, wingShafts.Length);
+        Assert.Equal(6, wingTips.Length);
+        foreach (var side in new[] { -1d, 1d })
+        foreach (var (y, z) in new[] { (-48.710972582, 171.45), (-40.968286489, 206.375), (-33.225600396, 241.3) })
+        {
+            var center = new Point3D(side * 88.9, y, z);
+            Assert.Contains(wingShafts, shaft => (shaft.Origin - center).Length < 1e-8 && shaft.Axis.ToVector().X == -side);
+            var tip = new Point3D(side * (3.5 - wingDrillDepth - wingDrillTip) * 25.4, y, z);
+            Assert.Contains(wingTips, cone => (cone.Apex - tip).Length < 1e-8 && cone.Axis.ToVector().X == side);
+        }
         Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var mass));
         Assert.Equal(1, mass.Topology.ConnectedShellCount);
-        Assert.InRange(double.Abs(expectedVolume - mass.SignedVolume), 0, 0.02);
+        var sharpBody = Step242Importer.ImportBody(sharp.StepText);
+        Assert.True(sharpBody.IsSuccess);
+        Assert.True(BrepMassProperties.TryEvaluateExactVolume(sharpBody.Value, out var sharpMass));
+        Assert.InRange(double.Abs(expectedVolume - sharpMass.SignedVolume), 0, 0.02);
+        const double referenceVolume = 12694903.136909517;
+        Assert.InRange(double.Abs(referenceVolume - mass.SignedVolume) / referenceVolume, 0, 4e-6);
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var mesh, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var topology), topology.ToString());
+        Assert.True(topology.IsWatertight && topology.IsOutwardOriented, topology.ToString());
+        Assert.InRange(double.Abs(topology.SignedVolume - mass.SignedVolume) / mass.SignedVolume, 0, 1e-3);
+
+        double FootVolume()
+        {
+            const double footRadius = 0.25;
+            var sin = double.Sin(lean);
+            var frontTangent = double.Acos(sin);
+            var backTangent = double.Acos(-sin);
+            return Simpson(SectionDelta, 0, frontTangent, 256)
+                + Simpson(SectionDelta, frontTangent, double.Pi / 2, 256)
+                + Simpson(SectionDelta, double.Pi / 2, backTangent, 256);
+
+            double SectionDelta(double angle)
+            {
+                var z = footRadius * (1 - double.Cos(angle));
+                var q = footRadius * double.Sin(angle);
+                var front = -3.33 + z * double.Tan(lean);
+                var back = front + 2 / double.Cos(lean);
+                var offset = angle < double.Pi / 2 ? footRadius - q : 0;
+                var roundedFront = angle < frontTangent ? -3.33 - footRadius * (1 - sin) / double.Cos(lean) + q : front;
+                var roundedBack = angle < backTangent ? -3.33 + (2 + footRadius * (1 + sin)) / double.Cos(lean) - q : back;
+                return (Section(roundedFront, roundedBack, offset) - Section(front, back, 0)) * q;
+            }
+
+            static double Section(double front, double back, double offset)
+            {
+                var halfSpan = 2.5 + offset;
+                var rear = 5 + offset;
+                return 2 * (back - front) + 2 * halfSpan * (-2 - front)
+                    + halfSpan * double.Sqrt(rear * rear - halfSpan * halfSpan) + rear * rear * double.Asin(halfSpan / rear);
+            }
+        }
 
         static double FrustumVolume(double r1, double r2, double height)
             => double.Pi * height * (r1 * r1 + r1 * r2 + r2 * r2) / 3;
+    }
+
+    [Fact]
+    public void MakerMarkRejectsChangedAsset()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+            "fixtures", "Regression", "Decompile", "ctc-05-turned-stack.firmament");
+        var built = FirmamentBuildAndExport.CompileSource(File.ReadAllText(path), resources: new Dictionary<string, string>
+        {
+            ["ctc-05-nist-mark.svg"] = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+        });
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, diagnostic => diagnostic.Message.Contains("SVG digest does not match", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TransverseBlindDrillRefusesBreakoutThroughALeaningWall()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+            "fixtures", "Regression", "Decompile", "ctc-05-turned-stack.firmament");
+        var source = File.ReadAllText(path).Replace("+ wingDepth / 2", "+ wingDepth / 2 + 22mm", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, diagnostic => diagnostic.Message.Contains("moving-wall-bounds-overlap-corridor", StringComparison.Ordinal));
     }
 
     [Fact]

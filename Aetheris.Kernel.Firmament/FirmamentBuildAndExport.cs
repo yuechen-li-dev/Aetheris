@@ -306,6 +306,10 @@ public static partial class FirmamentBuildAndExport
         authoredSource ??= sourceText;
         var reportSource = sourceText;
         sourceText = ProfileModificationTemplateLibrary.ResolveImports(sourceText);
+        var boundMark = MakerMarkRoute.Bind(sourceText);
+        if (!boundMark.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(boundMark.Diagnostics);
+        var makerMark = boundMark.Value;
+        if (makerMark is not null) sourceText = makerMark.Source;
         // A junction fillet shares the underlying Compose admission between
         // materialization, finish selection, assertions and authored reports.
         FirmamentV2ParseResult? reportAdmission = null;
@@ -315,16 +319,20 @@ public static partial class FirmamentBuildAndExport
             built = JunctionFilletRoute.Export(junction, stripped =>
             {
                 stripped = ProfileModificationTemplateLibrary.ResolveImports(stripped);
-                var body = ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out var filleted, junction);
+                var body = ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out var filleted, junction, makerMark);
                 reportAdmission = admission;
                 return (body, admission, filleted);
             });
         }
         else
         {
-            built = ExportWithAdmission(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out _, out _);
+            built = ExportWithAdmission(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out _, makerMark: makerMark);
+            if (makerMark is not null) reportAdmission = admission;
         }
         if (!built.IsSuccess) return built;
+        if (makerMark is not null && !(built.Value.MaterializedFeatures ?? []).Any(receipt =>
+            receipt.Kind == "MakerMark" && receipt.Name == makerMark.Name && receipt.Host == makerMark.Host))
+            return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic("firmament-maker-mark-invalid: the target Compose body did not materialize the engraving.")]);
         reportAdmission ??= FirmamentV2Parser.Parse(reportSource, sourceDirectory, null, null, resources);
         return KernelResult<FirmamentStepExportResult>.Success(AttachAuthoredFeatureReports(reportSource, built.Value, reportAdmission), built.Diagnostics);
     }
@@ -332,7 +340,7 @@ public static partial class FirmamentBuildAndExport
     private static KernelResult<FirmamentStepExportResult> ExportWithAdmission(
         string sourceText, string? sourceDirectory, bool allowV1Compatibility, FirmamentFrontendSchema? explicitSchema,
         IReadOnlyDictionary<string, string>? resources, string authoredSource, out FirmamentV2ParseResult admission,
-        out bool junctionApplied, JunctionFilletRoute.Request? junction = null)
+        out bool junctionApplied, JunctionFilletRoute.Request? junction = null, MakerMarkRoute.Request? makerMark = null)
     {
         junctionApplied = false;
         // Production mechanical execution consumes the result of AST admission.
@@ -360,7 +368,7 @@ public static partial class FirmamentBuildAndExport
         if (!v2Parse.IsSuccess && UniformRoundingRoute.Find(sourceText) is { } unparsed
             && FirmamentV2Parser.Parse(unparsed.Stripped, sourceDirectory, null, explicitSchema, resources).IsSuccess)
             return Round(unparsed);
-        var built = ExportAdmittedSource(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, v2Parse, canonicalParseWatch, junction, out junctionApplied);
+        var built = ExportAdmittedSource(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, v2Parse, canonicalParseWatch, junction, out junctionApplied, makerMark);
         if (!junctionApplied && !built.IsSuccess && !built.Diagnostics.Any(d => d.Message.StartsWith("UniformFillet", StringComparison.Ordinal))
             && UniformRoundingRoute.Find(sourceText) is { } unbuilt)
             return Round(unbuilt);
@@ -372,7 +380,7 @@ public static partial class FirmamentBuildAndExport
     private static KernelResult<FirmamentStepExportResult> ExportAdmittedSource(
         string sourceText, string? sourceDirectory, bool allowV1Compatibility, FirmamentFrontendSchema? explicitSchema,
         IReadOnlyDictionary<string, string>? resources, FirmamentV2ParseResult v2Parse, Stopwatch canonicalParseWatch,
-        JunctionFilletRoute.Request? junction, out bool junctionApplied)
+        JunctionFilletRoute.Request? junction, out bool junctionApplied, MakerMarkRoute.Request? makerMark = null)
     {
         junctionApplied = false;
         var templateBindWatch = new System.Diagnostics.Stopwatch();
@@ -628,6 +636,12 @@ public static partial class FirmamentBuildAndExport
                 (completedBody, named) = (finished.Value.Body, finished.Value.Correspondence);
             }
             var receipts = FirmamentFeatureAccounting.Composition(stack, named);
+            if (makerMark is not null)
+            {
+                if (makerMark.Host != stack.Feature.Name)
+                    return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic("firmament-maker-mark-invalid: the selected Compose is not the engraving host.")]);
+                receipts = [.. receipts, new(stack.Feature.Name, "MakerMark", makerMark.Name)];
+            }
             var engineering = EngineeringFeatureReports(stack.Feature);
             if (selectors?.EntryFillet is { } fillet)
             {
@@ -650,7 +664,16 @@ public static partial class FirmamentBuildAndExport
             if (junction is not null)
             {
                 junctionApplied = true;
-                return JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete));
+                var origins = emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
+                    .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
+                return JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete, origins,
+                    makerMark is null ? null : body => makerMark.Apply(body, sourceDirectory, resources)));
+            }
+            if (makerMark is not null)
+            {
+                var engraved = makerMark.Apply(completedBody, sourceDirectory, resources);
+                if (!engraved.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(engraved.Diagnostics);
+                completedBody = engraved.Value;
             }
             var semanticPmi = Array.Empty<Step242SemanticPmi>();
             if (v2Parse.IsSuccess && v2Parse.Document is not null)

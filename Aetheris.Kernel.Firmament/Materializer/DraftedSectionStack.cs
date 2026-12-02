@@ -254,14 +254,11 @@ public static class DraftedSectionStack
     };
 
     /// <summary>
-    /// Features a drafted Compose does not draft: a countersink's cone is a machined form, and holes drilled from
-    /// a side face or a construction plane are not along the pull, which takes a side action rather than draft.
+    /// Machining features that still lack a clearance proof on a drafted Compose.
     /// </summary>
     private static IEnumerable<(string Kind, string Name)> UnsupportedFeatures(PrismaticProfileCompositionFeature feature)
     {
         foreach (var hole in feature.CountersinkHoles ?? []) yield return ("Hole<Countersink>", hole.Name);
-        foreach (var hole in (feature.ConstructionPlaneBlindDrills ?? []).Where(hole => !hole.IsTopEntry))
-            yield return ("a hole on a construction plane", hole.Name);
         // A through shaft is applied after materialization. The side-hole planner
         // proves parallel planar supports, clearance and the finite cutting corridor.
         foreach (var hole in feature.FaceHoles.Where(h => h.Variant != "Shaft"))

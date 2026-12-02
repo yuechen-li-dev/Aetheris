@@ -74,6 +74,7 @@ internal static partial class BrepImportedEdgeFinish
         private readonly Dictionary<LoopId, Loop> loops = [];
         private readonly Dictionary<CoedgeId, Coedge> uses = [];
         private readonly List<Face> addedFaces = [];
+        private readonly Dictionary<FaceId, List<LoopId>> addedInnerLoops = [];
         private readonly int stockUseMax;
         private int vertexNumber, edgeNumber, curveNumber, useNumber, faceNumber, loopNumber, surfaceNumber;
 
@@ -115,13 +116,15 @@ internal static partial class BrepImportedEdgeFinish
             return Edge(start, end, CurveGeometry.FromLine(new(points[start], Direction3D.Create(delta))), new(0, delta.Length));
         }
 
-        internal EdgeId Edge(VertexId start, VertexId end, CurveGeometry curve, ParameterInterval trim)
+        internal Point3D GetPoint(VertexId vertex) => points[vertex];
+
+        internal EdgeId Edge(VertexId start, VertexId end, CurveGeometry curve, ParameterInterval trim, bool sameSense = true)
         {
             var id = new EdgeId(++edgeNumber);
             var curveId = new CurveGeometryId(++curveNumber);
             topology.AddEdge(new(id, start, end));
             geometry.AddCurve(curveId, curve);
-            bindings.AddEdgeBinding(new(id, curveId, trim));
+            bindings.AddEdgeBinding(new(id, curveId, trim, sameSense));
             return id;
         }
 
@@ -143,20 +146,31 @@ internal static partial class BrepImportedEdgeFinish
             return replacement;
         }
 
-        internal FaceId Finish(SurfaceGeometry surface, Use[] boundary)
+        internal FaceId Finish(SurfaceGeometry surface, Use[] boundary, bool sameSense = true, bool storePcurves = true)
         {
             var face = new FaceId(++faceNumber);
             var loop = new LoopId(++loopNumber);
             var surfaceId = new SurfaceGeometryId(++surfaceNumber);
             geometry.AddSurface(surfaceId, surface);
-            bindings.AddFaceBinding(new(face, surfaceId));
+            bindings.AddFaceBinding(new(face, surfaceId, sameSense));
             bindings.AddFaceBoundaryRoleBinding(new(face, loop, FaceBoundaryRole.Outer));
-            Loop(loop, face, boundary);
+            Loop(loop, face, boundary, storePcurves);
             addedFaces.Add(new(face, [loop]));
             return face;
         }
 
-        internal void Loop(LoopId loop, FaceId face, IReadOnlyList<Use> updated)
+        internal void AttachInnerLoop(FaceId face, Use[] boundary)
+        {
+            var loop = new LoopId(++loopNumber);
+            if (source.Topology.GetFace(face).LoopIds is [var rim] && !bindings.TryGetFaceBoundaryRoleBinding(rim, out _))
+                bindings.AddFaceBoundaryRoleBinding(new(face, rim, FaceBoundaryRole.Outer));
+            bindings.AddFaceBoundaryRoleBinding(new(face, loop, FaceBoundaryRole.Inner));
+            Loop(loop, face, boundary, storePcurves: false);
+            if (!addedInnerLoops.TryGetValue(face, out var added)) addedInnerLoops.Add(face, added = []);
+            added.Add(loop);
+        }
+
+        internal void Loop(LoopId loop, FaceId face, IReadOnlyList<Use> updated, bool storePcurves = true)
         {
             var ids = updated.Select(use => use.RetainedId ?? new CoedgeId(++useNumber)).ToArray();
             var faceBinding = bindings.GetFaceBinding(face);
@@ -172,7 +186,7 @@ internal static partial class BrepImportedEdgeFinish
                 var curve = geometry.GetCurve(edge.CurveGeometryId);
                 var pcurve = BrepPcurveRecovery.TryBuildAtEdgeParameter(surface, curve, edge.TrimInterval!.Value, tolerance)
                     ?? throw new ArgumentException($"The new edge trim on face {face.Value} could not be qualified.");
-                bindings.AddPcurveBinding(new(id, face, faceBinding.SurfaceGeometryId, pcurve));
+                if (storePcurves) bindings.AddPcurveBinding(new(id, face, faceBinding.SurfaceGeometryId, pcurve));
             }
             loops.Add(loop, new(loop, ids));
         }
@@ -196,7 +210,9 @@ internal static partial class BrepImportedEdgeFinish
             foreach (var loop in stock.Loops) topology.AddLoop(loops.GetValueOrDefault(loop.Id, loop));
             foreach (var face in addedFaces)
                 foreach (var id in face.LoopIds) topology.AddLoop(loops[id]);
-            foreach (var face in stock.Faces.Concat(addedFaces)) topology.AddFace(face);
+            foreach (var id in addedInnerLoops.Values.SelectMany(ids => ids)) topology.AddLoop(loops[id]);
+            foreach (var face in stock.Faces.Concat(addedFaces))
+                topology.AddFace(addedInnerLoops.TryGetValue(face.Id, out var added) ? face with { LoopIds = [.. face.LoopIds, .. added] } : face);
             foreach (var shell in stock.Shells) topology.AddShell(shell with { FaceIds = [.. shell.FaceIds, .. addedFaces.Select(face => face.Id)] });
             foreach (var body in stock.Bodies) topology.AddBody(body);
             return new(topology, geometry, bindings, points, shellRepresentation: source.ShellRepresentation);

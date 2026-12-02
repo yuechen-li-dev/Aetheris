@@ -1077,7 +1077,7 @@ internal static class ConceptIrResolver
         return double.IsFinite(u) && double.IsFinite(v) ? (u, v) : null;
     }
 
-    private static bool TryResolveConstructionPlane(string? source, string name, out ConstructionPlane? plane, out string? diagnostic)
+    internal static bool TryResolveConstructionPlane(string? source, string name, out ConstructionPlane? plane, out string? diagnostic)
     {
         plane = null; diagnostic = null;
         if (string.IsNullOrWhiteSpace(source)) { diagnostic = FirmamentV2Parser.HoleConstructionPlaneNotFound; return false; }

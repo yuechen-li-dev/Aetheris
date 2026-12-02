@@ -878,7 +878,7 @@ public static class PrismaticProfileCompositionParser
                 ConceptIrPlaneValue? conceptPlane = null;
                 var trace = pathStep.Length == 2 ? null : ResolveConstructionPlaneTrace(source, fromName);
                 var resolved = pathStep.Length == 2
-                    ? ProfileAuthoringParser.TryDerivePathStepPlane(source, pathStep[0], pathStep[1], out conceptPlane, out planeDiagnostic)
+                    ? ProfileAuthoringParser.TryDerivePathStepPlane(source, pathStep[0], pathStep[1], profiles, out conceptPlane, out planeDiagnostic)
                     : trace is not null && ConceptIrResolver.TryResolvePlane(source, trace, out conceptPlane, out planeDiagnostic);
                 if (!resolved || conceptPlane is null
                     || !ConstructionPlane.TryTrace($"construction:{from.Groups["plane"].Value}", conceptPlane, $"offset:{declaration.Span.Start}", out var plane, out frameDiagnostic))

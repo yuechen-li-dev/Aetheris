@@ -481,6 +481,10 @@ Rules:
   drill direction is ±X or ±Y. The full-radius tool
   envelope through the point must stay in material, and envelopes of different
   drills must not touch.
+- On a varying Compose stack in world XY, the entry still needs a coincident
+  planar face. The planner bounds the moving planar walls across the drill's
+  height span. It rejects a corridor that it cannot prove clear, changing arcs
+  in the section, and drills that overlap a milled crown's varying shoulder interval.
 - A Path-step plane needs a straight `Line` step of a closed Path in the XY
   sketch; a Profile-edge plane needs a straight, named outer-loop edge of a
   Profile in the XY sketch.
@@ -503,6 +507,20 @@ In a Compose body, all three variants are supported on the `+Z` support with
   clear the milled strip's sides, and its depth interval must have vertical,
   fixed-profile walls. Drafted or varying sections at other heights are allowed.
   Flat-bottom blind holes use a `Pocket` with a circular Profile.
+
+### Engraving on a planar face
+
+A Compose body can engrave a pinned SVG with `MakerMark` in its `Modify`
+block. The construction plane lies on the face and points out of the solid.
+`origin` locates SVG coordinate `(0, 0)` in that plane. SVG X follows the
+plane's U axis and SVG Y points down, opposite the plane's V axis. One SVG
+unit is one millimetre. `depth` runs into the solid.
+
+The [CTC-05 fixture](../../../../fixtures/Regression/Decompile/ctc-05-turned-stack.firmament)
+engraves its logo from a sibling SVG. `sha256` pins the UTF-8 SVG with
+LF line endings. Paths use absolute `M`, `L`, circular `A`, and `Z`, with one
+closed outline per path. The outlines must be disjoint and clear the face's
+edges and the solid's other boundaries through the entire engraving depth.
 
 ## Selection values
 
@@ -606,6 +624,21 @@ rounds a hexagonal boss's foot this way.
 - Several `where` finishes on one body are built together, each with its own
   radius, after the body's other construction (holes and another finish
   included). Edges of different radii must not meet.
+- A stack with drafted or varying sections uses Compose face ownership to
+  select complete feet. A straight cylinder seated on a plane takes a
+  toroidal round, including when its rim is split. A footprint on a circular
+  planar seat can also round leaning planar walls and one upright circular
+  wall. Each strip keeps the same radius. Oblique corners share elliptical
+  trims. The upright cylinder's two end trims use tolerance-bounded B-splines.
+  Each foot must clear the seat, neighboring strips, and other geometry at
+  the same height. See the [CTC-05 block and shaft feet](../../../../fixtures/Regression/Decompile/ctc-05-turned-stack.firmament).
+- A centered, flat-ended crowned bridge and a coaxial round hub on a common
+  flange can use three equal-radius junction fillets. Declare the bridge to
+  flange, hub to flange, and bridge to hub junctions. Firmament resolves their
+  shared corners together. The planar and circular contacts use analytic
+  cylinders, tori, and spheres. The crossed-cylinder contacts use trimmed
+  non-rational spline patches fitted to the same rolling radius.
+  See the [CTC-05 lower junction](../../../../fixtures/Regression/Decompile/ctc-05-turned-stack.firmament).
 - Rejected: `where` on a chamfer; operations that are not on XY along +Z; names
   that are not operations or roles of the Compose body; a junction with no edges;
   a fillet that runs out into a wall other than a square-standing cylinder

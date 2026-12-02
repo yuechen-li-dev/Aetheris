@@ -175,8 +175,9 @@ internal sealed class AnalyticPlanarFaceDomain
     {
         inside = false;
         var face = body.Topology.GetFace(faceId);
-        if (face.LoopIds.Any(id => !body.Bindings.TryGetFaceBoundaryRoleBinding(id, out _))) return false;
-        var outers = face.LoopIds.Where(id => body.Bindings.GetFaceBoundaryRoleBinding(id).Role == FaceBoundaryRole.Outer).ToArray();
+        if (face.LoopIds.Count > 1 && face.LoopIds.Any(id => !body.Bindings.TryGetFaceBoundaryRoleBinding(id, out _))) return false;
+        var outers = face.LoopIds.Where(id => body.Bindings.TryGetFaceBoundaryRoleBinding(id, out var role)
+            ? role.Role == FaceBoundaryRole.Outer : face.LoopIds.Count == 1).ToArray();
         if (outers.Length != 1 || body.GetFaceSurface(faceId).Plane is not { } plane) return false;
         if (!TryClassifyLoop(outers[0], out inside)) return false;
         if (!inside) return true;
@@ -212,6 +213,20 @@ internal sealed class AnalyticPlanarFaceDomain
                     if (step > double.Pi) return false;
                     deviation = System.Math.Max(deviation, circle.Radius * (1 - double.Cos(step / 2)) + tolerance.Linear);
                     for (var i = 0; i < samples.Length - 1; i++) points.Add(ProjectToPlane(samples[i], plane));
+                }
+                else if (curve.Ellipse3 is { } ellipse)
+                {
+                    var binding = body.Bindings.GetEdgeBinding(edge.Id);
+                    if (binding.TrimInterval is not { } interval || interval.End - interval.Start > double.Tau + tolerance.Angular) return false;
+                    var forward = coedge.IsReversed != binding.OrientedEdgeSense;
+                    const int count = 128;
+                    var step = (interval.End - interval.Start) / count;
+                    var first = forward ? interval.Start : interval.End;
+                    var signedStep = forward ? step : -step;
+                    if ((ellipse.Evaluate(first) - start).Length > tolerance.Linear
+                        || (ellipse.Evaluate(first + count * signedStep) - end).Length > tolerance.Linear) return false;
+                    deviation = double.Max(deviation, ellipse.MajorRadius * step * step / 8d + tolerance.Linear);
+                    for (var i = 0; i < count; i++) points.Add(ProjectToPlane(ellipse.Evaluate(first + i * signedStep), plane));
                 }
                 else return false;
             }

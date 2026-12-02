@@ -1,10 +1,12 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Blends;
+using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Materializer;
 
@@ -80,7 +82,8 @@ internal static class JunctionFilletRoute
 
     internal sealed record BodyInput(
         BrepBody Body, string FeatureId, BrepBody? NamedBody, SemanticTopologyCorrespondence? Correspondence,
-        Func<string, FirmamentStepExportResult> Complete);
+        Func<string, FirmamentStepExportResult> Complete, IReadOnlyDictionary<FaceId, ComposeFaceOrigin>? Origins = null,
+        Func<BrepBody, KernelResult<BrepBody>>? AfterFinishes = null);
 
     internal static KernelResult<FirmamentStepExportResult> Export(Request request,
         Func<string, (KernelResult<FirmamentStepExportResult> Export, FirmamentV2ParseResult Admission, bool Filleted)> build)
@@ -109,47 +112,79 @@ internal static class JunctionFilletRoute
         if (composition.Feature is not { } feature)
             return Refuse(request.Finishes[0], "a junction fillet selects edges between the operations of a Compose body, and this source has none"
                 + (composition.Diagnostics.Count > 0 ? $" ({string.Join("; ", composition.Diagnostics.Take(3))})" : ""));
-        // Its walls are found as vertical prisms; a drafted wall is not rounded as if it were one.
-        if (DraftedSectionStack.IsDrafted(feature))
-            return KernelResult<FirmamentStepExportResult>.Failure([Error("compose-draft-unsupported:EdgeFinish: a drafted Compose cannot carry edge finishes yet; remove draft or the finish.", request.Finishes[0].Span)]);
-        // Every finish's edges are rounded in one construction, each by its own radius: a later finish never has
-        // to round a body an earlier one already rounded.
-        var sides = new List<(Finish Finish, IReadOnlyList<Prism> Left, IReadOnlyList<Prism> Right)>();
-        foreach (var finish in request.Finishes)
+        if (DraftedSectionStack.HasVaryingSections(feature))
         {
-            var left = Prisms(feature, composition.Profiles, finish.Left, out var leftError);
-            var right = Prisms(feature, composition.Profiles, finish.Right, out var rightError);
-            if ((leftError ?? rightError) is { } error) return Refuse(finish, error);
-            sides.Add((finish, left!, right!));
-        }
-        var claimed = sides.ToDictionary(s => s.Finish, _ => 0);
-        var touching = sides.ToDictionary(s => s.Finish, _ => (Left: 0, Right: 0));
-        var offered = 0;
-        Finish? conflict = null;
-        var rounded = UniformRounding.RoundSelectedEdges(body, edge =>
-        {
-            static bool In(IReadOnlyList<Prism> side, Point3D p, SurfaceGeometry s) => side.Any(prism => prism.Holds(p, s));
-            double? radius = null;
-            offered++;
-            foreach (var (finish, left, right) in sides)
+            if (input.Origins is null)
+                return Refuse(request.Finishes[0], "a varying stack needs Compose face provenance to resolve its junctions.");
+            var crown = FindCrownedBridge(request.Finishes, feature, composition.Profiles);
+            foreach (var finish in request.Finishes.Where(finish => crown is null || !crown.Finishes.Contains(finish)))
             {
-                var (aL, aR, bL, bR) = (In(left, edge.InsideA, edge.SurfaceA), In(right, edge.InsideA, edge.SurfaceA), In(left, edge.InsideB, edge.SurfaceB), In(right, edge.InsideB, edge.SurfaceB));
-                var t = touching[finish]; touching[finish] = (t.Left + (aL || bL ? 1 : 0), t.Right + (aR || bR ? 1 : 0));
-                if (!(aL && !aR && bR && !bL || aR && !aL && bL && !bR)) continue;
-                if (radius is not null && radius != finish.Radius) conflict = finish;
-                radius ??= finish.Radius; claimed[finish]++;
+                var selected = SelectOwnedEdges(body, feature, input.Origins, finish);
+                var mixedFoot = selected.Any(edge => body.TryGetEdgeCurveGeometry(edge, out var curve) && curve?.Line3 is not null);
+                var root = mixedFoot ? BrepImportedEdgeFinish.RoundMitredFoot(body, selected, finish.Radius)
+                    : BrepImportedEdgeFinish.RoundCylinderRoot(body, selected, finish.Radius);
+                if (root.Body is null)
+                {
+                    if (DraftedSectionStack.IsDrafted(feature))
+                        return KernelResult<FirmamentStepExportResult>.Failure([Error($"compose-draft-unsupported:EdgeFinish:{finish.Name}: {root.Error}", finish.Span)]);
+                    return Refuse(finish, root.Error!);
+                }
+                body = root.Body;
             }
-            return radius;
-        });
-        if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish with a different radius");
-        // Edges are offered before anything is built, so a finish that claimed none is reported as such even when
-        // the construction refuses later; a refusal before any edge was offered is reported as itself.
-        if (offered == 0 && !rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
-        if (sides.FirstOrDefault(s => claimed[s.Finish] == 0).Finish is { } empty)
-            return Refuse(empty, $"no edge of the body lies where these operations meet ({touching[empty].Left} edges touch {Describe(empty.Left)}'s faces, {touching[empty].Right} touch {Describe(empty.Right)}'s)");
-        if (!rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
-        // Faces the construction left split on one surface go back together before export.
-        body = BrepSplitFaceMerge.Merge(rounded.Value);
+            if (crown is { } junction)
+            {
+                var result = BrepCrownedBridgeFillet.Apply(body, junction.Supports);
+                if (result.Body is null) return Refuse(junction.Finishes[0], result.Error!, junction.Finishes);
+                body = result.Body;
+            }
+        }
+        else
+        {
+            // Every finish's edges are rounded in one construction, each by its own radius: a later finish never has
+            // to round a body an earlier one already rounded.
+            var sides = new List<(Finish Finish, IReadOnlyList<Prism> Left, IReadOnlyList<Prism> Right)>();
+            foreach (var finish in request.Finishes)
+            {
+                var left = Prisms(feature, composition.Profiles, finish.Left, out var leftError);
+                var right = Prisms(feature, composition.Profiles, finish.Right, out var rightError);
+                if ((leftError ?? rightError) is { } error) return Refuse(finish, error);
+                sides.Add((finish, left!, right!));
+            }
+            var claimed = sides.ToDictionary(s => s.Finish, _ => 0);
+            var touching = sides.ToDictionary(s => s.Finish, _ => (Left: 0, Right: 0));
+            var offered = 0;
+            Finish? conflict = null;
+            var rounded = UniformRounding.RoundSelectedEdges(body, edge =>
+            {
+                static bool In(IReadOnlyList<Prism> side, Point3D p, SurfaceGeometry s) => side.Any(prism => prism.Holds(p, s));
+                double? radius = null;
+                offered++;
+                foreach (var (finish, left, right) in sides)
+                {
+                    var (aL, aR, bL, bR) = (In(left, edge.InsideA, edge.SurfaceA), In(right, edge.InsideA, edge.SurfaceA), In(left, edge.InsideB, edge.SurfaceB), In(right, edge.InsideB, edge.SurfaceB));
+                    var t = touching[finish]; touching[finish] = (t.Left + (aL || bL ? 1 : 0), t.Right + (aR || bR ? 1 : 0));
+                    if (!(aL && !aR && bR && !bL || aR && !aL && bL && !bR)) continue;
+                    if (radius is not null && radius != finish.Radius) conflict = finish;
+                    radius ??= finish.Radius; claimed[finish]++;
+                }
+                return radius;
+            });
+            if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish with a different radius");
+            // Edges are offered before anything is built, so a finish that claimed none is reported as such even when
+            // the construction refuses later; a refusal before any edge was offered is reported as itself.
+            if (offered == 0 && !rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
+            if (sides.FirstOrDefault(s => claimed[s.Finish] == 0).Finish is { } empty)
+                return Refuse(empty, $"no edge of the body lies where these operations meet ({touching[empty].Left} edges touch {Describe(empty.Left)}'s faces, {touching[empty].Right} touch {Describe(empty.Right)}'s)");
+            if (!rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
+            // Faces the construction left split on one surface go back together before export.
+            body = BrepSplitFaceMerge.Merge(rounded.Value);
+        }
+        if (input.AfterFinishes is { } after)
+        {
+            var revised = after(body);
+            if (!revised.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(revised.Diagnostics);
+            body = revised.Value;
+        }
         var receipts = request.Finishes.Select(f => new FirmamentFeatureReceipt(request.Host ?? input.FeatureId, "EdgeFinish", f.Name)).ToList();
         // Faces the fillet kept are the faces they were; a rounding face belongs to the finish whose radius it has.
         var correspondence = input.Correspondence is { } before && input.NamedBody is { } built
@@ -178,6 +213,56 @@ internal static class JunctionFilletRoute
             Cir = null,
             MaterializedFeatures = [.. export.MaterializedFeatures, .. receipts],
         });
+    }
+
+    private sealed record CrownedBridge(Finish[] Finishes, BrepCrownedBridgeFillet.Supports Supports);
+
+    private static CrownedBridge? FindCrownedBridge(IReadOnlyList<Finish> finishes, PrismaticProfileCompositionFeature feature,
+        IReadOnlyDictionary<string, ResolvedProfile2D> profiles)
+    {
+        static bool Near(double a, double b) => double.Abs(a - b) < 1e-6;
+        if (feature.Roof is not { } roof || feature.Axis != "+Z"
+            || !Near(roof.Center.Y, 0) || !Near(roof.MinY, -roof.MaxY) || !Near(roof.FlatMinY, -roof.FlatMaxY)
+            || feature.Placement.AnchorX != 0 || feature.Placement.AnchorY != 0 || feature.Placement.AnchorZ != 0
+            || roof.Footprint.Loops is not [{ IsOuter: true, Segments: { Count: 4 } outline }]
+            || outline.Any(segment => segment.Geometry is not LineArcLineSegment2D))
+            return null;
+
+        var ends = outline.Select(segment => ((LineArcLineSegment2D)segment.Geometry).Start.X).ToArray();
+        var end = ends.Max();
+        if (end <= 0 || ends.Any(x => !Near(double.Abs(x), end))) return null;
+        var bridge = feature.Operations.Single(operation => operation.Name == roof.Owner);
+        var stock = feature.Operations.Single(operation => operation.Intent == PrismaticProfileIntent.Base);
+        if (!Near(stock.To, bridge.From)) return null;
+        foreach (var hub in feature.Operations.Where(operation => operation.Intent == PrismaticProfileIntent.Add
+                     && operation.Name != bridge.Name && Near(operation.From, stock.To) && operation.DraftRadians == 0))
+        {
+            if (!profiles.TryGetValue(hub.ProfileReference, out var profile) || !WorldXy(profile.EffectiveConstructionPlane)
+                || profile.Loops is not [{ IsOuter: true, Segments: [{ Geometry: LineArcFullCircle2D circle }] }]
+                || !Near(circle.Center.X, 0) || !Near(circle.Center.Y, 0)) continue;
+            if (Between(stock, bridge) is not [var foot] || Between(stock, hub) is not [var ring]
+                || Between(bridge, hub) is not [var crown] || !Near(foot.Radius, ring.Radius) || !Near(foot.Radius, crown.Radius))
+                continue;
+            return new([foot, ring, crown], new(foot.Radius, roof.MaxY, circle.Radius, roof.Radius, roof.Center.Z,
+                stock.To, roof.Top, end, hub.To));
+        }
+        return null;
+
+        Finish[] Between(PrismaticProfileOperation a, PrismaticProfileOperation b) => finishes.Where(f => !f.Left.Role && !f.Right.Role
+            && (f.Left.Name == a.Name && f.Right.Name == b.Name || f.Left.Name == b.Name && f.Right.Name == a.Name)).ToArray();
+    }
+
+    private static EdgeId[] SelectOwnedEdges(BrepBody body, PrismaticProfileCompositionFeature feature,
+        IReadOnlyDictionary<FaceId, ComposeFaceOrigin> origins, Finish finish)
+    {
+        bool Owns(FaceId face, Operand operand) => origins.TryGetValue(face, out var owner)
+            && (operand.Role ? feature.Operations.Any(o => o.Name == owner.Operation && o.SemanticRole == operand.Name)
+                : owner.Operation == operand.Name);
+        var incidences = body.Topology.Faces.SelectMany(face => face.LoopIds.SelectMany(loop => body.Topology.GetLoop(loop).CoedgeIds)
+            .Select(id => (Edge: body.Topology.GetCoedge(id).EdgeId, Face: face.Id))).ToLookup(item => item.Edge, item => item.Face);
+        return incidences.Where(uses => uses.Distinct().ToArray() is [var a, var b] &&
+            (Owns(a, finish.Left) && Owns(b, finish.Right) || Owns(b, finish.Left) && Owns(a, finish.Right)))
+            .Select(uses => uses.Key).OrderBy(id => id.Value).ToArray();
     }
 
     /// <summary>One Compose operation's prism: its profile's region swept between two heights along +Z.</summary>

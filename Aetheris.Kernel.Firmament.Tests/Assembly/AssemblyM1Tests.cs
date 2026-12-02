@@ -2,6 +2,8 @@ using Aetheris.Kernel.Firmament.Assembly;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Semantics;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 
@@ -79,6 +81,14 @@ public sealed class AssemblyM1Tests
         Assert.All(first.Geometry.Artifact.MateResiduals, residual => Assert.True(residual.Passed));
         Assert.All(first.Ir.PlacementConstraints, constraint => Assert.Equal("geometry-validated", constraint.Status));
         Assert.Equal(first.Geometry.Artifact.DeterministicSha256, second.Geometry!.Artifact.DeterministicSha256);
+        var artifact = first.Geometry.Artifact;
+        var previousPayload = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            definitions = artifact.Definitions,
+            instances = artifact.Instances,
+            residuals = artifact.MateResiduals,
+        });
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(previousPayload)), artifact.DeterministicSha256);
 
         var moving = first.Ir.Instances.Single(instance => instance.Path.ToString() == "TemplateBlockPair.Moving");
         var axis = moving.SemanticRoot.ExposedMembers["Interface"].ExposedMembers["Axis"];

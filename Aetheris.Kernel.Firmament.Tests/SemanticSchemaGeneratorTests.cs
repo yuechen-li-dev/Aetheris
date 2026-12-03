@@ -82,6 +82,8 @@ public sealed class FirmamentSchemaGeneratorTests
         GeneratorDriver driver = CSharpGeneratorDriver.Create(new SemanticSchemaGenerator());
         driver = driver.RunGenerators(compilation);
         var result = Assert.Single(driver.GetRunResult().Results);
-        return (Assert.Single(result.GeneratedSources).SourceText.ToString(), result.Diagnostics);
+        var sources = result.GeneratedSources.OrderBy(s => s.HintName, StringComparer.Ordinal).ToArray();
+        Assert.Equal(new[] { "FirmamentSchemaSpellings.g.cs", "FirmamentSemanticSchemas.g.cs" }, sources.Select(s => s.HintName));
+        return (string.Join("\n", sources.Select(s => s.SourceText.ToString())), result.Diagnostics);
     }
 }

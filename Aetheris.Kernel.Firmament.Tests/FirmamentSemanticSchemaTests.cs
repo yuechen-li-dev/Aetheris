@@ -6,6 +6,41 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class FirmamentSemanticSchemaTests
 {
     [Fact]
+    public void SpellingLookupUsesTheOwningSchemasAndTheirPreferredCase()
+    {
+        foreach (var schema in FirmamentSemanticSchemas.All)
+        {
+            var owner = schema.Name.Split('<')[0];
+            Assert.True(FirmamentSchemaSpellings.HasOwner(owner));
+            foreach (var field in schema.Fields)
+            {
+                Assert.Equal(field.Name, FirmamentSchemaSpellings.CanonicalField(owner, field.Name));
+                Assert.Equal(field.Name, FirmamentSchemaSpellings.CanonicalField(owner, FirmamentSourceSpelling.PreferredField(field.Name)));
+            }
+        }
+        Assert.False(FirmamentSchemaSpellings.HasOwner("UserBox"));
+        Assert.Null(FirmamentSchemaSpellings.CanonicalField("UserBox", "size"));
+    }
+
+    [Fact]
+    public void NormalizationReusesEqualTextWithinNestedBuildsAndReleasesItOnFailure()
+    {
+        const string input = "Model M { units: mm }";
+        string? first = null;
+        Assert.Throws<InvalidOperationException>(() => FirmamentSourceSpelling.WithinCompilation<int>(() =>
+        {
+            first = FirmamentSourceSpelling.Normalize(input);
+            var nested = FirmamentSourceSpelling.WithinCompilation(() =>
+                FirmamentSourceSpelling.Normalize(new string(input.ToCharArray())));
+            Assert.Same(first, nested);
+            throw new InvalidOperationException();
+        }));
+        var next = FirmamentSourceSpelling.WithinCompilation(() => FirmamentSourceSpelling.Normalize(input));
+        Assert.Equal(first, next);
+        Assert.NotSame(first, next);
+    }
+
+    [Fact]
     public void GeneratedRegistry_IsStableOptInAndCoversFirstConstructs()
     {
         Assert.Equal("firmament-semantic-schema/1", FirmamentSemanticSchemas.Version);

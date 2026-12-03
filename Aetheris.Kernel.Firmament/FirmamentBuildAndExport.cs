@@ -39,6 +39,9 @@ public static partial class FirmamentBuildAndExport
     }
 
     public static KernelResult<FirmamentBuildAndExportResult> Run(string sourcePath, string? outputPath = null)
+        => FirmamentSourceSpelling.WithinCompilation(() => BuildFile(sourcePath, outputPath));
+
+    private static KernelResult<FirmamentBuildAndExportResult> BuildFile(string sourcePath, string? outputPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
 
@@ -127,11 +130,15 @@ public static partial class FirmamentBuildAndExport
     /// </summary>
     public static KernelResult<FirmamentStepExportResult> CompileSource(
         string sourceText,
-        string? sourceDirectory = null, IReadOnlyDictionary<string, string>? resources = null) => CompileSourceCore(sourceText, sourceDirectory, true, resources);
+        string? sourceDirectory = null, IReadOnlyDictionary<string, string>? resources = null) =>
+        FirmamentSourceSpelling.WithinCompilation(() => CompileSourceCore(sourceText, sourceDirectory, true, resources));
 
     /// <summary>Explicit inspection boundary: admit and build geometry, but do not
     /// claim that its declared assertions passed. Used to discover assertion inputs.</summary>
     public static KernelResult<FirmamentStepExportResult> CompileForMeasurement(string sourceText, string? sourceDirectory = null)
+        => FirmamentSourceSpelling.WithinCompilation(() => CompileMeasurementCore(sourceText, sourceDirectory));
+
+    private static KernelResult<FirmamentStepExportResult> CompileMeasurementCore(string sourceText, string? sourceDirectory)
     {
         ArgumentNullException.ThrowIfNull(sourceText);
         if (!SculptingAuthoring.IsSculptingSource(sourceText))

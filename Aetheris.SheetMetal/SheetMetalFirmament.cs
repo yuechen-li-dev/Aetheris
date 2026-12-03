@@ -67,6 +67,9 @@ public static class SheetMetalFirmament
     }
 
     public static SheetMetalAuthoringResult Compile(string source,string sourcePath="authored.firmament")
+        => FirmamentSourceSpelling.WithinCompilation(() => CompileCore(source, sourcePath));
+
+    private static SheetMetalAuthoringResult CompileCore(string source, string sourcePath)
     {
         ArgumentNullException.ThrowIfNull(source);
         var included = FirmamentDependencies.ProjectIncludes(source, sourcePath);

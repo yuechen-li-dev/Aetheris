@@ -10,21 +10,43 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 public static class FirmamentSourceSpelling
 {
     private sealed record Scope(string Owner, bool AuthoredData, int Parentheses, int Angles);
-    private static readonly Dictionary<string, HashSet<string>> Fields = CreateFields();
-    private static readonly Dictionary<string, string> Links = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, Dictionary<string, string>> AdditionalFields = CreateAdditionalFields();
+    [ThreadStatic] private static Dictionary<string, string>? normalizedSources;
+    private static string? CanonicalLink(string text) => text switch
     {
-        ["As"] = "as", ["Using"] = "using", ["On"] = "on", ["Over"] = "over",
-        ["Include"] = "include", ["Expose"] = "expose", ["Bind"] = "bind", ["From"] = "from", ["To"] = "to"
+        "As" or "as" => "As",
+        "Using" or "using" => "Using",
+        "On" or "on" => "On",
+        "Over" or "over" => "Over",
+        "Include" or "include" => "Include",
+        "Expose" or "expose" => "Expose",
+        "Bind" or "bind" => "Bind",
+        "From" or "from" => "From",
+        "To" or "to" => "To",
+        _ => null
     };
 
-    public static string PreferredField(string name)
+    /// <summary>Shares pure spelling rewrites during a synchronous compiler invocation,
+    /// including nested part builds. The outermost call releases the source text on exit.</summary>
+    public static T WithinCompilation<T>(Func<T> compile)
     {
-        var count=0;while(count<name.Length && char.IsUpper(name[count]))count++;
-        if(count>1 && count<name.Length)count--;
-        if(count==0)return name;
-        return name[..count].ToLowerInvariant()+name[count..];
+        ArgumentNullException.ThrowIfNull(compile);
+        if (normalizedSources is not null) return compile();
+        normalizedSources = new(StringComparer.Ordinal);
+        try { return compile(); }
+        finally { normalizedSources = null; }
     }
-    public static string Normalize(string source) => Rewrite(source, preferred: false);
+
+    public static string PreferredField(string name) => FieldSpelling.Preferred(name);
+
+    public static string Normalize(string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var memo = normalizedSources;
+        if (memo is null) return Rewrite(source, preferred: false);
+        if (memo.TryGetValue(source, out var normalized)) return normalized;
+        return memo[source] = Rewrite(source, preferred: false);
+    }
     public static string Prefer(string source) => Rewrite(source, preferred: true);
 
     private static string Rewrite(string source, bool preferred)
@@ -42,7 +64,7 @@ public static class FirmamentSourceSpelling
             {
                 if (endpoint is null) return;
                 var token = tokens.LastOrDefault(t => t.Start >= trace.Source.Span.Start + trace.Source.Span.Length && t.Start < endpoint.Span.Start
-                    && (t.Text == canonical || t.Text == Links[canonical]));
+                    && CanonicalLink(t.Text) == canonical);
                 if (token is not null) endpointPositions[token.Start] = canonical;
             }
         }
@@ -117,7 +139,7 @@ public static class FirmamentSourceSpelling
                 // Appearance overrides inherit the material owner's admitted fields.
                 if (owner == "with" && scopes.TryPeek(out parent) && parent.Owner is "Part" or "Assembly") owner = "Material";
                 // A bound route parameter name is authored; its site fields belong to Bind.
-                if (!Fields.ContainsKey(owner) && scopes.TryPeek(out parent) && parent.Owner == "Bind") owner = "RouteSite";
+                if (!KnownOwner(owner) && scopes.TryPeek(out parent) && parent.Owner == "Bind") owner = "RouteSite";
                 scopes.Push(new(owner, authored, parentheses, angles));
                 continue;
             }
@@ -134,18 +156,18 @@ public static class FirmamentSourceSpelling
             string? canonical = null;
             if (fieldPosition && symmetryFields.TryGetValue(t.Start, out var symmetryField)) canonical = symmetryField;
             else if (!fieldPosition && endpointPositions.TryGetValue(t.Start, out var endpointWord)) canonical = endpointWord;
-            else if (fieldPosition && scopes.TryPeek(out var scope) && parentheses == scope.Parentheses && angles == scope.Angles
-                && Fields.TryGetValue(scope.Owner, out var fields))
-                canonical = fields.FirstOrDefault(f => t.Text == f || t.Text == PreferredField(f));
-            else if (!fieldPosition && (i == 0 || tokens[i - 1].Text != "."))
+            else if (fieldPosition && scopes.TryPeek(out var scope) && parentheses == scope.Parentheses && angles == scope.Angles)
+                canonical = FirmamentSchemaSpellings.CanonicalField(scope.Owner, t.Text)
+                    ?? AdditionalFields.GetValueOrDefault(scope.Owner)?.GetValueOrDefault(t.Text);
+            else if (!fieldPosition && (i == 0 || tokens[i - 1].Text != ".") && CanonicalLink(t.Text) is { } link)
             {
                 // Positive linking positions only; never convert a value/reference.
-                canonical = Links.FirstOrDefault(pair => (t.Text == pair.Key || t.Text == pair.Value) &&
-                    (pair.Key == "As" ? aliasPositions.Contains(t.Start) : IsLink(tokens, i, pair.Key))).Key;
+                if (link == "As" ? aliasPositions.Contains(t.Start) : IsLink(tokens, i, link))
+                    canonical = link;
             }
             if (authoredNames.Contains(t.Start)) canonical = null;
             if (canonical is null) continue;
-            var spelling = preferred ? Links.GetValueOrDefault(canonical) ?? PreferredField(canonical) : canonical;
+            var spelling = preferred ? PreferredField(canonical) : canonical;
             // All supported spelling aliases retain spans (important for diagnostics).
             if (spelling.Length != t.Length) throw new InvalidOperationException("Vocabulary alias changed a source span.");
             for (var c = 0; c < t.Length; c++) output[t.Start + c] = spelling[c];
@@ -200,12 +222,12 @@ public static class FirmamentSourceSpelling
                 return CanonicalOwner(tokens[generic - 1].Text);
             // A bare Placement after an XML occurrence tag is not a generic declaration.
         }
-        if (end > 0 && tokens[end].Shape == "identifier" && Fields.ContainsKey(tokens[end - 1].Text))
+        if (end > 0 && tokens[end].Shape == "identifier" && KnownOwner(tokens[end - 1].Text))
             return tokens[end - 1].Text; // named construct, even if its name resembles vocabulary
         var last = CanonicalOwner(tokens[end].Text);
-        if (Fields.ContainsKey(last) && end > 0 && tokens[end - 1].Shape == "identifier" && tokens[end - 1].Text != "return")
+        if (KnownOwner(last) && end > 0 && tokens[end - 1].Shape == "identifier" && tokens[end - 1].Text != "return")
             return tokens[end - 1].Text; // unknown owner with a vocabulary-shaped authored name
-        if (Fields.ContainsKey(last) || last is "Record" or "Static" or "Table" or "Stations" or "with") return last;
+        if (KnownOwner(last) || last is "Record" or "Static" or "Table" or "Stations" or "with") return last;
         if (tokens[end].Shape == "identifier") end--; // authored name
         if (end >= 0 && tokens[end].Text == ">")
         {
@@ -227,19 +249,25 @@ public static class FirmamentSourceSpelling
         return owner;
     }
 
-    private static string CanonicalOwner(string text) => Links.FirstOrDefault(p => p.Value == text).Key ??
+    private static string CanonicalOwner(string text) => CanonicalLink(text) ??
         (text == "rotateLocal" ? "RotateLocal" : text);
 
-    private static Dictionary<string, HashSet<string>> CreateFields()
+    private static bool KnownOwner(string owner) =>
+        FirmamentSchemaSpellings.HasOwner(owner) || AdditionalFields.ContainsKey(owner);
+
+    private static Dictionary<string, Dictionary<string, string>> CreateAdditionalFields()
     {
-        var result = FirmamentSemanticSchemas.All.GroupBy(s => s.Name.Split('<')[0], StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.SelectMany(s => s.Fields).Select(f => f.Name).ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+        var result = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         void Add(string owners, string names)
         {
             foreach (var owner in owners.Split(' '))
             {
                 if (!result.TryGetValue(owner, out var fields)) result[owner] = fields = new(StringComparer.Ordinal);
-                fields.UnionWith(names.Split(' '));
+                foreach (var name in names.Split(' '))
+                {
+                    fields.TryAdd(name, name);
+                    fields.TryAdd(PreferredField(name), name);
+                }
             }
         }
         // Bounded owner vocabularies not yet projected through generated schema.

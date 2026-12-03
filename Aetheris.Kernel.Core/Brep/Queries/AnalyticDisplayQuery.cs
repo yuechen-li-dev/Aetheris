@@ -393,32 +393,43 @@ public static class AnalyticDisplayQuery
 
     private static void ResolveAxialBounds(BrepBody body, FaceId sideFaceId, Direction3D axis, Point3D axisOrigin, out double? minV, out double? maxV)
     {
-        minV = null;
-        maxV = null;
         var axisVector = axis.ToVector();
-
-        foreach (var faceBinding in body.Bindings.FaceBindings)
+        var minimum = double.PositiveInfinity;
+        var maximum = double.NegativeInfinity;
+        foreach (var loop in body.GetLoopIds(sideFaceId))
+        foreach (var coedge in body.GetCoedgeIds(loop))
         {
-            if (faceBinding.FaceId == sideFaceId)
+            var binding = body.Bindings.GetEdgeBinding(body.Topology.GetCoedge(coedge).EdgeId);
+            var curve = body.Geometry.GetCurve(binding.CurveGeometryId);
+            var trim = binding.TrimInterval!.Value;
+            if (curve.Line3 is { } line)
             {
-                continue;
+                Include(line.Evaluate(trim.Start));
+                Include(line.Evaluate(trim.End));
             }
-
-            var surface = body.Geometry.GetSurface(faceBinding.SurfaceGeometryId);
-            if (surface.Kind != SurfaceGeometryKind.Plane || surface.Plane is not PlaneSurface plane)
+            else if (curve.Circle3 is { } circle)
             {
-                continue;
-            }
+                Include(circle.Evaluate(trim.Start));
+                Include(circle.Evaluate(trim.End));
+                var phase = double.Atan2(circle.YAxis.ToVector().Dot(axisVector), circle.XAxis.ToVector().Dot(axisVector));
+                IncludeExtremum(phase);
+                IncludeExtremum(phase + double.Pi);
 
-            var dot = plane.Normal.ToVector().Dot(axisVector);
-            if (double.Abs(double.Abs(dot) - 1d) > 1e-6d)
-            {
-                continue;
+                void IncludeExtremum(double angle)
+                {
+                    angle += double.Tau * double.Ceiling((trim.Start - angle) / double.Tau);
+                    if (angle <= trim.End) Include(circle.Evaluate(angle));
+                }
             }
+        }
+        minV = double.IsFinite(minimum) ? minimum : null;
+        maxV = double.IsFinite(maximum) ? maximum : null;
 
-            var v = (plane.Origin - axisOrigin).Dot(axisVector);
-            minV = !minV.HasValue ? v : double.Min(minV.Value, v);
-            maxV = !maxV.HasValue ? v : double.Max(maxV.Value, v);
+        void Include(Point3D point)
+        {
+            var axial = (point - axisOrigin).Dot(axisVector);
+            minimum = double.Min(minimum, axial);
+            maximum = double.Max(maximum, axial);
         }
     }
 

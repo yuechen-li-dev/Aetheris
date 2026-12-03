@@ -10,8 +10,8 @@ namespace Aetheris.Kernel.Core.Step242;
 /// <para>
 /// Aetheris keeps an analytic B-rep, so a spline face that is really a cylinder, cone, sphere, torus or plane must be
 /// imported as that primitive; otherwise every later stage (trim evaluation, display, export, preflight) pays for a
-/// representation the part never needed, and the file round-trips as NURBS. Exporters encode analytic geometry the
-/// same way every time: one parametric direction is an exact rational circular section, the other sweeps it.
+/// representation the part never needed. Exporters often encode curved primitives with circular sections in one
+/// parametric direction. Planes and spheres can also be identified independently of the section directions.
 /// </para>
 /// <para>
 /// What separates an encoded primitive from a free-form blend that merely resembles one is exactness, not closeness.
@@ -23,6 +23,7 @@ namespace Aetheris.Kernel.Core.Step242;
 /// </summary>
 internal static class Step242BsplineSurfaceRecoveryLane
 {
+    private const string AnalyticPlaneCandidate = "analytic_plane";
     private const string AnalyticCylinderCandidate = "analytic_cylinder";
     private const string AnalyticConeCandidate = "analytic_cone";
     private const string AnalyticSphereCandidate = "analytic_sphere";
@@ -38,15 +39,13 @@ internal static class Step242BsplineSurfaceRecoveryLane
 
     /// <summary>Grid resolution used to verify a recovered surface against the spline it replaces.</summary>
     private const int VerificationSamples = 13;
+    private const int MaximumVerificationSamples = 16_384;
 
     /// <summary>Relative exactness a section must reach to count as an encoded circle rather than a blend.</summary>
     private const double SectionExactnessRelativeTolerance = 1e-9d;
 
-    /// <summary>Ceiling on a file-declared accuracy, so one sloppy header cannot admit a wrong surface.</summary>
-    private const double DeclaredAccuracyRelativeCeiling = 1e-3d;
-
-    /// <summary>Model tolerance used when the source file declares no distance accuracy.</summary>
-    private const double UndeclaredAccuracyRelativeTolerance = 1e-6d;
+    /// <summary>Even a loose STEP uncertainty must not turn a blend into a primitive.</summary>
+    private const double SurfaceExactnessRelativeTolerance = 1e-7d;
 
     private const double MinimumTolerance = 1e-12d;
 
@@ -95,11 +94,12 @@ internal static class Step242BsplineSurfaceRecoveryLane
         // Scores descend with representational complexity so the simplest primitive that verifies wins.
         return
         [
-            Candidate(AnalyticCylinderCandidate, context => context.Cylinder, 103d, 0),
-            Candidate(AnalyticConeCandidate, context => context.Cone, 102d, 1),
-            Candidate(AnalyticSphereCandidate, context => context.Sphere, 101d, 2),
-            Candidate(AnalyticTorusCandidate, context => context.Torus, 100d, 3),
-            Candidate(AnalyticEllipsoidCandidate, context => context.Ellipsoid, 99d, 4)
+            Candidate(AnalyticPlaneCandidate, context => context.Plane, 104d, 0),
+            Candidate(AnalyticCylinderCandidate, context => context.Cylinder, 103d, 1),
+            Candidate(AnalyticConeCandidate, context => context.Cone, 102d, 2),
+            Candidate(AnalyticSphereCandidate, context => context.Sphere, 101d, 3),
+            Candidate(AnalyticTorusCandidate, context => context.Torus, 100d, 4),
+            Candidate(AnalyticEllipsoidCandidate, context => context.Ellipsoid, 99d, 5)
         ];
     }
 
@@ -125,6 +125,7 @@ internal static class Step242BsplineSurfaceRecoveryLane
     private readonly record struct CircularSection(Point3D Center, double Radius, Direction3D Normal, Point3D Start);
 
     private readonly record struct RecoveryContext(
+        SurfaceProbe Plane,
         SurfaceProbe Cylinder,
         SurfaceProbe Cone,
         SurfaceProbe Sphere,
@@ -133,6 +134,7 @@ internal static class Step242BsplineSurfaceRecoveryLane
     {
         public SurfaceProbe Select(string candidateName) => candidateName switch
         {
+            AnalyticPlaneCandidate => Plane,
             AnalyticCylinderCandidate => Cylinder,
             AnalyticConeCandidate => Cone,
             AnalyticSphereCandidate => Sphere,
@@ -146,6 +148,14 @@ internal static class Step242BsplineSurfaceRecoveryLane
             var diagonal = ControlNetDiagonal(surface);
             var exactness = double.Max(diagonal * SectionExactnessRelativeTolerance, MinimumTolerance);
             var model = ResolveModelTolerance(diagonal, declaredAccuracyMillimetres);
+            var plane = surface.IsRational
+                ? ProbePlane(surface, double.Min(model, exactness))
+                : SurfaceProbe.Rejected("planar recovery is limited to rational source surfaces.");
+            if (plane.IsAdmissible)
+            {
+                var skipped = SurfaceProbe.Rejected("the rational control hull is planar.");
+                return new RecoveryContext(plane, skipped, skipped, skipped, skipped, skipped);
+            }
             // Either parametric direction can carry the swept circle, and on a sphere or torus both do. Which one is
             // useful depends on the primitive - a torus is only recognisable from its minor sections - so every
             // family that passes the exactness gate is probed and the first primitive that verifies wins.
@@ -178,10 +188,13 @@ internal static class Step242BsplineSurfaceRecoveryLane
                 torus = Preferred(torus, ProbeTorus(surface, sections, model));
             }
 
+            if (surface.IsRational && !sphere.IsAdmissible)
+                sphere = ProbeSphereFromPoints(surface, model);
+
             var ellipsoid = EllipsoidSurface.TryRecover(surface, out var recovered)
                 ? new SurfaceProbe(SurfaceGeometry.FromEllipsoid(recovered), 0, "exact canonical rational ellipsoid octant control net and weights")
                 : SurfaceProbe.Rejected("not an exact canonical ellipsoid octant");
-            return new RecoveryContext(cylinder, cone, sphere, torus, ellipsoid);
+            return new RecoveryContext(plane, cylinder, cone, sphere, torus, ellipsoid);
         }
     }
 
@@ -191,13 +204,13 @@ internal static class Step242BsplineSurfaceRecoveryLane
 
     private static double ResolveModelTolerance(double diagonal, double? declaredAccuracyMillimetres)
     {
-        var ceiling = double.Max(diagonal * DeclaredAccuracyRelativeCeiling, MinimumTolerance);
+        var ceiling = double.Max(diagonal * SurfaceExactnessRelativeTolerance, MinimumTolerance);
         if (declaredAccuracyMillimetres is { } declared && double.IsFinite(declared) && declared > 0d)
         {
             return double.Min(declared, ceiling);
         }
 
-        return double.Max(diagonal * UndeclaredAccuracyRelativeTolerance, MinimumTolerance);
+        return ceiling;
     }
 
     private static double ControlNetDiagonal(BSplineSurfaceWithKnots surface)
@@ -240,7 +253,12 @@ internal static class Step242BsplineSurfaceRecoveryLane
                 samples[sampleIndex] = alongU ? surface.Evaluate(sweep, across) : surface.Evaluate(across, sweep);
             }
 
-            if (!TryCircleThroughPoints(samples[0], samples[SectionSampleCount / 2], samples[^1], out var center, out var radius, out var normal))
+            // The endpoint sections of a cone or sphere can collapse to a pole.
+            if ((sectionIndex == 0 || sectionIndex == SectionCount - 1)
+                && samples.All(point => (point - samples[0]).Length <= exactness))
+                continue;
+
+            if (!TryFitSectionCircle(samples, out var center, out var radius, out var normal))
             {
                 reason = $"a {label} section is straight or degenerate, so the spline sweeps no circle.";
                 return false;
@@ -267,8 +285,33 @@ internal static class Step242BsplineSurfaceRecoveryLane
             found.Add(new CircularSection(center, radius, normal, samples[0]));
         }
 
-        reason = $"{label} sections are exact circles to {worst:G4} mm.";
-        return true;
+        reason = found.Count < 3
+            ? $"fewer than three regular {label} circles remain after excluding collapsed poles."
+            : $"{label} sections are exact circles to {worst:G4} mm.";
+        return found.Count >= 3;
+    }
+
+    private static SurfaceProbe ProbePlane(BSplineSurfaceWithKnots surface, double tolerance)
+    {
+        var u = Lerp(surface.DomainStartU, surface.DomainEndU, 0.5);
+        var v = Lerp(surface.DomainStartV, surface.DomainEndV, 0.5);
+        var du = surface.Evaluate(Lerp(surface.DomainStartU, surface.DomainEndU, 0.51), v)
+            - surface.Evaluate(Lerp(surface.DomainStartU, surface.DomainEndU, 0.49), v);
+        var dv = surface.Evaluate(u, Lerp(surface.DomainStartV, surface.DomainEndV, 0.51))
+            - surface.Evaluate(u, Lerp(surface.DomainStartV, surface.DomainEndV, 0.49));
+        if (!Direction3D.TryCreate(du, out var reference)
+            || !Direction3D.TryCreate(du.Cross(dv), out var normal))
+            return SurfaceProbe.Rejected("the planar chart has no regular interior frame.");
+
+        var origin = surface.Evaluate(u, v);
+        // Positive rational weights preserve the control hull, so this bounds the
+        // whole surface, including knot spans too narrow for a uniform sample grid.
+        var deviation = surface.ControlPoints.SelectMany(row => row)
+            .Max(point => double.Abs((point - origin).Dot(normal.ToVector())));
+        if (!(deviation <= tolerance))
+            return SurfaceProbe.Rejected($"the control net is not coplanar within {tolerance:G4} mm.");
+        return new SurfaceProbe(SurfaceGeometry.FromPlane(new PlaneSurface(origin, normal, reference)),
+            deviation, $"plane; the control hull is within {deviation:G4} mm of the plane.");
     }
 
     private static SurfaceProbe ProbeCylinder(BSplineSurfaceWithKnots surface, IReadOnlyList<CircularSection> sections, double tolerance)
@@ -369,20 +412,8 @@ internal static class Step242BsplineSurfaceRecoveryLane
                 return SurfaceProbe.Rejected($"concentric section radii vary by {meridianSpread:G4} mm, above the {tolerance:G4} mm model tolerance, so the sweep is not a sphere.");
             }
 
-            if (!TryPerpendicularReference(sections[0].Start - sections[0].Center, sections[0].Normal, out var meridianReference))
-            {
-                return SurfaceProbe.Rejected("concentric sections have no usable reference direction.");
-            }
-
-            try
-            {
-                var meridianGeometry = SurfaceGeometry.FromSphere(new SphereSurface(sections[0].Center, sections[0].Normal, meridianRadius, meridianReference));
-                return Verified(surface, meridianGeometry, tolerance, $"sphere of radius {meridianRadius:G6} mm");
-            }
-            catch (ArgumentException exception)
-            {
-                return SurfaceProbe.Rejected($"sphere frame is degenerate ({exception.Message}).");
-            }
+            return VerifySphere(surface, sections[0].Center, sections[0].Normal,
+                sections[0].Start, meridianRadius, tolerance);
         }
 
         if (!TryFitSweepAxis(sections, out var axis, out var origin))
@@ -404,20 +435,7 @@ internal static class Step242BsplineSurfaceRecoveryLane
 
         var radius = double.Sqrt(radiusSquared);
         var center = origin + (axis.ToVector() * centreHeight);
-        if (!TryPerpendicularReference(sections[0].Start - center, axis, out var reference))
-        {
-            return SurfaceProbe.Rejected("sphere has no usable reference direction.");
-        }
-
-        try
-        {
-            var geometry = SurfaceGeometry.FromSphere(new SphereSurface(center, axis, radius, reference));
-            return Verified(surface, geometry, tolerance, $"sphere of radius {radius:G6} mm");
-        }
-        catch (ArgumentException exception)
-        {
-            return SurfaceProbe.Rejected($"sphere frame is degenerate ({exception.Message}).");
-        }
+        return VerifySphere(surface, center, axis, sections[0].Start, radius, tolerance);
     }
 
     private static SurfaceProbe ProbeTorus(BSplineSurfaceWithKnots surface, IReadOnlyList<CircularSection> sections, double tolerance)
@@ -435,7 +453,7 @@ internal static class Step242BsplineSurfaceRecoveryLane
         }
 
         // The section centres of a torus ride its spine circle, whose plane normal is the torus axis.
-        if (!TryCircleThroughPoints(sections[0].Center, sections[sections.Count / 2].Center, sections[^1].Center, out var center, out var majorRadius, out var axis))
+        if (!TryFitSectionCircle(sections.Select(section => section.Center).ToArray(), out var center, out var majorRadius, out var axis))
         {
             return SurfaceProbe.Rejected("section centres are collinear, so they trace no spine circle.");
         }
@@ -472,40 +490,115 @@ internal static class Step242BsplineSurfaceRecoveryLane
         }
     }
 
+    private static SurfaceProbe ProbeSphereFromPoints(BSplineSurfaceWithKnots surface, double tolerance)
+    {
+        // A rational sphere need not be parameterized by coaxial latitudes or
+        // concentric meridians. Use a well-spread tetrahedron from its chart.
+        var points = new List<Point3D>(25);
+        for (var i = 0; i < 5; i++)
+        for (var j = 0; j < 5; j++)
+            points.Add(surface.Evaluate(Lerp(surface.DomainStartU, surface.DomainEndU, i / 4d),
+                Lerp(surface.DomainStartV, surface.DomainEndV, j / 4d)));
+        var origin = points[0];
+        var offsets = points.Select(point => point - origin).ToArray();
+        var a = offsets.MaxBy(offset => offset.LengthSquared);
+        var b = offsets.MaxBy(offset => a.Cross(offset).LengthSquared);
+        var cross = a.Cross(b);
+        var c = offsets.MaxBy(offset => double.Abs(cross.Dot(offset)));
+        var determinant = cross.Dot(c);
+        if (!(double.Abs(determinant) > 1e-8d * cross.Length * a.Length)
+            || !Direction3D.TryCreate(cross, out var axis))
+            return SurfaceProbe.Rejected("the samples cannot define a stable sphere.");
+
+        var offset = (b.Cross(c) * a.LengthSquared + c.Cross(a) * b.LengthSquared + cross * c.LengthSquared)
+            * (0.5d / determinant);
+        var radius = offset.Length;
+        if (!double.IsFinite(radius))
+            return SurfaceProbe.Rejected("the sampled sphere has no finite radius.");
+        return VerifySphere(surface, origin + offset, axis, origin, radius, tolerance, " fitted from the source chart");
+    }
+
+    private static SurfaceProbe VerifySphere(BSplineSurfaceWithKnots surface, Point3D center, Direction3D axis,
+        Point3D referencePoint, double radius, double tolerance, string description = "")
+    {
+        var startU = surface.DomainStartU;
+        var endU = surface.DomainEndU;
+        var startV = surface.DomainStartV;
+        var endV = surface.DomainEndV;
+        var middleU = Lerp(startU, endU, 0.5);
+        var middleV = Lerp(startV, endV, 0.5);
+        var checkU = Lerp(startU, endU, 0.25);
+        var checkV = Lerp(startV, endV, 0.25);
+        var sides = new[]
+        {
+            (surface.Evaluate(startU, middleV), surface.Evaluate(startU, checkV)),
+            (surface.Evaluate(endU, middleV), surface.Evaluate(endU, checkV)),
+            (surface.Evaluate(middleU, startV), surface.Evaluate(checkU, startV)),
+            (surface.Evaluate(middleU, endV), surface.Evaluate(checkU, endV))
+        };
+        foreach (var (point, other) in sides)
+        {
+            var radial = point - center;
+            if ((point - other).Length > MinimumTolerance + radius * SectionExactnessRelativeTolerance
+                || double.Abs(radial.Length - radius) > tolerance
+                || !Direction3D.TryCreate(radial, out var pole)) continue;
+            // Keep a collapsed source boundary at an analytic pole when the
+            // source represents that boundary with a vertex loop.
+            axis = pole;
+            referencePoint = surface.Evaluate(middleU, middleV);
+            break;
+        }
+        if (!(radius > 0d) || !TryPerpendicularReference(referencePoint - center, axis, out var reference))
+            return SurfaceProbe.Rejected("sphere has no usable radius or reference direction.");
+        return Verified(surface, SurfaceGeometry.FromSphere(new SphereSurface(center, axis, radius, reference)),
+            tolerance, $"sphere of radius {radius:G6} mm{description}");
+    }
+
     private static SurfaceProbe Verified(BSplineSurfaceWithKnots surface, SurfaceGeometry geometry, double tolerance, string description)
     {
-        if (!TryVerify(surface, geometry, tolerance, out var deviation))
+        // After clearing the rational denominator, the quadric or torus
+        // equation is polynomial on each knot span. Scale the sampling grid
+        // with that degree so a narrow or high-degree span is covered too.
+        var implicitDegree = geometry.Torus is not null ? 4 : 2;
+        var breaksU = VerificationBreaks(surface.DomainStartU, surface.DomainEndU, surface.KnotValuesU);
+        var breaksV = VerificationBreaks(surface.DomainStartV, surface.DomainEndV, surface.KnotValuesV);
+        var stepsU = (long)implicitDegree * surface.DegreeU + 1;
+        var stepsV = (long)implicitDegree * surface.DegreeV + 1;
+        var countU = (breaksU.Length - 1) * stepsU + VerificationSamples + 1;
+        var countV = (breaksV.Length - 1) * stepsV + VerificationSamples + 1;
+        if (countU > MaximumVerificationSamples || countV > MaximumVerificationSamples || countU * countV > MaximumVerificationSamples)
+            return SurfaceProbe.Rejected($"{description} exceeds the bounded verification grid ({countU} × {countV} samples).");
+
+        var us = VerificationParameters(breaksU, (int)stepsU);
+        var vs = VerificationParameters(breaksV, (int)stepsV);
+        var deviation = 0d;
+        foreach (var u in us)
+        foreach (var v in vs)
         {
+            var distance = DistanceTo(geometry, surface.Evaluate(u, v), tolerance);
+            if (!double.IsFinite(distance))
+                return SurfaceProbe.Rejected($"{description} has a non-finite or out-of-domain sampled distance.");
+            deviation = double.Max(deviation, distance);
+        }
+        if (deviation > tolerance)
             return SurfaceProbe.Rejected($"{description} reproduces the spline only to {deviation:G4} mm, above the {tolerance:G4} mm model tolerance.");
-        }
-
-        return new SurfaceProbe(geometry, deviation, $"{description}; reproduces the spline to {deviation:G4} mm within the {tolerance:G4} mm accuracy the source file declares.");
+        return new SurfaceProbe(geometry, deviation, $"{description}; reproduces the spline to {deviation:G4} mm within the {tolerance:G4} mm recovery limit.");
     }
 
-    private static bool TryVerify(BSplineSurfaceWithKnots surface, SurfaceGeometry geometry, double tolerance, out double deviation)
+    private static double[] VerificationBreaks(double start, double end, IReadOnlyList<double> knots)
+        => [start, .. knots.Where(knot => knot > start && knot < end).Distinct(), end];
+
+    private static double[] VerificationParameters(IReadOnlyList<double> breaks, int steps)
     {
-        deviation = 0d;
-        for (var uIndex = 0; uIndex < VerificationSamples; uIndex++)
-        {
-            var u = Lerp(surface.DomainStartU, surface.DomainEndU, uIndex / (double)(VerificationSamples - 1));
-            for (var vIndex = 0; vIndex < VerificationSamples; vIndex++)
-            {
-                var v = Lerp(surface.DomainStartV, surface.DomainEndV, vIndex / (double)(VerificationSamples - 1));
-                var distance = DistanceTo(geometry, surface.Evaluate(u, v));
-                if (!double.IsFinite(distance))
-                {
-                    deviation = double.PositiveInfinity;
-                    return false;
-                }
-
-                deviation = double.Max(deviation, distance);
-            }
-        }
-
-        return deviation <= tolerance;
+        var parameters = new SortedSet<double>(Enumerable.Range(0, VerificationSamples)
+            .Select(i => Lerp(breaks[0], breaks[^1], i / (double)(VerificationSamples - 1))));
+        for (var span = 1; span < breaks.Count; span++)
+        for (var i = 1; i <= steps; i++)
+            parameters.Add(Lerp(breaks[span - 1], breaks[span], i / (double)steps));
+        return parameters.ToArray();
     }
 
-    private static double DistanceTo(SurfaceGeometry geometry, Point3D point)
+    private static double DistanceTo(SurfaceGeometry geometry, Point3D point, double tolerance)
     {
         switch (geometry.Kind)
         {
@@ -517,8 +610,9 @@ internal static class Step242BsplineSurfaceRecoveryLane
             {
                 var radial = RadialDistance(point, cone.Apex, cone.Axis.ToVector(), out var axial);
                 // Points behind the apex belong to the mirrored nappe, which is not the recovered face.
-                return axial < 0d
+                return axial < -tolerance
                     ? double.PositiveInfinity
+                    : axial < 0d ? double.Hypot(radial, axial)
                     : double.Abs((radial * double.Cos(cone.SemiAngleRadians)) - (axial * double.Sin(cone.SemiAngleRadians)));
             }
             case SurfaceGeometryKind.Sphere when geometry.Sphere is { } sphere:
@@ -541,6 +635,22 @@ internal static class Step242BsplineSurfaceRecoveryLane
         return (delta - (axis * axial)).Length;
     }
 
+    private static bool TryFitSectionCircle(IReadOnlyList<Point3D> points,
+        out Point3D center, out double radius, out Direction3D normal)
+    {
+        var first = points[0];
+        var farthest = points.MaxBy(point => (point - first).LengthSquared);
+        var span = farthest - first;
+        if ((points[^1] - first).LengthSquared > span.LengthSquared * 1e-18d
+            && TryCircleThroughPoints(first, points[points.Count / 2], points[^1], out center, out radius, out normal))
+            return true;
+
+        // A closed circle repeats the first point. Use the best spread in
+        // the sampled section instead of attempting to fit the seam twice.
+        var third = points.MaxBy(point => span.Cross(point - first).LengthSquared);
+        return TryCircleThroughPoints(first, farthest, third, out center, out radius, out normal);
+    }
+
     private static bool TryCircleThroughPoints(
         Point3D first,
         Point3D second,
@@ -555,7 +665,8 @@ internal static class Step242BsplineSurfaceRecoveryLane
         var secondSpan = third - first;
         var cross = firstSpan.Cross(secondSpan);
         var crossLengthSquared = cross.LengthSquared;
-        if (!(crossLengthSquared > 0d) || !double.IsFinite(crossLengthSquared) || !Direction3D.TryCreate(cross, out normal))
+        if (!(crossLengthSquared > 1e-20d * firstSpan.LengthSquared * secondSpan.LengthSquared)
+            || !double.IsFinite(crossLengthSquared) || !Direction3D.TryCreate(cross, out normal))
         {
             normal = default;
             return false;

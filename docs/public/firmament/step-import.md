@@ -76,6 +76,15 @@ Use `aetheris analyze part.step --json` to inspect STEP topology, analytic surfa
 
 `analyze --json` also reports `splineRecovery`: counts of analytic, exact spline, recovered spline, and unsupported edge/face geometry; the worst measured recovery deviation; and the requested engineering tolerance. The default `ImportPolicy.RecoveryToleranceMillimetres` is 0.1 mm after STEP unit normalization. Rational curves and surfaces are recognized as analytic geometry where qualified; otherwise the importer attempts bounded generic spline recovery and records provenance on recovered geometry. The maximum deviation is sampled evidence.
 
+Analytic surface recovery recognizes rational planar faces and circular-section
+cylinders, cones, spheres, and tori. Closed section seams and collapsed end
+sections are supported. A sphere can also be fitted from a regular rational
+chart whose parameter lines are oblique to its axis. Curved candidates are
+checked at samples inside every knot span against a tight, scale-relative
+ceiling and any tighter declared source accuracy. Planar recovery checks the
+control hull. The importer rebuilds trims on the recovered support from the
+source 3D edges because the analytic surface uses a different parameter chart.
+
 For bound geometry, `pcurveQualification` reports the face-edge use count, source and reconstructed pcurves, failed uses, worst sampled 3D lift deviation, and surface-family counts. `qualified` means every coedge is bound and the independent pcurve validator accepts edge/surface agreement, endpoint sense, and loop closure. `inspectable-unqualified` means the body can still be inspected, but its recovered pcurves do not form a complete qualified trim set; STEP export then omits that partial set while retaining valid source pcurves. `ImportPolicy.PcurveQualificationToleranceMillimetres` defaults to 0.001 mm. A recovered curve or support can use a larger local allowance based on its measured geometry-recovery deviations, capped by the separate 0.1 mm geometry recovery budget. The CLI reports the observed lift deviation separately from geometry recovery deviation.
 
 For reference inspection, run `aetheris imported-features inspect part.step --import-tolerance 0.02 --json`

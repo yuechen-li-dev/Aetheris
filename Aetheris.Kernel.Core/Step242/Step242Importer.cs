@@ -332,7 +332,6 @@ public static class Step242Importer
             }
 
             var isSphericalFace = string.Equals(surfaceName, "SPHERICAL_SURFACE", StringComparison.OrdinalIgnoreCase);
-            var isConicalFace = string.Equals(surfaceName, "CONICAL_SURFACE", StringComparison.OrdinalIgnoreCase);
 
             var boundRefsResult = Step242SubsetDecoder.ReadAdvancedFaceBounds(faceEntity, advancedFaceOffset, "ADVANCED_FACE bounds");
             if (!boundRefsResult.IsSuccess)
@@ -358,6 +357,11 @@ public static class Step242Importer
             }
 
             surfaceBindingDiagnostics.AddRange(bindSurfaceResult.Diagnostics);
+            var support = bindSurfaceResult.Value.SurfaceGeometry;
+            var splineRecharted = surfaceEntity is not null
+                && support.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone
+                    or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus
+                && Step242SubsetDecoder.TryGetConstructor(surfaceEntity.Instance, "B_SPLINE_SURFACE_WITH_KNOTS") is not null;
 
             var loopData = new List<LoopBuildData>(boundRefsResult.Value.Count);
             var vertexLoopData = new List<VertexLoopBuildData>();
@@ -412,10 +416,13 @@ public static class Step242Importer
                         return KernelResult<BrepBody>.Failure(vertexResult.Diagnostics);
                     }
 
-                    var isConeApex = isConicalFace
-                        && bindSurfaceResult.Value.SurfaceGeometry.Cone is ConeSurface cone
+                    var isConeApex = support.Cone is ConeSurface cone
                         && (vertexResult.Value.Point - cone.Apex).Length <= PointOnSurfaceEps;
-                    if (!isSphericalFace && !isConeApex)
+                    var isRecoveredSpherePole = splineRecharted && support.Sphere is { } sphere
+                        && double.Min(
+                            (vertexResult.Value.Point - (sphere.Center + sphere.Axis.ToVector() * sphere.Radius)).Length,
+                            (vertexResult.Value.Point - (sphere.Center - sphere.Axis.ToVector() * sphere.Radius)).Length) <= PointOnSurfaceEps;
+                    if (!isSphericalFace && !isRecoveredSpherePole && !isConeApex)
                         return Failure("VERTEX_LOOP is only admitted at a supported collapsed surface boundary.", "Importer.Topology.VertexLoopUnsupportedSupport");
 
                     var vertexLoopId = builder.AllocateLoopId();
@@ -516,7 +523,9 @@ public static class Step242Importer
                         IsReversed: isReversed);
 
                     loopCoedges.Add(coedge);
-                    if (surfaceResult.Value.ReferenceId is int sourceSurfaceEntityId)
+                    // The source pcurve belongs to the spline chart. Rebuild it
+                    // from the bounded 3D edge in the analytic chart below.
+                    if (!splineRecharted && surfaceResult.Value.ReferenceId is int sourceSurfaceEntityId)
                     {
                         var geometryReference = Step242SubsetDecoder.ReadReference(edgeCurveEntityResult.Value, 3, "EDGE_CURVE edge_geometry");
                         if (!geometryReference.IsSuccess) return KernelResult<BrepBody>.Failure(geometryReference.Diagnostics);

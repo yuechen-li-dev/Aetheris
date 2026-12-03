@@ -6,10 +6,9 @@ using Aetheris.Surfacing;
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 /// <summary>
-/// Bounded two-section solid or hollow loft. The two named closed 2D outlines and their
-/// construction planes are authoring inputs; SectionChain remains the sole
-/// ruled BRep materializer. CommonRay pairs equal polar directions in the two
-/// section frames, independently of each ellipse's parameter origin.
+/// Bounded two-section solid or hollow loft. SectionChain places the named outlines
+/// on authored frames or on the ends of a circular guide. CommonRay pairs equal polar
+/// directions in explicit frames, independently of each ellipse's parameter origin.
 /// </summary>
 public static class LoftAuthoringParser
 {
@@ -26,7 +25,11 @@ public static class LoftAuthoringParser
         {
             var span = declaration.Body?.Span ?? declaration.Span;
             if (offset <= span.Start || offset > span.Start + span.Length) continue;
-            fields = declaration.Type.Arguments.Count > 0 ? HollowFields : SolidFields;
+            var available = declaration.Type.Arguments.Count > 0 ? HollowFields : SolidFields;
+            var guided = declaration.Body?.Statements.OfType<FieldSyntax>()
+                .Any(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Guide")) == true;
+            fields = guided ? available.Where(field => field.Name is "RearProfile" or "FrontProfile" or "Guide" or "Rule" or "Thickness").ToArray()
+                : available;
             return true;
         }
         return false;
@@ -60,6 +63,10 @@ public static class LoftAuthoringParser
             diagnostics.Add("loft-construction-policy-unsupported");
         var fields = new FirmamentSyntaxFields(declaration, diagnostics);
         var rearProfileName = fields.Word("RearProfile"); var frontProfileName = fields.Word("FrontProfile");
+        var guideValue = fields.Take("Guide");
+        if (guideValue is not null)
+            return CompileGuided(source, syntax.Document, name, declaration, fields, rearProfileName, frontProfileName,
+                FirmamentSyntaxValues.Reference(guideValue), hollow, materialize, diagnostics);
         var rearFrameName = fields.Word("RearFrame"); var frontFrameName = fields.Word("FrontFrame");
         var rule = fields.Word("Rule"); var correspondence = fields.Word("Correspondence");
         if (rule != "Ruled") diagnostics.Add($"loft-rule-unsupported:{rule ?? "<missing>"}:expected=Ruled");
@@ -112,6 +119,72 @@ public static class LoftAuthoringParser
 
         SectionChainAuthoringResult Fail(params string[] messages) => new(false, null, null,
             diagnostics.Concat(messages).Distinct(StringComparer.Ordinal).ToArray());
+    }
+
+    private static SectionChainAuthoringResult CompileGuided(string source, DocumentSyntax document, string name,
+        DeclarationSyntax declaration, FirmamentSyntaxFields fields,
+        string? rearName, string? frontName, string? guideName, bool hollow, bool materialize, List<string> diagnostics)
+    {
+        if (fields.Word("Rule") != "Ruled") diagnostics.Add("loft-guide-rule-invalid: use Rule: Ruled.");
+        var thickness = hollow ? fields.Number("Thickness", "mm") : 0d;
+        if (hollow && (!double.IsFinite(thickness) || thickness <= 0d))
+            diagnostics.Add("loft-thickness-invalid:positive-length-required");
+        fields.Complete();
+        if (rearName is null || frontName is null || guideName is null)
+            diagnostics.Add("loft-guide-input-missing:RearProfile,FrontProfile,Guide-required");
+        if (diagnostics.Count != 0) return Fail();
+
+        var compileTime = new FirmamentCompileTimeValues(source);
+        var pathDeclaration = FirmamentSyntaxTraversal.Declarations(document)
+            .FirstOrDefault(path => path.Type.Name.Text == "Path" && path.Name?.Text == guideName);
+        if (pathDeclaration?.Clauses.FirstOrDefault(clause => clause.Kind == ClauseKind.On) is { } plane
+            && FirmamentSyntaxValues.Reference(plane.Value) != "XY")
+            return Fail("loft-guide-plane-invalid: use an XY Path.");
+        var path = ProfileAuthoringParser.ResolveConceptPathCore(source, guideName!, out var pathDiagnostics, compileTime);
+        diagnostics.AddRange(pathDiagnostics);
+        if (path?.Segments is not [{ Geometry: LineArcCircularArc2D arc }] || !double.IsFinite(arc.Radius)
+            || double.Abs(arc.SweepAngleRadians) is <= 1e-8d or > double.Pi)
+            return Fail("loft-guide-path-invalid: use one open circular arc of up to 180 degrees.");
+
+        var rear = HalfWidth(rearName!);
+        var front = HalfWidth(frontName!);
+        if (diagnostics.Count != 0 || rear is null || front is null) return Fail();
+        var guide = new SectionCircularGuide(guideName!, new(arc.Center.X, arc.Center.Y, 0d), arc.Radius,
+            arc.StartAngleRadians, arc.SweepAngleRadians, thickness);
+        var chain = new SectionChain(name,
+            [guide.SectionAt("Rear", rear.Value, 0d), guide.SectionAt("Front", front.Value, 1d)], [],
+            SectionTransitionPolicy.Ruled, SectionTermination.Cap, SectionTermination.Cap) { CircularGuide = guide };
+        var binding = new LoftAuthoredBinding(name, rearName!, guideName + ".Start", frontName!, guideName + ".End",
+            [], 0d, declaration.Span, fields.AuthoredFields);
+        if (!materialize) return new(true, chain, null, [], binding);
+        var result = SectionChainMaterializer.Materialize(chain);
+        return new(result.IsSuccess, chain, result, result.Diagnostics.Select(item => $"{item.Code}:{item.Message}").ToArray(),
+            result.IsSuccess ? binding : null);
+
+        double? HalfWidth(string profileName)
+        {
+            var profile = ProfileAuthoringParser.ResolveNamedProfileCore(source, profileName, new(StringComparer.Ordinal),
+                out var errors, compileTime);
+            diagnostics.AddRange(errors);
+            if (profile is { Draft: null, Loops: [{ IsOuter: true, Segments.Count: 4 } outer] }
+                && outer.Segments.All(segment => segment.Geometry is LineArcLineSegment2D))
+            {
+                var frame = profile.EffectiveConstructionPlane;
+                var xy = ConstructionPlane.WorldXY;
+                var points = outer.Segments.Select(segment => ((LineArcLineSegment2D)segment.Geometry).Start).ToArray();
+                const double tolerance = 1e-8d;
+                var h = points.Max(point => double.Abs(point.X));
+                if (frame.Origin == xy.Origin && frame.AxisX == xy.AxisX && frame.AxisY == xy.AxisY && h > tolerance
+                    && points.All(point => double.Abs(double.Abs(point.X) - h) <= tolerance && double.Abs(double.Abs(point.Y) - h) <= tolerance)
+                    && points.Select(point => (double.Sign(point.X), double.Sign(point.Y))).Distinct().Count() == 4
+                    && ResolvedProfile2DValidator.Validate(profile).IsValid)
+                    return h;
+            }
+            diagnostics.Add($"loft-guide-profile-invalid:{profileName}: use a centered, axis-aligned square profile in local XY.");
+            return null;
+        }
+
+        SectionChainAuthoringResult Fail(params string[] messages) => new(false, null, null, diagnostics.Concat(messages).Distinct().ToArray());
     }
 
     private sealed record Outline2((double X, double Y) Center, double Major, double Minor, double Rotation);

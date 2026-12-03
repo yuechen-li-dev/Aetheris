@@ -1,0 +1,20 @@
+Model NarrowingBend {
+  units: mm
+
+  Profile inlet = Square2 { center: [0mm, 0mm]; size: 18mm }
+  Profile outlet = Square2 { center: [0mm, 0mm]; size: 12mm }
+
+  Path centerline {
+    start: Point2(30mm, 0mm)
+    heading: 90deg
+    Arc bend { radius: 30mm; turn: 90deg }
+  }
+
+  Loft<Hollow> duct {
+    rearProfile: inlet
+    frontProfile: outlet
+    guide: centerline
+    rule: Ruled
+    thickness: 2mm
+  }
+}

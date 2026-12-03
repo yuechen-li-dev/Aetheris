@@ -1,4 +1,8 @@
 using Aetheris.Kernel.Firmament.FirmamentV2;
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Tessellation;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
+using Aetheris.Kernel.Core.Step242;
 using Aetheris.Surfacing;
 
 namespace Aetheris.Kernel.Firmament.Tests;
@@ -6,6 +10,58 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Profile")]
 public sealed class SectionChainAuthoringTests
 {
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void CircularGuideLoftRetainsSquareDuctSectionsThroughStepAndMesh(bool clockwise, bool hollow)
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/SectionChain/narrowing-bend.firmament");
+        if (clockwise)
+            source = source.Replace("heading: 90deg", "heading: -90deg", StringComparison.Ordinal)
+                .Replace("turn: 90deg", "turn: -90deg", StringComparison.Ordinal);
+        if (!hollow)
+            source = source.Replace("Loft<Hollow>", "Loft", StringComparison.Ordinal)
+                .Replace("thickness: 2mm", "", StringComparison.Ordinal);
+        var compiled = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(compiled.IsSuccess, string.Join(" | ", compiled.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(compiled.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        var caps = body.Topology.Faces.Where(face => body.GetFaceSurface(face.Id).Plane.HasValue).ToArray();
+        Assert.Equal(2, caps.Length);
+        Assert.All(caps, face => Assert.Equal(hollow ? 2 : 1, face.LoopIds.Count));
+        var walls = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots)
+            .OfType<BSplineSurfaceWithKnots>().ToArray();
+        Assert.Equal(hollow ? 8 : 4, walls.Length);
+        Assert.All(walls, wall => { Assert.Equal(1, wall.DegreeV); Assert.False(wall.IsRational); });
+        var corners = walls.Select(wall => wall.Evaluate(0.5d, 0d)).ToArray();
+        Assert.All(corners, corner =>
+        {
+            var h = Math.Abs(corner.Z);
+            Assert.True(Math.Abs(h - 7.5d) < 2e-7d || (hollow && Math.Abs(h - 5.5d) < 2e-7d));
+            Assert.InRange(Math.Abs(Math.Sqrt(corner.X * corner.X + corner.Y * corner.Y) - 30d) - h, -2e-7d, 2e-7d);
+            Assert.Equal(clockwise, corner.Y < 0d);
+        });
+        if (hollow) Assert.Equal(4, corners.Count(corner => Math.Abs(corner.Z) < 6d));
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var mesh, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var topology), topology.ToString());
+        Assert.True(topology.IsWatertight);
+    }
+
+    [Theory]
+    [InlineData("thickness: 2mm", "thickness: 6mm", "loft-guide-bore-clearance")]
+    [InlineData("size: 18mm", "size: 60mm", "loft-guide-axis-clearance")]
+    public void CircularGuideLoftRejectsCollapsedBoreOrAxisContact(string from, string to, string code)
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/SectionChain/narrowing-bend.firmament");
+        var compiled = FirmamentBuildAndExport.CompileSource(source.Replace(from, to, StringComparison.Ordinal));
+        Assert.False(compiled.IsSuccess);
+        Assert.Contains(compiled.Diagnostics, d => d.Message.Contains(code, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void SolidLoftBuildsCappedRuledCircleToEllipse()
     {

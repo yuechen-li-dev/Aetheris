@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
@@ -15,51 +16,117 @@ public static partial class SurfaceMeshIrTessellator
 
     private readonly record struct TrimChartLayout(double ScaleU, double ScaleV = 1d, bool SeedInterior = false);
 
+    private static bool RefineHoledSplineBoundary(BrepBody body, FaceBoundaryUse[] uses, BSpline3Curve curve,
+        ParameterInterval interval, SurfaceMeshPolicy policy, ref List<(double Parameter, Point3D Point)> samples)
+    {
+        var charts = new List<(BSplineSurfaceWithKnots Surface, CoedgePcurveBinding Binding)>();
+        foreach (var use in uses)
+            if (body.GetLoopIds(use.FaceId).Count == 2 && body.TryGetFaceSurfaceGeometry(use.FaceId, out var surface)
+                && surface?.BSplineSurfaceWithKnots is { } spline && body.Bindings.TryGetPcurveBinding(use.CoedgeId, out var binding))
+                charts.Add((spline, binding));
+        if (charts.Count == 0) return true;
+
+        // The edge tangent alone does not bound the variation of the incident
+        // surface normals. Resolve both before the face charts reuse this edge.
+        var cosine = double.Cos(policy.TargetNormalErrorRadians * 0.8d);
+        var refined = new List<(double Parameter, Point3D Point)> { samples[0] };
+        for (var i = 0; i + 1 < samples.Count; i++)
+            if (!Append(samples[i], samples[i + 1], 0)) return false;
+        samples = refined;
+        return true;
+
+        bool Append((double Parameter, Point3D Point) a, (double Parameter, Point3D Point) b, int depth)
+        {
+            var mid = (a.Parameter + b.Parameter) / 2d;
+            if (charts.All(chart => WithinBudget(chart, a.Parameter, mid, b.Parameter)))
+            {
+                if (refined.Count >= policy.MaxBoundarySamples) return false;
+                refined.Add(b);
+                return true;
+            }
+            if (depth >= policy.MaxRefinementDepth) return false;
+            var middle = (mid, curve.Evaluate(mid));
+            return Append(a, middle, depth + 1) && Append(middle, b, depth + 1);
+        }
+
+        bool WithinBudget((BSplineSurfaceWithKnots Surface, CoedgePcurveBinding Binding) chart, double a, double m, double b) =>
+            Normal(chart, a, out var first) && Normal(chart, m, out var middle) && Normal(chart, b, out var last)
+                && first.Dot(middle) >= cosine && middle.Dot(last) >= cosine && first.Dot(last) >= cosine;
+
+        bool Normal((BSplineSurfaceWithKnots Surface, CoedgePcurveBinding Binding) chart, double parameter, out Vector3D normal)
+        {
+            var t = chart.Binding.SameSense ? parameter : interval.End - (parameter - interval.Start);
+            var uv = chart.Binding.Pcurve.Evaluate(t);
+            return SplineJet(chart.Surface, uv.U, uv.V).TryNormal(out normal);
+        }
+    }
+
     private static SurfacePatch? TryBuildSplineTrimChart(BrepBody body, FaceId face, bool sameSense, BSplineSurfaceWithKnots spline,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices,
         ref int nextId, out string? failure)
     {
         failure = null;
-        if (spline.UClosed || spline.VClosed || body.GetLoopIds(face) is not [var loop]) return null;
+        var loops = body.GetLoopIds(face);
+        if (spline.UClosed || spline.VClosed || loops.Count is < 1 or > 2) return null;
         var coordinates = new Dictionary<int, (double U, double V)>();
         var boundary = new Dictionary<Point3D, (double U, double V)>();
         var positions = new Dictionary<int, Point3D>();
-        var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
-        foreach (var use in uses)
+        var trims = new List<SurfaceMeshTrimLoop>(loops.Count);
+        foreach (var loop in loops)
         {
-            var plan = plans[use.EdgeId];
-            if (plan.SplineParameters is not { } parameters || !body.Bindings.TryGetPcurveBinding(use.Id, out var binding)) return null;
-            for (var i = 0; i < plan.Samples.Count; i++)
+            var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+            foreach (var use in uses)
             {
-                var sample = plan.Samples[i];
-                var parameter = binding.SameSense ? parameters[i] : plan.Interval.End - (parameters[i] - plan.Interval.Start);
-                var uv = binding.Pcurve.Evaluate(parameter);
-                if (!double.IsFinite(uv.U) || !double.IsFinite(uv.V)
-                    || uv.U < spline.DomainStartU - 1e-9 || uv.U > spline.DomainEndU + 1e-9
-                    || uv.V < spline.DomainStartV - 1e-9 || uv.V > spline.DomainEndV + 1e-9) return null;
-                if (coordinates.TryGetValue(sample.Id, out var previous)
-                    && double.Hypot(previous.U - uv.U, previous.V - uv.V) > 1e-7) return null;
-                coordinates[sample.Id] = (uv.U, uv.V);
-                boundary[sample.Position] = (uv.U, uv.V);
-                positions[sample.Id] = sample.Position;
+                var plan = plans[use.EdgeId];
+                if (plan.SplineParameters is not { } parameters || !body.Bindings.TryGetPcurveBinding(use.Id, out var binding)) return null;
+                for (var i = 0; i < plan.Samples.Count; i++)
+                {
+                    var sample = plan.Samples[i];
+                    var parameter = binding.SameSense ? parameters[i] : plan.Interval.End - (parameters[i] - plan.Interval.Start);
+                    var uv = binding.Pcurve.Evaluate(parameter);
+                    if (!double.IsFinite(uv.U) || !double.IsFinite(uv.V)
+                        || uv.U < spline.DomainStartU - 1e-9 || uv.U > spline.DomainEndU + 1e-9
+                        || uv.V < spline.DomainStartV - 1e-9 || uv.V > spline.DomainEndV + 1e-9) return null;
+                    if (coordinates.TryGetValue(sample.Id, out var previous)
+                        && double.Hypot(previous.U - uv.U, previous.V - uv.V) > 1e-7) return null;
+                    coordinates[sample.Id] = (uv.U, uv.V);
+                    boundary[sample.Position] = (uv.U, uv.V);
+                    positions[sample.Id] = sample.Position;
+                }
             }
+            var ids = FlattenLoop(uses, plans);
+            if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
+            var chart = ids.Select(id => coordinates[id]).ToArray();
+            var area = SignedArea(chart);
+            if (double.Abs(area) <= Epsilon) return null;
+            trims.Add(new(loop, ids, chart, false, area));
         }
-        var ids = FlattenLoop(uses, plans);
-        if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
-        var chart = ids.Select(id => coordinates[id]).ToArray();
-        var area = SignedArea(chart);
-        if (double.Abs(area) <= Epsilon || (area > 0d) != sameSense) return null;
+        var outer = trims.MaxBy(trim => double.Abs(trim.SignedArea))!;
+        if ((outer.SignedArea > 0d) != sameSense || trims.Any(trim => trim != outer && (trim.SignedArea > 0d) == sameSense)) return null;
+        var ordered = new[] { outer }.Concat(trims.Where(trim => trim != outer).Select(trim => trim with { IsInner = true })).ToArray();
         var evaluator = new RuledSplineEvaluator(spline, boundary, SplineTrimChart);
         var normalLimit = double.Cos(policy.TargetNormalErrorRadians);
+        var layout = new TrimChartLayout(1d);
+        // A complete rectangular chart can have several shared B-rep edges
+        // along one side when its neighbor splits at a different station.
+        // Seed this chart as a rectangle instead of refining an ear fan.
+        if (ordered.Length > 1 || outer.LocalCoordinates.All(uv =>
+                double.Abs(uv.U - spline.DomainStartU) < 1e-9d || double.Abs(uv.U - spline.DomainEndU) < 1e-9d
+                || double.Abs(uv.V - spline.DomainStartV) < 1e-9d || double.Abs(uv.V - spline.DomainEndV) < 1e-9d))
+        {
+            var center = evaluator.Evaluate((spline.DomainStartU + spline.DomainEndU) / 2d, (spline.DomainStartV + spline.DomainEndV) / 2d);
+            var step = double.Sqrt(policy.TargetChordalError);
+            layout = new(double.Max(center.Du.Length / step, 1d), double.Max(center.Dv.Length / step, 1d), SeedInterior: true);
+        }
         return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator),
-            [new(loop, ids, chart, false, area)], positions, new(1d), spline.Evaluate, ExceedsStep,
+            ordered, positions, layout, spline.Evaluate, ExceedsStep,
             policy, vertices, ref nextId, SplineTrimChart, out failure);
 
         bool ExceedsStep(Point3D a, Point3D b)
         {
-            var first = evaluator.Evaluate(a.X, a.Y);
-            var last = evaluator.Evaluate(b.X, b.Y);
-            var mid = spline.Evaluate((a.X + b.X) / 2d, (a.Y + b.Y) / 2d);
+            var first = evaluator.Evaluate(a.X / layout.ScaleU, a.Y / layout.ScaleV);
+            var last = evaluator.Evaluate(b.X / layout.ScaleU, b.Y / layout.ScaleV);
+            var mid = spline.Evaluate((a.X + b.X) / (2d * layout.ScaleU), (a.Y + b.Y) / (2d * layout.ScaleV));
             return (mid - (first.Point + (last.Point - first.Point) / 2d)).Length > policy.TargetChordalError
                    || !first.TryNormal(out var firstNormal) || !last.TryNormal(out var lastNormal) || firstNormal.Dot(lastNormal) < normalLimit;
         }

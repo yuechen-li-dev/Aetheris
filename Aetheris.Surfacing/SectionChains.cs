@@ -73,6 +73,8 @@ public sealed record SectionChain(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SectionChainCapContinuity EndContinuity { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SectionCircularGuide? CircularGuide { get; init; }
 }
 
 public static class SectionChainCanonical
@@ -212,7 +214,7 @@ public static class SectionChainEditor
 /// ruled adjacent transitions, and Cap/Open terminals. Every internal section edge is allocated
 /// once and reused by both neighbouring transition faces.
 /// </summary>
-public static class SectionChainMaterializer
+public static partial class SectionChainMaterializer
 {
     private const double Tolerance = 1e-8;
 
@@ -220,6 +222,7 @@ public static class SectionChainMaterializer
     {
         using var buildPerfPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("sectionchain.materialize");
         ArgumentNullException.ThrowIfNull(chain);
+        if (chain.CircularGuide is { } guide) return MaterializeCircularGuide(chain, guide);
         var profileStarted = Stopwatch.GetTimestamp();
         PreparedSection[] prepared;
         try { prepared = chain.Sections.Select(Prepare).ToArray(); }
@@ -475,7 +478,8 @@ public static class SectionChainMaterializer
     private static (BrepBody Body, IReadOnlyList<SectionTransitionEvidence> Evidence, FaceId? StartCap, FaceId? EndCap) BuildBody(
         SectionChain chain,
         IReadOnlyList<PreparedSection> sections,
-        IReadOnlyList<(PreparedTransition Transition, ISectionChainTransitionPatch[] Patches)> transitions)
+        IReadOnlyList<(PreparedTransition Transition, ISectionChainTransitionPatch[] Patches)> transitions,
+        int? innerLoopStart = null)
     {
         using var buildPerfPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("sectionchain.build-body");
         var builder = new TopologyBuilder(); var geometry = new BrepGeometryStore(); var bindings = new BrepBindingModel();
@@ -492,7 +496,7 @@ public static class SectionChainMaterializer
             }
             for (var span = 0; span < count; span++)
             {
-                profileEdges[sectionIndex][span] = builder.AddEdge(vertices[sectionIndex][span], vertices[sectionIndex][(span + 1) % count]);
+                profileEdges[sectionIndex][span] = builder.AddEdge(vertices[sectionIndex][span], vertices[sectionIndex][NextSpan(span, count)]);
                 BindBoundary(profileEdges[sectionIndex][span], section.Boundaries[span]);
             }
         }
@@ -512,13 +516,13 @@ public static class SectionChainMaterializer
             var surfaces = new List<SectionTransitionSurfaceEvidence>();
             for (var span = 0; span < transition.Source.Boundaries.Length; span++)
             {
-                var next = (span + 1) % longitudinal.Length;
+                var next = NextSpan(span, longitudinal.Length);
                 var face = AddFace(builder,
                     [(profileEdges[sourceIndex][span], false), (longitudinal[next], false),
                      (profileEdges[targetIndex][transition.Map[span]], true), (longitudinal[span], true)]);
                 var surfaceId = new SurfaceGeometryId(nextSurface++);
                 geometry.AddSurface(surfaceId, entry.Patches[span].ExactSurface);
-                bindings.AddFaceBinding(new(face, surfaceId)); faces.Add(face);
+                bindings.AddFaceBinding(new(face, surfaceId, IsAlignedWithSurface: chain.CircularGuide is null)); faces.Add(face);
                 // Exact polynomial patches (smooth G1 and ruled lanes) are tensor-product splines whose
                 // u runs along the profile span and v from source to target section.
                 if (entry.Patches[span].MaterializationKind == SurfaceMaterializationKind.ExactPolynomialBSpline
@@ -535,7 +539,7 @@ public static class SectionChainMaterializer
         FaceId? startCap = null, endCap = null;
         if (chain.StartTermination == SectionTermination.Cap)
         {
-            var face = AddFace(builder, profileEdges[0].Reverse().Select(edge => (edge, true)).ToArray());
+            var face = AddCap(profileEdges[0], true);
             startCap = face;
             var surfaceId = new SurfaceGeometryId(nextSurface++);
             geometry.AddSurface(surfaceId, SurfaceGeometry.FromPlane(new PlaneSurface(sections[0].Section.Frame.Origin,
@@ -545,7 +549,7 @@ public static class SectionChainMaterializer
         if (chain.EndTermination == SectionTermination.Cap)
         {
             var last = sections.Count - 1;
-            var face = AddFace(builder, profileEdges[last].Select(edge => (edge, false)).ToArray());
+            var face = AddCap(profileEdges[last], false);
             endCap = face;
             var surfaceId = new SurfaceGeometryId(nextSurface++);
             geometry.AddSurface(surfaceId, SurfaceGeometry.FromPlane(new PlaneSurface(sections[last].Section.Frame.Origin,
@@ -561,6 +565,22 @@ public static class SectionChainMaterializer
                 + string.Join(" | ", pcurves.Diagnostics.Select(item => $"{item.Code}:{item.Entity}:{item.Message}")));
         return (new BrepBody(builder.Model, geometry, bindings, points), transitionEvidence, startCap, endCap);
 
+        int NextSpan(int span, int count) => span + 1 == innerLoopStart ? 0
+            : span + 1 == count ? innerLoopStart ?? 0 : span + 1;
+
+        FaceId AddCap(EdgeId[] edges, bool reverse)
+        {
+            (EdgeId Edge, bool Reversed)[] Uses(IEnumerable<EdgeId> loop) =>
+                (reverse ? loop.Reverse() : loop).Select(edge => (edge, reverse)).ToArray();
+            if (innerLoopStart is not int split) return AddFace(builder, Uses(edges));
+            var outer = AddLoop(builder, Uses(edges.Take(split)));
+            var inner = AddLoop(builder, Uses(edges.Skip(split)));
+            var face = builder.AddFace([outer, inner]);
+            bindings.AddFaceBoundaryRoleBinding(new(face, outer, FaceBoundaryRole.Outer));
+            bindings.AddFaceBoundaryRoleBinding(new(face, inner, FaceBoundaryRole.Inner));
+            return face;
+        }
+
         // BUILD-PERF-M4: an exact transition face is bounded by four isoparametric curves of its own
         // patch: the source profile (v = start), the target profile (v = end) and the two longitudinal
         // boundaries (u = start, u = end: spline rows in the smooth lane, straight rulings in the ruled
@@ -574,7 +594,10 @@ public static class SectionChainMaterializer
             double u0 = spline.DomainStartU, u1 = spline.DomainEndU, v0 = spline.DomainStartV, v1 = spline.DomainEndV;
             // AddFace order: source profile, end-side longitudinal, target profile, start-side longitudinal.
             (SurfaceParameterPoint Start, SurfaceParameterPoint End)[] sides =
-                [(new(u0, v0), new(u1, v0)), (new(u1, v0), new(u1, v1)), (new(u0, v1), new(u1, v1)), (new(u0, v0), new(u0, v1))];
+                chain.CircularGuide is null
+                ? [(new(u0, v0), new(u1, v0)), (new(u1, v0), new(u1, v1)), (new(u0, v1), new(u1, v1)), (new(u0, v0), new(u0, v1))]
+                // On the guided ruled patches, the rails run in U and the generators in V.
+                : [(new(u0, v0), new(u0, v1)), (new(u0, v1), new(u1, v1)), (new(u1, v0), new(u1, v1)), (new(u0, v0), new(u1, v0))];
             for (var index = 0; index < coedges.Count && index < sides.Length; index++)
             {
                 var coedge = builder.Model.GetCoedge(coedges[index]);
@@ -810,14 +833,17 @@ public static class SectionChainMaterializer
     /// <summary>A constructed trim must reproduce its edge far inside the 1e-5 mm qualification tolerance.</summary>
     private const double ConstructedTrimTolerance = 1e-7d;
 
-    private static FaceId AddFace(TopologyBuilder builder, IReadOnlyList<(EdgeId Edge, bool Reversed)> uses)
+    private static FaceId AddFace(TopologyBuilder builder, IReadOnlyList<(EdgeId Edge, bool Reversed)> uses) =>
+        builder.AddFace([AddLoop(builder, uses)]);
+
+    private static LoopId AddLoop(TopologyBuilder builder, IReadOnlyList<(EdgeId Edge, bool Reversed)> uses)
     {
         var loop = builder.AllocateLoopId(); var ids = uses.Select(_ => builder.AllocateCoedgeId()).ToArray();
         for (var index = 0; index < ids.Length; index++)
             builder.AddCoedge(new Coedge(ids[index], uses[index].Edge, loop, ids[(index + 1) % ids.Length],
                 ids[(index + ids.Length - 1) % ids.Length], uses[index].Reversed));
         builder.AddLoop(new Loop(loop, ids));
-        return builder.AddFace([loop]);
+        return loop;
     }
 
     private static SectionChainStructureKind Structure(SectionChain chain) =>

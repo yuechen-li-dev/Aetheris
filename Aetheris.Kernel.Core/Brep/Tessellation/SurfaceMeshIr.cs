@@ -405,9 +405,14 @@ public static partial class SurfaceMeshIrTessellator
         // before sampling anything; this is what makes the Hyperbola authoritative
         // rather than a face-local approximation.
         var structuredSegments = BuildStructuredSegmentConstraints(body, policy);
+        var usesByEdge = body.Topology.Faces.OrderBy(face => face.Id.Value).SelectMany(face =>
+            body.GetLoopIds(face.Id).SelectMany(loop => body.GetCoedgeIds(loop).Select(id => body.Topology.GetCoedge(id))
+                .Select(use => (use.EdgeId, Use: new FaceBoundaryUse(face.Id, loop, use.Id, use.IsReversed)))))
+            .ToLookup(item => item.EdgeId, item => item.Use);
         foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
         {
-            if (!TryPlanEdge(body, edge.Id, policy, endpointVertices, ref nextVertexId, structuredSegments.TryGetValue(edge.Id, out var forcedSegments) ? forcedSegments : null, out var plan))
+            if (!TryPlanEdge(body, edge.Id, policy, usesByEdge[edge.Id].ToArray(), endpointVertices, ref nextVertexId,
+                    structuredSegments.TryGetValue(edge.Id, out var forcedSegments) ? forcedSegments : null, out var plan))
             {
                 failure = body.TryGetEdgeCurveGeometry(edge.Id, out var curve) && curve is not null
                     ? $"SurfaceMeshIR does not support edge {edge.Id.Value} with curve family {curve.Kind}."
@@ -500,7 +505,11 @@ public static partial class SurfaceMeshIrTessellator
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildSplineTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId, out failure);
-                    if (paraboloid is null) { failure ??= $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}."; return false; }
+                    if (paraboloid is null)
+                    {
+                        failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}. {failure}".TrimEnd();
+                        return false;
+                    }
                     patches.Add(paraboloid);
                     break;
                 default:
@@ -606,7 +615,8 @@ public static partial class SurfaceMeshIrTessellator
         return resolutions;
     }
 
-    private static bool TryPlanEdge(BrepBody body, EdgeId edgeId, SurfaceMeshPolicy policy, Dictionary<VertexId, SurfaceMeshVertex> endpointVertices, ref int nextVertexId, int? forcedSegments, out SharedEdgeSamplePlan plan)
+    private static bool TryPlanEdge(BrepBody body, EdgeId edgeId, SurfaceMeshPolicy policy, FaceBoundaryUse[] uses,
+        Dictionary<VertexId, SurfaceMeshVertex> endpointVertices, ref int nextVertexId, int? forcedSegments, out SharedEdgeSamplePlan plan)
     {
         plan = default!;
         if (!body.Bindings.TryGetEdgeBinding(edgeId, out var binding) || !body.TryGetEdgeCurveGeometry(edgeId, out var curve) || curve is null) return false;
@@ -669,6 +679,7 @@ public static partial class SurfaceMeshIrTessellator
                 var splineSampling = BSplineTrimSampler.Sample(spline, interval, policy);
                 if (!splineSampling.IsSuccess) return false;
                 sampled = splineSampling.Samples.Select(sample => (sample.Parameter, sample.Point)).ToList();
+                if (!RefineHoledSplineBoundary(body, uses, spline, interval, policy, ref sampled)) return false;
                 closed = startVertex == endVertex;
                 chordError = splineSampling.MaxChordalDeviation;
                 tangentError = splineSampling.MaxTangentDeviationRadians;
@@ -692,9 +703,6 @@ public static partial class SurfaceMeshIrTessellator
                 if (endpoint.IsValid) endpointVertices.Add(endpoint, samples[i]);
             }
         }
-        var uses = body.Topology.Faces.OrderBy(f => f.Id.Value).SelectMany(face => body.GetLoopIds(face.Id).SelectMany(loop => body.GetCoedgeIds(loop)
-            .Select(coedgeId => body.Topology.GetCoedge(coedgeId)).Where(c => c.EdgeId == edgeId)
-            .Select(c => new FaceBoundaryUse(face.Id, loop, c.Id, c.IsReversed)))).ToArray();
         plan = new SharedEdgeSamplePlan(edgeId, curve.Kind, interval, samples, uses, closed, chordError, tangentError)
         {
             SplineParameters = curve.Kind == CurveGeometryKind.BSpline3 ? sampled.Select(sample => sample.Parameter).ToArray() : null,

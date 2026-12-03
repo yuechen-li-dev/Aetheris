@@ -369,6 +369,21 @@ and the intersection of the cylinder walls. The outside of the turn is a
 spherical patch between two great semicircles. The inside walls share a
 half-ellipse at the angle bisector, and the far ends are flat.
 
+A [coil and leaning rod](../../../fixtures/Canonical/BoundaryCompose/coil-united-with-a-leaning-rod.firmament)
+uses `AnyOf(coil, rod)` with a Concept `Coil` and a finite Concept `Cylinder`.
+Use `sectionPlane: Radial` on the coil. The section plane contains the winding
+axis and rotates with the winding. `axis` sets the center and height of the
+first turn, `reference` sets the radial start direction, and `radius` measures
+from the axis to the disk center. `sectionRadius` sets the disk radius. The
+pitch is the signed rise per turn, and its magnitude must exceed the section
+diameter. This route accepts up to eight turns.
+
+The compiler traces closed contacts on the two walls and shares each trim
+between them. The coil uses non-rational spline patches and the rod remains
+analytic. Each contact must fit in its own winding interval and on a separate
+half of the rod wall, clear of the guides' end caps. The route rejects contacts
+that cross these chart limits.
+
 Sphere pairs and cylinder pairs
 use the same geometric limits as face-based Compose where explicit trims
 are available. A region can also use `AnyOf` with two `Above(Support, Plane)`

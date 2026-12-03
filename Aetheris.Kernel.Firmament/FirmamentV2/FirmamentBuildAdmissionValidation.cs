@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Diagnostics;
+using Aetheris.Kernel.Core.Results;
 
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
@@ -6,18 +7,31 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// binding, capability checks, materialization and export. No output file is written.</summary>
 public static class FirmamentBuildAdmissionValidation
 {
+    public sealed record BuiltSourceInspection(FirmamentV2Document Document, IReadOnlyList<FirmamentFeatureReceipt> Features);
+
+    /// <summary>Inspect features whose admission requires the engineering build. No output file
+    /// is written and modeling assertions are left to validate or build.</summary>
+    public static KernelResult<BuiltSourceInspection>? InspectFeatureRoute(string source, string? sourceDirectory = null, bool parserRejected = true)
+    {
+        // The structural Compose parser can admit a pocket while leaving its
+        // mouth finish to the engineering route. Inspect that route even then.
+        if (!parserRejected && (!source.Contains("EdgeFinish", StringComparison.Ordinal) || !source.Contains("Mouth", StringComparison.Ordinal)))
+            return null;
+        if (SelectFeatureRoute(source, sourceDirectory, parserRejected) is null) return null;
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source, sourceDirectory);
+        if (!built.IsSuccess) return KernelResult<BuiltSourceInspection>.Failure(built.Diagnostics);
+        if (built.Value.RuntimeAdmissionDocument is not { } document)
+            return KernelResult<BuiltSourceInspection>.Failure([
+                new(KernelDiagnosticCode.InternalError, KernelDiagnosticSeverity.Error,
+                    "firmament-inspect-admission-missing: the engineering build returned no admitted document.", "Firmament.Inspect")]);
+        return KernelResult<BuiltSourceInspection>.Success(new(document, built.Value.MaterializedFeatures), built.Diagnostics);
+    }
+
     public static FirmamentV2ValidationReport Admit(
         FirmamentV2ValidationReport report, string source, string? sourceDirectory = null)
     {
-        var mark = MakerMarkRoute.Bind(source);
-        if (!mark.IsSuccess || mark.Value is not null)
-            return BuildFeatureRoute(report, source, sourceDirectory, MakerMarkRoute.Code);
-        // A junction fillet is validated the way build answers it: the body built without it, then filleted.
-        if (JunctionFilletRoute.Find(source) is { } junction && FirmamentV2Parser.Parse(junction.Stripped, sourceDirectory).IsSuccess)
-            return BuildFeatureRoute(report, source, sourceDirectory, JunctionFilletRoute.Code);
-        if (report.Status == "invalid" && UniformRoundingRoute.Find(source) is { } rounding
-            && FirmamentV2Parser.Parse(rounding.Stripped, sourceDirectory).IsSuccess)
-            return BuildFeatureRoute(report, source, sourceDirectory, UniformRoundingRoute.Code);
+        if (SelectFeatureRoute(source, sourceDirectory, report.Status == "invalid") is { } route)
+            return BuildFeatureRoute(report, source, sourceDirectory, route);
         if (report.Status == "invalid") return report;
         var compilation = FirmamentBuildAndExport.CompileSource(source, sourceDirectory);
         var diagnostics = report.Diagnostics.Concat(compilation.Diagnostics.Select(diagnostic =>
@@ -34,6 +48,20 @@ public static class FirmamentBuildAdmissionValidation
                 WarningDiagnosticCount = diagnostics.Count(diagnostic => diagnostic.Severity == "warning")
             }
         };
+    }
+
+    private static string? SelectFeatureRoute(string source, string? sourceDirectory, bool parserRejected)
+    {
+        var groove = OpenGrooveRoute.Bind(source);
+        if (!groove.IsSuccess || groove.Value is not null) return OpenGrooveRoute.Code;
+        var mark = MakerMarkRoute.Bind(source);
+        if (!mark.IsSuccess || mark.Value is not null) return MakerMarkRoute.Code;
+        if (JunctionFilletRoute.Find(source) is { } junction && FirmamentV2Parser.Parse(junction.Stripped, sourceDirectory).IsSuccess)
+            return junction.Finishes.Count == 0 ? JunctionFilletRoute.MouthCode : JunctionFilletRoute.Code;
+        if (parserRejected && UniformRoundingRoute.Find(source) is { } rounding
+            && FirmamentV2Parser.Parse(rounding.Stripped, sourceDirectory).IsSuccess)
+            return UniformRoundingRoute.Code;
+        return null;
     }
 
     /// <summary>Validates features that have their own engineering build route.</summary>

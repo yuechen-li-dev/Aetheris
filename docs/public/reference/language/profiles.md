@@ -146,19 +146,46 @@ Blank.Bottom as Bottom
 
 The arc is named by `as`, or otherwise `{previousEdge}Round{n}`, where `n` counts
 the rounds in the loop.
+
 [`round-stages.firmament`](../../../../fixtures/Regression/AuthoringConvenience/round-stages.firmament)
-builds the same solid as a `RoundedRect2`. `Round(r)` is rejected when its
-neighbours already meet tangentially, when they do not meet, when `r` is not a
-positive length, and when the arc would not fit on either neighbour.
+builds the same solid as a `RoundedRect2`. A between-span `Round(r)` is rejected
+when its neighbours already meet tangentially, when they do not meet, when `r`
+is not a positive length, and when the arc would not fit on either neighbour.
 
 If a tangent point lands exactly at the far end of a straight traced span,
 that span drops out of the loop. The round joins the adjoining span at
 the same endpoint. A second round cannot use a span already consumed by the
 first.
 
-`|>` is only for tracing. It is not a general map, filter or function
-composition operator. Manual `Segment` declarations remain available for
-low-level control.
+### Deriving a closed loop
+
+After `TraceLoop` or `Close`, `Inset(distance)` moves the loop toward its
+enclosed area while keeping its segment names. It takes a positive length and
+works on full circles and closed chains of lines and circular arcs. An inset
+that collapses a span or makes the loop cross itself is rejected. Circular
+arcs in a chain must meet their neighboring spans tangentially.
+
+`Round(radius)` on a closed line and arc chain rounds every sharp junction
+with that radius and keeps existing tangent joins. Each corner arc is named
+`{previousEdge}Round`. Whole-loop rounding rejects radii that consume or
+overlap the neighboring spans. Use a between-span `Round` to choose one corner
+or name an individual arc.
+
+Both operations compose. The [machined plate blank](../../../../fixtures/Regression/Decompile/ctc-04.firmament)
+derives its flange and platform from one nominal polygon:
+
+```firmament
+Profile Flange { Loop Outer { Outline |> TraceLoop |> Round(25mm) } }
+Profile Platform { Loop Outer { Outline |> TraceLoop |> Inset(55mm) |> Round(13mm) } }
+```
+
+For example, the platform's inset acts on the straight supports before its
+corners round to their own 13 mm radius.
+
+`Inset` and `Round` also accept named static lengths and dimensional expressions.
+
+Inside a Profile loop, `|>` sequences the documented trace and boundary
+operations. Manual `Segment` declarations provide low-level control.
 
 ## 2D shapes
 

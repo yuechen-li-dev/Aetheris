@@ -1,7 +1,9 @@
+using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Numerics;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Features;
@@ -9,13 +11,14 @@ namespace Aetheris.Kernel.Core.Brep.Features;
 internal static partial class BrepImportedEdgeFinish
 {
     private sealed record FootStrip(Coedge Floor, Coedge Wall, FaceId Face, Point3D Start, Point3D End,
-        Vector3D Horizontal, double CentreOffset, double Slope, double Rise, Circle3Curve? Arc, SurfaceGeometry Blend);
+        Vector3D Horizontal, double CentreOffset, double Slope, double Rise, Circle3Curve? Arc, SurfaceGeometry Blend,
+        bool StopsAtLanding = false);
 
     private sealed record FootTrim(CurveGeometry Curve, ParameterInterval Domain)
     {
         internal Point3D Start => At(Domain.Start);
         internal Point3D End => At(Domain.End);
-        private Point3D At(double t) => Curve.Ellipse3 is { } ellipse ? ellipse.Evaluate(t) : Curve.BSpline3!.Value.Evaluate(t);
+        private Point3D At(double t) => BrepPcurveValidator.Evaluate(Curve, t)!.Value;
     }
 
     private sealed record FootCorner(VertexId Floor, VertexId Low, VertexId High, EdgeId LowerTrim, EdgeId? UpperTrim,
@@ -28,7 +31,7 @@ internal static partial class BrepImportedEdgeFinish
         catch (ArgumentException error) { return (null, error.Message); }
     }
 
-    private static BrepBody SpliceMitredFoot(BrepBody source, IReadOnlyList<EdgeId> selected, double radius)
+    private static BrepBody SpliceMitredFoot(BrepBody source, IReadOnlyList<EdgeId> selected, double radius, EdgeId? landing = null)
     {
         const double tol = 1e-6;
         var topology = source.Topology;
@@ -53,15 +56,14 @@ internal static partial class BrepImportedEdgeFinish
             throw new ArgumentException("The mitred foot needs a separate wall for each segment and at most one circular wall.");
         var height = strips.Max(s => s.Rise);
         var wallFaces = strips.Select(s => s.Face).ToHashSet();
-        foreach (var face in topology.Faces.Where(face => face.Id != floor && !wallFaces.Contains(face.Id)))
-        {
-            var support = Surface(source, face.Id);
-            var along = support.Cone?.Axis ?? support.Cylinder?.Axis;
-            var bounds = along is { } axis && axis.ToVector().Cross(up).Length < tol
-                ? BoundaryRange(face, up) : FaceRange(source, face, origin, up);
-            if (bounds.High > tol && bounds.Low < height + tol)
-                throw new ArgumentException($"The foot fillet overlaps the height span of face {face.Id.Value}.");
-        }
+        var otherFaces = topology.Faces.Where(face => face.Id != floor && !wallFaces.Contains(face.Id)).ToArray();
+        if (landing is null)
+            foreach (var face in otherFaces)
+            {
+                var heights = Heights(face);
+                if (heights.High > tol && heights.Low < height + tol)
+                    throw new ArgumentException($"The foot fillet overlaps the height span of face {face.Id.Value}.");
+            }
 
         var retiredVertices = strips.Select(strip => Start(strip.Floor)).ToHashSet();
         var incident = topology.Edges.Where(edge => !rim.Contains(edge.Id)).SelectMany(edge => new[] { (edge.StartVertexId, edge.Id), (edge.EndVertexId, edge.Id) }).ToLookup(item => item.Item1, item => item.Id);
@@ -97,8 +99,8 @@ internal static partial class BrepImportedEdgeFinish
             var strip = strips[i];
             var start = corners[i];
             var end = corners[(i + 1) % strips.Length];
-            var startHigher = strip.Rise > strips[(i + strips.Length - 1) % strips.Length].Rise + tol;
-            var endHigher = strip.Rise > strips[(i + 1) % strips.Length].Rise + tol;
+            var startHigher = start.UpperTrim.HasValue && strip.Rise > strips[(i + strips.Length - 1) % strips.Length].Rise + tol;
+            var endHigher = end.UpperTrim.HasValue && strip.Rise > strips[(i + 1) % strips.Length].Rise + tol;
             if (strip.Arc is null)
             {
                 var along = Direction3D.Create(strip.End - strip.Start).ToVector();
@@ -108,9 +110,28 @@ internal static partial class BrepImportedEdgeFinish
             }
             else stripBounds.Add(ArcBounds(strip, start, end));
             var floorRail = AddRail(strip, start.Floor, end.Floor, radiusOffset: strip.CentreOffset, heightOffset: 0d);
+            floorUses.Add(new(floorRail, false));
+            if (strip.StopsAtLanding)
+            {
+                // The terminating plane owns the exposed sections of the two
+                // side rounds and the extended edge where it meets the seat.
+                var uses = new List<Use>();
+                foreach (var use in topology.GetLoop(strip.Wall.LoopId).CoedgeIds.Select(topology.GetCoedge))
+                {
+                    if (use.Id == strip.Wall.Id)
+                    {
+                        uses.Add(new(end.LowerTrim, true));
+                        uses.Add(new(floorRail, true));
+                        uses.Add(new(start.LowerTrim, false));
+                    }
+                    else if (shortened.TryGetValue(use.EdgeId, out var replacement)) uses.Add(new(replacement, use.IsReversed));
+                    else uses.Add(new(use.EdgeId, use.IsReversed, use.Id));
+                }
+                patch.Loop(strip.Wall.LoopId, strip.Face, uses, storePcurves: false);
+                continue;
+            }
             var tangentRail = AddRail(strip, startHigher ? start.High : start.Low, endHigher ? end.High : end.Low,
                 radiusOffset: 0d, heightOffset: strip.Rise);
-            floorUses.Add(new(floorRail, false));
             var blendUses = new List<Use> { new(floorRail, true), new(start.LowerTrim, false) };
             if (startHigher) blendUses.Add(new(start.UpperTrim!.Value, false));
             blendUses.Add(new(tangentRail, false));
@@ -144,6 +165,7 @@ internal static partial class BrepImportedEdgeFinish
                 var from = patch.GetPoint(first) - centre;
                 var to = patch.GetPoint(last) - centre;
                 var sweep = double.Atan2(arc.Normal.ToVector().Dot(from.Cross(to)), from.Dot(to));
+                if (double.Abs(double.Abs(sweep) - double.Pi) < tol) sweep = double.Pi;
                 if (sweep <= tol || double.Abs(from.Length - (arc.Radius + radiusOffset)) > tol
                     || double.Abs(to.Length - from.Length) > tol)
                     throw new ArgumentException("The foot radius consumes a circular strip.");
@@ -160,9 +182,12 @@ internal static partial class BrepImportedEdgeFinish
             if (!stripBounds[i].X.Clears(stripBounds[j].X, tol) && !stripBounds[i].Y.Clears(stripBounds[j].Y, tol))
                 throw new ArgumentException("The foot radius cannot clear two non-neighboring strips.");
         }
+        if (landing.HasValue) QualifyClippedSeat();
         patch.Loop(floorLoop, floor, floorUses, storePcurves: false);
         var result = patch.Build(rim.Concat(shortened.Keys));
-        QualifySeat(result);
+        if (landing is null) QualifyCircularSeat(result);
+        if (!TopologyGraphValidator.Validate(result.Topology).IsSuccess)
+            throw new ArgumentException("The mitred foot did not produce valid shared boundaries.");
         return result;
 
         Range Bounds(FootCorner corner, Vector3D direction)
@@ -181,14 +206,15 @@ internal static partial class BrepImportedEdgeFinish
                 var radial = point - arc.Center;
                 return reference + double.Ieee754Remainder(double.Atan2(radial.Dot(y), radial.Dot(x.ToVector())) - reference, double.Tau);
             }
-            var originalEnd = Angle(strip.End, 0d);
+            var authoredTrim = source.Bindings.GetEdgeBinding(strip.Floor.EdgeId).TrimInterval!.Value;
+            var originalEnd = authoredTrim.End - authoredTrim.Start;
             var (s0, s1) = (Angle(start.First.Start, 0d), Angle(start.First.End, 0d));
             var (e0, e1) = (Angle(end.First.Start, originalEnd), Angle(end.First.End, originalEnd));
             // At either end the angle varies monotonically: its cosine relative to the upright
             // plane normal is the ratio (plane offset + inset) / (base radius + inset).
             var lower = double.Min(s0, s1);
             var upper = double.Max(e0, e1);
-            if (double.Max(s0, s1) + tol >= double.Min(e0, e1) || upper - lower >= double.Pi)
+            if (double.Max(s0, s1) + tol >= double.Min(e0, e1) || upper - lower > double.Pi + tol)
                 throw new ArgumentException("The foot radius cannot clear both ends of the curved strip.");
             var inner = CurveGeometry.FromCircle(new(arc.Center, arc.Normal, arc.Radius, x));
             var outer = CurveGeometry.FromCircle(new(arc.Center, arc.Normal, arc.Radius + radius, x));
@@ -215,6 +241,11 @@ internal static partial class BrepImportedEdgeFinish
                 var normalXY = Direction3D.Create(lateral).ToVector();
                 if (normalXY.Dot(Direction3D.Create(up.Cross(last - first)).ToVector()) < 1d - tol)
                     throw new ArgumentException("A foot strip must open into the seat around the wall.");
+                if (use.EdgeId == landing)
+                {
+                    if (!(vertical > tol)) throw new ArgumentException("A clipped foot landing needs an inclined termination plane.");
+                    return new(use, wall, face, first, last, normalXY, 0d, -vertical / lateral.Length, 0d, null, surface, StopsAtLanding: true);
+                }
                 var rise = radius * (1d - vertical);
                 var offset = rise / lateral.Length;
                 var support = new CylinderSurface(first + up * radius + normalXY * offset, Direction3D.Create(last - first), radius, upAxis);
@@ -246,10 +277,18 @@ internal static partial class BrepImportedEdgeFinish
             return new(ranges.Min(range => range.Low), ranges.Max(range => range.High));
         }
 
-        void QualifySeat(BrepBody finished)
+        Range Heights(Face face)
         {
-            var outside = topology.GetFace(floor).LoopIds.Where(loop => loop != floorLoop).ToArray();
-            if (outside is not [var outer]) throw new ArgumentException("The mitred foot needs an unpierced annular seat.");
+            var support = Surface(source, face.Id);
+            var along = support.Cone?.Axis ?? support.Cylinder?.Axis;
+            return along is { } axis && axis.ToVector().Cross(up).Length < tol
+                ? BoundaryRange(face, up) : FaceRange(source, face, origin, up);
+        }
+
+        void QualifyCircularSeat(BrepBody finished)
+        {
+            if (topology.GetFace(floor).LoopIds.Where(loop => loop != floorLoop).ToArray() is not [var outer])
+                throw new ArgumentException("The mitred foot needs an unpierced annular seat.");
             var seatEdges = topology.GetLoop(outer).CoedgeIds.Select(topology.GetCoedge).Select(use => Curve(source, use.EdgeId).Circle3).ToArray();
             if (seatEdges.FirstOrDefault() is not { } seat || seatEdges.Any(arc => arc is null || (arc.Value.Center - seat.Center).Length > tol
                     || double.Abs(arc.Value.Radius - seat.Radius) > tol))
@@ -261,8 +300,40 @@ internal static partial class BrepImportedEdgeFinish
                 if (double.Hypot(double.Max(double.Abs(x.Low), double.Abs(x.High)), double.Max(double.Abs(y.Low), double.Abs(y.High))) >= seat.Radius - tol)
                     throw new ArgumentException("The mitred foot cannot clear the outside seat boundary.");
             }
-            if (!TopologyGraphValidator.Validate(finished.Topology).IsSuccess)
-                throw new ArgumentException("The mitred foot did not produce valid shared boundaries.");
+        }
+
+        void QualifyClippedSeat()
+        {
+            if (!AnalyticPlanarFaceDomain.TryContainsInPlanarFace(source, floor, corners[0].First.Start,
+                    ToleranceContext.Default, floorLoop, out var inside) || !inside)
+                throw new ArgumentException("The mitred foot must remain within the exposed seat.");
+            foreach (var loop in topology.GetFace(floor).LoopIds.Where(loop => loop != floorLoop))
+            foreach (var coedge in topology.GetLoop(loop).CoedgeIds)
+            {
+                var edge = topology.GetCoedge(coedge).EdgeId;
+                if (!Clears(CurveRange(source, edge, origin, xAxis), CurveRange(source, edge, origin, yAxis))
+                    && !(Curve(source, edge).Circle3 is { } circle && InsideCircle(circle)))
+                    throw new ArgumentException("The mitred foot cannot clear another seat boundary.");
+            }
+            foreach (var face in otherFaces)
+            {
+                var support = Surface(source, face.Id);
+                var heights = Heights(face);
+                if (heights.High <= tol || heights.Low >= height + tol
+                    || Clears(FaceRange(source, face, origin, xAxis), FaceRange(source, face, origin, yAxis))) continue;
+                throw new ArgumentException($"The foot fillet may reach face {face.Id.Value} ({support.Kind}).");
+            }
+
+            bool Clears(Range x, Range y) => stripBounds.All(bounds => bounds.X.Clears(x, tol) || bounds.Y.Clears(y, tol));
+
+            bool InsideCircle(Circle3Curve circle)
+            {
+                var cx = (circle.Center - origin).Dot(xAxis);
+                var cy = (circle.Center - origin).Dot(yAxis);
+                return stripBounds.All(bounds => double.Hypot(
+                    double.Max(double.Abs(bounds.X.Low - cx), double.Abs(bounds.X.High - cx)),
+                    double.Max(double.Abs(bounds.Y.Low - cy), double.Abs(bounds.Y.High - cy))) < circle.Radius - tol);
+            }
         }
 
         static Range Join(Range a, Range b) => new(double.Min(a.Low, b.Low), double.Max(a.High, b.High));
@@ -282,6 +353,13 @@ internal static partial class BrepImportedEdgeFinish
         double Parameter(FootStrip strip) => double.Acos(double.Clamp(1d - strip.Rise / radius, -1d, 1d));
         var aEnd = Parameter(a);
         var bEnd = Parameter(b);
+        if (a.StopsAtLanding || b.StopsAtLanding)
+        {
+            var (stop, round, dStop, dRound) = a.StopsAtLanding ? (a, b, da, db) : (b, a, db, da);
+            var trim = Conic(centre + dStop * (stop.Slope * radius) + dRound * round.CentreOffset,
+                -(up + dStop * stop.Slope) * radius, -dRound * radius, 0d, Parameter(round));
+            return (trim, null);
+        }
         var lower = Conic(centre + da * a.CentreOffset + db * b.CentreOffset, -up * radius, -(da + db) * radius, 0d, double.Min(aEnd, bEnd));
         if (double.Abs(a.Rise - b.Rise) <= tol) return (lower, null);
         var (early, late, dEarly, dLate) = aEnd < bEnd ? (a, b, da, db) : (b, a, db, da);
@@ -297,10 +375,15 @@ internal static partial class BrepImportedEdgeFinish
         var (s, c) = double.SinCos(angle);
         var major = cosine * c + sine * s;
         var minor = sine * c - cosine * s;
-        var curve = new Ellipse3Curve(centre, Direction3D.Create(major.Cross(minor)), major.Length, double.Min(major.Length, minor.Length), Direction3D.Create(major));
+        var normal = Direction3D.Create(major.Cross(minor));
+        var reference = Direction3D.Create(major);
+        var radius = major.Length;
+        var curve = double.Abs(radius - minor.Length) < 1e-10
+            ? CurveGeometry.FromCircle(new(centre, normal, radius, reference))
+            : CurveGeometry.FromEllipse(new(centre, normal, radius, double.Min(radius, minor.Length), reference));
         var start = from - angle;
         if (start < 0d) start += double.Tau;
-        return new(CurveGeometry.FromEllipse(curve), new(start, start + to - from));
+        return new(curve, new(start, start + to - from));
     }
 
     private static FootTrim FootArcTrim(FootStrip round, FootStrip straight, Point3D corner, Vector3D up, double radius, double tol)
@@ -313,6 +396,8 @@ internal static partial class BrepImportedEdgeFinish
         var major = arc.Radius + radius;
         var difference = major - baseOffset;
         var lower = major + baseOffset - 2d * radius;
+        if (double.Abs(difference) <= tol && double.Abs((corner - arc.Center).Dot(along)) <= tol)
+            return Conic(corner + (up + across) * radius, -up * radius, -across * radius, 0d, double.Pi / 2d);
         if (double.Min(difference, lower) <= tol)
             throw new ArgumentException("The circular foot mitre reaches a tangent branch.");
         var root = double.CopySign(double.Sqrt(difference), (corner - arc.Center).Dot(along));

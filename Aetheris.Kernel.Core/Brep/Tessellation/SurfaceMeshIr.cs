@@ -2337,7 +2337,8 @@ public static class SurfaceMeshIrValidator
         foreach (var cell in patch.Cells)
         {
             if (cell.VertexIds.Count < 3 || cell.VertexIds.Any(id => !vertices.Contains(id))) { failure = "A cell references an invalid or insufficient vertex set."; return false; }
-            if (cell.VertexIds.Distinct().Count() != cell.VertexIds.Count) { failure = "A cell repeats a vertex."; return false; }
+            if (cell.VertexIds.Distinct().Count() != cell.VertexIds.Count)
+            { failure = $"A cell on face {patch.FaceId.Value} repeats a vertex ({string.Join(", ", cell.VertexIds)})."; return false; }
             var points = cell.VertexIds.Select(id => vertexById[id].Position).ToArray();
             if (PolygonAreaMagnitude(points) <= 1e-14d) { failure = $"A cell on face {patch.FaceId.Value} has zero area."; return false; }
         }

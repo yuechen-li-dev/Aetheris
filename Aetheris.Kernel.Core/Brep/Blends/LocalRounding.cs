@@ -162,7 +162,7 @@ internal static class LocalRounding
         public Point3D Centre { get; set; }
     }
 
-    private enum VertexKind { Untouched, Corner, End, Junction, Mitre, Wall }
+    private enum VertexKind { Untouched, Corner, End, Junction, Mitre, Wall, Split }
 
     /// <summary>What becomes of a vertex: kept; a piece of the ball where three rounded edges meet; the end of a
     /// rounded edge's strip on the face across it (the two other edges kept); or two rounded edges whose strips
@@ -177,7 +177,7 @@ internal static class LocalRounding
         public FaceId[] Faces { get; init; } = [];
         public EdgeId[] Rounded { get; init; } = [];
         public double Side { get; init; }
-        // Mitre: where the kept edge leaves the strips (one ball radius off the common face).
+        // Mitre or tangent junction: where the kept edge leaves the strips.
         public Point3D Touch { get; init; }
         public double Radius { get; init; }
         // Wall: the strip's floor contact where the wall cuts it off (Touch is its wall contact), and the exact
@@ -363,6 +363,21 @@ internal static class LocalRounding
             var r = sharp[rounded[0]].Radius;
             if (rounded.Any(e => double.Abs(sharp[e].Radius - r) > tol))
                 return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins rounded edges of different radii ({string.Join(", ", rounded.Select(e => $"{e.Value}: {sharp[e].Radius:G6} mm"))}); rounds of different radii meeting at a corner are not built yet");
+            if (pass == Pass.Selected && rounded.Length == 2 && others.Length == 0 && faces.Length == 2 && sides.Length == 1
+                && rounded.All(e => !shapes[e].Arc) && faces.All(f => supports[f].Kind == SurfaceGeometryKind.Plane))
+            {
+                // Coplanar wall merging can leave a degree-two split on a straight edge. The two strips share one section there.
+                var p = points[vertex.Id];
+                Vector3D Away(Shape shape) => Unit((shape.Start - p).Length <= tol ? shape.End - p : shape.Start - p);
+                if (Away(shapes[rounded[0]]).Dot(Away(shapes[rounded[1]])) < -1 + 1e-10)
+                {
+                    var a = supports[faces[0]].Outward(p);
+                    var b = supports[faces[1]].Outward(p);
+                    var centre = p - (a + b) * (side * r / (1 + a.Dot(b)));
+                    plans.Add(vertex.Id, new Plan { Kind = VertexKind.Split, Centre = centre, Faces = faces });
+                    continue;
+                }
+            }
             if (rounded.Length == 3 && others.Length == 0 && faces.Length == 3)
             {
                 if (sides.Length > 1)
@@ -399,7 +414,8 @@ internal static class LocalRounding
                 var centre = Junction(supports[g], supports[fa], points[vertex.Id], d, side * r, tol);
                 if (centre is null || double.Abs(supports[fb].Inside(centre.Value) - side * r) > tol * 1e2)
                     return TooLarge(r, $"the ball does not fit where the strips meet at vertex {vertex.Id.Value}");
-                plans.Add(vertex.Id, new Plan { Kind = VertexKind.Junction, Centre = centre.Value, Faces = [g, fa, fb], Rounded = rounded, Side = side, Radius = r });
+                var touch = points[vertex.Id] + d * (centre.Value - points[vertex.Id]).Dot(d);
+                plans.Add(vertex.Id, new Plan { Kind = VertexKind.Junction, Centre = centre.Value, Touch = touch, Faces = [g, fa, fb], Rounded = rounded, Side = side, Radius = r });
                 continue;
             }
             if (rounded.Length == 2 && others.Length == 1 && faces.Length == 3 && kept[others[0]].Side != 0 && pass == Pass.Selected
@@ -446,7 +462,8 @@ internal static class LocalRounding
                 return Refuse(MixedCode, rounded.Length == 2 && pass == Pass.ConcaveOnly
                     ? $"rounding every edge does not support corners where two concave edges and a convex one meet: vertex {vertex.Id.Value} joins edges {joins} (filling the concave edges leaves the convex one between two fills, which does not round to a torus)"
                     : $"{(pass == Pass.Selected ? "rounding the selected edges" : "rounding every edge")} does not support corners where convex and concave edges meet yet: vertex {vertex.Id.Value} joins edges {joins}");
-            return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}; rounding needs three edges at a corner, or two strips meeting where faces join tangentially");
+            var position = points[vertex.Id];
+            return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} at ({position.X:G8}, {position.Y:G8}, {position.Z:G8}) joins edges {joins}; rounding needs three edges at a corner, or two strips meeting where faces join tangentially");
         }
 
         // Closed circles: the ball centre at the seam's meridian (or the circle's own start).
@@ -551,16 +568,50 @@ internal static class LocalRounding
         }
         VertexId StartOfEdge(EdgeId e) => builder.Model.GetEdge(e).StartVertexId;
 
+        // A concave circular wall with radius equal to the ball radius has
+        // a stationary centre. Its floor contacts coincide, while the wall
+        // contact is a finite arc. Only that floor-side rail disappears.
+        var sphericalStrips = new Dictionary<EdgeId, FaceId>();
+        var poleParent = new Dictionary<(VertexId Vertex, FaceId Floor), (VertexId Vertex, FaceId Floor)>();
+        (VertexId Vertex, FaceId Floor) Pole((VertexId Vertex, FaceId Floor) key)
+        {
+            while (poleParent.TryGetValue(key, out var parent)) key = parent;
+            return key;
+        }
+        var sphericalJunctions = new HashSet<VertexId>();
+        foreach (var s in sharp.Values)
+        {
+            if (!s.Shape.Arc || s.Closed || s.Side >= 0 || s.Shape.Sweep >= double.Pi) continue;
+            var floor = s.A.Kind == SurfaceGeometryKind.Plane ? s.A : s.B;
+            var wall = floor == s.A ? s.B : s.A;
+            if (floor.Kind != SurfaceGeometryKind.Plane || wall.Surface.Cylinder is not { } cylinder
+                || double.Abs(cylinder.Radius - s.Radius) > tol * 1e-3) continue;
+            var first = plans[s.Edge.StartVertexId];
+            var last = plans[s.Edge.EndVertexId];
+            if (first.Kind != VertexKind.Junction || last.Kind != VertexKind.Junction
+                || first.Faces[0] != floor.Face || last.Faces[0] != floor.Face
+                || (first.Centre - last.Centre).Length > tol * 1e-3
+                || (first.Centre - Axial(first.Centre, s.Shape)).Length > tol * 1e-3) continue;
+            sphericalStrips.Add(s.Edge.Id, floor.Face);
+            sphericalJunctions.Add(s.Edge.StartVertexId);
+            sphericalJunctions.Add(s.Edge.EndVertexId);
+            var start = Pole((s.Edge.StartVertexId, floor.Face));
+            var end = Pole((s.Edge.EndVertexId, floor.Face));
+            if (start != end) poleParent.Add(end, start);
+        }
+
         // Vertices: kept ones once; where the ball touches each face at a corner, an end or a junction (both tangent
         // faces at one point); for closed circles, where the ball at the meridian touches each side.
         var keep = new Dictionary<VertexId, VertexId>();
         VertexId Kept(VertexId v) => keep.TryGetValue(v, out var k) ? k : keep[v] = NewVertex(points[v]);
         var contact = new Dictionary<(VertexId Vertex, FaceId Face), VertexId>();
+        var poles = new Dictionary<(VertexId Vertex, FaceId Face), VertexId>();
         foreach (var (vertex, plan) in plans.OrderBy(p => p.Key.Value))
         {
             switch (plan.Kind)
             {
                 case VertexKind.Corner:
+                case VertexKind.Split:
                     foreach (var face in plan.Faces) contact.Add((vertex, face), NewVertex(supports[face].Foot(plan.Centre)));
                     break;
                 case VertexKind.End:
@@ -576,8 +627,14 @@ internal static class LocalRounding
                     contact.Add((vertex, plan.Faces[1]), touches); contact.Add((vertex, plan.Faces[2]), touches);
                     break;
                 case VertexKind.Junction:
-                    contact.Add((vertex, plan.Faces[0]), NewVertex(supports[plan.Faces[0]].Foot(plan.Centre)));
-                    var touch = NewVertex(supports[plan.Faces[1]].Foot(plan.Centre));
+                    var floor = plan.Faces[0];
+                    var isSpherical = sphericalJunctions.Contains(vertex);
+                    var key = Pole((vertex, floor));
+                    var floorContact = isSpherical && poles.TryGetValue(key, out var sharedPole)
+                        ? sharedPole : NewVertex(supports[floor].Foot(plans[key.Vertex].Centre));
+                    if (isSpherical) poles.TryAdd(key, floorContact);
+                    contact.Add((vertex, floor), floorContact);
+                    var touch = NewVertex(isSpherical ? plan.Touch : supports[plan.Faces[1]].Foot(plan.Centre));
                     contact.Add((vertex, plan.Faces[1]), touch); contact.Add((vertex, plan.Faces[2]), touch);
                     break;
             }
@@ -617,8 +674,10 @@ internal static class LocalRounding
 
             var (start, end) = (s.Edge.StartVertexId, s.Edge.EndVertexId);
             var (c0, c1) = (plans[start].Centre, plans[end].Centre);
+            var spherical = sphericalStrips.TryGetValue(s.Edge.Id, out var collapsedFloor);
             foreach (var face in new[] { s.A, s.B })
             {
+                if (spherical && face.Face == collapsedFloor) continue;
                 var (v0, v1) = (contact[(start, face.Face)], contact[(end, face.Face)]);
                 var path = Trimmed(shape, positions[v0], positions[v1], tol);
                 if (path is null) return TooLarge(s.Radius, $"the rounding uses up edge {s.Edge.Id.Value} on face {face.Face.Value}");
@@ -626,7 +685,7 @@ internal static class LocalRounding
             }
             foreach (var (vertex, centre) in new[] { (start, c0), (end, c1) })
             {
-                var joined = plans[vertex].Kind is VertexKind.Junction or VertexKind.Mitre;
+                var joined = plans[vertex].Kind is VertexKind.Junction or VertexKind.Mitre or VertexKind.Split;
                 if (joined && shared.TryGetValue(vertex, out var existing)) { section.Add((s.Edge.Id, vertex), existing); continue; }
                 var (a, b) = (contact[(vertex, s.A.Face)], contact[(vertex, s.B.Face)]);
                 if (plans[vertex].Cut is { } exact)
@@ -639,7 +698,8 @@ internal static class LocalRounding
                 }
                 var cut = NewEdge(a, b, plans[vertex].Kind == VertexKind.Mitre
                     ? new Shape(positions[a], positions[b], null, Vector3D.Zero, 0, centre)
-                    : Cross(positions[a], positions[b], centre, shape.Tangent(shape.Arc ? Project(centre, shape) : centre)));
+                    : Cross(positions[a], positions[b], centre,
+                        shape.Tangent(spherical ? points[vertex] : shape.Arc ? Project(centre, shape) : centre)));
                 section.Add((s.Edge.Id, vertex), cut);
                 if (joined) shared.Add(vertex, cut);
             }
@@ -648,6 +708,12 @@ internal static class LocalRounding
                 if ((c1 - c0).Dot(shape.End - shape.Start) <= tol || Unit(c1 - c0).Cross(Unit(shape.End - shape.Start)).Length > 1e-7)
                     return TooLarge(s.Radius, $"the ball's path along edge {s.Edge.Id.Value} folds back");
                 strips.Add((s, SurfaceGeometry.FromCylinder(new CylinderSurface(c0, Direction3D.Create(c1 - c0), s.Radius, Direction3D.Create(positions[contact[(start, s.A.Face)]] - c0)))));
+            }
+            else if (spherical)
+            {
+                var axis = shape.Tangent(shape.At(0.5d));
+                strips.Add((s, SurfaceGeometry.FromSphere(new SphereSurface(
+                    c0, Direction3D.Create(axis), s.Radius, Direction3D.Create(shape.Normal)))));
             }
             else
             {
@@ -672,7 +738,7 @@ internal static class LocalRounding
             var original = topology.GetEdge(edge); var shape = shapes[edge];
             var (v0, v1) = (EndOf(edge, original.StartVertexId), original.StartVertexId == original.EndVertexId ? EndOf(edge, original.StartVertexId) : EndOf(edge, original.EndVertexId));
             var path = original.StartVertexId == original.EndVertexId ? shape with { Start = positions[v0], End = positions[v0] } : Trimmed(shape, positions[v0], positions[v1], tol);
-            if (path is null) return TooLarge(radius, $"the rounding uses up edge {edge.Value}");
+            if (path is null) return TooLarge(radius, $"the rounding uses up edge {edge.Value} from {shape.Start} to {shape.End}");
             keptEdges.Add(edge, NewEdge(v0, v1, path));
         }
 
@@ -697,18 +763,27 @@ internal static class LocalRounding
         var stripLoops = new List<(Sharp Sharp, SurfaceGeometry Surface, List<(EdgeId, bool)> Loop)>();
         foreach (var (s, surface) in strips)
         {
-            var a = along[(s.Edge.Id, s.A.Face)]; var b = along[(s.Edge.Id, s.B.Face)];
+            var a = along.GetValueOrDefault((s.Edge.Id, s.A.Face));
+            var b = along.GetValueOrDefault((s.Edge.Id, s.B.Face));
             var first = section[(s.Edge.Id, s.Edge.StartVertexId)];
             var last = s.Closed ? first : section[(s.Edge.Id, s.Edge.EndVertexId)];
-            var firstReversed = StartOfEdge(first) != StartOfEdge(a);
-            var lastReversed = s.Closed ? !firstReversed : StartOfEdge(last) != builder.Model.GetEdge(b).EndVertexId;
+            var firstContact = a == default ? contact[(s.Edge.StartVertexId, s.A.Face)] : StartOfEdge(a);
+            var firstReversed = StartOfEdge(first) != firstContact;
+            var lastReversed = s.Closed ? !firstReversed : StartOfEdge(last) !=
+                (b == default ? contact[(s.Edge.EndVertexId, s.B.Face)] : builder.Model.GetEdge(b).EndVertexId);
             stripUse[first] = firstReversed; if (!s.Closed) stripUse[last] = lastReversed;
-            stripLoops.Add((s, surface, [(a, true), (first, firstReversed), (b, false), (last, lastReversed)]));
+            var loop = new List<(EdgeId, bool)>();
+            if (a != default) loop.Add((a, true));
+            loop.Add((first, firstReversed));
+            if (b != default) loop.Add((b, false));
+            loop.Add((last, lastReversed));
+            stripLoops.Add((s, surface, loop));
         }
 
         // Each loop's uses in walking order, from the new edges' shared vertices.
         List<(EdgeId Edge, bool Reversed)>? Chain(List<(EdgeId Edge, bool Reversed)> uses)
         {
+            if (uses.Count == 0) return null;
             VertexId From((EdgeId Edge, bool Reversed) u) { var e = builder.Model.GetEdge(u.Edge); return u.Reversed ? e.EndVertexId : e.StartVertexId; }
             VertexId To((EdgeId Edge, bool Reversed) u) { var e = builder.Model.GetEdge(u.Edge); return u.Reversed ? e.StartVertexId : e.EndVertexId; }
             var rest = uses.ToList(); var ordered = new List<(EdgeId, bool)> { rest[0] }; rest.RemoveAt(0);
@@ -738,7 +813,8 @@ internal static class LocalRounding
             var loops = new List<List<(EdgeId Edge, bool Reversed)>>();
             foreach (var loop in oriented[face.Id])
             {
-                var mapped = loop.Select(u => (seam.TryGetValue(u.Edge, out var rebuilt) ? rebuilt : keptEdges.TryGetValue(u.Edge, out var k) ? k : along[(u.Edge, face.Id)], u.Reversed)).ToList();
+                var mapped = loop.Where(u => !sphericalStrips.TryGetValue(u.Edge, out var floor) || floor != face.Id)
+                    .Select(u => (seam.TryGetValue(u.Edge, out var rebuilt) ? rebuilt : keptEdges.TryGetValue(u.Edge, out var k) ? k : along[(u.Edge, face.Id)], u.Reversed)).ToList();
                 var touching = ends.Where(x => topology.Edges.Any(e => (e.StartVertexId == x.Vertex || e.EndVertexId == x.Vertex) && loop.Any(u => u.Edge == e.Id))).ToList();
                 mapped.AddRange(touching.Select(x => (x.Edge, !stripUse[x.Edge])));
                 var chained = Chain(mapped);
@@ -937,6 +1013,16 @@ internal static class LocalRounding
     private static Point3D? Junction(Support common, Support tangent, Point3D vertex, Vector3D along, double target, double tol)
     {
         Point3D Ball(double s) { var q = vertex + along * s; return q - tangent.Outward(q) * target; }
+        // A plane against a planar or cylindrical generator gives a linear offset equation.
+        // Solve it directly so a split in a straight contact rail stays collinear.
+        if (common.Kind == SurfaceGeometryKind.Plane && (tangent.Kind == SurfaceGeometryKind.Plane
+            || tangent.Surface.Cylinder is { } cylinder && cylinder.Axis.ToVector().Cross(along).Length < 1e-12))
+        {
+            var first = Ball(0);
+            var slope = -common.Outward(vertex).Dot(along);
+            if (double.Abs(slope) > 1e-12)
+                return first + along * ((target - common.Inside(first)) / slope);
+        }
         var t = 0d;
         for (var i = 0; i < 60; i++)
         {

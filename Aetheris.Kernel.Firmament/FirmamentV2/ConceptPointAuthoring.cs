@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Kernel.Firmament.Materializer;
 using System.Globalization;
 
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
@@ -104,8 +105,14 @@ internal static partial class ConceptPointAuthoring
                     foreach (var f in fields.Values) Add(f.Name.Text, Point(f.Value, empty), f.Span);
                     if (fields.Count == 0) Error("point-limit", "A Points collection requires at least one member; an empty typed Set can represent no instances.", collection.Span);
                 }
+                else if (recipes.All(item => item.Type.Name.Text == "Along"))
+                {
+                    if (dimension != 2 || fields.Count != 0)
+                        Error("along-syntax-invalid", "Along requires Points<Point2> with only Along blocks.", collection.Span);
+                    else foreach (var along in recipes) AddAlong(along);
+                }
                 else if (recipes.Length != 1 || recipe?.Type.Name.Text is not ("Series" or "Linear") || recipe.Body is null)
-                    Error("recipe-invalid", $"'{identity}' admits one Linear or Series recipe, or explicit keyed points.", collection.Span);
+                    Error("recipe-invalid", $"'{identity}' admits one Linear or Series recipe, Along blocks, or explicit keyed points.", collection.Span);
                 else
                 {
                     if (!PlainHeader(recipe, named: false) || recipe.Type.Arguments.Count != 0)
@@ -162,9 +169,62 @@ internal static partial class ConceptPointAuthoring
                 if (points.Count == 0 && !diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal)))
                     Error("point-limit", "A point recipe requires at least one keyed member; use an empty typed Set for no instances.", collection.Span);
                 collections.Add(new("concept:" + identity, identity, element, points, source.Substring(collection.Span.Start, collection.Span.Length), identity)
-                { SourceSpan = scalars?.OriginalPointSpan(collection.Span, input), RecipeKind = recipe?.Type.Name.Text ?? "Explicit" });
+                { SourceSpan = scalars?.OriginalPointSpan(collection.Span, input), RecipeKind = recipes.Length > 0 && recipes.All(item => item.Type.Name.Text == "Along")
+                    ? "Along" : recipe?.Type.Name.Text ?? "Explicit" });
                 generated.Add($"Static {SetName(identity)}: Set<{element}> {{\n" + string.Join("\n", points.Select(p => $"{p.Key} => {element}({string.Join(",", p.Coordinates.Select(v => Literal(v, "mm")))})")) + "\n}");
                 changes.Add((collection.Span, ""));
+
+                void AddAlong(DeclarationSyntax along)
+                {
+                    var guideFields = Fields(along);
+                    if (!PlainHeader(along, named: false) || along.Type.Arguments.Count != 0 || guideFields.Count != 1
+                        || !guideFields.TryGetValue("guide", out var field) || field.Value is not ReferenceSyntax reference
+                        || along.Body?.Statements.OfType<DeclarationSyntax>().ToArray() is not [{ Type.Name.Text: "Stations", Body: not null } stations]
+                        || !PlainHeader(stations, named: false) || stations.Type.Arguments.Count != 0
+                        || stations.Body.Statements.Any(statement => statement is not FieldSyntax))
+                    {
+                        Error("along-syntax-invalid", "Along takes one local guide and a Stations block of keyed distances.", along.Span);
+                        return;
+                    }
+                    var reported = new List<string>();
+                    var curve = ProfileAuthoringParser.BindStationGuide(owner, reference.Name.Text, expression => Bound(expression, empty), reported);
+                    if (curve is null || reported.Count > 0)
+                    {
+                        var detail = reported.Count == 0 ? "" : " " + string.Join(", ", reported);
+                        Error("along-guide-invalid", "The guide must name a Line2 or Arc2 with local Point2 supports in this Concept Struct." + detail, reference.Span);
+                        return;
+                    }
+                    var length = curve switch
+                    {
+                        LineArcLineSegment2D line => double.Hypot(line.End.X - line.Start.X, line.End.Y - line.Start.Y),
+                        LineArcCircularArc2D arc => arc.Radius * double.Abs(arc.SweepAngleRadians),
+                        _ => double.NaN
+                    };
+                    if (!(length > 1e-9) || !double.IsFinite(length))
+                    {
+                        Error("along-guide-invalid", "The guide needs a finite positive length.", reference.Span);
+                        return;
+                    }
+                    var entries = Fields(stations, false);
+                    if (entries.Count == 0) Error("point-limit", "An Along block requires at least one station.", stations.Span);
+                    foreach (var entry in entries.Values)
+                    {
+                        if (!Number(entry.Value, "mm", empty, out var distance)) continue;
+                        if (distance < -1e-8 || distance > length + 1e-8)
+                        {
+                            Error("along-station-outside-guide", $"'{entry.Name.Text}' must lie between the guide's start and end.", entry.Value.Span);
+                            continue;
+                        }
+                        var t = double.Clamp(distance / length, 0, 1);
+                        var position = curve switch
+                        {
+                            LineArcLineSegment2D line => new[] { line.Start.X + t * (line.End.X - line.Start.X), line.Start.Y + t * (line.End.Y - line.Start.Y) },
+                            LineArcCircularArc2D arc => ArcPoint(arc, t),
+                            _ => throw new InvalidOperationException("Unknown station guide.")
+                        };
+                        Add(entry.Name.Text, position, entry.Span);
+                    }
+                }
             }
             var retained = owner.Body.Statements.Where(s => !pointDeclarations.Any(d => ReferenceEquals(d, s))).ToArray();
             if (retained.Length == 0) { changes.RemoveAll(c => Contains(owner.Span, c.Span)); changes.Add((owner.Span, string.Join("\n", generated))); }
@@ -204,6 +264,12 @@ internal static partial class ConceptPointAuthoring
                 Error("recipe-invalid", "Point recipes require named fields or their documented child recipe.", s.Span);
             return result;
         }
+    }
+
+    private static double[] ArcPoint(LineArcCircularArc2D arc, double t)
+    {
+        var (sin, cos) = double.SinCos(arc.StartAngleRadians + t * arc.SweepAngleRadians);
+        return [arc.Center.X + arc.Radius * cos, arc.Center.Y + arc.Radius * sin];
     }
     private static bool PlainHeader(DeclarationSyntax declaration, bool named) =>
         (named ? declaration.Name is not null : declaration.Name is null) && !declaration.Occurrence

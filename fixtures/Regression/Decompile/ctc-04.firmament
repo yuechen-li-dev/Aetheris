@@ -1,0 +1,298 @@
+// Machined plate with channeled rails, drilled wedges, side pockets, and blended roots.
+Model Ctc04MachinedPlate {
+    units: mm
+
+    Static flangeWideHalf: Length = 250mm
+    Static flangeNarrowHalf: Length = 175mm
+    Static flangeTaperStart: Length = 400mm
+    Static flangeTaperEnd: Length = 530mm
+    Static flangeLength: Length = 780mm
+    // Sharp nominal support lines in the NIST frame.
+    Polygon2 Outline {
+        points: [
+            [-1 * flangeWideHalf, 0mm], [flangeWideHalf, 0mm],
+            [flangeWideHalf, flangeTaperStart], [flangeNarrowHalf, flangeTaperEnd],
+            [flangeNarrowHalf, flangeLength], [-1 * flangeNarrowHalf, flangeLength],
+            [-1 * flangeNarrowHalf, flangeTaperEnd], [-1 * flangeWideHalf, flangeTaperStart]
+        ]
+    }
+    Profile Flange { Loop Outer { Outline |> TraceLoop |> Round(25mm) } }
+    Profile Platform { Loop Outer { Outline |> TraceLoop |> Inset(55mm) |> Round(13mm) } }
+    Static railPitch: Length = 200mm
+    Static railStation: Length = 380mm
+    Static railLength: Length = 150mm
+    Static railWidth: Length = 80mm
+    Static railBottom: Length = -90mm
+    Static railStartY: Length = railStation - railLength / 2
+    Static railEndY: Length = railStation + railLength / 2
+    Static channelRadius: Length = 12.5mm
+    Static channelDepth: Length = 37.5mm
+    Static drillDiameter: Length = 10mm
+    Template<station: Length, length: Length> Profile RailBlank {
+        RoundedRect2 Outline { center: [0mm, station]; size: [railWidth, length]; radius: 4mm }
+        Loop Outer { Outline |> TraceLoop }
+    }
+    Profile RailFootprint = RailBlank<station: railStation, length: railLength>
+    Profile SecondRailFootprint = RailFootprint with { station: railStation + railPitch }
+    Concept Struct RailLayout on XY {
+        Point2 RailStart { position: [0mm, railStartY] }
+        Point2 RailEnd { position: [0mm, railEndY] }
+        Point2 SecondRailStart { position: [0mm, railStartY + railPitch] }
+        Point2 SecondRailEnd { position: [0mm, railEndY + railPitch] }
+        Line2 Centerline { from: RailStart; to: RailEnd }
+        Line2 SecondCenterline { from: SecondRailStart; to: SecondRailEnd }
+    }
+
+    Static boltInset: Length = 20mm
+    Static boltPitch: Length = 75mm
+    Static wideBoltX: Length = flangeWideHalf - boltInset
+    Static narrowBoltX: Length = flangeNarrowHalf - boltInset
+    Static rearBoltY: Length = flangeLength - boltInset
+    Static railDrillX: Length = (railWidth / 2 + channelRadius) / 2
+    Static taperSpan: Length = Sqrt(38 * 38 + 65 * 65) * 1mm
+    Concept Struct DrillLayout {
+        Point2 FrontStart { position: [0mm, boltInset] }
+        Point2 FrontEnd { position: [wideBoltX, boltInset] }
+        Line2 FrontGuide { from: FrontStart; to: FrontEnd }
+        Point2 WideStart { position: [wideBoltX, 0mm] }
+        Point2 WideEnd { position: [wideBoltX, flangeTaperStart] }
+        Line2 WideGuide { from: WideStart; to: WideEnd }
+        Point2 TaperStart { position: [wideBoltX - 23mm, flangeTaperStart + 35mm] }
+        Point2 TaperEnd { position: [wideBoltX - 61mm, flangeTaperStart + 100mm] }
+        Line2 TaperGuide { from: TaperStart; to: TaperEnd }
+        Point2 NarrowStart { position: [narrowBoltX, flangeTaperEnd] }
+        Point2 NarrowEnd { position: [narrowBoltX, flangeLength] }
+        Line2 NarrowGuide { from: NarrowStart; to: NarrowEnd }
+        Point2 RearStart { position: [0mm, rearBoltY] }
+        Point2 RearEnd { position: [narrowBoltX, rearBoltY] }
+        Line2 RearGuide { from: RearStart; to: RearEnd }
+        Points<Point2> BoltSites {
+            Along {
+                guide: FrontGuide
+                Stations {
+                    FrontInner: 35mm
+                    FrontMiddle: 35mm + boltPitch
+                    FrontOuter: 35mm + 2 * boltPitch
+                }
+            }
+            Along {
+                guide: WideGuide
+                Stations {
+                    Wide1: 60mm
+                    Wide2: 60mm + boltPitch
+                    Wide3: 60mm + 2 * boltPitch
+                    Wide4: 60mm + 3 * boltPitch
+                    Wide5: 60mm + 4 * boltPitch
+                }
+            }
+            Along { guide: TaperGuide; Stations { TaperLow: 0mm; TaperHigh: taperSpan } }
+            Along {
+                guide: NarrowGuide
+                Stations {
+                    Narrow1: 30mm
+                    Narrow2: 30mm + boltPitch
+                    Narrow3: 30mm + 2 * boltPitch
+                }
+            }
+            Along { guide: RearGuide; Stations { RearInner: 35mm; RearOuter: 35mm + boltPitch } }
+        }
+
+        Point2 RailRowStart { position: [railDrillX, railStartY] }
+        Point2 RailRowEnd { position: [railDrillX, railEndY] }
+        Line2 RailGuide { from: RailRowStart; to: RailRowEnd }
+        Points<Point2> RailSites {
+            Along { guide: RailGuide; Stations { Near: 30mm; Middle: railLength / 2; Far: railLength - 30mm } }
+        }
+        Points<Point2> DowelSites {
+            Front: Point2(223.588mm, 25mm)
+            Rear: Point2(-148.588mm, flangeLength - 27.905mm)
+        }
+    }
+
+    Static pocketWaist: Length = 491.987169669mm
+    Static pocketShoulder: Length = pocketWaist - 65mm * 130 / 75
+    Polygon2 PocketOutline {
+        points: [
+            [40mm, 87.702mm], [180mm, 87.702mm],
+            [180mm, pocketShoulder], [115mm, pocketWaist],
+            [115mm, 687.702mm], [40mm, 687.702mm]
+        ]
+    }
+    Profile RightPocket { Loop Outer { PocketOutline |> TraceLoop |> Round(5mm) } }
+
+    Static sidePocketRadius: Length = 5mm
+    Static sidePocketMouthChamfer: Length = 5mm
+    Polygon2 SidePocketOutline {
+        points: [
+            [79mm, 273mm], [154mm, 273mm], [154mm, 338mm],
+            [132mm, 403mm], [101mm, 403mm], [79mm, 338mm]
+        ]
+    }
+    Profile RightSidePocket { Loop Outer { SidePocketOutline |> TraceLoop |> Round(sidePocketRadius) } }
+    Profile SlotFootprint = Slot2 { center: [0mm, 125mm]; length: 210mm; width: 50mm; rotation: 90deg }
+
+    Static wedgeCenterX: Length = 95mm
+    Static leftWedgeCenterX: Length = -1 * wedgeCenterX
+    Static wedgeRadius: Length = 30mm
+    Static wedgeNoseY: Length = 105mm
+    Static wedgeLandingY: Length = 225mm
+    Static wedgeAngle: Angle = 22deg
+    Path WedgeOutline {
+        start: Point2(wedgeCenterX - wedgeRadius, wedgeNoseY)
+        heading: -90deg
+        Arc Nose { turn: 180deg; radius: wedgeRadius }
+        Line Outside { to: Point2(wedgeCenterX + wedgeRadius, wedgeLandingY) }
+        Line Landing { to: Point2(wedgeCenterX - wedgeRadius, wedgeLandingY) }
+        Close Inside
+    }
+    Profile RightWedgeFootprint from WedgeOutline
+
+    Concept Struct Datums {
+        center: Plane { origin: [0mm, 0mm, 0mm]; normal: [1, 0, 0]; up: [0, 0, 1] }
+        crossDrill: Plane { origin: [40mm, 402.5mm, -78mm]; normal: [-1, 0, 0]; up: [0, 0, 1] }
+        railDrill: Plane { origin: [0mm, 0mm, railBottom]; normal: [0, 0, 1]; up: [0, 1, 0] }
+        dowelDrill: Plane { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1]; up: [0, 1, 0] }
+        wedgeCut: Plane {
+            origin: [0mm, wedgeNoseY, -40mm - (wedgeLandingY - wedgeNoseY) * Tan(wedgeAngle)]
+            normal: [0, -Sin(wedgeAngle), Cos(wedgeAngle)]
+            up: [0, 1, 0]
+        }
+    }
+    Construction Plane CenterPlane { trace: Datums.center }
+    Construction Plane CrossDrillEntry { trace: Datums.crossDrill }
+    Construction Plane RailDrillEntry { trace: Datums.railDrill }
+    Construction Plane DowelDrillEntry { trace: Datums.dowelDrill }
+    Construction Plane WedgeCut { trace: Datums.wedgeCut }
+    Mirrored Profile LeftPocket from RightPocket { across: CenterPlane }
+    Mirrored Profile LeftSidePocket from RightSidePocket { across: CenterPlane }
+    Mirrored Profile LeftWedgeFootprint from RightWedgeFootprint { across: CenterPlane }
+
+    Feature MillPocket(outline: Profile) -> Pocket {
+        return Pocket { on: FlangeStock.Top; profile: outline; depth: 15.811mm }
+    }
+    Feature MillSidePocket(outline: Profile) -> Pocket {
+        return Pocket { on: InsetPlatform.Bottom; profile: outline; depth: 26.25mm }
+    }
+    Feature PerimeterBolt(site: Point2, side: Float) -> Hole<Countersink> {
+        return Hole<Countersink> {
+            on: +Z
+            center: Point2(side * site.X, site.Y)
+            diameter: 14mm
+            countersinkDiameter: 20mm
+            countersinkAngle: 90deg
+            end: ThroughAll
+        }
+    }
+    Feature RailBlindDrill(site: Point2, side: Float, advance: Length) -> Hole<Shaft> {
+        return Hole<Shaft> {
+            from: RailDrillEntry
+            center: Point2(side * site.X, site.Y + advance)
+            diameter: 6.65mm
+            end: ShaftDepth(25mm)
+        }
+    }
+    Feature DowelDrill(site: Point2) -> Hole<Shaft> {
+        return Hole<Shaft> {
+            from: DowelDrillEntry
+            center: site
+            diameter: 12.1mm
+            end: ShaftDepth(15mm)
+        }
+    }
+    Record WedgeHoleStation { distance: Length }
+    Static wedgePilotStations: Set<WedgeHoleStation> {
+        Nose => WedgeHoleStation { distance: 0mm }
+        Heel => WedgeHoleStation { distance: 95mm }
+    }
+    Static wedgeCounterboreStations: Set<WedgeHoleStation> {
+        Near => WedgeHoleStation { distance: 30mm }
+        Far => WedgeHoleStation { distance: 65mm }
+    }
+    Feature WedgePilot(x: Length, site: WedgeHoleStation) -> Hole<Shaft> {
+        return Hole<Shaft> {
+            from: WedgeCut
+            center: Point2(x, site.distance)
+            diameter: 10.2mm
+            end: ShaftDepth(30mm)
+        }
+    }
+    Feature WedgeCounterbore(x: Length, site: WedgeHoleStation) -> Hole<Counterbore> {
+        return Hole<Counterbore> {
+            from: WedgeCut
+            center: Point2(x, site.distance)
+            diameter: 12mm
+            counterboreDiameter: 20mm
+            counterboreDepth: 20mm
+            end: ShaftDepth(40mm)
+        }
+    }
+
+    Compose Body {
+        Base FlangeStock { profile: Flange; from: 0mm; to: 30mm }
+        Add InsetPlatform { profile: Platform; from: -40mm; to: 0mm }
+        Add RailStock { profile: RailFootprint; from: railBottom; to: -40mm }
+        Add SecondRailStock { profile: SecondRailFootprint; from: railBottom; to: -40mm }
+        Remove CenterSlot { profile: SlotFootprint; from: -40mm; to: -14.875mm }
+        Add RightWedge { profile: RightWedgeFootprint; from: WedgeCut; to: InsetPlatform.Bottom }
+        Add LeftWedge { profile: LeftWedgeFootprint; from: WedgeCut; to: InsetPlatform.Bottom }
+        Feature RightRecess = MillPocket(outline: RightPocket)
+        Feature LeftRecess = MillPocket(outline: LeftPocket)
+        Feature RightSideRecess = MillSidePocket(outline: RightSidePocket)
+        Feature LeftSideRecess = MillSidePocket(outline: LeftSidePocket)
+    }
+    Modify Body {
+        Pattern RightBolts over DrillLayout.BoltSites { site => PerimeterBolt(site: site, side: 1.0) }
+        Pattern LeftBolts over DrillLayout.BoltSites { site => PerimeterBolt(site: site, side: -1.0) }
+        Pattern RightRailDrills over DrillLayout.RailSites { site => RailBlindDrill(site: site, side: 1.0, advance: 0mm) }
+        Pattern LeftRailDrills over DrillLayout.RailSites { site => RailBlindDrill(site: site, side: -1.0, advance: 0mm) }
+        Pattern RightSecondRailDrills over DrillLayout.RailSites { site => RailBlindDrill(site: site, side: 1.0, advance: railPitch) }
+        Pattern LeftSecondRailDrills over DrillLayout.RailSites { site => RailBlindDrill(site: site, side: -1.0, advance: railPitch) }
+        Pattern Dowels over DrillLayout.DowelSites { site => DowelDrill(site: site) }
+        Groove<BullNose> RailChannel {
+            on: face(RailStock.Bottom)
+            path: RailLayout.Centerline
+            width: 2 * channelRadius
+            depth: channelDepth
+            cornerRadius: channelRadius
+            ends: Open
+        }
+        Groove<BullNose> SecondRailChannel {
+            on: face(SecondRailStock.Bottom)
+            path: RailLayout.SecondCenterline
+            width: 2 * channelRadius
+            depth: channelDepth
+            cornerRadius: channelRadius
+            ends: Open
+        }
+        Hole<Shaft> RailCrossDrill {
+            from: CrossDrillEntry
+            center: Point2(0mm, 0mm)
+            diameter: drillDiameter
+            end: ThroughAll
+        }
+        Hole<Shaft> SecondRailCrossDrill {
+            from: CrossDrillEntry
+            // Local U points along -Y on this entry plane.
+            center: Point2(-railPitch, 0mm)
+            diameter: drillDiameter
+            end: ThroughAll
+        }
+        Pattern RightWedgePilots over wedgePilotStations { site => WedgePilot(x: wedgeCenterX, site: site) }
+        Pattern LeftWedgePilots over wedgePilotStations { site => WedgePilot(x: leftWedgeCenterX, site: site) }
+        Pattern RightWedgeCounterbores over wedgeCounterboreStations { site => WedgeCounterbore(x: wedgeCenterX, site: site) }
+        Pattern LeftWedgeCounterbores over wedgeCounterboreStations { site => WedgeCounterbore(x: leftWedgeCenterX, site: site) }
+        EdgeFinish<Fillet> RightPocketFloor { on: face(RightRecess.Floor); target: Boundary; radius: 5mm }
+        EdgeFinish<Fillet> LeftPocketFloor { on: face(LeftRecess.Floor); target: Boundary; radius: 5mm }
+        EdgeFinish<Fillet> RightSideFloor { on: face(RightSideRecess.Floor); target: Boundary; radius: sidePocketRadius }
+        EdgeFinish<Fillet> LeftSideFloor { on: face(LeftSideRecess.Floor); target: Boundary; radius: sidePocketRadius }
+        EdgeFinish<Chamfer> RightSideMouth { on: face(RightSideRecess.Mouth); target: Boundary; distance: sidePocketMouthChamfer }
+        EdgeFinish<Chamfer> LeftSideMouth { on: face(LeftSideRecess.Mouth); target: Boundary; distance: sidePocketMouthChamfer }
+        EdgeFinish<Fillet> PlatformRim { on: face(InsetPlatform.Bottom); target: Platform.Outer; radius: 5mm }
+        EdgeFinish<Fillet> CenterSlotRoof { on: face(CenterSlot.Top); target: SlotFootprint.Outer; radius: 2.5mm }
+        EdgeFinish<Fillet> RailRoot { where: RailStock meets InsetPlatform; radius: 4mm }
+        EdgeFinish<Fillet> SecondRailRoot { where: SecondRailStock meets InsetPlatform; radius: 4mm }
+        EdgeFinish<Fillet> RightWedgeRoot { where: RightWedge meets InsetPlatform; radius: 5mm }
+        EdgeFinish<Fillet> LeftWedgeRoot { where: LeftWedge meets InsetPlatform; radius: 5mm }
+        EdgeFinish<Fillet> PlatformRoot { where: InsetPlatform meets FlangeStock; radius: 5mm }
+    }
+}

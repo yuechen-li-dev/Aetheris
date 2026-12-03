@@ -420,13 +420,23 @@ internal static class ConceptIrResolver
     }
 
     /// <summary>Resolves a compile-time Concept plane for a Construction Plane trace without materializing a BRep feature.</summary>
-    public static bool TryResolvePlane(string source, string reference, out ConceptIrPlaneValue? plane, out string? diagnostic)
+    public static bool TryResolvePlane(string source, string reference, out ConceptIrPlaneValue? plane, out string? diagnostic) =>
+        TryResolvePlane(source, reference, out plane, out diagnostic, null);
+
+    internal static bool TryResolvePlane(string source, string reference, out ConceptIrPlaneValue? plane, out string? diagnostic,
+        FirmamentCompileTimeValues? scalars)
     {
         source = FirmamentSourceSpelling.Normalize(source);
         plane = null; diagnostic = null;
         var match = Regex.Match(reference, @"^(?<instance>[A-Za-z_][A-Za-z0-9_]*)\.(?<member>[A-Za-z_][A-Za-z0-9_]*)$", RegexOptions.CultureInvariant);
         if (!match.Success) { diagnostic = "ConstructionPlaneTraceMissing: Trace must name ConceptStruct.Plane"; return false; }
         var diagnostics = new List<string>(); var selections = new List<ConceptIrStaticSelection>();
+        if (scalars is null)
+        {
+            scalars = new(source);
+            scalars.Initialize(new Dictionary<string, TemplateRecordTypeIr>(), diagnostics);
+        }
+        var enums = scalars.Choices.Types.Values.Select(type => new ConceptIrEnumDefinition(type.Name, type.Cases, type.Span)).ToArray();
         var instances = new Dictionary<string, ConceptIrStructInstance>(StringComparer.Ordinal);
         foreach (Match declaration in ConceptStructHeader.Matches(source))
         {
@@ -434,7 +444,7 @@ internal static class ConceptIrResolver
             if (close < 0) { diagnostic = InvalidSpatialDerivation; return false; }
             var name = declaration.Groups["name"].Value;
             var body = source[(open + 1)..close];
-            var resolvedInstance = new ConceptIrStructInstance(name, [], ResolveMembers(name, body, open + 1, "", ParseEnums(source, diagnostics), selections, diagnostics), false, "CompileTimeOnlyErased", new(declaration.Index, close - declaration.Index + 1));
+            var resolvedInstance = new ConceptIrStructInstance(name, [], ResolveMembers(name, body, open + 1, "", enums, selections, diagnostics, scalars), false, "CompileTimeOnlyErased", new(declaration.Index, close - declaration.Index + 1));
             if (!instances.TryAdd(name, resolvedInstance))
             {
                 diagnostics.Add(DuplicateDeclaration);
@@ -926,27 +936,28 @@ internal static class ConceptIrResolver
             return null;
         }
 
-        private static bool TryVectorField(string body, string name, out (double X, double Y, double Z) vector)
+        private bool TryVectorField(string body, string name, out (double X, double Y, double Z) vector)
         {
             vector = default;
-            var match = Regex.Match(body, $@"\b{Regex.Escape(name)}\s*:\s*\[(?<values>[^\]]+)\]", RegexOptions.CultureInvariant);
+            var match = Regex.Match(body, $@"\b{Regex.Escape(name)}\s*:\s*(?<values>\[[^\]]+\])", RegexOptions.CultureInvariant);
             if (!match.Success)
             {
                 return false;
             }
-            var components = FirmamentSyntaxValues.Components(match.Groups["values"].Value);
-            if (components.Count != 3)
+            var parsed = FirmamentSyntaxParser.ParseExpression(match.Groups["values"].Value);
+            if (parsed.Diagnostics.Count != 0 || parsed.Expression is not SequenceSyntax { Items.Count: 3 } sequence)
             {
                 return false;
             }
             var values = new double[3];
-            for (int index = 0; index < components.Count; index++)
+            for (int index = 0; index < values.Length; index++)
             {
-                if (!FirmamentNumericEvaluation.TryEvaluateScalar(components[index].Text, out values[index], out string unit)
-                    || !double.IsFinite(values[index]) || (unit != "" && (name != "Origin" || unit != "mm")))
+                if (!FirmamentNumericEvaluation.TryEvaluate(scalars.NominalExpression(sequence.Items[index].Value), out var value)
+                    || !double.IsFinite(value.Number) || (value.Unit != "" && (name != "Origin" || value.Unit != "mm")))
                 {
                     return false;
                 }
+                values[index] = value.Number;
             }
             vector = (values[0], values[1], values[2]);
             return true;
@@ -1077,13 +1088,14 @@ internal static class ConceptIrResolver
         return double.IsFinite(u) && double.IsFinite(v) ? (u, v) : null;
     }
 
-    internal static bool TryResolveConstructionPlane(string? source, string name, out ConstructionPlane? plane, out string? diagnostic)
+    internal static bool TryResolveConstructionPlane(string? source, string name, out ConstructionPlane? plane, out string? diagnostic,
+        FirmamentCompileTimeValues? scalars = null)
     {
         plane = null; diagnostic = null;
         if (string.IsNullOrWhiteSpace(source)) { diagnostic = FirmamentV2Parser.HoleConstructionPlaneNotFound; return false; }
         var declaration = Regex.Match(source, $@"\bConstruction\s+Plane\s+{Regex.Escape(name)}\s*\{{\s*Trace\s*:\s*(?<trace>[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         if (!declaration.Success) { diagnostic = FirmamentV2Parser.HoleConstructionPlaneNotFound; return false; }
-        if (!TryResolvePlane(source, declaration.Groups["trace"].Value, out var conceptPlane, out var conceptDiagnostic))
+        if (!TryResolvePlane(source, declaration.Groups["trace"].Value, out var conceptPlane, out var conceptDiagnostic, scalars))
         { diagnostic = conceptDiagnostic ?? FirmamentV2Parser.HoleConstructionPlaneNotFound; return false; }
         if (!ConstructionPlane.TryTrace("construction:" + name, conceptPlane!, $"{declaration.Index}:{declaration.Length}", out plane, out var frameDiagnostic))
         { diagnostic = frameDiagnostic ?? "HoleConstructionPlaneInvalid"; return false; }

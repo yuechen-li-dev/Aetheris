@@ -201,8 +201,12 @@ internal static class PlanarDomainPlanner
 
         var outer = domain.OuterLoop.VertexIds.Select(id => vertices[id].Position).ToArray();
         var holes = domain.InnerLoops.Select(loop => (IReadOnlyList<Point3D>)loop.VertexIds.Select(id => vertices[id].Position).ToArray()).ToArray();
-        if (!PlanarPolygonTriangulator.TryTriangulateWithHoles(outer, holes, plane.Normal.ToVector(), out var points, out var indices, out _)) return false;
-        var idByPoint = vertices.Values.GroupBy(vertex => vertex.Position).ToDictionary(group => group.Key, group => group.First().Id);
+        var triangulated = PlanarPolygonTriangulator.TryTriangulateWithHoles(
+            outer, holes, plane.Normal.ToVector(), out var points, out var indices, out var failure);
+        if (!triangulated && (failure != PlanarPolygonTriangulationFailure.TriangulationFailed
+            || !BrepDisplayTessellator.TryEarCutPlanarLoops(plane, Corners(outer), holes.Select(Corners).ToArray(), out points, out indices))) return false;
+        var idByPoint = domain.BoundaryVertices.Keys.Select(id => vertices[id])
+            .GroupBy(vertex => vertex.Position).ToDictionary(group => group.Key, group => group.First().Id);
         if (!points.All(idByPoint.ContainsKey)) return false;
         var triangles = new List<IReadOnlyList<int>>(indices.Count / 3);
         for (var index = 0; index < indices.Count; index += 3)
@@ -213,6 +217,26 @@ internal static class PlanarDomainPlanner
             ? "PlanarDomain.Concave.ConvexPartition"
             : "PlanarDomain.FeatureLoops.ConvexPartition";
         return true;
+
+        // Earcut can treat roundoff along a sampled straight edge as a small ear.
+        // Seed with the corners of straight runs. The caller restores shared edge
+        // samples before merging the cells.
+        static IReadOnlyList<Point3D> Corners(IReadOnlyList<Point3D> ring)
+        {
+            var corners = new List<Point3D>(ring.Count);
+            for (var i = 0; i < ring.Count; i++)
+            {
+                var before = ring[(i + ring.Count - 1) % ring.Count];
+                var after = ring[(i + 1) % ring.Count];
+                var chord = after - before;
+                var offset = ring[i] - before;
+                var projection = offset.Dot(chord);
+                if (projection > 0 && projection < chord.LengthSquared && offset.Cross(chord).Length <= 1e-10 * chord.Length)
+                    continue;
+                corners.Add(ring[i]);
+            }
+            return corners.Count >= 3 ? corners : ring;
+        }
     }
 
     public static IReadOnlyList<SurfaceMeshCell> MergeConformingCells(

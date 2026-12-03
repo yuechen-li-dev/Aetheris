@@ -108,7 +108,7 @@ public static class ProfileAuthoringParser
         AddOrdinaryGuides(source, points, guides, diagnostics, applySpans: false,bind:scalars is null?null:scalars.NominalExpression);
         var paths = BindPaths(source, points, guides, diagnostics, scalars is null ? null : scalars.NominalExpression);
         var plane = ResolveConstructionPlane(source, declaration.Frame, diagnostics);
-        var loops = BindProfileLoops(declaration, paths, points, guides, diagnostics);
+        var loops = BindProfileLoops(declaration, paths, points, guides, diagnostics, scalars);
         var profile = plane is null || loops.Count == 0 ? null : new ResolvedProfile2D(declaration.Name, declaration.Frame ?? "XY", loops, plane);
         if (profile is not null)
         {
@@ -247,7 +247,7 @@ public static class ProfileAuthoringParser
         var paths = BindPaths(source, points, guides, diagnostics);
 
         ConstructionPlane? plane = ResolveConstructionPlane(source, profile.Frame, diagnostics);
-        var loops = BindProfileLoops(profile, paths, points, guides, diagnostics);
+        var loops = BindProfileLoops(profile, paths, points, guides, diagnostics, values);
         var (start, end, height, draft) = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, values.NominalExpression);
         if (diagnostics.Count != 0)
             return (null, height, diagnostics);
@@ -287,7 +287,7 @@ public static class ProfileAuthoringParser
                 continue;
             }
             var plane = ResolveConstructionPlane(source, profile.Frame, diagnostics);
-            var loops = BindProfileLoops(profile, paths, points, guides, diagnostics);
+            var loops = BindProfileLoops(profile, paths, points, guides, diagnostics, values);
             if (plane is null || loops.Count == 0) continue;
             var resolved = new ResolvedProfile2D(profile.Name, profile.Frame ?? "XY", loops, plane);
             var validation = ResolvedProfile2DValidator.Validate(resolved);
@@ -319,6 +319,31 @@ public static class ProfileAuthoringParser
         Func<ExpressionSyntax,ExpressionSyntax>? bind=null)
     {
         var declarations = SourceDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements).Where(d => d.Name is not null && d.Body is not null).ToArray();
+        BindOrdinaryGuides(declarations, points, guides, diagnostics, bind);
+        foreach (var guide in ClosedBoundary2Authoring.SmoothGuides(source, diagnostics)) guides[guide.Key] = guide.Value;
+        if (applySpans) ApplyGeometricSpans(source, points, guides, diagnostics, addGuides: true);
+    }
+
+    internal static LineArcProfileCurve2D? BindStationGuide(DeclarationSyntax owner, string name,
+        Func<ExpressionSyntax, ExpressionSyntax> bind, List<string> diagnostics)
+    {
+        var members = owner.Body!.Statements.OfType<DeclarationSyntax>().ToLookup(declaration => declaration.Name?.Text, StringComparer.Ordinal);
+        if (members[name].ToArray() is not [{ Type.Name.Text: "Line2" or "Arc2", Body: not null } guide]) return null;
+        var points = new List<DeclarationSyntax>();
+        foreach (var reference in guide.Body.Statements.OfType<FieldSyntax>().Select(field => FirmamentSyntaxValues.Reference(field.Value)).OfType<string>().Distinct(StringComparer.Ordinal))
+        {
+            if (members[reference].ToArray() is not [{ Type.Name.Text: "Point2" } point]) return null;
+            points.Add(point);
+        }
+        points.Add(guide);
+        var guides = new Dictionary<string, LineArcProfileCurve2D>(StringComparer.Ordinal);
+        BindOrdinaryGuides(points, new(StringComparer.Ordinal), guides, diagnostics, bind);
+        return guides.GetValueOrDefault(name);
+    }
+
+    private static void BindOrdinaryGuides(IReadOnlyList<DeclarationSyntax> declarations, Dictionary<string, (double X, double Y)> points,
+        Dictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind)
+    {
         foreach (var d in declarations.Where(d => d.Type.Name.Text == "Point2"))
         {
             var fields = new FirmamentSyntaxFields(d, diagnostics,bind:bind);
@@ -393,8 +418,6 @@ public static class ProfileAuthoringParser
             while (sweep > 2 * Math.PI) sweep -= 2 * Math.PI;
             guides[name] = new LineArcCircularArc2D(center, radius, start, sweep);
         }
-        foreach (var guide in ClosedBoundary2Authoring.SmoothGuides(source, diagnostics)) guides[guide.Key] = guide.Value;
-        if (applySpans) ApplyGeometricSpans(source, points, guides, diagnostics, addGuides: true);
     }
 
     internal static IReadOnlyList<string> ValidateConstructionGuides(string source,Func<ExpressionSyntax,ExpressionSyntax>? bind=null)
@@ -933,7 +956,7 @@ public static class ProfileAuthoringParser
             members.Count == 1 ? members[0] : throw new InvalidOperationException("A bounded semantic feature must resolve to exactly one semantic member.");
     }
 
-    private static IReadOnlyList<ResolvedProfileLoop2D> BindProfileLoops(ProfileBlock profile, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    private static IReadOnlyList<ResolvedProfileLoop2D> BindProfileLoops(ProfileBlock profile, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics, FirmamentCompileTimeValues? scalars)
     {
         var loops = new List<ResolvedProfileLoop2D>();
         if (profile.FromPath is not null) { AddPathLoop("Outer", true, profile.FromPath, profile, paths, loops, diagnostics); return loops; }
@@ -954,11 +977,11 @@ public static class ProfileAuthoringParser
             var fromInsideMatch = Regex.Match(loop.Body, @"^\s*From\s*:\s*(?<path>[A-Za-z_]\w*)\b", RegexOptions.CultureInvariant);
             var fromInside = fromInsideMatch.Success ? fromInsideMatch.Groups["path"].Value : null;
             if (fromPath is not null || fromInside is not null) { AddPathLoop(loopName, string.Equals(loopName, "Outer", StringComparison.Ordinal), fromPath ?? fromInside!, profile, paths, loops, diagnostics); continue; }
-            loops.Add(new ResolvedProfileLoop2D(loopName, string.Equals(loopName, "Outer", StringComparison.Ordinal), BindSegments(profile, loopName, loop.Body, paths, points, guides, diagnostics)));
+            loops.Add(new ResolvedProfileLoop2D(loopName, string.Equals(loopName, "Outer", StringComparison.Ordinal), BindSegments(profile, loopName, loop.Body, paths, points, guides, diagnostics, scalars)));
         }
         // The first Profile frontend permitted direct segments without an explicit Loop.
         if (loops.Count == 0 && !string.IsNullOrWhiteSpace(profile.Body))
-            loops.Add(new ResolvedProfileLoop2D("Outer", true, BindSegments(profile, "Outer", profile.Body, paths, points, guides, diagnostics)));
+            loops.Add(new ResolvedProfileLoop2D("Outer", true, BindSegments(profile, "Outer", profile.Body, paths, points, guides, diagnostics, scalars)));
         if (loops.Count == 0) diagnostics.Add($"profile-loop-missing:{profile.Name}");
         foreach (var collision in loops.SelectMany(loop => loop.Segments.Select(segment => (Loop: loop.Name, Segment: segment.Name)))
                      .GroupBy(entry => entry.Segment, StringComparer.Ordinal).Where(group => group.Select(entry => entry.Loop).Distinct(StringComparer.Ordinal).Count() > 1))
@@ -969,7 +992,7 @@ public static class ProfileAuthoringParser
         return loops;
     }
 
-    private static IReadOnlyList<ResolvedProfileSegment2D> BindSegments(ProfileBlock profile, string loopName, string body, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    private static IReadOnlyList<ResolvedProfileSegment2D> BindSegments(ProfileBlock profile, string loopName, string body, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics, FirmamentCompileTimeValues? scalars)
     {
         if (!body.Contains("|>", StringComparison.Ordinal)) return BindLowLevelSegments(profile, loopName, body, points, guides, diagnostics);
         if (Segment.IsMatch(body))
@@ -983,12 +1006,94 @@ public static class ProfileAuthoringParser
             diagnostics.Add($"firmament-profile-pipeline-expression-required:{profile.Name}:{loopName}");
             return [];
         }
-        return BindProfilePipeline(profile, loopName, expression, paths, points, guides, diagnostics);
+        return BindProfilePipeline(profile, loopName, expression, paths, points, guides, diagnostics, scalars);
     }
 
-    private static IReadOnlyList<ResolvedProfileSegment2D> BindProfilePipeline(ProfileBlock profile, string loopName, ExpressionSyntax expression, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    private static IReadOnlyList<ResolvedProfileSegment2D> BindProfilePipeline(ProfileBlock profile, string loopName, ExpressionSyntax expression, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics, FirmamentCompileTimeValues? scalars)
     {
-        var stages = ParsePipelineStages(expression);
+        var stages = ParsePipelineStages(expression, scalars);
+        var closure = stages.FindIndex(stage => stage.Kind is PipelineStageKind.Close or PipelineStageKind.TraceLoop);
+        if (closure < 0 || closure == stages.Count - 1)
+            return BindProfileTrace(profile, loopName, expression, stages, paths, points, guides, diagnostics);
+
+        var derivations = stages.Skip(closure + 1).ToArray();
+        if (derivations.Any(stage => stage.Kind is PipelineStageKind.Trace or PipelineStageKind.TraceLoop or PipelineStageKind.Close))
+            return BindProfileTrace(profile, loopName, expression, stages, paths, points, guides, diagnostics);
+
+        var before = diagnostics.Count;
+        var segments = BindProfileTrace(profile, loopName, expression, stages.Take(closure + 1).ToList(), paths, points, guides, diagnostics);
+        if (diagnostics.Count != before || segments.Count == 0) return [];
+        foreach (var stage in derivations)
+        {
+            switch (stage.Kind)
+            {
+                case PipelineStageKind.Inset:
+                    var loop = new LineArcProfileLoop2D(segments.Select(segment => segment.Geometry).ToArray(), false);
+                    if (!ProfileDraftOffset.TryOffset([loop], stage.Length!.Value, out var inset, out var why))
+                    {
+                        diagnostics.Add($"firmament-pipeline-inset-invalid:{loopName}:{why}");
+                        return [];
+                    }
+                    segments = segments.Select((segment, index) => segment with { Geometry = inset[0].Curves[index] }).ToArray();
+                    break;
+                case PipelineStageKind.Round when stage.Alias is null:
+                    segments = RoundClosedLoop(profile, loopName, expression.Span.Start + stage.Offset, stage.Length!.Value, segments, diagnostics);
+                    if (segments.Count == 0) return [];
+                    break;
+                default:
+                    diagnostics.Add($"firmament-pipeline-stage-type:{stage.Reference ?? stage.Kind.ToString()}:after-closed-loop");
+                    return [];
+            }
+        }
+        return segments;
+    }
+
+    private static IReadOnlyList<ResolvedProfileSegment2D> RoundClosedLoop(ProfileBlock profile, string loopName, int offset,
+        double radius, IReadOnlyList<ResolvedProfileSegment2D> source, List<string> diagnostics)
+    {
+        if (source.Count < 2 || source.Any(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D)))
+        {
+            diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}:closed-loop Round requires at least two line or circular arc spans");
+            return [];
+        }
+        var segments = source.ToArray();
+        var arcs = new ResolvedProfileSegment2D?[segments.Length];
+        var names = segments.Select(segment => segment.Name).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < segments.Length; i++)
+        {
+            var next = (i + 1) % segments.Length;
+            var previousSegment = segments[i];
+            var nextSegment = segments[next];
+            if (ProfileDraftOffset.IsTangentJunction(previousSegment.Geometry, nextSegment.Geometry)) continue;
+            var rounded = ProfileCornerRound.TryRound(previousSegment.Geometry, nextSegment.Geometry, radius, out var failure);
+            if (rounded?.Previous is not { } previous || rounded.Next is not { } following)
+            {
+                diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}:{previousSegment.Name}:{failure}");
+                return [];
+            }
+            var name = $"{previousSegment.Name}Round";
+            if (!names.Add(name))
+            {
+                diagnostics.Add($"firmament-profile-pipeline-identity-collision:{name}");
+                return [];
+            }
+            segments[i] = previousSegment with { Geometry = previous };
+            segments[next] = nextSegment with { Geometry = following };
+            arcs[i] = PipelineSegment(profile, loopName, name, rounded.Arc, $"concept:{profile.Frame ?? "XY"}.Round:{name}", "Round", false, i, offset);
+        }
+
+        var result = new List<ResolvedProfileSegment2D>();
+        for (var i = 0; i < segments.Length; i++)
+        {
+            result.Add(segments[i]);
+            if (arcs[i] is { } arc) result.Add(arc);
+        }
+        return result;
+    }
+
+    private static IReadOnlyList<ResolvedProfileSegment2D> BindProfileTrace(ProfileBlock profile, string loopName, ExpressionSyntax expression,
+        List<PipelineStage> stages, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    {
         if (stages.Count == 2 && stages[1].Kind == PipelineStageKind.TraceLoop)
         {
             if (stages[0].Kind != PipelineStageKind.Trace || stages[0].From is not null || stages[0].To is not null)
@@ -1042,10 +1147,10 @@ public static class ProfileAuthoringParser
         {
             retainedNext = next;
             var previous = result[^1];
-            var rounded = ProfileCornerRound.TryRound(previous.Geometry, next, round.Radius!.Value, out var failure, allowLineConsumption: true);
+            var rounded = ProfileCornerRound.TryRound(previous.Geometry, next, round.Length!.Value, out var failure, allowLineConsumption: true);
             if (rounded is null)
             {
-                diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}:{previous.Name}: Round({round.Radius.Value:0.###}mm) after '{previous.Name}': {failure}.");
+                diagnostics.Add($"firmament-pipeline-round-invalid:{loopName}:{previous.Name}: Round({round.Length.Value:0.###}mm) after '{previous.Name}': {failure}.");
                 return null;
             }
             var arcName = round.Alias ?? $"{previous.Name}Round{++roundCount}";
@@ -1385,7 +1490,7 @@ public static class ProfileAuthoringParser
             ? expression : null;
     }
 
-    private static IReadOnlyList<PipelineStage> ParsePipelineStages(ExpressionSyntax expression)
+    private static List<PipelineStage> ParsePipelineStages(ExpressionSyntax expression, FirmamentCompileTimeValues? scalars = null)
     {
         var stages = new List<PipelineStage>();
         Add(expression);
@@ -1398,11 +1503,16 @@ public static class ProfileAuthoringParser
             if (value is ReferenceSyntax { Name.Text: "TraceLoop" }) { stages.Add(new(PipelineStageKind.TraceLoop, null, null, false, offset)); return; }
             // Round(r) between two stages fillets their junction; `Round(r) as Name` names the arc.
             var roundAlias = value is AliasSyntax { Value: CallSyntax } aliased ? aliased.Name.Text : null;
-            if ((value is AliasSyntax { Value: CallSyntax } wrapped ? wrapped.Value : value) is CallSyntax { Target: ReferenceSyntax { Name.Text: "Round" } } round)
+            if ((value is AliasSyntax { Value: CallSyntax } wrapped ? wrapped.Value : value) is CallSyntax
+                { Target: ReferenceSyntax { Name.Text: "Round" or "Inset" } operation } call)
             {
-                var measured = round.Arguments.Count == 1 && round.Arguments[0].Name is null
-                    && FirmamentSyntaxValues.TryMeasure(round.Arguments[0].Value, "mm", out var radius) && radius > 0 ? radius : (double?)null;
-                stages.Add(new(measured is null ? PipelineStageKind.Invalid : PipelineStageKind.Round, "Round", roundAlias, false, offset, Radius: measured));
+                double? measured = null;
+                if (call.Arguments is [{ Name: null, Value: var argument }]
+                    && FirmamentSyntaxValues.TryMeasure(scalars?.NominalExpression(argument) ?? argument, "mm", out var length) && length > 0)
+                    measured = length;
+                var kind = operation.Name.Text == "Round" ? PipelineStageKind.Round : PipelineStageKind.Inset;
+                if (measured is null || kind == PipelineStageKind.Inset && roundAlias is not null) kind = PipelineStageKind.Invalid;
+                stages.Add(new(kind, operation.Name.Text, roundAlias, false, offset, Length: measured));
                 return;
             }
             string? alias = null, from = null, to = null;
@@ -1682,7 +1792,7 @@ public static class ProfileAuthoringParser
     private sealed record PathStep(string Kind, string Name, string Body, int Index);
     private sealed record BoundPathStep(string Name, string Kind, string GuideName, string EndpointName, IReadOnlyList<LineArcProfileCurve2D> Curves, (double X, double Y) Start, (double X, double Y) End, double Heading, string? SourceReference = null, bool WasReversed = false, int? PipelineIndex = null, string? SourceRange = null);
     private sealed record BoundPath(string Name, (double X, double Y) Start, double InitialHeading, List<BoundPathStep> Steps);
-    private enum PipelineStageKind { Trace, Close, TraceLoop, Round, Invalid }
-    private sealed record PipelineStage(PipelineStageKind Kind, string? Reference, string? Alias, bool Reverse, int Offset, string? From = null, string? To = null, double? Radius = null);
+    private enum PipelineStageKind { Trace, Close, TraceLoop, Round, Inset, Invalid }
+    private sealed record PipelineStage(PipelineStageKind Kind, string? Reference, string? Alias, bool Reverse, int Offset, string? From = null, string? To = null, double? Length = null);
 
 }

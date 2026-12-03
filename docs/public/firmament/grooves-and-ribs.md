@@ -119,7 +119,7 @@ retained island needs a distinct support plan and currently rejects.
 
 ### Bull-nose channels
 
-`Groove<BullNose>` follows a closed chain of tangent circular arcs on a Box
+`Groove<BullNose>` can follow a closed chain of tangent circular arcs on a Box
 top. Its `width` and `depth` describe the full opening and deepest cut.
 `cornerRadius` rounds both floor edges, leaving a floor of width
 `width - 2 * cornerRadius` and straight wall height
@@ -130,6 +130,28 @@ The [bull-nose flower groove](../../../fixtures/Canonical/Features/PathFeatures/
 uses a lobe circle and a valley circle to trace one sector. A full
 `Radial Pattern` joins six sectors into one centerline with the cutter's start
 at the tip of the first lobe.
+
+For a straight channel that exits the stock at both ends, use `ends: Open`
+on `face(AddName.Bottom)` in a constant-section Compose. The
+[CTC-04 rail](../../../fixtures/Regression/Decompile/ctc-04.firmament) uses
+a named `Line2` in a Concept Struct. The path reaches both straight end edges
+at right angles. Set `width` to twice `cornerRadius` for a semicircular
+floor, and set `depth` greater than the radius to leave straight walls.
+The cutter must clear the rest of the stock and its existing boundaries.
+
+Use one open groove per exposed Add bottom. Several disjoint Add bottoms
+can carry open grooves in the same `Modify`.
+
+A `Hole<Shaft>` in that `Modify` with `from` set to an entry
+Construction Plane and `end: ThroughAll` can cross the channel. The plane
+normal points into the first outside wall, and `center` locates the drill on
+that plane. Each drill must meet the two walls of a single channel and the
+opposite outside wall at right angles. Each circular opening must fit on
+its face. One drill emits two coaxial bore segments in the one solid.
+Parallel drills can share the entry plane and use different centers.
+Use `aetheris inspect` on the Firmament source to list the grooves and drills
+admitted by the engineering build. On the exported STEP, the same command
+reports body topology. Use `aetheris validate` to check modeling assertions too.
 
 ## Cylindrical grooves
 

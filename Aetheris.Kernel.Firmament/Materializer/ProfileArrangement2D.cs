@@ -565,10 +565,26 @@ public static class ProfileArrangementBuilder
 
     private static IReadOnlyList<(double X, double Y)> LineCircle(LineArcLineSegment2D line, LineArcCircularArc2D arc, ref bool tangent)
     {
-        var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; var fx = line.Start.X - arc.Center.X; var fy = line.Start.Y - arc.Center.Y;
-        var aa = dx * dx + dy * dy; var bb = 2d * (fx * dx + fy * dy); var cc = fx * fx + fy * fy - arc.Radius * arc.Radius; var discriminant = bb * bb - 4d * aa * cc;
-        if (discriminant < -Tol) return []; var isTangent = Math.Abs(discriminant) <= Tol; if (isTangent) discriminant = 0d;
-        var root = Math.Sqrt(discriminant); double[] values = root <= Tol ? [(-bb) / (2d * aa)] : [(-bb - root) / (2d * aa), (-bb + root) / (2d * aa)];
+        var dx = line.End.X - line.Start.X;
+        var dy = line.End.Y - line.Start.Y;
+        var length = double.Hypot(dx, dy);
+        if (length == 0) return [];
+        var ux = dx / length;
+        var uy = dy / length;
+        var fx = arc.Center.X - line.Start.X;
+        var fy = arc.Center.Y - line.Start.Y;
+        var along = fx * ux + fy * uy;
+        var distance = Math.Abs(fx * uy - fy * ux);
+        var gap = arc.Radius - distance;
+        // A quadratic discriminant subtracts terms proportional to the square of
+        // the line length. At a rounded endpoint this can split a true tangent
+        // into two intersections. Compare the perpendicular gap at roundoff scale.
+        const double machineEpsilon = 2.220446049250313e-16;
+        var roundoff = 16 * machineEpsilon * (Math.Abs(fx) + Math.Abs(fy) + arc.Radius);
+        if (gap < -roundoff) return [];
+        var isTangent = gap <= roundoff;
+        var halfChord = isTangent ? 0d : Math.Sqrt(gap * (arc.Radius + distance));
+        double[] values = isTangent ? [along / length] : [(along - halfChord) / length, (along + halfChord) / length];
         var result = values.Where(t => t >= -Tol && t <= 1d + Tol).Select(t => (line.Start.X + dx * t, line.Start.Y + dy * t)).Where(p => OnCurve(arc, p, out _)).ToArray();
         tangent = isTangent && result.Length > 0;
         return result;

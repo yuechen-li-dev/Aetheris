@@ -1895,20 +1895,26 @@ Model CanonicalPanel {
             else foreach (var diagnostic in sweepDiagnostics) stderr.WriteLine($"error: {diagnostic}");
             return sweepSuccess ? 0 : 1;
         }
-        var parse = FirmamentV2Parser.Parse(inspectionSource, Path.GetDirectoryName(fullPath));
-        var document = parse.Document;
-        var success = library is not null && parse.IsSuccess && document is not null;
-        var features = (document?.ModifyBlocks?.SelectMany(block =>
-            block.SemanticHoles.Select(hole => $"Hole<{hole.Variant}> {hole.Name}")
-            .Concat((block.EdgeFinishes ?? []).Select(finish => $"{finish.Kind} {finish.Name}"))) ?? [])
-            .Concat((document?.Bosses ?? []).Select(feature => $"Boss {feature.Name}"))
-            .Concat((document?.Pockets ?? []).Select(feature => $"Pocket {feature.Name}"))
-            .ToList();
+        var sourceDirectory = Path.GetDirectoryName(fullPath);
+        var parse = FirmamentV2Parser.Parse(inspectionSource, sourceDirectory);
+        var buildInspection = library is not null
+            ? FirmamentBuildAdmissionValidation.InspectFeatureRoute(inspectionSource, sourceDirectory, parserRejected: !parse.IsSuccess) : null;
+        var inspected = buildInspection?.IsSuccess == true ? buildInspection.Value : null;
+        var document = inspected?.Document ?? parse.Document;
+        var success = library is not null && (buildInspection?.IsSuccess ?? parse.IsSuccess) && document is not null;
+        var features = inspected is not null
+            ? inspected.Features.Where(feature => feature.Kind is not ("Base" or "Add" or "Remove"))
+                .Select(feature => $"{feature.Kind} {feature.Name}").ToList()
+            : (document?.ModifyBlocks?.SelectMany(block =>
+                    block.SemanticHoles.Select(hole => $"Hole<{hole.Variant}> {hole.Name}")
+                    .Concat((block.EdgeFinishes ?? []).Select(finish => $"{finish.Kind} {finish.Name}"))) ?? [])
+                .Concat((document?.Bosses ?? []).Select(feature => $"Boss {feature.Name}"))
+                .Concat((document?.Pockets ?? []).Select(feature => $"Pocket {feature.Name}")).ToList();
         var semanticValues = FirmamentSemanticValues.FromProfilesAndConceptPaths(inspectionSource, fullPath).ToList();
         if (PrismaticProfileCompositionParser.IsCompositionSource(inspectionSource))
         {
             var composition = PrismaticProfileCompositionParser.Parse(inspectionSource);
-            if (composition.Feature is { } compositionFeature)
+            if (inspected is null && composition.Feature is { } compositionFeature)
             {
                 features.AddRange((compositionFeature.ShaftHoles ?? []).Select(feature => $"Hole<Shaft> {feature.Name}"));
                 features.AddRange((compositionFeature.CounterboreHoles ?? []).Select(feature => $"Hole<Counterbore> {feature.Name}"));
@@ -1922,7 +1928,8 @@ Model CanonicalPanel {
                 [new("firmament-profile", directProfile.Name, "named Profile normalized before consumer")]));
         if (document?.ConceptIr is { } conceptIr) semanticValues.AddRange(FirmamentSemanticValues.FromConceptIr(conceptIr, fullPath));
         if (document?.RecognizedRegions?.Count > 0) semanticValues.AddRange(FirmamentSemanticValues.FromRecognizedRegions(document, fullPath, inspectionSource));
-        var inspectionDiagnostics = libraryDiagnostics.Concat(parse.Diagnostics).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var inspectionDiagnostics = libraryDiagnostics.Concat(buildInspection?.Diagnostics.Select(diagnostic => diagnostic.Message) ?? parse.Diagnostics)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var report = new
         {
             command = "inspect",

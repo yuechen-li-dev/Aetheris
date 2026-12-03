@@ -1,0 +1,63 @@
+// Metric manufacturing release of the CTC-03 enclosure.
+Include "ctc03-enclosure-family.firmament";
+
+SheetMetal Ctc03 = Ctc03Enclosure<
+    spec: Metric,
+    squareMouthFoot: RearMountingFlange.Outer,
+    roundMouthFoot: FrontMountingFlange.Outer
+>
+
+Static sheetThickness: Length = Metric.thickness tol 0.12mm
+Static deckWidth: Length = Metric.deckWidth tol 0.5mm
+Static deckLength: Length = Metric.deckLength tol 0.5mm
+Static fastenerDiameter: Length = Metric.fastenerDiameter tol 0.15mm
+Static largeAccessDiameter: Length = Metric.largeAccessDiameter tol 0.2mm
+Static smallAccessDiameter: Length = Metric.smallAccessDiameter tol 0.2mm
+Static mountDiameter: Length = Metric.mountDiameter tol 0.15mm
+Static serviceDiameter: Length = Metric.serviceDiameter tol 0.15mm
+Static serviceFastenerDiameter: Length = Metric.serviceFastenerDiameter tol 0.15mm
+
+Manufacturing Ctc03MetricRelease {
+    MaterialSpecification: "ASTM B209 5052-H32 aluminium sheet, mill finish";
+    ThicknessTolerance: PlusMinus(0.12mm, 0.12mm);
+    BlankProcess: "CNC laser cut or CNC punch; cut all holes and profiles before forming";
+    FormingProcess: "CNC press brake; use 6 mm inside radius tooling and K-factor 0.42";
+    GeneralCutTolerance: 0.5mm;
+    GeneralFormedTolerance: 0.8mm;
+    GeneralAngularTolerance: 1deg;
+}
+
+Pmi Ctc03ReleasePmi {
+    DatumFeature A { Target: MainDeck; }
+    DatumFeature B { Target: FrontWall; }
+    DatumFeature C { Target: LeftWall; }
+
+    Dimension SheetThickness { Kind: Thickness; Target: Ctc03; dimension: sheetThickness; }
+    Dimension DeckWidth { Kind: Linear; Target: MainDeck; dimension: deckWidth; }
+    Dimension DeckLength { Kind: Linear; Target: MainDeck; dimension: deckLength; }
+    Dimension BaseFastenerDiameter { Kind: Diameter; Target: BaseFastenerPattern; dimension: fastenerDiameter; Quantity: 4; }
+    Dimension LargeAccess51Diameter { Kind: Diameter; Target: LargeAccess51; dimension: largeAccessDiameter; }
+    Dimension LargeAccess38Diameter { Kind: Diameter; Target: LargeAccess38; dimension: smallAccessDiameter; }
+    Dimension VentSlotWidth { Kind: Linear; Target: VentSlots; Value: Metric.ventWidth; Tolerance: PlusMinus(0.2mm, 0.2mm); Quantity: 2; }
+    Dimension VentSlotLength { Kind: Linear; Target: VentSlots; Value: Metric.ventLength - Metric.ventWidth; Tolerance: PlusMinus(0.2mm, 0.2mm); Quantity: 2; }
+    Dimension FrontMountDiameter { Kind: Diameter; Target: FrontMountHoles; dimension: mountDiameter; Quantity: 2; }
+    Dimension RearMountDiameter { Kind: Diameter; Target: RearMountHoles; dimension: mountDiameter; Quantity: 2; }
+    Dimension ServiceClearanceDiameter { Kind: Diameter; Target: ServiceHole; dimension: serviceDiameter; }
+    Dimension ServiceInnerDiameter { Kind: Diameter; Target: ServiceInnerHoles; dimension: serviceFastenerDiameter; Quantity: 2; }
+    Dimension ServiceOuterDiameter { Kind: Diameter; Target: ServiceOuterHoles; dimension: serviceFastenerDiameter; Quantity: 2; }
+
+    Position FrontMountPosition { Target: FrontMountHoles; Tolerance: 0.8mm; DatumRefs: [A, B, C]; Quantity: 2; }
+    Position RearMountPosition { Target: RearMountHoles; Tolerance: 0.8mm; DatumRefs: [A, B, C]; Quantity: 2; }
+    Position ServiceHolePosition { Target: ServiceHole; Tolerance: 0.6mm; DatumRefs: [A, B, C]; }
+    Position ServiceInnerPosition { Target: ServiceInnerHoles; Tolerance: 0.6mm; DatumRefs: [A, B, C]; Quantity: 2; }
+    Position ServiceOuterPosition { Target: ServiceOuterHoles; Tolerance: 0.6mm; DatumRefs: [A, B, C]; Quantity: 2; }
+
+    Annotation MaterialAndThickness { Target: Ctc03; Text: "ASTM B209 5052-H32 aluminium sheet, mill finish; thickness 2.0 +/-0.12 mm."; }
+    Annotation GeneralTolerance { Target: Ctc03; Text: "Unless specifically toleranced: cut profile +/-0.5 mm, formed linear +/-0.8 mm, bend angle +/-1 degree."; }
+    Annotation CutAndDeburr { Target: Ctc03; Text: "Cut all profiles before forming. Remove burrs and sharp edges; break edges 0.2-0.5 mm."; }
+    Annotation Forming { Target: Ctc03; Text: "CNC press brake form; inside bend radius 6 mm unless noted; reject visible bend cracking."; }
+    Annotation GrainDirection { Target: Ctc03; Text: "Orient major 90-degree bend axes across rolling direction where practical."; }
+    Annotation ProtectDatumA { Target: MainDeck; Text: "Protect datum A support surface from gouges, raised burrs, and forming-tool damage."; }
+    Annotation MountHoleRework { Target: FrontMountHoles; Text: "Do not enlarge or rework formed mounting holes without engineering approval."; }
+    Annotation ServiceCutBeforeForm { Target: AngledServiceFlangeBend; Text: "Cut the complete five-hole service interface before forming; keep the interface free of bend distortion."; }
+}

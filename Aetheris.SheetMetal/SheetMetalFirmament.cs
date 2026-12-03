@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Kernel.Firmament.Modules;
 
 namespace Aetheris.SheetMetal;
 
@@ -68,6 +69,17 @@ public static class SheetMetalFirmament
     public static SheetMetalAuthoringResult Compile(string source,string sourcePath="authored.firmament")
     {
         ArgumentNullException.ThrowIfNull(source);
+        var included = FirmamentDependencies.ProjectIncludes(source, sourcePath);
+        if (included.Diagnostics.Count > 0)
+            return new(false, null, null, null, included.Diagnostics.Select(d =>
+                new SheetMetalDiagnostic(
+                    d.Code == "assembly-include-file-not-found" ? "sheetmetal-module-reference-unresolved" : d.Code,
+                    SheetMetalDiagnosticSeverity.Error, d.Message)
+                {
+                    SourceFile = d.SourceSpan?.Source,
+                    SourceSpan = d.SourceSpan is { } span ? new(span.Start, span.Length) : null
+                }).ToArray());
+        source = included.Source;
         var originalSource=source;
         source = ResolveImports(source);
         // Preserve strings and offsets. Recovery retains its historical domain owner;
@@ -79,7 +91,15 @@ public static class SheetMetalFirmament
         if(ReconstructedSheetMetalFirmament.IsReconstructed(clean))return ReconstructedSheetMetalFirmament.Compile(clean,sourcePath);
         if(RecoveredSheetMetalFirmament.IsRecovered(clean))return RecoveredSheetMetalFirmament.Compile(clean,sourcePath);
         var result=AuthoredSheetMetalCompiler.Compile(clean,sourcePath,originalSource);
-        return result;
+        if (included.Locate is not { } locate)
+            return result;
+        return result with
+        {
+            Diagnostics = result.Diagnostics.Select(d =>
+                d.SourceFile == sourcePath && d.SourceSpan is { } offset && locate(offset) is { } origin
+                    ? d with { SourceFile = origin.Source, SourceSpan = new(origin.Start, origin.Length) }
+                    : d).ToArray()
+        };
     }
 
     private static SheetMetalAuthoringResult Failure(string message)=>new(false,null,null,null,[new("sheetmetal-firmament-invalid",SheetMetalDiagnosticSeverity.Error,message)]);

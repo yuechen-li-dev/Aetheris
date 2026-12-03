@@ -91,11 +91,22 @@ with `dimension:`. Allowances must be nonnegative, quantities positive integers,
 and kinds one of Thickness, Linear or Diameter.
 
 Sheet PMI targets named regions, bends, parts, authored cuts and generated
-features. `DatumFeature`, `Position` with `datumRefs`, and `Note` (legacy
+features. Target a keyed Pattern by name to attach a callout to its members, or
+use an individual key such as `mounting.left` to attach it to one feature.
+`DatumFeature`, `Position` with `datumRefs`, and `Note` (legacy
 `Annotation`) retain their existing AP242 roles and face associations. General
 GD&T support is not implied. Check the exported result with `analyze --json`.
 The complete [typed layout/release example](../../../fixtures/Regression/SheetMetalSemantics/modern-layout-release.firmament)
 uses a Record requirement for both construction and PMI.
+
+To share a sheet family across documents, put its typed `SheetMetal` Template
+and configuration Record in a local file and load it with `Include "family.firmament";`.
+Specialize the template once in each buildable document. The
+[CTC-03 metric release](../../../fixtures/Canonical/SheetMetal/ctc03-metric-enclosure.firmament)
+adds manufacturing data and PMI to a shared enclosure. The
+[NIST configuration](../../../fixtures/Canonical/SheetMetal/ctc03-nist-enclosure.firmament)
+uses `with` to override just the dimensions that differ and assigns the connector
+recess traces to the corresponding flange paths.
 
 ProfileDelta fields use the same AST consumption and dimensional binding.
 Prefer `anchor: FromStart(0mm)` / `FromEnd(...)` / `CenteredAt(...)`; the historic
@@ -138,6 +149,14 @@ minimum corner becomes the physical base origin; it is not silently recentered.
 An optional Base `origin` adds a physical translation. A circle or arbitrary
 polygon cannot serve as this rectangular base merely because it has bounds.
 Non-axis-aligned or non-XY bases reject explicitly.
+
+Use `CornerProfile deck.FrontLeft { NotchCorner relief { setbackA: 2mm; setbackB: 9mm } }`
+to clip a rectangular notch from the blank. Base corner names are `FrontLeft`,
+`FrontRight`, `RearRight` and `RearLeft`. Setbacks follow the incoming and outgoing
+edges respectively as you traverse Front, Right, Rear, Left around the blank.
+When a bend meets the notch, use the flange's `span` or bend termination setbacks
+to keep the bend within its remaining landing. Both the formed and flat models
+include the notch.
 
 A Cut admits one closed line/arc Profile or a circle. Its coordinates are local to
 its named sheet region. Optional `at: Point2(x, y)` adds a translation; without

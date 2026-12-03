@@ -345,8 +345,22 @@ internal static class AuthoredSheetMetalLowering
         };
 
         var baseBoundary = new List<Point3D>();
-        foreach (var edgeName in new[] { "Front", "Right", "Rear", "Left" })
+        var edgeOrder = new[] { "Front", "Right", "Rear", "Left" };
+        var baseCornerOrder = new[] { "FrontLeft", "FrontRight", "RearRight", "RearLeft" };
+        var baseNotches = baseCornerOrder.Select(name => (spec.SemanticLayout.Corners ?? []).SingleOrDefault(c =>
+            c.Region.Equals(spec.Base.Name, StringComparison.OrdinalIgnoreCase) && c.Corner.Equals(name, StringComparison.OrdinalIgnoreCase))).ToArray();
+        var baseLandings = new Dictionary<string, EdgeFrame>(StringComparer.OrdinalIgnoreCase);
+        double baseArea = w * d;
+        // A notch consumes the incoming edge by A and the outgoing edge by B.
+        // Opposite notches can overlap even when the four remaining edges fit.
+        if ((baseNotches[0] is { } frontLeft && baseNotches[2] is { } rearRight &&
+             frontLeft.SetbackB + rearRight.SetbackB >= w - 1e-8 && frontLeft.SetbackA + rearRight.SetbackA >= d - 1e-8)
+            || (baseNotches[1] is { } frontRight && baseNotches[3] is { } rearLeft &&
+                frontRight.SetbackA + rearLeft.SetbackA >= w - 1e-8 && frontRight.SetbackB + rearLeft.SetbackB >= d - 1e-8))
+            return Failure("Opposite base corner notches overlap.", "sheetmetal-base-corner-overlap");
+        for (var i = 0; i < edgeOrder.Length; i++)
         {
+            var edgeName = edgeOrder[i];
             var edge = baseEdges[edgeName]; var flange = spec.Flanges.FirstOrDefault(f => f.ParentRegion.Equals(spec.Base.Name, StringComparison.OrdinalIgnoreCase) && f.EdgeName.Equals(edgeName, StringComparison.OrdinalIgnoreCase));
             var previous = Previous(edgeName); var next = Next(edgeName);
             var atStart = spec.Flanges.Any(f => f.ParentRegion.Equals(spec.Base.Name, StringComparison.OrdinalIgnoreCase) && f.EdgeName.Equals(previous, StringComparison.OrdinalIgnoreCase));
@@ -364,14 +378,36 @@ internal static class AuthoredSheetMetalLowering
             }
             if (gapStart + gapEnd >= edgeLength - 1e-8) return Failure($"Corner trims consume base edge {spec.Base.Name}.{edgeName}.", SheetMetalDiagnosticCodes.ImpossibleTopology);
             var axis = Unit(edge.B - edge.A); var a = edge.A + axis * gapStart; var b = edge.B - axis * gapEnd;
-            if (baseBoundary.Count == 0 || !Same(baseBoundary[^1], edge.A)) baseBoundary.Add(edge.A);
-            if (!Same(a, edge.A)) baseBoundary.Add(a); if (!Same(b, a)) baseBoundary.Add(b); if (!Same(edge.B, b)) baseBoundary.Add(edge.B);
+            var startNotch = baseNotches[i];
+            var endNotch = baseNotches[(i + 1) % edgeOrder.Length];
+            var start = startNotch?.SetbackB ?? 0d;
+            var end = endNotch?.SetbackA ?? 0d;
+            if (start + end >= edgeLength - 1e-8)
+                return Failure($"Corner notches consume base edge '{spec.Base.Name}.{edgeName}'.", "sheetmetal-base-corner-overlap");
+            var landStart = edge.A + axis * start;
+            var landEnd = edge.B - axis * end;
+            if (startNotch is not null)
+            {
+                baseArea -= startNotch.SetbackA * startNotch.SetbackB;
+                baseBoundary.Add(landStart - edge.Outward * startNotch.SetbackA);
+                correspondence.Add(new(startNotch.CornerPath, "ProfileCorner", startNotch.CornerPath, $"flat-{startNotch.CornerPath}"));
+            }
+            if (baseBoundary.Count == 0 || !Same(baseBoundary[^1], landStart)) baseBoundary.Add(landStart);
+            if (gapStart > start + 1e-8 && gapStart < edgeLength - end - 1e-8) baseBoundary.Add(a);
+            if (gapEnd > end + 1e-8 && gapEnd < edgeLength - start - 1e-8 && !Same(baseBoundary[^1], b)) baseBoundary.Add(b);
+            if (!Same(baseBoundary[^1], landEnd)) baseBoundary.Add(landEnd);
+            if (startNotch is not null || endNotch is not null)
+                baseLandings.Add(edgeName, new(landStart, landEnd, edge.Outward));
             if (flange is not null) baseEdges[edgeName] = new(a, b, edge.Outward);
         }
         baseBoundary = CleanLoop(baseBoundary);
         var basePlane = new SheetPlaneReference(origin+new Vector3D(0,0,mid), z, x, y, true);
         var baseId=stableRegions[spec.Base.Name];
-        regions.Add(new(baseId, SheetRegionKind.Planar, Developable("Authored planar base."), basePlane, null, baseBoundary, w * d, source, evidence));
+        var notchedBaseProfile = baseLandings.Count == 0 ? null : PlanarContourKernel.ToResolvedProfile(
+            PlanarContourKernel.FromPolygon(baseId, $"{baseId}[u,v]",
+                baseBoundary.Select(point => (point.X - origin.X, point.Y - origin.Y)).ToArray(),
+                "Authored base corner notches."));
+        regions.Add(new(baseId, SheetRegionKind.Planar, Developable("Authored planar base."), basePlane, null, baseBoundary, baseArea, source, evidence));
         patches.Add(PlanePatch(baseId, SheetRegionKind.Planar, baseBoundary, z, t,basePlane));
         correspondence.Add(new(spec.Base.Name, "Region", baseId, $"flat-{baseId}"));
 
@@ -557,6 +593,11 @@ internal static class AuthoredSheetMetalLowering
                 if(startTermination is { Resolved: not SheetBendTerminationTreatment.Natural } startResolved)bendEdge=bendEdge with { A=bendEdge.A+axis*startResolved.Setback };
                 if(endTermination is { Resolved: not SheetBendTerminationTreatment.Natural } endResolved)bendEdge=bendEdge with { B=bendEdge.B-axis*endResolved.Setback };
                 if((bendEdge.B-bendEdge.A).Dot(axis)<=1e-8)return Failure($"Bend terminations consume bend span '{bendSemanticId}'.",SheetMetalDiagnosticCodes.ImpossibleTopology);
+                if (flange.ParentRegion.Equals(spec.Base.Name, StringComparison.OrdinalIgnoreCase) &&
+                    baseLandings.TryGetValue(flange.EdgeName, out var landing) &&
+                    ((bendEdge.A - landing.A).Dot(axis) < -1e-8 || (landing.B - bendEdge.B).Dot(axis) < -1e-8))
+                    return Failure($"Bend '{bendSemanticId}' overlaps a base corner notch. Bound the bend with flange Span or bend termination setbacks.",
+                        "sheetmetal-bend-crosses-base-corner");
                 Point3D BendTangent(Point3D point)=>point+edge.Outward*(rMid*Math.Sin(angle))+parentNormal*(sign*rMid*(1-Math.Cos(angle)));
                 var bendTangentA=BendTangent(bendEdge.A);var bendTangentB=BendTangent(bendEdge.B);
                 var bendId = bendSemanticId; var bendRegionId = spec.LegacySyntax ? $"region-{flange.EdgeName.ToLowerInvariant()}-bend" : $"{flange.Name}BendRegion"; var centerA = bendEdge.A + parentNormal * (sign * rMid); var center = Mid(centerA, bendEdge.B + parentNormal * (sign * rMid));
@@ -591,7 +632,8 @@ internal static class AuthoredSheetMetalLowering
         foreach (var cut in spec.Cuts)
         {
             SheetPlaneReference? plane; IReadOnlyList<Point3D> boundary;
-            if (cut.RegionName.Equals(spec.Base.Name, StringComparison.OrdinalIgnoreCase)) { plane = basePlane; boundary = baseBoundary; }
+            var onBase = cut.RegionName.Equals(spec.Base.Name, StringComparison.OrdinalIgnoreCase);
+            if (onBase) { plane = basePlane; boundary = baseBoundary; }
             else { var region = regions.FirstOrDefault(r => r.StableId.Equals(stableRegions.GetValueOrDefault(cut.RegionName,cut.RegionName), StringComparison.OrdinalIgnoreCase)); plane = region?.Plane; boundary = region?.Boundary3D ?? []; }
             if (plane is null) return Failure($"Cut '{cut.Name}' references unknown planar region '{cut.RegionName}'.", SheetMetalDiagnosticCodes.FeatureMappingFailure);
             var local=boundary.Select(p=>(U:(p-plane.Origin).Dot(plane.UAxis),V:(p-plane.Origin).Dot(plane.VAxis))).ToArray();
@@ -627,6 +669,22 @@ internal static class AuthoredSheetMetalLowering
                 loop=capsule.Boundary;exactFeature=capsule.Contour;
             }
             else loop=RectangleLoop(center, plane.UAxis, plane.VAxis, cut.Length!.Value, cut.Width!.Value);
+            if (onBase && notchedBaseProfile is not null)
+            {
+                var localLoop = loop.Select(point => (point.X - origin.X, point.Y - origin.Y)).ToArray();
+                var probe = localLoop.Length > 0 ? localLoop[0] : (cut.X, cut.Y);
+                var holeCurves = cut.Diameter is { } diameter
+                    ? new LineArcProfileCurve2D[] { new LineArcFullCircle2D((cut.X, cut.Y), diameter / 2) }
+                    : (exactFeature ?? PlanarContourKernel.FromPolygon(cut.Name, $"{baseId}[u,v]", localLoop, "Authored cut."))
+                        .OuterLoop.Segments.Select(segment => segment.Geometry).ToArray();
+                if (ProfileArrangementBuilder.PointInProfile(notchedBaseProfile, probe) != ArrangementPointLocation.Inside ||
+                    notchedBaseProfile.Loops[0].Segments.Any(edge => holeCurves.Any(curve =>
+                    {
+                        var hit = ProfileArrangementBuilder.IntersectBounded(edge.Geometry, curve);
+                        return hit.HasBoundedOverlap || hit.Intersections.Count > 0;
+                    })))
+                    return Failure($"Cut '{cut.Name}' reaches or crosses a corner notch on base '{baseId}'.", SheetMetalDiagnosticCodes.CutCrossesBend);
+            }
             features.Add(new(cut.Name, cut.Kind, stableRegions.GetValueOrDefault(cut.RegionName,cut.RegionName), center, cut.Diameter, loop, source, evidence,exactFeature));
             correspondence.Add(new(cut.Name, "Cut", cut.Name, cut.Name));
         }

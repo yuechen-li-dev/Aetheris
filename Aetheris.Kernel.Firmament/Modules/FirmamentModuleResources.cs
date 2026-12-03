@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Aetheris.Kernel.Firmament.Assembly;
+using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Semantics;
 
@@ -83,6 +84,26 @@ public sealed record FirmamentDependencyInspection(FirmamentDependencyLock? Mani
 
 public static class FirmamentDependencies
 {
+    /// <summary>Projects local Include declarations for an owner that consumes
+    /// the resulting Firmament declarations directly.</summary>
+    public static (string Source, IReadOnlyList<AssemblyDiagnostic> Diagnostics,
+        Func<FirmamentV2SourceSpan, SemanticSourceSpan?>? Locate)
+        ProjectIncludes(string source, string path)
+    {
+        if ((!source.Contains("Include", StringComparison.OrdinalIgnoreCase)
+                && !source.Contains("Inventory", StringComparison.OrdinalIgnoreCase))
+            || !FirmamentModuleGraph.HasImports(source))
+            return (source, [], null);
+        var graph = FirmamentModuleGraph.Load(source, Path.GetFullPath(path));
+        if (graph.Diagnostics.Count > 0)
+            return (source, graph.Diagnostics, null);
+        if (graph.HasModuleBindings)
+            return (source, [new("firmament-module-binding-unsupported",
+                "This document owner admits local Includes but cannot consume Inventory or named module bindings.")], null);
+        var projection = graph.ProjectSource(graph.Root);
+        return (projection.Text, [], projection.Original);
+    }
+
     /// <summary>Checks the same dependency graph used by compilation. Never writes or refreshes a lock.</summary>
     public static IReadOnlyList<AssemblyDiagnostic> VerifyFile(string path, bool requireLock = false)
     {

@@ -46,6 +46,9 @@ public sealed record SheetMetalManufacturingDefinition(
     IReadOnlyList<SheetMetalManufacturingGeometricTolerance> GeometricTolerances,
     IReadOnlyList<SheetMetalManufacturingAnnotation> Annotations)
 {
+    internal IReadOnlyDictionary<string, IReadOnlyList<string>> KeyedPatternMembers { get; init; }
+        = new Dictionary<string, IReadOnlyList<string>>();
+
     public static readonly SheetMetalManufacturingDefinition Empty = new(
         "unspecified", null, null, null, null, null, null, null, null, [], [], [], []);
 
@@ -103,13 +106,15 @@ public sealed record SheetMetalManufacturingDefinition(
         }).ToArray();
     }
 
-    private static IReadOnlyList<int> ResolveTargetFaces(SheetMetalPartIr part, string target)
+    private IReadOnlyList<int> ResolveTargetFaces(SheetMetalPartIr part, string target)
     {
         var body = part.FormedBody!;
         var faceIds = new HashSet<int>();
+        var members = KeyedPatternMembers.GetValueOrDefault(target);
         foreach (var feature in part.Features.Where(feature =>
                      feature.StableId.Equals(target, StringComparison.OrdinalIgnoreCase)
-                     || feature.StableId.StartsWith($"{target}[", StringComparison.OrdinalIgnoreCase)))
+                     || feature.StableId.StartsWith($"{target}[", StringComparison.OrdinalIgnoreCase)
+                     || members?.Contains(feature.StableId, StringComparer.Ordinal) == true))
             AddFeatureFaces(feature);
 
         if (part.Regions.FirstOrDefault(region => region.StableId.Equals(target, StringComparison.OrdinalIgnoreCase)) is { } region)
@@ -213,6 +218,17 @@ internal static class SheetMetalManufacturingParser
         foreach(var flange in flanges) { targets.Add(flange.Name);targets.Add(flange.Name+"Bend"); }
         foreach(var pattern in layout.Patterns) { targets.Add(pattern.Path);foreach(var member in pattern.Members)targets.Add(member); }
         foreach(var cut in cuts)targets.Add(cut.Name);
+        var keyedPatterns = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        if (pmis.Length != 0)
+        {
+            foreach (var pattern in binding.Patterns.Where(p => p.GeneratedCount > 0))
+            {
+                if (!targets.Add(pattern.Name))
+                    Error(root, $"Keyed Pattern '{pattern.Name}' conflicts with another Sheet Metal PMI target.");
+                else
+                    keyedPatterns.Add(pattern.Name, pattern.GeneratedIds);
+            }
+        }
         var datums=new List<SheetMetalManufacturingDatum>();var dimensions=new List<SheetMetalManufacturingDimension>();
         var tolerances=new List<SheetMetalManufacturingGeometricTolerance>();var annotations=new List<SheetMetalManufacturingAnnotation>();
         foreach(var pmi in pmis.Take(1))
@@ -276,7 +292,7 @@ internal static class SheetMetalManufacturingParser
             foreach(var reference in position.DatumReferences.Where(r=>!datums.Any(d=>d.Label==r)))
                 Error(root,$"Position '{position.Name}' references unknown datum '{reference}'.");
         diagnostics.AddRange(SheetMetalSyntaxDiagnostics.Codes(errors,binding));
-        return new(definition with { Datums=datums,Dimensions=dimensions,GeometricTolerances=tolerances,Annotations=annotations },diagnostics);
+        return new(definition with { Datums=datums,Dimensions=dimensions,GeometricTolerances=tolerances,Annotations=annotations,KeyedPatternMembers=keyedPatterns },diagnostics);
 
         void Error(StatementSyntax owner,string message)=>diagnostics.Add(SheetMetalSyntaxDiagnostics.At(binding,"sheetmetal-manufacturing-pmi-invalid",message,owner.Span,(owner as DeclarationSyntax)?.Name?.Text));
         double? OptionalMeasure(FirmamentSyntaxFields f,string name,string unit)

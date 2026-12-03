@@ -242,11 +242,17 @@ internal static class SheetMetalSemanticLayoutParser
 
         foreach(var block in blocks.Where(b=>b.Syntax.Type.Name.Text=="CornerProfile"))
         {
-            var owner=Regex.Match(block.Name,@"^(?<region>[A-Za-z_][A-Za-z0-9_]*)\.(?<corner>RootStart|RootEnd|OuterStart|OuterEnd)$",Rx);
-            if(!owner.Success||!regionSizes.ContainsKey(owner.Groups["region"].Value))return Fail("sheetmetal-corner-owner",$"CornerProfile '{Path(block)}' requires <planar-region>.RootStart, .RootEnd, .OuterStart, or .OuterEnd.");
+            var owner=Regex.Match(block.Name,@"^(?<region>[A-Za-z_][A-Za-z0-9_]*)\.(?<corner>RootStart|RootEnd|OuterStart|OuterEnd|FrontLeft|FrontRight|RearRight|RearLeft)$",Rx);
+            var region=owner.Groups["region"].Value;
+            var corner=owner.Groups["corner"].Value;
+            var isBase=region.Equals(baseSpec.Name,StringComparison.OrdinalIgnoreCase);
+            if(!owner.Success||!regionSizes.ContainsKey(region)||(corner.StartsWith("Front",StringComparison.OrdinalIgnoreCase)||corner.StartsWith("Rear",StringComparison.OrdinalIgnoreCase))!=isBase)
+                return Fail("sheetmetal-corner-owner",$"CornerProfile '{Path(block)}' requires a base .FrontLeft, .FrontRight, .RearRight, or .RearLeft corner, or a flange .RootStart, .RootEnd, .OuterStart, or .OuterEnd corner.");
             var operations=block.Syntax.Body?.Statements.OfType<DeclarationSyntax>().Where(d=>d.Type.Name.Text is "Chamfer" or "Cutback" or "Taper" or "NotchCorner" or "Round").ToArray() ?? [];
             if(operations.Length!=1 || operations[0].Name is null || operations[0].Body is null)return Fail("sheetmetal-corner-operation",$"CornerProfile '{Path(block)}' requires exactly one named Chamfer, Cutback, Taper, NotchCorner, or Round operation with a body.");
             var operation=operations[0];var operationBody=new Block(operation,new(operation,errors,bind:binding.Nominal),block.Struct);
+            if(isBase && operation.Type.Name.Text!="NotchCorner")
+                return Fail("sheetmetal-corner-operation",$"Base CornerProfile '{Path(block)}' requires NotchCorner.");
             var isRound=operation.Type.Name.Text=="Round";
             var radius=0d;var equal=0d;var setbackA=0d;var setbackB=0d;
             var hasRadius=isRound && Scalar(operationBody,"Radius",out radius);

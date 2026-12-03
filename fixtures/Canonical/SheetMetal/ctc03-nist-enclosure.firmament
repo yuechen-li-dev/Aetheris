@@ -1,0 +1,76 @@
+// NIST MBE PMI Validation and Conformance Testing Project, Complex Test Case 3.
+// Nominal geometry reconstructed in the source STEP coordinate system.
+Include "ctc03-enclosure-family.firmament";
+
+Static Nist: Ctc03Dimensions = Metric with {
+    thickness: 1.90754mm
+    insideRadius: 6.35mm
+    deckWidth: 241.3mm
+    deckLength: 368.3mm
+    shortWallFrontInset: 1.90246mm
+    shortWallRearInset: 0.93218mm
+    longWallHeight: 61.59246mm
+    leftWallHeight: 44.45mm
+    rightWallHeight: 31.75mm
+    frontFootLength: 43.47972mm
+    rearFootLength: 44.45mm
+    tabLength: 48.514mm
+    wallReliefWidth: 8.89mm
+    wallReliefHeight: 12.57046mm
+    leftWallChamfer: 25.4mm
+    rightWallRound: 12.7mm
+    footChamfer: 12.7mm
+    tabSpan: 127mm
+    recessCenter: 186.5376mm
+    recessRun: 63.5mm
+    recessBevel: 15.24mm
+    recessDepth: 15.24mm
+    tabInset: 2.6416mm
+    tabRound: 12.7mm
+    footRecessRadius: 6.35mm
+    footRecessFloor: 114.3mm
+    footRecessShoulder: 25.4mm
+    footRecessDepth: 31.75mm
+    fastenerDiameter: 15.875mm
+    fastenerX: 82.55mm
+    fastenerY: -78.78826mm
+    fastenerPitch: 44.45mm
+    largeAccessDiameter: 50.8mm
+    largeAccessX: -31.2674mm
+    largeAccessY: 114.68354mm
+    smallAccessDiameter: 38.1mm
+    smallAccessX: 57.6326mm
+    smallAccessY: 89.28354mm
+    ventWidth: 19.05mm
+    ventLength: 107.95mm
+    ventX: -37.6174mm
+    ventY: -75.71486mm
+    ventPitch: 63.5mm
+    mountDiameter: 11.1252mm
+    mountPitch: 203.2mm
+    frontMountY: 24.42972mm
+    rearMountY: 25.4mm
+    serviceDiameter: 27.051mm
+    serviceFastenerDiameter: 4.7625mm
+    servicePitch: 38.1mm
+    serviceY: 30.734mm
+    serviceInnerY: -7.493mm
+    serviceOuterY: 24.257mm
+    kFactor: 0.5
+    material: "0.075 in nominal sheet"
+    intent: Reconstructed
+}
+
+SheetMetal Ctc03 = Ctc03Enclosure<
+    spec: Nist,
+    squareMouthFoot: FrontMountingFlange.Outer,
+    roundMouthFoot: RearMountingFlange.Outer
+>
+
+// The web is relieved around the full-width ends of the long walls.
+Extend SheetMetal Ctc03 {
+    CornerProfile MainDeck.FrontLeft  { NotchCorner BendRelief { setbackA: Nist.shortWallFrontInset; setbackB: Nist.wallReliefWidth } }
+    CornerProfile MainDeck.FrontRight { NotchCorner BendRelief { setbackA: Nist.wallReliefWidth; setbackB: Nist.shortWallFrontInset } }
+    CornerProfile MainDeck.RearRight  { NotchCorner BendRelief { setbackA: Nist.shortWallRearInset; setbackB: Nist.wallReliefWidth } }
+    CornerProfile MainDeck.RearLeft   { NotchCorner BendRelief { setbackA: Nist.wallReliefWidth; setbackB: Nist.shortWallRearInset } }
+}

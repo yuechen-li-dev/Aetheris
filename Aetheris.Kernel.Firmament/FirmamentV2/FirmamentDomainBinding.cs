@@ -17,6 +17,7 @@ public sealed class FirmamentDomainBinding
     public string Source { get; }
     public DocumentSyntax Document { get; }
     public IReadOnlyList<ConceptIrTemplateInstantiation> Instantiations { get; }
+    public IReadOnlyList<FirmamentV2CanonicalPatternDecl> Patterns { get; }
     public IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics => errors.Concat(concepts.Diagnostics.Select(d=>d with
         { SourceFile=Document.SourceFile,SourceSpan=d.SourceSpan is {} span?OriginalSpan(span):null,
           LocationNote=IsExpanded?"Location identifies the original enclosing declaration; the check evaluated expanded values.":d.LocationNote })).DistinctBy(d=>(d.Code,d.SourceSpan,d.Message)).ToArray();
@@ -38,7 +39,9 @@ public sealed class FirmamentDomainBinding
         var prepared=expansion?.Source ?? source;
         var features=FirmamentV2FeatureExpansion.Expand(prepared,codes,values,source,domainResults);
         if(features is not null)prepared=features.Source;
-        Source=CanonicalStaticAuthoring.ExpandDomainPatterns(prepared,ownerType,values,codes,domainResults);
+        var patterns = new List<FirmamentV2CanonicalPatternDecl>();
+        Source=CanonicalStaticAuthoring.ExpandDomainPatterns(prepared,ownerType,values,codes,domainResults,patterns);
+        Patterns = patterns;
         Instantiations = expansion?.Instantiations ?? [];
         var syntax = FirmamentSyntaxParser.Parse(Source, sourceFile);
         Document = syntax.Document;

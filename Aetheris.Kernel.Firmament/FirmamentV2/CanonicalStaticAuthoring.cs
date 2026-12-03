@@ -492,7 +492,8 @@ internal static class CanonicalStaticAuthoring
 
     // Domain adapters reuse the existing finite Set binder and Pattern materializer.
     // No domain-specific evaluator or repetition engine is introduced here.
-    internal static string ExpandDomainPatterns(string source,string ownerType,FirmamentCompileTimeValues scalars,List<string> diagnostics,IReadOnlySet<string> domainResults)
+    internal static string ExpandDomainPatterns(string source,string ownerType,FirmamentCompileTimeValues scalars,List<string> diagnostics,
+        IReadOnlySet<string> domainResults,List<FirmamentV2CanonicalPatternDecl> expandedPatterns)
     {
         var syntax=FirmamentSyntaxParser.Parse(source).Document;
         var declarations = FirmamentSyntaxTraversal.Declarations(syntax).ToArray();
@@ -520,7 +521,7 @@ internal static class CanonicalStaticAuthoring
             var name=pattern.Clauses.Count==1?FirmamentSyntaxValues.Reference(pattern.Clauses[0].Value):null;
             if(parent?.Type.Name.Text!=ownerType || pattern.Name is null || pattern.Body is null || pattern.Parameters.Count>0 || pattern.Annotation is not null || pattern.Initializer is not null || pattern.Modifiers.Count>0 || pattern.Occurrence || name is null || !sets.TryGetValue(name,out var set))
             { diagnostics.Add(Prefix+"pattern-source-invalid:"+pattern.Name?.Text+":use an owning "+ownerType+" and a bound named Set");continue; }
-            ExpandSetPattern(pattern,set,new Dictionary<string,Template>(),changes,[],diagnostics,domainResults:domainResults);
+            ExpandSetPattern(pattern,set,new Dictionary<string,Template>(),changes,expandedPatterns,diagnostics,domainResults:domainResults);
         }
         if(changes.Sum(c=>(long)c.Text.Length)+source.Length>4*1024*1024){diagnostics.Add(Prefix+"pattern-output-limit");return source;}
         foreach(var change in changes.OrderByDescending(c=>c.Start))source=source.Remove(change.Start,change.Length).Insert(change.Start,change.Text);

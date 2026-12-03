@@ -1,0 +1,313 @@
+// Shared geometry for the metric manufacturing release and NIST CTC-03.
+Enum Ctc03Intent { Manufacturing Reconstructed }
+
+Record Ctc03Dimensions {
+    thickness: Length
+    insideRadius: Length
+    deckWidth: Length
+    deckLength: Length
+    shortWallFrontInset: Length
+    shortWallRearInset: Length
+    longWallHeight: Length
+    leftWallHeight: Length
+    rightWallHeight: Length
+    frontFootLength: Length
+    rearFootLength: Length
+    tabLength: Length
+    wallReliefWidth: Length
+    wallReliefHeight: Length
+    leftWallChamfer: Length
+    rightWallRound: Length
+    footChamfer: Length
+    tabSpan: Length
+    recessCenter: Length
+    recessRun: Length
+    recessBevel: Length
+    recessDepth: Length
+    tabInset: Length
+    tabRound: Length
+    footRecessRadius: Length
+    footRecessFloor: Length
+    footRecessShoulder: Length
+    footRecessDepth: Length
+    fastenerDiameter: Length
+    fastenerX: Length
+    fastenerY: Length
+    fastenerPitch: Length
+    largeAccessDiameter: Length
+    largeAccessX: Length
+    largeAccessY: Length
+    smallAccessDiameter: Length
+    smallAccessX: Length
+    smallAccessY: Length
+    ventWidth: Length
+    ventLength: Length
+    ventX: Length
+    ventY: Length
+    ventPitch: Length
+    mountDiameter: Length
+    mountPitch: Length
+    frontMountY: Length
+    rearMountY: Length
+    serviceDiameter: Length
+    serviceFastenerDiameter: Length
+    servicePitch: Length
+    serviceY: Length
+    serviceInnerY: Length
+    serviceOuterY: Length
+    kFactor: Float
+    material: String
+    intent: Ctc03Intent
+}
+
+Static Metric: Ctc03Dimensions = Ctc03Dimensions {
+    thickness: 2mm
+    insideRadius: 6mm
+    deckWidth: 240mm
+    deckLength: 370mm
+    shortWallFrontInset: 0mm
+    shortWallRearInset: 0mm
+    longWallHeight: 62mm
+    leftWallHeight: 45mm
+    rightWallHeight: 32mm
+    frontFootLength: 44mm
+    rearFootLength: 44mm
+    tabLength: 49mm
+    wallReliefWidth: 9mm
+    wallReliefHeight: 12.5mm
+    leftWallChamfer: 25mm
+    rightWallRound: 12.5mm
+    footChamfer: 12.5mm
+    tabSpan: 125mm
+    recessCenter: 185mm
+    recessRun: 64mm
+    recessBevel: 15mm
+    recessDepth: 15mm
+    tabInset: 3mm
+    tabRound: 12.5mm
+    footRecessRadius: 6mm
+    footRecessFloor: 114mm
+    footRecessShoulder: 25mm
+    footRecessDepth: 32mm
+    fastenerDiameter: 16mm
+    fastenerX: 82mm
+    fastenerY: -80mm
+    fastenerPitch: 45mm
+    largeAccessDiameter: 51mm
+    largeAccessX: -30mm
+    largeAccessY: 115mm
+    smallAccessDiameter: 38mm
+    smallAccessX: 60mm
+    smallAccessY: 90mm
+    ventWidth: 20mm
+    ventLength: 110mm
+    ventX: -35mm
+    ventY: -75mm
+    ventPitch: 65mm
+    mountDiameter: 11mm
+    mountPitch: 200mm
+    frontMountY: 25mm
+    rearMountY: 25mm
+    serviceDiameter: 27mm
+    serviceFastenerDiameter: 5mm
+    servicePitch: 38mm
+    serviceY: 31mm
+    serviceInnerY: -7.5mm
+    serviceOuterY: 24.5mm
+    kFactor: 0.42
+    material: "ASTM B209 5052-H32 aluminium sheet"
+    intent: Manufacturing
+}
+
+Template<spec: Ctc03Dimensions, squareMouthFoot: ProfilePath, roundMouthFoot: ProfilePath>
+SheetMetal Ctc03Enclosure {
+    Thickness: spec.thickness;
+    KFactor: spec.kFactor;
+    Material: spec.material;
+    Intent: spec.intent;
+
+    Base MainDeck {
+        Profile: DeckBlank;
+        // Retained M8 model frame for provenance/comparison only; this is not controlled PMI.
+        Origin: (-241.3mm, 58.08726mm, 76.2mm);
+    }
+
+    Flange FrontWall { From: MainDeck.Front; Height: spec.longWallHeight; Angle: 90deg; insideRadius: spec.insideRadius; Direction: Down; StartTermination: Trimmed; StartTerminationSetback: spec.wallReliefWidth; EndTermination: Trimmed; EndTerminationSetback: spec.wallReliefWidth; }
+    Flange RearWall  { From: MainDeck.Rear;  Height: spec.longWallHeight; Angle: 90deg; insideRadius: spec.insideRadius; Direction: Down; StartTermination: Trimmed; StartTerminationSetback: spec.wallReliefWidth; EndTermination: Trimmed; EndTerminationSetback: spec.wallReliefWidth; }
+    Static shortWallSpan: Length = spec.deckLength - spec.shortWallFrontInset - spec.shortWallRearInset
+    Static shortWallOffset: Length = (spec.shortWallFrontInset - spec.shortWallRearInset) / 2
+    Flange LeftWall {
+        from: MainDeck.Left
+        height: spec.leftWallHeight
+        angle: 90deg
+        insideRadius: spec.insideRadius
+        direction: Up
+        span: shortWallSpan
+        spanOffset: -shortWallOffset
+    }
+    Flange RightWall {
+        from: MainDeck.Right
+        height: spec.rightWallHeight
+        angle: 90deg
+        insideRadius: spec.insideRadius
+        direction: Up
+        span: shortWallSpan
+        spanOffset: shortWallOffset
+    }
+
+    Flange FrontMountingFlange { From: FrontWall.Outer; Length: spec.frontFootLength; Angle: 90deg; insideRadius: spec.insideRadius; Direction: Up; }
+    Flange RearMountingFlange  { From: RearWall.Outer; Length: spec.rearFootLength; Angle: 90deg; insideRadius: spec.insideRadius; Direction: Up; }
+    Flange AngledServiceFlange { From: RightWall.ServiceFlangeAttachment; Length: spec.tabLength; Angle: 45deg; insideRadius: spec.insideRadius; Direction: Down; }
+
+    Profile DeckBlank = Rect2 { center: [spec.deckWidth / 2, spec.deckLength / 2]; size: [spec.deckWidth, spec.deckLength] }
+
+    // Right wall edge in local U/inset coordinates, centered on the flange.
+    Static serviceLandHalf: Length = spec.tabSpan / 2
+    Static recessHalf: Length = serviceLandHalf + spec.recessRun
+    Static recessDepth: Length = spec.recessDepth
+    Static landInset: Length = spec.tabInset
+
+    Path ServiceRecessGuide {
+        start: Point2(-recessHalf - spec.recessBevel, 0mm)
+        Line LeadIn { to: Point2(-recessHalf, recessDepth) }
+        Line LeftRecessRun { to: Point2(-serviceLandHalf, recessDepth) }
+        Line RiseToAttachment { to: Point2(-serviceLandHalf, landInset) }
+        Line AttachmentLand { to: Point2(serviceLandHalf, landInset) }
+        Line FallFromAttachment { to: Point2(serviceLandHalf, recessDepth) }
+        Line RightRecessRun { to: Point2(recessHalf, recessDepth) }
+        Line LeadOut { to: Point2(recessHalf + spec.recessBevel, 0mm) }
+    }
+
+    EdgeProfile RightWall.Outer {
+        Replace RightWallServiceProfile {
+            anchor: CenteredAt(spec.recessCenter - spec.shortWallFrontInset)
+            trace: ServiceRecessGuide
+            expose: [ServiceFlangeAttachment: AttachmentLand]
+        }
+    }
+
+    Path ServiceConnectorGuide {
+        start: Point2(0mm, 0mm)
+        heading: -90deg
+        Arc EnterRound { radius: spec.tabRound; turn: 90deg }
+        Line Crown { length: spec.tabSpan - 2 * spec.tabRound }
+        Arc ExitRound { radius: spec.tabRound; turn: 90deg }
+    }
+
+    EdgeProfile AngledServiceFlange.Outer {
+        Replace ServiceConnectorProfile {
+            anchor: CenteredAt(spec.tabSpan / 2)
+            trace: ServiceConnectorGuide
+        }
+    }
+
+
+    ProfileDelta SquareMouthConnectorRelief {
+        On: squareMouthFoot;
+        Anchor: CenteredAt(spec.deckWidth / 2);
+        Side: Inward;
+        Level Carrier { Offset: 0mm; }
+        Level Shoulder { Offset: spec.footRecessShoulder; }
+        Level Deep { Offset: spec.footRecessDepth; }
+        Transition EnterShoulder { Kind: Step; To: Shoulder; }
+        Transition EnterRound { Kind: Round; Run: spec.footRecessRadius; To: Deep; Radius: spec.footRecessRadius; Concave: true; }
+        Span Floor { Run: spec.footRecessFloor; At: Deep; }
+        Transition ExitRound { Kind: Round; Run: spec.footRecessRadius; To: Shoulder; Radius: spec.footRecessRadius; Concave: true; }
+        Transition ExitShoulder { Kind: Step; To: Carrier; }
+    }
+    ProfileDelta RoundMouthConnectorRelief {
+        On: roundMouthFoot;
+        Anchor: CenteredAt(spec.deckWidth / 2);
+        Side: Inward;
+        Level Carrier { Offset: 0mm; }
+        Level OuterShoulder { Offset: spec.footRecessRadius; }
+        Level InnerShoulder { Offset: spec.footRecessShoulder; }
+        Level Deep { Offset: spec.footRecessDepth; }
+        Transition EnterOuterRound { Kind: Round; Run: spec.footRecessRadius; To: OuterShoulder; Radius: spec.footRecessRadius; }
+        Transition EnterShoulder { Kind: Step; To: InnerShoulder; }
+        Transition EnterInnerRound { Kind: Round; Run: spec.footRecessRadius; To: Deep; Radius: spec.footRecessRadius; Concave: true; }
+        Span Floor { Run: spec.footRecessFloor; At: Deep; }
+        Transition ExitInnerRound { Kind: Round; Run: spec.footRecessRadius; To: InnerShoulder; Radius: spec.footRecessRadius; Concave: true; }
+        Transition ExitShoulder { Kind: Step; To: OuterShoulder; }
+        Transition ExitOuterRound { Kind: Round; Run: spec.footRecessRadius; To: Carrier; Radius: spec.footRecessRadius; }
+    }
+
+    CornerProfile FrontWall.RootEnd   { NotchCorner RearEndStep { SetbackA: spec.wallReliefWidth; SetbackB: spec.wallReliefHeight; } }
+    CornerProfile FrontWall.RootStart { NotchCorner FrontEndStep { SetbackA: spec.wallReliefHeight; SetbackB: spec.wallReliefWidth; } }
+    CornerProfile RearWall.RootEnd    { NotchCorner FrontEndStep { SetbackA: spec.wallReliefWidth; SetbackB: spec.wallReliefHeight; } }
+    CornerProfile RearWall.RootStart  { NotchCorner RearEndStep { SetbackA: spec.wallReliefHeight; SetbackB: spec.wallReliefWidth; } }
+
+    CornerProfile LeftWall.OuterStart { Chamfer RearEndTaper { Setback: spec.leftWallChamfer; } }
+    CornerProfile LeftWall.OuterEnd   { Chamfer FrontEndTaper { Setback: spec.leftWallChamfer; } }
+    CornerProfile RightWall.OuterStart { Round RearEndRound { Radius: spec.rightWallRound; } }
+    CornerProfile RightWall.OuterEnd   { Round FrontEndRound { Radius: spec.rightWallRound; } }
+
+    CornerProfile FrontMountingFlange.OuterStart { Chamfer RightEndChamfer { Setback: spec.footChamfer; } }
+    CornerProfile FrontMountingFlange.OuterEnd   { Chamfer LeftEndChamfer { Setback: spec.footChamfer; } }
+    CornerProfile RearMountingFlange.OuterStart  { Chamfer LeftEndChamfer { Setback: spec.footChamfer; } }
+    CornerProfile RearMountingFlange.OuterEnd    { Chamfer RightEndChamfer { Setback: spec.footChamfer; } }
+
+
+    Static deckMidX: Length = spec.deckWidth / 2
+    Static deckMidY: Length = spec.deckLength / 2
+    Static fastenerX: Length = deckMidX + spec.fastenerX
+    Static fastenerY: Length = deckMidY + spec.fastenerY
+
+    Feature DeckFastener(center: Point2) -> Hole {
+        return Hole { on: MainDeck; center: center; diameter: spec.fastenerDiameter }
+    }
+    Static fastenerCenters: Set<Point2> {
+        front => Point2(fastenerX, fastenerY - 1.5 * spec.fastenerPitch)
+        frontInner => Point2(fastenerX, fastenerY - 0.5 * spec.fastenerPitch)
+        rearInner => Point2(fastenerX, fastenerY + 0.5 * spec.fastenerPitch)
+        rear => Point2(fastenerX, fastenerY + 1.5 * spec.fastenerPitch)
+    }
+    Pattern BaseFastenerPattern over fastenerCenters { point => DeckFastener(point) }
+
+    Hole LargeAccess51 { on: MainDeck; center: Point2(deckMidX + spec.largeAccessX, deckMidY + spec.largeAccessY); diameter: spec.largeAccessDiameter }
+    Hole LargeAccess38 { on: MainDeck; center: Point2(deckMidX + spec.smallAccessX, deckMidY + spec.smallAccessY); diameter: spec.smallAccessDiameter }
+
+    Profile VentOutline = Slot2 { center: [0mm, 0mm]; length: spec.ventLength; width: spec.ventWidth; rotation: 90deg }
+    Feature Vent(center: Point2) -> Cut {
+        return Cut { on: MainDeck; profile: VentOutline; at: center }
+    }
+    Static ventCenters: Set<Point2> {
+        left => Point2(deckMidX + spec.ventX - spec.ventPitch / 2, deckMidY + spec.ventY)
+        right => Point2(deckMidX + spec.ventX + spec.ventPitch / 2, deckMidY + spec.ventY)
+    }
+    Pattern VentSlots over ventCenters { point => Vent(point) }
+
+    Static frontMountCenters: Set<Point2> {
+        start => Point2(deckMidX - spec.mountPitch / 2, spec.frontMountY)
+        end => Point2(deckMidX + spec.mountPitch / 2, spec.frontMountY)
+    }
+    Static rearMountCenters: Set<Point2> {
+        start => Point2(deckMidX - spec.mountPitch / 2, spec.rearMountY)
+        end => Point2(deckMidX + spec.mountPitch / 2, spec.rearMountY)
+    }
+    Feature FrontMount(center: Point2) -> Hole {
+        return Hole { on: FrontMountingFlange; center: center; diameter: spec.mountDiameter }
+    }
+    Feature RearMount(center: Point2) -> Hole {
+        return Hole { on: RearMountingFlange; center: center; diameter: spec.mountDiameter }
+    }
+    Pattern FrontMountHoles over frontMountCenters { point => FrontMount(point) }
+    Pattern RearMountHoles over rearMountCenters { point => RearMount(point) }
+
+    Static tabMidX: Length = spec.tabSpan / 2
+    Hole ServiceHole { on: AngledServiceFlange; center: Point2(tabMidX, spec.serviceY); diameter: spec.serviceDiameter }
+
+    Feature ServiceFastener(center: Point2) -> Hole {
+        return Hole { on: AngledServiceFlange; center: center; diameter: spec.serviceFastenerDiameter }
+    }
+    Static serviceInnerCenters: Set<Point2> {
+        start => Point2(tabMidX - spec.servicePitch / 2, spec.tabLength / 2 + spec.serviceInnerY)
+        end => Point2(tabMidX + spec.servicePitch / 2, spec.tabLength / 2 + spec.serviceInnerY)
+    }
+    Static serviceOuterCenters: Set<Point2> {
+        start => Point2(tabMidX - spec.servicePitch / 2, spec.tabLength / 2 + spec.serviceOuterY)
+        end => Point2(tabMidX + spec.servicePitch / 2, spec.tabLength / 2 + spec.serviceOuterY)
+    }
+    Pattern ServiceInnerHoles over serviceInnerCenters { point => ServiceFastener(point) }
+    Pattern ServiceOuterHoles over serviceOuterCenters { point => ServiceFastener(point) }
+}

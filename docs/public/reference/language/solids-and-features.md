@@ -93,6 +93,7 @@ does not reopen a separately declared Box.
 | Intent | Operation | Key fields |
 | --- | --- | --- |
 | Starting stock | `Base` | `profile`, `from`, `to` |
+| Added material | `Add` | `profile`, `from`, `to` |
 | Raised material | `Boss` | `on: Top` (or `name.Top`, or a `Span<Plane>`), `profile`, `height` |
 | Finite recess | `Pocket` | `on`, `profile`, `depth`, optional `minimumFloorThickness` |
 | Through cut | `Pocket` with `end: ThroughAll`, or `Remove` with `role: ThroughCut` | `on`, `profile`; no `depth` |
@@ -112,6 +113,12 @@ A finite Pocket Profile can have inner loops. The material inside those loops
 forms islands joined to the pocket floor. The entire cut must fit inside the
 support. A through Pocket rejects inner loops because the cut would detach
 the islands. See the [pocket with an island](../../../../fixtures/Canonical/Features/Pocket/pocket-with-an-island.firmament).
+
+A finite, undrafted Pocket on a solid Compose can open from a named underside
+with `on: Platform.Bottom`. Its footprint must fit the supporting profile and
+clear stock below the mouth. `depth` measures into the part from that bottom.
+`face(Recess.Floor)` selects the downward-facing floor for finishing. See the
+[mirrored CTC-04 side pockets](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
 
 ### Varying the profile of a Compose addition
 
@@ -140,6 +147,31 @@ Model LeaningBlock {
   to form a cylindrical wall.
 - The interval can touch adjoining layers at its ends. Overlapping operations,
   `draft:`, `roof:`, and hollow Compose are rejected for a varying addition.
+
+### Inclined lower plane on a Compose addition
+
+Use a named Construction Plane in `from` and an exposed operation's
+`Bottom` in `to` to add material below a horizontal seat. The XY profile
+sets the footprint. Vertical walls run between the seat and the inclined
+plane. A circular arc in the footprint stays cylindrical and meets the
+inclined face along an exact ellipse.
+
+The [CTC-04 wedges](../../../../fixtures/Regression/Decompile/ctc-04.firmament)
+use this operation inside their Compose.
+
+```firmament
+Add RightWedge {
+    profile: RightWedgeFootprint
+    from: WedgeCut
+    to: InsetPlatform.Bottom
+}
+```
+
+Use an undrafted, world-XY Compose and one outer footprint loop with straight
+spans and circular arcs. Point the inclined plane's normal toward the seat.
+The plane must stay below the seat inside the footprint. A straight span
+may land on the seat and become a shared edge. The footprint must fit inside
+the exposed seat and clear its existing trims and adjoining faces.
 
 ### Cylindrical roof on a Compose addition
 
@@ -474,11 +506,11 @@ Rules:
 - `end` is `Blind <depth>`, `ShaftDepth(<depth>)` or `TotalDepth(<depth>)`
   (depth including the point). The hole ends in a drill point; `termination:
   Flat` from a plane is rejected.
-- The mouth must lie wholly inside one planar side face of the body, which must
+- The mouth must lie wholly inside one exposed planar face of the body, which must
   coincide with the plane. Coplanar faces separated by notches are told apart by
   their own boundaries.
-- On Box stock the plane's axes must be signed world axes. On a Compose body the
-  drill direction is ±X or ±Y. The full-radius tool
+- On Box stock the plane's axes must be signed world axes. On a Compose body
+  the axis-aligned side drill direction is ±X or ±Y. The full-radius tool
   envelope through the point must stay in material, and envelopes of different
   drills must not touch.
 - On a varying Compose stack in world XY, the entry still needs a coincident
@@ -488,6 +520,18 @@ Rules:
 - A Path-step plane needs a straight `Line` step of a closed Path in the XY
   sketch; a Profile-edge plane needs a straight, named outer-loop edge of a
   Profile in the XY sketch.
+- On a world-XY Compose body, a `Hole<Shaft>` can drill from an underside
+  `Construction Plane` with normal +Z. It uses the same planar clearance
+  proof as an inclined drill, checking the exposed faces after the body
+  features and finishes have been applied.
+- On an inclined Compose face, use an explicit `Construction Plane` with its
+  normal pointing into the stock. `Hole<Shaft>` and `Hole<Counterbore>` accept
+  a blind drill point. A counterbore must be wider than the shaft and leave a
+  positive shaft length below its shoulder. Each stage must have enough
+  clearance for its full-radius envelope, including past the drill point.
+  The drill may cross a buried junction in the joined stock. The planner rejects
+  draft on the hole and any corridor it cannot prove clear of the exposed shell.
+  See the [CTC-04 wedge drills](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
 
 In a Compose body, all three variants are supported on the `+Z` support with
 `end: ThroughAll`:
@@ -630,6 +674,10 @@ rounds a hexagonal boss's foot this way.
   planar seat can also round leaning planar walls and one upright circular
   wall. Each strip keeps the same radius. Oblique corners share elliptical
   trims. The upright cylinder's two end trims use tolerance-bounded B-splines.
+- An Add clipped by an inclined plane can use `where: Wedge meets Platform`
+  to round the root on its planar seat. Where the inclined face lands on the
+  seat, it terminates the side rounds and their contact curves on that plane.
+  See the [CTC-04 wedges](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
   Each foot must clear the seat, neighboring strips, and other geometry at
   the same height. See the [CTC-05 block and shaft feet](../../../../fixtures/Regression/Decompile/ctc-05-turned-stack.firmament).
 - A centered, flat-ended crowned bridge and a coaxial round hub on a common
@@ -662,6 +710,54 @@ What you can select depends on the body:
 | A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
 | A `ConvexHull` or a supported body of plane, cylinder and cone faces | `target: AllEdges` with a fillet |
+
+### Named Compose cap boundaries
+
+In a constant-section Compose, resolve the edge selection from an exposed
+planar cap. For example, use `on: face(Recess.Floor)` for a Pocket floor or
+`on: face(Platform.Bottom)` for the underside of an Add:
+
+```firmament
+EdgeFinish<Fillet> FloorRound {
+  on: face(Recess.Floor)
+  target: Boundary
+  radius: 5mm
+}
+```
+
+The cap must resolve to one face. `Boundary` selects its outer loop. A
+compatible pocket floor round uses cylinders at straight walls and tori at
+circular walls. If a concave round equals the radius of a circular wall corner
+with tangent continuations and a sweep below 180°, the floor contact reduces
+to one vertex and the fillet there is spherical. Hidden or ambiguous caps and radii that consume
+the floor are rejected. These finishes can be planned together with junction
+fillets, subject to the same shared-edge and clearance rules.
+See the [CTC-04 plate](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
+
+An exposed underside cut from a `Remove` can use `face(Cut.Top)` for its
+ceiling. Set `target: ToolProfile.Outer` on a named cap to select only the
+rim edges that meet walls from that single-loop profile. This lets an open
+notch's ceiling blend stop at the entry face and lets the stock rim follow
+the stock profile around the notch. See the [CTC-04 center slot](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
+
+To chamfer the opening of a finite Compose pocket, select its mouth.
+
+```firmament
+EdgeFinish<Chamfer> RightSideMouth {
+  on: face(RightSideRecess.Mouth)
+  target: Boundary
+  distance: 5mm
+}
+```
+
+`Boundary` selects that pocket's inner loop on the entry face. The distance
+sets both the setback on the cap and the depth down the wall. The profile
+must resolve to one exposed convex rim with tangent line and circular arc
+spans and uninterrupted walls square to the entry face. The wider opening
+must clear other boundaries, and the cut must leave room before any floor
+blend. See the [mirrored side pockets](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
+
+### Rim and corner limits
 
 The details that trip people up:
 

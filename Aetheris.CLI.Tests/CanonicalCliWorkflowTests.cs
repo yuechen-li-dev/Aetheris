@@ -58,6 +58,35 @@ public sealed class CanonicalCliWorkflowTests
     }
 
     [Fact]
+    public void Inspect_Firmament_Reports_Built_Open_Grooves_And_Drills()
+    {
+        var root = FindRepositoryRoot();
+        var source = Path.Combine(root, "fixtures", "Regression", "Decompile", "ctc-04.firmament");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        Assert.Equal(0, Aetheris.CLI.CliRunner.Run(["inspect", source, "--json"], stdout, stderr));
+        Assert.True(string.IsNullOrWhiteSpace(stderr.ToString()), stderr.ToString());
+
+        using var json = JsonDocument.Parse(stdout.ToString());
+        var inspection = json.RootElement;
+        Assert.True(inspection.GetProperty("success").GetBoolean());
+        Assert.Equal("Ctc04MachinedPlate", inspection.GetProperty("model").GetString());
+        var body = Assert.Single(inspection.GetProperty("bodies").EnumerateArray());
+        Assert.Equal("Compose", body.GetProperty("kind").GetString());
+        var features = inspection.GetProperty("features").EnumerateArray().Select(feature => feature.GetString()).ToArray();
+        Assert.Contains("Groove RailChannel", features);
+        Assert.Contains("Groove SecondRailChannel", features);
+        Assert.Contains("Hole RailCrossDrill", features);
+        Assert.Contains("Hole SecondRailCrossDrill", features);
+        Assert.Contains("Hole RightWedgePilots_Nose", features);
+        Assert.Contains("Hole LeftWedgeCounterbores_Far", features);
+        Assert.Contains("EdgeFinish PlatformRim", features);
+        Assert.Contains("EdgeFinish RightSideMouth", features);
+        Assert.Contains("EdgeFinish LeftSideMouth", features);
+        Assert.Empty(inspection.GetProperty("diagnostics").EnumerateArray());
+    }
+
+    [Fact]
     public void Inspect_Firmament_Resolves_Shipped_Standard_Library_Consumers()
     {
         var root = FindRepositoryRoot();

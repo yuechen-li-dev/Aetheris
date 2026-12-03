@@ -313,6 +313,10 @@ public static partial class FirmamentBuildAndExport
         authoredSource ??= sourceText;
         var reportSource = sourceText;
         sourceText = ProfileModificationTemplateLibrary.ResolveImports(sourceText);
+        var boundGroove = OpenGrooveRoute.Bind(sourceText);
+        if (!boundGroove.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(boundGroove.Diagnostics);
+        var openGroove = boundGroove.Value;
+        if (openGroove is not null) sourceText = openGroove.Source;
         var boundMark = MakerMarkRoute.Bind(sourceText);
         if (!boundMark.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(boundMark.Diagnostics);
         var makerMark = boundMark.Value;
@@ -326,17 +330,19 @@ public static partial class FirmamentBuildAndExport
             built = JunctionFilletRoute.Export(junction, stripped =>
             {
                 stripped = ProfileModificationTemplateLibrary.ResolveImports(stripped);
-                var body = ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out var filleted, junction, makerMark);
+                var body = ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out var filleted, junction, makerMark, openGroove);
                 reportAdmission = admission;
                 return (body, admission, filleted);
             });
         }
         else
         {
-            built = ExportWithAdmission(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out _, makerMark: makerMark);
-            if (makerMark is not null) reportAdmission = admission;
+            built = ExportWithAdmission(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, authoredSource, out var admission, out _, makerMark: makerMark, openGroove: openGroove);
+            if (makerMark is not null || openGroove is not null) reportAdmission = admission;
         }
         if (!built.IsSuccess) return built;
+        if (openGroove is not null && openGroove.Receipts.Except(built.Value.MaterializedFeatures).FirstOrDefault() is { } missing)
+            return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic($"firmament-open-groove-invalid: the target Compose did not materialize {missing.Kind} '{missing.Name}'.")]);
         if (makerMark is not null && !(built.Value.MaterializedFeatures ?? []).Any(receipt =>
             receipt.Kind == "MakerMark" && receipt.Name == makerMark.Name && receipt.Host == makerMark.Host))
             return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic("firmament-maker-mark-invalid: the target Compose body did not materialize the engraving.")]);
@@ -347,7 +353,8 @@ public static partial class FirmamentBuildAndExport
     private static KernelResult<FirmamentStepExportResult> ExportWithAdmission(
         string sourceText, string? sourceDirectory, bool allowV1Compatibility, FirmamentFrontendSchema? explicitSchema,
         IReadOnlyDictionary<string, string>? resources, string authoredSource, out FirmamentV2ParseResult admission,
-        out bool junctionApplied, JunctionFilletRoute.Request? junction = null, MakerMarkRoute.Request? makerMark = null)
+        out bool junctionApplied, JunctionFilletRoute.Request? junction = null, MakerMarkRoute.Request? makerMark = null,
+        OpenGrooveRoute.Request? openGroove = null)
     {
         junctionApplied = false;
         // Production mechanical execution consumes the result of AST admission.
@@ -375,7 +382,7 @@ public static partial class FirmamentBuildAndExport
         if (!v2Parse.IsSuccess && UniformRoundingRoute.Find(sourceText) is { } unparsed
             && FirmamentV2Parser.Parse(unparsed.Stripped, sourceDirectory, null, explicitSchema, resources).IsSuccess)
             return Round(unparsed);
-        var built = ExportAdmittedSource(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, v2Parse, canonicalParseWatch, junction, out junctionApplied, makerMark);
+        var built = ExportAdmittedSource(sourceText, sourceDirectory, allowV1Compatibility, explicitSchema, resources, v2Parse, canonicalParseWatch, junction, out junctionApplied, makerMark, openGroove);
         if (!junctionApplied && !built.IsSuccess && !built.Diagnostics.Any(d => d.Message.StartsWith("UniformFillet", StringComparison.Ordinal))
             && UniformRoundingRoute.Find(sourceText) is { } unbuilt)
             return Round(unbuilt);
@@ -387,7 +394,8 @@ public static partial class FirmamentBuildAndExport
     private static KernelResult<FirmamentStepExportResult> ExportAdmittedSource(
         string sourceText, string? sourceDirectory, bool allowV1Compatibility, FirmamentFrontendSchema? explicitSchema,
         IReadOnlyDictionary<string, string>? resources, FirmamentV2ParseResult v2Parse, Stopwatch canonicalParseWatch,
-        JunctionFilletRoute.Request? junction, out bool junctionApplied, MakerMarkRoute.Request? makerMark = null)
+        JunctionFilletRoute.Request? junction, out bool junctionApplied, MakerMarkRoute.Request? makerMark = null,
+        OpenGrooveRoute.Request? openGroove = null)
     {
         junctionApplied = false;
         var templateBindWatch = new System.Diagnostics.Stopwatch();
@@ -683,12 +691,24 @@ public static partial class FirmamentBuildAndExport
                 (completedBody, named) = (finished.Value.Body, finished.Value.Correspondence);
             }
             var receipts = FirmamentFeatureAccounting.Composition(stack, named);
+            if (openGroove is not null)
+            {
+                var cut = openGroove.Apply(completedBody, stack.Feature, named);
+                if (!cut.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(cut.Diagnostics);
+                completedBody = cut.Value;
+                receipts = [.. receipts, .. openGroove.Receipts];
+            }
             if (makerMark is not null)
             {
                 if (makerMark.Host != stack.Feature.Name)
                     return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic("firmament-maker-mark-invalid: the selected Compose is not the engraving host.")]);
                 receipts = [.. receipts, new(stack.Feature.Name, "MakerMark", makerMark.Name)];
             }
+            var additions = stack.Feature.PlanarCapAdditions;
+            var planarDrills = stack.Feature.PlanarBlindDrills;
+            if (additions.Count > 0 || planarDrills.Count > 0)
+                receipts = [.. receipts, .. additions.Select(addition => new FirmamentFeatureReceipt(stack.Feature.Name, "Add", addition.Name)),
+                    .. planarDrills.Select(drill => new FirmamentFeatureReceipt(stack.Feature.Name, "Hole", drill.Name))];
             var engineering = EngineeringFeatureReports(stack.Feature);
             if (selectors?.EntryFillet is { } fillet)
             {
@@ -708,19 +728,45 @@ public static partial class FirmamentBuildAndExport
                     ? new(() => HollowInterior.Report(stack.Feature, parsed.Profiles, interiorFrame!)) : null,
             };
 
+            KernelResult<BrepBody> CompletePlanarFeatures(BrepBody body)
+            {
+                if (additions.Count > 0)
+                {
+                    var caps = ComposeOperationCapFaces(stack.Feature, body, junction is null ? named : null);
+                    foreach (var addition in additions)
+                    {
+                        if (caps.GetValueOrDefault($"face({addition.Seat})") is not [var seat])
+                            return addition.Refuse("The seat must resolve to exactly one exposed planar Bottom.");
+                        var finishes = junction?.Finishes.OfType<JunctionFilletRoute.Finish.Between>()
+                            .Where(finish => JunctionFilletRoute.AtClippedAddition(finish, addition)).ToArray() ?? [];
+                        if (finishes.Length > 1) return addition.Refuse("The clipped addition's seat has more than one junction fillet.");
+                        var added = addition.Apply(body, parsed.Profiles[addition.Profile], new FaceId(seat), finishes.SingleOrDefault()?.Radius);
+                        if (!added.IsSuccess) return added;
+                        body = added.Value;
+                    }
+                }
+                foreach (var drill in planarDrills)
+                {
+                    var drilled = drill.Apply(body);
+                    if (!drilled.IsSuccess) return drilled;
+                    body = drilled.Value;
+                }
+                return makerMark is null ? KernelResult<BrepBody>.Success(body) : makerMark.Apply(body, sourceDirectory, resources);
+            }
+
             if (junction is not null)
             {
                 junctionApplied = true;
                 var origins = emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
                     .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
                 return JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete, origins,
-                    makerMark is null ? null : body => makerMark.Apply(body, sourceDirectory, resources)));
+                    makerMark is null && additions.Count == 0 && planarDrills.Count == 0 ? null : CompletePlanarFeatures));
             }
-            if (makerMark is not null)
+            if (makerMark is not null || additions.Count > 0 || planarDrills.Count > 0)
             {
-                var engraved = makerMark.Apply(completedBody, sourceDirectory, resources);
-                if (!engraved.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(engraved.Diagnostics);
-                completedBody = engraved.Value;
+                var planar = CompletePlanarFeatures(completedBody);
+                if (!planar.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(planar.Diagnostics);
+                completedBody = planar.Value;
             }
             var semanticPmi = Array.Empty<Step242SemanticPmi>();
             if (v2Parse.IsSuccess && v2Parse.Document is not null)

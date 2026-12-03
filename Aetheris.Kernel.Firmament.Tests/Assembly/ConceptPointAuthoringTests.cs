@@ -118,6 +118,59 @@ public sealed class ConceptPointAuthoringTests
     }
 
     [Fact]
+    public void AlongStationsUseLengthOnDirectedGuidesAndKeepTheirKeys()
+    {
+        const string source = """
+            Model GuideStations {
+                units: mm
+                Static guideX: Length = 20mm
+                Concept Struct Layout {
+                    Point2 A { position: [guideX, 0mm] }
+                    Point2 B { position: [guideX, 10mm] }
+                    Point2 C { position: [guideX + 10mm, 0mm] }
+                    Line2 Straight { from: B; to: A }
+                    Arc2 Bend { center: A; from: C; to: B }
+                    Points<Point2> Sites {
+                        Along { guide: Straight; Stations { LineSite: 3mm } }
+                        Along { guide: Bend; Stations { ArcSite: 5mm } }
+                    }
+                }
+                Box Body { size: [Layout.Sites.LineSite.X, Layout.Sites.ArcSite.Y, 1mm] }
+            }
+            """;
+        var before = Parse(source);
+        var after = Parse(source.ReplaceRequired("20mm", "25mm"));
+        Assert.Equal(new[] { "LineSite", "ArcSite" }, before.Points.Select(point => point.Key));
+        Assert.Equal("Along", before.RecipeKind);
+        Assert.Equal(new[] { 20d, 7d }, before.Points[0].Coordinates);
+        Assert.Equal(20 + 10 * Math.Cos(0.5), before.Points[1].Coordinates[0], 10);
+        Assert.Equal(10 * Math.Sin(0.5), before.Points[1].Coordinates[1], 10);
+        for (var i = 0; i < before.Points.Count; i++)
+        {
+            Assert.Equal(before.Points[i].StableId, after.Points[i].StableId);
+            Assert.Equal(before.Points[i].Coordinates[0] + 5, after.Points[i].Coordinates[0], 10);
+            Assert.Equal(before.Points[i].Coordinates[1], after.Points[i].Coordinates[1], 10);
+        }
+        Refuses("LineSite: 3mm", "LineSite: 11mm", "along-station-outside-guide");
+        Refuses("ArcSite: 5mm", "LineSite: 5mm", "keys-invalid");
+        Refuses("guide: Straight", "guide: A", "along-guide-invalid");
+
+        ConceptIrKeyedPointSetValue Parse(string text)
+        {
+            var parsed = FirmamentV2Parser.Parse(text);
+            Assert.True(parsed.IsSuccess, string.Join("\n", parsed.Diagnostics));
+            return Assert.Single(parsed.Document!.StaticAuthoring!.ConceptPoints!);
+        }
+
+        void Refuses(string before, string after, string code)
+        {
+            var parsed = FirmamentV2Parser.Parse(source.ReplaceRequired(before, after));
+            Assert.False(parsed.IsSuccess);
+            Assert.Contains("firmament-concept-points-" + code, parsed.Diagnostics);
+        }
+    }
+
+    [Fact]
     public void TinyFunctionResultsRoundTripIntoPhysicalPlacement()
     {
         var source = "Function Tiny() -> Length = 1e-20mm;\n" + Source.ReplaceRequired("Nut.Crossings.Bass.X", "Tiny()");

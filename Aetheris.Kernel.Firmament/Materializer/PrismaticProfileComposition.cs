@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
@@ -60,7 +61,12 @@ public sealed record PrismaticPocketFeature(
     string Name, string StableId, string Host, string SupportFace, string ProfileReference,
     double Depth, double HostThickness, double RemainingFloor, double MinimumFloorThickness,
     string MinimumFloorPolicySource, double From, double To, string SourceSpan,
-    string? SupportSpan = null, string? ParentSupport = null);
+    string? SupportSpan = null, string? ParentSupport = null)
+{
+    internal bool OpensDownward => SupportFace.EndsWith(".Bottom", StringComparison.Ordinal) && SupportSpan is null;
+    internal double Floor => OpensDownward ? To : From;
+    internal double Mouth => OpensDownward ? From : To;
+}
 /// <summary>
 /// Typed AIR for a bounded local material delta. The profile remains semantic
 /// authority until section-stack planning; no public tool body reaches B-rep.
@@ -206,6 +212,8 @@ public sealed record PrismaticProfileCompositionFeature(
     public PrismaticHollowIntent? Hollow { get; init; }
     public IReadOnlyList<PrismaticFaceHoleFeature> FaceHoles { get; init; } = [];
     internal PrismaticCylindricalRoof? Roof { get; init; }
+    internal IReadOnlyList<PrismaticPlanarCapAddition> PlanarCapAdditions { get; init; } = [];
+    internal IReadOnlyList<PrismaticPlanarBlindDrill> PlanarBlindDrills { get; init; } = [];
 
     public IEnumerable<(string Name, string StableId, string ProfileReference)> AllSlotProfiles =>
         (CapsuleSlots ?? []).Select(x => (x.Name, x.StableId, x.ProfileReference))
@@ -247,7 +255,6 @@ public sealed record PrismaticProfileCompositionParseResult(
 public static class PrismaticProfileCompositionParser
 {
     public const string SegmentEndpointMustReferenceNamedPoint = "ProfileSegmentEndpointMustReferenceNamedPoint";
-    private static readonly Regex Point = new(@"\bPoint2\s+(?<n>\w+)\s*\{\s*Position\s*:\s*(?:\[|Point2\s*\()\s*(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\s*(?:\]|\))", RegexOptions.Singleline | RegexOptions.CultureInvariant);
     private static readonly Regex Line = new(@"\bLine2\s+(?<n>\w+)\s*\{\s*From\s*:\s*(?<a>\w+)\s*;?\s*To\s*:\s*(?<b>\w+)", RegexOptions.Singleline | RegexOptions.CultureInvariant);
     private static readonly Regex Circle = new(@"\bCircle2\s+(?<n>\w+)\s*\{\s*Center\s*:\s*(?<c>\w+)\s*;?\s*Radius\s*:\s*(?<r>[-+.\d]+)mm", RegexOptions.Singleline | RegexOptions.CultureInvariant);
     private static readonly Regex Rect = new(@"\bRect2\s+(?<n>\w+)\s*\{\s*Center\s*:\s*(?:\[|Point2\s*\()\s*(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\s*(?:\]|\))\s*;?\s*Size\s*:\s*\[(?<w>[-+.\d]+)mm\s*,\s*(?<h>[-+.\d]+)mm\]", RegexOptions.Singleline | RegexOptions.CultureInvariant);
@@ -266,8 +273,6 @@ public static class PrismaticProfileCompositionParser
     private static readonly Regex TemplateMinimumFloor = new(@"\bconcept\s+(?<name>minimumFloorThickness|minimumWallThickness)\s*:\s*(?<value>[-+.\d]+)\s*mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex CncPolicyHead = new(@"\bConcept\s+Struct\s+(?<name>[A-Za-z_]\w*)\s*:\s*CncManufacturingPolicy\s*\{", RegexOptions.CultureInvariant);
     private static readonly Regex HoleHeader = new(@"\bHole\s*<\s*(?<variant>\w+)\s*>\s+(?<n>\w+)\s*\{", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleCenter = new(@"\bCenter\s*:\s*\[(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\]", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HolePoint2Center = new(@"\bCenter\s*:\s*Point2\s*\(\s*(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\s*\)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex HoleDiameter = new(@"\bDiameter\s*:\s*(?<d>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex HoleCounterboreDiameter = new(@"\bCounterboreDiameter\s*:\s*(?<d>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex HoleCounterboreDepth = new(@"\bCounterboreDepth\s*:\s*(?<d>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -296,7 +301,14 @@ public static class PrismaticProfileCompositionParser
         if (expansion.Diagnostics.Count > 0) return new(null, new Dictionary<string, ResolvedProfile2D>(), expansion.Diagnostics, expansion.Evidence);
         source = expansion.Source;
         var diagnostics = new List<string>();
-        var points = Point.Matches(source).ToDictionary(m => m.Groups["n"].Value, m => (X: N(m, "x"), Y: N(m, "y")), StringComparer.Ordinal);
+        var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
+        foreach (var point in FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
+            .Where(declaration => declaration.Type.Name.Text == "Point2" && declaration.Name is not null))
+        {
+            var fields = new FirmamentSyntaxFields(point, diagnostics, bind: compileTime is null ? null : compileTime.NominalExpression);
+            if (fields.Vector("Position", "mm", out var xy) && xy.Length == 2 && !points.TryAdd(point.Name!.Text, (xy[0], xy[1])))
+                diagnostics.Add($"compose-layout-duplicate-point:{point.Name.Text}");
+        }
         foreach (Match match in Rect.Matches(source))
         {
             var width=N(match,"w"); var height=N(match,"h"); var x=N(match,"x"); var y=N(match,"y"); var name=match.Groups["n"].Value;
@@ -455,6 +467,7 @@ public static class PrismaticProfileCompositionParser
             }
         }
         var operations = new List<PrismaticProfileOperation>();
+        var planarCapAdditions = new List<PrismaticPlanarCapAddition>();
         // Interior features carry only their height until the cavity they grow in is derived; they join the
         // operations last, outside the critical levels and the hosts that holes are drilled in.
         var interiorOperations = new List<PrismaticProfileOperation>();
@@ -465,6 +478,22 @@ public static class PrismaticProfileCompositionParser
             var fields = new FirmamentSyntaxFields(declaration, diagnostics);
             var name = declaration.Name?.Text ?? "";
             var profile = fields.Word("Profile") ?? "";
+            if (declaration.Type.Name.Text == "Add" && declaration.Body?.Statements.OfType<FieldSyntax>()
+                .Any(field => FirmamentSyntaxFields.SameField(field.Name.Text, "To") && field.Value is MemberSyntax { Member.Text: "Bottom" }) == true)
+            {
+                var lower = fields.Reference("From");
+                var seat = fields.Reference("To");
+                fields.Complete();
+                if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
+                if (hollow is not null || composeDraft is not (null or 0d) || !profiles.ContainsKey(profile)
+                    || lower is null || seat?.Split('.') is not [_, "Bottom"])
+                    diagnostics.Add($"compose-planar-cap-add-invalid:{name}: Use an undrafted Add with a profile, from a Construction Plane, to an exposed operation Bottom.");
+                else if (!ConceptIrResolver.TryResolveConstructionPlane(source, lower, out var slope, out var error, compileTime))
+                    diagnostics.Add($"compose-planar-cap-add-plane:{name}: {error}");
+                else
+                    planarCapAdditions.Add(new(name, profile, seat, slope!));
+                continue;
+            }
             var from = fields.Number("From", "mm"); var to = fields.Number("To", "mm");
             var role = fields.Word("Role") ?? declaration.Type.Name.Text;
             var draftExpression = fields.Take("Draft");
@@ -582,7 +611,10 @@ public static class PrismaticProfileCompositionParser
                 { diagnostics.Add($"firmament-pocket-through-island:{name}: Use a finite Depth to keep the island attached to the floor."); continue; }
                 if (!through && (!double.IsFinite(depth) || depth <= 0d)) { diagnostics.Add($"firmament-pocket-depth-must-be-positive:{name}:depth={depth:R}mm"); continue; }
                 surfaceSpans.TryGetValue(face, out var supportSpan);
-                if (supportSpan is null && !IsTopSelector(face)) { diagnostics.Add($"firmament-pocket-invalid-target:{name}:On={face}:supported=Top-or-<feature>.Top-or-Span<Plane>"); continue; }
+                var bottomEntry = supportSpan is null && face.EndsWith(".Bottom", StringComparison.Ordinal);
+                if (supportSpan is null && !IsTopSelector(face) && !bottomEntry) { diagnostics.Add($"firmament-pocket-invalid-target:{name}:On={face}:supported=Top-or-<feature>.Top-or-<feature>.Bottom-or-Span<Plane>"); continue; }
+                if (bottomEntry && (through || hollow is not null || pocketDraft is not (null or 0d)))
+                { diagnostics.Add($"firmament-pocket-bottom-entry-unsupported:{name}: Use a finite undrafted pocket on the named bottom of a solid Compose."); continue; }
                 var roofPocket = roof is not null && face == roof.Owner + ".Top";
                 if (roofPocket && (through || pocketDraft is not (null or 0d) || roof!.Top - depth <= roof.Station + 1e-6
                     || !SameFrame(pocketProfile.EffectiveConstructionPlane, ConstructionPlane.WorldXY)
@@ -590,12 +622,19 @@ public static class PrismaticProfileCompositionParser
                 { diagnostics.Add($"compose-roof-pocket-unsupported:{name}: Use an undrafted finite pocket in the milled strip with a floor above the crown shoulder."); continue; }
                 if (supportSpan is not null && !IsProfileFootprintInsideSpan(supportSpan, pocketProfile, profiles))
                 { diagnostics.Add($"firmament-feature-footprint-outside-span:{name}:{face}:profile={profileName}"); continue; }
-                var candidates = supportSpan is null
+                var candidates = bottomEntry
+                    ? operations.Where(operation => operation.Intent != PrismaticProfileIntent.Remove && operation.Name == face[..^7]
+                        && IsPocketFootprintInsideStock(operation, pocketProfile, profiles)).ToArray()
+                    : supportSpan is null
                     ? ResolveTopSupports(face, stock, operations, pocketProfile, profiles, requireContainment: !roofPocket)
                     : ResolveSpanTopSupports(supportSpan, operations, pocketProfile, profiles);
                 if (candidates.Count == 0) { diagnostics.Add($"feature-support-not-found:{name}:{face}:profile={profileName}:footprint-must-be-enclosed-by-support"); continue; }
                 if (candidates.Count > 1) { diagnostics.Add($"feature-support-ambiguous:Top:feature={name}:candidates={string.Join(",", candidates.Select(x => x.Name).Order(StringComparer.Ordinal))}"); continue; }
                 var selectedSupport = candidates[0];
+                if (bottomEntry && operations.Any(operation => operation.Intent != PrismaticProfileIntent.Remove
+                    && operation.From < selectedSupport.From - 1e-7 && operation.To >= selectedSupport.From - 1e-7
+                    && HasConnectedBossSupport(operation, pocketProfile, profiles)))
+                { diagnostics.Add($"feature-support-not-exposed:{name}:{face}: The pocket reaches an addition below its mouth."); continue; }
                 if (roofPocket)
                 {
                     var index = operations.IndexOf(selectedSupport);
@@ -626,8 +665,10 @@ public static class PrismaticProfileCompositionParser
                     continue;
                 }
                 var stableId = $"pocket:{compose.Name.Text}.{name}"; var sourceSpan = $"offset:{declaration.Span.Start}";
-                pockets.Add(new(name, stableId, compose.Name.Text, face, profileName, depth, hostThickness, remaining, minimumFloor, policySource, selectedSupport.To - depth, selectedSupport.To, sourceSpan, supportSpan?.SpanId, supportSpan?.ParentId));
-                operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, selectedSupport.To - depth, selectedSupport.To, "Pocket", sourceSpan, stableId, "Pocket") { DraftRadians = pocketDraft ?? 0d });
+                var from = bottomEntry ? selectedSupport.From : selectedSupport.To - depth;
+                var to = bottomEntry ? selectedSupport.From + depth : selectedSupport.To;
+                pockets.Add(new(name, stableId, compose.Name.Text, face, profileName, depth, hostThickness, remaining, minimumFloor, policySource, from, to, sourceSpan, supportSpan?.SpanId, supportSpan?.ParentId));
+                operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, from, to, "Pocket", sourceSpan, stableId, "Pocket") { DraftRadians = pocketDraft ?? 0d });
             }
 
             // Interior features of a hollow body: a footprint grown from the cavity's closed end toward its opening.
@@ -788,6 +829,7 @@ public static class PrismaticProfileCompositionParser
         var counterboreHoles = new List<PrismaticCounterboreHoleFeature>();
         var countersinkHoles = new List<PrismaticCountersinkHoleFeature>();
         var constructionPlaneBlindDrills = new List<PrismaticConstructionPlaneBlindDrillFeature>();
+        var planarBlindDrills = new List<PrismaticPlanarBlindDrill>();
         var capsuleSlots = new List<PrismaticCapsuleSlotFeature>();
         var roundedRectangleSlots = new List<PrismaticRoundedRectangleSlotFeature>();
         var materialFrom = operations.Count == 0 ? 0d : operations.Min(x => x.From);
@@ -835,7 +877,10 @@ public static class PrismaticProfileCompositionParser
             fields.Take("PatternIdentity");
             var patternIdentityMatch = Regex.Match(body, @"\bPatternIdentity\s*:\s*(?<id>[A-Za-z_]\w*\.[A-Za-z_]\w*)", RegexOptions.CultureInvariant);
             var diagnosticName = patternIdentityMatch.Success ? patternIdentityMatch.Groups["id"].Value : name;
-            var center = ReadFeatureField(fields, composeBody, HoleCenter, "Center"); if (!center.Success) center = ReadFeatureField(fields, composeBody, HolePoint2Center, "Center");
+            var centerExpression = fields.Take("Center");
+            var centerKind = centerExpression is SequenceSyntax { Kind: SequenceKind.List }
+                or CallSyntax { Target: ReferenceSyntax { Name.Text: "Point2" } };
+            var hasCenter = FirmamentSyntaxValues.Vector(centerExpression, "mm", out var center) && center.Length == 2 && centerKind;
             var diameter = ReadFeatureField(fields, composeBody, HoleDiameter, "Diameter"); var end = ReadFeatureField(fields, composeBody, HoleEnd, "End"); var role = ReadFeatureField(fields, composeBody, HoleRole, "Role");
             var counterboreDiameter = ReadFeatureField(fields, composeBody, HoleCounterboreDiameter, "CounterboreDiameter"); var counterboreDepth = ReadFeatureField(fields, composeBody, HoleCounterboreDepth, "CounterboreDepth"); var onExpression = fields.Take("On");
             var onName = FirmamentV2Parser.MechanicalFaceAxis(onExpression, compose.Name.Text) ?? FirmamentSyntaxValues.Reference(onExpression);
@@ -852,12 +897,12 @@ public static class PrismaticProfileCompositionParser
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             if (sideSource is not null)
             {
-                if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !center.Success || !diameter.Success
+                if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !hasCenter || !diameter.Success
                     || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase)
                     || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d)
                     diagnostics.Add($"compose-face-hole-contract:{name}: A planar side supports Shaft, Counterbore or Countersink with a positive diameter and End: ThroughAll.");
                 else if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
-                else faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", sideSource, N(center, "x"), N(center, "y"), N(diameter, "d"), schemaVariant,
+                else faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", sideSource, center[0], center[1], N(diameter, "d"), schemaVariant,
                     schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
                     counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle));
                 continue;
@@ -867,10 +912,10 @@ public static class PrismaticProfileCompositionParser
                 if (Regex.IsMatch(body, @"\bTermination\s*:\s*Flat", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
                 { diagnostics.Add($"compose-construction-plane-blind-hole-invalid-contract:{name}: A hole drilled from a Construction Plane ends in a drill point; a flat floor from a plane is not supported."); continue; }
                 // A blind drilled hole has a 118° point unless Termination says otherwise.
-                if (!string.Equals((FirmamentSyntaxValues.Reference(declaration.Type.Arguments.FirstOrDefault()?.Value) ?? ""), "Shaft", StringComparison.OrdinalIgnoreCase)
-                    || !depthEnd.Success || !termination.Success && Regex.IsMatch(body, @"\bTermination\s*:", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
-                { diagnostics.Add($"compose-construction-plane-blind-hole-invalid-contract:{name}: A Hole<Shaft> From a Construction Plane needs End: Blind <depth>, ShaftDepth(...) or TotalDepth(...), and optionally Termination: DrillPoint {{ PointAngle: ... }}."); continue; }
-                if (!center.Success || !diameter.Success) { diagnostics.Add($"compose-construction-plane-blind-hole-missing-center-or-diameter:{name}"); continue; }
+                if (schemaVariant is not ("Shaft" or "Counterbore") || !depthEnd.Success
+                    || !termination.Success && Regex.IsMatch(body, @"\bTermination\s*:", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
+                { diagnostics.Add($"compose-construction-plane-blind-hole-invalid-contract:{name}: A shaft or inclined counterbore from a Construction Plane needs Blind, ShaftDepth(...) or TotalDepth(...), with a drill point."); continue; }
+                if (!hasCenter || !diameter.Success) { diagnostics.Add($"compose-construction-plane-blind-hole-missing-center-or-diameter:{name}"); continue; }
                 // From: Outline.FrontMiddle names the plane a straight Path step sweeps; From: Work names a Construction Plane.
                 var fromName = from.Groups["plane"].Value;
                 var pathStep = fromName.Split('.');
@@ -879,18 +924,40 @@ public static class PrismaticProfileCompositionParser
                 var trace = pathStep.Length == 2 ? null : ResolveConstructionPlaneTrace(source, fromName);
                 var resolved = pathStep.Length == 2
                     ? ProfileAuthoringParser.TryDerivePathStepPlane(source, pathStep[0], pathStep[1], profiles, out conceptPlane, out planeDiagnostic)
-                    : trace is not null && ConceptIrResolver.TryResolvePlane(source, trace, out conceptPlane, out planeDiagnostic);
+                    : trace is not null && ConceptIrResolver.TryResolvePlane(source, trace, out conceptPlane, out planeDiagnostic, compileTime);
                 if (!resolved || conceptPlane is null
                     || !ConstructionPlane.TryTrace($"construction:{from.Groups["plane"].Value}", conceptPlane, $"offset:{declaration.Span.Start}", out var plane, out frameDiagnostic))
                 { diagnostics.Add(planeDiagnostic ?? frameDiagnostic ?? $"compose-construction-plane-not-found:{from.Groups["plane"].Value}"); continue; }
-                var localX = N(center, "x"); var localY = N(center, "y"); var localDiameter = N(diameter, "d"); var declaredDepth = N(depthEnd, "depth");
+                var localX = center[0]; var localY = center[1]; var localDiameter = N(diameter, "d"); var declaredDepth = N(depthEnd, "depth");
                 var angle = termination.Groups["angle"].Success ? N(termination, "angle") : 118d;
                 if (!double.IsFinite(localX) || !double.IsFinite(localY) || !double.IsFinite(localDiameter) || localDiameter <= 0d || !double.IsFinite(declaredDepth) || declaredDepth < 0d || !double.IsFinite(angle) || angle <= 0d || angle >= 180d)
                 { diagnostics.Add($"compose-construction-plane-blind-hole-invalid-geometry:{name}"); continue; }
                 if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
+                var totalDepth = string.Equals(depthEnd.Groups["kind"].Value, "TotalDepth", StringComparison.OrdinalIgnoreCase);
+                var direction = plane!.AxisZ;
+                var inclined = Math.Abs(direction.X) < 1 - 1e-8 && Math.Abs(direction.Y) < 1 - 1e-8 && Math.Abs(direction.Z) < 1 - 1e-8;
+                if (inclined || schemaVariant == "Shaft" && direction.Z > 1 - 1e-8)
+                {
+                    var radius = localDiameter / 2;
+                    var pointAngle = angle * Math.PI / 180;
+                    var shaftDepth = totalDepth ? declaredDepth - radius / Math.Tan(pointAngle / 2) : declaredDepth;
+                    BrepImportedEdgeFinish.BlindDrillStep? step = null;
+                    if (schemaVariant == "Counterbore")
+                    {
+                        if (!counterboreDiameter.Success || !counterboreDepth.Success)
+                        { diagnostics.Add($"ComposeCounterboreMissingRequiredField:{diagnosticName}"); continue; }
+                        step = new(N(counterboreDiameter, "d") / 2, N(counterboreDepth, "d"));
+                    }
+                    if (onExpression is not null || holeDraft is not (null or 0d))
+                    { diagnostics.Add($"{PrismaticPlanarBlindDrill.DiagnosticCode(plane)}:{diagnosticName}: The construction plane owns the entry and axis, and the drill is undrafted."); continue; }
+                    planarBlindDrills.Add(new(name, diagnosticName, plane, (localX, localY), radius, shaftDepth, pointAngle, step));
+                    continue;
+                }
+                if (schemaVariant != "Shaft")
+                { diagnostics.Add($"compose-construction-plane-counterbore-needs-inclined-entry:{name}"); continue; }
                 var blindStableId = $"hole:{compose.Name.Text}.{name}";
                 constructionPlaneBlindDrills.Add(new(name, blindStableId, plane!.StableId, plane.SourceConceptId, plane.Origin, plane.AxisX, plane.AxisY, plane.AxisZ,
-                    localX, localY, localDiameter, declaredDepth, string.Equals(depthEnd.Groups["kind"].Value, "TotalDepth", StringComparison.OrdinalIgnoreCase), angle,
+                    localX, localY, localDiameter, declaredDepth, totalDepth, angle,
                     role.Success ? role.Groups["role"].Value : "BlindDrillPoint", $"offset:{declaration.Span.Start}", plane.Provenance));
                 continue;
             }
@@ -902,9 +969,9 @@ public static class PrismaticProfileCompositionParser
                 surfaceSpans.TryGetValue(supportName ?? string.Empty, out var supportSpan);
                 if (!on.Success || (!string.Equals(supportName, "+Z", StringComparison.OrdinalIgnoreCase) && supportSpan is null))
                 { diagnostics.Add($"ComposeCountersinkAxisUnsupported:{name}:supported=+Z-or-Span<Plane>"); continue; }
-                if (!center.Success || !diameter.Success)
+                if (!hasCenter || !diameter.Success)
                 { diagnostics.Add($"ComposeCountersinkMissingRequiredField:{name}"); continue; }
-                var cx = N(center, "x"); var cy = N(center, "y"); var shaftDiameter = N(diameter, "d");
+                var cx = center[0]; var cy = center[1]; var shaftDiameter = N(diameter, "d");
                 if (!double.IsFinite(cx) || !double.IsFinite(cy) || !double.IsFinite(shaftDiameter) || shaftDiameter <= 0d
                     || !double.IsFinite(countersinkDiameter) || countersinkDiameter <= shaftDiameter
                     || !double.IsFinite(countersinkAngle) || countersinkAngle <= 0d || countersinkAngle >= 180d)
@@ -941,9 +1008,9 @@ public static class PrismaticProfileCompositionParser
                 surfaceSpans.TryGetValue(supportName ?? string.Empty, out var supportSpan);
                 if (!on.Success || (!string.Equals(supportName, "+Z", StringComparison.OrdinalIgnoreCase) && supportSpan is null))
                 { diagnostics.Add($"ComposeCounterboreAxisUnsupported:{name}:supported=+Z-or-Span<Plane>"); continue; }
-                if (!center.Success || !diameter.Success || !counterboreDiameter.Success || !counterboreDepth.Success)
+                if (!hasCenter || !diameter.Success || !counterboreDiameter.Success || !counterboreDepth.Success)
                 { diagnostics.Add($"ComposeCounterboreMissingRequiredField:{name}"); continue; }
-                var counterboreX = N(center, "x"); var counterboreY = N(center, "y"); var shaftDiameter = N(diameter, "d"); var boreDiameter = N(counterboreDiameter, "d"); var boreDepth = N(counterboreDepth, "d");
+                var counterboreX = center[0]; var counterboreY = center[1]; var shaftDiameter = N(diameter, "d"); var boreDiameter = N(counterboreDiameter, "d"); var boreDepth = N(counterboreDepth, "d");
                 if (!double.IsFinite(counterboreX) || !double.IsFinite(counterboreY) || !double.IsFinite(shaftDiameter) || shaftDiameter <= 0d || !double.IsFinite(boreDiameter) || boreDiameter <= shaftDiameter || !double.IsFinite(boreDepth) || boreDepth <= 0d)
                 { diagnostics.Add($"ComposeCounterboreInvalidGeometry:{name}"); continue; }
                 var hasLocalSupport = TryCircularHostInterval(name, counterboreX, counterboreY, boreDiameter / 2d, "ComposeCounterboreFootprintLeavesProfileMaterial", out var boreFrom, out var boreTo);
@@ -982,10 +1049,10 @@ public static class PrismaticProfileCompositionParser
             if (schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z")
             {
                 var angle = termination.Groups["angle"].Success ? N(termination, "angle") : 118d;
-                if (!center.Success || !diameter.Success || holeDraft is not (null or 0)
+                if (!hasCenter || !diameter.Success || holeDraft is not (null or 0)
                     || !termination.Success && Regex.IsMatch(body, @"\bTermination\s*:", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
                 { diagnostics.Add($"compose-top-blind-drill-invalid-contract:{name}: Use a center, diameter, blind depth, and optional DrillPoint termination without draft."); continue; }
-                var cx = N(center, "x"); var cy = N(center, "y"); var dia = N(diameter, "d");
+                var cx = center[0]; var cy = center[1]; var dia = N(diameter, "d");
                 var declaredDepth = N(depthEnd, "depth");
                 if (!double.IsFinite(cx) || !double.IsFinite(cy) || !double.IsFinite(dia) || dia <= 0d
                     || !double.IsFinite(declaredDepth) || declaredDepth <= 0d || !double.IsFinite(angle) || angle <= 0d || angle >= 180d)
@@ -1005,8 +1072,8 @@ public static class PrismaticProfileCompositionParser
             if (!string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase)
                 || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
             { diagnostics.Add($"compose-hole-unsupported-variant-or-end:{name}"); continue; }
-            if (!center.Success || !diameter.Success) { diagnostics.Add($"compose-hole-missing-center-or-diameter:{name}"); continue; }
-            var x = N(center, "x"); var y = N(center, "y"); var d = N(diameter, "d");
+            if (!hasCenter || !diameter.Success) { diagnostics.Add($"compose-hole-missing-center-or-diameter:{name}"); continue; }
+            var x = center[0]; var y = center[1]; var d = N(diameter, "d");
             if (!double.IsFinite(x) || !double.IsFinite(y) || !double.IsFinite(d) || d <= 0d) { diagnostics.Add($"compose-hole-invalid-center-or-diameter:{name}"); continue; }
             if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
             var profileName = $"{name}ShaftProfile";
@@ -1086,6 +1153,9 @@ public static class PrismaticProfileCompositionParser
             }
         }
         if (placement.TryResolveConstructionPlane(out var compositionFrame, out _))
+        {
+            if (planarCapAdditions.Count > 0 && !SameFrame(compositionFrame!, ConstructionPlane.WorldXY))
+                diagnostics.Add("compose-planar-cap-add-frame: Inclined Add endpoints use a world XY Compose.");
             foreach (var operation in operations.Where(o => authoredProfiles.Contains(o.ProfileReference)))
             {
                 var operandFrame = profiles[operation.ProfileReference].EffectiveConstructionPlane;
@@ -1095,9 +1165,10 @@ public static class PrismaticProfileCompositionParser
                 if (!SameFrame(operandFrame, compositionFrame!))
                     diagnostics.Add($"compose-profile-frame-mismatch:{operation.Name}:{operation.ProfileReference}: All operands must use the same construction frame; an explicit Placement cannot override an oriented Profile.");
             }
+        }
         var levels = operations.SelectMany(o => new[] { o.From, o.To }).Concat(countersinkHoles.Select(h => h.ConeFrom)).Distinct().Order().ToArray();
         operations.AddRange(interiorOperations);
-        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, FaceHoles = faceHoles, Roof = roof } : null;
+        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills } : null;
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
     }
 

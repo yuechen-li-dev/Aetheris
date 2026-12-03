@@ -364,7 +364,7 @@ internal sealed class AnalyticPatchBuilder
     internal Point3D Point(VertexId id) => points[id];
     internal VertexId Start(EdgeId id) => additions.GetEdge(id).StartVertexId;
     internal VertexId End(EdgeId id) => additions.GetEdge(id).EndVertexId;
-    private VertexId Vertex(Point3D p)
+    internal VertexId Vertex(Point3D p)
     {
         foreach (var item in points) if ((item.Value - p).Length < 1e-9) return item.Key;
         var id = new VertexId(++vertex); additions.AddVertex(new(id)); points[id] = p; return id;
@@ -381,7 +381,7 @@ internal sealed class AnalyticPatchBuilder
         var lo = positive ? from : from + sweep; var hi = positive ? from + sweep : from;
         return Edge(Vertex(c.Evaluate(from)), Vertex(c.Evaluate(from + sweep)), CurveGeometry.FromCircle(c), new(lo, hi), positive);
     }
-    private EdgeId Edge(VertexId a, VertexId b, CurveGeometry c, ParameterInterval trim, bool sense = true)
+    internal EdgeId Edge(VertexId a, VertexId b, CurveGeometry c, ParameterInterval trim, bool sense = true)
     {
         var id = new EdgeId(++edge); additions.AddEdge(new(id, a, b));
         var cid = new CurveGeometryId(++curve); geometry.AddCurve(cid, c); bindings.AddEdgeBinding(new(id, cid, trim, sense)); return id;
@@ -408,17 +408,30 @@ internal sealed class AnalyticPatchBuilder
         for (var i = 0; i < f.LoopIds.Count; i++)
             if (!bindings.TryGetFaceBoundaryRoleBinding(f.LoopIds[i], out _)) bindings.AddFaceBoundaryRoleBinding(new(f.Id, f.LoopIds[i], i == 0 ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
     }
-    internal BrepBody Build()
+    internal BrepBody Build(bool discardReplacedBoundaries = false)
     {
         var topology = new TopologyModel();
+        var faces = source.Topology.Faces.Select(f => replacements.GetValueOrDefault(f.Id, f)).Concat(additions.Faces).ToArray();
+        var liveLoops = discardReplacedBoundaries ? faces.SelectMany(f => f.LoopIds).ToHashSet() : null;
+        var loops = source.Topology.Loops.Concat(additions.Loops).Where(l => liveLoops?.Contains(l.Id) ?? true).ToArray();
+        var uses = source.Topology.Coedges.Concat(additions.Coedges).Where(c => liveLoops?.Contains(c.LoopId) ?? true).ToArray();
+        var liveEdges = discardReplacedBoundaries ? uses.Select(c => c.EdgeId).ToHashSet() : null;
+        var edges = source.Topology.Edges.Concat(additions.Edges).Where(e => liveEdges?.Contains(e.Id) ?? true).ToArray();
         foreach (var v in source.Topology.Vertices.Concat(additions.Vertices)) topology.AddVertex(v);
-        foreach (var e in source.Topology.Edges.Concat(additions.Edges)) topology.AddEdge(e);
-        foreach (var c in source.Topology.Coedges.Concat(additions.Coedges)) topology.AddCoedge(c);
-        foreach (var l in source.Topology.Loops.Concat(additions.Loops)) topology.AddLoop(l);
-        foreach (var f in source.Topology.Faces) topology.AddFace(replacements.GetValueOrDefault(f.Id, f));
-        foreach (var f in additions.Faces) topology.AddFace(f);
+        foreach (var e in edges) topology.AddEdge(e);
+        foreach (var c in uses) topology.AddCoedge(c);
+        foreach (var l in loops) topology.AddLoop(l);
+        foreach (var f in faces) topology.AddFace(f);
         foreach (var s in source.Topology.Shells) topology.AddShell(s with { FaceIds = s.FaceIds.Concat(AddedFaces).ToArray() });
         foreach (var b in source.Topology.Bodies) topology.AddBody(b);
-        return new(topology, geometry, bindings, points);
+        if (!discardReplacedBoundaries) return new(topology, geometry, bindings, points);
+        var active = new BrepBindingModel();
+        foreach (var edgeBinding in bindings.EdgeBindings.Where(b => liveEdges!.Contains(b.EdgeId))) active.AddEdgeBinding(edgeBinding);
+        foreach (var faceBinding in bindings.FaceBindings) active.AddFaceBinding(faceBinding);
+        foreach (var loopBinding in bindings.FaceBoundaryRoleBindings.Where(b => liveLoops!.Contains(b.LoopId))) active.AddFaceBoundaryRoleBinding(loopBinding);
+        foreach (var pole in bindings.VertexLoopParameterBindings.Where(b => liveLoops!.Contains(b.LoopId))) active.AddVertexLoopParameterBinding(pole);
+        foreach (var use in uses)
+            if (bindings.TryGetPcurveBinding(use.Id, out var pcurve)) active.AddPcurveBinding(pcurve);
+        return new(topology, geometry, active, points);
     }
 }

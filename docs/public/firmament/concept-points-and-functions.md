@@ -111,6 +111,46 @@ geometry concerns. The current inlays remain decorative panels on the board.
 Inspection preserves the authored Stations recipe and keyed point coordinates;
 ordinary pattern inspection supplies occurrence associations and provenance.
 
+## Stations along a Concept guide
+
+Use `Along` when a line or arc already defines the layout. A station is a
+Length measured along the guide from its `from` point. A `Pattern` can use
+the resulting keyed points like any other point collection.
+
+```firmament
+Model MountingPlate {
+    units: mm
+    Concept Struct Layout {
+        Point2 First { position: [-25mm, 0mm] }
+        Point2 Last { position: [25mm, 0mm] }
+        Line2 DrillRow { from: First; to: Last }
+        Points<Point2> Sites {
+            Along {
+                guide: DrillRow
+                Stations { Near: 5mm; Far: 45mm }
+            }
+        }
+    }
+    Profile Footprint = Rect2 { center: [0mm, 0mm]; size: [60mm, 20mm] }
+    Compose Plate { Base Blank { profile: Footprint; from: 0mm; to: 8mm } }
+    Feature Drill(site: Point2) -> Hole<Shaft> {
+        return Hole<Shaft> { on: +Z; center: site; diameter: 4mm; end: ThroughAll }
+    }
+    Modify Plate {
+        Pattern Mounts over Layout.Sites { site => Drill(site: site) }
+    }
+}
+```
+
+Use a `Line2` or a counterclockwise `Arc2` defined in the same unplaced
+`Concept Struct`. Stations can land anywhere between the guide's endpoints,
+including the endpoints. A collection can contain several `Along` blocks,
+with unique keys across the collection. Editing the guides moves the
+evaluated points and preserves their keys. The guides produce no material
+geometry. The [CTC-04 fixture](../../../fixtures/Regression/Decompile/ctc-04.firmament)
+uses five guides for the perimeter bolt layout and reuses one drill row
+for both rails.
+
 ## Equation-driven frets
 
 ```firmament

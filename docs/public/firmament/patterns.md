@@ -53,6 +53,7 @@ checked units and evaluation budgets.
 | Named irregular positions or per-site Record data | `Static sites: Set<T> { key => value }` |
 | Equal pitch with named members | Concept Points with `keys` and `Linear { start; step; }` |
 | Unequal distances along one direction | `Linear { start; direction; Stations { key: distance; } }` |
+| Distances along a local Concept line or arc | `Along { guide: Curve; Stations { key: distance; } }` |
 | Coordinates governed by a scalar design law | `Series { index; first; count; keyPrefix; position; }` |
 | Existing planar circular feature symmetry | `Radial Pattern ...` in its admitted owner |
 | Repeated complete equipment / components | Keyed assembly Pattern producing Part or Assembly occurrences |

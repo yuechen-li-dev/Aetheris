@@ -49,6 +49,50 @@ public sealed class ProfileCornerRoundTests
         Assert.Contains("do not meet", apart);
     }
 
+    [Fact]
+    public void TracedPolygonCanInsetAndRoundItsEntireLoop()
+    {
+        const string source = """
+            Model RoundedInset {
+                units: mm
+                Polygon2 Stock { points: [[0mm, 0mm], [40mm, 0mm], [40mm, 15mm], [30mm, 25mm], [0mm, 25mm]] }
+                Profile Section { Loop Outer { Stock |> TraceLoop |> Inset(4mm) |> Round(2mm) } }
+                Extrude Body { profile: Section; from: 0mm; to: 3mm }
+            }
+            """;
+        var profile = ProfileAuthoringParser.ResolveNamedProfile(source, "Section", out var diagnostics);
+        Assert.True(profile is not null, string.Join("\n", diagnostics));
+        var loop = Assert.Single(profile.Loops);
+        var arcs = loop.Segments.Select(s => s.Geometry).OfType<LineArcCircularArc2D>().ToArray();
+        Assert.Equal(5, arcs.Length);
+        Assert.All(arcs, arc => Assert.Equal(2, arc.Radius, 10));
+        var lines = loop.Segments.Select(s => s.Geometry).OfType<LineArcLineSegment2D>().ToArray();
+        Assert.Contains(lines, line => line.Start.Y == 4 && line.End.Y == 4);
+        for (var i = 0; i < loop.Segments.Count; i++)
+            AssertJoin(loop.Segments[i].Geometry, loop.Segments[(i + 1) % loop.Segments.Count].Geometry, $"corner {i}");
+
+        var collapsed = FirmamentBuildAndExport.CompileSource(source.Replace("Inset(4mm)", "Inset(30mm)", StringComparison.Ordinal));
+        Assert.False(collapsed.IsSuccess);
+        Assert.Contains(collapsed.Diagnostics, diagnostic => diagnostic.Message.Contains("firmament-pipeline-inset-invalid", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void BoundedLineCircleDistinguishesTangentFromNearbySecant()
+    {
+        var line = new LineArcLineSegment2D((250, 400), (175, 530));
+        var length = double.Hypot(75, 130);
+        var tangentPoint = (X: 205d, Y: 478d);
+        const double radius = 25;
+        var normal = (X: 130 / length, Y: 75 / length);
+        LineArcCircularArc2D ArcAt(double distance) => new(
+            (tangentPoint.X + distance * normal.X, tangentPoint.Y + distance * normal.Y),
+            radius, 0, 2 * Math.PI);
+        Assert.True(Assert.Single(ProfileArrangementBuilder.IntersectBounded(line, ArcAt(radius)).Intersections).IsTangent);
+        var secant = ProfileArrangementBuilder.IntersectBounded(line, ArcAt(radius - 1e-9)).Intersections;
+        Assert.Equal(2, secant.Count);
+        Assert.All(secant, hit => Assert.False(hit.IsTangent));
+    }
+
     [Theory]
     [InlineData("Blank.Bottom |> Blank.Right as Short |> Round(5mm) as Corner |> Blank.Top |> Blank.Left")]
     [InlineData("Blank.Right as Short |> Blank.Top |> Blank.Left |> Blank.Bottom |> Round(5mm) as Corner")]

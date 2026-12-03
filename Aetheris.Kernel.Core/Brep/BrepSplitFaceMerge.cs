@@ -1,6 +1,7 @@
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep;
@@ -23,7 +24,9 @@ namespace Aetheris.Kernel.Core.Brep;
 /// </summary>
 public static class BrepSplitFaceMerge
 {
-    public static BrepBody Merge(BrepBody body)
+    public static BrepBody Merge(BrepBody body) => Merge(body, orientLoops: false);
+
+    internal static BrepBody Merge(BrepBody body, bool orientLoops)
     {
         ArgumentNullException.ThrowIfNull(body);
         var topology = body.Topology;
@@ -43,7 +46,14 @@ public static class BrepSplitFaceMerge
             if (!body.Bindings.TryGetFaceBinding(face.Id, out var binding) || !body.Geometry.TryGetSurface(binding.SurfaceGeometryId, out var surface) || surface is null) return body;
             surfaces[face.Id] = (surface, binding);
         }
-        var uses = faces.SelectMany(f => f.LoopIds.SelectMany(l => topology.GetLoop(l).CoedgeIds.Select(c => (Coedge: topology.GetCoedge(c), Face: f.Id))))
+        var flipped = orientLoops ? StepLoopOrientation.ReversedLoops(body, topology.Loops.ToDictionary(loop => loop.Id,
+            loop => (IReadOnlyList<(Coedge, bool)>)loop.CoedgeIds.Select(topology.GetCoedge).Select(use => (use, use.IsReversed)).ToArray())) : null;
+        IEnumerable<Coedge> Walk(LoopId id)
+        {
+            var loop = topology.GetLoop(id).CoedgeIds.Select(topology.GetCoedge);
+            return flipped?.Contains(id) == true ? loop.Reverse().Select(use => use with { IsReversed = !use.IsReversed }) : loop;
+        }
+        var uses = faces.SelectMany(f => f.LoopIds.SelectMany(l => Walk(l).Select(c => (Coedge: c, Face: f.Id))))
             .GroupBy(u => u.Coedge.EdgeId).ToDictionary(g => g.Key, g => g.ToArray());
         var extent = points.Values.Select(p => (p - Point3D.Origin).Length).DefaultIfEmpty(0).Max();
         var tol = double.Max(1e-9, (extent + 1) * 1e-10) * 1e2;
@@ -101,16 +111,30 @@ public static class BrepSplitFaceMerge
 
         // New loops for each merged group; unmerged faces keep theirs.
         var loopsOf = new Dictionary<FaceId, List<List<(EdgeId Edge, bool Reversed)>>>();
-        foreach (var group in faces.GroupBy(f => Root(f.Id)))
+        foreach (var group in faces.GroupBy(f => Root(f.Id)).ToArray())
         {
             var members = group.Select(f => f.Id).ToArray();
-            var all = members.SelectMany(f => topology.GetFace(f).LoopIds.SelectMany(l => topology.GetLoop(l).CoedgeIds.Select(c => topology.GetCoedge(c))))
+            var all = members.SelectMany(f => topology.GetFace(f).LoopIds.SelectMany(Walk))
                 .Where(c => !absorbed.Contains(c.EdgeId)).Select(c => (c.EdgeId, c.IsReversed)).ToList();
-            if (members.Length == 1) { loopsOf[group.Key] = topology.GetFace(group.Key).LoopIds.Select(l => topology.GetLoop(l).CoedgeIds.Select(c => topology.GetCoedge(c)).Select(c => (c.EdgeId, c.IsReversed)).ToList()).ToList(); continue; }
+            if (members.Length == 1) { loopsOf[group.Key] = OriginalLoops(group.Key); continue; }
             var chained = Chain(topology, all);
-            if (chained is null || surfaces[group.Key].Surface.Plane is null && chained.Count > 1) return body;
+            if (chained is null || surfaces[group.Key].Surface.Plane is null && chained.Count > 1)
+            {
+                if (!orientLoops) return body;
+                // An unrelated pierced cylinder can require several loops after
+                // merging. Keep its existing patches and qualify the other groups.
+                foreach (var member in members)
+                {
+                    loopsOf[member] = OriginalLoops(member);
+                    foreach (var use in loopsOf[member].SelectMany(loop => loop)) absorbed.Remove(use.Edge);
+                }
+                continue;
+            }
             loopsOf[group.Key] = chained;
         }
+
+        List<List<(EdgeId Edge, bool Reversed)>> OriginalLoops(FaceId face) => topology.GetFace(face).LoopIds
+            .Select(loop => Walk(loop).Select(use => (use.EdgeId, use.IsReversed)).ToList()).ToList();
 
         // Fuse edge pairs left running on through a vertex: same line or circle, same two faces, nothing else there.
         var kept = topology.Edges.Where(e => !absorbed.Contains(e.Id)).Select(e => e.Id).ToHashSet();

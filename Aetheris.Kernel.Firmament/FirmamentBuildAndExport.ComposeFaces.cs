@@ -18,13 +18,14 @@ public static partial class FirmamentBuildAndExport
         PrismaticProfileCompositionFeature feature, BrepBody body, SemanticTopologyCorrespondence? correspondence)
     {
         var caps = new List<(string Target, string Profile, double Level, bool Up)>();
+        var removeCeilings = new HashSet<string>(StringComparer.Ordinal);
         foreach (var operation in feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base))
         {
             caps.Add(($"face({operation.Name}.Top)", operation.ProfileReference, operation.To, true));
             caps.Add(($"face({operation.Name}.Bottom)", operation.ProfileReference, operation.From, false));
         }
         foreach (var boss in feature.Bosses ?? []) caps.Add(($"face({boss.Name}.Top)", boss.ProfileReference, boss.To, true));
-        foreach (var pocket in feature.Pockets ?? []) caps.Add(($"face({pocket.Name}.Floor)", pocket.ProfileReference, pocket.From, true));
+        foreach (var pocket in feature.Pockets ?? []) caps.Add(($"face({pocket.Name}.Floor)", pocket.ProfileReference, pocket.Floor, !pocket.OpensDownward));
         foreach (var offset in feature.MaterialOffsets ?? [])
             caps.Add(offset.Intent == PrismaticProfileIntent.Add ? ($"face({offset.Name}.Top)", offset.ProfileReference, offset.To, true)
                 : ($"face({offset.Name}.Floor)", offset.ProfileReference, offset.From, true));
@@ -36,7 +37,12 @@ public static partial class FirmamentBuildAndExport
             caps.Add(($"face({operation.Name}.Bottom)", operation.ProfileReference, operation.From, false));
         }
         foreach (var operation in feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Remove && caps.All(c => c.Profile != o.ProfileReference) && o.SemanticFeatureId is null).ToArray())
+        {
             caps.Add(($"face({operation.Name}.Floor)", operation.ProfileReference, operation.From, true));
+            var top = $"face({operation.Name}.Top)";
+            caps.Add((top, operation.ProfileReference, operation.To, false));
+            removeCeilings.Add(top);
+        }
 
         var result = new Dictionary<string, int[]>(StringComparer.Ordinal);
         var (origin, axis) = ComposeAxis(feature);
@@ -47,10 +53,10 @@ public static partial class FirmamentBuildAndExport
                     && Math.Abs(plane.Normal.ToVector().Dot(axis) - (up ? 1 : -1)) < 1e-8
                     && Math.Abs((plane.Origin - origin).Dot(axis) - level) < 1e-7)
                 .Select(face => face.Id).ToArray();
-            if (candidates.Length > 1 && correspondence is not null)
+            if ((candidates.Length > 1 && correspondence is not null) || removeCeilings.Contains(target))
             {
                 // Profile walls carry their source profile; a cap belongs to the operation whose walls bound it.
-                var wallFaces = Walls(body, correspondence, profile);
+                var wallFaces = ProfileWalls(correspondence, profile);
                 candidates = candidates.Where(face => Neighbours(body, face).Any(wallFaces.Contains)).ToArray();
             }
             result[target] = candidates.Length == 1 ? [candidates[0].Value] : [];
@@ -89,7 +95,8 @@ public static partial class FirmamentBuildAndExport
                 $"param:{b.Name}.Height", $"param:{b.Name}.Diameter", $"param:{b.Name}.Length", $"param:{b.Name}.Width", $"param:{b.Name}.Radius" }))
             .Concat((feature.MaterialOffsets ?? []).Select(o => o.Intent == PrismaticProfileIntent.Add ? $"face({o.Name}.Top)" : $"face({o.Name}.Floor)"))
             .Concat(feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Add && o.SemanticFeatureId is null).SelectMany(o => new[] { $"face({o.Name}.Top)", $"face({o.Name}.Bottom)" }))
-            .Concat(feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Remove && o.SemanticFeatureId is null).Select(o => $"face({o.Name}.Floor)"))
+            .Concat(feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Remove && o.SemanticFeatureId is null)
+                .SelectMany(o => new[] { $"face({o.Name}.Floor)", $"face({o.Name}.Top)" }))
             .Concat((feature.Pockets ?? []).SelectMany(p => new[] { $"face({p.Name}.Floor)", $"op:{p.Name}",
                 $"param:{p.Name}.Depth", $"param:{p.Name}.Diameter", $"param:{p.Name}.Length", $"param:{p.Name}.Width", $"param:{p.Name}.Radius" }));
 }
@@ -116,7 +123,7 @@ public static partial class FirmamentBuildAndExport
         if (baseOp is null && boss is null && pocket is null) return ProjectEdgeFinish(body, parameter);
         var profile = baseOp?.ProfileReference ?? boss?.ProfileReference ?? pocket!.ProfileReference;
         var (from, to) = baseOp is not null ? (baseOp.From, baseOp.To) : boss is not null ? (boss.From, boss.To) : (pocket!.From, pocket.To);
-        var walls = Walls(body, correspondence, profile);
+        var walls = ProfileWalls(correspondence, profile);
         int[] Caps(double level, bool up, bool adjacent) => body.Topology.Faces.Where(f => body.TryGetFaceSurfaceGeometry(f.Id, out var s)
                 && s?.Plane is { } plane && Math.Abs(plane.Normal.ToVector().Z - (up ? 1 : -1)) < 1e-8 && Math.Abs(plane.Origin.Z - level) < 1e-7
                 && (!adjacent || Neighbours(body, f.Id).Any(walls.Contains)))
@@ -135,8 +142,9 @@ public static partial class FirmamentBuildAndExport
             }
             case "Depth" when pocket is not null:
             {
-                var rim = Caps(to, true, true); var floor = Caps(from, true, true);
-                return rim.Length == 0 || floor.Length == 0 ? null : new("depth", to - from, [.. rim, .. floor], (rim, floor));
+                var rim = Caps(pocket.Mouth, !pocket.OpensDownward, true);
+                var floor = Caps(pocket.Floor, !pocket.OpensDownward, true);
+                return rim.Length == 0 || floor.Length == 0 ? null : new("depth", pocket.Depth, [.. rim, .. floor], (rim, floor));
             }
             case "Length" or "Width":
             {
@@ -184,7 +192,7 @@ public static partial class FirmamentBuildAndExport
         return points.Length < 2 ? null : new("chamfer", points.Max() - points.Min(), faces.Select(f => f.Id.Value).ToArray());
     }
 
-    private static HashSet<int> Walls(BrepBody body, SemanticTopologyCorrespondence? correspondence, string profile) =>
+    internal static HashSet<int> ProfileWalls(SemanticTopologyCorrespondence? correspondence, string profile) =>
         (correspondence?.Descendants ?? [])
             .Where(d => d.Face.HasValue && d.Role == SemanticTopologyRole.ExtrusionSideFace
                 && (d.SourceStableId.Contains("_" + profile + "_", StringComparison.Ordinal) || d.SourceStableId.StartsWith("profile:" + profile + ".", StringComparison.Ordinal)))
@@ -218,7 +226,7 @@ public static partial class FirmamentBuildAndExport
         {
             var profile = (feature.Bosses ?? []).FirstOrDefault(b => b.Name == to)?.ProfileReference ?? (feature.Pockets ?? []).FirstOrDefault(p => p.Name == to)?.ProfileReference;
             if (profile is null) return null;
-            var walls = Walls(body, correspondence, profile);
+            var walls = ProfileWalls(correspondence, profile);
             var facing = walls.Select(id => (Id: id, Plane: body.GetFaceSurface(new FaceId(id)).Plane))
                 .Where(w => w.Plane is { } p && Math.Abs(Math.Abs(p.Normal.ToVector().Dot(n)) - 1) < 1e-8).ToArray();
             if (facing.Length < 2)

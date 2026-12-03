@@ -19,46 +19,90 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// finishes through the ordinary pipeline; each face of the result is then attributed to the operations whose prism
 /// it lies on (a cap inside the profile, or a side on its outline within its heights), and an edge is selected when
 /// one face belongs to A and not B and the other to B and not A. Faces both operations share, such as a pad's wall
-/// flush with the plate's, select nothing. The selected edges are rounded with <see cref="UniformRounding.RoundSelectedEdges"/>.
+/// flush with the plate's, select nothing. A named cap with <c>target: Boundary</c> selects its outer
+/// loop instead. The selected edges are rounded with <see cref="UniformRounding.RoundSelectedEdges"/>.
+/// A named pocket mouth selects its own inner loop for a chamfer on the same Compose body.
 /// </summary>
 internal static class JunctionFilletRoute
 {
     internal const string Code = "firmament-junction-fillet";
+    internal const string MouthCode = "firmament-pocket-mouth-chamfer";
 
     internal sealed record Operand(string Name, bool Role);
 
-    internal sealed record Finish(string Name, Operand Left, Operand Right, double Radius, FirmamentV2SourceSpan Span);
+    internal abstract record Finish(string Name, double Radius, FirmamentV2SourceSpan Span)
+    {
+        internal sealed record Between(string Name, double Radius, FirmamentV2SourceSpan Span, Operand Left, Operand Right)
+            : Finish(Name, Radius, Span);
+        internal sealed record Boundary(string Name, double Radius, FirmamentV2SourceSpan Span, string Face, string? WallProfile)
+            : Finish(Name, Radius, Span);
+    }
 
-    internal sealed record Request(string Stripped, IReadOnlyList<Finish> Finishes, IReadOnlyList<(string Message, FirmamentV2SourceSpan Span)> Errors, string? Host);
+    internal sealed record MouthChamfer(string Name, string Pocket, double Distance, FirmamentV2SourceSpan Span);
 
-    /// <summary>Every edge finish with a <c>where</c> field, and the source without them; null when there is none.</summary>
+    internal sealed record Request(string Stripped, IReadOnlyList<Finish> Finishes, IReadOnlyList<MouthChamfer> MouthChamfers,
+        IReadOnlyList<(string Message, FirmamentV2SourceSpan Span)> Errors, string? Host);
+
+    /// <summary>Collects junction and cap fillets and pocket mouth chamfers for deferred finishing.</summary>
     internal static Request? Find(string source)
     {
         var document = FirmamentSyntaxParser.Parse(source).Document;
         var declarations = FirmamentSyntaxTraversal.Declarations(document).ToArray();
         if (declarations.Any(FirmamentV2Parser.IsBoundaryComposition)) return null;
-        var finishes = declarations.Where(d => d.Type.Name.Text == "EdgeFinish" && Field(d, "Where") is not null).ToArray();
+        var authoredFinishes = declarations.Where(d => d.Type.Name.Text == "EdgeFinish").ToArray();
+        if (authoredFinishes.Length == 0) return null;
+        var composeFinishes = declarations.Where(d => d.Type.Name.Text == "Modify"
+                && declarations.Any(compose => compose.Type.Name.Text == "Compose" && compose.Name?.Text == d.Name?.Text))
+            .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .Where(d => d.Type.Name.Text == "EdgeFinish").ToArray();
+        var capFinishes = composeFinishes.Where(d => Kind(d) == "Fillet" && Cap(d) is not null
+            && (FirmamentSyntaxValues.Reference(Field(d, "Target")) == "Boundary" || WallProfile(d) is not null)).ToHashSet();
+        var mouthFinishes = composeFinishes.Where(d => Kind(d) == "Chamfer" && FaceMember(d)?.Member.Text == "Mouth").ToHashSet();
+        var finishes = authoredFinishes.Where(d => Field(d, "Where") is not null || capFinishes.Contains(d) || mouthFinishes.Contains(d)).ToArray();
         if (finishes.Length == 0) return null;
         var found = new List<Finish>();
+        var mouthChamfers = new List<MouthChamfer>();
         var errors = new List<(string, FirmamentV2SourceSpan)>();
+        FirmamentCompileTimeValues? values = null;
         foreach (var finish in finishes)
         {
             var name = finish.Name?.Text ?? "EdgeFinish";
-            var generic = finish.Type.Arguments.Count == 1 ? FirmamentSyntaxValues.Reference(finish.Type.Arguments[0].Value) : null;
-            var kind = generic ?? FirmamentSyntaxValues.Reference(Field(finish, "Kind"));
+            var kind = Kind(finish);
             var where = Field(finish, "Where") as JunctionSyntax;
+            var cap = capFinishes.Contains(finish) ? Cap(finish) : null;
             var fields = finish.Body?.Statements.OfType<FieldSyntax>().ToArray() ?? [];
-            var extra = fields.Select(f => f.Name.Text).FirstOrDefault(f => !new[] { "Where", "Radius", "Kind" }.Any(n => FirmamentSyntaxFields.SameField(f, n)));
+            if (mouthFinishes.Contains(finish))
+            {
+                string[] mouthFields = ["On", "Target", "Distance", "Kind"];
+                var owner = FirmamentSyntaxValues.Reference(FaceMember(finish)?.Target);
+                if (owner is null || FirmamentSyntaxValues.Reference(Field(finish, "Target")) != "Boundary"
+                    || finish.Body?.Statements.Count != fields.Length
+                    || fields.Any(f => !mouthFields.Any(allowed => FirmamentSyntaxFields.SameField(f.Name.Text, allowed)))
+                    || mouthFields.Any(allowed => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, allowed)) > 1)
+                    || !TryLength(Field(finish, "Distance"), out var distance) || !(distance > 0d))
+                    errors.Add(($"{MouthCode}:{name}: Use on: face(Pocket.Mouth), target: Boundary and one positive distance.", finish.Span));
+                else if (mouthChamfers.Any(item => item.Pocket == owner))
+                    errors.Add(($"{MouthCode}:{name}: The mouth of '{owner}' already has a chamfer.", finish.Span));
+                else mouthChamfers.Add(new(name, owner, distance, finish.Span));
+                continue;
+            }
+            string[] allowed = cap is null ? ["Where", "Radius", "Kind"] : ["On", "Target", "Radius", "Kind"];
+            var extra = fields.Select(f => f.Name.Text).FirstOrDefault(f => !allowed.Any(n => FirmamentSyntaxFields.SameField(f, n)));
+            var duplicate = cap is null ? null : allowed.FirstOrDefault(n => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, n)) > 1);
             if (kind != "Fillet")
                 errors.Add(($"{Code}-kind:{name}: 'where' selects edges for EdgeFinish<Fillet> only; '{name}' is {(kind is null ? "missing its kind" : $"a {kind}")}.", finish.Span));
-            else if (where is null)
+            else if (where is null && cap is null)
                 errors.Add(($"{Code}-where-invalid:{name}: 'where' takes a junction: write where: A meets B, where A and B are Compose operations by name or 'role Name' for every operation with that role.", finish.Span));
             else if (extra is not null)
-                errors.Add(($"{Code}-field-unknown:{name}: '{extra}' does not combine with where; a junction fillet takes where and radius.", finish.Span));
-            else if (!FirmamentSyntaxValues.TryMeasure(Field(finish, "Radius"), "mm", out var radius) || !(radius > 0))
+                errors.Add(($"{Code}-field-unknown:{name}: '{extra}' cannot be used with this fillet selector.", finish.Span));
+            else if (duplicate is not null)
+                errors.Add(($"{Code}-field-duplicate:{name}: '{duplicate}' must be given once.", finish.Span));
+            else if (!TryLength(Field(finish, "Radius"), out var radius) || !(radius > 0))
                 errors.Add(($"{Code}-radius-invalid:{name}: a junction fillet needs a positive radius.", finish.Span));
+            else if (cap is not null)
+                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, WallProfile(finish)));
             else
-                found.Add(new(name, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role), radius, finish.Span));
+                found.Add(new Finish.Between(name, radius, finish.Span, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role)));
         }
         // Remove the finishes, last first; a Modify left empty goes with them.
         var removals = new List<FirmamentV2SourceSpan>();
@@ -77,7 +121,33 @@ internal static class JunctionFilletRoute
             for (var i = span.Start; i < span.Start + span.Length; i++)
                 if (stripped[i] is not ('\r' or '\n')) stripped[i] = ' ';
         var host = declarations.FirstOrDefault(d => d.Type.Name.Text == "Modify" && d.Body?.Statements.Any(s => finishes.Contains(s)) == true)?.Name?.Text;
-        return new(new string(stripped), found, errors, host);
+        return new(new string(stripped), found, mouthChamfers, errors, host);
+
+        bool TryLength(ExpressionSyntax? expression, out double length)
+        {
+            if (FirmamentSyntaxValues.TryMeasure(expression, "mm", out length)) return true;
+            if (expression is null) return false;
+            if (values is null)
+            {
+                values = new(source);
+                values.BindExpandedScalars(source, []);
+            }
+            return FirmamentSyntaxValues.TryMeasure(values.NominalExpression(expression), "mm", out length);
+        }
+
+        static string? Kind(DeclarationSyntax declaration)
+            => (declaration.Type.Arguments.Count == 1 ? FirmamentSyntaxValues.Reference(declaration.Type.Arguments[0].Value) : null)
+                ?? FirmamentSyntaxValues.Reference(Field(declaration, "Kind"));
+
+        static MemberSyntax? FaceMember(DeclarationSyntax declaration) => Field(declaration, "On") is CallSyntax
+            { Target: ReferenceSyntax { Name.Text: "face" }, Arguments: [{ Name: null, Value: MemberSyntax member }] }
+            ? member : null;
+
+        static string? Cap(DeclarationSyntax declaration) => FaceMember(declaration) is { Member.Text: "Floor" or "Top" or "Bottom" } member
+            && FirmamentSyntaxValues.Reference(member) is { } name ? $"face({name})" : null;
+
+        static string? WallProfile(DeclarationSyntax declaration) => Field(declaration, "Target") is MemberSyntax { Member.Text: "Outer" } member
+            ? FirmamentSyntaxValues.Reference(member.Target) : null;
     }
 
     internal sealed record BodyInput(
@@ -97,7 +167,7 @@ internal static class JunctionFilletRoute
         var artifact = unfinished.Value;
         var imported = Step242Importer.ImportBody(artifact.StepText);
         var body = imported.IsSuccess ? imported.Value : artifact.RuntimeBody;
-        if (body is null) return Refuse(request.Finishes[0], "the body before filleting could not be read back: " + string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
+        if (body is null) return Refuse(request, "the body before finishing could not be read back: " + string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
         var result = Apply(request, parsed, new(body, artifact.ExportedFeatureId, artifact.RuntimeBody,
             artifact.RuntimeCorrespondence, step => artifact with { StepText = step }));
         return result.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(result.Value, unfinished.Diagnostics) : result;
@@ -110,14 +180,18 @@ internal static class JunctionFilletRoute
         // does not bind).
         var composition = parsed.BoundComposition ?? PrismaticProfileCompositionParser.Parse(parsed.BoundSource ?? request.Stripped);
         if (composition.Feature is not { } feature)
-            return Refuse(request.Finishes[0], "a junction fillet selects edges between the operations of a Compose body, and this source has none"
+            return Refuse(request, "the edge finish needs an admitted Compose body"
                 + (composition.Diagnostics.Count > 0 ? $" ({string.Join("; ", composition.Diagnostics.Take(3))})" : ""));
-        if (DraftedSectionStack.HasVaryingSections(feature))
+        var rounds = request.Finishes.Where(finish => input.AfterFinishes is null || finish is not Finish.Between between
+            || !feature.PlanarCapAdditions.Any(addition => AtClippedAddition(between, addition))).ToArray();
+        if (rounds.Length > 0 && DraftedSectionStack.HasVaryingSections(feature))
         {
+            if (request.Finishes.OfType<Finish.Boundary>().FirstOrDefault() is { } boundary)
+                return Refuse(boundary, "a named cap boundary currently requires a constant-section Compose.");
             if (input.Origins is null)
                 return Refuse(request.Finishes[0], "a varying stack needs Compose face provenance to resolve its junctions.");
             var crown = FindCrownedBridge(request.Finishes, feature, composition.Profiles);
-            foreach (var finish in request.Finishes.Where(finish => crown is null || !crown.Finishes.Contains(finish)))
+            foreach (var finish in rounds.OfType<Finish.Between>().Where(finish => crown is null || !crown.Finishes.Contains(finish)))
             {
                 var selected = SelectOwnedEdges(body, feature, input.Origins, finish);
                 var mixedFoot = selected.Any(edge => body.TryGetEdgeCurveGeometry(edge, out var curve) && curve?.Line3 is not null);
@@ -138,19 +212,57 @@ internal static class JunctionFilletRoute
                 body = result.Body;
             }
         }
-        else
+        else if (rounds.Length > 0)
         {
+            var selectionCorrespondence = input.Correspondence;
+            if (rounds.OfType<Finish.Boundary>().Any(finish => finish.WallProfile is not null))
+            {
+                var merged = BrepSplitFaceMerge.Merge(body, orientLoops: true);
+                if (!ReferenceEquals(merged, body) && selectionCorrespondence is not null)
+                    selectionCorrespondence = FaceCorrespondenceTransfer.Transfer(body, selectionCorrespondence, merged, 0d);
+                body = merged;
+            }
             // Every finish's edges are rounded in one construction, each by its own radius: a later finish never has
             // to round a body an earlier one already rounded.
-            var sides = new List<(Finish Finish, IReadOnlyList<Prism> Left, IReadOnlyList<Prism> Right)>();
-            foreach (var finish in request.Finishes)
+            var sides = new List<(Finish.Between Finish, IReadOnlyList<Prism> Left, IReadOnlyList<Prism> Right)>();
+            foreach (var finish in rounds.OfType<Finish.Between>())
             {
                 var left = Prisms(feature, composition.Profiles, finish.Left, out var leftError);
                 var right = Prisms(feature, composition.Profiles, finish.Right, out var rightError);
                 if ((leftError ?? rightError) is { } error) return Refuse(finish, error);
                 sides.Add((finish, left!, right!));
             }
-            var claimed = sides.ToDictionary(s => s.Finish, _ => 0);
+            var boundaries = rounds.OfType<Finish.Boundary>().ToArray();
+            var capEdges = new Dictionary<Finish.Boundary, HashSet<EdgeId>>();
+            if (boundaries.Length > 0)
+            {
+                var capFaces = FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, selectionCorrespondence);
+                foreach (var finish in boundaries)
+                {
+                    if (capFaces.GetValueOrDefault(finish.Face) is not [var id])
+                        return Refuse(finish, "the selector must resolve to exactly one exposed planar cap.");
+                    var face = body.Topology.GetFace(new FaceId(id));
+                    var outerLoops = face.LoopIds.Where(loop => body.Bindings.TryGetFaceBoundaryRoleBinding(loop, out var role)
+                        && role.Role == FaceBoundaryRole.Outer).ToArray();
+                    if (outerLoops is not [var outer])
+                        return Refuse(finish, "the selected cap must have one outer boundary.");
+                    var edges = body.Topology.GetLoop(outer).CoedgeIds
+                        .Select(coedge => body.Topology.GetCoedge(coedge).EdgeId).ToHashSet();
+                    if (finish.WallProfile is { } profile)
+                    {
+                        if (!composition.Profiles.TryGetValue(profile, out var footprint) || footprint.Loops is not [{ IsOuter: true }])
+                            return Refuse(finish, "a named wall profile must have one outer loop.");
+                        var walls = FirmamentBuildAndExport.ProfileWalls(selectionCorrespondence, profile);
+                        var wallEdges = body.Topology.Faces.Where(wall => walls.Contains(wall.Id.Value) && wall.Id != face.Id)
+                            .SelectMany(wall => wall.LoopIds).SelectMany(loop => body.Topology.GetLoop(loop).CoedgeIds)
+                            .Select(coedge => body.Topology.GetCoedge(coedge).EdgeId);
+                        edges.IntersectWith(wallEdges);
+                        if (edges.Count == 0) return Refuse(finish, $"the selected cap has no boundary edges along {profile}.Outer.");
+                    }
+                    capEdges.Add(finish, edges);
+                }
+            }
+            var claimed = rounds.ToDictionary(finish => finish, _ => 0);
             var touching = sides.ToDictionary(s => s.Finish, _ => (Left: 0, Right: 0));
             var offered = 0;
             Finish? conflict = null;
@@ -159,25 +271,45 @@ internal static class JunctionFilletRoute
                 static bool In(IReadOnlyList<Prism> side, Point3D p, SurfaceGeometry s) => side.Any(prism => prism.Holds(p, s));
                 double? radius = null;
                 offered++;
+                void Claim(Finish finish)
+                {
+                    if (radius is not null && radius != finish.Radius) conflict = finish;
+                    radius ??= finish.Radius;
+                    claimed[finish]++;
+                }
                 foreach (var (finish, left, right) in sides)
                 {
                     var (aL, aR, bL, bR) = (In(left, edge.InsideA, edge.SurfaceA), In(right, edge.InsideA, edge.SurfaceA), In(left, edge.InsideB, edge.SurfaceB), In(right, edge.InsideB, edge.SurfaceB));
                     var t = touching[finish]; touching[finish] = (t.Left + (aL || bL ? 1 : 0), t.Right + (aR || bR ? 1 : 0));
                     if (!(aL && !aR && bR && !bL || aR && !aL && bL && !bR)) continue;
-                    if (radius is not null && radius != finish.Radius) conflict = finish;
-                    radius ??= finish.Radius; claimed[finish]++;
+                    Claim(finish);
                 }
+                foreach (var (finish, edges) in capEdges)
+                    if (edges.Contains(edge.Edge)) Claim(finish);
                 return radius;
             });
             if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish with a different radius");
             // Edges are offered before anything is built, so a finish that claimed none is reported as such even when
             // the construction refuses later; a refusal before any edge was offered is reported as itself.
-            if (offered == 0 && !rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
+            if (offered == 0 && !rounded.IsSuccess) return Refuse(rounds[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: rounds);
             if (sides.FirstOrDefault(s => claimed[s.Finish] == 0).Finish is { } empty)
                 return Refuse(empty, $"no edge of the body lies where these operations meet ({touching[empty].Left} edges touch {Describe(empty.Left)}'s faces, {touching[empty].Right} touch {Describe(empty.Right)}'s)");
-            if (!rounded.IsSuccess) return Refuse(request.Finishes[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: request.Finishes);
+            if (capEdges.Keys.FirstOrDefault(finish => claimed[finish] == 0) is { } emptyCap)
+                return Refuse(emptyCap, "the selected cap has no sharp boundary edges.");
+            if (!rounded.IsSuccess) return Refuse(rounds[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: rounds);
             // Faces the construction left split on one surface go back together before export.
             body = BrepSplitFaceMerge.Merge(rounded.Value);
+        }
+        foreach (var chamfer in request.MouthChamfers)
+        {
+            try
+            {
+                body = ApplyMouthChamfer(body, composition, feature, chamfer);
+            }
+            catch (ArgumentException error)
+            {
+                return Refuse(chamfer, error.Message);
+            }
         }
         if (input.AfterFinishes is { } after)
         {
@@ -185,10 +317,11 @@ internal static class JunctionFilletRoute
             if (!revised.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(revised.Diagnostics);
             body = revised.Value;
         }
-        var receipts = request.Finishes.Select(f => new FirmamentFeatureReceipt(request.Host ?? input.FeatureId, "EdgeFinish", f.Name)).ToList();
+        var receipts = request.Finishes.Select(f => f.Name).Concat(request.MouthChamfers.Select(f => f.Name))
+            .Select(name => new FirmamentFeatureReceipt(request.Host ?? input.FeatureId, "EdgeFinish", name));
         // Faces the fillet kept are the faces they were; a rounding face belongs to the finish whose radius it has.
         var correspondence = input.Correspondence is { } before && input.NamedBody is { } built
-            ? FaceCorrespondenceTransfer.Transfer(built, before, body, request.Finishes.Max(f => f.Radius), surface =>
+            ? FaceCorrespondenceTransfer.Transfer(built, before, body, request.Finishes.Select(f => f.Radius).Concat(request.MouthChamfers.Select(f => f.Distance)).Max(), surface =>
                 FaceCorrespondenceTransfer.RoundingRadius(surface) is { } r && request.Finishes.Where(f => Math.Abs(f.Radius - r) < 1e-7).ToArray() is [var only]
                     ? ($"face({only.Name}.Fillet)", $"edgefinish:{only.Name}") : null)
             : null;
@@ -213,6 +346,41 @@ internal static class JunctionFilletRoute
             Cir = null,
             MaterializedFeatures = [.. export.MaterializedFeatures, .. receipts],
         });
+    }
+
+    internal static bool AtClippedAddition(Finish.Between finish, PrismaticPlanarCapAddition addition)
+    {
+        var seat = addition.Seat[..^7];
+        return !finish.Left.Role && !finish.Right.Role
+            && (finish.Left.Name == addition.Name && finish.Right.Name == seat
+                || finish.Right.Name == addition.Name && finish.Left.Name == seat);
+    }
+
+    private static BrepBody ApplyMouthChamfer(BrepBody body, PrismaticProfileCompositionParseResult composition,
+        PrismaticProfileCompositionFeature feature, MouthChamfer finish)
+    {
+        var pocket = (feature.Pockets ?? []).SingleOrDefault(item => item.Name == finish.Pocket);
+        if (pocket is null || !feature.Placement.TryResolveConstructionPlane(out var frame, out _) || frame is null
+            || composition.Profiles[pocket.ProfileReference].Loops is not [{ IsOuter: true, Segments: var segments }])
+            throw new ArgumentException("The selector needs a finite pocket with one closed profile loop.");
+        if (finish.Distance >= pocket.Depth)
+            throw new ArgumentException("The chamfer distance must be smaller than the pocket depth.");
+        var inward = pocket.OpensDownward ? frame.AxisZ : Direction3D.Create(-frame.AxisZ.ToVector());
+        var outline = segments.Select(segment => segment.Geometry switch
+        {
+            LineArcLineSegment2D line => new BrepImportedEdgeFinish.PocketRimSpan(At(line.Start),
+                At(((line.Start.X + line.End.X) / 2, (line.Start.Y + line.End.Y) / 2)), At(line.End), false),
+            LineArcCircularArc2D arc => new BrepImportedEdgeFinish.PocketRimSpan(ArcAt(arc, 0), ArcAt(arc, 0.5), ArcAt(arc, 1), true),
+            _ => throw new ArgumentException("The pocket profile must be made of line and circular arc spans.")
+        }).ToArray();
+        return BrepImportedEdgeFinish.ChamferPocketMouth(body, At((0, 0)), inward, frame.AxisX, outline, finish.Distance);
+
+        Point3D At((double X, double Y) point) => frame.ToWorld(point, pocket.Mouth);
+        Point3D ArcAt(LineArcCircularArc2D arc, double fraction)
+        {
+            var angle = arc.StartAngleRadians + fraction * arc.SweepAngleRadians;
+            return At((arc.Center.X + arc.Radius * double.Cos(angle), arc.Center.Y + arc.Radius * double.Sin(angle)));
+        }
     }
 
     private sealed record CrownedBridge(Finish[] Finishes, BrepCrownedBridgeFillet.Supports Supports);
@@ -248,12 +416,12 @@ internal static class JunctionFilletRoute
         }
         return null;
 
-        Finish[] Between(PrismaticProfileOperation a, PrismaticProfileOperation b) => finishes.Where(f => !f.Left.Role && !f.Right.Role
+        Finish[] Between(PrismaticProfileOperation a, PrismaticProfileOperation b) => finishes.OfType<Finish.Between>().Where(f => !f.Left.Role && !f.Right.Role
             && (f.Left.Name == a.Name && f.Right.Name == b.Name || f.Left.Name == b.Name && f.Right.Name == a.Name)).ToArray();
     }
 
     private static EdgeId[] SelectOwnedEdges(BrepBody body, PrismaticProfileCompositionFeature feature,
-        IReadOnlyDictionary<FaceId, ComposeFaceOrigin> origins, Finish finish)
+        IReadOnlyDictionary<FaceId, ComposeFaceOrigin> origins, Finish.Between finish)
     {
         bool Owns(FaceId face, Operand operand) => origins.TryGetValue(face, out var owner)
             && (operand.Role ? feature.Operations.Any(o => o.Name == owner.Operation && o.SemanticRole == operand.Name)
@@ -358,12 +526,26 @@ internal static class JunctionFilletRoute
     private static KernelResult<FirmamentStepExportResult> Refuse(Finish finish, string reason, IReadOnlyList<Finish>? all = null) =>
         KernelResult<FirmamentStepExportResult>.Failure([Error(all is { Count: > 1 }
             ? $"{Code}:{string.Join(",", all.Select(f => f.Name))}: {reason}"
-            : $"{Code}:{finish.Name}: where {Describe(finish.Left)} meets {Describe(finish.Right)}: {reason}", finish.Span)]);
+            : $"{Code}:{finish.Name}: {Selector(finish)}: {reason}", finish.Span)]);
+
+    private static KernelResult<FirmamentStepExportResult> Refuse(MouthChamfer finish, string reason) =>
+        KernelResult<FirmamentStepExportResult>.Failure([Error($"{MouthCode}:{finish.Name}: face({finish.Pocket}.Mouth): {reason}", finish.Span)]);
+
+    private static KernelResult<FirmamentStepExportResult> Refuse(Request request, string reason) => request.Finishes.Count > 0
+        ? Refuse(request.Finishes[0], reason) : Refuse(request.MouthChamfers[0], reason);
+
+    private static string Selector(Finish finish) => finish switch
+    {
+        Finish.Between junction => $"where {Describe(junction.Left)} meets {Describe(junction.Right)}",
+        Finish.Boundary boundary => boundary.Face,
+        _ => throw new InvalidOperationException("Missing fillet selector.")
+    };
 
     private static string Describe(Operand operand) => (operand.Role ? "role " : "") + operand.Name;
 
     private static KernelDiagnostic Error(string message, FirmamentV2SourceSpan span) =>
-        new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message, "Firmament.JunctionFillet") { SourceSpan = new(span.Start, span.Length) };
+        new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message,
+            message.StartsWith(MouthCode, StringComparison.Ordinal) ? "Firmament.PocketMouthChamfer" : "Firmament.JunctionFillet") { SourceSpan = new(span.Start, span.Length) };
 
     private static ExpressionSyntax? Field(DeclarationSyntax d, string name) =>
         d.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, name))?.Value;

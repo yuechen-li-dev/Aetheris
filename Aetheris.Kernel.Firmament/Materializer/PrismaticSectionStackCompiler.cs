@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Execution;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
@@ -109,7 +110,14 @@ public static class PrismaticSectionStackCompiler
         if (cavities.Count == 0) return;
         var feature = parsed.Feature!;
         var cavityIds = cavities.Select(c => c.StableId).ToHashSet(StringComparer.Ordinal);
+        // Every band a cavity crosses gets its shared host, arranged concurrently, before any cavity is checked.
+        var bandsInUse = cavities.SelectMany(cavity => feature.CriticalLevels.Zip(feature.CriticalLevels.Skip(1))
+            .Where(p => p.First >= cavity.From - Tol && p.Second <= cavity.To + Tol)).Distinct().ToArray();
+        var built = KernelParallel.Map(bandsInUse, pair => ProfileArrangementBuilder.Compose(feature.Frame,
+            feature.Operations.Where(o => o.From <= pair.First && pair.Second <= o.To && (o.SemanticFeatureId is null || !cavityIds.Contains(o.SemanticFeatureId))).ToArray(),
+            parsed.Profiles, $"cavity-host:{pair.First:R}..{pair.Second:R}"));
         var hosts = new Dictionary<(double, double), ProfileArrangementResult>();
+        for (var index = 0; index < bandsInUse.Length; index++) hosts[bandsInUse[index]] = built[index];
         foreach (var cavity in cavities)
             foreach (var pair in feature.CriticalLevels.Zip(feature.CriticalLevels.Skip(1)).Where(p => p.First >= cavity.From - Tol && p.Second <= cavity.To + Tol))
             {
@@ -184,11 +192,17 @@ public static class PrismaticSectionStackCompiler
             profiles = profiles.ToDictionary(pair => pair.Key,
                 pair => SectionArrangementWorkspace.Scale(pair.Value, scale), StringComparer.Ordinal);
         var slabs = new List<PrismaticSectionSlab>();
-        foreach (var pair in parsed.Feature.CriticalLevels.Zip(parsed.Feature.CriticalLevels.Skip(1)))
+        // Each level band's section depends on that band's operations alone: the bands are arranged concurrently and
+        // taken in order.
+        var bands = parsed.Feature.CriticalLevels.Zip(parsed.Feature.CriticalLevels.Skip(1))
+            .Select(pair => (Pair: pair, Active: parsed.Feature.Operations.Where(o => o.From <= pair.First && pair.Second <= o.To).ToArray()))
+            .Where(band => band.Active.Length > 0).ToArray();
+        var arranged = KernelParallel.Map(bands, band =>
+            ProfileArrangementBuilder.Compose(parsed.Feature.Frame, band.Active, profiles, $"slab=({band.Pair.First:R},{band.Pair.Second:R})", scale));
+        for (var index = 0; index < bands.Length; index++)
         {
-            var active = parsed.Feature.Operations.Where(o => o.From <= pair.First && pair.Second <= o.To).ToArray();
-            if (active.Length == 0) continue;
-            var arrangement = ProfileArrangementBuilder.Compose(parsed.Feature.Frame, active, profiles, $"slab=({pair.First:R},{pair.Second:R})", scale);
+            var (pair, active) = bands[index];
+            var arrangement = arranged[index];
             d.AddRange(arrangement.Arrangement.Diagnostics);
             if (arrangement.MaterialRegions.Count > 0) slabs.Add(new(pair.First, pair.Second, arrangement.MaterialRegions[0], active.Select(x => x.Name).Order().ToArray(), arrangement.Arrangement, arrangement.MaterialRegions));
         }
@@ -205,12 +219,18 @@ public static class PrismaticSectionStackCompiler
         // is exact even when the distance between two levels is sub-tolerance.
         var endingAt = slabs.ToDictionary(slab => slab.To);
         var startingAt = slabs.ToDictionary(slab => slab.From);
-        foreach (var level in parsed.Feature.CriticalLevels)
+        var levels = parsed.Feature.CriticalLevels.ToArray();
+        var differences = KernelParallel.Map(levels, level =>
         {
             var below = endingAt.GetValueOrDefault(level)?.MaterialRegions ?? [];
             var above = startingAt.GetValueOrDefault(level)?.MaterialRegions ?? [];
-            var upwardResult = ProfileArrangementBuilder.Difference(parsed.Feature.Frame, below, above, $"transition={level:R}:below-minus-above", scale);
-            var downwardResult = ProfileArrangementBuilder.Difference(parsed.Feature.Frame, above, below, $"transition={level:R}:above-minus-below", scale);
+            return (Up: ProfileArrangementBuilder.Difference(parsed.Feature.Frame, below, above, $"transition={level:R}:below-minus-above", scale),
+                Down: ProfileArrangementBuilder.Difference(parsed.Feature.Frame, above, below, $"transition={level:R}:above-minus-below", scale));
+        });
+        for (var index = 0; index < levels.Length; index++)
+        {
+            var level = levels[index];
+            var (upwardResult, downwardResult) = differences[index];
             d.AddRange(upwardResult.Arrangement.Diagnostics);
             d.AddRange(downwardResult.Arrangement.Diagnostics);
             var upward = upwardResult.MaterialRegions;

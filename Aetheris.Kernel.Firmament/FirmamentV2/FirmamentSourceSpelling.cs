@@ -11,8 +11,14 @@ public static class FirmamentSourceSpelling
 {
     private sealed record Scope(string Owner, bool AuthoredData, int Parentheses, int Angles);
     private static readonly Dictionary<string, Dictionary<string, string>> AdditionalFields = CreateAdditionalFields();
-    [ThreadStatic] private static Dictionary<string, string>? normalizedSources;
-    [ThreadStatic] private static Dictionary<(string Kind, string Source, object? Key), object>? compilationMemo;
+    /// <summary>What one compiler invocation shares across its work, including work it runs on other threads: the
+    /// context flows with the invocation's execution context, not with a thread.</summary>
+    private sealed class CompilationState
+    {
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> NormalizedSources = new(StringComparer.Ordinal);
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<(string Kind, string Source, object? Key), object> Memo = new();
+    }
+    private static readonly AsyncLocal<CompilationState?> compilation = new();
     private static string? CanonicalLink(string text) => text switch
     {
         "As" or "as" => "As",
@@ -27,16 +33,15 @@ public static class FirmamentSourceSpelling
         _ => null
     };
 
-    /// <summary>Shares pure spelling rewrites during a synchronous compiler invocation,
-    /// including nested part builds. The outermost call releases the source text on exit.</summary>
+    /// <summary>Shares pure spelling rewrites and once-per-compilation derivations during a compiler invocation,
+    /// including nested part builds and work it runs on other threads. The outermost call releases them on exit.</summary>
     public static T WithinCompilation<T>(Func<T> compile)
     {
         ArgumentNullException.ThrowIfNull(compile);
-        if (normalizedSources is not null) return compile();
-        normalizedSources = new(StringComparer.Ordinal);
-        compilationMemo = new();
+        if (compilation.Value is not null) return compile();
+        compilation.Value = new();
         try { return compile(); }
-        finally { normalizedSources = null; compilationMemo = null; }
+        finally { compilation.Value = null; }
     }
 
     /// <summary>
@@ -45,12 +50,12 @@ public static class FirmamentSourceSpelling
     /// </summary>
     internal static T Memoize<T>(string kind, string source, object? key, Func<T> derive) where T : class
     {
-        var memo = compilationMemo;
+        var memo = compilation.Value?.Memo;
         if (memo is null) return derive();
         if (memo.TryGetValue((kind, source, key), out var cached)) return (T)cached;
-        var value = derive();
-        memo[(kind, source, key)] = value;
-        return value;
+        // Work that may run concurrently never derives through compile-time state; if two threads did race here,
+        // both would derive the same value and the first stored wins.
+        return (T)memo.GetOrAdd((kind, source, key), derive());
     }
 
     public static string PreferredField(string name) => FieldSpelling.Preferred(name);
@@ -58,10 +63,10 @@ public static class FirmamentSourceSpelling
     public static string Normalize(string source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var memo = normalizedSources;
+        var memo = compilation.Value?.NormalizedSources;
         if (memo is null) return Rewrite(source, preferred: false);
         if (memo.TryGetValue(source, out var normalized)) return normalized;
-        return memo[source] = Rewrite(source, preferred: false);
+        return memo.GetOrAdd(source, Rewrite(source, preferred: false));
     }
     public static string Prefer(string source) => Rewrite(source, preferred: true);
 

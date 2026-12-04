@@ -25,6 +25,9 @@ public static class BrepPcurveRecovery
     /// <param name="sourceTolerance">When set, an imported edge whose 3D curve lies off its surface by more than
     /// <paramref name="tolerance"/> but no more than this is accepted as a tolerant edge: its pcurve is kept, its
     /// measured gap becomes its qualification tolerance, and nothing is repaired.</param>
+    /// <summary>One coedge's recovery: a refusal, a trace to bind, and the residual it counts with.</summary>
+    private readonly record struct Outcome(BrepPcurveRecoveryDiagnostic? Diagnostic, CoedgePcurveBinding? Binding, double? Residual);
+
     public static BrepPcurveRecoveryResult Populate(TopologyModel topology, BrepGeometryStore geometry, BrepBindingModel bindings,
         double tolerance = 1e-5, int sampleCount = 129, double? sourceTolerance = null)
         => Populate(topology, geometry, bindings, tolerance, sampleCount, sourceTolerance, preferExactNativeTrims: sourceTolerance is null);
@@ -32,106 +35,113 @@ public static class BrepPcurveRecovery
     internal static BrepPcurveRecoveryResult Populate(TopologyModel topology, BrepGeometryStore geometry, BrepBindingModel bindings,
         double tolerance, int sampleCount, double? sourceTolerance, bool preferExactNativeTrims)
     {
-        var diagnostics = new List<BrepPcurveRecoveryDiagnostic>();
-        var count = 0;
-        var maximum = 0d;
+        // Every coedge's trace depends on its own face and edge alone: they are built concurrently against the bindings
+        // as they stand, and the outcomes are taken in face order, so the result is what one pass in that order gives.
+        var uses = new List<(Face Face, FaceGeometryBinding FaceBinding, SurfaceGeometry Surface, Coedge Coedge)>();
         foreach (var face in topology.Faces.OrderBy(item => item.Id.Value))
         {
             if (!bindings.TryGetFaceBinding(face.Id, out var faceBinding) || !geometry.TryGetSurface(faceBinding.SurfaceGeometryId, out var surface) || surface is null)
                 continue;
             foreach (var coedge in face.LoopIds.Select(topology.GetLoop).SelectMany(loop => loop.CoedgeIds.Select(topology.GetCoedge)))
-            {
-                if (!bindings.TryGetEdgeBinding(coedge.EdgeId, out var edgeBinding) || !geometry.TryGetCurve(edgeBinding.CurveGeometryId, out var curve) || curve is null
-                    || edgeBinding.TrimInterval is not { } interval)
-                {
-                    diagnostics.Add(new("surf-pcurve-invalid", $"Coedge {coedge.Id.Value} has no bounded 3D edge curve.", coedge.Id.Value.ToString()));
-                    continue;
-                }
-                var qualificationTolerance = ResolveQualificationTolerance(surface, curve, tolerance);
-                if (bindings.TryGetPcurveBinding(coedge.Id, out var retained))
-                {
-                    var residual = retained.SameSense && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, retained.Pcurve, interval, out var retainedBound)
-                        && retainedBound <= qualificationTolerance
-                        ? retainedBound : MaximumResidual(surface, curve, retained.Pcurve, interval, sampleCount, retained.SameSense);
-                    if (retained.FaceId != face.Id || retained.SurfaceGeometryId != faceBinding.SurfaceGeometryId || residual > qualificationTolerance)
-                        diagnostics.Add(new("surf-pcurve-invalid", "Retained pcurve has inconsistent ownership or geometry.", coedge.Id.Value.ToString()));
-                    maximum = double.Max(maximum, residual); count++; continue;
-                }
-                (PcurveGeometry? Pcurve, double MaximumResidual, string? Diagnostic) built;
-                var tolerant = false;
-                try
-                {
-                    built = Build(surface, curve, interval, qualificationTolerance, sampleCount, preferExactNativeTrims);
-                    // Measure, record, don't repair: the gap is the source's, within what it declared.
-                    if (built.Pcurve is null && sourceTolerance is { } cap && cap > qualificationTolerance
-                        && double.IsFinite(built.MaximumResidual) && built.MaximumResidual <= cap)
-                    {
-                        var retry = Build(surface, curve, interval, cap, sampleCount, preferExactNativeTrims);
-                        // A looser fit must still be a trace on the surface: on a B-spline support it may not
-                        // wander outside the parameter domain.
-                        if (retry.Pcurve is not null && WithinDomain(surface, retry.Pcurve))
-                        { built = retry; tolerant = true; qualificationTolerance = cap; }
-                        else
-                        {
-                            var reason = retry.Diagnostic ?? "The fitted trace leaves its surface domain.";
-                            built = (null, retry.MaximumResidual, $"Source tolerance {cap:R} mm: {reason}");
-                        }
-                    }
-                }
-                catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
-                {
-                    diagnostics.Add(new("surf-pcurve-invalid",
-                        $"Face {face.Id.Value}, edge {coedge.EdgeId.Value}, {surface.Kind}: {exception.Message}",
-                        coedge.Id.Value.ToString()));
-                    continue;
-                }
-                if (built.Pcurve is null)
-                {
-                    var faceLabel = faceBinding.SourceStepEntityId is { } stepFace ? $"STEP face #{stepFace}" : $"face {face.Id.Value}";
-                    var edgeLabel = edgeBinding.SourceStepEntityId is { } stepEdge ? $"STEP edge #{stepEdge}" : $"edge {coedge.EdgeId.Value}";
-                    diagnostics.Add(new("surf-pcurve-invalid",
-                        $"{faceLabel}, {edgeLabel}: {built.Diagnostic ?? "Pcurve construction failed."}", coedge.Id.Value.ToString()));
-                    continue;
-                }
-                var boundaryBounded = BrepPcurveLiftBounds.TryBoundaryBound(surface, curve, built.Pcurve, interval, out var bound)
-                    && bound <= qualificationTolerance;
-                var analyticBound = double.PositiveInfinity;
-                var analyticBounded = !boundaryBounded
-                    && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, built.Pcurve, interval, out analyticBound)
-                    && analyticBound <= qualificationTolerance;
-                if (analyticBounded) { boundaryBounded = true; bound = analyticBound; }
-                var liftSamples = boundaryBounded ? 0 : surface.BSplineSurfaceWithKnots is null ? 1025 : 8193;
-                var liftResidual = boundaryBounded ? bound : MaximumResidual(surface, curve, built.Pcurve, interval, liftSamples);
-                // An exact construction (a plane's projection) always yields a trace; the edge's own gap to the
-                // surface is then its lift residual, admitted as tolerant within the source budget, never closed.
-                if (!tolerant && double.IsFinite(liftResidual) && liftResidual > qualificationTolerance
-                    && sourceTolerance is { } budget && budget > qualificationTolerance && liftResidual <= budget
-                    && WithinDomain(surface, built.Pcurve))
-                {
-                    tolerant = true;
-                    qualificationTolerance = budget;
-                }
-                if (!double.IsFinite(liftResidual) || liftResidual > qualificationTolerance)
-                {
-                    diagnostics.Add(new("surf-pcurve-invalid",
-                        $"Face {face.Id.Value}, edge {coedge.EdgeId.Value}, {surface.Kind}: lifted pcurve residual {liftResidual:R} mm exceeds {qualificationTolerance:R} mm over {liftSamples} samples.",
-                        coedge.Id.Value.ToString()));
-                    continue;
-                }
-                var exactPlanarProjection = surface.Plane is not null
-                    && (curve.Kind is CurveGeometryKind.Line3 or CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3 || curve.BSpline3 is not null);
-                var origin = exactPlanarProjection ? PcurveBindingOrigin.DerivedAnalytic
-                    : surface.BSplineSurfaceWithKnots is null ? PcurveBindingOrigin.RecoveredAnalytic : PcurveBindingOrigin.RecoveredSpline;
-                // A tolerant edge is qualified at its measured gap (with a little headroom), not at the cap.
-                var bindingTolerance = tolerant ? double.Min(qualificationTolerance, double.Max(tolerance, liftResidual * 1.01d)) : qualificationTolerance;
-                bindings.AddPcurveBinding(new(coedge.Id, face.Id, faceBinding.SurfaceGeometryId, built.Pcurve,
-                    Qualification: new(origin, liftResidual, bindingTolerance, liftSamples,
-                        tolerant ? $"{SourceTolerantMethod}:{built.Pcurve.Kind}" : analyticBounded ? "AnalyticClosedForm" : boundaryBounded ? "BezierBoundaryControlHull" : built.Pcurve.Kind.ToString(), surface.Kind.ToString())));
-                maximum = double.Max(maximum, liftResidual);
-                count++;
-            }
+                uses.Add((face, faceBinding, surface, coedge));
+        }
+        var outcomes = Execution.KernelParallel.Map(uses, use => Recover(use.Face, use.FaceBinding, use.Surface, use.Coedge));
+        var diagnostics = new List<BrepPcurveRecoveryDiagnostic>();
+        var count = 0;
+        var maximum = 0d;
+        foreach (var outcome in outcomes)
+        {
+            if (outcome.Diagnostic is { } diagnostic) diagnostics.Add(diagnostic);
+            if (outcome.Binding is { } binding) bindings.AddPcurveBinding(binding);
+            if (outcome.Residual is { } residual) { maximum = double.Max(maximum, residual); count++; }
         }
         return new(diagnostics.Count == 0, count, maximum, diagnostics);
+
+        Outcome Recover(Face face, FaceGeometryBinding faceBinding, SurfaceGeometry surface, Coedge coedge)
+        {
+            static Outcome Fail(BrepPcurveRecoveryDiagnostic diagnostic) => new(diagnostic, null, null);
+            if (!bindings.TryGetEdgeBinding(coedge.EdgeId, out var edgeBinding) || !geometry.TryGetCurve(edgeBinding.CurveGeometryId, out var curve) || curve is null
+                || edgeBinding.TrimInterval is not { } interval)
+            {
+                return Fail(new("surf-pcurve-invalid", $"Coedge {coedge.Id.Value} has no bounded 3D edge curve.", coedge.Id.Value.ToString()));
+            }
+            var qualificationTolerance = ResolveQualificationTolerance(surface, curve, tolerance);
+            if (bindings.TryGetPcurveBinding(coedge.Id, out var retained))
+            {
+                var residual = retained.SameSense && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, retained.Pcurve, interval, out var retainedBound)
+                    && retainedBound <= qualificationTolerance
+                    ? retainedBound : MaximumResidual(surface, curve, retained.Pcurve, interval, sampleCount, retained.SameSense);
+                var inconsistent = retained.FaceId != face.Id || retained.SurfaceGeometryId != faceBinding.SurfaceGeometryId || residual > qualificationTolerance;
+                return new(inconsistent ? new("surf-pcurve-invalid", "Retained pcurve has inconsistent ownership or geometry.", coedge.Id.Value.ToString()) : null, null, residual);
+            }
+            (PcurveGeometry? Pcurve, double MaximumResidual, string? Diagnostic) built;
+            var tolerant = false;
+            try
+            {
+                built = Build(surface, curve, interval, qualificationTolerance, sampleCount, preferExactNativeTrims);
+                // Measure, record, don't repair: the gap is the source's, within what it declared.
+                if (built.Pcurve is null && sourceTolerance is { } cap && cap > qualificationTolerance
+                    && double.IsFinite(built.MaximumResidual) && built.MaximumResidual <= cap)
+                {
+                    var retry = Build(surface, curve, interval, cap, sampleCount, preferExactNativeTrims);
+                    // A looser fit must still be a trace on the surface: on a B-spline support it may not
+                    // wander outside the parameter domain.
+                    if (retry.Pcurve is not null && WithinDomain(surface, retry.Pcurve))
+                    { built = retry; tolerant = true; qualificationTolerance = cap; }
+                    else
+                    {
+                        var reason = retry.Diagnostic ?? "The fitted trace leaves its surface domain.";
+                        built = (null, retry.MaximumResidual, $"Source tolerance {cap:R} mm: {reason}");
+                    }
+                }
+            }
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
+            {
+                return Fail(new("surf-pcurve-invalid",
+                    $"Face {face.Id.Value}, edge {coedge.EdgeId.Value}, {surface.Kind}: {exception.Message}",
+                    coedge.Id.Value.ToString()));
+            }
+            if (built.Pcurve is null)
+            {
+                var faceLabel = faceBinding.SourceStepEntityId is { } stepFace ? $"STEP face #{stepFace}" : $"face {face.Id.Value}";
+                var edgeLabel = edgeBinding.SourceStepEntityId is { } stepEdge ? $"STEP edge #{stepEdge}" : $"edge {coedge.EdgeId.Value}";
+                return Fail(new("surf-pcurve-invalid",
+                    $"{faceLabel}, {edgeLabel}: {built.Diagnostic ?? "Pcurve construction failed."}", coedge.Id.Value.ToString()));
+            }
+            var boundaryBounded = BrepPcurveLiftBounds.TryBoundaryBound(surface, curve, built.Pcurve, interval, out var bound)
+                && bound <= qualificationTolerance;
+            var analyticBound = double.PositiveInfinity;
+            var analyticBounded = !boundaryBounded
+                && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, built.Pcurve, interval, out analyticBound)
+                && analyticBound <= qualificationTolerance;
+            if (analyticBounded) { boundaryBounded = true; bound = analyticBound; }
+            var liftSamples = boundaryBounded ? 0 : surface.BSplineSurfaceWithKnots is null ? 1025 : 8193;
+            var liftResidual = boundaryBounded ? bound : MaximumResidual(surface, curve, built.Pcurve, interval, liftSamples);
+            // An exact construction (a plane's projection) always yields a trace; the edge's own gap to the
+            // surface is then its lift residual, admitted as tolerant within the source budget, never closed.
+            if (!tolerant && double.IsFinite(liftResidual) && liftResidual > qualificationTolerance
+                && sourceTolerance is { } budget && budget > qualificationTolerance && liftResidual <= budget
+                && WithinDomain(surface, built.Pcurve))
+            {
+                tolerant = true;
+                qualificationTolerance = budget;
+            }
+            if (!double.IsFinite(liftResidual) || liftResidual > qualificationTolerance)
+            {
+                return Fail(new("surf-pcurve-invalid",
+                    $"Face {face.Id.Value}, edge {coedge.EdgeId.Value}, {surface.Kind}: lifted pcurve residual {liftResidual:R} mm exceeds {qualificationTolerance:R} mm over {liftSamples} samples.",
+                    coedge.Id.Value.ToString()));
+            }
+            var exactPlanarProjection = surface.Plane is not null
+                && (curve.Kind is CurveGeometryKind.Line3 or CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3 || curve.BSpline3 is not null);
+            var origin = exactPlanarProjection ? PcurveBindingOrigin.DerivedAnalytic
+                : surface.BSplineSurfaceWithKnots is null ? PcurveBindingOrigin.RecoveredAnalytic : PcurveBindingOrigin.RecoveredSpline;
+            // A tolerant edge is qualified at its measured gap (with a little headroom), not at the cap.
+            var bindingTolerance = tolerant ? double.Min(qualificationTolerance, double.Max(tolerance, liftResidual * 1.01d)) : qualificationTolerance;
+            return new(null, new CoedgePcurveBinding(coedge.Id, face.Id, faceBinding.SurfaceGeometryId, built.Pcurve,
+                Qualification: new(origin, liftResidual, bindingTolerance, liftSamples,
+                    tolerant ? $"{SourceTolerantMethod}:{built.Pcurve.Kind}" : analyticBounded ? "AnalyticClosedForm" : boundaryBounded ? "BezierBoundaryControlHull" : built.Pcurve.Kind.ToString(), surface.Kind.ToString())), liftResidual);
+        }
     }
 
     /// <summary>

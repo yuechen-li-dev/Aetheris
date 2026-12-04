@@ -36,9 +36,10 @@ internal static partial class BrepImportedEdgeFinish
             foreach (var drill in drills) body = DrillPlanarBlindHoles(body, [drill]);
             return body;
         }
-        var ranges = new Dictionary<(FaceId, Vector3D), Range>();
-        var entries = drills.Select(drill => PlanarBlindDrillEntry(body, drill.Mouth, drill.Axis, drill.Radial, drill.Radius,
-            drill.ShaftDepth, drill.PointAngle, drill.Counterbore, ranges)).ToArray();
+        // Each drill's entry and clearance read the solid and nothing else: proved concurrently, cut in order.
+        var ranges = new System.Collections.Concurrent.ConcurrentDictionary<(FaceId, Vector3D), Range>();
+        var entries = Execution.KernelParallel.Map(drills, drill => PlanarBlindDrillEntry(body, drill.Mouth, drill.Axis, drill.Radial, drill.Radius,
+            drill.ShaftDepth, drill.PointAngle, drill.Counterbore, ranges));
         var patch = new AnalyticPatchBuilder(body);
         var replaced = new Dictionary<FaceId, Face>();
         for (var i = 0; i < drills.Count; i++)
@@ -85,7 +86,7 @@ internal static partial class BrepImportedEdgeFinish
     /// <summary>The planar face a drill enters, after proving its clearance on the solid. Each tool span uses a
     /// conservative clearance box, so the proof also works when the axis crosses a buried stock junction.</summary>
     private static Face PlanarBlindDrillEntry(BrepBody body, Point3D mouth, Direction3D axis, Direction3D radial,
-        double radius, double shaftDepth, double pointAngle, BlindDrillStep? counterbore, Dictionary<(FaceId, Vector3D), Range> ranges)
+        double radius, double shaftDepth, double pointAngle, BlindDrillStep? counterbore, System.Collections.Concurrent.ConcurrentDictionary<(FaceId, Vector3D), Range> ranges)
     {
         const double tol = 1e-7;
         const double clearance = 1e-5;
@@ -149,8 +150,7 @@ internal static partial class BrepImportedEdgeFinish
         // to this drill's mouth: a projection's range shifts with its reference point.
         Range Ranged(Face face, Vector3D direction)
         {
-            if (!ranges.TryGetValue((face.Id, direction), out var range))
-                ranges[(face.Id, direction)] = range = FaceRange(body, face, Point3D.Origin, direction);
+            var range = ranges.GetOrAdd((face.Id, direction), key => FaceRange(body, face, Point3D.Origin, direction));
             var shift = (mouth - Point3D.Origin).Dot(direction);
             return new(range.Low - shift, range.High - shift);
         }

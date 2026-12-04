@@ -1084,26 +1084,37 @@ internal static class LocalRounding
             }
             foreach (var (vertex, plan) in plans.Where(p => p.Value.Kind == VertexKind.Corner)) yield return (plan.Centre, plan.Faces, $"at vertex {vertex.Value}", plan.Radius);
         }
-        foreach (var (centre, own, where, ball) in Samples())
-            foreach (var (face, support) in supports)
+        // Each sample is checked against every face on its own: concurrently, the first refusal in sample order kept.
+        var faces = supports.ToArray();
+        var refusals = Execution.KernelParallel.Map(Samples().ToArray(), sample =>
+        {
+            var (centre, own, where, ball) = sample;
+            foreach (var (face, support) in faces)
             {
                 if (own.Contains(face)) continue;
+                // A foot inside the face lies in the face's box, so a box farther than the ball cannot be reached.
+                if (BoundaryBox.Of(boundaries[face]).Distance(centre) > ball + tol) continue;
                 var foot = support.Foot(centre);
                 // Touching counts: a ball that touches a third face leaves a face pinched to nothing there.
                 if ((foot - centre).Length > ball + tol) continue;
                 if (InsideFace(support, boundaries[face], foot))
                     return TooLarge(ball, $"the ball {where} reaches face {face.Value}").Refusal;
             }
-        return null;
+            return null;
+        });
+        return refusals.FirstOrDefault(refusal => refusal is not null);
     }
 
     /// <summary>Each planar face's new loops keep their winding and do not cross one another.</summary>
     private static Refusal? Planar(double radius, double tol, Dictionary<FaceId, Support> supports,
         Dictionary<EdgeId, Shape> shapes, Dictionary<EdgeId, Shape> built, Dictionary<FaceId, List<List<(EdgeId Edge, bool Reversed)>>> loops)
     {
-        foreach (var (face, newLoops) in loops)
+        // Faces are checked on their own: concurrently, the first refusal in face order kept.
+        return Execution.KernelParallel.Map(loops.ToArray(), entry => PlanarFace(entry.Key, entry.Value)).FirstOrDefault(refusal => refusal is not null);
+
+        Refusal? PlanarFace(FaceId face, List<List<(EdgeId Edge, bool Reversed)>> newLoops)
         {
-            if (supports[face].Kind != SurfaceGeometryKind.Plane) continue;
+            if (supports[face].Kind != SurfaceGeometryKind.Plane) return null;
             var plane = supports[face].Surface.Plane!.Value;
             var (u, v, n) = (plane.UAxis.ToVector(), plane.VAxis.ToVector(), plane.Normal.ToVector());
             (double X, double Y) Flat(Point3D p) => ((p - plane.Origin).Dot(u), (p - plane.Origin).Dot(v));
@@ -1126,12 +1137,22 @@ internal static class LocalRounding
             // Walked with the interior on the left, the loops enclose a positive area about the outward normal.
             if (total * supports[face].Sense <= tol * tol)
                 return TooLarge(radius, $"the rounding turns face {face.Value} inside out").Refusal;
-            for (var i = 0; i < segments.Count; i++)
-                for (var j = i + 1; j < segments.Count; j++)
+            // Sweep in x: only segments whose x-extents overlap (within the tolerance) can cross.
+            var order = Enumerable.Range(0, segments.Count).OrderBy(k => double.Min(segments[k].P.X, segments[k].Q.X)).ToArray();
+            for (var a = 0; a < order.Length; a++)
+            {
+                var i = order[a];
+                var maxX = double.Max(segments[i].P.X, segments[i].Q.X) + 2 * tol;
+                for (var b = a + 1; b < order.Length; b++)
+                {
+                    var j = order[b];
+                    if (double.Min(segments[j].P.X, segments[j].Q.X) > maxX) break;
                     if (segments[i].Edge != segments[j].Edge && Crosses(segments[i].P, segments[i].Q, segments[j].P, segments[j].Q, tol))
                         return TooLarge(radius, $"the rounding makes the boundaries of face {face.Value} cross").Refusal;
+                }
+            }
+            return null;
         }
-        return null;
     }
 
     /// <summary>Whether a point is inside the body: the parity of a ray at a generic direction against every face,
@@ -1181,6 +1202,16 @@ internal static class LocalRounding
         }
 
         public static BoundaryBox Of(Shape[] boundary) => Table.GetValue(boundary, static b => new BoundaryBox(b));
+
+        /// <summary>The distance from a point to the box: zero inside it, and nothing for a boundary with no box.</summary>
+        public double Distance(Point3D p)
+        {
+            if (!bounded) return 0d;
+            var dx = double.Max(double.Max(low.X - p.X, p.X - high.X), 0d);
+            var dy = double.Max(double.Max(low.Y - p.Y, p.Y - high.Y), 0d);
+            var dz = double.Max(double.Max(low.Z - p.Z, p.Z - high.Z), 0d);
+            return double.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
 
         /// <summary>Whether the ray from x along d, for t > 0, keeps out of the box.</summary>
         public bool Misses(Point3D x, Vector3D d)

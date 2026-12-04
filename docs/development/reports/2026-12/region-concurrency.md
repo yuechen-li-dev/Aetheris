@@ -24,6 +24,9 @@ Firmament is not history-based. Two operations that cannot see each other's edit
 | Uniform rounding clearance and planar checks | Each ball sample and each planar face is checked alone | First refusal in order |
 | Planar blind drills | Axis segments, mouth to point, swollen by the widest radius, keep apart | One splice |
 | Clipped cap additions without a root round, batched with the drills | Footprint-to-cap boxes keep apart from each other and from the drills | One splice |
+| Uniform rounding corner plans | Each vertex's plan reads only its own edges, faces and the unchanged solid | Plans taken in vertex order; first refusal in order |
+
+The corner planner also indexes edges by vertex once, instead of scanning every edge for every vertex.
 
 Two pruning changes came with this work: the rounding clearance check skips faces whose boundary box lies beyond the ball, and the planar crossing test sweeps segments in x instead of comparing every pair.
 
@@ -45,6 +48,16 @@ CTC-04's compile is one chain of commits. Each takes the solid the last one buil
 4. STEP export.
 
 Concurrency pays here only once these commits become batchable patches.
+
+## Rounding's build is not worth splitting
+
+The plan was to split `LocalRounding.Build` into a concurrent geometry phase (contact points, end sections, cut curves, strip surfaces) and an ordered topology stitch. A thread-time trace of CTC-04 and CTC-05 after the corner-plan change says not to:
+
+- `Build` is about 6% of compile. About half of that is the clearance and planar checks, which already run concurrently.
+- The geometry such a split would move (`Trimmed`, `Cross`, the support feet, curve and surface construction) does not register: each is under 0.1% of compile.
+- What remains is loop chaining (about 1%), binding validation and topology insertion. All of these are inherently ordered.
+
+Splitting would add a phase boundary and gain nothing measurable, so it was not done. Rounding's remaining cost is the rebuild itself, which goes away only when rounding becomes a patch.
 
 ## Not done
 

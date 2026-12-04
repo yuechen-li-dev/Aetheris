@@ -347,123 +347,132 @@ internal static class LocalRounding
         string Kind(EdgeId e) => sharp.TryGetValue(e, out var s) ? s.Side > 0 ? "convex" : "concave" : kept[e].Side > 0 ? "convex" : kept[e].Side < 0 ? "concave" : "tangent";
         FaceId[] FacesOf(EdgeId e) => sharp.TryGetValue(e, out var s) ? [s.A.Face, s.B.Face] : [kept[e].F0, kept[e].F1];
 
-        // Vertices.
+        // Vertices. Each vertex's plan depends on its own edges and faces alone: the vertices are planned
+        // concurrently and taken in vertex order, so the first refusal in that order is the one reported.
+        var edgesAt = new Dictionary<VertexId, List<Edge>>();
+        foreach (var e in topology.Edges)
+            foreach (var v in e.StartVertexId == e.EndVertexId ? [e.StartVertexId] : new[] { e.StartVertexId, e.EndVertexId })
+            {
+                if (!edgesAt.TryGetValue(v, out var list)) edgesAt[v] = list = [];
+                list.Add(e);
+            }
+        var vertexPlans = Execution.KernelParallel.Map(topology.Vertices.OrderBy(v => v.Id.Value).ToArray(), vertex => (vertex.Id, Planned: PlanAt(vertex)));
         var plans = new Dictionary<VertexId, Plan>();
-        foreach (var vertex in topology.Vertices.OrderBy(v => v.Id.Value))
+        foreach (var (vertexId, (plan, refusal)) in vertexPlans)
         {
-            var open = topology.Edges.Where(e => (e.StartVertexId == vertex.Id || e.EndVertexId == vertex.Id) && e.StartVertexId != e.EndVertexId && !seams.ContainsKey(e.Id) && shapes.ContainsKey(e.Id)).ToArray();
-            var rounded = open.Where(e => sharp.ContainsKey(e.Id)).Select(e => e.Id).ToArray();
-            var others = open.Where(e => !sharp.ContainsKey(e.Id)).Select(e => e.Id).ToArray();
-            if (rounded.Length == 0) { plans.Add(vertex.Id, new Plan { Kind = VertexKind.Untouched }); continue; }
-            var joins = string.Join(", ", open.Select(e => $"{e.Id.Value} ({Kind(e.Id)})"));
-            var sides = rounded.Select(e => sharp[e].Side).Concat(others.Where(e => kept[e].Side != 0).Select(e => kept[e].Side)).Distinct().ToArray();
-            var faces = open.SelectMany(e => FacesOf(e.Id)).Distinct().ToArray();
-            var side = sharp[rounded[0]].Side;
-            // One ball per vertex: edges of different radii do not meet.
-            var r = sharp[rounded[0]].Radius;
-            if (rounded.Any(e => double.Abs(sharp[e].Radius - r) > tol))
-                return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins rounded edges of different radii ({string.Join(", ", rounded.Select(e => $"{e.Value}: {sharp[e].Radius:G6} mm"))}); rounds of different radii meeting at a corner are not built yet");
-            if (pass == Pass.Selected && rounded.Length == 2 && others.Length == 0 && faces.Length == 2 && sides.Length == 1
-                && rounded.All(e => !shapes[e].Arc) && faces.All(f => supports[f].Kind == SurfaceGeometryKind.Plane))
-            {
-                // Coplanar wall merging can leave a degree-two split on a straight edge. The two strips share one section there.
-                var p = points[vertex.Id];
-                Vector3D Away(Shape shape) => Unit((shape.Start - p).Length <= tol ? shape.End - p : shape.Start - p);
-                if (Away(shapes[rounded[0]]).Dot(Away(shapes[rounded[1]])) < -1 + 1e-10)
+            if (refusal is not null) return refusal;
+            plans.Add(vertexId, plan!);
+        }
+
+        (Plan? Plan, Outcome? Refusal) PlanAt(Vertex vertex)
+        {
+                var open = (edgesAt.GetValueOrDefault(vertex.Id) ?? []).Where(e => e.StartVertexId != e.EndVertexId && !seams.ContainsKey(e.Id) && shapes.ContainsKey(e.Id)).ToArray();
+                var rounded = open.Where(e => sharp.ContainsKey(e.Id)).Select(e => e.Id).ToArray();
+                var others = open.Where(e => !sharp.ContainsKey(e.Id)).Select(e => e.Id).ToArray();
+                if (rounded.Length == 0) { return (new Plan { Kind = VertexKind.Untouched }, null); }
+                var joins = string.Join(", ", open.Select(e => $"{e.Id.Value} ({Kind(e.Id)})"));
+                var sides = rounded.Select(e => sharp[e].Side).Concat(others.Where(e => kept[e].Side != 0).Select(e => kept[e].Side)).Distinct().ToArray();
+                var faces = open.SelectMany(e => FacesOf(e.Id)).Distinct().ToArray();
+                var side = sharp[rounded[0]].Side;
+                // One ball per vertex: edges of different radii do not meet.
+                var r = sharp[rounded[0]].Radius;
+                if (rounded.Any(e => double.Abs(sharp[e].Radius - r) > tol))
+                    return (null, Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins rounded edges of different radii ({string.Join(", ", rounded.Select(e => $"{e.Value}: {sharp[e].Radius:G6} mm"))}); rounds of different radii meeting at a corner are not built yet"));
+                if (pass == Pass.Selected && rounded.Length == 2 && others.Length == 0 && faces.Length == 2 && sides.Length == 1
+                    && rounded.All(e => !shapes[e].Arc) && faces.All(f => supports[f].Kind == SurfaceGeometryKind.Plane))
                 {
-                    var a = supports[faces[0]].Outward(p);
-                    var b = supports[faces[1]].Outward(p);
-                    var centre = p - (a + b) * (side * r / (1 + a.Dot(b)));
-                    plans.Add(vertex.Id, new Plan { Kind = VertexKind.Split, Centre = centre, Faces = faces });
-                    continue;
+                    // Coplanar wall merging can leave a degree-two split on a straight edge. The two strips share one section there.
+                    var p = points[vertex.Id];
+                    Vector3D Away(Shape shape) => Unit((shape.Start - p).Length <= tol ? shape.End - p : shape.Start - p);
+                    if (Away(shapes[rounded[0]]).Dot(Away(shapes[rounded[1]])) < -1 + 1e-10)
+                    {
+                        var a = supports[faces[0]].Outward(p);
+                        var b = supports[faces[1]].Outward(p);
+                        var centre = p - (a + b) * (side * r / (1 + a.Dot(b)));
+                        return (new Plan { Kind = VertexKind.Split, Centre = centre, Faces = faces }, null);
+                    }
                 }
-            }
-            if (rounded.Length == 3 && others.Length == 0 && faces.Length == 3)
-            {
+                if (rounded.Length == 3 && others.Length == 0 && faces.Length == 3)
+                {
+                    if (sides.Length > 1)
+                        return (null, Refuse(MixedCode, $"{(pass == Pass.Selected ? "rounding the selected edges" : "rounding every edge")} does not support corners where convex and concave edges meet yet: vertex {vertex.Id.Value} joins edges {joins}"));
+                    var centre = Centre(faces.Select(f => supports[f]).ToArray(), points[vertex.Id], [side * r, side * r, side * r], tol);
+                    if (centre is null || (centre.Value - points[vertex.Id]).Length > 50 * r)
+                        return (null, TooLarge(r, $"the ball does not fit in the corner at vertex {vertex.Id.Value}"));
+                    return (new Plan { Kind = VertexKind.Corner, Centre = centre.Value, Faces = faces, Rounded = rounded, Side = side, Radius = r }, null);
+                }
+                if (rounded.Length == 1 && others.Length == 2 && faces.Length == 3 && others.All(e => kept[e].Side != 0) && pass is Pass.ConcaveOnly or Pass.Selected)
+                {
+                    // The strip ends on the face across the vertex, which must stand square to it: the ball's
+                    // cross-section is then where the strip meets that face.
+                    var s = sharp[rounded[0]]; var across = faces.Single(f => f != s.A.Face && f != s.B.Face);
+                    if (s.Shape.Arc || supports[across].Kind != SurfaceGeometryKind.Plane || supports[across].Surface.Plane!.Value.Normal.ToVector().Cross(Unit(s.Shape.End - s.Shape.Start)).Length > 1e-9)
+                        return (null, Refuse("uniform-rounding-vertex-unsupported", $"at vertex {vertex.Id.Value} the concave edge {rounded[0].Value} ends on face {across.Value}, which does not stand square to it; filling it there is not built yet"));
+                    var centre = Centre([s.A, s.B, supports[across]], points[vertex.Id], [side * r, side * r, 0], tol);
+                    if (centre is null || new[] { s.A, s.B }.Any(f => double.Abs(supports[across].Inside(f.Foot(centre.Value))) > tol))
+                        return (null, TooLarge(r, $"the ball does not fit where edge {rounded[0].Value} ends at vertex {vertex.Id.Value}"));
+                    return (new Plan { Kind = VertexKind.End, Centre = centre.Value, Faces = [s.A.Face, s.B.Face, across], Rounded = rounded, Side = side, Radius = r }, null);
+                }
+                if (rounded.Length == 2 && others.Length == 1 && kept[others[0]].Side == 0 && faces.Length == 3 && sides.Length == 1)
+                {
+                    // Two strips run on into each other: their common face, and the two faces meeting tangentially.
+                    var (e1, e2) = (sharp[rounded[0]], sharp[rounded[1]]);
+                    var common = new[] { e1.A.Face, e1.B.Face }.Intersect([e2.A.Face, e2.B.Face]).ToArray();
+                    var tangent = shapes[others[0]];
+                    if (common.Length != 1 || tangent.Arc)
+                        return (null, Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}; two strips meeting where faces join tangentially need a straight tangent edge and one common face"));
+                    var g = common[0]; var (fa, fb) = (kept[others[0]].F0, kept[others[0]].F1);
+                    var d = Unit(tangent.End - tangent.Start) * (topology.GetEdge(others[0]).StartVertexId == vertex.Id ? 1 : -1);
+                    var centre = Junction(supports[g], supports[fa], points[vertex.Id], d, side * r, tol);
+                    if (centre is null || double.Abs(supports[fb].Inside(centre.Value) - side * r) > tol * 1e2)
+                        return (null, TooLarge(r, $"the ball does not fit where the strips meet at vertex {vertex.Id.Value}"));
+                    var touch = points[vertex.Id] + d * (centre.Value - points[vertex.Id]).Dot(d);
+                    return (new Plan { Kind = VertexKind.Junction, Centre = centre.Value, Touch = touch, Faces = [g, fa, fb], Rounded = rounded, Side = side, Radius = r }, null);
+                }
+                if (rounded.Length == 2 && others.Length == 1 && faces.Length == 3 && kept[others[0]].Side != 0 && pass == Pass.Selected
+                    && sharp[rounded[0]].Side == sharp[rounded[1]].Side)
+                {
+                    // Two strips on one face (the floor) mitre where the kept edge between their walls stands square to the
+                    // floor: the strips' axes cross at the ball touching all three planes, and the strips meet in the
+                    // plane bisecting the walls along a quarter ellipse.
+                    var (e1, e2) = (sharp[rounded[0]], sharp[rounded[1]]);
+                    var common = new[] { e1.A.Face, e1.B.Face }.Intersect([e2.A.Face, e2.B.Face]).ToArray();
+                    var edge = shapes[others[0]];
+                    if (common.Length != 1 || edge.Arc || faces.Any(f => supports[f].Kind != SurfaceGeometryKind.Plane) || e1.Shape.Arc || e2.Shape.Arc)
+                        return (null, Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}; two rounded edges are mitred only between planes, along straight edges, with one face in common"));
+                    var floor = common[0]; var walls = faces.Where(f => f != floor).ToArray();
+                    var direction = Unit(edge.End - edge.Start);
+                    if (supports[floor].Surface.Plane!.Value.Normal.ToVector().Cross(direction).Length > 1e-9)
+                        return (null, Refuse("uniform-rounding-vertex-unsupported", $"at vertex {vertex.Id.Value} the kept edge {others[0].Value} does not stand square to face {floor.Value}; mitring the rounded edges {rounded[0].Value} and {rounded[1].Value} there is not built yet"));
+                    var centre = Centre([supports[floor], supports[walls[0]], supports[walls[1]]], points[vertex.Id], [side * r, side * r, side * r], tol);
+                    if (centre is null || (centre.Value - points[vertex.Id]).Length > 50 * r)
+                        return (null, TooLarge(r, $"the ball does not fit in the mitre at vertex {vertex.Id.Value}"));
+                    var touch = edge.Start + direction * direction.Dot(centre.Value - edge.Start);
+                    if ((touch - edge.Start).Dot(edge.End - edge.Start) <= tol || (touch - edge.End).Dot(edge.Start - edge.End) <= tol)
+                        return (null, TooLarge(r, $"the mitre at vertex {vertex.Id.Value} uses up edge {others[0].Value}"));
+                    return (new Plan { Kind = VertexKind.Mitre, Centre = centre.Value, Faces = [floor, walls[0], walls[1]], Rounded = rounded, Side = side, Touch = touch, Radius = r }, null);
+                }
+                if (pass == Pass.Selected && rounded.Length == 1 && others.Length == 2 && faces.Length == 3
+                    && others.Count(e => kept[e].Side == 0) == 1 && others.Count(e => kept[e].Side != 0) == 1)
+                {
+                    // A strip whose floor runs out into a curved wall standing square to it, tangent to the strip's own
+                    // wall: the wall carried down through the strip cuts it off (the wall's face grows over the strip's
+                    // end), along the exact intersection of the strip's cylinder with the wall's.
+                    var s = sharp[rounded[0]];
+                    var across = faces.Single(f => f != s.A.Face && f != s.B.Face);
+                    var tangentEdge = others.Single(e => kept[e].Side == 0);
+                    var wall = kept[tangentEdge].F0 == across ? kept[tangentEdge].F1 : kept[tangentEdge].F0;
+                    var floor = wall == s.A.Face ? s.B.Face : s.A.Face;
+                    var plan = WallEnd(vertex.Id, s, supports[floor], supports[wall], supports[across], shapes[tangentEdge], points, side, r, tol, out var why);
+                    if (plan is null) return (null, Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}: {why}"));
+                    return (plan, null);
+                }
                 if (sides.Length > 1)
-                    return Refuse(MixedCode, $"{(pass == Pass.Selected ? "rounding the selected edges" : "rounding every edge")} does not support corners where convex and concave edges meet yet: vertex {vertex.Id.Value} joins edges {joins}");
-                var centre = Centre(faces.Select(f => supports[f]).ToArray(), points[vertex.Id], [side * r, side * r, side * r], tol);
-                if (centre is null || (centre.Value - points[vertex.Id]).Length > 50 * r)
-                    return TooLarge(r, $"the ball does not fit in the corner at vertex {vertex.Id.Value}");
-                plans.Add(vertex.Id, new Plan { Kind = VertexKind.Corner, Centre = centre.Value, Faces = faces, Rounded = rounded, Side = side, Radius = r });
-                continue;
-            }
-            if (rounded.Length == 1 && others.Length == 2 && faces.Length == 3 && others.All(e => kept[e].Side != 0) && pass is Pass.ConcaveOnly or Pass.Selected)
-            {
-                // The strip ends on the face across the vertex, which must stand square to it: the ball's
-                // cross-section is then where the strip meets that face.
-                var s = sharp[rounded[0]]; var across = faces.Single(f => f != s.A.Face && f != s.B.Face);
-                if (s.Shape.Arc || supports[across].Kind != SurfaceGeometryKind.Plane || supports[across].Surface.Plane!.Value.Normal.ToVector().Cross(Unit(s.Shape.End - s.Shape.Start)).Length > 1e-9)
-                    return Refuse("uniform-rounding-vertex-unsupported", $"at vertex {vertex.Id.Value} the concave edge {rounded[0].Value} ends on face {across.Value}, which does not stand square to it; filling it there is not built yet");
-                var centre = Centre([s.A, s.B, supports[across]], points[vertex.Id], [side * r, side * r, 0], tol);
-                if (centre is null || new[] { s.A, s.B }.Any(f => double.Abs(supports[across].Inside(f.Foot(centre.Value))) > tol))
-                    return TooLarge(r, $"the ball does not fit where edge {rounded[0].Value} ends at vertex {vertex.Id.Value}");
-                plans.Add(vertex.Id, new Plan { Kind = VertexKind.End, Centre = centre.Value, Faces = [s.A.Face, s.B.Face, across], Rounded = rounded, Side = side, Radius = r });
-                continue;
-            }
-            if (rounded.Length == 2 && others.Length == 1 && kept[others[0]].Side == 0 && faces.Length == 3 && sides.Length == 1)
-            {
-                // Two strips run on into each other: their common face, and the two faces meeting tangentially.
-                var (e1, e2) = (sharp[rounded[0]], sharp[rounded[1]]);
-                var common = new[] { e1.A.Face, e1.B.Face }.Intersect([e2.A.Face, e2.B.Face]).ToArray();
-                var tangent = shapes[others[0]];
-                if (common.Length != 1 || tangent.Arc)
-                    return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}; two strips meeting where faces join tangentially need a straight tangent edge and one common face");
-                var g = common[0]; var (fa, fb) = (kept[others[0]].F0, kept[others[0]].F1);
-                var d = Unit(tangent.End - tangent.Start) * (topology.GetEdge(others[0]).StartVertexId == vertex.Id ? 1 : -1);
-                var centre = Junction(supports[g], supports[fa], points[vertex.Id], d, side * r, tol);
-                if (centre is null || double.Abs(supports[fb].Inside(centre.Value) - side * r) > tol * 1e2)
-                    return TooLarge(r, $"the ball does not fit where the strips meet at vertex {vertex.Id.Value}");
-                var touch = points[vertex.Id] + d * (centre.Value - points[vertex.Id]).Dot(d);
-                plans.Add(vertex.Id, new Plan { Kind = VertexKind.Junction, Centre = centre.Value, Touch = touch, Faces = [g, fa, fb], Rounded = rounded, Side = side, Radius = r });
-                continue;
-            }
-            if (rounded.Length == 2 && others.Length == 1 && faces.Length == 3 && kept[others[0]].Side != 0 && pass == Pass.Selected
-                && sharp[rounded[0]].Side == sharp[rounded[1]].Side)
-            {
-                // Two strips on one face (the floor) mitre where the kept edge between their walls stands square to the
-                // floor: the strips' axes cross at the ball touching all three planes, and the strips meet in the
-                // plane bisecting the walls along a quarter ellipse.
-                var (e1, e2) = (sharp[rounded[0]], sharp[rounded[1]]);
-                var common = new[] { e1.A.Face, e1.B.Face }.Intersect([e2.A.Face, e2.B.Face]).ToArray();
-                var edge = shapes[others[0]];
-                if (common.Length != 1 || edge.Arc || faces.Any(f => supports[f].Kind != SurfaceGeometryKind.Plane) || e1.Shape.Arc || e2.Shape.Arc)
-                    return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}; two rounded edges are mitred only between planes, along straight edges, with one face in common");
-                var floor = common[0]; var walls = faces.Where(f => f != floor).ToArray();
-                var direction = Unit(edge.End - edge.Start);
-                if (supports[floor].Surface.Plane!.Value.Normal.ToVector().Cross(direction).Length > 1e-9)
-                    return Refuse("uniform-rounding-vertex-unsupported", $"at vertex {vertex.Id.Value} the kept edge {others[0].Value} does not stand square to face {floor.Value}; mitring the rounded edges {rounded[0].Value} and {rounded[1].Value} there is not built yet");
-                var centre = Centre([supports[floor], supports[walls[0]], supports[walls[1]]], points[vertex.Id], [side * r, side * r, side * r], tol);
-                if (centre is null || (centre.Value - points[vertex.Id]).Length > 50 * r)
-                    return TooLarge(r, $"the ball does not fit in the mitre at vertex {vertex.Id.Value}");
-                var touch = edge.Start + direction * direction.Dot(centre.Value - edge.Start);
-                if ((touch - edge.Start).Dot(edge.End - edge.Start) <= tol || (touch - edge.End).Dot(edge.Start - edge.End) <= tol)
-                    return TooLarge(r, $"the mitre at vertex {vertex.Id.Value} uses up edge {others[0].Value}");
-                plans.Add(vertex.Id, new Plan { Kind = VertexKind.Mitre, Centre = centre.Value, Faces = [floor, walls[0], walls[1]], Rounded = rounded, Side = side, Touch = touch, Radius = r });
-                continue;
-            }
-            if (pass == Pass.Selected && rounded.Length == 1 && others.Length == 2 && faces.Length == 3
-                && others.Count(e => kept[e].Side == 0) == 1 && others.Count(e => kept[e].Side != 0) == 1)
-            {
-                // A strip whose floor runs out into a curved wall standing square to it, tangent to the strip's own
-                // wall: the wall carried down through the strip cuts it off (the wall's face grows over the strip's
-                // end), along the exact intersection of the strip's cylinder with the wall's.
-                var s = sharp[rounded[0]];
-                var across = faces.Single(f => f != s.A.Face && f != s.B.Face);
-                var tangentEdge = others.Single(e => kept[e].Side == 0);
-                var wall = kept[tangentEdge].F0 == across ? kept[tangentEdge].F1 : kept[tangentEdge].F0;
-                var floor = wall == s.A.Face ? s.B.Face : s.A.Face;
-                var plan = WallEnd(vertex.Id, s, supports[floor], supports[wall], supports[across], shapes[tangentEdge], points, side, r, tol, out var why);
-                if (plan is null) return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} joins edges {joins}: {why}");
-                plans.Add(vertex.Id, plan);
-                continue;
-            }
-            if (sides.Length > 1)
-                return Refuse(MixedCode, rounded.Length == 2 && pass == Pass.ConcaveOnly
-                    ? $"rounding every edge does not support corners where two concave edges and a convex one meet: vertex {vertex.Id.Value} joins edges {joins} (filling the concave edges leaves the convex one between two fills, which does not round to a torus)"
-                    : $"{(pass == Pass.Selected ? "rounding the selected edges" : "rounding every edge")} does not support corners where convex and concave edges meet yet: vertex {vertex.Id.Value} joins edges {joins}");
-            var position = points[vertex.Id];
-            return Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} at ({position.X:G8}, {position.Y:G8}, {position.Z:G8}) joins edges {joins}; rounding needs three edges at a corner, or two strips meeting where faces join tangentially");
+                    return (null, Refuse(MixedCode, rounded.Length == 2 && pass == Pass.ConcaveOnly
+                        ? $"rounding every edge does not support corners where two concave edges and a convex one meet: vertex {vertex.Id.Value} joins edges {joins} (filling the concave edges leaves the convex one between two fills, which does not round to a torus)"
+                        : $"{(pass == Pass.Selected ? "rounding the selected edges" : "rounding every edge")} does not support corners where convex and concave edges meet yet: vertex {vertex.Id.Value} joins edges {joins}"));
+                var position = points[vertex.Id];
+                return (null, Refuse("uniform-rounding-vertex-unsupported", $"vertex {vertex.Id.Value} at ({position.X:G8}, {position.Y:G8}, {position.Z:G8}) joins edges {joins}; rounding needs three edges at a corner, or two strips meeting where faces join tangentially"));
         }
 
         // Closed circles: the ball centre at the seam's meridian (or the circle's own start).

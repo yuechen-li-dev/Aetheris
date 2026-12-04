@@ -32,6 +32,24 @@ internal sealed record PrismaticPlanarCapAddition(string Name, string Profile, s
         }
     }
 
+    /// <summary>The addition as a batch step on the given seat, or null where it cannot be one (the footprint is not
+    /// one XY line-and-arc loop); <see cref="Apply"/> then reports why.</summary>
+    internal AnalyticPatchStep? Step(BrepBody body, ResolvedProfile2D footprint, FaceId seat)
+    {
+        var frame = footprint.EffectiveConstructionPlane;
+        var xy = ConstructionPlane.WorldXY;
+        if (frame.Origin != xy.Origin || frame.AxisX != xy.AxisX || frame.AxisY != xy.AxisY
+            || footprint.Loops is not [{ IsOuter: true, Segments: var segments }]
+            || body.GetFaceSurface(seat).Plane is not { } support)
+            return null;
+        try
+        {
+            var outline = segments.Select(segment => ToEdge(segment.Geometry, support.Origin.Z)).ToArray();
+            return new BrepImportedEdgeFinish.ClippedPrismPatchStep(seat, new PlaneSurface(Slope.Origin, Slope.AxisZ, Slope.AxisX), outline, rooted: false);
+        }
+        catch (ArgumentException) { return null; }
+    }
+
     internal KernelResult<BrepBody> Refuse(string reason) => KernelResult<BrepBody>.Failure([
         new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
             $"compose-planar-cap-add-invalid:{Name}: {reason}", "FirmamentV2.ProfileComposition")]);

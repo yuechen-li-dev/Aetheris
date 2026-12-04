@@ -47,6 +47,9 @@ internal sealed record PrismaticPlanarBlindDrill(string Name, string DiagnosticN
         }
     }
 
+    internal AnalyticPatchStep Step() => new BrepImportedEdgeFinish.BlindDrillPatchStep(
+        new(Plane.ToWorld(Center), Plane.AxisZ, Plane.AxisX, Radius, ShaftDepth, PointAngle, Counterbore));
+
     internal static string DiagnosticCode(ConstructionPlane plane) =>
         plane.AxisZ.Z > 1 - 1e-8 ? "compose-bottom-blind-drill" : "compose-inclined-blind-drill";
 }

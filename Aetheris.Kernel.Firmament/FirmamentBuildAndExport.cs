@@ -730,6 +730,10 @@ public static partial class FirmamentBuildAndExport
 
             KernelResult<BrepBody> CompletePlanarFeatures(BrepBody body)
             {
+                // Additions without a root round and the drills are local edits of the finished solid: one batch,
+                // spliced once when they keep apart. Any refusal is reported by the edit-by-edit route below.
+                if (additions.Count > 0 && additions.Count + planarDrills.Count > 1 && BatchedPlanarFeatures(body) is { } batched)
+                    return makerMark is null ? KernelResult<BrepBody>.Success(batched) : makerMark.Apply(batched, sourceDirectory, resources);
                 if (additions.Count > 0)
                 {
                     var caps = ComposeOperationCapFaces(stack.Feature, body, junction is null ? named : null);
@@ -749,6 +753,23 @@ public static partial class FirmamentBuildAndExport
                 if (!drilled.IsSuccess) return drilled;
                 body = drilled.Value;
                 return makerMark is null ? KernelResult<BrepBody>.Success(body) : makerMark.Apply(body, sourceDirectory, resources);
+            }
+
+            BrepBody? BatchedPlanarFeatures(BrepBody body)
+            {
+                var caps = ComposeOperationCapFaces(stack.Feature, body, junction is null ? named : null);
+                var steps = new List<AnalyticPatchStep>();
+                foreach (var addition in additions)
+                {
+                    if (caps.GetValueOrDefault($"face({addition.Seat})") is not [var seat]) return null;
+                    if (junction?.Finishes.OfType<JunctionFilletRoute.Finish.Between>().Any(finish => JunctionFilletRoute.AtClippedAddition(finish, addition)) == true)
+                        return null;
+                    if (addition.Step(body, parsed.Profiles[addition.Profile], new FaceId(seat)) is not { } step) return null;
+                    steps.Add(step);
+                }
+                steps.AddRange(planarDrills.Select(drill => drill.Step()));
+                try { return AnalyticPatchBatch.Apply(body, steps); }
+                catch (ArgumentException) { return null; }
             }
 
             if (junction is not null)

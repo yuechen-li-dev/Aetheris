@@ -12,6 +12,7 @@ public static class FirmamentSourceSpelling
     private sealed record Scope(string Owner, bool AuthoredData, int Parentheses, int Angles);
     private static readonly Dictionary<string, Dictionary<string, string>> AdditionalFields = CreateAdditionalFields();
     [ThreadStatic] private static Dictionary<string, string>? normalizedSources;
+    [ThreadStatic] private static Dictionary<(string Kind, string Source, object? Key), object>? compilationMemo;
     private static string? CanonicalLink(string text) => text switch
     {
         "As" or "as" => "As",
@@ -33,8 +34,23 @@ public static class FirmamentSourceSpelling
         ArgumentNullException.ThrowIfNull(compile);
         if (normalizedSources is not null) return compile();
         normalizedSources = new(StringComparer.Ordinal);
+        compilationMemo = new();
         try { return compile(); }
-        finally { normalizedSources = null; }
+        finally { normalizedSources = null; compilationMemo = null; }
+    }
+
+    /// <summary>
+    /// Derives a value from source text once per compiler invocation. A derivation that depends on mutable compile-time
+    /// state passes that state's instance as <paramref name="key"/>; outside a compilation nothing is kept.
+    /// </summary>
+    internal static T Memoize<T>(string kind, string source, object? key, Func<T> derive) where T : class
+    {
+        var memo = compilationMemo;
+        if (memo is null) return derive();
+        if (memo.TryGetValue((kind, source, key), out var cached)) return (T)cached;
+        var value = derive();
+        memo[(kind, source, key)] = value;
+        return value;
     }
 
     public static string PreferredField(string name) => FieldSpelling.Preferred(name);

@@ -24,6 +24,29 @@ internal sealed record PrismaticPlanarBlindDrill(string Name, string DiagnosticN
         }
     }
 
+    /// <summary>Cut every drill in one splice. A refusal is reported against its own drill by cutting them one at a
+    /// time.</summary>
+    internal static KernelResult<BrepBody> ApplyAll(BrepBody body, IReadOnlyList<PrismaticPlanarBlindDrill> drills)
+    {
+        if (drills.Count == 0) return KernelResult<BrepBody>.Success(body);
+        try
+        {
+            return KernelResult<BrepBody>.Success(BrepImportedEdgeFinish.DrillPlanarBlindHoles(body, drills.Select(drill =>
+                new BrepImportedEdgeFinish.BlindDrill(drill.Plane.ToWorld(drill.Center), drill.Plane.AxisZ, drill.Plane.AxisX,
+                    drill.Radius, drill.ShaftDepth, drill.PointAngle, drill.Counterbore)).ToArray()));
+        }
+        catch (ArgumentException)
+        {
+            foreach (var drill in drills)
+            {
+                var drilled = drill.Apply(body);
+                if (!drilled.IsSuccess) return drilled;
+                body = drilled.Value;
+            }
+            return KernelResult<BrepBody>.Success(body);
+        }
+    }
+
     internal static string DiagnosticCode(ConstructionPlane plane) =>
         plane.AxisZ.Z > 1 - 1e-8 ? "compose-bottom-blind-drill" : "compose-inclined-blind-drill";
 }

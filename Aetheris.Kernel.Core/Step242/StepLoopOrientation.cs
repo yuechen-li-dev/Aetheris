@@ -47,6 +47,14 @@ internal static class StepLoopOrientation
             foreach (var loop in face.LoopIds) faceOfLoop[loop] = face.Id;
         var reversed = new HashSet<LoopId>();
         var flip = new Dictionary<LoopId, bool>();
+        // A loop's signed area about its face's outward normal, as authored: each face's largest loop is sought by every
+        // component that touches the face, so a plate's outline would otherwise be traced once per hole in it.
+        var authoredArea = new Dictionary<LoopId, double>();
+        double AreaOf(LoopId loop, Vector3D normal)
+        {
+            if (!authoredArea.TryGetValue(loop, out var area)) authoredArea[loop] = area = SignedArea(body, uses[loop], normal);
+            return area;
+        }
         foreach (var seed in uses.Keys.OrderBy(loop => loop.Value))
         {
             if (flip.ContainsKey(seed)) continue;
@@ -76,12 +84,12 @@ internal static class StepLoopOrientation
                 if (face is null || !body.Bindings.TryGetFaceBinding(face.Value, out var binding)
                     || !body.Geometry.TryGetSurface(binding.SurfaceGeometryId, out var surface) || surface?.Plane is not { } plane) continue;
                 var normal = plane.Normal.ToVector() * (binding.Orientation.IsAlignedWithSurface ? 1d : -1d);
-                var areas = group.Select(loop => (Loop: loop, Area: SignedArea(body, uses[loop], normal) * (flip[loop] ? -1d : 1d))).ToArray();
+                var areas = group.Select(loop => (Loop: loop, Area: AreaOf(loop, normal) * (flip[loop] ? -1d : 1d))).ToArray();
                 if (areas.Length == 0) continue;
                 // The face's outer boundary is its largest loop, which may lie in another component (a bore's rim
                 // is linked to the bore, not to the face's outline).
                 var outer = body.Topology.GetFace(face.Value).LoopIds.Where(uses.ContainsKey)
-                    .MaxBy(loop => double.Abs(SignedArea(body, uses[loop], normal)));
+                    .MaxBy(loop => double.Abs(AreaOf(loop, normal)));
                 foreach (var (loop, area) in areas) score += loop == outer ? area : -area;
             }
             var flipAll = score < 0d;

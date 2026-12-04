@@ -745,12 +745,9 @@ public static partial class FirmamentBuildAndExport
                         body = added.Value;
                     }
                 }
-                foreach (var drill in planarDrills)
-                {
-                    var drilled = drill.Apply(body);
-                    if (!drilled.IsSuccess) return drilled;
-                    body = drilled.Value;
-                }
+                var drilled = PrismaticPlanarBlindDrill.ApplyAll(body, planarDrills);
+                if (!drilled.IsSuccess) return drilled;
+                body = drilled.Value;
                 return makerMark is null ? KernelResult<BrepBody>.Success(body) : makerMark.Apply(body, sourceDirectory, resources);
             }
 

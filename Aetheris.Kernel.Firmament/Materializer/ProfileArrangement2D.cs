@@ -165,18 +165,76 @@ public static class ProfileArrangementBuilder
         // A PrismaticSectionRegion stores each hole as a one-loop profile whose
         // loop is intentionally tagged non-outer. In that established contract
         // the profile itself still denotes the bounded region for nesting tests.
-        if(profile.Loops.Count==1)return PointInLoop(profile.Loops[0].Segments.Select(x=>x.Geometry).ToArray(),point,distanceBased);
-        var outer = profile.Loops.SingleOrDefault(x=>x.IsOuter);
+        if (profile.Loops.Count == 1) return PointInLoop(LoopIndex.Of(profile.Loops[0]), point, distanceBased);
+        ResolvedProfileLoop2D? outer = null;
+        foreach (var loop in profile.Loops)
+            if (loop.IsOuter) { if (outer is not null) throw new InvalidOperationException("Sequence contains more than one matching element"); outer = loop; }
         if (outer is null) return ArrangementPointLocation.Outside;
-        var outerLocation=PointInLoop(outer.Segments.Select(x => x.Geometry).ToArray(), point, distanceBased);
-        if(outerLocation is not ArrangementPointLocation.Inside)return outerLocation;
-        foreach(var inner in profile.Loops.Where(x=>!x.IsOuter))
+        var outerLocation = PointInLoop(LoopIndex.Of(outer), point, distanceBased);
+        if (outerLocation is not ArrangementPointLocation.Inside) return outerLocation;
+        foreach (var inner in profile.Loops)
         {
-            var innerLocation=PointInLoop(inner.Segments.Select(x=>x.Geometry).ToArray(),point,distanceBased);
-            if(innerLocation==ArrangementPointLocation.OnBoundary)return innerLocation;
-            if(innerLocation==ArrangementPointLocation.Inside)return ArrangementPointLocation.Outside;
+            if (inner.IsOuter) continue;
+            var innerLocation = PointInLoop(LoopIndex.Of(inner), point, distanceBased);
+            if (innerLocation == ArrangementPointLocation.OnBoundary) return innerLocation;
+            if (innerLocation == ArrangementPointLocation.Inside) return ArrangementPointLocation.Outside;
         }
         return ArrangementPointLocation.Inside;
+    }
+
+    /// <summary>A profile loop prepared once for repeated point classification: its curves, the Y of every curve's
+    /// ends and a box that holds the whole loop. Loops are immutable, so the index lives as long as the loop.</summary>
+    private sealed class LoopIndex
+    {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ResolvedProfileLoop2D, LoopIndex> Table = new();
+        public readonly LineArcProfileCurve2D[] Curves;
+        public readonly double[] EndYs;
+        public readonly bool HasArc;
+        public double MinX { get; private set; }
+        public double MinY { get; private set; }
+        public double MaxX { get; private set; }
+        public double MaxY { get; private set; }
+
+        private LoopIndex(ResolvedProfileLoop2D loop)
+        {
+            Curves = new LineArcProfileCurve2D[loop.Segments.Count];
+            for (var i = 0; i < Curves.Length; i++) Curves[i] = loop.Segments[i].Geometry;
+            EndYs = new double[Curves.Length * 2];
+            (MinX, MinY, MaxX, MaxY) = (double.PositiveInfinity, double.PositiveInfinity, double.NegativeInfinity, double.NegativeInfinity);
+            for (var i = 0; i < Curves.Length; i++)
+            {
+                var curve = Curves[i];
+                if (curve is LineArcCircularArc2D) HasArc = true;
+                if (curve is not LineArcFullCircle2D)
+                {
+                    var (start, end) = Ends(curve);
+                    EndYs[2 * i] = start.Y; EndYs[2 * i + 1] = end.Y;
+                }
+                switch (curve)
+                {
+                    case LineArcLineSegment2D line: Grow(line.Start); Grow(line.End); break;
+                    case LineArcCircularArc2D arc: Grow((arc.Center.X - arc.Radius, arc.Center.Y - arc.Radius)); Grow((arc.Center.X + arc.Radius, arc.Center.Y + arc.Radius)); break;
+                    case LineArcFullCircle2D circle: Grow((circle.Center.X - circle.Radius, circle.Center.Y - circle.Radius)); Grow((circle.Center.X + circle.Radius, circle.Center.Y + circle.Radius)); break;
+                    case LineArcCubicBezier2D cubic: Grow(cubic.Start); Grow(cubic.Control1); Grow(cubic.Control2); Grow(cubic.End); break;
+                    default: (MinX, MinY, MaxX, MaxY) = (double.NegativeInfinity, double.NegativeInfinity, double.PositiveInfinity, double.PositiveInfinity); break;
+                }
+            }
+        }
+
+        private void Grow((double X, double Y) p)
+        {
+            if (p.X < MinX) MinX = p.X; if (p.X > MaxX) MaxX = p.X;
+            if (p.Y < MinY) MinY = p.Y; if (p.Y > MaxY) MaxY = p.Y;
+        }
+
+        /// <summary>Whether a point lies clear of the loop's box, so it is neither on the loop nor inside it.</summary>
+        public bool Excludes((double X, double Y) p)
+        {
+            const double margin = 16d * Tol;
+            return p.X < MinX - margin || p.X > MaxX + margin || p.Y < MinY - margin || p.Y > MaxY + margin;
+        }
+
+        public static LoopIndex Of(ResolvedProfileLoop2D loop) => Table.GetValue(loop, static l => new LoopIndex(l));
     }
 
     /// <summary>
@@ -277,9 +335,15 @@ public static class ProfileArrangementBuilder
         var intersectionClock = Stopwatch.StartNew();
         var parameters = sources.ToDictionary(x => x.StableId, _ => new List<double> { 0d, 1d }, StringComparer.Ordinal);
         var vertices = new List<(double X, double Y)>();
+        // Curves whose boxes are apart neither cross, touch nor share support: skip the exact test for them.
+        var boxes = new (double MinX, double MinY, double MaxX, double MaxY)[sources.Count];
+        for (var i = 0; i < sources.Count; i++) boxes[i] = CurveBox(sources[i].Geometry);
         for (var i = 0; i < sources.Count; i++)
         for (var j = i + 1; j < sources.Count; j++)
         {
+            const double margin = 16d * Tol;
+            if (boxes[i].MinX > boxes[j].MaxX + margin || boxes[j].MinX > boxes[i].MaxX + margin
+                || boxes[i].MinY > boxes[j].MaxY + margin || boxes[j].MinY > boxes[i].MaxY + margin) continue;
             var intersections = Intersections(sources[i].Geometry, sources[j].Geometry, out var coincident, out var tangent, distanceBased);
             if (coincident)
             {
@@ -362,7 +426,9 @@ public static class ProfileArrangementBuilder
         var reconstructionClock = Stopwatch.StartNew();
         var loops = Reconstruct(retained, diagnostics, context);
         reconstructionClock.Stop();
-        var allFragments = fragments.Select(fragment => retained.FirstOrDefault(x => x.StableId == fragment.StableId) ?? fragment).ToArray();
+        var retainedById = new Dictionary<string, ArrangementFragment2D>(StringComparer.Ordinal);
+        foreach (var fragment in retained) retainedById.TryAdd(fragment.StableId, fragment);
+        var allFragments = fragments.Select(fragment => retainedById.GetValueOrDefault(fragment.StableId) ?? fragment).ToArray();
         var arrangement = new ProfileArrangement2D(frame, sources, vertices.DistinctBy(VertexKey).OrderBy(VertexKey).Select((p, i) => new ArrangementVertex2D($"vertex:{i}", p)).ToArray(),
             allFragments, loops, coincidentCount, diagnostics.Distinct().ToArray(), intersectionClock.Elapsed, splitClock.Elapsed, classificationClock.Elapsed, reconstructionClock.Elapsed);
         if (diagnostics.Any(x => x.StartsWith("arrangement-rejected", StringComparison.Ordinal))) return new(arrangement, null);
@@ -690,21 +756,37 @@ public static class ProfileArrangementBuilder
     };
     private static double ArcArea(LineArcCircularArc2D arc) { var a = arc.StartAngleRadians; var b = a + arc.SweepAngleRadians; return arc.Center.X * arc.Radius * (Math.Sin(b) - Math.Sin(a)) - arc.Center.Y * arc.Radius * (Math.Cos(b) - Math.Cos(a)) + arc.Radius * arc.Radius * (b - a); }
     private static double Length(LineArcProfileCurve2D curve) => curve switch { LineArcLineSegment2D line => Distance(line.Start, line.End), LineArcCircularArc2D arc => Math.Abs(arc.Radius * arc.SweepAngleRadians), LineArcCubicBezier2D cubic => Enumerable.Range(0, 32).Sum(i => { var t=(i+.5d)/32d;var d=BezierSectionCurve2D.Tangent(cubic,t);return Math.Sqrt(d.X*d.X+d.Y*d.Y)/32d; }), _ => 0d };
-    private static ArrangementPointLocation PointInLoop(IReadOnlyList<LineArcProfileCurve2D> curves, (double X, double Y) point, bool distanceBased)
+    /// <summary>A box holding the whole curve: an arc's is its circle's.</summary>
+    private static (double MinX, double MinY, double MaxX, double MaxY) CurveBox(LineArcProfileCurve2D curve) => curve switch
     {
-        if (curves.Count == 1 && curves[0] is LineArcFullCircle2D circle)
+        LineArcLineSegment2D line => (Math.Min(line.Start.X, line.End.X), Math.Min(line.Start.Y, line.End.Y), Math.Max(line.Start.X, line.End.X), Math.Max(line.Start.Y, line.End.Y)),
+        LineArcCircularArc2D arc => (arc.Center.X - arc.Radius, arc.Center.Y - arc.Radius, arc.Center.X + arc.Radius, arc.Center.Y + arc.Radius),
+        LineArcFullCircle2D circle => (circle.Center.X - circle.Radius, circle.Center.Y - circle.Radius, circle.Center.X + circle.Radius, circle.Center.Y + circle.Radius),
+        LineArcCubicBezier2D cubic => (Math.Min(Math.Min(cubic.Start.X, cubic.End.X), Math.Min(cubic.Control1.X, cubic.Control2.X)),
+            Math.Min(Math.Min(cubic.Start.Y, cubic.End.Y), Math.Min(cubic.Control1.Y, cubic.Control2.Y)),
+            Math.Max(Math.Max(cubic.Start.X, cubic.End.X), Math.Max(cubic.Control1.X, cubic.Control2.X)),
+            Math.Max(Math.Max(cubic.Start.Y, cubic.End.Y), Math.Max(cubic.Control1.Y, cubic.Control2.Y))),
+        _ => (double.NegativeInfinity, double.NegativeInfinity, double.PositiveInfinity, double.PositiveInfinity),
+    };
+
+    private static ArrangementPointLocation PointInLoop(LoopIndex index, (double X, double Y) point, bool distanceBased)
+    {
+        var curves = index.Curves;
+        if (curves.Length == 1 && curves[0] is LineArcFullCircle2D circle)
         {
             var radialDistance = Distance(circle.Center, point) - circle.Radius;
             return Math.Abs(radialDistance) <= Tol ? ArrangementPointLocation.OnBoundary
                 : radialDistance < 0 ? ArrangementPointLocation.Inside : ArrangementPointLocation.Outside;
         }
-        if (curves.Any(curve => OnCurve(curve, point, out _, distanceBased))) return ArrangementPointLocation.OnBoundary;
+        if (index.Excludes(point)) return ArrangementPointLocation.Outside;
+        foreach (var curve in curves)
+            if (OnCurve(curve, point, out _, distanceBased)) return ArrangementPointLocation.OnBoundary;
         // Shared arc/line endpoints can differ by roundoff. Choose a nearby ray
         // away from endpoint Y values only for mixed analytic loops, after the
         // boundary test. The shift stays below the classification tolerance.
-        if (curves.Any(c => c is LineArcCircularArc2D)
-            && curves.SelectMany(c => new[] { Ends(c).Start.Y, Ends(c).End.Y }).Any(y => Math.Abs(y - point.Y) <= Tol))
-            point = (point.X, point.Y + Tol / 4);
+        if (index.HasArc)
+            foreach (var y in index.EndYs)
+                if (Math.Abs(y - point.Y) <= Tol) { point = (point.X, point.Y + Tol / 4); break; }
         // A horizontal ray to +X; half-open endpoint ownership avoids ray-through-vertex double counting.
         var crossings = 0;
         foreach (var curve in curves)
@@ -725,8 +807,9 @@ public static class ProfileArrangementBuilder
     private static int RayArc((double X, double Y) p, LineArcCircularArc2D arc)
     {
         var dy = p.Y - arc.Center.Y; if (Math.Abs(dy) >= arc.Radius - Tol) return 0; var dx = Math.Sqrt(Math.Max(0d, arc.Radius * arc.Radius - dy * dy)); var count = 0;
-        foreach (var x in new[] { arc.Center.X - dx, arc.Center.X + dx })
+        for (var side = -1; side <= 1; side += 2)
         {
+            var x = arc.Center.X + side * dx;
             if (x <= p.X + Tol || !OnCurve(arc, (x, p.Y), out var t)) continue;
             // Match RayLine's half-open Y ownership. Always excluding the start
             // and including the end miscounts a ray through an arc/line junction.

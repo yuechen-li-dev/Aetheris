@@ -1141,9 +1141,63 @@ internal static class LocalRounding
         var d = Unit(new Vector3D(0.5772156649, 0.6180339887, 0.5335));
         var crossings = 0;
         foreach (var face in faces)
+        {
+            var boundary = boundaries[face.Face];
+            // A face lies within the box of its boundary; a ray that misses the box cannot cross the face.
+            if (BoundaryBox.Of(boundary).Misses(x, d)) continue;
             foreach (var t in Hits(face, x, d))
-                if (t > 0 && InsideFace(face, boundaries[face.Face], x + d * t)) crossings++;
+                if (t > 0 && InsideFace(face, boundary, x + d * t)) crossings++;
+        }
         return crossings % 2 == 1;
+    }
+
+    /// <summary>A box holding a face's boundary, and so the face: arcs by their whole circles, mitred arcs by their
+    /// parallelograms. A boundary with a certified intersection curve gets no box.</summary>
+    private sealed class BoundaryBox
+    {
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Shape[], BoundaryBox> Table = new();
+        private readonly Point3D low, high;
+        private readonly bool bounded;
+
+        private BoundaryBox(Shape[] boundary)
+        {
+            var (lx, ly, lz, hx, hy, hz) = (double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
+                double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
+            void Grow(Point3D p, double r = 0)
+            {
+                lx = double.Min(lx, p.X - r); ly = double.Min(ly, p.Y - r); lz = double.Min(lz, p.Z - r);
+                hx = double.Max(hx, p.X + r); hy = double.Max(hy, p.Y + r); hz = double.Max(hz, p.Z + r);
+            }
+            bounded = boundary.Length > 0;
+            foreach (var shape in boundary)
+            {
+                if (shape.Certified is not null) { bounded = false; break; }
+                Grow(shape.Start); Grow(shape.End);
+                if (shape.Mitre is { } m) { Grow(m); Grow(shape.Start + (shape.End - m)); }
+                else if (shape.Center is { } c) Grow(c, (shape.Start - c).Length);
+            }
+            var margin = 1e-7 + 1e-9 * double.Max(double.Max(hx - lx, hy - ly), hz - lz);
+            (low, high) = (new(lx - margin, ly - margin, lz - margin), new(hx + margin, hy + margin, hz + margin));
+        }
+
+        public static BoundaryBox Of(Shape[] boundary) => Table.GetValue(boundary, static b => new BoundaryBox(b));
+
+        /// <summary>Whether the ray from x along d, for t > 0, keeps out of the box.</summary>
+        public bool Misses(Point3D x, Vector3D d)
+        {
+            if (!bounded) return false;
+            double enter = 0, leave = double.PositiveInfinity;
+            return !Slab(x.X, d.X, low.X, high.X) || !Slab(x.Y, d.Y, low.Y, high.Y) || !Slab(x.Z, d.Z, low.Z, high.Z);
+
+            bool Slab(double origin, double direction, double min, double max)
+            {
+                if (double.Abs(direction) < 1e-300) return origin >= min && origin <= max;
+                var (t0, t1) = ((min - origin) / direction, (max - origin) / direction);
+                if (t0 > t1) (t0, t1) = (t1, t0);
+                enter = double.Max(enter, t0); leave = double.Min(leave, t1);
+                return enter <= leave;
+            }
+        }
     }
 
     private static IEnumerable<double> Hits(Support face, Point3D x, Vector3D d)

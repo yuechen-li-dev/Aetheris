@@ -96,6 +96,55 @@ public static class PrismaticSectionStackCompiler
 {
     private const double Tol = 1e-7;
 
+    private sealed record Cavity(string StableId, string Name, double X, double Y, double From, double To, Func<double, double> RadiusAt, string Code);
+
+    /// <summary>
+    /// A variable cavity is legal only where its complete footprint lies in the material the other operations leave.
+    /// Each level band's host is arranged once without any cavity, and a cavity whose disk lies inside it and clear of
+    /// every other cavity there is admitted without an arrangement of its own: removing the other cavities' disks can
+    /// only shrink that host. Only a cavity the shared host cannot admit is arranged on its own, as before.
+    /// </summary>
+    private static void CheckCavities(PrismaticProfileCompositionParseResult parsed, IReadOnlyList<Cavity> cavities, List<string> d)
+    {
+        if (cavities.Count == 0) return;
+        var feature = parsed.Feature!;
+        var cavityIds = cavities.Select(c => c.StableId).ToHashSet(StringComparer.Ordinal);
+        var hosts = new Dictionary<(double, double), ProfileArrangementResult>();
+        foreach (var cavity in cavities)
+            foreach (var pair in feature.CriticalLevels.Zip(feature.CriticalLevels.Skip(1)).Where(p => p.First >= cavity.From - Tol && p.Second <= cavity.To + Tol))
+            {
+                var radius = cavity.RadiusAt(pair.Second);
+                if (!hosts.TryGetValue(pair, out var shared))
+                {
+                    var withoutCavities = feature.Operations
+                        .Where(o => o.From <= pair.First && pair.Second <= o.To && (o.SemanticFeatureId is null || !cavityIds.Contains(o.SemanticFeatureId))).ToArray();
+                    hosts[pair] = shared = ProfileArrangementBuilder.Compose(feature.Frame, withoutCavities, parsed.Profiles, $"cavity-host:{pair.First:R}..{pair.Second:R}");
+                }
+                if (shared.Arrangement.Diagnostics.Count == 0 && ClearOfOtherCavities(cavity, radius, pair, cavities)
+                    && shared.MaterialRegions.Any(region => PrismaticSectionStackHoleTraversal.CheckDisk(region, (cavity.X, cavity.Y), radius, pair.First, pair.Second).Classification == SectionStackFootprintClassification.InsideMaterial))
+                    continue;
+                var active = feature.Operations
+                    .Where(o => o.From <= pair.First && pair.Second <= o.To && o.SemanticFeatureId != cavity.StableId).ToArray();
+                var host = ProfileArrangementBuilder.Compose(feature.Frame, active, parsed.Profiles, $"cavity-host:{cavity.StableId}:{pair.First:R}..{pair.Second:R}");
+                d.AddRange(host.Arrangement.Diagnostics);
+                if (!host.MaterialRegions.Any(region => PrismaticSectionStackHoleTraversal.CheckDisk(region, (cavity.X, cavity.Y), radius, pair.First, pair.Second).Classification == SectionStackFootprintClassification.InsideMaterial))
+                    d.Add($"{cavity.Code}:{cavity.Name}:interval={pair.First:R}..{pair.Second:R}:radius={radius:R}:require=complete-contiguous-material");
+            }
+    }
+
+    /// <summary>Whether a cavity's disk keeps strictly clear of every other cavity cut through the same band, each taken at
+    /// its widest across the band.</summary>
+    private static bool ClearOfOtherCavities(Cavity cavity, double radius, (double First, double Second) band, IReadOnlyList<Cavity> cavities)
+    {
+        foreach (var other in cavities)
+        {
+            if (ReferenceEquals(other, cavity) || other.To < band.First - Tol || other.From > band.Second + Tol) continue;
+            var reach = Math.Max(Math.Max(other.RadiusAt(band.First), other.RadiusAt(band.Second)), other.RadiusAt((band.First + band.Second) / 2d));
+            if (double.Hypot(other.X - cavity.X, other.Y - cavity.Y) <= radius + reach + 1e-6) return false;
+        }
+        return true;
+    }
+
     public static PrismaticSectionStackConstruction? Normalize(PrismaticProfileCompositionParseResult parsed, out IReadOnlyList<string> diagnostics)
     {
         var d = parsed.Diagnostics.ToList();
@@ -119,27 +168,15 @@ public static class PrismaticSectionStackCompiler
         // A variable cavity is legal only where its complete footprint lies in
         // actual material. A Base-profile check alone misses pockets, slots,
         // local height changes and disconnected material spans.
+        var cavities = new List<Cavity>();
         foreach (var hole in parsed.Feature.CountersinkHoles ?? [])
-            CheckCavity(hole.StableId, hole.Name, hole.CenterX, hole.CenterY, hole.From, hole.To, hole.RadiusAt, "ComposeCountersinkFootprintLeavesProfileMaterial");
+            cavities.Add(new(hole.StableId, hole.Name, hole.CenterX, hole.CenterY, hole.From, hole.To, hole.RadiusAt, "ComposeCountersinkFootprintLeavesProfileMaterial"));
         foreach (var hole in parsed.Feature.CounterboreHoles ?? [])
-            CheckCavity(hole.StableId, hole.Name, hole.CenterX, hole.CenterY, hole.From, hole.To,
+            cavities.Add(new(hole.StableId, hole.Name, hole.CenterX, hole.CenterY, hole.From, hole.To,
                 z => z > hole.To - hole.CounterboreDepth + Tol ? hole.CounterboreDiameter / 2d : hole.Diameter / 2d,
-                "ComposeCounterboreFootprintLeavesProfileMaterial");
+                "ComposeCounterboreFootprintLeavesProfileMaterial"));
+        CheckCavities(parsed, cavities, d);
         if (d.Count != 0) { diagnostics = d.Distinct().ToArray(); return null; }
-
-        void CheckCavity(string stableId, string name, double x, double y, double from, double to, Func<double, double> radiusAt, string code)
-        {
-            foreach (var pair in parsed.Feature.CriticalLevels.Zip(parsed.Feature.CriticalLevels.Skip(1)).Where(p => p.First >= from - Tol && p.Second <= to + Tol))
-            {
-                var active = parsed.Feature.Operations
-                    .Where(o => o.From <= pair.First && pair.Second <= o.To && o.SemanticFeatureId != stableId).ToArray();
-                var host = ProfileArrangementBuilder.Compose(parsed.Feature.Frame, active, parsed.Profiles, $"cavity-host:{stableId}:{pair.First:R}..{pair.Second:R}");
-                d.AddRange(host.Arrangement.Diagnostics);
-                var radius = radiusAt(pair.Second);
-                if (!host.MaterialRegions.Any(region => PrismaticSectionStackHoleTraversal.CheckDisk(region, (x, y), radius, pair.First, pair.Second).Classification == SectionStackFootprintClassification.InsideMaterial))
-                    d.Add($"{code}:{name}:interval={pair.First:R}..{pair.Second:R}:radius={radius:R}:require=complete-contiguous-material");
-            }
-        }
         var profiles = parsed.Feature.Operations.Select(operation => operation.ProfileReference).Distinct()
             .ToDictionary(reference => reference, reference => parsed.Profiles[reference], StringComparer.Ordinal);
         var scale = SectionArrangementWorkspace.ChooseScale(profiles.Values);
@@ -251,8 +288,15 @@ public static class PrismaticSectionStackEmitter
         var roofSurfaces = new Dictionary<FaceId, SurfaceGeometry>();
         var capLoopRoles = new List<FaceBoundaryRoleBinding>();
         var countersinks = stack.Feature.CountersinkHoles ?? [];
-        PrismaticCountersinkHoleFeature? CountersinkFor(string source) => countersinks.SingleOrDefault(h =>
-            SourceId(source).StartsWith($"profile:{h.ShaftProfileReference}.Outer.", StringComparison.Ordinal));
+        var countersinkPrefixes = countersinks.Select(h => (Hole: h, Prefix: $"profile:{h.ShaftProfileReference}.Outer.")).ToArray();
+        var countersinkBySource = new Dictionary<string, PrismaticCountersinkHoleFeature?>(StringComparer.Ordinal);
+        PrismaticCountersinkHoleFeature? CountersinkFor(string source)
+        {
+            if (countersinkPrefixes.Length == 0) return null;
+            if (countersinkBySource.TryGetValue(source, out var known)) return known;
+            var id = SourceId(source);
+            return countersinkBySource[source] = countersinkPrefixes.Where(h => id.StartsWith(h.Prefix, StringComparison.Ordinal)).Select(h => h.Hole).SingleOrDefault();
+        }
         LineArcProfileCurve2D AtStation(LineArcProfileCurve2D curve, double z, string source) =>
             curve is LineArcCircularArc2D arc && CountersinkFor(source) is { } hole ? arc with { Radius = hole.RadiusAt(z) } : curve;
         SurfaceGeometry WallSurface(LineArcProfileCurve2D curve, double from, double to, bool isHole, string source) =>
@@ -502,18 +546,27 @@ public static class PrismaticSectionStackEmitter
                 .Select(loop => (LoopId?)loop.Loop).SingleOrDefault();
         }
         var descendants = new List<SemanticTopologyDescendant>();
+        // The plan's own descendants by face and by edge, indexed as they are added.
+        var planPrefix = $"plan:{stack.Feature.Name}:";
+        var planByFace = new Dictionary<FaceId, List<int>>();
+        var planByEdge = new Dictionary<EdgeId, List<int>>();
+        var indexed = 0;
         void AddFeatureDescendant(SemanticTopologyDescendant descendant)
         {
             // Keep the exact profile/construction evidence as an alias. A pocket,
             // hole or slot is the primary authored owner of its materialized wall.
             // Distinct feature owners still conflict; never choose one by list order.
-            for (var index = 0; index < descendants.Count; index++)
+            for (; indexed < descendants.Count; indexed++)
             {
-                var origin = descendants[index];
-                if (origin.StableId.StartsWith($"plan:{stack.Feature.Name}:", StringComparison.Ordinal)
-                    && (descendant.Face is { } face && origin.Face == face || descendant.Edge is { } edge && origin.Edge == edge))
-                    descendants[index] = origin with { IsTopologyAlias = true };
+                var origin = descendants[indexed];
+                if (!origin.StableId.StartsWith(planPrefix, StringComparison.Ordinal)) continue;
+                if (origin.Face is { } originFace) { if (!planByFace.TryGetValue(originFace, out var list)) planByFace[originFace] = list = []; list.Add(indexed); }
+                if (origin.Edge is { } originEdge) { if (!planByEdge.TryGetValue(originEdge, out var list)) planByEdge[originEdge] = list = []; list.Add(indexed); }
             }
+            if (descendant.Face is { } face && planByFace.TryGetValue(face, out var byFace))
+                foreach (var index in byFace) descendants[index] = descendants[index] with { IsTopologyAlias = true };
+            if (descendant.Edge is { } edge && planByEdge.TryGetValue(edge, out var byEdge))
+                foreach (var index in byEdge) descendants[index] = descendants[index] with { IsTopologyAlias = true };
             descendants.Add(descendant);
         }
         var sidesBySource = sideFaces.ToLookup(side => side.Source, StringComparer.Ordinal);

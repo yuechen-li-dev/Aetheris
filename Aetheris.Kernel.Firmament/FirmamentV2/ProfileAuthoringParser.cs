@@ -80,6 +80,8 @@ public static class ProfileAuthoringParser
     public static ResolvedProfile2D? ResolveNamedProfile(string source, string profileName, out IReadOnlyList<string> reportedDiagnostics)
         => ResolveNamedProfileCore(source, profileName, new(StringComparer.Ordinal), out reportedDiagnostics, new FirmamentCompileTimeValues(source));
 
+    private sealed record PreparedProfileSource(string Source, string[] Diagnostics);
+
     internal static ResolvedProfile2D? ResolveNamedProfileCore(string source, string profileName, HashSet<string> visiting, out IReadOnlyList<string> reportedDiagnostics,
         FirmamentCompileTimeValues? scalars=null)
     {
@@ -91,9 +93,16 @@ public static class ProfileAuthoringParser
         foreach (var authored in SourceDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
             .Where(d => d.Type.Name.Text == "Profile" && d.Name?.Text == profileName))
             ValidateProfileBody(authored, diagnostics);
-        source = ExpandBuiltInPolygons(source, diagnostics,scalars);
-        var expansion = FirmamentV2TemplateExpansion.Expand(source, diagnostics,scalars);
-        if (expansion is not null) source = expansion.Source;
+        // Polygon and Template expansion read the whole source and not the profile asked for: once per compilation.
+        var prepared = FirmamentSourceSpelling.Memoize("profile-source", source, scalars, () =>
+        {
+            var expansionDiagnostics = new List<string>();
+            var expanded = ExpandBuiltInPolygons(source, expansionDiagnostics, scalars);
+            var expansion = FirmamentV2TemplateExpansion.Expand(expanded, expansionDiagnostics, scalars);
+            return new PreparedProfileSource(expansion?.Source ?? expanded, expansionDiagnostics.ToArray());
+        });
+        diagnostics.AddRange(prepared.Diagnostics);
+        source = prepared.Source;
         if (ProfileBoundaryAuthoring.TryResolve(source, profileName, visiting, diagnostics, out var derived,scalars)
             || ConceptProfileDerivation.TryResolve(source, profileName, visiting, diagnostics, out derived,scalars))
         {

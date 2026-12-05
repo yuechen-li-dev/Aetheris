@@ -190,6 +190,10 @@ export class ModelSession {
   edgeFinishAdmission(finishKind: EdgeFinishKind, options?: OperationOptions): Promise<EdgeFinishAdmission>;
   /** The sizes the finish on one admitted edge builds at. */
   edgeFinishRange(finishKind: EdgeFinishKind, edgeTopologyId: string, options?: OperationOptions): Promise<EdgeFinishRange>;
+  /** Whether a finish on a named Selection's edges (`leftBore.Entry`) in one body builds: a trial build of the finish. */
+  selectionFinishAdmission(finishKind: EdgeFinishKind, body: string, target: string, options?: OperationOptions): Promise<SelectionFinishAdmission>;
+  /** The sizes an admitted Selection finish builds at. */
+  selectionFinishRange(finishKind: EdgeFinishKind, body: string, target: string, options?: OperationOptions): Promise<SelectionFinishRange>;
   readonly id: string; readonly name: string; readonly revision: number; readonly source: string; readonly sourceName: string;
   readonly tree: ModelTree; readonly properties: readonly EditableProperty[]; readonly mesh: DisplayMesh; readonly diagnostics: readonly Diagnostic[]; readonly changes: ChangeSet;
   readonly timings?: { readonly compileMilliseconds: number; readonly meshMilliseconds?: number; readonly totalBeforeSnapshotMilliseconds?: number; readonly profile?: { readonly phases: readonly { readonly name: string; readonly inclusiveMilliseconds: number; readonly exclusiveMilliseconds: number; readonly allocatedBytes: number }[]; readonly counts: Readonly<Record<string, number>>; readonly gc0: number; readonly gc1: number; readonly gc2: number } };
@@ -225,6 +229,14 @@ export interface EdgeFinishCandidate {
   admitted: boolean; probeMm: number | null; code: string | null; reason: string | null;
 }
 export interface EdgeFinishAdmission { revision: number; kind: 'Fillet' | 'Chamfer'; edges: EdgeFinishCandidate[] }
+export interface SelectionFinishAdmission {
+  revision: number; kind: 'Fillet' | 'Chamfer'; body: string; target: string;
+  admitted: boolean; probeMm: number | null; code: string | null; reason: string | null;
+}
+export interface SelectionFinishRange {
+  revision: number; kind: 'Fillet' | 'Chamfer'; body: string; target: string;
+  minimumMm: number | null; maximumMm: number | null; maximumIsSearchLimit: boolean;
+}
 export interface EdgeFinishRange {
   revision: number; kind: 'Fillet' | 'Chamfer'; edgeId: string;
   minimumMm: number | null; maximumMm: number | null; maximumIsSearchLimit: boolean;

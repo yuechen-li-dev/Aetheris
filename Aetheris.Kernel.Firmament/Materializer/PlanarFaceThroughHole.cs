@@ -38,6 +38,9 @@ public static class PlanarFaceThroughHole
         if (selected.Face is not { } face || selected.FirmamentSelector is not { } selector) return null;
         if (selector.Contains(".Side(", StringComparison.Ordinal))
             return Support(body, face, selected.SupportOrigin);
+        // A Compose Base top carries the frame its holes are placed in.
+        if (selected.SupportOrigin is { } origin && selector.EndsWith(".Top)", StringComparison.Ordinal))
+            return Support(body, face, origin);
         if (selected.Role != SemanticTopologyRole.BoxFace || selector != "face(+Z)"
             || !body.TryGetFaceSurface(face, out var surface) || surface?.Plane is not { } plane) return null;
 

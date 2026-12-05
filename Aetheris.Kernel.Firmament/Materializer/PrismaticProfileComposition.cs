@@ -552,7 +552,7 @@ public static class PrismaticProfileCompositionParser
             // Other adapters still bind world supports and must fail closed.
             foreach (var dependent in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>()
                 .Where(d => d.Type.Name.Text is "Boss" or "Pocket" or "Hole" or "Slot" or "EdgeFinish")
-                .Where(d => !IsAdmittedOrientedHole(d, compose.Name.Text) && !ProfileLongitudinalEdgeFinish.IsLongitudinal(d)))
+                .Where(d => !IsAdmittedOrientedHole(d, compose.Name.Text, stock.Name) && !ProfileLongitudinalEdgeFinish.IsLongitudinal(d)))
                 diagnostics.Add($"compose-oriented-feature-not-admitted:{dependent.Type.Name.Text}:{dependent.Name?.Text}: Oriented Compose admits Base/Add/Remove, local +Z through shafts, and separated through shafts/counterbores/countersinks on qualified source Side faces; this feature needs another support adapter.");
         }
         if (stock is not null)
@@ -883,7 +883,7 @@ public static class PrismaticProfileCompositionParser
             var hasCenter = FirmamentSyntaxValues.Vector(centerExpression, "mm", out var center) && center.Length == 2 && centerKind;
             var diameter = ReadFeatureField(fields, composeBody, HoleDiameter, "Diameter"); var end = ReadFeatureField(fields, composeBody, HoleEnd, "End"); var role = ReadFeatureField(fields, composeBody, HoleRole, "Role");
             var counterboreDiameter = ReadFeatureField(fields, composeBody, HoleCounterboreDiameter, "CounterboreDiameter"); var counterboreDepth = ReadFeatureField(fields, composeBody, HoleCounterboreDepth, "CounterboreDepth"); var onExpression = fields.Take("On");
-            var onName = FirmamentV2Parser.MechanicalFaceAxis(onExpression, compose.Name.Text) ?? FirmamentSyntaxValues.Reference(onExpression);
+            var onName = HostFaceAxis(onExpression, compose.Name.Text, stock?.Name) ?? FirmamentSyntaxValues.Reference(onExpression);
             var sideSource = SideSource(onExpression, compose.Name.Text);
             var on = HoleOn.Match("On: " + onName);
             if (sideSource is null && onExpression is not null && (!on.Success || on.Groups["face"].Value != onName))
@@ -1172,13 +1172,19 @@ public static class PrismaticProfileCompositionParser
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
     }
 
-    private static bool IsAdmittedOrientedHole(DeclarationSyntax declaration, string bodyName)
+    /// <summary>The axis a host face names: the Compose's own faces (<c>Plate.Top</c>) or, since the Base is the
+    /// host's material, the Base's (<c>face(Stock.Top)</c>, the selector a pick on the cap reports).</summary>
+    private static string? HostFaceAxis(ExpressionSyntax? expression, string composeName, string? stockName)
+        => FirmamentV2Parser.MechanicalFaceAxis(expression, composeName)
+            ?? (stockName is null ? null : FirmamentV2Parser.MechanicalFaceAxis(expression, stockName));
+
+    private static bool IsAdmittedOrientedHole(DeclarationSyntax declaration, string bodyName, string stockName)
     {
         if (declaration.Type.Name.Text != "Hole" || declaration.Body is null) return false;
         var variant = FirmamentSyntaxValues.Reference(declaration.Type.Arguments.FirstOrDefault()?.Value);
         var fields = declaration.Body.Statements.OfType<FieldSyntax>().ToArray();
         return !fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "From"))
-            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On") && (string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase) && FirmamentV2Parser.MechanicalFaceAxis(f.Value, bodyName) == "+Z"
+            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On") && (string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase) && HostFaceAxis(f.Value, bodyName, stockName) == "+Z"
                 || SideSource(f.Value, bodyName) is not null && new[] { "Shaft", "Counterbore", "Countersink" }.Contains(variant, StringComparer.OrdinalIgnoreCase)))
             && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && FirmamentSyntaxValues.Reference(f.Value) == "ThroughAll");
     }

@@ -366,6 +366,16 @@ public static partial class FirmamentBuildAndExport
             var owner = target[5..target.IndexOf('.')];
             Claim(new FaceId(faces[0]), target, sources.GetValueOrDefault(owner, $"compose:{feature.Name}:{owner}"), SemanticTopologyRole.Unknown);
         }
+        // The Base's top is where an upright Compose hole enters (`On: face(Stock.Top)` binds to +Z), and a hole's center
+        // is world XY there: the cap carries that frame so a pick on it can place one.
+        if (feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray() is [var stock]
+            && (!feature.Placement.TryResolveConstructionPlane(out var frame, out _) || frame is null
+                || (frame.Origin - Aetheris.Kernel.Core.Math.Point3D.Origin).Length < 1e-12 && frame.AxisX.ToVector().X > 1d - 1e-12 && frame.AxisZ.ToVector().Z > 1d - 1e-12))
+        {
+            var top = list.FindIndex(d => d.Face is { } f && !d.IsTopologyAlias && d.FirmamentSelector == $"face({stock.Name}.Top)"
+                && PlaneOf(f) is { } p && p.Normal.ToVector().Dot(build) > 1d - 1e-12);
+            if (top >= 0) list[top] = list[top] with { SupportOrigin = [0d, 0d, PlaneOf(list[top].Face!.Value)!.Value.Origin.Z] };
+        }
         // A hollow body's cavity follows the exterior at constant wall: each cavity floor or ceiling is the inside of the
         // nearest exterior cap facing the other way, and takes its name with "Inside" added (face(stock.TopInside)).
         var cavityWalls = list.Where(d => d.Face.HasValue && d.SourceStableId.StartsWith("hollow:", StringComparison.Ordinal)).Select(d => d.Face!.Value.Value).ToHashSet();

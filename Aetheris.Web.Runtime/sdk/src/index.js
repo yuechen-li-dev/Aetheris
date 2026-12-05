@@ -215,6 +215,26 @@ export class ModelSession {
       return reply;
     });
   }
+  /** Whether a finish on a named Selection's edges (`leftBore.Entry`) in one body builds, by a trial build. */
+  async selectionFinishAdmission(finishKind, body, target, options = {}) {
+    return this.serial(async () => {
+      throwIfAborted(options.signal);
+      const reply = await this.transport.request({ operation: 'selectionFinishAdmission', sessionId: this.id, buildRevision: this.revision, finishKind, body, target });
+      throwIfAborted(options.signal);
+      if (reply.revision !== this.revision) throw new AetherisError('edge-finish-stale-revision', 'The finish check belongs to a different build revision.');
+      return reply;
+    });
+  }
+  /** The sizes an admitted Selection finish builds at. */
+  async selectionFinishRange(finishKind, body, target, options = {}) {
+    return this.serial(async () => {
+      throwIfAborted(options.signal);
+      const reply = await this.transport.request({ operation: 'selectionFinishRange', sessionId: this.id, buildRevision: this.revision, finishKind, body, target });
+      throwIfAborted(options.signal);
+      if (reply.revision !== this.revision) throw new AetherisError('edge-finish-stale-revision', 'The finish range belongs to a different build revision.');
+      return reply;
+    });
+  }
   async describeConstruct(semanticId, options = {}) {
     throwIfAborted(options.signal);
     return this.transport.request({ operation: 'describeConstruct', sessionId: this.id, constructSemanticId: semanticId });

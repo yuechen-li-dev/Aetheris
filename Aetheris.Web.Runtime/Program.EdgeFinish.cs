@@ -13,6 +13,7 @@ public static partial class Program
         private FinishContext? _finishContext;
         private FinishContext? _pendingFinishContext;
         private readonly Dictionary<(int Revision, string Kind), IReadOnlyList<SingleEdgeFinishAdmission>> _admissions = [];
+        private readonly Dictionary<(int Revision, string Kind, string Body, string Target), SelectionFinishAdmission> _selectionAdmissions = [];
 
         /// <summary>
         /// Every edge the current build offers a single-edge finish on, each admitted or refused by a trial
@@ -57,6 +58,48 @@ public static partial class Program
                 revision = Revision, kind, edgeId = $"edge:{edgeId}",
                 minimumMm = range?.MinimumMm, maximumMm = range?.MaximumMm, maximumIsSearchLimit = range?.MaximumIsSearchLimit ?? false
             };
+        }
+
+        /// <summary>
+        /// Whether a finish on a named Selection's edges (<c>leftBore.Entry</c>) in one body builds: a trial build of
+        /// that finish (<see cref="SelectionFinishTrial"/>). Cached per revision, kind, body and target.
+        /// </summary>
+        public object SelectionFinishAdmission(WebRequest request)
+        {
+            var (_, kind, body, target, admission) = SelectionAdmission(request);
+            return new
+            {
+                revision = Revision, kind, body, target, admitted = admission.Admitted, probeMm = admission.AdmittedSize,
+                code = admission.Code, reason = admission.Reason
+            };
+        }
+
+        /// <summary>The sizes an admitted Selection finish builds at.</summary>
+        public object SelectionFinishRange(WebRequest request)
+        {
+            var (context, kind, body, target, admission) = SelectionAdmission(request);
+            if (!admission.Admitted) throw new WebRuntimeException("selection-finish-not-admitted", admission.Reason ?? "This finish does not build.");
+            var range = SelectionFinishTrial.Range(context.Source, context.Directory, context.Resources, body, target, kind, admission.AdmittedSize!.Value);
+            return new
+            {
+                revision = Revision, kind, body, target,
+                minimumMm = range?.MinimumMm, maximumMm = range?.MaximumMm, maximumIsSearchLimit = range?.MaximumIsSearchLimit ?? false
+            };
+        }
+
+        private (FinishContext Context, string Kind, string Body, string Target, SelectionFinishAdmission Admission) SelectionAdmission(WebRequest request)
+        {
+            var (context, kind) = FinishRequest(request);
+            if (string.IsNullOrWhiteSpace(request.Body) || string.IsNullOrWhiteSpace(request.Target))
+                throw new WebRuntimeException("selection-finish-request-invalid", "A body and a Selection target such as leftBore.Entry are required.");
+            var key = (Revision, kind, request.Body, request.Target);
+            if (!_selectionAdmissions.TryGetValue(key, out var admission))
+            {
+                admission = SelectionFinishTrial.Admit(context.Source, context.Directory, context.Resources, request.Body, request.Target, kind);
+                foreach (var stale in _selectionAdmissions.Keys.Where(k => k.Revision != Revision).ToArray()) _selectionAdmissions.Remove(stale);
+                _selectionAdmissions[key] = admission;
+            }
+            return (context, kind, request.Body, request.Target, admission);
         }
 
         private (FinishContext Context, string Kind) FinishRequest(WebRequest request)

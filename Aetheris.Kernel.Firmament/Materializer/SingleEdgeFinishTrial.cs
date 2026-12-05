@@ -114,21 +114,24 @@ public static partial class SingleEdgeFinishTrial
     /// </summary>
     public static SingleEdgeFinishRange? Range(string source, string? sourceDirectory, IReadOnlyDictionary<string, string>? resources,
         SingleEdgeFinishSelection selection, string kind, double admittedMm, double resolutionMm = 0.01)
+        => Search(size => Try(source, sourceDirectory, resources, selection, kind, size) is null, admittedMm, resolutionMm);
+
+    /// <summary>The range search over any trial build.</summary>
+    internal static SingleEdgeFinishRange? Search(Func<double, bool> builds, double admittedMm, double resolutionMm)
     {
-        bool Builds(double size) => Try(source, sourceDirectory, resources, selection, kind, size) is null;
-        if (!Builds(admittedMm)) return null;
+        if (!builds(admittedMm)) return null;
         var low = admittedMm; var high = admittedMm;
         double? fail = null;
         while (high < SearchLimitMm)
         {
             var next = Math.Min(high * 2, SearchLimitMm);
-            if (!Builds(next)) { fail = next; break; }
+            if (!builds(next)) { fail = next; break; }
             high = next;
         }
         if (fail is { } bad)
-            while (bad - high > resolutionMm) { var mid = (high + bad) / 2; if (Builds(mid)) high = mid; else bad = mid; }
+            while (bad - high > resolutionMm) { var mid = (high + bad) / 2; if (builds(mid)) high = mid; else bad = mid; }
         var floor = 0d;
-        while (low - floor > resolutionMm) { var mid = (low + floor) / 2; if (Builds(mid)) low = mid; else floor = mid; }
+        while (low - floor > resolutionMm) { var mid = (low + floor) / 2; if (builds(mid)) low = mid; else floor = mid; }
         // Shown to people: round inward to the resolution, so both ends still build.
         var minimum = Math.Ceiling(low / resolutionMm - 1e-9) * resolutionMm;
         var maximum = Math.Floor(high / resolutionMm + 1e-9) * resolutionMm;

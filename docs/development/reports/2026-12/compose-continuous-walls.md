@@ -110,12 +110,19 @@ tolerance (`a with { d: 8mm tol 0.2mm }`), because the Compose build does not ca
 authored document, so a hole made by a Feature call is attributed to that call. Compose also refuses top drills
 closer than 0.01 mm, as the box-hole route did.
 
-Coverage: 91 of the 136 box-hole documents in the corpus now build as Compose. The other 42 keep the box-hole
+A Box the binder resolves is the third case: its size comes from Concept `Bounds:`, or its holes from a Pattern over
+Concept points. Its bound document rebuilds it: the Box and its Modify blocks are blanked in place and written out
+again, the Box as the Compose and each hole with its resolved center. A hole a Pattern made, `Mounts[2]`, is built
+as `Mounts__2` and still answers as `Mounts[2]`. This path takes only bound Modify blocks that hold holes alone (no
+finish, region or perforation, including one returned by a called Feature), top holes through or blind, and no
+breakouts. It skips Templates that expose or require anything.
+
+Coverage: 98 of the 136 box-hole documents in the corpus now build as Compose. The other 35 keep the box-hole
 route (and 3 are refused on both routes):
 
-- 19 with an `EdgeFinish` (boundary and top-edge chamfers and fillets, combined hole finishes);
-- 16 whose Box is `Bounds:` from a Concept, mostly with Concept-sourced Patterns;
-- a handful of others: side holes, inline-step recognition, entry chamfers, a lowercase-compatibility file and a
-  derived-record tolerance.
+- 22 with an `EdgeFinish` (boundary and top-edge chamfers and fillets, combined hole finishes, rounded holes);
+- 5 DFM-policy Templates that expose or require values;
+- a handful of others: side holes, inline-step recognition, entry chamfers, a lowercase-compatibility file, nested
+  template PMI and a derived-record tolerance.
 
 These are gate item 2.1.

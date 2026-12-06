@@ -1279,9 +1279,76 @@ public static partial class FirmamentV2Parser
         // Statics, Series, Mirrored and radial patterns, Functions and Feature calls expand to plain holes first; the
         // expanded text keeps the authored offsets where it can, and the Compose build expands it again unchanged.
         // A value the expansion keeps symbolic (a toleranced Static, `__firmamentValueN`) is not a number Compose reads.
-        return TryExpandCanonicalStaticAuthoring(source, out var expanded, out _) && expanded != source
+        if (TryExpandCanonicalStaticAuthoring(source, out var expanded, out _) && expanded != source
             && !expanded.Contains("__firmamentValue", StringComparison.Ordinal)
-            ? LowerBoxHolesToComposeAsWritten(expanded) : null;
+            && LowerBoxHolesToComposeAsWritten(expanded) is { } loweredExpansion) return loweredExpansion;
+        return LowerBoundBoxHolesToCompose(source);
+    }
+
+    /// <summary>Separator in the name of a hole a Pattern made: <c>Mounts[2]</c> is built as <c>Mounts__2</c>.</summary>
+    internal const string PatternItemSeparator = "__";
+
+    /// <summary>
+    /// A Box whose size or holes only the binder resolves (Bounds from a Concept, a Pattern over Concept points): the
+    /// Box and its Modify blocks are blanked in place and rebuilt from the bound document, the Box as the Compose and
+    /// every hole as written out with its resolved center. Only top holes, through or blind, are rebuilt.
+    /// </summary>
+    private static string? LowerBoundBoxHolesToCompose(string source)
+    {
+        var syntax = FirmamentSyntaxParser.Parse(source).Document;
+        // Not a Template that exposes or requires anything: those are bound per specialization against its declarations.
+        if (syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct" && d.Body is not null
+                && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]
+            || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Require)\b", RegexOptions.CultureInvariant)) return null;
+        var declarations = MechanicalDeclarations(model.Body!.Statements).ToArray();
+        if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Assembly")
+            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [{ Type.Name.Text: "Box", Name: not null } box]) return null;
+        var modify = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
+        if (modify.Length == 0 || modify.Any(m => m.Name?.Text != box.Name.Text
+                || m.Body?.Statements.Any(statement => statement is not (DeclarationSyntax { Type.Name.Text: "Hole" or "Pattern" or "Feature" }
+                    or ExpressionStatementSyntax { Value: CallSyntax })) != false))
+            return null;
+        // Only now the binder: the syntax says this is a Box with hole-only Modify blocks.
+        FirmamentV2ParseResult parsed;
+        try { parsed = Parse(source); } catch (Exception) { return null; }
+        if (!parsed.IsSuccess || parsed.Document is not { Solid.Box: { } boxRecord } document || boxRecord.Size.Count != 3 || box.Name.Text != document.Solid.Name) return null;
+        // The bound Modify blocks must hold holes only (a called Feature may return a finish or a region).
+        if ((document.ModifyBlocks ?? []).Any(b => b.TargetSolid != box.Name.Text || b.Regions.Count > 0 || b.EdgeFinishes is { Count: > 0 } || b.Perforations is { Count: > 0 })) return null;
+        string N(double value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "mm";
+        var holes = new StringBuilder();
+        foreach (var hole in (document.ModifyBlocks ?? []).SelectMany(b => b.SemanticHoles))
+        {
+            if (hole.EntryFace.Axis != "+Z" || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement) return null;
+            // An opening that reaches a side is a breakout: the box-hole route builds and explains it.
+            var opening = Math.Max(hole.ShaftDiameter, Math.Max(hole.CounterboreDiameter ?? 0d, hole.CountersinkDiameter ?? 0d)) / 2d;
+            if (Math.Abs(hole.Center.U) + opening >= boxRecord.Size[0] / 2d - 1e-9 || Math.Abs(hole.Center.V) + opening >= boxRecord.Size[1] / 2d - 1e-9) return null;
+            var end = hole.EndCondition switch
+            {
+                { Kind: FirmamentV2SemanticHoleEndKind.ThroughAll } => "ThroughAll",
+                { Kind: FirmamentV2SemanticHoleEndKind.Depth or FirmamentV2SemanticHoleEndKind.ShaftDepth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Shaft => $"Blind {N(depth)}",
+                _ => null,
+            };
+            if (end is null) return null;
+            var name = Regex.Replace(hole.Name, @"\[(\d+)\]$", PatternItemSeparator + "$1");
+            if (!Regex.IsMatch(name, @"^[A-Za-z_]\w*$")) return null;
+            holes.Append($"Hole<{hole.Variant}> {name} {{ on: +Z; center: Point2({N(hole.Center.U)}, {N(hole.Center.V)}); diameter: {N(hole.ShaftDiameter)}; end: {end}");
+            if (hole.CounterboreDiameter is { } cbd && hole.CounterboreDepth is { } cbh) holes.Append($"; counterboreDiameter: {N(cbd)}; counterboreDepth: {N(cbh)}");
+            if (hole.CountersinkDiameter is { } csd && hole.CountersinkAngleDegrees is { } csa)
+                holes.Append($"; countersinkDiameter: {N(csd)}; countersinkAngle: {csa.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}deg");
+            if (hole.Termination is { Kind: FirmamentV2SemanticHoleTerminationKind.FlatBottom }) holes.Append("; termination: Flat");
+            holes.Append(" }\n");
+        }
+        if (holes.Length == 0) return null;
+        var close = model.Span.Start + model.Span.Length - 1;
+        if (source[close] != '}') return null;
+        var text = new StringBuilder(source);
+        void Blank(DeclarationSyntax d) { for (var i = d.Span.Start; i < d.Span.Start + d.Span.Length; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' '; }
+        Blank(box); foreach (var m in modify) Blank(m);
+        var name0 = box.Name.Text; var outline = name0 + BoxOutlineSuffix;
+        text.Insert(close, $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{N(boxRecord.Size[0])}, {N(boxRecord.Size[1])}] }}\n"
+            + $"Compose {name0} {{ Base {name0} {{ profile: {outline}; from: 0mm; to: {N(boxRecord.Size[2])} }} }}\n"
+            + $"Modify {name0} {{\n{holes}}}\n");
+        return text.ToString();
     }
 
     private static string? LowerBoxHolesToComposeAsWritten(string source)

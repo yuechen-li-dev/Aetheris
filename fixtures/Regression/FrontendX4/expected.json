@@ -927,7 +927,7 @@
       "geometry": {
         "faces": 12,
         "edges": 30,
-        "vertices": 32,
+        "vertices": 20,
         "bbox": [
           [
             -30,
@@ -960,7 +960,7 @@
       "geometry": {
         "faces": 12,
         "edges": 30,
-        "vertices": 32,
+        "vertices": 20,
         "bbox": [
           [
             -30,

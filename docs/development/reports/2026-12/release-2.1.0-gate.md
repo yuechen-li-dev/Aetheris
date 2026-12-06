@@ -18,7 +18,7 @@ IR) goes, once nothing builds through it.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: on for 91 of 136 corpus documents (as written, or after canonical expansion), with Box face/edge names, hole identity, receipts and the 0.01 mm opening rule. Left: 19 EdgeFinish documents, 16 Concept `Bounds:` Boxes / Concept patterns, a few side-hole, entry-chamfer and derived-tolerance documents (`compose-continuous-walls.md`) | open |
+| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: on for 98 of 136 corpus documents (as written, after canonical expansion, or rebuilt from the bound document for Concept `Bounds:` and Concept patterns), with Box face/edge names, hole identity, receipts and the 0.01 mm opening rule. Left: 22 EdgeFinish documents, 5 DFM-policy Templates, a few side-hole, entry-chamfer and derived-tolerance documents (`compose-continuous-walls.md`) | open |
 | 2.2 | One seamed face per Compose hole wall; volume checks budget segments per quarter turn | done |
 | 2.3 | Walls continuous across slabs are one face, planar and curved (`compose-continuous-walls.md`) | done |
 | 2.4 | Flat-floored blind holes on the top (`termination: Flat`) | done |

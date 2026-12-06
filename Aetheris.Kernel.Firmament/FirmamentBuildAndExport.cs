@@ -325,7 +325,8 @@ public static partial class FirmamentBuildAndExport
         var boxAuthored = sourceText;
         var loweredBox = FirmamentV2Parser.LowerBoxHolesToCompose(sourceText);
         // The authored document is still what is validated: a Box document its own binder refuses keeps that refusal.
-        if (loweredBox is not null && !FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, null, resources).IsSuccess) loweredBox = null;
+        var boxDocument = loweredBox is null ? null : FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, null, resources);
+        if (boxDocument is { IsSuccess: false }) loweredBox = null;
         if (loweredBox is not null) sourceText = loweredBox;
         // A junction fillet shares the underlying Compose admission between
         // materialization, finish selection, assertions and authored reports.
@@ -354,6 +355,9 @@ public static partial class FirmamentBuildAndExport
                 RuntimeCorrespondence = built.Value.RuntimeCorrespondence is { } boxCorrespondence && built.Value.RuntimeBody is { } boxBody
                     ? AnnotateLoweredBoxHoles(boxCorrespondence, boxBody, boxAuthored) : built.Value.RuntimeCorrespondence,
                 MaterializedFeatures = built.Value.MaterializedFeatures?.Where(r => !(r.Kind == "Base" && r.Name == r.Host)).ToArray(),
+                // The authored document's Concepts and pattern expansions, which a rebuilt Box no longer shows.
+                ConceptIr = boxDocument?.Document?.ConceptIr ?? built.Value.ConceptIr,
+                Features = built.Value.Features?.Select(report => WithResolvedCenter(report, boxDocument?.Document)).ToArray(),
             }, built.Diagnostics);
         if (openGroove is not null && openGroove.Receipts.Except(built.Value.MaterializedFeatures).FirstOrDefault() is { } missing)
             return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic($"firmament-open-groove-invalid: the target Compose did not materialize {missing.Kind} '{missing.Name}'.")]);
@@ -2050,6 +2054,22 @@ public static partial class FirmamentBuildAndExport
 
     /// <summary>A Box built as a Compose answers for its holes the way the Box route did: each hole's faces belong to
     /// <c>Box.H</c>, whose source span (and the Box's) the correspondence carries.</summary>
+    /// <summary>A hole placed on a Concept point reports that point (and its member and ordinal), as the Box route did.</summary>
+    private static FirmamentHoleFeatureReport WithResolvedCenter(FirmamentHoleFeatureReport report, FirmamentV2Document? document)
+    {
+        var name = System.Text.RegularExpressions.Regex.Replace(report.Name, FirmamentV2Parser.PatternItemSeparator + @"(\d+)$", "[$1]");
+        if (document?.ModifyBlocks?.SelectMany(b => b.SemanticHoles).FirstOrDefault(h => h.Name == name)?.ResolvedCenter is not { } p) return report;
+        return report with
+        {
+            ResolvedPoint3 = [p.X, p.Y, p.Z],
+            CenterSource = p.Ordinal is { } ordinal ? $"{p.SourceMember}[{ordinal}]" : p.SourceMember,
+            CenterStableId = p.StableId,
+            PointOrdinal = p.Ordinal,
+            PlacementFace = p.PlacementFace,
+            SourceSpan = $"{p.SourceSpan.Start}:{p.SourceSpan.Length}",
+        };
+    }
+
     /// <summary>Provenance mark on a Box built as a Compose.</summary>
     public const string BoxAsComposeProvenance = "BoxAsCompose";
 
@@ -2067,8 +2087,10 @@ public static partial class FirmamentBuildAndExport
         var annotated = correspondence with
         {
             SourceSpans = spans,
-            Descendants = correspondence.Descendants.Select(d => d.SourceStableId.StartsWith("hole:", StringComparison.Ordinal) && spans.ContainsKey(d.SourceStableId[5..])
-                ? d with { ParentStableId = d.SourceStableId[5..] } : d).ToArray(),
+            // A hole a Pattern made is built as `Mounts__2` and answers as `Mounts[2]`.
+            Descendants = correspondence.Descendants.Select(d => d.SourceStableId.StartsWith("hole:", StringComparison.Ordinal)
+                && System.Text.RegularExpressions.Regex.Replace(d.SourceStableId[5..], FirmamentV2Parser.PatternItemSeparator + @"(\d+)$", "[$1]") is var key && spans.ContainsKey(key)
+                ? d with { ParentStableId = key } : d).ToArray(),
             ProvenanceChain = [.. correspondence.ProvenanceChain, BoxAsComposeProvenance],
         };
         // The Box's twelve edges between its named faces, as the Box route exposed them for single-edge finishes.

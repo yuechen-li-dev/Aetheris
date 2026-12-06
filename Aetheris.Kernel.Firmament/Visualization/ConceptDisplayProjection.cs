@@ -1,4 +1,6 @@
 using Aetheris.Kernel.Firmament.FirmamentV2;
+using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Semantics;
 
 namespace Aetheris.Kernel.Firmament.Visualization;
@@ -10,7 +12,94 @@ public sealed record ConceptDisplayWire(string Id, string Owner, string Kind, do
 public static class ConceptDisplayProjection
 {
     public static IReadOnlyList<ConceptDisplayWire> Project(FirmamentStepExportResult export) =>
-        Project(export.ConceptDisplayValues);
+        [.. Project(export.ConceptDisplayValues), .. export.ConceptDisplaySource is { } source ? ProjectConstruction(source) : []];
+
+    /// <summary>
+    /// The 2D construction guides a model draws with (Rect2, Line2, Arc2, Circle2, Point2, Paths…), placed on their
+    /// layout's plane: a <c>Concept Struct</c>'s <c>on XZ</c> or <c>on YZ</c>, else XY. These are the bound guides the
+    /// Profiles trace, from the same owner IntelliDraft reads. Display only: a source it can't bind shows none.
+    /// </summary>
+    public static IReadOnlyList<ConceptDisplayWire> ProjectConstruction(string source)
+    {
+        try
+        {
+            var binding = new FirmamentDomainBinding(source, "concepts.firmament", "Model", new HashSet<string>());
+            var (points, guides, _) = binding.InspectConstruction();
+            if (guides.Count == 0 && points.Count == 0) return [];
+            // Which layout declares each guide, and that layout's plane.
+            var owners = new Dictionary<string, string>(StringComparer.Ordinal);
+            var frames = new Dictionary<string, ConstructionPlane>(StringComparer.Ordinal);
+            var declarations = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(binding.Source).Document).ToArray();
+            // A Profile's own outline is material, not construction.
+            var profiles = declarations.Where(d => d.Type.Name.Text == "Profile" && d.Name is not null).Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
+            // (`Profile p = Rect2 {…}` binds as the generated guide `p__Boundary`.)
+            bool OfProfile(string key) { var head = key.Split('.')[0]; var cut = head.IndexOf("__", StringComparison.Ordinal); return profiles.Contains(cut > 0 ? head[..cut] : head); }
+            guides = guides.Where(g => !OfProfile(g.Key)).ToDictionary(g => g.Key, g => g.Value, StringComparer.Ordinal);
+            points = points.Where(p => !OfProfile(p.Key)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+            foreach (var layout in declarations
+                         .Where(d => d.Type.Name.Text == "Struct" && d.Name is not null && d.Modifiers.Any(m => m.Name.Text == "Concept")))
+            {
+                var guidesHere = (layout.Body?.Statements.OfType<DeclarationSyntax>() ?? []).Where(d => d.Name is not null).Select(d => d.Name!.Text).ToArray();
+                if (guidesHere.Length == 0) continue;
+                if (ProfileAuthoringParser.ResolveNamedConstructionPlane(binding.Source, layout.Name!.Text, []) is not { } frame) continue;
+                frames[layout.Name.Text] = frame;
+                foreach (var guide in guidesHere) owners.TryAdd(guide, layout.Name.Text);
+            }
+            var wires = new List<ConceptDisplayWire>();
+            (string Owner, ConstructionPlane Frame) Place(string key)
+            {
+                var head = key.Split('.')[0];
+                return owners.TryGetValue(head, out var owner) ? (owner + "." + key, frames[owner]) : (key, ConstructionPlane.WorldXY);
+            }
+            double[] World(ConstructionPlane frame, (double X, double Y) p) { var w = frame.ToWorld(p); return [w.X, w.Y, w.Z]; }
+            foreach (var (key, curve) in guides.OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var (owner, frame) = Place(key);
+                var samples = Sample(curve);
+                if (samples.Count >= 2) Line(owner, owner, "Guide", samples.Select(p => World(frame, p)).ToArray(), "Construction guide", wires);
+            }
+            // Named points (a Point2), not the corners and midpoints a guide implies.
+            foreach (var (key, point) in points.Where(p => !p.Key.Contains('.')).OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                var (owner, frame) = Place(key);
+                var u = frame.AxisX.ToVector(); var v = frame.AxisY.ToVector(); var c = World(frame, point);
+                Line(owner + ":u", owner, "Point", [[c[0] - u.X, c[1] - u.Y, c[2] - u.Z], [c[0] + u.X, c[1] + u.Y, c[2] + u.Z]], "Construction point", wires);
+                Line(owner + ":v", owner, "Point", [[c[0] - v.X, c[1] - v.Y, c[2] - v.Z], [c[0] + v.X, c[1] + v.Y, c[2] + v.Z]], "Construction point", wires);
+            }
+            return wires;
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException or NotSupportedException or KeyNotFoundException or FormatException)
+        {
+            return [];
+        }
+    }
+
+    private static IReadOnlyList<(double X, double Y)> Sample(LineArcProfileCurve2D curve)
+    {
+        (double X, double Y) Polar((double X, double Y) c, double r, double a) => (c.X + r * Math.Cos(a), c.Y + r * Math.Sin(a));
+        static int Steps(double sweep) => Math.Max(4, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 24)));
+        switch (curve)
+        {
+            case LineArcLineSegment2D line: return [line.Start, line.End];
+            case LineArcCircularArc2D arc:
+                { var n = Steps(arc.SweepAngleRadians); return Enumerable.Range(0, n + 1).Select(i => Polar(arc.Center, arc.Radius, arc.StartAngleRadians + arc.SweepAngleRadians * i / n)).ToArray(); }
+            case LineArcFullCircle2D circle:
+                { var n = Steps(2 * Math.PI); return Enumerable.Range(0, n + 1).Select(i => Polar(circle.Center, circle.Radius, 2 * Math.PI * i / n)).ToArray(); }
+            case LineArcFullEllipse2D e:
+                {
+                    var n = Steps(2 * Math.PI); var (cos, sin) = (Math.Cos(e.RotationRadians), Math.Sin(e.RotationRadians));
+                    return Enumerable.Range(0, n + 1).Select(i => 2 * Math.PI * i / n).Select(t => (X: e.MajorRadius * Math.Cos(t), Y: e.MinorRadius * Math.Sin(t)))
+                        .Select(p => (e.Center.X + p.X * cos - p.Y * sin, e.Center.Y + p.X * sin + p.Y * cos)).ToArray();
+                }
+            case LineArcCubicBezier2D b:
+                return Enumerable.Range(0, 17).Select(i => i / 16d).Select(t =>
+                {
+                    double m = 1 - t, a = m * m * m, b1 = 3 * m * m * t, c = 3 * m * t * t, d = t * t * t;
+                    return (a * b.Start.X + b1 * b.Control1.X + c * b.Control2.X + d * b.End.X, a * b.Start.Y + b1 * b.Control1.Y + c * b.Control2.Y + d * b.End.Y);
+                }).ToArray();
+            default: return [];
+        }
+    }
 
     public static IReadOnlyList<ConceptDisplayWire> Project(ConceptIrDocument? document)
         => Project(document?.Structs ?? []);

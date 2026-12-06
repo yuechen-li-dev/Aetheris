@@ -209,7 +209,8 @@ public static partial class FirmamentBuildAndExport
             DocumentName = parsed.Document.ModelName,
             RuntimeAdmissionDocument = export.RuntimeAdmissionDocument ?? parsed.Document,
             ConceptDisplayValues = parsed.Document.ConceptIr?.Structs
-                ?? ConceptIrResolver.RetainSpatialStructs(parsed.DiagnosticSource ?? parsed.BoundSource ?? source) };
+                ?? ConceptIrResolver.RetainSpatialStructs(parsed.DiagnosticSource ?? parsed.BoundSource ?? source),
+            ConceptDisplaySource = source };
 
         var edgeFinishes = (parsed.Document.ModifyBlocks ?? [])
             .SelectMany(modification => (modification.EdgeFinishes ?? []).Select(finish => new FirmamentEngineeringFeatureReport(

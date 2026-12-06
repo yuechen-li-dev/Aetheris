@@ -58,6 +58,8 @@ public sealed record FirmamentStepExportResult(
     [JsonIgnore] public string? RuntimeBodySourceName { get; init; }
     [JsonIgnore] internal Aetheris.Kernel.Firmament.FirmamentV2.FirmamentV2Document? RuntimeAdmissionDocument { get; init; }
     [JsonIgnore] internal IReadOnlyList<Aetheris.Kernel.Firmament.FirmamentV2.ConceptIrStructInstance> ConceptDisplayValues { get; init; } = [];
+    // The authored source, for the 2D construction guides (Concept Struct layouts) shown with the Concepts.
+    [JsonIgnore] internal string? ConceptDisplaySource { get; init; }
     public FirmamentCirRetention? Cir { get; init; }
     public FirmamentMakerMarkReport? MakerMark { get; init; }
     public ProfileEdgeFinishEvidence? EdgeFinishPlanning { get; init; }

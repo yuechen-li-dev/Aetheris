@@ -20,9 +20,26 @@ public static partial class FirmamentDrawingCompiler
     /// The browser has no source file to reopen; STEP bytes remain the geometry authority.</summary>
     public static DrawingCompileResult GenerateFromStep(string step, string name, string sourceDocument,
         IReadOnlyList<string> expectedPmi, string outputDirectory)
+        => GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, new());
+
+    public static DrawingCompileResult GenerateFromStep(string step, string name, string sourceDocument,
+        IReadOnlyList<string> expectedPmi, string outputDirectory, DrawingGenerationOptions options)
     {
-        try { return GeneratePart(sourceDocument, step, name, "AP242", step, expectedPmi, outputDirectory, null, new()); }
+        try { return GeneratePart(sourceDocument, step, name, "AP242", step, expectedPmi, outputDirectory, null, options); }
         catch (InvalidOperationException e) when (e.Message.StartsWith("drawing-", StringComparison.Ordinal)) { return Failure(e.Message); }
+    }
+
+    /// <summary>A part's drawing for a download: dimensioned when its geometry is a family the planner completes, else
+    /// the reference-only engineering views, marked REFERENCE ONLY and stating that the definition is incomplete.</summary>
+    public static DrawingCompileResult GenerateFromStepOrReference(string step, string name, string sourceDocument,
+        IReadOnlyList<string> expectedPmi, string outputDirectory)
+    {
+        var defined = GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory);
+        // Only where the planner can't define the part (its geometry or PMI is outside the families it completes); a
+        // layout or requirement conflict is a real failure, not a reason to fall back.
+        string[] undefined = ["drawing-definition-incomplete", "drawing-definition-pmi-unsupported", "drawing-pmi-family-unsupported"];
+        if (defined.IsSuccess || !defined.Diagnostics.Any(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))) return defined;
+        return GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, new(ReferenceOnly: true));
     }
 
     public static IReadOnlyList<string> AuthoredPmiNames(FirmamentStepExportResult product)

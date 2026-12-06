@@ -136,9 +136,9 @@ internal static class DrawingAnnotationLayout
         return candidates.OrderBy(candidate => candidate.Cost).ThenBy(candidate => candidate.Identity, StringComparer.Ordinal).ToArray();
     }
 
-    private static bool Contains(DrawingRect outer, DrawingRect inner) => inner.X >= outer.X && inner.Y >= outer.Y && inner.Right <= outer.Right && inner.Bottom <= outer.Bottom;
+    internal static bool Contains(DrawingRect outer, DrawingRect inner) => inner.X >= outer.X && inner.Y >= outer.Y && inner.Right <= outer.Right && inner.Bottom <= outer.Bottom;
 
-    private static DrawingRect Pad(DrawingRect r) => new(r.X - .7, r.Y - .7, r.Width + 1.4, r.Height + 1.4);
+    internal static DrawingRect Pad(DrawingRect r) => new(r.X - .7, r.Y - .7, r.Width + 1.4, r.Height + 1.4);
     private static IEnumerable<(DrawingPoint2 A, DrawingPoint2 B)> Segments(IReadOnlyList<DrawingPoint2> points)
     { for (var i = 1; i < points.Count; i++) yield return (points[i - 1], points[i]); }
 
@@ -163,6 +163,6 @@ internal static class DrawingAnnotationLayout
         return Clip(-dx, a.X - rect.X) && Clip(dx, rect.Right - a.X) && Clip(-dy, a.Y - rect.Y) && Clip(dy, rect.Bottom - a.Y);
     }
 
-    private static bool CollidesModel(DrawingRect body, DrawingViewIr view) => view.Primitives.Any(primitive =>
+    internal static bool CollidesModel(DrawingRect body, DrawingViewIr view) => view.Primitives.Any(primitive =>
         Segments(primitive.Points).Any(s => SegmentIntersects(s.A, s.B, Pad(body))));
 }

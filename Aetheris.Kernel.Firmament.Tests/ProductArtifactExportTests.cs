@@ -12,6 +12,26 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class ProductArtifactExportTests
 {
     [Fact]
+    public void APartTheDimensionPlannerDoesNotCover_DownloadsMarkedReferenceViews()
+    {
+        // Lesson 3's countersink, pocket and boss are outside the dimensioned plate family: its drawings download as
+        // reference views that say so, instead of failing the export.
+        var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Learn/03-machined-block.firmament");
+        var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(fixture));
+        Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+        var display = new AssemblyDisplayMeshDocument("aetheris/display-mesh/1", "Block", "mm",
+            [new("definition", "block", [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2])],
+            [new("occurrence", "Block", null, "definition", [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])]);
+        var scratch = Path.Combine(Path.GetDirectoryName(fixture)!, "../../../artifacts/local/tests/product-export-reference");
+        var files = ProductArtifactExporter.Export(new("Block", compiled.Value.StepText, display), ["pdf", "svg", "pptx"], scratch);
+        Assert.Equal(3, files.Count);
+        Assert.Equal("%PDF-", Encoding.ASCII.GetString(files.Single(f => f.FileName.EndsWith(".pdf", StringComparison.Ordinal)).Bytes, 0, 5));
+        var svg = Encoding.UTF8.GetString(files.Single(f => f.FileName.EndsWith(".svg", StringComparison.Ordinal)).Bytes);
+        Assert.Contains("REFERENCE ONLY", svg);
+        Assert.Contains("NOT FOR MANUFACTURE", svg);
+    }
+
+    [Fact]
     public void ExistingExportersProduceReadablePartArtifactsAndPreserveExactStep()
     {
         var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/DrawingGeneration/inspection-plate.firmament");

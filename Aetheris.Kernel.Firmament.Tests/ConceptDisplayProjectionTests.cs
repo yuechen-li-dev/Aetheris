@@ -7,6 +7,37 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class ConceptDisplayProjectionTests
 {
     [Fact]
+    public void ConstructionLayoutsShowOnTheirPlaneAndProfileOutlinesDoNot()
+    {
+        // A layout on XZ draws in the XZ plane; a Profile's own Rect2 is material, not construction.
+        const string source = """
+            Model Bracket {
+              units: mm
+              Concept Struct layout on XZ {
+                Rect2 foot { center: [15mm, 1.5mm]; size: [30mm, 3mm] }
+                Point2 heel { position: [3mm, 3mm] }
+              }
+              Profile section using layout {
+                Loop Outer { foot.Bottom |> foot.Right |> foot.Top |> foot.Left |> Close }
+              }
+              Profile pad = Rect2 { center: [0mm, 0mm]; size: [10mm, 10mm] }
+              Extrude bracket { profile: section; from: 0mm; to: 20mm }
+            }
+            """;
+        var compiled = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(compiled.IsSuccess, string.Join("\n", compiled.Diagnostics.Select(d => d.Message)));
+        var wires = ConceptDisplayProjection.Project(compiled.Value);
+        var guides = wires.Where(w => w.Kind == "Guide").ToArray();
+        Assert.Equal(["layout.foot.Bottom", "layout.foot.Left", "layout.foot.Right", "layout.foot.Top"], guides.Select(w => w.Id).Order(StringComparer.Ordinal));
+        Assert.All(guides.SelectMany(w => w.Points.Chunk(3)), p => Assert.Equal(0d, p[1], 9));
+        var corners = guides.SelectMany(w => w.Points.Chunk(3)).ToArray();
+        Assert.Equal(30d, corners.Max(p => p[0]) - corners.Min(p => p[0]), 9);
+        Assert.Equal(3d, corners.Max(p => p[2]) - corners.Min(p => p[2]), 9);
+        Assert.Equal(2, wires.Count(w => w.Kind == "Point" && w.Owner == "layout.heel"));
+        Assert.DoesNotContain(wires, w => w.Id.Contains("pad", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void RealPartRetainsExactConceptGuidesWithoutAddingMaterial()
     {
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/Visualization/concept-structs.firmament");

@@ -102,16 +102,30 @@ public static partial class FirmamentDrawingCompiler
         annotations.Add(DefinedLabel("coordinate:origin", "TOP", "(0,0)", new(b.X - 19, b.Bottom + 3),
             [origin, new(b.X - 4, b.Bottom + 6)], origin, $"Top-face coordinate origin: ({plate.Origin.X:R}, {plate.Origin.Y:R}, {plate.Origin.Z + plate.Thickness:R}) mm."));
         var primitives = top.Primitives.ToList();
-        foreach (var hole in holes)
+        var centers = holes.Select(hole => Project(top, new(plate.Origin.X + hole.X, plate.Origin.Y + hole.Y, plate.Origin.Z + plate.Thickness))).ToArray();
+        for (var i = 0; i < holes.Count; i++)
         {
-            var point = Project(top, new(plate.Origin.X + hole.X, plate.Origin.Y + hole.Y, plate.Origin.Z + plate.Thickness));
-            var r = hole.Diameter * scale / 2;
-            primitives.Add(new($"center:{hole.Identity}:x", DrawingPrimitiveKind.CenterMark, [new(point.X - r - 1, point.Y), new(point.X + r + 1, point.Y)], name, 0));
-            primitives.Add(new($"center:{hole.Identity}:y", DrawingPrimitiveKind.CenterMark, [new(point.X, point.Y - r - 1), new(point.X, point.Y + r + 1)], name, 0));
-            annotations.Add(DefinedLabel(hole.Identity, "TOP", hole.Identity, new(point.X + r + 1.5, point.Y - r - 5), [], point,
-                $"Coordinate schedule: {hole.X:R}, {hole.Y:R}; {string.Join("; ", hole.SourceReferences)}"));
+            var (point, r) = (centers[i], holes[i].Diameter * scale / 2);
+            primitives.Add(new($"center:{holes[i].Identity}:x", DrawingPrimitiveKind.CenterMark, [new(point.X - r - 1, point.Y), new(point.X + r + 1, point.Y)], name, 0));
+            primitives.Add(new($"center:{holes[i].Identity}:y", DrawingPrimitiveKind.CenterMark, [new(point.X, point.Y - r - 1), new(point.X, point.Y + r + 1)], name, 0));
         }
         top = top with { Primitives = primitives };
+        for (var i = 0; i < holes.Count; i++)
+        {
+            var (hole, point, r) = (holes[i], centers[i], holes[i].Diameter * scale / 2);
+            var provenance = $"Coordinate schedule: {hole.X:R}, {hole.Y:R}; {string.Join("; ", hole.SourceReferences)}";
+            // A hole's tag sits at one of its four diagonals: the first clear of the part's edges, its own and other
+            // holes' center marks and the tags already placed, so a hole near an edge or a neighbour still gets one.
+            var width = DrawingInterFont.Load().MeasureMillimetres(hole.Identity, 3.2) + 3;
+            DrawingPoint2[] spots = [new(point.X + r + 1.5, point.Y - r - 5), new(point.X + r + 1.5, point.Y + r - 1),
+                new(point.X - r - 1.5 - width, point.Y - r - 5), new(point.X - r - 1.5 - width, point.Y + r - 1)];
+            var tag = spots.Select(at => DefinedLabel(hole.Identity, "TOP", hole.Identity, at, [], point, provenance))
+                .FirstOrDefault(label => DrawingAnnotationLayout.Contains(top.Viewport, label.SelectedCandidate.Body)
+                    && !DrawingAnnotationLayout.CollidesModel(label.SelectedCandidate.Body, top)
+                    && !annotations.Any(a => DrawingAnnotationLayout.Pad(a.SelectedCandidate.Body).Intersects(label.SelectedCandidate.Body)))
+                ?? DefinedLabel(hole.Identity, "TOP", hole.Identity, spots[0], [], point, provenance);
+            annotations.Add(tag);
+        }
         // The qualified family proves these internal cylinder silhouettes. A cylindrical
         // parameter seam is not an external physical edge in a manufacturing side view.
         var stockIds = plate.StockEdges.Select(e => $"edge:{e.Value}").ToHashSet();

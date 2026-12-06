@@ -40,7 +40,7 @@ public static class ProductArtifactExporter
         new("usda", "OpenUSD / USDA", "Scene hierarchy and static authored pose", true),
         new("stl", "STL", "Validated closed triangle mesh · millimetres", isPart, isPart ? null : "STL export currently requires a single part."),
         new("obj", "OBJ", "SurfaceMeshIR polygons · millimetres", isPart, isPart ? null : "OBJ export currently requires a single part."),
-        new("pdf", "PDF drawing", "Dimensioned drawing · supported part families", isPart, isPart ? null : "Automatic drawings currently require a single part."),
+        new("pdf", "PDF drawing", "Dimensioned for supported part families, else reference views", isPart, isPart ? null : "Automatic drawings currently require a single part."),
         new("svg", "SVG drawing", "Vector drawing sheets", isPart, isPart ? null : "Automatic drawings currently require a single part."),
         new("pptx", "PowerPoint drawing", "Drawing sheets in an editable slide deck", isPart, isPart ? null : "Automatic drawings currently require a single part.")
     ];
@@ -111,7 +111,7 @@ public static class ProductArtifactExporter
                         if (drawing is null)
                         {
                             Directory.CreateDirectory(scratch);
-                            var generated = FirmamentDrawingCompiler.GenerateFromStep(source.StepText!, stem,
+                            var generated = FirmamentDrawingCompiler.GenerateFromStepOrReference(source.StepText!, stem,
                                 source.SourceDocument ?? stem + ".step", source.ExpectedPmi ?? [], Path.Combine(scratch, "drawing"));
                             if (!generated.IsSuccess) throw new InvalidOperationException(string.Join("; ", generated.Diagnostics));
                             drawing = generated.Artifacts!;

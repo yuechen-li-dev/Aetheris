@@ -59,15 +59,17 @@ public sealed class SemanticAuthorityConvergenceTests
     }
 
     [Fact]
-    public void PrimitiveBoxCounterboreThenChamfer_UsesCombinedCurrentStatePlanAndRoundTrips()
+    public void PrimitiveBoxCounterboreThenChamfer_IsOneComposePlanAndRoundTrips()
     {
         var build=FirmamentBuildAndExport.CompileSource(FirmamentCorpusHarness.CanonicalMutationSource(File.ReadAllText(Fixture("Canonical/Features/Composition/box-counterbore-chamfer.firmament"))));
         Assert.True(build.IsSuccess,string.Join("; ",build.Diagnostics.Select(x=>x.Message)));
-        Assert.Equal("CombinedHoleEdgeFinish",build.Value!.Combined!.Route);
+        Assert.Contains(FirmamentBuildAndExport.BoxAsComposeProvenance,build.Value!.RuntimeCorrespondence!.ProvenanceChain);
         var bottomArea=10d*15d;var topArea=8d*13d;
         var chamferedHost=bottomArea*19d+(bottomArea+4d*9d*14d+topArea)/6d;
         var expected=chamferedHost-Math.PI*2d*2d*20d-Math.PI*(3.5d*3.5d-2d*2d)*3d;
-        Assert.Equal(expected,build.Value.Combined.FinalAnalyticVolume,6);
+        var volume=new Aetheris.Kernel.Firmament.Analysis.FirmamentMeasurements(build.Value).Volume();
+        Assert.True(volume.Authoritative,volume.Diagnostic);
+        Assert.InRange(expected,volume.LowerBoundMm3!.Value-1e-6,volume.UpperBoundMm3!.Value+1e-6);
         var imported=Step242Importer.ImportBody(build.Value.StepText);Assert.True(imported.IsSuccess,string.Join("; ",imported.Diagnostics.Select(x=>x.Message)));
         Assert.True(BrepMassProperties.Evaluate(imported.Value!).IsEnclosed);
         Assert.True(build.Value.StepText.Contains("CYLINDRICAL_SURFACE",StringComparison.Ordinal));

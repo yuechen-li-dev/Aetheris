@@ -89,14 +89,16 @@ public sealed class FirmamentV2CanonicalGrammarTests
     }
 
     [Fact]
-    public void CanonicalCombinedPart_ExportsThroughTheCombinedSemanticRoute()
+    public void CanonicalCombinedPart_ExportsAsTheCompose()
     {
         var output = Path.Combine(Path.GetTempPath(), $"aetheris-canonical-{Guid.NewGuid():N}.step");
         try
         {
             var build = FirmamentBuildAndExport.Run(Fixture("boundary-chamfer.firmament"), output);
             Assert.True(build.IsSuccess, string.Join(Environment.NewLine, build.Diagnostics.Select(d => d.Message)));
-            Assert.Equal("CombinedHoleEdgeFinish", build.Value.Export.Combined!.Route);
+            // A Box with a hole and a top-rim chamfer is the Compose rim finish over the Box's outline.
+            Assert.Contains(FirmamentBuildAndExport.BoxAsComposeProvenance, build.Value.Export.RuntimeCorrespondence!.ProvenanceChain);
+            Assert.Contains(build.Value.Export.EngineeringFeatures!, f => f.Kind == "EdgeFinish" && f.PolicySource == "Chamfer");
             Assert.True(File.Exists(output));
         }
         finally
@@ -122,7 +124,7 @@ public sealed class FirmamentV2CanonicalGrammarTests
 
             Assert.True(first.IsSuccess, string.Join(Environment.NewLine, first.Diagnostics.Select(d => d.Message)));
             Assert.True(second.IsSuccess, string.Join(Environment.NewLine, second.Diagnostics.Select(d => d.Message)));
-            Assert.Equal("CombinedHoleEdgeFinish", first.Value.Export.Combined!.Route);
+            Assert.Contains(FirmamentBuildAndExport.BoxAsComposeProvenance, first.Value.Export.RuntimeCorrespondence!.ProvenanceChain);
             Assert.Single(first.Value.Export.DatumInspection!);
             Assert.Equal(2, first.Value.Export.DimensionInspection!.Count);
             Assert.Equal(File.ReadAllText(firstOutput), File.ReadAllText(secondOutput));

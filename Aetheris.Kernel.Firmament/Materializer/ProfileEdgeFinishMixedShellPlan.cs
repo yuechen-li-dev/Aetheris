@@ -165,7 +165,8 @@ public static class ProfileEdgeFinishMixedShellPlanner
         if (!target.SegmentIds.SequenceEqual(loop.Segments.Select(x => x.Name))) return Fail("ProfileEdgeFinishMixedShellWholeLoopSourceOrderRequired");
         var start = profile.LocalStartDepth ?? -1d;
         var end = profile.LocalEndDepth ?? 1d;
-        if (finishSize >= end - start - Tolerance) return Fail("ProfileEdgeFinishMixedShellFinishExceedsHostThickness");
+        if (finishSize >= end - start - Tolerance)
+            return Fail(FormattableString.Invariant($"ProfileEdgeFinishMixedShellFinishExceedsHostThickness: A {finishSize:0.###}mm {finishKind.ToString().ToLowerInvariant()} needs a body thicker than that; this one is {end - start:0.###}mm. Use a smaller {(finishKind == ProfileEdgeFinishKind.Fillet ? "radius" : "distance")}."));
 
         var junctionDecision = ProfileEdgeFinishJunctionPolicy.Evaluate(profile, loop, finishSize);
         if (junctionDecision.Strategy is null)

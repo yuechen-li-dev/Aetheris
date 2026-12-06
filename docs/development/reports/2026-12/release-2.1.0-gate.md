@@ -18,14 +18,14 @@ IR) goes, once nothing builds through it.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: on for 98 of 136 corpus documents (as written, after canonical expansion, or rebuilt from the bound document for Concept `Bounds:` and Concept patterns), with Box face/edge names, hole identity, receipts and the 0.01 mm opening rule. Left: 22 EdgeFinish documents, 5 DFM-policy Templates, a few side-hole, entry-chamfer and derived-tolerance documents (`compose-continuous-walls.md`) | open |
+| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: on for 114 of 136 corpus documents (as written, after canonical expansion, or rebuilt from the bound document for Concept `Bounds:` and Concept patterns), with Box face/edge names, hole identity, receipts and the 0.01 mm opening rule, and a top-rim chamfer or fillet. Left: Templates and Concept structs that expose values (Concept resolution reads the Box from text; needs lowering at the route), `AllEdges` roundings, and a few one-offs (`compose-continuous-walls.md`) | open |
 | 2.2 | One seamed face per Compose hole wall; volume checks budget segments per quarter turn | done |
 | 2.3 | Walls continuous across slabs are one face, planar and curved (`compose-continuous-walls.md`) | done |
 | 2.4 | Flat-floored blind holes on the top (`termination: Flat`) | done |
 | 2.5 | `Require` / projected `HoleDiameter` PMI on Compose holes | done |
 | 2.6 | Exact `Assert Bounds` on bodies bounded by planes, cylinders and cones | done |
 | 2.7 | Readers generalized: prism volume over multi-level walls, rectangular-plate query over multi-face hole walls | done |
-| 2.8 | Edge finishes on holed Compose plates: `Boundary` and top-edge chamfer/fillet (`ComposedBoundaryRebuildUnsupported` today). The old route does them through `BrepBoundedChamfer/Fillet` reading `SafeBooleanComposition` | open |
+| 2.8 | Edge finishes on holed Compose plates: top-rim chamfer and fillet with holes, one face per hole wall and countersink cone through the finish | done |
 | 2.9 | `Pattern { Source: <Concept points> }` inside Compose | open |
 | 2.10 | Hole `From:` a Construction Plane with `End: ThroughAll` on Compose (blind only today) | open |
 | 2.11 | `Box` with `bounds:` (Concept-valued stock), and other Box fields, lowered too | open |
@@ -60,6 +60,6 @@ them.
 | --- | --- | --- |
 | R.1 | Release notes: breaking changes (topology of holed boxes and of every Compose body with continuous walls or holes, V1 ops, Server endpoints) | open |
 | R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | open |
-| R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | open |
+| R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | done (re-pin at release) |
 | R.4 | Version props, SDK package version, release lane tag (2.1.0) | open |
 | R.5 | Full lane, canonical corpus STEP determinism, Learn lessons build from a clean directory | open |

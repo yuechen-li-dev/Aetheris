@@ -117,12 +117,41 @@ as `Mounts__2` and still answers as `Mounts[2]`. This path takes only bound Modi
 finish, region or perforation, including one returned by a called Feature), top holes through or blind, and no
 breakouts. It skips Templates that expose or require anything.
 
-Coverage: 98 of the 136 box-hole documents in the corpus now build as Compose. The other 35 keep the box-hole
-route (and 3 are refused on both routes):
+## Top-rim finishes
 
-- 22 with an `EdgeFinish` (boundary and top-edge chamfers and fillets, combined hole finishes, rounded holes);
-- 5 DFM-policy Templates that expose or require values;
-- a handful of others: side holes, inline-step recognition, entry chamfers, a lowercase-compatibility file, nested
-  template PMI and a derived-record tolerance.
+A Box whose Modify block holds one `EdgeFinish` on its top boundary (`face: +Z; target: Boundary`, chamfer or fillet)
+beside its holes is lowered too. The finish stays where the author wrote it: Compose reads `target: Boundary` on a
+cap as the rim of the Base's outline, so no rewrite is needed and its span is the author's. The bound path writes the
+finish out after the holes. Three changes made this work:
+
+- A host-boundary chamfer on a Compose with holes now goes through the section-stack planner (it used to be refused
+  as `ComposedBoundaryRebuildUnsupported`). Fillets already did.
+- A hole passing unchanged through the chamfer's variable interval joins the wall below it: one face, not two split
+  at the chamfer's floor. The same rule keeps a countersink's cone one face across levels (a counterbore floor, the
+  chamfer's floor); a cone never joins its cylindrical shaft.
+- Rim-finish diagnostics are located in the author's text. The Compose builds from an adapter of the model body, so
+  its spans were off by the model header and presented at line 1. A collision is located at the named hole, other
+  failures at the finish. Built-route errors present as `fatal`, like every other build diagnostic.
+
+The Compose route returns before the build's DFM check (`FirmamentV2DfmEnforcement`), and that check reads holes from
+Modify blocks, so a lowered Box is now checked against its authored document first. No lowered corpus document has a
+CNC policy today (the policy families are Templates, which are not lowered yet), so this is a guard, not a fix.
+
+Topology is the old route's: the d05 fillet plate is 11 faces and 5 cylinders, the counterbore plate 14 and 7, the
+countersink plate 12 for both finishes. Faces are named as Compose names them: `FilletSurface` for a round, the
+finish's `Side(...)` faces for a chamfer, `HoleCountersinkWallFace` for a cone, and a counterbore's entry is its
+`HoleCounterboreMouthLoop`. Tests that read the old route's `Combined` report now read the Compose result and an
+independent fine-segment volume. Lowercase cut spellings (`hole<shaft>`) are admitted by the bound path.
+
+Coverage: 114 of the 136 box-hole documents in the corpus now build as Compose. The other 20 keep the box-hole route
+(and 2 are V1 files refused on both):
+
+- 5 Templates that expose or require values (the 4 DFM policy families and the generic mounting plate) and 2 Concept
+  structs with `Expose` (concept-materialization-m2 and combined-hole-edgefinish-x1). Their Concept resolution
+  (`ConceptIr.Resolve`) finds the Box and Modify by pattern in the materialized struct's text, so a text lowering
+  breaks it. These need lowering at the route, from the bound document, not in the source.
+- 3 `AllEdges` roundings on holed boxes;
+- the rest: a ribbed plate, inline-step recognition, a perforated panel, V1-syntax entry chamfers, a
+  lowercase-compatibility file, a V1 shaft selection, nested and scoped template PMI, and a model-level Pattern.
 
 These are gate item 2.1.

@@ -58,7 +58,31 @@ public static partial class FirmamentV2Parser
             DeclarationSyntax { Type.Name.Text: "Feature", Initializer: WithSyntax { Target: ReferenceSyntax recipe } } => recipes.Contains(recipe.Name.Text),
             _ => false,
         };
-        return modify.Length > 0 && modify.All(m => m.Name?.Text == box.Name.Text && m.Body?.Statements is { Count: > 0 } cuts && cuts.All(Cut));
+        var statements = modify.SelectMany(m => m.Body?.Statements ?? []).ToArray();
+        var finishes = statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "EdgeFinish").ToArray();
+        // One top-rim chamfer or fillet beside the holes is the Compose rim finish on the Box's outline.
+        return modify.Length > 0 && modify.All(m => m.Name?.Text == box.Name.Text && m.Body?.Statements is { Count: > 0 })
+            && finishes.Length <= 1 && finishes.All(f => BoxTopBoundaryFinish(f, box.Name.Text) is not null)
+            && statements.Any(s => s is not DeclarationSyntax { Type.Name.Text: "EdgeFinish" })
+            && statements.All(s => s is DeclarationSyntax { Type.Name.Text: "EdgeFinish" } || Cut(s));
+    }
+
+    /// <summary>An <c>EdgeFinish</c> on a Box's top boundary (<c>face: +Z; target: Boundary</c>), as the Compose rim
+    /// finish's kind and amount field (the amount as authored), or null.</summary>
+    internal static (string Kind, FieldSyntax Amount)? BoxTopBoundaryFinish(DeclarationSyntax finish, string box)
+    {
+        if (finish.Type.Name.Text != "EdgeFinish" || finish.Name is null || finish.Initializer is not null || finish.Body is null) return null;
+        var fields = finish.Body.Statements.OfType<FieldSyntax>().ToArray();
+        if (fields.Length != finish.Body.Statements.Count) return null;
+        FieldSyntax? F(string name) => fields.FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, name));
+        var kind = finish.Type.Arguments is [{ Name: null, Value: ReferenceSyntax argument }] ? argument.Name.Text
+            : finish.Type.Arguments.Count == 0 ? FirmamentSyntaxValues.Reference(F("Kind")?.Value) : null;
+        var amount = kind switch { "Chamfer" => F("Distance"), "Fillet" => F("Radius"), _ => null };
+        var face = F("Face") ?? F("On");
+        if (amount is null || face is null || MechanicalFaceAxis(face.Value, box) != "+Z" || FirmamentSyntaxValues.Reference(F("Target")?.Value) != "Boundary") return null;
+        // Nothing else (a setback, a corner treatment) that the Compose rim does not read.
+        var known = new[] { "Kind", "Distance", "Radius", "Face", "On", "Target" };
+        return fields.All(f => known.Any(k => FirmamentSyntaxFields.SameField(f.Name.Text, k))) ? (kind!, amount) : null;
     }
 
     private static ExpressionSyntax? Field(DeclarationSyntax declaration, string name) =>

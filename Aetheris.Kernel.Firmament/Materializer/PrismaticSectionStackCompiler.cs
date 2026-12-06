@@ -458,11 +458,43 @@ public static class PrismaticSectionStackEmitter
         {
             var wall = walls[i]; var ends = Ends(wall.Curve);
             var identity = $"{wall.Source}|{wall.IsHole}|{wall.MaterialOnLeft}|{CurveKey(wall.Curve, 0d, ends[0], ends[1], planarTolerance)}";
-            if (mergeWalls && Cylindrical(wall.Source, wall.To) && open.TryGetValue(identity, out var group) && walls[group[^1]].To == wall.From
+            // A countersink's cone is one face across levels too, but never joins its shaft.
+            if (mergeWalls && open.TryGetValue(identity, out var group) && walls[group[^1]].To == wall.From
+                && Cylindrical(wall.Source, wall.To) == Cylindrical(wall.Source, walls[group[^1]].To)
                 && !capKeys.Contains(CurveKey(wall.Curve, wall.From, ends[0], ends[1], planarTolerance)))
             { group.Add(i); continue; }
             var created = new List<int> { i }; wallGroups.Add(created); open[identity] = created;
         }
+        // A hole passing unchanged through a variable interval (a chamfered or drafted rim above it) continues the
+        // wall below: the interval's inner wall joins that face rather than splitting it at the interval's floor.
+        var continuedInner = new HashSet<(VariableOuterSectionInterval Interval, string Key)>();
+        if (mergeWalls)
+            foreach (var interval in variableIntervals)
+                foreach (var inner in interval.InnerLoops)
+                {
+                    var innerSegments = inner.LowerLoop.Loops[0].Segments;
+                    var (innerArea, _) = ResolvedProfile2DValidator.LoopArea(innerSegments.Select(s => s.Geometry));
+                    var innerMaterialOnLeft = !(innerArea > 0d);
+                    foreach (var segment in innerSegments)
+                    foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
+                    {
+                        var source = SourceId(segment.Provenance.StableId);
+                        foreach (var (candidate, materialOnLeft) in new[] { (curve, innerMaterialOnLeft), (Reverse(curve), !innerMaterialOnLeft) })
+                        {
+                            var ends = Ends(candidate);
+                            var identity = $"{source}|True|{materialOnLeft}|{CurveKey(candidate, 0d, ends[0], ends[1], planarTolerance)}";
+                            // A countersink's cone continues its cone; its cylindrical shaft does not become one.
+                            if (!open.TryGetValue(identity, out var group) || walls[group[^1]].To != interval.LowerStation
+                                || Cylindrical(source, walls[group[^1]].To) != Cylindrical(source, interval.UpperStation)
+                                || capKeys.Contains(CurveKey(candidate, interval.LowerStation, ends[0], ends[1], planarTolerance))) continue;
+                            walls.Add((candidate, interval.LowerStation, interval.UpperStation, true, source, segment, materialOnLeft));
+                            group.Add(walls.Count - 1);
+                            var own = Ends(curve);
+                            continuedInner.Add((interval, CurveKey(curve, 0d, own[0], own[1], planarTolerance)));
+                            break;
+                        }
+                    }
+                }
         // A vertical line is cut at every level where a wall ending on it starts or stops, so walls either side share pieces.
         var verticalLevels = new Dictionary<(long X, long Y), SortedSet<double>>();
         void Level((double X, double Y) point, double from, double to)
@@ -474,7 +506,11 @@ public static class PrismaticSectionStackEmitter
             foreach (var inner in interval.InnerLoops)
                 foreach (var segment in inner.LowerLoop.Loops[0].Segments)
                     foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
-                        foreach (var end in Ends(curve)) Level(end, interval.LowerStation, interval.UpperStation);
+                    {
+                        var ends = Ends(curve);
+                        if (continuedInner.Contains((interval, CurveKey(curve, 0d, ends[0], ends[1], planarTolerance)))) continue;
+                        foreach (var end in ends) Level(end, interval.LowerStation, interval.UpperStation);
+                    }
         foreach (var group in wallGroups)
         {
             var ends = Ends(walls[group[0]].Curve);
@@ -515,6 +551,8 @@ public static class PrismaticSectionStackEmitter
                 foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
                 {
                     var source = SourceId(segment.Provenance.StableId);
+                    var curveEnds = Ends(curve);
+                    if (continuedInner.Contains((interval, CurveKey(curve, 0d, curveEnds[0], curveEnds[1], planarTolerance)))) continue;
                     var lowerCurve = AtStation(curve, interval.LowerStation, source); var upperCurve = AtStation(curve, interval.UpperStation, source);
                     var lowerEnds = Ends(lowerCurve); var upperEnds = Ends(upperCurve);
                     var bottom = Edge(lowerCurve, interval.LowerStation); var top = Edge(upperCurve, interval.UpperStation);

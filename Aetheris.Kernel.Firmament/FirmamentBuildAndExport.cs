@@ -328,6 +328,10 @@ public static partial class FirmamentBuildAndExport
         var boxDocument = loweredBox is null ? null : FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, null, resources);
         if (boxDocument is { IsSuccess: false }) loweredBox = null;
         if (loweredBox is not null) sourceText = loweredBox;
+        // Manufacturing policy is checked against the authored holes: the Compose route does not read Modify blocks.
+        if (loweredBox is not null && boxDocument?.Document is { } boxPolicyDocument
+            && FirmamentV2DfmEnforcement.Validate(boxPolicyDocument) is { IsSuccess: false } boxDfm)
+            return KernelResult<FirmamentStepExportResult>.Failure(boxDfm.Diagnostics);
         // A junction fillet shares the underlying Compose admission between
         // materialization, finish selection, assertions and authored reports.
         FirmamentV2ParseResult? reportAdmission = null;
@@ -659,7 +663,7 @@ public static partial class FirmamentBuildAndExport
         if (v2Parse.BoundComposition is not null || (!v2Parse.OwnsUnifiedAdmission && PrismaticProfileCompositionParser.IsCompositionSource(materializerSource)))
         {
             var parsed = v2Parse.BoundComposition ?? PrismaticProfileCompositionParser.Parse(materializerSource);
-            if (TryExportProfileCornerHost(materializerSource, parsed, v2Parse.DiagnosticSource, v2Parse.Document) is { } cornerHost)
+            if (TryExportProfileCornerHost(materializerSource, parsed, (v2Parse.OriginalSource ?? v2Parse.DiagnosticSource), v2Parse.Document) is { } cornerHost)
                 return cornerHost;
             var stack = PrismaticSectionStackCompiler.Normalize(parsed, out var diagnostics);
             if (stack is null)
@@ -853,9 +857,9 @@ public static partial class FirmamentBuildAndExport
             var extrusionName = FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(materializerSource).Document.Statements)
                 .FirstOrDefault(d => d.Type.Name.Text == "Extrude")?.Name?.Text ?? parsed.Profile.Name;
             if (ProfileLongitudinalEdgeFinish.Requested(materializerSource))
-                return ExportLongitudinalFinish(materializerSource, parsed.Profile, parsed.Height, extrusionName, v2Parse.DiagnosticSource);
+                return ExportLongitudinalFinish(materializerSource, parsed.Profile, parsed.Height, extrusionName, (v2Parse.OriginalSource ?? v2Parse.DiagnosticSource));
             if (materializerSource.Contains("EdgeFinish", StringComparison.Ordinal))
-                return ExportProfileSemanticTopBoundaryChamfer(materializerSource, parsed.Profile, parsed.Height, emitted, v2Parse.DiagnosticSource);
+                return ExportProfileSemanticTopBoundaryChamfer(materializerSource, parsed.Profile, parsed.Height, emitted, (v2Parse.OriginalSource ?? v2Parse.DiagnosticSource));
             var profileCorrespondence = ProfileDisplayCorrespondence(parsed.Profile, emitted, extrusionName);
             // PMI on an extruded profile targets its faces as inspection names them: face(bracket.Side("profile:…")).
             var profilePmi = Array.Empty<Step242SemanticPmi>();
@@ -1506,11 +1510,15 @@ public static partial class FirmamentBuildAndExport
         var finishSpan = ProfileBoundaryChamferSourceBinder.FinishDeclarations(source).FirstOrDefault()?.Span;
         KernelResult<FirmamentStepExportResult> Fail(string code) => KernelResult<FirmamentStepExportResult>.Failure([
             new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, code, "FirmamentV2.ComposeSemanticSelection")
-            { SourceSpan = finishSpan is { } span ? new(span.Start, span.Length) : null }]);
+            { SourceSpan = finishSpan is { } span ? new(span.Start, span.Length) : null,
+              OriginalSourceSpan = AuthoredFinishSpan((v2Parse.OriginalSource ?? v2Parse.DiagnosticSource), ProfileBoundaryChamferSourceBinder.FinishDeclarations(source).FirstOrDefault()?.Name?.Text) }]);
         if (ProfileBoundaryChamferSourceBinder.SequenceDiagnostic(source) is { } sequenceDiagnostic) return Fail(sequenceDiagnostic);
         if (ProfileBoundaryChamferSourceBinder.HasSemanticProfileBoundaryFinish(source)
             || (ProfileBoundaryChamferSourceBinder.HasHostBoundaryFinish(source)
+                // A host-boundary finish on a body with holes or other operations goes through the section-stack
+                // planner, which keeps them; the single-stock rebuild below cannot.
                 && (ProfileBoundaryChamferSourceBinder.HasProfileBoundaryFillet(source)
+                    || stack.Feature.Operations.Count != 1 || (stack.Feature.ConstructionPlaneBlindDrills?.Count ?? 0) > 0
                     || RimSupportProfiles(source, parsed.Profiles, stack).Any(p =>
                         !IsAdmittedPrimitiveBoundary(p.Loops.Single(l => l.IsOuter).Segments.Select(s => s.Geometry).ToArray())))))
         {
@@ -1526,7 +1534,7 @@ public static partial class FirmamentBuildAndExport
                     if (!filletAdmission.Disjoint) return Fail(filletAdmission.Diagnostics.FirstOrDefault() ?? "ProfileBoundaryFilletCavityInteractionUnsupported");
                     return Fail("ProfileBoundaryFilletComposeUnsupported: An open-chain composed fillet requires an adapter that retains its existing material intervals and cavities and qualifies endpoint termination. No geometry was emitted.");
                 }
-                return ExportComposedProfileRim(source, stack, filletProfile, filletTarget, radius, true, clearance, emitted, canonicalDocument);
+                return ExportComposedProfileRim(source, stack, filletProfile, filletTarget, radius, true, clearance, emitted, canonicalDocument, (v2Parse.OriginalSource ?? v2Parse.DiagnosticSource));
             }
             ProfileBoundaryChamferTarget? target = null; double distance = 0d; string? bindingDiagnostic = null; ResolvedProfile2D? profile = null;
             foreach (var candidate in RimSupportProfiles(source, parsed.Profiles, stack))
@@ -1535,7 +1543,7 @@ public static partial class FirmamentBuildAndExport
             }
             if (profile is null || target is null) return Fail(bindingDiagnostic ?? "ProfileBoundaryChamferProfileUnknown");
             if (target.Side == ProfileBoundaryChamferSide.Bottom || profile.Loops.Any(l => l.Segments.Any(s => s.Geometry is LineArcCircularArc2D)))
-                return ExportComposedProfileRim(source, stack, profile, target, distance, false, distance, emitted, canonicalDocument);
+                return ExportComposedProfileRim(source, stack, profile, target, distance, false, distance, emitted, canonicalDocument, (v2Parse.OriginalSource ?? v2Parse.DiagnosticSource));
             var admission = ComposedProfileBoundaryChamferAdmissionChecker.Check(stack, profile, target, distance);
             if (!admission.Admitted) return Fail(admission.Diagnostics.FirstOrDefault() ?? "ProfileBoundaryChamferCavityInteractionUnsupported");
             var adjusted = ComposedProfileBoundaryChamferStackPlanner.TryApply(stack, profile, target, distance, out var planDiagnostics);

@@ -18,31 +18,28 @@ public sealed class CombinedFilletHoleTests
     {
         var source = Source(file);
         var result = AdmitAndBuild(source, true);
-        var combined = Assert.IsType<FirmamentCombinedFeaturePlanReport>(result.Combined);
-        Assert.Equal("Disjoint", combined.Interaction);
-        Assert.Equal(4, combined.EdgeFinishDescendantCount);
-        Assert.Equal(FirmamentV2Parser.Parse(source).Document!.ModelName, result.ExportedFeatureId);
+        // The Box's top-rim fillet is the Compose rim finish, built with the holes in one plan.
+        Assert.Equal("ProfileRimCavityRetention", result.ExportedFeatureKind);
+        Assert.Equal("Body", result.ExportedFeatureId);
         var correspondence = Assert.IsType<SemanticTopologyCorrespondence>(result.RuntimeCorrespondence);
         var body = Assert.IsType<BrepBody>(result.RuntimeBody);
-        foreach (var replacement in correspondence.Descendants.Where(d => d.Role == SemanticTopologyRole.EdgeFinishReplacementFace))
-        {
-            var binding = body.Bindings.FaceBindings.Single(b => b.FaceId == replacement.Face);
-            Assert.Equal(SurfaceGeometryKind.Cylinder, body.Geometry.GetSurface(binding.SurfaceGeometryId).Kind);
-        }
-        var walls = correspondence.Descendants.Where(d => d.Role == SemanticTopologyRole.HoleWallFace).ToArray();
+        var rounds = correspondence.Descendants.Where(d => d.Role == SemanticTopologyRole.FilletSurface).ToArray();
+        Assert.Equal(4, rounds.Length);
+        Assert.All(rounds, round => Assert.Equal(SurfaceGeometryKind.Cylinder, body.GetFaceSurface(round.Face!.Value).Kind));
         var shaftRadii = new List<double>();
-        foreach (var wall in walls)
+        foreach (var wall in correspondence.Descendants.Where(d => !d.IsTopologyAlias && d.Role is SemanticTopologyRole.HoleWallFace
+                     or SemanticTopologyRole.HoleCounterboreShaftWallFace or SemanticTopologyRole.HoleCounterboreWallFace))
         {
-            var binding = body.Bindings.FaceBindings.Single(b => b.FaceId == wall.Face);
-            var radius = body.Geometry.GetSurface(binding.SurfaceGeometryId).Cylinder!.Value.Radius;
-            if (wall.StableId.Contains("counterbore-wall")) Assert.Equal(4d, radius, 9);
+            var radius = body.GetFaceSurface(wall.Face!.Value).Cylinder!.Value.Radius;
+            if (wall.Role == SemanticTopologyRole.HoleCounterboreWallFace) Assert.Equal(4d, radius, 9);
             else shaftRadii.Add(radius);
         }
         Assert.Equal((shaftB > 0 ? new[] { shaftA, shaftB } : new[] { shaftA }).Order(), shaftRadii.Order());
         var expectedHost = 24000 - 200 * (1 - Math.PI / 4) + 4 * (5d / 3 - Math.PI / 2);
         var expectedRemoved = Math.PI * (shaftA * shaftA + shaftB * shaftB) * 10;
         if (shaftB > 0) expectedRemoved += Math.PI * (16 - shaftB * shaftB) * 3;
-        Assert.Equal(expectedHost - expectedRemoved, combined.FinalAnalyticVolume, 8);
+        var mass = BrepMassProperties.Evaluate(body, new(.01, Math.PI / 90, .01, MinimumSegments: 64, MaximumSegments: 256));
+        Assert.InRange(mass.AbsoluteVolume, (expectedHost - expectedRemoved) * .9999, (expectedHost - expectedRemoved) * 1.0001);
         var imported = Step242Importer.ImportBody(result.StepText);
         Assert.True(imported.IsSuccess, string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
         Assert.Equal(faces, imported.Value.Topology.Faces.Count());
@@ -55,18 +52,19 @@ public sealed class CombinedFilletHoleTests
     }
 
     [Theory]
-    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(24mm, 0mm)", "Radius: 1mm", "Radius: 1mm", true)]
-    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(24mm, 0mm)", "Radius: 1mm", "Radius: 2mm", false)]
-    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(25mm, 0mm)", "Radius: 1mm", "Radius: 2mm", false)]
-    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(0mm, 0mm)", "Radius: 1mm", "Radius: 10mm", false)]
-    public void InteractionAndRadiusBoundaries_AgreeBetweenValidateAndBuild(string oldCenter, string center, string oldRadius, string radius, bool accepted)
+    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(24mm, 0mm)", "Radius: 1mm", "Radius: 1mm", true, 0)]
+    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(24mm, 0mm)", "Radius: 1mm", "Radius: 2mm", false, 5)] // at the hole the rim reaches
+    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(25mm, 0mm)", "Radius: 1mm", "Radius: 2mm", false, 5)]
+    [InlineData("Center: Point2(0mm, 0mm)", "Center: Point2(0mm, 0mm)", "Radius: 1mm", "Radius: 10mm", false, 6)] // at the finish
+    public void InteractionAndRadiusBoundaries_AgreeBetweenValidateAndBuild(string oldCenter, string center, string oldRadius, string radius, bool accepted, int line)
     {
         var source = Source("Regression/FrontendX4/cases/d05-fillet-with-hole.firmament").Replace(oldCenter, center).Replace(oldRadius, radius);
         AdmitAndBuild(source, accepted);
         if (accepted) return;
         var build = FirmamentBuildAndExport.CompileSource(source);
         var presented = build.Diagnostics.Select(d => FirmamentBuildAdmissionValidation.Present(d, "test.firmament", source)).ToArray();
-        Assert.Contains(presented, d => d.Line == 6 && d.Message.Length > d.Code.Length);
+        // Located, with an explanation beyond its code.
+        Assert.Contains(presented, d => d.Line == line && d.Message.Length > d.Code.Length);
     }
 
     [Fact]
@@ -99,7 +97,7 @@ public sealed class CombinedFilletHoleTests
     [Theory]
     [InlineData("shaft-tangent", "CombinedFeaturePlanChainInvalid", 5)]
     [InlineData("side-rim-intersects-hole", "CombinedFeatureInteractionUnsupported", 6)]
-    [InlineData("overlapping-holes", "CombinedFeatureInteractionUnsupported", 7)]
+    [InlineData("overlapping-holes", "ComposeShaftIntersectsExistingCavity", 6)] // at the hole that overlaps
     public void UnadmittedCombinations_KeepActionableLocatedDiagnostics(string variant, string code, int line)
     {
         var source = Source("Regression/FrontendX4/cases/d05-fillet-with-hole.firmament");
@@ -138,7 +136,8 @@ public sealed class CombinedFilletHoleTests
         Assert.Equal(4, cylinders.Count(c => c.Radius >= 2 && Math.Abs(c.Axis.Z) > .999999));
         Assert.Single(body.Geometry.Surfaces, s => s.Value.Kind == SurfaceGeometryKind.Cone);
         Assert.Equal(4, body.Geometry.Curves.Count(c => c.Value.Kind == CurveGeometryKind.Ellipse3));
-        Assert.Equal(3, product.RuntimeCorrespondence!.Descendants.Count(d => d.Role == SemanticTopologyRole.HoleEntryLoop));
+        // A counterbore's entry is its mouth.
+        Assert.Equal(3, product.RuntimeCorrespondence!.Descendants.Count(d => d.Role is SemanticTopologyRole.HoleEntryLoop or SemanticTopologyRole.HoleCounterboreMouthLoop));
         Assert.Equal(3, product.RuntimeCorrespondence.Descendants.Count(d => d.Role == SemanticTopologyRole.HoleExitLoop));
     }
 
@@ -173,7 +172,7 @@ public sealed class CombinedFilletHoleTests
             .Replace("[12mm, 0mm]", "[25mm, 0mm]");
         AdmitAndBuild(source, false);
         var result = FirmamentBuildAndExport.CompileSource(source);
-        Assert.Contains(result.Diagnostics, d => d.Message.Contains("finish band", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, d => d.Message.StartsWith("ProfileRimFinishCavityInterference:Fastener:", StringComparison.Ordinal));
     }
 
     private static FirmamentStepExportResult AdmitAndBuild(string source, bool accepted)

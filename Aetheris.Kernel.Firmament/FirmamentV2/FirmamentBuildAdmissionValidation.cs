@@ -97,7 +97,7 @@ public static class FirmamentBuildAdmissionValidation
                 ? diagnostic.Message : diagnostic.Code.ToString();
         if (diagnostic.OriginalSourceSpan is { } authored)
             return Locate(new(code, diagnostic.Severity switch
-                { KernelDiagnosticSeverity.Error => "error", KernelDiagnosticSeverity.Warning => "warning", _ => "info" }, diagnostic.Message)
+                { KernelDiagnosticSeverity.Error => "fatal", KernelDiagnosticSeverity.Warning => "warning", _ => "info" }, diagnostic.Message)
                 { SourceSpan = new(authored.Start, authored.Length), LocationNote = authored.LocationNote, Source = diagnostic.Source, Stage = diagnostic.Source }, source, sourceFile);
         if (source is not null)
         {

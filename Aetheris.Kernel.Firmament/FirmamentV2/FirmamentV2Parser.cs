@@ -1301,19 +1301,26 @@ public static partial class FirmamentV2Parser
                 && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]
             || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Require)\b", RegexOptions.CultureInvariant)) return null;
         var declarations = MechanicalDeclarations(model.Body!.Statements).ToArray();
+        // A Struct that exposes a Concept's members is materialized by the Concept IR against its Box.
+        if (model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" })) return null;
         if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Assembly")
             || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [{ Type.Name.Text: "Box", Name: not null } box]) return null;
         var modify = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
         if (modify.Length == 0 || modify.Any(m => m.Name?.Text != box.Name.Text
-                || m.Body?.Statements.Any(statement => statement is not (DeclarationSyntax { Type.Name.Text: "Hole" or "Pattern" or "Feature" }
-                    or ExpressionStatementSyntax { Value: CallSyntax })) != false))
+                // (Lowercase spellings are the compatibility frontend's: `hole<shaft>`.)
+                || m.Body?.Statements.Any(statement => !(statement is DeclarationSyntax cut && cut.Type.Name.Text.ToLowerInvariant() is "hole" or "pattern" or "feature" or "edgefinish"
+                    || statement is ExpressionStatementSyntax { Value: CallSyntax })) != false))
             return null;
         // Only now the binder: the syntax says this is a Box with hole-only Modify blocks.
         FirmamentV2ParseResult parsed;
         try { parsed = Parse(source); } catch (Exception) { return null; }
         if (!parsed.IsSuccess || parsed.Document is not { Solid.Box: { } boxRecord } document || boxRecord.Size.Count != 3 || box.Name.Text != document.Solid.Name) return null;
-        // The bound Modify blocks must hold holes only (a called Feature may return a finish or a region).
-        if ((document.ModifyBlocks ?? []).Any(b => b.TargetSolid != box.Name.Text || b.Regions.Count > 0 || b.EdgeFinishes is { Count: > 0 } || b.Perforations is { Count: > 0 })) return null;
+        // The bound Modify blocks must hold holes, and at most one top-boundary chamfer or fillet (a called Feature
+        // may return a finish or a region).
+        if ((document.ModifyBlocks ?? []).Any(b => b.TargetSolid != box.Name.Text || b.Regions.Count > 0 || b.Perforations is { Count: > 0 })) return null;
+        var finishes = (document.ModifyBlocks ?? []).SelectMany(b => b.EdgeFinishes ?? []).ToArray();
+        if (finishes.Length > 1 || finishes.Any(f => f.FaceAxis != "+Z" || f.Target != "Boundary" || f.Kind is not ("Chamfer" or "Fillet")
+                || f.SideDistance is not null || f.Corner is not null || f.ImportedTarget is not null || !Regex.IsMatch(f.Name, @"^[A-Za-z_]\w*$"))) return null;
         string N(double value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "mm";
         var holes = new StringBuilder();
         foreach (var hole in (document.ModifyBlocks ?? []).SelectMany(b => b.SemanticHoles))
@@ -1347,7 +1354,8 @@ public static partial class FirmamentV2Parser
         var name0 = box.Name.Text; var outline = name0 + BoxOutlineSuffix;
         text.Insert(close, $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{N(boxRecord.Size[0])}, {N(boxRecord.Size[1])}] }}\n"
             + $"Compose {name0} {{ Base {name0} {{ profile: {outline}; from: 0mm; to: {N(boxRecord.Size[2])} }} }}\n"
-            + $"Modify {name0} {{\n{holes}}}\n");
+            + $"Modify {name0} {{\n{holes}}}\n"
+            + string.Concat(finishes.Select(f => $"Modify {name0} {{ EdgeFinish<{f.Kind}> {f.Name} {{ target: {outline}.Outer; on: Top; {(f.Kind == "Chamfer" ? "distance" : "radius")}: {N(f.Distance)} }} }}\n")));
         return text.ToString();
     }
 
@@ -1381,7 +1389,8 @@ public static partial class FirmamentV2Parser
         var text = $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{Item(0)}, {Item(1)}] }}\n"
             + $"Compose {name} {{ Base {name} {{ profile: {outline}; from: 0mm; to: {Item(2)} }} }}";
         // Every authored span keeps its offset: the Box is blanked in place (line breaks kept) and the construction goes in
-        // just before the model's closing brace, after everything the author wrote.
+        // just before the model's closing brace, after everything the author wrote. A top-boundary finish stays as
+        // written: on the Compose it is the rim finish on the Box's outline.
         var blank = new string(source.AsSpan(box.Span.Start, box.Span.Length).ToArray().Select(c => c is '\n' or '\r' ? c : ' ').ToArray());
         var close = model.Span.Start + model.Span.Length - 1;
         if (close <= box.Span.Start || source[close] != '}') return null;

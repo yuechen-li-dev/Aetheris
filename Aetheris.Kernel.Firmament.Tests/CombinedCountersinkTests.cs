@@ -10,6 +10,9 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Holes")]
 public sealed class CombinedCountersinkTests
 {
+    private static bool IsHoleWall(SemanticTopologyRole role) => role is SemanticTopologyRole.HoleWallFace or SemanticTopologyRole.HoleCountersinkWallFace
+        or SemanticTopologyRole.HoleCounterboreWallFace or SemanticTopologyRole.HoleCounterboreShaftWallFace;
+
     private static string Source(string name) => FirmamentCorpusHarness.ReadFixtureText($"fixtures/Regression/CombinedFeatures/{name}.firmament");
 
     [Trait("Category", "Slow")]
@@ -39,11 +42,9 @@ public sealed class CombinedCountersinkTests
         Assert.Equal(10 - depth, cone.PlacementOrigin.Z, 9);
         Assert.Equal(3d, cone.PlacementRadius, 9);
         Assert.True(BrepExportPreflight.Validate(body).IsValid);
-        Assert.True(result.Value.Combined!.ReimportedManifold);
         var host = kind == "Fillet" ? 24000 - 200 * (1 - Math.PI / 4) + 4 * (5d / 3 - Math.PI / 2)
             : 60 * 40 * 9 + (2400d + 4 * 59 * 39 + 58 * 38) / 6d;
         var removed = Math.PI * 9 * 10 + Math.PI * depth / 3 * (36 + 18 - 18);
-        Assert.Equal(host - removed, result.Value.Combined!.FinalAnalyticVolume, 8);
         // The interactive verifier defaults to sixteen segments; use an
         // independent, finer boundary estimate for engineering-volume proof.
         var mass = BrepMassProperties.Evaluate(body, new(.01, Math.PI / 90, .01, MinimumSegments: 64, MaximumSegments: 256));
@@ -52,7 +53,7 @@ public sealed class CombinedCountersinkTests
         var feature = Assert.Single(result.Value.Features!);
         Assert.Equal(1, feature.ConicalFaces);
         Assert.Equal(1, feature.CylindricalFaces);
-        var walls = result.Value.RuntimeCorrespondence!.Descendants.Where(d => d.Role == SemanticTopologyRole.HoleWallFace).ToArray();
+        var walls = result.Value.RuntimeCorrespondence!.Descendants.Where(d => !d.IsTopologyAlias && IsHoleWall(d.Role)).ToArray();
         Assert.Equal(2, walls.Length);
         Assert.Contains(walls, d => result.Value.RuntimeBody!.GetFaceSurface(d.Face!.Value).Kind == SurfaceGeometryKind.Cone);
         Assert.Equal(result.Value.StepText, FirmamentBuildAndExport.CompileSource(source).Value.StepText);
@@ -86,17 +87,20 @@ public sealed class CombinedCountersinkTests
         Assert.True(built.IsSuccess, string.Join(';', built.Diagnostics.Select(d => d.Message)));
         Assert.Equal(3, built.Value.Features!.Count);
         var descendants = built.Value.RuntimeCorrespondence!.Descendants;
-        Assert.Equal(3, descendants.Count(d => d.Role == SemanticTopologyRole.HoleEntryLoop));
+        // A counterbore's entry is its mouth.
+        Assert.Equal(3, descendants.Count(d => d.Role is SemanticTopologyRole.HoleEntryLoop or SemanticTopologyRole.HoleCounterboreMouthLoop));
         Assert.Equal(3, descendants.Count(d => d.Role == SemanticTopologyRole.HoleExitLoop));
         foreach (var feature in built.Value.Features)
         {
-            var walls = descendants.Where(d => d.Role == SemanticTopologyRole.HoleWallFace && d.ParentStableId == feature.FeatureId).ToArray();
+            var walls = descendants.Where(d => !d.IsTopologyAlias && IsHoleWall(d.Role) && "hole:" + d.ParentStableId == feature.FeatureId).ToArray();
             Assert.Equal(feature.CylindricalFaces + feature.ConicalFaces, walls.Length);
             Assert.Equal(feature.ConicalFaces, walls.Count(w => built.Value.RuntimeBody!.GetFaceSurface(w.Face!.Value).Kind == SurfaceGeometryKind.Cone));
         }
         var host = 24000 - 200 * (1 - Math.PI / 4) + 4 * (5d / 3 - Math.PI / 2);
         var removed = Math.PI * (9 + 4 + 2.25) * 10 + Math.PI * 36 + Math.PI * (16 - 2.25) * 2;
-        Assert.Equal(host - removed, built.Value.Combined!.FinalAnalyticVolume, 8);
+        var mass = BrepMassProperties.Evaluate(built.Value.RuntimeBody!, new(.01, Math.PI / 90, .01, MinimumSegments: 64, MaximumSegments: 256));
+        Assert.True(mass.IsEnclosed);
+        Assert.InRange(mass.AbsoluteVolume, (host - removed) * .9999, (host - removed) * 1.0001);
     }
 
     [Fact]

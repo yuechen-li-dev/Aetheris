@@ -1,4 +1,4 @@
-# Edge-bound refinement: position-only probes
+# Display tessellation slowdowns found by the browser tests
 
 Found while timing Helios browser tests: the schema's Helix entry (a one-turn coil of 2 mm wire) took 152 s to
 build in a browser Worker on the development runtime (interpreted .NET WebAssembly), 146 s of it in
@@ -29,6 +29,16 @@ fresh evaluation would return. Splits and relaxation still use `Lift`.
 
 The mesh (positions, normals and indices of every face) hashes identically before and after
 (`4933D2344F51C508`). The interpreted runtime pays per evaluation, so its gain is close to the evaluation ratio.
+
+## Extruded ellipse sides
+
+The IntelliDraft ellipse test timed out the same way: the drawn ellipse, extruded 6 mm, meshed its side with
+102,592 triangles (and its caps with 606 each, from the side's subdivisions conformed onto the shared edges). The
+side went through the general trimmed-surface path, which splits the straight ruling direction as often as the
+curved one. It is now meshed like a cylinder's side: one row of quads on the rims' own edge samples
+(`TryTessellateEllipticExtrusionBand`), for whole rims with at most a seam; partial sides keep the general path.
+The same part now meshes with 396 triangles (200 side, 98 per cap) in 37 ms instead of 103,804 in 582 ms natively.
+`EllipticExtrusionBandTests` checks the band and that every side vertex is a cap vertex.
 
 ## Left
 

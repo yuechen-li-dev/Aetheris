@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
@@ -150,6 +151,104 @@ public static partial class BrepDisplayTessellator
         return true;
 
         static double Wrap(double a) => System.Math.IEEERemainder(a, 2d * double.Pi);
+        static double Mod(double a) { var m = a % (2d * double.Pi); return m < 0 ? m + (2d * double.Pi) : m; }
+    }
+
+    /// <summary>
+    /// The side of an extruded ellipse, bounded by its two whole elliptic rims (and at most a seam along the extrusion),
+    /// is meshed as one row of quads between the rims, as <see cref="TryTessellateRevolvedBand"/> meshes a cylinder:
+    /// rulings are straight, so one row is exact along them, and the columns are the rims' own edge samples, so the caps
+    /// meet the side vertex for vertex. Partial sides (closed by generators) are left to the general path.
+    /// </summary>
+    private static bool TryTessellateEllipticExtrusionBand(BrepBody body, FaceId faceId, Ellipse3Curve ellipse, Vector3D vector,
+        DisplayTessellationOptions options, out DisplayFaceMeshPatch patch)
+    {
+        patch = null!;
+        var normal = ellipse.Normal.ToVector();
+        var height = vector.Dot(normal);
+        if (double.Abs(height) <= 1e-12 * vector.Length) return false;
+        var (xAxis, yAxis) = (ellipse.XAxis.ToVector(), ellipse.YAxis.ToVector());
+        // Parameter along the directrix and fraction along the extrusion of a point on the surface.
+        double V(Point3D p) => (p - ellipse.Center).Dot(normal) / height;
+        double U(Point3D p)
+        {
+            var radial = p - (ellipse.Center + (vector * V(p)));
+            return double.Atan2(radial.Dot(yAxis) / ellipse.MinorRadius, radial.Dot(xAxis) / ellipse.MajorRadius);
+        }
+
+        var coedges = body.GetLoopIds(faceId).Where(id => body.Topology.GetLoop(id).Kind == LoopKind.Edge)
+            .SelectMany(body.GetCoedgeIds).Select(id => body.Topology.GetCoedge(id)).ToArray();
+        if (coedges.Length == 0) return false;
+        var uses = coedges.GroupBy(c => c.EdgeId).ToDictionary(g => g.Key, g => g.Count());
+        var scale = double.Max(ellipse.MajorRadius, vector.Length);
+        var tolerance = 1e-7 * double.Max(1d, scale);
+        var rims = new List<(double V, List<Point3D> Points)>();
+        var seams = 0;
+        foreach (var (edgeId, used) in uses)
+        {
+            if (!body.TryGetEdgeCurveGeometry(edgeId, out var curve) || curve is null) return false;
+            if (curve.Kind == CurveGeometryKind.Ellipse3 && used == 1)
+            {
+                var rim = curve.Ellipse3!.Value;
+                if (double.Abs(double.Abs(rim.Normal.ToVector().Dot(normal)) - 1d) > 1e-9
+                    || double.Abs(rim.MajorRadius - ellipse.MajorRadius) > tolerance || double.Abs(rim.MinorRadius - ellipse.MinorRadius) > tolerance) return false;
+                var sampled = TessellateEdge(body, edgeId, options);
+                if (!sampled.IsSuccess || sampled.Value.Points.Count < 3) return false;
+                var v = V(sampled.Value.Points[0]);
+                if (sampled.Value.Points.Any(p => double.Abs(V(p) - v) * double.Abs(height) > tolerance
+                    || (p - (ellipse.Evaluate(U(p)) + (vector * v))).Length > tolerance)) return false;
+                var at = rims.FindIndex(r => double.Abs(r.V - v) * double.Abs(height) <= tolerance);
+                if (at < 0) rims.Add((v, [.. sampled.Value.Points])); else rims[at].Points.AddRange(sampled.Value.Points);
+            }
+            else if (curve.Kind == CurveGeometryKind.Line3 && used == 2) seams++;
+            else return false;
+        }
+        if (rims.Count != 2 || seams > 1) return false;
+
+        var u0 = U(rims[0].Points[0]);
+        double Along(Point3D p) { var d = Mod(U(p) - u0); return d > (2d * double.Pi) - 1e-10 ? 0d : d; }
+        var columns = new List<double>();
+        foreach (var d in rims.SelectMany(r => r.Points).Select(Along).Order())
+            if (columns.Count == 0 || d - columns[^1] > 1e-9) columns.Add(d);
+        if (columns.Count < 3) return false;
+        foreach (var rim in rims)
+        {
+            // A whole rim: no stretch of the turn left unsampled.
+            var at = rim.Points.Select(Along).Order().ToArray();
+            var gap = double.Max(at.Zip(at.Skip(1), (a, b) => b - a).DefaultIfEmpty(0d).Max(), (2d * double.Pi) - at[^1] + at[0]);
+            if (gap > double.Pi / 2d + 1e-9) return false;
+        }
+
+        var positions = new List<Point3D>(columns.Count * 2);
+        var normals = new List<Vector3D>(columns.Count * 2);
+        foreach (var rim in rims.OrderBy(r => r.V))
+        {
+            var samples = rim.Points.Select(p => (At: Along(p), Point: p)).ToArray();
+            foreach (var d in columns)
+            {
+                // The edge's own sample where it has one, so the cap that sampled the same edge matches exactly.
+                var u = u0 + d;
+                var exact = Array.FindIndex(samples, s => double.Abs(s.At - d) <= 1e-9);
+                positions.Add(exact >= 0 ? samples[exact].Point : ellipse.Evaluate(u) + (vector * rim.V));
+                var tangent = (xAxis * (-ellipse.MajorRadius * double.Sin(u))) + (yAxis * (ellipse.MinorRadius * double.Cos(u)));
+                var n = tangent.Cross(vector);
+                normals.Add(n * (1d / n.Length));
+            }
+        }
+        var count = columns.Count;
+        var indices = new List<int>(count * 6);
+        for (var i = 0; i < count; i++)
+        {
+            var (a, b) = (i, (i + 1) % count);
+            var (c, d) = (count + i, count + ((i + 1) % count));
+            indices.AddRange([a, c, b, b, c, d]);
+        }
+        var (p0, p1, p2) = (positions[indices[0]], positions[indices[1]], positions[indices[2]]);
+        if ((p1 - p0).Cross(p2 - p0).Dot(normals[indices[0]]) < 0)
+            for (var t = 0; t < indices.Count; t += 3) (indices[t + 1], indices[t + 2]) = (indices[t + 2], indices[t + 1]);
+        patch = new DisplayFaceMeshPatch(faceId, positions, normals, indices);
+        return true;
+
         static double Mod(double a) { var m = a % (2d * double.Pi); return m < 0 ? m + (2d * double.Pi) : m; }
     }
 }

@@ -310,6 +310,8 @@ public static partial class BrepDisplayTessellator
         var loops = body.GetLoopIds(faceId).Where(id => body.Topology.GetLoop(id).Kind == LoopKind.Edge).ToArray();
         if (loops.Length == 0)
             return KernelResult<DisplayFaceMeshPatch>.Failure([CreateNotImplemented($"Face {faceId.Value} elliptic extrusion requires explicit trim loops.")]);
+        if (options.Presentation && TryTessellateEllipticExtrusionBand(body, faceId, ellipse, vector, options, out var band))
+            return KernelResult<DisplayFaceMeshPatch>.Success(band);
         (double U, double V)? Project(Point3D point)
         {
             var v = (point - ellipse.Center).Dot(ellipse.Normal.ToVector()) / height;

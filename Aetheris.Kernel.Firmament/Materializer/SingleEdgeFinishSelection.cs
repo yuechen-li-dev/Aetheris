@@ -26,8 +26,11 @@ public sealed record SingleEdgeFinishSelection(string Body, string Face, string 
             .Select(d => (Edge: d.Edge!.Value, d.SourceStableId, Face: d.Role is SemanticTopologyRole.TopBoundary or SemanticTopologyRole.LocalEndBoundary ? "Top" : "Bottom"))
             .Distinct().ToArray();
         var counts = boundaries.GroupBy(d => (d.SourceStableId, d.Face)).ToDictionary(g => g.Key, g => g.Select(d => d.Edge).Distinct().Count());
+        // A Box built as a Compose offers its twelve Box edges only: its rims belong to generated outlines and holes.
+        var boxAsCompose = correspondence.ProvenanceChain.Contains(FirmamentBuildAndExport.BoxAsComposeProvenance);
         foreach (var group in boundaries.GroupBy(d => d.Edge))
         {
+            if (boxAsCompose) break;
             // Cap finishes need a separate combined-history planner. Do not
             // advertise that route on the side-hole host.
             if (correspondence.ProvenanceChain.Contains("ProfileCornerFinishHost")

@@ -38,7 +38,7 @@ Model CheckedPlate {
     max: [20mm, 15mm, 8mm]
     tolerance: 0mm
   }
-  Assert Topology stock { faces: 7; edges: 15; vertices: 12; shells: 1 }
+  Assert Topology stock { faces: 7; edges: 15; vertices: 10; shells: 1 }
 }
 ```
 

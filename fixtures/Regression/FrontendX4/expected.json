@@ -107,7 +107,7 @@
       "geometry": {
         "faces": 8,
         "edges": 18,
-        "vertices": 16,
+        "vertices": 12,
         "bbox": [
           [
             -21,
@@ -272,7 +272,7 @@
       "geometry": {
         "faces": 8,
         "edges": 18,
-        "vertices": 16,
+        "vertices": 12,
         "bbox": [
           [
             -30,
@@ -305,7 +305,7 @@
       "geometry": {
         "faces": 8,
         "edges": 18,
-        "vertices": 16,
+        "vertices": 12,
         "bbox": [
           [
             -30,
@@ -339,7 +339,7 @@
       "geometry": {
         "faces": 9,
         "edges": 21,
-        "vertices": 20,
+        "vertices": 14,
         "bbox": [
           [
             -30,
@@ -372,7 +372,7 @@
       "geometry": {
         "faces": 7,
         "edges": 15,
-        "vertices": 12,
+        "vertices": 10,
         "bbox": [
           [
             -20,
@@ -405,7 +405,7 @@
       "geometry": {
         "faces": 7,
         "edges": 15,
-        "vertices": 12,
+        "vertices": 10,
         "bbox": [
           [
             -20,
@@ -439,7 +439,7 @@
       "geometry": {
         "faces": 10,
         "edges": 24,
-        "vertices": 24,
+        "vertices": 16,
         "bbox": [
           [
             -40,
@@ -473,7 +473,7 @@
       "geometry": {
         "faces": 8,
         "edges": 18,
-        "vertices": 16,
+        "vertices": 12,
         "bbox": [
           [
             -30,
@@ -507,7 +507,7 @@
       "geometry": {
         "faces": 8,
         "edges": 18,
-        "vertices": 16,
+        "vertices": 12,
         "bbox": [
           [
             -30,
@@ -541,7 +541,7 @@
       "geometry": {
         "faces": 8,
         "edges": 18,
-        "vertices": 16,
+        "vertices": 12,
         "bbox": [
           [
             -30,

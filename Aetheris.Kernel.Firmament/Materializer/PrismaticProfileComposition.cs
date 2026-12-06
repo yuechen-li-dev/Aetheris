@@ -1509,7 +1509,9 @@ public static class PrismaticProfileCompositionParser
     private static bool IntersectsExistingCircularCavity(IReadOnlyList<PrismaticShaftHoleFeature> shafts, IReadOnlyList<PrismaticCounterboreHoleFeature> counterbores, double x, double y, double radius) =>
         shafts.Any(hole => CirclesTouchOrOverlap(x, y, radius, hole.CenterX, hole.CenterY, hole.Diameter / 2d)) ||
         counterbores.Any(hole => CirclesTouchOrOverlap(x, y, radius, hole.CenterX, hole.CenterY, hole.CounterboreDiameter / 2d));
-    private static bool CirclesTouchOrOverlap(double ax, double ay, double ar, double bx, double by, double br) => Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) <= ar + br + 1e-8d;
+    // Openings need at least 0.01 mm of material between them (as the box-hole route required).
+    private const double MinimumOpeningGap = 0.01d;
+    private static bool CirclesTouchOrOverlap(double ax, double ay, double ar, double bx, double by, double br) => Math.Sqrt((ax - bx) * (ax - bx) + (ay - by) * (ay - by)) < ar + br + MinimumOpeningGap;
     private static double DistanceToCurve((double X, double Y) point, LineArcProfileCurve2D curve) => curve switch
     {
         LineArcLineSegment2D line => DistanceToSegment(point, line.Start, line.End),

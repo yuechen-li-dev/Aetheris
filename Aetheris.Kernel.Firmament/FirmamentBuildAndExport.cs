@@ -321,6 +321,12 @@ public static partial class FirmamentBuildAndExport
         if (!boundMark.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(boundMark.Diagnostics);
         var makerMark = boundMark.Value;
         if (makerMark is not null) sourceText = makerMark.Source;
+        // A Box with holes builds as the Compose it is (FirmamentV2Parser.LowerBoxHolesToCompose).
+        var boxAuthored = sourceText;
+        var loweredBox = FirmamentV2Parser.LowerBoxHolesToCompose(sourceText);
+        // The authored document is still what is validated: a Box document its own binder refuses keeps that refusal.
+        if (loweredBox is not null && !FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, null, resources).IsSuccess) loweredBox = null;
+        if (loweredBox is not null) sourceText = loweredBox;
         // A junction fillet shares the underlying Compose admission between
         // materialization, finish selection, assertions and authored reports.
         FirmamentV2ParseResult? reportAdmission = null;
@@ -341,6 +347,14 @@ public static partial class FirmamentBuildAndExport
             if (makerMark is not null || openGroove is not null) reportAdmission = admission;
         }
         if (!built.IsSuccess) return built;
+        if (loweredBox is not null)
+            // The Box is the body, not a feature: its Base receipt goes, as the Box route never issued one.
+            built = KernelResult<FirmamentStepExportResult>.Success(built.Value with
+            {
+                RuntimeCorrespondence = built.Value.RuntimeCorrespondence is { } boxCorrespondence && built.Value.RuntimeBody is { } boxBody
+                    ? AnnotateLoweredBoxHoles(boxCorrespondence, boxBody, boxAuthored) : built.Value.RuntimeCorrespondence,
+                MaterializedFeatures = built.Value.MaterializedFeatures?.Where(r => !(r.Kind == "Base" && r.Name == r.Host)).ToArray(),
+            }, built.Diagnostics);
         if (openGroove is not null && openGroove.Receipts.Except(built.Value.MaterializedFeatures).FirstOrDefault() is { } missing)
             return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic($"firmament-open-groove-invalid: the target Compose did not materialize {missing.Kind} '{missing.Name}'.")]);
         if (makerMark is not null && !(built.Value.MaterializedFeatures ?? []).Any(receipt =>
@@ -794,6 +808,8 @@ public static partial class FirmamentBuildAndExport
                 var features = (stack.Feature.ShaftHoles ?? []).ToDictionary(hole => hole.Name, hole => hole.StableId, StringComparer.Ordinal);
                 foreach (var hole in stack.Feature.CounterboreHoles ?? []) features[hole.Name] = hole.StableId;
                 foreach (var hole in stack.Feature.CountersinkHoles ?? []) features[hole.Name] = hole.StableId;
+                // Blind drills (top-entry and from a plane) are holes too: their walls take hole PMI.
+                foreach (var drill in stack.Feature.ConstructionPlaneBlindDrills ?? []) features.TryAdd(drill.Name, $"hole:{stack.Feature.Name}.{drill.Name}");
                 semanticPmi = BuildV2SemanticPmi(v2Parse.Document, [], stack.Feature.Name, features, named, completedBody,
                     ComposeOperationCapFaces(stack.Feature, completedBody, named), stack.Feature).ToArray();
             }
@@ -1557,6 +1573,8 @@ public static partial class FirmamentBuildAndExport
                 var features = (stack.Feature.ShaftHoles ?? []).ToDictionary(hole => hole.Name, hole => hole.StableId, StringComparer.Ordinal);
                 foreach (var hole in stack.Feature.CounterboreHoles ?? []) features[hole.Name] = hole.StableId;
                 foreach (var hole in stack.Feature.CountersinkHoles ?? []) features[hole.Name] = hole.StableId;
+                // Blind drills (top-entry and from a plane) are holes too: their walls take hole PMI.
+                foreach (var drill in stack.Feature.ConstructionPlaneBlindDrills ?? []) features.TryAdd(drill.Name, $"hole:{stack.Feature.Name}.{drill.Name}");
                 semanticPmi = BuildV2SemanticPmi(canonicalDocument, [], stack.Feature.Name, features, plannedNamed, plannedBody,
                     ComposeOperationCapFaces(stack.Feature, plannedBody, plannedNamed), stack.Feature).ToArray();
             }
@@ -2028,6 +2046,32 @@ public static partial class FirmamentBuildAndExport
         if (finish is not null) descendants.AddRange(BoxRimFinishFaces(finish.Name));
         return new(solid, descendants, finish is null ? ["HostBRepPlan", "HoleChangedBRepPlan", "AuthoritativeBRepPlan"]
             : ["HostBRepPlan", "HoleChangedBRepPlan", "EdgeFinishChangedBRepPlan", "AuthoritativeBRepPlan"]);
+    }
+
+    /// <summary>A Box built as a Compose answers for its holes the way the Box route did: each hole's faces belong to
+    /// <c>Box.H</c>, whose source span (and the Box's) the correspondence carries.</summary>
+    /// <summary>Provenance mark on a Box built as a Compose.</summary>
+    public const string BoxAsComposeProvenance = "BoxAsCompose";
+
+    private static SemanticTopologyCorrespondence AnnotateLoweredBoxHoles(SemanticTopologyCorrespondence correspondence, BrepBody body, string source)
+    {
+        var spans = new Dictionary<string, FirmamentV2SourceSpan>(correspondence.SourceSpans ?? new Dictionary<string, FirmamentV2SourceSpan>(), StringComparer.Ordinal);
+        var declarations = FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements).ToArray();
+        if (declarations.FirstOrDefault(d => d.Type.Name.Text == "Box" && d.Name is not null) is { } box) spans[box.Name!.Text] = new(box.Span.Start, box.Span.Length);
+        foreach (var modify in declarations.Where(d => d.Type.Name.Text == "Modify" && d.Name is not null))
+            foreach (var hole in modify.Body?.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Hole" && d.Name is not null) ?? [])
+                spans[$"{modify.Name!.Text}.{hole.Name!.Text}"] = new(hole.Span.Start, hole.Span.Length);
+        var annotated = correspondence with
+        {
+            SourceSpans = spans,
+            Descendants = correspondence.Descendants.Select(d => d.SourceStableId.StartsWith("hole:", StringComparison.Ordinal) && spans.ContainsKey(d.SourceStableId[5..])
+                ? d with { ParentStableId = d.SourceStableId[5..] } : d).ToArray(),
+            ProvenanceChain = [.. correspondence.ProvenanceChain, BoxAsComposeProvenance],
+        };
+        // The Box's twelve edges between its named faces, as the Box route exposed them for single-edge finishes.
+        var points = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var p) ? p : default).ToArray();
+        double[] size = [points.Max(p => p.X) - points.Min(p => p.X), points.Max(p => p.Y) - points.Min(p => p.Y), points.Max(p => p.Z) - points.Min(p => p.Z)];
+        return BoxConstructionCorrespondence.WithStockEdges(annotated, body, size);
     }
 
     private static SemanticTopologyCorrespondence AnnotateBoxHoleCorrespondence(SemanticTopologyCorrespondence correspondence,

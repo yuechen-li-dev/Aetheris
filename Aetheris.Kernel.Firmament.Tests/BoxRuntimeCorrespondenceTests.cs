@@ -99,8 +99,10 @@ public sealed class BoxRuntimeCorrespondenceTests
             face => Assert.Null(PlanarFaceThroughHole.SupportForSelection(body, face)));
     }
 
+    /// <summary>A blind hole keeps its drill point beside a through hole (the Box is built as a Compose), and an
+    /// explicit flat floor is still flat.</summary>
     [Fact]
-    public void MultipleBoxHolesRefuseDrillPointsAndPreserveExplicitFlatBottoms()
+    public void MultipleBoxHolesKeepDrillPointsAndExplicitFlatBottoms()
     {
         const string blind = "Hole<Shaft> BlindHole { on: face(+Z); center: Point2(8mm, 5mm); diameter: 4mm; end: Blind(4mm) }";
         const string through = "Hole<Shaft> ThroughHole { on: face(+Z); center: Point2(-8mm, -5mm); diameter: 4mm; end: ThroughAll }";
@@ -110,11 +112,10 @@ public sealed class BoxRuntimeCorrespondenceTests
         Assert.Contains("CONICAL_SURFACE(", single.Value.StepText);
 
         var combinedSource = singleSource.Replace(blind, blind + " " + through, StringComparison.Ordinal);
-        var blocked = FirmamentBuildAndExport.CompileSource(combinedSource);
-        Assert.False(blocked.IsSuccess);
-        var diagnostic = Assert.Single(blocked.Diagnostics, d => d.Message.StartsWith("firmament-v2-hole-drill-point-composition:", StringComparison.Ordinal));
-        Assert.Contains("Body.BlindHole", diagnostic.Message);
-        Assert.Contains("Through all", diagnostic.Message);
+        var combined = FirmamentBuildAndExport.CompileSource(combinedSource);
+        Assert.True(combined.IsSuccess, string.Join("; ", combined.Diagnostics.Select(d => d.Message)));
+        Assert.Contains("CONICAL_SURFACE(", combined.Value.StepText);
+        Assert.True(Step242Importer.ImportBody(combined.Value.StepText).IsSuccess);
 
         var flatSource = combinedSource.Replace("end: Blind(4mm)", "end: Blind(4mm); Termination: Flat", StringComparison.Ordinal);
         var flat = FirmamentBuildAndExport.CompileSource(flatSource);

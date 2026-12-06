@@ -112,9 +112,10 @@ public sealed class HoleRuntimeCorrespondenceTests
         var nonHole = FirmamentBuildAndExport.CompileSource(WithWallDiameter(Source(6), "Body"));
         Assert.False(nonHole.IsSuccess);
         Assert.Contains(nonHole.Diagnostics, d => d.Message.Contains("firmament-v2-hole-wall-target-not-hole:Body", StringComparison.Ordinal));
+        // A blind hole has a wall too: its diameter callout exports.
         var blind = FirmamentBuildAndExport.CompileSource(WithWallDiameter(Source(6).Replace("End: ThroughAll", "End: Blind 4mm", StringComparison.Ordinal)));
-        Assert.False(blind.IsSuccess);
-        Assert.Contains(blind.Diagnostics, d => d.Message.Contains("firmament-v2-hole-wall-role-unavailable:H", StringComparison.Ordinal));
+        Assert.True(blind.IsSuccess, string.Join("; ", blind.Diagnostics.Select(d => d.Message)));
+        Assert.Single(Step242SemanticPmiInspector.Inspect(blind.Value.StepText).Items, i => i.Kind == "Diameter");
         var invalidDatum = FirmamentBuildAndExport.CompileSource(Source(6)[..^1]
             + " Pmi { Datum CylindricalWall { Target: face(H.Wall) } } }");
         Assert.False(invalidDatum.IsSuccess);

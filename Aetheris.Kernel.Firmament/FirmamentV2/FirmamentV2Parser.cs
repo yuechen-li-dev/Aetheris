@@ -1268,6 +1268,8 @@ public static partial class FirmamentV2Parser
     /// the returned source; the document (its Box, Modify blocks and semantic holes) is still what analysis, inspection
     /// and reports read.
     /// </summary>
+    internal const string BoxOutlineSuffix = "__BoxOutline";
+
     internal static string? LowerBoxHolesToCompose(string source)
     {
         var document = FirmamentSyntaxParser.Parse(source).Document;
@@ -1275,11 +1277,24 @@ public static partial class FirmamentV2Parser
                 && !d.Modifiers.Any(m => m.Name.Text is "Concept" or "Template")).ToArray() is not [var model]) return null;
         var declarations = MechanicalDeclarations(model.Body?.Statements ?? []).ToArray();
         if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Struct" or "Assembly")
-            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [var box] || !IsComposableHoledBox(box, declarations)) return null;
+            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [var box]
+            // Features declared beside the model are callable from it.
+            || !IsComposableHoledBox(box, [.. declarations, .. document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Feature")])) return null;
         var size = (SequenceSyntax)((FieldSyntax)box.Body!.Statements[0]).Value;
         string Item(int i) => source.Substring(size.Items[i].Value.Span.Start, size.Items[i].Value.Span.Length);
+        // A hole whose opening reaches a side breaks out of the Box: that keeps the box-hole route, which builds and
+        // explains breakouts in the Box's terms (only checked where the source states the numbers).
+        if (FirmamentSyntaxValues.TryMeasure(size.Items[0].Value, "mm", out var width) && FirmamentSyntaxValues.TryMeasure(size.Items[1].Value, "mm", out var depth))
+            foreach (var hole in declarations.Where(d => d.Type.Name.Text == "Modify").SelectMany(m => m.Body?.Statements.OfType<DeclarationSyntax>() ?? []).Where(d => d.Type.Name.Text == "Hole"))
+            {
+                ExpressionSyntax? Field(string name) => hole.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, name))?.Value;
+                var radius = new[] { "Diameter", "CounterboreDiameter", "CountersinkDiameter" }
+                    .Select(n => FirmamentSyntaxValues.TryMeasure(Field(n), "mm", out var d) ? d / 2d : 0d).Max();
+                if (radius > 0d && FirmamentSyntaxValues.Vector(Field("Center") is CallSyntax { Arguments.Count: 2 } point ? new SequenceSyntax(SequenceKind.List, point.Arguments, point.Span) : Field("Center"), "mm", out var center) && center.Length == 2
+                    && (Math.Abs(center[0]) + radius >= width / 2d - 1e-9 || Math.Abs(center[1]) + radius >= depth / 2d - 1e-9)) return null;
+            }
         var name = box.Name!.Text;
-        var outline = name + "__BoxOutline";
+        var outline = name + BoxOutlineSuffix;
         var text = $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{Item(0)}, {Item(1)}] }}\n"
             + $"Compose {name} {{ Base {name} {{ profile: {outline}; from: 0mm; to: {Item(2)} }} }}";
         // Every authored span keeps its offset: the Box is blanked in place (line breaks kept) and the construction goes in

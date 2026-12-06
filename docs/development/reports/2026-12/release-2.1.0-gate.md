@@ -18,7 +18,7 @@ IR) goes, once nothing builds through it.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 2.1 | Size-based `Box` + `Modify { Hole, Pattern, Hole Features }` built as `Compose { Base }` (`LowerBoxHolesToCompose`, written, not yet called): needs Box face selectors, hole identity in correspondence/PMI, single-edge finish trials and breakout diagnostics on Compose (list in `compose-continuous-walls.md`) | open |
+| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: on for 63 of 136 corpus documents, with Box face/edge names, hole identity, receipts and the 0.01 mm opening rule. Left: EdgeFinish documents, Box size or holes through Statics/Templates/Recipes/Series/Mirror/radial patterns, Concept patterns, side and bottom holes, breakouts (`compose-continuous-walls.md`) | open |
 | 2.2 | One seamed face per Compose hole wall; volume checks budget segments per quarter turn | done |
 | 2.3 | Walls continuous across slabs are one face, planar and curved (`compose-continuous-walls.md`) | done |
 | 2.4 | Flat-floored blind holes on the top (`termination: Flat`) | done |

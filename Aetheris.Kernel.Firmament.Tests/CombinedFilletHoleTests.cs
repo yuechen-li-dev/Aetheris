@@ -152,7 +152,7 @@ public sealed class CombinedFilletHoleTests
             .Replace("    EdgeFinish<Fillet> TopEdge { face: +Z; target: Boundary; radius: 1mm }\n", "");
         var product = AdmitAndBuild(source, accepted);
         if (!accepted) return;
-        Assert.Equal("BoxThroughHoles", product.ExportedFeatureKind);
+        Assert.Equal("line-arc-profile-composition", product.ExportedFeatureKind); // a Box with holes is built as a Compose
         Assert.Equal(12, product.RuntimeBody!.Topology.Faces.Count());
         Assert.Contains(product.RuntimeCorrespondence!.Descendants, d => d.Role == SemanticTopologyRole.HoleCountersinkWallFace);
         Assert.Contains(product.RuntimeCorrespondence.Descendants, d => d.Role == SemanticTopologyRole.HoleCounterboreShoulderFace);

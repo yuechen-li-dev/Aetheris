@@ -28,21 +28,36 @@ public static partial class FirmamentV2Parser
         if (box.Type.Name.Text != "Box" || box.Name is null || box.Type.Arguments.Count > 0 || box.Modifiers.Count > 0
             || box.Annotation is not null || box.Body?.Statements is not [FieldSyntax { Value: SequenceSyntax { Items.Count: 3 } } size]
             || !FirmamentSyntaxFields.SameField(size.Name.Text, "Size")) return false;
+        // A Feature returning a Hole on the top (or whose On is a parameter, checked when the call is built).
         var holeFeatures = declarations.Where(d => d.Type.Name.Text == "Feature" && d.Name is not null
             && d.ResultType is SpecializationSyntax { Target: ReferenceSyntax { Name.Text: "Hole" } } or ReferenceSyntax { Name.Text: "Hole" })
+            .Where(d => !FeatureHoleOn(d).Any(on => MechanicalFaceAxis(on, box.Name.Text) is { } axis && axis != "+Z"))
             .Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
+        static IEnumerable<ExpressionSyntax> FeatureHoleOn(DeclarationSyntax feature) =>
+            feature.Body?.Statements.OfType<ReturnSyntax>().Select(r => r.Value).OfType<ObjectSyntax>()
+                .SelectMany(o => o.Body.Statements.OfType<FieldSyntax>()).Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On"))
+                .Select(f => f.Value) ?? [];
         // Not yet on Compose, so this keeps the box-hole route: a Pattern over a Concept's point set is not expanded inside Compose.
         bool ConceptPattern(DeclarationSyntax pattern) => pattern.Body?.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Source")) == true;
         if (declarations.Any(d => d.Type.Name.Text == "Pattern" && ConceptPattern(d))) return false;
+        var modify = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
+        var recipes = modify.SelectMany(m => m.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .Where(d => d is { Type.Name.Text: "Feature", Name: not null, Initializer: CallSyntax { Target: ReferenceSyntax call } } && holeFeatures.Contains(((ReferenceSyntax)((CallSyntax)d.Initializer!).Target).Name.Text))
+            .Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
         bool Cut(StatementSyntax statement) => statement switch
         {
             DeclarationSyntax { Type.Name.Text: "Pattern" } pattern => !ConceptPattern(pattern),
-            // Compose drills a hole from a Construction Plane only blind.
-            DeclarationSyntax { Type.Name.Text: "Hole" } hole => !(Field(hole, "From") is not null && FirmamentSyntaxValues.Reference(Field(hole, "End")) == "ThroughAll"),
+            // Compose drills a hole from a Construction Plane only blind, and drills a Box's top only (side and
+            // bottom holes keep the box-hole route).
+            DeclarationSyntax { Type.Name.Text: "Hole" } hole => Field(hole, "From") is { } from
+                ? FirmamentSyntaxValues.Reference(Field(hole, "End")) != "ThroughAll"
+                : MechanicalFaceAxis(Field(hole, "On"), box.Name.Text) == "+Z",
             ExpressionStatementSyntax { Value: CallSyntax { Target: ReferenceSyntax target } } => holeFeatures.Contains(target.Name.Text),
+            DeclarationSyntax { Type.Name.Text: "Feature", Initializer: CallSyntax { Target: ReferenceSyntax named } } => holeFeatures.Contains(named.Name.Text),
+            // `Feature b = a with { … }` rebinds another Feature statement's call.
+            DeclarationSyntax { Type.Name.Text: "Feature", Initializer: WithSyntax { Target: ReferenceSyntax recipe } } => recipes.Contains(recipe.Name.Text),
             _ => false,
         };
-        var modify = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
         return modify.Length > 0 && modify.All(m => m.Name?.Text == box.Name.Text && m.Body?.Statements is { Count: > 0 } cuts && cuts.All(Cut));
     }
 

@@ -87,7 +87,7 @@ aetheris measure fixtures/Canonical/Learn/01-plate.firmament
 
 ```text
 Volume: 31597.876140340508 mm^3; ... method=ExactRectangularStockMinusThroughHoles; errorBound=0 mm^3
-Topology: 7 faces, 15 edges, 12 vertices, 1 shells
+Topology: 7 faces, 15 edges, 10 vertices, 1 shells
 Assert Bounds stock { min: [-40mm, -25mm, 0mm]; max: [40mm, 25mm, 8mm]; tolerance: 0mm; }
 ```
 

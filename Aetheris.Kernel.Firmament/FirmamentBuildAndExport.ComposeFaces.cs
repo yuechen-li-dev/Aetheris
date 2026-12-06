@@ -400,6 +400,39 @@ public static partial class FirmamentBuildAndExport
                 && matches.Select(m => m.Cap.Selector).Distinct().Count() == matches.Length)
                 foreach (var (face, cap, _) in matches) Claim(face, cap.Selector[..^1] + "Inside)", cap.Source, SemanticTopologyRole.Unknown);
         }
+        // Last: a Box built as a Compose (FirmamentV2Parser.LowerBoxHolesToCompose) keeps the Box's names: each face on one of
+        // its six bounding planes is face(+X) … face(-Z), as the Box route named them.
+        if (feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray() is [var box] && box.Name == feature.Name
+            && box.ProfileReference.Contains(feature.Name + FirmamentV2.FirmamentV2Parser.BoxOutlineSuffix, StringComparison.Ordinal))
+        {
+            var points = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var p) ? p : default).ToArray();
+            double[] low = [points.Min(p => p.X), points.Min(p => p.Y), points.Min(p => p.Z)];
+            double[] high = [points.Max(p => p.X), points.Max(p => p.Y), points.Max(p => p.Z)];
+            string? Axis(FaceId face)
+            {
+                if (PlaneOf(face) is not { } plane || !body.Bindings.TryGetFaceBinding(face, out var binding)) return null;
+                var n = plane.Normal.ToVector(); if (!binding.Orientation.IsAlignedWithSurface) n = -n;
+                double[] normal = [n.X, n.Y, n.Z]; double[] origin = [plane.Origin.X, plane.Origin.Y, plane.Origin.Z];
+                for (var i = 0; i < 3; i++)
+                {
+                    if (Math.Abs(Math.Abs(normal[i]) - 1) > 1e-9) continue;
+                    var outward = normal[i] > 0;
+                    if (Math.Abs(origin[i] - (outward ? high[i] : low[i])) > 1e-7) return null;
+                    return $"face({(outward ? '+' : '-')}{"XYZ"[i]})";
+                }
+                return null;
+            }
+            for (var i = 0; i < list.Count; i++)
+                // The Box's own name wins over the generated outline's side name.
+                if (list[i].Face is { } face && live.Contains(face) && !list[i].IsTopologyAlias
+                    && (list[i].FirmamentSelector is null || list[i].FirmamentSelector!.StartsWith($"face({feature.Name}.", StringComparison.Ordinal))
+                    && list[i].Role is not (SemanticTopologyRole.HoleWallFace or SemanticTopologyRole.HoleCounterboreWallFace
+                        or SemanticTopologyRole.HoleCounterboreShaftWallFace or SemanticTopologyRole.HoleCountersinkWallFace
+                        or SemanticTopologyRole.HoleDrillPointFace or SemanticTopologyRole.HoleCounterboreShoulderFace)
+                    && Axis(face) is { } axis)
+                    list[i] = list[i] with { FirmamentSelector = axis, Role = SemanticTopologyRole.BoxFace, Addressability = SemanticTopologyAddressability.DerivedStable };
+        }
+
         return correspondence with { Descendants = list.ToArray() };
 
         // Names a face: on its owner when it has one, else as a new owner. A face is never owned twice.

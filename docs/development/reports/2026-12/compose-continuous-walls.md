@@ -65,24 +65,48 @@ were not there in the design.
 1,741 `.firmament` files in Aetheris and the Helios fixtures were built before and after. Two that were refused now
 build (the two above). None that built is now refused.
 
-## Not yet on
+## Box with holes on Compose
 
-`FirmamentV2Parser.LowerBoxHolesToCompose` builds a size-based `Box` plus a hole-only `Modify` as `Compose { Base }`.
-The Box is blanked in place, and the construction is added before the model's closing brace, so every authored span
-keeps its offset. The function is written but not called yet: switched on, 43 Firmament tests fail. What the Compose
-route is missing, compared with the box-hole route:
+`FirmamentV2Parser.LowerBoxHolesToCompose` builds a size-based `Box`, plus `Modify` blocks that only cut top holes,
+as `Compose { Base }`.
 
-- **Box face selectors.** `face(+Z)`, `face(-X)` and the `plus_x_face` ports name Box faces; Compose names them
-  `face(Box.Top)` and `face(Box.Side("…"))`. The ConstructionFacePmi, GraphAuthoring retained caps and picked-frame
-  tests fail on this.
-- **Hole identity in correspondence and PMI.** The box-hole route publishes `Body.H` source spans and parents;
-  Compose publishes `hole:Body.H`. PMI is keyed `diameter_tolerance:Base.Mount`. Typed tolerances are validated in
-  projection. These cover HoleRuntimeCorrespondence, TypedTolerance and the canonical PMI fixture.
-- **Single-edge finish trials and the combined fillet route on holed boxes:** BoxSingleEdgeFinish, CombinedFilletHole.
-- **Breakout diagnostics:** the box-hole route reports tangency and countersink causes in the author's terms;
-  Compose reports arrangement codes.
-- **Feature receipts:** one extra receipt per pattern instance.
-- **Re-baselines** once the above are done: FrontendX4 recorded topology, lesson 5 vertex count (12 → 10), and the
-  STEP byte-equality checks between Feature and inline spellings.
+- **Offsets.** The Box is blanked in place and the construction is added before the model's closing brace, so every
+  authored span keeps its offset.
+- **Validation.** The authored document is still what gets parsed and validated: a Box document that its own binder
+  refuses keeps that refusal. Analysis, inspection and Forge read the Box document unchanged.
 
-That parity is gate item 2.1.
+What the Compose result now does in the Box's terms:
+
+- **Faces.** The Box's six bounding faces are `BoxFace` and are named `face(+X)` … `face(-Z)`. `face(+Z)` keeps the
+  pick frame that click placement uses.
+- **Edges.** The twelve Box edges are `BoxEdge` and can be selected for single-edge finishes. Rims of the generated
+  outline and of holes are not offered.
+- **Holes.** Each hole belongs to `Box.H`, which carries the hole's source span, so source maps and Selections work as
+  before.
+- **Receipts.** The Box's own `Base` receipt is dropped, so feature accounting counts holes only.
+- **Breakouts.** A hole whose opening reaches a side (where the source states the numbers) keeps the box-hole route,
+  which builds breakouts and explains them in the Box's terms.
+
+Compose changes made along the way:
+
+- `end: Blind(d)` is read like `end: Blind d`.
+- Blind drills take hole-wall PMI. They didn't before: the record was validated, then dropped from the STEP.
+- Openings need at least 0.01 mm of material between them (the box-hole route's rule).
+- A countersink's shaft is one wall below its cone.
+
+Behaviour that changed for Box documents:
+
+- Hole walls have two fewer vertices (lessons 1 and 5 say 10).
+- STEP PMI records are named `diameter:hole:Base.Mount`; they were `diameter:Base.Mount`.
+- `ExportedFeatureKind` is `line-arc-profile-composition`.
+- A blind drill point next to a through hole builds; it used to be refused.
+- A blind hole's wall-diameter callout now exports; it used to be refused.
+
+Coverage: 63 of the 136 box-hole documents in the corpus now build as Compose. The other 71 keep the box-hole route:
+
+- about 20 with an `EdgeFinish` (boundary and top-edge chamfers and fillets, combined hole finishes);
+- about 35 whose Box size or hole placement comes through Statics, Templates, Recipes, Series, Mirror or radial
+  patterns, which the syntactic admission does not see through;
+- about 8 with Concept-sourced Patterns, or holes on a side or the bottom.
+
+These are gate item 2.1.

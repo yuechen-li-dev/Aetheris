@@ -450,13 +450,15 @@ public static class PrismaticSectionStackEmitter
                             capKeys.Add(CurveKey(curve, transition.Level, ends[0], ends[1], planarTolerance));
                             capKeys.Add(CurveKey(curve, transition.Level, ends[1], ends[0], planarTolerance));
                         }
+        // A countersink's shaft is an ordinary wall below its cone.
+        bool Cylindrical(string source, double to) => CountersinkFor(source) is not { } sink || to <= sink.ConeFrom + Tol;
         var wallGroups = new List<List<int>>();
         var open = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         for (var i = 0; i < walls.Count; i++)
         {
             var wall = walls[i]; var ends = Ends(wall.Curve);
             var identity = $"{wall.Source}|{wall.IsHole}|{wall.MaterialOnLeft}|{CurveKey(wall.Curve, 0d, ends[0], ends[1], planarTolerance)}";
-            if (mergeWalls && CountersinkFor(wall.Source) is null && open.TryGetValue(identity, out var group) && walls[group[^1]].To == wall.From
+            if (mergeWalls && Cylindrical(wall.Source, wall.To) && open.TryGetValue(identity, out var group) && walls[group[^1]].To == wall.From
                 && !capKeys.Contains(CurveKey(wall.Curve, wall.From, ends[0], ends[1], planarTolerance)))
             { group.Add(i); continue; }
             var created = new List<int> { i }; wallGroups.Add(created); open[identity] = created;
@@ -490,7 +492,7 @@ public static class PrismaticSectionStackEmitter
             var lower = AtStation(curve, from, source); var upper = AtStation(curve, to, source);
             var a = Ends(lower); var b = Ends(upper); var bottom = Edge(lower, from); var top = Edge(upper, to);
             Use[] right, left;
-            if (CountersinkFor(source) is null) { right = Up(a[1], from, to).ToArray(); left = Up(a[0], from, to).Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray(); }
+            if (Cylindrical(source, to)) { right = Up(a[1], from, to).ToArray(); left = Up(a[0], from, to).Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray(); }
             else { var v0 = Transition(a[0], b[0], from, to); var v1 = Transition(a[1], b[1], from, to); right = [new(v1.Edge, v1.Reverse)]; left = [new(v0.Edge, !v0.Reverse)]; }
             var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), .. right, new(top.Edge, !top.Reverse), .. left]);
             // A trimmed arc on the outer contour can still be the wall of a cut.

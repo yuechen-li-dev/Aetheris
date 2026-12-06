@@ -75,7 +75,7 @@ public sealed class FirmamentV2CanonicalConstructSafetyTests
             Assert.True(build.IsSuccess, string.Join(Environment.NewLine, build.Diagnostics.Select(diagnostic => diagnostic.Message)));
             var step = File.ReadAllText(output);
             Assert.Contains("firmament-datum:A", step, StringComparison.Ordinal);
-            Assert.Contains("diameter_tolerance:Base.Mount", step, StringComparison.Ordinal);
+            Assert.Contains("diameter_tolerance:hole:Base.Mount", step, StringComparison.Ordinal);
             var reimport = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(step);
             Assert.True(reimport.IsSuccess, string.Join(Environment.NewLine, reimport.Diagnostics.Select(diagnostic => diagnostic.Message)));
         }

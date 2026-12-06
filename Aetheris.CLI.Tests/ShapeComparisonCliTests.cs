@@ -70,11 +70,11 @@ public sealed class ShapeComparisonCliTests
         Assert.Equal("enclosed-manifold", summary.GetProperty("structuralAssessment").GetString());
         var body = Step242Importer.ImportBody(File.ReadAllText(Ctc01.Value)).Value;
         var (v, e, f) = (body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count());
-        // The original: 206 vertices, 318 edges, 117 faces (V - E + F = 5). The section stack's split walls and
-        // holes are merged back; the original keeps four more split faces than this.
+        // The original: 206 vertices, 318 edges, 117 faces (V - E + F = 5). Walls are whole across the section stack's
+        // levels and each hole is one seamed wall; the original splits every cylinder in two.
         Assert.Equal(5, v - e + f);
-        Assert.Equal(206, v);
-        Assert.InRange(f, 113, 117);
+        Assert.Equal(190, v);
+        Assert.Equal(105, f);
     }
 
     [Trait("Category", "Slow")]

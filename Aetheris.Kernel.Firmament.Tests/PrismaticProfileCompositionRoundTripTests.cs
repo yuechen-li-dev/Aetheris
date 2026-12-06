@@ -384,8 +384,8 @@ public sealed class PrismaticProfileCompositionRoundTripTests
             .Select(descendant => descendant.Face!.Value)
             .Distinct()
             .ToArray();
-        // Each hole's wall is four quarter faces running whole through the section levels.
-        Assert.Equal(16, holeWalls.Length);
+        // Each hole's wall is one seamed face running whole through the section levels.
+        Assert.Equal(4, holeWalls.Length);
         Assert.All(holeWalls, face => Assert.False(body.Bindings.FaceBindings.Single(binding => binding.FaceId == face).Orientation.IsAlignedWithSurface));
 
         var m8 = BrepMassProperties.Evaluate(body);
@@ -527,14 +527,15 @@ public sealed class PrismaticProfileCompositionRoundTripTests
         const string sourceId = "hole:Body.LeftMount";
         Assert.Single(correspondence.Descendants, descendant => descendant.SourceStableId == sourceId && descendant.Role == SemanticTopologyRole.HoleEntryLoop);
         Assert.Single(correspondence.Descendants, descendant => descendant.SourceStableId == sourceId && descendant.Role == SemanticTopologyRole.HoleExitLoop);
-        Assert.Equal(4, correspondence.Descendants.Count(descendant => descendant.SourceStableId == sourceId && descendant.Role == SemanticTopologyRole.HoleWallFace));
+        Assert.Equal(1, correspondence.Descendants.Count(descendant => descendant.SourceStableId == sourceId && descendant.Role == SemanticTopologyRole.HoleWallFace));
         var wallFaceIds = correspondence.Descendants.Where(descendant => descendant.SourceStableId == sourceId && descendant.Role == SemanticTopologyRole.HoleWallFace).Select(descendant => descendant.Face!.Value).ToHashSet();
         var wallDisplayFaces = AnalyticDisplayPacketBuilder.Build(body).AnalyticFaces.Where(face => wallFaceIds.Contains(face.FaceId)).ToArray();
-        Assert.Equal(4, wallDisplayFaces.Length);
+        Assert.Single(wallDisplayFaces);
         Assert.All(wallDisplayFaces, face =>
         {
             Assert.NotNull(face.DomainHint);
-            Assert.Equal(Math.PI / 2d, face.DomainHint!.Value.MaxU!.Value - face.DomainHint.Value.MinU!.Value, 8);
+            // A seamed wall goes all the way round: no angular bound.
+            Assert.Null(face.DomainHint!.Value.MinU); Assert.Null(face.DomainHint.Value.MaxU);
             Assert.Equal(10d, face.DomainHint.Value.MaxV!.Value - face.DomainHint.Value.MinV!.Value, 8);
         });
         var entry = SemanticTopologySelectionResolver.Resolve(body, correspondence,

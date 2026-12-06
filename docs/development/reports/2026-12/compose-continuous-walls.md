@@ -13,10 +13,15 @@ were not there in the design.
   - Vertical edges are cut at every level where a wall ending on them starts or stops (variable-section intervals
     included), so the walls on either side share the pieces.
   - Not applied to drafted stacks or stacks with a roof.
-  - Hole walls are still four quarter faces each. A single seamed face was tried. It halves the verification mesh's
-    sampling of the circle, because the segment budget is per face, so the bounded volume checks miss their
-    tolerance. It also makes `BrepSplitFaceMerge` give up on stacked holes. Changing either is a tessellation-budget
-    change, not part of this work.
+- **One face per hole wall.** A Compose hole's circle is one full-circle segment, so its wall is one cylindrical (or
+  conical) face with one seam, not four quarter faces. This is the convention the box-hole route already used.
+  - Volume checks now set the segment budget per quarter turn (`DisplayTessellationOptions.SegmentsPerQuarterTurn`).
+    The budget used to be per face, so a seamed wall would have been sampled four times more coarsely than its
+    quarters were, and the bounded volume checks would have missed their tolerance.
+  - `BrepSplitFaceMerge` leaves two seamed walls stacked on a circle as two faces, and still merges the rest of the
+    body. Merging them would make the circle a loop of its own; before this, the whole pass gave up.
+  - A Selection's `Entry` on a seamed hole is one closed edge, and is admitted as a closed loop.
+- **`end: Blind(d)`** is read like `end: Blind d`.
 - **Flat-floored blind holes.** `Hole<Shaft> { end: Blind d; termination: Flat }` entering the top is a prism from the
   floor up. A flat floor anywhere else is refused with `compose-flat-blind-hole-unsupported`.
 - **`Require` on a Compose hole.** A semantic constraint such as `Actual: Mount.Diameter` reads the diameter of a Hole
@@ -37,12 +42,17 @@ were not there in the design.
 
 ## Behaviour that changed
 
+- Hole walls: one face per hole (and one cone per countersink) instead of four. Hole wall PMI names one face, and
+  feature reports count one cylindrical and one conical face.
 - Fewer faces on Compose bodies whose walls pass section levels:
-  - boss-and-pocket block: 20 faces (was 32);
+  - boss-and-pocket block: 17 faces (was 32);
+  - standard-library flanged adapter: 15 faces (was 42);
   - tray-concept mold check: 16 draft-short walls (was 24);
-  - CTC-01 X4 blockout: 16 hole-wall faces (was 32).
+  - CTC-01 X4 blockout: 4 hole-wall faces (was 32);
+  - the Helios rim-finish task: 22 faces (was 34).
 
-  CTC-01 itself is unchanged (113 faces), because its merge pass already joined these faces.
+  - CTC-01: 105 faces and 190 vertices (was 113 and 206; the NIST original has 117 and 206, splitting every cylinder
+    in two).
 - PMI on a side that passes a level names one face.
 - `pocket-split-face` now rounds every edge; it used to be refused.
 - `fixtures/Invalid/ProfileComposition/construction-plane-blind-drill-mouth-crosses-slab` now builds. Its two slabs
@@ -58,6 +68,21 @@ build (the two above). None that built is now refused.
 ## Not yet on
 
 `FirmamentV2Parser.LowerBoxHolesToCompose` builds a size-based `Box` plus a hole-only `Modify` as `Compose { Base }`.
-It is written, and an early run of all 1,741 files built through it, but it is not called yet. The box-hole route
-carries hole correspondences, wall roles, PMI wiring and multi-hole blind behaviour that the Compose route does not
-reproduce yet; switched on, 56 tests failed. That parity is gate item 2.1.
+The Box is blanked in place, and the construction is added before the model's closing brace, so every authored span
+keeps its offset. The function is written but not called yet: switched on, 43 Firmament tests fail. What the Compose
+route is missing, compared with the box-hole route:
+
+- **Box face selectors.** `face(+Z)`, `face(-X)` and the `plus_x_face` ports name Box faces; Compose names them
+  `face(Box.Top)` and `face(Box.Side("…"))`. The ConstructionFacePmi, GraphAuthoring retained caps and picked-frame
+  tests fail on this.
+- **Hole identity in correspondence and PMI.** The box-hole route publishes `Body.H` source spans and parents;
+  Compose publishes `hole:Body.H`. PMI is keyed `diameter_tolerance:Base.Mount`. Typed tolerances are validated in
+  projection. These cover HoleRuntimeCorrespondence, TypedTolerance and the canonical PMI fixture.
+- **Single-edge finish trials and the combined fillet route on holed boxes:** BoxSingleEdgeFinish, CombinedFilletHole.
+- **Breakout diagnostics:** the box-hole route reports tangency and countersink causes in the author's terms;
+  Compose reports arrangement codes.
+- **Feature receipts:** one extra receipt per pattern instance.
+- **Re-baselines** once the above are done: FrontendX4 recorded topology, lesson 5 vertex count (12 → 10), and the
+  STEP byte-equality checks between Feature and inline spellings.
+
+That parity is gate item 2.1.

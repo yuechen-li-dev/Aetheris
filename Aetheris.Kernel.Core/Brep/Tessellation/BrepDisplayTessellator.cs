@@ -4606,8 +4606,8 @@ public static partial class BrepDisplayTessellator
             }
         }
 
-        var segments = System.Math.Max(options.MinimumSegments, System.Math.Max(byAngle, byChord));
-        return System.Math.Clamp(segments, options.MinimumSegments, options.MaximumSegments);
+        var (minimum, maximum) = options.SegmentBounds(angleSpan);
+        return System.Math.Clamp(System.Math.Max(minimum, System.Math.Max(byAngle, byChord)), minimum, maximum);
     }
 
     private static KernelDiagnostic CreateInvalidArgument(string message, string? source = null)

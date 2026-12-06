@@ -97,7 +97,7 @@ public sealed class PublicDocumentationQualificationTests
         Assert.Equal("enclosed-manifold", summary.GetProperty("structuralAssessment").GetString());
         Assert.Equal(1, summary.GetProperty("bodyCount").GetInt32());
         // Side walls are whole across the pocket and boss levels.
-        Assert.Equal(20, summary.GetProperty("faceCount").GetInt32());
+        Assert.Equal(17, summary.GetProperty("faceCount").GetInt32());
     }
 
     [Fact]

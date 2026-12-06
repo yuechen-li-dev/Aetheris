@@ -18,8 +18,8 @@ IR) goes, once nothing builds through it.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 2.1 | Size-based `Box` + `Modify { Hole, Pattern, Hole Features }` built as `Compose { Base }` (`LowerBoxHolesToCompose`, written, not yet called): needs the box-hole route's hole correspondences, wall roles, PMI wiring and multi-hole blind behaviour on Compose | open |
-| 2.2 | Hole walls stay four quarter faces; one seamed face needs a per-span tessellation budget and a split-face merge that handles seams | open |
+| 2.1 | Size-based `Box` + `Modify { Hole, Pattern, Hole Features }` built as `Compose { Base }` (`LowerBoxHolesToCompose`, written, not yet called): needs Box face selectors, hole identity in correspondence/PMI, single-edge finish trials and breakout diagnostics on Compose (list in `compose-continuous-walls.md`) | open |
+| 2.2 | One seamed face per Compose hole wall; volume checks budget segments per quarter turn | done |
 | 2.3 | Walls continuous across slabs are one face, planar and curved (`compose-continuous-walls.md`) | done |
 | 2.4 | Flat-floored blind holes on the top (`termination: Flat`) | done |
 | 2.5 | `Require` / projected `HoleDiameter` PMI on Compose holes | done |

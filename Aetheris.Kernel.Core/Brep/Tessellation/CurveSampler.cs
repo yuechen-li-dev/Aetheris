@@ -197,6 +197,7 @@ internal static class CurveSampler
             chord = halfStep > 0d ? (int)double.Ceiling(absoluteDelta / (2d * halfStep)) : 0;
         }
 
-        return System.Math.Clamp(System.Math.Max(options.MinimumSegments, System.Math.Max(angular, chord)), options.MinimumSegments, options.MaximumSegments);
+        var (minimum, maximum) = options.SegmentBounds(absoluteDelta);
+        return System.Math.Clamp(System.Math.Max(minimum, System.Math.Max(angular, chord)), minimum, maximum);
     }
 }

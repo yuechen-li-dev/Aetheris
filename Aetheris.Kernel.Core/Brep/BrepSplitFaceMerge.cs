@@ -58,6 +58,7 @@ public static class BrepSplitFaceMerge
         var extent = points.Values.Select(p => (p - Point3D.Origin).Length).DefaultIfEmpty(0).Max();
         var tol = double.Max(1e-9, (extent + 1) * 1e-10) * 1e2;
 
+        bool Seamed(FaceId face) => topology.GetFace(face).LoopIds.SelectMany(Walk).GroupBy(c => c.EdgeId).Any(g => g.Count() > 1);
         // Candidate edges: two distinct faces on one surface, same outward side, walked once each way.
         var planeOrCircle = new List<EdgeId>();
         var generators = new List<(EdgeId Edge, string Ring)>();
@@ -73,7 +74,9 @@ public static class BrepSplitFaceMerge
             }
             else if (a.Surface.Cylinder is { } ca && b.Surface.Cylinder is { } cb && a.Binding.Orientation == b.Binding.Orientation && SameCylinder(ca, cb, tol))
             {
-                if (curve.Kind == CurveGeometryKind.Circle3) planeOrCircle.Add(edge.Id);
+                // Two seamed walls (each going once around) stacked on a circle stay two faces: merged, the circle
+                // would be a loop of its own and the face would need two.
+                if (curve.Kind == CurveGeometryKind.Circle3 && !(Seamed(pair[0].Face) && Seamed(pair[1].Face))) planeOrCircle.Add(edge.Id);
                 else if (curve.Kind == CurveGeometryKind.Line3) generators.Add((edge.Id, RingKey(ca)));
             }
         }

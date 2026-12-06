@@ -112,7 +112,7 @@ public sealed class ComposedHoleFamilyTests
         Assert.Equal(.1, diameter.TolerancePlus); Assert.Equal(.1, diameter.ToleranceMinus);
         var body = Step242Importer.ImportBody(product.StepText).Value;
         var faces = body.Bindings.FaceBindings.Where(b => b.SourceStepEntityId.HasValue && diameter.GeometricFaceEntityIds.Contains(b.SourceStepEntityId.Value)).ToArray();
-        Assert.Equal(4, faces.Length);
+        Assert.Single(faces); // the shaft wall is one seamed face
         Assert.All(faces, f => Assert.Equal(3d, body.GetFaceSurface(f.FaceId).Cylinder!.Value.Radius, 9));
         var display = Assert.Single(PmiDisplayProjection.FromStep(product.StepText), p => p.Kind == "Diameter");
         Assert.Equal(diameter.GeometricFaceEntityIds, display.StepFaceEntities);
@@ -120,7 +120,7 @@ public sealed class ComposedHoleFamilyTests
         Assert.True(display.Lines.Count >= 4);
         var feature = Assert.Single(product.Features!);
         Assert.Equal("Countersink", feature.StackKind);
-        Assert.Equal(4, feature.CylindricalFaces); Assert.Equal(4, feature.ConicalFaces);
+        Assert.Equal(1, feature.CylindricalFaces); Assert.Equal(1, feature.ConicalFaces);
     }
 
     [Fact]

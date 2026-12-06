@@ -319,7 +319,7 @@ public sealed class EngineeringRimFinishTests
             built.Features.Select(f => (f.LocalU, f.LocalV)).Order().ToArray());
         Assert.All(built.Features, f => Assert.Equal(4d, f.Diameter));
         Assert.Contains(built.EngineeringFeatures!, f => f.Kind == "EdgeFinish");
-        Assert.Equal(34, built.RuntimeBody!.Topology.Faces.Count());
+        Assert.Equal(22, built.RuntimeBody!.Topology.Faces.Count());
         Assert.Equal(4, built.RuntimeBody.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Torus));
         Assert.DoesNotContain(built.RuntimeBody.Geometry.Surfaces, s => s.Value.Kind == SurfaceGeometryKind.BSplineSurfaceWithKnots);
         Check(Step242Importer.ImportBody(built.StepText).Value);
@@ -402,7 +402,7 @@ public sealed class EngineeringRimFinishTests
             Assert.Equal(reference.RuntimeBody!.GetFaceSurface(wall.Face!.Value), body.GetFaceSurface(retained.Face!.Value));
         }
         var sinkCones = imported.Value.Geometry.Surfaces.Where(s => s.Value.Cone is { PlacementOrigin.X: 15 }).ToArray();
-        Assert.Equal(4, sinkCones.Length); // Four qualified quarter patches.
+        Assert.Single(sinkCones); // One seamed cone.
         Assert.All(sinkCones, c => Assert.Equal(Math.PI / 4, c.Value.Cone!.Value.SemiAngleRadians, 10));
         var settings = new BrepMassPropertiesOptions(.01, Math.PI / 90, .01, MinimumSegments: 64, MaximumSegments: 256);
         var mass = BrepMassProperties.Evaluate(imported.Value, settings);

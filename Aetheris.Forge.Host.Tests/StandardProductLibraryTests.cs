@@ -93,7 +93,8 @@ public sealed class StandardProductLibraryTests
         Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics.Select(item => item.Message)));
         var imported = Step242Importer.ImportBody(File.ReadAllText(System.IO.Path.Combine(output.Path, result.Artifacts.Single().Path)));
         Assert.True(imported.IsSuccess);
-        Assert.Equal(42, imported.Value!.Topology.Faces.Count());
+        // Six stock faces and one wall per hole: the bore and eight bolt holes.
+        Assert.Equal(15, imported.Value!.Topology.Faces.Count());
     }
 
     public static TheoryData<string, IReadOnlyDictionary<string, object?>> Variants() => new()

@@ -28,6 +28,8 @@ public sealed record ResolvedProfileValidationResult(bool IsValid, double Signed
 public static class ResolvedProfile2DValidator
 {
     private const double Tol = 1e-7;
+    // A closed loop of one arc going once around: a hole's circle with a seam where it starts.
+    private static bool IsFullArc(LineArcProfileCurve2D curve) => curve is LineArcCircularArc2D arc && Math.Abs(Math.Abs(arc.SweepAngleRadians) - 2d * Math.PI) <= 1e-12;
     public static ResolvedProfileValidationResult Validate(ResolvedProfile2D profile)
     {
         var d = new List<string>();
@@ -37,11 +39,11 @@ public static class ResolvedProfile2DValidator
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var loop in profile.Loops)
         {
-            if (loop.Segments.Count == 0 || (loop.Segments.Count < 2 && !(loop.Segments.Count == 1 && loop.Segments[0].Geometry is LineArcFullCircle2D or LineArcFullEllipse2D))) d.Add($"profile:{profile.Name}: loop '{loop.Name}' requires a closed boundary");
+            if (loop.Segments.Count == 0 || (loop.Segments.Count < 2 && !(loop.Segments.Count == 1 && (loop.Segments[0].Geometry is LineArcFullCircle2D or LineArcFullEllipse2D || IsFullArc(loop.Segments[0].Geometry))))) d.Add($"profile:{profile.Name}: loop '{loop.Name}' requires a closed boundary");
             for (var i=0;i<loop.Segments.Count;i++)
             {
                 var s=loop.Segments[i]; if(!names.Add(s.Name))d.Add($"profile:{profile.Name}: duplicate segment '{s.Name}'");
-                if (s.Geometry is LineArcFullCircle2D or LineArcFullEllipse2D && loop.Segments.Count == 1) continue;
+                if ((s.Geometry is LineArcFullCircle2D or LineArcFullEllipse2D || IsFullArc(s.Geometry)) && loop.Segments.Count == 1) continue;
                 if(!Endpoints(s.Geometry,out var start,out var end)){d.Add($"profile:{profile.Name}: unsupported unbounded segment '{s.Name}'");continue;}
                 if(Distance(start,end)<=Tol)d.Add($"profile:{profile.Name}: zero-length segment '{s.Name}'");
                 var next=loop.Segments[(i+1)%loop.Segments.Count]; if(Endpoints(next.Geometry,out var ns,out _)&&Distance(end,ns)>Tol)d.Add($"profile:{profile.Name}: endpoint mismatch '{s.Name}' -> '{next.Name}'");

@@ -887,7 +887,8 @@ public static class BrepMassProperties
             options.MinimumSegments * refinement,
             maximumSegments);
         if (!displayOptions.IsSuccess) return new(0d, 0d, Vector3D.Zero, [], string.Join("; ", displayOptions.Diagnostics.Select(d => d.Message)));
-        var mesh = BrepDisplayTessellator.Tessellate(body, displayOptions.Value);
+        // Per quarter turn, so a seamed wall is sampled as its quarters were.
+        var mesh = BrepDisplayTessellator.Tessellate(body, displayOptions.Value with { SegmentsPerQuarterTurn = true });
         if (!mesh.IsSuccess) return new(0d, 0d, Vector3D.Zero, [], string.Join("; ", mesh.Diagnostics.Select(d => d.Message)));
 
         var missingFaces = body.Topology.Faces

@@ -19,6 +19,18 @@ public sealed record DisplayTessellationOptions(
     /// neighbour has to meet it.</summary>
     public bool VolumeOnly { get; init; }
 
+    /// <summary>The segment minimum and maximum hold per quarter turn of an arc, not per curve: an arc is sampled as
+    /// densely whether one face carries it or four quarter faces do. Volume checks use this so a seamed cylinder is
+    /// measured as closely as the same wall in quarters.</summary>
+    public bool SegmentsPerQuarterTurn { get; init; }
+
+    internal (int Minimum, int Maximum) SegmentBounds(double angleSpan)
+    {
+        if (!SegmentsPerQuarterTurn) return (MinimumSegments, MaximumSegments);
+        var quarters = System.Math.Max(1, (int)double.Ceiling(System.Math.Abs(angleSpan) / (double.Pi / 2d) - 1e-9));
+        return (MinimumSegments * quarters, MaximumSegments * quarters);
+    }
+
     public static DisplayTessellationOptions Default { get; } = new(
         AngularToleranceRadians: double.Pi / 12d,
         ChordTolerance: 0.05d,

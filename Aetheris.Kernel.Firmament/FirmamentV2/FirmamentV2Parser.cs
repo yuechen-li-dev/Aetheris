@@ -1282,7 +1282,12 @@ public static partial class FirmamentV2Parser
         var outline = name + "__BoxOutline";
         var text = $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{Item(0)}, {Item(1)}] }}\n"
             + $"Compose {name} {{ Base {name} {{ profile: {outline}; from: 0mm; to: {Item(2)} }} }}";
-        return source[..box.Span.Start] + text + source[(box.Span.Start + box.Span.Length)..];
+        // Every authored span keeps its offset: the Box is blanked in place (line breaks kept) and the construction goes in
+        // just before the model's closing brace, after everything the author wrote.
+        var blank = new string(source.AsSpan(box.Span.Start, box.Span.Length).ToArray().Select(c => c is '\n' or '\r' ? c : ' ').ToArray());
+        var close = model.Span.Start + model.Span.Length - 1;
+        if (close <= box.Span.Start || source[close] != '}') return null;
+        return source[..box.Span.Start] + blank + source[(box.Span.Start + box.Span.Length)..close] + text + "\n" + source[close..];
     }
 
     private static string ExtrudeAsCompose(string adapterSource, DeclarationSyntax extrude, int shift, string source)

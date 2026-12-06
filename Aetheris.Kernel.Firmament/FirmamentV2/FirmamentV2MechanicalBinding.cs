@@ -18,6 +18,37 @@ public static partial class FirmamentV2Parser
         }
     }
 
+    /// <summary>
+    /// A Box given only by its size, cut only by holes (Hole declarations, calls of Features that return a Hole, and
+    /// Patterns of them) in Modify blocks that target it. It is built as <c>Compose { Base }</c> over a centred
+    /// rectangle from z = 0 to its height, the Box's own frame (see <see cref="BoxAsCompose"/>).
+    /// </summary>
+    internal static bool IsComposableHoledBox(DeclarationSyntax box, IReadOnlyList<DeclarationSyntax> declarations)
+    {
+        if (box.Type.Name.Text != "Box" || box.Name is null || box.Type.Arguments.Count > 0 || box.Modifiers.Count > 0
+            || box.Annotation is not null || box.Body?.Statements is not [FieldSyntax { Value: SequenceSyntax { Items.Count: 3 } } size]
+            || !FirmamentSyntaxFields.SameField(size.Name.Text, "Size")) return false;
+        var holeFeatures = declarations.Where(d => d.Type.Name.Text == "Feature" && d.Name is not null
+            && d.ResultType is SpecializationSyntax { Target: ReferenceSyntax { Name.Text: "Hole" } } or ReferenceSyntax { Name.Text: "Hole" })
+            .Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
+        // Not yet on Compose, so this keeps the box-hole route: a Pattern over a Concept's point set is not expanded inside Compose.
+        bool ConceptPattern(DeclarationSyntax pattern) => pattern.Body?.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Source")) == true;
+        if (declarations.Any(d => d.Type.Name.Text == "Pattern" && ConceptPattern(d))) return false;
+        bool Cut(StatementSyntax statement) => statement switch
+        {
+            DeclarationSyntax { Type.Name.Text: "Pattern" } pattern => !ConceptPattern(pattern),
+            // Compose drills a hole from a Construction Plane only blind.
+            DeclarationSyntax { Type.Name.Text: "Hole" } hole => !(Field(hole, "From") is not null && FirmamentSyntaxValues.Reference(Field(hole, "End")) == "ThroughAll"),
+            ExpressionStatementSyntax { Value: CallSyntax { Target: ReferenceSyntax target } } => holeFeatures.Contains(target.Name.Text),
+            _ => false,
+        };
+        var modify = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
+        return modify.Length > 0 && modify.All(m => m.Name?.Text == box.Name.Text && m.Body?.Statements is { Count: > 0 } cuts && cuts.All(Cut));
+    }
+
+    private static ExpressionSyntax? Field(DeclarationSyntax declaration, string name) =>
+        declaration.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, name))?.Value;
+
     internal static bool IsPrimitiveDeclaration(DeclarationSyntax d) => d.Type.Name.Text is
         "Box" or "Cylinder" or "Cone" or "Sphere" or "Ellipsoid" or "Polyhedron" or "ConvexHull" or "Torus" or "RoundedBox" or "Frustum" or "StandardPart" or "ExactCoaxialPart";
 

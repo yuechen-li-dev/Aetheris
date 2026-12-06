@@ -1260,6 +1260,31 @@ public static partial class FirmamentV2Parser
     private static bool IsHollowExtrude(DeclarationSyntax d) => d.Type.Name.Text == "Extrude" && d.Type.Arguments.Count == 1
         && FirmamentSyntaxValues.Reference(d.Type.Arguments[0].Value) == "Hollow";
 
+    /// <summary>A holed Box as <c>Compose { Base }</c>: a centred rectangle from z = 0 to the Box's height, the Box frame.
+    /// The Base takes the Box's name, so its caps keep their selectors (<c>face(Plate.Top)</c>).</summary>
+    /// <summary>
+    /// The geometry of a size-based <c>Box</c> whose Modify only cuts holes is the prism <c>Compose { Base }</c> builds:
+    /// the source with the Box replaced by that Compose, or null when the document is not one. The build materializes
+    /// the returned source; the document (its Box, Modify blocks and semantic holes) is still what analysis, inspection
+    /// and reports read.
+    /// </summary>
+    internal static string? LowerBoxHolesToCompose(string source)
+    {
+        var document = FirmamentSyntaxParser.Parse(source).Document;
+        if (document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct"
+                && !d.Modifiers.Any(m => m.Name.Text is "Concept" or "Template")).ToArray() is not [var model]) return null;
+        var declarations = MechanicalDeclarations(model.Body?.Statements ?? []).ToArray();
+        if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Struct" or "Assembly")
+            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [var box] || !IsComposableHoledBox(box, declarations)) return null;
+        var size = (SequenceSyntax)((FieldSyntax)box.Body!.Statements[0]).Value;
+        string Item(int i) => source.Substring(size.Items[i].Value.Span.Start, size.Items[i].Value.Span.Length);
+        var name = box.Name!.Text;
+        var outline = name + "__BoxOutline";
+        var text = $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{Item(0)}, {Item(1)}] }}\n"
+            + $"Compose {name} {{ Base {name} {{ profile: {outline}; from: 0mm; to: {Item(2)} }} }}";
+        return source[..box.Span.Start] + text + source[(box.Span.Start + box.Span.Length)..];
+    }
+
     private static string ExtrudeAsCompose(string adapterSource, DeclarationSyntax extrude, int shift, string source)
     {
         var start = extrude.Span.Start + shift;
@@ -1541,7 +1566,7 @@ public static partial class FirmamentV2Parser
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
         var assertions = FirmamentAssertionSyntax.Parse(source, diagnostics);
         var normalized = parsed.Document with { StaticAuthoring = staticAuthoring, VolumeAssertions = assertions.Volume, GeometryAssertions = assertions.Geometry, Threads = threads };
-        normalized = BindSemanticConstraintProjections(normalized, diagnostics);
+        normalized = BindSemanticConstraintProjections(normalized, source, diagnostics);
         if (diagnostics.Any(IsFatalDiagnosticCode))
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
         var symbolBinding = FirmamentV2CanonicalSymbolBinder.Bind(normalized, source);
@@ -1554,20 +1579,29 @@ public static partial class FirmamentV2Parser
         };
     }
 
-    private static FirmamentV2Document BindSemanticConstraintProjections(FirmamentV2Document document, List<string> diagnostics)
+    private static FirmamentV2Document BindSemanticConstraintProjections(FirmamentV2Document document, string source, List<string> diagnostics)
     {
         var staticAuthoring = document.StaticAuthoring;
         if (staticAuthoring?.SemanticConstraints is not { Count: > 0 }) return document;
-        var holes = (document.ModifyBlocks ?? []).SelectMany(block => block.SemanticHoles).ToDictionary(hole => hole.Name, StringComparer.Ordinal);
+        var holes = (document.ModifyBlocks ?? []).SelectMany(block => block.SemanticHoles).ToDictionary(hole => hole.Name, hole => hole.ShaftDiameter, StringComparer.Ordinal);
+        // A Compose's holes are not semantic holes; a Hole declared in a Modify of the Compose states its diameter directly.
+        if (document.Composes is { Count: > 0 } composes)
+            foreach (var declaration in MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
+                .Where(d => d.Type.Name.Text == "Modify" && composes.Any(c => c.Name == d.Name?.Text))
+                .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+                .Where(d => d.Type.Name.Text == "Hole" && d.Name is not null && !holes.ContainsKey(d.Name.Text)))
+                if (declaration.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Diameter")) is { } field
+                    && FirmamentSyntaxValues.TryMeasure(field.Value, "mm", out var diameter) && diameter > 0d)
+                    holes[declaration.Name!.Text] = diameter;
         var constraints = new List<FirmamentV2SemanticConstraint>();
         foreach (var constraint in staticAuthoring.SemanticConstraints)
         {
-            var hasHole = holes.TryGetValue(constraint.Subject, out var hole);
+            var hasHole = holes.TryGetValue(constraint.Subject, out var holeDiameter);
             var valid = constraint.Property == "Diameter" && hasHole;
             if (!valid) diagnostics.Add(SemanticConstraintUnsupported + ":" + constraint.Id);
             else
             {
-                var actual = hole!.ShaftDiameter;
+                var actual = holeDiameter;
                 var delta = actual - constraint.NominalValue.NumericValue!.Value;
                 var admitted = delta >= 0d ? constraint.Tolerance?.Plus ?? 0d : constraint.Tolerance?.Minus ?? 0d;
                 valid = Math.Abs(delta) <= admitted + 1e-9;

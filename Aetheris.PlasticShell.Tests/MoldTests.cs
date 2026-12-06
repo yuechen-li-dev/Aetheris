@@ -388,7 +388,8 @@ public sealed class MoldTests
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var report = result.Report!;
         Assert.Equal(0, report.Summary.UndercutFaces);
-        Assert.Equal(24, report.Summary.DraftFailures);
+        // One per vertical wall face; walls run whole through the tray's section levels.
+        Assert.Equal(16, report.Summary.DraftFailures);
         Assert.All(result.Diagnostics, d => Assert.Equal(PlasticDiagnosticSeverity.Warning, d.Severity));
         Assert.Contains(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.DraftInsufficient);
         // The parting line is the outer edge of the rim, on the declared plane.

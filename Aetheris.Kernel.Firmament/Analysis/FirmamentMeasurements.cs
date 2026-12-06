@@ -68,6 +68,34 @@ public sealed class FirmamentMeasurements
             if (points.Length > 0) Bounds = new([points.Min(p => p.X), points.Min(p => p.Y), points.Min(p => p.Z)],
                 [points.Max(p => p.X), points.Max(p => p.Y), points.Max(p => p.Z)], "ExactPlanarLinearBoundaryExtrema");
         }
+        else if (RuledBoundaryExtrema(Body) is { } ruled) Bounds = ruled;
+    }
+
+    // Planes, cylinders and cones are ruled: a coordinate's extremum over such a face is reached on its boundary,
+    // so for a body bounded by them the extrema of its line and circular-arc edges are its exact bounds.
+    private static FirmamentBoundsMeasurement? RuledBoundaryExtrema(BrepBody body)
+    {
+        if (!body.Geometry.Surfaces.All(s => s.Value.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone)) return null;
+        double[] min = [double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity], max = [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity];
+        void Add(Aetheris.Kernel.Core.Math.Point3D p) { double[] c = [p.X, p.Y, p.Z]; for (var i = 0; i < 3; i++) { min[i] = Math.Min(min[i], c[i]); max[i] = Math.Max(max[i], c[i]); } }
+        foreach (var edge in body.Topology.Edges)
+        {
+            if (!body.Bindings.TryGetEdgeBinding(edge.Id, out var binding) || binding.TrimInterval is not { } trim
+                || !body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) || curve is null) return null;
+            if (curve.Kind == CurveGeometryKind.Line3 && body.TryGetVertexPoint(edge.StartVertexId, out var a) && body.TryGetVertexPoint(edge.EndVertexId, out var b)) { Add(a); Add(b); continue; }
+            if (curve.Circle3 is not { } circle) return null;
+            Add(circle.Evaluate(trim.Start)); Add(circle.Evaluate(trim.End));
+            double[] xs = [circle.XAxis.X, circle.XAxis.Y, circle.XAxis.Z], ys = [circle.YAxis.X, circle.YAxis.Y, circle.YAxis.Z];
+            for (var i = 0; i < 3; i++)
+            {
+                if (Math.Abs(xs[i]) + Math.Abs(ys[i]) < 1e-15) continue;
+                var stationary = Math.Atan2(ys[i], xs[i]);
+                foreach (var root in new[] { stationary, stationary + Math.PI })
+                    for (var angle = root - 2 * Math.PI * Math.Ceiling((root - trim.Start) / (2 * Math.PI)); angle <= trim.End + 1e-12; angle += 2 * Math.PI)
+                        if (angle >= trim.Start - 1e-12) Add(circle.Evaluate(angle));
+            }
+        }
+        return double.IsFinite(min[0]) ? new(min, max, "ExactRuledBoundaryEdgeExtrema") : null;
     }
 
     private sealed record VolumeContext(BrepMassPropertiesResult? Exact, RectangularPlateDefinition? Plate, SdfNode? Root, bool ForceSdf, string FieldRejection);

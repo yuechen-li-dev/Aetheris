@@ -384,7 +384,8 @@ public sealed class PrismaticProfileCompositionRoundTripTests
             .Select(descendant => descendant.Face!.Value)
             .Distinct()
             .ToArray();
-        Assert.Equal(32, holeWalls.Length);
+        // Each hole's wall is four quarter faces running whole through the section levels.
+        Assert.Equal(16, holeWalls.Length);
         Assert.All(holeWalls, face => Assert.False(body.Bindings.FaceBindings.Single(binding => binding.FaceId == face).Orientation.IsAlignedWithSurface));
 
         var m8 = BrepMassProperties.Evaluate(body);

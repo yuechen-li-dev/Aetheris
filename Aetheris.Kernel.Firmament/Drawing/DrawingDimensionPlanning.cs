@@ -23,12 +23,12 @@ public static partial class FirmamentDrawingCompiler
         foreach (var hole in plate!.Holes)
         {
             var sizePmi = pmi.Where(item => (item.Kind == "Diameter" || item.DimensionKind?.ToLowerInvariant() is "diameter" or "holediameter")
-                && item.GeometricFaceEntityIds.Any(id => faceMap.GetValueOrDefault(id) == hole.Wall)).ToArray();
+                && item.GeometricFaceEntityIds.Any(id => hole.Walls.Contains(faceMap.GetValueOrDefault(id)))).ToArray();
             if (sizePmi.Any(item => item.Value is not { } value || Math.Abs(value - hole.Diameter) > 1e-7))
                 return Failure($"drawing-pmi-geometry-mismatch: Diameter PMI on face {hole.Wall.Value} disagrees with its exact cylinder. A conflicting dimension was not emitted.");
             if (sizePmi.Any(item => item.Depth is { } depth && Math.Abs(depth - plate.Thickness) > 1e-7))
                 return Failure($"drawing-pmi-geometry-mismatch: Hole depth PMI on face {hole.Wall.Value} disagrees with the through-hole thickness.");
-            if (sizePmi.Any(item => item.Quantity is { } quantity && quantity != plate.Holes.Count(h => item.GeometricFaceEntityIds.Any(id => faceMap.GetValueOrDefault(id) == h.Wall))))
+            if (sizePmi.Any(item => item.Quantity is { } quantity && quantity != plate.Holes.Count(h => item.GeometricFaceEntityIds.Any(id => h.Walls.Contains(faceMap.GetValueOrDefault(id))))))
                 return Failure($"drawing-pmi-geometry-mismatch: Hole quantity PMI on face {hole.Wall.Value} disagrees with its associated physical holes.");
             if (sizePmi.Select(i => (i.TolerancePlus, i.ToleranceMinus)).Distinct().Count() > 1)
                 return Failure($"drawing-pmi-conflicting-requirements: Face {hole.Wall.Value} has conflicting diameter limits.");

@@ -1,4 +1,5 @@
-// Tangency is not admitted: X1 requires two exact circle/seam intersections.
+// Lower and Upper share one outline, so each side is one wall over both slabs: the drill's mouth touching z = 0
+// meets no seam and builds.
 Concept Struct SideLayout {
     PositiveXDatum: Plane { Origin: [-20mm, 0mm, 0mm]; Normal: [1, 0, 0]; Up: [0, 0, 1] }
 }

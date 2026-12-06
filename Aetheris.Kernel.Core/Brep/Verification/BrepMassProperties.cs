@@ -355,6 +355,25 @@ public static class BrepMassProperties
                 return false;
         }
 
+        // A side wall may span several levels (one face over slabs it continues through). Each wall is a vertical
+        // extrusion of its bottom edges over its height, so a section between two levels is traced from the bottom
+        // edges of the walls spanning it, joined where they meet in plan.
+        var walls = new List<(double Bottom, double Top, EdgeId[] Edges)>();
+        foreach (var face in faces)
+        {
+            var wall = ExtrudedSideFace(body, face, vertices, tolerance);
+            if (wall is { } w) walls.Add(w);
+            // Anything else must be a cap: a section cannot be traced past a wall that is not an extrusion.
+            else if (!body.TryGetFaceSurfaceGeometry(face.Id, out var faceSurface) || faceSurface?.Kind != SurfaceGeometryKind.Plane
+                || System.Math.Abs(faceSurface.Plane!.Value.Normal.ToVector().Z) < 1d - tolerance) return false;
+        }
+        var plan = new Dictionary<(long, long), VertexId>();
+        var planVertex = vertices.ToDictionary(v => v.Key, v =>
+        {
+            var key = ((long)System.Math.Round(v.Value!.Value.X / 1e-7d), (long)System.Math.Round(v.Value!.Value.Y / 1e-7d));
+            return plan.TryGetValue(key, out var first) ? first : plan[key] = v.Key;
+        });
+
         var total = 0d;
         var intervalEvidence = new List<string>();
         var contributions = new List<BrepMassPropertiesFaceContribution>();
@@ -363,24 +382,10 @@ public static class BrepMassProperties
             var from = levels[index];
             var to = levels[index + 1];
             if (to - from <= tolerance) continue;
-            var boundaryEdges = new HashSet<EdgeId>();
-            foreach (var face in faces)
-            {
-                if (!IsVerticalSideFace(body, face, vertices, from, to, tolerance)) continue;
-                foreach (var loopId in face.LoopIds)
-                foreach (var coedgeId in body.GetCoedgeIds(loopId))
-                {
-                    var edgeId = body.GetCoedgeEdgeId(coedgeId);
-                    var edge = body.Topology.GetEdge(edgeId);
-                    var a = vertices[edge.StartVertexId]!.Value;
-                    var b = vertices[edge.EndVertexId]!.Value;
-                    if (System.Math.Abs(a.Z - from) <= tolerance && System.Math.Abs(b.Z - from) <= tolerance)
-                        boundaryEdges.Add(edgeId);
-                }
-            }
+            var boundaryEdges = new HashSet<EdgeId>(walls.Where(w => w.Bottom <= from + tolerance && w.Top >= to - tolerance).SelectMany(w => w.Edges));
 
             if (boundaryEdges.Count == 0) return false;
-            if (!TryEvaluateSectionArea(boundaryEdges, body, vertices, out var area)) return false;
+            if (!TryEvaluateSectionArea(boundaryEdges, body, vertices, out var area, planVertex)) return false;
             if (area <= tolerance) return false;
             total += area * (to - from);
             intervalEvidence.Add($"z=[{from:R},{to:R}];area={area:R}");
@@ -421,16 +426,21 @@ public static class BrepMassProperties
         IReadOnlyCollection<EdgeId> edgeIds,
         BrepBody body,
         IReadOnlyDictionary<VertexId, Point3D?> vertices,
-        out double area)
+        out double area,
+        IReadOnlyDictionary<VertexId, VertexId>? planVertex = null)
     {
         area = 0d;
+        // Edges at different heights join where they meet in plan: chaining is on plan vertices, and each use keeps
+        // the edge's own endpoint it leaves from.
+        VertexId Plan(VertexId vertex) => planVertex is null ? vertex : planVertex[vertex];
         var adjacency = new Dictionary<VertexId, List<(EdgeId Edge, VertexId Other)>>();
         foreach (var edgeId in edgeIds)
         {
             if (!body.TryGetEdgeCurveGeometry(edgeId, out var curve) || curve?.Kind is not (CurveGeometryKind.Line3 or CurveGeometryKind.Circle3)) return false;
             var edge = body.Topology.GetEdge(edgeId);
-            if (!adjacency.TryAdd(edge.StartVertexId, [(edgeId, edge.EndVertexId)])) adjacency[edge.StartVertexId].Add((edgeId, edge.EndVertexId));
-            if (!adjacency.TryAdd(edge.EndVertexId, [(edgeId, edge.StartVertexId)])) adjacency[edge.EndVertexId].Add((edgeId, edge.StartVertexId));
+            var (start, end) = (Plan(edge.StartVertexId), Plan(edge.EndVertexId));
+            if (!adjacency.TryAdd(start, [(edgeId, end)])) adjacency[start].Add((edgeId, end));
+            if (!adjacency.TryAdd(end, [(edgeId, start)])) adjacency[end].Add((edgeId, start));
         }
         if (adjacency.Count == 0 || adjacency.Values.Any(uses => uses.Count != 2)) return false;
 
@@ -440,7 +450,7 @@ public static class BrepMassProperties
         {
             var firstEdge = remaining.OrderBy(id => id.Value).First();
             var first = body.Topology.GetEdge(firstEdge);
-            var start = first.StartVertexId;
+            var start = Plan(first.StartVertexId);
             var current = start;
             var loop = new List<Point3D>();
             var uses = new List<(EdgeId Edge, VertexId From)>();
@@ -451,12 +461,14 @@ public static class BrepMassProperties
                 var next = adjacency[current].Where(candidate => remaining.Contains(candidate.Edge)).OrderBy(candidate => candidate.Edge.Value).FirstOrDefault();
                 if (next == default) return false;
                 remaining.Remove(next.Edge);
-                uses.Add((next.Edge, current));
+                var nextEdge = body.Topology.GetEdge(next.Edge);
+                uses.Add((next.Edge, Plan(nextEdge.StartVertexId) == current ? nextEdge.StartVertexId : nextEdge.EndVertexId));
                 current = next.Other;
                 if (current == start) break;
                 if (loop.Count > edgeIds.Count + 1) return false;
             }
-            if (loop.Count < 3) return false;
+            // A circle closes on itself in one or two arcs.
+            if (loop.Count < 3 && !uses.All(use => body.TryGetEdgeCurveGeometry(use.Edge, out var arc) && arc?.Kind == CurveGeometryKind.Circle3)) return false;
             loops.Add((loop, uses));
         }
 
@@ -508,32 +520,34 @@ public static class BrepMassProperties
         return inside;
     }
 
-    private static bool IsVerticalSideFace(
-        BrepBody body,
-        Face face,
-        IReadOnlyDictionary<VertexId, Point3D?> vertices,
-        double from,
-        double to,
-        double tolerance)
+    /// <summary>A face that is a vertical extrusion of its bottom edges: every edge vertical or horizontal at the face's
+    /// lowest or highest level, and the top edges the bottom ones lifted. Null for any other face.</summary>
+    private static (double Bottom, double Top, EdgeId[] Edges)? ExtrudedSideFace(BrepBody body, Face face,
+        IReadOnlyDictionary<VertexId, Point3D?> vertices, double tolerance)
     {
-        if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null) return false;
-        if (surface.Kind == SurfaceGeometryKind.Plane && System.Math.Abs(surface.Plane!.Value.Normal.ToVector().Z) > tolerance) return false;
-        var hasFullVertical = false;
-        foreach (var loopId in face.LoopIds)
-        foreach (var coedgeId in body.GetCoedgeIds(loopId))
+        if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null) return null;
+        if (surface.Kind == SurfaceGeometryKind.Plane && System.Math.Abs(surface.Plane!.Value.Normal.ToVector().Z) > tolerance) return null;
+        var edges = face.LoopIds.SelectMany(body.GetCoedgeIds).Select(body.GetCoedgeEdgeId).Distinct()
+            .Select(id => (Id: id, A: vertices[body.Topology.GetEdge(id).StartVertexId]!.Value, B: vertices[body.Topology.GetEdge(id).EndVertexId]!.Value)).ToArray();
+        if (edges.Length == 0) return null;
+        var bottom = edges.Min(e => System.Math.Min(e.A.Z, e.B.Z)); var top = edges.Max(e => System.Math.Max(e.A.Z, e.B.Z));
+        if (top - bottom <= tolerance) return null;
+        bool At((EdgeId Id, Point3D A, Point3D B) e, double z) => System.Math.Abs(e.A.Z - z) <= tolerance && System.Math.Abs(e.B.Z - z) <= tolerance;
+        bool Vertical((EdgeId Id, Point3D A, Point3D B) e) => System.Math.Abs(e.A.X - e.B.X) <= tolerance && System.Math.Abs(e.A.Y - e.B.Y) <= tolerance;
+        if (edges.Any(e => !Vertical(e) && !At(e, bottom) && !At(e, top))) return null;
+        // Only vertical edges join the bottom to the top, so the two run over the same curve in plan (one may be split
+        // where the other is not); their lengths agree.
+        double Length((EdgeId Id, Point3D A, Point3D B) e)
         {
-            var edge = body.Topology.GetEdge(body.GetCoedgeEdgeId(coedgeId));
-            var a = vertices[edge.StartVertexId]!.Value;
-            var b = vertices[edge.EndVertexId]!.Value;
-            if (System.Math.Abs(a.X - b.X) <= tolerance && System.Math.Abs(a.Y - b.Y) <= tolerance
-                && ((System.Math.Abs(a.Z - from) <= tolerance && System.Math.Abs(b.Z - to) <= tolerance)
-                    || (System.Math.Abs(a.Z - to) <= tolerance && System.Math.Abs(b.Z - from) <= tolerance)))
-            {
-                hasFullVertical = true;
-                break;
-            }
+            if (body.Bindings.TryGetEdgeBinding(e.Id, out var binding) && binding.TrimInterval is { } trim
+                && body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) && curve?.Circle3 is { } circle)
+                return circle.Radius * System.Math.Abs(trim.End - trim.Start);
+            return System.Math.Sqrt((e.A.X - e.B.X) * (e.A.X - e.B.X) + (e.A.Y - e.B.Y) * (e.A.Y - e.B.Y));
         }
-        return hasFullVertical;
+        var lower = edges.Where(e => !Vertical(e) && At(e, bottom)).ToArray();
+        var upper = edges.Where(e => !Vertical(e) && At(e, top)).ToArray();
+        if (lower.Length == 0 || upper.Length == 0 || System.Math.Abs(lower.Sum(Length) - upper.Sum(Length)) > 1e-6d * (1d + lower.Sum(Length))) return null;
+        return (bottom, top, lower.Select(e => e.Id).ToArray());
     }
 
     private static bool TrySignedPlanarCurveAreaTwice(BrepBody body, EdgeId edgeId, VertexId fromVertex, out double areaTwice)

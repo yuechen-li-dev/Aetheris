@@ -281,7 +281,7 @@ public static class PrismaticProfileCompositionParser
     // "Blind 45mm" is the shaft depth: drawings dimension a drilled hole's full-diameter depth, excluding the point.
     private static readonly Regex HoleDepthEnd = new(@"\bEnd\s*:\s*(?:(?<kind>ShaftDepth|TotalDepth)\s*\(\s*(?<depth>[-+.\d]+)mm\s*\)|(?<kind>Blind)\s+(?<depth>[-+.\d]+)mm)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex HoleFrom = new(@"\bFrom\s*:\s*(?<plane>\w+(?:\.\w+)?)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleTermination = new(@"\bTermination\s*:\s*DrillPoint\b(?:\s*\{\s*PointAngle\s*:\s*(?<angle>[-+.\d]+)deg\s*\})?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static readonly Regex HoleTermination = new(@"\bTermination\s*:\s*(?:(?<flat>Flat)\b|DrillPoint\b(?:\s*\{\s*PointAngle\s*:\s*(?<angle>[-+.\d]+)deg\s*\})?)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex HoleRole = new(@"\bRole\s*:\s*(?<role>\w+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex SlotHeader = new(@"\bSlot\s*<\s*(?<variant>\w+)\s*>\s+(?<n>\w+)\s*\{", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
     private static readonly Regex SlotCenter = new(@"\bCenter\s*:\s*(?:Point2\s*\()?\[?(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\]?\)?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
@@ -893,6 +893,8 @@ public static class PrismaticProfileCompositionParser
             var countersinkAngle = fields.Number("CountersinkAngle", "deg");
             var holeDraftExpression = fields.Take("Draft");
             fields.Complete();
+            if (termination.Groups["flat"].Success && !from.Success && !(schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z" && sideSource is null))
+            { diagnostics.Add($"compose-flat-blind-hole-unsupported:{name}: A flat floor is admitted on a blind Hole<Shaft> entering the top."); continue; }
             // A molded hole is cored by a pin from the side it opens on, so it narrows away from its entry.
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             if (sideSource is not null)
@@ -1046,7 +1048,18 @@ public static class PrismaticProfileCompositionParser
                     { DraftRadians = holeDraft ?? 0d });
                 continue;
             }
-            if (schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z")
+            // A flat-floored blind hole is the shaft's circle removed from its floor up: a prism like a through hole.
+            var flatFloor = schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z"
+                && termination.Groups["flat"].Success;
+            var holeFloor = materialFrom;
+            if (flatFloor)
+            {
+                var flatDepth = N(depthEnd, "depth");
+                if (!double.IsFinite(flatDepth) || flatDepth <= 0d || flatDepth >= materialTo - materialFrom - 1e-7d || holeDraft is not (null or 0))
+                { diagnostics.Add($"compose-flat-blind-hole-invalid-depth:{name}: A flat-floored blind hole needs a positive depth less than the stock thickness, without draft."); continue; }
+                holeFloor = materialTo - flatDepth;
+            }
+            if (!flatFloor && schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z")
             {
                 var angle = termination.Groups["angle"].Success ? N(termination, "angle") : 118d;
                 if (!hasCenter || !diameter.Success || holeDraft is not (null or 0)
@@ -1070,7 +1083,7 @@ public static class PrismaticProfileCompositionParser
                 continue;
             }
             if (!string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase)
-                || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
+                || !flatFloor && (!end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase)))
             { diagnostics.Add($"compose-hole-unsupported-variant-or-end:{name}"); continue; }
             if (!hasCenter || !diameter.Success) { diagnostics.Add($"compose-hole-missing-center-or-diameter:{name}"); continue; }
             var x = center[0]; var y = center[1]; var d = N(diameter, "d");
@@ -1099,8 +1112,8 @@ public static class PrismaticProfileCompositionParser
             profiles.Add(profileName, holeProfile);
             var semanticRole = role.Success ? role.Groups["role"].Value : "ShaftHole";
             var sourceSpan = $"offset:{declaration.Span.Start}";
-            shaftHoles.Add(new(name, stableId, profileName, x, y, d, materialFrom, materialTo, semanticRole, sourceSpan, shaftSupport?.SpanId, shaftSupport?.ParentId, shaftSupportMargin));
-            operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, materialFrom, materialTo, semanticRole, sourceSpan, stableId, "Hole<Shaft>", d) { DraftRadians = holeDraft ?? 0d });
+            shaftHoles.Add(new(name, stableId, profileName, x, y, d, holeFloor, materialTo, semanticRole, sourceSpan, shaftSupport?.SpanId, shaftSupport?.ParentId, shaftSupportMargin));
+            operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, holeFloor, materialTo, semanticRole, sourceSpan, stableId, "Hole<Shaft>", d) { DraftRadians = holeDraft ?? 0d });
         }
         // Source order must not decide whether an intersecting shaft/counterbore
         // pair is accepted.  Counterbores normally reject immediately against

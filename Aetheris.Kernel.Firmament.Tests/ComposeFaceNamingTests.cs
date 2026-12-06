@@ -54,10 +54,11 @@ public sealed class ComposeFaceNamingTests
     }
 
     [Fact]
-    public void ASideSplitBySectionLevelsKeepsOneNameAndCapsAreNamedByTheirOperation()
+    public void ASideThroughSectionLevelsIsOneNamedFaceAndCapsAreNamedByTheirOperation()
     {
         var names = Names(BuildFixture("Canonical/Features/Pocket/rectangular-pocket.firmament"));
-        Assert.Equal(2, names.Values.Count(n => n == "face(Body.Side(\"profile:BaseProfile.Outer.Bottom\"))"));
+        // The pocket floor's level does not split the outer side: one face, one name.
+        Assert.Equal(1, names.Values.Count(n => n == "face(Body.Side(\"profile:BaseProfile.Outer.Bottom\"))"));
         Assert.Superset(new HashSet<string?> { "face(Stock.Top)", "face(Stock.Bottom)", "face(Recess.Floor)",
             "face(Body.Side(\"profile:PocketProfile.Outer.Right\"))" }, names.Values.ToHashSet());
     }
@@ -123,8 +124,8 @@ public sealed class ComposeFaceNamingTests
         Assert.Equal(["A", "B"], items.Where(i => i.Kind == "Datum").Select(i => i.Name).Order());
         Assert.Equal(2, Assert.Single(items, i => i.Kind == "Dimension").Value);
         Assert.Equal(["Parallelism", "Perpendicularity"], items.Where(i => Step242GeometricToleranceKinds.Find(i.Kind) is not null).Select(i => i.Kind).Order());
-        // A side the boss level splits is one plane in two faces; the record holds both.
-        Assert.Equal(2, Assert.Single(items, i => i.Name == "B").GeometricFaceEntityIds.Count);
+        // A side runs whole past the boss level: one face.
+        Assert.Equal(1, Assert.Single(items, i => i.Name == "B").GeometricFaceEntityIds.Count);
         Assert.Equal(1, Assert.Single(items, i => i.Name == "Ceiling").GeometricFaceEntityIds.Count);
     }
 

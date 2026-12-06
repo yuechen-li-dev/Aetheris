@@ -424,6 +424,10 @@ public static class PrismaticSectionStackEmitter
                 }
             }
         }
+        // Straight walls. A wall whose curve continues unchanged through the next slab, with no cap using its edge at
+        // the level between, is one face over both: a box side does not split where a counterbore floor sits, nor a
+        // hole's wall where it passes a level.
+        var walls = new List<(LineArcProfileCurve2D Curve, double From, double To, bool IsHole, string Source, ResolvedProfileSegment2D Segment, bool MaterialOnLeft)>();
         foreach (var slab in stack.Slabs.Where(s => s.UpperRegionSet is null))
             foreach (var item in slab.MaterialRegions.SelectMany(Loops))
             {
@@ -432,18 +436,67 @@ public static class PrismaticSectionStackEmitter
                 var materialOnLeft = (signedArea > 0d) != item.IsHole;
                 foreach (var segment in segments)
                 foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
-                {
-                    var source = SourceId(segment.Provenance.StableId);
-                    var lower = AtStation(curve, slab.From, source); var upper = AtStation(curve, slab.To, source);
-                    var a = Ends(lower); var b = Ends(upper); var bottom = Edge(lower, slab.From); var top = Edge(upper, slab.To);
-                    var v0 = CountersinkFor(source) is null ? Vertical(a[0], slab.From, slab.To) : Transition(a[0], b[0], slab.From, slab.To);
-                    var v1 = CountersinkFor(source) is null ? Vertical(a[1], slab.From, slab.To) : Transition(a[1], b[1], slab.From, slab.To);
-                    var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), new(v1.Edge, v1.Reverse), new(top.Edge, !top.Reverse), new(v0.Edge, !v0.Reverse)]);
-                    // A trimmed arc on the outer contour can still be the wall of a cut.
-                    var sameSense = curve is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == materialOnLeft;
-                    sideFaces.Add((loop, WallSurface(curve, slab.From, slab.To, item.IsHole, source), sameSense, source, $"slab:{slab.From:R}..{slab.To:R}:{segment.Provenance.Derivation}", slab.From, slab.To, segment.Provenance.ComposeOrigin));
-                }
+                    walls.Add((curve, slab.From, slab.To, item.IsHole, SourceId(segment.Provenance.StableId), segment, materialOnLeft));
             }
+        var mergeWalls = !drafted && roof is null;
+        var capKeys = new HashSet<string>(StringComparer.Ordinal);
+        if (mergeWalls)
+            foreach (var transition in stack.Transitions)
+                foreach (var item in transition.UpwardRegions.Concat(transition.DownwardRegions).SelectMany(Loops))
+                    foreach (var segment in item.Profile.Loops[0].Segments)
+                        foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
+                        {
+                            var ends = Ends(curve);
+                            capKeys.Add(CurveKey(curve, transition.Level, ends[0], ends[1], planarTolerance));
+                            capKeys.Add(CurveKey(curve, transition.Level, ends[1], ends[0], planarTolerance));
+                        }
+        var wallGroups = new List<List<int>>();
+        var open = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+        for (var i = 0; i < walls.Count; i++)
+        {
+            var wall = walls[i]; var ends = Ends(wall.Curve);
+            var identity = $"{wall.Source}|{wall.IsHole}|{wall.MaterialOnLeft}|{CurveKey(wall.Curve, 0d, ends[0], ends[1], planarTolerance)}";
+            if (mergeWalls && CountersinkFor(wall.Source) is null && open.TryGetValue(identity, out var group) && walls[group[^1]].To == wall.From
+                && !capKeys.Contains(CurveKey(wall.Curve, wall.From, ends[0], ends[1], planarTolerance)))
+            { group.Add(i); continue; }
+            var created = new List<int> { i }; wallGroups.Add(created); open[identity] = created;
+        }
+        // A vertical line is cut at every level where a wall ending on it starts or stops, so walls either side share pieces.
+        var verticalLevels = new Dictionary<(long X, long Y), SortedSet<double>>();
+        void Level((double X, double Y) point, double from, double to)
+        {
+            if (!verticalLevels.TryGetValue(PlanarKey(point), out var levels)) verticalLevels[PlanarKey(point)] = levels = [];
+            levels.Add(from); levels.Add(to);
+        }
+        foreach (var interval in variableIntervals)
+            foreach (var inner in interval.InnerLoops)
+                foreach (var segment in inner.LowerLoop.Loops[0].Segments)
+                    foreach (var curve in Split(segment.Geometry, splitPoints, planarTolerance))
+                        foreach (var end in Ends(curve)) Level(end, interval.LowerStation, interval.UpperStation);
+        foreach (var group in wallGroups)
+        {
+            var ends = Ends(walls[group[0]].Curve);
+            foreach (var end in ends) Level(end, walls[group[0]].From, walls[group[^1]].To);
+        }
+        IEnumerable<Use> Up((double X, double Y) p, double from, double to)
+        {
+            var levels = verticalLevels[PlanarKey(p)].GetViewBetween(from, to).ToArray();
+            for (var i = 0; i < levels.Length - 1; i++) { var e = Vertical(p, levels[i], levels[i + 1]); yield return new(e.Edge, e.Reverse); }
+        }
+        foreach (var group in wallGroups)
+        {
+            var first = walls[group[0]]; var from = first.From; var to = walls[group[^1]].To;
+            var curve = first.Curve; var source = first.Source; var segment = first.Segment;
+            var lower = AtStation(curve, from, source); var upper = AtStation(curve, to, source);
+            var a = Ends(lower); var b = Ends(upper); var bottom = Edge(lower, from); var top = Edge(upper, to);
+            Use[] right, left;
+            if (CountersinkFor(source) is null) { right = Up(a[1], from, to).ToArray(); left = Up(a[0], from, to).Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray(); }
+            else { var v0 = Transition(a[0], b[0], from, to); var v1 = Transition(a[1], b[1], from, to); right = [new(v1.Edge, v1.Reverse)]; left = [new(v0.Edge, !v0.Reverse)]; }
+            var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), .. right, new(top.Edge, !top.Reverse), .. left]);
+            // A trimmed arc on the outer contour can still be the wall of a cut.
+            var sameSense = curve is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == first.MaterialOnLeft;
+            sideFaces.Add((loop, WallSurface(curve, from, to, first.IsHole, source), sameSense, source, $"slab:{from:R}..{to:R}:{segment.Provenance.Derivation}", from, to, segment.Provenance.ComposeOrigin));
+        }
         foreach (var interval in variableIntervals)
         {
             var lower = interval.LowerOuter.Loops.Single(x => x.IsOuter); var upper = interval.UpperOuter.Loops.Single(x => x.IsOuter);
@@ -463,9 +516,19 @@ public static class PrismaticSectionStackEmitter
                     var lowerCurve = AtStation(curve, interval.LowerStation, source); var upperCurve = AtStation(curve, interval.UpperStation, source);
                     var lowerEnds = Ends(lowerCurve); var upperEnds = Ends(upperCurve);
                     var bottom = Edge(lowerCurve, interval.LowerStation); var top = Edge(upperCurve, interval.UpperStation);
-                    var v0 = CountersinkFor(source) is null ? Vertical(lowerEnds[0], interval.LowerStation, interval.UpperStation) : Transition(lowerEnds[0], upperEnds[0], interval.LowerStation, interval.UpperStation);
-                    var v1 = CountersinkFor(source) is null ? Vertical(lowerEnds[1], interval.LowerStation, interval.UpperStation) : Transition(lowerEnds[1], upperEnds[1], interval.LowerStation, interval.UpperStation);
-                    var loop = AddLoop(builder, [new(bottom.Edge, !bottom.Reverse), new(v0.Edge, v0.Reverse), new(top.Edge, top.Reverse), new(v1.Edge, !v1.Reverse)]);
+                    Use[] up0, down1;
+                    if (CountersinkFor(source) is null)
+                    {
+                        up0 = Up(lowerEnds[0], interval.LowerStation, interval.UpperStation).ToArray();
+                        down1 = Up(lowerEnds[1], interval.LowerStation, interval.UpperStation).Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray();
+                    }
+                    else
+                    {
+                        var v0 = Transition(lowerEnds[0], upperEnds[0], interval.LowerStation, interval.UpperStation);
+                        var v1 = Transition(lowerEnds[1], upperEnds[1], interval.LowerStation, interval.UpperStation);
+                        up0 = [new(v0.Edge, v0.Reverse)]; down1 = [new(v1.Edge, !v1.Reverse)];
+                    }
+                    var loop = AddLoop(builder, [new(bottom.Edge, !bottom.Reverse), .. up0, new(top.Edge, top.Reverse), .. down1]);
                     sideFaces.Add((loop, WallSurface(curve, interval.LowerStation, interval.UpperStation, true, source), false, source, $"variable:{interval.StableId}:inner:{inner.FeatureId}", interval.LowerStation, interval.UpperStation, segment.Provenance.ComposeOrigin));
                 }
         }

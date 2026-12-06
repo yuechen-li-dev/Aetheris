@@ -100,14 +100,13 @@ public sealed class UniformRoundingRouteTests
         Assert.Matches(@"vertex \d+ joins edges \d+ \((convex|concave)\), \d+ \((convex|concave)\), \d+ \((convex|concave)\)", message);
     }
 
-    /// <summary>A plate with a pocket, built by composition, has each side wall split at the pocket's depth into two
-    /// faces on one plane. Refused by name rather than rounded along the split.</summary>
+    /// <summary>A plate with a pocket, built by composition: each side wall is one face over both slabs (the pocket's
+    /// floor does not split it), so every edge rounds.</summary>
     [Fact]
-    public void SplitFace_RefusesByName()
+    public void PocketPlate_SideWallsAreWhole_AndRound()
     {
-        var message = Assert.Single(FirmamentBuildAndExport.CompileSource(File.ReadAllText(Path.Combine(Root(), "fixtures/Regression/UniformRounding/pocket-split-face.firmament"))).Diagnostics).Message;
-        Assert.Contains("uniform-rounding-split-face-unsupported", message);
-        Assert.Contains("lie on one plane", message);
+        var result = FirmamentBuildAndExport.CompileSource(File.ReadAllText(Path.Combine(Root(), "fixtures/Regression/UniformRounding/pocket-split-face.firmament")));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
     }
 
     /// <summary>A blind hole's floor rounds to a concave torus around the hole's axis with major radius R - r: it

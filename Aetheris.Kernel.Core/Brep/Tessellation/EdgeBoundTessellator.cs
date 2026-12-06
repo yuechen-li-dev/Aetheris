@@ -567,16 +567,16 @@ public static partial class BrepDisplayTessellator
                 foreach (var (a, b) in AllInteriorEdges())
                 {
                     if (!singular[a] && !singular[b] && normals[a].Dot(normals[b]) < cosAngle) { Mark(a, b); continue; }
-                    var mid = Lift(Mid(plane[a], plane[b]));
-                    if ((mid.P - (positions[a] + ((positions[b] - positions[a]) * 0.5))).Length > chord) Mark(a, b);
+                    var mid = Probe(Mid(plane[a], plane[b]));
+                    if ((mid - (positions[a] + ((positions[b] - positions[a]) * 0.5))).Length > chord) Mark(a, b);
                 }
                 foreach (var tri in triangles)
                 {
                     if (!owner.ContainsKey((tri[1], tri[0])) || !owner.ContainsKey((tri[2], tri[1])) || !owner.ContainsKey((tri[0], tri[2]))) continue;
                     var (pa, pb, pc) = (positions[tri[0]], positions[tri[1]], positions[tri[2]]);
-                    var centroid = Lift(((plane[tri[0]].X + plane[tri[1]].X + plane[tri[2]].X) / 3, (plane[tri[0]].Y + plane[tri[1]].Y + plane[tri[2]].Y) / 3));
+                    var centroid = Probe(((plane[tri[0]].X + plane[tri[1]].X + plane[tri[2]].X) / 3, (plane[tri[0]].Y + plane[tri[1]].Y + plane[tri[2]].Y) / 3));
                     var flat = new Point3D((pa.X + pb.X + pc.X) / 3, (pa.Y + pb.Y + pc.Y) / 3, (pa.Z + pb.Z + pc.Z) / 3);
-                    if ((centroid.P - flat).Length > chord && LongestEdge(tri) is var (la, lb)) Mark(la, lb);
+                    if ((centroid - flat).Length > chord && LongestEdge(tri) is var (la, lb)) Mark(la, lb);
                 }
                 if (bad.Count == 0) break;
                 foreach (var ((a, b), _) in bad.OrderByDescending(kv => kv.Value))
@@ -597,6 +597,16 @@ public static partial class BrepDisplayTessellator
             }
             return best;
         }
+
+        /// <summary>The surface point over a chart point, for the refinement tests: they read only the position, and each
+        /// pass tests every edge and triangle again, most of them unchanged since the last, so the points are kept.</summary>
+        private Point3D Probe((double X, double Y) p)
+        {
+            if (probes.TryGetValue(p, out var known)) return known;
+            var (u, v) = fromPlane((p.X * unit) + shift.X, (p.Y * unit) + shift.Y);
+            return probes[p] = surface.Evaluate(u, v);
+        }
+        private readonly Dictionary<(double X, double Y), Point3D> probes = [];
 
         private (Point3D P, Vector3D N) Lift((double X, double Y) p)
         {

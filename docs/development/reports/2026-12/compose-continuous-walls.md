@@ -102,11 +102,20 @@ Behaviour that changed for Box documents:
 - A blind drill point next to a through hole builds; it used to be refused.
 - A blind hole's wall-diameter callout now exports; it used to be refused.
 
-Coverage: 63 of the 136 box-hole documents in the corpus now build as Compose. The other 71 keep the box-hole route:
+Admission is checked twice. It first reads the source as written; Statics, Templates and Box sizes given by
+expressions pass through, because the Box's size text is copied into the outline. If that fails, it reads the
+canonical expansion, where Series, Functions, Mirrored and radial patterns and Feature calls have become plain holes.
+An expansion that leaves a toleranced value symbolic is not admitted. Neither is a derived record that introduces a
+tolerance (`a with { d: 8mm tol 0.2mm }`), because the Compose build does not carry it yet. Hole spans come from the
+authored document, so a hole made by a Feature call is attributed to that call. Compose also refuses top drills
+closer than 0.01 mm, as the box-hole route did.
 
-- about 20 with an `EdgeFinish` (boundary and top-edge chamfers and fillets, combined hole finishes);
-- about 35 whose Box size or hole placement comes through Statics, Templates, Recipes, Series, Mirror or radial
-  patterns, which the syntactic admission does not see through;
-- about 8 with Concept-sourced Patterns, or holes on a side or the bottom.
+Coverage: 91 of the 136 box-hole documents in the corpus now build as Compose. The other 42 keep the box-hole
+route (and 3 are refused on both routes):
+
+- 19 with an `EdgeFinish` (boundary and top-edge chamfers and fillets, combined hole finishes);
+- 16 whose Box is `Bounds:` from a Concept, mostly with Concept-sourced Patterns;
+- a handful of others: side holes, inline-step recognition, entry chamfers, a lowercase-compatibility file and a
+  derived-record tolerance.
 
 These are gate item 2.1.

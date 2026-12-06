@@ -1119,6 +1119,13 @@ public static class PrismaticProfileCompositionParser
         // pair is accepted.  Counterbores normally reject immediately against
         // preceding shafts; this final symmetric check covers a shaft authored
         // after a counterbore without changing the established shaft-only route.
+        // Two drills cut separate openings, at least the minimum gap apart (overlap is not one slot).
+        for (var i = 0; i < shaftHoles.Count; i++)
+        for (var j = i + 1; j < shaftHoles.Count; j++)
+            if (shaftHoles[i].SupportSpan is null && shaftHoles[j].SupportSpan is null
+                && shaftHoles[i].To > shaftHoles[j].From && shaftHoles[j].To > shaftHoles[i].From
+                && CirclesTouchOrOverlap(shaftHoles[i].CenterX, shaftHoles[i].CenterY, shaftHoles[i].Diameter / 2d, shaftHoles[j].CenterX, shaftHoles[j].CenterY, shaftHoles[j].Diameter / 2d))
+                diagnostics.Add($"ComposeShaftIntersectsExistingCavity:{shaftHoles[j].Name}:shaft={shaftHoles[i].Name}");
         foreach (var shaft in shaftHoles)
         foreach (var counterbore in counterboreHoles)
             if (CirclesTouchOrOverlap(shaft.CenterX, shaft.CenterY, shaft.Diameter / 2d, counterbore.CenterX, counterbore.CenterY, counterbore.CounterboreDiameter / 2d))

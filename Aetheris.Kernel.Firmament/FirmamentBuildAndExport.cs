@@ -2056,11 +2056,14 @@ public static partial class FirmamentBuildAndExport
     private static SemanticTopologyCorrespondence AnnotateLoweredBoxHoles(SemanticTopologyCorrespondence correspondence, BrepBody body, string source)
     {
         var spans = new Dictionary<string, FirmamentV2SourceSpan>(correspondence.SourceSpans ?? new Dictionary<string, FirmamentV2SourceSpan>(), StringComparer.Ordinal);
-        var declarations = FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements).ToArray();
-        if (declarations.FirstOrDefault(d => d.Type.Name.Text == "Box" && d.Name is not null) is { } box) spans[box.Name!.Text] = new(box.Span.Start, box.Span.Length);
-        foreach (var modify in declarations.Where(d => d.Type.Name.Text == "Modify" && d.Name is not null))
-            foreach (var hole in modify.Body?.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Hole" && d.Name is not null) ?? [])
-                spans[$"{modify.Name!.Text}.{hole.Name!.Text}"] = new(hole.Span.Start, hole.Span.Length);
+        // The authored document's own spans: a hole made by a Feature call or a pattern is attributed to that call.
+        var document = FirmamentV2Parser.Parse(source).Document;
+        if (document?.Solid.Box is not null && FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
+                .FirstOrDefault(d => d.Type.Name.Text == "Box" && d.Name is not null) is { } box)
+            spans[box.Name!.Text] = new(box.Span.Start, box.Span.Length);
+        foreach (var block in document?.ModifyBlocks ?? [])
+            foreach (var hole in block.SemanticHoles.Where(h => h.SourceSpan is not null))
+                spans[$"{block.TargetSolid}.{hole.Name}"] = hole.SourceSpan!;
         var annotated = correspondence with
         {
             SourceSpans = spans,

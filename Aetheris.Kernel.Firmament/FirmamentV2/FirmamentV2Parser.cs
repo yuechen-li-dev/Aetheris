@@ -1272,11 +1272,27 @@ public static partial class FirmamentV2Parser
 
     internal static string? LowerBoxHolesToCompose(string source)
     {
+        // A tolerance introduced by a derived record (`Static b = a with { d: 8mm tol 0.2mm }`) is not carried through
+        // the Compose build yet; such documents keep the box-hole route.
+        if (Regex.IsMatch(source, @"\bwith\s*\{[^}]*\btol\b", RegexOptions.CultureInvariant)) return null;
+        if (LowerBoxHolesToComposeAsWritten(source) is { } lowered) return lowered;
+        // Statics, Series, Mirrored and radial patterns, Functions and Feature calls expand to plain holes first; the
+        // expanded text keeps the authored offsets where it can, and the Compose build expands it again unchanged.
+        // A value the expansion keeps symbolic (a toleranced Static, `__firmamentValueN`) is not a number Compose reads.
+        return TryExpandCanonicalStaticAuthoring(source, out var expanded, out _) && expanded != source
+            && !expanded.Contains("__firmamentValue", StringComparison.Ordinal)
+            ? LowerBoxHolesToComposeAsWritten(expanded) : null;
+    }
+
+    private static string? LowerBoxHolesToComposeAsWritten(string source)
+    {
         var document = FirmamentSyntaxParser.Parse(source).Document;
-        if (document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct"
-                && !d.Modifiers.Any(m => m.Name.Text is "Concept" or "Template")).ToArray() is not [var model]) return null;
+        // The model with a body (a Template's, too: `Model P = Family<…>` only names a specialization of it).
+        if (document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct" && d.Body is not null
+                && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]) return null;
         var declarations = MechanicalDeclarations(model.Body?.Statements ?? []).ToArray();
-        if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Struct" or "Assembly")
+        if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Assembly"
+                || d.Type.Name.Text == "Struct" && !d.Modifiers.Any(m => m.Name.Text == "Concept"))
             || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [var box]
             // Features declared beside the model are callable from it.
             || !IsComposableHoledBox(box, [.. declarations, .. document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Feature")])) return null;

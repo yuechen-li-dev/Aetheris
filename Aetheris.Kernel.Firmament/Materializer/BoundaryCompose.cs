@@ -52,6 +52,7 @@ internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeo
 internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null, bool Pinched = false)
 {
     public string? RimFinish { get; init; }
+    public string? RasterName { get; init; }
     public BoundaryMeridianPlan? Meridian { get; init; }
 }
 

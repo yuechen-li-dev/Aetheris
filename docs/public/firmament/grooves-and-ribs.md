@@ -182,6 +182,28 @@ These constructs define geometry. An O-ring gland's squeeze, fill, clearances,
 material compatibility and pressure suitability require separate engineering
 requirements; a groove is not an automatic seal-design approval.
 
+## Ball-end raster
+
+A `Raster<BallEnd>` in `Compose` models the surface left by an upright
+ball-end cutter making parallel passes across a rectangular blank. The
+[ball-end raster example](../../../fixtures/Canonical/Features/PathFeatures/ball-end-raster.firmament)
+includes a valley and a crest in its cutting path.
+
+`stock` names a Concept Box. `radius` is the ball radius. `passes` lists
+the ordered Y coordinates. `path` lists the absolute `[x, z]` coordinates
+of the bottom tip of the cutter, in increasing X. Each pass uses the same
+path. The materializer derives cylindrical bands, exposed spherical
+patches, and the common trim between passes. The result exports to STEP
+and STL.
+
+Each move goes along a straight line and the first and last stations must
+extend at least one cutter radius past the stock ends. The passes must
+overlap, cover the full width, and leave a positive floor. Keep full-radius
+neighborhoods of path corners clear of the stock ends and of one another.
+Use one raster per Compose. Individual pass profiles, rotary cutter
+motion, seats and drills on the cut surface, and partial-width machining
+remain unsupported by this form.
+
 ## Current limits
 
 - Planar ribs/channels require a direct Box's top support (`+Z`, `Top` or

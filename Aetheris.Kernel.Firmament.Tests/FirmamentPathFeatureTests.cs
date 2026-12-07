@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
+using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Step242;
@@ -92,6 +93,39 @@ public sealed class FirmamentPathFeatureTests
         Assert.All(body.Geometry.Surfaces, surface => Assert.True(surface.Value.Plane is not null || surface.Value.Cylinder is not null));
         var mass = BrepMassProperties.Evaluate(body);
         Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent);
+    }
+
+    [Fact]
+    public void BallEndRasterSharesTheScallopAndExportsAnalyticCorners()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Fixture("ball-end-raster.firmament"));
+        Assert.True(built.IsSuccess, Messages(built));
+        Assert.Equal("Raster", Assert.Single(built.Value.MaterializedFeatures).Kind);
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, Messages(imported));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(6, body.Geometry.Surfaces.Count(surface => surface.Value.Cylinder is not null));
+        Assert.Equal(2, body.Geometry.Surfaces.Count(surface => surface.Value.Sphere is not null));
+        Assert.Contains(body.Geometry.Curves, curve => curve.Value.Ellipse3 is not null);
+        var mass = BrepMassProperties.Evaluate(body);
+        Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent);
+
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var topology));
+        Assert.True(topology.IsWatertight && topology.IsConsistentlyOriented && topology.IsOutwardOriented);
+        Assert.Equal(0, topology.OrientationConflictEdgeCount);
+    }
+
+    [Theory]
+    [InlineData("radius: 3mm", "radius: 1mm", "raster-coverage")]
+    [InlineData("[18mm, -4mm]", "[13mm, -4mm]", "raster-corner-clearance")]
+    public void BallEndRasterRejectsUnresolvedTrims(string before, string after, string code)
+    {
+        var source = Fixture("ball-end-raster.firmament").Replace(before, after, StringComparison.Ordinal);
+        var validation = Validate(source);
+        Assert.Contains(validation.Diagnostics, diagnostic => diagnostic.Code == "firmament-compose-boundary-" + code);
     }
 
     [Fact]

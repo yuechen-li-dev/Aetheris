@@ -1,0 +1,16 @@
+Model BallEndRaster {
+    units: mm
+
+    Concept Struct Setup {
+        Box Plate { min: [0mm, 0mm, -12mm]; max: [32mm, 4mm, 0mm] }
+    }
+
+    Compose Finished {
+        Raster<BallEnd> Finish {
+            stock: Setup.Plate
+            radius: 3mm
+            passes: [1mm, 3mm]
+            path: [[-4mm, -3mm], [8mm, -5mm], [18mm, -4mm], [36mm, -7mm]]
+        }
+    }
+}

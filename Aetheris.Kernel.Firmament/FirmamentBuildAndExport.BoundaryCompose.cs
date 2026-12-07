@@ -23,6 +23,8 @@ public static partial class FirmamentBuildAndExport
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var receipts = plan.PocketName is { } pocket
             ? FirmamentFeatureAccounting.Receipts(plan.Name, "Pocket", pocket)
+            : plan.RasterName is { } raster
+            ? FirmamentFeatureAccounting.Receipts(plan.Name, "Raster", raster)
             : FirmamentFeatureAccounting.Receipts(plan.Name, "Face",
                 plan.Meridian is { } meridian
                     ? meridian.Spans.Select(span => span.Name).OfType<string>().Where(name => name != plan.RimFinish).ToArray()

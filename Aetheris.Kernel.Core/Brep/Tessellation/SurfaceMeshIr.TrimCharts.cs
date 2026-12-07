@@ -141,7 +141,10 @@ public static partial class SurfaceMeshIrTessellator
         failure = null;
         if (body.GetLoopIds(face) is not [var loop]) return null;
         var coedges = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
-        if (!coedges.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)) return null;
+        // Analytic latitude and meridian arcs can bound a small patch without
+        // forming a full spherical cap or a pole-to-pole lune.
+        if (!coedges.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)
+            && !coedges.All(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.Circle3)) return null;
         var ids = FlattenLoop(coedges, plans);
         if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
         var positions = ChartBoundaryPositions(body, [loop], plans);

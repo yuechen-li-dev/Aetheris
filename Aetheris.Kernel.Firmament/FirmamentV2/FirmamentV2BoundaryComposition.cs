@@ -80,7 +80,7 @@ public static partial class FirmamentV2Parser
     }
 
     internal static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
-        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" }
+        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" or "Raster" }
             || statement is FieldSyntax field && FirmamentSyntaxFields.SameField(field.Name.Text, "Region")) == true;
 
     private static FirmamentV2ParseResult BindBoundaryComposition(DeclarationSyntax model, DeclarationSyntax compose,
@@ -349,6 +349,44 @@ public static partial class FirmamentV2Parser
         var axialTrace = composeFields.Reference("Axis");
         composeFields.Complete(members.ToHashSet<StatementSyntax>());
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        if (members.Any(member => member.Type.Name.Text == "Raster"))
+        {
+            if (members is not [DeclarationSyntax { Type.Name.Text: "Raster", Name: { } rasterName, Body: not null,
+                Type.Arguments: [var kind], Modifiers.Count: 0 } raster] || PositionalReference(kind) != "BallEnd"
+                || selection is not null || unsafeMode is not null || axialTrace is not null || modifies.Length != 0 || rims.Count != 0)
+            {
+                Error("raster-declaration", "Use a single named Raster<BallEnd> in Compose with one Concept Box stock.", compose.Span);
+                return Failure();
+            }
+            var fields = new FirmamentSyntaxFields(raster, diagnostics, "mm",
+                compileTime is null ? null : expression => compileTime.NominalExpression(expression));
+            var stockName = fields.Reference("Stock");
+            var radius = fields.Number("Radius", "mm");
+            var hasPasses = fields.Vector("Passes", "mm", out var passes);
+            var path = fields.Take("Path");
+            fields.Complete();
+            if (stockName is null || !boxes.TryGetValue(stockName, out var stock)
+                || !hasPasses || path is not SequenceSyntax { Kind: SequenceKind.List } stations)
+            {
+                Error("raster-inputs", "Give a Concept Box stock, Y pass coordinates, and a path of [x, z] tool-tip stations.", raster.Span);
+                return Failure();
+            }
+            var tips = new List<RasterTip>();
+            foreach (var station in stations.Items)
+            {
+                if (station.Name is not null || station.Default is not null
+                    || !FirmamentSyntaxValues.Vector(station.Value, "mm", out var coordinates, "mm")
+                    || coordinates is not [var x, var z])
+                {
+                    Error("raster-path", "Each path station must be an [x, z] pair of tool-tip coordinates.", station.Value.Span);
+                    return Failure();
+                }
+                tips.Add(new(x, z));
+            }
+            return diagnostics.Any(IsFatalDiagnosticCode) ? Failure() : Finish(
+                BoundaryComposePlanner.PlanBallEndRaster(compose.Name!.Text, rasterName.Text, stockName, stock, radius, passes, tips),
+                raster.Span, raster.Span, [rasterName.Text]);
+        }
         if (axialTrace is not null)
         {
             if (selection is not null || unsafeMode is not null || chamfer is not null || round is not null || rims.Count != 0

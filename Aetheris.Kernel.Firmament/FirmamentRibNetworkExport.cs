@@ -52,7 +52,15 @@ public static partial class FirmamentBuildAndExport
                     return Fail(groove.Feature.Name + ": groove/rib or groove/groove intersections require a separate local removal plan.");
         var baseDocument = document with { PathFeatures = [], ModifyBlocks = mixed ? [new(stock.Name, [], holes, finishes)] : [] };
         KernelResult<FirmamentStepExportResult>? builtStock = null;
-        if (holes.Length > 0 && finishes.Length > 0) builtStock = TryExportV2CombinedHoleEdgeFinishBody(baseDocument);
+        // Holed stock is the Compose a holed Box is; a rim finish alone keeps its own route.
+        if (holes.Length > 0 && FirmamentV2Parser.BoundBoxHolesConstruction(baseDocument, stock.Name) is { } construction)
+        {
+            builtStock = ExportSource($"Model {document.ModelName} {{\nunits: mm\n{construction}}}\n");
+            // The Box is the stock, not a feature: no Base receipt, as on every lowered Box.
+            if (builtStock.IsSuccess) builtStock = KernelResult<FirmamentStepExportResult>.Success(builtStock.Value with
+                { MaterializedFeatures = builtStock.Value.MaterializedFeatures?.Where(r => !(r.Kind == "Base" && r.Name == r.Host)).ToArray() }, builtStock.Diagnostics);
+        }
+        else if (holes.Length > 0 && finishes.Length > 0) builtStock = TryExportV2CombinedHoleEdgeFinishBody(baseDocument);
         else if (holes.Length > 0) builtStock = ExportV2BoxThroughHoleStock(baseDocument, allowUnfinished: true);
         else if (finishes.Length > 0) builtStock = TryExportV2AirChamferBody(baseDocument);
         if (builtStock is { IsSuccess: false }) return builtStock;

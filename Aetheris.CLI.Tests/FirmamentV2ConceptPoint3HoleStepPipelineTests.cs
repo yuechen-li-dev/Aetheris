@@ -33,7 +33,8 @@ public sealed class FirmamentV2ConceptPoint3HoleStepPipelineTests
         Assert.All(features.EnumerateArray(), f =>
         {
             Assert.Equal(8.5d, f.GetProperty("diameter").GetDouble());
-            Assert.Equal("AirHoleCompositeMaterializer", f.GetProperty("materializationRoute").GetString());
+            // The Box builds as its Compose: each hole is a Remove through the section stack.
+            Assert.Equal("PrismaticSectionStack/Remove", f.GetProperty("materializationRoute").GetString());
         });
 
         var import = Step242Importer.ImportBody(File.ReadAllText(stepPath));
@@ -87,15 +88,14 @@ public sealed class FirmamentV2ConceptPoint3HoleStepPipelineTests
 
         Assert.Equal(0, exit);
         using var report = JsonDocument.Parse(stdout.ToString());
-        var combinedReport = report.RootElement.GetProperty("combined");
-        Assert.Equal("CombinedHoleEdgeFinish", combinedReport.GetProperty("route").GetString());
-        Assert.Equal("Disjoint", combinedReport.GetProperty("interaction").GetString());
         Assert.Equal(2, report.RootElement.GetProperty("features").GetArrayLength());
-        Assert.Equal(12, combinedReport.GetProperty("faces").GetInt32());
 
+        // One body: six Box faces, four chamfer faces round the top rim, one wall per hole.
         var imported = Step242Importer.ImportBody(File.ReadAllText(Path.Combine(dir, "combined.step")));
         Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
-        Assert.Equal(2, imported.Value!.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder));
+        Assert.Equal(12, imported.Value!.Topology.Faces.Count());
+        Assert.Equal(2, imported.Value.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder));
+        Assert.Equal(4, imported.Value.Geometry.Surfaces.Count(s => s.Value.Plane is { } p && System.Math.Abs(p.Normal.Z) is > 1e-6 and < 1 - 1e-6));
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public sealed class FirmamentV2ConceptPoint3HoleStepPipelineTests
     }
 
     [Fact]
-    public void ConceptHolesThatSplitTheRequestedChamferChain_AreRejectedByCombinedRoute()
+    public void ConceptHolesThatTheRequestedChamferWouldCut_AreRejected()
     {
         var combined = Source.Replace("        }\n    }\n    Expose {", "        }\n        EdgeFinish TopBreak {\n            Face: BracketConcept.TopPlane\n            Target: Boundary\n            Kind: Chamfer\n            Distance: 6mm\n        }\n    }\n    Expose {", StringComparison.Ordinal)
             .Replace("        }\r\n    }\r\n    Expose {", "        }\r\n        EdgeFinish TopBreak {\r\n            Face: BracketConcept.TopPlane\r\n            Target: Boundary\r\n            Kind: Chamfer\r\n            Distance: 6mm\r\n        }\r\n    }\r\n    Expose {", StringComparison.Ordinal);
@@ -137,8 +137,9 @@ public sealed class FirmamentV2ConceptPoint3HoleStepPipelineTests
 
         var exit = CliRunner.Run(["build", sourcePath, "--out", Path.Combine(dir, "combined-invalid.step"), "--json"], stdout, new StringWriter());
 
+        // A 6 mm chamfer reaches the 8.5 mm holes 5.75 mm from the side: refused, not built through them.
         Assert.Equal(1, exit);
-        Assert.Contains("CombinedFeatureInteractionUnsupported", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("ProfileBoundaryChamferIntersectsShaft", stdout.ToString(), StringComparison.Ordinal);
     }
 
     private static string Source => File.ReadAllText(Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures/Regression/DemoRegression/concept-materialization-m2.firmament")));

@@ -18,7 +18,7 @@ IR) goes, once nothing builds through it.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: on for 114 of 136 corpus documents (as written, after canonical expansion, or rebuilt from the bound document for Concept `Bounds:` and Concept patterns), with Box face/edge names, hole identity, receipts and the 0.01 mm opening rule, and a top-rim chamfer or fillet. Left: Templates and Concept structs that expose values (Concept resolution reads the Box from text; needs lowering at the route), `AllEdges` roundings, and a few one-offs (`compose-continuous-walls.md`) | open |
+| 2.1 | Size-based `Box` + top holes built as `Compose { Base }`: every box-hole document but one planar perforation (2.12), measured by a tracer on `BuildComposition` over the 136. Templates, Expose structs, the compatibility spelling, model-level Patterns, AllEdges rounding, ribs and inline-STEP replacement hosts included (`compose-continuous-walls.md`) | done |
 | 2.2 | One seamed face per Compose hole wall; volume checks budget segments per quarter turn | done |
 | 2.3 | Walls continuous across slabs are one face, planar and curved (`compose-continuous-walls.md`) | done |
 | 2.4 | Flat-floored blind holes on the top (`termination: Flat`) | done |

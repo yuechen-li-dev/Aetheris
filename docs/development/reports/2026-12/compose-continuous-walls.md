@@ -143,15 +143,31 @@ finish's `Side(...)` faces for a chamfer, `HoleCountersinkWallFace` for a cone, 
 `HoleCounterboreMouthLoop`. Tests that read the old route's `Combined` report now read the Compose result and an
 independent fine-segment volume. Lowercase cut spellings (`hole<shaft>`) are admitted by the bound path.
 
-Coverage: 114 of the 136 box-hole documents in the corpus now build as Compose. The other 20 keep the box-hole route
-(and 2 are V1 files refused on both):
+## Templates, Expose structs and the rest
 
-- 5 Templates that expose or require values (the 4 DFM policy families and the generic mounting plate) and 2 Concept
-  structs with `Expose` (concept-materialization-m2 and combined-hole-edgefinish-x1). Their Concept resolution
-  (`ConceptIr.Resolve`) finds the Box and Modify by pattern in the materialized struct's text, so a text lowering
-  breaks it. These need lowering at the route, from the bound document, not in the source.
-- 3 `AllEdges` roundings on holed boxes;
-- the rest: a ribbed plate, inline-step recognition, a perforated panel, V1-syntax entry chamfers, a
-  lowercase-compatibility file, a V1 shaft selection, nested and scoped template PMI, and a model-level Pattern.
+A Template that exposes or requires values, and a Struct that exposes a Concept's members, are bound per
+specialization, and the Concept IR reads their Box and Modify from the source, so they are not rewritten in place.
+Their Compose is a model of its own, built from the bound document (`BoundBoxHolesConstruction`), with the authored
+Pmi block carried over; the authored document stays what is validated and what answers for Concepts, `Require` and
+DFM. The PMI parity check holds the carried block to what the document admitted. The same standalone model takes:
 
-These are gate item 2.1.
+- the compatibility spelling (`model`, `solid stock: Box`, `modify`, `units mm`), which binds to the same document.
+  Its `end: depth d` is a flat floor (a V2 blind shaft has a drill point unless it says `termination: Flat`), and
+  the Compose is told so. A compatibility file with a `pmi` block keeps its route: those records name their
+  targets in that spelling. Overlapping top holes are refused as `ComposeShaftIntersectsExistingCavity` at the
+  second hole (they were `firmament-v2-semantic-hole-overlap`);
+- a Pattern at model level over Concept points, which the binder files under the Box's Modify;
+- a Box inside a model's only Template (`Model M { Template<> Struct P { Box … } … }`).
+
+Other routes that built a holed Box stock through the box-hole builder now build it as Compose:
+
+- `target: AllEdges` rounding builds the body before rounding the way the export does, so a holed Box is rounded as
+  its Compose.
+- Ribs on a holed (and rim-finished) Box: the rib network attaches to the Compose stock.
+- An inline-STEP hole replacement rebuilds its `HostSize` host as a holed Compose.
+
+Coverage: of the 136 box-hole documents, a tracer on `BuildComposition` over the whole set now fires for one,
+`Perforation/flat-hex-panel` (a planar perforation, gate item 2.12). Three are rejection fixtures that are refused
+as before (`combined-fillet-hole-intersection`, `series-trigonometry`, `legacy-datum-reference`).
+
+Gate item 2.1 is done.

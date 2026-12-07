@@ -1296,17 +1296,33 @@ public static partial class FirmamentV2Parser
     private static string? LowerBoundBoxHolesToCompose(string source)
     {
         var syntax = FirmamentSyntaxParser.Parse(source).Document;
-        // Not a Template that exposes or requires anything: those are bound per specialization against its declarations.
-        if (syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct" && d.Body is not null
-                && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]
-            || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Require)\b", RegexOptions.CultureInvariant)) return null;
-        var declarations = MechanicalDeclarations(model.Body!.Statements).ToArray();
-        // A Struct that exposes a Concept's members is materialized by the Concept IR against its Box.
-        if (model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" })) return null;
+        // The compatibility spelling (`model`, `solid stock: Box`, `modify`, `units mm`) binds to the same document; its
+        // declarations are read under their canonical names, and its Compose is a model of its own (below).
+        var compatibility = syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "model" && d.Body is not null).Count() == 1;
+        string Kind(DeclarationSyntax d) => compatibility ? d.Type.Name.Text switch { "solid" => "Box", "modify" => "Modify", var t => t } : d.Type.Name.Text;
+        if (syntax.Statements.OfType<DeclarationSyntax>().Where(d => (compatibility ? d.Type.Name.Text == "model" : d.Type.Name.Text is "Model" or "Struct") && d.Body is not null
+                && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]) return null;
+        var declarations = (compatibility ? model.Body!.Statements.OfType<DeclarationSyntax>() : MechanicalDeclarations(model.Body!.Statements)).ToArray();
+        // A model whose only body is a Template's (one specialization of it): the Template's body holds the Box.
+        if (!compatibility && !declarations.Any(IsPrimitiveDeclaration)
+            && model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Struct" && d.Body is not null
+                && d.Modifiers.Any(m => m.Name.Text == "Template") && d.Body.Statements.OfType<DeclarationSyntax>().Any(IsPrimitiveDeclaration)).ToArray() is [var template])
+            declarations = MechanicalDeclarations((model = template).Body!.Statements).ToArray();
+        // A Template that exposes or requires values is bound per specialization, and a Struct that exposes a Concept's
+        // members is materialized by the Concept IR, which reads its Box and Modify from the source. Rewriting those in
+        // place would unbind them, so their Compose is a model of its own, built from the bound document; the authored
+        // document stays what is validated and what answers for Concepts, Require and DFM.
+        // Compatibility PMI (`pmi { diameter …; datum … }`) names its targets in that spelling; it keeps its route.
+        if (compatibility && model.Body.Statements.Any(st => st is DeclarationSyntax { Type.Name.Text: "pmi" })) return null;
+        var standalone = compatibility || model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" or "expose" })
+            || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Expose|Require)\b", RegexOptions.CultureInvariant);
         if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Assembly")
-            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [{ Type.Name.Text: "Box", Name: not null } box]) return null;
-        var modify = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
-        if (modify.Length == 0 || modify.Any(m => m.Name?.Text != box.Name.Text
+            || declarations.Where(d => compatibility ? Kind(d) == "Box" : IsPrimitiveDeclaration(d)).ToArray() is not [{ Name: not null } box] || Kind(box) != "Box") return null;
+        var modify = declarations.Where(d => Kind(d) == "Modify").ToArray();
+        // A Pattern at model level cuts the Box too (the binder files its holes under the Box's Modify); written out
+        // in place it would cut the Compose a second time, so this Compose is a model of its own as well.
+        if (declarations.Any(d => d.Type.Name.Text == "Pattern" && model.Body.Statements.Contains(d))) standalone = true;
+        if (modify.Length == 0 && !standalone || modify.Any(m => m.Name?.Text != box.Name.Text
                 // (Lowercase spellings are the compatibility frontend's: `hole<shaft>`.)
                 || m.Body?.Statements.Any(statement => !(statement is DeclarationSyntax cut && cut.Type.Name.Text.ToLowerInvariant() is "hole" or "pattern" or "feature" or "edgefinish"
                     || statement is ExpressionStatementSyntax { Value: CallSyntax })) != false))
@@ -1318,6 +1334,28 @@ public static partial class FirmamentV2Parser
         // The bound Modify blocks must hold holes, and at most one top-boundary chamfer or fillet (a called Feature
         // may return a finish or a region).
         if ((document.ModifyBlocks ?? []).Any(b => b.TargetSolid != box.Name.Text || b.Regions.Count > 0 || b.Perforations is { Count: > 0 })) return null;
+        if (BoundBoxHolesConstruction(document, box.Name.Text) is not { } construction) return null;
+        // The authored Pmi block goes with it; the build's PMI parity check holds it to what the document admitted.
+        var pmi = string.Concat(model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Pmi" or "PMI" or "pmi")
+            .Select(d => source.Substring(d.Span.Start, d.Span.Length) + "\n"));
+        if (standalone) return $"Model {document.ModelName} {{\nunits: mm\n{construction}{pmi}}}\n";
+        var close = model.Span.Start + model.Span.Length - 1;
+        if (source[close] != '}') return null;
+        var text = new StringBuilder(source);
+        void Blank(DeclarationSyntax d) { for (var i = d.Span.Start; i < d.Span.Start + d.Span.Length; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' '; }
+        Blank(box); foreach (var m in modify) Blank(m);
+        text.Insert(close, construction);
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The Compose a bound size-based Box with top holes (and at most one top-boundary chamfer or fillet) builds as:
+    /// the outline Profile, the Compose and its Modify blocks, with every value resolved. Null when the document holds
+    /// anything else, or a hole whose opening reaches a side (a breakout, which the box-hole route explains).
+    /// </summary>
+    internal static string? BoundBoxHolesConstruction(FirmamentV2Document document, string boxName)
+    {
+        if (document.Solid.Box is not { Size.Count: 3 } boxRecord) return null;
         var finishes = (document.ModifyBlocks ?? []).SelectMany(b => b.EdgeFinishes ?? []).ToArray();
         if (finishes.Length > 1 || finishes.Any(f => f.FaceAxis != "+Z" || f.Target != "Boundary" || f.Kind is not ("Chamfer" or "Fillet")
                 || f.SideDistance is not null || f.Corner is not null || f.ImportedTarget is not null || !Regex.IsMatch(f.Name, @"^[A-Za-z_]\w*$"))) return null;
@@ -1342,21 +1380,23 @@ public static partial class FirmamentV2Parser
             if (hole.CounterboreDiameter is { } cbd && hole.CounterboreDepth is { } cbh) holes.Append($"; counterboreDiameter: {N(cbd)}; counterboreDepth: {N(cbh)}");
             if (hole.CountersinkDiameter is { } csd && hole.CountersinkAngleDegrees is { } csa)
                 holes.Append($"; countersinkDiameter: {N(csd)}; countersinkAngle: {csa.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}deg");
-            if (hole.Termination is { Kind: FirmamentV2SemanticHoleTerminationKind.FlatBottom }) holes.Append("; termination: Flat");
+            // A blind floor as bound: flat when written so, or when no tip was bound (the compatibility spelling's
+            // `end: depth d` is a flat floor); a drill point keeps its angle.
+            if (end.StartsWith("Blind", StringComparison.Ordinal))
+                holes.Append(hole.Termination switch
+                {
+                    { Kind: FirmamentV2SemanticHoleTerminationKind.DrillPoint, PointAngleDegrees: { } angle } when angle != 118d => $"; termination: DrillPoint {{ PointAngle: {angle.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}deg }}",
+                    { Kind: FirmamentV2SemanticHoleTerminationKind.DrillPoint } => "",
+                    _ => "; termination: Flat",
+                });
             holes.Append(" }\n");
         }
         if (holes.Length == 0) return null;
-        var close = model.Span.Start + model.Span.Length - 1;
-        if (source[close] != '}') return null;
-        var text = new StringBuilder(source);
-        void Blank(DeclarationSyntax d) { for (var i = d.Span.Start; i < d.Span.Start + d.Span.Length; i++) if (text[i] is not ('\n' or '\r')) text[i] = ' '; }
-        Blank(box); foreach (var m in modify) Blank(m);
-        var name0 = box.Name.Text; var outline = name0 + BoxOutlineSuffix;
-        text.Insert(close, $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{N(boxRecord.Size[0])}, {N(boxRecord.Size[1])}] }}\n"
+        var name0 = boxName; var outline = name0 + BoxOutlineSuffix;
+        return $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{N(boxRecord.Size[0])}, {N(boxRecord.Size[1])}] }}\n"
             + $"Compose {name0} {{ Base {name0} {{ profile: {outline}; from: 0mm; to: {N(boxRecord.Size[2])} }} }}\n"
             + $"Modify {name0} {{\n{holes}}}\n"
-            + string.Concat(finishes.Select(f => $"Modify {name0} {{ EdgeFinish<{f.Kind}> {f.Name} {{ target: {outline}.Outer; on: Top; {(f.Kind == "Chamfer" ? "distance" : "radius")}: {N(f.Distance)} }} }}\n")));
-        return text.ToString();
+            + string.Concat(finishes.Select(f => $"Modify {name0} {{ EdgeFinish<{f.Kind}> {f.Name} {{ target: {outline}.Outer; on: Top; {(f.Kind == "Chamfer" ? "distance" : "radius")}: {N(f.Distance)} }} }}\n"));
     }
 
     private static string? LowerBoxHolesToComposeAsWritten(string source)

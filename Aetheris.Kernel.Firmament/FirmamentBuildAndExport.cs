@@ -396,7 +396,10 @@ public static partial class FirmamentBuildAndExport
             var rounded = UniformRoundingRoute.Export(rounding, stripped =>
             {
                 stripped = ProfileModificationTemplateLibrary.ResolveImports(stripped);
-                return ExportWithAdmission(stripped, sourceDirectory, allowV1Compatibility, explicitSchema, resources, stripped, out _, out _);
+                // The body before rounding is built as ExportSource builds it: a holed Box as its Compose.
+                var unrounded = FirmamentV2Parser.LowerBoxHolesToCompose(stripped) is { } lowered
+                    && FirmamentV2Parser.Parse(stripped, sourceDirectory, null, explicitSchema, resources).IsSuccess ? lowered : stripped;
+                return ExportWithAdmission(unrounded, sourceDirectory, allowV1Compatibility, explicitSchema, resources, stripped, out _, out _);
             });
             return rounded.IsSuccess && rounded.Value.RuntimeAdmissionDocument is null && ParseSemanticSource(rounding.Stripped, sourceDirectory).Document is { } admitted
                 ? KernelResult<FirmamentStepExportResult>.Success(rounded.Value with { RuntimeAdmissionDocument = admitted }, rounded.Diagnostics)
@@ -2917,11 +2920,11 @@ public static partial class FirmamentBuildAndExport
             document.RecognizedRegions,
             document.Replacements);
 
-        var semanticHoles = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(syntheticDocument);
-        var feature = semanticHoles[0];
-        var host = FirmamentStockFrame.ForBox(size[0], size[1], size[2]).CreateHoleHost();
-        var materialized = AirHoleSimpleShaftMaterializer.Execute(feature, host);
-        if (!materialized.Succeeded || materialized.Body is null) return SemanticHoleFailure(materialized.Diagnostics);
+        // The rebuilt host is the Compose a holed Box is.
+        if (FirmamentV2Parser.BoundBoxHolesConstruction(syntheticDocument, "replacementHost") is not { } construction
+            || ExportSource($"Model {document.ModelName} {{\nunits: mm\n{construction}}}\n") is not { IsSuccess: true, Value.RuntimeBody: { } rebuilt })
+            return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, FirmamentV2Parser.ReplacementVerificationFailed, "FirmamentV2.InlineStepReplacement")]);
+        var materialized = (Body: rebuilt, Succeeded: true);
 
         var expectedVolume = size[0] * size[1] * size[2] - Math.PI * replacement.Radius * replacement.Radius * size[2];
         var rebuiltVolume = EstimateBoundingBoxVolume(materialized.Body) - Math.PI * replacement.Radius * replacement.Radius * size[2];

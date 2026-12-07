@@ -77,11 +77,11 @@ public sealed class FirmamentV2SourceCompositionStepPipelineTests
 
         Assert.NotEqual(0, exit);
         var combined = stdout.ToString() + stderr.ToString();
-        Assert.Contains("firmament-v2-semantic-hole-overlap", combined, StringComparison.Ordinal);
+        Assert.Contains("ComposeShaftIntersectsExistingCavity", combined, StringComparison.Ordinal);
         Assert.False(File.Exists(stepPath), "invalid overlapping fixture must not emit success AP242");
         var fixtureText = File.ReadAllText(fixturePath);
         Assert.Contains("current-stage: deterministic rejection", fixtureText, StringComparison.Ordinal);
-        Assert.Contains("expected-diagnostic: firmament-v2-semantic-hole-overlap", fixtureText, StringComparison.Ordinal);
+        Assert.Contains("expected-diagnostic: ComposeShaftIntersectsExistingCavity", fixtureText, StringComparison.Ordinal);
     }
 
 

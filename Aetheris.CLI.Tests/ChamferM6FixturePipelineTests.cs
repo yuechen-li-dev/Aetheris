@@ -56,7 +56,7 @@ public sealed class ChamferM6FixturePipelineTests
     // Entry geometry is expressed in the Box stock frame: Bottom=Z0 and Top=Z12.
     [InlineData("air-hole-entry-chamfer.valid.firmament", 6, 11)]
     [InlineData("air-hole-entry-chamfer-variant.valid.firmament", 4.5, 9.25)]
-    public void InternalHoleEntryFixture_UsesProfileStackAndContainsRealConeAndShaft(string fixture, double shaftDiameter, double transitionZ)
+    public void InternalHoleEntryFixture_ContainsRealConeAndShaft(string fixture, double shaftDiameter, double transitionZ)
     {
         var built = BuildFixture(fixture);
         var imported = Step242Importer.ImportBody(File.ReadAllText(built.StepPath, Encoding.UTF8));
@@ -73,13 +73,13 @@ public sealed class ChamferM6FixturePipelineTests
         Assert.Equal(1d, cone.Axis.ToVector().Z, 9);
         using var json = JsonDocument.Parse(built.Json);
         var feature = Assert.Single(json.RootElement.GetProperty("features").EnumerateArray());
-        Assert.Equal("AirHoleSimpleShaftMaterializer", feature.GetProperty("materializationRoute").GetString());
-        Assert.Equal("HoleProfileStack", feature.GetProperty("constructionKind").GetString());
+        // The Box builds as its Compose: the entry is a countersink profile cut through the section stack, a cone over
+        // one shaft wall. The STEP was read back above.
+        Assert.Equal("PrismaticSectionStack/VariableCircularCavity", feature.GetProperty("materializationRoute").GetString());
+        Assert.Equal("SemanticCountersinkProfile", feature.GetProperty("constructionKind").GetString());
         Assert.Equal("Countersink", feature.GetProperty("stackKind").GetString());
-        Assert.Contains("conical-entry", feature.GetProperty("witnessSummary").GetString(), StringComparison.Ordinal);
         Assert.Equal(1, feature.GetProperty("cylindricalFaces").GetInt32());
         Assert.Equal(1, feature.GetProperty("conicalFaces").GetInt32());
-        Assert.True(feature.GetProperty("stepReimportSucceeded").GetBoolean());
         Assert.Equal(shaftDiameter, feature.GetProperty("diameter").GetDouble());
     }
 

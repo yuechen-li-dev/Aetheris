@@ -13,7 +13,7 @@
 // tier: 4
 // mvp-required: true
 // feature-area: multi-feature-composition
-// expected-diagnostic: firmament-v2-semantic-hole-overlap
+// expected-diagnostic: ComposeShaftIntersectsExistingCavity
 // build-command: aetheris build
 // parser-backed: true
 // notes: STEP-V2-X4 invalid fixture; same-face same-axis circular shaft hole overlap is rejected deterministically and must not emit success AP242.

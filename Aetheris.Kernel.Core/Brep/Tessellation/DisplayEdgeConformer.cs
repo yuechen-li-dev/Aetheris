@@ -119,9 +119,16 @@ internal static class DisplayEdgeConformer
         var matches = new List<(Segment, EdgeId)>();
         // A triangle side belongs to a single trim. Nearby edges, especially those meeting at a shallow
         // angle, can all be inside the chord tolerance even when one matches the side exactly.
-        foreach (var segment in Boundary(patch))
+        // A closed surface's patch is cut open along its seam: the cut runs both ways at the same positions and is
+        // not on any edge, however near one it passes where it leaves the boundary.
+        var boundary = Boundary(patch);
+        var weld = double.Max(tolerance * 1e-3, 1e-9);
+        (long, long, long) Key(Point3D p) => ((long)double.Round(p.X / weld), (long)double.Round(p.Y / weld), (long)double.Round(p.Z / weld));
+        var sides = boundary.Select(s => (Key(patch.Positions[s.A]), Key(patch.Positions[s.B]))).ToHashSet();
+        foreach (var segment in boundary)
         {
             var (a, b) = (patch.Positions[segment.A], patch.Positions[segment.B]);
+            if (sides.Contains((Key(b), Key(a)))) continue;
             var mid = a + ((b - a) * 0.5);
             EdgeId? bestEdge = null;
             var best = double.PositiveInfinity;

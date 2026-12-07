@@ -166,7 +166,19 @@ public static partial class BrepDisplayTessellator
         public static EdgeBoundSurface Of(BSplineSurfaceWithKnots s)
         {
             var projector = new BSplineUvProjector(s);
-            return new(projector.Project, s.Evaluate, (u, v) => EvaluateBSplineNormal(s, u, v), 0d, 0d);
+            return new(projector.Project, s.Evaluate, (u, v) => EvaluateBSplineNormal(s, u, v), 0d, 0d)
+                { Domain = (s.DomainStartU, s.DomainEndU, s.DomainStartV, s.DomainEndV) };
+        }
+
+        /// <summary>A bounded parameter domain (a B-spline's): a chart point lifted from outside it would be clamped onto
+        /// the domain's edge, so distinct points would land on one and the mesh fold.</summary>
+        public (double U0, double U1, double V0, double V1)? Domain { get; init; }
+
+        public bool Contains(double u, double v)
+        {
+            if (Domain is not { } d) return true;
+            var (su, sv) = ((d.U1 - d.U0) * 1e-9, (d.V1 - d.V0) * 1e-9);
+            return u >= d.U0 - su && u <= d.U1 + su && v >= d.V0 - sv && v <= d.V1 + sv;
         }
     }
 
@@ -308,8 +320,27 @@ public static partial class BrepDisplayTessellator
             return mesh.Run(loops, uv, null, options, aligned);
         }
 
-        /// <summary>A face going once around u between two rings: a conformal annulus, r = exp(t(v)), angle = u.</summary>
+        /// <summary>
+        /// A face going once around u between two rings. On a surface periodic in v as well (a torus), the rings bound
+        /// two bands, one each way round the tube; the face is the one its loops run along as its sense says.
+        /// </summary>
         private static EdgeBoundResult? Ring(EdgeBoundSurface surface, List<List<Point3D>> loops, List<(double U, double V)[]> uv, bool[] isRing, DisplayTessellationOptions options, bool aligned)
+        {
+            if (surface.PeriodV <= 0 || loops.Count != 2) return RingChart(surface, loops, uv, isRing, options, aligned);
+            var period = surface.PeriodV;
+            var (v0, v1) = (uv[0].Average(p => p.V), uv[1].Average(p => p.V));
+            List<(double U, double V)[]> Shifted(double target)
+            {
+                var shift = target - v1;
+                return [uv[0], uv[1].Select(p => (p.U, p.V + shift)).ToArray()];
+            }
+            var above = v0 + System.Math.IEEERemainder(v1 - v0 - (period / 2), period) + (period / 2);
+            return RingChart(surface, loops, Shifted(above), isRing, options, aligned)
+                ?? RingChart(surface, loops, Shifted(above - period), isRing, options, aligned);
+        }
+
+        /// <summary>A face going once around u between two rings: a conformal annulus, r = exp(t(v)), angle = u.</summary>
+        private static EdgeBoundResult? RingChart(EdgeBoundSurface surface, List<List<Point3D>> loops, List<(double U, double V)[]> uv, bool[] isRing, DisplayTessellationOptions options, bool aligned)
         {
             var vs = uv.SelectMany(l => l).Select(p => p.V).ToArray();
             var (lo, hi) = (vs.Min(), vs.Max());
@@ -443,7 +474,24 @@ public static partial class BrepDisplayTessellator
             Refine(options);
             Relax(2);
             Legalize(AllInteriorEdges());
-            return Emit(rings, aligned, isRing is null);
+            // The chart mesh must still tile the face once: a thin, strongly sheared chart can lose that to refinement,
+            // and an overlapping mesh would emit faces covered twice. The caller then meshes the face another way.
+            if (!TilesOnce(expected) || escaped) return null;
+            return Emit(rings, aligned);
+        }
+
+        private bool TilesOnce(double expected)
+        {
+            var area = 0d;
+            var directed = new HashSet<(int, int)>();
+            foreach (var t in triangles)
+            {
+                var o = Orient(plane[t[0]], plane[t[1]], plane[t[2]]);
+                if (!(o > 0)) return false;
+                area += o / 2;
+                for (var k = 0; k < 3; k++) if (!directed.Add((t[k], t[(k + 1) % 3]))) return false;
+            }
+            return double.Abs(area - expected) <= 1e-6 * double.Max(1e-12, expected);
         }
 
         private List<int> RemoveCollinearSamples(List<int> ring)
@@ -556,6 +604,7 @@ public static partial class BrepDisplayTessellator
                 .Select(k => (positions[k.Item1] - positions[k.Item2]).Length).DefaultIfEmpty(0).Min();
             var floor = double.Max(shortest * 0.25, chord * 0.05);
             var limit = int.Min(60000, 4000 + (5 * boundaryCount));
+            var refused = new HashSet<(int, int)>();
             for (var pass = 0; pass < 40 && plane.Count < limit; pass++)
             {
                 var bad = new Dictionary<(int, int), double>();
@@ -582,7 +631,7 @@ public static partial class BrepDisplayTessellator
                 foreach (var ((a, b), _) in bad.OrderByDescending(kv => kv.Value))
                 {
                     if (plane.Count >= limit) break;
-                    if (owner.ContainsKey((a, b)) && owner.ContainsKey((b, a))) Split(a, b);
+                    if (owner.ContainsKey((a, b)) && owner.ContainsKey((b, a)) && !refused.Contains((a, b)) && !Split(a, b)) refused.Add((a, b));
                 }
             }
         }
@@ -611,14 +660,24 @@ public static partial class BrepDisplayTessellator
         private (Point3D P, Vector3D N) Lift((double X, double Y) p)
         {
             var (u, v) = fromPlane((p.X * unit) + shift.X, (p.Y * unit) + shift.Y);
+            if (!surface.Contains(u, v)) escaped = true;
             return (surface.Evaluate(u, v), surface.Normal(u, v));
         }
+        private bool escaped;
 
-        private void Split(int a, int b)
+        /// <summary>
+        /// Splits an interior edge at its chart midpoint. Refused when either half would be a sliver in the chart: the
+        /// midpoint would then sit on a neighbouring edge (in a long thin chart, on the face boundary itself), which
+        /// leaves a vertex where the next face has none and stacks later midpoints onto the same point.
+        /// </summary>
+        private bool Split(int a, int b)
         {
             var t = owner[(a, b)]; var u = owner[(b, a)];
             var c = Opposite(triangles[t], a, b); var d = Opposite(triangles[u], a, b);
             var mid = Mid(plane[a], plane[b]);
+            var sliver = 1e-6 * Distance(plane[a], plane[b]) * Distance(plane[a], plane[b]);
+            if (Orient(plane[a], mid, plane[c]) is var o1 && Orient(mid, plane[b], plane[c]) is var o2 && Orient(plane[b], mid, plane[d]) is var o3 && Orient(mid, plane[a], plane[d]) is var o4
+                && double.Min(double.Min(double.Abs(o1), double.Abs(o2)), double.Min(double.Abs(o3), double.Abs(o4))) <= sliver) return false;
             var lifted = Lift(mid);
             var m = AddVertex(mid, lifted.P, lifted.N, false);
             owner.Remove((a, b)); owner.Remove((b, a));
@@ -626,6 +685,7 @@ public static partial class BrepDisplayTessellator
             SetTriangle(t, [a, m, c]); AddTriangle([m, b, c]);
             SetTriangle(u, [b, m, d]); AddTriangle([m, a, d]);
             Legalize([(a, c), (c, b), (b, d), (d, a)]);
+            return true;
         }
 
         /// <summary>Moves interior vertices toward the mean of their neighbours, where no triangle turns over.</summary>
@@ -656,7 +716,7 @@ public static partial class BrepDisplayTessellator
             }
         }
 
-        private EdgeBoundResult? Emit(List<List<int>> rings, bool aligned, bool openChart)
+        private EdgeBoundResult? Emit(List<List<int>> rings, bool aligned)
         {
             // Wind to the surface normal; a triangle against it is a fold the chart introduced.
             var indices = new List<int>(triangles.Count * 3);
@@ -675,10 +735,11 @@ public static partial class BrepDisplayTessellator
                 if (cross.Length > 1e-14 && n.Length > 1e-12 && cross.Dot(n) < -0.05 * cross.Length * n.Length) return null;
                 indices.Add(a); indices.Add(b); indices.Add(c);
             }
-            // On a closed surface an open chart could have meshed the complement of the face. There, every loop must
+            // On a closed surface a chart could have meshed the complement of the face (an open chart, or a ring chart
+            // the other way round a torus tube). There, every loop must
             // run along the mesh boundary the way the face sense says. (Elsewhere loop direction is not relied on:
             // imported loops are not always oriented consistently with their face sense.)
-            if (!surface.Closed || !openChart) return new EdgeBoundResult(positions, normals, indices);
+            if (!surface.Closed) return new EdgeBoundResult(positions, normals, indices);
             var directed = new HashSet<(int, int)>();
             for (var i = 0; i < indices.Count; i += 3) for (var k = 0; k < 3; k++) directed.Add((indices[i + k], indices[i + ((k + 1) % 3)]));
             foreach (var ring in rings)

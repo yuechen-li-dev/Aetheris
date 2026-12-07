@@ -531,9 +531,16 @@ public static class PrismaticSectionStackEmitter
             if (Cylindrical(source, to)) { right = Up(a[1], from, to).ToArray(); left = Up(a[0], from, to).Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray(); }
             else { var v0 = Transition(a[0], b[0], from, to); var v1 = Transition(a[1], b[1], from, to); right = [new(v1.Edge, v1.Reverse)]; left = [new(v0.Edge, !v0.Reverse)]; }
             var loop = AddLoop(builder, [new(bottom.Edge, bottom.Reverse), .. right, new(top.Edge, !top.Reverse), .. left]);
-            // A trimmed arc on the outer contour can still be the wall of a cut.
-            var sameSense = curve is not LineArcCircularArc2D arc || (arc.SweepAngleRadians > 0d) == first.MaterialOnLeft;
-            sideFaces.Add((loop, WallSurface(curve, from, to, first.IsHole, source), sameSense, source, $"slab:{from:R}..{to:R}:{segment.Provenance.Derivation}", from, to, segment.Provenance.ComposeOrigin));
+            // The wall faces away from the material, whichever way the loop runs (font outlines run clockwise): a plane
+            // is built facing that way; an extrusion faces right of its curve and a cylinder outward from its axis, so
+            // their sense says whether that is away. A trimmed arc on the outer contour can still be the wall of a cut.
+            var sameSense = curve switch
+            {
+                LineArcCircularArc2D arc => (arc.SweepAngleRadians > 0d) == first.MaterialOnLeft,
+                LineArcCubicBezier2D => first.MaterialOnLeft,
+                _ => true,
+            };
+            sideFaces.Add((loop, WallSurface(curve, from, to, !first.MaterialOnLeft, source), sameSense, source, $"slab:{from:R}..{to:R}:{segment.Provenance.Derivation}", from, to, segment.Provenance.ComposeOrigin));
         }
         foreach (var interval in variableIntervals)
         {

@@ -41,6 +41,25 @@ public sealed class ProductArtifactExportTests
         Assert.Contains("\nf ", obj);
     }
 
+    [Theory]
+    [Trait("Category", "Slow")]
+    // A thin twisted seam strip of a ruled spline loft.
+    [InlineData("fixtures/Canonical/SectionChain/hollow-loft-twist.firmament")]
+    // Lettering holes on one baseline, a torus band across its tube's seam, and a torus seam beside a planar edge.
+    [InlineData("fixtures/Canonical/PMI/nist-ftc11-passthrough.firmament")]
+    // A maker mark whose glyph outlines run clockwise.
+    [InlineData("fixtures/Thread/hexbolt-showcase.firmament")]
+    public void TheDisplayMeshOfAPartWeldsIntoAClosedOutwardShell(string path)
+    {
+        var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath(path);
+        var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(fixture), Path.GetDirectoryName(fixture));
+        Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+        var body = Step242Importer.ImportBody(compiled.Value.StepText);
+        Assert.True(body.IsSuccess);
+        Assert.True(DisplayClosedMesh.TryBuild(body.Value, out var mesh, out var failure), failure);
+        Assert.True(mesh.TriangleIndices.Count > 300);
+    }
+
     [Fact]
     public void AMaterialNoteFillsTheDrawingTitleBlock()
     {

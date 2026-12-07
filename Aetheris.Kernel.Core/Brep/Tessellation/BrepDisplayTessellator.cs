@@ -469,6 +469,15 @@ public static partial class BrepDisplayTessellator
                             PlanarMultiLoopTriangulationSkippedSource)]);
                 }
 
+                // Hole bridging can run a bridge along a line that hole sides also lie on (lettering whose strokes end
+                // on one baseline), leaving slivers and triangles that cover a strip twice. Earcut is the second opinion.
+                if (!TilesPlanarRegionOnce(plane, outerLoop, holes, triangulationPoints, indices)
+                    && TryEarCutPlanarLoops(plane, outerLoop, holes, out var retryPoints, out var retryIndices)
+                    && TilesPlanarRegionOnce(plane, outerLoop, holes, retryPoints, retryIndices))
+                {
+                    return KernelResult<(IReadOnlyList<Point3D> Points, IReadOnlyList<int> Indices, PlanarPolygonTriangulationFailure? Failure)>.Success((retryPoints, retryIndices, null));
+                }
+
                 return KernelResult<(IReadOnlyList<Point3D> Points, IReadOnlyList<int> Indices, PlanarPolygonTriangulationFailure? Failure)>.Success((triangulationPoints, indices, null));
             },
             executionBudget,
@@ -486,10 +495,124 @@ public static partial class BrepDisplayTessellator
             return KernelResult<DisplayFaceMeshPatch>.Success(CreateEmptyPlanarPatch(faceId), triangulationResult.Diagnostics.Where(diagnostic => diagnostic.Severity != KernelDiagnosticSeverity.Error));
         }
 
-        return KernelResult<DisplayFaceMeshPatch>.Success(CreatePlanarPatch(faceId, triangulationResult.Value.Points, plane.Normal.ToVector(), triangulationResult.Value.Indices));
+        return KernelResult<DisplayFaceMeshPatch>.Success(CreatePlanarPatch(faceId, triangulationResult.Value.Points, plane.Normal.ToVector(),
+            SplitAtLoopVerticesOnSides(plane, triangulationResult.Value.Points, triangulationResult.Value.Indices)));
+    }
+
+    /// <summary>
+    /// A triangle side may run straight past loop vertices when two loops share a line (lettering whose strokes end on
+    /// one baseline): the side covers both stroke ends and the gap between them. The faces along those strokes end at
+    /// each vertex, so the side is split there, or the welded shell would have a T-junction.
+    /// </summary>
+    internal static IReadOnlyList<int> SplitAtLoopVerticesOnSides(PlaneSurface plane, IReadOnlyList<Point3D> points, IReadOnlyList<int> indices)
+    {
+        var (uAxis, vAxis, origin) = (plane.UAxis.ToVector(), plane.VAxis.ToVector(), plane.Origin);
+        var p = points.Select(point => ((point - origin).Dot(uAxis), (point - origin).Dot(vAxis))).ToArray();
+        if (p.Length == 0) return indices;
+        var (minX, maxX, minY, maxY) = (p.Min(q => q.Item1), p.Max(q => q.Item1), p.Min(q => q.Item2), p.Max(q => q.Item2));
+        var size = double.Max(maxX - minX, maxY - minY);
+        if (!(size > 0)) return indices;
+        var tolerance = 1e-9 * size;
+        // Vertices bucketed on a grid, so each side tests only the vertices near it.
+        var cells = (int)double.Clamp(double.Sqrt(p.Length), 1, 256);
+        var cell = size / cells;
+        var grid = new Dictionary<(int, int), List<int>>();
+        (int, int) Cell((double X, double Y) q) => ((int)((q.X - minX) / cell), (int)((q.Y - minY) / cell));
+        for (var i = 0; i < p.Length; i++) { var key = Cell(p[i]); (grid.TryGetValue(key, out var list) ? list : grid[key] = []).Add(i); }
+        int? Inside(int a, int b)
+        {
+            var (pa, pb) = (p[a], p[b]);
+            var (dx, dy) = (pb.Item1 - pa.Item1, pb.Item2 - pa.Item2);
+            var length2 = (dx * dx) + (dy * dy);
+            if (length2 <= 0) return null;
+            var (lo, hi) = (Cell((double.Min(pa.Item1, pb.Item1) - tolerance, double.Min(pa.Item2, pb.Item2) - tolerance)), Cell((double.Max(pa.Item1, pb.Item1) + tolerance, double.Max(pa.Item2, pb.Item2) + tolerance)));
+            int? best = null; var bestT = 2d;
+            for (var x = lo.Item1; x <= hi.Item1; x++)
+                for (var y = lo.Item2; y <= hi.Item2; y++)
+                {
+                    if (!grid.TryGetValue((x, y), out var list)) continue;
+                    foreach (var v in list)
+                    {
+                        if (v == a || v == b) continue;
+                        var (ex, ey) = (p[v].Item1 - pa.Item1, p[v].Item2 - pa.Item2);
+                        var t = ((ex * dx) + (ey * dy)) / length2;
+                        if (t <= 1e-9 || t >= 1 - 1e-9 || t >= bestT) continue;
+                        if (double.Abs((dx * ey) - (dy * ex)) / double.Sqrt(length2) > tolerance) continue;
+                        // A point the side passes through, not just a neighbour sharing its position.
+                        if (points[v] == points[a] || points[v] == points[b]) continue;
+                        (best, bestT) = (v, t);
+                    }
+                }
+            return best;
+        }
+        // A sliver whose corner lies on its opposite side covers nothing; it is what closed that side against the
+        // triangle across it. The side is split at the corner below instead, so the sliver goes.
+        bool Sliver(int a, int b, int c)
+        {
+            foreach (var (x, y, z) in new[] { (a, b, c), (b, c, a), (c, a, b) })
+            {
+                var (dx, dy) = (p[y].Item1 - p[x].Item1, p[y].Item2 - p[x].Item2);
+                var length = double.Sqrt((dx * dx) + (dy * dy));
+                if (length > 0 && double.Abs((dx * (p[z].Item2 - p[x].Item2)) - (dy * (p[z].Item1 - p[x].Item1))) / length <= tolerance) return true;
+            }
+            return false;
+        }
+        var triangles = new Queue<(int A, int B, int C)>();
+        for (var i = 0; i + 2 < indices.Count; i += 3)
+            if (!Sliver(indices[i], indices[i + 1], indices[i + 2])) triangles.Enqueue((indices[i], indices[i + 1], indices[i + 2]));
+        var result = new List<int>(indices.Count);
+        var budget = 4 * p.Length + indices.Count;
+        while (triangles.Count > 0)
+        {
+            var (a, b, c) = triangles.Dequeue();
+            if (budget > 0)
+            {
+                if (Inside(a, b) is { } v1) { budget--; triangles.Enqueue((a, v1, c)); triangles.Enqueue((v1, b, c)); continue; }
+                if (Inside(b, c) is { } v2) { budget--; triangles.Enqueue((b, v2, a)); triangles.Enqueue((v2, c, a)); continue; }
+                if (Inside(c, a) is { } v3) { budget--; triangles.Enqueue((c, v3, b)); triangles.Enqueue((v3, a, b)); continue; }
+            }
+            result.AddRange([a, b, c]);
+        }
+        return result;
     }
 
     private const int ManyHolesEarCutThreshold = 8;
+
+    /// <summary>
+    /// True when the triangles cover the region bounded by the loops exactly once: all wound one way with real area, no two run along the same side the same way, and their area is the region's.
+    /// </summary>
+    internal static bool TilesPlanarRegionOnce(PlaneSurface plane, IReadOnlyList<Point3D> outerLoop, IReadOnlyList<IReadOnlyList<Point3D>> holes,
+        IReadOnlyList<Point3D> points, IReadOnlyList<int> indices)
+    {
+        var (uAxis, vAxis, origin) = (plane.UAxis.ToVector(), plane.VAxis.ToVector(), plane.Origin);
+        (double X, double Y) Project(Point3D point) => ((point - origin).Dot(uAxis), (point - origin).Dot(vAxis));
+        static double Area(IEnumerable<(double X, double Y)> ring)
+        {
+            var r = ring.ToArray(); var a = 0d;
+            for (var i = 0; i < r.Length; i++) a += (r[i].X * r[(i + 1) % r.Length].Y) - (r[(i + 1) % r.Length].X * r[i].Y);
+            return double.Abs(a) / 2;
+        }
+        var expected = Area(outerLoop.Select(Project)) - holes.Sum(h => Area(h.Select(Project)));
+        if (!(expected > 0)) return false;
+        var projected = points.Select(Project).ToArray();
+        // One winding throughout, whichever way the triangulator emits it.
+        var flip = 0;
+        var sliver = 1e-12 * expected;
+        var directed = new HashSet<(int, int)>();
+        var total = 0d;
+        for (var i = 0; i + 2 < indices.Count; i += 3)
+        {
+            var (a, b, c) = (projected[indices[i]], projected[indices[i + 1]], projected[indices[i + 2]]);
+            var twice = ((b.X - a.X) * (c.Y - a.Y)) - ((b.Y - a.Y) * (c.X - a.X));
+            if (flip == 0) flip = twice < 0 ? -1 : 1;
+            twice *= flip;
+            if (!(twice > sliver)) return false;
+            total += twice / 2;
+            for (var k = 0; k < 3; k++)
+                if (!directed.Add((indices[i + k], indices[i + ((k + 1) % 3)]))) return false;
+        }
+        return double.Abs(total - expected) <= 1e-6 * expected;
+    }
 
     internal static bool TryEarCutPlanarLoops(
         PlaneSurface plane,
@@ -1127,7 +1250,7 @@ public static partial class BrepDisplayTessellator
     private static KernelResult<DisplayFaceMeshPatch> TessellateBSplineSurfaceFace(BrepBody body, FaceId faceId, BSplineSurfaceWithKnots surface, DisplayTessellationOptions options, DisplayTessellationExecutionBudget? executionBudget = null)
     {
         if (options.Presentation && TryTessellateEdgeBound(body, faceId, _ => EdgeBoundSurface.Of(surface), options, executionBudget, out var edgeBound))
-            return KernelResult<DisplayFaceMeshPatch>.Success(edgeBound);
+        return KernelResult<DisplayFaceMeshPatch>.Success(edgeBound);
         executionBudget?.ThrowIfExpired("BSplineSurface.Start", faceId, SurfaceGeometryKind.BSplineSurfaceWithKnots);
         var loopIds = body.GetLoopIds(faceId)
             .Where(loopId => body.Topology.GetLoop(loopId).Kind == LoopKind.Edge)

@@ -16,15 +16,25 @@ public static partial class SurfaceMeshIrTessellator
 
     private readonly record struct TrimChartLayout(double ScaleU, double ScaleV = 1d, bool SeedInterior = false);
 
-    private static bool RefineHoledSplineBoundary(BrepBody body, FaceBoundaryUse[] uses, BSpline3Curve curve,
-        ParameterInterval interval, SurfaceMeshPolicy policy, ref List<(double Parameter, Point3D Point)> samples)
+    private static bool RefineSplineBoundaryNormals(BrepBody body, FaceBoundaryUse[] uses, BSpline3Curve curve,
+        ParameterInterval interval, SurfaceMeshPolicy policy, bool refineAnalyticTrims,
+        ref List<(double Parameter, Point3D Point)> samples)
     {
         var charts = new List<(BSplineSurfaceWithKnots Surface, CoedgePcurveBinding Binding)>();
+        var analytic = new List<SurfaceGeometry>();
         foreach (var use in uses)
-            if (body.GetLoopIds(use.FaceId).Count == 2 && body.TryGetFaceSurfaceGeometry(use.FaceId, out var surface)
-                && surface?.BSplineSurfaceWithKnots is { } spline && body.Bindings.TryGetPcurveBinding(use.CoedgeId, out var binding))
+        {
+            if (!body.TryGetFaceSurfaceGeometry(use.FaceId, out var surface) || surface is null) continue;
+            if (refineAnalyticTrims && HasAnalyticTrimNormal(surface))
+                analytic.Add(surface);
+            if (body.GetLoopIds(use.FaceId).Count == 2 && surface.BSplineSurfaceWithKnots is { } spline
+                && body.Bindings.TryGetPcurveBinding(use.CoedgeId, out var binding))
                 charts.Add((spline, binding));
-        if (charts.Count == 0) return true;
+        }
+        // Structured faces already plan the edges they share with planar and
+        // spline supports. Use this chart-normal rule for shared analytic trims.
+        if (analytic.Count != uses.Length) analytic.Clear();
+        if (charts.Count == 0 && analytic.Count == 0) return true;
 
         // The edge tangent alone does not bound the variation of the incident
         // surface normals. Resolve both before the face charts reuse this edge.
@@ -38,15 +48,29 @@ public static partial class SurfaceMeshIrTessellator
         bool Append((double Parameter, Point3D Point) a, (double Parameter, Point3D Point) b, int depth)
         {
             var mid = (a.Parameter + b.Parameter) / 2d;
-            if (charts.All(chart => WithinBudget(chart, a.Parameter, mid, b.Parameter)))
+            var middle = (Parameter: mid, Point: curve.Evaluate(mid));
+            if (charts.All(chart => WithinBudget(chart, a.Parameter, mid, b.Parameter))
+                && analytic.All(surface =>
+                    AnalyticNormal(surface, a.Point, out var first)
+                    && AnalyticNormal(surface, middle.Point, out var center)
+                    && AnalyticNormal(surface, b.Point, out var last)
+                    && first.Dot(center) >= cosine && center.Dot(last) >= cosine && first.Dot(last) >= cosine))
             {
                 if (refined.Count >= policy.MaxBoundarySamples) return false;
                 refined.Add(b);
                 return true;
             }
             if (depth >= policy.MaxRefinementDepth) return false;
-            var middle = (mid, curve.Evaluate(mid));
             return Append(a, middle, depth + 1) && Append(middle, b, depth + 1);
+        }
+
+        static bool AnalyticNormal(SurfaceGeometry surface, Point3D point, out Vector3D normal)
+        {
+            if (surface.Sphere is { } sphere) return (point - sphere.Center).TryNormalize(out normal);
+            var cylinder = surface.Cylinder!.Value;
+            var offset = point - cylinder.Origin;
+            var axis = cylinder.Axis.ToVector();
+            return (offset - axis * offset.Dot(axis)).TryNormalize(out normal);
         }
 
         bool WithinBudget((BSplineSurfaceWithKnots Surface, CoedgePcurveBinding Binding) chart, double a, double m, double b) =>
@@ -60,6 +84,13 @@ public static partial class SurfaceMeshIrTessellator
             return SplineJet(chart.Surface, uv.U, uv.V).TryNormal(out normal);
         }
     }
+
+    private static bool HasAnalyticTrimNormal(SurfaceGeometry? surface) =>
+        surface?.Kind is SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Sphere;
+
+    private static bool IsSharedAnalyticSpline(BrepBody body, SharedEdgeSamplePlan plan) =>
+        plan.CurveKind == CurveGeometryKind.BSpline3 && plan.Uses.Count == 2 && plan.Uses.All(use =>
+            body.TryGetFaceSurfaceGeometry(use.FaceId, out var support) && HasAnalyticTrimNormal(support));
 
     private static SurfacePatch? TryBuildSplineTrimChart(BrepBody body, FaceId face, bool sameSense, BSplineSurfaceWithKnots spline,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices,
@@ -135,7 +166,8 @@ public static partial class SurfaceMeshIrTessellator
     }
 
     private static SurfacePatch? TryBuildSphereTrimChart(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
-        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, bool refineAnalyticTrims,
+        List<SurfaceMeshVertex> vertices, ref int nextId,
         out string? failure)
     {
         failure = null;
@@ -145,6 +177,7 @@ public static partial class SurfaceMeshIrTessellator
         // forming a full spherical cap or a pole-to-pole lune.
         if (!coedges.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)
             && !coedges.All(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.Circle3)) return null;
+        var sharedAnalyticTrim = refineAnalyticTrims && coedges.Any(use => IsSharedAnalyticSpline(body, plans[use.EdgeId]));
         var ids = FlattenLoop(coedges, plans);
         if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
         var positions = ChartBoundaryPositions(body, [loop], plans);
@@ -156,7 +189,7 @@ public static partial class SurfaceMeshIrTessellator
             // The antipodal stereographic pole is outside any such bounded
             // chart. At the equator this chart has no spherical UV singularity.
             if (directions.Any(direction => center.Dot(direction) < -1e-7d)) continue;
-            var reference = sphere.XAxis.ToVector();
+            var reference = double.Abs(center.Dot(sphere.XAxis.ToVector())) > 0.9d ? pole : sphere.XAxis.ToVector();
             if (!(reference - center * reference.Dot(center)).TryNormalize(out var x)) continue;
             var y = center.Cross(x);
             var uv = directions.Select(direction => (U: direction.Dot(x) / (1d + direction.Dot(center)),
@@ -164,8 +197,11 @@ public static partial class SurfaceMeshIrTessellator
             var area = SignedArea(uv);
             if (double.Abs(area) <= Epsilon || (area > 0d) != sameSense)
             { failure ??= "The spherical trim does not enclose the support side of the chart."; continue; }
+            // In the stereographic chart a unit step subtends at most two
+            // radians. Space the seed lattice at the normal tolerance.
+            var scale = sharedAnalyticTrim ? 4d / policy.TargetNormalErrorRadians : 1d;
             var candidate = TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere),
-                [new(loop, ids, uv, false, area)], positions, new(1d), Evaluate, ExceedsStep,
+                [new(loop, ids, uv, false, area)], positions, new(scale, scale, SeedInterior: sharedAnalyticTrim), Evaluate, ExceedsStep,
                 policy, vertices, ref nextId, SphereTrimChart, out var chartFailure);
             if (candidate is not null) return candidate;
             failure = chartFailure ?? "The spherical trim could not be lifted in a shared chart.";
@@ -179,9 +215,9 @@ public static partial class SurfaceMeshIrTessellator
 
             bool ExceedsStep(Point3D a, Point3D b)
             {
-                var p = Evaluate(a.X, a.Y);
-                var q = Evaluate(b.X, b.Y);
-                var midpoint = Evaluate((a.X + b.X) / 2d, (a.Y + b.Y) / 2d);
+                var p = Evaluate(a.X / scale, a.Y / scale);
+                var q = Evaluate(b.X / scale, b.Y / scale);
+                var midpoint = Evaluate((a.X + b.X) / (2d * scale), (a.Y + b.Y) / (2d * scale));
                 return (midpoint - (p + (q - p) * 0.5d)).Length > policy.TargetChordalError
                     || ((p - sphere.Center) / sphere.Radius).Dot((q - sphere.Center) / sphere.Radius) < double.Cos(policy.TargetNormalErrorRadians);
             }

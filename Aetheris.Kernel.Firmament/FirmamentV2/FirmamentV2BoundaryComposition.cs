@@ -359,16 +359,33 @@ public static partial class FirmamentV2Parser
                 return Failure();
             }
             var fields = new FirmamentSyntaxFields(raster, diagnostics, "mm",
-                compileTime is null ? null : expression => compileTime.NominalExpression(expression));
+                compileTime is null ? null : expression => compileTime.NominalExpression(expression, RasterCoordinates));
             var stockName = fields.Reference("Stock");
             var radius = fields.Number("Radius", "mm");
-            var hasPasses = fields.Vector("Passes", "mm", out var passes);
+            var hasPasses = TryRasterCoordinates(fields.Take("Passes"), out var passes);
             var path = fields.Take("Path");
+            var height = fields.Take("Height");
             fields.Complete();
-            if (stockName is null || !boxes.TryGetValue(stockName, out var stock)
-                || !hasPasses || path is not SequenceSyntax { Kind: SequenceKind.List } stations)
+            if (stockName is null || !boxes.TryGetValue(stockName, out var stock) || !hasPasses)
             {
-                Error("raster-inputs", "Give a Concept Box stock, Y pass coordinates, and a path of [x, z] tool-tip stations.", raster.Span);
+                Error("raster-inputs", "Give a Concept Box stock, Y pass coordinates, and a path of tool-tip stations.", raster.Span);
+                return Failure();
+            }
+            if (height is not null)
+            {
+                if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
+                if (!TryRasterCoordinates(path, out var xs)
+                    || !TryRasterHeights(height, passes, xs, out var heights))
+                {
+                    Error("raster-height", "With height, use X coordinates in path and a length expression in x and y for the tool-tip height.", height.Span);
+                    return Failure();
+                }
+                return Finish(BoundaryComposePlanner.PlanRasterEnvelope(compose.Name!.Text, rasterName.Text, stockName,
+                    stock, radius, passes, xs, heights), raster.Span, raster.Span, [rasterName.Text]);
+            }
+            if (path is not SequenceSyntax { Kind: SequenceKind.List } stations)
+            {
+                Error("raster-path", "Give a path of [x, z] tool-tip stations or use X stations with height.", raster.Span);
                 return Failure();
             }
             var tips = new List<RasterTip>();
@@ -702,4 +719,42 @@ public static partial class FirmamentV2Parser
     private static Point3D? Point(FirmamentSyntaxFields fields, string name) =>
         fields.Vector(name, "mm", out var values) && values is [var x, var y, var z] && values.All(double.IsFinite)
             ? new(x, y, z) : null;
+
+    private static readonly IReadOnlySet<string> RasterCoordinates = new HashSet<string>(StringComparer.Ordinal) { "x", "y" };
+
+    private static bool TryRasterCoordinates(ExpressionSyntax? expression, out double[] values)
+    {
+        if (expression is not CallSyntax { Target: ReferenceSyntax { Name.Text: "Linear" }, Arguments: [var first, var last, var count] })
+            return FirmamentSyntaxValues.Vector(expression, "mm", out values, "mm");
+        values = [];
+        if (first.Name is not null || first.Default is not null || last.Name is not null || last.Default is not null
+            || count.Name is not null || count.Default is not null
+            || !FirmamentSyntaxValues.TryMeasure(first.Value, "mm", out var from, "mm")
+            || !FirmamentSyntaxValues.TryMeasure(last.Value, "mm", out var to, "mm")
+            || !FirmamentSyntaxValues.TryMeasure(count.Value, "", out var n) || n != double.Truncate(n) || n is < 2 or > 4096
+            || !(to > from) || !double.IsFinite(to - from))
+            return false;
+        var step = (to - from) / (n - 1);
+        values = Enumerable.Range(0, (int)n).Select(i => i == n - 1 ? to : from + i * step).ToArray();
+        return true;
+    }
+
+    private static bool TryRasterHeights(ExpressionSyntax height, double[] ys, double[] xs, out double[][] heights)
+    {
+        heights = new double[ys.Length][];
+        var coordinates = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
+        for (var row = 0; row < ys.Length; row++)
+        {
+            coordinates["y"] = new(ys[row], "mm");
+            heights[row] = new double[xs.Length];
+            for (var i = 0; i < xs.Length; i++)
+            {
+                coordinates["x"] = new(xs[i], "mm");
+                if (!FirmamentNumericEvaluation.TryEvaluate(height, out var z, coordinates) || z.Unit != "mm")
+                    return false;
+                heights[row][i] = z.Number;
+            }
+        }
+        return true;
+    }
 }

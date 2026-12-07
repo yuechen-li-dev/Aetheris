@@ -185,6 +185,14 @@ internal static partial class BoundaryComposePlanner
             previous!.AsEnumerable().Reverse().Select(edge => edge.Backward).ToArray(),
             stripeEdges.AsEnumerable().Reverse().Select(stripe => stripe.Left.Backward).ToArray(),
         ];
+        return CloseRasterStock(name, feature, stockName, stock, faces, rim);
+    }
+
+    private static KernelResult<BoundaryComposePlan> CloseRasterStock(string name, string feature, string stockName,
+        BoundaryBox stock, List<BoundaryComposeFace> faces, BoundaryUse[][] rim)
+    {
+        var min = stock.Min;
+        var max = stock.Max;
         Point3D[] corners = [min, new(max.X, min.Y, min.Z), new(max.X, max.Y, min.Z), new(min.X, max.Y, min.Z)];
         var bottom = corners.Select((point, i) => LineEdge(point, corners[(i + 1) % corners.Length])).ToArray();
         var vertical = corners.Select((point, i) => LineEdge(point, Start(rim[i][0]))).ToArray();

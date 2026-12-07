@@ -1,0 +1,17 @@
+Model BallEndSurfaceRaster {
+    units: mm
+
+    Concept Struct Setup {
+        Box Plate { min: [0mm, 0mm, -20mm]; max: [100mm, 80mm, 0mm] }
+    }
+
+    Compose Finished {
+        Raster<BallEnd> Finish {
+            stock: Setup.Plate
+            radius: 3mm
+            passes: Linear(0mm, 80mm, 41)
+            path: Linear(-5mm, 105mm, 23)
+            height: -5mm + 4mm * Sin(180deg * (x / 50mm)) * Sin(180deg * (y / 40mm))
+        }
+    }
+}

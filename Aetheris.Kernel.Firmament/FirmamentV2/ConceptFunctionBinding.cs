@@ -209,11 +209,18 @@ internal static partial class ConceptPointAuthoring
             var changes = new List<(FirmamentV2SourceSpan Span, string Text)>();
             bool Known(CallSyntax call) => FirmamentSyntaxValues.Reference(call.Target) is { } name && (functions.ContainsKey(name) || name is "Sin" or "Cos")
                 || call.Target is MemberSyntax { Member.Text: "At" } m && FirmamentSyntaxValues.Reference(m.Target) is { } path && Curves.ContainsKey(path);
-            foreach (var expression in FirmamentSyntaxTraversal.Expressions(FirmamentSyntaxParser.Parse(source).Document)
+            var document = FirmamentSyntaxParser.Parse(source).Document;
+            // Raster height owns its x/y inputs and evaluates the expression at its tool stations.
+            var rasterHeights = FirmamentSyntaxTraversal.Declarations(document)
+                .Where(d => d.Type.Name.Text == "Raster" && d.Body is not null)
+                .SelectMany(d => d.Body!.Statements.OfType<FieldSyntax>())
+                .Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Height")).Select(f => f.Value.Span).ToArray();
+            foreach (var expression in FirmamentSyntaxTraversal.Expressions(document)
                 .Where(e => e is CallSyntax c && Known(c) || e is MemberSyntax && FirmamentSyntaxTraversal.Expressions(e).OfType<CallSyntax>().Any(Known))
                 .OrderBy(c => c.Span.Start).ThenByDescending(c => c.Span.Length))
             {
-                if (changes.Any(c => Contains(c.Span, expression.Span))) continue;
+                if (changes.Any(c => Contains(c.Span, expression.Span))
+                    || rasterHeights.Any(span => Contains(span, expression.Span))) continue;
                 try { changes.Add((expression.Span, Render(Bind(expression)))); }
                 catch (FormatException exception) { error("function-call-invalid", "Cannot evaluate Function/curve call: check argument types, units, parameter domain, tolerated inputs and finite evaluation limits. " + exception.Message, expression.Span); }
             }

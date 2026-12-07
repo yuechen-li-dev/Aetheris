@@ -397,7 +397,15 @@ public static partial class SurfaceMeshIrTessellator
     /// <summary>Builds the structured document and exposes the first generic unsupported contract.</summary>
     public static bool TryBuild(BrepBody body, SurfaceMeshPolicy policy, out SurfaceMeshDocument document, out string? failure)
     {
+        if (TryBuildCore(body, policy, false, out document, out failure, out var retryAnalyticTrims)) return true;
+        return retryAnalyticTrims && TryBuildCore(body, policy, true, out document, out failure, out _);
+    }
+
+    private static bool TryBuildCore(BrepBody body, SurfaceMeshPolicy policy, bool refineAnalyticTrims,
+        out SurfaceMeshDocument document, out string? failure, out bool retryAnalyticTrims)
+    {
         document = default!; failure = null;
+        retryAnalyticTrims = false;
         var vertices = new List<SurfaceMeshVertex>();
         var plans = new List<SharedEdgeSamplePlan>();
         var endpointVertices = new Dictionary<VertexId, SurfaceMeshVertex>();
@@ -414,7 +422,7 @@ public static partial class SurfaceMeshIrTessellator
         foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
         {
             if (!TryPlanEdge(body, edge.Id, policy, usesByEdge[edge.Id].ToArray(), endpointVertices, ref nextVertexId,
-                    structuredSegments.TryGetValue(edge.Id, out var forcedSegments) ? forcedSegments : null, out var plan))
+                    structuredSegments.TryGetValue(edge.Id, out var forcedSegments) ? forcedSegments : null, refineAnalyticTrims, out var plan))
             {
                 failure = body.TryGetEdgeCurveGeometry(edge.Id, out var curve) && curve is not null
                     ? $"SurfaceMeshIR does not support edge {edge.Id.Value} with curve family {curve.Kind}."
@@ -449,7 +457,12 @@ public static partial class SurfaceMeshIrTessellator
                     string? cylinderFailure = null;
                     cylinderPatch ??= TryBuildCylinderTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.Cylinder!.Value, byEdge, policy, vertices, ref nextVertexId, out cylinderFailure);
-                    if (cylinderPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on cylindrical face {face.Id.Value}. {cylinderFailure}".TrimEnd(); return false; }
+                    if (cylinderPatch is null)
+                    {
+                        retryAnalyticTrims = CanRefineAnalyticTrims(face.Id);
+                        failure = $"SurfaceMeshIR does not support trim topology on cylindrical face {face.Id.Value}. {cylinderFailure}".TrimEnd();
+                        return false;
+                    }
                     patches.Add(cylinderPatch);
                     break;
                 case SurfaceGeometryKind.Cone:
@@ -480,8 +493,13 @@ public static partial class SurfaceMeshIrTessellator
                             surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
                         string? sphereFailure = null;
                         cornerPatch ??= TryBuildSphereTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
-                            surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId, out sphereFailure);
-                        if (cornerPatch is null) { failure = $"SurfaceMeshIR does not support spherical trim on face {face.Id.Value}. {sphereFailure}".TrimEnd(); return false; }
+                            surface.Sphere!.Value, byEdge, policy, refineAnalyticTrims, vertices, ref nextVertexId, out sphereFailure);
+                        if (cornerPatch is null)
+                        {
+                            retryAnalyticTrims = CanRefineAnalyticTrims(face.Id);
+                            failure = $"SurfaceMeshIR does not support spherical trim on face {face.Id.Value}. {sphereFailure}".TrimEnd();
+                            return false;
+                        }
                         patches.Add(cornerPatch); break;
                     }
                     if (!TryBuildSphereCharts(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Sphere!.Value, vertices, ref nextVertexId, out var spherePatches)) { failure = $"SurfaceMeshIR does not support chart/trim topology on spherical face {face.Id.Value}."; return false; }
@@ -519,6 +537,10 @@ public static partial class SurfaceMeshIrTessellator
                     return false;
             }
         }
+
+        bool CanRefineAnalyticTrims(FaceId face) => !refineAnalyticTrims
+            && body.GetLoopIds(face).SelectMany(body.GetCoedgeIds).Select(body.Topology.GetCoedge)
+                .Any(use => IsSharedAnalyticSpline(body, byEdge[use.EdgeId]));
 
         vertices = vertices.GroupBy(v => v.Id).Select(g => g.First()).OrderBy(v => v.Id).ToList();
         // Some construction recipes retain source-only topological edges after a
@@ -618,7 +640,8 @@ public static partial class SurfaceMeshIrTessellator
     }
 
     private static bool TryPlanEdge(BrepBody body, EdgeId edgeId, SurfaceMeshPolicy policy, FaceBoundaryUse[] uses,
-        Dictionary<VertexId, SurfaceMeshVertex> endpointVertices, ref int nextVertexId, int? forcedSegments, out SharedEdgeSamplePlan plan)
+        Dictionary<VertexId, SurfaceMeshVertex> endpointVertices, ref int nextVertexId, int? forcedSegments,
+        bool refineAnalyticTrims, out SharedEdgeSamplePlan plan)
     {
         plan = default!;
         if (!body.Bindings.TryGetEdgeBinding(edgeId, out var binding) || !body.TryGetEdgeCurveGeometry(edgeId, out var curve) || curve is null) return false;
@@ -681,7 +704,7 @@ public static partial class SurfaceMeshIrTessellator
                 var splineSampling = BSplineTrimSampler.Sample(spline, interval, policy);
                 if (!splineSampling.IsSuccess) return false;
                 sampled = splineSampling.Samples.Select(sample => (sample.Parameter, sample.Point)).ToList();
-                if (!RefineHoledSplineBoundary(body, uses, spline, interval, policy, ref sampled)) return false;
+                if (!RefineSplineBoundaryNormals(body, uses, spline, interval, policy, refineAnalyticTrims, ref sampled)) return false;
                 closed = startVertex == endVertex;
                 chordError = splineSampling.MaxChordalDeviation;
                 tangentError = splineSampling.MaxTangentDeviationRadians;

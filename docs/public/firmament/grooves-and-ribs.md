@@ -200,9 +200,22 @@ Each move goes along a straight line and the first and last stations must
 extend at least one cutter radius past the stock ends. The passes must
 overlap, cover the full width, and leave a positive floor. Keep full-radius
 neighborhoods of path corners clear of the stock ends and of one another.
-Use one raster per Compose. Individual pass profiles, rotary cutter
-motion, seats and drills on the cut surface, and partial-width machining
-remain unsupported by this form.
+Use one raster per Compose. Rotary cutter motion, seats and drills on the
+cut surface, and partial-width machining remain unsupported by this form.
+
+For different passes sampled from a height law, use `path` for the X
+coordinates and add `height`, a length expression in `x` and `y`.
+`Linear(from, to, count)` can supply either coordinate list, including
+both ends. The [sine raster](../../../fixtures/Canonical/Features/PathFeatures/ball-end-surface-raster.firmament)
+uses 41 passes and evaluates its height at 23 stations per pass. The tool
+moves straight between consecutive stations.
+
+The height-law form requires passes on both stock sides. Adjacent passes
+must be closer than one radius, and the tip height difference between
+them must be smaller than the lateral advantage of the nearer ball.
+The compiler also checks that the path slopes keep the cutter corners
+separate and each shared ridge crosses those corners unambiguously. It
+trims the analytic cylinder and sphere supports with shared space curves.
 
 ## Current limits
 

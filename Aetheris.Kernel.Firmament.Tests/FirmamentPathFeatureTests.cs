@@ -129,6 +129,43 @@ public sealed class FirmamentPathFeatureTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public void BallEndHeightLawExportsTheSurfacedRaster()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Fixture("ball-end-surface-raster.firmament"));
+        Assert.True(built.IsSuccess, Messages(built));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, Messages(imported));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Contains(body.Geometry.Surfaces, surface => surface.Value.Cylinder is not null);
+        Assert.Contains(body.Geometry.Surfaces, surface => surface.Value.Sphere is not null);
+        Assert.DoesNotContain(body.Geometry.Surfaces, surface => surface.Value.BSplineSurfaceWithKnots is not null);
+        Assert.True(BrepBoundaryVolume.TryEvaluate(body, body.Topology.Faces.Select(face => face.Id), out var mass, out var reason), reason);
+        Assert.InRange(mass.Volume, 119999.9438165d - 0.01d, 119999.9438165d + 0.01d);
+        Assert.InRange(mass.Area, 21722.69118005d - 0.01d, 21722.69118005d + 0.01d);
+
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+        {
+            ChordTolerance = 0.002d, AngularToleranceRadians = Math.PI / 90d, MaximumSegments = 1024,
+        });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var topology));
+        Assert.True(topology.IsWatertight && topology.IsOutwardOriented);
+        Assert.Equal(0, topology.OrientationConflictEdgeCount);
+        // BREPBench keeps binary STL artifacts up to 25 MB.
+        Assert.True(84L + 50L * topology.TriangleCount <= 25_000_000L);
+    }
+
+    [Fact]
+    public void BallEndHeightLawRejectsUnprovedRowDominance()
+    {
+        var source = Fixture("ball-end-surface-raster.firmament").Replace("4mm * Sin", "6mm * Sin", StringComparison.Ordinal);
+        Assert.Contains(Validate(source).Diagnostics,
+            diagnostic => diagnostic.Code == "firmament-compose-boundary-raster-row-dominance");
+    }
+
+    [Fact]
     public void RadialPathBuildsTheBullNoseFlowerWithAnalyticRounds()
     {
         var source = Fixture("bull-nose-flower-groove.firmament");

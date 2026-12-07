@@ -54,6 +54,8 @@ public sealed record SharedEdgeSamplePlan(
     double MaxTangentDeviationRadians = 0d)
 {
     internal IReadOnlyList<double>? SplineParameters { get; init; }
+    /// <summary>Each sample's edge-curve parameter, for every curve kind: a face lifts its boundary through the pcurve.</summary>
+    internal IReadOnlyList<double>? CurveParameters { get; init; }
 }
 
 public enum ForeignTrimResolutionKind { ExistingAnalytic, RecoveredAnalytic, SampledBSpline }
@@ -706,6 +708,7 @@ public static partial class SurfaceMeshIrTessellator
         plan = new SharedEdgeSamplePlan(edgeId, curve.Kind, interval, samples, uses, closed, chordError, tangentError)
         {
             SplineParameters = curve.Kind == CurveGeometryKind.BSpline3 ? sampled.Select(sample => sample.Parameter).ToArray() : null,
+            CurveParameters = sampled.Select(sample => sample.Parameter).ToArray(),
         };
         return true;
     }

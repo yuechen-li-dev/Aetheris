@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
@@ -11,6 +12,51 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Import")]
 public sealed class ProductArtifactExportTests
 {
+    [Fact]
+    public void ASplineSurfaceTheChartedMeshDoesNotCover_StillExportsAClosedStlAndObj()
+    {
+        // Face 20's spline trim is outside SurfaceMeshIR's charts; the welded display mesh is a closed outward shell.
+        var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Surfacing/g2-planar-plateau.firmament");
+        var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(fixture), Path.GetDirectoryName(fixture));
+        Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+        var display = new AssemblyDisplayMeshDocument("aetheris/display-mesh/1", "Plateau", "mm",
+            [new("definition", "plateau", [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2])],
+            [new("occurrence", "Plateau", null, "definition", [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])]);
+        var scratch = Path.Combine(Path.GetDirectoryName(fixture)!, "../../../artifacts/local/tests/product-export-spline");
+        var files = ProductArtifactExporter.Export(new("Plateau", compiled.Value.StepText, display), ["stl", "obj"], scratch);
+        var stl = files.Single(f => f.FileName.EndsWith(".stl", StringComparison.Ordinal)).Bytes;
+        var triangles = BitConverter.ToUInt32(stl, 80);
+        Assert.True(triangles > 100);
+        Assert.Equal(84L + triangles * 50L, stl.Length);
+        // Every edge of the float32 triangles is used once each way: a closed oriented shell.
+        var edges = new Dictionary<(Vector3, Vector3), int>();
+        for (var t = 0; t < triangles; t++)
+        {
+            Vector3 P(int corner) { var o = 84 + t * 50 + 12 + corner * 12; return new(BitConverter.ToSingle(stl, o), BitConverter.ToSingle(stl, o + 4), BitConverter.ToSingle(stl, o + 8)); }
+            var (a, b, c) = (P(0), P(1), P(2));
+            foreach (var edge in new[] { (a, b), (b, c), (c, a) }) edges[edge] = edges.GetValueOrDefault(edge) + 1;
+        }
+        Assert.All(edges, e => { Assert.Equal(1, e.Value); Assert.True(edges.ContainsKey((e.Key.Item2, e.Key.Item1))); });
+        var obj = Encoding.UTF8.GetString(files.Single(f => f.FileName.EndsWith(".obj", StringComparison.Ordinal)).Bytes);
+        Assert.Contains("\nf ", obj);
+    }
+
+    [Fact]
+    public void AMaterialNoteFillsTheDrawingTitleBlock()
+    {
+        // `Note Material { text: … }` names no face: it is the sheet's material, not a leader to the model's centre.
+        var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/PMI/extruded-bracket-faces.firmament");
+        var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(fixture));
+        Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
+        var display = new AssemblyDisplayMeshDocument("aetheris/display-mesh/1", "Bracket", "mm",
+            [new("definition", "bracket", [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2])],
+            [new("occurrence", "Bracket", null, "definition", [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])]);
+        var scratch = Path.Combine(Path.GetDirectoryName(fixture)!, "../../../artifacts/local/tests/product-export-material");
+        var files = ProductArtifactExporter.Export(new("Bracket", compiled.Value.StepText, display,
+            ExpectedPmi: Drawing.FirmamentDrawingCompiler.AuthoredPmiNames(compiled.Value)), ["svg"], scratch);
+        Assert.Contains("6061-T6 ALUMINUM", Encoding.UTF8.GetString(Assert.Single(files).Bytes));
+    }
+
     [Fact]
     public void APartTheDimensionPlannerDoesNotCover_DownloadsMarkedReferenceViews()
     {

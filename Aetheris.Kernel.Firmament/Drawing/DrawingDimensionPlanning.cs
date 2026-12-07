@@ -15,6 +15,8 @@ public static partial class FirmamentDrawingCompiler
         BrepBody body, IReadOnlyList<Step242SemanticPmiInspectionItem> pmi, IReadOnlyDictionary<int, FaceId> faceMap,
         DrawingSignoffIr? signoff, DrawingGenerationOptions options, string outputDirectory)
     {
+        // A general note named Material states the material: it fills the title block unless one was given.
+        if (string.IsNullOrWhiteSpace(options.Material) && MaterialNote(pmi) is { } material) options = options with { Material = material };
         if (!BrepRectangularPlateQuery.TryDefine(body, out var plate, out var reason))
             return Failure($"drawing-definition-incomplete: {reason} Use an authored drawing with complete dimensions, or --reference-only for explicitly incomplete visualization.");
         var groups = new List<HoleGroup>();
@@ -50,6 +52,8 @@ public static partial class FirmamentDrawingCompiler
         }
         var datums = pmi.Where(i => i.Kind == "Datum").ToArray();
         foreach (var datum in datums) consumed.Add(datum.EntityId);
+        // General notes (a material, a finish) are lines of the sheet's notes.
+        foreach (var note in pmi.Where(IsGeneralNote)) consumed.Add(note.EntityId);
         var unconsumed = pmi.Where(i => !consumed.Contains(i.EntityId)).ToArray();
         if (unconsumed.Length > 0) return Failure($"drawing-definition-pmi-unsupported: Complete plate planning cannot yet place these requirements without losing their meaning: {string.Join(", ", unconsumed.Select(i => i.AuthoredName ?? i.Name))}. They were not omitted; use an authored drawing or --reference-only.");
         if (groups.Count > 4) return Failure("drawing-layout-impossible: More than four distinct hole specifications require an authored hole-schedule sheet.");
@@ -75,6 +79,7 @@ public static partial class FirmamentDrawingCompiler
             options.AngularToleranceDegrees is { } a ? $"UNLESS SPECIFIED: ANGLES ±{Number(a)}°." : "ANGLE LIMITS UNSPECIFIED - NOT FOR MANUFACTURE.",
             "X/Y AT TOP FACE; HOLE AXES NOMINALLY NORMAL; THRU.",
             "NOMINAL GEOMETRY COMPLETE; PROCESS CAPABILITY UNVERIFIED." };
+        notes.AddRange(GeneralNoteLines(pmi));
         if (string.IsNullOrWhiteSpace(options.Material)) notes.Add("MATERIAL UNSPECIFIED - NOT FOR MANUFACTURE.");
         if (groups.Any(g => g.Plus is null || g.Minus is null)) notes.Add("HOLE SIZE LIMITS UNSPECIFIED - NOT FOR MANUFACTURE.");
         var chunks = holes.Count == 0 ? new[] { Array.Empty<DrawingDefinedHoleIr>() } : holes.Chunk(12).ToArray();

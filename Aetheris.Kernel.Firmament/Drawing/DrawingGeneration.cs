@@ -180,7 +180,7 @@ public static partial class FirmamentDrawingCompiler
             labels[$"step:{item.EntityId}:{item.AuthoredName ?? item.Name}"] = (directive.View is { } v ? DrawingLabelDirectives.Views[v] : null,
                 new(directive.Side is { } side ? Enum.Parse<DrawingBalloonSide>(side, true) : null, directive.At is { } at ? new DrawingPoint2(at.X, at.Y) : null));
         }
-        foreach (var inspectedItem in inspected.Items)
+        foreach (var inspectedItem in inspected.Items.Where(i => !(IsGeneralNote(i) && MaterialNote([i]) is not null)))
         {
             var item = inspectedItem with { Name = inspectedItem.AuthoredName ?? inspectedItem.Name };
             var dimensionKind = item.DimensionKind?.ToLowerInvariant();
@@ -208,7 +208,8 @@ public static partial class FirmamentDrawingCompiler
                 if (auxiliary.Length == 0)
                 {
                     // Nothing in the file says where it applies: listed, not ballooned. A guessed leader would mislead.
-                    schedule.Add([.. ScheduleRow(id0, item, null).Take(4), $"#{item.EntityId} NOT LOCATED"]);
+                    // A general note (a finish, a process) applies to the whole part by meaning, and says so.
+                    schedule.Add([.. ScheduleRow(id0, item, null).Take(4), IsGeneralNote(item) ? "GENERAL NOTE" : $"#{item.EntityId} NOT LOCATED"]);
                     continue;
                 }
                 schedule.Add(ScheduleRow(id0, item, null));
@@ -255,15 +256,15 @@ public static partial class FirmamentDrawingCompiler
         }
 
         var width = 297d; var height = 210d;
-        var metadata = new DrawingMetadataIr(name + " - engineering views", name, null, null, null,
+        var metadata = new DrawingMetadataIr(name + " - engineering views", name, null, null, MaterialNote(inspected.Items),
             name + "Drawing", "AutomaticPmiSheets", Author: signoff?.Drawn.Name, Date: signoff?.Drawn.Date,
             Description: "Semantic PMI projection; manufacturing release requires engineering review") { Signoff = signoff };
         var envelope = samples.Boundaries.SelectMany(line => line.Points).ToArray();
-        var notes = new[] { "DIMENSIONS: mm. PMI VALUES AND TOLERANCES RETAIN SOURCE AUTHORITY.",
+        string[] notes = [ "DIMENSIONS: mm. PMI VALUES AND TOLERANCES RETAIN SOURCE AUTHORITY.",
             "INCOMPLETE GEOMETRY DEFINITION - NOT FOR MANUFACTURE.",
             FormattableString.Invariant($"REFERENCE ENVELOPE (mm): X ~{envelope.Max(p => p.X) - envelope.Min(p => p.X):0.###} / Y ~{envelope.Max(p => p.Y) - envelope.Min(p => p.Y):0.###} / Z ~{envelope.Max(p => p.Z) - envelope.Min(p => p.Z):0.###}. SAMPLED; NO TOLERANCE."),
             inspected.Items.Count == 0 ? "NO SUPPORTED SEMANTIC PMI FOUND. GEOMETRY VIEWS ONLY." : "BALLOONS IDENTIFY ASSOCIATED FACES; EACH REQUIREMENT IS ONE ROW OF THE PMI SCHEDULE.",
-            "VALUES IN PARENTHESES ARE MODEL NOMINALS FOR SIZES THE FILE STATES WITHOUT A VALUE (REFERENCE)." };
+            "VALUES IN PARENTHESES ARE MODEL NOMINALS FOR SIZES THE FILE STATES WITHOUT A VALUE (REFERENCE)." ];
         var requested = new List<(string Name, double[] Direction, DrawingProjectionKind Projection, string[] Pmi)>();
         foreach (var view in definitions)
         {
@@ -402,6 +403,21 @@ public static partial class FirmamentDrawingCompiler
         return new[] { 1d, 2d, 5d }.Where(m => m * decade <= fit * (1 + 1e-12)).Max() * decade;
     }
 
+    /// <summary>A note that names no geometry (a material, a finish, a process) is a general note of the sheet: it goes in
+    /// the notes, not on a leader. A note that does name geometry is located by it like any other record.</summary>
+    internal static bool IsGeneralNote(Step242SemanticPmiInspectionItem item) =>
+        item.Kind == "Annotation" && item.GeometricFaceEntityIds.Count == 0 && item.GeometricItemEntityIds.Count == 0 && !string.IsNullOrWhiteSpace(item.Text);
+
+    internal static string? MaterialNote(IReadOnlyList<Step242SemanticPmiInspectionItem> items) =>
+        items.Where(IsGeneralNote).FirstOrDefault(i => string.Equals(i.AuthoredName ?? i.Name, "Material", StringComparison.OrdinalIgnoreCase))?.Text?.Trim();
+
+    /// <summary>The general notes other than the material, which the title block states.</summary>
+    internal static string[] GeneralNoteLines(IReadOnlyList<Step242SemanticPmiInspectionItem> items) =>
+        items.Where(IsGeneralNote).Where(i => !string.Equals(i.AuthoredName ?? i.Name, "Material", StringComparison.OrdinalIgnoreCase)).Select(GeneralNoteLine).ToArray();
+
+    internal static string GeneralNoteLine(Step242SemanticPmiInspectionItem item) =>
+        $"{(item.AuthoredName ?? item.Name).ToUpperInvariant()}: {item.Text!.Trim().ToUpperInvariant()}";
+
     private static string? ValidateDrawingPmi(IReadOnlyList<Step242SemanticPmiInspectionItem> items,
         IReadOnlyDictionary<int, Aetheris.Kernel.Core.Topology.FaceId> faceMap)
     {
@@ -411,6 +427,7 @@ public static partial class FirmamentDrawingCompiler
             var kind = item.DimensionKind?.ToLowerInvariant();
             if (item.Kind == "Dimension" && kind is not ("distance" or "lineardistancetodatum" or "diameter" or "holediameter"))
                 return $"drawing-pmi-family-unsupported: Dimension '{name}' has unqualified kind '{item.DimensionKind ?? "unknown"}'. A millimetre label was not guessed.";
+            if (IsGeneralNote(item)) continue;
             if (!item.GeometricFaceEntityIds.Any(faceMap.ContainsKey))
                 return $"drawing-pmi-target-unlocated: '{name}' (STEP #{item.EntityId}, target '{item.Target}') has no imported geometric face association. A model-center leader would be misleading.";
             if (item.Kind is "Dimension" or "Diameter" or "Position" && (item.Value is not { } value || !double.IsFinite(value)

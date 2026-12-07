@@ -67,7 +67,7 @@ public static partial class SurfaceMeshIrTessellator
     {
         failure = null;
         var loops = body.GetLoopIds(face);
-        if (spline.UClosed || spline.VClosed || loops.Count is < 1 or > 2) return null;
+        if (spline.UClosed || spline.VClosed || loops.Count is < 1 or > 2) { failure = $"The spline is closed or the face has {loops.Count} loops."; return null; }
         var coordinates = new Dictionary<int, (double U, double V)>();
         var boundary = new Dictionary<Point3D, (double U, double V)>();
         var positions = new Dictionary<int, Point3D>();
@@ -78,7 +78,8 @@ public static partial class SurfaceMeshIrTessellator
             foreach (var use in uses)
             {
                 var plan = plans[use.EdgeId];
-                if (plan.SplineParameters is not { } parameters || !body.Bindings.TryGetPcurveBinding(use.Id, out var binding)) return null;
+                // Any edge kind (a line or arc bounding a spline face too) lifts through its pcurve at its own parameters.
+                if (plan.CurveParameters is not { } parameters || !body.Bindings.TryGetPcurveBinding(use.Id, out var binding)) { failure = $"Edge {use.EdgeId.Value} has no {(plan.CurveParameters is null ? "sample parameters" : "pcurve")} on this face."; return null; }
                 for (var i = 0; i < plan.Samples.Count; i++)
                 {
                     var sample = plan.Samples[i];
@@ -86,23 +87,24 @@ public static partial class SurfaceMeshIrTessellator
                     var uv = binding.Pcurve.Evaluate(parameter);
                     if (!double.IsFinite(uv.U) || !double.IsFinite(uv.V)
                         || uv.U < spline.DomainStartU - 1e-9 || uv.U > spline.DomainEndU + 1e-9
-                        || uv.V < spline.DomainStartV - 1e-9 || uv.V > spline.DomainEndV + 1e-9) return null;
+                        || uv.V < spline.DomainStartV - 1e-9 || uv.V > spline.DomainEndV + 1e-9) { failure = $"Edge {use.EdgeId.Value}'s pcurve leaves the surface domain at ({uv.U:G6}, {uv.V:G6})."; return null; }
                     if (coordinates.TryGetValue(sample.Id, out var previous)
-                        && double.Hypot(previous.U - uv.U, previous.V - uv.V) > 1e-7) return null;
+                        && double.Hypot(previous.U - uv.U, previous.V - uv.V) > 1e-7) { failure = $"Edge {use.EdgeId.Value}'s pcurve disagrees with its neighbour at a shared vertex by {double.Hypot(previous.U - uv.U, previous.V - uv.V):G3}."; return null; }
                     coordinates[sample.Id] = (uv.U, uv.V);
                     boundary[sample.Position] = (uv.U, uv.V);
                     positions[sample.Id] = sample.Position;
                 }
             }
             var ids = FlattenLoop(uses, plans);
-            if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
+            if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) { failure = "A trim loop repeats a boundary sample."; return null; }
             var chart = ids.Select(id => coordinates[id]).ToArray();
             var area = SignedArea(chart);
-            if (double.Abs(area) <= Epsilon) return null;
+            if (double.Abs(area) <= Epsilon) { failure = "A trim loop has no area in the surface's parameters."; return null; }
             trims.Add(new(loop, ids, chart, false, area));
         }
         var outer = trims.MaxBy(trim => double.Abs(trim.SignedArea))!;
-        if ((outer.SignedArea > 0d) != sameSense || trims.Any(trim => trim != outer && (trim.SignedArea > 0d) == sameSense)) return null;
+        if ((outer.SignedArea > 0d) != sameSense || trims.Any(trim => trim != outer && (trim.SignedArea > 0d) == sameSense))
+        { failure = "The trim loops wind against the face's orientation in the surface's parameters."; return null; }
         var ordered = new[] { outer }.Concat(trims.Where(trim => trim != outer).Select(trim => trim with { IsInner = true })).ToArray();
         var evaluator = new RuledSplineEvaluator(spline, boundary, SplineTrimChart);
         var normalLimit = double.Cos(policy.TargetNormalErrorRadians);

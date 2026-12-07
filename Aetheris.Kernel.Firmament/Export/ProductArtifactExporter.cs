@@ -45,6 +45,15 @@ public static class ProductArtifactExporter
         new("pptx", "PowerPoint drawing", "Drawing sheets in an editable slide deck", isPart, isPart ? null : "Automatic drawings currently require a single part.")
     ];
 
+    private static string TriangleObj(TriangleMesh mesh, string name)
+    {
+        var text = new StringBuilder($"# Aetheris closed display mesh, millimetres\no {name}\n");
+        foreach (var p in mesh.Positions) text.Append(FormattableString.Invariant($"v {p.X:R} {p.Y:R} {p.Z:R}\n"));
+        for (var i = 0; i < mesh.TriangleIndices.Count; i += 3)
+            text.Append(FormattableString.Invariant($"f {mesh.TriangleIndices[i] + 1} {mesh.TriangleIndices[i + 1] + 1} {mesh.TriangleIndices[i + 2] + 1}\n"));
+        return text.ToString();
+    }
+
     public static IReadOnlyList<ProductExportFile> Export(ProductExportSource source, IReadOnlyList<string> formats, string scratchRoot)
     {
         if (formats.Count == 0) throw new InvalidOperationException("export-format-required: Select at least one format.");
@@ -62,6 +71,7 @@ public static class ProductArtifactExporter
         var files = new List<ProductExportFile>();
         DrawingCompileArtifacts? drawing = null;
         SurfaceMeshDocument? surfaceMesh = null;
+        TriangleMesh? closedDisplay = null;
         try
         {
             foreach (var format in formats.Distinct(StringComparer.Ordinal))
@@ -93,19 +103,30 @@ public static class ProductArtifactExporter
                         bytes = Encoding.UTF8.GetBytes(usd); mediaType = "text/plain"; break;
                     case "stl":
                     case "obj":
-                        if (surfaceMesh is null)
+                        if (surfaceMesh is null && closedDisplay is null)
                         {
                             var body = Step242Importer.ImportBody(source.StepText!);
                             if (!body.IsSuccess) throw new InvalidOperationException("mesh-import-failed: " + string.Join("; ", body.Diagnostics.Select(d => d.Message)));
-                            if (!SurfaceMeshIrTessellator.TryBuild(body.Value, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out surfaceMesh, out var failure)
-                                || !SurfaceMeshIrValidator.TryValidate(surfaceMesh, out failure))
-                                throw new InvalidOperationException("mesh-export-unsupported: " + failure);
+                            // SurfaceMeshIR first (exact charts, polygon cells); where it does not cover a face, or its triangles
+                            // are not a closed outward shell, the welded display mesh, which is accepted only when it is one.
+                            if (SurfaceMeshIrTessellator.TryBuild(body.Value, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var charted, out var failure)
+                                && SurfaceMeshIrValidator.TryValidate(charted, out failure)
+                                && SurfaceMeshIrTessellator.TryLowerToTriangleMesh(charted, out _, out var charts) && charts.IsWatertight)
+                                surfaceMesh = charted;
+                            else if (DisplayClosedMesh.TryBuild(body.Value, out var welded, out var displayFailure))
+                                closedDisplay = welded;
+                            else throw new InvalidOperationException($"mesh-export-unsupported: {failure ?? "the charted mesh is not a closed outward shell."} The display mesh fallback was refused too: {displayFailure}");
                         }
-                        if (format == "obj") { bytes = Encoding.UTF8.GetBytes(SurfaceMeshObjExporter.Export(surfaceMesh, stem).Text); mediaType = "text/plain"; break; }
-                        if (!SurfaceMeshIrTessellator.TryLowerToTriangleMesh(surfaceMesh, out var mesh, out var topology))
+                        if (format == "obj")
+                        {
+                            bytes = Encoding.UTF8.GetBytes(surfaceMesh is not null ? SurfaceMeshObjExporter.Export(surfaceMesh, stem).Text : TriangleObj(closedDisplay!, stem));
+                            mediaType = "text/plain"; break;
+                        }
+                        var triangles = closedDisplay;
+                        if (triangles is null && !SurfaceMeshIrTessellator.TryLowerToTriangleMesh(surfaceMesh!, out triangles, out var topology))
                             throw new InvalidOperationException($"stl-mesh-not-closed: cracks={topology.CrackCount}, nonmanifold={topology.NonManifoldEdgeCount}, outward={topology.IsOutwardOriented}.");
                         Directory.CreateDirectory(scratch);
-                        var stl = Path.Combine(scratch, "model.stl"); BinaryStlExporter.Export(stl, mesh);
+                        var stl = Path.Combine(scratch, "model.stl"); BinaryStlExporter.Export(stl, triangles!);
                         bytes = File.ReadAllBytes(stl); mediaType = "model/stl"; break;
                     default: // All drawing formats share the same admitted DrawingIR and generation pass.
                         if (drawing is null)

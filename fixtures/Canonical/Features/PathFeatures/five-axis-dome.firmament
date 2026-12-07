@@ -1,0 +1,27 @@
+Model FiveAxisDome {
+    units: mm
+
+    Compose Finished {
+        // The roughing tracks start at z=6mm, where the nearest finishing pass
+        // is at most 1 degree away. Its retained radius is under 40.08mm.
+        // The roughing tracks stay beyond radius 40.44mm, so they leave no faces.
+        Dome<BallEnd> Finish {
+            radius: 40mm
+            cutterRadius: 4mm
+            meridians: 180
+            from: 3deg
+            to: 75deg
+            polarPasses: 15
+            SpotDrill Seats {
+                count: 12
+                latitude: 40deg
+                phase: 15deg
+                seatRadius: 5mm
+                seatStation: 38.5mm
+                drillRadius: 2.5mm
+                tipStation: 30mm
+                pointAngle: 90deg
+            }
+        }
+    }
+}

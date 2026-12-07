@@ -166,6 +166,38 @@ public sealed class FirmamentPathFeatureTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
+    public void BallEndDomeRoundTripsAnalyticSurfacesAndWritesWatertightStl()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Fixture("five-axis-dome.firmament"));
+        Assert.True(built.IsSuccess, Messages(built));
+        Assert.Equal(new[] { "Dome", "SpotDrill" }, built.Value.MaterializedFeatures.Select(feature => feature.Kind));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, Messages(imported));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(12, body.Geometry.Surfaces.Count(surface => surface.Value.Cone is not null));
+        Assert.Contains(body.Geometry.Surfaces, surface => surface.Value.Torus is not null);
+        Assert.DoesNotContain(body.Geometry.Surfaces, surface => surface.Value.BSplineSurfaceWithKnots is not null);
+
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out var mesh, out _));
+        var path = Path.GetTempFileName();
+        try
+        {
+            BinaryStlExporter.Export(path, mesh, out var topology);
+            Assert.True(topology.IsWatertight && topology.IsOutwardOriented);
+            Assert.Equal(0, topology.OrientationConflictEdgeCount);
+            Assert.InRange(topology.SignedVolume, 131419.4079915d * 0.999d, 131419.4079915d * 1.001d);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void RadialPathBuildsTheBullNoseFlowerWithAnalyticRounds()
     {
         var source = Fixture("bull-nose-flower-groove.firmament");

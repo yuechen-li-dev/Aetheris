@@ -80,7 +80,7 @@ public static partial class FirmamentV2Parser
     }
 
     internal static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
-        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" or "Raster" }
+        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" or "Raster" or "Dome" }
             || statement is FieldSyntax field && FirmamentSyntaxFields.SameField(field.Name.Text, "Region")) == true;
 
     private static FirmamentV2ParseResult BindBoundaryComposition(DeclarationSyntax model, DeclarationSyntax compose,
@@ -349,6 +349,63 @@ public static partial class FirmamentV2Parser
         var axialTrace = composeFields.Reference("Axis");
         composeFields.Complete(members.ToHashSet<StatementSyntax>());
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        if (members.Any(member => member.Type.Name.Text == "Dome"))
+        {
+            if (members is not [DeclarationSyntax { Type.Name.Text: "Dome", Name: { } domeName, Body: not null,
+                Type.Arguments: [var kind], Modifiers.Count: 0 } dome] || PositionalReference(kind) != "BallEnd"
+                || selection is not null || unsafeMode is not null || axialTrace is not null || modifies.Length != 0 || rims.Count != 0)
+            {
+                Error("dome-declaration", "Use a single named Dome<BallEnd> in Compose.", compose.Span);
+                return Failure();
+            }
+            var fields = new FirmamentSyntaxFields(dome, diagnostics, "mm",
+                compileTime is null ? null : expression => compileTime.NominalExpression(expression));
+            var radius = fields.Number("Radius", "mm");
+            var ball = fields.Number("CutterRadius", "mm");
+            var passes = fields.Number("Meridians", "");
+            var first = fields.Number("From", "deg") * double.Pi / 180d;
+            var last = fields.Number("To", "deg") * double.Pi / 180d;
+            var polar = fields.Number("PolarPasses", "");
+            var seatMembers = dome.Body!.Statements.OfType<DeclarationSyntax>().ToArray();
+            fields.Complete(seatMembers.ToHashSet<StatementSyntax>());
+            if (passes != double.Truncate(passes) || polar != double.Truncate(polar)
+                || passes is < 4 or > 360 || polar is < 1 or > 90)
+            {
+                Error("dome-passes", "Use 4 to 360 meridian passes and 1 to 90 polar passes.", dome.Span);
+                return Failure();
+            }
+            DomeSpotDrill? spotDrill = null;
+            if (seatMembers.Length != 0)
+            {
+                if (seatMembers is not [DeclarationSyntax { Type.Name.Text: "SpotDrill" } seat] || !Named(seat, new(StringComparer.Ordinal)))
+                {
+                    Error("dome-spot-drill-declaration", "Use one named SpotDrill pattern within Dome<BallEnd>.", dome.Span);
+                    return Failure();
+                }
+                var drill = new FirmamentSyntaxFields(seat, diagnostics, "mm",
+                    compileTime is null ? null : expression => compileTime.NominalExpression(expression));
+                var count = drill.Number("Count", "");
+                var latitude = drill.Number("Latitude", "deg");
+                var phase = drill.Number("Phase", "deg");
+                var seatRadius = drill.Number("SeatRadius", "mm");
+                var seatStation = drill.Number("SeatStation", "mm");
+                var drillRadius = drill.Number("DrillRadius", "mm");
+                var tipStation = drill.Number("TipStation", "mm");
+                var pointAngle = drill.Number("PointAngle", "deg");
+                drill.Complete();
+                if (count != double.Truncate(count) || count is < 1 or > 360
+                    || !new[] { latitude, phase, seatRadius, seatStation, drillRadius, tipStation, pointAngle }.All(double.IsFinite))
+                {
+                    Error("dome-spot-drill-fields", "Give finite seat and drill dimensions, angles, and an integral pattern count.", seat.Span);
+                    return Failure();
+                }
+                spotDrill = new(seat.Name!.Text, (int)count, latitude * double.Pi / 180d, phase * double.Pi / 180d,
+                    seatRadius, seatStation, drillRadius, tipStation, pointAngle * double.Pi / 360d);
+            }
+            return diagnostics.Any(IsFatalDiagnosticCode) ? Failure() : Finish(
+                BoundaryComposePlanner.PlanBallEndDome(compose.Name!.Text, domeName.Text, radius, ball, (int)passes, first, last, (int)polar, spotDrill),
+                dome.Span, dome.Span, [domeName.Text]);
+        }
         if (members.Any(member => member.Type.Name.Text == "Raster"))
         {
             if (members is not [DeclarationSyntax { Type.Name.Text: "Raster", Name: { } rasterName, Body: not null,

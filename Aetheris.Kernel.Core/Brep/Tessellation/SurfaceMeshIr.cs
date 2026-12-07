@@ -1413,6 +1413,10 @@ public static partial class SurfaceMeshIrTessellator
         // A generator inside a rail would be treated as several points at the same
         // station. Interpolating a row there can create collinear triangles.
         if (HasRepeatedStation(lower) || HasRepeatedStation(upper)) return false;
+        // Match the two rails with the same angular tolerance used to
+        // identify each rail's stations. An analytic arc and its traced
+        // neighbor can project to nearly equal, but distinct, longitudes.
+        var progressTolerance = uTolerance / spanU;
         var leftSide = leftIndices.OrderBy(index => uv[index].V).Select(index => (Id: ids[index], Uv: uv[index])).ToArray();
         var rightSide = rightIndices.OrderBy(index => uv[index].V).Select(index => (Id: ids[index], Uv: uv[index])).ToArray();
         if (leftSide.Length != rightSide.Length || leftSide.Length < 2) return false;
@@ -1428,7 +1432,7 @@ public static partial class SurfaceMeshIrTessellator
             .Append(0d).Append(1d)
             .Order().Aggregate(new List<double>(), (result, value) =>
             {
-                if (result.Count == 0 || double.Abs(result[^1] - value) > 1e-10d) result.Add(value);
+                if (result.Count == 0 || double.Abs(result[^1] - value) > progressTolerance) result.Add(value);
                 return result;
             });
         var rows = new List<StripRow>(leftSide.Length) { new(lower.Select(item => item.Id).ToArray(), lower.Select(item => NormalizeProgress(item.Uv.U, minU, spanU)).ToArray()) };
@@ -1456,7 +1460,7 @@ public static partial class SurfaceMeshIrTessellator
 
         var cells = new List<SurfaceMeshCell>();
         for (var row = 0; row + 1 < rows.Count; row++)
-            ConnectStripRows(rows[row], rows[row + 1], sameSense, cells);
+            ConnectStripRows(rows[row], rows[row + 1], sameSense, progressTolerance, cells);
         patch = new SurfacePatch(faceId, support, loops, cells, sameSense, MaxRefinementLevel: 1, TrimLoopData: [trimLoop]);
         return true;
 
@@ -1515,7 +1519,8 @@ public static partial class SurfaceMeshIrTessellator
         return u <= chain[0].Uv.U ? chain[0].Uv.V : chain[^1].Uv.V;
     }
 
-    private static void ConnectStripRows(StripRow lower, StripRow upper, bool sameSense, ICollection<SurfaceMeshCell> cells)
+    private static void ConnectStripRows(StripRow lower, StripRow upper, bool sameSense, double progressTolerance,
+        ICollection<SurfaceMeshCell> cells)
     {
         var lowerIndex = 0;
         var upperIndex = 0;
@@ -1523,7 +1528,7 @@ public static partial class SurfaceMeshIrTessellator
         {
             var nextLower = lowerIndex + 1 < lower.Progress.Count ? lower.Progress[lowerIndex + 1] : double.PositiveInfinity;
             var nextUpper = upperIndex + 1 < upper.Progress.Count ? upper.Progress[upperIndex + 1] : double.PositiveInfinity;
-            if (double.Abs(nextLower - nextUpper) <= 1e-10d)
+            if (double.Abs(nextLower - nextUpper) <= progressTolerance)
             {
                 var oldLower = lowerIndex++;
                 var oldUpper = upperIndex++;

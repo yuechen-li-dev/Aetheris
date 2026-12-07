@@ -264,7 +264,7 @@ internal static partial class BoundaryComposePlanner
                 var left = a.Supports[ai];
                 var right = b.Supports[bi];
                 var interval = new ParameterInterval(start.X, end.X);
-                var edge = FitRidge(interval, start, end, Sample);
+                var edge = FitSharedTrim(interval, start, end, Sample);
                 if (edge is null) return null;
                 firstRim.Edges[ai].Add(edge);
                 secondRim.Edges[bi].Add(edge);
@@ -312,7 +312,7 @@ internal static partial class BoundaryComposePlanner
         return (low + high) / 2d;
     }
 
-    private static BoundaryEdge? FitRidge(ParameterInterval interval, Point3D start, Point3D end,
+    private static BoundaryEdge? FitSharedTrim(ParameterInterval interval, Point3D start, Point3D end,
         Func<double, (Point3D Point, Vector3D Tangent)> sample)
     {
         const double fitTolerance = 2e-8d;

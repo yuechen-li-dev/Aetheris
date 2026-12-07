@@ -1,0 +1,14 @@
+Model BallEndMeridianDome {
+    units: mm
+
+    Compose Finished {
+        Dome<BallEnd> Finish {
+            radius: 40mm
+            cutterRadius: 4mm
+            meridians: 180
+            from: 3deg
+            to: 75deg
+            polarPasses: 15
+        }
+    }
+}

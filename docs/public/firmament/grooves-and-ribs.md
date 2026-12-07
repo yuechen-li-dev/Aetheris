@@ -217,6 +217,29 @@ The compiler also checks that the path slopes keep the cutter corners
 separate and each shared ridge crosses those corners unambiguously. It
 trims the analytic cylinder and sphere supports with shared space curves.
 
+## Ball-end dome
+
+`Dome<BallEnd>` in `Compose` traces the finished surface produced by a ball
+held normal to an equatorial dome. See the
+[five-axis dome](../../../fixtures/Canonical/Features/PathFeatures/five-axis-dome.firmament).
+
+`radius` is the nominal dome radius and `cutterRadius` is the ball radius.
+`meridians` sets how many passes are spaced evenly around a full turn.
+`from` and `to` bound each pass's latitude. `polarPasses` counts the latitude rings starting
+at `to` and ending one increment short of the pole. The cutter also touches
+the pole. The meridian approach reaches the equator. The compiler derives the
+first sector's shared sphere and torus trims and rotates them into one
+finished boundary.
+
+An optional `SpotDrill` patterns coaxial spot faces and blind drill points.
+`count`, `latitude`, and `phase` locate the pattern. `seatStation` and
+`tipStation` are distances from the dome's center along each local outward
+axis. `seatRadius` and `drillRadius` give the cutter radii, and
+`pointAngle` gives the drill's included angle. The repeats divide the
+meridian count evenly and must clear their repeat boundaries and the
+approach and polar bands. The cutter must cover adjacent passes and the
+first polar band must have a regular ring torus.
+
 ## Current limits
 
 - Planar ribs/channels require a direct Box's top support (`+Z`, `Top` or

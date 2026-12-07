@@ -21,10 +21,10 @@ public static partial class FirmamentBuildAndExport
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
         });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var receipts = plan.PocketName is { } pocket
+        IReadOnlyList<FirmamentFeatureReceipt> receipts = plan.PocketName is { } pocket
             ? FirmamentFeatureAccounting.Receipts(plan.Name, "Pocket", pocket)
-            : plan.RasterName is { } raster
-            ? FirmamentFeatureAccounting.Receipts(plan.Name, "Raster", raster)
+            : plan.PathFinishes is { } pathFinishes
+            ? pathFinishes.SelectMany(finish => FirmamentFeatureAccounting.Receipts(plan.Name, finish.Kind, finish.Name)).ToArray()
             : FirmamentFeatureAccounting.Receipts(plan.Name, "Face",
                 plan.Meridian is { } meridian
                     ? meridian.Spans.Select(span => span.Name).OfType<string>().Where(name => name != plan.RimFinish).ToArray()

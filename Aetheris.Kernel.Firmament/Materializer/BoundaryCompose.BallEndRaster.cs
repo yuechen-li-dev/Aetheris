@@ -209,7 +209,7 @@ internal static partial class BoundaryComposePlanner
         faces.Add(new("Bottom", stockName + ".Bottom", SurfaceGeometry.FromPlane(
             new PlaneSurface(min, Direction3D.Create(-Up.ToVector()), XAxis)), [],
             bottom.Reverse().Select(edge => edge.Backward).ToArray()));
-        return KernelResult<BoundaryComposePlan>.Success(new(name, faces) { RasterName = feature });
+        return KernelResult<BoundaryComposePlan>.Success(new(name, faces) { PathFinishes = [("Raster", feature)] });
 
         static Point3D Start(BoundaryUse use) => use.Reversed ? use.Edge.End : use.Edge.Start;
     }

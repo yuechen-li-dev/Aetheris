@@ -1,0 +1,44 @@
+// One spherical sector with a distance-angle rim chamfer. Specialize to build.
+Concept SectorChamferFits(radius: Length, halfAngle: Angle, distance: Length, angle: Angle) {
+    positiveRadius: radius > 0mm
+    coneOpening: halfAngle > 0deg && halfAngle < 90deg
+    onConeWall: distance > 0mm && radius > distance
+    inwardChamfer: angle > 0deg && angle < 180deg
+    belowPole: radius * Sin(halfAngle - angle) + (radius - distance) * Sin(angle) > 0mm
+}
+
+// The positive ray/sphere root, rationalized so a shallow cut keeps its length.
+Function ChamferRoot(projection: Float, gap: Float) -> Float =
+    Sqrt(projection * projection + gap) + projection
+Function ChamferRun(radius: Length, distance: Length, angle: Angle) -> Length =
+    distance * (2 - distance / radius) / ChamferRoot((1 - distance / radius) * Cos(angle), (distance / radius) * (2 - distance / radius))
+Function CapZ(r: Length, d: Length, a: Angle, t: Angle) -> Length =
+    (r - d) * Cos(a) + ChamferRun(r, d, t) * Cos(a - t)
+Function CapRadius(r: Length, d: Length, a: Angle, t: Angle) -> Length =
+    (r - d) * Sin(a) + ChamferRun(r, d, t) * Sin(a - t)
+
+Template<radius: Length, halfAngle: Angle, distance: Length, angle: Angle>
+Model SectorRimChamfer {
+    units: mm
+    Require fit => SectorChamferFits(radius, halfAngle, distance, angle)
+
+    Static back: Length = radius - distance
+    Static startZ: Length = back * Cos(halfAngle)
+    Static startRadius: Length = back * Sin(halfAngle)
+
+    Concept Struct Layout {
+        Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Cone Stock { axis: Z; from: 0mm; to: startZ; radius: startRadius }
+        Frustum Chamfer {
+            axis: Z
+            from: startZ
+            to: CapZ(radius, distance, halfAngle, angle)
+            bottomRadius: startRadius
+            topRadius: CapRadius(radius, distance, halfAngle, angle)
+        }
+        Sphere Ball { center: [0mm, 0mm, 0mm]; radius: radius }
+        Plane Cap { origin: [0mm, 0mm, CapZ(radius, distance, halfAngle, angle)]; normal: [0, 0, 1] }
+    }
+
+    Compose Body { region: AnyOf(Layout.Stock, Layout.Chamfer, Above(Layout.Ball, Layout.Cap)) }
+}

@@ -211,16 +211,20 @@ internal static partial class ConceptPointAuthoring
                 || call.Target is MemberSyntax { Member.Text: "At" } m && FirmamentSyntaxValues.Reference(m.Target) is { } path && Curves.ContainsKey(path);
             var document = FirmamentSyntaxParser.Parse(source).Document;
             // Raster height owns its x/y inputs and evaluates the expression at its tool stations.
-            var rasterHeights = FirmamentSyntaxTraversal.Declarations(document)
+            var declarations = FirmamentSyntaxTraversal.Declarations(document).ToArray();
+            var rasterHeights = declarations
                 .Where(d => d.Type.Name.Text == "Raster" && d.Body is not null)
                 .SelectMany(d => d.Body!.Statements.OfType<FieldSyntax>())
-                .Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Height")).Select(f => f.Value.Span).ToArray();
+                .Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Height")).Select(f => f.Value.Span);
+            // Predicate parameters bind when the requirement is evaluated.
+            var deferred = declarations.Where(d => d.Type.Name.Text is "Concept" or "Require")
+                .Select(d => d.Span).Concat(rasterHeights).ToArray();
             foreach (var expression in FirmamentSyntaxTraversal.Expressions(document)
                 .Where(e => e is CallSyntax c && Known(c) || e is MemberSyntax && FirmamentSyntaxTraversal.Expressions(e).OfType<CallSyntax>().Any(Known))
                 .OrderBy(c => c.Span.Start).ThenByDescending(c => c.Span.Length))
             {
                 if (changes.Any(c => Contains(c.Span, expression.Span))
-                    || rasterHeights.Any(span => Contains(span, expression.Span))) continue;
+                    || deferred.Any(span => Contains(span, expression.Span))) continue;
                 try { changes.Add((expression.Span, Render(Bind(expression)))); }
                 catch (FormatException exception) { error("function-call-invalid", "Cannot evaluate Function/curve call: check argument types, units, parameter domain, tolerated inputs and finite evaluation limits. " + exception.Message, expression.Span); }
             }

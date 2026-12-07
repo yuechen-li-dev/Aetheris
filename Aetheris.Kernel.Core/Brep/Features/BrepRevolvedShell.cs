@@ -99,9 +99,12 @@ public static class BrepRevolvedShell
                 case PlanarLine:
                 {
                     var k = (q.X - p.X) / (q.Y - p.Y);
-                    var apexZ = p.Y - p.X / k;
                     var coneAxis = Along(double.Sign(k));
-                    var cone = new ConeSurface(At(0, apexZ), coneAxis, double.Atan(double.Abs(k)), frame.Radial);
+                    // A shallow frustum's apex can be very far from the part.
+                    // Anchor its STEP placement at the small rim to keep its
+                    // radius independent of rounding in the exported angle.
+                    var rim = p.X <= q.X ? p : q;
+                    var cone = new ConeSurface(At(0, rim.Y), coneAxis, rim.X, double.Atan(double.Abs(k)), frame.Radial);
                     surface = SurfaceGeometry.FromCone(cone);
                     sameSense = cone.Normal(0d).ToVector().Dot(radial * nr + axis * nz) > 0d;
                     break;

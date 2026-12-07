@@ -62,6 +62,13 @@ public readonly record struct ConeSurface
     public Point3D PlacementOrigin { get; }
 
     public double PlacementRadius { get; }
+    // Preserve the sampled frame of ordinary imported cones. A shallow cone's
+    // unit-v circle can be too small to recover a direction from a sample.
+    internal Direction3D SampledXAxisOrFrame()
+    {
+        var radial = Evaluate(0d, 1d) - Apex - Axis.ToVector();
+        return Direction3D.TryCreate(radial, out var direction) ? direction : _xAxis;
+    }
 
     /// <summary>
     /// STEP's CONICAL_SURFACE measures v along the axis from its placement, where the radius is

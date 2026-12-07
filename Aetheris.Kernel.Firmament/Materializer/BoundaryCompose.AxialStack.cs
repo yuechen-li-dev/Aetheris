@@ -74,8 +74,9 @@ internal static partial class BoundaryComposePlanner
                 && (cap.Plane.Normal.ToVector() - direction).Length <= 1e-10d
                 && double.Abs(station - rim.Station) <= LinearTolerance
                 && rim.Radius > LinearTolerance
-                && double.Abs(rim.Station - center) < cap.Sphere.Radius - LinearTolerance
-                && double.Abs(CircleRadius(cap.Sphere.Radius, rim.Station - center) - rim.Radius) <= LinearTolerance;
+                // Measure the rim point against the sphere directly. Recovering
+                // its radius from the axial station is ill-conditioned near a pole.
+                && double.Abs(double.Hypot(rim.Radius, rim.Station - center) - cap.Sphere.Radius) <= LinearTolerance;
         }
 
         static KernelResult<BoundaryComposePlan> CapMismatch() =>

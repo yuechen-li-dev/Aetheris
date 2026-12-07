@@ -541,8 +541,9 @@ public static class Step242Importer
                         if (pcurveCandidates.Value.Count > 0)
                             loopPcurveCandidates.Add(coedge.Id, pcurveCandidates.Value);
                     }
+                    var sampleBinding = bindings.GetEdgeBinding(edgeIdResult.Value);
                     var sampleResult = SampleCoedgePoints(
-                        bindings.GetEdgeBinding(edgeIdResult.Value),
+                        sampleBinding,
                         geometry,
                         coedge.IsReversed,
                         faceEntity.Id,
@@ -552,6 +553,20 @@ public static class Step242Importer
                     if (!sampleResult.IsSuccess)
                     {
                         return KernelResult<BrepBody>.Failure(sampleResult.Diagnostics);
+                    }
+
+                    // A single full circular edge has no interior coedge join
+                    // to clean up. Preserve its angular samples even when the
+                    // entire rim fits within the linear join tolerance.
+                    if (orientedEdgeRefsResult.Value.Count == 1
+                        && sampleBinding.TrimInterval is { } ring
+                        && double.Abs(ring.End - ring.Start - double.Tau) <= AngleUnwrapEps
+                        && geometry.TryGetCurve(sampleBinding.CurveGeometryId, out var ringGeometry)
+                        && ringGeometry?.Circle3 is { } circle
+                        && 2d * circle.Radius * double.Sin(double.Pi / (sampleResult.Value.Count - 1)) <= PointOnSurfaceEps)
+                    {
+                        loopSamples.AddRange(sampleResult.Value);
+                        continue;
                     }
 
                     var boundaryClassification = AppendLoopSamples(

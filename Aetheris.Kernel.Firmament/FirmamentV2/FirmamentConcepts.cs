@@ -245,6 +245,17 @@ internal sealed class FirmamentConcepts
         }
         if (e is CallSyntax call && FirmamentSyntaxValues.Reference(call.Target) is { } target)
         {
+            if (FirmamentNumericEvaluation.Intrinsics.Contains(target))
+            {
+                var normalizedCall = call with
+                {
+                    Arguments = call.Arguments.Select(argument => argument with { Value = Eval(argument.Value).Syntax }).ToArray(),
+                };
+                if (!FirmamentNumericEvaluation.TryEvaluate(normalizedCall, out var result, typeOnly: typeOnly))
+                    throw TypeError(e);
+                return new("Float", result.Number,
+                    new LiteralSyntax(LiteralKind.Number, result.Number.ToString("R", CultureInfo.InvariantCulture), e.Span));
+            }
             if (!declarations.TryGetValue(target, out var predicate)) throw Error("name-unresolved", $"Unknown Concept predicate '{target}'.", call.Target.Span);
             return Invoke(predicate, call.Arguments, call.Span);
         }

@@ -2,8 +2,10 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Surfacing;
 
 namespace Aetheris.Kernel.Firmament.Tests.Integration;
@@ -98,6 +100,48 @@ public sealed class CoaxialChamferTests
         Assert.Contains(built.Diagnostics, item => item.Source?.Contains(diagnostic, StringComparison.Ordinal) == true
             || item.Message.Contains(diagnostic, StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData("1e-4mm", "36.86989764584402deg", "4e-5mm", "45deg")]
+    [InlineData("5mm", "9e-5deg", "2mm", "0.00014147967245802814deg")]
+    [InlineData("5mm", "36.86989764584402deg", "4.999995mm", "23.183759583220752deg")]
+    [InlineData("5mm", "36.86989764584402deg", "2mm", "71.56497961202682deg")]
+    [InlineData("20.89643641429314mm", "20.891423465574775deg", "7.3921661456157555mm", "20.89142292930045deg")]
+    [InlineData("26.620282934462363mm", "27.442662504734198deg", "22.819046293970043mm", "27.442662639765278deg")]
+    public void SectorChamferTemplateExportsAClosedShellWithTheConeAnchoredOnItsRim(
+        string radius, string halfAngle, string distance, string angle)
+    {
+        var expanded = SpecializeSector(radius, halfAngle, distance, angle, out var diagnostics);
+        Assert.True(expanded is not null, string.Join("\n", diagnostics));
+        var built = FirmamentBuildAndExport.CompileForMeasurement(expanded!.ExpandedSource);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        Assert.Single(imported.Value.Topology.Shells);
+        Assert.Single(imported.Value.Geometry.Surfaces, entry => entry.Value.Sphere is not null);
+        var cones = imported.Value.Geometry.Surfaces.Select(entry => entry.Value.Cone).OfType<ConeSurface>().ToArray();
+        Assert.Equal(2, cones.Length);
+        var chamfer = Assert.Single(cones, cone => cone.PlacementRadius > 0d);
+        var rims = imported.Value.Geometry.Curves.Select(entry => entry.Value.Circle3).OfType<Circle3Curve>();
+        Assert.Single(rims, rim => (rim.Center - chamfer.PlacementOrigin).Length < 1e-10d
+            && double.Abs(rim.Radius - chamfer.PlacementRadius) < 1e-10d);
+    }
+
+    [Fact]
+    public void SectorChamferTemplateRejectsAChamferThroughThePole()
+    {
+        var expanded = SpecializeSector("5mm", "36.86989764584402deg", "2mm", "80deg", out var diagnostics);
+        Assert.Null(expanded);
+        Assert.Contains(diagnostics, diagnostic => diagnostic.Contains("belowPole", StringComparison.Ordinal));
+    }
+
+    private static FirmamentHostTemplateExpansion? SpecializeSector(string radius, string halfAngle, string distance, string angle,
+        out IReadOnlyList<string> diagnostics) => FirmamentTemplateHostBridge.Expand(
+        Fixture("Chamfer", "sector-rim-distance-angle"), "SectorRimChamfer", "Probe",
+        new Dictionary<string, FirmamentHostArgument>
+        {
+            ["radius"] = new(radius), ["halfAngle"] = new(halfAngle), ["distance"] = new(distance), ["angle"] = new(angle),
+        }, out diagnostics);
 
     [Fact]
     public void LobedPlateTransitiveBoundarySamplingProducesAWatertightStlMesh()

@@ -119,6 +119,8 @@ Model Product = Plate<width: 40mm, height: 20mm>
   chain of `&&`. `&&`, `||`, `!`, comparisons and dimensional arithmetic are all
   available, and every operand must resolve and type-check even if it would not
   change the answer.
+- Numeric predicate expressions can use the scalar intrinsics
+  `Pow`, `Sqrt`, `Sin`, `Cos` and `Tan` with their usual unit rules.
 - Zero-argument predicates can be referenced by name or called with `()`.
 - Toleranced inputs are checked at their nominal values. This is not an interval
   proof.

@@ -698,8 +698,8 @@ internal static class FirmamentV2TemplateExpansion
     {
         "Point2" or "Point3" or "Vector2" => MatchesCoordinates(value, type),
         "Time" => FirmamentNumericEvaluation.TryEvaluate(value, out var duration) && duration.Unit == "s",
-            "Length" => Regex.IsMatch(value, @"^[-+]?[0-9]+(?:\.[0-9]+)?mm$", RegexOptions.CultureInvariant),
-        "Angle" => Regex.IsMatch(value, @"^[-+]?[0-9]+(?:\.[0-9]+)?deg$", RegexOptions.CultureInvariant),
+        "Length" => FirmamentNumericEvaluation.TryEvaluate(value, out var length) && length.Unit == "mm",
+        "Angle" => FirmamentNumericEvaluation.TryEvaluate(value, out var angle) && angle.Unit == "deg",
         "String" => Regex.IsMatch(value, "^\"[^\"]*\"$", RegexOptions.CultureInvariant),
         "Version" => Regex.IsMatch(value, @"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$", RegexOptions.CultureInvariant),
         "Date" => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _),

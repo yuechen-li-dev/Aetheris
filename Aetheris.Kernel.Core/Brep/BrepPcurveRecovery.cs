@@ -459,11 +459,10 @@ public static class BrepPcurveRecovery
     private static SurfaceParameterPoint ConeUv(ConeSurface cone, Point3D point)
     {
         var fromApex = point - cone.Apex;
-        var axial = fromApex.Dot(cone.Axis.ToVector());
-        var originRadial = cone.Evaluate(0d, 1d) - cone.Apex - cone.Axis.ToVector();
-        var xAxis = Direction3D.Create(originRadial);
-        var yAxis = Direction3D.Create(cone.Axis.ToVector().Cross(xAxis.ToVector()));
-        return new(double.Atan2(fromApex.Dot(yAxis.ToVector()), fromApex.Dot(xAxis.ToVector())), axial);
+        var axis = cone.Axis.ToVector();
+        var xAxis = cone.SampledXAxisOrFrame().ToVector();
+        var yAxis = Direction3D.Create(axis.Cross(xAxis)).ToVector();
+        return new(double.Atan2(fromApex.Dot(yAxis), fromApex.Dot(xAxis)), fromApex.Dot(axis));
     }
     private static SurfaceParameterPoint SphereUv(SphereSurface sphere, Point3D point)
     {

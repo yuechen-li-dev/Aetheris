@@ -525,7 +525,7 @@ public static class BrepBoundaryVolume
                 case SurfaceGeometryKind.Cone when surface.Cone is { } cone:
                 {
                     var o = V(cone.Apex); var a = cone.Axis.ToVector(); var t = double.Tan(cone.SemiAngleRadians);
-                    var x = Direction3D.Create(V(cone.Evaluate(0d, 1d)) - o - a).ToVector(); var y = a.Cross(x);
+                    var x = cone.SampledXAxisOrFrame().ToVector(); var y = a.Cross(x);
                     return Exact((u, v) =>
                     {
                         var (cu, su) = (double.Cos(u), double.Sin(u)); var radial = x * cu + y * su;

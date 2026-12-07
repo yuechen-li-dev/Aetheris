@@ -105,7 +105,9 @@ This does not grant arbitrary scalar environments to every material domain or
 implement tolerance-stack arithmetic. See the complete
 [Record/Template/Feature example](../reference/language/requirements.md#tolerances).
 
-Value parameters use `Name: Type`. Defaults use `Name: Type = Value`. A real semantic/type parameter is explicit:
+Value parameters use `Name: Type`. Defaults use `Name: Type = Value`.
+Length and angle arguments accept scientific notation with units, such as
+`1e-4mm` and `9e-5deg`. A real semantic/type parameter is explicit:
 
 ```text
 Template<type TBody satisfies PrismaticBody, Width: Length, Variant: BracketVariant = Standard>

@@ -91,22 +91,6 @@ public sealed class RecognizedConstructionRecipeTests
     }
 
     [Fact]
-    public void StandardLibrary_ThroughHole_DirectRecipeMatchesCompatibilityFacade()
-    {
-        var direct = StandardLibraryReusableParts.CreateCubeWithCylindricalHole();
-        var facade = BrepBoolean.Subtract(
-            BrepPrimitives.CreateBox(20d, 20d, 20d).Value,
-            BrepPrimitives.CreateCylinder(3d, 24d).Value);
-
-        Assert.True(direct.IsSuccess, Join(direct.Diagnostics));
-        Assert.True(facade.IsSuccess, Join(facade.Diagnostics));
-        AssertEquivalent(facade.Value, direct.Value);
-        Assert.Equal(StandardLibraryReusableParts.CubeWithCylindricalHolePartName,
-            Assert.Single(direct.Value.SafeBooleanComposition!.Holes).FeatureId);
-        AssertRoundTrips(direct.Value);
-    }
-
-    [Fact]
     public void PolygonalThroughCut_DirectRecipe_LegacyAndFacadeAreTopologyAndStepIdentical()
     {
         var root = StandardLibraryPrimitives.CreateRoundedCornerBox(24d, 18d, 20d, 4d).Value;

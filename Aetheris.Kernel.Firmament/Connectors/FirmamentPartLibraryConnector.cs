@@ -1,7 +1,6 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Results;
-using Aetheris.Kernel.StandardLibrary;
 
 namespace Aetheris.Kernel.Firmament.Connectors;
 
@@ -24,6 +23,8 @@ internal static class FirmamentPartLibraryConnector
         }
 
         var partName = partReference[StandardLibraryPrefix.Length..];
-        return StandardLibraryReusableParts.TryCreate(partName);
+        return FirmamentLibraryParts.TryCreate(partName) ?? KernelResult<BrepBody>.Failure([
+            new KernelDiagnostic(KernelDiagnosticCode.InvalidArgument, KernelDiagnosticSeverity.Error,
+                $"StandardLibrary part '{partName}' was not found.")]);
     }
 }

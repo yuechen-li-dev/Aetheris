@@ -44,13 +44,6 @@ public sealed class CirBrepX31FirmamentLoweringEntrypointLabTests
     }
 
     [Fact]
-    public void Experiment2_StandardLibraryReusablePart_CubeWithCylindricalHole_BypassesFirmamentCirLoweringPath()
-    {
-        var part = StandardLibraryReusableParts.CreateCubeWithCylindricalHole();
-        Assert.True(part.IsSuccess);
-    }
-
-    [Fact]
     public void Experiment3_EntrypointComparison_RawNodePlanAndReplayHaveDifferentStrengths()
     {
         var compile = CompileFixture("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");

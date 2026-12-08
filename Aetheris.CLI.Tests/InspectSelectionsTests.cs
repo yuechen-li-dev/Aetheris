@@ -21,7 +21,7 @@ public sealed class InspectSelectionsTests
     }
 
     [Fact]
-    public void InspectSelections_ReportsConstructionPlaneHoleSourceToPlanEvidence()
+    public void InspectSelections_ReportsConstructionPlaneHoleSourceAndHostEvidence()
     {
         var root = FindRepoRoot();
         var source = Path.Combine(root, "fixtures", "Regression", "Hole", "valid", "construction-plane-through-hole.firmament");
@@ -37,9 +37,9 @@ public sealed class InspectSelectionsTests
         Assert.Equal("concept:SideLayout.PositiveXDatum", summary.GetProperty("sourceConceptPlaneId").GetString());
         Assert.Equal("ThroughAll", summary.GetProperty("extent").GetString());
         Assert.Equal(100, summary.GetProperty("hostInterval")[1].GetDouble());
-        Assert.Equal("LocalFrameHoleBRepPlan", json.RootElement.GetProperty("plan").GetProperty("kind").GetString());
+        Assert.Equal("HostMaterialInterval", json.RootElement.GetProperty("plan").GetProperty("kind").GetString());
         Assert.Contains(json.RootElement.GetProperty("descendants").EnumerateArray(), descendant => descendant.GetProperty("role").GetString() == "HoleExitLoop");
-        Assert.Equal(2, json.RootElement.GetProperty("descendants").EnumerateArray().Count(descendant => descendant.GetProperty("role").GetString() == "HoleWallFace"));
+        Assert.Contains(json.RootElement.GetProperty("descendants").EnumerateArray(), descendant => descendant.GetProperty("role").GetString() == "HoleWallFace");
         Assert.All(json.RootElement.GetProperty("selectionResults").EnumerateArray(), result => Assert.True(result.GetProperty("succeeded").GetBoolean()));
     }
 

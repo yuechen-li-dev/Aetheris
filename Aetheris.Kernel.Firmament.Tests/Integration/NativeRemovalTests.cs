@@ -32,6 +32,10 @@ public sealed class NativeRemovalTests
     [InlineData("shaft-open-keyway-deleted", 12, 6)]
     [InlineData("hub-keyway-deleted", 13, 3)]
     [InlineData("tube-bore-ring-groove-deleted", 20, 10)]
+    [InlineData("shaft-ring-groove-deleted", 7, 4)]
+    [InlineData("shaft-round-groove-deleted", 5, 2)]
+    [InlineData("shaft-v-groove-deleted", 6, 3)]
+    [InlineData("frustum-ring-groove-deleted", 7, 4)]
     public void SuppressesAuthoredFeatureBeforeMaterialization(string fixture, int beforeFaces, int removedFaces)
     {
         var source = Read(fixture);
@@ -71,6 +75,7 @@ public sealed class NativeRemovalTests
     [InlineData("block-edge-round-deleted", "target: Body.Round", "target: Body.Top")]
     [InlineData("block-two-rounds-deleted", "Body.BackRound, Body.FrontRound", "Body.BackRound, Body.BackRound")]
     [InlineData("shaft-flat-deleted", "target: Body.Flat", "target: Body.Blank")]
+    [InlineData("frustum-ring-groove-deleted", "Body.GrooveLower, Body.GrooveFloor, Body.GrooveUpper", "Body.GrooveLower, Body.GrooveUpper")]
     public void RefusesIncompatibleBoundsOrTargets(string fixture, string correct, string wrong)
     {
         var source = Read(fixture);
@@ -79,6 +84,15 @@ public sealed class NativeRemovalTests
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("removal-rejected", StringComparison.Ordinal)
             || diagnostic.Message.Contains("Select distinct features", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RefusesToSuppressARaisedRidgeAsAnAxialGroove()
+    {
+        var source = Read("shaft-v-groove-deleted").Replace("Radius: 3mm", "Radius: 7mm", StringComparison.Ordinal);
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("recess inside", StringComparison.Ordinal));
     }
 
     [Fact]

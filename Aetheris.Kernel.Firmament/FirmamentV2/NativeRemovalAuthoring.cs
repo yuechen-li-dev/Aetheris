@@ -5,7 +5,7 @@ using Aetheris.Kernel.Firmament.Materializer;
 
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
-internal static class NativeRemovalAuthoring
+internal static partial class NativeRemovalAuthoring
 {
     internal sealed record Request(string Kind, string Name, string Body, IReadOnlyList<string> Targets, ThroughHoleEditBounds? Within,
         string Predecessor, string? Successor, bool Longitudinal = false, bool ProfileRound = false)
@@ -29,10 +29,10 @@ internal static class NativeRemovalAuthoring
             || declaration.Name is null || declaration.Body is null || declaration.Modifiers.Count != 0
             || declaration.Clauses.Count != 0 || declaration.HasParameterList || declaration.Initializer is not null
             || declaration.Annotation is not null || declaration.ResultType is not null || declaration.Occurrence)
-            return Fail("Use one named Remove<Cut>, Remove<Hole>, Remove<Boss>, Remove<Round> or Remove<Chamfer> declaration.");
+            return Fail("Use one named Remove<Cut>, Remove<Groove>, Remove<Hole>, Remove<Boss>, Remove<Round> or Remove<Chamfer> declaration.");
         var kind = FirmamentSyntaxValues.Reference(policy.Value);
-        if (kind is not ("Cut" or "Hole" or "Boss" or "Round" or "Chamfer"))
-            return Fail("The removal policy must be Cut, Hole, Boss, Round or Chamfer.");
+        if (kind is not ("Cut" or "Groove" or "Hole" or "Boss" or "Round" or "Chamfer"))
+            return Fail("The removal policy must be Cut, Groove, Hole, Boss, Round or Chamfer.");
         var model = syntax.Document.Statements.OfType<DeclarationSyntax>().SingleOrDefault(root => root.Type.Name.Text == "Model"
             && root.Body?.Statements.Contains(declaration) == true);
         if (model?.Body?.Statements.LastOrDefault() != declaration)
@@ -56,7 +56,7 @@ internal static class NativeRemovalAuthoring
             body = owner.Name.Text;
             targets = [member.Member.Text];
         }
-        else if ((isFinish || kind == "Cut") && expression is SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list
+        else if ((isFinish || kind is "Cut" or "Groove") && expression is SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list
             && list.Items[0].Value is MemberSyntax { Target: ReferenceSyntax first })
         {
             body = first.Name.Text;
@@ -64,7 +64,7 @@ internal static class NativeRemovalAuthoring
                 Value: MemberSyntax { Target: ReferenceSyntax receiver } selection } && receiver.Name.Text == body
                     ? selection.Member.Text : "").ToArray();
         }
-        else return Fail("Target a named Body.Feature, a list of cuts or finishes on one body, or Body.Side(\"profile:...\") for a round.");
+        else return Fail("Target a named Body.Feature, a list of features or groove traces on one body, or Body.Side(\"profile:...\") for a round.");
         if (targets.Any(string.IsNullOrWhiteSpace) || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
             return Fail("Select distinct features on one body.");
 
@@ -87,9 +87,19 @@ internal static class NativeRemovalAuthoring
 
         var members = model.Body.Statements.OfType<DeclarationSyntax>().ToArray();
         var hosts = members.Where(d => d.Name?.Text == body && (d.Type.Name.Text == "Compose"
-            || isFinish && d.Type.Name.Text is "Extrude" or "Revolve" or "Cylinder" or "Box")).ToArray();
+            || isFinish && d.Type.Name.Text is "Extrude" or "Revolve" or "Cylinder" or "Box"
+            || kind == "Groove" && d.Type.Name.Text == "Cylinder")).ToArray();
         if (hosts is not [var material])
             return Reject("The target must belong to a single supported body in the same Model.");
+        if (kind == "Groove" && material.Type.Name.Text == "Compose")
+        {
+            var restored = RestoreAxialGroove(predecessor, material, targets);
+            return restored is null
+                ? Reject("An axial groove needs a contiguous run of Face traces between two traces of the same stock support.")
+                : new(kind, declaration.Name.Text, body, targets, within, predecessor, restored);
+        }
+        if (kind == "Groove" && targets.Length != 1)
+            return Reject("Select one named Groove on the Cylinder.");
         if (kind == "Round" && material.Type.Name.Text == "Revolve")
         {
             var spans = NamedMeridianRounds(material, members, targets);
@@ -98,7 +108,8 @@ internal static class NativeRemovalAuthoring
                 spans.Aggregate(predecessor, Mask), ProfileRound: true);
         }
 
-        var containers = isFinish ? hosts.Concat(members.Where(d => d.Type.Name.Text == "Modify" && d.Name?.Text == body)) : hosts;
+        var containers = isFinish || kind == "Groove"
+            ? hosts.Concat(members.Where(d => d.Type.Name.Text == "Modify" && d.Name?.Text == body)) : hosts;
         var features = containers.SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
             .Where(d => d.Name is { } name && targets.Contains(name.Text)).ToArray();
         if (!features.All(MatchesKind) || features.Length != targets.Length
@@ -120,6 +131,7 @@ internal static class NativeRemovalAuthoring
             return kind switch
             {
                 "Cut" => feature.Type.Name.Text == "Remove" && feature.Type.Arguments.Count == 0,
+                "Groove" => feature.Type.Name.Text == "Groove" && variant is "Rectangular" or "Semicircular",
                 "Hole" => feature.Type.Name.Text == "Hole" && variant == "Shaft",
                 "Boss" => feature.Type.Name.Text == "Boss" && feature.Type.Arguments.Count == 0,
                 "Round" => feature.Type.Name.Text == "EdgeFinish" && variant == "Fillet",
@@ -247,6 +259,17 @@ internal static class NativeRemovalAuthoring
                 ? null : finishes.Diagnostic ?? "The named finish did not bind to the extrusion.";
         }
         if (request.Kind is "Round" or "Chamfer") return null;
+        if (request.Kind == "Groove")
+        {
+            if (before.BoundBoundaryComposition?.Meridian is { } startingMeridian)
+                return ValidateAxialGroove(request, startingMeridian, after.BoundBoundaryComposition?.Meridian);
+            if (before.Document is not { } startingDocument || after.Document is not { } remainingDocument
+                || startingDocument.Solids is not [{ Name: var host, Cylinder: not null }] || host != request.Body
+                || startingDocument.PathFeatures.Count(f => f.Host == host && f.Feature.Name == request.Target && !f.Feature.Add) != 1)
+                return "The target must resolve to a named circumferential groove on a Cylinder.";
+            return startingDocument.PathFeatures.Where(f => f.Feature.Name != request.Target).SequenceEqual(remainingDocument.PathFeatures)
+                ? null : "Suppressing the groove changes another path feature.";
+        }
 
         if (before.BoundComposition?.Feature is not { } starting || after.BoundComposition?.Feature is not { } remaining
             || starting.Name != request.Body || remaining.Name != request.Body)

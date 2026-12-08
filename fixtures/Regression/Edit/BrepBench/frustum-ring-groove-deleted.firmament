@@ -1,0 +1,23 @@
+Model FrustumRingGrooveDeleted {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Frustum Stock { axis: Z; bottomRadius: 6mm; topRadius: 3mm; from: 0mm; to: 20mm }
+    Cylinder Floor { axis: Z; radius: 4mm; from: 8mm; to: 12mm }
+    Plane BasePlane { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Plane LowerPlane { origin: [0mm, 0mm, 8mm]; normal: [0, 0, 1] }
+    Plane UpperPlane { origin: [0mm, 0mm, 12mm]; normal: [0, 0, 1] }
+    Plane TopPlane { origin: [0mm, 0mm, 20mm]; normal: [0, 0, 1] }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.BasePlane; from: 0mm; to: 6mm }
+    Face Wall { trace: Layout.Stock; from: 0mm; to: 8mm }
+    Face GrooveLower { trace: Layout.LowerPlane; from: 4.8mm; to: 4mm }
+    Face GrooveFloor { trace: Layout.Floor; from: 8mm; to: 12mm }
+    Face GrooveUpper { trace: Layout.UpperPlane; from: 4mm; to: 4.2mm }
+    Face UpperWall { trace: Layout.Stock; from: 12mm; to: 20mm }
+    Face Cap { trace: Layout.TopPlane; from: 3mm; to: 0mm }
+  }
+  Remove<Groove> RestoreStock { target: [Body.GrooveLower, Body.GrooveFloor, Body.GrooveUpper] }
+}

@@ -26,6 +26,14 @@ Model HoleDeleted {
   Use `target: [Body.LeftFlat, Body.RightFlat]` to suppress several cuts on
   the same body together.
   [Two-flat fixture](../../../fixtures/Regression/Edit/BrepBench/shaft-two-flats-deleted.firmament)
+- `Remove<Groove>` targets a named `Groove<Rectangular>` or
+  `Groove<Semicircular>` on a Cylinder.
+  [Shaft groove fixture](../../../fixtures/Regression/Edit/BrepBench/shaft-round-groove-deleted.firmament)
+- In axial Compose, `Remove<Groove>` takes the contiguous `Face` traces of
+  an outer-wall recess. Both adjoining traces must use the same cylindrical or conical
+  Concept support. The compiler continues that support across the groove's
+  interval and binds the resulting section before creating the solid.
+  [Frustum groove fixture](../../../fixtures/Regression/Edit/BrepBench/frustum-ring-groove-deleted.firmament)
 - `Remove<Hole>` targets a named `Hole<Shaft>` in a prismatic Compose. Its
   `within` box must span the hole's axial extent and enclose its radius with
   positive clearance.

@@ -1,0 +1,21 @@
+Model ShaftVGrooveDeleted {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Stock { axis: Z; radius: 5mm; from: 0mm; to: 20mm }
+    Frustum Lower { axis: Z; bottomRadius: 5mm; topRadius: 3mm; from: 8mm; to: 10mm }
+    Frustum Upper { axis: Z; bottomRadius: 3mm; topRadius: 5mm; from: 10mm; to: 12mm }
+    Plane BasePlane { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Plane TopPlane { origin: [0mm, 0mm, 20mm]; normal: [0, 0, 1] }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.BasePlane; from: 0mm; to: 5mm }
+    Face Wall { trace: Layout.Stock; from: 0mm; to: 8mm }
+    Face GrooveLower { trace: Layout.Lower; from: 8mm; to: 10mm }
+    Face GrooveUpper { trace: Layout.Upper; from: 10mm; to: 12mm }
+    Face UpperWall { trace: Layout.Stock; from: 12mm; to: 20mm }
+    Face Cap { trace: Layout.TopPlane; from: 5mm; to: 0mm }
+  }
+  Remove<Groove> RestoreStock { target: [Body.GrooveLower, Body.GrooveUpper] }
+}

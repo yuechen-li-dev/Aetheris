@@ -1,0 +1,17 @@
+Model ShaftRingGrooveDeleted {
+  units: mm
+  Concept Struct Layout on XY {
+    Circle2 Toolpath { center: [0mm, 0mm]; radius: 5mm }
+  }
+  Cylinder Body { radius: 5mm; height: 20mm }
+  Modify Body {
+    Groove<Rectangular> Seat {
+      on: face(Body.OuterWall)
+      path: Layout.Toolpath
+      station: 10mm
+      width: 4mm
+      depth: 1mm
+    }
+  }
+  Remove<Groove> RestoreShaft { target: Body.Seat }
+}

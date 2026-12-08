@@ -12,6 +12,9 @@ namespace Aetheris.Kernel.Core.Brep;
 public static class EllipsoidPrimitive
 {
     public static KernelResult<BrepBody> Create(double radiusX, double radiusY, double radiusZ)
+        => Create(radiusX, radiusY, radiusZ, upperHalf: false);
+
+    public static KernelResult<BrepBody> Create(double radiusX, double radiusY, double radiusZ, bool upperHalf)
     {
         if (new[] { radiusX, radiusY, radiusZ }.Any(r => !double.IsFinite(r) || r <= 1e-7 || r > 1e100))
             return KernelResult<BrepBody>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
@@ -23,12 +26,15 @@ public static class EllipsoidPrimitive
         var positions = new Dictionary<VertexId, Point3D>();
         (double X, double Y)[] longitude = [(1, 0), (0, 1), (-1, 0), (0, -1)];
         var equator = longitude.Select(p => AddVertex(new(radiusX * p.X, radiusY * p.Y, 0))).ToArray();
-        var north = AddVertex(new(0, 0, radiusZ)); var south = AddVertex(new(0, 0, -radiusZ));
+        var north = AddVertex(new(0, 0, radiusZ));
+        var south = upperHalf ? default : AddVertex(new(0, 0, -radiusZ));
         var ring = Enumerable.Range(0, 4).Select(i => Arc(equator[i], equator[(i + 1) % 4])).ToArray();
-        var upper = equator.Select(v => Arc(v, north)).ToArray(); var lower = equator.Select(v => Arc(v, south)).ToArray();
+        var upper = equator.Select(v => Arc(v, north)).ToArray();
+        var lower = upperHalf ? [] : equator.Select(v => Arc(v, south)).ToArray();
         var faces = new List<FaceId>();
         for (var i = 0; i < 4; i++) foreach (var top in new[] { true, false })
         {
+            if (upperHalf && !top) continue;
             var a = longitude[i];
             var surface = new EllipsoidSurface(Point3D.Origin, Direction3D.Create(new Vector3D(0, 0, 1)),
                 Direction3D.Create(new Vector3D(a.X, a.Y, 0)), i % 2 == 0 ? radiusX : radiusY,
@@ -36,14 +42,24 @@ public static class EllipsoidPrimitive
             (EdgeId Edge, bool Reverse)[] uses = top
                 ? [(ring[i], false), (upper[(i + 1) % 4], false), (upper[i], true)]
                 : [(ring[i], true), (lower[i], false), (lower[(i + 1) % 4], true)];
-            var loop = builder.AllocateLoopId(); var ids = uses.Select(_ => builder.AllocateCoedgeId()).ToArray();
-            for (var k = 0; k < 3; k++) builder.AddCoedge(new(ids[k], uses[k].Edge, loop, ids[(k + 1) % 3], ids[(k + 2) % 3], uses[k].Reverse));
-            builder.AddLoop(new Loop(loop, ids)); var face = builder.AddFace([loop]); faces.Add(face);
-            var surfaceId = new SurfaceGeometryId(geometry.Surfaces.Count() + 1);
-            geometry.AddSurface(surfaceId, SurfaceGeometry.FromEllipsoid(surface)); bindings.AddFaceBinding(new(face, surfaceId));
+            AddFace(SurfaceGeometry.FromEllipsoid(surface), uses);
         }
+        if (upperHalf)
+            AddFace(SurfaceGeometry.FromPlane(new(Point3D.Origin, Direction3D.Create(new Vector3D(0, 0, -1)),
+                    Direction3D.Create(new Vector3D(1, 0, 0)))), ring.Reverse().Select(edge => (edge, true)).ToArray());
         builder.AddBody([builder.AddShell(faces)]);
         return KernelResult<BrepBody>.Success(new(builder.Model, geometry, bindings, positions));
+
+        void AddFace(SurfaceGeometry surface, IReadOnlyList<(EdgeId Edge, bool Reverse)> uses)
+        {
+            var loop = builder.AllocateLoopId(); var ids = uses.Select(_ => builder.AllocateCoedgeId()).ToArray();
+            for (var k = 0; k < ids.Length; k++)
+                builder.AddCoedge(new(ids[k], uses[k].Edge, loop, ids[(k + 1) % ids.Length],
+                    ids[(k + ids.Length - 1) % ids.Length], uses[k].Reverse));
+            builder.AddLoop(new Loop(loop, ids)); var face = builder.AddFace([loop]); faces.Add(face);
+            var surfaceId = new SurfaceGeometryId(geometry.Surfaces.Count() + 1);
+            geometry.AddSurface(surfaceId, surface); bindings.AddFaceBinding(new(face, surfaceId));
+        }
 
         VertexId AddVertex(Point3D point) { var id = builder.AddVertex(); positions.Add(id, point); return id; }
         EdgeId Arc(VertexId start, VertexId end)

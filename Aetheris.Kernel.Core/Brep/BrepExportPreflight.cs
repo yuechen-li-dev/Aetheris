@@ -293,7 +293,7 @@ public static class BrepExportPreflight
             SurfaceGeometryKind.Cone when surface.Cone is ConeSurface cone => double.Abs(RadialDistance(point, cone.Apex, cone.Axis) - double.Abs((point - cone.Apex).Dot(cone.Axis.ToVector())) * double.Tan(cone.SemiAngleRadians)),
             SurfaceGeometryKind.Sphere when surface.Sphere is SphereSurface sphere => double.Abs(Distance(point, sphere.Center) - sphere.Radius),
             SurfaceGeometryKind.Ellipsoid when surface.Ellipsoid is { } ellipsoid => EllipsoidResidual(ellipsoid, point),
-            SurfaceGeometryKind.Torus when surface.Torus is TorusSurface torus => double.Abs(double.Sqrt(double.Pow(RadialDistance(point, torus.Center, torus.Axis) - torus.MajorRadius, 2d) + double.Pow((point - torus.Center).Dot(torus.Axis.ToVector()), 2d)) - torus.MinorRadius),
+            SurfaceGeometryKind.Torus when surface.Torus is TorusSurface torus => torus.DistanceToSurface(point),
             _ => Unsupported(out supported),
         };
     }

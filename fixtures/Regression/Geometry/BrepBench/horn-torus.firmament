@@ -1,0 +1,8 @@
+Model HornTorus {
+    units: mm
+    Concept Struct Layout {
+        Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Torus Horn { axis: Z; majorRadius: 5mm; minorRadius: 5mm }
+    }
+    Compose Body { region: Layout.Horn; unsafe: Pinched }
+}

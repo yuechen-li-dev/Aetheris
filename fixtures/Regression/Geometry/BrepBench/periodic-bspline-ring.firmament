@@ -1,0 +1,14 @@
+Model PeriodicSplineRing {
+    units: mm
+    Axis Spindle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Concept Struct Meridian on XZ {
+        SmoothRoundedRect2 Outline {
+            center: [10mm, 0mm]
+            size: [6mm, 6mm]
+            cornerExtent: 3mm
+            cornerLaw: Quadratic
+        }
+    }
+    Profile Section using Meridian { Loop Outer { Outline |> TraceLoop } }
+    Revolve Body { profile: Section; about: Spindle; angle: full }
+}

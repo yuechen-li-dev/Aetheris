@@ -25,13 +25,19 @@ public static class BSplineTrimSampler
         };
         var maximumChordalDeviation = 0d;
         var maximumTangentDeviation = 0d;
+        // A high-degree span can turn several times even with no interior
+        // knots. Give its adaptive search more starting intervals.
+        var partitions = (curve.Degree + 2) / 3;
         foreach (var span in spans)
         {
-            var startPoint = curve.Evaluate(span.Start);
-            var endPoint = curve.Evaluate(span.End);
-            if (!AppendSegment(curve, span.Start, span.End, startPoint, endPoint, policy, samples, 0,
-                    ref maximumChordalDeviation, ref maximumTangentDeviation, out var failure))
-                return BSplineTrimSamplingResult.Failed(failure!);
+            for (var i = 0; i < partitions; i++)
+            {
+                var start = double.Lerp(span.Start, span.End, i / (double)partitions);
+                var end = double.Lerp(span.Start, span.End, (i + 1d) / partitions);
+                if (!AppendSegment(curve, start, end, curve.Evaluate(start), curve.Evaluate(end), policy, samples, 0,
+                        ref maximumChordalDeviation, ref maximumTangentDeviation, out var failure))
+                    return BSplineTrimSamplingResult.Failed(failure!);
+            }
         }
         return new BSplineTrimSamplingResult(true, samples, maximumChordalDeviation, maximumTangentDeviation, null);
     }

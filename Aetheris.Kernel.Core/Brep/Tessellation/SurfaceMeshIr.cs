@@ -527,6 +527,8 @@ public static partial class SurfaceMeshIrTessellator
                         surface.BSplineSurfaceWithKnots!, byEdge, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildBilinearPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
+                    paraboloid ??= TryBuildBilinearDisk(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildRectangularSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildSplineTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
@@ -537,6 +539,39 @@ public static partial class SurfaceMeshIrTessellator
                         return false;
                     }
                     patches.Add(paraboloid);
+                    break;
+                case SurfaceGeometryKind.SurfaceOfRevolution when surface.SurfaceOfRevolution is { } revolution:
+                    var revolvedWall = TryBuildRevolvedSplineWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        revolution, byEdge, vertices, ref nextVertexId);
+                    revolvedWall ??= TryBuildHyperboloidTip(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        revolution, byEdge, vertices, ref nextVertexId);
+                    if (revolvedWall is null) { failure = $"SurfaceMeshIR does not support the meridian trim on face {face.Id.Value}."; return false; }
+                    patches.Add(revolvedWall);
+                    break;
+                case SurfaceGeometryKind.LinearExtrusion when surface.LinearExtrusion is { Directrix.BSpline3: { ClosedCurve: false } curve } extrusion:
+                    // A translated copy of the directrix gives the other rail of
+                    // the exact ruled spline chart without changing the B-rep.
+                    var side = new BSplineSurfaceWithKnots(curve.Degree, 1,
+                        curve.ControlPoints.Select(point => (IReadOnlyList<Point3D>)[point, point + extrusion.ExtrusionVector]).ToArray(),
+                        "UNSPECIFIED", false, false, false, curve.KnotMultiplicities, [2, 2], curve.KnotValues, [0d, 1d], "UNSPECIFIED");
+                    var sidePatch = TryBuildRuledSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        side, byEdge, vertices, ref nextVertexId);
+                    if (sidePatch is null)
+                    {
+                        failure = $"SurfaceMeshIR requires the two full spline rails and connecting generators on extrusion face {face.Id.Value}.";
+                        return false;
+                    }
+                    patches.Add(sidePatch);
+                    break;
+                case SurfaceGeometryKind.LinearExtrusion when surface.LinearExtrusion is { Directrix.Ellipse3: { } ellipse } ellipseExtrusion:
+                    var ellipticalWall = TryBuildEllipticalWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        ellipse, ellipseExtrusion.ExtrusionVector, byEdge, vertices, ref nextVertexId);
+                    if (ellipticalWall is null)
+                    {
+                        failure = $"SurfaceMeshIR requires two corresponding ellipse rims on extrusion face {face.Id.Value}.";
+                        return false;
+                    }
+                    patches.Add(ellipticalWall);
                     break;
                 default:
                     failure = $"SurfaceMeshIR does not support face {face.Id.Value} with surface family {surface.Kind}.";
@@ -561,7 +596,7 @@ public static partial class SurfaceMeshIrTessellator
         patches = patches.Select(patch =>
         {
             if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart or RuledSplineChart
-                or CylinderTrimChart or SphereTrimChart or TorusTrimChart or SplineTrimChart) return patch;
+                or CylinderTrimChart or SphereTrimChart or TorusTrimChart or SplineTrimChart or RevolvedSplineChart or BilinearDiskChart) return patch;
             var normal = ResolvePatchNormal(patch);
             return patch with { Cells = patch.Cells.Select(cell =>
             {
@@ -757,7 +792,7 @@ public static partial class SurfaceMeshIrTessellator
                     Register(rectangle.Select(boundary => (boundary.Edge, segments)).ToArray());
                 continue;
             }
-            if (surface.BSplineSurfaceWithKnots is { } rotating && HorizontalRulingsTurn(rotating)
+            if (surface.BSplineSurfaceWithKnots is { } rotating && RulingsTurnAtConstantRise(rotating)
                 && body.GetLoopIds(face.Id) is [var loop] && body.GetCoedgeIds(loop).Count == 4)
             {
                 var boundary = body.GetCoedgeIds(loop).Select(id => body.Topology.GetCoedge(id).EdgeId).ToArray();
@@ -771,7 +806,8 @@ public static partial class SurfaceMeshIrTessellator
                     continue;
                 }
             }
-            if (surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Sphere)) continue;
+            if (surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus
+                or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.SurfaceOfRevolution)) continue;
             var loops = body.GetLoopIds(face.Id);
             if (loops.Count != 1) continue;
             var coedges = body.GetCoedgeIds(loops[0]).Select(body.Topology.GetCoedge).ToArray();
@@ -788,6 +824,7 @@ public static partial class SurfaceMeshIrTessellator
                     CurveGeometryKind.Circle3 when curve.Circle3 is { } circle => ResolveCircleSegments(circle.Radius, interval.End - interval.Start, policy),
                     CurveGeometryKind.Hyperbola3 when curve.Hyperbola3 is { } hyperbola => SampleHyperbola(hyperbola, interval, policy).Count - 1,
                     CurveGeometryKind.Line3 => hasCircles ? 9 : 1,
+                    CurveGeometryKind.BSpline3 when surface.SurfaceOfRevolution is { Directrix.BSpline3: not null } => 1,
                     _ => 0
                 };
                 if (count <= 0) { candidates.Clear(); break; }
@@ -1305,21 +1342,32 @@ public static partial class SurfaceMeshIrTessellator
         List<SurfaceMeshVertex> vertices,
         ref int nextVertexId)
     {
-        // A cone closed at its apex: one loop of the seam (a generator) walked down from the apex and back up, and
-        // the rim between, in one or more arcs. Meshed as rings in (u, v): the apex, then one ring per seam sample
-        // down to the rim. Each ring starts and ends on the seam's own vertex, so the seam stays manifold.
         var loops = body.GetLoopIds(faceId);
         if (loops.Count != 1) return null;
         var coedges = body.GetCoedgeIds(loops[0]).Select(body.Topology.GetCoedge).ToArray();
         if (coedges.Length < 3) return null;
-        var seamEdges = coedges.GroupBy(c => c.EdgeId).Where(g => g.Count() == 2).Select(g => g.Key).ToArray();
         // Without a seam the face is a sector between two generators.
-        if (seamEdges.Length == 0) return TryBuildConeSectorPatch(body, faceId, sameSense, cone, plans, vertices, ref nextVertexId);
-        if (seamEdges.Length != 1 || plans[seamEdges[0]].CurveKind != CurveGeometryKind.Line3) return null;
+        if (coedges.Select(use => use.EdgeId).Distinct().Count() == coedges.Length)
+            return TryBuildConeSectorPatch(body, faceId, sameSense, cone, plans, vertices, ref nextVertexId);
+        return BuildRevolvedTipPatch(faceId, sameSense, new(SurfaceMeshSupportKind.Cone, Cone: cone),
+            loops[0], coedges, plans, CurveGeometryKind.Line3, cone.Apex, 0d,
+            point => TryProjectPointToConeUv(cone, point), cone.Evaluate, vertices, ref nextVertexId);
+    }
+
+    private static SurfacePatch? BuildRevolvedTipPatch(FaceId faceId, bool sameSense, SurfaceMeshSupport support,
+        LoopId loop, Coedge[] coedges, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        CurveGeometryKind meridianKind, Point3D pole, double poleV,
+        Func<Point3D, (double U, double V)?> project, Func<double, double, Point3D> evaluate,
+        List<SurfaceMeshVertex> vertices, ref int nextVertexId)
+    {
+        // Walk down the repeated seam, around the rim, and back up. Each
+        // interior ring shares its first and last vertex with the seam.
+        var seamEdges = coedges.GroupBy(c => c.EdgeId).Where(g => g.Count() == 2).Select(g => g.Key).ToArray();
+        if (seamEdges.Length != 1 || plans[seamEdges[0]].CurveKind != meridianKind) return null;
         if (coedges.Any(c => c.EdgeId != seamEdges[0] && plans[c.EdgeId].CurveKind != CurveGeometryKind.Circle3)) return null;
         var vertexById = vertices.ToDictionary(vertex => vertex.Id);
         int[] Ids(Coedge c) { var ids = plans[c.EdgeId].Samples.Select(x => x.Id).ToArray(); if (c.IsReversed) Array.Reverse(ids); return ids; }
-        bool AtApex(int id) => (vertexById[id].Position - cone.Apex).Length <= Epsilon;
+        bool AtApex(int id) => (vertexById[id].Position - pole).Length <= Epsilon;
         // Start the loop at the seam walked down from the apex.
         var down = Array.FindIndex(coedges, c => c.EdgeId == seamEdges[0] && AtApex(Ids(c)[0]));
         if (down < 0) return null;
@@ -1335,12 +1383,11 @@ public static partial class SurfaceMeshIrTessellator
         }
         if (rim[^1] != seam[^1] || rim.Count < 4) return null;
 
-        var rimUv = rim.Select(id => TryProjectPointToConeUv(cone, vertexById[id].Position)).ToArray();
+        var rimUv = rim.Select(id => project(vertexById[id].Position)).ToArray();
         if (rimUv.Any(value => value is null)) return null;
         var unwrapped = UnwrapPeriodicU(rimUv.Select(value => value!.Value).ToArray());
         if (double.Abs(double.Abs(unwrapped[^1].U - unwrapped[0].U) - 2d * double.Pi) > 1e-6) return null;
-        var apexV = cone.AxialParameterFromPoint(cone.Apex);
-        var seamV = seam.Select((id, k) => k == 0 ? apexV : TryProjectPointToConeUv(cone, vertexById[id].Position)?.V).ToArray();
+        var seamV = seam.Select((id, k) => k == 0 ? poleV : project(vertexById[id].Position)?.V).ToArray();
         if (seamV.Any(v => v is null)) return null;
 
         // Rows from just below the apex to the rim: row k sits at the seam's k-th sample.
@@ -1354,7 +1401,7 @@ public static partial class SurfaceMeshIrTessellator
             {
                 var (u, v) = (unwrapped[index].U, seamV[k]!.Value);
                 row[index] = nextVertexId++;
-                vertices.Add(new SurfaceMeshVertex(row[index], cone.Evaluate(u, v), u, v));
+                vertices.Add(new SurfaceMeshVertex(row[index], evaluate(u, v), u, v));
             }
             rows.Add(row);
         }
@@ -1379,13 +1426,13 @@ public static partial class SurfaceMeshIrTessellator
 
         return new SurfacePatch(
             faceId,
-            new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone),
-            loops,
+            support,
+            [loop],
             cells,
             sameSense,
             MaxRefinementLevel: 1,
             HasPeriodicUSeam: false,
-            TrimLoopData: [new SurfaceMeshTrimLoop(loops[0], loopIds, uv, false, SignedArea(uv))]);
+            TrimLoopData: [new SurfaceMeshTrimLoop(loop, loopIds, uv, false, SignedArea(uv))]);
     }
 
     private static SurfacePatch? TryBuildSampledBoundaryBand(
@@ -2085,9 +2132,8 @@ public static partial class SurfaceMeshIrTessellator
         {
             return torus.TryCollapsedLatitude(point, out var pole) ? (0d, NormalizeAngle(pole)) : null;
         }
-        var u = NormalizeAngle(double.Atan2(planar.Dot(torus.YAxis.ToVector()), planar.Dot(torus.XAxis.ToVector())));
-        var v = NormalizeAngle(double.Atan2(axial, planarLength - torus.MajorRadius));
-        return (u, v);
+        var (u, v) = torus.ProjectNonAxial(planar, axial);
+        return (NormalizeAngle(u), NormalizeAngle(v));
     }
 
     private static (double U, double V)? TryProjectPointToCylinderUv(CylinderSurface cylinder, Point3D point)

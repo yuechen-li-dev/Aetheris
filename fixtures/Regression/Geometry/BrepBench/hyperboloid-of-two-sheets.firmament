@@ -1,0 +1,9 @@
+Model TwoSheetHyperboloidCap {
+    units: mm
+    Concept Struct Layout {
+        Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Hyperboloid Surface { axis: Z; axialSemiAxis: 3mm; radialSemiAxis: 4mm; height: 3mm }
+        Plane Cap { origin: [0mm, 0mm, 6mm]; normal: [0, 0, -1] }
+    }
+    Compose Body { region: AllOf(Layout.Surface, Layout.Cap) }
+}

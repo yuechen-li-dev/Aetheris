@@ -16,7 +16,9 @@ on a curved body are refused at the finish with what was found.
 Ellipsoid BRep export uses exact rational quadratic patches and reimports them as
 native exact quadrics. STEP also defines an [`ELLIPSOID` CSG primitive](https://www.steptools.com/docs/stp_aim/html/t_ellipsoid.html);
 that entity is outside the [BRep face-surface select](https://www.steptools.com/docs/stp_aim/html/t_advanced_face_geometry_select.html).
-The current exporter retains the BRep artifact contract.
+The exporter retains the BRep artifact contract. Use `region: UpperHalf` for
+an ellipsoid capped at its equator in local Z = 0. See the [half-ellipsoid
+model](../../../fixtures/Regression/Geometry/BrepBench/ellipsoid-half.firmament).
 
 The current release supports production routes, not an unrestricted general-purpose CAD kernel. Public native examples cover Box, Cylinder, Frustum, RoundedBox, line/arc profile extrusion and composition, bounded [Revolve](revolve.md), bounded [circular Sweep](sweep.md), ordered [Formed Wire](wire-form.md), semantic shaft/counterbore/countersink holes, slots, patterns, selected chamfer/fillet routes, hollow bodies, and a bounded cubic lattice. Consult the [support matrix](../reference/supported-features.md) before relying on a combination.
 
@@ -470,6 +472,16 @@ STEP carries the paraboloid as an exact polynomial quadric with circular
 trims. Native STL samples the interior of the wall, including when the tip
 height is below the mesh chord tolerance.
 
+### Cap one sheet of a hyperboloid
+
+Declare a `Hyperboloid` guide with an axis, `axialSemiAxis`, `radialSemiAxis`,
+and `height`. The axis origin is the center of the two sheets. The selected
+sheet starts one axial semiaxis along the axis, and `height` is measured from
+that pole. Use `AllOf` with a perpendicular plane facing the pole, between
+the pole and the end of the guide. STEP carries the wall as a revolution of
+an exact bounded hyperbola with a shared circular cap rim. See the
+[two-sheet hyperboloid cap](../../../fixtures/Regression/Geometry/BrepBench/hyperboloid-of-two-sheets.firmament).
+
 ### Compose a sphere and cylinder at Viviani's curve
 
 Use a cylinder with half the sphere radius. Its axis is offset from the
@@ -491,6 +503,9 @@ fan at every vertex.
 - [Hollow cone with a shared apex](../../../fixtures/Canonical/BoundaryCompose/cone-hollowed-to-a-thousandth-wall.firmament)
   uses `Except(OuterCone, InnerCone)`. The cones share their axis, apex, and
   base plane, with a positive-width base annulus.
+- [Horn torus](../../../fixtures/Regression/Geometry/BrepBench/horn-torus.firmament)
+  uses a `Torus` guide with equal major and minor radii. Two surface fans meet
+  at the cusp on the axis.
 - [Viviani cut](../../../fixtures/Canonical/BoundaryCompose/viviani-cut.firmament)
   uses `Except(Sphere, Cylinder)` with the same guide placement as the
   manifold cases.

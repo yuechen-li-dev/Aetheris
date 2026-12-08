@@ -66,6 +66,7 @@ public static class RibSemanticDeclaration { }
 public static class GrooveSemanticDeclaration { }
 
 [FirmamentConstruct("Ellipsoid", "Ellipsoid", Context = "Model or Struct", Entry = "Ellipsoid Body { radii: [18mm, 12mm, 25mm] }", Description = "Exact centered ellipsoid; radii are local X/Y/Z semiaxes.")]
+[FirmamentField("Region", "Region", FirmamentSchemaValueKind.Choice, Default = "Full", Choices = ["Full", "UpperHalf"], Description = "Keep the full ellipsoid or its upper half capped at Z = 0.")]
 [FirmamentField("Radii", "Radii", FirmamentSchemaValueKind.Vector, Unit = FirmamentUnitKind.Length, Required = true, Description = "Three positive X/Y/Z semiaxes, not diameters.")]
 public static class EllipsoidSemanticDeclaration { }
 

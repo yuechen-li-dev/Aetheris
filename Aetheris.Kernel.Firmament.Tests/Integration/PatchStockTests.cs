@@ -78,6 +78,25 @@ public sealed class PatchStockTests
         Assert.Contains(tooLarge.Diagnostics, diagnostic => diagnostic.Code == "sculpt-patch-stock-invalid");
     }
 
+    [Theory]
+    [InlineData("saddle-drum", 1, 640d * double.Pi)]
+    [InlineData("saddle-drum-bored", 2, 550d * double.Pi)]
+    public void RoundFootprintRetainsTheBilinearRoofAndProducesClosedMesh(string fixture, int loopCount, double volume)
+    {
+        var source = Source("Geometry", fixture);
+        var body = Reimport(source);
+        var roof = Assert.Single(body.Topology.Faces, face => body.GetFaceSurface(face.Id).BSplineSurfaceWithKnots is not null);
+        Assert.Equal(loopCount, roof.LoopIds.Count);
+        var support = body.GetFaceSurface(roof.Id).BSplineSurfaceWithKnots!;
+        Assert.Equal((1, 1), (support.DegreeU, support.DegreeV));
+        Assert.Equal(10d, support.Evaluate(0.5d, 0.5d).Z, 10);
+        AssertMesh(body, volume);
+
+        var badFloor = SculptingAuthoring.Compile(source.Replace("floor: 0mm", "floor: 7mm", StringComparison.Ordinal));
+        Assert.False(badFloor.IsSuccess);
+        Assert.Contains(badFloor.Diagnostics, item => item.Message.Contains("positive stock height", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void CylinderRimUsesAnalyticSupports()
     {

@@ -1,0 +1,17 @@
+Model Lemon {
+    units: mm
+    Axis Spindle { origin: [0mm, 0mm, 0mm]; direction: [0, 1, 0] }
+    Point2 South { position: [0mm, -4mm] }
+    Point2 North { position: [0mm, 4mm] }
+    Point2 Equator { position: [2mm, 0mm] }
+    Point2 Center { position: [-3mm, 0mm] }
+    Concept Circle2 Meridian { center: Center; radius: 5mm }
+    Line2 Chord { from: North; to: South }
+    Profile Section {
+        Meridian from South to Equator as Lower
+        |> Meridian from Equator to North as Upper
+        |> Chord as AxisClosure
+        |> Close
+    }
+    Revolve Body { profile: Section; about: Spindle; angle: full }
+}

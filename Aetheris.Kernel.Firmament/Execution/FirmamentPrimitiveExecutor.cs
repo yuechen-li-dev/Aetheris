@@ -644,7 +644,8 @@ internal static class FirmamentPrimitiveExecutor
             FirmamentLoweredPrimitiveKind.Cylinder => BrepPrimitives.CreateCylinder(((FirmamentLoweredCylinderParameters)primitive.Parameters).Radius, ((FirmamentLoweredCylinderParameters)primitive.Parameters).Height),
             FirmamentLoweredPrimitiveKind.Cone => ExecuteCone((FirmamentLoweredConeParameters)primitive.Parameters),
             FirmamentLoweredPrimitiveKind.Torus => BrepPrimitives.CreateTorus(((FirmamentLoweredTorusParameters)primitive.Parameters).MajorRadius, ((FirmamentLoweredTorusParameters)primitive.Parameters).MinorRadius),
-            FirmamentLoweredPrimitiveKind.Ellipsoid => EllipsoidPrimitive.Create(((FirmamentLoweredEllipsoidParameters)primitive.Parameters).RadiusX, ((FirmamentLoweredEllipsoidParameters)primitive.Parameters).RadiusY, ((FirmamentLoweredEllipsoidParameters)primitive.Parameters).RadiusZ),
+            FirmamentLoweredPrimitiveKind.Ellipsoid when primitive.Parameters is FirmamentLoweredEllipsoidParameters ellipsoid
+                => EllipsoidPrimitive.Create(ellipsoid.RadiusX, ellipsoid.RadiusY, ellipsoid.RadiusZ, ellipsoid.UpperHalf),
             FirmamentLoweredPrimitiveKind.Polyhedron when primitive.Parameters is FirmamentLoweredPolyhedronParameters regular =>
                 ConvexStockPrimitives.CreateRegular(regular.FaceCount, regular.EdgeLength, regular.UniformFilletRadius ?? 0,
                     primitive.StockChamfer?.Corner, primitive.StockChamfer?.Distance ?? 0),

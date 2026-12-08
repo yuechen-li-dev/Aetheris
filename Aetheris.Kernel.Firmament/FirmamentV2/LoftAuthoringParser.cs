@@ -107,9 +107,15 @@ public static class LoftAuthoringParser
 
         var rearSectionFrame = new SectionFrame(rearFrame.Origin, rearFrame.AxisX, rearFrame.AxisY, rearFrame.AxisZ);
         var frontSectionFrame = new SectionFrame(frontFrame.Origin, frontFrame.AxisX, frontFrame.AxisY, frontFrame.AxisZ);
-        var rearProfile = MakeProfile("Rear", rearOutline, rearSectionFrame, reference, hollow, seamDegrees, thickness, diagnostics);
-        var frontProfile = MakeProfile("Front", frontOutline, frontSectionFrame, reference, hollow, seamDegrees, thickness, diagnostics,
-            twistDegrees * Math.PI / 180d);
+        // A twisted circular loft uses the same angular parameter on both
+        // rails. Subdivide each polynomial quadrant without changing its
+        // authored identity or the paired angular stations.
+        var subdivisions = !hollow && twistDegrees != 0d
+            && rearOutline.Major == rearOutline.Minor && frontOutline.Major == frontOutline.Minor ? 4 : 1;
+        var rearProfile = MakeProfile("Rear", rearOutline, rearSectionFrame, reference, hollow, seamDegrees, thickness,
+            diagnostics, subdivisions: subdivisions);
+        var frontProfile = MakeProfile("Front", frontOutline, frontSectionFrame, reference, hollow, seamDegrees, thickness,
+            diagnostics, twistDegrees * Math.PI / 180d, subdivisions);
         if (diagnostics.Count > 0 || rearProfile is null || frontProfile is null) return Fail(diagnostics.ToArray());
 
         var chain = new SectionChain(name,
@@ -215,7 +221,8 @@ public static class LoftAuthoringParser
     }
 
     private static SectionProfile? MakeProfile(string name, Outline2 outline, SectionFrame frame,
-        Vector3D worldReference, bool hollow, double gapDegrees, double thickness, List<string> diagnostics, double twistRadians = 0)
+        Vector3D worldReference, bool hollow, double gapDegrees, double thickness, List<string> diagnostics,
+        double twistRadians = 0, int subdivisions = 1)
     {
         var rx = worldReference.Dot(frame.XAxis.ToVector());
         var ry = worldReference.Dot(frame.YAxis.ToVector());
@@ -231,7 +238,7 @@ public static class LoftAuthoringParser
         var innerAngles = outerAngles.Reverse().ToArray();
         var spans = new List<SectionProfileSpan>(hollow ? 10 : 4);
         for (var i = 0; i < 4; i++)
-            spans.Add(new($"O{i}", Cubic(outline, 0, referenceAngle + outerAngles[i], referenceAngle + outerAngles[i+1])));
+            spans.Add(new($"O{i}", Cubic(outline, 0, referenceAngle + outerAngles[i], referenceAngle + outerAngles[i+1], subdivisions)));
         if (!hollow) return new(name + "Outline", spans, "O0");
         spans.Add(new("BridgeEnd", new SectionProfileCurve.Line(
             PointAt(outline, 0, referenceAngle + outerAngles[^1]),
@@ -243,21 +250,33 @@ public static class LoftAuthoringParser
         return new(name + "Wall", spans, "O0");
     }
 
-    private static SectionProfileCurve.PolynomialBSpline Cubic(Outline2 outline, double inset, double startRay, double endRay)
+    private static SectionProfileCurve.PolynomialBSpline Cubic(Outline2 outline, double inset, double startRay, double endRay,
+        int subdivisions = 1)
     {
         var start = EllipseParameter(outline, startRay, inset);
         var end = EllipseParameter(outline, endRay, inset);
         var clockwise = endRay < startRay;
         while (clockwise && end >= start) end -= 2*Math.PI;
         while (!clockwise && end <= start) end += 2*Math.PI;
-        var k = 4d/3d * Math.Tan((end-start)/4d);
-        var p0 = AtParameter(outline, inset, start);
-        var p3 = AtParameter(outline, inset, end);
-        var t0 = Tangent(outline, inset, start);
-        var t3 = Tangent(outline, inset, end);
-        var p1 = new SectionPoint2D(p0.X+k*t0.X, p0.Y+k*t0.Y);
-        var p2 = new SectionPoint2D(p3.X-k*t3.X, p3.Y-k*t3.Y);
-        return new(3, [p0,p1,p2,p3], [4,4], [0,1]);
+        var controls = new List<SectionPoint2D> { AtParameter(outline, inset, start) };
+        var multiplicities = new List<int> { 4 };
+        var knots = new List<double> { 0d };
+        for (var i = 0; i < subdivisions; i++)
+        {
+            var a = double.Lerp(start, end, i / (double)subdivisions);
+            var b = double.Lerp(start, end, (i + 1d) / subdivisions);
+            var k = 4d / 3d * Math.Tan((b - a) / 4d);
+            var from = AtParameter(outline, inset, a);
+            var to = AtParameter(outline, inset, b);
+            var tangentA = Tangent(outline, inset, a);
+            var tangentB = Tangent(outline, inset, b);
+            controls.Add(new(from.X + k * tangentA.X, from.Y + k * tangentA.Y));
+            controls.Add(new(to.X - k * tangentB.X, to.Y - k * tangentB.Y));
+            controls.Add(to);
+            knots.Add((i + 1d) / subdivisions);
+            multiplicities.Add(i + 1 == subdivisions ? 4 : 3);
+        }
+        return new(3, controls, multiplicities, knots);
     }
 
     private static SectionPoint2D PointAt(Outline2 outline, double inset, double ray)

@@ -84,7 +84,7 @@ public sealed record FirmamentV2BoxRecord(IReadOnlyList<double> Size, IReadOnlyL
 public sealed record FirmamentV2CylinderRecord(double Radius, double Height) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2ConeRecord(double BottomRadius, double TopRadius, double Height) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2SphereRecord(double Radius) : FirmamentV2PrimitiveRecord;
-public sealed record FirmamentV2EllipsoidRecord(IReadOnlyList<double> Radii) : FirmamentV2PrimitiveRecord;
+public sealed record FirmamentV2EllipsoidRecord(IReadOnlyList<double> Radii, bool UpperHalf = false) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2PolyhedronRecord(int FaceCount, double EdgeLength) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2ConvexHullRecord(IReadOnlyList<Point3D> Points) : FirmamentV2PrimitiveRecord;
 public sealed record FirmamentV2TorusRecord(double MajorRadius, double MinorRadius) : FirmamentV2PrimitiveRecord;

@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
@@ -14,6 +15,175 @@ public static partial class SurfaceMeshIrTessellator
     private const string SphericalBandChart = "SphericalBand";
     private const string ConicalCapChart = "ConicalCap";
     private const string ToroidalHalfTurnChart = "ToroidalHalfTurn";
+    private const string RevolvedSplineChart = "RevolvedSpline";
+
+    private static SurfacePatch? TryBuildHyperboloidTip(BrepBody body, FaceId face, bool sameSense,
+        SurfaceOfRevolutionSurface surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (surface.Directrix.Hyperbola3 is not { } meridian || surface.DirectrixTrim is not { Start: 0d } domain
+            || body.GetLoopIds(face) is not [var loop]) return null;
+        var axis = surface.AxisDirection.ToVector();
+        if (axis.Dot(meridian.AxisU.ToVector()) * meridian.BranchSign < 1d - 1e-12d
+            || double.Abs(axis.Dot(meridian.AxisV.ToVector())) > 1e-12d
+            || (meridian.Center - surface.AxisOrigin).Cross(axis).Length > Epsilon) return null;
+        var evaluator = new HyperboloidTipEvaluator(surface, meridian, domain.End);
+        return BuildRevolvedTipPatch(face, sameSense,
+            new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator), loop,
+            body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans, CurveGeometryKind.Hyperbola3,
+            meridian.Evaluate(0d), 0d, Project, (u, v) => evaluator.Evaluate(u, v).Point, vertices, ref nextId);
+
+        (double U, double V)? Project(Point3D point) =>
+            evaluator.TryProject(point, out var u, out var v) ? (u, v) : null;
+    }
+
+    private sealed record HyperboloidTipEvaluator(SurfaceOfRevolutionSurface Surface, Hyperbola3Curve Meridian,
+        double MaximumV) : ISurfaceMeshBoundedPatch
+    {
+        public string StableId => "HyperboloidTip";
+        public double MinimumU => 0d;
+        public double MaximumU => double.Tau;
+        public double MinimumV => 0d;
+
+        public SurfaceMeshParametricJet Evaluate(double u, double v)
+        {
+            var axis = Surface.AxisDirection.ToVector();
+            var offset = Surface.Rotate(Meridian.Evaluate(v) - Surface.AxisOrigin, u);
+            var tangent = v == 0d ? Surface.Rotate(Meridian.AxisV.ToVector(), u) : offset;
+            return new(Surface.AxisOrigin + offset, axis.Cross(tangent), Surface.Rotate(Meridian.FirstDerivative(v), u));
+        }
+
+        public bool TryProject(Point3D point, out double u, out double v)
+        {
+            var axis = Surface.AxisDirection.ToVector();
+            var radial = Meridian.AxisV.ToVector();
+            var offset = point - Surface.AxisOrigin;
+            var r = offset - axis * offset.Dot(axis);
+            u = NormalizeAngle(double.Atan2(r.Dot(axis.Cross(radial)), r.Dot(radial)));
+            v = double.Min(MaximumV, double.Asinh(r.Length / Meridian.SemiAxisB));
+            return (Evaluate(u, v).Point - point).Length <= 1e-8d * double.Max(1d, offset.Length);
+        }
+    }
+
+    private static SurfacePatch? TryBuildRevolvedSplineWall(BrepBody body, FaceId face, bool sameSense,
+        SurfaceOfRevolutionSurface surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (surface.Directrix.BSpline3 is not { ClosedCurve: false } meridian) return null;
+        var axis = surface.AxisDirection.ToVector();
+        var origin = surface.AxisOrigin;
+        var reference = meridian.Evaluate(meridian.DomainStart) - origin;
+        reference -= axis * reference.Dot(axis);
+        if (!reference.TryNormalizeNonzero(out var radial)) return null;
+        var cross = axis.Cross(radial);
+        for (var offset = 0; offset < 4; offset++)
+        {
+            if (!TryGetFourSidedBoundary(body, face, plans, out var boundary, offset, allowClosed: true)
+                || boundary.TopKind != CurveGeometryKind.Circle3 || boundary.BottomKind != CurveGeometryKind.Circle3
+                || !boundary.TopPlan.IsClosed || !boundary.BottomPlan.IsClosed
+                || boundary.LeftPlan.EdgeId != boundary.RightPlan.EdgeId
+                || boundary.LeftPlan.CurveKind != CurveGeometryKind.BSpline3) continue;
+            var seam = MatchSplineBoundary(boundary.LeftPlan, meridian.DomainStart, meridian.DomainEnd, meridian.Evaluate);
+            if (seam is null) continue;
+            var top = boundary.Top[0].Id == seam[0].Id ? boundary.Top : boundary.Bottom;
+            var bottom = ReferenceEquals(top, boundary.Top) ? boundary.Bottom : boundary.Top;
+            if (top[0].Id != seam[0].Id || bottom[0].Id != seam[^1].Id) continue;
+            var angles = top.Select(sample =>
+            {
+                var d = sample.Position - origin;
+                return double.Atan2(d.Dot(cross), d.Dot(radial));
+            }).ToArray();
+            if (top.Where((sample, col) => (World(meridian.DomainStart, angles[col]) - sample.Position).Length > 1e-7d
+                    || (World(meridian.DomainEnd, angles[col]) - bottom[col].Position).Length > 1e-7d).Any()) continue;
+            var chart = new Dictionary<Point3D, (double U, double V)>();
+            var grid = new int[seam.Length, angles.Length];
+            for (var row = 0; row < seam.Length; row++)
+            for (var col = 0; col < angles.Length; col++)
+            {
+                var u = angles[col];
+                var v = seam[row].U;
+                var vertex = row == 0 ? top[col] : row == seam.Length - 1 ? bottom[col]
+                    : col == 0 || col == angles.Length - 1 ? new SurfaceMeshVertex(seam[row].Id, seam[row].Position)
+                    : new SurfaceMeshVertex(nextId++, World(v, u), u, v);
+                if (vertex.U is not null) vertices.Add(vertex);
+                grid[row, col] = vertex.Id;
+                chart.TryAdd(vertex.Position, (u, v));
+            }
+            var aligned = angles[1] > 0d;
+            var evaluator = new RevolvedSplineEvaluator(surface, meridian, chart);
+            return new(face, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator),
+                body.GetLoopIds(face), BuildOrientedGrid(grid, aligned == sameSense), sameSense,
+                HasPeriodicUSeam: true, ChartId: RevolvedSplineChart);
+        }
+        return null;
+
+        Point3D World(double u, double v) => origin + surface.Rotate(meridian.Evaluate(u) - origin, v);
+    }
+
+    private sealed record RevolvedSplineEvaluator(SurfaceOfRevolutionSurface Surface, BSpline3Curve Meridian,
+        IReadOnlyDictionary<Point3D, (double U, double V)> Chart) : ISurfaceMeshBoundedPatch
+    {
+        public string StableId => RevolvedSplineChart;
+        public double MinimumU => -double.Pi;
+        public double MaximumU => double.Pi;
+        public double MinimumV => Meridian.DomainStart;
+        public double MaximumV => Meridian.DomainEnd;
+        public SurfaceMeshParametricJet Evaluate(double u, double v)
+        {
+            var offset = Surface.Rotate(Meridian.Evaluate(v) - Surface.AxisOrigin, u);
+            return new(Surface.AxisOrigin + offset, Surface.AxisDirection.ToVector().Cross(offset),
+                Surface.Rotate(Meridian.EvaluateTangent(v), u));
+        }
+        public bool TryProject(Point3D point, out double u, out double v)
+        {
+            var found = Chart.TryGetValue(point, out var uv);
+            (u, v) = uv;
+            return found;
+        }
+    }
+
+    private static SurfacePatch? TryBuildEllipticalWall(BrepBody body, FaceId face, bool sameSense,
+        Ellipse3Curve ellipse, Vector3D advance, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (double.Abs(advance.Dot(ellipse.Normal.ToVector())) <= Epsilon) return null;
+        var evaluator = new EllipticalWallEvaluator(ellipse, advance);
+        var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator);
+        for (var offset = 0; offset < 4; offset++)
+        {
+            if (!TryGetFourSidedBoundary(body, face, plans, out var boundary, offset, allowClosed: true)
+                || boundary.TopKind != CurveGeometryKind.Ellipse3 || boundary.BottomKind != CurveGeometryKind.Ellipse3
+                || boundary.LeftKind != CurveGeometryKind.Line3 || boundary.RightKind != CurveGeometryKind.Line3) continue;
+            var patch = BuildFourSidedPatch(face, sameSense, support, body.GetLoopIds(face), boundary,
+                point => evaluator.TryProject(point, out var u, out var v) ? (u, v) : null,
+                (u, v) => ellipse.Evaluate(u) + advance * v, vertices, ref nextId,
+                hasPeriodicUSeam: boundary.TopPlan.IsClosed && boundary.BottomPlan.IsClosed);
+            if (patch is not null) return patch with { ChartId = evaluator.StableId };
+        }
+        return null;
+    }
+
+    private sealed record EllipticalWallEvaluator(Ellipse3Curve Ellipse, Vector3D Advance) : ISurfaceMeshBoundedPatch
+    {
+        public string StableId => "EllipticalExtrusion";
+        public double MinimumU => 0d;
+        public double MaximumU => double.Tau;
+        public double MinimumV => 0d;
+        public double MaximumV => 1d;
+        public SurfaceMeshParametricJet Evaluate(double u, double v) => new(
+            Ellipse.Evaluate(u) + Advance * v,
+            Ellipse.XAxis.ToVector() * (-Ellipse.MajorRadius * double.Sin(u))
+                + Ellipse.YAxis.ToVector() * (Ellipse.MinorRadius * double.Cos(u)), Advance);
+        public bool TryProject(Point3D point, out double u, out double v)
+        {
+            var normal = Ellipse.Normal.ToVector();
+            v = (point - Ellipse.Center).Dot(normal) / Advance.Dot(normal);
+            var radial = point - (Ellipse.Center + Advance * v);
+            u = NormalizeAngle(double.Atan2(radial.Dot(Ellipse.YAxis.ToVector()) / Ellipse.MinorRadius,
+                radial.Dot(Ellipse.XAxis.ToVector()) / Ellipse.MajorRadius));
+            return (Ellipse.Evaluate(u) + Advance * v - point).Length <= 1e-7d * Ellipse.MajorRadius;
+        }
+    }
 
     private static SurfacePatch? TryBuildSpindleSector(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, List<SurfaceMeshVertex> vertices, ref int nextId)

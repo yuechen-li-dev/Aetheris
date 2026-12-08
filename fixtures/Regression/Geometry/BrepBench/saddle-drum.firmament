@@ -1,0 +1,12 @@
+Model SaddleDrum {
+    units: mm
+    output: Drum
+    BodyState Drum {
+        UnderPatch {
+            floor: 0mm
+            controlRow: [[-10mm, -10mm, 22.5mm], [-10mm, 10mm, -2.5mm]]
+            controlRow: [[10mm, -10mm, -2.5mm], [10mm, 10mm, 22.5mm]]
+            RoundFootprint { center: [0mm, 0mm]; radius: 8mm }
+        }
+    }
+}

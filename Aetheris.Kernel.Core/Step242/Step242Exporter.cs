@@ -896,11 +896,17 @@ public static class Step242Exporter
             return directrixIdResult;
         }
 
+        var directrixId = directrixIdResult.Value;
+        if (surface.DirectrixTrim is { } trim)
+            directrixId = writer.AddEntity("TRIMMED_CURVE", "$", Step242TextWriter.Ref(directrixId),
+                Step242TextWriter.List($"PARAMETER_VALUE({Step242TextWriter.Number(trim.Start)})"),
+                Step242TextWriter.List($"PARAMETER_VALUE({Step242TextWriter.Number(trim.End)})"),
+                Step242TextWriter.BooleanLogical(true), Step242TextWriter.Enum("PARAMETER"));
         var axisPlacementId = BuildAxis1Placement(writer, surface.AxisOrigin, surface.AxisDirection);
         return KernelResult<string>.Success(writer.AddEntity(
             "SURFACE_OF_REVOLUTION",
             "$",
-            Step242TextWriter.Ref(directrixIdResult.Value),
+            Step242TextWriter.Ref(directrixId),
             Step242TextWriter.Ref(axisPlacementId)));
     }
 

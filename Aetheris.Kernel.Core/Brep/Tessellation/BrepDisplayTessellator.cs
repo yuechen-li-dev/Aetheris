@@ -1777,8 +1777,6 @@ public static partial class BrepDisplayTessellator
     private static (double U, double V)? TryProjectPointToTorusUv(TorusSurface torus, Point3D point)
     {
         var axis = torus.Axis.ToVector();
-        var xAxis = torus.XAxis.ToVector();
-        var yAxis = torus.YAxis.ToVector();
         var offset = point - torus.Center;
         var axial = offset.Dot(axis);
         var planar = offset - (axis * axial);
@@ -1795,16 +1793,12 @@ public static partial class BrepDisplayTessellator
         // torus points away from the horn singularity.
         if (planarLength <= 1e-9d)
         {
-            if (double.Abs(torus.MajorRadius - torus.MinorRadius) <= 1e-9d && double.Abs(axial) <= 1e-9d)
-            {
-                return (0d, double.Pi);
-            }
-            return null;
+            return torus.TryCollapsedLatitude(point, out var latitude) ? (0d, NormalizeToZeroTwoPi(latitude)) : null;
         }
 
-        var u = NormalizeToZeroTwoPi(double.Atan2(planar.Dot(yAxis), planar.Dot(xAxis)));
-        var radialFromMajor = planarLength - torus.MajorRadius;
-        var v = NormalizeToZeroTwoPi(double.Atan2(axial, radialFromMajor));
+        var projected = torus.ProjectNonAxial(planar, axial);
+        var u = NormalizeToZeroTwoPi(projected.U);
+        var v = NormalizeToZeroTwoPi(projected.V);
 
         var residual = torus.Evaluate(u, v) - point;
         var residualDistance = System.Math.Sqrt(residual.Dot(residual));

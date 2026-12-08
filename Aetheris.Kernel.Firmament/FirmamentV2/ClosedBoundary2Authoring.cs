@@ -220,7 +220,7 @@ internal static class ClosedBoundary2Authoring
             "Circle2" => Circle(source, name, body, rotation, span, diagnostics),
             "Ellipse2" => Ellipse(name, body, rotation, span, diagnostics),
             "Slot2" => Slot(name, body, rotation, span, diagnostics),
-            "SmoothRoundedRect2" => SmoothRoundedRect(name, body, rotation, span, diagnostics),
+            "SmoothRoundedRect2" => SmoothRoundedRect(name, body, rotation, span, diagnostics, out _),
             "RoundedRect2" => RoundedRect(name, body, rotation, span, diagnostics),
             "Polygon2" => Polygon(source, name, variant ?? "Explicit", body, rotation, span, diagnostics),
             _ => RegularPolygon(name, variant!, body, rotation, span, diagnostics)
@@ -322,21 +322,29 @@ internal static class ClosedBoundary2Authoring
             if (templates.Any(span => declaration.Span.Start >= span.Start && declaration.Span.Start < span.Start + span.Length)) continue;
             var body = new FirmamentSyntaxFields(declaration, diagnostics);
             var rotation = Angle(body, "Rotation", 0d, out _);
-            var shape = SmoothRoundedRect(declaration.Name!.Text, body, rotation, declaration.Span, diagnostics);
+            var shape = SmoothRoundedRect(declaration.Name!.Text, body, rotation, declaration.Span, diagnostics, out var curves);
             if (shape is null) continue;
-            Point(body, "Center", out var center); Vector(body, "Size", out var size); Length(body, "CornerExtent", out var extent);
-            foreach (var guide in SmoothCurves(center, size, extent, rotation))
+            foreach (var guide in curves)
                 guides.TryAdd(declaration.Name.Text + "." + guide.Key, guide.Value);
         }
         return guides;
     }
 
-    private static Shape? SmoothRoundedRect(string name, FirmamentSyntaxFields body, double rotation, FirmamentV2SourceSpan span, List<string> diagnostics)
+    private static Shape? SmoothRoundedRect(string name, FirmamentSyntaxFields body, double rotation,
+        FirmamentV2SourceSpan span, List<string> diagnostics, out Dictionary<string, LineArcProfileCurve2D> curves)
     {
+        curves = [];
+        var law = body.Take("CornerLaw");
+        var quadratic = FirmamentSyntaxValues.Reference(law) == "Quadratic";
+        if (law is not null && !quadratic) return Invalid(name, "unsupported-corner-law", diagnostics);
         if (!Point(body, "Center", out var c) || !Vector(body, "Size", out var size) ||
-            !Length(body, "CornerExtent", out var r) || !Positive(size.X, size.Y, r) || r >= Math.Min(size.X, size.Y) / 2)
+            !Length(body, "CornerExtent", out var r) || !Positive(size.X, size.Y, r))
             return Invalid(name, "invalid-dimensions", diagnostics);
-        var curves = SmoothCurves(c, size, r, rotation);
+        // The quadratic join has nonzero curvature. It can match its
+        // neighboring corner at the side midpoint, but cannot match a line.
+        if (quadratic ? size.X != 2d * r || size.Y != 2d * r : r >= Math.Min(size.X, size.Y) / 2d)
+            return Invalid(name, "invalid-dimensions", diagnostics);
+        curves = SmoothCurves(c, size, r, rotation, quadratic);
         var edges = curves.Keys.ToArray();
         var map = edges.ToDictionary(edge => edge, edge => name + "." + edge);
         // Cubic area integration is exact; perimeter uses fixed 256-interval Simpson quadrature (an estimate).
@@ -345,11 +353,12 @@ internal static class ClosedBoundary2Authoring
             : SmoothCubicLength((LineArcCubicBezier2D)curve));
         return Make(name, "SmoothRoundedRect2", null, c, rotation,
             new Dictionary<string, double> { ["Width"] = size.X, ["Height"] = size.Y, ["CornerExtent"] = r },
-            [], edges, "Line+CubicBezier", span, null, map,
+            [], edges, quadratic ? "CubicBezier" : "Line+CubicBezier", span, null, map,
             string.Join(" |> ", edges.Select(edge => name + "." + edge + " As " + edge)) + " |> Close", area, perimeter);
     }
 
-    private static Dictionary<string, LineArcProfileCurve2D> SmoothCurves((double X, double Y) c, (double X, double Y) size, double r, double rotation)
+    private static Dictionary<string, LineArcProfileCurve2D> SmoothCurves((double X, double Y) c,
+        (double X, double Y) size, double r, double rotation, bool quadratic)
     {
         var result = new Dictionary<string, LineArcProfileCurve2D>();
         var sides = new[] { "Bottom", "Right", "Top", "Left" };
@@ -360,6 +369,12 @@ internal static class ClosedBoundary2Authoring
             var w = i % 2 == 0 ? size.X : size.Y; var h = i % 2 == 0 ? size.Y : size.X;
             (double X, double Y) Transform(double x, double y) => Rotate((c.X + x, c.Y + y), c, rotation + 90 * i);
             (double X, double Y) Corner(double x, double y) => Transform(w / 2 - r + r * x, -h / 2 + r * y);
+            if (quadratic)
+            {
+                result.Add(corners[i], new LineArcCubicBezier2D(Corner(0, 0), Corner(2d / 3d, 0),
+                    Corner(1, 1d / 3d), Corner(1, 1)));
+                continue;
+            }
             result.Add(sides[i], new LineArcLineSegment2D(Transform(-w / 2 + r, -h / 2), Corner(0, 0)));
             result.Add(corners[i] + "A", new LineArcCubicBezier2D(Corner(0, 0), Corner(a, 0), Corner(2 * a, 0), Corner(b, q)));
             result.Add(corners[i] + "B", new LineArcCubicBezier2D(Corner(b, q), Corner(1, 1 - 2 * a), Corner(1, 1 - a), Corner(1, 1)));

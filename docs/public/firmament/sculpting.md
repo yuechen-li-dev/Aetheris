@@ -16,21 +16,31 @@ Sculpting is a lower-authority escape hatch for geometry that an engineering fea
 
 ## Stock under a Bézier patch
 
-`BodyState` can build a solid with a bicubic Bézier roof, four vertical walls,
+`BodyState` can build a solid with a Bézier roof, four vertical walls,
 and a planar floor. The walls end on the roof's four UV boundary curves. See
 the [Bézier dome model](../../../fixtures/Regression/Sculpting/BrepBench/bezier-dome.firmament).
 
-In `UnderPatch`, `floor` gives the floor's Z coordinate. Four `controlRow`
-entries give four XYZ points each. Rows advance along X and points within a
-row advance along Y on an even rectangular grid. All control heights must
-exceed `floor`.
+In `UnderPatch`, `floor` gives the floor's Z coordinate. Supply two to sixteen
+`controlRow` entries with the same number of XYZ points in each row, also
+between two and sixteen. Rows advance along X and points within a row advance
+along Y on an even rectangular grid. All control heights must exceed `floor`.
+The [degree-15 dome](../../../fixtures/Regression/Geometry/BrepBench/high-degree-bezier-dome.firmament)
+uses sixteen rows of sixteen points.
+
+For a bilinear roof, `RoundFootprint { center: [x, y]; radius: r }` keeps a
+vertical cylinder under the patch. Add `boreRadius` for a concentric through
+bore. The disk must fit inside the control net and the compiler must prove
+positive stock height on it. The bilinear roof and cylindrical walls are
+exact. Their shared spline trim has a bounded positional fit. See the [bored
+saddle drum](../../../fixtures/Regression/Geometry/BrepBench/saddle-drum-bored.firmament).
 
 `Blend <name> { side: South; radius: <length> }` rounds the roof edge on the
 minimum-Y wall. The compiler solves rolling-ball contact, fits the trimmed roof
 and blend as non-rational B-splines, and shares their boundary. See the
 [rounded dome model](../../../fixtures/Regression/Fillet/BrepBench/bezier-dome-one-edge.firmament).
-The blend rejects radii that exceed the stock limits or fail the sampled fit
-and monotonicity checks. `UnderPatch` admits one blend on the south edge.
+The blend requires a rectangular footprint and bicubic roof and rejects radii that exceed the stock limits
+or fail the sampled fit and monotonicity checks. `UnderPatch` admits one blend
+on the south edge.
 
 ## Ruled semicircular blend
 

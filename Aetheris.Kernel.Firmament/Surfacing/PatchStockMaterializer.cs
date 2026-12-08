@@ -7,10 +7,9 @@ using static Aetheris.Kernel.Firmament.Materializer.RuledBoundaryLoft;
 
 namespace Aetheris.Surfacing;
 
-internal static class PatchStockMaterializer
+internal static partial class PatchStockMaterializer
 {
     private static readonly double[] Knots = [0d, 1d];
-    private static readonly int[] Multiplicities = [4, 4];
 
     internal static SculptResult Realize(PatchStockConstruction recipe)
     {
@@ -19,37 +18,49 @@ internal static class PatchStockMaterializer
         var net = recipe.ControlPoints;
         var floor = recipe.Floor;
         SculptResult Fail(string message) => SculptResult.Failure([new("sculpt-patch-stock-invalid", message, name)]);
-        if (net.Count != 4 || net.Any(row => row.Count != 4) || !double.IsFinite(floor))
-            return Fail("UnderPatch requires four rows of four Bézier control points and a finite floor.");
+        if (net.Count is < 2 or > 16 || net[0].Count is < 2 or > 16
+            || net.Any(row => row.Count != net[0].Count) || !double.IsFinite(floor))
+            return Fail("UnderPatch requires a rectangular Bézier control net with two to sixteen points per direction and a finite floor.");
 
+        var degreeU = net.Count - 1;
+        var degreeV = net[0].Count - 1;
         var origin = net[0][0];
-        var width = net[3][3].X - origin.X;
-        var depth = net[3][3].Y - origin.Y;
+        var opposite = net[^1][^1];
+        var width = opposite.X - origin.X;
+        var depth = opposite.Y - origin.Y;
         if (!double.IsFinite(width) || !double.IsFinite(depth) || width <= tolerance || depth <= tolerance)
             return Fail("UnderPatch requires increasing X and Y axes with positive spans.");
 
         // Canonicalize the affine XY map so that the side walls are exact planes.
-        var controls = new Point3D[4][];
-        for (var i = 0; i < 4; i++)
+        var controls = new Point3D[net.Count][];
+        for (var i = 0; i < controls.Length; i++)
         {
-            controls[i] = new Point3D[4];
-            for (var j = 0; j < 4; j++)
+            controls[i] = new Point3D[degreeV + 1];
+            for (var j = 0; j < controls[i].Length; j++)
             {
                 var point = net[i][j];
-                var x = i == 3 ? net[3][3].X : origin.X + width * (i / 3d);
-                var y = j == 3 ? net[3][3].Y : origin.Y + depth * (j / 3d);
+                var x = i == degreeU ? opposite.X : origin.X + width * (i / (double)degreeU);
+                var y = j == degreeV ? opposite.Y : origin.Y + depth * (j / (double)degreeV);
                 if (!(double.Abs(point.X - x) <= tolerance && double.Abs(point.Y - y) <= tolerance
-                    && double.IsFinite(point.Z) && point.Z - floor > tolerance))
+                    && double.IsFinite(point.Z) && (recipe.RoundFootprint is not null || point.Z - floor > tolerance)))
                     return Fail("UnderPatch control points must lie over an even XY grid and strictly above the floor.");
                 controls[i][j] = new(x, y, point.Z);
             }
         }
 
-        var roof = new BSplineSurfaceWithKnots(3, 3, controls, "UNSPECIFIED", false, false, false,
-            Multiplicities, Multiplicities, Knots, Knots, "UNSPECIFIED");
+        var roof = new BSplineSurfaceWithKnots(degreeU, degreeV, controls, "UNSPECIFIED", false, false, false,
+            [degreeU + 1, degreeU + 1], [degreeV + 1, degreeV + 1], Knots, Knots, "UNSPECIFIED");
+        if (recipe.RoundFootprint is { } footprint)
+        {
+            if (degreeU != 1 || degreeV != 1 || recipe.Fillet is not null)
+                return Fail("RoundFootprint requires a bilinear roof with no South blend.");
+            return RealizeRound(recipe, footprint, controls, roof);
+        }
         BSplineSurfaceWithKnots? blend = null;
         if (recipe.Fillet is { } fillet)
         {
+            if (degreeU != 3 || degreeV != 3)
+                return Fail("UnderPatch South blends require a bicubic Bézier roof.");
             if (new PatchStockRound(controls, floor, fillet.Radius).Fit() is not { } fitted)
                 return Fail("The South blend radius does not produce a bounded, monotone rolling-ball fit on this patch.");
             (roof, blend) = fitted;
@@ -93,18 +104,30 @@ internal static class PatchStockMaterializer
                 [floorEdges[index].Forward, seams[next].Forward, .. rims[index], seams[index].Backward]));
         }
 
+        return Complete(recipe, controls, faces);
+    }
+
+    private static SculptResult Complete(PatchStockConstruction recipe, Point3D[][] controls,
+        IReadOnlyList<BoundaryComposeFace> faces)
+    {
+        var name = recipe.BaseId;
+        var floor = recipe.Floor;
         var built = BoundaryComposeMaterializer.Build(new(name, faces));
-        if (!built.IsSuccess) return Fail(string.Join(" | ", built.Diagnostics.Select(item => item.Message)));
+        if (!built.IsSuccess)
+            return SculptResult.Failure([new("sculpt-patch-stock-invalid",
+                string.Join(" | ", built.Diagnostics.Select(item => item.Message)), name)]);
         var identity = string.Create(CultureInfo.InvariantCulture, $"PatchStock|{name}|{floor:R}|") + string.Join("|",
             controls.SelectMany(row => row).Select(point => string.Create(CultureInfo.InvariantCulture, $"{point.X:R},{point.Y:R},{point.Z:R}")));
         if (recipe.Fillet is { } finish) identity += string.Create(CultureInfo.InvariantCulture, $"|{finish.Name}|{finish.Radius:R}");
+        if (recipe.RoundFootprint is { } footprint)
+            identity += string.Create(CultureInfo.InvariantCulture, $"|Round|{footprint.X:R}|{footprint.Y:R}|{footprint.Radius:R}|{footprint.BoreRadius:R}");
         var stateId = BodyStateId.Derive(identity);
         var inventory = new Dictionary<string, SculptSemanticEntity>(StringComparer.Ordinal)
         {
-            [name] = new(name, SculptEntityKind.Body, stateId.Value, "Stock bounded by a Bézier roof and five planes."),
+            [name] = new(name, SculptEntityKind.Body, stateId.Value, "Stock bounded by a Bézier roof, vertical walls and a planar floor."),
         };
         var authority = new ConstructionState(ConstructionState.CurrentSchemaId, ConstructionState.CurrentSchemaVersion, recipe, []);
-        SculptValidationEvidence[] evidence = blend is null ? [] : [new("RollingBallFit", true, LocalityEvidenceLevel.SampledConservative,
+        SculptValidationEvidence[] evidence = recipe.Fillet is null ? [] : [new("RollingBallFit", true, LocalityEvidenceLevel.SampledConservative,
             null, PatchStockRound.FitTolerance, "The reparameterized roof and blend fit the contact construction at sampled stations.")];
         return new(true, new(stateId, null, name, name, built.Value.Body, null, inventory, null, evidence, ConstructionAuthority: authority), null, evidence, []);
     }

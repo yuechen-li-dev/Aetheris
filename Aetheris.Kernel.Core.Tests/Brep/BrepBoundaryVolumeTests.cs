@@ -108,22 +108,7 @@ public sealed class BrepBoundaryVolumeTests
             geometry.AddSurface(id, id == side.Key
                 ? SurfaceGeometry.FromSurfaceOfRevolution(new(CurveGeometry.FromBSpline(curve), cylinder.Origin, cylinder.Axis))
                 : value);
-        var bindings = new BrepBindingModel();
-        foreach (var edge in original.Bindings.EdgeBindings) bindings.AddEdgeBinding(edge);
-        foreach (var face in original.Bindings.FaceBindings)
-            bindings.AddFaceBinding(face.SurfaceGeometryId == side.Key
-                ? new FaceGeometryBinding(face.FaceId, face.SurfaceGeometryId, !face.Orientation.IsAlignedWithSurface)
-                : face);
-        foreach (var trim in original.Bindings.PcurveBindings)
-        {
-            if (trim.SurfaceGeometryId != side.Key) { bindings.AddPcurveBinding(trim); continue; }
-            var a = trim.Pcurve.Evaluate(trim.Pcurve.Domain.Start);
-            var b = trim.Pcurve.Evaluate(trim.Pcurve.Domain.End);
-            bindings.AddPcurveBinding(trim with { Pcurve = PcurveGeometry.Line(trim.Pcurve.Domain,
-                new(a.V, a.U), new(b.V, b.U)) });
-        }
-
-        var properties = Measure(new(original.Topology, geometry, bindings));
+        var properties = Measure(new(original.Topology, geometry, original.Bindings));
         var analytic = Measure(original);
         Near(analytic.Volume, properties.Volume);
         Near(analytic.Area, properties.Area);

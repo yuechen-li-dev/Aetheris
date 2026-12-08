@@ -1,0 +1,9 @@
+Model CappedParaboloid {
+    units: mm
+    Concept Struct Layout {
+        Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Paraboloid Surface { axis: Z; focalLength: 2mm; height: 8mm }
+        Plane Cap { origin: [0mm, 0mm, 8mm]; normal: [0, 0, -1] }
+    }
+    Compose Body { region: AllOf(Layout.Surface, Layout.Cap) }
+}

@@ -1,0 +1,11 @@
+Model PeriodicSplinePrism {
+    units: mm
+    SmoothRoundedRect2 Outline {
+        center: [0mm, 0mm]
+        size: [20mm, 20mm]
+        cornerExtent: 10mm
+        cornerLaw: Quadratic
+    }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: 10mm }
+}

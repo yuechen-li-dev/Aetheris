@@ -114,9 +114,12 @@ public sealed record PatchStockConstruction(string BaseId, double Floor, IReadOn
     PatchStockFillet? Fillet = null, int SchemaVersion = 1) : IBaseConstruction
 {
     public string BaseKind => "PatchStock";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PatchStockRoundFootprint? RoundFootprint { get; init; }
 }
 
 public sealed record PatchStockFillet(string Name, double Radius);
+public sealed record PatchStockRoundFootprint(double X, double Y, double Radius, double BoreRadius);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$operationKind")]
 [JsonDerivedType(typeof(OffsetRegionOperation), "OffsetRegion")]

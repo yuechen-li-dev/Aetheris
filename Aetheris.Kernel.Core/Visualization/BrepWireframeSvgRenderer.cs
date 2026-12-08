@@ -354,7 +354,7 @@ public static class BrepWireframeSvgRenderer
         EvaluateCurve(surface.Directrix, u) + surface.ExtrusionVector * v;
 
     private static Point3D EvaluateRevolution(SurfaceOfRevolutionSurface surface, double u, double v) =>
-        surface.AxisOrigin + surface.Rotate(EvaluateCurve(surface.Directrix, u) - surface.AxisOrigin, v);
+        surface.AxisOrigin + surface.Rotate(EvaluateCurve(surface.Directrix, v) - surface.AxisOrigin, u);
 
     private static IEnumerable<Point3D> SampleCurve(CurveGeometry curve, ParameterInterval interval, int samples)
     {

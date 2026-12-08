@@ -1,0 +1,5 @@
+// Aetheris represents cone supports as exact analytical surfaces.
+Model ExactCone {
+    units: mm
+    Cone Body { bottomRadius: 5mm; topRadius: 0mm; height: 10mm }
+}

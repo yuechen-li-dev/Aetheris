@@ -106,7 +106,18 @@ Profiles that cross the axis are rejected. A semicircle closed by its diameter p
 
 A full turn of a triangular meridian with one axis closure, one radial base, and one sloping wall produces a pointed cone. A named `Round` at its foot can be [suppressed](../../../fixtures/Regression/Edit/BrepBench/flat-cone-foot-round-deleted.firmament) to restore the conical wall and planar base.
 
-Axis-touching partial turns, other pointed piecewise-linear meridians, radial shoulders in piecewise-linear meridians, nonmonotone outer chains in piecewise-linear meridians, and Profile inner loops remain unsupported. A cubic Bézier meridian is rejected with `firmament-revolve-profile-curve-materialization-not-supported`. Add/Remove composition of Revolve products, multi-turn revolve, skew-axis projection, sheet/surface revolve, Thread, helix and arbitrary Boolean operations are not supported.
+For a full toroidal revolution closed along the axis, split an arc that touches
+both poles at a non-axis station. Each resulting span must stay on one side of
+the axis. A circle center on the opposite side of the axis from the profile
+selects the inner spindle sheet, as in the [lemon](../../../fixtures/Regression/Geometry/BrepBench/lemon.firmament).
+A center on the profile's side selects the [outer spindle sheet](../../../fixtures/Regression/Geometry/BrepBench/spindle-torus.firmament).
+
+An off-axis cubic Bézier meridian supports a positive full turn when its
+endpoints and control points all stay on the same side of the axis. The
+[squircle-section ring](../../../fixtures/Regression/Geometry/BrepBench/periodic-bspline-ring.firmament)
+uses this route.
+
+Axis-touching partial turns, other pointed piecewise-linear meridians, radial shoulders in piecewise-linear meridians, nonmonotone outer chains in piecewise-linear meridians, and Profile inner loops remain unsupported. Unsupported cubic Bézier meridians report `firmament-revolve-profile-curve-materialization-not-supported`. Add/Remove composition of Revolve products, multi-turn revolve, skew-axis projection, sheet/surface revolve, Thread, helix and arbitrary Boolean operations are not supported.
 
 For a part naturally described by cylindrical and conical masses, prefer [primitive Compose](../reference/language/solids-and-features.md#coaxial-primitive-compose) and a named edge finish. Revolve is available when an authored meridian is the clearest design description; it is not a requirement for making a shaft or fastener.
 

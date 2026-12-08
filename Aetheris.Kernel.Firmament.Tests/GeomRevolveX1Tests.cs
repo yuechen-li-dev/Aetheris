@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.Materializer;
@@ -49,6 +50,49 @@ public sealed class GeomRevolveX1Tests
         var imported = Step242Importer.ImportBody(result.Value.StepText);
         Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
         Assert.Contains(imported.Value.Topology.Faces, face => imported.Value.GetFaceSurface(face.Id).Kind == SurfaceGeometryKind.Sphere);
+    }
+
+    [Theory]
+    [InlineData("periodic-bspline-prism", SurfaceGeometryKind.LinearExtrusion, 10000d / 3d)]
+    [InlineData("periodic-bspline-ring", SurfaceGeometryKind.SurfaceOfRevolution, 600d * Math.PI)]
+    [InlineData("lemon", SurfaceGeometryKind.Torus, 57.29966747737254d)]
+    public void SquircleAndToroidalTrimFixturesBuildClosedSolids(
+        string fixture, SurfaceGeometryKind expectedSupport, double expectedVolume)
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText($"fixtures/Regression/Geometry/BrepBench/{fixture}.firmament");
+        var result = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(item => item.Message)));
+        var imported = Step242Importer.ImportBody(result.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(item => item.Message)));
+        Assert.Contains(imported.Value.Geometry.Surfaces, entry => entry.Value.Kind == expectedSupport);
+        Assert.Single(imported.Value.Topology.Shells);
+
+        var body = Assert.IsType<BrepBody>(result.Value.RuntimeBody);
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.True(report.IsWatertight && report.IsOutwardOriented, report.ToString());
+        Assert.InRange(double.Abs(report.SignedVolume - expectedVolume) / expectedVolume, 0d, 0.001d);
+    }
+
+    [Fact]
+    public void HyperboloidRetainsItsBoundedHyperbolicMeridianThroughStep()
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Geometry/BrepBench/hyperboloid-of-two-sheets.firmament");
+        var result = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(item => item.Message)));
+        var imported = Step242Importer.ImportBody(result.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(item => item.Message)));
+        var wall = Assert.Single(imported.Value.Geometry.Surfaces, entry => entry.Value.SurfaceOfRevolution.HasValue)
+            .Value.SurfaceOfRevolution!.Value;
+        Assert.Equal(0d, wall.DirectrixTrim!.Value.Start);
+        Assert.Equal((3d, 4d), (wall.Directrix.Hyperbola3!.Value.SemiAxisA, wall.Directrix.Hyperbola3!.Value.SemiAxisB));
+
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(imported.Value, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var mesh), mesh.ToString());
+        Assert.True(mesh.IsWatertight && mesh.IsOutwardOriented, mesh.ToString());
+        Assert.InRange(double.Abs(mesh.SignedVolume - 64d * double.Pi) / (64d * double.Pi), 0d, 0.001d);
     }
 
     [Fact]

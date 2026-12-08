@@ -600,19 +600,19 @@ public static class BrepBoundaryVolume
             var knots = directrix.BSpline3?.KnotValues;
             (Vector3D, Vector3D, Vector3D) Jet(double u, double v)
             {
-                var profilePoint = BrepPcurveValidator.Evaluate(directrix, u)!.Value;
-                var offset = revolution.Rotate(profilePoint - revolution.AxisOrigin, v);
-                return (origin + offset, revolution.Rotate(derivative(u), v), axis.Cross(offset));
+                var profilePoint = BrepPcurveValidator.Evaluate(directrix, v)!.Value;
+                var offset = revolution.Rotate(profilePoint - revolution.AxisOrigin, u);
+                return (origin + offset, axis.Cross(offset), revolution.Rotate(derivative(v), u));
             }
 
             IEnumerable<double> Breaks(double from, double to, bool alongU)
             {
-                if (alongU && knots is not null)
+                if (!alongU && knots is not null)
                     return knots.Where(k => k > double.Min(from, to) && k < double.Max(from, to));
-                return AngularBreaks(from, to, !alongU || directrix.Kind != CurveGeometryKind.Line3);
+                return AngularBreaks(from, to, alongU || directrix.Kind != CurveGeometryKind.Line3);
             }
 
-            return new FaceSurface(Jet, 0d, TwoPi, null, null, Breaks, alongU => alongU ? 16 : 8, knotsU: knots);
+            return new FaceSurface(Jet, TwoPi, 0d, null, null, Breaks, alongU => alongU ? 8 : 16, knotsV: knots);
         }
 
         private static Vector3D V(Point3D p) => new(p.X, p.Y, p.Z);

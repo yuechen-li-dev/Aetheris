@@ -93,6 +93,27 @@ public static partial class SculptingAuthoring
                 }
                 var floor = Length(stock.Body, "Floor", diagnostics);
                 var rows = ControlRows(stock.Body, diagnostics);
+                PatchStockRoundFootprint? footprint = null;
+                var footprints = stock.Body.Children("RoundFootprint");
+                if (footprints.Count > 0)
+                {
+                    if (footprints is not [var roundFootprint])
+                    {
+                        diagnostics.Add(new("sculpt-patch-stock-invalid", "UnderPatch supports one RoundFootprint.", block.Name));
+                        continue;
+                    }
+                    var center = Vector(roundFootprint.Body, "Center", 2, diagnostics);
+                    var outer = Length(roundFootprint.Body, "Radius", diagnostics);
+                    var bore = 0d;
+                    if (roundFootprint.Body.Take("BoreRadius") is { } boreField
+                        && (!FirmamentSyntaxValues.TryMeasure(boreField, "mm", out bore) || !double.IsFinite(bore)))
+                    {
+                        diagnostics.Add(new("sculpt-field-invalid", "BoreRadius requires a millimetre length.", block.Name));
+                        continue;
+                    }
+                    if (center is not [var cx, var cy] || outer is not { } r) continue;
+                    footprint = new(cx, cy, r, bore);
+                }
                 PatchStockFillet? fillet = null;
                 var rounds = stock.Body.Children("Blend");
                 if (rounds.Count > 0)
@@ -107,7 +128,7 @@ public static partial class SculptingAuthoring
                     fillet = new(round.Name, value);
                 }
                 if (floor is null || rows is null || diagnostics.Count != errorsBefore) continue;
-                var realized = PatchStockMaterializer.Realize(new(block.Name, floor.Value, rows, fillet));
+                var realized = PatchStockMaterializer.Realize(new(block.Name, floor.Value, rows, fillet) { RoundFootprint = footprint });
                 if (realized.OutputState is null) diagnostics.AddRange(realized.Diagnostics);
                 else if (!states.TryAdd(block.Name, realized.OutputState)) diagnostics.Add(new("sculpt-state-duplicate", $"BodyState '{block.Name}' is declared more than once.", block.Name));
                 continue;

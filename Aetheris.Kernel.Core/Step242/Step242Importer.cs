@@ -1470,7 +1470,7 @@ public static class Step242Importer
     private static bool IsPointTrim(Step242Value value)
         => value is Step242ListValue { Items.Count: > 0 } list && list.Items.All(item => item is Step242EntityReference);
 
-    private static KernelResult<ParameterInterval> ReadParameterTrim(
+    internal static KernelResult<ParameterInterval> ReadParameterTrim(
         Step242Value startValue,
         Step242Value endValue,
         Step242Value senseValue,

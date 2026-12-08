@@ -1,4 +1,4 @@
-// The cubic is valid profile geometry but unsupported for solid revolution.
+// The cubic is valid profile geometry, but its endpoint touches the revolution axis.
 Model CubicDome {
   units: mm
   Axis spindle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }

@@ -96,6 +96,7 @@ public static class BrepRevolvedShell
             }
             var startCircle = circles[i];
             var endCircle = circles[(i + 1) % loop.Count];
+            VertexId? torusPole = null;
             if (surface.Cone is { } pointedCone && (startCircle is null) != (endCircle is null))
             {
                 // Both directed uses of the same generator close the periodic face at the apex.
@@ -118,6 +119,14 @@ public static class BrepRevolvedShell
             {
                 if (startCircle is { } start) AddLoop(start, false);
                 if (endCircle is { } end) AddLoop(end, true);
+                if (surface.Torus is not null && loops.Count == 1)
+                {
+                    torusPole = builder.AddVertex();
+                    vertexPoints[torusPole.Value] = At(0d, startCircle is null ? p.Y : q.Y);
+                    var poleLoop = builder.AllocateLoopId();
+                    builder.AddLoop(Loop.VertexLoop(poleLoop, torusPole.Value));
+                    loops.Add(poleLoop);
+                }
             }
             if (loops.Count == 0) return Failure("revolve-shell-meridian-invalid", $"Meridian span {i} sweeps no area.");
             var face = builder.AddFace(loops);
@@ -131,6 +140,13 @@ public static class BrepRevolvedShell
             var surfaceId = new SurfaceGeometryId(nextSurface++);
             geometry.AddSurface(surfaceId, surface);
             bindings.AddFaceBinding(new FaceGeometryBinding(face, surfaceId, sameSense));
+            if (torusPole is { } pole && surface.Torus is { } torus
+                && torus.TryCollapsedLatitude(vertexPoints[pole], out var latitude))
+            {
+                bindings.AddFaceBoundaryRoleBinding(new(face, loops[0], FaceBoundaryRole.Outer));
+                bindings.AddFaceBoundaryRoleBinding(new(face, loops[1], FaceBoundaryRole.Inner));
+                bindings.AddVertexLoopParameterBinding(new(loops[1], face, surfaceId, pole, new(0d, latitude)));
+            }
             faces.Add(face);
             spanFaces[i] = face;
         }
@@ -204,15 +220,18 @@ public static class BrepRevolvedShell
                 var firstMinimum = double.Pi + double.Ceiling((low - double.Pi) / double.Tau) * double.Tau;
                 var minimumRadius = firstMinimum <= high ? arc.Center.X - arc.Radius : double.Min(p.X, q.X);
                 var spherical = double.Abs(arc.Center.X) <= (allowBoundedRimLimits ? Tol : 1e-7);
-                if (minimumRadius < -Tol || (!spherical && minimumRadius <= 1e-7))
+                var pointed = allowBoundedRimLimits && (OnAxis(p) != OnAxis(q))
+                    && double.Abs(arc.Center.X) < arc.Radius;
+                if (minimumRadius < -Tol || (!spherical && !pointed && minimumRadius <= 1e-7))
                     return Reject("revolve-shell-spindle-unsupported", $"Meridian arc {index} crosses the axis or has a singular toroidal trim.");
                 var mid = arc.StartAngle + arc.Sweep / 2d;
                 var (mr, mz) = (double.Cos(mid), double.Sin(mid));
                 // A sphere's or torus' own normal points away from the arc's centre.
                 sameSense = mr * nr + mz * nz > 0d;
+                if (!spherical && arc.Center.X < 0d) sameSense = !sameSense;
                 surface = spherical
                     ? SurfaceGeometry.FromSphere(new SphereSurface(At(0, arc.Center.Y), frame.Axis, arc.Radius, frame.Radial))
-                    : SurfaceGeometry.FromTorus(new TorusSurface(At(0, arc.Center.Y), frame.Axis, arc.Center.X, arc.Radius, frame.Radial));
+                    : SurfaceGeometry.FromTorus(new TorusSurface(At(0, arc.Center.Y), frame.Axis, double.Abs(arc.Center.X), arc.Radius, frame.Radial));
                 break;
             }
             default:

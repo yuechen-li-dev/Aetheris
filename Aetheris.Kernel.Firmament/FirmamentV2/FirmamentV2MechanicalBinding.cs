@@ -455,7 +455,11 @@ public static partial class FirmamentV2Parser
             case "Ellipsoid":
                 if (!f.Vector("Radii", "mm", out var radii) || radii.Length != 3 || radii.Any(r => !double.IsFinite(r) || r <= 0))
                 { diagnostics.Add("firmament-v2-ellipsoid-radii-invalid: radii requires three finite positive X/Y/Z semiaxes in length units."); return null; }
-                return new FirmamentV2EllipsoidRecord(radii);
+                var field = f.Take("Region");
+                var region = FirmamentSyntaxValues.Reference(field);
+                if (field is not null && region is not ("Full" or "UpperHalf"))
+                { f.Invalid("Region"); return null; }
+                return new FirmamentV2EllipsoidRecord(radii, region == "UpperHalf");
             case "Polyhedron":
                 var arguments = f.Declaration.Type.Arguments;
                 var edgeLength = Length("EdgeLength");

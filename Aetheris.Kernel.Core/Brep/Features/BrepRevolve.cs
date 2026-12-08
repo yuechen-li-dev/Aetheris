@@ -51,14 +51,14 @@ public static class BrepRevolve
 
         if (hasCap0)
         {
-            var cap0Vertex = builder.AddVertex();
+            var cap0Vertex = hasCap1 ? builder.AddVertex() : seamStart;
             cap0Edge = builder.AddEdge(cap0Vertex, cap0Vertex);
             cap0Face = AddFaceWithLoop(builder, [EdgeUse.Forward(cap0Edge.Value)]);
         }
 
         if (hasCap1)
         {
-            var cap1Vertex = builder.AddVertex();
+            var cap1Vertex = hasCap0 ? builder.AddVertex() : seamEnd;
             cap1Edge = builder.AddEdge(cap1Vertex, cap1Vertex);
             cap1Face = AddFaceWithLoop(builder, [EdgeUse.Reversed(cap1Edge.Value)]);
         }

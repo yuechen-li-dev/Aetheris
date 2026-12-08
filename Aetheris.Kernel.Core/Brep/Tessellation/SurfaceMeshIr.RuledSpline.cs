@@ -113,12 +113,16 @@ public static partial class SurfaceMeshIrTessellator
         }
     }
 
-    private static bool HorizontalRulingsTurn(BSplineSurfaceWithKnots surface)
+    private static bool RulingsTurnAtConstantRise(BSplineSurfaceWithKnots surface)
     {
         if (surface is not { DegreeV: 1, IsRational: false, UClosed: false, VClosed: false }
-            || surface.ControlPoints[0].Count != 2
-            || surface.ControlPoints.Any(row => double.Abs(row[0].Z - row[1].Z) > 1e-8)) return false;
+            || surface.ControlPoints[0].Count != 2) return false;
         var first = surface.ControlPoints[0][1] - surface.ControlPoints[0][0];
+        if (surface.ControlPoints.Any(row => double.Abs(row[1].Z - row[0].Z - first.Z) > 1e-8)) return false;
+        // A nonzero rise here is the gap between two level section rails.
+        // A sweep whose rails themselves rise needs its own boundary sampling.
+        if (double.Abs(first.Z) > 1e-8
+            && surface.ControlPoints.Any(row => double.Abs(row[0].Z - surface.ControlPoints[0][0].Z) > 1e-8)) return false;
         if (!first.TryNormalizeNonzero(out var direction)) return false;
         return Enumerable.Range(1, 8).Any(i =>
         {

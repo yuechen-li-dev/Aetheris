@@ -190,7 +190,10 @@ public static class ResolvedProfileRevolveEmitter
         var rotationAxis = revolve.SweepRadians < 0d ? Direction3D.Create(-plan.AxisDirection.ToVector()) : plan.AxisDirection;
         if (segments.Any(segment => segment.Geometry is LineArcFullCircle2D or LineArcFullEllipse2D))
             return new(null, plan, [$"firmament-revolve-full-closed-curve-materialization-not-supported:{revolve.Name}"]);
-        var unsupported = segments.FirstOrDefault(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D));
+        var unsupported = segments.FirstOrDefault(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D)
+            && !(plan.IsFull && revolve.SweepRadians > 0d && segment.Geometry is LineArcCubicBezier2D cubic
+                && Radius(cubic.Start) > Tol && Radius(cubic.End) > Tol
+                && Radius(cubic.Control1) > Tol && Radius(cubic.Control2) > Tol));
         if (unsupported is not null)
             return new(null, plan, [$"firmament-revolve-profile-curve-materialization-not-supported:{revolve.Name}:{unsupported.Name}"]);
 
@@ -348,6 +351,10 @@ public static class ResolvedProfileRevolveEmitter
         }
         bool SideSameSense(LineArcProfileCurve2D curve, SurfaceGeometry surface)
         {
+            // For angular U and meridian V, the normal points outward for a
+            // counterclockwise loop in (radius, axial). The profile's side
+            // relative to the axis determines that winding.
+            if (surface.Kind == SurfaceGeometryKind.SurfaceOfRevolution) return sideSign < 0;
             if (curve is not LineArcLineSegment2D line) return true;
             var dr = Radius(line.End) - Radius(line.Start); var da = Axial(line.End) - Axial(line.Start);
             var desired = plan.RadialDirection.ToVector() * da - plan.AxisDirection.ToVector() * dr;
@@ -388,6 +395,7 @@ public static class ResolvedProfileRevolveEmitter
     {
         LineArcLineSegment2D line => ([line.Start, line.End], false),
         LineArcCircularArc2D arc => ([(arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians)), (arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians + arc.SweepAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians + arc.SweepAngleRadians))], false),
+        LineArcCubicBezier2D cubic => ([cubic.Start, cubic.End], false),
         _ => ([], true)
     };
     private static (double X, double Y)[] Endpoints(LineArcProfileCurve2D curve) => CurveEndpoints(curve).Points;
@@ -397,7 +405,10 @@ public static class ResolvedProfileRevolveEmitter
     {
         LineArcLineSegment2D line => Line(world(line.Start, rotation), world(line.End, rotation)),
         LineArcCircularArc2D arc => Arc(arc, rotation, world),
-        _ => throw new NotSupportedException("The bounded revolve curve family is line/arc in X1.")
+        LineArcCubicBezier2D cubic => (CurveGeometry.FromBSpline(new BSpline3Curve(3,
+            [world(cubic.Start, rotation), world(cubic.Control1, rotation), world(cubic.Control2, rotation), world(cubic.End, rotation)],
+            [4, 4], [0d, 1d], "UNSPECIFIED", false, false, "UNSPECIFIED")), new(0d, 1d)),
+        _ => throw new NotSupportedException("Revolve requires a line, circular arc, or admitted cubic Bézier.")
     };
 
     private static (CurveGeometry, ParameterInterval) Line(Point3D start, Point3D end)

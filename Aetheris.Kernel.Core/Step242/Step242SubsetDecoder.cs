@@ -388,7 +388,24 @@ internal static class Step242SubsetDecoder
             return KernelResult<SurfaceOfRevolutionSurface>.Failure(directrixRefResult.Diagnostics);
         }
 
-        var directrixResult = ReadCurveGeometry(document, directrixRefResult.Value.TargetId, "SURFACE_OF_REVOLUTION swept_curve", source);
+        var directrixId = directrixRefResult.Value.TargetId;
+        var entity = document.TryGetEntity(directrixId);
+        if (!entity.IsSuccess) return KernelResult<SurfaceOfRevolutionSurface>.Failure(entity.Diagnostics);
+        ParameterInterval? directrixTrim = null;
+        if (TryGetConstructor(entity.Value.Instance, "TRIMMED_CURVE") is { } trimmed)
+        {
+            if (trimmed.Arguments is not [_, Step242EntityReference basis, var start, var end, Step242BooleanValue { Value: true } sense, _])
+                return Failure<SurfaceOfRevolutionSurface>(KernelDiagnosticCode.InvalidArgument,
+                    "A revolved trimmed directrix requires a forward basis curve and parameter trims.", source);
+            var trim = Step242Importer.ReadParameterTrim(start, end, sense, directrixId);
+            if (!trim.IsSuccess) return KernelResult<SurfaceOfRevolutionSurface>.Failure(trim.Diagnostics);
+            if (trim.Value.Start == trim.Value.End)
+                return Failure<SurfaceOfRevolutionSurface>(KernelDiagnosticCode.InvalidArgument,
+                    "A revolved trimmed directrix requires a nonzero parameter span.", source);
+            directrixTrim = trim.Value;
+            directrixId = basis.TargetId;
+        }
+        var directrixResult = ReadCurveGeometry(document, directrixId, "SURFACE_OF_REVOLUTION swept_curve", source);
         if (!directrixResult.IsSuccess)
         {
             return KernelResult<SurfaceOfRevolutionSurface>.Failure(directrixResult.Diagnostics);
@@ -403,7 +420,8 @@ internal static class Step242SubsetDecoder
         return KernelResult<SurfaceOfRevolutionSurface>.Success(new SurfaceOfRevolutionSurface(
             directrixResult.Value,
             axisPlacementResult.Value.Origin,
-            axisPlacementResult.Value.Axis));
+            axisPlacementResult.Value.Axis,
+            directrixTrim));
     }
 
     public static KernelResult<PlaneSurface> ReadPlaneSurface(Step242ParsedDocument document, Step242ParsedEntity planeEntity)

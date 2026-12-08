@@ -1,0 +1,5 @@
+// Aetheris represents sphere supports as exact analytical surfaces.
+Model ExactSphere {
+    units: mm
+    Sphere Body { radius: 5mm }
+}

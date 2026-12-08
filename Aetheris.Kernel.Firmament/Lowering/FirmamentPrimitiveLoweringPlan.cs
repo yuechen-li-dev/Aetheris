@@ -90,7 +90,7 @@ public sealed record FirmamentLoweredConeParameters(double BottomRadius, double 
 public sealed record FirmamentLoweredTorusParameters(double MajorRadius, double MinorRadius)
     : FirmamentLoweredPrimitiveParameters;
 
-public sealed record FirmamentLoweredEllipsoidParameters(double RadiusX, double RadiusY, double RadiusZ) : FirmamentLoweredPrimitiveParameters;
+public sealed record FirmamentLoweredEllipsoidParameters(double RadiusX, double RadiusY, double RadiusZ, bool UpperHalf = false) : FirmamentLoweredPrimitiveParameters;
 
 public sealed record FirmamentLoweredPolyhedronParameters(int FaceCount, double EdgeLength, double? UniformFilletRadius = null) : FirmamentLoweredPrimitiveParameters;
 public sealed record FirmamentLoweredConvexHullParameters(IReadOnlyList<Point3D> Points, double? UniformFilletRadius) : FirmamentLoweredPrimitiveParameters;

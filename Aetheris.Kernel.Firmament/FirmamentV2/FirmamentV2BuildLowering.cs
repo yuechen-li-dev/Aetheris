@@ -43,7 +43,7 @@ internal static class FirmamentV2BuildLowering
             FirmamentV2CylinderRecord cylinder => (FirmamentLoweredPrimitiveKind.Cylinder, new FirmamentLoweredCylinderParameters(cylinder.Radius, cylinder.Height)),
             FirmamentV2FrustumRecord frustum => (FirmamentLoweredPrimitiveKind.Cone, new FirmamentLoweredConeParameters(frustum.BottomRadius, frustum.TopRadius, frustum.Height)),
             FirmamentV2ConeRecord cone => (FirmamentLoweredPrimitiveKind.Cone, new FirmamentLoweredConeParameters(cone.BottomRadius, cone.TopRadius, cone.Height)),
-            FirmamentV2EllipsoidRecord ellipsoid => (FirmamentLoweredPrimitiveKind.Ellipsoid, new FirmamentLoweredEllipsoidParameters(ellipsoid.Radii[0], ellipsoid.Radii[1], ellipsoid.Radii[2])),
+            FirmamentV2EllipsoidRecord ellipsoid => (FirmamentLoweredPrimitiveKind.Ellipsoid, new FirmamentLoweredEllipsoidParameters(ellipsoid.Radii[0], ellipsoid.Radii[1], ellipsoid.Radii[2], ellipsoid.UpperHalf)),
             FirmamentV2PolyhedronRecord polyhedron => (FirmamentLoweredPrimitiveKind.Polyhedron, new FirmamentLoweredPolyhedronParameters(polyhedron.FaceCount, polyhedron.EdgeLength, rounding)),
             FirmamentV2ConvexHullRecord hull => (FirmamentLoweredPrimitiveKind.ConvexHull, new FirmamentLoweredConvexHullParameters(hull.Points, rounding)),
             FirmamentV2SphereRecord sphere => (FirmamentLoweredPrimitiveKind.Sphere, new FirmamentLoweredSphereParameters(sphere.Radius)),

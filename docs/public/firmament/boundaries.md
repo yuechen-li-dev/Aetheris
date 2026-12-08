@@ -88,9 +88,16 @@ Profile Section { Loop Outer { Outline |> TraceLoop } }
 
 This bounded primitive provides four straight sides and eight cubic Bézier spans. `cornerExtent` is the distance from the sharp envelope corner to each side tangency point, not a circular radius. It must be strictly between zero and half the smaller size. Rotation and dimensional arithmetic work as for the other boundaries. Closure and orientation are constructed internally; users do not author control points.
 
-The fixed corner law is polynomial, inspired by a fourth-power superellipse; it is not an exact Lamé curve or a certified Apple contour. In a unit corner from (0,0) to (1,1), let `b = 2^(-1/4)`, `q = 1-b`, and `a = b-1/2`. The first cubic has controls `(0,0), (a,0), (2a,0), (b,q)`. Reflect it across the corner bisector and reverse traversal for the second half. Endpoint speed is nonzero, collinear endpoint controls give zero side curvature, and reflection gives matching tangent and signed curvature at the midpoint. Monotone convex corner spans remain inside their envelope. Area is integrated exactly; the inspection perimeter is a fixed Simpson quadrature estimate.
+The default corner law uses polynomial cubics inspired by a fourth-power superellipse. In a unit corner from (0,0) to (1,1), let `b = 2^(-1/4)`, `q = 1-b`, and `a = b-1/2`. The first cubic has controls `(0,0), (a,0), (2a,0), (b,q)`. Reflect it across the corner bisector and reverse traversal for the second half. Endpoint speed is nonzero, collinear endpoint controls give zero side curvature, and reflection gives matching tangent and signed curvature at the midpoint. Monotone convex corner spans remain inside their envelope. Area is integrated exactly, and the inspection perimeter uses a fixed Simpson quadrature estimate.
 
 The existing Profile binder owns the resolved curves, and ordinary extrusion and SectionChain consume them as polynomial B-splines. No guide body is exported. [The SectionChain witness](../../../fixtures/Canonical/SectionChain/smooth-corner-sections.firmament) checks realized surface position, normals, and geometric curvature at every span and section join. Its straight extrusion has G2 side joins; its planar caps meet the sides with sharp edges. General `Continuity: G2` surface construction and plateau-to-body support matching remain separate work.
+
+Set `cornerLaw: Quadratic` for a square whose `cornerExtent` equals half its
+size in each direction. Four parabolic arcs meet at the side midpoints with
+matching tangents and curvature. Each arc has its sharp square corner as its
+quadratic control point and is degree-elevated exactly for Profile consumers.
+The [squircle extrusion](../../../fixtures/Regression/Geometry/BrepBench/periodic-bspline-prism.firmament)
+uses this law. Rectangles and smaller corner extents use the default curved corners.
 
 Use a smooth boundary as the footprint of a [G2 planar plateau](plateaus.md) to blend a raised region into a planar base.
 

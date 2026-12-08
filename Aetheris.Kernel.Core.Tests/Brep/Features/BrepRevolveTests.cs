@@ -233,7 +233,7 @@ public sealed class BrepRevolveTests
         Assert.Equal(2, body.Topology.Loops.Count());
         Assert.Equal(4, body.Topology.Coedges.Count());
         Assert.Equal(2, body.Topology.Edges.Count());
-        Assert.Equal(3, body.Topology.Vertices.Count());
+        Assert.Equal(2, body.Topology.Vertices.Count());
 
         Assert.Equal(1, body.Topology.Faces.Count(f => body.GetFaceSurface(f.Id).Kind == SurfaceGeometryKind.Cone));
         Assert.Equal(expectedPlanarFaceCount, body.Topology.Faces.Count(f => body.GetFaceSurface(f.Id).Kind == SurfaceGeometryKind.Plane));
@@ -245,6 +245,7 @@ public sealed class BrepRevolveTests
 
         var circularEdge = body.Topology.Edges.Single(edge => body.GetEdgeCurve(edge.Id).Kind == CurveGeometryKind.Circle3);
         Assert.Equal(2, body.Topology.Coedges.Count(coedge => coedge.EdgeId == circularEdge.Id));
+        Assert.True(circularEdge.StartVertexId == seamEdge.StartVertexId || circularEdge.StartVertexId == seamEdge.EndVertexId);
 
         var coneFace = body.Topology.Faces.Single(face => body.GetFaceSurface(face.Id).Kind == SurfaceGeometryKind.Cone);
         Assert.Equal(3, body.GetCoedgeIds(body.GetLoopIds(coneFace.Id).Single()).Count);

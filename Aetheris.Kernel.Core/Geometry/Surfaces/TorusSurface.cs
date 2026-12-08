@@ -66,6 +66,30 @@ public readonly record struct TorusSurface
         return true;
     }
 
+    internal (double U, double V) ProjectNonAxial(Vector3D planar, double z)
+    {
+        var radius = planar.Length;
+        var u = double.Atan2(planar.Dot(_yAxis.ToVector()), planar.Dot(_xAxis.ToVector()));
+        // Compare the two generating circles in the meridian plane. The
+        // inner sheet of a spindle uses negative signed radius and U + pi.
+        if (UsesInnerSheet(radius, z))
+            return (u + double.Pi, double.Atan2(z, -radius - MajorRadius));
+        return (u, double.Atan2(z, radius - MajorRadius));
+    }
+
+    internal double DistanceToSurface(Point3D point)
+    {
+        var offset = point - Center;
+        var axis = Axis.ToVector();
+        var z = offset.Dot(axis);
+        var r = (offset - axis * z).Length;
+        return double.Abs(double.Hypot((UsesInnerSheet(r, z) ? -r : r) - MajorRadius, z) - MinorRadius);
+    }
+
+    private bool UsesInnerSheet(double radius, double z) => MajorRadius < MinorRadius
+        && double.Abs(double.Hypot(radius + MajorRadius, z) - MinorRadius)
+            < double.Abs(double.Hypot(radius - MajorRadius, z) - MinorRadius);
+
     public Point3D Evaluate(double u, double v)
     {
         var cosU = double.Cos(u);
@@ -87,6 +111,8 @@ public readonly record struct TorusSurface
 
         var majorDirection = (_xAxis.ToVector() * cosU) + (_yAxis.ToVector() * sinU);
         var normal = (majorDirection * cosV) + (Axis.ToVector() * sinV);
-        return Direction3D.Create(normal);
+        // On the inner spindle sheet, increasing U moves the physical
+        // radial direction backwards. Match the oriented surface Jacobian.
+        return Direction3D.Create(MajorRadius + MinorRadius * cosV < 0d ? -normal : normal);
     }
 }

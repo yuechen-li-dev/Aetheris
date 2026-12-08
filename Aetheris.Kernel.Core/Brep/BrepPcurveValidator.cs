@@ -197,6 +197,8 @@ public static class BrepPcurveValidator
     private static bool WithinSurfaceDomain(SurfaceGeometry surface, SurfaceParameterPoint uv, double tolerance)
     {
         if (!double.IsFinite(uv.U) || !double.IsFinite(uv.V)) return false;
+        if (surface.SurfaceOfRevolution?.DirectrixTrim is { } trim)
+            return uv.V >= trim.Start - tolerance && uv.V <= trim.End + tolerance;
         if (surface.BSplineSurfaceWithKnots is not { } spline) return true;
         return uv.U >= spline.DomainStartU - tolerance && uv.U <= spline.DomainEndU + tolerance
             && uv.V >= spline.DomainStartV - tolerance && uv.V <= spline.DomainEndV + tolerance;
@@ -233,9 +235,10 @@ public static class BrepPcurveValidator
         // ISO 10303-42: the directrix at u, moved v times the extrusion vector.
         SurfaceGeometryKind.LinearExtrusion => Evaluate(surface.LinearExtrusion!.Value.Directrix, uv.U) is { } onDirectrix
             ? onDirectrix + surface.LinearExtrusion!.Value.ExtrusionVector * uv.V : null,
+        // ISO 10303-42: rotate the directrix at v around the axis by u.
         SurfaceGeometryKind.SurfaceOfRevolution when surface.SurfaceOfRevolution is { } revolution =>
-            Evaluate(revolution.Directrix, uv.U) is { } profile
-                ? revolution.AxisOrigin + revolution.Rotate(profile - revolution.AxisOrigin, uv.V) : null,
+            Evaluate(revolution.Directrix, uv.V) is { } profile
+                ? revolution.AxisOrigin + revolution.Rotate(profile - revolution.AxisOrigin, uv.U) : null,
         _ => null
     };
 

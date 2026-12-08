@@ -423,6 +423,30 @@ internal static class ConceptIrResolver
     public static bool TryResolvePlane(string source, string reference, out ConceptIrPlaneValue? plane, out string? diagnostic) =>
         TryResolvePlane(source, reference, out plane, out diagnostic, null);
 
+    /// <summary>A Concept member that is a finite point collection (a Grid, a point list), resolved to its points.</summary>
+    internal static bool TryResolvePointSet(string source, string reference, out ConceptIrPointSetValue? points, out string? diagnostic)
+    {
+        points = null; diagnostic = null;
+        source = FirmamentSourceSpelling.Normalize(source);
+        var match = Regex.Match(reference, @"^(?<instance>[A-Za-z_][A-Za-z0-9_]*)\.(?<member>[A-Za-z_][A-Za-z0-9_]*)$", RegexOptions.CultureInvariant);
+        if (!match.Success) { diagnostic = "firmament-pattern-source-not-static-point3-collection:" + reference; return false; }
+        var diagnostics = new List<string>(); var selections = new List<ConceptIrStaticSelection>();
+        var scalars = new FirmamentCompileTimeValues(source);
+        scalars.Initialize(new Dictionary<string, TemplateRecordTypeIr>(), diagnostics);
+        var enums = scalars.Choices.Types.Values.Select(type => new ConceptIrEnumDefinition(type.Name, type.Cases, type.Span)).ToArray();
+        foreach (Match declaration in ConceptStructHeader.Matches(source))
+        {
+            if (declaration.Groups["name"].Value != match.Groups["instance"].Value) continue;
+            var open = source.IndexOf('{', declaration.Index); var close = FindMatchingBrace(source, open);
+            if (close < 0) break;
+            var members = ResolveMembers(declaration.Groups["name"].Value, source[(open + 1)..close], open + 1, "", enums, selections, diagnostics, scalars);
+            if (members.TryGetValue(match.Groups["member"].Value, out var value) && value is ConceptIrPointSetValue set) { points = set; return true; }
+            break;
+        }
+        diagnostic = diagnostics.FirstOrDefault() ?? "firmament-pattern-source-not-static-point3-collection:" + reference;
+        return false;
+    }
+
     internal static bool TryResolvePlane(string source, string reference, out ConceptIrPlaneValue? plane, out string? diagnostic,
         FirmamentCompileTimeValues? scalars)
     {

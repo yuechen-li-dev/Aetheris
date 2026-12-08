@@ -220,7 +220,16 @@ public sealed record PrismaticProfileCompositionFeature(
             .Concat((RoundedRectangleSlots ?? []).Select(x => (x.Name, x.StableId, x.ProfileReference)));
 }
 public sealed record PrismaticFaceHoleFeature(string Name, string StableId, string SupportSource, double X, double Y, double Diameter,
-    string Variant = "Shaft", double? RecessDiameter = null, double? RecessDepth = null, double? AngleDegrees = null);
+    string Variant = "Shaft", double? RecessDiameter = null, double? RecessDepth = null, double? AngleDegrees = null)
+{
+    /// <summary>
+    /// A hole drilled from a Construction Plane: its mouth in world space and the axis into the material. The entry is
+    /// the planar face the mouth lies on, facing against the axis; X and Y stay the authored plane-frame center.
+    /// </summary>
+    public ConstructionPlane? FromPlane { get; init; }
+    public Point3D? WorldMouth { get; init; }
+    public Vector3D? WorldAxis { get; init; }
+}
 public sealed record PrismaticSectionRegion(
     ResolvedProfile2D Outer, IReadOnlyList<ResolvedProfile2D> Holes, IReadOnlyList<string> Provenance);
 public sealed record PrismaticSectionSlab(
@@ -909,6 +918,24 @@ public static class PrismaticProfileCompositionParser
                     counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle));
                 continue;
             }
+            if (from.Success && end.Success && string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
+            {
+                // Through from a Construction Plane: a planar-face through hole whose entry is the face the plane lies on.
+                if (schemaVariant != "Shaft" || !hasCenter || !diameter.Success || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d
+                    || termination.Success || onExpression is not null || holeDraft is not (null or 0d))
+                { diagnostics.Add($"compose-construction-plane-through-hole-invalid-contract:{name}: A through hole from a Construction Plane is a Hole<Shaft> with a center, a positive diameter and End: ThroughAll, undrafted."); continue; }
+                var throughPlaneName = from.Groups["plane"].Value;
+                var throughTrace = throughPlaneName.Contains('.') ? null : ResolveConstructionPlaneTrace(source, throughPlaneName);
+                string? throughDiagnostic = null; string? throughFrameDiagnostic = null; ConceptIrPlaneValue? throughConcept = null;
+                if (throughTrace is null || !ConceptIrResolver.TryResolvePlane(source, throughTrace, out throughConcept, out throughDiagnostic, compileTime) || throughConcept is null
+                    || !ConstructionPlane.TryTrace($"construction:{throughPlaneName}", throughConcept, $"offset:{declaration.Span.Start}", out var throughPlane, out throughFrameDiagnostic))
+                { diagnostics.Add(throughDiagnostic ?? throughFrameDiagnostic ?? $"compose-construction-plane-not-found:{throughPlaneName}"); continue; }
+                if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
+                var mouth = throughPlane!.Origin + throughPlane.AxisX.ToVector() * center[0] + throughPlane.AxisY.ToVector() * center[1];
+                faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", "", center[0], center[1], N(diameter, "d"))
+                    { FromPlane = throughPlane, WorldMouth = mouth, WorldAxis = throughPlane.AxisZ.ToVector() });
+                continue;
+            }
             if (from.Success)
             {
                 if (Regex.IsMatch(body, @"\bTermination\s*:\s*Flat", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase))
@@ -1512,9 +1539,52 @@ public static class PrismaticProfileCompositionParser
                 diagnostics.Add($"{FirmamentV2Parser.ModifyTargetNotBoundToActiveCompose}:target={modify.Groups["target"].Value}:compose={composeName}:features must target the active Compose body.");
                 continue;
             }
-            boundFeatures.Add(body);
+            boundFeatures.Add(ExpandConceptPointPatterns(source, body, diagnostics));
         }
         return boundFeatures.Count == 0 ? composeBody : composeBody + Environment.NewLine + string.Join(Environment.NewLine, boundFeatures);
+    }
+
+    /// <summary>
+    /// A Pattern whose Source is a Concept point collection (a Grid, a point list) is one Hole per point: each copy is
+    /// named Pattern__i and its center is the point's X and Y. The points are in the model's frame, the frame a Compose
+    /// with no Placement is built in. Other Patterns are left for the section stack's own readers.
+    /// </summary>
+    private static string ExpandConceptPointPatterns(string source, string body, List<string> diagnostics)
+    {
+        var parsed = FirmamentSyntaxParser.Parse(body);
+        if (!parsed.IsSuccess) return body;
+        var edits = new List<(int Start, int Length, string Text)>();
+        foreach (var pattern in parsed.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Pattern" && d.Modifiers.Count == 0 && d.Name is not null && d.Body is not null))
+        {
+            var sourceField = pattern.Body!.Statements.OfType<FieldSyntax>().SingleOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Source"));
+            if (sourceField is null) continue;
+            var reference = FirmamentSyntaxWriter.Expression(sourceField.Value);
+            if (!ConceptIrResolver.TryResolvePointSet(source, reference, out var points, out _)) continue;
+            var name = pattern.Name!.Text;
+            var others = pattern.Body.Statements.Where(st => st != sourceField).ToArray();
+            if (others is not [DeclarationSyntax { Type.Name.Text: "Hole" } hole] || hole.Body is null)
+            { diagnostics.Add($"firmament-pattern-element-type-mismatch:{name}: A Pattern over Concept points holds one Hole whose center is Item."); edits.Add((pattern.Span.Start, pattern.Span.Length, "")); continue; }
+            var holeText = body.Substring(hole.Span.Start, hole.Span.Length);
+            var bodyStart = hole.Body.Span.Start - hole.Span.Start;
+            var holeBody = holeText[(bodyStart + 1)..^1];
+            // The point is `Item`, or the element's own name (`Hole<Shaft> mount { center: mount }`).
+            var item = Regex.IsMatch(holeBody, @"\bCenter\s*:\s*Item\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant) ? "Item" : hole.Name?.Text ?? "Item";
+            if (!Regex.IsMatch(holeBody, $@"\bCenter\s*:\s*{Regex.Escape(item)}\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            { diagnostics.Add($"firmament-pattern-unbound-item:{name}: The Hole's center must be {item}."); edits.Add((pattern.Span.Start, pattern.Span.Length, "")); continue; }
+            var header = holeText[..bodyStart];
+            header = hole.Name is null ? header.TrimEnd() + " " : header[..(hole.Name.Span.Start - hole.Span.Start)];
+            var copies = new System.Text.StringBuilder();
+            for (var i = 0; i < points!.Points.Count; i++)
+            {
+                var p = points.Points[i].Point;
+                var center = $"Point2({p.X.ToString("R", CultureInfo.InvariantCulture)}mm, {p.Y.ToString("R", CultureInfo.InvariantCulture)}mm)";
+                var copy = Regex.Replace(holeBody, $@"(\bCenter\s*:\s*){Regex.Escape(item)}\b", m => m.Groups[1].Value + center, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+                copies.Append($"{header.TrimEnd()} {name}__{i} {{{copy}}}\n");
+            }
+            edits.Add((pattern.Span.Start, pattern.Span.Length, copies.ToString()));
+        }
+        foreach (var (start, length, text) in edits.OrderByDescending(e => e.Start)) body = body.Remove(start, length).Insert(start, text);
+        return body;
     }
 
     // One full-circle segment: a hole's wall is one cylindrical face with one seam, not quarters.

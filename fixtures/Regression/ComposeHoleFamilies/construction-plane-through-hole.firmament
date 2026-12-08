@@ -1,0 +1,16 @@
+// A through hole drilled from a Construction Plane on a Compose: the plane lies on the -X side and its normal
+// runs into the material, so the hole enters there and leaves through +X.
+Concept Struct SideLayout {
+    PositiveXDatum: Plane { Origin: [-50mm, 0mm, 0mm]; Normal: [1, 0, 0]; Up: [0, 0, 1] }
+}
+
+Construction Plane PositiveXWorkplane { Trace: SideLayout.PositiveXDatum }
+
+Model SideHoleBlock {
+    units: mm
+    Profile Outline = Rect2 { center: [0mm, 0mm]; size: [100mm, 60mm] }
+    Compose Block { Base Block { profile: Outline; from: 0mm; to: 12mm } }
+    Modify Block {
+        Hole<Shaft> SideMount { From: PositiveXWorkplane; Center: Point2(10mm, 6mm); Diameter: 8mm; End: ThroughAll }
+    }
+}

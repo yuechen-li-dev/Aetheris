@@ -117,6 +117,15 @@ internal static class FirmamentFeatureAccounting
                         if (ProfileAuthoringParser.OwnsDeclaration(feature)) continue;
                         if (feature.Type.Name.Text == "Pattern" && (parsed.Document.ConceptIr?.PatternExpansions ?? [])
                             .Any(p => p.Pattern.EndsWith("::" + feature.Name?.Text, StringComparison.Ordinal))) continue;
+                        // A Pattern over Concept points on a Compose is one Hole per point, named Pattern__i: built
+                        // when every one of them is.
+                        if (feature.Type.Name.Text == "Pattern" && feature.Name is not null
+                            && feature.Body?.Statements.OfType<FieldSyntax>().SingleOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Source")) is { } patternSource
+                            && ConceptIrResolver.TryResolvePointSet(source, FirmamentSyntaxWriter.Expression(patternSource.Value), out var points, out _))
+                        {
+                            for (var i = 0; i < points!.Points.Count; i++) Missing(host, "Hole", $"{feature.Name.Text}__{i}", feature.Name.Span);
+                            continue;
+                        }
                         Missing(host, feature.Type.Name.Text, feature.Name?.Text ?? "", feature.Name?.Span ?? feature.Span);
                     }
                 }

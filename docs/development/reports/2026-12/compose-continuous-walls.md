@@ -194,3 +194,14 @@ With these, no document in the corpus reaches `BuildComposition` through a Box w
 
 A trace of `BuildComposition` over all 1838 fixtures fires for none.
 
+## Concept-point Patterns and plane through holes (gate 2.9, 2.10)
+
+- A Modify on a Compose takes `Pattern P { Source: Design.Points; <one Hole whose center is Item> }` (or a Feature
+  call returning one): one Hole per point, named `P__i`, centred at the point's X and Y in the model frame. More than
+  one element is refused as `firmament-pattern-element-type-mismatch`. Feature accounting demands every `P__i`.
+- `Hole<Shaft> { From: <Construction Plane>; Center; Diameter; End: ThroughAll }` is a planar-face through hole: its
+  mouth is the plane's center point, its axis the plane normal (into the material), and its entry the one planar face
+  the mouth lies on, facing against that normal. A Box's from-plane through shaft lowers to it in place; a standalone
+  lowering (Templates, compatibility) has no plane to drill from and keeps its route. The hole report names
+  `from(<plane>)`. The profile-extrusion route that builds such a Compose now also receipts its Base.
+

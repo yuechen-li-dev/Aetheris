@@ -1342,6 +1342,8 @@ public static partial class FirmamentV2Parser
         // The authored Pmi block goes with it; the build's PMI parity check holds it to what the document admitted.
         var pmi = string.Concat(model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Pmi" or "PMI" or "pmi")
             .Select(d => source.Substring(d.Span.Start, d.Span.Length) + "\n"));
+        // A standalone model has no Construction Planes to drill from.
+        if (standalone && construction.Contains("From: ", StringComparison.Ordinal)) return null;
         if (standalone) return $"Model {document.ModelName} {{\nunits: mm\n{construction}{pmi}}}\n";
         var close = model.Span.Start + model.Span.Length - 1;
         if (source[close] != '}') return null;
@@ -1367,7 +1369,18 @@ public static partial class FirmamentV2Parser
         var holes = new StringBuilder();
         foreach (var hole in (document.ModifyBlocks ?? []).SelectMany(b => b.SemanticHoles))
         {
-            if (hole.EntryFace.Axis != "+Z" || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement) return null;
+            // A through shaft drilled from a Construction Plane keeps its plane: the Compose drills it from the face
+            // the plane lies on.
+            if (hole.Placement is FirmamentV2ConstructionPlaneHolePlacement { Plane.StableId: var planeId } fromPlane)
+            {
+                var planeName = planeId.StartsWith("construction:", StringComparison.Ordinal) ? planeId["construction:".Length..] : null;
+                var throughName = Regex.Replace(hole.Name, @"\[(\d+)\]$", PatternItemSeparator + "$1");
+                if (hole.Variant != FirmamentV2SemanticHoleVariant.Shaft || hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
+                    || planeName is null || !Regex.IsMatch(planeName, @"^[A-Za-z_]\w*$") || !Regex.IsMatch(throughName, @"^[A-Za-z_]\w*$")) return null;
+                holes.Append($"Hole<Shaft> {throughName} {{ From: {planeName}; Center: Point2({N(fromPlane.Center.U)}, {N(fromPlane.Center.V)}); Diameter: {N(hole.ShaftDiameter)}; End: ThroughAll }}\n");
+                continue;
+            }
+            if (hole.EntryFace.Axis != "+Z") return null;
             // An opening that reaches a side is a breakout: the box-hole route builds and explains it.
             var opening = Math.Max(hole.ShaftDiameter, Math.Max(hole.CounterboreDiameter ?? 0d, hole.CountersinkDiameter ?? 0d)) / 2d;
             if (Math.Abs(hole.Center.U) + opening >= boxRecord.Size[0] / 2d - 1e-9 || Math.Abs(hole.Center.V) + opening >= boxRecord.Size[1] / 2d - 1e-9) return null;

@@ -3932,8 +3932,9 @@ public static partial class FirmamentBuildAndExport
             SupportSpan: item.SupportSpan, ParentSupport: item.ParentSupport, SupportBoundaryMargin: item.SupportBoundaryMargin)))
         .Concat(feature.FaceHoles.Select(item => new FirmamentHoleFeatureReport(
             item.Name, $"Hole<{item.Variant}>", item.StableId, item.Diameter, item.X, item.Y,
-            null, "PlanarFace.Center", null, null, $"face({feature.Name}.Side({System.Text.Json.JsonSerializer.Serialize(item.SupportSource, FirmamentJsonContext.Default.String)}))", null,
-            "PlanarFaceThroughHole", "ConstructionSideSelector", item.Variant,
+            null, item.FromPlane is null ? "PlanarFace.Center" : "ConstructionPlane.Center", null, null,
+            item.FromPlane is { } plane ? $"from({plane.StableId["construction:".Length..]})" : $"face({feature.Name}.Side({System.Text.Json.JsonSerializer.Serialize(item.SupportSource, FirmamentJsonContext.Default.String)}))", null,
+            "PlanarFaceThroughHole", item.FromPlane is null ? "ConstructionSideSelector" : "ConstructionPlane", item.Variant,
             SupportBoundaryMargin: PlanarFaceThroughHole.MinimumClearance)))
         .Select(report =>
         {

@@ -29,7 +29,7 @@ IR) goes, once nothing builds through it.
 | 2.9 | `Pattern { Source: <Concept points> }` inside Compose | open |
 | 2.10 | Hole `From:` a Construction Plane with `End: ThroughAll` on Compose (blind only today) | open |
 | 2.11 | `Box` with `bounds:` (Concept-valued stock), and other Box fields, lowered too | open |
-| 2.12 | Perforation body and the StandardLibrary cube-with-hole off `BuildComposition` | open |
+| 2.12 | Planar perforation on a Box built as a holed Compose (one seamed wall per opening); the `cube_with_cylindrical_hole` library part moved from StandardLibrary to Firmament and built from Firmament source as a Compose (`compose-continuous-walls.md`) | done |
 | 2.13 | Side-face holes (`on: ±X/±Y`) on the old route checked against Compose's side holes | open |
 | 2.14 | `BrepBoundedFillet/Chamfer`, `BrepBody.SafeBooleanComposition`: remove the dependency, then the property | open |
 | 2.15 | Move `AxisAlignedBoxExtents` and the analytic surface records out of the Boolean namespace (used by LatticeFill, Draft, DFM, EnclosedVoidFacts, STEP normalization) | open |

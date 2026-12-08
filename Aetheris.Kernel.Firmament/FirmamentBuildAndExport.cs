@@ -3300,25 +3300,26 @@ public static partial class FirmamentBuildAndExport
         var plan = FirmamentPerforationPlanner.Plan(box.Size[0], box.Size[1], feature);
         if (!plan.Succeeded) return Failure(plan.Diagnostic!);
         var featureId = $"{target}.{feature.Name}";
-        var axis = Direction3D.Create(new Vector3D(0, 0, 1));
-        var reference = Direction3D.Create(new Vector3D(1, 0, 0));
-        var extents = new AxisAlignedBoxExtents(-box.Size[0] / 2, box.Size[0] / 2, -box.Size[1] / 2, box.Size[1] / 2, 0, box.Size[2]);
-        var holes = plan.Instances.Select(instance =>
-        {
-            var center = new Point3D(instance.X, instance.Y, 0);
-            var cylinder = new RecognizedCylinder(center, axis, feature.Diameter / 2, 0, box.Size[2]);
-            return new SupportedBooleanHole(instance.StableId(featureId), new AnalyticSurface(AnalyticSurfaceKind.Cylinder, Cylinder: cylinder),
-                instance.X, instance.Y, center, new Point3D(instance.X, instance.Y, box.Size[2]), axis, reference,
-                feature.Diameter / 2, feature.Diameter / 2, SupportedBooleanHoleSpanKind.Through, 0, box.Size[2]);
-        }).ToArray();
-        var wallFaces = new Dictionary<string, FaceId>(StringComparer.Ordinal);
-        var duplicate = false;
-        // The regular layout planner proves non-interference and full edge clearance before this single topology build.
-        var built = BrepBooleanBoxCylinderHoleBuilder.BuildComposition(new SafeBooleanComposition(extents, holes), ToleranceContext.Default,
-            (id, face) => { if (!wallFaces.TryAdd(id, face)) duplicate = true; });
-        if (!built.IsSuccess || built.Value is null)
+        // The panel is the Compose a holed Box is: one Base, every opening a through drill from the top. The regular
+        // layout planner has already proved non-interference and full edge clearance.
+        static string N(double value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "mm";
+        var holes = plan.Instances.Select((instance, i) => (FeatureId: instance.StableId(featureId), Name: $"Opening__{i}", instance.X, instance.Y)).ToArray();
+        var outline = target + FirmamentV2Parser.BoxOutlineSuffix;
+        var panelSource = new StringBuilder($"Model {document.ModelName} {{\nunits: mm\n")
+            .Append($"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{N(box.Size[0])}, {N(box.Size[1])}] }}\n")
+            .Append($"Compose {target} {{ Base {target} {{ profile: {outline}; from: 0mm; to: {N(box.Size[2])} }} }}\nModify {target} {{\n");
+        foreach (var hole in holes)
+            panelSource.Append($"Hole<Shaft> {hole.Name} {{ on: +Z; center: Point2({N(hole.X)}, {N(hole.Y)}); diameter: {N(feature.Diameter)}; end: ThroughAll }}\n");
+        panelSource.Append("}\n}\n");
+        var built = ExportSource(panelSource.ToString());
+        if (!built.IsSuccess || built.Value.RuntimeBody is null || built.Value.RuntimeCorrespondence is null)
             return Failure("perforation-brep-failed: " + string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
-        var body = built.Value;
+        var walls = built.Value.RuntimeCorrespondence.Descendants.Where(d => d.Role == SemanticTopologyRole.HoleWallFace && d.Face is not null)
+            .GroupBy(d => d.SourceStableId, StringComparer.Ordinal).ToDictionary(g => g.Key!, g => g.Select(d => d.Face!.Value).ToArray(), StringComparer.Ordinal);
+        var wallFaces = new Dictionary<string, FaceId>(StringComparer.Ordinal);
+        // One wall face per opening, as the planner promised.
+        var duplicate = holes.Any(hole => !walls.TryGetValue($"hole:{target}.{hole.Name}", out var faces) || faces.Length != 1 || !wallFaces.TryAdd(hole.FeatureId, faces[0]));
+        var body = built.Value.RuntimeBody;
         if (duplicate || wallFaces.Count != holes.Length || !FirmamentManifoldChecker.IsManifold(body))
             return Failure("perforation-topology-invalid: wall provenance or manifold check failed");
         var preflight = BrepExportPreflight.Validate(body);
@@ -3330,15 +3331,15 @@ public static partial class FirmamentBuildAndExport
             return Failure("perforation-step-reimport-invalid: production STEP did not reimport as a manifold");
         var descendants = holes.Select(hole => new SemanticTopologyDescendant(
             $"material:perforation:{hole.FeatureId}:wall", "Face", SemanticTopologyRole.HoleWallFace,
-            $"perforation:{hole.FeatureId}", Face: wallFaces[hole.FeatureId!], ParentStableId: featureId,
+            $"perforation:{hole.FeatureId}", Face: wallFaces[hole.FeatureId], ParentStableId: featureId,
             Addressability: SemanticTopologyAddressability.DerivedStable)).ToArray();
-        var correspondence = new SemanticTopologyCorrespondence(featureId, descendants, ["Perforation", "BrepBooleanBoxCylinderHoleBuilder"])
+        var correspondence = new SemanticTopologyCorrespondence(featureId, descendants, ["Perforation", "PrismaticSectionStack"])
         {
             SourceSpans = new Dictionary<string, FirmamentV2SourceSpan> { [featureId] = feature.SourceSpan }
         };
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value)));
         var report = new FirmamentPerforationReport(featureId, feature.SupportFace, feature.Layout, feature.Diameter, feature.Pitch,
-            feature.Margin, feature.MinimumLigament, plan.Instances.Count, holes.Select(hole => hole.FeatureId!).ToArray(),
+            feature.Margin, feature.MinimumLigament, plan.Instances.Count, holes.Select(hole => hole.FeatureId).ToArray(),
             body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), true, true, hash);
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, featureId, 0,
             "perforation", "circular-through", Perforation: report) { RuntimeBody = body, RuntimeCorrespondence = correspondence, MaterializedFeatures = FirmamentFeatureAccounting.Receipts(target, "Perforation", feature.Name) });

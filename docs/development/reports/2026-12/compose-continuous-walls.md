@@ -166,8 +166,19 @@ Other routes that built a holed Box stock through the box-hole builder now build
 - Ribs on a holed (and rim-finished) Box: the rib network attaches to the Compose stock.
 - An inline-STEP hole replacement rebuilds its `HostSize` host as a holed Compose.
 
-Coverage: of the 136 box-hole documents, a tracer on `BuildComposition` over the whole set now fires for one,
+Coverage: of the 136 box-hole documents, a tracer on `BuildComposition` over the whole set fired for one,
 `Perforation/flat-hex-panel` (a planar perforation, gate item 2.12). Three are rejection fixtures that are refused
 as before (`combined-fillet-hole-intersection`, `series-trigonometry`, `legacy-datum-reference`).
 
 Gate item 2.1 is done.
+
+## Perforations and the library cube (gate 2.12)
+
+- A planar perforation on a Box is a holed Compose: the layout planner places the openings as before (and still
+  proves clearance), and each opening is a through drill from the top named `Opening__i`. The report and the
+  `material:perforation:<Panel.Vent.RowR.ColC>:wall` descendants are unchanged; each now points at one seamed wall.
+- `standard_library/cube_with_cylindrical_hole` (the V1 library part) is built from Firmament source as a holed
+  Box, centred on the origin as before, in `FirmamentLibraryParts`. StandardLibrary keeps HexBolt only: it cannot
+  build through Firmament, which references it. Its 20 mm cube now has 7 faces (one bore wall).
+
+With these, no document in the corpus reaches `BuildComposition` through a Box with top holes.

@@ -11,16 +11,20 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class FirmamentConnectorLibraryPartTests
 {
     [Fact]
-    public void StandardLibrary_CubeWithHole_Part_Succeeds()
+    public void StandardLibrary_CubeWithHole_Part_IsACentredCubeWithOneBoreWall()
     {
-        var result = StandardLibraryReusableParts.CreateCubeWithCylindricalHole();
+        var result = FirmamentLibraryParts.TryCreate(FirmamentLibraryParts.CubeWithCylindricalHolePartName)!;
 
-        Assert.True(result.IsSuccess);
-        Assert.NotEmpty(result.Value.Topology.Faces);
-        Assert.Contains(
-            result.Value.Topology.Faces,
-            face => result.Value.TryGetFaceSurfaceGeometry(face.Id, out var surface)
-                && surface?.Kind == SurfaceGeometryKind.Cylinder);
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        // Six cube faces and one seamed bore wall, radius 3, centred on the origin.
+        Assert.Equal(7, result.Value.Topology.Faces.Count());
+        var bore = Assert.Single(result.Value.Topology.Faces, face => result.Value.TryGetFaceSurfaceGeometry(face.Id, out var surface)
+            && surface?.Kind == SurfaceGeometryKind.Cylinder);
+        Assert.True(result.Value.TryGetFaceSurfaceGeometry(bore.Id, out var cylinder));
+        Assert.Equal(3d, cylinder!.Cylinder!.Value.Radius, 9);
+        var z = result.Value.Topology.Vertices.Select(v => result.Value.TryGetVertexPoint(v.Id, out var p) ? p.Z : double.NaN).ToArray();
+        Assert.Equal(-10d, z.Min(), 9);
+        Assert.Equal(10d, z.Max(), 9);
     }
 
     [Fact]

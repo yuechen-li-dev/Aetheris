@@ -1,0 +1,10 @@
+Model HalfChainOfThreeBalls {
+  units: mm
+  Concept Struct Layout {
+    Sphere First { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Sphere Middle { center: [7mm, 0mm, 0mm]; radius: 4mm }
+    Sphere Last { center: [10mm, 4mm, 0mm]; radius: 3mm }
+    Plane Section { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+  }
+  Compose Body { region: Above(AnyOf(Layout.First, Layout.Middle, Layout.Last), Layout.Section) }
+}

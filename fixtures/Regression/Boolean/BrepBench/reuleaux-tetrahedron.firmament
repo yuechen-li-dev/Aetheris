@@ -1,0 +1,13 @@
+Model ReuleauxTetrahedron {
+  units: mm
+  Static Side: Length = 10mm
+  Static BaseY: Length = Side * Sqrt(3) / 2
+  Static ApexZ: Length = Side * Sqrt(2 / 3)
+  Concept Struct Layout {
+    Sphere A { center: [0mm, 0mm, 0mm]; radius: Side }
+    Sphere B { center: [Side, 0mm, 0mm]; radius: Side }
+    Sphere C { center: [Side / 2, BaseY, 0mm]; radius: Side }
+    Sphere D { center: [Side / 2, BaseY / 3, ApexZ]; radius: Side }
+  }
+  Compose Body { region: AllOf(Layout.A, Layout.B, Layout.C, Layout.D) }
+}

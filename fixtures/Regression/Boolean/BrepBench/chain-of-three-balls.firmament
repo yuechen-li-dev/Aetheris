@@ -1,0 +1,9 @@
+Model ChainOfThreeBalls {
+  units: mm
+  Concept Struct Layout {
+    Sphere First { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Sphere Middle { center: [7mm, 0mm, 0mm]; radius: 4mm }
+    Sphere Last { center: [10mm, 4mm, 0mm]; radius: 3mm }
+  }
+  Compose Body { region: AnyOf(Layout.First, Layout.Middle, Layout.Last) }
+}

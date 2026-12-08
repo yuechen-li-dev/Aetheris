@@ -42,7 +42,7 @@ arithmetic and the admitted dimensionless `Pow` builtin. Their supported
 argument/result types are Int, Float, Length and Angle. Function calls currently
 use positional arguments; Feature calls may use named arguments. There is no
 host-code execution, recursion, mutation, I/O or arbitrary function library.
-`Sin`/`Cos` are not currently admitted by this scalar Function evaluator.
+Use `Sin` and `Cos` for angular layouts such as the ring below.
 See [Concept points and Functions](concept-points-and-functions.md) for its
 checked units and evaluation budgets.
 
@@ -58,6 +58,11 @@ checked units and evaluation budgets.
 | Existing planar circular feature symmetry | `Radial Pattern ...` in its admitted owner |
 | Repeated complete equipment / components | Keyed assembly Pattern producing Part or Assembly occurrences |
 | Cross-sections driven by station Records | Keyed Pattern producing Section values in SectionChain |
+| Spheres positioned around a coplanar cluster | Keyed Pattern producing Concept spheres for `Compose` |
+
+In the [ring-of-balls fixture](../../../fixtures/Regression/Boolean/BrepBench/ring-of-balls.firmament),
+a Series computes the centers, `Pattern Beads` maps the centers to Concept
+spheres, and `AnyOf(Layout.Beads)` selects the whole group for one `Compose`.
 
 The guitar uses the equation route for 22 frets, named stations for nine inlays,
 and ordinary finite Patterns for other components. A law may affect both

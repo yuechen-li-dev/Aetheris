@@ -219,6 +219,29 @@ public sealed class BoundaryComposeTests
         FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/Boolean/BrepBench/golf-ball.firmament"));
 
     [Theory]
+    [InlineData("chain-of-three-balls", 6, 859.7791094624408d)]
+    [InlineData("chain-of-three-balls-halved", 4, 429.8895547312204d)]
+    [InlineData("ring-of-balls", 24, 1320.5635370580605d)]
+    [InlineData("reuleaux-tetrahedron", 4, 422.1577331158267d)]
+    [InlineData("diamond-plug-square-bore", 18, 15.5d)]
+    public void BooleanBoundaryFixturesReimportAndMeshAtStlTolerance(string fixture, int faceCount, double exactVolume)
+    {
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath($"fixtures/Regression/Boolean/BrepBench/{fixture}.firmament");
+        var built = FirmamentBuildAndExport.CompileForMeasurement(File.ReadAllText(path));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(item => item.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(item => item.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Shells);
+        Assert.Equal(faceCount, body.Topology.Faces.Count());
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.True(report.IsWatertight && report.IsOutwardOriented);
+        Assert.InRange(double.Abs(report.SignedVolume - exactVolume) / exactVolume, 0d, 0.001d);
+    }
+
+    [Theory]
     [InlineData("tangent-tee-common", 4, false)]
     [InlineData("tangent-tee-union", 12, false)]
     [InlineData("tangent-tee-union", 12, true)]

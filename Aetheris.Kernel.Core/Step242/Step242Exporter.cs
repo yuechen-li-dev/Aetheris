@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
@@ -177,7 +178,12 @@ public static class Step242Exporter
             var orientedVoidShellIds = new List<string>();
             foreach (var innerShellId in shellRepresentation.InnerShellIds.OrderBy(id => id.Value))
             {
-                var innerClosedShellId = BuildClosedShell(writer, body, model, innerShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics);
+                var innerShell = model.GetShell(innerShellId);
+                var reportedVolume = body.FaceOrientationReport?.Shells.FirstOrDefault(shell => shell.ShellId == innerShellId
+                    && shell.Qualification == FaceOrientationQualification.DerivedQualified)?.SignedVolumeAfterGlobalProjection;
+                var reverseVoid = reportedVolume is { } signedVolume ? signedVolume < 0d
+                    : BrepBoundaryVolume.TryVolume(body, innerShell.FaceIds, out var volume, out var error, out _) && volume < -100d * error;
+                var innerClosedShellId = BuildClosedShell(writer, body, model, innerShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics, reverseVoid);
                 if (innerClosedShellId is null)
                 {
                     return Failure($"Shell {innerShellId.Value} could not be exported.", $"Shell:{innerShellId.Value}");
@@ -186,6 +192,7 @@ public static class Step242Exporter
                 var orientedClosedShellId = writer.AddEntity(
                     "ORIENTED_CLOSED_SHELL",
                     "$",
+                    "*",
                     Step242TextWriter.Ref(innerClosedShellId),
                     Step242TextWriter.BooleanLogical(false));
 
@@ -291,7 +298,8 @@ public static class Step242Exporter
         Dictionary<SurfaceGeometryId, string> surfaceIds,
         Dictionary<FaceId, string> advancedFaceIds,
         string? pcurveContextId,
-        List<KernelDiagnostic> orientationDiagnostics)
+        List<KernelDiagnostic> orientationDiagnostics,
+        bool reverseShell = false)
     {
         if (!model.TryGetShell(shellId, out var shell) || shell is null)
         {
@@ -372,7 +380,8 @@ public static class Step242Exporter
                 // Loop.CoedgeIds is the authoritative cyclic order. Sorting this list can
                 // silently turn a coherent loop into a disconnected STEP EDGE_LOOP.
                 var traversal = ResolveConnectedLoopUses(body, model, loop);
-                if (reversedLoops.Contains(loop.Id)) traversal = traversal.Reverse().Select(use => use with { IsReversed = !use.IsReversed }).ToArray();
+                // The referenced void shell is outward. ORIENTED_CLOSED_SHELL then applies the material-side inversion.
+                if (reversedLoops.Contains(loop.Id) != reverseShell) traversal = traversal.Reverse().Select(use => use with { IsReversed = !use.IsReversed }).ToArray();
                 foreach (var loopUse in traversal)
                 {
                     var coedge = loopUse.Coedge;
@@ -412,7 +421,7 @@ public static class Step242Exporter
                 Step242TextWriter.String(string.Empty),
                 Step242TextWriter.List(loopBoundIds.ToArray()),
                 Step242TextWriter.Ref(surfaceEntityId),
-                Step242TextWriter.BooleanLogical(faceBinding.Orientation.IsAlignedWithSurface));
+                Step242TextWriter.BooleanLogical(faceBinding.Orientation.IsAlignedWithSurface != reverseShell));
 
             advancedFaceIds[face.Id] = advancedFaceId;
             faceIds.Add(advancedFaceId);

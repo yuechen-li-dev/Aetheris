@@ -970,7 +970,8 @@ public static partial class SurfaceMeshIrTessellator
             if (inners.Length > 0)
             {
                 if (!PlanarDomainPlanner.TryDecompose(domain, plane, domainVertices, sameSense, out var fallbackCells, out var fallbackPath)) return null;
-                var fallbackConforming = PreserveBoundaryVerticesInParameterSpace(fallbackCells, annotatedLoops);
+                var fallbackConforming = PreserveBoundaryVerticesInParameterSpace(fallbackCells, annotatedLoops,
+                    includeVerticesOnBridges: inners.Length > 1);
                 var fallbackCompact = PlanarDomainPlanner.MergeConformingCells(fallbackConforming, domain.BoundaryVertices, sameSense);
                 return new SurfacePatch(faceId, new SurfaceMeshSupport(SurfaceMeshSupportKind.Plane, Plane: plane), loops, fallbackCompact, sameSense,
                     TrimLoopData: annotatedLoops, PlanarPlannerPath: fallbackPath + ".M7Fallback", PlanarFeaturePlan: failedFeaturePlan);
@@ -1030,8 +1031,14 @@ public static partial class SurfaceMeshIrTessellator
 
     internal static IReadOnlyList<SurfaceMeshCell> PreserveBoundaryVerticesInParameterSpace(
         IReadOnlyList<SurfaceMeshCell> source,
-        IReadOnlyList<SurfaceMeshTrimLoop> loops)
+        IReadOnlyList<SurfaceMeshTrimLoop> loops,
+        bool includeVerticesOnBridges = false)
     {
+        // Hole bridges can become collinear with edges from separate loops during planar triangulation.
+        var coordinates = includeVerticesOnBridges
+            ? loops.SelectMany(loop => loop.VertexIds.Zip(loop.LocalCoordinates)).ToLookup(pair => pair.First, pair => pair.Second)
+                .ToDictionary(group => group.Key, group => group.First())
+            : null;
         var pending = new Queue<SurfaceMeshCell>(source);
         var result = new List<SurfaceMeshCell>(source.Count);
         while (pending.Count > 0)
@@ -1048,7 +1055,10 @@ public static partial class SurfaceMeshIrTessellator
             var splitEdge = -1;
             for (var edge = 0; edge < 3 && splitPath is null; edge++)
             {
-                splitPath = FindCollinearLoopPath(ids[edge], ids[(edge + 1) % 3], loops);
+                var start = ids[edge];
+                var end = ids[(edge + 1) % 3];
+                splitPath = coordinates is not null ? FindVerticesOnBridge(start, end, coordinates)
+                    : FindCollinearLoopPath(start, end, loops);
                 if (splitPath is not null) splitEdge = edge;
             }
             if (splitPath is null)
@@ -1058,10 +1068,33 @@ public static partial class SurfaceMeshIrTessellator
             }
 
             var opposite = ids[(splitEdge + 2) % 3];
+            // A collapsed bridge can leave a zero-area ear whose third point is on its opposite edge.
+            if (coordinates is not null && splitPath.Contains(opposite)) continue;
             for (var index = 0; index + 1 < splitPath.Count; index++)
                 pending.Enqueue(new TriangleCell([splitPath[index], splitPath[index + 1], opposite], triangle.RefinementLevel, triangle.ParentCellId));
         }
         return result;
+    }
+
+    private static int[]? FindVerticesOnBridge(int start, int end, IReadOnlyDictionary<int, (double U, double V)> coordinates)
+    {
+        var a = coordinates[start];
+        var b = coordinates[end];
+        var du = b.U - a.U;
+        var dv = b.V - a.V;
+        var length = double.Hypot(du, dv);
+        if (length <= Epsilon) return null;
+        var along = new List<(int Id, double Station)>();
+        foreach (var (id, point) in coordinates)
+        {
+            if (id == start || id == end) continue;
+            var u = point.U - a.U;
+            var v = point.V - a.V;
+            var station = (u * du + v * dv) / length;
+            if (station > 1e-10d && station < length - 1e-10d && double.Abs(u * dv - v * du) <= 1e-10d * length)
+                along.Add((id, station));
+        }
+        return along.Count == 0 ? null : [start, .. along.OrderBy(item => item.Station).Select(item => item.Id), end];
     }
 
     private static IReadOnlyList<int>? FindCollinearLoopPath(

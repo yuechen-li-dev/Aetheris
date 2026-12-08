@@ -1,0 +1,20 @@
+Model DiamondPlugSquareBore {
+  units: mm
+  Static BoreHalf: Length = 1mm
+  Static PlugTip: Length = 1.5mm
+  Static CornerStart: Length = PlugTip - BoreHalf
+
+  Profile Stock = Square2 { center: [0mm, 0mm]; size: 4mm }
+  Profile Northeast = Polygon2 { points: [[BoreHalf, BoreHalf], [CornerStart, BoreHalf], [BoreHalf, CornerStart]] }
+  Profile Northwest = Polygon2 { points: [[-BoreHalf, BoreHalf], [-BoreHalf, CornerStart], [-CornerStart, BoreHalf]] }
+  Profile Southeast = Polygon2 { points: [[BoreHalf, -BoreHalf], [BoreHalf, -CornerStart], [CornerStart, -BoreHalf]] }
+  Profile Southwest = Polygon2 { points: [[-BoreHalf, -BoreHalf], [-CornerStart, -BoreHalf], [-BoreHalf, -CornerStart]] }
+
+  Compose Body {
+    Base Plate { profile: Stock; from: 0mm; to: 1mm; role: Stock }
+    Remove NE { profile: Northeast; from: 0mm; to: 1mm; role: ThroughCut }
+    Remove NW { profile: Northwest; from: 0mm; to: 1mm; role: ThroughCut }
+    Remove SE { profile: Southeast; from: 0mm; to: 1mm; role: ThroughCut }
+    Remove SW { profile: Southwest; from: 0mm; to: 1mm; role: ThroughCut }
+  }
+}

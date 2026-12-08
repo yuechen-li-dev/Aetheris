@@ -203,10 +203,12 @@ public static partial class SurfaceMeshIrTessellator
             if (trim.Any(loop => double.Abs(loop.SignedArea) <= Epsilon
                 || (loop.SignedArea > 0d) != (sameSense != loop.IsInner)))
             { failure ??= "The spherical trim does not enclose the support side of the chart."; continue; }
-            // In the stereographic chart a unit step subtends at most two
-            // radians. Space the seed lattice at the normal tolerance.
-            var seed = sharedAnalyticTrim || loops.Count == 2;
-            var scale = seed ? 4d / policy.TargetNormalErrorRadians : 1d;
+            // Wide spherical charts need distributed interior points to avoid refining a fan of long diagonals.
+            // The coarser lattice leaves room for adaptive refinement within the chart's vertex budget.
+            var wide = double.Abs(trim[0].SignedArea) > 1d;
+            var seed = wide || sharedAnalyticTrim || loops.Count == 2;
+            var scale = (wide ? 2d : 4d) / policy.TargetNormalErrorRadians;
+            if (!seed) scale = 1d;
             var candidate = TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere),
                 trim, positions, new(scale, scale, SeedInterior: seed), Evaluate, ExceedsStep,
                 policy, vertices, ref nextId, SphereTrimChart, out var chartFailure);

@@ -55,6 +55,7 @@ internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryCo
     public IReadOnlyList<(string Kind, string Name)>? PathFinishes { get; init; }
     public BoundaryMeridianPlan? Meridian { get; init; }
     public BoundaryRoundBoxBore? RoundBoxBore { get; init; }
+    public bool SphericalVoid { get; init; }
     public (string Name, BoundaryComposePlan Stock)? PlaneCut { get; init; }
 }
 
@@ -300,8 +301,17 @@ internal static class BoundaryComposeMaterializer
             descendants.Add(new(patch.Name, "Face", SemanticTopologyRole.Unknown, patch.Trace,
                 Face: face, ParentStableId: plan.Name));
         }
-        topology.AddBody([topology.AddShell(faces)]);
-        var body = new BrepBody(topology.Model, geometry, bindings, vertices.ToDictionary(pair => pair.Value, pair => pair.Key));
+        BrepBodyShellRepresentation? shellRepresentation = null;
+        if (plan.SphericalVoid)
+        {
+            var outer = topology.AddShell([faces[0]]);
+            var inner = topology.AddShell([faces[1]]);
+            shellRepresentation = new(outer, [inner]);
+            topology.AddBody(shellRepresentation.OrderedShellIds);
+        }
+        else topology.AddBody([topology.AddShell(faces)]);
+        var body = new BrepBody(topology.Model, geometry, bindings, vertices.ToDictionary(pair => pair.Value, pair => pair.Key),
+            shellRepresentation: shellRepresentation);
         var validation = BrepBindingValidator.Validate(body, requireAllEdgeAndFaceBindings: true);
         if (!validation.IsSuccess) return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Failure(validation.Diagnostics);
         if (topology.Model.Coedges.GroupBy(use => use.EdgeId).Any(uses => uses.Count() != 2

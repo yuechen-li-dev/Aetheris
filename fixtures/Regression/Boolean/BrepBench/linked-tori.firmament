@@ -1,0 +1,15 @@
+Template<major: Length, minor: Length> Struct Ring {
+  Torus Body { majorRadius: major; minorRadius: minor }
+}
+
+Assembly LinkedTori {
+  <Assembly LinkedTori>
+    <Part Horizontal = Ring<major: 3mm, minor: 0.5mm>>
+      Placement { from: Origin; to: World; rotateLocal: { axis: X; angle: 90deg } }
+    </Part>
+    <Part Vertical = Ring<major: 3mm, minor: 0.5mm>>
+      Placement { from: Origin; to: World; translateLocal: [3mm, 0mm, 0mm] }
+    </Part>
+  </Assembly>
+  anchor: LinkedTori;
+}

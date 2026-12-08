@@ -1,0 +1,21 @@
+Model RingOfBalls {
+  units: mm
+  Static RingRadius: Length = 10mm
+  Static BallRadius: Length = 3mm
+  Static Count: Int = 12
+  Concept Struct Layout {
+    Points<Point3> Sites {
+      Series {
+        index: i
+        first: 0
+        count: Count
+        keyPrefix: Site
+        position: Point3(RingRadius * Cos(360deg * i / Count), RingRadius * Sin(360deg * i / Count), 0mm)
+      }
+    }
+    Pattern Beads over Layout.Sites {
+      site => Sphere Bead { center: site; radius: BallRadius }
+    }
+  }
+  Compose Body { region: AnyOf(Layout.Beads) }
+}

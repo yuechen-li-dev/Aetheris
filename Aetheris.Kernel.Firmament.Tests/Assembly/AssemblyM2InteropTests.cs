@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Assembly;
@@ -8,6 +9,60 @@ namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 [Trait("Suite", "Assembly")]
 public sealed class AssemblyM2InteropTests
 {
+    [Fact]
+    public void NestedSphericalShellsPreserveMaterialVolumeAndPlacements()
+    {
+        var imported = BooleanAssembly("nested-shells", out var step);
+        Assert.Contains("ORIENTED_CLOSED_SHELL($,*,", step, StringComparison.Ordinal);
+        Assert.Equal(3, imported.Occurrences.Count);
+        var centers = imported.Occurrences.Select(occurrence =>
+        {
+            var body = Assert.IsType<BrepBody>(imported.Definitions.Single(item => item.StableId == occurrence.DefinitionStableId).Geometry);
+            Assert.True(BrepBoundaryVolume.TryEvaluate(body, body.Topology.Faces.Select(face => face.Id), out var mass, out var reason), reason);
+            Assert.Null(occurrence.ParentStableId);
+            var origin = occurrence.LocalTransform;
+            var spheres = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).Sphere!.Value).Select(sphere =>
+                (sphere.Radius, sphere.Center + new Vector3D(origin[12], origin[13], origin[14])));
+            return (mass.Volume, Spheres: spheres.ToArray());
+        }).ToArray();
+        Assert.Equal(2714.336052701581d, centers.Sum(part => part.Volume), 8);
+        Assert.Equal([(10d, new Point3D(0d, 0d, 0d)), (8d, new Point3D(1d, 0d, 0d)),
+            (6d, new Point3D(1d, 1d, 0d)), (4d, new Point3D(1d, 1d, 1d)), (2d, new Point3D(1d, 1.5d, 1.5d))],
+            centers.SelectMany(part => part.Spheres).OrderByDescending(sphere => sphere.Radius).ToArray());
+    }
+
+    [Fact]
+    public void LinkedToriReimportAsTwoPlacementsOfOneExactDefinition()
+    {
+        var imported = BooleanAssembly("linked-tori", out _);
+        var definition = Assert.Single(imported.Definitions, item => item.Geometry is not null);
+        Assert.Equal(2, imported.Occurrences.Count);
+        Assert.All(imported.Occurrences, occurrence => Assert.Equal(definition.StableId, occurrence.DefinitionStableId));
+        var body = definition.Geometry!;
+        var torus = body.GetFaceSurface(Assert.Single(body.Topology.Faces).Id).Torus!.Value;
+        Assert.Equal((3d, 0.5d), (torus.MajorRadius, torus.MinorRadius));
+        Assert.All(imported.Occurrences, occurrence => Assert.Null(occurrence.ParentStableId));
+        var horizontal = imported.Occurrences.Single(occurrence => occurrence.Name == "Horizontal").LocalTransform;
+        var vertical = imported.Occurrences.Single(occurrence => occurrence.Name == "Vertical").LocalTransform;
+        Assert.Equal((0d, 0d, 1d), (horizontal[4], horizontal[5], horizontal[6]));
+        Assert.Equal((0d, 1d, 0d), (vertical[4], vertical[5], vertical[6]));
+        Assert.Equal((0d, 0d, 0d), (horizontal[12], horizontal[13], horizontal[14]));
+        Assert.Equal((3d, 0d, 0d), (vertical[12], vertical[13], vertical[14]));
+    }
+
+    private static Step242ProductStructure BooleanAssembly(string fixture, out string step)
+    {
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath($"fixtures/Regression/Boolean/BrepBench/{fixture}.firmament");
+        var compiled = new AssemblyM1Pipeline().CompileFile(path);
+        Assert.True(compiled.IsSuccess, string.Join(" | ", compiled.Diagnostics.Select(item => item.Message)));
+        var exported = AssemblyIrAp242Exporter.Export(compiled);
+        Assert.True(exported.IsSuccess, string.Join(" | ", exported.Diagnostics.Select(item => item.Message)));
+        step = exported.Value;
+        var imported = Step242AssemblyImporter.Import(step);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(item => item.Message)));
+        return imported.Value;
+    }
+
     [Theory]
     [InlineData("cone-tip-on-a-ball-aslant", -0.3d, 6d, 5d, 8d, true)]
     [InlineData("wide-cone-tip-on-a-block-aslant", 0.3d, 3d, 3d, 3d, false)]

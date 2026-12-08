@@ -376,13 +376,16 @@ internal static class CanonicalStaticAuthoring
             {
                 var parent = FirmamentSyntaxTraversal.Declarations(patternSyntax.Document).FirstOrDefault(d => d.Body?.Statements.Contains(pattern) == true);
                 string? target = null;
-                if (parent?.Type.Name.Text is "Model" or "Struct")
+                var construction = parent is { Type.Name.Text: "Struct" }
+                    && parent.Modifiers.Any(modifier => modifier.Name.Text == "Concept");
+                if (!construction && parent?.Type.Name.Text is "Model" or "Struct")
                 {
                     var bodies = parent.Body!.Statements.OfType<DeclarationSyntax>().Where(d => FirmamentV2Parser.IsPrimitiveDeclaration(d) || d.Type.Name.Text is "Compose" or "Extrude").ToArray();
                     if (bodies.Length != 1) { diagnostics.Add(Prefix + "pattern-target-ambiguous:" + patternName + ":Model-scope features require exactly one material body; use Modify target"); continue; }
                     target = bodies[0].Name?.Text;
                 }
-                ExpandSetPattern(pattern, set, templateByName, changes, patterns, diagnostics, target);
+                ExpandSetPattern(pattern, set, templateByName, changes, patterns, diagnostics, target,
+                    conceptSpheres: construction);
                 continue;
             }
             if (!arrayByName.TryGetValue(sourceName, out var array))
@@ -583,7 +586,8 @@ internal static class CanonicalStaticAuthoring
 
     private static void ExpandSetPattern(DeclarationSyntax pattern, FirmamentV2StaticSetDecl set,
         IReadOnlyDictionary<string, Template> templates, List<(int Start, int Length, string Text)> changes,
-        List<FirmamentV2CanonicalPatternDecl> patterns, List<string> diagnostics, string? target = null, IReadOnlySet<string>? domainResults = null)
+        List<FirmamentV2CanonicalPatternDecl> patterns, List<string> diagnostics, string? target = null,
+        IReadOnlySet<string>? domainResults = null, bool conceptSpheres = false)
     {
         var patternName = pattern.Name!.Text;
         if (set.Entries.Count > MaxPatternExpansion) { diagnostics.Add(Prefix + "pattern-expansion-limit:" + patternName + ":" + set.Entries.Count); return; }
@@ -601,7 +605,9 @@ internal static class CanonicalStaticAuthoring
             else
             {
                 if (mapping.Value is not DeclarationSyntax declaration || declaration.Body is null || declaration.Name is null
-                    || declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "EdgeFinish" or "Panel" or "Section") && domainResults?.Contains(declaration.Type.Name.Text) != true)
+                    || (conceptSpheres ? declaration.Type.Name.Text != "Sphere"
+                        : declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "EdgeFinish" or "Panel" or "Section")
+                            && domainResults?.Contains(declaration.Type.Name.Text) != true))
                 { diagnostics.Add(Prefix + "pattern-body-invalid:" + patternName); return; }
                 var substitution = BindSetElement(mapping.Key.Text, entry, diagnostics);
                 if (substitution is null) continue;

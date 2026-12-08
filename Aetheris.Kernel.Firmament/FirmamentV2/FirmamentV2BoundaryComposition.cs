@@ -196,6 +196,7 @@ public static partial class FirmamentV2Parser
         var roundBoxBore = compose.Body?.Statements.OfType<DeclarationSyntax>()
             .Any(member => member.Type.Name.Text == "Bore") == true;
         var spheres = new Dictionary<string, BoundarySphere>(StringComparer.Ordinal);
+        var spherePatterns = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var boxes = new Dictionary<string, BoundaryBox>(StringComparer.Ordinal);
         var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
         var axes = new Dictionary<string, (Point3D Origin, Direction3D Direction)>(StringComparer.Ordinal);
@@ -250,6 +251,13 @@ public static partial class FirmamentV2Parser
                 switch (guide.Type.Name.Text)
                 {
                     case "Sphere":
+                        var patternIdentity = fields.Reference("PatternIdentity");
+                        if (patternIdentity?.IndexOf('.') is > 0 and var separator)
+                        {
+                            var patternKey = layoutName.Text + "." + patternIdentity[..separator];
+                            if (!spherePatterns.TryGetValue(patternKey, out var sites)) spherePatterns.Add(patternKey, sites = []);
+                            sites.Add(key);
+                        }
                         var center = Point(fields, "Center");
                         var radius = fields.Number("Radius", "mm");
                         if (center is { } point && radius > BoundaryComposePlanner.LinearTolerance && double.IsFinite(radius))
@@ -614,6 +622,34 @@ public static partial class FirmamentV2Parser
                 && BindAxialStack(compose.Name!.Text, selection, cylinders, cones, frustums, spheres, planes) is { } stack)
                 return Finish(stack, selection.Span, selection.Span);
             var clip = selection as AliasSyntax;
+            if (unsafeMode is null && clip is null && selection is CallSyntax clusterSelection)
+            {
+                var region = clusterSelection;
+                BoundaryPlane? section = null;
+                if (clusterSelection is { Target: ReferenceSyntax { Name.Text: "Above" or "Below" } side,
+                    Arguments: [{ Name: null, Default: null, Value: CallSyntax nested }, var planeArgument] }
+                    && PositionalReference(planeArgument) is { } planeName && planes.TryGetValue(planeName, out var plane))
+                {
+                    region = nested;
+                    section = side.Name.Text == "Above" ? plane : plane with { Normal = Direction3D.Create(-plane.Normal.ToVector()) };
+                }
+                if (region.Target is ReferenceSyntax { Name.Text: "AnyOf" or "AllOf" } operation)
+                {
+                    var references = region.Arguments.Select(PositionalReference).ToArray();
+                    var pattern = references is [var reference] && reference is not null && !spheres.ContainsKey(reference)
+                        ? spherePatterns.GetValueOrDefault(reference) : null;
+                    var names = pattern?.ToArray() ?? references;
+                    if (names.Length >= 3 && names.All(key => key is not null && spheres.ContainsKey(key))
+                        && names.Distinct(StringComparer.Ordinal).Count() == names.Length)
+                    {
+                        var guides = names.Select(key => (Name: key!, Sphere: spheres[key!])).ToArray();
+                        if (operation.Name.Text == "AnyOf")
+                            return FinishRegion(() => BoundaryComposePlanner.PlanSphereCluster(compose.Name!.Text, guides, section));
+                        if (section is null && pattern is null && guides.Length == 4)
+                            return FinishRegion(() => BoundaryComposePlanner.PlanReuleauxTetrahedron(compose.Name!.Text, guides));
+                    }
+                }
+            }
             if (unsafeMode is null && (clip?.Value ?? selection) is CallSyntax halfRegion
                 && TryHalfRegion(halfRegion, out var stockName, out var flatPlane, out var above)
                 && frustums.TryGetValue(stockName, out var frustum) && planes.TryGetValue(flatPlane, out var frustumClipPlane))
@@ -675,6 +711,8 @@ public static partial class FirmamentV2Parser
             {
                 if (cylinders.TryGetValue(first, out var stock) && spheres.TryGetValue(second, out var cutter))
                     return FinishRegion(() => BoundaryComposePlanner.PlanKnifeEdgeDish(compose.Name!.Text, first, stock, second, cutter));
+                if (spheres.TryGetValue(first, out var sphereStock) && spheres.TryGetValue(second, out var voidSphere))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanSphericalVoid(compose.Name!.Text, first, sphereStock, second, voidSphere));
                 if (cones.ContainsKey(first) && cones.ContainsKey(second)
                     || spheres.TryGetValue(first, out var ball) && cylinders.TryGetValue(second, out var cylinder)
                         && BoundaryComposePlanner.IsVivianiPair(ball, cylinder))
@@ -682,7 +720,7 @@ public static partial class FirmamentV2Parser
                     Error("pinched-opt-in-required", "Use unsafe: Pinched to opt into a pinched boundary for a benchmark.", selection.Span);
                     return Failure();
                 }
-                Error("region-support-unsupported", "Except supports a finite Concept cylinder and a spherical dish cutter, in that order.", selection.Span);
+                Error("region-support-unsupported", "Except supports a contained spherical void or a finite cylinder with a spherical dish cutter.", selection.Span);
                 return Failure();
             }
             if (function.Name.Text == "AnyOf")

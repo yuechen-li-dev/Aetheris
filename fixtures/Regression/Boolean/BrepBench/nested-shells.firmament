@@ -1,0 +1,25 @@
+Template<outer: Length, inner: Length, dx: Length, dy: Length, dz: Length> Model Shell {
+  units: mm
+  Concept Struct Layout {
+    Sphere Outside { center: [0mm, 0mm, 0mm]; radius: outer }
+    Sphere Inside { center: [dx, dy, dz]; radius: inner }
+  }
+  Compose Body { region: Except(Layout.Outside, Layout.Inside) }
+}
+
+Template<radius: Length> Struct Core { Sphere Body { radius: radius } }
+
+Assembly NestedShells {
+  <Assembly NestedShells>
+    <Part Outer = Shell<outer: 10mm, inner: 8mm, dx: 1mm, dy: 0mm, dz: 0mm>>
+      Placement { from: Origin; to: World }
+    </Part>
+    <Part Middle = Shell<outer: 6mm, inner: 4mm, dx: 0mm, dy: 0mm, dz: 1mm>>
+      Placement { from: Origin; to: World; translateLocal: [1mm, 1mm, 0mm] }
+    </Part>
+    <Part Inner = Core<radius: 2mm>>
+      Placement { from: Origin; to: World; translateLocal: [1mm, 1.5mm, 1.5mm] }
+    </Part>
+  </Assembly>
+  anchor: NestedShells;
+}

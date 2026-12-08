@@ -120,6 +120,10 @@ clear stock below the mouth. `depth` measures into the part from that bottom.
 `face(Recess.Floor)` selects the downward-facing floor for finishing. See the
 [mirrored CTC-04 side pockets](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
 
+For a boss whose outside wall is flush with a plate lobe, trace the shared
+outer arc from one Concept guide in both profiles. Start the boss at the
+plate's top station. See the [same-radius boss fixture](../../../../fixtures/Regression/Boolean/BrepBench/boss-on-a-lobe-of-the-same-radius.firmament).
+
 ### Varying the profile of a Compose addition
 
 Use `topProfile:` on an `Add` when the outline changes between its bottom and

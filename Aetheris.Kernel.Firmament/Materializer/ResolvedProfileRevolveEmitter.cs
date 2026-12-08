@@ -255,16 +255,20 @@ public static class ResolvedProfileRevolveEmitter
         }
 
         var sideFaces = new List<FaceId>();
+        // A positive full turn traverses the lower ring in increasing U and
+        // the upper ring in decreasing U. The meridian seam then closes the
+        // outward trim rather than the complementary region of a torus.
+        var reversePeriodicLoop = plan.IsFull && revolve.SweepRadians > 0d;
         for (var i = 0; i < segments.Count; i++)
         {
             var next = successors[i];
+            var startRing = reversePeriodicLoop ? Use.Forward(angularEdges[i]) : Use.Reversed(angularEdges[i]);
+            var endRing = reversePeriodicLoop ? Use.Reversed(angularEdges[next]) : Use.Forward(angularEdges[next]);
             var face = startEdges[i].HasValue
-                ? AddFace(builder,
-                [
-                    Use.Forward(startEdges[i]!.Value), Use.Forward(angularEdges[next]),
-                    Use.Reversed(endEdges[i]!.Value), Use.Reversed(angularEdges[i])
-                ])
-                : AddAnnulus(builder, bindings, (Use.Forward(angularEdges[next]), radii[next]), (Use.Reversed(angularEdges[i]), radii[i]));
+                ? AddFace(builder, reversePeriodicLoop
+                    ? [startRing, Use.Forward(endEdges[i]!.Value), endRing, Use.Reversed(startEdges[i]!.Value)]
+                    : [Use.Forward(startEdges[i]!.Value), endRing, Use.Reversed(endEdges[i]!.Value), startRing])
+                : AddAnnulus(builder, bindings, (endRing, radii[next]), (startRing, radii[i]));
             sideFaces.Add(face);
             semanticFaces["RevolvedSpan:" + segments[i].Name] = face;
             var sid = new SurfaceGeometryId(surfaceId++);

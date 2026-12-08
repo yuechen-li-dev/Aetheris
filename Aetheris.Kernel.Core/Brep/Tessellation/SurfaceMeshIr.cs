@@ -487,6 +487,8 @@ public static partial class SurfaceMeshIrTessellator
                             surface.Sphere!.Value, byEdge, policy, vertices, ref nextVertexId);
                         cornerPatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             surface, byEdge, policy, vertices, ref nextVertexId);
+                        cornerPatch ??= TryBuildSphericalBand(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                            surface.Sphere!.Value, byEdge, vertices, ref nextVertexId);
                         cornerPatch ??= TryBuildConvexQuadricPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: surface.Sphere), byEdge, policy, vertices, ref nextVertexId);
                         cornerPatch ??= TryBuildSphericalLune(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
@@ -767,11 +769,12 @@ public static partial class SurfaceMeshIrTessellator
                     continue;
                 }
             }
-            if (surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus)) continue;
+            if (surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Sphere)) continue;
             var loops = body.GetLoopIds(face.Id);
             if (loops.Count != 1) continue;
             var coedges = body.GetCoedgeIds(loops[0]).Select(body.Topology.GetCoedge).ToArray();
             if (coedges.Length != 4) continue;
+            if (surface.Sphere is { } sphere && SphericalBandLatitudeOffset(body, coedges, sphere) < 0) continue;
             var candidates = new List<(EdgeId Edge, int Segments)>();
             foreach (var coedge in coedges)
             {

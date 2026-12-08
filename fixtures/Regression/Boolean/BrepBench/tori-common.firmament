@@ -1,0 +1,16 @@
+Model ToriCommon {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Inner { position: [5mm - Sqrt(3) * 1mm, 0mm] }
+    Point2 Outer { position: [5mm + Sqrt(3) * 1mm, 0mm] }
+    Point2 UpperCenter { position: [5mm, 1mm] }
+    Point2 LowerCenter { position: [5mm, -1mm] }
+    Arc2 Lower { center: UpperCenter; from: Inner; to: Outer }
+    Arc2 Upper { center: LowerCenter; from: Outer; to: Inner }
+  }
+  Profile Lens using Layout {
+    Loop Outer { Lower |> Upper |> Close }
+  }
+  Revolve Body { profile: Lens; about: Spin; angle: full }
+}

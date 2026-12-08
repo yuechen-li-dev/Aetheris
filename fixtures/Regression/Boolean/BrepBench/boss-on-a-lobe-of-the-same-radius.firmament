@@ -1,0 +1,56 @@
+Model BossOnLobe {
+  units: mm
+  Static lobeX: Length = 30mm
+  Static waistY: Length = 4mm
+  Static lobeRadius: Length = 10mm
+  Static blendRadius: Length = 6mm
+  Static blendY: Length = waistY + blendRadius
+  Static centerGap: Length = lobeRadius + blendRadius
+  // The blend center is 16 mm from the lobe center and 10 mm off its midline.
+  Static neckX: Length = lobeX - 2 * Sqrt(39) * 1mm
+  Static tangentRatio: Float = lobeRadius / centerGap
+  Static tangentX: Length = lobeX - (lobeX - neckX) * tangentRatio
+  Static tangentY: Length = blendY * tangentRatio
+
+  Concept Struct Layout on XY {
+    Point2 RightCenter { position: [lobeX, 0mm] }
+    Point2 LeftCenter { position: [-lobeX, 0mm] }
+    Point2 RightTop { position: [tangentX, tangentY] }
+    Point2 RightBottom { position: [tangentX, -tangentY] }
+    Point2 LeftTop { position: [-tangentX, tangentY] }
+    Point2 LeftBottom { position: [-tangentX, -tangentY] }
+
+    Point2 NeckRightTop { position: [neckX, waistY] }
+    Point2 NeckLeftTop { position: [-neckX, waistY] }
+    Point2 NeckLeftBottom { position: [-neckX, -waistY] }
+    Point2 NeckRightBottom { position: [neckX, -waistY] }
+    Point2 BlendRightTop { position: [neckX, blendY] }
+    Point2 BlendLeftTop { position: [-neckX, blendY] }
+    Point2 BlendLeftBottom { position: [-neckX, -blendY] }
+    Point2 BlendRightBottom { position: [neckX, -blendY] }
+
+    Arc2 RightLobe { center: RightCenter; from: RightBottom; to: RightTop }
+    Arc2 BossReturn { center: RightCenter; from: RightTop; to: RightBottom }
+    Arc2 LeftLobe { center: LeftCenter; from: LeftTop; to: LeftBottom }
+    Arc2 UpperRight { center: BlendRightTop; from: NeckRightTop; to: RightTop }
+    Arc2 UpperLeft { center: BlendLeftTop; from: LeftTop; to: NeckLeftTop }
+    Arc2 LowerLeft { center: BlendLeftBottom; from: NeckLeftBottom; to: LeftBottom }
+    Arc2 LowerRight { center: BlendRightBottom; from: RightBottom; to: NeckRightBottom }
+    Line2 UpperWaist { from: NeckRightTop; to: NeckLeftTop }
+    Line2 LowerWaist { from: NeckLeftBottom; to: NeckRightBottom }
+  }
+
+  Profile Plate using Layout {
+    Loop Outer {
+      RightLobe |> UpperRight |> UpperWaist |> UpperLeft |> LeftLobe
+      |> LowerLeft |> LowerWaist |> LowerRight |> Close
+    }
+  }
+  Profile Boss using Layout {
+    Loop Outer { RightLobe |> BossReturn |> Close }
+  }
+  Compose Body {
+    Base Stock { profile: Plate; from: 0mm; to: 10mm }
+    Add RaisedLobe { profile: Boss; from: 10mm; to: 30mm }
+  }
+}

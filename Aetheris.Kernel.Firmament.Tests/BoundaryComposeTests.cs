@@ -146,6 +146,22 @@ public sealed class BoundaryComposeTests
         Assert.InRange(measured.SignedVolume, expectedVolume * 0.985, expectedVolume * 1.015);
     }
 
+    [Fact]
+    public void NapkinRingUsesSharedSphericalBandSamplesAtStlTolerance()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(Source("napkin-ring"));
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(imported.Value, policy, out var document, out var failure), failure);
+        Assert.Equal(2, document.Patches.Count(patch => patch.ChartId == "SphericalBand"));
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.True(report.IsWatertight && report.IsOutwardOriented);
+        var exactVolume = 512d * double.Pi / 6d;
+        Assert.InRange(double.Abs(report.SignedVolume - exactVolume) / exactVolume, 0d, 0.001d);
+    }
+
     [Theory]
     [InlineData("tangent-tee-common", 4, false)]
     [InlineData("tangent-tee-union", 12, false)]

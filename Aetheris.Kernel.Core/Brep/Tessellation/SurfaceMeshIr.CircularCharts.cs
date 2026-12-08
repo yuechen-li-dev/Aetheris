@@ -11,6 +11,7 @@ public static partial class SurfaceMeshIrTessellator
     private const string ParaboloidChart = "Paraboloid";
     private const string SphericalLuneChart = "SphericalLune";
     private const string SphericalCapChart = "SphericalCap";
+    private const string SphericalBandChart = "SphericalBand";
     private const string ConicalCapChart = "ConicalCap";
     private const string ToroidalHalfTurnChart = "ToroidalHalfTurn";
 
@@ -72,6 +73,63 @@ public static partial class SurfaceMeshIrTessellator
         var height = delta.Dot(sphere.Axis.ToVector());
         return (double.Atan2(delta.Dot(sphere.YAxis.ToVector()), delta.Dot(sphere.XAxis.ToVector())),
             double.Asin(double.Clamp(height / sphere.Radius, -1d, 1d)));
+    }
+
+    private static SurfacePatch? TryBuildSphericalBand(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (body.GetLoopIds(face) is not [var loop]) return null;
+        var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        var latitude = SphericalBandLatitudeOffset(body, uses, sphere);
+        if (latitude < 0 || !TryGetFourSidedBoundary(body, face, plans, out var band, latitude)) return null;
+        if (ProjectSphereLatitude(sphere, band.Top[0].Position) is not { } start
+            || ProjectSphereLatitude(sphere, band.Top[^1].Position) is not { } other
+            || ProjectSphereLatitude(sphere, band.Bottom[0].Position) is not { } end)
+            return null;
+        var tolerance = 1e-8d * sphere.Radius;
+        for (var row = 0; row < band.Left.Count; row++)
+        {
+            // The meridian trims must follow the same latitude interval. A
+            // longer arc through a pole does not bound this rectangular chart.
+            var v = double.Lerp(start.V, end.V, row / (double)(band.Left.Count - 1));
+            if ((sphere.Evaluate(start.U, v) - band.Left[row].Position).Length > tolerance
+                || (sphere.Evaluate(other.U, v) - band.Right[row].Position).Length > tolerance) return null;
+        }
+        for (var column = 0; column < band.Top.Count; column++)
+        {
+            if (ProjectSphereLatitude(sphere, band.Top[column].Position) is not { } uv
+                || (sphere.Evaluate(uv.U, end.V) - band.Bottom[column].Position).Length > tolerance) return null;
+        }
+        var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: sphere);
+        var patch = BuildFourSidedPatch(face, sameSense, support, [loop], band,
+            point => ProjectSphereLatitude(sphere, point), sphere.Evaluate, vertices, ref nextId, hasPeriodicUSeam: false);
+        return patch is null ? null : patch with { ChartId = SphericalBandChart };
+    }
+
+    private static int SphericalBandLatitudeOffset(BrepBody body, IReadOnlyList<Coedge> uses, SphereSurface sphere)
+    {
+        if (uses.Count != 4) return -1;
+        var axis = sphere.Axis.ToVector();
+        var latitude = new bool[4];
+        for (var i = 0; i < uses.Count; i++)
+        {
+            if (!body.TryGetEdgeCurveGeometry(uses[i].EdgeId, out var geometry) || geometry?.Circle3 is not { } circle)
+                return -1;
+            var normalDot = double.Abs(circle.Normal.ToVector().Dot(axis));
+            if (normalDot >= 1d - 1e-10d)
+            {
+                var delta = circle.Center - sphere.Center;
+                if (delta.Cross(axis).Length > 1e-8d * sphere.Radius
+                    || double.Abs(double.Hypot(delta.Dot(axis), circle.Radius) - sphere.Radius) > 1e-8d * sphere.Radius)
+                    return -1;
+                latitude[i] = true;
+            }
+            else if (normalDot > 1e-10d || (circle.Center - sphere.Center).Length > 1e-8d * sphere.Radius
+                || double.Abs(circle.Radius - sphere.Radius) > 1e-8d * sphere.Radius)
+                return -1;
+        }
+        return latitude[0] == latitude[2] && latitude[1] == latitude[3] && latitude[0] != latitude[1]
+            ? (latitude[0] ? 0 : 1) : -1;
     }
 
     private static SurfacePatch? TryBuildSphericalLune(BrepBody body, FaceId face, bool sameSense, SphereSurface sphere,

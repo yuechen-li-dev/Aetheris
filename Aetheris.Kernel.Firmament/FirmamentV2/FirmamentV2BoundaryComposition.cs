@@ -80,7 +80,7 @@ public static partial class FirmamentV2Parser
     }
 
     internal static bool IsBoundaryComposition(DeclarationSyntax compose) => compose.Type.Name.Text == "Compose"
-        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" or "Raster" or "Dome" }
+        && compose.Body?.Statements.Any(statement => statement is DeclarationSyntax { Type.Name.Text: "Face" or "Raster" or "Dome" or "RoundBox" or "Bore" }
             || statement is FieldSyntax field && FirmamentSyntaxFields.SameField(field.Name.Text, "Region")) == true;
 
     private static FirmamentV2ParseResult BindBoundaryComposition(DeclarationSyntax model, DeclarationSyntax compose,
@@ -146,6 +146,8 @@ public static partial class FirmamentV2Parser
             requestedFinishSpan = finish.Span;
         }
 
+        var roundBoxBore = compose.Body?.Statements.OfType<DeclarationSyntax>()
+            .Any(member => member.Type.Name.Text == "Bore") == true;
         var spheres = new Dictionary<string, BoundarySphere>(StringComparer.Ordinal);
         var boxes = new Dictionary<string, BoundaryBox>(StringComparer.Ordinal);
         var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
@@ -261,9 +263,11 @@ public static partial class FirmamentV2Parser
                         var major = fields.Number("MajorRadius", "mm");
                         var minor = fields.Number("MinorRadius", "mm");
                         if (torusAxis is not null && double.IsFinite(major + minor)
-                            && minor > BoundaryComposePlanner.LinearTolerance && major - minor > BoundaryComposePlanner.LinearTolerance)
+                            && minor > BoundaryComposePlanner.LinearTolerance
+                            && (roundBoxBore ? major : major - minor) > BoundaryComposePlanner.LinearTolerance)
                             torusGuides.Add((key, layoutName.Text, torusAxis, major, minor, guide.Span));
-                        else Error("torus-invalid", "Give the ring torus an axis and radii satisfying majorRadius > minorRadius > 0.", guide.Span);
+                        else Error("torus-invalid", roundBoxBore ? "Give the lip an axis and two positive radii."
+                            : "Give the ring torus an axis and radii satisfying majorRadius > minorRadius > 0.", guide.Span);
                         break;
                     case "Paraboloid":
                         var paraboloidAxis = fields.Reference("Axis");
@@ -349,6 +353,43 @@ public static partial class FirmamentV2Parser
         var axialTrace = composeFields.Reference("Axis");
         composeFields.Complete(members.ToHashSet<StatementSyntax>());
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        if (roundBoxBore || members.Any(member => member.Type.Name.Text == "RoundBox"))
+        {
+            if (members is not [
+                    DeclarationSyntax { Type.Name.Text: "RoundBox", Type.Arguments.Count: 0, Name: { } stockName, Body: not null, Modifiers.Count: 0 } stock,
+                    DeclarationSyntax { Type.Name.Text: "Bore", Type.Arguments: [var boreKind], Name: { } boreName, Body: not null, Modifiers.Count: 0 } bore]
+                || PositionalReference(boreKind) != "Toroidal" || selection is not null || unsafeMode is not null
+                || axialTrace is not null || modifies.Length != 0 || rims.Count != 0)
+            {
+                Error("round-box-bore-declaration", "Compose one named RoundBox followed by one Bore<Toroidal>.", compose.Span);
+                return Failure();
+            }
+
+            var stockFields = new FirmamentSyntaxFields(stock, diagnostics, "mm",
+                compileTime is null ? null : expression => compileTime.NominalExpression(expression));
+            var core = stockFields.Reference("Core");
+            var radius = stockFields.Number("Radius", "mm");
+            stockFields.Complete();
+            var boreFields = new FirmamentSyntaxFields(bore, diagnostics);
+            var top = boreFields.Reference("On");
+            var lip = boreFields.Reference("Lip");
+            var floor = boreFields.Reference("Floor");
+            boreFields.Complete();
+            if (core is null || !boxes.TryGetValue(core, out var box) || !(radius > 0d) || !double.IsFinite(radius)
+                || top != stockName.Text + ".Top" || lip is null || !tori.TryGetValue(lip, out var torus)
+                || floor is null || !planes.TryGetValue(floor, out var plane) || plane.Normal.ToVector() != new Vector3D(0, 0, 1))
+            {
+                Error("round-box-bore-support", "Give RoundBox a Box core and positive radius. Select its Top and give the bore a Torus lip and an upward Plane floor.", bore.Span);
+                return Failure();
+            }
+            var plan = new BoundaryComposePlan(compose.Name!.Text, [])
+            {
+                RoundBoxBore = new(stockName.Text, boreName.Text, box, radius, torus, plane),
+                PathFinishes = [("RoundBox", stockName.Text), ("Bore", boreName.Text)],
+            };
+            return diagnostics.Any(IsFatalDiagnosticCode) ? Failure() : Finish(KernelResult<BoundaryComposePlan>.Success(plan),
+                bore.Span, bore.Span, [stockName.Text, boreName.Text]);
+        }
         if (members.Any(member => member.Type.Name.Text == "Dome"))
         {
             if (members is not [DeclarationSyntax { Type.Name.Text: "Dome", Name: { } domeName, Body: not null,

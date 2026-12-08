@@ -16,6 +16,7 @@ public sealed class Step242CircleTrimTests
     [InlineData(25d, 0.011d)]
     [InlineData(25d, 0.002d)]
     [InlineData(100d, 0.004d)]
+    [InlineData(0.0001d, 1.5707963267948966d)]
     public void ShortArcOnLargeCircle_IsNotTreatedAsFullCircle(double radius, double arcAngle)
     {
         // Gear-tooth sub-arcs: the chord (~0.27 mm) is well above the linear trim tolerance, but the arc angle is

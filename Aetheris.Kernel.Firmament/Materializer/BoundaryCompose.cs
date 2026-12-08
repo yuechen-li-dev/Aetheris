@@ -54,7 +54,11 @@ internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryCo
     public string? RimFinish { get; init; }
     public IReadOnlyList<(string Kind, string Name)>? PathFinishes { get; init; }
     public BoundaryMeridianPlan? Meridian { get; init; }
+    public BoundaryRoundBoxBore? RoundBoxBore { get; init; }
 }
+
+internal sealed record BoundaryRoundBoxBore(string Stock, string Bore, BoundaryBox Core, double Radius,
+    BoundaryTorus Lip, BoundaryPlane Floor);
 
 internal static partial class BoundaryComposePlanner
 {
@@ -226,6 +230,23 @@ internal static class BoundaryComposeMaterializer
 {
     internal static KernelResult<(BrepBody Body, SemanticTopologyCorrespondence Correspondence)> Build(BoundaryComposePlan plan)
     {
+        if (plan.RoundBoxBore is { } roundBox)
+        {
+            var lip = roundBox.Lip;
+            var built = ConvexStockPrimitives.CreateRoundBoxWithToroidalBore(roundBox.Core.Min, roundBox.Core.Max,
+                roundBox.Radius, new TorusSurface(lip.Center, lip.Axis, lip.MajorRadius, lip.MinorRadius,
+                    Direction3D.Create(new(1, 0, 0))), roundBox.Floor.Origin.Z);
+            if (!built.IsSuccess) return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Failure(built.Diagnostics);
+            var roundedBody = built.Value;
+            var mouth = roundedBody.Topology.Faces.Single(face => roundedBody.GetFaceSurface(face.Id).Torus is not null);
+            var top = roundedBody.Topology.Faces.Where(face => roundedBody.GetFaceSurface(face.Id).Plane is { } plane && plane.Normal.Z > 0d)
+                .MaxBy(face => roundedBody.GetFaceSurface(face.Id).Plane!.Value.Origin.Z)!;
+            var correspondence = new SemanticTopologyCorrespondence(plan.Name,
+                [new(roundBox.Stock + ".Top", "Face", SemanticTopologyRole.Unknown, roundBox.Stock, Face: top.Id, ParentStableId: plan.Name),
+                 new(roundBox.Bore, "Face", SemanticTopologyRole.Unknown, roundBox.Bore, Face: mouth.Id, ParentStableId: plan.Name)],
+                ["BoundaryCompose", "RoundedStock", "ToroidalBore"]);
+            return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((roundedBody, correspondence));
+        }
         if (plan.Meridian is { } meridian)
         {
             var revolved = BrepRevolvedShell.Build(meridian.Spans.Select(span => span.Geometry).ToArray(),

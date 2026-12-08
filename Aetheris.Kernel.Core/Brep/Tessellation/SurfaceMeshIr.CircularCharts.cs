@@ -200,6 +200,14 @@ public static partial class SurfaceMeshIrTessellator
         }
         Point3D Evaluate(double u, double v) => torus is { } t ? t.Evaluate(u, v) : cylinder is { } c ? c.Evaluate(u, v)
             : sphere is { } s ? s.Evaluate(u, v) : cone!.Value.Evaluate(u, v);
+        if (torus is { } capped)
+        {
+            var pole = body.Topology.GetLoop(second).VertexLoopVertexId;
+            var rim = first;
+            if (pole is null) { pole = body.Topology.GetLoop(first).VertexLoopVertexId; rim = second; }
+            if (pole is { } vertex)
+                return TryBuildToroidalCap(body, face, sameSense, capped, rim, vertex, plans, policy, vertices, ref nextId);
+        }
         var a = ReadCircularRing(body, first, plans, Project, torus is not null);
         var b = ReadCircularRing(body, second, plans, Project, torus is not null);
         if (a is null || b is null || a.Forward == b.Forward) return null;
@@ -223,6 +231,39 @@ public static partial class SurfaceMeshIrTessellator
             : sphere is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: sphere)
             : new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone);
         return new(face, support, [first, second], cells, sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
+    }
+
+    private static SurfacePatch? TryBuildToroidalCap(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
+        LoopId rimLoop, VertexId poleVertex, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (!body.TryGetVertexPoint(poleVertex, out var pole) || !torus.TryCollapsedLatitude(pole, out var latitude)
+            || ReadCircularRing(body, rimLoop, plans, p => TryProjectPointToTorusUv(torus, p), periodicStation: true) is not { } rim)
+            return null;
+        var span = double.Ieee754Remainder(latitude - rim.Station, double.Tau);
+        if (double.Abs(span) <= Epsilon || rim.Forward != ((span > 0d) == sameSense)) return null;
+        // A meridian that passes through the inner equator before the pole
+        // enters the other branch of a spindle torus.
+        var low = double.Min(rim.Station, rim.Station + span);
+        var high = double.Max(rim.Station, rim.Station + span);
+        var innerEquator = double.Pi + double.Ceiling((low - double.Pi) / double.Tau) * double.Tau;
+        if (innerEquator > low && innerEquator < high) return null;
+        var rows = int.Max(2, ResolveCircleSegments(torus.MinorRadius, double.Abs(span), policy));
+        if (rows > policy.MaxBoundarySamples) return null;
+        var cells = new List<SurfaceMeshCell>();
+        var previous = rim.Samples;
+        for (var row = 1; row < rows; row++)
+        {
+            var current = AddRing(rim.Samples, rim.Station + span * row / rows, torus.Evaluate, vertices, ref nextId);
+            StitchRings(previous, current, rim.Forward, cells);
+            previous = current;
+        }
+        var point = nextId++;
+        vertices.Add(new(point, pole, 0d, latitude));
+        for (var column = 0; column < previous.Length; column++)
+            cells.Add(new TriangleCell(Orient([previous[column].Id, previous[(column + 1) % previous.Length].Id, point], rim.Forward)));
+        return new(face, new(SurfaceMeshSupportKind.Torus, Torus: torus), body.GetLoopIds(face), cells,
+            sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
     }
 
     private static SurfacePatch? TryBuildParaboloidPatch(BrepBody body, FaceId face, bool sameSense, BSplineSurfaceWithKnots surface,

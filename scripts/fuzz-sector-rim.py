@@ -1,4 +1,4 @@
-"""Grade typed Firmament sector specializations using a BREPBench checkout (Python 3.11+)."""
+"""Grade typed Firmament specializations using a BREPBench checkout (Python 3.11+)."""
 
 import argparse
 from collections import Counter
@@ -10,8 +10,10 @@ from tempfile import mkdtemp
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CASE = "chamfer/sector-rim-distance-angle"
-TEMPLATE = ROOT / "fixtures/Regression/Chamfer/BrepBench/sector-rim-distance-angle.firmament"
+CASES = {
+    "sector-rim-distance-angle": ("chamfer", "SectorRimChamfer", "sector-rim"),
+    "blind-bored-block-grown": ("offset", "BlindBoredBlockGrown", "blind-bored-block"),
+}
 RUNNER = ROOT / "tools/BrepBench.TemplateRunner/bin/Release/net10.0/BrepBench.TemplateRunner.dll"
 
 
@@ -19,10 +21,11 @@ def main():
     sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("brepbench", type=Path)
+    parser.add_argument("--case", choices=CASES, default="sector-rim-distance-angle")
     parser.add_argument("--runner", type=Path, default=RUNNER, help="build the Release runner before replaying")
-    parser.add_argument("--seed-prefix", default="aetheris-sector-rim")
+    parser.add_argument("--seed-prefix")
     parser.add_argument("--seeds", type=int, default=8)
-    parser.add_argument("--out", type=Path, default=ROOT / "artifacts/local/sector-rim-fuzz")
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     if args.seeds < 0:
         parser.error("--seeds must be nonnegative")
@@ -33,26 +36,35 @@ def main():
     import step
     import suite
 
-    case = suite.read_case(bench / f"cases/{CASE}.md")
+    category, template_name, local_name = CASES[args.case]
+    template = ROOT / f"fixtures/Regression/{category.title()}/BrepBench/{args.case}.firmament"
+    case = suite.read_case(bench / f"cases/{category}/{args.case}.md")
     family = case["family"]
     rows = [("nominal", "public", family.public)]
     rows.extend(("public probe", name, values) for name, values in family.probes())
     for seed in range(args.seeds):
-        key = f"{args.seed_prefix}-{seed}"
+        key = f"{args.seed_prefix or 'aetheris-' + local_name}-{seed}"
         rows.extend(("local seed", f"{key}/{index}", values) for index, values in family.secret(key))
     public = family.public
-    rows.extend(("invalid", field, dict(public, **{field: value})) for field, value in (
+    invalid = (
         ("radius", 0), ("half_angle", 90), ("distance", public["radius"]),
         ("angle", 100),
-    ))
+    ) if category == "chamfer" else (
+        ("growth", 0), ("depth", public["height"]), ("diameter", public["width"]),
+        ("fillet", public["height"] / 2),
+    )
+    rows.extend(("invalid", field, dict(public, **{field: value})) for field, value in invalid)
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    output = Path(mkdtemp(prefix="run-", dir=args.out)).resolve()
+    artifacts = args.out or ROOT / f"artifacts/local/{local_name}-fuzz"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    output = Path(mkdtemp(prefix="run-", dir=artifacts)).resolve()
     print(f"Replay artifacts in {output}", flush=True)
-    payloads = (dict(radius=p["radius"], halfAngle=p["half_angle"], distance=p["distance"], angle=p["angle"])
-                for _, _, p in rows)
+    payloads = (
+        {("halfAngle" if key == "half_angle" else key): value for key, value in numbers.items()}
+        for _, _, numbers in rows
+    )
     replies = subprocess.run(
-        ["dotnet", str(args.runner.resolve()), str(TEMPLATE), "SectorRimChamfer", str(output)],
+        ["dotnet", str(args.runner.resolve()), str(template), template_name, str(output)],
         input="".join(json.dumps(p) + "\n" for p in payloads), text=True,
         stdout=subprocess.PIPE, timeout=max(120, len(rows)), check=True,
     )

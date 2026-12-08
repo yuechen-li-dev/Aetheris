@@ -129,7 +129,7 @@ public static partial class ConvexStockPrimitives
         return Sweep(faces, eroded.ToArray(), radius);
     }
 
-    private static KernelResult<BrepBody> Sweep(List<StockFace> faces, Point3D[] inner, double radius)
+    private static KernelResult<BrepBody> Sweep(List<StockFace> faces, Point3D[] inner, double radius, ToroidalBore? bore = null)
     {
         var builder = new TopologyBuilder();
         var geometry = new BrepGeometryStore();
@@ -178,7 +178,20 @@ public static partial class ConvexStockPrimitives
             }
             return new(edge, a > b);
         }
-        void Face(IReadOnlyList<Use> uses, SurfaceGeometry surface, Vector3D outward)
+        LoopId Loop(IReadOnlyList<Use> uses)
+        {
+            var loop = builder.AllocateLoopId(); var ids = uses.Select(_ => builder.AllocateCoedgeId()).ToArray();
+            for (var i = 0; i < ids.Length; i++) builder.AddCoedge(new(ids[i], uses[i].Edge, loop, ids[(i + 1) % ids.Length], ids[(i + ids.Length - 1) % ids.Length], uses[i].Reverse));
+            builder.AddLoop(new Loop(loop, ids));
+            return loop;
+        }
+        FaceId SurfaceFace(SurfaceGeometry surface, IReadOnlyList<LoopId> loops, bool aligned = true)
+        {
+            var face = builder.AddFace(loops); resultFaces.Add(face);
+            var id = new SurfaceGeometryId(geometry.Surfaces.Count() + 1); geometry.AddSurface(id, surface); bindings.AddFaceBinding(new(face, id, aligned));
+            return face;
+        }
+        void Face(IReadOnlyList<Use> uses, SurfaceGeometry surface, Vector3D outward, EdgeId? innerRim = null)
         {
             // Orient the shared coedges from material-outward winding, independently
             // of edge allocation order. Curves/surfaces remain exact analytic supports.
@@ -186,16 +199,27 @@ public static partial class ConvexStockPrimitives
             var area = Vector3D.Zero;
             for (var i = 0; i < polygon.Length; i++) area += (polygon[i] - polygon[0]).Cross(polygon[(i + 1) % polygon.Length] - polygon[0]);
             if (area.Dot(outward) < 0) uses = uses.Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray();
-            var loop = builder.AllocateLoopId(); var ids = uses.Select(_ => builder.AllocateCoedgeId()).ToArray();
-            for (var i = 0; i < ids.Length; i++) builder.AddCoedge(new(ids[i], uses[i].Edge, loop, ids[(i + 1) % ids.Length], ids[(i + ids.Length - 1) % ids.Length], uses[i].Reverse));
-            builder.AddLoop(new Loop(loop, ids)); var face = builder.AddFace([loop]); resultFaces.Add(face);
-            var id = new SurfaceGeometryId(geometry.Surfaces.Count() + 1); geometry.AddSurface(id, surface); bindings.AddFaceBinding(new(face, id));
+            var loop = Loop(uses);
+            if (innerRim is not { } rim) { SurfaceFace(surface, [loop]); return; }
+            var hole = Loop([new(rim, true)]);
+            var face = SurfaceFace(surface, [loop, hole]);
+            bindings.AddFaceBoundaryRoleBinding(new(face, loop, FaceBoundaryRole.Outer));
+            bindings.AddFaceBoundaryRoleBinding(new(face, hole, FaceBoundaryRole.Inner));
         }
+        EdgeId Rim(TorusSurface lip, double station, double r)
+        {
+            var circle = new Circle3Curve(new(lip.Center.X, lip.Center.Y, station), lip.Axis, r, lip.XAxis);
+            var id = builder.AddVertex();
+            positions[id] = circle.Evaluate(0d);
+            return Curve(id, id, CurveGeometry.FromCircle(circle), double.Tau);
+        }
+        EdgeId? mouth = bore is { } opening ? Rim(opening.Lip, opening.Lip.Center.Z + opening.Lip.MinorRadius, opening.Lip.MajorRadius) : null;
         for (var f = 0; f < faces.Count; f++)
         {
             var face = faces[f]; var n = Direction3D.Create(face.Normal); var x = Direction3D.Create(inner[face.Vertices[1]] - inner[face.Vertices[0]]);
             Face(face.Vertices.Select((v, i) => Line(v, face.Vertices[(i + 1) % face.Vertices.Length], f)).ToArray(),
-                SurfaceGeometry.FromPlane(new(inner[face.Vertices[0]] + face.Normal * radius, n, x)), face.Normal);
+                SurfaceGeometry.FromPlane(new(inner[face.Vertices[0]] + face.Normal * radius, n, x)), face.Normal,
+                face.Normal.Z > 0.5d ? mouth : null);
         }
         if (radius > 0)
         {
@@ -218,6 +242,37 @@ public static partial class ConvexStockPrimitives
                 var ordered = incident[v].OrderBy(f => double.Atan2(faces[f].Normal.Dot(y), faces[f].Normal.Dot(x))).ToArray();
                 Face(ordered.Select((f, i) => Arc(v, f, ordered[(i + 1) % ordered.Length])).ToArray(),
                     SurfaceGeometry.FromSphere(new(inner[v], axis, radius, Direction3D.Create(x))), normal);
+            }
+        }
+        if (bore is { } cut && mouth is { } outer)
+        {
+            var collar = SurfaceGeometry.FromTorus(cut.Lip);
+            var outerLoop = Loop([new(outer, false)]);
+            if (cut.EndRadius == 0d)
+            {
+                var pole = builder.AddVertex();
+                positions[pole] = new(cut.Lip.Center.X, cut.Lip.Center.Y, cut.EndStation);
+                var collapsed = builder.AllocateLoopId();
+                builder.AddLoop(Topology.Loop.VertexLoop(collapsed, pole));
+                var face = SurfaceFace(collar, [outerLoop, collapsed]);
+                bindings.AddFaceBoundaryRoleBinding(new(face, outerLoop, FaceBoundaryRole.Outer));
+                bindings.AddFaceBoundaryRoleBinding(new(face, collapsed, FaceBoundaryRole.Inner));
+                bindings.AddVertexLoopParameterBinding(new(collapsed, face, bindings.GetFaceBinding(face).SurfaceGeometryId, pole, new SurfaceParameterPoint(0d,
+                    double.Atan2(cut.EndStation - cut.Lip.Center.Z, -cut.Lip.MajorRadius))));
+            }
+            else
+            {
+                var innerRim = Rim(cut.Lip, cut.EndStation, cut.EndRadius);
+                SurfaceFace(collar, [outerLoop, Loop([new(innerRim, true)])]);
+                if (cut.EndStation > cut.Floor)
+                {
+                    var floorRim = Rim(cut.Lip, cut.Floor, cut.EndRadius);
+                    var wall = SurfaceGeometry.FromCylinder(new CylinderSurface(cut.Lip.Center, cut.Lip.Axis, cut.EndRadius, cut.Lip.XAxis));
+                    SurfaceFace(wall, [Loop([new(innerRim, false)]), Loop([new(floorRim, true)])], aligned: false);
+                    innerRim = floorRim;
+                }
+                SurfaceFace(SurfaceGeometry.FromPlane(new(new(cut.Lip.Center.X, cut.Lip.Center.Y, cut.Floor), cut.Lip.Axis, cut.Lip.XAxis)),
+                    [Loop([new(innerRim, false)])]);
             }
         }
         builder.AddBody([builder.AddShell(resultFaces)]);

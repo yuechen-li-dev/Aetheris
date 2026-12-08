@@ -1,0 +1,30 @@
+Concept BlindBoreFits(length: Length, width: Length, height: Length,
+                     fillet: Length, diameter: Length, depth: Length, growth: Length) {
+    positiveBore: diameter > 0mm && depth > 0mm
+    stock: fillet >= 0mm && height > 2 * fillet
+    clearOfRounds: length - 2 * fillet > diameter && width - 2 * fillet > diameter
+    remainsBlind: height > depth
+    positiveLip: growth > 0mm
+}
+
+Template<length: Length, width: Length, height: Length, fillet: Length,
+         diameter: Length, depth: Length, growth: Length>
+Model BlindBoredBlockGrown {
+    units: mm
+    Require fit => BlindBoreFits(length, width, height, fillet, diameter, depth, growth)
+
+    Concept Struct Layout {
+        Box Core {
+            min: [-length / 2 + fillet, -width / 2 + fillet, fillet]
+            max: [length / 2 - fillet, width / 2 - fillet, height - fillet]
+        }
+        Axis MouthAxis { origin: [0mm, 0mm, height]; direction: [0, 0, 1] }
+        Torus Lip { axis: MouthAxis; majorRadius: diameter / 2; minorRadius: growth }
+        Plane Floor { origin: [0mm, 0mm, height - depth + growth]; normal: [0, 0, 1] }
+    }
+
+    Compose Body {
+        RoundBox Stock { core: Layout.Core; radius: fillet + growth }
+        Bore<Toroidal> Mouth { on: Stock.Top; lip: Layout.Lip; floor: Layout.Floor }
+    }
+}

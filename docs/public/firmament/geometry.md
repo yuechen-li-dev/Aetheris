@@ -402,6 +402,24 @@ The overlapping halves, torus through a slab, inscribed cylinder, grazing
 union, and nearly intersecting cylinder examples export as STEP solids and
 support native STL. Mesh faces reuse the same samples along shared trims.
 
+### Compose a round box with a toroidal bore
+
+`RoundBox` and `Bore<Toroidal>` in one `Compose` describe a rounded
+exterior with a blind recess. The
+[blind bored block template](../../../fixtures/Regression/Offset/BrepBench/blind-bored-block-grown.firmament)
+builds the final boundary directly from its guides.
+
+- `RoundBox` takes a Concept Box as its `core` and the rounding `radius`.
+  The radius extends the box on each side, with planes over the core faces,
+  cylindrical edges and spherical corners.
+- `Bore<Toroidal>` selects `Stock.Top` through `on`. The `lip` is an
+  upward Torus whose upper ring sits on that top flat. The `floor` is an
+  upward Plane strictly below the lip and above the bottom of the stock.
+- The mouth follows the inner upper branch of the torus until the floor,
+  a toroidal pole, or the vertical tangent. A surviving vertical wall is
+  cylindrical. A pole terminates the face at a vertex.
+- The complete mouth circle must lie strictly inside the top flat.
+
 ### Compose with a paraboloid
 
 A `Paraboloid` in a `Concept Struct` uses the `axis` origin as its vertex and

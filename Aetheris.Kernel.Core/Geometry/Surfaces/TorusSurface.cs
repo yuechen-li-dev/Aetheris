@@ -52,6 +52,20 @@ public readonly record struct TorusSurface
 
     public Direction3D YAxis => _yAxis;
 
+    internal bool TryCollapsedLatitude(Point3D point, out double latitude)
+    {
+        latitude = 0d;
+        if (MajorRadius > MinorRadius) return false;
+        var delta = point - Center;
+        var axis = Axis.ToVector();
+        var height = delta.Dot(axis);
+        var tolerance = 1e-8d * double.Max(1d, MinorRadius);
+        if ((delta - axis * height).Length > tolerance
+            || double.Abs(double.Hypot(MajorRadius, height) - MinorRadius) > tolerance) return false;
+        latitude = double.Atan2(height, -MajorRadius);
+        return true;
+    }
+
     public Point3D Evaluate(double u, double v)
     {
         var cosU = double.Cos(u);

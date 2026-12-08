@@ -422,7 +422,8 @@ public static class Step242Importer
                         && double.Min(
                             (vertexResult.Value.Point - (sphere.Center + sphere.Axis.ToVector() * sphere.Radius)).Length,
                             (vertexResult.Value.Point - (sphere.Center - sphere.Axis.ToVector() * sphere.Radius)).Length) <= PointOnSurfaceEps;
-                    if (!isSphericalFace && !isRecoveredSpherePole && !isConeApex)
+                    var isToroidalPole = support.Torus is { } torus && torus.TryCollapsedLatitude(vertexResult.Value.Point, out _);
+                    if (!isSphericalFace && !isRecoveredSpherePole && !isConeApex && !isToroidalPole)
                         return Failure("VERTEX_LOOP is only admitted at a supported collapsed surface boundary.", "Importer.Topology.VertexLoopUnsupportedSupport");
 
                     var vertexLoopId = builder.AllocateLoopId();
@@ -2211,7 +2212,9 @@ public static class Step242Importer
         var startRadius = (startPoint - circle.Center).Length;
         var endRadius = (endPoint - circle.Center).Length;
         var scale = double.Max(1d, double.Max(circle.Radius, double.Max(startRadius, endRadius)));
-        return double.Max(baseTolerance, scale * scaleFactor);
+        // A linear floor must not declare all the distinct vertices of a
+        // small round coincident. Leave ordinary-size recovery unchanged.
+        return double.Min(double.Max(baseTolerance, scale * scaleFactor), circle.Radius * 0.01d);
     }
 
     private static KernelResult<ParameterInterval> CanonicalizeCircleTrimInterval(double startAngle, double endAngle, double tolerance, bool edgeSameSense)

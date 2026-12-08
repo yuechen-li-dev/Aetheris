@@ -956,7 +956,21 @@ public static partial class SurfaceMeshIrTessellator
                 return new SurfacePatch(faceId, new SurfaceMeshSupport(SurfaceMeshSupportKind.Plane, Plane: plane), loops, fallbackCompact, sameSense,
                     TrimLoopData: annotatedLoops, PlanarPlannerPath: fallbackPath + ".M7Fallback", PlanarFeaturePlan: failedFeaturePlan);
             }
-            if (!PlanarDomainPlanner.TryDecompose(domain, plane, domainVertices, sameSense, out var rawCells, out var plannerPath)) return null;
+            if (!PlanarDomainPlanner.TryDecompose(domain, plane, domainVertices, sameSense, out var rawCells, out var plannerPath))
+            {
+                // Circular disks remain convex at scales below the general
+                // planar triangulator's linear and area admission tolerances.
+                if (body.GetCoedgeIds(outer.LoopId) is not [var circularUse]
+                    || !body.TryGetEdgeCurveGeometry(body.Topology.GetCoedge(circularUse).EdgeId, out var geometry)
+                    || geometry?.Circle3 is not { } circle || outer.SignedArea == 0d
+                    || !plans[body.Topology.GetCoedge(circularUse).EdgeId].IsClosed) return null;
+                var center = nextVertexId++;
+                vertices.Add(new(center, circle.Center));
+                var fan = Enumerable.Range(0, outer.VertexIds.Count).Select(i =>
+                    new TriangleCell(Orient([center, outer.VertexIds[i], outer.VertexIds[(i + 1) % outer.VertexIds.Count]], sameSense))).ToArray();
+                return new SurfacePatch(faceId, new(SurfaceMeshSupportKind.Plane, Plane: plane), loops, fan,
+                    sameSense, TrimLoopData: annotatedLoops, PlanarPlannerPath: "PlanarDomain.CircularDisk");
+            }
             var conformingCells = PreserveBoundaryVerticesInParameterSpace(rawCells, annotatedLoops);
             var compactCells = PlanarDomainPlanner.MergeConformingCells(conformingCells, domain.BoundaryVertices, sameSense);
             return new SurfacePatch(faceId, new SurfaceMeshSupport(SurfaceMeshSupportKind.Plane, Plane: plane), loops, compactCells, sameSense,
@@ -2002,9 +2016,9 @@ public static partial class SurfaceMeshIrTessellator
         var axial = offset.Dot(axis);
         var planar = offset - (axis * axial);
         var planarLength = planar.Length;
-        if (planarLength <= Epsilon)
+        if (!(planarLength > 0d))
         {
-            return null;
+            return torus.TryCollapsedLatitude(point, out var pole) ? (0d, NormalizeAngle(pole)) : null;
         }
         var u = NormalizeAngle(double.Atan2(planar.Dot(torus.YAxis.ToVector()), planar.Dot(torus.XAxis.ToVector())));
         var v = NormalizeAngle(double.Atan2(axial, planarLength - torus.MajorRadius));

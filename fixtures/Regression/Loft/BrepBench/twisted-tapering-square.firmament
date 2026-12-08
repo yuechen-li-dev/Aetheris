@@ -1,0 +1,12 @@
+Model TwistedTaperingSquare {
+  units: mm
+  Profile Foot = Square2 { center: [0mm, 0mm]; size: 30mm }
+  Profile Head = Square2 { center: [0mm, 0mm]; size: 10mm }
+  Loft Body {
+    rearProfile: Foot
+    frontProfile: Head
+    from: 0mm
+    to: 40mm
+    twist: AlongSpan(180deg)
+  }
+}

@@ -21,10 +21,16 @@ public static class LoftAuthoringParser
     public static bool TryGetAuthoringFields(string source, int offset, out IReadOnlyList<FirmamentAuthoringField> fields)
     {
         fields = [];
-        foreach (var declaration in FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements).Where(d => d.Type.Name.Text == "Loft"))
+        foreach (var declaration in FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
+            .Where(d => d.Type.Name.Text == "Loft" || SectionBoundaryAuthoring.IsSectionBoundary(d)))
         {
             var span = declaration.Body?.Span ?? declaration.Span;
             if (offset <= span.Start || offset > span.Start + span.Length) continue;
+            if (SectionBoundaryAuthoring.IsSectionBoundary(declaration))
+            {
+                fields = SectionBoundaryAuthoring.AuthoringFields(declaration);
+                return true;
+            }
             var available = declaration.Type.Arguments.Count > 0 ? HollowFields : SolidFields;
             var guided = declaration.Body?.Statements.OfType<FieldSyntax>()
                 .Any(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Guide")) == true;

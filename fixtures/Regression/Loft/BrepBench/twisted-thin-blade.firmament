@@ -1,0 +1,9 @@
+Model TwistedThinBlade {
+  units: mm
+  Panel<Twisted> Blade {
+    width: 40mm
+    thickness: 0.4mm
+    height: 60mm
+    twist: AlongSpan(360deg)
+  }
+}

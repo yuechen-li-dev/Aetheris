@@ -45,7 +45,7 @@ public static class SectionChainAuthoringParser
         // Surfacing owns its Station-shaped construction chains. Do not steal
         // their containing document; ordinary Section/Loft productions still
         // claim mixed documents so unsupported material cannot disappear.
-        return declarations.Any(d => d.Type.Name.Text == "Loft" || d.Type.Name.Text == "SectionChain"
+        return declarations.Any(d => d.Type.Name.Text == "Loft" && !SectionBoundaryAuthoring.IsSectionBoundary(d) || d.Type.Name.Text == "SectionChain"
             && (!sculpting || d.Body?.Statements.OfType<DeclarationSyntax>().Any(s => s.Type.Name.Text == "Station") != true));
     }
 

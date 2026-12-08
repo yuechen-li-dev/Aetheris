@@ -1,0 +1,12 @@
+Model LargeSquareToRound {
+  units: mm
+  Profile Foot = Square2 { center: [0mm, 0mm]; size: 120mm }
+  Circle2 Rim { center: [0mm, 0mm]; radius: 45mm }
+  Profile Head { Loop Outer { Rim |> TraceLoop } }
+  Loft<Convex> Body {
+    rearProfile: Foot
+    frontProfile: Head
+    from: 0mm
+    to: 90mm
+  }
+}

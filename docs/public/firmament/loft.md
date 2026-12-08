@@ -82,6 +82,43 @@ The guide determines the frames and correspondence. It rejects explicit
 frames, twist, and seam gaps. The sections must clear the guide axis, and
 the thickness must leave room for the bore.
 
-Arbitrary profile topology, open loft sheets, user-authored rails,
-multi-section global fairing, exact normal ellipse offset, and arbitrary
-twist laws remain unsupported.
+## Rotation along the span
+
+`twist: AlongSpan(180deg)` rotates every section by a linearly changing
+angle. Use centered rectangular XY profiles and give their elevations with
+`from` and `to`. The widths and depths interpolate linearly between the
+profiles. Positive angles rotate from +X toward +Y. The
+[tapering square](../../../fixtures/Regression/Loft/BrepBench/twisted-tapering-square.firmament)
+turns by 180° while shrinking from 30 mm to 10 mm.
+
+Use [`Panel<Twisted>`](../../../fixtures/Regression/Loft/BrepBench/twisted-thin-blade.firmament)
+for a constant-width, constant-thickness rectangular strip. Its `width` and
+`thickness` are measured in each horizontal section and it extends from Z = 0
+to `height`. Both forms accept signed turns up to 360°. They export the
+rotating corner rails as bounded non-rational polynomial fits and join them
+with straight generators. They take no explicit frames or correspondence.
+
+## Four spatial guides
+
+Use [`Loft<Guided>`](../../../fixtures/Regression/Loft/BrepBench/slab-pinched-on-four-guides.firmament)
+when four named `Curve3` rails determine the sections. List them in
+counterclockwise SW, SE, NE, NW order in `rails`. The curves must be exact
+lines or cubic Béziers on `[0, 1]` with a shared increasing Z law. At each
+parameter the four corners must form an axis-aligned rectangle. The walls
+join corresponding rail parameters directly and the ends are planar caps.
+Use `frontPoint` to allow all four rails to converge at their terminal point,
+as on the [square spire](../../../fixtures/Regression/Loft/BrepBench/square-spire-on-four-guides.firmament).
+The section must retain positive width and depth up to that point.
+
+## Convex transition
+
+[`Loft<Convex>`](../../../fixtures/Regression/Loft/BrepBench/square-to-round.firmament)
+makes the convex hull of a centered rectangular rear profile and a centered
+circular front profile in parallel XY planes. Use `from` and `to` for the
+increasing elevations. Four planar triangles connect the rectangle's sides
+to the circle. Four ruled oblique conical patches connect its corners to
+the four circular arcs. The disk rim uses exact circles. The curved
+supports are exported as bounded non-rational polynomial fits.
+
+Arbitrary profile topology, open loft sheets, multi-section global fairing,
+and exact normal ellipse offset remain unsupported.

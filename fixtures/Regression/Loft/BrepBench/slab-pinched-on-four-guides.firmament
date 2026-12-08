@@ -1,0 +1,15 @@
+Function Corner(t: Float, sx: Float, sy: Float) -> Point3 =
+    Point3(sx * (12mm + Pinch(t)), sy * (3.2mm - Pinch(t)), Height(t));
+Function Pinch(t: Float) -> Length = (18 * t - 27 * t * t) * 1mm;
+Function Height(t: Float) -> Length = (24 * t + 9 * t * t - 9 * t * t * t) * 1mm;
+
+Model PinchedSlab {
+  units: mm
+  Concept Struct Guides {
+    Curve3 SW { parameter: t; domain: [0, 1]; from: Corner(t, -1, -1) }
+    Curve3 SE { parameter: t; domain: [0, 1]; from: Corner(t, 1, -1) }
+    Curve3 NE { parameter: t; domain: [0, 1]; from: Corner(t, 1, 1) }
+    Curve3 NW { parameter: t; domain: [0, 1]; from: Corner(t, -1, 1) }
+  }
+  Loft<Guided> Body { rails: [Guides.SW, Guides.SE, Guides.NE, Guides.NW] }
+}

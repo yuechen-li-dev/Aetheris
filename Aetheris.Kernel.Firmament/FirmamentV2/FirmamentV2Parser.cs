@@ -449,6 +449,10 @@ public static partial class FirmamentV2Parser
         var diagnostics = new List<string> { "firmament-v2-parser-invoked" };
         var source = MaskCommentTrivia(sourceText);
         var authoredSyntax = FirmamentSyntaxParser.Parse(source);
+        var sectionBoundary = MechanicalDeclarations(authoredSyntax.Document.Statements)
+            .FirstOrDefault(SectionBoundaryAuthoring.IsSectionBoundary);
+        if (sectionBoundary is not null)
+            return SectionBoundaryAuthoring.Bind(source, authoredSyntax, sectionBoundary, diagnostics);
         if (MechanicalDeclarations(authoredSyntax.Document.Statements).Any(d => d.Type.Name.Text is "SectionChain" or "Loft"
             && !d.Modifiers.Any(m => m.Name.Text == "Template")))
         {

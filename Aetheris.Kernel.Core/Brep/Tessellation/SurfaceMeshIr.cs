@@ -518,7 +518,9 @@ public static partial class SurfaceMeshIrTessellator
                     var paraboloid = TryBuildParaboloidPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildRuledSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
-                        surface.BSplineSurfaceWithKnots!, byEdge);
+                        surface.BSplineSurfaceWithKnots!, byEdge, vertices, ref nextVertexId);
+                    paraboloid ??= TryBuildCollapsedRuledSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.BSplineSurfaceWithKnots!, byEdge, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildBilinearPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.BSplineSurfaceWithKnots!, byEdge, policy, vertices, ref nextVertexId);
                     paraboloid ??= TryBuildRectangularSplinePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
@@ -750,6 +752,20 @@ public static partial class SurfaceMeshIrTessellator
                 if (segments > 0)
                     Register(rectangle.Select(boundary => (boundary.Edge, segments)).ToArray());
                 continue;
+            }
+            if (surface.BSplineSurfaceWithKnots is { } rotating && HorizontalRulingsTurn(rotating)
+                && body.GetLoopIds(face.Id) is [var loop] && body.GetCoedgeIds(loop).Count == 4)
+            {
+                var boundary = body.GetCoedgeIds(loop).Select(id => body.Topology.GetCoedge(id).EdgeId).ToArray();
+                var curves = boundary.Select(id => body.TryGetEdgeCurveGeometry(id, out var curve) ? curve?.Kind : null).ToArray();
+                if (curves[0] == curves[2] && curves[1] == curves[3]
+                    && curves.Count(kind => kind == CurveGeometryKind.Line3) == 2
+                    && curves.Count(kind => kind == CurveGeometryKind.BSpline3) == 2)
+                {
+                    var sections = int.Clamp((int)double.Ceiling(double.Pi / policy.TargetNormalErrorRadians), 24, 96);
+                    Register(boundary.Select((edge, i) => (edge, curves[i] == CurveGeometryKind.Line3 ? sections : 1)).ToArray());
+                    continue;
+                }
             }
             if (surface.Kind is not (SurfaceGeometryKind.Cone or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus)) continue;
             var loops = body.GetLoopIds(face.Id);

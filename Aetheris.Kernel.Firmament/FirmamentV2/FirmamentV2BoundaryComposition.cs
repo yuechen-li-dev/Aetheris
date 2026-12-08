@@ -550,6 +550,12 @@ public static partial class FirmamentV2Parser
             if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
                 && BindAxialStack(compose.Name!.Text, selection, cylinders, cones, frustums, spheres, planes) is { } stack)
                 return Finish(stack, selection.Span, selection.Span);
+            var clip = selection as AliasSyntax;
+            if (unsafeMode is null && (clip?.Value ?? selection) is CallSyntax halfRegion
+                && TryHalfRegion(halfRegion, out var stockName, out var flatPlane, out var above)
+                && frustums.TryGetValue(stockName, out var frustum) && planes.TryGetValue(flatPlane, out var frustumClipPlane))
+                return Finish(BoundaryComposePlanner.PlanFrustumSideFlat(compose.Name!.Text, stockName, frustum,
+                    flatPlane, frustumClipPlane, above, clip?.Name.Text ?? "Flat"), selection.Span, selection.Span);
             if (unsafeMode is null && selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "AnyOf" }, Arguments.Count: 3 } corner)
             {
                 var names = corner.Arguments.Select(PositionalReference).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();

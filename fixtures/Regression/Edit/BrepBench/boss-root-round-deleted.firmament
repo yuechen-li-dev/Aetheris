@@ -1,0 +1,13 @@
+Model BossRootRoundDeleted {
+  units: mm
+  Profile Plate = Circle2 { center: [0mm, 0mm]; radius: 8mm }
+  Profile Stem = Circle2 { center: [0mm, 0mm]; radius: 3mm }
+  Compose Body {
+    Base Stock { profile: Plate; from: -4mm; to: 0mm }
+    Boss Post { on: Top; profile: Stem; height: 8mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Root { where: Stock meets Post; radius: 1mm }
+  }
+  Remove<Round> RestoreSeat { target: Body.Root }
+}

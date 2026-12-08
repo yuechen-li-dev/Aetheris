@@ -1,0 +1,14 @@
+Record BoreSpec { floorDraft: Angle }
+Template<spec: BoreSpec> Model PlateWithBore {
+  units: mm
+  Profile Stock = Rect2 { center: [0mm, 0mm]; size: [20mm, 20mm] }
+  Profile Bore = Circle2 { center: [0mm, 0mm]; radius: 4mm }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 10mm }
+    Remove Wall { profile: Bore; from: 5mm; to: 10mm }
+    Remove Floor { profile: Bore; from: 4mm; to: 5mm; draft: spec.floorDraft }
+  }
+}
+Static original: BoreSpec { floorDraft: 45deg }
+Static edited = original with { floorDraft: 0deg }
+Model BlindBoreFloorBevelDeleted = PlateWithBore<spec: edited>

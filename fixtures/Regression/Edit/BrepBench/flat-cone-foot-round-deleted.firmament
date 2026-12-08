@@ -1,0 +1,17 @@
+Model FlatConeFootRoundDeleted {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Origin { position: [0mm, 0mm] }
+    Point2 Rim { position: [6.5mm, 0mm] }
+    Point2 Apex { position: [0mm, 3.5mm] }
+    Line2 Base { from: Origin; to: Rim }
+    Line2 Wall { from: Rim; to: Apex }
+    Line2 AxisClosure { from: Apex; to: Origin }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Base |> Round(0.15mm) as JunctionRound |> Wall |> AxisClosure |> Close }
+  }
+  Revolve Body { profile: Meridian; about: Spin; angle: full }
+  Remove<Round> RestoreJunction { target: Body.JunctionRound }
+}

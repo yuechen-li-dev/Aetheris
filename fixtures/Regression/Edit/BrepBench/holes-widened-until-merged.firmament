@@ -1,0 +1,19 @@
+Record BoreSpec { radius: Length }
+Template<spec: BoreSpec> Model PlateWithBores {
+  units: mm
+  Profile Stock = Rect2 { center: [20mm, 15mm]; size: [40mm, 30mm] }
+  Concept Struct Layout on XY {
+    Circle2 LeftBore { center: [15mm, 15mm]; radius: spec.radius }
+    Circle2 RightBore { center: [25mm, 15mm]; radius: spec.radius }
+  }
+  Profile Left using Layout { Loop Outer { LeftBore |> TraceLoop } }
+  Profile Right using Layout { Loop Outer { RightBore |> TraceLoop } }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 8mm }
+    Remove LeftCut { profile: Left; from: 0mm; to: 8mm }
+    Remove RightCut { profile: Right; from: 0mm; to: 8mm }
+  }
+}
+Static original: BoreSpec { radius: 3mm }
+Static edited = original with { radius: 6mm }
+Model HolesWidenedUntilMerged = PlateWithBores<spec: edited>

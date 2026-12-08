@@ -1,0 +1,14 @@
+Model BallFlat {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 5mm }
+    Plane Stop { origin: [0mm, 0mm, 3mm]; normal: [0, 0, 1] }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Wall { trace: Layout.Ball; from: -5mm; to: 3mm }
+    Face Flat { trace: Layout.Stop; from: 4mm; to: 0mm }
+  }
+  Remove<Cut> RestoreBall { target: Body.Flat }
+}

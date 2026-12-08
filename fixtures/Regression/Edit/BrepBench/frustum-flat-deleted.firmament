@@ -1,0 +1,10 @@
+Model FrustumFlat {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Frustum Taper { axis: Z; from: 0mm; to: 20mm; bottomRadius: 6mm; topRadius: 3mm }
+    Plane Stop { origin: [0mm, -4mm, 0mm]; normal: [0, 1, 0] }
+  }
+  Compose Body { region: Above(Layout.Taper, Layout.Stop) as Flat }
+  Remove<Cut> RestoreTaper { target: Body.Flat }
+}

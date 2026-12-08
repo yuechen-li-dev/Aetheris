@@ -424,6 +424,13 @@ Both forms materialize one axial shell. Stack operands with overlapping station
 intervals or gaps reject. The ordered child-span form shown in the fastener
 example requires matching radii and supports its own terminal cylinder finish.
 
+To mill a side flat on a Concept frustum, select a half-space with
+`Compose Body { region: Above(Layout.Taper, Layout.Stop) as Flat }`.
+`Below` keeps the opposite side. The plane must be parallel to the frustum
+axis and cut only the larger end rim. The wall and flat meet along an exact
+hyperbola. Use `Remove<Cut>` on `Body.Flat` to restore the frustum.
+[Side flat fixture](../../../../fixtures/Regression/Edit/BrepBench/frustum-flat-deleted.firmament)
+
 ## Holes
 
 On an Extrude or Compose in an oriented Profile frame, a simple `Hole<Shaft>`

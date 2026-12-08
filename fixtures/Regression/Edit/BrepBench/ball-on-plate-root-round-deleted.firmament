@@ -1,0 +1,22 @@
+Model BallOnPlateRootRoundDeleted {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 BaseCenter { position: [0mm, -2mm] }
+    Point2 Foot { position: [8mm, -2mm] }
+    Point2 Rim { position: [8mm, 0mm] }
+    Point2 Join { position: [Sqrt(8) * 1mm, 0mm] }
+    Point2 Center { position: [0mm, 1mm] }
+    Point2 Pole { position: [0mm, 4mm] }
+    Line2 Base { from: BaseCenter; to: Foot }
+    Line2 Wall { from: Foot; to: Rim }
+    Line2 Seat { from: Rim; to: Join }
+    Arc2 Ball { center: Center; from: Join; to: Pole }
+    Line2 AxisClosure { from: Pole; to: BaseCenter }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Base |> Wall |> Seat |> Round(1mm) as JunctionRound |> Ball |> AxisClosure |> Close }
+  }
+  Revolve Body { profile: Meridian; about: Spin; angle: full }
+  Remove<Round> RestoreJunction { target: Body.JunctionRound }
+}

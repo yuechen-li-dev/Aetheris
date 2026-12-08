@@ -85,7 +85,7 @@ public static class ResolvedProfileRevolveEmitter
 
         if (isFull && TryEmitSphere(revolve, plan, localAxisOrigin, localDx, localDy, out var sphere)) return sphere;
         if (isFull && TryEmitAxisClosedStack(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var stack)) return stack;
-        if (isFull && TryEmitAxisClosedMeridian(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var curved)) return curved;
+        if (isFull && TryEmitAxisClosedMeridian(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var axisClosed)) return axisClosed;
         return EmitGeneral(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, sweepMagnitude);
 
         double Radius((double X, double Y) point) => localDx * (point.Y - localAxisOrigin.Y) - localDy * (point.X - localAxisOrigin.X);
@@ -97,7 +97,8 @@ public static class ResolvedProfileRevolveEmitter
     {
         result = default!;
         var sections = revolve.Profile.Loops[0].Segments.ToArray();
-        if (!sections.Any(segment => segment.Geometry is LineArcCircularArc2D)
+        var hasArcs = sections.Any(segment => segment.Geometry is LineArcCircularArc2D);
+        if ((!hasArcs && sections.Length != 3)
             || sections.Any(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D))
             || sections.Count(segment => segment.Geometry is LineArcLineSegment2D line
                 && Math.Abs(Local(line.Start).X) <= Tol && Math.Abs(Local(line.End).X) <= Tol) != 1) return false;
@@ -108,6 +109,9 @@ public static class ResolvedProfileRevolveEmitter
             LineArcCircularArc2D arc => ProjectArc(arc),
             _ => throw new InvalidOperationException("Expected a line or circular arc in the meridian."),
         }).ToArray();
+        // A pointed cone has one radial cap, one sloping wall, and one axis closure.
+        if (!hasArcs && meridian.OfType<PlanarLine>().Count(line => Math.Abs(line.Start.Y - line.End.Y) <= Tol) != 1)
+            return false;
         var reversed = LineArcInset.SignedArea(meridian) < 0;
         var emitted = BrepRevolvedShell.Build(meridian,
             new(plan.AxisOrigin, plan.AxisDirection, plan.RadialDirection), allowBoundedRimLimits: true);

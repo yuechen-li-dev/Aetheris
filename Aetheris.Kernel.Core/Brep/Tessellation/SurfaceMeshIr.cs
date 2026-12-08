@@ -502,7 +502,7 @@ public static partial class SurfaceMeshIrTessellator
                         }
                         patches.Add(cornerPatch); break;
                     }
-                    if (!TryBuildSphereCharts(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Sphere!.Value, vertices, ref nextVertexId, out var spherePatches)) { failure = $"SurfaceMeshIR does not support chart/trim topology on spherical face {face.Id.Value}."; return false; }
+                    if (!TryBuildSphereCharts(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Sphere!.Value, policy, vertices, ref nextVertexId, out var spherePatches)) { failure = $"SurfaceMeshIR does not support chart/trim topology on spherical face {face.Id.Value}."; return false; }
                     patches.AddRange(spherePatches);
                     break;
                 case SurfaceGeometryKind.Torus:
@@ -1770,6 +1770,7 @@ public static partial class SurfaceMeshIrTessellator
         FaceId faceId,
         bool sameSense,
         SphereSurface sphere,
+        SurfaceMeshPolicy policy,
         List<SurfaceMeshVertex> vertices,
         ref int nextVertexId,
         out IReadOnlyList<SurfacePatch> patches)
@@ -1782,9 +1783,11 @@ public static partial class SurfaceMeshIrTessellator
             return false;
         }
 
-        const int subdivisions = 6;
+        // The normalized cube grid turns by at most 2 / subdivisions radians
+        // along a grid edge. All six charts use the same resolution.
+        var maxSubdivisions = int.Max(6, (int)(policy.MaxBoundarySamples / double.Pi));
+        var subdivisions = int.Clamp(ResolveCircleSegments(sphere.Radius, 2d, policy), 6, maxSubdivisions);
         var seamVertices = new Dictionary<(int X, int Y, int Z), int>();
-        var byId = vertices.ToDictionary(vertex => vertex.Id);
         var chartDefinitions = new[]
         {
             new CubeChart("+X", (1, 0, 0), (0, 1, 0), (0, 0, 1)),
@@ -1817,7 +1820,6 @@ public static partial class SurfaceMeshIrTessellator
                         id = nextVertexId++;
                         var vertex = new SurfaceMeshVertex(id, position, column / (double)subdivisions, row / (double)subdivisions);
                         vertices.Add(vertex);
-                        byId.Add(id, vertex);
                         seamVertices.Add(key, id);
                     }
                     grid[row, column] = id;

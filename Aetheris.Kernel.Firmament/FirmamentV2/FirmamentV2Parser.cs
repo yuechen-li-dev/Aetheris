@@ -395,7 +395,11 @@ public static partial class FirmamentV2Parser
     {
         var before = Parse(request.Predecessor, directory, catalog, null, resources);
         var route = request.IsReplacement ? "UnifiedNativeReplacement" : "UnifiedNativeRemoval";
-        if (!before.IsSuccess || request.Successor is not { } successor)
+        if (!before.IsSuccess)
+            return before with { ParserRoute = route };
+        if (request.BoundaryTrace)
+            return RestoreBoundaryTrace(request, before) with { ParserRoute = route };
+        if (request.Successor is not { } successor)
             return before with { ParserRoute = route };
         var after = Parse(successor, directory, catalog, null, resources);
         if (!after.IsSuccess) return after with { ParserRoute = route };
@@ -403,6 +407,28 @@ public static partial class FirmamentV2Parser
             return NativeRemovalFailure([$"firmament-native-{(request.IsReplacement ? "replacement" : "removal")}-rejected: " + reason])
                 with { ParserRoute = route };
         return after with { ParserRoute = route };
+    }
+
+    private static FirmamentV2ParseResult RestoreBoundaryTrace(NativeRemovalAuthoring.Request request, FirmamentV2ParseResult before)
+    {
+        if (before is not { Document: { } document, BoundBoundaryComposition: { } boundary } || boundary.Name != request.Body)
+            return NativeRemovalFailure(["firmament-native-removal-rejected: The trace must belong to the selected boundary Compose."]);
+        if (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0)
+            return NativeRemovalFailure(["firmament-native-removal-rejected: PMI rebinding across a native feature edit is not qualified."]);
+
+        var restored = BoundaryComposePlanner.RestoreSuppressedTrace(boundary, request.Kind, request.Target);
+        if (!restored.IsSuccess)
+            return NativeRemovalFailure(restored.Diagnostics.Select(d => "firmament-native-removal-rejected: " + d.Message).ToArray());
+        var plan = restored.Value;
+        var names = (plan.Meridian?.Spans.Select(span => span.Name).OfType<string>() ?? plan.Faces.Select(face => face.Name)).ToArray();
+        return before with
+        {
+            BoundBoundaryComposition = plan,
+            Document = document with
+            {
+                Composes = document.Composes?.Select(c => c.Name == request.Body ? c with { Operations = names } : c).ToArray(),
+            },
+        };
     }
 
     private static FirmamentV2ParseResult NativeRemovalFailure(IReadOnlyList<string> diagnostics) =>

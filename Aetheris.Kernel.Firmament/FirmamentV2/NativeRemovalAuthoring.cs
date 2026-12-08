@@ -8,7 +8,8 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 internal static partial class NativeRemovalAuthoring
 {
     internal sealed record Request(string Kind, string Name, string Body, IReadOnlyList<string> Targets, ThroughHoleEditBounds? Within,
-        string Predecessor, string? Successor, bool Longitudinal = false, bool ProfileRound = false)
+        string Predecessor, string? Successor, bool Longitudinal = false, bool ProfileRound = false,
+        bool BoundaryTrace = false)
     {
         internal string Target => Targets.Count == 1 ? Targets[0] : string.Join(", ", Targets);
         internal bool IsReplacement => Kind == "ReplaceHole";
@@ -91,6 +92,15 @@ internal static partial class NativeRemovalAuthoring
             || kind == "Groove" && d.Type.Name.Text == "Cylinder")).ToArray();
         if (hosts is not [var material])
             return Reject("The target must belong to a single supported body in the same Model.");
+        if (targets is [var trace] && material.Type.Name.Text == "Compose" && kind is "Cut" or "Chamfer"
+            && material.Body?.Statements.Any(statement => statement switch
+            {
+                DeclarationSyntax { Type.Name.Text: "Face", Name.Text: var face } => face == trace,
+                FieldSyntax { Value: AliasSyntax { Name.Text: var clip } } field =>
+                    kind == "Cut" && clip == trace && FirmamentSyntaxFields.SameField(field.Name.Text, "Region"),
+                _ => false,
+            }) == true)
+            return new(kind, declaration.Name.Text, body, targets, within, predecessor, null, BoundaryTrace: true);
         if (kind == "Groove" && material.Type.Name.Text == "Compose")
         {
             var restored = RestoreAxialGroove(predecessor, material, targets);

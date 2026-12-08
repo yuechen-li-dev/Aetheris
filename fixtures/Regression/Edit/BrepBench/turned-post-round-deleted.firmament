@@ -1,0 +1,21 @@
+Model TurnedPostRoundDeleted {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Origin { position: [0mm, 0mm] }
+    Point2 Foot { position: [5mm, 0mm] }
+    Point2 Shoulder { position: [5mm, 6mm] }
+    Point2 Crown { position: [2mm, 10mm] }
+    Point2 CapCenter { position: [0mm, 10mm] }
+    Line2 Base { from: Origin; to: Foot }
+    Line2 Wall { from: Foot; to: Shoulder }
+    Line2 Taper { from: Shoulder; to: Crown }
+    Line2 Cap { from: Crown; to: CapCenter }
+    Line2 AxisClosure { from: CapCenter; to: Origin }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Base |> Wall |> Round(1mm) as JunctionRound |> Taper |> Cap |> AxisClosure |> Close }
+  }
+  Revolve Body { profile: Meridian; about: Spin; angle: full }
+  Remove<Round> RestoreJunction { target: Body.JunctionRound }
+}

@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Surgery;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
@@ -21,8 +22,8 @@ public sealed record BrepRevolvedShellResult(BrepBody Body, IReadOnlyDictionary<
 /// <summary>
 /// A full turn of one closed line/arc meridian loop. Each span becomes one face of revolution, bounded by the full
 /// circles its endpoints sweep: a radial line a planar disk or annulus, an axial line a cylinder, a sloped line a
-/// cone, an arc a torus (or a sphere when centred on the axis). Spans lying on the axis make no face. No seam edges
-/// are needed: every face is bounded by circles. The bounded rim route can also terminate an outer face at the axis.
+/// cone, an arc a torus (or a sphere when centred on the axis). Spans lying on the axis make no face.
+/// A cone ending at the axis uses a seam to retain its apex vertex.
 /// </summary>
 public static class BrepRevolvedShell
 {
@@ -149,8 +150,31 @@ public static class BrepRevolvedShell
                 builder.AddLoop(new Loop(loopId, [coedge]));
                 loops.Add(loopId);
             }
-            if (circles[i] is { } startCircle) AddLoop(startCircle, false);
-            if (circles[(i + 1) % loop.Count] is { } endCircle) AddLoop(endCircle, true);
+            var startCircle = circles[i];
+            var endCircle = circles[(i + 1) % loop.Count];
+            if (surface.Cone is { } pointedCone && (startCircle is null) != (endCircle is null))
+            {
+                // Both directed uses of the same generator close the periodic face at the apex.
+                var rim = (startCircle ?? endCircle)!.Value;
+                var rimVertex = builder.Model.GetEdge(rim).StartVertexId;
+                var tipPoint = pointedCone.Apex;
+                var generator = tipPoint - vertexPoints[rimVertex];
+                var tip = builder.AddVertex();
+                vertexPoints[tip] = tipPoint;
+                var seam = builder.AddEdge(rimVertex, tip);
+                var curveId = new CurveGeometryId(nextCurve++);
+                geometry.AddCurve(curveId, CurveGeometry.FromLine(new Line3Curve(vertexPoints[rimVertex], Direction3D.Create(generator))));
+                bindings.AddEdgeBinding(new EdgeGeometryBinding(seam, curveId, new ParameterInterval(0d, generator.Length)));
+                var rimUse = startCircle is null ? BrepEdgeUse.Reversed(rim) : BrepEdgeUse.Forward(rim);
+                var closed = BrepLoopBuilder.CreateKnownLoop(builder, [rimUse, BrepEdgeUse.Forward(seam), BrepEdgeUse.Reversed(seam)]);
+                if (!closed.IsSuccess) return KernelResult<BrepRevolvedShellResult>.Failure(closed.Diagnostics);
+                loops.Add(closed.Value);
+            }
+            else
+            {
+                if (startCircle is { } start) AddLoop(start, false);
+                if (endCircle is { } end) AddLoop(end, true);
+            }
             if (loops.Count == 0) return Failure("revolve-shell-meridian-invalid", $"Meridian span {i} sweeps no area.");
             var face = builder.AddFace(loops);
             // An annulus's outer boundary is its larger circle, whichever end of the span that is.

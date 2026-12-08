@@ -127,6 +127,18 @@ public sealed class SurfaceMeshIrTests
     }
 
     [Fact]
+    public void Sphere_FinePolicyPreservesVolumeAndWatertightSeams()
+    {
+        var body = BrepPrimitives.CreateSphere(5d).Value;
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document));
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var topology), topology.ToString());
+        Assert.True(topology.IsWatertight);
+        var expected = 500d * double.Pi / 3d;
+        Assert.InRange(double.Abs(topology.SignedVolume - expected) / expected, 0d, 0.001d);
+    }
+
+    [Fact]
     public void Torus_UsesDoublyPeriodicStructuredQuads_AndReusesBrepSeamSamples()
     {
         var body = BrepPrimitives.CreateTorus(6d, 1.5d).Value;

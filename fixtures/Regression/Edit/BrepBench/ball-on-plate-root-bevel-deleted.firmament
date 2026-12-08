@@ -1,0 +1,20 @@
+Model BallOnPlateBevel {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Plate { axis: Z; from: -2mm; to: 0mm; radius: 8mm }
+    Frustum Transition { axis: Z; from: 0mm; to: 1mm; bottomRadius: 4mm; topRadius: 3mm }
+    Plane BasePlane { origin: [0mm, 0mm, -2mm]; normal: [0, 0, 1] }
+    Plane SeatPlane { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Sphere Ball { center: [0mm, 0mm, 1mm]; radius: 3mm }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.BasePlane; from: 0mm; to: 8mm }
+    Face Skirt { trace: Layout.Plate; from: -2mm; to: 0mm }
+    Face Seat { trace: Layout.SeatPlane; from: 8mm; to: 4mm }
+    Face Bevel { trace: Layout.Transition; from: 0mm; to: 1mm }
+    Face Dome { trace: Layout.Ball; from: 1mm; to: 4mm }
+  }
+  Remove<Chamfer> RestoreSeat { target: Body.Bevel }
+}

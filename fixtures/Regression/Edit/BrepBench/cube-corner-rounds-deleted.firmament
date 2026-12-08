@@ -1,0 +1,11 @@
+Model CubeCornerRoundsDeleted {
+  units: mm
+  // Use the native Box datum, centered in XY and seated at Z = 0.
+  Box Body { size: [10mm, 10mm, 10mm] }
+  Modify Body {
+    EdgeFinish<Fillet> UpperX { face: +X; target: SharedEdgePlusZ; radius: 2mm }
+    EdgeFinish<Fillet> UpperY { face: +Y; target: SharedEdgePlusZ; radius: 2mm }
+    EdgeFinish<Fillet> Upright { face: +X; target: SharedEdgePlusY; radius: 2mm }
+  }
+  Remove<Round> RestoreCorner { target: [Body.UpperX, Body.UpperY, Body.Upright] }
+}

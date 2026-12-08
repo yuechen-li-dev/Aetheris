@@ -1,0 +1,13 @@
+Model BlindBoreFloorRoundDeleted {
+  units: mm
+  Profile Stock = Rect2 { center: [0mm, 0mm]; size: [20mm, 20mm] }
+  Profile Bore = Circle2 { center: [0mm, 0mm]; radius: 4mm }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 10mm }
+    Pocket Counterbore { on: Top; profile: Bore; depth: 6mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> FloorRound { on: face(Counterbore.Floor); target: Boundary; radius: 1mm }
+  }
+  Remove<Round> RestoreFloor { target: Body.FloorRound }
+}

@@ -1,0 +1,20 @@
+Model DomedPostRoundDeleted {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Origin { position: [0mm, 0mm] }
+    Point2 Foot { position: [4mm, 0mm] }
+    Point2 Join { position: [4mm, 6mm] }
+    Point2 Center { position: [0mm, 3mm] }
+    Point2 Pole { position: [0mm, 8mm] }
+    Line2 Base { from: Origin; to: Foot }
+    Line2 Wall { from: Foot; to: Join }
+    Arc2 Dome { center: Center; from: Join; to: Pole }
+    Line2 AxisClosure { from: Pole; to: Origin }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Base |> Wall |> Round(1mm) as JunctionRound |> Dome |> AxisClosure |> Close }
+  }
+  Revolve Body { profile: Meridian; about: Spin; angle: full }
+  Remove<Round> RestoreJunction { target: Body.JunctionRound }
+}

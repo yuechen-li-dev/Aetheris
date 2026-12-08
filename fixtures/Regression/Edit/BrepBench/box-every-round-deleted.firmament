@@ -1,0 +1,9 @@
+Model BoxEveryRoundDeleted {
+  units: mm
+  // Use the native Box datum, centered in XY and seated at Z = 0.
+  Box Body { size: [20mm, 16mm, 12mm] }
+  Modify Body {
+    EdgeFinish<Fillet> Rounds { target: AllEdges; radius: 2mm }
+  }
+  Remove<Round> RestoreEdges { target: Body.Rounds }
+}

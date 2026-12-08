@@ -46,6 +46,15 @@ Model HoleDeleted {
   in a revolve's profile. The original corner is retained.
 - [`Remove<Chamfer>`](../../../fixtures/Regression/Edit/BrepBench/block-bevel-deleted.firmament)
   targets a named `EdgeFinish<Chamfer>`.
+- In axial Compose, `Remove<Chamfer>` can target the conical trace between
+  an inward planar seat and a coaxial dome. The compiler restores the shared
+  circle on the seat and sphere.
+  [Ball-on-plate bevel fixture](../../../fixtures/Regression/Edit/BrepBench/ball-on-plate-root-bevel-deleted.firmament)
+- `Remove<Cut>` can target the disk trace of a clipped sphere, restoring
+  the complete sphere, or the named side flat of a clipped frustum, restoring
+  both end disks and the full conical wall.
+  [Sphere fixture](../../../fixtures/Regression/Edit/BrepBench/ball-flat-deleted.firmament)
+  [Frustum fixture](../../../fixtures/Regression/Edit/BrepBench/frustum-flat-deleted.firmament)
 
 Use `target: Body.Rim` for one finish, or
 `target: [Body.BaseRound, Body.TopRound]` to suppress several finishes of
@@ -81,3 +90,16 @@ Replace Body.Bore with Hole<Shaft> Bore {
   end: ThroughAll
 }
 ```
+
+## Change a composed cutter
+
+Use a typed Template and `with` when the edit changes the dimensions of the
+cut. Two overlapping prismatic cuts can share a single opening. Increasing
+their common radius preserves the centers and resolves their overlap before
+the plate is materialized.
+[Merged bores fixture](../../../fixtures/Regression/Edit/BrepBench/holes-widened-until-merged.firmament)
+
+A blind bore can use two cutter spans with a common radius at their join.
+Setting the lower span's draft to zero restores the square floor at the
+original depth.
+[Blind bore floor fixture](../../../fixtures/Regression/Edit/BrepBench/blind-bore-floor-bevel-deleted.firmament)

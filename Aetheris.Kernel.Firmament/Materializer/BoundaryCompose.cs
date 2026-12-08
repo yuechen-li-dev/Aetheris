@@ -55,6 +55,7 @@ internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryCo
     public IReadOnlyList<(string Kind, string Name)>? PathFinishes { get; init; }
     public BoundaryMeridianPlan? Meridian { get; init; }
     public BoundaryRoundBoxBore? RoundBoxBore { get; init; }
+    public (string Name, BoundaryComposePlan Stock)? PlaneCut { get; init; }
 }
 
 internal sealed record BoundaryRoundBoxBore(string Stock, string Bore, BoundaryBox Core, double Radius,

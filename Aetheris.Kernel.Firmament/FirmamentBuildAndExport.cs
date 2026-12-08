@@ -315,6 +315,13 @@ public static partial class FirmamentBuildAndExport
         var nativeRemoval = NativeRemovalAuthoring.Bind(sourceText, removalDiagnostics);
         if (removalDiagnostics.Count > 0)
             return KernelResult<FirmamentStepExportResult>.Failure(removalDiagnostics.Select(SchemaDiagnostic).ToArray());
+        if (nativeRemoval is { BoundaryTrace: true })
+        {
+            var admission = FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, explicitSchema, resources);
+            if (!admission.IsSuccess)
+                return KernelResult<FirmamentStepExportResult>.Failure(admission.Diagnostics.Select(SchemaDiagnostic).ToArray());
+            return ReportNativeEdit(nativeRemoval, ExportBoundaryComposition(admission.BoundBoundaryComposition!, admission.Document!.ModelName));
+        }
         if (nativeRemoval is { Successor: { } successor })
         {
             var admission = FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, explicitSchema, resources);
@@ -2712,7 +2719,8 @@ public static partial class FirmamentBuildAndExport
         if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.LocalizedEdgeJunctionRealizationPlan is null)
             return AirChamferFailure(compiled.Error?.Code ?? "localized-trihedral-fillet-spherical-octant-required", compiled.Diagnostics);
 
-        var body = compiled.Body;
+        var stockZ = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).KernelCenteredToStockZ;
+        var body = FirmamentPrimitiveExecutionTranslation.TranslateBody(compiled.Body, new Vector3D(0, 0, stockZ));
         var preflight = BrepExportPreflight.Validate(body);
         if (!preflight.IsValid) return AirChamferFailure("localized-trihedral-fillet-preflight-verification-failed", preflight.Diagnostics.Select(d => d.Code));
         if (!FirmamentManifoldChecker.IsManifold(body)) return AirChamferFailure("localized-trihedral-fillet-emitted-body-is-not-manifold");
@@ -2735,7 +2743,7 @@ public static partial class FirmamentBuildAndExport
         var report = new FirmamentAirChamferReport(
             new("Fillet", solid.Name, $"{solid.Name}.{xz.Name}.{yz.Name}.{xy.Name}", $"{xz.Name}+{yz.Name}+{xy.Name}", "SharedEdge(+X,+Z),SharedEdge(+Y,+Z),SharedEdge(+X,+Y)", xz.Distance, "mm",
                 $"{xz.SourceSpan.Start}:{xz.SourceSpan.Length}|{yz.SourceSpan.Start}:{yz.SourceSpan.Length}|{xy.SourceSpan.Start}:{xy.SourceSpan.Length}", "Admitted", "localized-trihedral-fillet-spherical-octant-candidate",
-                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z); Face(+Y),Face(+Z); Face(+X),Face(+Y)", ["MaterialSide"] = compiled.Construction.MaterialSide, ["SphereCenter"] = $"({compiled.Construction.SphericalCornerPatch.Center.X:R},{compiled.Construction.SphericalCornerPatch.Center.Y:R},{compiled.Construction.SphericalCornerPatch.Center.Z:R})", ["Continuity"] = "G0=Exact;G1=normal-deviation:0" }),
+                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z); Face(+Y),Face(+Z); Face(+X),Face(+Y)", ["MaterialSide"] = compiled.Construction.MaterialSide, ["SphereCenter"] = $"({compiled.Construction.SphericalCornerPatch.Center.X:R},{compiled.Construction.SphericalCornerPatch.Center.Y:R},{compiled.Construction.SphericalCornerPatch.Center.Z + stockZ:R})", ["Continuity"] = "G0=Exact;G1=normal-deviation:0" }),
             new("LocalizedTrihedralFillet", 0, [], "ordered-explicit-loops", "SphereCylinderSharedSeams",
                 "replacementFaces=3;junctionFaces=1;sharedEdges=3;patch=SphericalOctant;G0=Exact;G1=WithinTolerance", true),
             new(true, topology.ExpectedVertexCount, topology.ExpectedEdgeCount, topology.ExpectedFaceCount, topology.ExpectedLoopCount, topology.ExpectedCoedgeCount, 0,
@@ -2745,7 +2753,11 @@ public static partial class FirmamentBuildAndExport
             LocalizedEdgeJunction: new(["SharedEdge(+X,+Z)", "SharedEdge(+Y,+Z)", "SharedEdge(+X,+Y)"], "Fillet", "EqualConstantRadius", xz.Distance, "Direct", "LocalizedTrihedralFillet", "SphericalOctant", 3, 1,
                 new(true, topology.DeterministicSignature), "valid", false, 1, 1,
                 new("SphericalOctant", "Sphere", "Cylinder", "Circle", true, 3, "+X,+Y,+Z octant")));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, $"{solid.Name}.{xz.Name}.{yz.Name}.{xy.Name}", 0, "air-fillet", "localized-trihedral-fillet", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finishes.Select(f => f.Name).ToArray()) });
+        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, $"{solid.Name}.{xz.Name}.{yz.Name}.{xy.Name}", 0, "air-fillet", "localized-trihedral-fillet", Air: report, ConceptIr: document.ConceptIr)
+        {
+            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finishes.Select(f => f.Name).ToArray()),
+            RuntimeBody = body,
+        });
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedTangentBlendSingleEdgeFillet(

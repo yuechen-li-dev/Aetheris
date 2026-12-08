@@ -1,0 +1,11 @@
+Model SpatialCubicPipe {
+    units: mm
+    Concept Struct Layout {
+        Curve3 Centerline {
+            parameter: t
+            domain: [0, 1]
+            from: Point3((36*t + 6*Pow(t, 2) - 18*Pow(t, 3))*1mm, (48*t - 72*Pow(t, 2) + 24*Pow(t, 3))*1mm, 16*Pow(t, 3)*1mm)
+        }
+    }
+    Sweep Body { path: Layout.Centerline; diameter: 16mm }
+}

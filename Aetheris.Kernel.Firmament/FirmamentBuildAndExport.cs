@@ -447,6 +447,7 @@ public static partial class FirmamentBuildAndExport
         junctionApplied = false;
         var templateBindWatch = new System.Diagnostics.Stopwatch();
         string materializerSource;
+        var equationCurves = v2Parse.Document?.StaticAuthoring?.EquationCurves;
         if (v2Parse.OwnsUnifiedAdmission)
         {
             if (!v2Parse.IsSuccess) return V2ParseFailure(v2Parse);
@@ -499,6 +500,7 @@ public static partial class FirmamentBuildAndExport
                     .ToArray());
             }
             var materializerInput = staticExpansion.Source;
+            equationCurves ??= staticExpansion.Document?.EquationCurves;
             materializerSource = FirmamentV2Parser.TryGetCanonicalAdvancedBody(materializerInput, out var canonicalBody) ? canonicalBody : materializerInput;
         }
         if (explicitSchema is { } declaredSchema && FirmamentFrontendSchemas.DomainMismatch(declaredSchema, materializerSource, admittedSchema: v2Parse.BoundSchema) is { } mismatch)
@@ -647,6 +649,21 @@ public static partial class FirmamentBuildAndExport
                         sectionSweep.WallThickness.HasValue ? "WallThickness" : "CenterlineLength", "Add",
                         PolicySource: "ProfileArcSweep", MaterializationRoute: "ResolvedProfileRevolveEmitter")])
                     { RuntimeBody = plan.Body, RuntimeBodySourceName = sectionSweep.Name });
+            }
+            if (equationCurves is { Count: > 0 } && CubicCircularSweep.TryParse(materializerSource, equationCurves) is { } cubic)
+            {
+                if (!cubic.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(cubic.Diagnostics);
+                var cubicSweep = CubicCircularSweep.Build(cubic.Value);
+                if (!cubicSweep.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(cubicSweep.Diagnostics);
+                var route = cubicSweep.Value;
+                var artifact = Step242Exporter.ExportBody(route.Body, new Step242ExportOptions { ProductName = route.Name });
+                if (!artifact.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(artifact.Diagnostics);
+                return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
+                    artifact.Value, route.Name, 0, "cubic-circular-sweep", "sweep",
+                    EngineeringFeatures: [new(route.Name, "Sweep", "sweep:" + route.Name, route.Name,
+                        route.Path, "Circle", route.Diameter, "Diameter", "Add",
+                        PolicySource: "CircularSection", MaterializationRoute: "CubicCircularSweep")])
+                    { RuntimeBody = route.Body, RuntimeBodySourceName = route.Name });
             }
             var airWatch = System.Diagnostics.Stopwatch.StartNew();
             var authored = CircularSweepAuthoring.Parse(materializerSource);

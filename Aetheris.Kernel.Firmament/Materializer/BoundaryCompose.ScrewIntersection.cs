@@ -148,7 +148,7 @@ internal static partial class BoundaryComposePlanner
         }
     }
 
-    private static BSpline3Curve ScrewHermite5(double[] knots, Func<double, (Point3D Point, Vector3D First, Vector3D Second)> sample)
+    internal static BSpline3Curve FitQuinticBoundary(double[] knots, Func<double, (Point3D Point, Vector3D First, Vector3D Second)> sample)
     {
         var controls = new List<Point3D>(5 * (knots.Length - 1) + 1);
         var first = sample(knots[0]);

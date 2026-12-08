@@ -24,7 +24,11 @@ computation, not a simultaneous system of constraints. Scalar, point and Record
 results use the existing Function binder and shared numeric expression evaluator.
 Manufacturing tolerances cannot be silently erased into equation coordinates.
 
-## Trigonometric units
+## Scalar math
+
+`Pow(base, exponent)` takes two dimensionless values and returns a
+dimensionless Float. For a length, multiply the result by a length such as
+`Pow(t, 3) * 1mm`. Non-finite results are rejected.
 
 `Sin` and `Cos` return dimensionless Float values. A bare number means radians;
 `rad` explicitly means radians; `deg` explicitly means degrees:
@@ -99,8 +103,8 @@ uses its keyed turn heights to drive a real Box dimension.
 The parameter is dimensionless and is not arc length. Equal parameter increments
 do not promise equal physical spacing. Curve3 currently uses World in the owning
 definition's coordinates; assembly occurrence placement remains separate. Other
-Curve3 frames reject explicitly. General spatial curve sweeps are not admitted by
-this change: existing WireRoute/SectionChain capabilities remain their owners.
+Curve3 frames reject explicitly. A [constant circular Sweep](sweep.md#circular-sweeps-on-a-cubic)
+can consume one exact open cubic Curve3.
 
 ## Exactness and approximation
 

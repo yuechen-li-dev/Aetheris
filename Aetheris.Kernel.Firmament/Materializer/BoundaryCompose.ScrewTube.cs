@@ -127,7 +127,7 @@ internal static partial class BoundaryComposePlanner
             var seams = band.Sections.Take(band.Sections.Length - 1).ToDictionary(cut => Wrap(cut), cut =>
             {
                 var (sin, cos) = double.SinCos(Wrap(cut) * ScrewSectionStep);
-                return SplineEdge(ScrewHermite5(theta, t => coil.Turn(t, coil.Radius + coil.SectionRadius * cos, coil.SectionRadius * sin))) with
+                return SplineEdge(FitQuinticBoundary(theta, t => coil.Turn(t, coil.Radius + coil.SectionRadius * cos, coil.SectionRadius * sin))) with
                 {
                     Start = Corner(band.Start, cut), End = Corner(band.End, cut)
                 };
@@ -137,7 +137,7 @@ internal static partial class BoundaryComposePlanner
                 var lo = band.Sections[j];
                 var hi = band.Sections[j + 1];
                 var section = SectionCurve(lo, hi, 0d, local: true);
-                var columns = section.ControlPoints.Select(control => ScrewHermite5(theta, t => coil.Turn(t, control.X, control.Z))).ToArray();
+                var columns = section.ControlPoints.Select(control => FitQuinticBoundary(theta, t => coil.Turn(t, control.X, control.Z))).ToArray();
                 var net = Enumerable.Range(0, columns[0].ControlPoints.Count)
                     .Select(k => columns.Select(col => col.ControlPoints[k]).ToArray()).ToArray();
                 var surface = new BSplineSurfaceWithKnots(5, 5, net, "UNSPECIFIED", false, false, false,
@@ -171,7 +171,7 @@ internal static partial class BoundaryComposePlanner
             var radial = local ? new Vector3D(1, 0, 0) : coil.Radial(theta);
             var vertical = local ? new Vector3D(0, 0, 1) : coil.Axis.ToVector();
             var center = local ? new Point3D(coil.Radius, 0, 0) : coil.Turn(theta, coil.Radius, 0d).Point;
-            return ScrewHermite5(knots, phi =>
+            return FitQuinticBoundary(knots, phi =>
             {
                 var (s, c) = double.SinCos(Wrap((int)double.Round(phi / ScrewSectionStep)) * ScrewSectionStep);
                 var offset = (radial * c + vertical * s) * coil.SectionRadius;

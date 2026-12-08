@@ -11,6 +11,26 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Profile")]
 public sealed class CircularSweepTests
 {
+    [Theory]
+    [InlineData("pipe-on-planar-cubic", 20800d * Math.PI)]
+    [InlineData("pipe-on-twisted-cubic", 2560d * Math.PI)]
+    public void CubicSpinesBuildAndRoundTripConstantCircularSections(string fixture, double volume)
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText($"fixtures/Regression/Spline/BrepBench/{fixture}.firmament");
+        var result = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(item => item.Message)));
+        var imported = Step242Importer.ImportBody(result.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(item => item.Message)));
+        var body = imported.Value;
+        Assert.Equal(4, body.Geometry.Surfaces.Count(entry => entry.Value.BSplineSurfaceWithKnots is { IsRational: false }));
+        Assert.Equal(2, body.Geometry.Surfaces.Count(entry => entry.Value.Plane.HasValue));
+        var policy = new SurfaceMeshPolicy(0.002d, Math.PI / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var mesh, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var topology), topology.ToString());
+        Assert.True(topology.IsWatertight && topology.IsOutwardOriented, topology.ToString());
+        Assert.InRange(Math.Abs(topology.SignedVolume / volume - 1d), 0d, 0.001d);
+    }
+
     [Fact]
     public void PaperclipDisplayMesh_PreservesBoundedBendsAndClosedTopology()
     {

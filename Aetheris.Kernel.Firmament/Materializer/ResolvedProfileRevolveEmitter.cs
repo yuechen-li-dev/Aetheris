@@ -86,9 +86,60 @@ public static class ResolvedProfileRevolveEmitter
         if (isFull && TryEmitSphere(revolve, plan, localAxisOrigin, localDx, localDy, out var sphere)) return sphere;
         if (isFull && TryEmitAxisClosedStack(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var stack)) return stack;
         if (isFull && TryEmitAxisClosedMeridian(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var axisClosed)) return axisClosed;
+        if (isFull && TryEmitCubicTip(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var cubicTip)) return cubicTip;
         return EmitGeneral(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, sweepMagnitude);
 
         double Radius((double X, double Y) point) => localDx * (point.Y - localAxisOrigin.Y) - localDy * (point.X - localAxisOrigin.X);
+    }
+
+    private static bool TryEmitCubicTip(ResolvedRevolve revolve, RevolveBRepPlan plan,
+        (double X, double Y, double Z) origin, double dx, double dy, int sideSign, out ResolvedProfileRevolveResult result)
+    {
+        result = default!;
+        var sections = revolve.Profile.Loops[0].Segments;
+        if (sections.Count != 3 || sections.Count(s => s.Geometry is LineArcCubicBezier2D) != 1
+            || sections.Count(s => s.Geometry is LineArcLineSegment2D) != 2) return false;
+        var wall = sections.Single(s => s.Geometry is LineArcCubicBezier2D);
+        var curve = (LineArcCubicBezier2D)wall.Geometry;
+        double Radius((double X, double Y) p) => sideSign * (dx * (p.Y - origin.Y) - dy * (p.X - origin.X));
+        double Axial((double X, double Y) p) => dx * (p.X - origin.X) + dy * (p.Y - origin.Y);
+        if (double.Abs(Radius(curve.End)) <= Tol)
+            curve = new(curve.End, curve.Control2, curve.Control1, curve.Start);
+        var poleZ = Axial(curve.Start);
+        var rimZ = Axial(curve.End);
+        var rimRadius = Radius(curve.End);
+        var sign = double.Sign(rimZ - poleZ);
+        if (double.Abs(Radius(curve.Start)) > Tol || Radius(curve.Control1) <= Tol || Radius(curve.Control2) <= Tol
+            || rimRadius <= Tol || double.Abs(poleZ - rimZ) <= Tol
+            || double.Abs(Axial(curve.Control1) - poleZ) > Tol
+            || (Axial(curve.Control2) - poleZ) * sign < -Tol || (rimZ - Axial(curve.Control2)) * sign < -Tol) return false;
+        var cap = sections.FirstOrDefault(section => section.Geometry is LineArcLineSegment2D line
+            && double.Abs(Axial(line.Start) - rimZ) <= Tol && double.Abs(Axial(line.End) - rimZ) <= Tol);
+        if (cap is null) return false;
+        var closure = (LineArcLineSegment2D)sections.Single(section => section != wall && section != cap).Geometry;
+        if (double.Abs(Radius(closure.Start)) > Tol || double.Abs(Radius(closure.End)) > Tol) return false;
+
+        var axis = plan.AxisDirection.ToVector();
+        var radial = plan.RadialDirection.ToVector();
+        Point3D OnAxis(double z) => plan.AxisOrigin + axis * z;
+        var pole = OnAxis(poleZ);
+        var first = pole + radial * Radius(curve.Control1);
+        var second = OnAxis(Axial(curve.Control2)) + radial * Radius(curve.Control2);
+        var rim = BoundaryEdge.Circle(null, new(OnAxis(rimZ), plan.AxisDirection, rimRadius, plan.RadialDirection));
+        var spline = new BSpline3Curve(3, [pole, first, second, rim.Start], [4, 4], [0d, 1d],
+            "UNSPECIFIED", false, false, "UNSPECIFIED");
+        var surface = new SurfaceOfRevolutionSurface(CurveGeometry.FromBSpline(spline), plan.AxisOrigin, plan.AxisDirection);
+        var built = BoundaryComposeMaterializer.Build(BoundaryComposePlanner.PlanRevolvedTip(revolve.Name, wall.Name,
+            cap.Name, surface, new(0d, 1d), pole, rim, sameSense: sign > 0));
+        if (!built.IsSuccess)
+        {
+            result = new(null, plan, built.Diagnostics.Select(d => d.Message).ToArray());
+            return true;
+        }
+        var faces = built.Value.Correspondence.Descendants.Where(item => item.Face.HasValue).ToDictionary(
+            item => "RevolvedSpan:" + item.SourceStableId, item => item.Face!.Value, StringComparer.Ordinal);
+        result = new(built.Value.Body, plan with { SurfaceRoles = faces.Keys.ToArray() }, plan.Diagnostics, faces);
+        return true;
     }
 
     private static bool TryEmitAxisClosedMeridian(ResolvedRevolve revolve, RevolveBRepPlan plan,

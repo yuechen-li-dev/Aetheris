@@ -17,6 +17,78 @@ public static partial class SurfaceMeshIrTessellator
     private const string ToroidalHalfTurnChart = "ToroidalHalfTurn";
     private const string RevolvedSplineChart = "RevolvedSpline";
 
+    private static SurfacePatch? TryBuildRevolvedCubicTip(BrepBody body, FaceId face, bool sameSense,
+        SurfaceOfRevolutionSurface surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (surface.Directrix.BSpline3 is not { Degree: 3, ControlPoints.Count: 4 } cubic
+            || body.GetLoopIds(face) is not [var loop]
+            || (surface.DirectrixTrim is { } trim && (trim.Start != cubic.DomainStart || trim.End != cubic.DomainEnd))) return null;
+        var axis = surface.AxisDirection.ToVector();
+        var pole = cubic.ControlPoints[0];
+        var along = (cubic.ControlPoints[^1] - pole).Dot(axis);
+        var radialVector = cubic.ControlPoints[1] - pole;
+        if ((pole - surface.AxisOrigin).Cross(axis).Length > Epsilon || double.Abs(along) <= Epsilon
+            || double.Abs(radialVector.Dot(axis)) > Epsilon || !radialVector.TryNormalize(out var radial)) return null;
+        var meridianNormal = axis.Cross(radial);
+        foreach (var control in cubic.ControlPoints.Skip(1))
+        {
+            var offset = control - pole;
+            var fraction = offset.Dot(axis) / along;
+            if (double.Abs(offset.Dot(meridianNormal)) > Epsilon || offset.Dot(radial) <= Epsilon
+                || fraction < -Epsilon || fraction > 1d + Epsilon) return null;
+        }
+
+        var evaluator = new RevolvedCubicTipEvaluator(surface, cubic, radial, pole, along);
+        return BuildRevolvedTipPatch(face, sameSense,
+            new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator), loop,
+            body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans, CurveGeometryKind.BSpline3,
+            pole, cubic.DomainStart, Project, (u, v) => evaluator.Evaluate(u, v).Point, vertices, ref nextId);
+
+        (double U, double V)? Project(Point3D point) =>
+            evaluator.TryProject(point, out var u, out var v) ? (u, v) : null;
+    }
+
+    private sealed record RevolvedCubicTipEvaluator(SurfaceOfRevolutionSurface Surface, BSpline3Curve Meridian,
+        Vector3D Radial, Point3D Pole, double Rise) : ISurfaceMeshBoundedPatch
+    {
+        public string StableId => "RevolvedCubicTip";
+        public double MinimumU => 0d;
+        public double MaximumU => double.Tau;
+        public double MinimumV => Meridian.DomainStart;
+        public double MaximumV => Meridian.DomainEnd;
+
+        public SurfaceMeshParametricJet Evaluate(double u, double v)
+        {
+            var axis = Surface.AxisDirection.ToVector();
+            var offset = Surface.Rotate(Meridian.Evaluate(v) - Surface.AxisOrigin, u);
+            var tangent = v == MinimumV ? Surface.Rotate(Radial, u) : offset;
+            return new(Surface.AxisOrigin + offset, axis.Cross(tangent), Surface.Rotate(Meridian.EvaluateTangent(v), u));
+        }
+
+        public bool TryProject(Point3D point, out double u, out double v)
+        {
+            var axis = Surface.AxisDirection.ToVector();
+            var delta = point - Pole;
+            var axial = delta.Dot(axis);
+            var lateral = delta - axis * axial;
+            u = NormalizeAngle(double.Atan2(lateral.Dot(axis.Cross(Radial)), lateral.Dot(Radial)));
+            var low = MinimumV;
+            var high = MaximumV;
+            if (lateral.Length > Epsilon && axial / Rise is > 0d and < 1d)
+                for (var i = 0; i < 52; i++)
+                {
+                    var mid = (low + high) / 2d;
+                    if ((Meridian.Evaluate(mid) - Pole).Dot(axis) / Rise < axial / Rise) low = mid;
+                    else high = mid;
+                }
+            else if (lateral.Length <= Epsilon) high = low;
+            else low = high;
+            v = (low + high) / 2d;
+            return (Evaluate(u, v).Point - point).Length <= 1e-8d * double.Max(1d, delta.Length);
+        }
+    }
+
     private static SurfacePatch? TryBuildHyperboloidTip(BrepBody body, FaceId face, bool sameSense,
         SurfaceOfRevolutionSurface surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
         List<SurfaceMeshVertex> vertices, ref int nextId)

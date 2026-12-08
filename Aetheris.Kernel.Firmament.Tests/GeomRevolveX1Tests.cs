@@ -56,10 +56,13 @@ public sealed class GeomRevolveX1Tests
     [InlineData("periodic-bspline-prism", SurfaceGeometryKind.LinearExtrusion, 10000d / 3d)]
     [InlineData("periodic-bspline-ring", SurfaceGeometryKind.SurfaceOfRevolution, 600d * Math.PI)]
     [InlineData("lemon", SurfaceGeometryKind.Torus, 57.29966747737254d)]
-    public void SquircleAndToroidalTrimFixturesBuildClosedSolids(
+    [InlineData("revolved-cubic-dome", SurfaceGeometryKind.SurfaceOfRevolution, 27459d * Math.PI / 35d)]
+    [InlineData("square-on-planar-cubic", SurfaceGeometryKind.LinearExtrusion, 16000d)]
+    public void ProfileFixturesBuildClosedSolids(
         string fixture, SurfaceGeometryKind expectedSupport, double expectedVolume)
     {
-        var source = FirmamentCorpusHarness.ReadFixtureText($"fixtures/Regression/Geometry/BrepBench/{fixture}.firmament");
+        var folder = fixture is "revolved-cubic-dome" or "square-on-planar-cubic" ? "Spline" : "Geometry";
+        var source = FirmamentCorpusHarness.ReadFixtureText($"fixtures/Regression/{folder}/BrepBench/{fixture}.firmament");
         var result = FirmamentBuildAndExport.CompileForMeasurement(source);
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(item => item.Message)));
         var imported = Step242Importer.ImportBody(result.Value.StepText);

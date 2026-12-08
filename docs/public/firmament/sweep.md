@@ -19,7 +19,19 @@ Sweep Wire {
 }
 ```
 
-`Diameter` is canonical and must be a positive finite `Length`. The path is resolved through the same domain-neutral Concept Path frontend used by profiles; Sweep does not introduce a second path model.
+`Diameter` is canonical and must be a positive finite `Length`. The sweep uses
+the same Concept Path frontend as profiles for line and arc paths.
+
+## Circular sweeps on a cubic
+
+`Sweep Body { path: Layout.Centerline; diameter: 16mm }` can use one open
+exact cubic `Curve3` in world coordinates. The disk stays perpendicular to
+the centerline. The solid has planar caps and four non-rational spline
+wall patches fitted to the sweep. The compiler checks sampled curvature
+and section separation and rejects paths that exceed the fitting budget.
+This route takes a constant `Diameter` and caps the two ends as solid disks.
+See the [planar fixture](../../../fixtures/Regression/Spline/BrepBench/pipe-on-planar-cubic.firmament)
+and the [spatial fixture](../../../fixtures/Regression/Spline/BrepBench/pipe-on-twisted-cubic.firmament).
 
 ## Polygonal bends and hollow ducts
 
@@ -89,7 +101,7 @@ inside a run, and nonadjacent runs without sufficient clearance. See the
 and [3D pipe](../../../fixtures/Canonical/Features/Sweep/mitered-pipe-on-cube-edges.firmament)
 for complete examples.
 
-## Tangent circular sweep limits
+## Line and arc sweep limits
 
 Supported:
 

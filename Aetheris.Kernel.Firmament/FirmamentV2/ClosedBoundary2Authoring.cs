@@ -1,5 +1,7 @@
 using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Kernel.Core.Geometry.Curves;
+using Aetheris.Kernel.Core.Math;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -181,7 +183,7 @@ internal static class ClosedBoundary2Authoring
     }
 
     internal static bool IsBoundaryType(string type) => type is "Rect2" or "Square2" or "Circle2" or "Ellipse2" or "Slot2"
-        or "RoundedRect2" or "SmoothRoundedRect2" or "Triangle2" or "Polygon2" or "RegularPolygon2";
+        or "RoundedRect2" or "SmoothRoundedRect2" or "Triangle2" or "Polygon2" or "RegularPolygon2" or "OffsetBand2";
 
     private static IEnumerable<DeclarationSyntax> BoundaryDeclarations(DocumentSyntax syntax) =>
         FirmamentSyntaxTraversal.Declarations(syntax)
@@ -221,10 +223,94 @@ internal static class ClosedBoundary2Authoring
             "Ellipse2" => Ellipse(name, body, rotation, span, diagnostics),
             "Slot2" => Slot(name, body, rotation, span, diagnostics),
             "SmoothRoundedRect2" => SmoothRoundedRect(name, body, rotation, span, diagnostics, out _),
+            "OffsetBand2" => OffsetBand(name, body, rotation, span, diagnostics),
             "RoundedRect2" => RoundedRect(name, body, rotation, span, diagnostics),
             "Polygon2" => Polygon(source, name, variant ?? "Explicit", body, rotation, span, diagnostics),
             _ => RegularPolygon(name, variant!, body, rotation, span, diagnostics)
         };
+    }
+
+    private static Shape? OffsetBand(string name, FirmamentSyntaxFields body, double rotation, FirmamentV2SourceSpan span,
+        List<string> diagnostics)
+    {
+        if (!Point(body, "From", out var start) || !Point(body, "Control1", out var first)
+            || !Point(body, "Control2", out var second) || !Point(body, "To", out var end)
+            || !Length(body, "Width", out var width) || !Positive(width))
+            return Invalid(name, "offset-band-input", diagnostics);
+        Point3D Position((double X, double Y) p)
+        {
+            var world = Rotate(p, start, rotation);
+            return new(world.X, world.Y, 0d);
+        }
+        var spine = new BSpline3Curve(3, [Position(start), Position(first), Position(second), Position(end)],
+            [4, 4], [0d, 1d], "UNSPECIFIED", false, false, "UNSPECIFIED");
+        var axis = new Vector3D(0, 0, 1);
+        RuledBoundaryLoft.Differential Sample(double t) => new(spine.Evaluate(t), spine.EvaluateTangent(t), spine.EvaluateSecondDerivative(t));
+        var right = RuledBoundaryLoft.Fit(Sample, axis, width / 2d);
+        var left = RuledBoundaryLoft.Fit(Sample, axis, -width / 2d);
+        if (right is null || left is null)
+            return Invalid(name, "offset-band-fold-or-fit", diagnostics);
+
+        var text = new StringBuilder();
+        var generatedPoints = new List<string>();
+        var generatedEdges = new List<string>();
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        var segments = new Dictionary<string, (string Start, string End)>(StringComparer.Ordinal);
+        var area = 0d;
+        var perimeter = 0d;
+        var rightIds = AddSide("Right", right.Offset);
+        var leftIds = AddSide("Left", left.Offset.Reverse().ToArray());
+        AddEnd("End", rightIds[^1], leftIds[0], right.Offset[^1], left.Offset[^1]);
+        AddEnd("Start", leftIds[^1], rightIds[0], left.Offset[0], right.Offset[0]);
+        var rightCount = (right.Offset.Length - 1) / 3;
+        var leftCount = (left.Offset.Length - 1) / 3;
+        var trace = generatedEdges.Take(rightCount).Append(aliases["End"])
+            .Concat(generatedEdges.Skip(rightCount).Take(leftCount)).Append(aliases["Start"]);
+        // Independent segment declarations keep a richly fitted band from
+        // consuming the expression-depth budget of a single trace pipeline.
+        var profile = string.Join("\n", trace.Select((id, i) =>
+            $"Segment {name}_Span{i} {{ Trace: {id}; From: {segments[id].Start}; To: {segments[id].End} }}"));
+        var middle = spine.Evaluate(0.5d);
+        return Make(name, "OffsetBand2", null, (middle.X, middle.Y), rotation, new Dictionary<string, double> { ["Width"] = width },
+            generatedPoints, generatedEdges, "Line+CubicBezier", span, text.ToString(), aliases, profile, double.Abs(area), perimeter);
+
+        string[] AddSide(string side, Point3D[] controls)
+        {
+            var ids = new string[controls.Length];
+            for (var i = 0; i < controls.Length; i++)
+            {
+                var point = controls[i];
+                ids[i] = name + "_" + side + "Point" + i;
+                text.AppendLine($"Point2 {ids[i]} {{ Position: [{N(point.X)}, {N(point.Y)}] }}");
+                generatedPoints.Add(ids[i]);
+            }
+            for (var i = 0; i + 3 < controls.Length; i += 3)
+            {
+                var segment = side + (i / 3);
+                var id = name + "_" + segment;
+                text.AppendLine($"CubicBezier2 {id} {{ From: {ids[i]}; Control1: {ids[i + 1]}; Control2: {ids[i + 2]}; To: {ids[i + 3]} }}");
+                generatedEdges.Add(id);
+                aliases.Add(segment, id);
+                segments.Add(id, (ids[i], ids[i + 3]));
+                var cubic = new LineArcCubicBezier2D(Xy(controls[i]), Xy(controls[i + 1]), Xy(controls[i + 2]), Xy(controls[i + 3]));
+                area += ResolvedProfile2DValidator.SignedAreaContribution(cubic);
+                perimeter += SmoothCubicLength(cubic);
+            }
+            return ids;
+        }
+
+        void AddEnd(string alias, string a, string b, Point3D from, Point3D to)
+        {
+            var id = name + "_" + alias;
+            text.AppendLine($"Line2 {id} {{ From: {a}; To: {b} }}");
+            generatedEdges.Add(id);
+            aliases.Add(alias, id);
+            segments.Add(id, (a, b));
+            area += (from.X * to.Y - to.X * from.Y) / 2d;
+            perimeter += (to - from).Length;
+        }
+
+        static (double X, double Y) Xy(Point3D p) => (p.X, p.Y);
     }
 
     private static Shape ExistingRect(string name, (double X, double Y) c, double w, double h, FirmamentV2SourceSpan span)

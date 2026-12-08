@@ -35,17 +35,28 @@ internal static partial class BoundaryComposePlanner
         var domain = new ParameterInterval(0d, end);
         var rim = BoundaryEdge.Circle(name + ".Rim", new(pole + axis * height, guide.Axis, radius, reference));
         var directrix = CurveGeometry.FromHyperbola(meridian);
+        return KernelResult<BoundaryComposePlan>.Success(PlanRevolvedTip(name, trace, planeName,
+            new(directrix, guide.Center, guide.Axis, domain), domain, pole, rim, sameSense: true));
+    }
+
+    internal static BoundaryComposePlan PlanRevolvedTip(string name, string trace, string capTrace,
+        SurfaceOfRevolutionSurface surface, ParameterInterval domain, Point3D pole, BoundaryEdge rim, bool sameSense)
+    {
+        var circle = rim.Curve.Circle3!.Value;
+        var directrix = surface.Directrix;
         var seam = new BoundaryEdge(null, directrix, domain, pole, rim.Start);
-        var wall = SurfaceGeometry.FromSurfaceOfRevolution(new(directrix, guide.Center, guide.Axis, domain));
-        var cap = SurfaceGeometry.FromPlane(new(rim.Curve.Circle3!.Value.Center, guide.Axis, reference));
+        var wall = SurfaceGeometry.FromSurfaceOfRevolution(surface);
+        var cap = SurfaceGeometry.FromPlane(new(circle.Center,
+            sameSense ? circle.Normal : Direction3D.Create(-circle.Normal.ToVector()), circle.XAxis));
         BoundaryUse[] wallTrim =
         [
-            seam.Forward with { Pcurve = PcurveGeometry.Line(domain, new(double.Tau, 0d), new(double.Tau, domain.End)) },
+            seam.Forward with { Pcurve = PcurveGeometry.Line(domain, new(double.Tau, domain.Start), new(double.Tau, domain.End)) },
             rim.Backward with { Pcurve = PcurveGeometry.Line(rim.Interval, new(0d, domain.End), new(double.Tau, domain.End)) },
-            seam.Backward with { Pcurve = PcurveGeometry.Line(domain, new(0d, 0d), new(0d, domain.End)) }
+            seam.Backward with { Pcurve = PcurveGeometry.Line(domain, new(0d, domain.Start), new(0d, domain.End)) }
         ];
-        return KernelResult<BoundaryComposePlan>.Success(new(name,
-            [new("Wall", trace, wall, [], wallTrim),
-             new("Cap", planeName, cap, [], [rim.Forward])]));
+        if (!sameSense)
+            wallTrim = wallTrim.Reverse().Select(use => use with { Reversed = !use.Reversed }).ToArray();
+        return new(name, [new("Wall", trace, wall, [], wallTrim, ReverseSurface: !sameSense),
+            new("Cap", capTrace, cap, [], [sameSense ? rim.Forward : rim.Backward])]);
     }
 }

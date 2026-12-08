@@ -3172,23 +3172,32 @@ public static partial class FirmamentV2Parser
     /// <summary>Exposes the canonical static-erasure boundary to inspection clients.
     /// Materialization and inspection therefore observe identical generated feature identities.</summary>
     public static bool TryExpandCanonicalStaticAuthoring(string source, out string expandedSource, out IReadOnlyList<string> diagnostics)
+        => TryExpandCanonicalStaticAuthoring(source, out expandedSource, out diagnostics, out _);
+
+    public static bool TryExpandCanonicalStaticAuthoring(string source, out string expandedSource,
+        out IReadOnlyList<string> diagnostics, out IReadOnlyList<FirmamentEquationCurve> equationCurves)
     {
         var collected = new List<string>();
-        var expanded = ExpandCanonicalStaticAuthoringForInspection(source, collected);
-        expandedSource = expanded ?? source;
+        var expanded = ExpandStaticInspection(source, collected, null);
+        expandedSource = expanded?.Source ?? source;
+        equationCurves = expanded?.Document?.EquationCurves ?? [];
         diagnostics = collected.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         return expanded is not null;
     }
 
     internal static string? ExpandCanonicalStaticAuthoringForInspection(string source, List<string> diagnostics,
         FirmamentCompileTimeValues? values = null)
+        => ExpandStaticInspection(source, diagnostics, values)?.Source;
+
+    private static CanonicalStaticAuthoring.Result? ExpandStaticInspection(string source, List<string> diagnostics,
+        FirmamentCompileTimeValues? values)
     {
         values ??= new(source);
         var templates = FirmamentV2TemplateExpansion.Expand(source, diagnostics, values);
         if (templates is null) return null;
         values.BindExpandedScalars(templates.Source, diagnostics);
         var features = FirmamentV2FeatureExpansion.Expand(templates.Source, diagnostics, values, source);
-        return features is null ? null : CanonicalStaticAuthoring.Expand(features.Source, diagnostics, values, features.RecordPatterns)?.Source;
+        return features is null ? null : CanonicalStaticAuthoring.Expand(features.Source, diagnostics, values, features.RecordPatterns);
     }
 
     private static string MaskCommentTrivia(string sourceText)

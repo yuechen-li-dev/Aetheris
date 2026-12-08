@@ -1,0 +1,13 @@
+// The weighted meridian represents an exact circular arc.
+Model SphericalCap {
+    units: mm
+    Concept Struct Layout {
+        Sphere Ball { center: [0mm, 0mm, 0mm]; radius: 10mm }
+        Plane Floor { origin: [0mm, 0mm, -5mm]; normal: [0, 0, 1] }
+        Circle3 Rim { intersection: [Ball, Floor] }
+    }
+    Compose Body {
+        Face Dome { trace: Layout.Ball; trim: Layout.Rim; keep: Above(Layout.Floor) }
+        Face Base { trace: Layout.Floor; trim: Layout.Rim; keep: Inside(Layout.Ball); orientation: Reverse }
+    }
+}

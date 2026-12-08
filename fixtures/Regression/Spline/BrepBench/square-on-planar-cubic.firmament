@@ -1,0 +1,12 @@
+Model SquareBarOnCubic {
+    units: mm
+    OffsetBand2 Outline {
+        from: [0mm, 0mm]
+        control1: [16mm, 12mm]
+        control2: [18mm, 26mm]
+        to: [12mm, 34mm]
+        width: 20mm
+    }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: -10mm; to: 10mm }
+}

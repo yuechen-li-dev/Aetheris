@@ -545,6 +545,8 @@ public static partial class SurfaceMeshIrTessellator
                         revolution, byEdge, vertices, ref nextVertexId);
                     revolvedWall ??= TryBuildHyperboloidTip(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         revolution, byEdge, vertices, ref nextVertexId);
+                    revolvedWall ??= TryBuildRevolvedCubicTip(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        revolution, byEdge, vertices, ref nextVertexId);
                     if (revolvedWall is null) { failure = $"SurfaceMeshIR does not support the meridian trim on face {face.Id.Value}."; return false; }
                     patches.Add(revolvedWall);
                     break;

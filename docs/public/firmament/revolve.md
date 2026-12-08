@@ -117,6 +117,13 @@ endpoints and control points all stay on the same side of the axis. The
 [squircle-section ring](../../../fixtures/Regression/Geometry/BrepBench/periodic-bspline-ring.firmament)
 uses this route.
 
+A single cubic Bézier span can close a full revolution at a smooth pole.
+Its end tangent must meet the axis perpendicularly, its off-axis controls must
+remain on the same side, and its axial coordinates must progress monotonically
+to the rim. Close the profile with an axis segment and a radial base.
+The [cubic dome](../../../fixtures/Regression/Spline/BrepBench/revolved-cubic-dome.firmament)
+exports an exact STEP surface of revolution and a planar cap.
+
 Axis-touching partial turns, other pointed piecewise-linear meridians, radial shoulders in piecewise-linear meridians, nonmonotone outer chains in piecewise-linear meridians, and Profile inner loops remain unsupported. Unsupported cubic Bézier meridians report `firmament-revolve-profile-curve-materialization-not-supported`. Add/Remove composition of Revolve products, multi-turn revolve, skew-axis projection, sheet/surface revolve, Thread, helix and arbitrary Boolean operations are not supported.
 
 For a part naturally described by cylindrical and conical masses, prefer [primitive Compose](../reference/language/solids-and-features.md#coaxial-primitive-compose) and a named edge finish. Revolve is available when an authored meridian is the clearest design description; it is not a requirement for making a shaft or fastener.

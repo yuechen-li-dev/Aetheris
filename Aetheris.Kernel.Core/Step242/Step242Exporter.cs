@@ -421,7 +421,7 @@ public static class Step242Exporter
         return writer.AddEntity("CLOSED_SHELL", "$", Step242TextWriter.List(faceIds.ToArray()));
     }
 
-    private static IReadOnlyList<StepLoopUse> ResolveConnectedLoopUses(BrepBody body, TopologyModel model, Loop loop)
+    internal static IReadOnlyList<StepLoopUse> ResolveConnectedLoopUses(BrepBody body, TopologyModel model, Loop loop)
     {
         var authored = loop.CoedgeIds
             .Select(model.GetCoedge)
@@ -550,7 +550,7 @@ public static class Step242Exporter
             && (a - b).Length <= 1e-9d;
     }
 
-    private sealed record StepLoopUse(Coedge Coedge, bool IsReversed);
+    internal sealed record StepLoopUse(Coedge Coedge, bool IsReversed);
 
     private static void EmitSemanticPmi(
         Step242TextWriter writer,

@@ -1,0 +1,10 @@
+Model BossDeleted {
+  units: mm
+  Profile Stock = Circle2 { center: [0mm, 0mm]; radius: 8mm }
+  Profile Pad = Circle2 { center: [0mm, 0mm]; radius: 3mm }
+  Compose Body {
+    Base Blank { profile: Stock; from: -4mm; to: 0mm }
+    Boss Post { on: Top; profile: Pad; height: 8mm }
+  }
+  Remove<Boss> CloseSeat { target: Body.Post }
+}

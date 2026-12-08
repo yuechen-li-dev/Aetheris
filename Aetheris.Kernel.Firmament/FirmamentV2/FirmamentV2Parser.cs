@@ -369,7 +369,14 @@ public static partial class FirmamentV2Parser
             return FirmamentV2ParseResult.Failure(reported.Select(d => d.Code).ToArray()) with
             { OriginalSource = source, SyntaxDiagnostics = reported, ParserRoute = "UnifiedDirectives", OwnsUnifiedAdmission = true };
         }
-        var parsed = ParseUncached(frontend.Source, directory, catalog, resources);
+        var removalDiagnostics = new List<string>();
+        var removal = NativeRemovalAuthoring.Bind(frontend.Source, removalDiagnostics, syntax);
+        var parsed = (removal, removalDiagnostics.Count) switch
+        {
+            (_, > 0) => NativeRemovalFailure(removalDiagnostics),
+            (not null, _) => ParseNativeRemoval(removal, directory, catalog, resources),
+            _ => ParseUncached(frontend.Source, directory, catalog, resources),
+        };
         if (moduleProjection is not null)
             parsed = parsed with { SyntaxDiagnostics = parsed.SyntaxDiagnostics.Select(d => d.SourceSpan is { } span
                 && moduleProjection.Original(span) is { } original ? d with { SourceSpan = new(original.Start, original.Length),
@@ -382,6 +389,23 @@ public static partial class FirmamentV2Parser
                     : mismatch with { LocationNote = "The schema was supplied by the caller; its original header span is unavailable." }] }).Failure(source);
         return CompleteAdmission(parsed, source);
     }
+
+    private static FirmamentV2ParseResult ParseNativeRemoval(NativeRemovalAuthoring.Request request,
+        string? directory, FirmamentV2ForgeConceptCatalog? catalog, IReadOnlyDictionary<string, string>? resources)
+    {
+        var before = Parse(request.Predecessor, directory, catalog, null, resources);
+        if (!before.IsSuccess || request.Successor is not { } successor)
+            return before with { ParserRoute = "UnifiedNativeRemoval" };
+        var after = Parse(successor, directory, catalog, null, resources);
+        if (!after.IsSuccess) return after with { ParserRoute = "UnifiedNativeRemoval" };
+        if (NativeRemovalAuthoring.ValidateSuppression(request, before, after) is { } reason)
+            return NativeRemovalFailure(["firmament-native-removal-rejected: " + reason]);
+        return after with { ParserRoute = "UnifiedNativeRemoval" };
+    }
+
+    private static FirmamentV2ParseResult NativeRemovalFailure(IReadOnlyList<string> diagnostics) =>
+        FirmamentV2ParseResult.Failure(diagnostics, FirmamentV2ParseDisposition.RecognizedInvalid)
+            with { ParserRoute = "UnifiedNativeRemoval", OwnsUnifiedAdmission = true };
 
     private static FirmamentV2ParseResult CompleteAdmission(FirmamentV2ParseResult result, string originalSource)
     {

@@ -3,6 +3,7 @@ using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Brep.Queries;
+using Aetheris.Kernel.Core.Brep.Surgery;
 using Aetheris.Kernel.Core.Numerics;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Results;
@@ -206,17 +207,24 @@ public static partial class BrepThroughHoleRevision
         }
         foreach (var edge in wallEdges)
         {
-            if (incidence[edge].Length != 2) throw new ArgumentException("Non-manifold wall boundary.");
-            if (Curve(body, edge).Line3 is { } line && line.Direction.ToVector().Cross(AxisVector(axis)).Length > Tol) throw new ArgumentException("Non-axial seam.");
-            if (Curve(body, edge).Kind is not (CurveGeometryKind.Line3 or CurveGeometryKind.Circle3)) throw new ArgumentException("Unsupported wall edge.");
+            var uses = incidence[edge];
+            var curve = Curve(body, edge);
+            if (uses.Length != 2 || (curve.Circle3 is not null && uses[0] == uses[1]))
+                throw new ArgumentException("Non-manifold wall boundary.");
+            // A complete cylindrical face can use its axial seam twice.
+            // Count coedges, including both uses on that one wall.
+            if (curve.Line3 is { } line && (line.Direction.ToVector().Cross(AxisVector(axis)).Length > Tol || uses.Any(face => !walls.Contains(face))))
+                throw new ArgumentException("Non-axial or exposed seam.");
+            if (curve.Kind is not (CurveGeometryKind.Line3 or CurveGeometryKind.Circle3)) throw new ArgumentException("Unsupported wall edge.");
         }
         var vertices = wallEdges.SelectMany(e => { var edge = body.Topology.GetEdge(e); return new[] { edge.StartVertexId, edge.EndVertexId }; }).ToHashSet();
         return new(walls, openings.ToArray(), wallEdges, vertices, cylinder, axis, stations[0], stations[1]);
     }
 
     static Dictionary<EdgeId, FaceId[]> Incidence(BrepBody body) => body.Topology.Faces
-        .SelectMany(f => Edges(body, f).Select(e => (Edge: e, Face: f.Id)))
-        .GroupBy(x => x.Edge).ToDictionary(g => g.Key, g => g.Select(x => x.Face).Distinct().ToArray());
+        .SelectMany(f => f.LoopIds.SelectMany(id => body.Topology.GetLoop(id).CoedgeIds)
+            .Select(id => (Edge: body.Topology.GetCoedge(id).EdgeId, Face: f.Id)))
+        .GroupBy(x => x.Edge).ToDictionary(g => g.Key, g => g.Select(x => x.Face).ToArray());
 
     static HashSet<FaceId> ConnectedWalls(BrepBody body, FaceId seed, CylinderSurface cylinder, Dictionary<EdgeId, FaceId[]> incidence)
     {
@@ -289,18 +297,7 @@ public static partial class BrepThroughHoleRevision
     }
 
     static BrepBody Suppress(BrepBody source, Region region)
-    {
-        var removedLoops = region.Walls.SelectMany(id => source.Topology.GetFace(id).LoopIds).Concat(region.Openings.Select(o => o.Loop.Id)).ToHashSet();
-        var topology = new TopologyModel();
-        foreach (var v in source.Topology.Vertices.Where(v => !region.Vertices.Contains(v.Id))) topology.AddVertex(v);
-        foreach (var e in source.Topology.Edges.Where(e => !region.Edges.Contains(e.Id))) topology.AddEdge(e);
-        foreach (var c in source.Topology.Coedges.Where(c => !removedLoops.Contains(c.LoopId))) topology.AddCoedge(c);
-        foreach (var l in source.Topology.Loops.Where(l => !removedLoops.Contains(l.Id))) topology.AddLoop(l);
-        foreach (var f in source.Topology.Faces.Where(f => !region.Walls.Contains(f.Id))) topology.AddFace(f with { LoopIds = f.LoopIds.Where(id => !removedLoops.Contains(id)).ToArray() });
-        foreach (var s in source.Topology.Shells) topology.AddShell(s with { FaceIds = s.FaceIds.Where(id => !region.Walls.Contains(id)).ToArray() });
-        foreach (var b in source.Topology.Bodies) topology.AddBody(b);
-        return Assemble(source, topology, Points(source).Where(p => !region.Vertices.Contains(p.Key)).ToDictionary(), [], [], [], []);
-    }
+        => BrepLocalBoundaryRewrite.Apply(source, region.Walls, region.Openings.Select(opening => opening.Loop.Id).ToHashSet());
 
     static BrepBody SuppressThenInsert(BrepBody original, BrepBody suppressed, BrepBody moved, Region region)
     {

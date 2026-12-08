@@ -1,9 +1,66 @@
+using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Features;
 
 internal static class BrepLocalEditValidation
 {
+    /// <summary>Gives a native predecessor the oriented loops and pcurves that
+    /// direct editing requires, with the original geometry and entity IDs.</summary>
+    internal static BrepBody PrepareNativeBoundary(BrepBody source)
+    {
+        var original = source.Topology;
+        var uses = original.Loops.Where(loop => loop.Kind == LoopKind.Edge).ToDictionary(loop => loop.Id,
+            loop => (IReadOnlyList<(Coedge Coedge, bool IsReversed)>)Step242Exporter.ResolveConnectedLoopUses(source, original, loop)
+                .Select(use => (use.Coedge, use.IsReversed)).ToArray());
+        var reversed = StepLoopOrientation.ReversedLoops(source, uses);
+        if (StepLoopOrientation.FacesAgainstTheirLoops(source, uses, reversed).Count != 0)
+            throw new ArgumentException("A native predecessor has face normals against its oriented loops.");
+        var topology = new TopologyModel();
+        var bindings = source.Bindings.Clone();
+        var points = new Dictionary<VertexId, Point3D>();
+        foreach (var vertex in original.Vertices)
+        {
+            if (!source.TryGetVertexPoint(vertex.Id, out var point)) throw new ArgumentException("Missing native vertex position.");
+            topology.AddVertex(vertex);
+            points.Add(vertex.Id, point);
+        }
+        foreach (var edge in original.Edges) topology.AddEdge(edge);
+        foreach (var loop in original.Loops)
+        {
+            if (uses.TryGetValue(loop.Id, out var traversal))
+            {
+                if (reversed.Contains(loop.Id)) traversal = traversal.Reverse().Select(use => (use.Coedge, !use.IsReversed)).ToArray();
+                topology.AddLoop(loop with { CoedgeIds = traversal.Select(use => use.Coedge.Id).ToArray() });
+                for (var i = 0; i < traversal.Count; i++)
+                {
+                    var (use, sense) = traversal[i];
+                    topology.AddCoedge(use with { IsReversed = sense,
+                        NextCoedgeId = traversal[(i + 1) % traversal.Count].Coedge.Id,
+                        PrevCoedgeId = traversal[(i + traversal.Count - 1) % traversal.Count].Coedge.Id });
+                }
+            }
+            else
+                topology.AddLoop(loop);
+        }
+        foreach (var face in original.Faces)
+        {
+            topology.AddFace(face);
+            var roles = StepFaceBoundaryExportPolicy.Decide(source, face)
+                ?? throw new ArgumentException("Could not establish the native face boundary roles.");
+            foreach (var (loop, role) in roles.Boundaries)
+                if (!bindings.TryGetFaceBoundaryRoleBinding(loop, out _))
+                    bindings.AddFaceBoundaryRoleBinding(new(face.Id, loop, role));
+        }
+        foreach (var shell in original.Shells) topology.AddShell(shell);
+        foreach (var body in original.Bodies) topology.AddBody(body);
+        var pcurves = BrepPcurveRecovery.Populate(topology, source.Geometry, bindings);
+        if (!pcurves.IsSuccess)
+            throw new ArgumentException(string.Join("; ", pcurves.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        return new BrepBody(topology, source.Geometry, bindings, points, null, source.ShellRepresentation);
+    }
+
     internal static void RequireQualified(BrepBody body, double tolerance)
     {
         if (!double.IsFinite(tolerance) || tolerance <= 0 || tolerance > .1)

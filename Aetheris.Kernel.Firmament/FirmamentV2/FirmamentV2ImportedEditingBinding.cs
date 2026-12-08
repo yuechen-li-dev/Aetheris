@@ -243,7 +243,7 @@ public static partial class FirmamentV2Parser
         return result;
     }
 
-    private static FirmamentSyntaxFields ImportedObject(ObjectSyntax obj, string type, List<string> diagnostics)
+    internal static FirmamentSyntaxFields ImportedObject(ObjectSyntax obj, string type, List<string> diagnostics)
     {
         if (obj.Type is not null && FirmamentSyntaxValues.Reference(obj.Type) != type || obj.Name is not null)
             diagnostics.Add($"{CanonicalDeclarationUnknown}:{type}:header");

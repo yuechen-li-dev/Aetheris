@@ -312,6 +312,21 @@ public static partial class FirmamentBuildAndExport
         string? authoredSource = null)
     {
         authoredSource ??= sourceText;
+        var removalDiagnostics = new List<string>();
+        var nativeRemoval = NativeRemovalAuthoring.Bind(sourceText, removalDiagnostics);
+        if (removalDiagnostics.Count > 0)
+            return KernelResult<FirmamentStepExportResult>.Failure(removalDiagnostics.Select(SchemaDiagnostic).ToArray());
+        if (nativeRemoval is { Successor: { } successor })
+        {
+            var admission = FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, explicitSchema, resources);
+            if (!admission.IsSuccess)
+                return KernelResult<FirmamentStepExportResult>.Failure(admission.Diagnostics.Select(SchemaDiagnostic).ToArray());
+            return ReportNativeSuppression(nativeRemoval, ExportSource(successor, sourceDirectory,
+                allowV1Compatibility, explicitSchema, resources));
+        }
+        if (nativeRemoval is not null)
+            return ExportNativeRoundRemoval(nativeRemoval, ExportSource(nativeRemoval.Predecessor, sourceDirectory,
+                allowV1Compatibility, explicitSchema, resources));
         var reportSource = sourceText;
         sourceText = ProfileModificationTemplateLibrary.ResolveImports(sourceText);
         var boundGroove = OpenGrooveRoute.Bind(sourceText);

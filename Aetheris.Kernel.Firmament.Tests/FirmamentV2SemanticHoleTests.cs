@@ -21,18 +21,15 @@ public sealed class FirmamentV2SemanticHoleTests
         Assert.True(parsed.IsSuccess, string.Join(" | ", parsed.Diagnostics));
 
         var frame = FirmamentStockFrame.ForBox(60, 40, 12);
-        var feature = Assert.Single(FirmamentV2SemanticHoleLowering.LowerSemanticHoles(parsed.Document!));
-        var materialized = AirHoleSimpleShaftMaterializer.Execute(feature, frame.CreateHoleHost());
-
-        Assert.True(materialized.Succeeded, string.Join(" | ", materialized.Diagnostics));
-        Assert.Equal(0d, materialized.Plan!.Host.ZMin, 9);
-        Assert.Equal(12d, materialized.Plan.Host.ZMax, 9);
         Assert.Equal("FirmamentBoxBottomAnchoredV2", frame.Authority);
         Assert.Equal(0d, frame.ZMin, 9);
         Assert.Equal(12d, frame.ZMax, 9);
-        var z = materialized.Body!.Topology.Vertices.Select(vertex =>
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var body = built.Value.RuntimeBody!;
+        var z = body.Topology.Vertices.Select(vertex =>
         {
-            Assert.True(materialized.Body.TryGetVertexPoint(vertex.Id, out var point));
+            Assert.True(body.TryGetVertexPoint(vertex.Id, out var point));
             return point.Z;
         }).ToArray();
         Assert.Equal(0d, z.Min(), 9);
@@ -71,24 +68,18 @@ public sealed class FirmamentV2SemanticHoleTests
     }
 
     [Theory]
-    [InlineData("Regression/Hole/valid/hole-x4-shaft-through.valid.firmfixture", "SimpleShaft")]
-    [InlineData("Regression/Hole/valid/hole-x4-counterbore-through.valid.firmfixture", "Counterbore")]
-    [InlineData("Regression/Hole/valid/hole-x4-countersink-depth.valid.firmfixture", "Countersink")]
-    public void FirmamentV2SemanticHole_MaterializesViaExistingAirHolePath(string fixture, string kind)
+    [InlineData("Regression/Hole/valid/hole-x4-shaft-through.valid.firmfixture", "mount", SemanticTopologyRole.HoleWallFace)]
+    [InlineData("Regression/Hole/valid/hole-x4-counterbore-through.valid.firmfixture", "mount", SemanticTopologyRole.HoleCounterboreShoulderFace)]
+    [InlineData("Regression/Hole/valid/hole-x4-countersink-depth.valid.firmfixture", "flatHead", SemanticTopologyRole.HoleCountersinkWallFace)]
+    public void FirmamentV2SemanticHole_BuildsAsComposeWithHoleTopology(string fixture, string hole, SemanticTopologyRole role)
     {
-        var feature = Assert.Single(FirmamentV2SemanticHoleLowering.LowerSemanticHoles(Parse(fixture).Document!));
-        var result = AirHoleSimpleShaftMaterializer.Execute(feature, new AirHoleSimpleShaftHost(100, 60, -6, 6));
-        Assert.True(result.Succeeded, string.Join(" | ", result.Diagnostics));
-        Assert.Equal(kind, result.Plan!.StackKind.ToString());
-        Assert.Equal(nameof(AirHoleFeature), result.Plan.SemanticSourceKind);
-        if (kind == "SimpleShaft")
-        {
-            Assert.Contains(result.Diagnostics, d => d.Contains("semantic AirHoleFeature -> ThroughHoleRecipeRequest -> ThroughHoleConstructionRecipe", StringComparison.Ordinal));
-        }
-        else
-        {
-            Assert.Contains(result.Diagnostics, d => d.Contains("semantic AirHoleFeature -> simple shaft materialization plan -> ProfileStackExtrudeExecutor", StringComparison.Ordinal));
-        }
+        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures", fixture));
+        var built = FirmamentBuildAndExport.CompileSource(File.ReadAllText(path), Path.GetDirectoryName(path));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var correspondence = built.Value.RuntimeCorrespondence!;
+        Assert.Contains(FirmamentBuildAndExport.BoxAsComposeProvenance, correspondence.ProvenanceChain);
+        Assert.Contains(correspondence.Descendants, d => d.SourceStableId == "hole:base." + hole && d.Role == role);
+        Assert.Contains(built.Value.MaterializedFeatures!, r => r.Kind == "Hole" && r.Name == hole);
     }
 
     private static void AssertHole(string fixture, FirmamentV2SemanticHoleVariant variant)

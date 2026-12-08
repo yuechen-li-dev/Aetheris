@@ -21,15 +21,18 @@ public sealed class FirmamentV2ConstructionPlaneHoleSourceTests
         var air = Assert.Single(FirmamentV2SemanticHoleLowering.LowerSemanticHoles(parsed.Document));
         Assert.IsType<AirHoleEndCondition.ShaftDepth>(air.EndCondition);
         Assert.IsType<AirHoleTermination.DrillPoint>(air.Termination);
-        var materialized = AirHoleSimpleShaftMaterializer.Execute(air, new AirHoleSimpleShaftHost(100, 60, -20, 20));
-        Assert.True(materialized.Succeeded, string.Join(" | ", materialized.Diagnostics));
-        Assert.Contains(materialized.Correspondence!.Descendants, d => d.Role == SemanticTopologyRole.HoleTipVertex);
+        var inspected = SemanticHoleInspection.Inspect(parsed.Document, source);
+        Assert.True(inspected.Succeeded, string.Join(" | ", inspected.Diagnostics));
+        Assert.Contains(inspected.Correspondence!.Descendants, d => d.SourceStableId == inspected.SourceStableId && d.Role == SemanticTopologyRole.HoleTipVertex);
+        Assert.Equal(32.40344247611024, inspected.Evidence!.TotalDepth!.Value, 9);
+        Assert.True(inspected.Evidence.Contract!.ContractSatisfied);
     }
 
     [Fact]
     public void Source_ConstructionPlaneHole_LowersDirectlyAndPublishesSelectableDescendants()
     {
-        var parsed = FirmamentV2Parser.Parse(File.ReadAllText(Fixture));
+        var source = File.ReadAllText(Fixture);
+        var parsed = FirmamentV2Parser.Parse(source);
         Assert.True(parsed.IsSuccess, string.Join(Environment.NewLine, parsed.Diagnostics));
         var hole = Assert.Single(Assert.Single(parsed.Document!.ModifyBlocks!).SemanticHoles);
         var placement = Assert.IsType<FirmamentV2ConstructionPlaneHolePlacement>(hole.Placement);
@@ -39,13 +42,13 @@ public sealed class FirmamentV2ConstructionPlaneHoleSourceTests
         var air = Assert.Single(FirmamentV2SemanticHoleLowering.LowerSemanticHoles(parsed.Document));
         Assert.IsType<AirConstructionPlaneHolePlacement>(air.Placement);
         Assert.Null(air.Placement.EntryFaceName);
-        var materialized = AirHoleSimpleShaftMaterializer.Execute(air, new AirHoleSimpleShaftHost(100, 60, 0, 12));
-        Assert.True(materialized.Succeeded, string.Join(" | ", materialized.Diagnostics));
-        Assert.IsType<LocalFrameHoleBRepPlan>(materialized.Plan!.HoleBRepPlan);
+        var inspected = SemanticHoleInspection.Inspect(parsed.Document, source);
+        Assert.True(inspected.Succeeded, string.Join(" | ", inspected.Diagnostics));
+        Assert.Equal([0d, 100d], inspected.Evidence!.HostInterval);
 
-        var correspondence = Assert.IsType<SemanticTopologyCorrespondence>(materialized.Correspondence);
-        var request = new SemanticSelectionRequest("selection:mouth", "mouth", "Base", ["Base.SideMount"], SemanticTopologyRole.HoleEntryLoop, SemanticSelectionRequirement.ClosedLoop, "fixture");
-        var selected = SemanticTopologySelectionResolver.Resolve(materialized.Body!, correspondence, request);
+        var correspondence = Assert.IsType<SemanticTopologyCorrespondence>(inspected.Correspondence);
+        var request = new SemanticSelectionRequest("selection:mouth", "mouth", correspondence.BodyStableId, ["hole:Base.SideMount"], SemanticTopologyRole.HoleEntryLoop, SemanticSelectionRequirement.ClosedLoop, "fixture");
+        var selected = SemanticTopologySelectionResolver.Resolve(inspected.Body!, correspondence, request);
         Assert.True(selected.Succeeded, string.Join(" | ", selected.Diagnostics.Select(d => d.Code + ":" + d.Message)));
         Assert.Contains(correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleExitLoop);
         Assert.Contains(correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleWallFace);
@@ -73,10 +76,11 @@ public sealed class FirmamentV2ConstructionPlaneHoleSourceTests
     [InlineData("construction-plane-mouth-misses-host.invalid.firmament", "HoleMouthMissesHost")]
     public void Source_ConstructionPlaneHole_MaterializationBoundaryIsTyped(string fixture, string diagnostic)
     {
-        var parsed = FirmamentV2Parser.Parse(File.ReadAllText(InvalidFixture(fixture)));
+        var source = File.ReadAllText(InvalidFixture(fixture));
+        var parsed = FirmamentV2Parser.Parse(source);
         Assert.True(parsed.IsSuccess, string.Join(Environment.NewLine, parsed.Diagnostics));
 
-        var inspection = SemanticHoleInspection.Inspect(parsed.Document!);
+        var inspection = SemanticHoleInspection.Inspect(parsed.Document!, source);
 
         Assert.False(inspection.Succeeded);
         Assert.Contains(inspection.Diagnostics, message => message.StartsWith(diagnostic, StringComparison.Ordinal));

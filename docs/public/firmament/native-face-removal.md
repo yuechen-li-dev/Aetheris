@@ -1,4 +1,4 @@
-# Native face removal
+# Native feature suppression
 
 Use a final `Remove` declaration to suppress a named feature on a Firmament
 body. The compiler binds the target, checks that the remaining features keep
@@ -22,6 +22,10 @@ Model HoleDeleted {
 }
 ```
 
+- `Remove<Cut>` targets a named `Remove` operation in a prismatic Compose.
+  Use `target: [Body.LeftFlat, Body.RightFlat]` to suppress several cuts on
+  the same body together.
+  [Two-flat fixture](../../../fixtures/Regression/Edit/BrepBench/shaft-two-flats-deleted.firmament)
 - `Remove<Hole>` targets a named `Hole<Shaft>` in a prismatic Compose. Its
   `within` box must span the hole's axial extent and enclose its radius with
   positive clearance.
@@ -38,7 +42,7 @@ Use `target: Body.Rim` for one finish, or
 the same kind on one body.
 [Two-rim fixture](../../../fixtures/Regression/Edit/BrepBench/cylinder-both-rims-rounds-deleted.firmament)
 
-Use one removal at the end of the Model. Removal is refused when the model's
+Use one suppression declaration at the end of the Model. Suppression is refused when the model's
 PMI would require rebinding. Build JSON reports the
 `BeforeMaterialization` phase, an empty list of retired face IDs and the final
 face count.

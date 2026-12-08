@@ -27,6 +27,11 @@ public sealed class NativeRemovalTests
     [InlineData("rounded-box-top-rim-chain-deleted", 18, 8)]
     [InlineData("rounded-frustum-rounds-deleted", 5, 2)]
     [InlineData("rounded-frustum-top-round-deleted", 5, 1)]
+    [InlineData("shaft-flat-deleted", 7, 1)]
+    [InlineData("shaft-two-flats-deleted", 8, 2)]
+    [InlineData("shaft-open-keyway-deleted", 12, 6)]
+    [InlineData("hub-keyway-deleted", 13, 3)]
+    [InlineData("tube-bore-ring-groove-deleted", 20, 10)]
     public void SuppressesAuthoredFeatureBeforeMaterialization(string fixture, int beforeFaces, int removedFaces)
     {
         var source = Read(fixture);
@@ -41,6 +46,7 @@ public sealed class NativeRemovalTests
         Assert.Equal("BeforeMaterialization", report.Phase);
         Assert.Empty(report.RetiredFaces);
         Assert.DoesNotContain(edited.Value.MaterializedFeatures, feature => report.Targets.Contains(feature.Name));
+        if (fixture == "shaft-two-flats-deleted") Assert.Equal(["LeftFlat", "RightFlat"], report.Targets);
         var body = Assert.IsType<BrepBody>(edited.Value.RuntimeBody);
         Assert.Equal(beforeFaces - removedFaces, body.Topology.Faces.Count());
         if (fixture == "block-edge-round-deleted")
@@ -64,6 +70,7 @@ public sealed class NativeRemovalTests
     [InlineData("boss-deleted", "target: Body.Post", "target: Body.Blank")]
     [InlineData("block-edge-round-deleted", "target: Body.Round", "target: Body.Top")]
     [InlineData("block-two-rounds-deleted", "Body.BackRound, Body.FrontRound", "Body.BackRound, Body.BackRound")]
+    [InlineData("shaft-flat-deleted", "target: Body.Flat", "target: Body.Blank")]
     public void RefusesIncompatibleBoundsOrTargets(string fixture, string correct, string wrong)
     {
         var source = Read(fixture);

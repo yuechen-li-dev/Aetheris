@@ -1,0 +1,10 @@
+Model ShaftOpenKeywayDeleted {
+  units: mm
+  Profile Stock = Circle2 { center: [0mm, 0mm]; radius: 5mm }
+  Profile KeyTool = Rect2 { center: [0mm, -5mm]; size: [2mm, 4mm] }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 20mm }
+    Remove Keyway { profile: KeyTool; from: 8mm; to: 20mm }
+  }
+  Remove<Cut> RestoreShaft { target: Body.Keyway }
+}

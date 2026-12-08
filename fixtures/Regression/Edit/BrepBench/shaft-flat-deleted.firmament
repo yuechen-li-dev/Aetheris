@@ -1,0 +1,10 @@
+Model ShaftFlatDeleted {
+  units: mm
+  Profile Stock = Circle2 { center: [0mm, 0mm]; radius: 5mm }
+  Profile FlatTool = Rect2 { center: [0mm, -6mm]; size: [12mm, 4mm] }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 20mm }
+    Remove Flat { profile: FlatTool; from: 0mm; to: 20mm }
+  }
+  Remove<Cut> RestoreShaft { target: Body.Flat }
+}

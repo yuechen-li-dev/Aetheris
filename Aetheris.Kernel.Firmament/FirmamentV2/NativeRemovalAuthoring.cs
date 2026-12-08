@@ -29,10 +29,10 @@ internal static class NativeRemovalAuthoring
             || declaration.Name is null || declaration.Body is null || declaration.Modifiers.Count != 0
             || declaration.Clauses.Count != 0 || declaration.HasParameterList || declaration.Initializer is not null
             || declaration.Annotation is not null || declaration.ResultType is not null || declaration.Occurrence)
-            return Fail("Use one named Remove<Hole>, Remove<Boss>, Remove<Round> or Remove<Chamfer> declaration.");
+            return Fail("Use one named Remove<Cut>, Remove<Hole>, Remove<Boss>, Remove<Round> or Remove<Chamfer> declaration.");
         var kind = FirmamentSyntaxValues.Reference(policy.Value);
-        if (kind is not ("Hole" or "Boss" or "Round" or "Chamfer"))
-            return Fail("The removal policy must be Hole, Boss, Round or Chamfer.");
+        if (kind is not ("Cut" or "Hole" or "Boss" or "Round" or "Chamfer"))
+            return Fail("The removal policy must be Cut, Hole, Boss, Round or Chamfer.");
         var model = syntax.Document.Statements.OfType<DeclarationSyntax>().SingleOrDefault(root => root.Type.Name.Text == "Model"
             && root.Body?.Statements.Contains(declaration) == true);
         if (model?.Body?.Statements.LastOrDefault() != declaration)
@@ -56,7 +56,7 @@ internal static class NativeRemovalAuthoring
             body = owner.Name.Text;
             targets = [member.Member.Text];
         }
-        else if (isFinish && expression is SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list
+        else if ((isFinish || kind == "Cut") && expression is SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list
             && list.Items[0].Value is MemberSyntax { Target: ReferenceSyntax first })
         {
             body = first.Name.Text;
@@ -64,7 +64,7 @@ internal static class NativeRemovalAuthoring
                 Value: MemberSyntax { Target: ReferenceSyntax receiver } selection } && receiver.Name.Text == body
                     ? selection.Member.Text : "").ToArray();
         }
-        else return Fail("Target a named Body.Feature, a list of finishes on one body, or Body.Side(\"profile:...\") for a round.");
+        else return Fail("Target a named Body.Feature, a list of cuts or finishes on one body, or Body.Side(\"profile:...\") for a round.");
         if (targets.Any(string.IsNullOrWhiteSpace) || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
             return Fail("Select distinct features on one body.");
 
@@ -119,6 +119,7 @@ internal static class NativeRemovalAuthoring
                 ? FirmamentSyntaxValues.Reference(argument.Value) : null;
             return kind switch
             {
+                "Cut" => feature.Type.Name.Text == "Remove" && feature.Type.Arguments.Count == 0,
                 "Hole" => feature.Type.Name.Text == "Hole" && variant == "Shaft",
                 "Boss" => feature.Type.Name.Text == "Boss" && feature.Type.Arguments.Count == 0,
                 "Round" => feature.Type.Name.Text == "EdgeFinish" && variant == "Fillet",
@@ -251,8 +252,13 @@ internal static class NativeRemovalAuthoring
             || starting.Name != request.Body || remaining.Name != request.Body)
             return "The feature must belong to the bound prismatic Compose.";
 
-        string id;
-        if (request.IsReplacement)
+        string? id = null;
+        if (request.Kind == "Cut")
+        {
+            if (starting.Operations.Count(SuppressesOperation) != request.Targets.Count)
+                return "Each selected cut must bind to a named prismatic Remove operation.";
+        }
+        else if (request.IsReplacement)
         {
             var original = (starting.CountersinkHoles ?? []).SingleOrDefault(h => h.Name == request.Target);
             var shaft = (remaining.ShaftHoles ?? []).SingleOrDefault(h => h.Name == request.Target);
@@ -276,7 +282,7 @@ internal static class NativeRemovalAuthoring
             id = boss.StableId;
         }
 
-        if (!starting.Operations.Where(o => o.SemanticFeatureId != id).SequenceEqual(remaining.Operations.Where(o => !request.IsReplacement || o.SemanticFeatureId != id))
+        if (!starting.Operations.Where(o => !SuppressesOperation(o)).SequenceEqual(remaining.Operations.Where(o => !request.IsReplacement || o.SemanticFeatureId != id))
             || !(starting.ShaftHoles ?? []).Where(h => h.StableId != id).SequenceEqual((remaining.ShaftHoles ?? []).Where(h => !request.IsReplacement || h.StableId != id))
             || !(starting.CountersinkHoles ?? []).Where(h => h.StableId != id).SequenceEqual(remaining.CountersinkHoles ?? [])
             || !(starting.Bosses ?? []).Where(b => b.StableId != id).SequenceEqual(remaining.Bosses ?? [])
@@ -285,6 +291,10 @@ internal static class NativeRemovalAuthoring
             || !starting.PlanarBlindDrills.SequenceEqual(remaining.PlanarBlindDrills))
             return "The edit changes the support or extent of another feature.";
         return null;
+
+        bool SuppressesOperation(PrismaticProfileOperation operation) => request.Kind == "Cut"
+            ? operation.Intent == PrismaticProfileIntent.Remove && operation.SemanticFeatureKind is null && request.Targets.Contains(operation.Name)
+            : operation.SemanticFeatureId == id;
     }
 
     private static bool EnclosesHole(ThroughHoleEditBounds bounds, PrismaticProfilePlacement placement, PrismaticShaftHoleFeature hole)

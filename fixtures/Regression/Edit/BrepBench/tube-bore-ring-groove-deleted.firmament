@@ -1,0 +1,15 @@
+Model TubeBoreRingGrooveDeleted {
+  units: mm
+  Circle2 BlankOD { center: [0mm, 0mm]; radius: 10mm }
+  Circle2 BlankID { center: [0mm, 0mm]; radius: 4mm }
+  Profile Stock {
+    Loop Outer { BlankOD |> TraceLoop }
+    Loop Inner { BlankID |> TraceLoop }
+  }
+  Profile GrooveTool = Circle2 { center: [0mm, 0mm]; radius: 6mm }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 20mm }
+    Remove Groove { profile: GrooveTool; from: 8mm; to: 12mm }
+  }
+  Remove<Cut> RestoreBore { target: Body.Groove }
+}

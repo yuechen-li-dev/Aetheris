@@ -1,0 +1,15 @@
+Model HubKeywayDeleted {
+  units: mm
+  Circle2 BlankOD { center: [0mm, 0mm]; radius: 10mm }
+  Circle2 BlankID { center: [0mm, 0mm]; radius: 4mm }
+  Profile Stock {
+    Loop Outer { BlankOD |> TraceLoop }
+    Loop Inner { BlankID |> TraceLoop }
+  }
+  Profile KeyTool = Rect2 { center: [0mm, -2.5mm]; size: [2mm, 5mm] }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 20mm }
+    Remove Keyway { profile: KeyTool; from: 0mm; to: 20mm }
+  }
+  Remove<Cut> RestoreBore { target: Body.Keyway }
+}

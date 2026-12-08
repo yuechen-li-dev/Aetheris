@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Aetheris test lanes.
 
-  affected  the test projects (and Firmament suites) a change can reach, without Slow tests (the inner loop)
+  affected  the test projects (and Firmament suites) a change can reach, without Slow tests (the commit check;
+            add --include-slow for geometry or interchange changes)
   fast      every test project without Slow tests
-  full      every test, the gate before a commit (same as `dotnet test Aetheris.slnx -c Release --no-build`)
+  full      every test, the release gate; CI runs it on every push (same as `dotnet test Aetheris.slnx -c Release --no-build`)
 
 The change is the working tree (staged, unstaged and untracked) plus commits since --base (default: the merge
 base with origin/master). A changed file selects its own project and every test project that references it,

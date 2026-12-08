@@ -15,9 +15,11 @@
     "Aetheris.Kernel.Firmament/Formatting/": ["Language"],
     "Aetheris.Kernel.Firmament/Validation/": ["Language", "Pmi"]
   },
-  "ignoredPrefixes": ["docs/development/", "docs/release/", ".github/", "artifacts/", "README.md", "CONTRIBUTING.md", "AGENTS.md"],
+  "ignoredPrefixes": ["docs/development/", "docs/release/", ".github/", "artifacts/", "AGENTS.md"],
   "pathProjects": {
     "docs/public/": ["Aetheris.CLI.Tests", "Aetheris.Kernel.Firmament.Tests", "Aetheris.Server.Tests", "Aetheris.SheetMetal.Tests", "Aetheris.FrictionLab.Tests"],
+    "README.md": ["Aetheris.CLI.Tests"],
+    "CONTRIBUTING.md": ["Aetheris.CLI.Tests"],
     "scripts/": []
   }
 }

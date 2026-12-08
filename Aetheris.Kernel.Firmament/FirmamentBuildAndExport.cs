@@ -320,7 +320,7 @@ public static partial class FirmamentBuildAndExport
             var admission = FirmamentV2Parser.Parse(sourceText, sourceDirectory, null, explicitSchema, resources);
             if (!admission.IsSuccess)
                 return KernelResult<FirmamentStepExportResult>.Failure(admission.Diagnostics.Select(SchemaDiagnostic).ToArray());
-            return ReportNativeSuppression(nativeRemoval, ExportSource(successor, sourceDirectory,
+            return ReportNativeEdit(nativeRemoval, ExportSource(successor, sourceDirectory,
                 allowV1Compatibility, explicitSchema, resources));
         }
         if (nativeRemoval is not null)
@@ -561,7 +561,7 @@ public static partial class FirmamentBuildAndExport
                 reimportedManifold, hash);
             return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, authored.Name, 0, "bounded-revolve", "revolve", Revolve: report,
                 EngineeringFeatures: [new(authored.Name, "Revolve", authored.StableId, authored.Name, authored.Axis.StableId, authored.Profile.Name,
-                    authored.SweepRadians, "SweepRadians", "Base", PolicySource: "ResolvedProfileRevolveEmitter", MaterializationRoute: "RevolveBRepPlan")]) { RuntimeBodySourceName = authored.Name });
+                    authored.SweepRadians, "SweepRadians", "Base", PolicySource: "ResolvedProfileRevolveEmitter", MaterializationRoute: "RevolveBRepPlan")]) { RuntimeBodySourceName = authored.Name, RuntimeBody = built.Body });
         }
         if (explicitSchema == FirmamentFrontendSchema.WireForm || !v2Parse.OwnsUnifiedAdmission && WireFormAuthoring.IsWireFormSource(materializerSource))
         {
@@ -710,9 +710,9 @@ public static partial class FirmamentBuildAndExport
             }
             var selectors = v2Parse.Document?.SelectorBindings;
             var otherFinishes = materializerSource.Contains("EdgeFinish", StringComparison.Ordinal);
-            if (selectors is ({ EntryFillet: not null } or { Walls.Count: > 0 }) && (otherFinishes || junction is not null))
+            if (selectors is ({ RimFillets.Count: > 0 } or { Walls.Count: > 0 }) && (otherFinishes || junction is not null))
                 return KernelResult<FirmamentStepExportResult>.Failure([SelectorBundleConsumers.Error("finish-combination", stack.Feature.Name,
-                    "Selector consumers currently take a Compose with at most one selector fillet.", selectors.EntryFillet?.Span ?? selectors.Walls.FirstOrDefault()?.Span)]);
+                    "Hole rim fillets cannot be combined with other edge-finish routes in the same Compose.", selectors.RimFillets.FirstOrDefault()?.Span ?? selectors.Walls.FirstOrDefault()?.Span)]);
             if (otherFinishes)
                 return ExportComposedSemanticTopBoundaryChamfer(materializerSource, parsed, stack, emitted, v2Parse, junction, out junctionApplied);
             // The composition route either retained the checked body above or
@@ -721,12 +721,12 @@ public static partial class FirmamentBuildAndExport
             if (completedBody is null)
                 return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, "profile-composition-materialization-missing-body", "FirmamentV2.ProfileComposition")]);
             var named = emitted.Correspondence is { } stackCorrespondence ? NameComposeFaces(stackCorrespondence, completedBody, stack.Feature) : null;
-            if (selectors?.EntryFillet is { } selectedFinish)
+            if (selectors?.RimFillets is { Count: > 0 } rimFinishes)
             {
                 if (named is null || DraftedSectionStack.IsDrafted(stack.Feature))
-                    return KernelResult<FirmamentStepExportResult>.Failure([SelectorBundleConsumers.Error("fillet", selectedFinish.Hole.Identity,
-                        "An entry fillet requires an undrafted Compose with hole correspondence.", selectedFinish.Span)]);
-                var finished = SelectorBundleConsumers.Fillet(completedBody, named, selectedFinish);
+                    return KernelResult<FirmamentStepExportResult>.Failure([SelectorBundleConsumers.Error("fillet", stack.Feature.Name,
+                        "A hole rim fillet requires an undrafted Compose with hole correspondence.", rimFinishes[0].Span)]);
+                var finished = SelectorBundleConsumers.Fillet(completedBody, named, rimFinishes);
                 if (!finished.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(finished.Diagnostics);
                 (completedBody, named) = (finished.Value.Body, finished.Value.Correspondence);
             }
@@ -750,11 +750,11 @@ public static partial class FirmamentBuildAndExport
                 receipts = [.. receipts, .. additions.Select(addition => new FirmamentFeatureReceipt(stack.Feature.Name, "Add", addition.Name)),
                     .. planarDrills.Select(drill => new FirmamentFeatureReceipt(stack.Feature.Name, "Hole", drill.Name))];
             var engineering = EngineeringFeatureReports(stack.Feature);
-            if (selectors?.EntryFillet is { } fillet)
+            foreach (var fillet in selectors?.RimFillets ?? [])
             {
                 receipts = [.. receipts, new(stack.Feature.Name, "EdgeFinish", fillet.Name)];
                 engineering = [.. engineering, new(fillet.Name, "EdgeFinish", "edgefinish:" + fillet.Name, fillet.Host,
-                    fillet.Hole.Identity + ".Entry", "ClosedLoop", fillet.Radius, "Radius", "Remove",
+                    fillet.Hole.Identity + "." + fillet.Rim, "ClosedLoop", fillet.Radius, "Radius", "Remove",
                     PolicySource: "Fillet", MaterializationRoute: "SelectedEdges")];
             }
             FirmamentStepExportResult Complete(string stepText) => new(stepText, stack.Feature.Name, 0, "prismatic-section-stack", "line-arc-profile-composition",
@@ -849,7 +849,7 @@ public static partial class FirmamentBuildAndExport
             }
             var step = Step242Exporter.ExportBodyWithFaceEntities(completedBody, semanticPmi, out var faceEntities);
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-            var faceOrigins = selectors?.EntryFillet is not null ? null : emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
+            var faceOrigins = selectors?.RimFillets.Count > 0 ? null : emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
                 .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
             var sidesByOperation = (faceOrigins ?? []).Where(p => p.Value.Role == ComposeFaceRole.Side)
                 .ToLookup(p => p.Value.Operation, p => p.Key, StringComparer.Ordinal);
@@ -1015,6 +1015,7 @@ public static partial class FirmamentBuildAndExport
                     DimensionInspection: [])
             {
                 RuntimeBody = executedPrimitive.Body,
+                RuntimeBodySourceName = executedPrimitive.FeatureId,
                 MaterializedFeatures = (v2Parse.Document.ModifyBlocks ?? []).SelectMany(m => (m.EdgeFinishes ?? []).Where(f => f.Target == "AllEdges").Select(f => new FirmamentFeatureReceipt(m.TargetSolid, "EdgeFinish", f.Name))).ToArray(),
                 Cir = FirmamentCirRetention.FromRoot(execution.Value.NativeGeometryState.CirMirror.RuntimeRoot, step.Value,
                     exportedPrimitive: execution.Value.ExecutedPrimitives.Count == 1 && execution.Value.ExecutedBooleans.Count == 0)

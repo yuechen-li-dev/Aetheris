@@ -42,6 +42,7 @@ public sealed record FirmamentStepExportResult(
     public FirmamentImportedHoleRevisionReport? ImportedHoleRevision { get; init; }
     public FirmamentImportedHoleRemovalReport? ImportedHoleRemoval { get; init; }
     public FirmamentNativeRemovalReport? NativeRemoval { get; init; }
+    public FirmamentNativeReplacementReport? NativeReplacement { get; init; }
     // Lowerer-owned receipts distinguish generated feature PMI from authored projections.
     [JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Core.Step242.Step242SemanticPmi> GeneratedSemanticPmi { get; init; } = [];
     public IReadOnlyList<FirmamentV2.FirmamentGeometryAssertionResult> GeometryAssertions { get; init; } = [];

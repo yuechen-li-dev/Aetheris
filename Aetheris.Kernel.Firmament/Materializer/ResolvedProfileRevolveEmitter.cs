@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
+using Aetheris.Kernel.Core.Geometry.Planar;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
@@ -84,9 +85,56 @@ public static class ResolvedProfileRevolveEmitter
 
         if (isFull && TryEmitSphere(revolve, plan, localAxisOrigin, localDx, localDy, out var sphere)) return sphere;
         if (isFull && TryEmitAxisClosedStack(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var stack)) return stack;
+        if (isFull && TryEmitAxisClosedMeridian(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var curved)) return curved;
         return EmitGeneral(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, sweepMagnitude);
 
         double Radius((double X, double Y) point) => localDx * (point.Y - localAxisOrigin.Y) - localDy * (point.X - localAxisOrigin.X);
+    }
+
+    private static bool TryEmitAxisClosedMeridian(ResolvedRevolve revolve, RevolveBRepPlan plan,
+        (double X, double Y, double Z) origin, double dx, double dy, int sideSign,
+        out ResolvedProfileRevolveResult result)
+    {
+        result = default!;
+        var sections = revolve.Profile.Loops[0].Segments.ToArray();
+        if (!sections.Any(segment => segment.Geometry is LineArcCircularArc2D)
+            || sections.Any(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D))
+            || sections.Count(segment => segment.Geometry is LineArcLineSegment2D line
+                && Math.Abs(Local(line.Start).X) <= Tol && Math.Abs(Local(line.End).X) <= Tol) != 1) return false;
+
+        var meridian = sections.Select<ResolvedProfileSegment2D, PlanarSpan>(segment => segment.Geometry switch
+        {
+            LineArcLineSegment2D line => new PlanarLine(Local(line.Start), Local(line.End)),
+            LineArcCircularArc2D arc => ProjectArc(arc),
+            _ => throw new InvalidOperationException("Expected a line or circular arc in the meridian."),
+        }).ToArray();
+        var reversed = LineArcInset.SignedArea(meridian) < 0;
+        var emitted = BrepRevolvedShell.Build(meridian,
+            new(plan.AxisOrigin, plan.AxisDirection, plan.RadialDirection), allowBoundedRimLimits: true);
+        if (!emitted.IsSuccess)
+        {
+            result = new(null, plan, emitted.Diagnostics.Select(d => d.Message).ToArray());
+            return true;
+        }
+        var faces = emitted.Value.SpanFaces.ToDictionary(
+            span => "RevolvedSpan:" + sections[reversed ? sections.Length - span.Key - 1 : span.Key].Name,
+            span => span.Value, StringComparer.Ordinal);
+        result = new(emitted.Value.Body, plan with { SurfaceRoles = faces.Keys.ToArray() }, plan.Diagnostics, faces);
+        return true;
+
+        (double X, double Y) Local((double X, double Y) point)
+        {
+            var x = point.X - origin.X;
+            var y = point.Y - origin.Y;
+            return (sideSign * (dx * y - dy * x), dx * x + dy * y);
+        }
+
+        PlanarArc ProjectArc(LineArcCircularArc2D arc)
+        {
+            var center = Local(arc.Center);
+            var start = Local(Endpoints(arc)[0]);
+            return new(center, arc.Radius, Math.Atan2(start.Y - center.Y, start.X - center.X), -sideSign * arc.SweepAngleRadians);
+        }
     }
 
     // A flat-ended solid of revolution is the same analytic stack already used

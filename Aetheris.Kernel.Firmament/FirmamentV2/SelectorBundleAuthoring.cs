@@ -5,23 +5,24 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 internal static class SelectorBundleAuthoring
 {
     internal const string Prefix = "firmament-selector-";
-    internal enum Shape { Hole, Entry, Wall }
+    internal enum Shape { Hole, Entry, Exit, Wall }
     internal sealed record Hole(string Identity, string Name);
     internal sealed record Selection(Shape Shape, IReadOnlyList<Hole> Holes);
-    internal sealed record Fillet(string Host, string Name, Hole Hole, double Radius, FirmamentV2SourceSpan? Span);
+    internal sealed record Fillet(string Host, string Name, Hole Hole, Shape Rim, double Radius, FirmamentV2SourceSpan? Span);
     internal sealed record Wall(string Name, Hole Hole, FirmamentV2SourceSpan? Span);
-    internal sealed record Result(string Source, Fillet? EntryFillet, IReadOnlyList<Wall> Walls,
+    internal sealed record Result(string Source, IReadOnlyList<Fillet> RimFillets, IReadOnlyList<Wall> Walls,
         IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics);
 
     internal static Result? Bind(string source, string authoredSource, FirmamentCompileTimeValues scalars,
         IReadOnlyList<FirmamentV2FeatureInvocation> invocations)
     {
-        if (!source.Contains("Selection", StringComparison.Ordinal)) return null;
+        if (!source.Contains("Selection", StringComparison.Ordinal) && !(source.Contains("EdgeFinish", StringComparison.Ordinal)
+            && (source.Contains("Entry", StringComparison.Ordinal) || source.Contains("Exit", StringComparison.Ordinal)))) return null;
         var syntax = FirmamentSyntaxParser.Parse(source).Document;
         var roots = syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct"
             && d.Body is not null && d.Modifiers.All(m => m.Name.Text is not ("Concept" or "Template"))).ToArray();
         var all = FirmamentSyntaxTraversal.Declarations(syntax).Where(d => d.Type.Name.Text == "Selection" && d.Initializer is not null).ToArray();
-        if (all.Length == 0) return null;
+        if (all.Length == 0 && roots.Length != 1) return null;
         var origins = new FirmamentSyntaxOrigins(FirmamentSyntaxParser.Parse(authoredSource).Document, syntax);
         var diagnostics = new List<FirmamentV2ValidationDiagnostic>();
         var edits = new List<(FirmamentV2SourceSpan Span, string Text)>();
@@ -29,7 +30,7 @@ internal static class SelectorBundleAuthoring
         var selections = new Dictionary<string, Selection>(StringComparer.Ordinal);
         var active = new HashSet<string>(StringComparer.Ordinal);
         var walls = new List<Wall>();
-        Fillet? fillet = null;
+        var fillets = new List<Fillet>();
         var candidates = invocations.Where(i => i.IdentityKind == "KeyedPattern" && i.ReturnType == "Hole<Shaft>"
                 && i.ResultIdentity is not null && i.GeneratedResults.Count == 1)
             .Select(i => new Hole(i.GeneratedResults[0], i.ResultIdentity!)).Distinct()
@@ -78,13 +79,13 @@ internal static class SelectorBundleAuthoring
                 var identity = FirmamentSyntaxValues.Reference(member);
                 if (identity is not null && candidates[identity].ToArray() is [var hole])
                     return new(Shape.Hole, [hole]);
-                if (member.Member.Text is not ("Entry" or "Wall"))
+                if (member.Member.Text is not ("Entry" or "Exit" or "Wall"))
                     return Bad("unknown-member", $"'{identity}' is not a keyed shaft-hole member in this body.");
                 var parent = BindValue(member.Target, owner);
                 if (parent is null) return null;
                 if (parent.Shape != Shape.Hole)
                     return Bad("role", $"Role '{member.Member.Text}' requires a hole bundle.");
-                return new(member.Member.Text == "Entry" ? Shape.Entry : Shape.Wall, parent.Holes);
+                return new(Enum.Parse<Shape>(member.Member.Text), parent.Holes);
             }
             if (expression is MatchSyntax match)
             {
@@ -138,7 +139,7 @@ internal static class SelectorBundleAuthoring
         {
             foreach (var declaration in all)
                 Error("scope", "Declare selection expressions in the owning mechanical Model or Struct.", declaration.Span);
-            return new(source, null, [], diagnostics);
+            return new(source, [], [], diagnostics);
         }
         foreach (var declaration in all)
         {
@@ -151,36 +152,40 @@ internal static class SelectorBundleAuthoring
                 Error("declaration", "An expression Selection needs a unique name and an initializer.", declaration.Span);
             Remove(declaration.Span);
         }
-        if (diagnostics.Count > 0) return new(source, null, [], diagnostics);
+        if (diagnostics.Count > 0) return new(source, [], [], diagnostics);
         foreach (var (name, declaration) in declarations) _ = Named(name, declaration.Span);
-        if (diagnostics.Count > 0) return new(source, null, [], diagnostics);
+        if (diagnostics.Count > 0) return new(source, [], [], diagnostics);
 
         bool UsesSelection(ExpressionSyntax expression) => FirmamentSyntaxTraversal.Expressions(expression).Any(value =>
             value is ReferenceSyntax reference && declarations.ContainsKey(reference.Name.Text));
         foreach (var owner in root.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Modify" or "Pmi"))
         {
             var statements = owner.Body?.Statements ?? [];
+            var removed = new List<FirmamentV2SourceSpan>();
             foreach (var consumer in statements.OfType<DeclarationSyntax>())
             {
                 var fields = consumer.Body?.Statements.OfType<FieldSyntax>().ToArray() ?? [];
                 var target = fields.FirstOrDefault(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Target"));
-                if (target is null || !UsesSelection(target.Value)) continue;
-                var value = BindValue(target.Value, target.Span);
+                if (target is null) continue;
+                var isFillet = owner.Type.Name.Text == "Modify" && consumer.Type.Name.Text == "EdgeFinish"
+                    && consumer.Type.Arguments is [{ Value: ReferenceSyntax { Name.Text: "Fillet" } }];
+                var value = UsesSelection(target.Value) ? BindValue(target.Value, target.Span)
+                    : isFillet ? NamedShaftRim(root, owner, target.Value) : null;
                 if (value is null) continue;
-                if (owner.Type.Name.Text == "Modify" && consumer.Type.Name.Text == "EdgeFinish"
-                    && consumer.Type.Arguments is [{ Value: ReferenceSyntax { Name.Text: "Fillet" } }])
+                if (isFillet)
                 {
                     var radius = fields.Where(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Radius")).ToArray();
-                    if (value.Shape != Shape.Entry || value.Holes is not [var hole] || fillet is not null || owner.Name is null
+                    if (value.Shape is not (Shape.Entry or Shape.Exit) || value.Holes is not [var hole] || owner.Name is null
                         || consumer.Name is null || fields.Length != 2 || consumer.Body!.Statements.Count != 2 || radius.Length != 1
                         || !FirmamentSyntaxValues.TryMeasure(scalars.NominalExpression(radius[0].Value), "mm", out var distance)
-                        || !double.IsFinite(distance) || distance <= 0)
+                        || !double.IsFinite(distance) || distance <= 0
+                        || fillets.Any(f => f.Name == consumer.Name.Text || f.Hole == hole && f.Rim == value.Shape))
                     {
-                        Error("fillet", "A selector fillet takes one entry loop and a positive radius. This body admits one selector fillet.", target.Value.Span);
+                        Error("fillet", "Give each finish a unique name, a distinct hole entry or exit loop, and a positive radius.", target.Value.Span);
                         continue;
                     }
-                    fillet = new(owner.Name.Text, consumer.Name.Text, hole, distance, origins.Find(target.Value.Span));
-                    Remove(statements.Count == 1 ? owner.Span : consumer.Span);
+                    fillets.Add(new(owner.Name.Text, consumer.Name.Text, hole, value.Shape, distance, origins.Find(target.Value.Span)));
+                    removed.Add(consumer.Span);
                 }
                 else if (owner.Type.Name.Text == "Pmi" && consumer.Type.Name.Text == "HoleDiameter" && consumer.Name is not null)
                 {
@@ -194,9 +199,25 @@ internal static class SelectorBundleAuthoring
                 }
                 else Error("consumer", "This selection requires a fillet target or a HoleDiameter target.", target.Value.Span);
             }
+            if (removed.Count > 0 && removed.Count == statements.Count) Remove(owner.Span);
+            else foreach (var span in removed) Remove(span);
         }
+        if (edits.Count == 0 && diagnostics.Count == 0) return null;
         foreach (var edit in edits.OrderByDescending(edit => edit.Span.Start))
             source = source.Remove(edit.Span.Start, edit.Span.Length).Insert(edit.Span.Start, edit.Text);
-        return new(source, fillet, walls, diagnostics);
+        return new(source, fillets, walls, diagnostics);
+    }
+
+    private static Selection? NamedShaftRim(DeclarationSyntax model, DeclarationSyntax owner, ExpressionSyntax target)
+    {
+        if (owner.Name is null
+            || target is not MemberSyntax { Target: ReferenceSyntax hole, Member.Text: "Entry" or "Exit" } rim)
+            return null;
+        var compose = model.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d =>
+            d.Type.Name.Text == "Compose" && d.Name?.Text == owner.Name.Text);
+        if (compose?.Body?.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Hole"
+            && d.Name?.Text == hole.Name.Text && d.Type.Arguments is [{ Value: ReferenceSyntax { Name.Text: "Shaft" } }]) != true)
+            return null;
+        return new(Enum.Parse<Shape>(rim.Member.Text), [new(hole.Name.Text, hole.Name.Text)]);
     }
 }

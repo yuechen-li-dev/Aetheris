@@ -804,6 +804,14 @@ The details that trip people up:
   positive, at most the cylinder radius, and smaller than its height. At the
   cylinder radius the cap becomes a hemisphere for a fillet or a cone apex for
   a chamfer. Tiny positive caps below construction tolerance reject.
+- **Coaxial stock chamfer.** In a coaxial Compose, `on: Stock.Top` or
+  `on: Stock.Bottom` selects a terminal cylinder or frustum rim with
+  `target: Boundary`. `distance` sets the radial setback on the cap.
+  `sideDistance` sets the axial setback on the wall and defaults to `distance`.
+- **Round shaft-hole rims.** In an undrafted Compose, use `target: Bore.Entry`
+  or `target: Bore.Exit` in an `EdgeFinish<Fillet>` on a named `Hole<Shaft>`.
+  Multiple distinct rims can be rounded together.
+  [Both hole rims](../../../../fixtures/Regression/Edit/BrepBench/hole-both-rim-rounds-deleted.firmament)
 - **Whole-stock chamfer.** `EdgeFinish<Chamfer> { target: AllEdges; distance: 2mm;
   corner: Flat }` cuts an extra planar face across each corner. `corner: Miter`
   extends adjacent bevels until they meet. The corner policy is required. Flat

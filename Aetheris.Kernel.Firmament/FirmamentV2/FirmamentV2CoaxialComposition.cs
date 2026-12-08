@@ -6,7 +6,7 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 internal sealed record CoaxialPrimitiveSpan(string Name, string Kind, double BottomRadius, double TopRadius,
     double From, double To, FirmamentV2SourceSpan SourceSpan);
-internal sealed record CoaxialRimChamfer(string Name, string On, double Distance, FirmamentV2SourceSpan SourceSpan);
+internal sealed record CoaxialRimChamfer(string Name, string On, double Distance, double SideDistance, FirmamentV2SourceSpan SourceSpan);
 internal sealed record CoaxialPrimitiveComposition(string Name, IReadOnlyList<CoaxialPrimitiveSpan> Spans,
     IReadOnlyList<CoaxialRimChamfer> Chamfers, RevolvedProfileTopologyPlan Topology);
 
@@ -91,14 +91,19 @@ public static partial class FirmamentV2Parser
                 var on = f.Reference("On");
                 var target = f.Reference("Target");
                 var distance = f.Number("Distance", "mm");
+                var side = f.Take("SideDistance");
+                var sideDistance = side is null ? distance
+                    : FirmamentSyntaxValues.TryMeasure(side, "mm", out var setback) ? setback : double.NaN;
                 f.Complete();
                 var span = spans.FirstOrDefault(s => on == s.Name + ".Bottom" && s == spans.FirstOrDefault()
                     || on == s.Name + ".Top" && s == spans.LastOrDefault());
-                if (kind != "Chamfer" || target != "Boundary" || span?.Kind != "Cylinder" || finish.Name is null || !names.Add(finish.Name.Text)
-                    || finish.Modifiers.Count > 0 || !(distance > 0 && distance < span.BottomRadius && distance < span.To - span.From)
+                var capRadius = on?.EndsWith(".Bottom", StringComparison.Ordinal) == true ? span?.BottomRadius : span?.TopRadius;
+                if (kind != "Chamfer" || target != "Boundary" || span is null || finish.Name is null || !names.Add(finish.Name.Text)
+                    || finish.Modifiers.Count > 0 || !(distance > 0 && distance < capRadius
+                        && sideDistance > 0 && sideDistance < span.To - span.From)
                     || !ends.Add(on!))
-                { Error(prefix + "chamfer-unsupported", "Use EdgeFinish<Chamfer> on an exposed terminal Cylinder rim: on: shaft.Bottom (or shaft.Top); target: Boundary; distance: a positive length smaller than radius and height. One finish per terminal is supported.", finish.Span); continue; }
-                chamfers.Add(new(finish.Name.Text, on!, distance, finish.Span));
+                { Error(prefix + "chamfer-unsupported", "Use EdgeFinish<Chamfer> on an exposed terminal rim with target: Boundary, distance smaller than the cap radius, and sideDistance (axial setback) smaller than the span height. One finish per terminal is supported.", finish.Span); continue; }
+                chamfers.Add(new(finish.Name.Text, on!, distance, sideDistance, finish.Span));
             }
         }
         if (spans.Count == 0 || diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
@@ -109,14 +114,17 @@ public static partial class FirmamentV2Parser
             if (chamfer.On.EndsWith(".Bottom", StringComparison.Ordinal))
             {
                 var first = points[0]; points[0] = new(first.X - chamfer.Distance, first.Y);
-                points.Insert(1, new(first.X, first.Y + chamfer.Distance));
+                var span = spans[0];
+                points.Insert(1, new(first.X + Slope(span) * chamfer.SideDistance, first.Y + chamfer.SideDistance));
             }
             else
             {
                 var last = points[^1]; points[^1] = new(last.X - chamfer.Distance, last.Y);
-                points.Insert(points.Count - 1, new(last.X, last.Y - chamfer.Distance));
+                var span = spans[^1];
+                points.Insert(points.Count - 1, new(last.X - Slope(span) * chamfer.SideDistance, last.Y - chamfer.SideDistance));
             }
         }
+        static double Slope(CoaxialPrimitiveSpan span) => (span.TopRadius - span.BottomRadius) / (span.To - span.From);
         var axis = new Vector3D(0, 0, 1);
         var topology = RevolvedProfileStackEmitter.Plan(points, new(new(0, 0, 0), Direction3D.Create(axis), Direction3D.Create(new Vector3D(1, 0, 0))), new(new(0, 0, 0), axis));
         if (!topology.IsSuccess)

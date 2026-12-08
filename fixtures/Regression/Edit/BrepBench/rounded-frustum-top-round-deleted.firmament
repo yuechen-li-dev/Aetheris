@@ -1,0 +1,21 @@
+Model RoundedFrustumTopRoundDeleted {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 A { position: [0mm, 0mm] }
+    Point2 B { position: [6mm, 0mm] }
+    Point2 C { position: [3mm, 6mm] }
+    Point2 D { position: [0mm, 6mm] }
+    Line2 Base { from: A; to: B }
+    Line2 Wall { from: B; to: C }
+    Line2 Top { from: C; to: D }
+    Line2 AxisClosure { from: D; to: A }
+  }
+  Profile Meridian using Layout {
+    Loop Outer {
+      Base |> Round(1.5mm) as BaseRound |> Wall |> Round(1.5mm) as TopRound |> Top |> AxisClosure |> Close
+    }
+  }
+  Revolve Body { profile: Meridian; about: Spin; angle: full }
+  Remove<Round> RestoreTopRim { target: Body.TopRound }
+}

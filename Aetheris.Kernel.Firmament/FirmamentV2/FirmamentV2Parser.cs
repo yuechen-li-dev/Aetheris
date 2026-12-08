@@ -394,13 +394,15 @@ public static partial class FirmamentV2Parser
         string? directory, FirmamentV2ForgeConceptCatalog? catalog, IReadOnlyDictionary<string, string>? resources)
     {
         var before = Parse(request.Predecessor, directory, catalog, null, resources);
+        var route = request.IsReplacement ? "UnifiedNativeReplacement" : "UnifiedNativeRemoval";
         if (!before.IsSuccess || request.Successor is not { } successor)
-            return before with { ParserRoute = "UnifiedNativeRemoval" };
+            return before with { ParserRoute = route };
         var after = Parse(successor, directory, catalog, null, resources);
-        if (!after.IsSuccess) return after with { ParserRoute = "UnifiedNativeRemoval" };
-        if (NativeRemovalAuthoring.ValidateSuppression(request, before, after) is { } reason)
-            return NativeRemovalFailure(["firmament-native-removal-rejected: " + reason]);
-        return after with { ParserRoute = "UnifiedNativeRemoval" };
+        if (!after.IsSuccess) return after with { ParserRoute = route };
+        if (NativeRemovalAuthoring.ValidateEdit(request, before, after) is { } reason)
+            return NativeRemovalFailure([$"firmament-native-{(request.IsReplacement ? "replacement" : "removal")}-rejected: " + reason])
+                with { ParserRoute = route };
+        return after with { ParserRoute = route };
     }
 
     private static FirmamentV2ParseResult NativeRemovalFailure(IReadOnlyList<string> diagnostics) =>
@@ -665,7 +667,7 @@ public static partial class FirmamentV2Parser
                 if (parsed.BoundComposition?.Feature is not { } selectedBody)
                     return CanonicalFailure(diagnostics, SelectorBundleAuthoring.Prefix + "host: Selection expressions require a prismatic Compose body.")
                         with { OwnsUnifiedAdmission = true };
-                if (selectors.EntryFillet is { } finish && finish.Host != selectedBody.Name)
+                if (selectors.RimFillets.Any(finish => finish.Host != selectedBody.Name))
                     return CanonicalFailure(diagnostics, SelectorBundleAuthoring.Prefix + "host: The selector fillet must modify the selected hole's body.")
                         with { OwnsUnifiedAdmission = true };
                 parsed = parsed with { Document = parsed.Document with { SelectorBindings = selectors } };

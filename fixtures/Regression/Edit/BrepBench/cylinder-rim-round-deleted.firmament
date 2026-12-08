@@ -1,0 +1,8 @@
+Model CylinderRimRoundDeleted {
+  units: mm
+  Cylinder Body { radius: 6mm; height: 10mm }
+  Modify Body {
+    EdgeFinish<Fillet> Rim { face: +Z; target: Boundary; radius: 2mm }
+  }
+  Remove<Round> RestoreRim { target: Body.Rim }
+}

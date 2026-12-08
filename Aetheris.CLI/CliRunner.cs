@@ -687,6 +687,7 @@ public static class CliRunner
                 importedHoleRevision = build.Value.Export.ImportedHoleRevision,
                 importedHoleRemoval = build.Value.Export.ImportedHoleRemoval,
                 nativeRemoval = build.Value.Export.NativeRemoval,
+                nativeReplacement = build.Value.Export.NativeReplacement,
                 inlineStepReplacementAssist = build.Value.Export.InlineStepReplacementAssist,
                 diagnostics = build.Diagnostics.Select(d => FirmamentBuildAdmissionValidation.Present(d, sourcePath, diagnosticSource)),
                 pmiExportEvidence = new

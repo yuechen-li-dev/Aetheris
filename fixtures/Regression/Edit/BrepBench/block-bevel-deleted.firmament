@@ -1,0 +1,19 @@
+Model BlockBevelDeleted {
+  units: mm
+  Concept Struct Layout on XZ {
+    Point2 A { position: [0mm, 0mm] }
+    Point2 B { position: [20mm, 0mm] }
+    Point2 C { position: [20mm, 10mm] }
+    Point2 D { position: [0mm, 10mm] }
+    Line2 Floor { from: A; to: B }
+    Line2 Side { from: B; to: C }
+    Line2 Top { from: C; to: D }
+    Line2 Back { from: D; to: A }
+  }
+  Profile Section using Layout { Loop Outer { Floor |> Side |> Top |> Back |> Close } }
+  Extrude Body { profile: Section; from: -10mm; to: 0mm }
+  Modify Body {
+    EdgeFinish<Chamfer> Bevel { face: Longitudinal; target: Section.Outer.Top.Start; distance: 3mm }
+  }
+  Remove<Chamfer> RestoreCorner { target: Body.Bevel }
+}

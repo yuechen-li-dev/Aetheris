@@ -1,0 +1,9 @@
+Model RoundedBoxTopRimChainDeleted {
+  units: mm
+  Profile Outline = RoundedRect2 { center: [10mm, 6mm]; size: [20mm, 12mm]; radius: 3mm }
+  Extrude Body { profile: Outline; from: 0mm; to: 8mm }
+  Modify Body {
+    EdgeFinish<Fillet> Rim { target: Outline.Outer; on: Top; radius: 1mm }
+  }
+  Remove<Round> RestoreTopRim { target: Body.Rim }
+}

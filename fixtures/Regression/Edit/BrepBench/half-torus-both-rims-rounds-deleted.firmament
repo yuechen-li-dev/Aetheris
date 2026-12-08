@@ -1,0 +1,16 @@
+Model HalfTorusBothRimsRoundsDeleted {
+  units: mm
+  Axis Spin { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Center { position: [6mm, 0mm] }
+    Point2 Inner { position: [4mm, 0mm] }
+    Point2 Outer { position: [8mm, 0mm] }
+    Line2 Base { from: Inner; to: Outer }
+    Arc2 Crown { center: Center; from: Outer; to: Inner }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Base |> Round(0.5mm) as OuterRound |> Crown |> Round(0.5mm) as InnerRound |> Close }
+  }
+  Revolve Body { profile: Meridian; about: Spin; angle: full }
+  Remove<Round> RestoreRims { target: [Body.OuterRound, Body.InnerRound] }
+}

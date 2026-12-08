@@ -10,22 +10,33 @@ public sealed record FirmamentNativeRemovalReport(string Name, string Kind, stri
     IReadOnlyList<int> RetiredFaces, int RetainedFaces)
 {
     public string Phase { get; init; } = "BoundaryEdit";
+    public IReadOnlyList<string> Targets { get; init; } = [Target];
+}
+
+public sealed record FirmamentNativeReplacementReport(string Body, string Feature, string From, string To)
+{
+    public string Phase => "BeforeMaterialization";
 }
 
 public static partial class FirmamentBuildAndExport
 {
-    private static KernelResult<FirmamentStepExportResult> ReportNativeSuppression(
+    private static KernelResult<FirmamentStepExportResult> ReportNativeEdit(
         NativeRemovalAuthoring.Request request, KernelResult<FirmamentStepExportResult> compiled)
     {
         if (!compiled.IsSuccess) return compiled;
         var result = compiled.Value;
         if (result.RuntimeBody is not { } body || result.RuntimeBodySourceName != request.Body)
             return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic(
-                "firmament-native-removal-rejected: The target must belong to the selected output body.")]);
+                $"firmament-native-{(request.IsReplacement ? "replacement" : "removal")}-rejected: The target must belong to the selected output body.")]);
+        if (request.IsReplacement)
+            return KernelResult<FirmamentStepExportResult>.Success(result with
+            {
+                NativeReplacement = new(request.Body, request.Target, "Hole<Countersink>", "Hole<Shaft>"),
+            }, compiled.Diagnostics);
         return KernelResult<FirmamentStepExportResult>.Success(result with
         {
             NativeRemoval = new(request.Name, request.Kind, request.Target, [], body.Topology.Faces.Count())
-                { Phase = "BeforeMaterialization" },
+                { Phase = "BeforeMaterialization", Targets = request.Targets },
         }, compiled.Diagnostics);
     }
 

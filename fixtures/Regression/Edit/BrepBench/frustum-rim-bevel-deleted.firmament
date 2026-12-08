@@ -1,0 +1,10 @@
+Model FrustumRimBevelDeleted {
+  units: mm
+  Compose Body {
+    Frustum Stock { bottomRadius: 6mm; topRadius: 3mm; height: 6mm }
+  }
+  Modify Body {
+    EdgeFinish<Chamfer> Rim { on: Stock.Top; target: Boundary; distance: 1mm; sideDistance: 1mm }
+  }
+  Remove<Chamfer> RestoreRim { target: Body.Rim }
+}

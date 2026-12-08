@@ -1,0 +1,10 @@
+Model CylinderRimBevelDeleted {
+  units: mm
+  Compose Body {
+    Cylinder Stock { radius: 6mm; height: 10mm }
+  }
+  Modify Body {
+    EdgeFinish<Chamfer> Rim { on: Stock.Top; target: Boundary; distance: 2mm }
+  }
+  Remove<Chamfer> RestoreRim { target: Body.Rim }
+}

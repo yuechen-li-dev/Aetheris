@@ -7,13 +7,20 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 internal static class NativeRemovalAuthoring
 {
-    internal sealed record Request(string Kind, string Name, string Body, string Target, ThroughHoleEditBounds? Within,
-        string Predecessor, string? Successor);
+    internal sealed record Request(string Kind, string Name, string Body, IReadOnlyList<string> Targets, ThroughHoleEditBounds? Within,
+        string Predecessor, string? Successor, bool Longitudinal = false, bool ProfileRound = false)
+    {
+        internal string Target => Targets.Count == 1 ? Targets[0] : string.Join(", ", Targets);
+        internal bool IsReplacement => Kind == "ReplaceHole";
+    }
 
     internal static Request? Bind(string source, List<string> diagnostics, SyntaxParseResult? syntax = null)
     {
-        if (!source.Contains("Remove", StringComparison.Ordinal)) return null;
+        if (!source.Contains("Remove", StringComparison.Ordinal) && !source.Contains("Replace", StringComparison.Ordinal)
+            && !source.Contains("replace", StringComparison.Ordinal)) return null;
         syntax ??= FirmamentSyntaxParser.Parse(source);
+        var replacement = BindReplacement(source, syntax, diagnostics);
+        if (replacement is not null || diagnostics.Count > 0) return replacement;
         var declarations = FirmamentV2Parser.MechanicalDeclarations(syntax.Document.Statements)
             .Where(item => item.Type.Name.Text == "Remove" && item.Type.Arguments.Count > 0).ToArray();
         if (declarations.Length == 0) return null;
@@ -22,10 +29,10 @@ internal static class NativeRemovalAuthoring
             || declaration.Name is null || declaration.Body is null || declaration.Modifiers.Count != 0
             || declaration.Clauses.Count != 0 || declaration.HasParameterList || declaration.Initializer is not null
             || declaration.Annotation is not null || declaration.ResultType is not null || declaration.Occurrence)
-            return Fail("Use one named Remove<Hole>, Remove<Boss> or Remove<Round> declaration.");
+            return Fail("Use one named Remove<Hole>, Remove<Boss>, Remove<Round> or Remove<Chamfer> declaration.");
         var kind = FirmamentSyntaxValues.Reference(policy.Value);
-        if (kind is not ("Hole" or "Boss" or "Round"))
-            return Fail("The removal policy must be Hole, Boss or Round.");
+        if (kind is not ("Hole" or "Boss" or "Round" or "Chamfer"))
+            return Fail("The removal policy must be Hole, Boss, Round or Chamfer.");
         var model = syntax.Document.Statements.OfType<DeclarationSyntax>().SingleOrDefault(root => root.Type.Name.Text == "Model"
             && root.Body?.Statements.Contains(declaration) == true);
         if (model?.Body?.Statements.LastOrDefault() != declaration)
@@ -33,23 +40,33 @@ internal static class NativeRemovalAuthoring
 
         var fields = new FirmamentSyntaxFields(declaration, diagnostics);
         var expression = fields.Take("Target");
-        string? body = null;
-        string? target = null;
+        var isFinish = kind is "Round" or "Chamfer";
+        string body;
+        string[] targets;
         var selectsSide = kind == "Round" && expression is CallSyntax;
         if (selectsSide && expression is CallSyntax
             { Target: MemberSyntax { Target: ReferenceSyntax host, Member.Text: "Side" },
               Arguments: [{ Name: null, Default: null, Value: LiteralSyntax { Kind: LiteralKind.String } segment }] })
         {
             body = host.Name.Text;
-            target = FirmamentSyntaxValues.Reference(segment);
+            targets = [FirmamentSyntaxValues.Reference(segment) ?? ""];
         }
         else if (expression is MemberSyntax { Target: ReferenceSyntax owner } member)
         {
             body = owner.Name.Text;
-            target = member.Member.Text;
+            targets = [member.Member.Text];
         }
-        if (body is null || string.IsNullOrWhiteSpace(target))
-            return Fail("Target a named Body.Feature or use Body.Side(\"profile:...\") for a round.");
+        else if (isFinish && expression is SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list
+            && list.Items[0].Value is MemberSyntax { Target: ReferenceSyntax first })
+        {
+            body = first.Name.Text;
+            targets = list.Items.Select(item => item is { Name: null, Default: null,
+                Value: MemberSyntax { Target: ReferenceSyntax receiver } selection } && receiver.Name.Text == body
+                    ? selection.Member.Text : "").ToArray();
+        }
+        else return Fail("Target a named Body.Feature, a list of finishes on one body, or Body.Side(\"profile:...\") for a round.");
+        if (targets.Any(string.IsNullOrWhiteSpace) || targets.Distinct(StringComparer.Ordinal).Count() != targets.Length)
+            return Fail("Select distinct features on one body.");
 
         ThroughHoleEditBounds? within = null;
         if (kind == "Hole")
@@ -66,24 +83,35 @@ internal static class NativeRemovalAuthoring
         fields.Complete();
         if (diagnostics.Count > 0) return null;
         var predecessor = Mask(source, declaration.Span);
-        if (selectsSide) return new(kind, declaration.Name.Text, body, target, within, predecessor, null);
+        if (selectsSide) return new(kind, declaration.Name.Text, body, targets, within, predecessor, null);
 
         var members = model.Body.Statements.OfType<DeclarationSyntax>().ToArray();
-        var hosts = members.Where(d => d.Name?.Text == body && d.Type.Name.Text == (kind == "Round" ? "Extrude" : "Compose")).ToArray();
-        if (hosts.Length != 1) return Reject("The target must belong to a single named Compose or Extrude in the same Model.");
-        var containers = kind == "Round" ? members.Where(d => d.Type.Name.Text == "Modify" && d.Name?.Text == body) : hosts;
-        var targets = containers.SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
-            .Where(d => d.Name?.Text == target).ToArray();
-        if (targets is not [var feature] || !MatchesKind(feature))
-            return Reject($"'{body}.{target}' does not name an authored {kind} on that body.");
-
-        var successor = Mask(predecessor, feature.Span);
-        if (kind == "Round")
+        var hosts = members.Where(d => d.Name?.Text == body && (d.Type.Name.Text == "Compose"
+            || isFinish && d.Type.Name.Text is "Extrude" or "Revolve" or "Cylinder" or "Box")).ToArray();
+        if (hosts is not [var material])
+            return Reject("The target must belong to a single supported body in the same Model.");
+        if (kind == "Round" && material.Type.Name.Text == "Revolve")
         {
-            var container = containers.Single(d => d.Body!.Statements.Contains(feature));
-            if (container.Body!.Statements.Count == 1) successor = Mask(predecessor, container.Span);
+            var spans = NamedMeridianRounds(material, members, targets);
+            if (spans.Count != targets.Length) return Reject("Select distinct named Round stages in the revolve's profile.");
+            return new(kind, declaration.Name.Text, body, targets, within, predecessor,
+                spans.Aggregate(predecessor, Mask), ProfileRound: true);
         }
-        return new(kind, declaration.Name.Text, body, target, within, predecessor, successor);
+
+        var containers = isFinish ? hosts.Concat(members.Where(d => d.Type.Name.Text == "Modify" && d.Name?.Text == body)) : hosts;
+        var features = containers.SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .Where(d => d.Name is { } name && targets.Contains(name.Text)).ToArray();
+        if (!features.All(MatchesKind) || features.Length != targets.Length
+            || features.Select(f => f.Name!.Text).Distinct(StringComparer.Ordinal).Count() != targets.Length)
+            return Reject($"Select authored {kind} features on '{body}'.");
+
+        var successor = features.Aggregate(predecessor, (current, feature) => Mask(current, feature.Span));
+        foreach (var container in containers.Where(d => d.Type.Name.Text == "Modify"
+            && d.Body is { Statements.Count: > 0 } block
+            && block.Statements.All(statement => statement is DeclarationSyntax feature && features.Contains(feature))))
+            successor = Mask(successor, container.Span);
+        return new(kind, declaration.Name.Text, body, targets, within, predecessor, successor,
+            isFinish && features.All(ProfileLongitudinalEdgeFinish.IsLongitudinal));
 
         bool MatchesKind(DeclarationSyntax feature)
         {
@@ -93,7 +121,8 @@ internal static class NativeRemovalAuthoring
             {
                 "Hole" => feature.Type.Name.Text == "Hole" && variant == "Shaft",
                 "Boss" => feature.Type.Name.Text == "Boss" && feature.Type.Arguments.Count == 0,
-                _ => ProfileLongitudinalEdgeFinish.IsLongitudinal(feature) && variant == "Fillet",
+                "Round" => feature.Type.Name.Text == "EdgeFinish" && variant == "Fillet",
+                _ => feature.Type.Name.Text == "EdgeFinish" && variant == "Chamfer",
             };
         }
 
@@ -110,33 +139,130 @@ internal static class NativeRemovalAuthoring
         }
     }
 
+    private static Request? BindReplacement(string source, SyntaxParseResult syntax, List<string> diagnostics)
+    {
+        if (!source.Contains("Replace", StringComparison.Ordinal) && !source.Contains("replace", StringComparison.Ordinal)) return null;
+        foreach (var model in syntax.Document.Statements.OfType<DeclarationSyntax>()
+            .Where(d => d.Type.Name.Text == "Model" && d.Body is not null))
+        {
+            var statements = model.Body!.Statements;
+            foreach (var statement in statements)
+            {
+                var (receiver, target, hole) = statement switch
+                {
+                    DeclarationSyntax { Type.Name.Text: "Replace", Name: { } name, ResultType: SpecializationSyntax result,
+                        Initializer: ReferenceSyntax replacementName } d when name.Text.Split('.') is [var body, var feature]
+                        && result.Target is ReferenceSyntax type =>
+                        (body, feature, d with { Type = new(type.Name, result.Arguments, result.Span), Name = replacementName.Name, ResultType = null, Initializer = null }),
+                    ReplacementSyntax { Target: MemberSyntax { Target: ReferenceSyntax body } member, Replacement: var d } =>
+                        (body.Name.Text, member.Member.Text, d),
+                    _ => (null, null, null),
+                };
+                if (receiver is null || hole is null) continue;
+                var hosts = statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Compose" && d.Name?.Text == receiver).ToArray();
+                if (hosts is not [var host]) continue; // InlineStep has its own replacement binder.
+                diagnostics.AddRange(syntax.Diagnostics.Select(d => d.Code + ": " + d.Message));
+                if (diagnostics.Count > 0) return null;
+                var candidates = host.Body?.Statements.OfType<DeclarationSyntax>().Where(d => d.Name?.Text == target).ToArray();
+                if (!ReferenceEquals(statements.LastOrDefault(), statement)
+                    || statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Remove" && d.Type.Arguments.Count > 0)
+                    || candidates is not [var original] || Variant(original, "Hole") != "Countersink"
+                    || Variant(hole, "Hole") != "Shaft" || hole.Name?.Text != target || hole.Body is null
+                    || hole.Clauses.Count != 0 || hole.Modifiers.Count != 0 || hole.HasParameterList
+                    || hole.Annotation is not null || hole.Initializer is not null || hole.ResultType is not null)
+                {
+                    diagnostics.Add("firmament-native-replacement-rejected: Finish the Model with Replace Body.Bore with Hole<Shaft> Bore { ... }, targeting a named Hole<Countersink> in Compose.");
+                    return null;
+                }
+                var before = Mask(source, statement.Span);
+                var bodySpan = hole.Body.Span;
+                var newHole = $"Hole<Shaft> {target} " + source.Substring(bodySpan.Start, bodySpan.Length);
+                var after = before.Remove(original.Span.Start, original.Span.Length)
+                    .Insert(original.Span.Start, newHole.PadRight(original.Span.Length));
+                return new("ReplaceHole", target!, receiver, [target!], null, before, after);
+            }
+        }
+        return null;
+    }
+
+    private static string? Variant(DeclarationSyntax feature, string type) =>
+        feature.Type.Name.Text == type && feature.Type.Arguments is [{ Name: null, Default: null } argument]
+            ? FirmamentSyntaxValues.Reference(argument.Value) : null;
+
+    private static IReadOnlyList<FirmamentV2SourceSpan> NamedMeridianRounds(DeclarationSyntax revolve,
+        IReadOnlyList<DeclarationSyntax> members, IReadOnlyList<string> targets)
+    {
+        var profileName = revolve.Body?.Statements.OfType<FieldSyntax>()
+            .FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Profile"))?.Value as ReferenceSyntax;
+        var profiles = members.Where(d => d.Type.Name.Text == "Profile" && d.Name?.Text == profileName?.Name.Text).ToArray();
+        if (profiles is not [var profile]) return [];
+
+        var edits = new Dictionary<string, FirmamentV2SourceSpan>(StringComparer.Ordinal);
+        foreach (var loop in profile.Body?.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Loop") ?? [])
+        foreach (var expression in loop.Body?.Statements.OfType<ExpressionStatementSyntax>() ?? [])
+        {
+            var stage = expression.Value;
+            while (stage is BinarySyntax { Operator: BinaryOperator.Pipeline } pipe)
+            {
+                if (pipe.Right is AliasSyntax { Value: CallSyntax { Target: ReferenceSyntax { Name.Text: "Round" } } } alias
+                    && targets.Contains(alias.Name.Text))
+                {
+                    var start = pipe.Left.Span.Start + pipe.Left.Span.Length;
+                    if (!edits.TryAdd(alias.Name.Text, new(start, pipe.Span.Start + pipe.Span.Length - start))) return [];
+                }
+                stage = pipe.Left;
+            }
+        }
+        return edits.Values.ToArray();
+    }
+
     private static string Mask(string source, FirmamentV2SourceSpan span)
     {
         var blank = new string(source.AsSpan(span.Start, span.Length).ToArray().Select(ch => ch is '\r' or '\n' ? ch : ' ').ToArray());
         return source.Remove(span.Start, span.Length).Insert(span.Start, blank);
     }
 
-    internal static string? ValidateSuppression(Request request, FirmamentV2ParseResult before, FirmamentV2ParseResult after)
+    internal static string? ValidateEdit(Request request, FirmamentV2ParseResult before, FirmamentV2ParseResult after)
     {
         if (before.Document is { } document
             && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
-            return "PMI rebinding across a native removal is not qualified.";
+            return "PMI rebinding across a native feature edit is not qualified.";
 
-        if (request.Kind == "Round")
+        if (request.ProfileRound)
+        {
+            if (before.BoundRevolve is not { } revolve || after.BoundRevolve?.Name != request.Body
+                || !request.Targets.All(target => revolve.Profile.Loops.SelectMany(l => l.Segments)
+                    .Any(segment => segment.Name == target)))
+                return "The named round did not bind to the revolve's profile.";
+            return null;
+        }
+
+        if (request.Longitudinal)
         {
             if (before.BoundProfile is not { } profile || after.BoundProfile is null)
-                return "The named longitudinal fillet must belong to a resolved profile extrusion.";
+                return "The named longitudinal finish must belong to a resolved profile extrusion.";
             var finishes = ProfileLongitudinalEdgeFinish.ApplyAll(before.BoundSource ?? request.Predecessor, profile, request.Body);
-            return finishes.Profile is not null && finishes.Finishes.Any(finish => finish.Name == request.Target && finish.Kind == "Fillet")
-                ? null : finishes.Diagnostic ?? "The named round did not bind to the extrusion.";
+            return finishes.Profile is not null && request.Targets.All(target => finishes.Finishes.Any(finish => finish.Name == target))
+                ? null : finishes.Diagnostic ?? "The named finish did not bind to the extrusion.";
         }
+        if (request.Kind is "Round" or "Chamfer") return null;
 
         if (before.BoundComposition?.Feature is not { } starting || after.BoundComposition?.Feature is not { } remaining
             || starting.Name != request.Body || remaining.Name != request.Body)
             return "The feature must belong to the bound prismatic Compose.";
 
         string id;
-        if (request.Kind == "Hole")
+        if (request.IsReplacement)
+        {
+            var original = (starting.CountersinkHoles ?? []).SingleOrDefault(h => h.Name == request.Target);
+            var shaft = (remaining.ShaftHoles ?? []).SingleOrDefault(h => h.Name == request.Target);
+            if (original is null || shaft is null
+                || (original.CenterX, original.CenterY, original.Diameter, original.From, original.To, original.SupportSpan, original.ParentSupport)
+                    != (shaft.CenterX, shaft.CenterY, shaft.Diameter, shaft.From, shaft.To, shaft.SupportSpan, shaft.ParentSupport))
+                return "A countersink-to-shaft replacement must preserve the bore's center, diameter, support and axial span.";
+            id = original.StableId;
+        }
+        else if (request.Kind == "Hole")
         {
             var hole = (starting.ShaftHoles ?? []).SingleOrDefault(h => h.Name == request.Target);
             if (hole is null || !EnclosesHole(request.Within!, starting.Placement, hole))
@@ -150,13 +276,14 @@ internal static class NativeRemovalAuthoring
             id = boss.StableId;
         }
 
-        if (!starting.Operations.Where(o => o.SemanticFeatureId != id).SequenceEqual(remaining.Operations)
-            || !(starting.ShaftHoles ?? []).Where(h => h.StableId != id).SequenceEqual(remaining.ShaftHoles ?? [])
+        if (!starting.Operations.Where(o => o.SemanticFeatureId != id).SequenceEqual(remaining.Operations.Where(o => !request.IsReplacement || o.SemanticFeatureId != id))
+            || !(starting.ShaftHoles ?? []).Where(h => h.StableId != id).SequenceEqual((remaining.ShaftHoles ?? []).Where(h => !request.IsReplacement || h.StableId != id))
+            || !(starting.CountersinkHoles ?? []).Where(h => h.StableId != id).SequenceEqual(remaining.CountersinkHoles ?? [])
             || !(starting.Bosses ?? []).Where(b => b.StableId != id).SequenceEqual(remaining.Bosses ?? [])
             || !starting.FaceHoles.SequenceEqual(remaining.FaceHoles)
             || !starting.PlanarCapAdditions.SequenceEqual(remaining.PlanarCapAdditions)
             || !starting.PlanarBlindDrills.SequenceEqual(remaining.PlanarBlindDrills))
-            return "Suppressing the feature changes the support or extent of another feature.";
+            return "The edit changes the support or extent of another feature.";
         return null;
     }
 

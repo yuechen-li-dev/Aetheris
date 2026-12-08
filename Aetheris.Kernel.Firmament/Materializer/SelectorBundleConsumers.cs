@@ -1,8 +1,10 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Blends;
 using Aetheris.Kernel.Core.Diagnostics;
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 
 namespace Aetheris.Kernel.Firmament.Materializer;
@@ -18,29 +20,50 @@ internal static class SelectorBundleConsumers
             role, requirement, span is null ? "selection" : $"offset:{span.Start}"));
 
     internal static KernelResult<Finished> Fillet(BrepBody body, SemanticTopologyCorrespondence correspondence,
-        SelectorBundleAuthoring.Fillet finish)
+        IReadOnlyList<SelectorBundleAuthoring.Fillet> finishes)
     {
-        var selection = Resolve(body, correspondence, finish.Name, finish.Hole, SemanticTopologyRole.HoleEntryLoop,
-            SemanticSelectionRequirement.ClosedLoop, finish.Span);
-        if (!selection.Succeeded || selection.Descendants is not [{ Loop: { } loop }])
-            return KernelResult<Finished>.Failure([Error("entry", finish.Hole.Identity,
-                selection.Diagnostics.FirstOrDefault()?.Message ?? "The entry must resolve to one closed loop.", finish.Span)]);
-        var edges = body.Topology.GetLoop(loop).CoedgeIds.Select(id => body.Topology.GetCoedge(id).EdgeId).ToHashSet();
-        var selected = new HashSet<Aetheris.Kernel.Core.Topology.EdgeId>();
+        var edges = new Dictionary<EdgeId, SelectorBundleAuthoring.Fillet>();
+        var rims = new List<(SelectorBundleAuthoring.Fillet Finish, Circle3Curve Circle)>();
+        foreach (var finish in finishes)
+        {
+            var role = finish.Rim == SelectorBundleAuthoring.Shape.Entry ? SemanticTopologyRole.HoleEntryLoop : SemanticTopologyRole.HoleExitLoop;
+            var selection = Resolve(body, correspondence, finish.Name, finish.Hole, role, SemanticSelectionRequirement.ClosedLoop, finish.Span);
+            if (!selection.Succeeded || selection.Descendants is not [{ Loop: { } loop }])
+                return KernelResult<Finished>.Failure([Error("rim", finish.Hole.Identity,
+                    selection.Diagnostics.FirstOrDefault()?.Message ?? "The rim must resolve to one closed loop.", finish.Span)]);
+            foreach (var edge in body.Topology.GetLoop(loop).CoedgeIds.Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct())
+            {
+                if (!body.TryGetEdgeCurveGeometry(edge, out var curve) || curve?.Circle3 is not { } circle || !edges.TryAdd(edge, finish))
+                    return KernelResult<Finished>.Failure([Error("rim", finish.Hole.Identity, "Select a distinct circular rim.", finish.Span)]);
+                rims.Add((finish, circle));
+            }
+        }
+        var selected = new HashSet<EdgeId>();
         var rounded = UniformRounding.RoundSelectedEdges(body, candidate =>
         {
-            if (!edges.Contains(candidate.Edge)) return null;
+            if (!edges.TryGetValue(candidate.Edge, out var finish)) return null;
             selected.Add(candidate.Edge);
             return finish.Radius;
         });
         if (!rounded.IsSuccess)
-            return KernelResult<Finished>.Failure(rounded.Diagnostics.Select(d => Error("fillet", finish.Hole.Identity, d.Message, finish.Span)).ToArray());
-        if (!edges.SetEquals(selected))
-            return KernelResult<Finished>.Failure([Error("entry", finish.Hole.Identity, "The fillet did not consume the entire entry loop.", finish.Span)]);
+            return KernelResult<Finished>.Failure(rounded.Diagnostics.Select(d => Error("fillet", correspondence.BodyStableId, d.Message, finishes[0].Span)).ToArray());
+        if (edges.Count != selected.Count)
+            return KernelResult<Finished>.Failure([Error("rim", correspondence.BodyStableId, "The fillet did not consume every selected rim.", finishes[0].Span)]);
         var finishedBody = BrepSplitFaceMerge.Merge(rounded.Value);
-        var transferred = FaceCorrespondenceTransfer.Transfer(body, correspondence, finishedBody, finish.Radius, surface =>
-            surface.Torus is { } torus && Math.Abs(torus.MinorRadius - finish.Radius) < 1e-7
-                ? ($"face({finish.Name}.Fillet)", $"edgefinish:{finish.Name}") : null);
+        var transferred = FaceCorrespondenceTransfer.Transfer(body, correspondence, finishedBody, finishes.Max(f => f.Radius), surface =>
+        {
+            if (surface.Torus is not { } torus) return null;
+            var matches = rims.Where(rim =>
+            {
+                var axis = rim.Circle.Normal.ToVector();
+                var offset = torus.Center - rim.Circle.Center;
+                var station = offset.Dot(axis);
+                return Math.Abs(torus.MinorRadius - rim.Finish.Radius) < 1e-7
+                    && Math.Abs(Math.Abs(station) - rim.Finish.Radius) < 1e-7
+                    && (offset - axis * station).Length < 1e-7;
+            }).Select(rim => rim.Finish).Distinct().ToArray();
+            return matches is [var finish] ? ($"face({finish.Name}.Fillet)", $"edgefinish:{finish.Name}") : null;
+        });
         return KernelResult<Finished>.Success(new(finishedBody, transferred));
     }
 

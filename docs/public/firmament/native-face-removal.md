@@ -28,8 +28,15 @@ Model HoleDeleted {
 - [`Remove<Boss>`](../../../fixtures/Regression/Edit/BrepBench/boss-deleted.firmament)
   targets a named `Boss` in a prismatic Compose.
 - [`Remove<Round>`](../../../fixtures/Regression/Edit/BrepBench/block-edge-round-deleted.firmament)
-  targets a named longitudinal `EdgeFinish<Fillet>` on a profile extrusion,
-  for example `target: Body.Round`. The profile's original corner is retained.
+  targets a named `EdgeFinish<Fillet>` or a named `Round(radius) as Name` stage
+  in a revolve's profile. The original corner is retained.
+- [`Remove<Chamfer>`](../../../fixtures/Regression/Edit/BrepBench/block-bevel-deleted.firmament)
+  targets a named `EdgeFinish<Chamfer>`.
+
+Use `target: Body.Rim` for one finish, or
+`target: [Body.BaseRound, Body.TopRound]` to suppress several finishes of
+the same kind on one body.
+[Two-rim fixture](../../../fixtures/Regression/Edit/BrepBench/cylinder-both-rims-rounds-deleted.firmament)
 
 Use one removal at the end of the Model. Removal is refused when the model's
 PMI would require rebinding. Build JSON reports the
@@ -43,3 +50,20 @@ Build JSON reports the `BoundaryEdit` phase and the retired face IDs.
 
 For STEP sources, use the pinned
 [imported through-hole revision](imported-feature-recognition.md) workflow.
+
+## Replace a countersink with a shaft
+
+Use `Replace` to change a named countersunk hole in a prismatic Compose
+to a shaft. Keep the hole's name, center, diameter, support, and axial
+span. The replacement binds before materialization and keeps the bore's
+identity for the resulting model.
+[Countersink fixture](../../../fixtures/Regression/Edit/BrepBench/countersink-deleted.firmament)
+
+```firmament
+Replace Body.Bore with Hole<Shaft> Bore {
+  on: Top
+  center: Point2(10mm, 5mm)
+  diameter: 4mm
+  end: ThroughAll
+}
+```

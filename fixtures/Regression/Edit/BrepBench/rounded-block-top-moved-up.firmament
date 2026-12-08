@@ -1,0 +1,24 @@
+Record BlockSpec { height: Length }
+
+Template<spec: BlockSpec> Model RoundedBlock {
+  units: mm
+  Concept Struct Layout on YZ {
+    Point2 A { position: [0mm, 0mm] }
+    Point2 B { position: [30mm, 0mm] }
+    Point2 C { position: [30mm, spec.height] }
+    Point2 D { position: [0mm, spec.height] }
+    Line2 Floor { from: A; to: B }
+    Line2 Back { from: B; to: C }
+    Line2 Top { from: C; to: D }
+    Line2 Front { from: D; to: A }
+  }
+  Profile Section using Layout { Loop Outer { Floor |> Back |> Top |> Front |> Close } }
+  Extrude Body { profile: Section; from: 0mm; to: 40mm }
+  Modify Body {
+    EdgeFinish<Fillet> Round { face: Longitudinal; target: Section.Outer.Top.Start; radius: 3mm }
+  }
+}
+
+Static original: BlockSpec { height: 10mm }
+Static edited = original with { height: 16mm }
+Model RoundedBlockTopMovedUp = RoundedBlock<spec: edited>

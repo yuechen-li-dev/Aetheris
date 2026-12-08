@@ -1,0 +1,14 @@
+Record PlateSpec { thickness: Length; boreDiameter: Length }
+
+Template<spec: PlateSpec> Model DrilledPlate {
+  units: mm
+  Profile Stock = Rect2 { center: [20mm, 15mm]; size: [40mm, 30mm] }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: spec.thickness }
+    Hole<Shaft> Bore { on: Top; center: Point2(20mm, 15mm); diameter: spec.boreDiameter; end: ThroughAll }
+  }
+}
+
+Static original: PlateSpec { thickness: 10mm; boreDiameter: 10mm }
+Static edited = original with { thickness: 16mm }
+Model BlockTopMovedUp = DrilledPlate<spec: edited>

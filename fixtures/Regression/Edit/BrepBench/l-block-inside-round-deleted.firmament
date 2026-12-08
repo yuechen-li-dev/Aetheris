@@ -1,0 +1,14 @@
+Model LBlockInsideRoundDeleted {
+  units: mm
+  Concept Struct Layout on XY {
+    Polygon2<Explicit> Outline {
+      points: [[0mm, 0mm], [20mm, 0mm], [20mm, 5mm], [5mm, 5mm], [5mm, 15mm], [0mm, 15mm]]
+    }
+  }
+  Profile Section using Layout { Loop Outer { Outline |> TraceLoop } }
+  Extrude Body { profile: Section; from: 0mm; to: 8mm }
+  Modify Body {
+    EdgeFinish<Fillet> Round { face: Longitudinal; target: Section.Outer.Vertex4_Vertex5.Start; radius: 2mm }
+  }
+  Remove<Round> RestoreCorner { target: Body.Round }
+}

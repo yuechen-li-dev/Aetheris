@@ -10,6 +10,7 @@ public sealed class NativeRemovalTests
     [InlineData("hole-deleted", 7, 1)]
     [InlineData("boss-deleted", 11, 5)]
     [InlineData("block-edge-round-deleted", 7, 1)]
+    [InlineData("l-block-inside-round-deleted", 9, 1)]
     public void SuppressesAuthoredFeatureBeforeMaterialization(string fixture, int beforeFaces, int removedFaces)
     {
         var source = Read(fixture);

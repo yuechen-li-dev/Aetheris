@@ -1,0 +1,16 @@
+Record BracketSpec { riser: Length }
+
+Template<spec: BracketSpec> Model Bracket {
+  units: mm
+  Concept Struct Layout on XZ {
+    Polygon2<Explicit> Outline {
+      points: [[0mm, 0mm], [40mm, 0mm], [40mm, 10mm], [spec.riser, 10mm], [spec.riser, 30mm], [0mm, 30mm]]
+    }
+  }
+  Profile Section using Layout { Loop Outer { Outline |> TraceLoop } }
+  Extrude Body { profile: Section; from: -20mm; to: 0mm }
+}
+
+Static original: BracketSpec { riser: 15mm }
+Static edited = original with { riser: 25mm }
+Model LBlockRiserMoved = Bracket<spec: edited>

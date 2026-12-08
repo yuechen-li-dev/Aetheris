@@ -1,0 +1,19 @@
+Model SquareToOctagon {
+  units: mm
+
+  Static baseHalf: Length = 20mm
+  Static topHalf: Length = 14mm
+  Static flatHalf: Length = 6mm
+  Static height: Length = 30mm
+
+  ConvexHull Body {
+    points: [
+      Point3(-baseHalf, -baseHalf, 0mm), Point3(baseHalf, -baseHalf, 0mm),
+      Point3(baseHalf, baseHalf, 0mm), Point3(-baseHalf, baseHalf, 0mm),
+      Point3(-flatHalf, -topHalf, height), Point3(flatHalf, -topHalf, height),
+      Point3(topHalf, -flatHalf, height), Point3(topHalf, flatHalf, height),
+      Point3(flatHalf, topHalf, height), Point3(-flatHalf, topHalf, height),
+      Point3(-topHalf, flatHalf, height), Point3(-topHalf, -flatHalf, height)
+    ]
+  }
+}

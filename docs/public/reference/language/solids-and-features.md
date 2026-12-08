@@ -810,8 +810,11 @@ The details that trip people up:
   corners require coplanar inset points, and both policies require every stock
   face and bevel to retain area.
 - **Convex hull stock.** Supply 4 to 32 distinct `Point3` corner points spanning
-  a volume. Coplanar corners share a face. A constant all-edge fillet can round
-  the hull, including corners that split into several patches.
+  a volume. Coplanar corners share a face. The
+  [square-to-octagon transition](../../../../fixtures/Regression/Loft/BrepBench/square-to-octagon.firmament)
+  uses the corners of its two sections to make four triangular and four
+  trapezoidal walls. A constant all-edge fillet can round the hull, including
+  corners that split into several patches.
 - **Compose with holes.** A top-rim chamfer can coexist with pockets and holes as
   long as its corridor does not cross a counterbore shoulder or countersink
   transition. One constant-stock Base with disjoint through round holes also

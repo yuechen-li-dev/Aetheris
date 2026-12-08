@@ -1,0 +1,17 @@
+Model CounterboreUndercut {
+  units: mm
+  Static MajorBore: Length = 60mm
+  Static EdgeInset: Length = 0.1mm
+  Static ShaftRadius: Length = 3.5mm
+  Static MouthRadius: Length = 4mm
+  Static Throat: Length = ShaftRadius - MouthRadius
+  Concept Struct Layout {
+    Axis Center { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Axis Drill { origin: [MajorBore - EdgeInset, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Disc { axis: Center; radius: 100mm; from: -20mm; to: 20mm }
+    Cylinder Counterbore { axis: Center; radius: MajorBore; from: 0mm; to: 20mm }
+    Cylinder Shaft { axis: Drill; radius: ShaftRadius; from: -15mm; to: Throat }
+    Frustum Mouth { axis: Drill; bottomRadius: ShaftRadius; topRadius: MouthRadius; from: Throat; to: 0mm }
+  }
+  Compose Body { region: Except(Layout.Disc, AnyOf(Layout.Counterbore, Layout.Shaft, Layout.Mouth)) }
+}

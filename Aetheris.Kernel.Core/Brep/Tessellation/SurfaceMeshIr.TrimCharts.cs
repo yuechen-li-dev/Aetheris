@@ -241,7 +241,7 @@ public static partial class SurfaceMeshIrTessellator
     {
         failure = null;
         var loops = body.GetLoopIds(face);
-        if (loops.Count is < 1 or > 2) return null;
+        if (loops.Count == 0) return null;
         var positions = ChartBoundaryPositions(body, loops, plans);
         var trims = new List<SurfaceMeshTrimLoop>(loops.Count);
         foreach (var loop in loops)

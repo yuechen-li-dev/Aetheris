@@ -47,7 +47,10 @@ internal readonly record struct BoundaryUse(BoundaryEdge Edge, bool Reversed, Pc
 
 internal sealed record BoundaryComposeFace(string Name, string Trace, SurfaceGeometry Support,
     IReadOnlyList<Point3D> Perimeter, IReadOnlyList<BoundaryUse>? Trim = null, bool ReverseSurface = false,
-    string? AuthoredName = null, IReadOnlyList<BoundaryUse>? SecondTrim = null, bool SecondTrimIsHole = false);
+    string? AuthoredName = null, IReadOnlyList<BoundaryUse>? SecondTrim = null, bool SecondTrimIsHole = false)
+{
+    public IReadOnlyList<BoundaryUse[]> InnerTrims { get; init; } = [];
+}
 
 internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryComposeFace> Faces, string? PocketName = null, bool Pinched = false)
 {
@@ -285,18 +288,22 @@ internal static class BoundaryComposeMaterializer
                 loops.Add(Loop(trim.Select(use => (TrimEdge(use.Edge), use.Reversed)).ToArray()));
             if (patch.SecondTrim is { } secondTrim)
                 loops.Add(Loop(secondTrim.Select(use => (TrimEdge(use.Edge), use.Reversed)).ToArray()));
+            foreach (var innerTrim in patch.InnerTrims)
+                loops.Add(Loop(innerTrim.Select(use => (TrimEdge(use.Edge), use.Reversed)).ToArray()));
             var face = topology.AddFace(loops);
-            if (patch.SecondTrim is not null && (patch.SecondTrimIsHole || patch.Support.Kind == SurfaceGeometryKind.Plane)
-                && loops is [var outer, var inner])
+            if (patch.InnerTrims.Count > 0 || patch.SecondTrim is not null && (patch.SecondTrimIsHole || patch.Support.Kind == SurfaceGeometryKind.Plane)
+                && loops.Count == 2)
             {
-                bindings.AddFaceBoundaryRoleBinding(new(face, outer, FaceBoundaryRole.Outer));
-                bindings.AddFaceBoundaryRoleBinding(new(face, inner, FaceBoundaryRole.Inner));
+                bindings.AddFaceBoundaryRoleBinding(new(face, loops[0], FaceBoundaryRole.Outer));
+                foreach (var inner in loops.Skip(1)) bindings.AddFaceBoundaryRoleBinding(new(face, inner, FaceBoundaryRole.Inner));
             }
             var surface = new SurfaceGeometryId(face.Value);
             geometry.AddSurface(surface, patch.Support);
             bindings.AddFaceBinding(new(face, surface, IsAlignedWithSurface: !patch.ReverseSurface));
             if (patch.Trim is { } primary) BindPcurves(primary, loops[patch.Perimeter.Count > 0 ? 1 : 0], face, surface);
-            if (patch.SecondTrim is { } secondary) BindPcurves(secondary, loops[^1], face, surface);
+            if (patch.SecondTrim is { } secondary) BindPcurves(secondary, loops[loops.Count - patch.InnerTrims.Count - 1], face, surface);
+            for (var i = 0; i < patch.InnerTrims.Count; i++)
+                BindPcurves(patch.InnerTrims[i], loops[loops.Count - patch.InnerTrims.Count + i], face, surface);
             faces.Add(face);
             descendants.Add(new(patch.Name, "Face", SemanticTopologyRole.Unknown, patch.Trace,
                 Face: face, ParentStableId: plan.Name));

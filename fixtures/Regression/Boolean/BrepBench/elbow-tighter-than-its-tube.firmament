@@ -1,0 +1,8 @@
+WireForm TightElbow {
+  diameter: 40mm
+  material: Standard.Materials.StainlessSteel.304_Annealed
+  StartFrame { origin: [-40mm, 0mm, 18mm]; tangent: [1, 0, 0]; up: [0, 1, 0] }
+  Straight Inlet { length: 40mm }
+  Bend Elbow { radius: 18mm; angle: 90deg; plane: Up; policy: SweptEnvelope }
+  Straight Outlet { length: 40mm }
+}

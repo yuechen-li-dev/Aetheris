@@ -16,84 +16,39 @@ internal static partial class BoundaryComposePlanner
         var radiusA = first.Radius;
         var radiusB = second.Radius;
         var depth = radiusA + radiusB - gap;
-        var scale = double.Sqrt(depth);
-        var reachA = scale * double.Sqrt(2d * radiusB - depth);
-        var reachB = scale * double.Sqrt(2d * radiusA - depth);
-        if (!ClearsEnds(first, firstStation, depth > radiusB ? radiusB : reachA)
-            || !ClearsEnds(second, secondStation, depth > radiusA ? radiusA : reachB))
+        var (reachA, reachB) = PartialCylinderJunctionReach(first, second, depth);
+        if (!CylinderEndsClear(first, firstStation, reachA) || !CylinderEndsClear(second, secondStation, reachB))
             return Fail("crossed-support-unsupported", "The overlapping wall regions must clear both finite cylinder ends.");
-        var spans = gap >= double.Max(radiusA, radiusB)
-            ? int.Max(TangentTrimSpanCount(radiusA, depth / 2d), TangentTrimSpanCount(radiusB, depth / 2d)) : 0;
-        var adaptiveKnots = spans == 0 ? CloseCrossingTrimKnots(radiusA, radiusB, depth) : null;
-        if (spans > 1024 || spans == 0 && adaptiveKnots is null)
+        if (PartialCylinderJunction(trim, first, second, firstCenter, secondCenter, gap) is not { } junction)
             return Fail("crossed-trim-unsupported", "The grazing intersection requires more than the bounded number of STEP trim spans.");
-
-        var a = first.Axis.ToVector();
-        var b = second.Axis.ToVector();
         var normal = Direction3D.FromNonzeroDisplacement(secondCenter - firstCenter);
-        var n = normal.ToVector();
-        var lower = secondCenter - n * radiusB;
-        var upper = firstCenter + n * radiusA;
-        var interval = new ParameterInterval(0d, double.Pi);
-
-        // Four smooth quarter curves meet where the width on either cylinder
-        // reaches zero. Use a half-angle so neither derivative divides by
-        // that vanishing width at a branch endpoint.
-        var plusPlus = Branch(1d, 1d, 1);
-        var plusMinus = Branch(1d, -1d, 2);
-        var minusMinus = Branch(-1d, -1d, 3);
-        var minusPlus = Branch(-1d, 1d, 4);
-        BoundaryUse[] clockwise = [.. Forward(plusPlus), .. Backward(plusMinus), .. Forward(minusMinus), .. Backward(minusPlus)];
-        var counterClockwise = clockwise.Reverse().Select(use => new BoundaryUse(use.Edge, !use.Reversed)).ToArray();
-        var towardsSecond = a.Cross(b).Dot(n) > 0d;
-        var opposite = Direction3D.Create(-n);
+        var opposite = Direction3D.Create(-normal.ToVector());
         if (inside)
             return KernelResult<BoundaryComposePlan>.Success(new(name,
             [
-                new(wallA.Name, wallA.Trace, CylinderSupport(first, firstCenter, normal), [], towardsSecond ? counterClockwise : clockwise),
-                new(wallB.Name, wallB.Trace, CylinderSupport(second, secondCenter, opposite), [], towardsSecond ? clockwise : counterClockwise)
+                new(wallA.Name, wallA.Trace, CylinderSupport(first, firstCenter, normal), [], ReverseTrim(junction.First)),
+                new(wallB.Name, wallB.Trace, CylinderSupport(second, secondCenter, opposite), [], ReverseTrim(junction.Second))
             ]));
 
         var patches = new List<BoundaryComposeFace>();
-        if (!AddExterior(firstName, first, wallA, normal, towardsSecond ? clockwise : counterClockwise)
-            || !AddExterior(secondName, second, wallB, opposite, towardsSecond ? counterClockwise : clockwise))
+        if (!AddExterior(firstName, first, wallA, normal, (gap - radiusB) / radiusA, junction.First)
+            || !AddExterior(secondName, second, wallB, opposite, (gap - radiusA) / radiusB, junction.Second))
             return Fail("crossed-faces-invalid", "Trace each untrimmed cylinder Start and End cap exactly once.");
         return KernelResult<BoundaryComposePlan>.Success(new(name, patches));
-
-        static IEnumerable<BoundaryUse> Forward(BoundaryEdge[] branch) => branch.Select(edge => edge.Forward);
-        static IEnumerable<BoundaryUse> Backward(BoundaryEdge[] branch) => branch.Reverse().Select(edge => edge.Backward);
-
-        static bool ClearsEnds(BoundaryCylinder cylinder, double station, double reach) => cylinder.IsFinite
-            && cylinder.From < station - reach - LinearTolerance && cylinder.To > station + reach + LinearTolerance;
 
         static SurfaceGeometry CylinderSupport(BoundaryCylinder cylinder, Point3D origin, Direction3D reference) =>
             SurfaceGeometry.FromCylinder(new CylinderSurface(origin, cylinder.Axis, cylinder.Radius, reference));
 
         bool AddExterior(string cylinderName, BoundaryCylinder cylinder, BoundaryFaceRequest wall,
-            Direction3D reference, BoundaryUse[] junction)
+            Direction3D reference, double junctionCosine, BoundaryUse[] rim)
         {
             var direction = cylinder.Axis.ToVector();
             var start = cylinder.Origin + direction * cylinder.From;
             var end = cylinder.Origin + direction * cylinder.To;
-            var cross = direction.Cross(reference.ToVector()) * cylinder.Radius;
-            var positive = LineEdge(start + cross, end + cross);
-            var negative = LineEdge(start - cross, end - cross);
-            var span = new ParameterInterval(-double.Pi / 2d, double.Pi / 2d);
-            var startNear = Rim(start, reference, negative.Start, positive.Start);
-            var endNear = Rim(end, reference, negative.End, positive.End);
-            var away = Direction3D.Create(-reference.ToVector());
-            var startFar = Rim(start, away, positive.Start, negative.Start);
-            var endFar = Rim(end, away, positive.End, negative.End);
-            patches.Add(new(wall.Name + ".Near", wall.Trace, CylinderSupport(cylinder, cylinder.Origin, reference), [],
-                [startNear.Forward, positive.Forward, endNear.Backward, negative.Backward],
-                AuthoredName: wall.Name, SecondTrim: junction));
-            patches.Add(new(wall.Name + ".Far", wall.Trace, CylinderSupport(cylinder, cylinder.Origin, away), [],
-                [startFar.Forward, negative.Forward, endFar.Backward, positive.Backward], AuthoredName: wall.Name));
-            return AddCap("Start", start, Direction3D.Create(-direction), [startFar.Backward, startNear.Backward])
-                && AddCap("End", end, cylinder.Axis, [endNear.Forward, endFar.Forward]);
-
-            BoundaryEdge Rim(Point3D center, Direction3D radial, Point3D low, Point3D high) =>
-                new(null, CurveGeometry.FromCircle(new Circle3Curve(center, cylinder.Axis, cylinder.Radius, radial)), span, low, high);
+            var bands = BuildCylinderBands(wall.Name, wall.Trace, cylinder, reference, junctionCosine, [rim], inward: false);
+            patches.AddRange(bands.Walls);
+            return AddCap("Start", start, Direction3D.Create(-direction), bands.Start)
+                && AddCap("End", end, cylinder.Axis, bands.End);
 
             bool AddCap(string suffix, Point3D center, Direction3D outward, BoundaryUse[] loop)
             {
@@ -106,11 +61,61 @@ internal static partial class BoundaryComposePlanner
                 return true;
             }
         }
+    }
+
+    private static bool CylinderEndsClear(BoundaryCylinder cylinder, double station, double reach) => cylinder.IsFinite
+        && cylinder.From < station - reach - LinearTolerance && cylinder.To > station + reach + LinearTolerance;
+
+    private static (double First, double Second) PartialCylinderJunctionReach(BoundaryCylinder first, BoundaryCylinder second, double depth)
+    {
+        var a = first.Axis.ToVector();
+        var b = second.Axis.ToVector();
+        var sine = a.Cross(b).Length;
+        var cosine = double.Abs(a.Dot(b));
+        var alongA = depth > second.Radius ? second.Radius : double.Sqrt(depth * (2d * second.Radius - depth));
+        var alongB = depth > first.Radius ? first.Radius : double.Sqrt(depth * (2d * first.Radius - depth));
+        return ((alongA + cosine * alongB) / sine, (alongB + cosine * alongA) / sine);
+    }
+
+    private static (BoundaryUse[] First, BoundaryUse[] Second)? PartialCylinderJunction(string trim,
+        BoundaryCylinder first, BoundaryCylinder second, Point3D firstCenter, Point3D secondCenter, double gap)
+    {
+        var radiusA = first.Radius;
+        var radiusB = second.Radius;
+        var depth = radiusA + radiusB - gap;
+        var scale = double.Sqrt(depth);
+        var a = first.Axis.ToVector();
+        var b = second.Axis.ToVector();
+        var crossing = a.Cross(b);
+        var sineBetweenAxes = crossing.Length;
+        var n = (secondCenter - firstCenter) / gap;
+        var spans = gap >= double.Max(radiusA, radiusB) && double.Abs(a.Dot(b)) <= 1e-12d
+            ? int.Max(TangentTrimSpanCount(radiusA, depth / 2d), TangentTrimSpanCount(radiusB, depth / 2d)) : 0;
+        var adaptiveKnots = spans == 0 ? CloseCrossingTrimKnots(radiusA, radiusB, depth, sineBetweenAxes) : null;
+        if (spans > 1024 || spans == 0 && adaptiveKnots is null) return null;
+
+        var lower = secondCenter - n * radiusB;
+        var upper = firstCenter + n * radiusA;
+        var reachA = scale * double.Sqrt(2d * radiusB - depth);
+        var reachB = scale * double.Sqrt(2d * radiusA - depth);
+        var interval = new ParameterInterval(0d, double.Pi);
+        // In a plane of constant height along the common perpendicular, the offset axes
+        // intersect. Each ordinate along an axis is divided by the sine of the crossing angle.
+        var plusPlus = Branch(1d, 1d, 1);
+        var plusMinus = Branch(1d, -1d, 2);
+        var minusMinus = Branch(-1d, -1d, 3);
+        var minusPlus = Branch(-1d, 1d, 4);
+        BoundaryUse[] clockwise = [.. Forward(plusPlus), .. Backward(plusMinus), .. Forward(minusMinus), .. Backward(minusPlus)];
+        var counterClockwise = ReverseTrim(clockwise);
+        return crossing.Dot(n) > 0d ? (clockwise, counterClockwise) : (counterClockwise, clockwise);
+
+        static IEnumerable<BoundaryUse> Forward(BoundaryEdge[] branch) => branch.Select(edge => edge.Forward);
+        static IEnumerable<BoundaryUse> Backward(BoundaryEdge[] branch) => branch.Reverse().Select(edge => edge.Backward);
 
         BoundaryEdge[] Branch(double xSign, double ySign, int index)
         {
-            var xAxis = a * xSign;
-            var yAxis = b * ySign;
+            var xAxis = a * (xSign / sineBetweenAxes);
+            var yAxis = b * (ySign / sineBetweenAxes);
             var start = lower + yAxis * reachB;
             var end = upper + xAxis * reachA;
             var branchName = trim + "." + index;
@@ -153,7 +158,7 @@ internal static partial class BoundaryComposePlanner
 
     private const double CloseTrimEndWidth = double.Pi / 64d;
 
-    private static IReadOnlyList<double>? CloseCrossingTrimKnots(double radiusA, double radiusB, double depth)
+    private static IReadOnlyList<double>? CloseCrossingTrimKnots(double radiusA, double radiusB, double depth, double sineBetweenAxes)
     {
         var knots = new List<double> { 0d };
         return Split(0d, CloseTrimEndWidth) && Split(CloseTrimEndWidth, double.Pi - CloseTrimEndWidth)
@@ -173,7 +178,7 @@ internal static partial class BoundaryComposePlanner
             var firstDerivative = halfDepth * maxSin;
             var cosine = double.Cos(end / 2d);
             var sine = double.Sin(start / 2d);
-            var bound = halfDepth + OrdinateBound(radiusB, cosine) + OrdinateBound(radiusA, sine);
+            var bound = halfDepth + (OrdinateBound(radiusB, cosine) + OrdinateBound(radiusA, sine)) / sineBetweenAxes;
             var width = end - start;
             if (bound * width * width * width * width <= 384d * LinearTolerance * 0.1d)
             {

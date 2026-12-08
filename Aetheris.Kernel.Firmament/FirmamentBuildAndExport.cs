@@ -596,12 +596,14 @@ public static partial class FirmamentBuildAndExport
             var reportPhase = BuildPerfTrace.Phase("firmament.wire-report-validation");
             var report = WireFormReportFactory.Create(built.Value, hash, manifold);
             reportPhase.Dispose();
+            var wireRoute = authored.Value.Operations.Any(operation => operation is WireBendAir { SweptEnvelope: true })
+                ? "WireFormCenterlineAir->AnalyticSweptEnvelope" : "WireFormCenterlineAir->CircularSweepBRepPlan";
             return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, authored.Value.Name, 0,
                 "wire-form", "wireform", WireForm: report,
                 EngineeringFeatures: authored.Value.Operations.Select(operation => new FirmamentEngineeringFeatureReport(
                     operation.Name, operation switch { WireStraightAir => "Straight", WireBendAir => "Bend", WireAxisCoilAir => "Helix", WireSurfaceCoilAir => "SurfaceCoil", WireKnotPathAir => "KnotPath", _ => "Unknown" }, operation.StableId(authored.Value.Name),
                     authored.Value.Name, "WireState", "CircularSection", operation.LengthMm, "CenterlineLength", "Add",
-                    PolicySource: "WireFormFeatureAir", MaterializationRoute: "WireFormCenterlineAir->CircularSweepBRepPlan")).ToArray())
+                    PolicySource: "WireFormFeatureAir", MaterializationRoute: wireRoute)).ToArray())
                 { RuntimeBody = reimport.Value, RuntimeBodySourceName = authored.Value.Name }, []);
         }
         if (explicitSchema == FirmamentFrontendSchema.Sweep || !v2Parse.OwnsUnifiedAdmission && CircularSweepAuthoring.IsSweepSource(materializerSource))

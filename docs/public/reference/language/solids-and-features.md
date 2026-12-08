@@ -483,6 +483,17 @@ that disconnect the remaining solid reject.
 `end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. A field
 from another variant, such as `counterboreDepth` on a Shaft hole, is an error.
 
+On a size-based `Box`, face-local `Hole<Shaft>` patterns may cross along
+principal axes when every hole is `ThroughAll` and clears the other stock
+faces. In the [cross-drilled plate](../../../../fixtures/Regression/Boolean/BrepBench/plate-cross-drilled-through-its-holes.firmament),
+two hole families meet at separate offset junctions with four shared
+polynomial trim branches. Parallel holes must remain separated, and each
+bore's junctions must face the same side of its wall. The
+[cross-drilled cube](../../../../fixtures/Regression/Boolean/BrepBench/cross-drilled-cube.firmament)
+uses three orthogonal families of equal-radius holes with separate concurrent
+three-way junctions. Each junction keeps exact elliptical arcs shared by
+the cylindrical walls.
+
 A blind `Hole<Shaft>` is a drilled hole. It ends in a 118° drill point, and its
 depth is the full-diameter depth, excluding the point, as drawings dimension it.
 `termination` changes the end:

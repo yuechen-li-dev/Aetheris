@@ -301,12 +301,13 @@ and exports it to STEP AP242.
   keeps one patch of each analytic cylinder with four fitted trim branches.
   When the [axes nearly meet](../../../fixtures/Canonical/BoundaryCompose/equal-cylinders-crossing-a-hair-apart.firmament),
   the compiler uses shorter spans near sharp bends.
-  For perpendicular cylinders whose axis separation is at least the larger
-  radius, `AllOf` and `AnyOf` both admit unequal radii. The
-  [grazing union](../../../fixtures/Canonical/BoundaryCompose/crossed-cylinders-a-hair-deep-united.firmament)
+  `AllOf` and `AnyOf` admit offset perpendicular or oblique axes when the
+  cylinders' radial intervals along their common perpendicular overlap
+  without either containing the other. The
+  [askew union](../../../fixtures/Regression/Boolean/BrepBench/skew-cylinders-united.firmament)
   retains both cylinder walls outside the shared junction and all four ends.
-  The cylinder ends must clear the crossing and the junction must fit within
-  the bounded trim budget.
+  The four smooth branches meet at the two turning heights and export as
+  bounded, non-rational cubic trims. The cylinder ends must clear the crossing.
 
 ### Select a region from Concept volumes
 
@@ -314,7 +315,7 @@ Use `region` on `Compose` to derive the shared trim and decide which wall and
 cap regions form the body. `AllOf(A, B)` retains the volume shared by both
 guides. `AnyOf(A, B)` retains the volume covered by either or both guides.
 `Except(Stock, Tool)` retains stock outside the cutter for a supported
-spherical dish or enclosed spherical void.
+spherical dish, enclosed spherical void, or undercut counterbore.
 
 ```firmament
 Compose Body { region: AnyOf(Layout.Main, Layout.Branch) }
@@ -342,6 +343,14 @@ keeps four spherical faces and six exact circular edges.
 clears the outer one everywhere. Their centers can differ. Put multiple
 disconnected parts in an Assembly, as in the
 [nested shells](../../../fixtures/Regression/Boolean/BrepBench/nested-shells.firmament).
+
+The [undercut counterbore](../../../fixtures/Regression/Boolean/BrepBench/countersink-undercutting-a-counterbore.firmament)
+uses `Except(Disc, AnyOf(Counterbore, Shaft, Mouth))`. Its Concept guides are a
+vertical stock cylinder, a concentric counterbore, an offset blind shaft, and
+a conical frustum from the shaft to the counterbore floor. The frustum mouth
+crosses the counterbore wall at the floor. The compiler keeps a planar floor
+and an opposing planar ceiling, joined to analytic cylinder and cone walls by
+shared circular arcs.
 
 The [ice-cream cone](../../../fixtures/Canonical/BoundaryCompose/ice-cream-cone.firmament)
 uses `AnyOf` with a Concept sphere and cone. The cone guide takes an `axis`,

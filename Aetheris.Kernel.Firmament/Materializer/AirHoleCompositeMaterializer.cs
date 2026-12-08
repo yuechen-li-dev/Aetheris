@@ -32,6 +32,11 @@ internal static class AirHoleCompositeMaterializer
             diagnostics.Add($"firmament-v2-hole-drill-point-composition: Hole '{drilled.FeatureId}' has a drill point. Keep it as the only hole on this block, set its End to Through all, or use Termination: Flat for a flat-bottom hole.");
             return new(false, null, [], diagnostics);
         }
+        if (features.Any(feature => double.Abs(feature.Axis.Direction.Z) < 0.5d)
+            && features.Select(feature => PrincipalDirection(feature.Axis.Direction)).Distinct().Count() is 2 or 3
+            && features.All(feature => feature is { Stack.Kind: AirHoleStackKind.SimpleShaft,
+                EndCondition: AirHoleEndCondition.ThroughAll, Placement: AirFaceLocalHolePlacement }))
+            return ExecuteCrossDrilledBox(features, host);
 
         // Classify every hole before planning any: one tangent hole rejects the set with its own reason, and one hole
         // that breaks out moves the whole set onto the section-stack route, which resolves all of them together.
@@ -122,4 +127,45 @@ internal static class AirHoleCompositeMaterializer
         diagnostics.Add("air-hole-x4 composite materialization succeeded through semantic AirHoleFeature plans and safe boolean AP242 BRep composition.");
         return new(true, built.Value, plans, diagnostics, correspondence);
     }
+
+    private static AirHoleCompositeMaterializationResult ExecuteCrossDrilledBox(IReadOnlyList<AirHoleFeature> features,
+        AirHoleSimpleShaftHost host)
+    {
+        var stock = new BoundaryBox(new(-host.Width / 2d, -host.Depth / 2d, host.ZMin), new(host.Width / 2d, host.Depth / 2d, host.ZMax));
+        var holes = new List<(string Name, BoundaryCylinder Bore)>(features.Count);
+        foreach (var feature in features)
+        {
+            var axis = PrincipalDirection(feature.Axis.Direction);
+            var u = feature.Placement.U;
+            var v = feature.Placement.V;
+            var radius = feature.Shaft.Radius;
+            var (center, from, to, clear) = axis.X > 0.5d
+                ? (new Point3D(0d, u, v), stock.Min.X, stock.Max.X, Inside(u, stock.Min.Y, stock.Max.Y) && Inside(v, stock.Min.Z, stock.Max.Z))
+                : axis.Y > 0.5d
+                    ? (new Point3D(u, 0d, v), stock.Min.Y, stock.Max.Y, Inside(u, stock.Min.X, stock.Max.X) && Inside(v, stock.Min.Z, stock.Max.Z))
+                    : (new Point3D(u, v, 0d), stock.Min.Z, stock.Max.Z, Inside(u, stock.Min.X, stock.Max.X) && Inside(v, stock.Min.Y, stock.Max.Y));
+            if (!clear)
+                return new(false, null, [], [$"firmament-cross-drill-stock-clearance: The wall of '{feature.FeatureId}' must clear all faces other than its entry and exit."]);
+            holes.Add((feature.FeatureId, new(center, axis, radius, from, to)));
+
+            bool Inside(double value, double min, double max) => value - radius > min + Tolerance && value + radius < max - Tolerance;
+        }
+        var name = features[0].TargetBodyId ?? "semantic-hole-host";
+        var plan = BoundaryComposePlanner.PlanCrossDrilledBox(name, stock, holes);
+        if (!plan.IsSuccess) return new(false, null, [], plan.Diagnostics.Select(item => item.Source + ": " + item.Message).ToArray());
+        var built = BoundaryComposeMaterializer.Build(plan.Value);
+        if (!built.IsSuccess) return new(false, null, [], built.Diagnostics.Select(item => item.Message).ToArray());
+        var (body, topology) = built.Value;
+        var walls = topology.Descendants.Where(item => item.Face is not null && item.SourceStableId?.StartsWith("hole:", StringComparison.Ordinal) == true)
+            .Select(item => item with { Role = SemanticTopologyRole.HoleWallFace, ParentStableId = item.SourceStableId![5..] }).ToArray();
+        var bottom = topology.Descendants.Single(item => item.StableId == "Bottom").Face!.Value;
+        var top = topology.Descendants.Single(item => item.StableId == "Top").Face!.Value;
+        var correspondence = new SemanticTopologyCorrespondence(name,
+            [.. walls, .. BoxConstructionCorrespondence.RetainedCaps(name, bottom, top, body)],
+            ["HoleAIR", "BoundaryCompose", "CrossDrilledBox"]);
+        return new(true, body, [], ["Cross-drilled box materialized with shared polynomial trims on analytic cylinder walls."], correspondence);
+    }
+
+    private static Direction3D PrincipalDirection(Direction3D direction) => Direction3D.Create(new(
+        double.Abs(direction.X), double.Abs(direction.Y), double.Abs(direction.Z)));
 }

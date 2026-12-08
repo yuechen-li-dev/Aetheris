@@ -23,16 +23,13 @@ internal static partial class BoundaryComposePlanner
 
         var a = first.Axis.ToVector();
         var b = second.Axis.ToVector();
-        var delta = second.Origin - first.Origin;
-        var stationA = delta.Dot(a);
-        var stationB = -delta.Dot(b);
-        var center = first.Origin + a * stationA;
-        var secondCenter = second.Origin + b * stationB;
+        if (ClosestCylinderAxes(first, second) is not { } closest)
+            return Fail("crossed-support-unsupported", "Use two nonparallel cylinder axes.");
+        var (stationA, stationB, center, secondCenter) = closest;
         var radius = first.Radius;
         var separation = (secondCenter - center).Length;
-        if (double.Abs(a.Dot(b)) <= 1e-12 && separation < radius + second.Radius - LinearTolerance
-            && (separation >= double.Max(radius, second.Radius)
-                || inside && radius == second.Radius && separation > LinearTolerance))
+        if (separation > double.Abs(radius - second.Radius) + LinearTolerance
+            && separation < radius + second.Radius - LinearTolerance)
             return PlanGrazingCylinders(name, faces, trim, firstName, first, secondName, second, wallA, wallB,
                 center, secondCenter, stationA, stationB, separation, inside);
         if (radius != second.Radius || double.Abs(a.Dot(b)) > 1e-12
@@ -124,5 +121,21 @@ internal static partial class BoundaryComposePlanner
         static BoundaryUse FromPole(BoundaryEdge edge, bool north) => north ? edge.Forward : edge.Backward;
         static BoundaryUse[] ReverseLoop(IEnumerable<BoundaryUse> loop) =>
             loop.Reverse().Select(use => new BoundaryUse(use.Edge, !use.Reversed)).ToArray();
+    }
+
+    private static (double FirstStation, double SecondStation, Point3D FirstFoot, Point3D SecondFoot)? ClosestCylinderAxes(
+        BoundaryCylinder first, BoundaryCylinder second)
+    {
+        var a = first.Axis.ToVector();
+        var b = second.Axis.ToVector();
+        var cosine = a.Dot(b);
+        var sineSquared = a.Cross(b).LengthSquared;
+        if (sineSquared < 1e-8d) return null;
+        var offset = second.Origin - first.Origin;
+        var alongA = offset.Dot(a);
+        var alongB = offset.Dot(b);
+        var startA = (alongA - cosine * alongB) / sineSquared;
+        var startB = (cosine * alongA - alongB) / sineSquared;
+        return (startA, startB, first.Origin + a * startA, second.Origin + b * startB);
     }
 }

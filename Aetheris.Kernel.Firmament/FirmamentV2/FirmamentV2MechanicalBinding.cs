@@ -46,7 +46,9 @@ public static partial class FirmamentV2Parser
             .Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
         bool Cut(StatementSyntax statement) => statement switch
         {
-            DeclarationSyntax { Type.Name.Text: "Pattern" } pattern => !ConceptPattern(pattern),
+            DeclarationSyntax { Type.Name.Text: "Pattern" } pattern => !ConceptPattern(pattern)
+                && !(pattern.Body?.Statements is [MappingSyntax { Value: DeclarationSyntax { Type.Name.Text: "Hole" } hole }]
+                    && MechanicalFaceAxis(Field(hole, "On"), box.Name.Text) is { } patternAxis && patternAxis != "+Z"),
             // Compose drills a hole from a Construction Plane only blind, and drills a Box's top only (side and
             // bottom holes keep the box-hole route).
             DeclarationSyntax { Type.Name.Text: "Hole" } hole => Field(hole, "From") is { } from

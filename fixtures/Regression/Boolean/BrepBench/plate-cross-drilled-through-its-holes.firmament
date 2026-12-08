@@ -1,0 +1,20 @@
+Model CrossDrilledPlate {
+  units: mm
+  Static Length: Length = 14mm
+  Static Width: Length = 8mm
+  Static Thickness: Length = 4mm
+  Box Plate { size: [Length, Width, Thickness] }
+
+  Concept Struct Layout {
+    Points<Point2> TopSites {
+      keys: [Near, Far]
+      Linear { start: Point2(-Length / 4, 0mm); step: [Length / 2, 0mm] }
+    }
+  }
+  Modify Plate {
+    Pattern Verticals over Layout.TopSites {
+      point => Hole<Shaft> Vertical { on: +Z; center: point; diameter: 2.5mm; end: ThroughAll }
+    }
+    Hole<Shaft> LongBore { on: -X; center: Point2(0.5mm, Thickness / 2); diameter: 2.8mm; end: ThroughAll }
+  }
+}

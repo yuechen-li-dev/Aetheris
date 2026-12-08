@@ -41,7 +41,10 @@ public sealed record WireStraightAir(string Name, int Ordinal, double AuthoredLe
 
 public sealed record WireBendAir(string Name, int Ordinal, double RadiusMm, double AngleRadians, string Plane,
     Direction3D PlaneNormal, Point3D Center, Direction3D StartRadial, WireState Input, WireState Output)
-    : WireFormOperationAir(Name, Ordinal, Input, Output, RadiusMm * Math.Abs(AngleRadians));
+    : WireFormOperationAir(Name, Ordinal, Input, Output, RadiusMm * Math.Abs(AngleRadians))
+{
+    public bool SweptEnvelope { get; init; }
+}
 
 public enum WireCoilHandedness { RightHanded, LeftHanded }
 public enum WireSurfaceSide { Outside, Inside }
@@ -266,7 +269,11 @@ public static class WireFormAuthoring
 
             if (!TryLength(operationFields.Read("Radius"), out var radius) || radius <= 0d)
                 return Fail("wireform-bend-radius-invalid", $"{operationName}: centerline Radius must be finite and greater than zero.");
-            if (radius <= diameter / 2d + ToleranceContext.Default.Linear)
+            var bendPolicy = operationFields.Read("Policy");
+            if (bendPolicy is not (null or "SweptEnvelope"))
+                return Fail("wireform-bend-policy-unsupported", $"{operationName}: Policy must be SweptEnvelope or omitted.");
+            var envelope = bendPolicy == "SweptEnvelope";
+            if (!envelope && radius <= diameter / 2d + ToleranceContext.Default.Linear)
                 return Fail("wireform-bend-radius-invalid", $"{operationName}: centerline Radius {radius:G6} mm must exceed wire radius {diameter / 2d:G6} mm (geometric-only policy).");
             if (!TryAngle(operationFields.Read("Angle"), out var angle) || Math.Abs(angle) <= ToleranceContext.Default.Angular || Math.Abs(angle) > Math.PI + ToleranceContext.Default.Angular)
                 return Fail("wireform-bend-angle-invalid", $"{operationName}: Angle must be nonzero and no greater than 180 degrees in magnitude.");
@@ -284,7 +291,8 @@ public static class WireFormAuthoring
             var endUp = Direction3D.Create(Rotate(state.Up.ToVector(), axis.ToVector(), sweep));
             var bendLength = radius * sweep;
             var bendOutput = new WireState(center + endRadial * radius, endTangent, endUp, state.AccumulatedLengthMm + bendLength);
-            operations.Add(new WireBendAir(operationName, ordinal, radius, angle, plane, axis, center, startRadial, state, bendOutput));
+            operations.Add(new WireBendAir(operationName, ordinal, radius, angle, plane, axis, center, startRadial, state, bendOutput)
+                { SweptEnvelope = envelope });
             state = bendOutput;
         }
         if (operations.Count == 0) return Fail("wireform-operations-empty", $"WireForm '{name}' requires at least one Straight, Bend, Helix, SurfaceCoil, or Knot operation.");
@@ -369,6 +377,25 @@ public static class WireFormBRepMaterializer
     {
         var diagnostics = Validate(feature);
         if (diagnostics.Count > 0) return KernelResult<WireFormBuildResult>.Failure(diagnostics.Select(Error).ToArray());
+        if (feature.Operations is [WireStraightAir lead, WireBendAir { SweptEnvelope: true } envelope, WireStraightAir tail])
+        {
+            var plan = BoundaryComposePlanner.PlanWireBendEnvelope(feature, lead, envelope, tail);
+            var built = BoundaryComposeMaterializer.Build(plan);
+            if (!built.IsSuccess) return KernelResult<WireFormBuildResult>.Failure(built.Diagnostics);
+            var r = feature.WireRadiusMm;
+            var major = envelope.RadiusMm;
+            var height = double.Sqrt((r - major) * (r + major));
+            var beta = double.Acos(major / r);
+            var turn = double.Pi / 2d * (2d * height * height * height / 3d + major * (double.Pi * r * r - r * r * beta + major * height));
+            var overlap = 4d * height * height * height / 3d - 2d * major * (r * r * beta - major * height);
+            var volume = double.Pi * r * r * (lead.LengthMm + tail.LengthMm) + turn - overlap;
+            var mass = volume * 1e-9d * feature.Material.Structural!.Density.SiValue;
+            var samples = feature.Operations.SelectMany(operation => Sample(operation, 64)).ToArray();
+            var bounds = new[] { samples.Min(point => point.X) - r, samples.Min(point => point.Y) - r, samples.Min(point => point.Z) - r,
+                samples.Max(point => point.X) + r, samples.Max(point => point.Y) + r, samples.Max(point => point.Z) + r };
+            return KernelResult<WireFormBuildResult>.Success(new(feature, built.Value.Body, volume, mass, bounds,
+                ["wireform-swept-envelope", "wireform-analytic-spindle-trim", "wireform-shared-leg-junction"]));
+        }
         if (feature.Operations.Any(operation => operation is WireKnotPathAir))
             return WireKnotBRepMaterializer.Build(feature);
         if (feature.Operations.Any(operation => operation is WireCoilAir))
@@ -442,6 +469,15 @@ public static class WireFormBRepMaterializer
     public static IReadOnlyList<string> Validate(WireFormFeatureAir feature)
     {
         var diagnostics = new List<string>();
+        if (feature.Operations.OfType<WireBendAir>().Any(bend => bend.SweptEnvelope))
+        {
+            if (feature.RoundEndCaps || feature.Operations is not [WireStraightAir lead, WireBendAir { SweptEnvelope: true } bend, WireStraightAir tail]
+                || double.Abs(double.Abs(bend.AngleRadians) - double.Pi / 2d) > Tolerance.Angular
+                || bend.RadiusMm <= Tolerance.Linear || bend.RadiusMm >= feature.WireRadiusMm - Tolerance.Linear
+                || double.Min(lead.LengthMm, tail.LengthMm) <= feature.WireRadiusMm - bend.RadiusMm + Tolerance.Linear)
+                diagnostics.Add("wireform-swept-envelope-unsupported: Use Straight, a 90° bend with centerline radius below the section radius, then Straight. Both legs must clear their overlap and have flat end caps.");
+            return diagnostics;
+        }
         if (feature.Operations.Count == 0) diagnostics.Add("wireform-operations-empty: at least one operation is required.");
         if (feature.RoundEndCaps && feature.Operations is not [WireAxisCoilAir])
             diagnostics.Add("wireform-round-end-caps-unsupported: EndCaps: Round currently requires a standalone axis Helix.");
@@ -565,6 +601,7 @@ public static class WireFormReportFactory
             ? null : WireCoilBRepMaterializer.MeasureStandaloneHelixCenterline(standaloneHelix, feature.WireRadiusMm);
         var representation = feature.Operations switch
         {
+            [WireStraightAir, WireBendAir { SweptEnvelope: true }, WireStraightAir] => "ExactAnalyticSweptEnvelope",
             [WireAxisCoilAir] => "ExactEvaluableWindingLaw->ScrewTransportNonRationalBSplineTube",
             var path when path.Any(x => x is WireKnotPathAir) => "ExactEvaluablePeriodicKnotLaw->ClosureCorrectedDeterministicCubicNonRationalBSplineTube",
             var path when path.Any(x => x is WireCoilAir) => "ExactEvaluableWindingLaw->DeterministicCubicNonRationalBSplineTube",
@@ -615,8 +652,9 @@ public static class WireFormReportFactory
             feature.TotalStraightLengthMm, feature.TotalBendLengthMm, feature.TotalWireLengthMm, built.VolumeMm3, built.MassKilograms,
             Terminal("TerminalStart", feature.StartState, feature.DiameterMm), Terminal("TerminalEnd", feature.EndState, feature.DiameterMm),
             feature.Operations.OfType<WireBendAir>().Select(x => x.RadiusMm).DefaultIfEmpty(double.NaN).Min(),
-            "CenterlineRadius", "GeometricOnly: centerline bend radius must exceed Diameter/2",
-            feature.Operations.Any(x => x is WireKnotPathAir) ? "Closed KnotPath uses deterministic nonlocal periodic separation plus local curvature-radius qualification; excessive tube diameter fails closed." : "Nonadjacent operations use deterministic 3D chord witnesses with arc-sagitta error bounds; contact/overlap fails closed.",
+            "CenterlineRadius", representation == "ExactAnalyticSweptEnvelope" ? "SweptEnvelope" : "GeometricOnly: centerline bend radius must exceed Diameter/2",
+            representation == "ExactAnalyticSweptEnvelope" ? "The bend and legs retain their shared exterior envelope."
+                : feature.Operations.Any(x => x is WireKnotPathAir) ? "Closed KnotPath uses deterministic nonlocal periodic separation plus local curvature-radius qualification; excessive tube diameter fails closed." : "Nonadjacent operations use deterministic 3D chord witnesses with arc-sagitta error bounds; contact/overlap fails closed.",
             feature.FrameTransportPolicy, operations, built.Bounds,
             surfaces.Count(x => x == SurfaceGeometryKind.Cylinder), surfaces.Count(x => x == SurfaceGeometryKind.Torus),
             surfaces.Count(x => x == SurfaceGeometryKind.Plane), surfaces.Count(x => x is not (SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus or SurfaceGeometryKind.Plane)),

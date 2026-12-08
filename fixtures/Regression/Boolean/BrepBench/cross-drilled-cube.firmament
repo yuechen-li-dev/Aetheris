@@ -1,0 +1,37 @@
+Model CrossDrilledCube {
+  units: mm
+  Static Side: Length = 30mm
+  Static Pitch: Length = Side / 4
+  Static Mid: Length = Side / 2
+  Static Bore: Length = 5mm
+  Box Stock { size: [Side, Side, Side] }
+
+  Concept Struct Layout {
+    Points<Point2> SideRow {
+      keys: [Left, Center, Right]
+      Linear { start: Point2(-Pitch, Mid); step: [Pitch, 0mm] }
+    }
+    Points<Point2> TopGrid {
+      Southwest: Point2(-Pitch, -Pitch)
+      South: Point2(0mm, -Pitch)
+      Southeast: Point2(Pitch, -Pitch)
+      West: Point2(-Pitch, 0mm)
+      Center: Point2(0mm, 0mm)
+      East: Point2(Pitch, 0mm)
+      Northwest: Point2(-Pitch, Pitch)
+      North: Point2(0mm, Pitch)
+      Northeast: Point2(Pitch, Pitch)
+    }
+  }
+  Modify Stock {
+    Pattern XRow over Layout.SideRow {
+      point => Hole<Shaft> AlongX { on: -X; center: point; diameter: Bore; end: ThroughAll }
+    }
+    Pattern YRow over Layout.SideRow {
+      point => Hole<Shaft> AlongY { on: -Y; center: point; diameter: Bore; end: ThroughAll }
+    }
+    Pattern ZGrid over Layout.TopGrid {
+      point => Hole<Shaft> AlongZ { on: +Z; center: point; diameter: Bore; end: ThroughAll }
+    }
+  }
+}

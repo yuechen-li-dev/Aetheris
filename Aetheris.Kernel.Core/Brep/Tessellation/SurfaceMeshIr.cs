@@ -510,6 +510,8 @@ public static partial class SurfaceMeshIrTessellator
                 case SurfaceGeometryKind.Torus:
                     var torusPatch = TryBuildTorusPatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Torus!.Value, byEdge, policy, vertices, ref nextVertexId);
                     torusPatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
+                    torusPatch ??= TryBuildSpindleSector(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                        surface.Torus!.Value, byEdge, vertices, ref nextVertexId);
                     string? torusFailure = null;
                     torusPatch ??= TryBuildTorusTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.Torus!.Value, byEdge, policy, vertices, ref nextVertexId, out torusFailure);

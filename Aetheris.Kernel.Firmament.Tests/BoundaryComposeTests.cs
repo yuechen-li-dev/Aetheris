@@ -55,7 +55,7 @@ public sealed class BoundaryComposeTests
     [InlineData("offset-hole-sphere", "5mm, 0mm, 0mm", "7mm, 0mm, 0mm", "bore-support-unsupported")]
     [InlineData("napkin-ring", "radius: 3mm", "radius: 3mm; from: -4.5mm; to: 4.5mm", "bore-support-unsupported")]
     [InlineData("steinmetz-common", "axis: YAxis; radius: 5mm", "axis: YAxis; radius: 4mm", "crossed-support-unsupported")]
-    [InlineData("tangent-tee-union", "0mm, 0mm, 2mm", "0mm, 0mm, 2.000001mm", "crossed-support-unsupported")]
+    [InlineData("tangent-tee-union", "0mm, 0mm, 2mm", "0mm, 0mm, 1.999mm", "crossed-support-unsupported")]
     [InlineData("tangent-tee-union", "Layout.Main, Layout.Branch", "Layout.Main, Layout.Main", "region-invalid")]
     [InlineData("tangent-tee-union", "Layout.Main, Layout.Branch", "Layout.Main, Layout.Branch.Wall", "region-support-unsupported")]
     [InlineData("ice-cream-cone", "from: -25mm", "from: -24mm", "sphere-cone-tangency-unsupported")]
@@ -224,6 +224,11 @@ public sealed class BoundaryComposeTests
     [InlineData("ring-of-balls", 24, 1320.5635370580605d)]
     [InlineData("reuleaux-tetrahedron", 4, 422.1577331158267d)]
     [InlineData("diamond-plug-square-bore", 18, 15.5d)]
+    [InlineData("plate-cross-drilled-through-its-holes", 12, 343.84232830881122d)]
+    [InlineData("cross-drilled-cube", 174, 19755.260919448436d)]
+    [InlineData("skew-cylinders-united", 8, 8611.242298419767d)]
+    [InlineData("countersink-undercutting-a-counterbore", 9, 1029862.2429340893d)]
+    [InlineData("elbow-tighter-than-its-tube", 10, 136053.4394407064d)]
     public void BooleanBoundaryFixturesReimportAndMeshAtStlTolerance(string fixture, int faceCount, double exactVolume)
     {
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath($"fixtures/Regression/Boolean/BrepBench/{fixture}.firmament");

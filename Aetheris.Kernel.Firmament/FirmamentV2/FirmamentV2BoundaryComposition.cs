@@ -622,6 +622,18 @@ public static partial class FirmamentV2Parser
                 && BindAxialStack(compose.Name!.Text, selection, cylinders, cones, frustums, spheres, planes) is { } stack)
                 return Finish(stack, selection.Span, selection.Span);
             var clip = selection as AliasSyntax;
+            if (unsafeMode is null && selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "Except" }, Arguments: [var disk,
+                    { Name: null, Default: null, Value: CallSyntax { Target: ReferenceSyntax { Name.Text: "AnyOf" }, Arguments.Count: 3 } tools }] }
+                && PositionalReference(disk) is { } diskKey && cylinders.TryGetValue(diskKey, out var undercutStock))
+            {
+                var names = tools.Arguments.Select(PositionalReference).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+                if (names.Length == 3 && !names.Contains(diskKey, StringComparer.Ordinal)
+                    && names.Where(frustums.ContainsKey).ToArray() is [var transition]
+                    && names.Where(cylinders.ContainsKey).OrderByDescending(key => cylinders[key].Origin.Z + cylinders[key].To).ToArray()
+                        is [var recess, var drill])
+                    return FinishRegion(() => BoundaryComposePlanner.PlanCounterboreUndercut(compose.Name!.Text,
+                        diskKey, undercutStock, recess, cylinders[recess], drill, cylinders[drill], transition, frustums[transition]));
+            }
             if (unsafeMode is null && clip is null && selection is CallSyntax clusterSelection)
             {
                 var region = clusterSelection;

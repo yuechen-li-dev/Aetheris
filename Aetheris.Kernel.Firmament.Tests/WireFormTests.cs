@@ -11,6 +11,19 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class WireFormTests
 {
     [Fact]
+    public void SweptEnvelopeRequiresExplicitBendPolicy()
+    {
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/Boolean/BrepBench/elbow-tighter-than-its-tube.firmament");
+        var source = File.ReadAllText(path);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(diagnostic => diagnostic.Message)));
+        Assert.NotNull(built.Value.WireForm);
+        var defaultPolicy = FirmamentBuildAndExport.CompileForMeasurement(source.Replace("; policy: SweptEnvelope", "", StringComparison.Ordinal));
+        Assert.False(defaultPolicy.IsSuccess);
+        Assert.Contains(defaultPolicy.Diagnostics, diagnostic => diagnostic.Message.Contains("wireform-bend-radius-invalid", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void PaperclipImportExport_PreservesAnalyticGeometryWithoutFittedUvSplines()
     {
         var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(Fixture("Canonical", "WireForm", "paperclip.firmament")));

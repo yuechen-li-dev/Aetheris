@@ -1,0 +1,12 @@
+Model SkewCylinders {
+  units: mm
+  Static Radius: Length = 7.5mm
+  Static Run: Length = 30mm
+  Concept Struct Layout {
+    Axis Vertical { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Axis Skew { origin: [-10mm, -8mm, 5mm]; direction: [6, 3, -1] }
+    Cylinder Upright { axis: Vertical; radius: Radius; from: -Run / 2; to: Run / 2 }
+    Cylinder Branch { axis: Skew; radius: Radius; from: 0mm; to: Run }
+  }
+  Compose Body { region: AnyOf(Layout.Upright, Layout.Branch) }
+}

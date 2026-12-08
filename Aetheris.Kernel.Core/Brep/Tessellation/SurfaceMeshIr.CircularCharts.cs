@@ -15,6 +15,60 @@ public static partial class SurfaceMeshIrTessellator
     private const string ConicalCapChart = "ConicalCap";
     private const string ToroidalHalfTurnChart = "ToroidalHalfTurn";
 
+    private static SurfacePatch? TryBuildSpindleSector(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, List<SurfaceMeshVertex> vertices, ref int nextId)
+    {
+        if (torus.MajorRadius >= torus.MinorRadius || body.GetLoopIds(face) is not [var loop]
+            || body.GetCoedgeIds(loop).Count != 3) return null;
+        var curves = body.GetCoedgeIds(loop).Select(id => plans[body.Topology.GetCoedge(id).EdgeId]).ToArray();
+        if (curves.Any(plan => plan.CurveKind != CurveGeometryKind.Circle3 || plan.IsClosed)) return null;
+        var axis = torus.Axis.ToVector();
+        var tolerance = 1e-8d * torus.MinorRadius;
+        var equators = curves.Where(plan => plan.Samples.All(sample =>
+        {
+            var vector = sample.Position - torus.Center;
+            return double.Abs(vector.Dot(axis)) < tolerance && double.Abs(vector.Length - torus.MajorRadius - torus.MinorRadius) < tolerance;
+        })).ToArray();
+        if (equators is not [var equator]) return null;
+        var rim = equator.Samples.ToArray();
+        var sides = curves.Where(plan => plan.EdgeId != equator.EdgeId).ToArray();
+        if (Rows(sides[0], rim[0].Id) is null) Array.Reverse(sides);
+        if (Rows(sides[0], rim[0].Id) is not { } left || Rows(sides[1], rim[^1].Id) is not { } right
+            || left.Length != right.Length || left[^1].Id != right[^1].Id
+            || !torus.TryCollapsedLatitude(left[^1].Position, out var collapsed)) return null;
+
+        var us = UnwrapPeriodicU(rim.Select(sample => TryProjectPointToTorusUv(torus, sample.Position)!.Value).ToArray());
+        var vs = left.Select(sample =>
+        {
+            var vector = sample.Position - torus.Center;
+            var z = vector.Dot(axis);
+            return double.Atan2(z, (vector - axis * z).Length - torus.MajorRadius);
+        }).ToArray();
+        vs[^1] = collapsed;
+        if (Enumerable.Range(0, vs.Length).Any(row => (torus.Evaluate(us[0].U, vs[row]) - left[row].Position).Length > tolerance
+            || (torus.Evaluate(us[^1].U, vs[row]) - right[row].Position).Length > tolerance)) return null;
+        var grid = new int[vs.Length, rim.Length];
+        for (var row = 0; row < vs.Length; row++)
+        for (var column = 0; column < rim.Length; column++)
+        {
+            if (row == 0) grid[row, column] = rim[column].Id;
+            else if (row == vs.Length - 1) grid[row, column] = left[^1].Id;
+            else if (column == 0) grid[row, column] = left[row].Id;
+            else if (column == rim.Length - 1) grid[row, column] = right[row].Id;
+            else
+            {
+                grid[row, column] = nextId++;
+                vertices.Add(new(grid[row, column], torus.Evaluate(us[column].U, vs[row]), us[column].U, vs[row]));
+            }
+        }
+        var aligned = (us[^1].U - us[0].U) * collapsed > 0d;
+        return new(face, new(SurfaceMeshSupportKind.Torus, Torus: torus), [loop], BuildOrientedGrid(grid, aligned == sameSense),
+            sameSense, ChartId: "SpindleSector");
+
+        static SurfaceMeshVertex[]? Rows(SharedEdgeSamplePlan plan, int equatorId) => plan.Samples[0].Id == equatorId
+            ? plan.Samples.ToArray() : plan.Samples[^1].Id == equatorId ? plan.Samples.Reverse().ToArray() : null;
+    }
+
     private static SurfacePatch? TryBuildConicalCap(BrepBody body, FaceId face, bool sameSense, ConeSurface cone,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, List<SurfaceMeshVertex> vertices, ref int nextId)
     {

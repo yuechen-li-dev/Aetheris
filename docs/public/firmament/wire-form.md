@@ -24,6 +24,14 @@ same wire-form rules used by builds, including stock diameter and bend limits.
 
 `Radius` is always the **centerline bend radius**. Wire forming applies a geometric-only minimum-radius rule: `Radius > Diameter / 2`. It does not invent material forming tables. Positive angles follow the right-hand rule about the selected local plane normal; negative angles reverse that normal. Wire forms admit nonzero angles through ±180°.
 
+Use `policy: SweptEnvelope` on a 90° `Bend` between two `Straight` operations
+to keep the exterior of an overlapping circular sweep. This policy admits a
+positive centerline radius smaller than the section radius, with flat ends
+and straight legs long enough to clear their overlap. The
+[tight elbow](../../../fixtures/Regression/Boolean/BrepBench/elbow-tighter-than-its-tube.firmament)
+uses a trimmed spindle torus and two cylindrical legs with a shared elliptical
+junction. The reported material volume accounts for overlap between the legs.
+
 Each operation consumes a `WireState` (position, tangent, local frame, and accumulated length) and produces the next state. Changing an operation intentionally moves every downstream operation. The compiler retains operation identity and exposes the operation-to-line/arc-to-cylinder/torus correspondence through structured inspection.
 
 The ideal cut-stock length is derived exactly:

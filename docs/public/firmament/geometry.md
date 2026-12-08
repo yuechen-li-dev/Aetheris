@@ -504,6 +504,16 @@ Model SphericalSeat {
 
 [Buildable fixture](../../../fixtures/Canonical/BoundaryCompose/spherical-pocket-shortcut.firmament)
 
+On a sphere centered at the model origin, use `center` for the cutter's
+`Point3` center and `radius` for its cutting radius. Put the pockets in a
+single `Modify` of the sphere, directly or through a keyed `Pattern`. The
+compiler supports 4–128 cutters whose centers lie outside the stock sphere
+and whose directions surround its center. Each cutter must cross the sphere
+and stay clear of neighboring pockets. The retained stock and bowls use
+analytic spherical faces that share exact circular rims.
+
+[Buildable patterned golf-ball fixture](../../../fixtures/Regression/Boolean/BrepBench/golf-ball.firmament)
+
 ## Intentional Boolean boundary
 
 Public `Union`, `Subtract`, `Intersect`, and general CSG trees are outside

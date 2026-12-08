@@ -24,6 +24,15 @@ public static partial class ConvexStockPrimitives
     {
         if (!IsRegularFaceCount(faceCount)) return Failure("PolyhedronFaceCountUnsupported: Regular convex Polyhedron<N> admits 4, 6, 8, 12 or 20 faces.");
         if (!Positive(edgeLength)) return Failure("PolyhedronEdgeLengthInvalid: edgeLength must be finite and positive.");
+        var vertices = RegularVertices(faceCount);
+        var length = vertices.SelectMany((p, i) => vertices.Skip(i + 1).Select(q => (p - q).Length)).Min();
+        var scale = edgeLength / length;
+        var points = vertices.Select(p => new Point3D(p.X * scale, p.Y * scale, p.Z * scale)).ToArray();
+        return corner is { } policy ? Chamfer(points, setback, policy) : Build(points, filletRadius, faceCount);
+    }
+
+    internal static IReadOnlyList<Point3D> RegularVertices(int faceCount)
+    {
         var phi = (1 + double.Sqrt(5)) / 2;
         var vertices = new List<Point3D>();
         int[] signs = [-1, 1];
@@ -46,10 +55,7 @@ public static partial class ConvexStockPrimitives
                     vertices.AddRange([new(0, a, b * phi), new(a, b * phi, 0), new(b * phi, 0, a)]);
                 break;
         }
-        var length = vertices.SelectMany((p, i) => vertices.Skip(i + 1).Select(q => (p - q).Length)).Min();
-        var scale = edgeLength / length;
-        var points = vertices.Select(p => new Point3D(p.X * scale, p.Y * scale, p.Z * scale)).ToArray();
-        return corner is { } policy ? Chamfer(points, setback, policy) : Build(points, filletRadius, faceCount);
+        return vertices;
     }
 
     /// <summary>The convex hull of the points as a solid bounded by planes (coplanar points share one face).</summary>
@@ -91,7 +97,7 @@ public static partial class ConvexStockPrimitives
         return points;
     }
 
-    private sealed record StockFace(int[] Vertices, Vector3D Normal, double Offset);
+    internal sealed record StockFace(int[] Vertices, Vector3D Normal, double Offset);
     private readonly record struct Use(EdgeId Edge, bool Reverse);
 
     private static KernelResult<BrepBody> Build(IReadOnlyList<Point3D> points, double radius, int expectedFaces)
@@ -281,7 +287,7 @@ public static partial class ConvexStockPrimitives
         return validation.IsSuccess ? KernelResult<BrepBody>.Success(body) : KernelResult<BrepBody>.Failure(validation.Diagnostics);
     }
 
-    private static List<StockFace> Hull(IReadOnlyList<Point3D> points, double tolerance)
+    internal static List<StockFace> Hull(IReadOnlyList<Point3D> points, double tolerance)
     {
         var found = new Dictionary<string, StockFace>(StringComparer.Ordinal);
         for (var a = 0; a < points.Count; a++) for (var b = a + 1; b < points.Count; b++) for (var c = b + 1; c < points.Count; c++)

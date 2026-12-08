@@ -1,3 +1,5 @@
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Materializer;
 using System.Globalization;
@@ -111,8 +113,16 @@ internal static partial class ConceptPointAuthoring
                         Error("along-syntax-invalid", "Along requires Points<Point2> with only Along blocks.", collection.Span);
                     else foreach (var along in recipes) AddAlong(along);
                 }
+                else if (recipes is [{ Type.Name.Text: "Polyhedron" } polyhedron])
+                {
+                    if (dimension != 3 || fields.Count != 0 || !PlainHeader(polyhedron, named: false)
+                        || polyhedron.Body is null
+                        || polyhedron.Type.Arguments is not [{ Name: null, Value: { } faceCount }])
+                        Error("polyhedron-recipe-invalid", "Use an anonymous Polyhedron<N> recipe in Points<Point3>.", polyhedron.Span);
+                    else AddPolyhedron(polyhedron, faceCount);
+                }
                 else if (recipes.Length != 1 || recipe?.Type.Name.Text is not ("Series" or "Linear") || recipe.Body is null)
-                    Error("recipe-invalid", $"'{identity}' admits one Linear or Series recipe, Along blocks, or explicit keyed points.", collection.Span);
+                    Error("recipe-invalid", $"'{identity}' admits one Linear, Series or Polyhedron recipe, Along blocks, or explicit keyed points.", collection.Span);
                 else
                 {
                     if (!PlainHeader(recipe, named: false) || recipe.Type.Arguments.Count != 0)
@@ -173,6 +183,55 @@ internal static partial class ConceptPointAuthoring
                     ? "Along" : recipe?.Type.Name.Text ?? "Explicit" });
                 generated.Add($"Static {SetName(identity)}: Set<{element}> {{\n" + string.Join("\n", points.Select(p => $"{p.Key} => {element}({string.Join(",", p.Coordinates.Select(v => Literal(v, "mm")))})")) + "\n}");
                 changes.Add((collection.Span, ""));
+
+                void AddPolyhedron(DeclarationSyntax polyhedron, ExpressionSyntax faceCount)
+                {
+                    var options = Fields(polyhedron);
+                    if (!Number(faceCount, "", empty, out var count) || count is not (4 or 6 or 8 or 12 or 20)
+                        || !options.Remove("radius", out var radiusField)
+                        || !Number(radiusField.Value, "mm", empty, out var radius) || radius <= 0d
+                        || !options.Remove("samples", out var samplesField)
+                        || samplesField.Value is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } samples
+                        || options.Count != 0 || polyhedron.Body!.Statements.Any(statement => statement is not FieldSyntax))
+                    {
+                        Error("polyhedron-recipe-invalid", "Use Polyhedron<4|6|8|12|20> with a positive radius and a list of samples.", polyhedron.Span);
+                        return;
+                    }
+                    var sources = new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var item in samples.Items)
+                    {
+                        var sample = FirmamentSyntaxValues.Reference(item.Value);
+                        if (item.Name is not null || item.Default is not null
+                            || sample is not ("Vertices" or "EdgeMidpoints" or "FaceCenters") || !sources.Add(sample))
+                        {
+                            Error("polyhedron-sample-invalid", "Choose distinct samples from Vertices, EdgeMidpoints and FaceCenters.", item.Span);
+                            return;
+                        }
+                    }
+                    var vertices = ConvexStockPrimitives.RegularVertices((int)count);
+                    var faces = ConvexStockPrimitives.Hull(vertices, 1e-9d);
+                    var edges = new SortedSet<(int A, int B)>();
+                    foreach (var face in faces)
+                        for (var i = 0; i < face.Vertices.Length; i++)
+                        {
+                            var a = face.Vertices[i];
+                            var b = face.Vertices[(i + 1) % face.Vertices.Length];
+                            edges.Add((int.Min(a, b), int.Max(a, b)));
+                        }
+                    if (sources.Contains("Vertices"))
+                        for (var i = 0; i < vertices.Count; i++) Project($"Vertex{i + 1}", vertices[i] - Point3D.Origin);
+                    if (sources.Contains("EdgeMidpoints"))
+                        foreach (var (a, b) in edges)
+                            Project($"Edge{a + 1}_{b + 1}", (vertices[a] - Point3D.Origin) + (vertices[b] - Point3D.Origin));
+                    if (sources.Contains("FaceCenters"))
+                        for (var i = 0; i < faces.Count; i++) Project($"Face{i + 1}", faces[i].Normal);
+
+                    void Project(string key, Vector3D direction)
+                    {
+                        var point = direction * (radius / direction.Length);
+                        Add(key, [point.X, point.Y, point.Z], polyhedron.Span);
+                    }
+                }
 
                 void AddAlong(DeclarationSyntax along)
                 {

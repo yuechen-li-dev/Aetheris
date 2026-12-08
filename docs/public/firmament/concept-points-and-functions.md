@@ -151,6 +151,29 @@ geometry. The [CTC-04 fixture](../../../fixtures/Regression/Decompile/ctc-04.fir
 uses five guides for the perimeter bolt layout and reuses one drill row
 for both rails.
 
+## Spherical point layouts
+
+`Polyhedron<N>` generates keyed `Points<Point3>` from the vertices, edge
+midpoints, or face centers of a regular polyhedron. It projects the selected
+sites radially onto a sphere of the given positive `radius` about the origin.
+The supported face counts are 4, 6, 8, 12, and 20. List each desired sample
+type once in `samples`.
+
+```firmament
+Concept Struct Layout {
+  Points<Point3> Sites {
+    Polyhedron<20> {
+      radius: 10.6mm
+      samples: [Vertices, EdgeMidpoints, FaceCenters]
+    }
+  }
+}
+```
+
+This layout generates 12 vertex, 30 edge, and 20 face sites. The keys are
+stable when the radius changes. The [golf-ball fixture](../../../fixtures/Regression/Boolean/BrepBench/golf-ball.firmament)
+passes `Layout.Sites` to a `Pattern` that places one spherical pocket per site.
+
 ## Equation-driven frets
 
 ```firmament

@@ -171,37 +171,44 @@ public static partial class SurfaceMeshIrTessellator
         out string? failure)
     {
         failure = null;
-        if (body.GetLoopIds(face) is not [var loop]) return null;
-        var coedges = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        var loops = body.GetLoopIds(face);
+        if (loops.Count is < 1 or > 2) return null;
+        var coedges = loops.Select(loop => body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray()).ToArray();
         // Analytic latitude and meridian arcs can bound a small patch without
         // forming a full spherical cap or a pole-to-pole lune.
-        if (!coedges.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)
-            && !coedges.All(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.Circle3)) return null;
-        var sharedAnalyticTrim = refineAnalyticTrims && coedges.Any(use => IsSharedAnalyticSpline(body, plans[use.EdgeId]));
-        var ids = FlattenLoop(coedges, plans);
-        if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
-        var positions = ChartBoundaryPositions(body, [loop], plans);
-        var directions = ids.Select(id => (positions[id] - sphere.Center) / sphere.Radius).ToArray();
+        var allUses = coedges.SelectMany(uses => uses).ToArray();
+        if (!allUses.Any(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3)
+            && !allUses.All(use => plans[use.EdgeId].CurveKind == CurveGeometryKind.Circle3)) return null;
+        var sharedAnalyticTrim = refineAnalyticTrims && allUses.Any(use => IsSharedAnalyticSpline(body, plans[use.EdgeId]));
+        var ids = coedges.Select(uses => FlattenLoop(uses, plans)).ToArray();
+        if (ids.Any(ring => ring.Count < 3 || ring.Distinct().Count() != ring.Count)) return null;
+        var positions = ChartBoundaryPositions(body, loops, plans);
+        var directions = ids.Select(ring => ring.Select(id => (positions[id] - sphere.Center) / sphere.Radius).ToArray()).ToArray();
         var pole = sphere.Axis.ToVector();
-        var mean = directions.Aggregate(Vector3D.Zero, (sum, direction) => sum + direction);
+        var mean = directions[0].Aggregate(Vector3D.Zero, (sum, direction) => sum + direction);
         foreach (var center in new[] { pole, -pole, mean.TryNormalize(out var average) ? average : pole })
         {
             // The antipodal stereographic pole is outside any such bounded
             // chart. At the equator this chart has no spherical UV singularity.
-            if (directions.Any(direction => center.Dot(direction) < -1e-7d)) continue;
+            if (directions.SelectMany(ring => ring).Any(direction => center.Dot(direction) < -1e-7d)) continue;
             var reference = double.Abs(center.Dot(sphere.XAxis.ToVector())) > 0.9d ? pole : sphere.XAxis.ToVector();
             if (!(reference - center * reference.Dot(center)).TryNormalize(out var x)) continue;
             var y = center.Cross(x);
-            var uv = directions.Select(direction => (U: direction.Dot(x) / (1d + direction.Dot(center)),
-                V: direction.Dot(y) / (1d + direction.Dot(center)))).ToArray();
-            var area = SignedArea(uv);
-            if (double.Abs(area) <= Epsilon || (area > 0d) != sameSense)
+            var trim = directions.Select((ring, index) =>
+            {
+                var uv = ring.Select(direction => (U: direction.Dot(x) / (1d + direction.Dot(center)),
+                    V: direction.Dot(y) / (1d + direction.Dot(center)))).ToArray();
+                return new SurfaceMeshTrimLoop(loops[index], ids[index], uv, index != 0, SignedArea(uv));
+            }).ToArray();
+            if (trim.Any(loop => double.Abs(loop.SignedArea) <= Epsilon
+                || (loop.SignedArea > 0d) != (sameSense != loop.IsInner)))
             { failure ??= "The spherical trim does not enclose the support side of the chart."; continue; }
             // In the stereographic chart a unit step subtends at most two
             // radians. Space the seed lattice at the normal tolerance.
-            var scale = sharedAnalyticTrim ? 4d / policy.TargetNormalErrorRadians : 1d;
+            var seed = sharedAnalyticTrim || loops.Count == 2;
+            var scale = seed ? 4d / policy.TargetNormalErrorRadians : 1d;
             var candidate = TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere),
-                [new(loop, ids, uv, false, area)], positions, new(scale, scale, SeedInterior: sharedAnalyticTrim), Evaluate, ExceedsStep,
+                trim, positions, new(scale, scale, SeedInterior: seed), Evaluate, ExceedsStep,
                 policy, vertices, ref nextId, SphereTrimChart, out var chartFailure);
             if (candidate is not null) return candidate;
             failure = chartFailure ?? "The spherical trim could not be lifted in a shared chart.";

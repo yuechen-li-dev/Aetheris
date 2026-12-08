@@ -162,6 +162,62 @@ public sealed class BoundaryComposeTests
         Assert.InRange(double.Abs(report.SignedVolume - exactVolume) / exactVolume, 0d, 0.001d);
     }
 
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void PolyhedralSitesCut62ExactSphericalPocketsAndReimportAsOneSolid()
+    {
+        var built = FirmamentBuildAndExport.CompileForMeasurement(GolfBallSource());
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var pattern = Assert.Single(built.Value.Patterns!);
+        Assert.Equal("Layout.Sites", pattern.Source);
+        Assert.Equal(62, pattern.GeneratedInstances.Distinct().Count());
+        Assert.Equal(12, pattern.GeneratedInstances.Count(id => id.StartsWith("Dimples.Vertex", StringComparison.Ordinal)));
+        Assert.Equal(30, pattern.GeneratedInstances.Count(id => id.StartsWith("Dimples.Edge", StringComparison.Ordinal)));
+        Assert.Equal(20, pattern.GeneratedInstances.Count(id => id.StartsWith("Dimples.Face", StringComparison.Ordinal)));
+        Assert.Equal(62, built.Value.MaterializedFeatures.Count(receipt => receipt is { Host: "Ball", Kind: "Pocket" }));
+
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join("\n", imported.Diagnostics));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Bodies);
+        Assert.Single(body.Topology.Shells);
+        var spheres = body.Topology.Faces.Select(face => body.GetFaceSurface(face.Id).Sphere!.Value).ToArray();
+        Assert.Equal(124, spheres.Length);
+        Assert.Equal(62, spheres.Count(sphere => sphere.Center == Point3D.Origin && sphere.Radius == 10d));
+        var cutters = spheres.Where(sphere => sphere.Radius == 1.2d).ToArray();
+        Assert.Equal(62, cutters.Select(sphere => sphere.Center).Distinct().Count());
+        Assert.All(cutters, sphere => Assert.Equal(10.6d, (sphere.Center - Point3D.Origin).Length, 10));
+
+        var rims = body.Topology.Edges.Where(edge => body.TryGetEdgeCurveGeometry(edge.Id, out var curve)
+            && curve?.Circle3 is { Radius: < 1.2d }).Select(edge => edge.Id).ToHashSet();
+        Assert.Equal(62, rims.Count);
+        foreach (var uses in body.Topology.Coedges.Where(use => rims.Contains(use.EdgeId)).ToLookup(use => use.EdgeId))
+        {
+            Assert.Equal(2, uses.Count());
+            Assert.Single(uses, use => use.IsReversed);
+        }
+
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.True(report.IsWatertight && report.IsOutwardOriented);
+        const double exactVolume = 4124.028109767963d;
+        Assert.InRange(double.Abs(report.SignedVolume - exactVolume) / exactVolume, 0d, 0.001d);
+    }
+
+    [Fact]
+    public void SphericalPocketsThatCrossNeighboringCellsAreRefused()
+    {
+        var source = GolfBallSource().Replace("radius: 1.2mm", "radius: 2.3mm", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, diagnostic =>
+            diagnostic.Message.StartsWith("firmament-compose-boundary-dimple-clearance", StringComparison.Ordinal));
+    }
+
+    private static string GolfBallSource() => File.ReadAllText(
+        FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/Boolean/BrepBench/golf-ball.firmament"));
+
     [Theory]
     [InlineData("tangent-tee-common", 4, false)]
     [InlineData("tangent-tee-union", 12, false)]

@@ -28,6 +28,53 @@ public static partial class FirmamentV2Parser
         var members = model.Body!.Statements.OfType<DeclarationSyntax>().ToArray();
         modelFields.Complete(members.ToHashSet<StatementSyntax>());
         var material = members.Where(member => member.Type.Name.Text != "Static").ToArray();
+        var sphereStock = material.FirstOrDefault(member => member.Type.Name.Text == "Sphere");
+        if (sphereStock is not null)
+        {
+            var modifySphere = material.FirstOrDefault(member => member.Type.Name.Text == "Modify");
+            if (material.Length != 2 || sphereStock is not { Name: { } sphereName, Body: not null, Type.Arguments.Count: 0, Modifiers.Count: 0 }
+                || modifySphere?.Name?.Text != sphereName.Text || modifySphere is not { Body: not null, Type.Arguments.Count: 0, Modifiers.Count: 0 }
+                || modifySphere.Body.Statements.Any(statement => statement is not DeclarationSyntax declaration || !IsSphericalPocket(declaration)))
+            {
+                Error("dimple-host", "Use a Sphere and one Modify containing the spherical pockets on that sphere.", pocket.Span);
+                return Failure();
+            }
+            if (values.Any(value => value.Tolerance is not null))
+                Error("tolerance-unsupported", "Pocket<Spherical> takes nominal dimensions without typed tolerances.", pocket.Span);
+            var sphereFields = new FirmamentSyntaxFields(sphereStock, diagnostics);
+            var sphere = BindMechanicalPrimitive(sphereFields, diagnostics) as FirmamentV2SphereRecord;
+            sphereFields.Complete();
+            var dimples = new List<BoundaryDimple>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var cut in modifySphere.Body.Statements.OfType<DeclarationSyntax>())
+            {
+                if (!IsSphericalPocket(cut) || cut is not { Name: { } cutName, Body: not null, Type.Arguments.Count: 1, Modifiers.Count: 0 })
+                {
+                    Error("dimple-declaration", "Use named Pocket<Spherical> declarations.", cut.Span);
+                    continue;
+                }
+                var cutFields = new FirmamentSyntaxFields(cut, diagnostics, "mm");
+                cutFields.Take("PatternIdentity");
+                var center = Point(cutFields, "Center");
+                var cutRadius = cutFields.Number("Radius", "mm");
+                cutFields.Complete();
+                if (center is not { } site || !names.Add(cutName.Text))
+                    Error("dimple-location", "Each pocket needs a unique name and a Point3 cutter center.", cut.Span);
+                else dimples.Add(new(cutName.Text, site, cutRadius));
+            }
+            if (sphere is null || diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
+            var dimplePlan = BoundaryComposePlanner.PlanSphereDimples(sphereName.Text, new(Point3D.Origin, sphere.Radius), dimples);
+            if (!dimplePlan.IsSuccess)
+            {
+                foreach (var diagnostic in dimplePlan.Diagnostics)
+                    Error(diagnostic.Source ?? "dimple-invalid", diagnostic.Message, pocket.Span);
+                return Failure();
+            }
+            var authored = new FirmamentV2Document(model.Name!.Text, "mm",
+                [new(sphereName.Text, "Sphere", sphere, SourceSpan: sphereStock.Span, AuthoredFields: sphereFields.AuthoredFields)]);
+            return FirmamentV2ParseResult.Success(authored, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+                with { BoundBoundaryComposition = dimplePlan.Value, BoundSource = source };
+        }
         var stock = material.FirstOrDefault(member => member.Type.Name.Text == "Box");
         var modify = material.FirstOrDefault(member => member.Type.Name.Text == "Modify");
         if (material.Length != 2 || stock is not { Name: { } stockName, Body: not null, Type.Arguments.Count: 0, Modifiers.Count: 0 }

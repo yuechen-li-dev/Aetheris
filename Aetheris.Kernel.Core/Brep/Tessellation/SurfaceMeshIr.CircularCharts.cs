@@ -39,11 +39,21 @@ public static partial class SurfaceMeshIrTessellator
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
     {
         if (body.GetLoopIds(face) is not [var loop]) return null;
-        var axis = sphere.Axis.ToVector();
         // A polynomial tube can share its equator with an analytic hemisphere.
         // Check the sampled loop against the support before using the latitude chart.
-        if (ReadCircularRing(body, loop, plans, point => ProjectSphereLatitude(sphere, point, 1e-7d),
-                allowSplineEdges: true) is not { } rim) return null;
+        var chart = sphere;
+        var rim = ReadCircularRing(body, loop, plans, point => ProjectSphereLatitude(chart, point, 1e-7d), allowSplineEdges: true);
+        if (rim is null && body.GetCoedgeIds(loop) is [var coedge]
+            && body.TryGetEdgeCurveGeometry(body.Topology.GetCoedge(coedge).EdgeId, out var curve)
+            && curve?.Circle3 is { } circle)
+        {
+            var offset = circle.Center - sphere.Center;
+            if (offset.Cross(circle.Normal.ToVector()).Length > 1e-8d * sphere.Radius) return null;
+            chart = new SphereSurface(sphere.Center, circle.Normal, sphere.Radius, circle.XAxis);
+            rim = ReadCircularRing(body, loop, plans, point => ProjectSphereLatitude(chart, point, 1e-7d));
+        }
+        if (rim is null) return null;
+        var axis = chart.Axis.ToVector();
         var north = rim.Forward == sameSense;
         var pole = (north ? 1d : -1d) * double.Pi / 2d;
         var span = pole - rim.Station;
@@ -55,7 +65,7 @@ public static partial class SurfaceMeshIrTessellator
         var forward = north == sameSense;
         for (var i = 1; i < rows; i++)
         {
-            var current = AddRing(rim.Samples, rim.Station + span * i / rows, sphere.Evaluate, vertices, ref nextId);
+            var current = AddRing(rim.Samples, rim.Station + span * i / rows, chart.Evaluate, vertices, ref nextId);
             StitchRings(previous, current, forward, cells);
             previous = current;
         }
@@ -63,7 +73,7 @@ public static partial class SurfaceMeshIrTessellator
         vertices.Add(new(poleId, sphere.Center + axis * (north ? sphere.Radius : -sphere.Radius)));
         for (var i = 0; i < previous.Length; i++)
             cells.Add(new TriangleCell(Orient([previous[i].Id, previous[(i + 1) % previous.Length].Id, poleId], forward)));
-        return new(face, new(SurfaceMeshSupportKind.Sphere, Sphere: sphere), [loop], cells, sameSense, ChartId: SphericalCapChart);
+        return new(face, new(SurfaceMeshSupportKind.Sphere, Sphere: chart), [loop], cells, sameSense, ChartId: SphericalCapChart);
     }
 
     private static (double U, double V)? ProjectSphereLatitude(SphereSurface sphere, Point3D point, double relativeTolerance = 1e-8d)

@@ -1,0 +1,19 @@
+Model GolfBall {
+  units: mm
+
+  Concept Struct Layout {
+    Points<Point3> Sites {
+      Polyhedron<20> {
+        radius: 10.6mm
+        samples: [Vertices, EdgeMidpoints, FaceCenters]
+      }
+    }
+  }
+
+  Sphere Ball { radius: 10mm }
+  Modify Ball {
+    Pattern Dimples over Layout.Sites {
+      site => Pocket<Spherical> Dimple { center: site; radius: 1.2mm }
+    }
+  }
+}

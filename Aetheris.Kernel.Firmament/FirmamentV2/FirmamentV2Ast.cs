@@ -25,7 +25,7 @@ public sealed record FirmamentV2SourceSpan(int Start, int Length);
 public sealed record FirmamentV2DataSymbolBinding(string Name, string Kind, string Scope, string Identity, FirmamentV2SourceSpan SourceSpan);
 public sealed record FirmamentV2ThreadDecl(string Name, string SupportSolid, string SupportRole,
     double MajorDiameterMm, double PitchMm, double LengthMm, double? StartOffsetMm,
-    string Hand, FirmamentV2SourceSpan SourceSpan);
+    string Hand, FirmamentV2SourceSpan SourceSpan, double? RunoutLengthMm = null);
 public sealed record FirmamentV2AuthoredField(string Name, FirmamentV2SourceSpan DeclarationSpan, FirmamentV2SourceSpan ValueSpan);
 public enum FirmamentV2PrimitiveType { Int, Float, Length, Angle, String, Bool, Time }
 public enum FirmamentV2ToleranceKind { Bilateral, Asymmetric }

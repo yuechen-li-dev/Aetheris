@@ -1,0 +1,41 @@
+Record RodSpec {
+    diameter: Length
+    height: Length
+    pitch: Length
+    offset: Length
+    length: Length
+    runout: Length
+}
+
+Template<spec: RodSpec> Model ThreadedRod {
+    units: mm
+    Require positiveRunout => spec.runout > 0mm
+    Require threadPastRunout => spec.runout < spec.length
+    Require shankLand => spec.offset > 0mm
+    Require endLand => spec.offset + spec.length < spec.height
+
+    Cylinder Shank {
+        Radius: spec.diameter / 2
+        Height: spec.height
+    }
+
+    Thread ExternalThread {
+        Surface: face(Shank.OuterWall)
+        MajorDiameter: spec.diameter
+        Pitch: spec.pitch
+        StartOffset: spec.offset
+        Length: spec.length
+        RunoutLength: spec.runout
+    }
+}
+
+Static m8: RodSpec = RodSpec {
+    diameter: 8mm
+    height: 18.125mm
+    pitch: 1.25mm
+    offset: 7.5mm
+    length: 8.125mm
+    runout: 3.125mm
+}
+
+Model ThreadCrestOnShank = ThreadedRod<spec: m8>

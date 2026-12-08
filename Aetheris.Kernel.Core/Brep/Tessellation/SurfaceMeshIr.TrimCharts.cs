@@ -9,6 +9,7 @@ namespace Aetheris.Kernel.Core.Brep.Tessellation;
 public static partial class SurfaceMeshIrTessellator
 {
     private const string CylinderTrimChart = "CylinderTrim";
+    private const string ConeTrimChart = "ConeTrim";
     private const string SphereTrimChart = "SphereTrim";
     private const string TorusTrimChart = "TorusTrim";
     private const string SplineTrimChart = "SplineTrim";
@@ -138,6 +139,48 @@ public static partial class SurfaceMeshIrTessellator
         { failure = "The trim loops wind against the face's orientation in the surface's parameters."; return null; }
         var ordered = new[] { outer }.Concat(trims.Where(trim => trim != outer).Select(trim => trim with { IsInner = true })).ToArray();
         var evaluator = new RuledSplineEvaluator(spline, boundary, SplineTrimChart);
+        var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator);
+        if (spline.DegreeV == 1 && spline.ControlPoints[0].Count == 2 && ordered.Length == 1)
+        {
+            var added = new List<SurfaceMeshVertex>();
+            var candidateId = nextId;
+            if (TryBuildMonotoneTrimStrip(face, sameSense, support, outer, spline.Evaluate,
+                    added, ref candidateId, out var strip))
+            {
+                foreach (var vertex in added)
+                {
+                    coordinates.Add(vertex.Id, (vertex.U!.Value, vertex.V!.Value));
+                    positions.Add(vertex.Id, vertex.Position);
+                }
+                if (strip.Cells.Count > 0 && strip.Cells.All(WithinChordBudget))
+                {
+                    vertices.AddRange(added);
+                    nextId = candidateId;
+                    return strip with { ChartId = SplineTrimChart };
+                }
+                foreach (var vertex in added)
+                {
+                    positions.Remove(vertex.Id);
+                    coordinates.Remove(vertex.Id);
+                }
+            }
+
+            bool WithinChordBudget(SurfaceMeshCell cell)
+            {
+                var ids = cell.VertexIds;
+                for (var i = 0; i < ids.Count; i++)
+                for (var j = i + 1; j < ids.Count; j++)
+                {
+                    var (u0, v0) = coordinates[ids[i]];
+                    var (u1, v1) = coordinates[ids[j]];
+                    var a = positions[ids[i]];
+                    var b = positions[ids[j]];
+                    var mid = spline.Evaluate((u0 + u1) / 2d, (v0 + v1) / 2d);
+                    if ((mid - (a + (b - a) / 2d)).Length > policy.TargetChordalError) return false;
+                }
+                return true;
+            }
+        }
         var normalLimit = double.Cos(policy.TargetNormalErrorRadians);
         var layout = new TrimChartLayout(1d);
         // A complete rectangular chart can have several shared B-rep edges
@@ -151,7 +194,7 @@ public static partial class SurfaceMeshIrTessellator
             var step = double.Sqrt(policy.TargetChordalError);
             layout = new(double.Max(center.Du.Length / step, 1d), double.Max(center.Dv.Length / step, 1d), SeedInterior: true);
         }
-        return TryBuildConformingChart(face, sameSense, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator),
+        return TryBuildConformingChart(face, sameSense, support,
             ordered, positions, layout, spline.Evaluate, ExceedsStep,
             policy, vertices, ref nextId, SplineTrimChart, out failure);
 
@@ -273,6 +316,64 @@ public static partial class SurfaceMeshIrTessellator
             (a, b) => double.Abs(a.X - b.X) > 1d, policy, vertices, ref nextId, CylinderTrimChart, out failure)
             ?? TryBuildConformingChart(face, sameSense, support, ordered, positions, new(cylinder.Radius), cylinder.Evaluate,
                 (a, b) => double.Abs(a.X - b.X) > step * cylinder.Radius, policy, vertices, ref nextId, CylinderTrimChart, out failure);
+    }
+
+    private static SurfacePatch? TryBuildConeTrimChart(BrepBody body, FaceId face, bool sameSense, ConeSurface cone,
+        IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices,
+        ref int nextId)
+    {
+        if (body.GetLoopIds(face) is not [var loop]) return null;
+        var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        var ids = FlattenLoop(uses, plans);
+        if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
+        var positions = ChartBoundaryPositions(body, [loop], plans);
+        var bound = new Dictionary<int, (double U, double V)>();
+        foreach (var use in uses)
+        {
+            var plan = plans[use.EdgeId];
+            if (!body.Bindings.TryGetPcurveBinding(use.Id, out var binding) || plan.CurveParameters is not { } parameters)
+                continue;
+            for (var i = 0; i < plan.Samples.Count; i++)
+            {
+                var parameter = binding.SameSense ? parameters[i] : plan.Interval.End - (parameters[i] - plan.Interval.Start);
+                var uv = binding.Pcurve.Evaluate(parameter);
+                bound.TryAdd(plan.Samples[i].Id, (NormalizeAngle(uv.U), uv.V));
+            }
+        }
+        var projected = ids.Select(id => bound.TryGetValue(id, out var uv)
+            ? uv : TryProjectPointToConeUv(cone, positions[id])).ToArray();
+        if (projected.Any(uv => uv is null)) return null;
+        var chart = UnwrapPeriodicU(projected.Select(uv => uv!.Value).ToArray());
+        if (chart.Where((uv, index) => (cone.Evaluate(uv.U, uv.V) - positions[ids[index]]).Length
+                > policy.TargetChordalError).Any()) return null;
+        var axialMin = chart.Min(uv => uv.V);
+        var axialMax = chart.Max(uv => uv.V);
+        var area = SignedArea(chart);
+        if (axialMin <= Epsilon || axialMax - axialMin <= Epsilon || double.Abs(area) <= Epsilon
+            || double.Abs(chart[0].U - chart[^1].U) >= double.Pi
+            || chart.Max(uv => uv.U) - chart.Min(uv => uv.U) >= double.Tau - Epsilon) return null;
+
+        var radius = axialMax * double.Tan(cone.SemiAngleRadians);
+        var step = double.Tau / ResolveCircleSegments(radius, double.Tau, policy);
+        var axialScale = 4d / (axialMax - axialMin);
+        var trim = new SurfaceMeshTrimLoop(loop, ids, chart, false, area);
+        var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone);
+        if (TryBuildMonotoneTrimStrip(face, sameSense, support, trim, cone.Evaluate,
+                vertices, ref nextId, out var strip)) return strip;
+        // Refine diagonals in the cone's chart. The physical endpoints may lie
+        // on different generators as well as different radii.
+        return TryBuildConformingChart(face, sameSense, support, [trim], positions,
+            new(1d / step, axialScale), cone.Evaluate, ExceedsStep,
+            policy, vertices, ref nextId, ConeTrimChart, out _);
+
+        bool ExceedsStep(Point3D a, Point3D b)
+        {
+            if (double.Abs(a.X - b.X) > 1d) return true;
+            var start = cone.Evaluate(a.X * step, a.Y / axialScale);
+            var end = cone.Evaluate(b.X * step, b.Y / axialScale);
+            var middle = cone.Evaluate((a.X + b.X) * step / 2d, (a.Y + b.Y) / (2d * axialScale));
+            return (middle - (start + (end - start) / 2d)).Length > policy.TargetChordalError;
+        }
     }
 
     private static SurfacePatch? TryBuildTorusTrimChart(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,

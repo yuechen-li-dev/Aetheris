@@ -1257,7 +1257,11 @@ public static partial class FirmamentBuildAndExport
         if (feature.SupportSolid != solid.Name)
             return Failure("support-unresolved", $"Surface refers to '{feature.SupportSolid}', but the authored solid is '{solid.Name}'.");
         if (solid.StandardPart is { } authoredPart && feature.SupportRole == "Shank")
+        {
+            if (feature.RunoutLengthMm.HasValue)
+                return Failure("shank-runout-support", "RunoutLength requires a standalone Cylinder support.");
             return TryExportV2HexBoltThread(document, feature, authoredPart);
+        }
         if (solid.Cylinder is not { } support || feature.SupportRole != "OuterWall")
             return Failure("support-not-cylinder", "Surface must bind to face(<Cylinder>.OuterWall), an analytic cylindrical support.");
         if (!double.IsFinite(feature.MajorDiameterMm) || feature.MajorDiameterMm <= 0d ||
@@ -1269,10 +1273,13 @@ public static partial class FirmamentBuildAndExport
             return Failure("length-invalid", "Length must be finite and positive.");
         if (feature.StartOffsetMm is { } authoredOffset && (!double.IsFinite(authoredOffset) || authoredOffset < 0d))
             return Failure("start-offset-invalid", "StartOffset must be finite and nonnegative.");
+        var hasRunout = feature.RunoutLengthMm is not null;
+        if (feature.RunoutLengthMm is { } taper && !(taper > 0d && taper < feature.LengthMm))
+            return Failure("shank-runout-length", "RunoutLength must be positive and shorter than Length.");
 
-        // External 60-degree truncated profile: root width 5P/6 and crest P/8.
-        // Each flank has axial run 17P/48, giving depth 17*sqrt(3)*P/48.
-        var rootWidth = 5d * feature.PitchMm / 6d;
+        // For the shank taper use the metric basic profile, which has a P/4 root flat.
+        // Preserve the existing finished-bolt profile for a conventional finite groove.
+        var rootWidth = feature.PitchMm * (hasRunout ? 3d / 4d : 5d / 6d);
         var crestWidth = feature.PitchMm / 8d;
         var depth = (rootWidth - crestWidth) * double.Sqrt(3d) / 2d;
         var rootRadius = feature.MajorDiameterMm / 2d - depth;
@@ -1282,15 +1289,20 @@ public static partial class FirmamentBuildAndExport
         var grooveBottomWidth = feature.PitchMm - rootWidth;
         var start = feature.StartOffsetMm ?? grooveWidth / 2d + 1d;
         var end = start + feature.LengthMm;
-        if (start - grooveWidth / 2d <= 1e-6d || end + grooveWidth / 2d >= support.Height - 1e-6d)
+        var footprint = hasRunout ? rootWidth : grooveWidth;
+        if (start - footprint / 2d <= 1e-6d || end + footprint / 2d >= support.Height - 1e-6d)
             return Failure("support-bounds", "Thread footprint requires exposed cylindrical stock before and after its finite span.");
         var buildStart = Stopwatch.GetTimestamp();
+        var majorRadius = feature.MajorDiameterMm / 2d;
         var rib = HelicalRibGeometry.Create(new HelicalRibParameters(Point3D.Origin,
             Direction3D.Create(new Vector3D(0d, 0d, 1d)), Direction3D.Create(new Vector3D(1d, 0d, 0d)),
-            0d, support.Height, feature.MajorDiameterMm / 2d, rootRadius, feature.PitchMm,
-            start, end, grooveWidth, grooveBottomWidth, Intent: HelicalProfileIntent.RemoveGroove));
+            0d, support.Height, hasRunout ? rootRadius : majorRadius, hasRunout ? majorRadius : rootRadius,
+            feature.PitchMm, start, end, hasRunout ? rootWidth : grooveWidth, hasRunout ? crestWidth : grooveBottomWidth,
+            Intent: hasRunout ? HelicalProfileIntent.AddRib : HelicalProfileIntent.RemoveGroove));
         if (!rib.IsSuccess) return Failure("geometry-invalid", string.Join(" | ", rib.Diagnostics.Select(d => d.Message)));
-        var built = BrepHelicalRib.Create(rib.Value);
+        var built = feature.RunoutLengthMm is { } runoutLength
+            ? BrepHelicalRib.CreateWithShankRunOut(rib.Value, runoutLength)
+            : BrepHelicalRib.Create(rib.Value);
         if (!built.IsSuccess) return Failure("brep-invalid", string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
         var constructionMs = Stopwatch.GetElapsedTime(buildStart).TotalMilliseconds;
         var featureId = $"{solid.Name}.{feature.Name}";
@@ -1308,8 +1320,10 @@ public static partial class FirmamentBuildAndExport
             {
                 var role when role.StartsWith("LeadingFlank", StringComparison.Ordinal) => SemanticTopologyRole.ThreadLeadingFlank,
                 var role when role.StartsWith("TrailingFlank", StringComparison.Ordinal) => SemanticTopologyRole.ThreadTrailingFlank,
-                var role when role.StartsWith("Crest", StringComparison.Ordinal) => SemanticTopologyRole.ThreadRootFace,
-                var role when role.StartsWith("RootCylinderSkin", StringComparison.Ordinal) => SemanticTopologyRole.ThreadCrest,
+                var role when role.StartsWith("Crest", StringComparison.Ordinal) => hasRunout
+                    ? SemanticTopologyRole.ThreadCrest : SemanticTopologyRole.ThreadRootFace,
+                var role when role.StartsWith("RootCylinderSkin", StringComparison.Ordinal) => hasRunout
+                    ? SemanticTopologyRole.ThreadRootFace : SemanticTopologyRole.ThreadCrest,
                 "StartCap" => SemanticTopologyRole.ThreadStartCap,
                 "EndCap" => SemanticTopologyRole.ThreadEndCap,
                 _ => SemanticTopologyRole.ThreadRootFace
@@ -1325,11 +1339,16 @@ public static partial class FirmamentBuildAndExport
             new Dictionary<string, FirmamentV2SourceSpan> { [featureId] = feature.SourceSpan });
         var report = new FirmamentThreadReport(featureId, $"face({solid.Name}.{feature.SupportRole})",
             feature.MajorDiameterMm, 2d * rootRadius, feature.PitchMm, feature.PitchMm, feature.LengthMm,
-            start, start, feature.Hand, "metric-60-degree-truncated", (int)double.Round(rib.Value.Turns), built.Value.Body.Topology.Faces.Count(),
+            start, start, feature.Hand, hasRunout ? "metric-60-degree-basic" : "metric-60-degree-truncated",
+            (int)double.Floor(rib.Value.Turns + 1e-9d), built.Value.Body.Topology.Faces.Count(),
             built.Value.Body.Topology.Edges.Count(), built.Value.Body.Topology.Vertices.Count(),
             built.Value.SeamSplits, constructionMs, exportMs,
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))))
-        { HeadSideLandMm = start - grooveWidth / 2d, TipSideLandMm = support.Height - end - grooveWidth / 2d };
+        {
+            Construction = hasRunout ? "shank-runout" : "stock-minus-groove",
+            HeadSideLandMm = hasRunout ? start : start - grooveWidth / 2d,
+            TipSideLandMm = hasRunout ? support.Height - end : support.Height - end - grooveWidth / 2d
+        };
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
             step.Value, featureId, 0, "thread-external", "metric-60-degree", Thread: report)
         { RuntimeBody = built.Value.Body, RuntimeCorrespondence = correspondence });

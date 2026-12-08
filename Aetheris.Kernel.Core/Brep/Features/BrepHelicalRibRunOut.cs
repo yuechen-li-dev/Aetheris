@@ -320,39 +320,13 @@ public static partial class BrepHelicalRib
             }
             else
             {
-                curve = CurveGeometry.FromBSpline(ConicalSpiral(ta, tb, ra, rb, sa, sb));
+                curve = CurveGeometry.FromBSpline(RealizeRunOutSpiral(p.AxisOrigin, axis, Radial, RadialDerivative,
+                    ta, tb, ra, rb, sa, sb));
                 trim = new(ta, tb);
             }
             var edge = AddEdge(va, vb, curve, trim, $"RunOut.Clip[{clips.Count}]");
             clips.Add(new(edge, va, vb, ta, tb, sa, sb, trim, reverse));
             return (edge, reverse, PcurveGeometry.Line(trim, ua, ub));
-        }
-
-        BSpline3Curve ConicalSpiral(double ta, double tb, double ra, double rb, double sa, double sb)
-        {
-            var dr = (rb - ra) / (tb - ta);
-            var ds = (sb - sa) / (tb - ta);
-            Point3D At(double t) => p.AxisOrigin + axis * (sa + ds * (t - ta)) + Radial(t) * (ra + dr * (t - ta));
-            Vector3D Derivative(double t) => axis * ds + Radial(t) * dr + RadialDerivative(t) * (ra + dr * (t - ta));
-            // r(t)·e^{it} has fourth derivative (r - 4i·r')·e^{it}; the axial part is linear.
-            var bound = double.Max(ra, rb) + 4d * double.Abs(dr);
-            var budget = ToleranceContext.Default.Linear / 2d;
-            var count = (int)double.Max(1d, double.Ceiling((tb - ta) / double.Pow(384d * budget / bound, 0.25d)));
-            var controls = new List<Point3D> { At(ta) };
-            var knots = new List<double> { ta };
-            var multiplicities = new List<int> { 4 };
-            for (var i = 0; i < count; i++)
-            {
-                var a = ta + (tb - ta) * i / count;
-                var b = i == count - 1 ? tb : ta + (tb - ta) * (i + 1) / count;
-                var h = b - a;
-                controls.Add(At(a) + Derivative(a) * (h / 3d));
-                controls.Add(At(b) - Derivative(b) * (h / 3d));
-                controls.Add(At(b));
-                knots.Add(b);
-                multiplicities.Add(i == count - 1 ? 4 : 3);
-            }
-            return new BSpline3Curve(3, controls, multiplicities, knots, "UNSPECIFIED", false, false, "UNSPECIFIED");
         }
 
         FaceId? ClippedFace(string role, SurfaceGeometryId surfaceId, ClipKind kind, int sideRole, params RawUse[] uses)
@@ -510,5 +484,34 @@ public static partial class BrepHelicalRib
                 .Where(d => d.Severity == BrepExportPreflightSeverity.Error)
                 .Take(8).Select(d => d.Code + ": " + d.Message)));
         return KernelResult<BrepHelicalRibResult>.Success(new(rib, body, faceRoles, edgeRoles, qualifiedSideFaces, turns - 1));
+    }
+
+    private static BSpline3Curve RealizeRunOutSpiral(Point3D origin, Vector3D axis, Func<double, Vector3D> radial,
+        Func<double, Vector3D> radialDerivative, double start, double end, double radiusStart, double radiusEnd,
+        double axialStart, double axialEnd)
+    {
+        var dr = (radiusEnd - radiusStart) / (end - start);
+        var dz = (axialEnd - axialStart) / (end - start);
+        Point3D At(double t) => origin + axis * (axialStart + dz * (t - start)) + radial(t) * (radiusStart + dr * (t - start));
+        Vector3D Derivative(double t) => axis * dz + radial(t) * dr + radialDerivative(t) * (radiusStart + dr * (t - start));
+        // r(t)·e^{it} has fourth derivative (r - 4i·r')·e^{it}; the axial part is linear.
+        var bound = double.Max(radiusStart, radiusEnd) + 4d * double.Abs(dr);
+        var budget = ToleranceContext.Default.Linear / 2d;
+        var count = (int)double.Max(1d, double.Ceiling((end - start) / double.Pow(384d * budget / bound, 0.25d)));
+        var controls = new List<Point3D> { At(start) };
+        var knots = new List<double> { start };
+        var multiplicities = new List<int> { 4 };
+        for (var i = 0; i < count; i++)
+        {
+            var a = start + (end - start) * i / count;
+            var b = i == count - 1 ? end : start + (end - start) * (i + 1) / count;
+            var span = b - a;
+            controls.Add(At(a) + Derivative(a) * (span / 3d));
+            controls.Add(At(b) - Derivative(b) * (span / 3d));
+            controls.Add(At(b));
+            knots.Add(b);
+            multiplicities.Add(i == count - 1 ? 4 : 3);
+        }
+        return new BSpline3Curve(3, controls, multiplicities, knots, "UNSPECIFIED", false, false, "UNSPECIFIED");
     }
 }

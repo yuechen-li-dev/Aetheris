@@ -2012,7 +2012,7 @@ public static partial class FirmamentV2Parser
             foreach (Match field in Regex.Matches(body, @"(?m)^\s*(?<name>[A-Za-z_]\w*)\s*:\s*(?<value>[^\r\n}]+)", RegexOptions.CultureInvariant))
             {
                 var name = field.Groups["name"].Value;
-                if (name is not ("Surface" or "MajorDiameter" or "Pitch" or "Length" or "StartOffset" or "Hand") ||
+                if (name is not ("Surface" or "MajorDiameter" or "Pitch" or "Length" or "StartOffset" or "RunoutLength" or "Hand") ||
                     !fields.TryAdd(name, field.Groups["value"].Value.Trim().TrimEnd(';').Trim()))
                 { diagnostics.Add("firmament-v2-thread-field-invalid:" + name); return null; }
             }
@@ -2022,9 +2022,12 @@ public static partial class FirmamentV2Parser
                 !fields.TryGetValue("Length", out var length))
             { diagnostics.Add("firmament-v2-thread-required-fields-missing"); return null; }
             var selector = Regex.Match(support, @"^face\(\s*(?<solid>[A-Za-z_]\w*)\.(?<role>[A-Za-z_+][A-Za-z0-9_+\-]*)\s*\)$", RegexOptions.CultureInvariant);
+            double runoutLengthMm = 0d;
+            var hasRunout = fields.TryGetValue("RunoutLength", out var runout);
             if (!selector.Success ||
                 !TryLength(major, out var majorMm) || !TryLength(pitch, out var pitchMm) ||
                 !TryLength(length, out var lengthMm) ||
+                (hasRunout && !TryLength(runout!, out runoutLengthMm)) ||
                 (fields.TryGetValue("StartOffset", out var offset) && !TryLength(offset, out _)))
             { diagnostics.Add("firmament-v2-thread-field-value-invalid"); return null; }
             var startOffset = fields.TryGetValue("StartOffset", out var start)
@@ -2036,7 +2039,8 @@ public static partial class FirmamentV2Parser
             threads.Add(new(header.Groups["name"].Value, selector.Groups["solid"].Value,
                 selector.Groups["role"].Value, majorMm, pitchMm, lengthMm, startOffset,
                 fields.TryGetValue("Hand", out var authoredHand) ? authoredHand : "Right",
-                new FirmamentV2SourceSpan(header.Index, close - header.Index + 1)));
+                new FirmamentV2SourceSpan(header.Index, close - header.Index + 1),
+                hasRunout ? runoutLengthMm : null));
         }
         return threads;
 

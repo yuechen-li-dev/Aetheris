@@ -116,6 +116,38 @@ public sealed class FirmamentThreadX1Tests
         Assert.Equal(1 + 7d * 1.25d / 16d, result.Value.Thread!.StartOffsetMm, 9);
     }
 
+    [Fact]
+    public void MetricBasicShankRunoutRoundTripsAndMeshesAtBenchmarkTolerance()
+    {
+        var fixture = Path.Combine("..", "Regression", "Boolean", "BrepBench",
+            "thread-crest-on-the-shank-across-its-runout.firmament");
+        var result = FirmamentBuildAndExport.CompileSource(File.ReadAllText(ThreadFixture(fixture)));
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var report = Assert.IsType<FirmamentThreadReport>(result.Value.Thread);
+        Assert.Equal("shank-runout", report.Construction);
+        Assert.Equal(8d - 5d * double.Sqrt(3d) * 1.25d / 8d, report.RootDiameterMm, 10);
+        var imported = Step242Importer.ImportBody(result.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Single(imported.Value.Topology.Shells);
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+        {
+            ChordTolerance = 0.002d, AngularToleranceRadians = double.Pi / 90d, MaximumSegments = 1024
+        });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(imported.Value, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrValidator.TryValidate(document, out failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out var mesh, out var topology));
+        Assert.Equal(0, topology.OrientationConflictEdgeCount);
+        Assert.InRange(double.Abs(topology.SignedVolume / 810.74684473554427d - 1d), 0d, 0.001d);
+        var area = mesh.TriangleIndices.Chunk(3).Sum(triangle =>
+        {
+            var a = mesh.Positions[triangle[0]];
+            var b = mesh.Positions[triangle[1]];
+            var c = mesh.Positions[triangle[2]];
+            return (b - a).Cross(c - a).Length / 2d;
+        });
+        Assert.InRange(double.Abs(area / 616.3621839695513d - 1d), 0d, 0.001d);
+    }
+
     [Theory]
     [InlineData(4, 8, 0, 5, 9, 1, "face(Shank.OuterWall)", "Right", "thread-pitch-invalid")]
     [InlineData(4, 8, -1, 5, 9, 1, "face(Shank.OuterWall)", "Right", "thread-pitch-invalid")]
@@ -144,7 +176,7 @@ public sealed class FirmamentThreadX1Tests
     public void ThreadSchemaAndLanguageCompletionExposeFields()
     {
         var schema = Assert.IsType<FirmamentConstructSchema>(FirmamentSemanticSchemas.Get("Thread"));
-        Assert.Equal(["Hand", "Length", "MajorDiameter", "Pitch", "StartOffset", "Surface"], schema.Fields.Select(f => f.Name));
+        Assert.Equal(["Hand", "Length", "MajorDiameter", "Pitch", "RunoutLength", "StartOffset", "Surface"], schema.Fields.Select(f => f.Name));
         Assert.Contains(schema.Outputs, item => item.Name == "RootDiameter");
         Assert.Contains(schema.Outputs, item => item.Name == "TurnCount");
         var bare = "Model M { Units: mm\n Thr";

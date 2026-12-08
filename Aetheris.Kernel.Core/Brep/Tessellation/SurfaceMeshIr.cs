@@ -1186,7 +1186,8 @@ public static partial class SurfaceMeshIrTessellator
             .ToArray();
         if (circles.Length != 2 || circles[0].Samples.Count != circles[1].Samples.Count)
         {
-            return TryBuildSampledBoundaryBand(body, faceId, sameSense,
+            return TryBuildConeTrimChart(body, faceId, sameSense, cone, plans, policy, vertices, ref nextVertexId)
+                ?? TryBuildSampledBoundaryBand(body, faceId, sameSense,
                 new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone), plans, policy,
                 point => TryProjectPointToConeUv(cone, point), vertices, ref nextVertexId);
         }
@@ -1426,7 +1427,8 @@ public static partial class SurfaceMeshIrTessellator
         var trimLoop = new SurfaceMeshTrimLoop(loops[0], outerIds, uv, false, SignedArea(uv));
         if (support.Cylinder is { } cylinder)
         {
-            if (TryBuildMonotoneCylinderStrip(faceId, sameSense, support, loops, trimLoop, cylinder, vertices, ref nextVertexId, out var structured))
+            if (TryBuildMonotoneTrimStrip(faceId, sameSense, support, trimLoop, cylinder.Evaluate,
+                    vertices, ref nextVertexId, out var structured))
                 return structured;
             // Trim samples resolve the boundary but do not bound the error of
             // chords spanning a curved interior. Subdivide in the cylinder chart.
@@ -1449,13 +1451,12 @@ public static partial class SurfaceMeshIrTessellator
         return new SurfacePatch(faceId, support, loops, cells, sameSense, MaxRefinementLevel: 1, TrimLoopData: [trimLoop]);
     }
 
-    private static bool TryBuildMonotoneCylinderStrip(
+    private static bool TryBuildMonotoneTrimStrip(
         FaceId faceId,
         bool sameSense,
         SurfaceMeshSupport support,
-        IReadOnlyList<LoopId> loops,
         SurfaceMeshTrimLoop trimLoop,
-        CylinderSurface cylinder,
+        Func<double, double, Point3D> evaluate,
         List<SurfaceMeshVertex> vertices,
         ref int nextVertexId,
         out SurfacePatch patch)
@@ -1470,7 +1471,7 @@ public static partial class SurfaceMeshIrTessellator
         var uTolerance = double.Max(Epsilon, spanU * 1e-8d);
         var leftIndices = Enumerable.Range(0, uv.Count).Where(index => double.Abs(uv[index].U - minU) <= uTolerance).ToArray();
         var rightIndices = Enumerable.Range(0, uv.Count).Where(index => double.Abs(uv[index].U - maxU) <= uTolerance).ToArray();
-        if (leftIndices.Length < 2 || rightIndices.Length < 2) return false;
+        if (support.Cylinder is not null && (leftIndices.Length < 2 || rightIndices.Length < 2)) return false;
         var lowerLeft = leftIndices.MinBy(index => uv[index].V);
         var upperLeft = leftIndices.MaxBy(index => uv[index].V);
         var lowerRight = rightIndices.MinBy(index => uv[index].V);
@@ -1487,8 +1488,10 @@ public static partial class SurfaceMeshIrTessellator
         var progressTolerance = uTolerance / spanU;
         var leftSide = leftIndices.OrderBy(index => uv[index].V).Select(index => (Id: ids[index], Uv: uv[index])).ToArray();
         var rightSide = rightIndices.OrderBy(index => uv[index].V).Select(index => (Id: ids[index], Uv: uv[index])).ToArray();
-        if (leftSide.Length != rightSide.Length || leftSide.Length < 2) return false;
-        for (var row = 0; row < leftSide.Length; row++)
+        var collapsed = leftSide.Length == 1 || rightSide.Length == 1;
+        var stations = leftSide.Length >= rightSide.Length ? leftSide : rightSide;
+        if (!collapsed && leftSide.Length != rightSide.Length) return false;
+        for (var row = 1; !collapsed && row + 1 < stations.Length; row++)
         {
             var leftFraction = (leftSide[row].Uv.V - leftSide[0].Uv.V) / (leftSide[^1].Uv.V - leftSide[0].Uv.V);
             var rightFraction = (rightSide[row].Uv.V - rightSide[0].Uv.V) / (rightSide[^1].Uv.V - rightSide[0].Uv.V);
@@ -1503,15 +1506,15 @@ public static partial class SurfaceMeshIrTessellator
                 if (result.Count == 0 || double.Abs(result[^1] - value) > progressTolerance) result.Add(value);
                 return result;
             });
-        var rows = new List<StripRow>(leftSide.Length) { new(lower.Select(item => item.Id).ToArray(), lower.Select(item => NormalizeProgress(item.Uv.U, minU, spanU)).ToArray()) };
-        for (var row = 1; row + 1 < leftSide.Length; row++)
+        var rows = new List<StripRow>(stations.Length) { new(lower.Select(item => item.Id).ToArray(), lower.Select(item => NormalizeProgress(item.Uv.U, minU, spanU)).ToArray()) };
+        for (var row = 1; row + 1 < stations.Length; row++)
         {
-            var fraction = (leftSide[row].Uv.V - leftSide[0].Uv.V) / (leftSide[^1].Uv.V - leftSide[0].Uv.V);
+            var fraction = (stations[row].Uv.V - stations[0].Uv.V) / (stations[^1].Uv.V - stations[0].Uv.V);
             var rowIds = new int[progress.Count];
             for (var column = 0; column < progress.Count; column++)
             {
-                if (column == 0) rowIds[column] = leftSide[row].Id;
-                else if (column == progress.Count - 1) rowIds[column] = rightSide[row].Id;
+                if (column == 0) rowIds[column] = leftSide[leftSide.Length == 1 ? 0 : row].Id;
+                else if (column == progress.Count - 1) rowIds[column] = rightSide[rightSide.Length == 1 ? 0 : row].Id;
                 else
                 {
                     var u = minU + (spanU * progress[column]);
@@ -1519,7 +1522,7 @@ public static partial class SurfaceMeshIrTessellator
                     var upperV = InterpolateStripV(upper, u);
                     var v = lowerV + ((upperV - lowerV) * fraction);
                     rowIds[column] = nextVertexId++;
-                    vertices.Add(new SurfaceMeshVertex(rowIds[column], cylinder.Evaluate(u, v), u, v));
+                    vertices.Add(new SurfaceMeshVertex(rowIds[column], evaluate(u, v), u, v));
                 }
             }
             rows.Add(new StripRow(rowIds, progress));
@@ -1529,7 +1532,8 @@ public static partial class SurfaceMeshIrTessellator
         var cells = new List<SurfaceMeshCell>();
         for (var row = 0; row + 1 < rows.Count; row++)
             ConnectStripRows(rows[row], rows[row + 1], sameSense, progressTolerance, cells);
-        patch = new SurfacePatch(faceId, support, loops, cells, sameSense, MaxRefinementLevel: 1, TrimLoopData: [trimLoop]);
+        patch = new SurfacePatch(faceId, support, [trimLoop.LoopId], cells, sameSense,
+            MaxRefinementLevel: 1, TrimLoopData: [trimLoop]);
         return true;
 
         bool HasRepeatedStation(IReadOnlyList<(int Id, (double U, double V) Uv)> rail) =>
@@ -1600,17 +1604,22 @@ public static partial class SurfaceMeshIrTessellator
             {
                 var oldLower = lowerIndex++;
                 var oldUpper = upperIndex++;
-                cells.Add(new QuadCell(Orient([lower.Ids[oldLower], lower.Ids[lowerIndex], upper.Ids[upperIndex], upper.Ids[oldUpper]], sameSense), 1));
+                var ids = new[] { lower.Ids[oldLower], lower.Ids[lowerIndex], upper.Ids[upperIndex], upper.Ids[oldUpper] }
+                    .Distinct().ToArray();
+                if (ids.Length == 4) cells.Add(new QuadCell(Orient(ids, sameSense), 1));
+                else if (ids.Length == 3) cells.Add(new TriangleCell(Orient(ids, sameSense), 1));
             }
             else if (nextLower < nextUpper)
             {
                 var oldLower = lowerIndex++;
-                cells.Add(new TriangleCell(Orient([lower.Ids[oldLower], lower.Ids[lowerIndex], upper.Ids[upperIndex]], sameSense), 1));
+                if (lower.Ids[oldLower] != upper.Ids[upperIndex] && lower.Ids[lowerIndex] != upper.Ids[upperIndex])
+                    cells.Add(new TriangleCell(Orient([lower.Ids[oldLower], lower.Ids[lowerIndex], upper.Ids[upperIndex]], sameSense), 1));
             }
             else
             {
                 var oldUpper = upperIndex++;
-                cells.Add(new TriangleCell(Orient([lower.Ids[lowerIndex], upper.Ids[upperIndex], upper.Ids[oldUpper]], sameSense), 1));
+                if (lower.Ids[lowerIndex] != upper.Ids[upperIndex] && lower.Ids[lowerIndex] != upper.Ids[oldUpper])
+                    cells.Add(new TriangleCell(Orient([lower.Ids[lowerIndex], upper.Ids[upperIndex], upper.Ids[oldUpper]], sameSense), 1));
             }
         }
     }

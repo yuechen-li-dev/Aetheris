@@ -893,8 +893,8 @@ public static class PrismaticProfileCompositionParser
             var countersinkAngle = fields.Number("CountersinkAngle", "deg");
             var holeDraftExpression = fields.Take("Draft");
             fields.Complete();
-            if (termination.Groups["flat"].Success && !from.Success && !(schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z" && sideSource is null))
-            { diagnostics.Add($"compose-flat-blind-hole-unsupported:{name}: A flat floor is admitted on a blind Hole<Shaft> entering the top."); continue; }
+            if (termination.Groups["flat"].Success && !from.Success && !(schemaVariant is "Shaft" or "Countersink" && depthEnd.Success && onName == "+Z" && sideSource is null))
+            { diagnostics.Add($"compose-flat-blind-hole-unsupported:{name}: A flat floor is admitted on a blind Hole<Shaft> or Hole<Countersink> entering the top."); continue; }
             // A molded hole is cored by a pin from the side it opens on, so it narrows away from its entry.
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             if (sideSource is not null)
@@ -965,8 +965,11 @@ public static class PrismaticProfileCompositionParser
             }
             if (string.Equals(variant, "Countersink", StringComparison.OrdinalIgnoreCase))
             {
-                if (!end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
-                { diagnostics.Add($"ComposeCountersinkEndUnsupported:{name}:supported=ThroughAll"); continue; }
+                // Blind, a countersink has a flat floor at its depth below the entry, as a blind counterbore does.
+                var sinkThrough = end.Success && string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase);
+                var sinkDepth = !sinkThrough && depthEnd.Success && termination.Groups["flat"].Success ? N(depthEnd, "depth") : double.NaN;
+                if (!sinkThrough && !double.IsFinite(sinkDepth))
+                { diagnostics.Add($"ComposeCountersinkEndUnsupported:{name}:supported=ThroughAll-or-Blind-with-Termination-Flat"); continue; }
                 var supportName = on.Success ? on.Groups["face"].Value : null;
                 surfaceSpans.TryGetValue(supportName ?? string.Empty, out var supportSpan);
                 if (!on.Success || (!string.Equals(supportName, "+Z", StringComparison.OrdinalIgnoreCase) && supportSpan is null))
@@ -981,6 +984,12 @@ public static class PrismaticProfileCompositionParser
                 var stable = $"hole:{compose.Name.Text}.{name}"; var profile = $"{name}ShaftProfile";
                 var sinkSourceSpan = $"offset:{declaration.Span.Start}"; var sinkRole = role.Success ? role.Groups["role"].Value : "CountersinkHole";
                 if (!TryCircularHostInterval(name, cx, cy, countersinkDiameter / 2d, "ComposeCountersinkFootprintLeavesProfileMaterial", out var sinkFrom, out var sinkTo)) continue;
+                if (!sinkThrough)
+                {
+                    if (sinkDepth <= 0d || sinkDepth >= sinkTo - sinkFrom - 1e-7d)
+                    { diagnostics.Add($"ComposeCountersinkBlindDepthInvalid:{name}:depth={sinkDepth:R}:hostDepth={sinkTo - sinkFrom:R}: A blind countersink needs a positive depth less than the stock below it."); continue; }
+                    sinkFrom = sinkTo - sinkDepth;
+                }
                 var hole = new PrismaticCountersinkHoleFeature(name, stable, profile, cx, cy, shaftDiameter, countersinkDiameter, countersinkAngle,
                     sinkFrom, sinkTo, sinkRole, sinkSourceSpan, supportSpan?.SpanId, supportSpan?.ParentId);
                 if (!double.IsFinite(hole.ConeDepth) || hole.ConeFrom <= sinkFrom + 1e-8d)

@@ -1375,6 +1375,8 @@ public static partial class FirmamentV2Parser
             {
                 { Kind: FirmamentV2SemanticHoleEndKind.ThroughAll } => "ThroughAll",
                 { Kind: FirmamentV2SemanticHoleEndKind.Depth or FirmamentV2SemanticHoleEndKind.ShaftDepth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Shaft => $"Blind {N(depth)}",
+                // A blind countersink's depth is measured from the entry to its flat floor.
+                { Kind: FirmamentV2SemanticHoleEndKind.Depth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Countersink => $"Blind {N(depth)}",
                 _ => null,
             };
             if (end is null) return null;

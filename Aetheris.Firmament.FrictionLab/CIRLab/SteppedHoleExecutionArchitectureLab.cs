@@ -1,5 +1,5 @@
-using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Boolean;
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Continuum.Backends.Sdf;
 using Aetheris.Kernel.Core.Judgment;
 using Aetheris.Kernel.Core.Math;

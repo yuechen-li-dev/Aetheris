@@ -1,5 +1,5 @@
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Air;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Core.Tests.Air;

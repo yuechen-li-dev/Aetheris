@@ -6,47 +6,6 @@ using Aetheris.Kernel.Core.Numerics;
 
 namespace Aetheris.Kernel.Core.Brep.Boolean;
 
-public enum AnalyticSurfaceKind
-{
-    Cylinder,
-    Cone,
-    Sphere,
-    Torus,
-}
-
-public readonly record struct RecognizedCone(
-    Point3D AxisOrigin,
-    Direction3D Axis,
-    double MinAxisParameter,
-    double MaxAxisParameter,
-    double SemiAngleRadians,
-    double RadiusAtMinAxisParameter,
-    double RadiusAtMaxAxisParameter)
-{
-    public Point3D MinCenter => AxisOrigin + (Axis.ToVector() * MinAxisParameter);
-
-    public Point3D MaxCenter => AxisOrigin + (Axis.ToVector() * MaxAxisParameter);
-
-    public double MaxRadius => System.Math.Max(RadiusAtMinAxisParameter, RadiusAtMaxAxisParameter);
-
-    public double RadiusScale => double.Tan(SemiAngleRadians);
-
-    public Point3D PointAtAxisParameter(double axisParameter) => AxisOrigin + (Axis.ToVector() * axisParameter);
-
-    public double RadiusAtAxisParameter(double axisParameter) => axisParameter * RadiusScale;
-}
-
-public readonly record struct RecognizedSphere(Point3D Center, double Radius);
-
-public readonly record struct RecognizedTorus(Point3D Center, Direction3D Axis, double MajorRadius, double MinorRadius);
-
-public readonly record struct AnalyticSurface(
-    AnalyticSurfaceKind Kind,
-    RecognizedCylinder? Cylinder = null,
-    RecognizedCone? Cone = null,
-    RecognizedSphere? Sphere = null,
-    RecognizedTorus? Torus = null);
-
 public static class BrepBooleanAnalyticSurfaceRecognition
 {
     public static bool TryRecognizeCylinder(BrepBody body, ToleranceContext tolerance, out AnalyticSurface surface, out string reason)

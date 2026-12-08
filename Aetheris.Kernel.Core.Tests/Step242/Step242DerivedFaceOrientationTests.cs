@@ -1,6 +1,6 @@
+using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Text.RegularExpressions;
 using Aetheris.Kernel.Core.Brep;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Import;
 using Aetheris.Kernel.Core.Step242;

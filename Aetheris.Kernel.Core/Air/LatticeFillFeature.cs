@@ -1,7 +1,7 @@
+using Aetheris.Kernel.Core.Brep;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Core.Air;

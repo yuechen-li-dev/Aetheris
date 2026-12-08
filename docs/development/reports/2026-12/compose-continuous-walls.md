@@ -182,3 +182,15 @@ Gate item 2.1 is done.
   build through Firmament, which references it. Its 20 mm cube now has 7 faces (one bore wall).
 
 With these, no document in the corpus reaches `BuildComposition` through a Box with top holes.
+
+## Side holes and blind countersinks (gate 2.13)
+
+- The controlled side hole (`region sideHole on face(+X) { cut Cylinder { radius: r; through: face(-X) } }`) builds
+  as an Extrude of the box outline with `Hole<Shaft>` on the outline's +X side, `End: ThroughAll`, in the same
+  centred frame. All seven buildable fixtures in `Regression/Region` give the same hole axis, radius and box. The
+  result now carries its runtime body.
+- Compose takes a blind countersink entering the top with `End: Blind d; Termination: Flat`: a flat floor `d` below
+  the entry. The compatibility `hole<countersink> … end: depth d` lowers to it.
+
+A trace of `BuildComposition` over all 1838 fixtures fires for none.
+

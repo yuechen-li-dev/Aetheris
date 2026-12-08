@@ -8,7 +8,6 @@ using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
@@ -3061,35 +3060,30 @@ public static partial class FirmamentBuildAndExport
             return null;
         }
 
-        var sizeX = box.Size[0];
-        var sizeY = box.Size[1];
-        var sizeZ = box.Size[2];
-        var zAxis = Direction3D.Create(new Vector3D(0, 0, 1));
-        var xAxis = Direction3D.Create(new Vector3D(1, 0, 0));
-        var extents = new AxisAlignedBoxExtents(-sizeY / 2d, sizeY / 2d, -sizeZ / 2d, sizeZ / 2d, -sizeX / 2d, sizeX / 2d);
-        var cylinder = new RecognizedCylinder(new Point3D(intent.CenterU, intent.CenterV, 0), zAxis, intent.Radius, -sizeX / 2d, sizeX / 2d);
-        var hole = new SupportedBooleanHole(
-            intent.RegionName,
-            new AnalyticSurface(AnalyticSurfaceKind.Cylinder, Cylinder: cylinder),
-            intent.CenterU,
-            intent.CenterV,
-            new Point3D(intent.CenterU, intent.CenterV, -sizeX / 2d),
-            new Point3D(intent.CenterU, intent.CenterV, sizeX / 2d),
-            zAxis,
-            xAxis,
-            intent.Radius,
-            intent.Radius,
-            SupportedBooleanHoleSpanKind.Through,
-            -sizeX / 2d,
-            sizeX / 2d);
-        var composition = new SafeBooleanComposition(extents, [hole], SafeBooleanRootDescriptor.FromBox(extents));
-        var built = BrepBooleanBoxCylinderHoleBuilder.BuildComposition(composition, ToleranceContext.Default);
-        if (!built.IsSuccess || built.Value is null)
+        var (sizeX, sizeY, sizeZ) = (box.Size[0], box.Size[1], box.Size[2]);
+        // The box, centred on the origin, as an Extrude of its outline: the hole enters the +X side (the outline's
+        // second step) and runs through to -X. On that side u runs along +Y from the -Y edge and v up from the floor.
+        static string N(double value) => value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "mm";
+        var (hx, hy) = (sizeX / 2d, sizeY / 2d);
+        var source = $$"""
+            Model SideHole {
+              units: mm
+              Concept Struct layout on XY {
+                Polygon2<Explicit> outline { points: [[{{N(-hx)}},{{N(-hy)}}], [{{N(hx)}},{{N(-hy)}}], [{{N(hx)}},{{N(hy)}}], [{{N(-hx)}},{{N(hy)}}]] }
+              }
+              Profile section using layout { Loop Outer { outline |> TraceLoop } }
+              Extrude stock { profile: section; from: {{N(-sizeZ / 2d)}}; to: {{N(sizeZ / 2d)}} }
+              Modify stock {
+                Hole<Shaft> sideHole { On: face(stock.Side("profile:section.Outer.Vertex1_Vertex2")); Center: Point2({{N(intent.CenterU + hy)}}, {{N(intent.CenterV + sizeZ / 2d)}}); Diameter: {{N(2d * intent.Radius)}}; End: ThroughAll }
+              }
+            }
+            """;
+        var built = ExportSource(source);
+        if (!built.IsSuccess || built.Value.RuntimeBody is not { } body)
         {
             return KernelResult<FirmamentStepExportResult>.Failure(built.Diagnostics);
         }
 
-        var body = ReorientCanonicalSideHoleBodyFromZToX(built.Value);
         var step = Step242Exporter.ExportBody(body, new Step242ExportOptions { ProductName = "firmament-v2-controlled-side-hole" });
         if (!step.IsSuccess)
         {
@@ -3101,53 +3095,10 @@ public static partial class FirmamentBuildAndExport
                 step.Value,
                 intent.RegionName,
                 0,
-                "boolean",
+                "compose",
                 "side-hole-controlled-x",
                 DatumInspection: [],
-                DimensionInspection: []) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(intent.TargetSolid, "Region", intent.RegionName) });
-    }
-
-    private static BrepBody ReorientCanonicalSideHoleBodyFromZToX(BrepBody body)
-    {
-        static Point3D P(Point3D p) => new(p.Z, p.X, p.Y);
-        static Direction3D D(Direction3D d)
-        {
-            var v = d.ToVector();
-            return Direction3D.Create(new Vector3D(v.Z, v.X, v.Y));
-        }
-
-        var geometry = new BrepGeometryStore();
-        foreach (var entry in body.Geometry.Curves)
-        {
-            geometry.AddCurve(entry.Key, entry.Value.Kind switch
-            {
-                CurveGeometryKind.Line3 => CurveGeometry.FromLine(new Line3Curve(P(entry.Value.Line3!.Value.Origin), D(entry.Value.Line3.Value.Direction))),
-                CurveGeometryKind.Circle3 => CurveGeometry.FromCircle(new Circle3Curve(P(entry.Value.Circle3!.Value.Center), D(entry.Value.Circle3.Value.Normal), entry.Value.Circle3.Value.Radius, D(entry.Value.Circle3.Value.XAxis))),
-                CurveGeometryKind.Ellipse3 => CurveGeometry.FromEllipse(new Ellipse3Curve(P(entry.Value.Ellipse3!.Value.Center), D(entry.Value.Ellipse3.Value.Normal), entry.Value.Ellipse3.Value.MajorRadius, entry.Value.Ellipse3.Value.MinorRadius, D(entry.Value.Ellipse3.Value.XAxis))),
-                _ => entry.Value
-            });
-        }
-
-        foreach (var entry in body.Geometry.Surfaces)
-        {
-            geometry.AddSurface(entry.Key, entry.Value.Kind switch
-            {
-                SurfaceGeometryKind.Plane => SurfaceGeometry.FromPlane(new PlaneSurface(P(entry.Value.Plane!.Value.Origin), D(entry.Value.Plane.Value.Normal), D(entry.Value.Plane.Value.UAxis))),
-                SurfaceGeometryKind.Cylinder => SurfaceGeometry.FromCylinder(new CylinderSurface(P(entry.Value.Cylinder!.Value.Origin), D(entry.Value.Cylinder.Value.Axis), entry.Value.Cylinder.Value.Radius, D(entry.Value.Cylinder.Value.XAxis))),
-                _ => entry.Value
-            });
-        }
-
-        var vertexPoints = new Dictionary<VertexId, Point3D>();
-        foreach (var vertex in body.Topology.Vertices)
-        {
-            if (body.TryGetVertexPoint(vertex.Id, out var point))
-            {
-                vertexPoints[vertex.Id] = P(point);
-            }
-        }
-
-        return new BrepBody(body.Topology, geometry, body.Bindings, vertexPoints, safeBooleanComposition: null, body.ShellRepresentation);
+                DimensionInspection: []) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(intent.TargetSolid, "Region", intent.RegionName), RuntimeBody = body, RuntimeBodySourceName = intent.TargetSolid });
     }
 
     private static KernelResult<FirmamentStepExportResult>? TryExportV2PerforationBody(FirmamentV2Document document)

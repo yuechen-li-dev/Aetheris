@@ -30,24 +30,25 @@ dotnet test Aetheris.slnx -c Release --no-build -m:1 -- RunConfiguration.MaxCpuC
 
 ### Test lanes
 
-The command above is the **full** lane and is what has to be green before you commit. It runs
-every test, including the NIST and OCCT corpus, so it is the lane that actually protects the
-interchange behaviour.
+The command above is the **full** lane: every test, including the NIST and OCCT corpus. It is the
+release gate. CI runs it on every push to master and on every pull request; run it locally before a
+release, after a large cross-cutting change, or to reproduce a CI failure.
 
-For the edit-run-edit inner loop, `scripts/test-lane.py` runs less:
+Before each commit, run what the change can reach with `scripts/test-lane.py`:
 
 ```powershell
-python3 scripts/test-lane.py affected --dry-run   # what the change reaches, and why
-python3 scripts/test-lane.py affected             # run it, without Slow tests
-python3 scripts/test-lane.py fast                 # every project, without Slow tests
+python3 scripts/test-lane.py affected --dry-run      # what the change reaches, and why
+python3 scripts/test-lane.py affected                # run it, without Slow tests
+python3 scripts/test-lane.py affected --include-slow # with its corpus and end-to-end tests
 python3 scripts/test-lane.py fast --project Aetheris.Kernel.Firmament.Tests --suite Drawing
 ```
 
 `affected` takes the working tree plus the commits since the merge base with `origin/master`. It
 selects each changed file's project and every test project that references it. In
 `Aetheris.Kernel.Firmament.Tests` it narrows further by suite when the change is under a Firmament
-folder mapped in `scripts/test-suites.json`. Use these lanes while iterating; never use them as the
-gate.
+folder mapped in `scripts/test-suites.json`. Add `--include-slow` when the change can move geometry or
+interchange (tessellation, B-rep construction, STEP, PMI, body-building routes): the slow tests are the
+ones that catch those regressions. If CI's full lane goes red after a push, fix that first.
 
 Two traits keep tests out of the inner loop:
 

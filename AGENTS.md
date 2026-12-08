@@ -57,26 +57,35 @@ Do not report .NET tests as “not run due to missing dotnet” unless installat
 Three lanes, all through `scripts/test-lane.py` (it builds `Aetheris.slnx -c Release` first unless `--no-build`):
 
 ```
-python3 scripts/test-lane.py affected     # inner loop: what the change can reach, without Slow tests
-python3 scripts/test-lane.py fast         # every project, without Slow tests
-python3 scripts/test-lane.py full         # the gate: dotnet test Aetheris.slnx -c Release --no-build
+python3 scripts/test-lane.py affected                  # the commit check: what the change can reach
+python3 scripts/test-lane.py affected --include-slow   # the same, with its corpus and end-to-end tests
+python3 scripts/test-lane.py full                      # release gate: dotnet test Aetheris.slnx -c Release --no-build
 ```
 
-- **Iterate on `affected`.** The change is the working tree plus commits since the merge base with
+- **Commit on `affected`.** The change is the working tree plus commits since the merge base with
   `origin/master` (`--base` overrides). A changed file selects its project and every test project that
   references it. Inside `Aetheris.Kernel.Firmament.Tests` it also selects suites: a change under a
   Firmament folder mapped in `scripts/test-suites.json` runs only those suites, any other Firmament change
-  runs all of them. `--dry-run` prints the selection and why.
-- **Gate on `full`.** Run it before every commit. Never report a change as verified on `affected` or
-  `fast` alone: they omit `Slow` and `SlowCorpus` tests, which are the corpus and end-to-end checks that
-  catch interchange and integration regressions. CI runs the full lane on every push and pull request;
-  release qualification runs the serial one.
+  runs all of them. `--dry-run` prints the selection and why. Run it before every commit.
+- **Add `--include-slow`** when the change can move geometry or interchange: tessellation, B-rep
+  construction, STEP import or export, PMI, or a route that builds bodies. The `Slow` and `SlowCorpus`
+  tests are the NIST/OCCT corpus and end-to-end checks; they catch what unit tests don't (gaps between
+  faces, reimport, topology counts). A change to wording, diagnostics text, docs or an isolated feature
+  can skip them.
+- **`full` is the release gate**, not a per-commit step. CI runs it on every push to master and on every
+  pull request, so a regression `affected` misses still shows up within the hour; when CI goes red, fixing
+  it comes before new work. Run `full` locally before a release, after a large cross-cutting change
+  (a route removal, a namespace move, a re-baseline), or when CI's failure needs reproducing.
+  Release qualification runs the serial lane.
+- **Say what ran.** A report names the lane (`affected`, `affected --include-slow`, `full`), never just
+  "tests pass".
 - **`Slow`** (`[Trait("Category", "Slow")]`) marks a test that takes over about 5 s; `SlowCorpus` marks a
   corpus-driven one. Tag a new test that crosses 5 s; do not split or weaken a test just to dodge the tag.
 - **Suites.** Every test class in `Aetheris.Kernel.Firmament.Tests` carries one
   `[Trait("Suite", "...")]` from `scripts/test-suites.json` (`TestSuiteAssignmentTests` enforces it).
   Run one directly with
-  `python3 scripts/test-lane.py fast --project Aetheris.Kernel.Firmament.Tests --suite Drawing`.
+  `python3 scripts/test-lane.py fast --project Aetheris.Kernel.Firmament.Tests --suite Drawing`
+  (`fast` runs every project without `Slow`; add `--project`/`--suite` to aim it).
   When a new Firmament source folder has tests of its own, map it in `firmamentSourceSuites`.
 
 The serial lane is an optional determinism check, not a daily gate. Run it when a change touches

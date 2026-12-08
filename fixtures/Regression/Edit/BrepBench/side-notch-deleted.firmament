@@ -1,0 +1,14 @@
+Model SideNotchDeleted {
+  units: mm
+  Concept Struct Layout on XY {
+    Rect2 Blank { center: [10mm, 5mm]; size: [20mm, 10mm] }
+    Circle2 NotchTool { center: [10mm, 0mm]; radius: 3mm }
+  }
+  Profile Stock using Layout { Loop Outer { Blank |> TraceLoop } }
+  Profile NotchCut using Layout { Loop Outer { NotchTool |> TraceLoop } }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 10mm }
+    Remove SideNotch { profile: NotchCut; from: 0mm; to: 10mm }
+  }
+  Remove<Cut> RestoreBlank { target: Body.SideNotch }
+}

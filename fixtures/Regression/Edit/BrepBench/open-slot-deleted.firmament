@@ -1,0 +1,15 @@
+Model OpenSlotDeleted {
+  units: mm
+  Concept Struct Layout on XY {
+    Rect2 Blank { center: [10mm, 5mm]; size: [20mm, 10mm] }
+    // The near cap is outside the stock. The far cap is centered at y = 5 mm.
+    Slot2 SlotTool { center: [10mm, 2mm]; length: 10mm; width: 4mm; rotation: 90deg }
+  }
+  Profile Stock using Layout { Loop Outer { Blank |> TraceLoop } }
+  Profile SlotCut using Layout { Loop Outer { SlotTool |> TraceLoop } }
+  Compose Body {
+    Base Blank { profile: Stock; from: 0mm; to: 10mm }
+    Remove SideSlot { profile: SlotCut; from: 0mm; to: 10mm }
+  }
+  Remove<Cut> RestoreBlank { target: Body.SideSlot }
+}

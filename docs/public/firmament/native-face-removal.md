@@ -26,6 +26,8 @@ Model HoleDeleted {
   Use `target: [Body.LeftFlat, Body.RightFlat]` to suppress several cuts on
   the same body together.
   [Two-flat fixture](../../../fixtures/Regression/Edit/BrepBench/shaft-two-flats-deleted.firmament)
+  A Concept Struct can supply the cut profile. Suppress the named operation
+  that consumes it. [L-block step fixture](../../../fixtures/Regression/Edit/BrepBench/l-block-step-deleted.firmament)
 - `Remove<Groove>` targets a named `Groove<Rectangular>` or
   `Groove<Semicircular>` on a Cylinder.
   [Shaft groove fixture](../../../fixtures/Regression/Edit/BrepBench/shaft-round-groove-deleted.firmament)

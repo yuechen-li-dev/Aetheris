@@ -44,6 +44,9 @@ Model HoleDeleted {
 - [`Remove<Round>`](../../../fixtures/Regression/Edit/BrepBench/block-edge-round-deleted.firmament)
   targets a named `EdgeFinish<Fillet>` or a named `Round(radius) as Name` stage
   in a revolve's profile. The original corner is retained.
+  An axial junction fillet can span two angular seams. Suppressing its name
+  restores the sharp rim split at both seams.
+  [Turned junction fixture](../../../fixtures/Regression/Edit/BrepBench/double-frustum-turned-rounds-deleted.firmament)
 - [`Remove<Chamfer>`](../../../fixtures/Regression/Edit/BrepBench/block-bevel-deleted.firmament)
   targets a named `EdgeFinish<Chamfer>`.
 - In axial Compose, `Remove<Chamfer>` can target the conical trace between

@@ -156,6 +156,7 @@ public static partial class FirmamentV2Parser
         var screws = new Dictionary<string, BoundaryScrewTube>(StringComparer.Ordinal);
         var cones = new Dictionary<string, BoundaryCone>(StringComparer.Ordinal);
         var frustums = new Dictionary<string, BoundaryFrustum>(StringComparer.Ordinal);
+        var seamAngles = new Dictionary<string, double>(StringComparer.Ordinal);
         var tori = new Dictionary<string, BoundaryTorus>(StringComparer.Ordinal);
         var paraboloids = new Dictionary<string, BoundaryParaboloid>(StringComparer.Ordinal);
         var axialGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, bool IsCone, FirmamentV2SourceSpan Span)>();
@@ -190,6 +191,15 @@ public static partial class FirmamentV2Parser
                 var key = layoutName.Text + "." + guide.Name!.Text;
                 var fields = new FirmamentSyntaxFields(guide, diagnostics, "mm",
                     compileTime is null ? null : expression => compileTime.NominalExpression(expression, localGuideNames));
+                if (guide.Type.Name.Text is "Sphere" or "Cylinder" or "Cone" or "Frustum"
+                    && fields.Take("Seam") is { } seam)
+                {
+                    if (FirmamentSyntaxValues.TryMeasure(seam, "rad", out var angle) && double.IsFinite(angle))
+                        seamAngles.Add(key, angle);
+                    else if (FirmamentSyntaxValues.TryMeasure(seam, "deg", out var degrees) && double.IsFinite(degrees))
+                        seamAngles.Add(key, degrees * (double.Pi / 180d));
+                    else Error("seam-angle-invalid", "Give the Concept seam a finite angle.", seam.Span);
+                }
                 switch (guide.Type.Name.Text)
                 {
                     case "Sphere":
@@ -353,6 +363,11 @@ public static partial class FirmamentV2Parser
         var axialTrace = composeFields.Reference("Axis");
         composeFields.Complete(members.ToHashSet<StatementSyntax>());
         if (!Named(compose, new(StringComparer.Ordinal))) return Failure();
+        if (seamAngles.Count != 0 && axialTrace is null)
+        {
+            Error("seam-route-unsupported", "Use an ordered axial Face trace to preserve Concept seam angles.", compose.Span);
+            return Failure();
+        }
         if (roundBoxBore || members.Any(member => member.Type.Name.Text == "RoundBox"))
         {
             if (members is not [
@@ -504,14 +519,15 @@ public static partial class FirmamentV2Parser
         }
         if (axialTrace is not null)
         {
-            if (selection is not null || unsafeMode is not null || chamfer is not null || round is not null || rims.Count != 0
+            if (selection is not null || unsafeMode is not null || chamfer is not null || rims.Count != 0
                 || !axes.TryGetValue(axialTrace, out var frame))
             {
                 Error("axial-trace-invalid", "Select a named Concept Axis and ordered Face traces for an axial boundary.", compose.Span);
                 return Failure();
             }
-            var traced = BindAxialTrace(compose.Name!.Text, frame, members, cylinders, cones, frustums, spheres, planes, diagnostics);
-            return diagnostics.Any(IsFatalDiagnosticCode) ? Failure() : Finish(traced, compose.Span, compose.Span);
+            var traced = BindAxialTrace(compose.Name!.Text, frame, members, cylinders, cones, frustums, spheres, planes,
+                seamAngles, round, diagnostics);
+            return diagnostics.Any(IsFatalDiagnosticCode) ? Failure() : Finish(traced, requestedFinishSpan ?? compose.Span, compose.Span);
         }
         if (unsafeMode is not null && (unsafeMode != "Pinched" || selection is null))
         {

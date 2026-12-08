@@ -74,7 +74,10 @@ internal static partial class BoundaryComposePlanner
                     return AxialTraceFailure($"Traces '{spans[i].Name}' and '{spans[j].Name}' cross or overlap.");
             }
         }
-        return AxialPlan(name, frame.Origin, frame.Axis, spans);
+        var result = AxialPlan(name, frame.Origin, frame.Axis, spans);
+        if (result.IsSuccess && spans.Any(span => span.SeamAngle.HasValue || span.FinishEndSeam.HasValue))
+            return TraceAxialSeams(result.Value, result.Value.Meridian!);
+        return result;
 
         static bool Near((double X, double Y) a, (double X, double Y) b) =>
             double.Hypot(a.X - b.X, a.Y - b.Y) <= LinearTolerance;

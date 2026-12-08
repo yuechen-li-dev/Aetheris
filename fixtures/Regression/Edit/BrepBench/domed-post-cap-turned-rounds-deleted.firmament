@@ -1,0 +1,19 @@
+Model DomedPostCapTurnedRoundsDeleted {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Plane Foot { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Cylinder Post { axis: Z; from: 0mm; to: 6mm; radius: 4mm }
+    Sphere Ball { center: [0mm, 0mm, 3mm]; radius: 5mm; seam: 1.5rad }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.Foot; from: 0mm; to: 4mm }
+    Face Wall { trace: Layout.Post; from: 0mm; to: 6mm }
+    Face Dome { trace: Layout.Ball; from: 6mm; to: 8mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Rim { where: Wall meets Dome; radius: 1mm }
+  }
+  Remove<Round> RestoreRim { target: Body.Rim }
+}

@@ -10,7 +10,8 @@ internal readonly record struct CoaxialPoint(double Radius, double Station)
     internal (double X, double Y) Coordinates => (Radius, Station);
 }
 
-internal sealed record BoundaryMeridianSpan(string? Name, string Support, PlanarSpan Geometry);
+internal sealed record BoundaryMeridianSpan(string? Name, string Support, PlanarSpan Geometry,
+    double? SeamAngle = null, double? FinishEndSeam = null);
 internal sealed record BoundaryMeridianPlan(RevolutionFrame Frame, IReadOnlyList<BoundaryMeridianSpan> Spans);
 internal readonly record struct BoundaryFrustum(Point3D Origin, Direction3D Axis, double BottomRadius, double TopRadius, double From, double To);
 

@@ -1,6 +1,7 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Firmament.Tests.Integration;
 
@@ -104,6 +105,66 @@ public sealed class NativeRemovalTests
         var crossing = geometry!.Hyperbola3!.Value.Evaluate(0d);
         Assert.Equal(-4d, crossing.Y, 9);
         Assert.Equal(40d / 3d, crossing.Z, 9);
+    }
+
+    [Theory]
+    [InlineData("domed-post-cap-turned-rounds-deleted", 1.5, 4, 6)]
+    [InlineData("double-frustum-turned-rounds-deleted", 2.0, 5, 4)]
+    [InlineData("turned-post-cone-turned-rounds-deleted", 1.0, 5, 6)]
+    public void TurnedJunctionKeepsBothClockedSeamsInStep(string fixture, double angle, double radius, double station)
+    {
+        var source = Read(fixture);
+        var starting = FirmamentBuildAndExport.CompileSource(source[..source.IndexOf("  Remove<", StringComparison.Ordinal)] + "}");
+        Assert.True(starting.IsSuccess, string.Join("\n", starting.Diagnostics));
+        var rounded = Step242Importer.ImportBody(starting.Value.StepText);
+        Assert.True(rounded.IsSuccess, string.Join("\n", rounded.Diagnostics));
+        var torusFaces = rounded.Value.Topology.Faces.Where(face => rounded.Value.GetFaceSurface(face.Id).Torus is not null).ToArray();
+        Assert.Equal(2, torusFaces.Length);
+        Assert.All(torusFaces, face => Assert.Equal(1d, rounded.Value.GetFaceSurface(face.Id).Torus!.Value.MinorRadius, 9));
+        var sharedRails = Edges(rounded.Value, torusFaces[0]).Intersect(Edges(rounded.Value, torusFaces[1])).ToArray();
+        Assert.Equal(2, sharedRails.Length);
+        CheckPhases(rounded.Value, sharedRails.Select(edge => rounded.Value.Topology.GetEdge(edge).StartVertexId), angle);
+        foreach (var torus in torusFaces)
+            Assert.Equal(4, Edges(rounded.Value, torus).Count());
+
+        var edited = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(edited.IsSuccess, string.Join("\n", edited.Diagnostics));
+        Assert.Equal("BeforeMaterialization", edited.Value.NativeRemoval?.Phase);
+        var restored = Step242Importer.ImportBody(edited.Value.StepText);
+        Assert.True(restored.IsSuccess, string.Join("\n", restored.Diagnostics));
+        var body = restored.Value;
+        Assert.DoesNotContain(body.Topology.Faces, face => body.GetFaceSurface(face.Id).Torus is not null);
+        var sides = body.Topology.Faces.Where(face => body.GetFaceSurface(face.Id).Plane is null).ToArray();
+        Assert.Equal(2, sides.Length);
+        var rim = Edges(body, sides[0]).Intersect(Edges(body, sides[1])).Select(body.Topology.GetEdge).ToArray();
+        Assert.Equal(2, rim.Length);
+        Assert.All(rim, edge =>
+        {
+            Assert.True(body.TryGetEdgeCurveGeometry(edge.Id, out var curve));
+            Assert.Equal(radius, curve!.Circle3!.Value.Radius, 9);
+            Assert.Equal(station, curve.Circle3.Value.Center.Z, 9);
+        });
+        CheckPhases(body, rim.SelectMany(edge => new[] { edge.StartVertexId, edge.EndVertexId }).Distinct(), angle);
+
+        var references = sides.Select(face => body.GetFaceSurface(face.Id)).Select(surface =>
+            surface.Cone?.ReferenceAxis ?? surface.Cylinder?.XAxis ?? surface.Sphere!.Value.XAxis).ToArray();
+        Assert.Contains(references, direction => double.Abs(direction.X - double.Cos(angle)) < 1e-9
+            && double.Abs(direction.Y - double.Sin(angle)) < 1e-9);
+
+        static IEnumerable<EdgeId> Edges(BrepBody body, Face face) =>
+            face.LoopIds.SelectMany(body.GetCoedgeIds).Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct();
+
+        static void CheckPhases(BrepBody body, IEnumerable<VertexId> vertices, double angle)
+        {
+            var phases = vertices.Select(id =>
+            {
+                Assert.True(body.TryGetVertexPoint(id, out var point));
+                return double.Atan2(point.Y, point.X);
+            }).Order().ToArray();
+            Assert.Equal(2, phases.Length);
+            Assert.Equal(0d, phases[0], 9);
+            Assert.Equal(angle, phases[1], 9);
+        }
     }
 
     [Fact]

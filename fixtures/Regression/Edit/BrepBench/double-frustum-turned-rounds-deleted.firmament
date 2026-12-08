@@ -1,0 +1,21 @@
+Model DoubleFrustumTurnedRoundsDeleted {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Plane Foot { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Frustum Lower { axis: Z; from: 0mm; to: 4mm; bottomRadius: 3mm; topRadius: 5mm }
+    Frustum Upper { axis: Z; from: 4mm; to: 8mm; bottomRadius: 5mm; topRadius: 2mm; seam: 2rad }
+    Plane Lid { origin: [0mm, 0mm, 8mm]; normal: [0, 0, 1] }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.Foot; from: 0mm; to: 3mm }
+    Face LowerWall { trace: Layout.Lower; from: 0mm; to: 4mm }
+    Face UpperWall { trace: Layout.Upper; from: 4mm; to: 8mm }
+    Face Cap { trace: Layout.Lid; from: 2mm; to: 0mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Ridge { where: LowerWall meets UpperWall; radius: 1mm }
+  }
+  Remove<Round> RestoreRidge { target: Body.Ridge }
+}

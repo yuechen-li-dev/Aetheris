@@ -248,7 +248,7 @@ internal static class BoundaryComposeMaterializer
                 ["BoundaryCompose", "RoundedStock", "ToroidalBore"]);
             return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((roundedBody, correspondence));
         }
-        if (plan.Meridian is { } meridian)
+        if (plan.Faces.Count == 0 && plan.Meridian is { } meridian)
         {
             var revolved = BrepRevolvedShell.Build(meridian.Spans.Select(span => span.Geometry).ToArray(),
                 meridian.Frame, allowBoundedRimLimits: true);

@@ -424,6 +424,15 @@ Both forms materialize one axial shell. Stack operands with overlapping station
 intervals or gaps reject. The ordered child-span form shown in the fastener
 example requires matching radii and supports its own terminal cylinder finish.
 
+In an ordered axial `Compose`, a Concept `Cylinder`, `Cone`, `Frustum` or
+`Sphere` can set `seam: 1.5rad` (degrees are accepted too). The default is
+zero. The angle turns the support's parameter origin about the Compose axis.
+At a shared ring, distinct origins split the ring into arcs. A junction
+`EdgeFinish<Fillet>` with `where: Wall meets Dome` blends two adjacent named
+traces and splits its round at those same angles. `Remove<Round>` restores
+the sharp ring with the original arc splits.
+[Turned dome fixture](../../../../fixtures/Regression/Edit/BrepBench/domed-post-cap-turned-rounds-deleted.firmament)
+
 To mill a side flat on a Concept frustum, select a half-space with
 `Compose Body { region: Above(Layout.Taper, Layout.Stop) as Flat }`.
 `Below` keeps the opposite side. The plane must be parallel to the frustum

@@ -1,0 +1,21 @@
+Model TurnedPostConeTurnedRoundsDeleted {
+  units: mm
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Plane Foot { origin: [0mm, 0mm, 0mm]; normal: [0, 0, 1] }
+    Cylinder Post { axis: Z; from: 0mm; to: 6mm; radius: 5mm }
+    Frustum Taper { axis: Z; from: 6mm; to: 10mm; bottomRadius: 5mm; topRadius: 2mm; seam: 1rad }
+    Plane Lid { origin: [0mm, 0mm, 10mm]; normal: [0, 0, 1] }
+  }
+  Compose Body {
+    axis: Layout.Z
+    Face Base { trace: Layout.Foot; from: 0mm; to: 5mm }
+    Face Wall { trace: Layout.Post; from: 0mm; to: 6mm }
+    Face Crown { trace: Layout.Taper; from: 6mm; to: 10mm }
+    Face Cap { trace: Layout.Lid; from: 2mm; to: 0mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Shoulder { where: Wall meets Crown; radius: 1mm }
+  }
+  Remove<Round> RestoreShoulder { target: Body.Shoulder }
+}

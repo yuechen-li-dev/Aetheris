@@ -26,7 +26,8 @@ internal static partial class BoundaryComposePlanner
             && (OnAxis(LineArcInset.StartPoint(ball).X) || OnAxis(LineArcInset.EndPoint(ball).X)))
         {
             var frame = meridian.Frame;
-            var sphere = new SphereSurface(frame.Origin + frame.Axis.ToVector() * ball.Center.Y, frame.Axis, ball.Radius, frame.Radial);
+            var sphere = plan.Faces.FirstOrDefault(face => face.Name == wall.Name)?.Support.Sphere
+                ?? new SphereSurface(frame.Origin + frame.Axis.ToVector() * ball.Center.Y, frame.Axis, ball.Radius, frame.Radial);
             return KernelResult<BoundaryComposePlan>.Success(new(plan.Name,
                 [new(wall.Name!, wall.Support, SurfaceGeometry.FromSphere(sphere), [])]));
         }

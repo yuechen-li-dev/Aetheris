@@ -51,7 +51,6 @@ public static class BrepRevolvedShell
         var radial = frame.Radial.ToVector();
         // Adding +0 clears negative zeros, so points match those built from literal coordinates.
         Point3D At(double r, double z) { var p = frame.Origin + axis * z + radial * r; return new Point3D(p.X + 0d, p.Y + 0d, p.Z + 0d); }
-        Direction3D Along(double sign) { var v = axis * sign; return Direction3D.Create(new Vector3D(v.X + 0d, v.Y + 0d, v.Z + 0d)); }
         bool OnAxis((double X, double Y) p) => double.Abs(p.X) <= 1e-7;
 
         var builder = new TopologyBuilder();
@@ -80,64 +79,9 @@ public static class BrepRevolvedShell
             var p = points[i];
             var q = points[(i + 1) % loop.Count];
             if (OnAxis(p) && OnAxis(q) && loop[i] is PlanarLine) continue;
-            // Outward in the meridian is right of travel for a counter-clockwise loop.
-            var (dr, dz) = MidTangent(loop[i]);
-            var (nr, nz) = (dz, -dr);
-            SurfaceGeometry surface;
-            bool sameSense;
-            switch (loop[i])
-            {
-                case PlanarLine when double.Abs(q.Y - p.Y) <= Tol:
-                    surface = SurfaceGeometry.FromPlane(new PlaneSurface(At(0, p.Y), Along(double.Sign(nz)), frame.Radial));
-                    sameSense = true;
-                    break;
-                case PlanarLine when !allowBoundedRimLimits && (OnAxis(p) || OnAxis(q)):
-                    return Failure("revolve-shell-apex-unsupported", $"Meridian span {i} meets the axis at a point; only a flat (radial) span may meet the axis.");
-                case PlanarLine when double.Abs(q.X - p.X) <= Tol:
-                    surface = SurfaceGeometry.FromCylinder(new CylinderSurface(At(0, p.Y), frame.Axis, p.X, frame.Radial));
-                    sameSense = nr > 0d;
-                    break;
-                case PlanarLine:
-                {
-                    var k = (q.X - p.X) / (q.Y - p.Y);
-                    var coneAxis = Along(double.Sign(k));
-                    // A shallow frustum's apex can be very far from the part.
-                    // Anchor its STEP placement at the small rim to keep its
-                    // radius independent of rounding in the exported angle.
-                    var rim = p.X <= q.X ? p : q;
-                    var cone = new ConeSurface(At(0, rim.Y), coneAxis, rim.X, double.Atan(double.Abs(k)), frame.Radial);
-                    surface = SurfaceGeometry.FromCone(cone);
-                    sameSense = cone.Normal(0d).ToVector().Dot(radial * nr + axis * nz) > 0d;
-                    break;
-                }
-                case PlanarArc when !allowBoundedRimLimits && (OnAxis(p) || OnAxis(q)):
-                    return Failure("revolve-shell-pole-unsupported", $"Meridian arc {i} meets the axis; only a flat (radial) span may meet the axis.");
-                case PlanarArc arc when !allowBoundedRimLimits && double.Abs(arc.Center.X) > 1e-7 && arc.Center.X <= arc.Radius + Tol:
-                    return Failure("revolve-shell-spindle-unsupported", $"Meridian arc {i} is centred closer to the axis than its radius.");
-                case PlanarArc arc:
-                {
-                    // Check the swept span, including any interior radial minimum. A trimmed horn or
-                    // spindle torus is regular when this entire arc stays on its positive-radius branch.
-                    var endAngle = arc.StartAngle + arc.Sweep;
-                    var low = double.Min(arc.StartAngle, endAngle);
-                    var high = double.Max(arc.StartAngle, endAngle);
-                    var firstMinimum = double.Pi + double.Ceiling((low - double.Pi) / double.Tau) * double.Tau;
-                    var minimumRadius = firstMinimum <= high ? arc.Center.X - arc.Radius : double.Min(p.X, q.X);
-                    var spherical = double.Abs(arc.Center.X) <= (allowBoundedRimLimits ? Tol : 1e-7);
-                    if (minimumRadius < -Tol || (!spherical && minimumRadius <= 1e-7))
-                        return Failure("revolve-shell-spindle-unsupported", $"Meridian arc {i} crosses the axis or has a singular toroidal trim.");
-                    var mid = arc.StartAngle + arc.Sweep / 2d;
-                    var (mr, mz) = (double.Cos(mid), double.Sin(mid));
-                    // A sphere's or torus' own normal points away from the arc's centre.
-                    sameSense = mr * nr + mz * nz > 0d;
-                    surface = spherical
-                        ? SurfaceGeometry.FromSphere(new SphereSurface(At(0, arc.Center.Y), frame.Axis, arc.Radius, frame.Radial))
-                        : SurfaceGeometry.FromTorus(new TorusSurface(At(0, arc.Center.Y), frame.Axis, arc.Center.X, arc.Radius, frame.Radial));
-                    break;
-                }
-                default:
-                    return Failure("revolve-shell-meridian-invalid", $"Meridian span {i} is not a line or arc.");
-            }
+            var resolved = ResolveSpanSurface(loop[i], p, q, frame, allowBoundedRimLimits, i);
+            if (!resolved.IsSuccess) return KernelResult<BrepRevolvedShellResult>.Failure(resolved.Diagnostics);
+            var (surface, sameSense) = resolved.Value;
             // The circle at the span's start bounds the face counter-clockwise about its outward normal, the circle at
             // its end clockwise. Loops follow the face's outward normal, whatever the surface's own normal, so each
             // circle is walked once each way by the two faces it joins.
@@ -197,6 +141,87 @@ public static class BrepRevolvedShell
         if (!preflight.IsValid)
             return Failure("revolve-shell-preflight", string.Join("; ", preflight.Diagnostics.Where(d => d.Severity == BrepExportPreflightSeverity.Error).Take(6).Select(d => d.Code + ": " + d.Message)));
         return KernelResult<BrepRevolvedShellResult>.Success(new(body, spanFaces));
+    }
+
+    internal static KernelResult<(SurfaceGeometry Surface, bool SameSense)> ResolveSpanSurface(
+        PlanarSpan span, (double X, double Y) p, (double X, double Y) q,
+        RevolutionFrame frame, bool allowBoundedRimLimits, int index)
+    {
+        var axis = frame.Axis.ToVector();
+        var radial = frame.Radial.ToVector();
+        Point3D At(double r, double z)
+        {
+            var point = frame.Origin + axis * z + radial * r;
+            return new(point.X + 0d, point.Y + 0d, point.Z + 0d);
+        }
+        Direction3D Along(double sign)
+        {
+            var vector = axis * sign;
+            return Direction3D.Create(new Vector3D(vector.X + 0d, vector.Y + 0d, vector.Z + 0d));
+        }
+        static bool OnAxis((double X, double Y) point) => double.Abs(point.X) <= 1e-7;
+        // Outward in the meridian is right of travel for a counter-clockwise loop.
+        var (dr, dz) = MidTangent(span);
+        var (nr, nz) = (dz, -dr);
+        SurfaceGeometry surface;
+        bool sameSense;
+        switch (span)
+        {
+            case PlanarLine when double.Abs(q.Y - p.Y) <= Tol:
+                surface = SurfaceGeometry.FromPlane(new PlaneSurface(At(0, p.Y), Along(double.Sign(nz)), frame.Radial));
+                sameSense = true;
+                break;
+            case PlanarLine when !allowBoundedRimLimits && (OnAxis(p) || OnAxis(q)):
+                return Reject("revolve-shell-apex-unsupported", $"Meridian span {index} meets the axis at a point; only a flat (radial) span may meet the axis.");
+            case PlanarLine when double.Abs(q.X - p.X) <= Tol:
+                surface = SurfaceGeometry.FromCylinder(new CylinderSurface(At(0, p.Y), frame.Axis, p.X, frame.Radial));
+                sameSense = nr > 0d;
+                break;
+            case PlanarLine:
+            {
+                var k = (q.X - p.X) / (q.Y - p.Y);
+                var coneAxis = Along(double.Sign(k));
+                // A shallow frustum's apex can be very far from the part.
+                // Anchor its STEP placement at the small rim to keep its
+                // radius independent of rounding in the exported angle.
+                var rim = p.X <= q.X ? p : q;
+                var cone = new ConeSurface(At(0, rim.Y), coneAxis, rim.X, double.Atan(double.Abs(k)), frame.Radial);
+                surface = SurfaceGeometry.FromCone(cone);
+                sameSense = cone.Normal(0d).ToVector().Dot(radial * nr + axis * nz) > 0d;
+                break;
+            }
+            case PlanarArc when !allowBoundedRimLimits && (OnAxis(p) || OnAxis(q)):
+                return Reject("revolve-shell-pole-unsupported", $"Meridian arc {index} meets the axis; only a flat (radial) span may meet the axis.");
+            case PlanarArc arc when !allowBoundedRimLimits && double.Abs(arc.Center.X) > 1e-7 && arc.Center.X <= arc.Radius + Tol:
+                return Reject("revolve-shell-spindle-unsupported", $"Meridian arc {index} is centred closer to the axis than its radius.");
+            case PlanarArc arc:
+            {
+                // Check the swept span, including any interior radial minimum. A trimmed horn or
+                // spindle torus is regular when this entire arc stays on its positive-radius branch.
+                var endAngle = arc.StartAngle + arc.Sweep;
+                var low = double.Min(arc.StartAngle, endAngle);
+                var high = double.Max(arc.StartAngle, endAngle);
+                var firstMinimum = double.Pi + double.Ceiling((low - double.Pi) / double.Tau) * double.Tau;
+                var minimumRadius = firstMinimum <= high ? arc.Center.X - arc.Radius : double.Min(p.X, q.X);
+                var spherical = double.Abs(arc.Center.X) <= (allowBoundedRimLimits ? Tol : 1e-7);
+                if (minimumRadius < -Tol || (!spherical && minimumRadius <= 1e-7))
+                    return Reject("revolve-shell-spindle-unsupported", $"Meridian arc {index} crosses the axis or has a singular toroidal trim.");
+                var mid = arc.StartAngle + arc.Sweep / 2d;
+                var (mr, mz) = (double.Cos(mid), double.Sin(mid));
+                // A sphere's or torus' own normal points away from the arc's centre.
+                sameSense = mr * nr + mz * nz > 0d;
+                surface = spherical
+                    ? SurfaceGeometry.FromSphere(new SphereSurface(At(0, arc.Center.Y), frame.Axis, arc.Radius, frame.Radial))
+                    : SurfaceGeometry.FromTorus(new TorusSurface(At(0, arc.Center.Y), frame.Axis, arc.Center.X, arc.Radius, frame.Radial));
+                break;
+            }
+            default:
+                return Reject("revolve-shell-meridian-invalid", $"Meridian span {index} is not a line or arc.");
+        }
+        return KernelResult<(SurfaceGeometry, bool)>.Success((surface, sameSense));
+
+        static KernelResult<(SurfaceGeometry, bool)> Reject(string code, string message) =>
+            KernelResult<(SurfaceGeometry, bool)>.Failure(Failure(code, message).Diagnostics);
     }
 
     private static (double R, double Z) MidTangent(PlanarSpan span)

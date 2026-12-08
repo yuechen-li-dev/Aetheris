@@ -312,7 +312,7 @@ internal static class AirTraceReportBuilder
             {
                 var hasPmiEvidence = fixture.CaseName switch
                 {
-                    "pmi-v2-hole-diameter-callout-emits-in-step" => stepText.Contains("SHAPE_DIMENSION_REPRESENTATION('diameter:base.mount'", StringComparison.Ordinal),
+                    "pmi-v2-hole-diameter-callout-emits-in-step" => stepText.Contains("SHAPE_DIMENSION_REPRESENTATION('diameter:hole:base.mount'", StringComparison.Ordinal),
                     "pmi-v2-datum-plane-emits-in-step" => stepText.Contains("PROPERTY_DEFINITION('datum:A:base'", StringComparison.Ordinal),
                     _ => false
                 };

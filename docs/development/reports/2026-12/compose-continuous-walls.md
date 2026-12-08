@@ -205,3 +205,16 @@ A trace of `BuildComposition` over all 1838 fixtures fires for none.
   lowering (Templates, compatibility) has no plane to drill from and keeps its route. The hole report names
   `from(<plane>)`. The profile-extrusion route that builds such a Compose now also receipts its Base.
 
+## The last four (before 2.16)
+
+A trace of the box-hole routes (`SemanticHoleBody`, `AirHoleSimpleShaft`, `AirHoleComposite`, `ThroughHoleRecipe`,
+`HoleRecovery`, `CirBrep`) over all 1838 fixtures found four documents. All now lower:
+
+- a compatibility variant solid (`solid wider: base with { … }`): the Box is the one the Modify cuts;
+- `side-drill`: a blind shaft from a square Construction Plane (`End: ShaftDepth(d); Termination: DrillPoint`),
+  same axis and depth as before;
+- `angled-drill`: an oblique plane drill, refused before and now refused by Compose with its reason
+  (`compose-inclined-blind-drill: The tool must enter one exposed planar face square to its mouth`);
+- compatibility PMI made only of `diameter` and `datum` records carries over as `HoleDiameter` and `Datum`. Its STEP
+  record is `diameter:hole:base.mount`, as for every Compose hole (was `diameter:base.mount`).
+

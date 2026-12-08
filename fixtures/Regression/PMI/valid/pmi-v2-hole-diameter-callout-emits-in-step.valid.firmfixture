@@ -17,7 +17,7 @@
 // roundtrip-required: true
 // semantic-pmi-required: true
 // graphical-pmi-required: false
-// notes: STEP-V2-X7 semantic-only hole diameter PMI; real build/export uses AirHoleFeature, BrepBody, Step242Exporter semantic PMI, and no graphical PMI.
+// notes: STEP-V2-X7 semantic-only hole diameter PMI, no graphical PMI. The Box builds as a Compose, whose hole PMI record is diameter:hole:base.mount.
 model PmiV2HoleDiameterCalloutEmitsInStep {
   units mm
   solid base: Box { size: [10, 8, 6] }

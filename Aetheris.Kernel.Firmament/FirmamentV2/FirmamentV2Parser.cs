@@ -1316,12 +1316,21 @@ public static partial class FirmamentV2Parser
         // members is materialized by the Concept IR, which reads its Box and Modify from the source. Rewriting those in
         // place would unbind them, so their Compose is a model of its own, built from the bound document; the authored
         // document stays what is validated and what answers for Concepts, Require and DFM.
-        // Compatibility PMI (`pmi { diameter …; datum … }`) names its targets in that spelling; it keeps its route.
-        if (compatibility && model.Body.Statements.Any(st => st is DeclarationSyntax { Type.Name.Text: "pmi" })) return null;
+        // Compatibility PMI carries over only as hole diameters (`diameter n { target: hole; value: d }`) and face datums
+        // (`datum A { target: face(+Z) }`); anything else in a `pmi` block keeps its route.
+        var compatibilityPmi = model.Body.Statements.OfType<DeclarationSyntax>().Where(st => st.Type.Name.Text == "pmi").ToArray();
+        if (compatibility && compatibilityPmi.Any(block => block.Body?.Statements.Any(r => r is not DeclarationSyntax { Type.Name.Text: "diameter" or "datum", Name: not null, Body: { } recordBody }
+                || recordBody.Statements.Any(f => f is not FieldSyntax { Name.Text: "target" or "value" })) != false)) return null;
         var standalone = compatibility || model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" or "expose" })
             || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Expose|Require)\b", RegexOptions.CultureInvariant);
+        var solids = declarations.Where(d => compatibility ? Kind(d) == "Box" : IsPrimitiveDeclaration(d)).ToArray();
+        // In the compatibility spelling a variant (`solid wider: base with { … }`) is a solid of its own; the one the
+        // Modify blocks cut is the part.
+        if (compatibility && solids.Length > 1
+            && declarations.Where(d => Kind(d) == "Modify").Select(d => d.Name?.Text).Distinct().ToArray() is [{ } cutName])
+            solids = solids.Where(d => d.Name?.Text == cutName).ToArray();
         if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Assembly")
-            || declarations.Where(d => compatibility ? Kind(d) == "Box" : IsPrimitiveDeclaration(d)).ToArray() is not [{ Name: not null } box] || Kind(box) != "Box") return null;
+            || solids is not [{ Name: not null } box] || Kind(box) != "Box") return null;
         var modify = declarations.Where(d => Kind(d) == "Modify").ToArray();
         // A Pattern at model level cuts the Box too (the binder files its holes under the Box's Modify); written out
         // in place it would cut the Compose a second time, so this Compose is a model of its own as well.
@@ -1334,14 +1343,31 @@ public static partial class FirmamentV2Parser
         // Only now the binder: the syntax says this is a Box with hole-only Modify blocks.
         FirmamentV2ParseResult parsed;
         try { parsed = Parse(source); } catch (Exception) { return null; }
-        if (!parsed.IsSuccess || parsed.Document is not { Solid.Box: { } boxRecord } document || boxRecord.Size.Count != 3 || box.Name.Text != document.Solid.Name) return null;
+        if (!parsed.IsSuccess || parsed.Document is not { } document
+            || document.Solids.SingleOrDefault(s => s.Name == box.Name.Text)?.Primitive is not FirmamentV2BoxRecord { Size.Count: 3 }) return null;
         // The bound Modify blocks must hold holes, and at most one top-boundary chamfer or fillet (a called Feature
         // may return a finish or a region).
         if ((document.ModifyBlocks ?? []).Any(b => b.TargetSolid != box.Name.Text || b.Regions.Count > 0 || b.Perforations is { Count: > 0 })) return null;
         if (BoundBoxHolesConstruction(document, box.Name.Text) is not { } construction) return null;
         // The authored Pmi block goes with it; the build's PMI parity check holds it to what the document admitted.
-        var pmi = string.Concat(model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Pmi" or "PMI" or "pmi")
+        var pmi = string.Concat(model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Pmi" or "PMI")
             .Select(d => source.Substring(d.Span.Start, d.Span.Length) + "\n"));
+        if (compatibility && compatibilityPmi.Length > 0)
+        {
+            var records = new StringBuilder();
+            foreach (var record in compatibilityPmi.SelectMany(b => b.Body!.Statements.OfType<DeclarationSyntax>()))
+            {
+                string? Field(string name) => record.Body!.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text == name)
+                    .Select(f => source.Substring(f.Value.Span.Start, f.Value.Span.Length).Trim()).SingleOrDefault();
+                var target = Field("target"); var value = Field("value");
+                if (target is null) return null;
+                records.Append(record.Type.Name.Text == "datum"
+                    ? $"Datum {record.Name!.Text} {{ Target: {target} }}\n"
+                    : value is null ? null : $"HoleDiameter {record.Name!.Text} {{ Target: {target}; Value: {value} }}\n");
+                if (record.Type.Name.Text == "diameter" && value is null) return null;
+            }
+            pmi += $"Pmi {{\n{records}}}\n";
+        }
         // A standalone model has no Construction Planes to drill from.
         if (standalone && construction.Contains("From: ", StringComparison.Ordinal)) return null;
         if (standalone) return $"Model {document.ModelName} {{\nunits: mm\n{construction}{pmi}}}\n";
@@ -1361,7 +1387,7 @@ public static partial class FirmamentV2Parser
     /// </summary>
     internal static string? BoundBoxHolesConstruction(FirmamentV2Document document, string boxName)
     {
-        if (document.Solid.Box is not { Size.Count: 3 } boxRecord) return null;
+        if (document.Solids.SingleOrDefault(s => s.Name == boxName)?.Primitive is not FirmamentV2BoxRecord { Size.Count: 3 } boxRecord) return null;
         var finishes = (document.ModifyBlocks ?? []).SelectMany(b => b.EdgeFinishes ?? []).ToArray();
         if (finishes.Length > 1 || finishes.Any(f => f.FaceAxis != "+Z" || f.Target != "Boundary" || f.Kind is not ("Chamfer" or "Fillet")
                 || f.SideDistance is not null || f.Corner is not null || f.ImportedTarget is not null || !Regex.IsMatch(f.Name, @"^[A-Za-z_]\w*$"))) return null;
@@ -1375,9 +1401,24 @@ public static partial class FirmamentV2Parser
             {
                 var planeName = planeId.StartsWith("construction:", StringComparison.Ordinal) ? planeId["construction:".Length..] : null;
                 var throughName = Regex.Replace(hole.Name, @"\[(\d+)\]$", PatternItemSeparator + "$1");
-                if (hole.Variant != FirmamentV2SemanticHoleVariant.Shaft || hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
+                // Through, or blind with the drill point it was bound with.
+                var planeEnd = hole.EndCondition switch
+                {
+                    { Kind: FirmamentV2SemanticHoleEndKind.ThroughAll } => "ThroughAll",
+                    { Kind: FirmamentV2SemanticHoleEndKind.ShaftDepth or FirmamentV2SemanticHoleEndKind.Depth, Depth: { } depth } => $"ShaftDepth({N(depth)})",
+                    { Kind: FirmamentV2SemanticHoleEndKind.TotalDepth, Depth: { } depth } => $"TotalDepth({N(depth)})",
+                    _ => null,
+                };
+                var planeTip = planeEnd == "ThroughAll" ? "" : hole.Termination switch
+                {
+                    { Kind: FirmamentV2SemanticHoleTerminationKind.DrillPoint, PointAngleDegrees: { } angle } when angle != 118d => $"; Termination: DrillPoint {{ PointAngle: {angle.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}deg }}",
+                    { Kind: FirmamentV2SemanticHoleTerminationKind.DrillPoint } or null => "; Termination: DrillPoint",
+                    _ => null,
+                };
+                // An oblique entry is lowered too: Compose refuses it with the reason (it drills square to the face).
+                if (hole.Variant != FirmamentV2SemanticHoleVariant.Shaft || planeEnd is null || planeTip is null
                     || planeName is null || !Regex.IsMatch(planeName, @"^[A-Za-z_]\w*$") || !Regex.IsMatch(throughName, @"^[A-Za-z_]\w*$")) return null;
-                holes.Append($"Hole<Shaft> {throughName} {{ From: {planeName}; Center: Point2({N(fromPlane.Center.U)}, {N(fromPlane.Center.V)}); Diameter: {N(hole.ShaftDiameter)}; End: ThroughAll }}\n");
+                holes.Append($"Hole<Shaft> {throughName} {{ From: {planeName}; Center: Point2({N(fromPlane.Center.U)}, {N(fromPlane.Center.V)}); Diameter: {N(hole.ShaftDiameter)}; End: {planeEnd}{planeTip} }}\n");
                 continue;
             }
             if (hole.EntryFace.Axis != "+Z") return null;

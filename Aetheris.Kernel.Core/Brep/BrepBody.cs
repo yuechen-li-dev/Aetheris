@@ -1,7 +1,7 @@
+using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
-using Aetheris.Kernel.Core.Brep.Boolean;
 
 namespace Aetheris.Kernel.Core.Brep;
 

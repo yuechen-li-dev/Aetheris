@@ -1,5 +1,5 @@
-using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Boolean;
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
 
 namespace Aetheris.Kernel.Core.Tests.Brep.Verification;

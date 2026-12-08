@@ -1,7 +1,7 @@
+using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Brep;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep.EdgeFinishing;
 using Aetheris.Kernel.Core.Geometry;
 

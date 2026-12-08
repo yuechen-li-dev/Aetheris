@@ -7,7 +7,7 @@ public sealed class FirmamentV2SemanticPmiStepPipelineTests
 {
     public static TheoryData<string, string, string, double> Cases => new()
     {
-        { "pmi-v2-hole-diameter-callout-emits-in-step", "SHAPE_DIMENSION_REPRESENTATION('diameter:base.mount'", "PROPERTY_DEFINITION('diameter:base.mount'", 480d - Math.PI * 1d * 1d * 6d },
+        { "pmi-v2-hole-diameter-callout-emits-in-step", "SHAPE_DIMENSION_REPRESENTATION('diameter:hole:base.mount'", "PROPERTY_DEFINITION('diameter:hole:base.mount'", 480d - Math.PI * 1d * 1d * 6d },
         { "pmi-v2-datum-plane-emits-in-step", "SHAPE_ASPECT('firmament-datum:A'", "PROPERTY_DEFINITION('datum:A:base'", 480d }
     };
 

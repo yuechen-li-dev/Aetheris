@@ -26,13 +26,13 @@ IR) goes, once nothing builds through it.
 | 2.6 | Exact `Assert Bounds` on bodies bounded by planes, cylinders and cones | done |
 | 2.7 | Readers generalized: prism volume over multi-level walls, rectangular-plate query over multi-face hole walls | done |
 | 2.8 | Edge finishes on holed Compose plates: top-rim chamfer and fillet with holes, one face per hole wall and countersink cone through the finish | done |
-| 2.9 | `Pattern { Source: <Concept points> }` inside Compose | open |
-| 2.10 | Hole `From:` a Construction Plane with `End: ThroughAll` on Compose (blind only today) | open |
-| 2.11 | `Box` with `bounds:` (Concept-valued stock), and other Box fields, lowered too | open |
+| 2.9 | `Pattern { Source: <Concept points>; <one Hole with center Item> }` in a Modify on a Compose: one hole per point (`Pattern__i`), at the point's X and Y; a Pattern with more than one element is refused (`concept-point-pattern.firmament`) | done |
+| 2.10 | `Hole<Shaft> { From: <Construction Plane>; End: ThroughAll }` on a Compose: a planar-face through hole entering the one face the plane lies on; a Box with such a hole lowers to it (`construction-plane-through-hole.firmament`, both) | done |
+| 2.11 | `Box` with `bounds:` (Concept-valued stock), and other Box fields, lowered too: the Box record holds only its resolved size and exposures, and the bound-document lowering builds it as a Compose (the DFM-policy Templates are `bounds:` Boxes) | done |
 | 2.12 | Planar perforation on a Box built as a holed Compose (one seamed wall per opening); the `cube_with_cylindrical_hole` library part moved from StandardLibrary to Firmament and built from Firmament source as a Compose (`compose-continuous-walls.md`) | done |
-| 2.13 | Side-face holes (`on: ±X/±Y`) on the old route checked against Compose's side holes | open |
-| 2.14 | `BrepBoundedFillet/Chamfer`, `BrepBody.SafeBooleanComposition`: remove the dependency, then the property | open |
-| 2.15 | Move `AxisAlignedBoxExtents` and the analytic surface records out of the Boolean namespace (used by LatticeFill, Draft, DFM, EnclosedVoidFacts, STEP normalization) | open |
+| 2.13 | Side-face holes: the only box side hole on the old route (`region … cut Cylinder` from +X through -X) is an Extrude with a side `Hole<Shaft>`, same centre, radius and centred frame; a blind countersink on top (`end: depth d`) is a flat-floored Compose countersink. A trace of `BuildComposition` over all 1838 fixtures now fires for none | done |
+| 2.14 | `BrepBoundedFillet/Chamfer`, `BrepBody.SafeBooleanComposition`: their only production caller is the V1 `FirmamentPrimitiveExecutor` (`ops:`), so they leave with item 1.3 rather than being reworked first | moved to cut 1 (1.3) |
+| 2.15 | `AxisAlignedBoxExtents` and the analytic surface records (`AnalyticSurface`, `AnalyticSurfaceKind`, `RecognizedCylinder/Cone/Sphere/Torus`) live in `Brep/Analytic` (namespace `Aetheris.Kernel.Core.Brep`). LatticeFill, Draft, the bounded chamfer, DFM enforcement and the build route no longer import the Boolean namespace; void facts and STEP normalization still read `SafeBooleanComposition` (goes with 1.3) | done |
 | 2.16 | Delete: SemanticHole and AirHoleSimpleShaft routes, `ThroughHoleConstructionRecipe`, `ThroughHoleRecipeRequestBuilder`, ProfileStackExtrude's hole path, `SafeCompositionGraphValidator`, `HoleRecoveryExecutor`'s boolean calls | open |
 | 2.17 | Re-baseline STEP and topology fixtures once, after 2.8–2.13 | open |
 

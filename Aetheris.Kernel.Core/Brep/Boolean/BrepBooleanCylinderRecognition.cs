@@ -7,20 +7,6 @@ using Aetheris.Kernel.Core.Numerics;
 
 namespace Aetheris.Kernel.Core.Brep.Boolean;
 
-public readonly record struct RecognizedCylinder(
-    Point3D AxisOrigin,
-    Direction3D Axis,
-    double Radius,
-    double MinAxisParameter,
-    double MaxAxisParameter)
-{
-    public double Height => MaxAxisParameter - MinAxisParameter;
-
-    public Point3D MinCenter => AxisOrigin + (Axis.ToVector() * MinAxisParameter);
-
-    public Point3D MaxCenter => AxisOrigin + (Axis.ToVector() * MaxAxisParameter);
-}
-
 public readonly record struct SupportedSubtractProfile(
     SupportedBooleanHoleSpanKind SpanKind,
     double CenterX,

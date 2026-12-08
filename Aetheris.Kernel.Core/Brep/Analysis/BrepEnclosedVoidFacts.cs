@@ -1,5 +1,5 @@
-using Aetheris.Kernel.Core.Topology;
 using Aetheris.Kernel.Core.Brep.Boolean;
+using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Analysis;
 

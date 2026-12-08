@@ -208,7 +208,7 @@ public static class BrepManufacturingQueries
     }
 
     private static IReadOnlyList<InternalCornerCandidate> EnumerateInternalCorners(
-        IReadOnlyList<Boolean.AxisAlignedBoxExtents> cells,
+        IReadOnlyList<AxisAlignedBoxExtents> cells,
         double tolerance)
     {
         var xCoords = cells.SelectMany(cell => new[] { cell.MinX, cell.MaxX }).Distinct().OrderBy(v => v).ToArray();

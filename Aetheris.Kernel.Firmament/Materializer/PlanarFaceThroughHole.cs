@@ -151,17 +151,31 @@ public static class PlanarFaceThroughHole
         PrismaticSectionStackEmissionResult Fail(string reason) => new(null, emitted.Plan, [$"compose-face-hole:{hole.Name}:{reason}"]);
         var source = emitted.Plan?.TopologyPlan; var body = emitted.Body;
         if (source is null || body is null) return Fail("missing-host-plan");
-        var matches = source.FaceMappings.Where(m => m.SourceStableId == hole.SupportSource && m.Kind is "PrismaticSide" or "HostFaceReplacement").ToArray();
-        if (matches.Length != 1) return Fail("support-must-resolve-to-one-construction-face");
-        var entryId = matches[0].FaceId;
-        var anchor = source.Correspondence.Descendants.FirstOrDefault(d => d.Face == entryId && d.SupportOrigin is not null)?.SupportOrigin;
-        var entry = Support(body, entryId, anchor, allowConvexRoundedCorner);
+        FaceId entryId; PlanarFaceSupport? entry;
+        if (hole.WorldMouth is { } worldMouth && hole.WorldAxis is { } worldAxis)
+        {
+            // From a Construction Plane: the entry is the one planar face the mouth lies on, facing against the axis.
+            var candidates = body.Topology.Faces.Select(f => (f.Id, Frame: Support(body, f.Id, null, allowConvexRoundedCorner)))
+                .Where(f => f.Frame is not null && V(f.Frame.Normal).Dot(worldAxis) < -1d + 1e-7
+                    && Math.Abs((worldMouth - P(f.Frame.Origin)).Dot(V(f.Frame.Normal))) <= Tol
+                    && Contains(f.Frame, worldMouth, 0d)).ToArray();
+            if (candidates.Length != 1) return Fail("construction-plane-must-lie-on-one-planar-face-facing-against-its-normal");
+            (entryId, entry) = (candidates[0].Id, candidates[0].Frame);
+        }
+        else
+        {
+            var matches = source.FaceMappings.Where(m => m.SourceStableId == hole.SupportSource && m.Kind is "PrismaticSide" or "HostFaceReplacement").ToArray();
+            if (matches.Length != 1) return Fail("support-must-resolve-to-one-construction-face");
+            entryId = matches[0].FaceId;
+            var anchor = source.Correspondence.Descendants.FirstOrDefault(d => d.Face == entryId && d.SupportOrigin is not null)?.SupportOrigin;
+            entry = Support(body, entryId, anchor, allowConvexRoundedCorner);
+        }
         if (entry is null) return Fail("support-requires-a-convex-planar-face-with-straight-boundaries");
         var normal = V(entry.Normal); var axis = -normal; var radius = hole.Diameter / 2d;
         var outerRadius = hole.Variant == "Shaft" ? radius : (hole.RecessDiameter ?? double.NaN) / 2d;
         if (!double.IsFinite(radius) || radius < MinimumClearance || !double.IsFinite(outerRadius)
             || hole.Variant != "Shaft" && outerRadius - radius < MinimumClearance) return Fail("invalid-shaft-or-recess-diameter");
-        var mouth = P(entry.Origin) + V(entry.X) * hole.X + V(entry.Y) * hole.Y;
+        var mouth = hole.WorldMouth ?? P(entry.Origin) + V(entry.X) * hole.X + V(entry.Y) * hole.Y;
         if (!double.IsFinite(hole.X) || !double.IsFinite(hole.Y) || !Contains(entry, mouth, outerRadius)) return Fail("entry-or-existing-hole-clearance-must-be-at-least-0.01mm");
         var exits = body.Topology.Faces.Where(f => f.Id != entryId).Select(f => (f.Id, Frame: Support(body, f.Id, null, allowConvexRoundedCorner)))
             .Where(f => f.Frame is not null && V(f.Frame.Normal).Dot(normal) < -1d + 1e-7)

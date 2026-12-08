@@ -1,7 +1,7 @@
+using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Globalization;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Blends;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep.EdgeFinishing;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Diagnostics;

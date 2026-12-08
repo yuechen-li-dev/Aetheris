@@ -126,7 +126,9 @@ public static partial class FirmamentBuildAndExport
         var imported = Step242Importer.ImportBody(step.Value);
         if (!imported.IsSuccess || !FirmamentManifoldChecker.IsManifold(imported.Value)) return Fail("longitudinal-edge-finish: STEP reimport did not preserve a closed manifold.");
         var receipts = result.Finishes.SelectMany(f => FirmamentFeatureAccounting.ProfileFinish(source, f.Name!, bodyName))
-            .Concat((feature?.FaceHoles ?? []).Select(h => new FirmamentFeatureReceipt(bodyName, "Hole", h.Name))).ToArray();
+            .Concat((feature?.FaceHoles ?? []).Select(h => new FirmamentFeatureReceipt(bodyName, "Hole", h.Name)))
+            // The one profile operation this route builds (a Compose's Base) is built too.
+            .Concat((feature?.Operations ?? []).Where(o => o.SemanticFeatureId is null).Select(o => new FirmamentFeatureReceipt(bodyName, o.SemanticFeatureKind ?? o.Intent.ToString(), o.Name))).ToArray();
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, bodyName, 0, "profile-longitudinal-edge-finish", "profile-corner-host",
             Features: feature is null ? [] : CompositionHoleReports(feature, body, correspondence)) {
             RuntimeBody = body, RuntimeBodySourceName = bodyName,

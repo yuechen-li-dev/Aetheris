@@ -42,6 +42,45 @@ public sealed class ComposedHoleFamilyTests
     }
 
     [Theory]
+    [InlineData("fixtures/Regression/ComposeHoleFamilies/construction-plane-through-hole.firmament")]
+    // The same hole on a Box, which builds as this Compose.
+    [InlineData("fixtures/Regression/Hole/valid/construction-plane-through-hole.firmament")]
+    public void AThroughHoleFromAConstructionPlane_EntersTheFaceThePlaneLiesOn(string fixture)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(FirmamentCorpusHarness.ReadFixtureText(fixture));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(result.Value.RuntimeBody);
+        // The plane is the -X side, its normal +X, up +Z: Point2(10, 6) is y = 10, z = 6, and the hole runs along X.
+        var wall = Assert.Single(body.Topology.Faces, f => body.TryGetFaceSurfaceGeometry(f.Id, out var s) && s!.Kind == SurfaceGeometryKind.Cylinder);
+        Assert.True(body.TryGetFaceSurfaceGeometry(wall.Id, out var cylinder));
+        var axis = cylinder!.Cylinder!.Value;
+        Assert.Equal(1d, Math.Abs(axis.Axis.ToVector().X), 9);
+        Assert.Equal((10d, 6d, 4d), (axis.Origin.Y, axis.Origin.Z, axis.Radius));
+        Assert.Equal(7, body.Topology.Faces.Count());
+        var hole = Assert.Single(result.Value.Features!, f => f.Name == "SideMount");
+        Assert.Equal("from(PositiveXWorkplane)", hole.PlacementFace);
+    }
+
+    [Fact]
+    public void APatternOverConceptPoints_IsOneHolePerPoint()
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/ComposeHoleFamilies/concept-point-pattern.firmament");
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        var body = Assert.IsType<BrepBody>(result.Value.RuntimeBody);
+        // A 2 x 2 grid inset 8 mm in a 60 x 40 plate: holes at (+-22, +-12).
+        var axes = body.Topology.Faces.Select(f => body.TryGetFaceSurfaceGeometry(f.Id, out var s) ? s : null)
+            .Where(s => s?.Kind == SurfaceGeometryKind.Cylinder).Select(s => (s!.Cylinder!.Value.Origin.X, s.Cylinder.Value.Origin.Y)).OrderBy(p => p).ToArray();
+        Assert.Equal([(-22d, -12d), (-22d, 12d), (22d, -12d), (22d, 12d)], axes);
+        Assert.Equal(10, body.Topology.Faces.Count());
+        // Two elements in the Pattern are refused rather than half-built.
+        var twice = source.Replace("MountHole(Center: Item)", "MountHole(Center: Item)\n            MountHole(Center: Item)");
+        var refused = FirmamentBuildAndExport.CompileSource(twice);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains(refused.Diagnostics, d => d.Message.StartsWith("firmament-pattern-element-type-mismatch:Mounts", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("Point2(20mm, -10mm)", "Point2(20mm, -17mm)", "ComposeCountersinkFootprintLeavesProfileMaterial")]
     [InlineData("90deg", "20deg", "ComposeCountersinkDepthExceedsHost")]
     [InlineData("on: +Z", "on: +X", "ComposeCountersinkAxisUnsupported")]

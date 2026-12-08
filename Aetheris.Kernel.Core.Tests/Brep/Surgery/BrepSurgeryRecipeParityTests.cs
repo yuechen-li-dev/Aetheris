@@ -1,7 +1,7 @@
+using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Security.Cryptography;
 using System.Text;
 using Aetheris.Kernel.Core.Brep;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Geometry;

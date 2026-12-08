@@ -1,7 +1,7 @@
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Air;
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Firmament.FirmamentV2;

@@ -38,6 +38,29 @@ public sealed class OrientedComposeShaftHoleTests
     }
 
     [Theory]
+    [InlineData("on: FootSeat")]
+    [InlineData("on: section.Outer.Vertex3_Vertex4")]
+    public void ASupportThatNamesNoFace_IsRefusedWithTheSideFacesSpelledOut(string on)
+    {
+        // An author who guessed the face's name gets the exact spelling back, and that spelling builds.
+        var result = FirmamentBuildAndExport.CompileSource(Source.Replace("on: +Z; center: Point2(1.5mm, 20mm)", on + "; center: Point2(13mm, 10mm)", StringComparison.Ordinal));
+        Assert.False(result.IsSuccess);
+        const string spelled = "face(bracket.Side(\"profile:section.Outer.Vertex3_Vertex4\"))";
+        Assert.Contains(result.Diagnostics, d => d.Message.StartsWith("compose-hole-support-", StringComparison.Ordinal) && d.Message.Contains(spelled, StringComparison.Ordinal));
+        var corrected = FirmamentBuildAndExport.CompileSource(Source.Replace("on: +Z; center: Point2(1.5mm, 20mm)", "on: " + spelled + "; center: Point2(13mm, 10mm)", StringComparison.Ordinal));
+        Assert.True(corrected.IsSuccess, string.Join(" | ", corrected.Diagnostics.Select(d => d.Message)));
+    }
+
+    [Fact]
+    public void ALocalShaftThroughNoMaterial_SaysWhereItWasAndWhatPlusZMeans()
+    {
+        var result = FirmamentBuildAndExport.CompileSource(Source.Replace("center: Point2(1.5mm, 20mm)", "center: Point2(18mm, 10mm)", StringComparison.Ordinal));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("requested-shaft-has-no-materialized-wall", StringComparison.Ordinal)
+            && d.Message.Contains("[18, 10] mm", StringComparison.Ordinal) && d.Message.Contains("Side faces", StringComparison.Ordinal));
+    }
+
+    [Theory]
     [InlineData("on: +Z", "on: -Z")]
     [InlineData("end: ThroughAll", "end: Blind 5mm")]
     [InlineData("Hole<Shaft>", "Hole<Counterbore>")]

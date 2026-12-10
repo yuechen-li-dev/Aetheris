@@ -562,7 +562,8 @@ public static class PrismaticProfileCompositionParser
             foreach (var dependent in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>()
                 .Where(d => d.Type.Name.Text is "Boss" or "Pocket" or "Hole" or "Slot" or "EdgeFinish")
                 .Where(d => !IsAdmittedOrientedHole(d, compose.Name.Text, stock.Name) && !ProfileLongitudinalEdgeFinish.IsLongitudinal(d)))
-                diagnostics.Add($"compose-oriented-feature-not-admitted:{dependent.Type.Name.Text}:{dependent.Name?.Text}: Oriented Compose admits Base/Add/Remove, local +Z through shafts, and separated through shafts/counterbores/countersinks on qualified source Side faces; this feature needs another support adapter.");
+                diagnostics.Add($"compose-oriented-feature-not-admitted:{dependent.Type.Name.Text}:{dependent.Name?.Text}: Oriented Compose admits Base/Add/Remove, local +Z through shafts, and separated through shafts/counterbores/countersinks on qualified source Side faces; this feature needs another support adapter."
+                    + SideFaceSpellings(compose.Name.Text, stockProfile));
         }
         if (stock is not null)
         {
@@ -896,7 +897,8 @@ public static class PrismaticProfileCompositionParser
             var sideSource = SideSource(onExpression, compose.Name.Text);
             var on = HoleOn.Match("On: " + onName);
             if (sideSource is null && onExpression is not null && (!on.Success || on.Groups["face"].Value != onName))
-                diagnostics.Add($"compose-hole-support-invalid:{name}: Use a host face or an admitted Span<Plane>.");
+                diagnostics.Add($"compose-hole-support-invalid:{name}: Use a host face or an admitted Span<Plane>."
+                    + SideFaceSpellings(compose.Name.Text, stock is not null ? profiles.GetValueOrDefault(stock.ProfileReference) : null));
             var from = ReadFeatureField(fields, composeBody, HoleFrom, "From"); var depthEnd = ReadFeatureField(fields, composeBody, HoleDepthEnd, "End"); var termination = ReadFeatureField(fields, composeBody, HoleTermination, "Termination");
             var countersinkDiameter = fields.Number("CountersinkDiameter", "mm");
             var countersinkAngle = fields.Number("CountersinkAngle", "deg");
@@ -1132,7 +1134,8 @@ public static class PrismaticProfileCompositionParser
             if (on.Success && !string.Equals(on.Groups["face"].Value, "+Z", StringComparison.OrdinalIgnoreCase))
             {
                 if (!surfaceSpans.TryGetValue(on.Groups["face"].Value, out shaftSupport))
-                { diagnostics.Add($"compose-hole-support-not-found:{name}:{on.Groups["face"].Value}"); continue; }
+                { diagnostics.Add($"compose-hole-support-not-found:{name}:{on.Groups["face"].Value}: nothing on {compose.Name.Text} is named {onName ?? on.Groups["face"].Value}."
+                    + SideFaceSpellings(compose.Name.Text, stock is not null ? profiles.GetValueOrDefault(stock.ProfileReference) : null)); continue; }
                 var parentNormal = shaftSupport.ParentPlane!.AxisZ.ToVector();
                 if (Math.Abs(parentNormal.X) > 1e-8d || Math.Abs(parentNormal.Y) > 1e-8d || parentNormal.Z < 1d - 1e-8d
                     || Math.Abs(shaftSupport.ParentPlane.Origin.Z - materialTo) > 1e-7d)
@@ -1244,6 +1247,20 @@ public static class PrismaticProfileCompositionParser
                 || SideSource(f.Value, bodyName) is not null && new[] { "Shaft", "Counterbore", "Countersink" }.Contains(variant, StringComparer.OrdinalIgnoreCase)))
             && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && FirmamentSyntaxValues.Reference(f.Value) == "ThroughAll");
     }
+    /// <summary>
+    /// The host's planar Side faces, spelled as an author writes them in a hole's On: one per straight
+    /// edge of the stock profile's outer loop. Refusals that turn down a support name these, so the
+    /// next attempt can be right without knowing the convention.
+    /// </summary>
+    internal static string SideFaceSpellings(string bodyName, ResolvedProfile2D? profile)
+    {
+        if (profile is null) return "";
+        var faces = profile.Loops.Where(l => l.IsOuter)
+            .SelectMany(l => l.Segments.Where(s => s.Geometry is LineArcLineSegment2D).Select(s => $"face({bodyName}.Side(\"profile:{profile.Name}.{l.Name}.{s.Name}\"))"))
+            .ToArray();
+        return faces.Length == 0 ? "" : $" Side faces of {bodyName}: {string.Join(", ", faces.Take(12))}{(faces.Length > 12 ? $" and {faces.Length - 12} more" : "")}.";
+    }
+
     private static string? SideSource(ExpressionSyntax? expression, string bodyName)
     {
         if (expression is not CallSyntax face || FirmamentSyntaxValues.Reference(face.Target) != "face" || face.Arguments.Count != 1

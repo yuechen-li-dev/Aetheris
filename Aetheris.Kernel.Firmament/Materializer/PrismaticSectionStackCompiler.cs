@@ -747,7 +747,9 @@ public static class PrismaticSectionStackEmitter
             // composition continues to Z=50 elsewhere).
             var holeSides = sideFaces.Select((side, index) => (Side: side, Face: faces[capFaces.Count + index]))
                 .Where(x => x.Side.Source.StartsWith(profilePrefix, StringComparison.Ordinal)).ToArray();
-            if (holeSides.Length == 0) return new(null, d.Append($"ComposeHoleSemanticSourceMissing:{hole.Name}:requested-shaft-has-no-materialized-wall").ToArray());
+            if (holeSides.Length == 0) return new(null, d.Append($"ComposeHoleSemanticSourceMissing:{hole.Name}:requested-shaft-has-no-materialized-wall: "
+                + $"the shaft at [{hole.CenterX:R}, {hole.CenterY:R}] mm in the profile's plane crosses no material. A +Z hole runs along the extrusion's own direction; "
+                + "to drill through a face of the part, put the hole On one of its Side faces.").ToArray());
             var horizontalEdges = holeSides.SelectMany(x => builder.Model.GetLoop(x.Side.Loop).CoedgeIds)
                 .Select(id => builder.Model.GetCoedge(id).EdgeId).Distinct()
                 .Select(id => (Edge: id, Topology: builder.Model.GetEdge(id)))

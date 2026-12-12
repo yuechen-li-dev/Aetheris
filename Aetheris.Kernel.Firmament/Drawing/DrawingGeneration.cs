@@ -155,7 +155,6 @@ public static partial class FirmamentDrawingCompiler
         var pmi = new Dictionary<string, PmiPresentation>(StringComparer.Ordinal);
         var targets = new Dictionary<string, IReadOnlyList<Point3D>>(StringComparer.Ordinal);
         var interiors = new Dictionary<string, (Vector3D Normal, IReadOnlyList<Point3D> Points)[]>(StringComparer.Ordinal);
-        var surfaceAnchors = new HashSet<(int Page, string Reference)>();
         var patches = new Dictionary<int, Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch>();
         if (Aetheris.Kernel.Core.Brep.Tessellation.BrepDisplayTessellator.Tessellate(body,
                 Aetheris.Kernel.Core.Brep.Tessellation.DisplayTessellationOptions.ForViewport(body)) is { IsSuccess: true } tessellated)
@@ -379,50 +378,7 @@ public static partial class FirmamentDrawingCompiler
             var scaled = AtScale(template, Fit(geometryViewport));
             var view = Translate(scaled, geometryViewport.Center.X - scaled.GeometryBounds.Center.X,
                 geometryViewport.Center.Y - scaled.GeometryBounds.Center.Y) with { Location = new(page, "B2"), AssignedPmi = request.Pmi };
-            DrawingPoint2 Project(Point3D p)
-            {
-                var c = view.Camera!;
-                return new(c.OriginX + view.Scale * (p.X * c.Right[0] + p.Y * c.Right[1] + p.Z * c.Right[2]),
-                    c.OriginY - view.Scale * (p.X * c.Up[0] + p.Y * c.Up[1] + p.Z * c.Up[2]));
-            }
-            // A leader ends on the feature where it reads best: the sample of its outline nearest the outline's middle
-            // (a hole's rim, the middle of an edge-on face), not an arbitrary extreme point.
-            var occupiedAnchors = new List<DrawingPoint2>();
-            var anchors = request.Pmi.ToDictionary(reference => reference, reference =>
-            {
-                var d = request.Direction;
-                var facing = interiors.GetValueOrDefault(reference)?.Where(f => Math.Abs(f.Normal.X * d[0] + f.Normal.Y * d[1] + f.Normal.Z * d[2]) > .9)
-                    .SelectMany(f => f.Points).Select(Project).ToArray() ?? [];
-                if (facing.Length > 0)
-                {
-                    // Inside the face, near its middle.
-                    var centre = new DrawingPoint2(facing.Average(p => p.X), facing.Average(p => p.Y));
-                    surfaceAnchors.Add((page, reference));
-                    var point = facing.MinBy(p => Math.Pow(p.X - centre.X, 2) + Math.Pow(p.Y - centre.Y, 2)
-                        + occupiedAnchors.Count(a => Math.Pow(p.X - a.X, 2) + Math.Pow(p.Y - a.Y, 2) < 36) * 64);
-                    if (request.Bundle is not null) occupiedAnchors.Add(point);
-                    return point;
-                }
-                var projected = targets[reference].Select(Project).ToArray();
-                var mid = new DrawingPoint2(projected.Average(p => p.X), projected.Average(p => p.Y));
-                double Distance(DrawingPoint2 a, DrawingPoint2 b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
-                // For an elevation, pick the high rim of a raised feature or the low rim of
-                // a recess. At the interface between them the same point could label either.
-                var kind = dimensionKinds.GetValueOrDefault(reference);
-                if (request.Name != "TOP" && kind is "height" or "depth" or "counterbore depth" or "thickness")
-                {
-                    var y = kind == "height" ? projected.Min(p => p.Y) : projected.Max(p => p.Y);
-                    mid = new(kind == "thickness" ? projected.Max(p => p.X) : mid.X, y);
-                }
-                if (kind == "chamfer") mid = new(projected.Max(p => p.X), projected.Min(p => p.Y));
-                var preferred = projected.MinBy(p => Distance(p, mid));
-                if (request.Bundle is null) return preferred;
-                // Separate arrows for related controls, always landing on a sample of the actual feature.
-                var anchor = projected.MinBy(p => Distance(p, preferred) + occupiedAnchors.Sum(a => 3 * Math.Max(0, 6 - Distance(a, p))));
-                occupiedAnchors.Add(anchor);
-                return anchor;
-            }, StringComparer.Ordinal);
-            view = view with { Viewport = viewport, SemanticAnchors = anchors, PmiBundle = request.Bundle };
+            view = view with { Viewport = viewport, PmiBundle = request.Bundle };
             var fields = new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = DrawingScaleText.Ratio(view.Scale),
                 ["View"] = request.Name, ["Sheet"] = $"{page}/{requested.Count + 1}", ["Status"] = status };
             IReadOnlyList<DrawingTableIr> tables = request.Bundle is null ? [] : [new(caption,
@@ -455,35 +411,107 @@ public static partial class FirmamentDrawingCompiler
             pages.Add(new(page, DrawingPageOrientation.Landscape, width, height, new(12, 20, 273, 145), [], [], [table], notes, scheme,
                 DrawingTitleBlockLayout.Create(metadata, fields, width, height, new(page, "D5")), LocateNotes(notes, page, scheme, DrawingTitleBlockLayout.NotesArea(width, height))));
         }
-        // Balloons for each view sheet; the general layout then audits them with everything else on the sheet.
-        var balloonDiagnostics = new List<string>();
-        var assignedByView = new Dictionary<(int, string), IReadOnlyList<string>>();
-        pages = pages.Select(page =>
+        var compact = nominal is null && labels.Count == 0 && basics.Count > 0
+            && basics.Select(x => x.Control).Distinct().Count() == positionIds.Count
+            ? CompactReferenceSheets(pages, metadata, name, basics) : null;
+        // A dense layout must pass the same measured balloon and collision checks as separate sheets.
+        var layout = compact is null ? null : Arrange(compact);
+        if (layout is null || layout.Diagnostics.Count > 0) layout = Arrange(pages);
+        if (layout.Diagnostics.Count > 0) return new(false, null, layout.Diagnostics);
+
+        DrawingAnnotationLayout.Result Arrange(IReadOnlyList<DrawingPageIr> plan)
         {
-            if (page.PageNumber == 1 || page.Views.Count != 1 || page.Views[0].AssignedPmi.Count == 0) return page;
-            var view = page.Views[0];
-            assignedByView[(page.PageNumber, view.Identity)] = view.AssignedPmi;
+            var balloonDiagnostics = new List<string>();
+            var assignedByView = new Dictionary<(int, string), IReadOnlyList<string>>();
+            var placed = new List<DrawingPageIr>();
+            foreach (var page in plan)
+            {
+                var annotations = page.Annotations.ToList();
+                var views = new List<DrawingViewIr>();
+                foreach (var view in page.Views)
+                {
+                    if (view.AssignedPmi.Count == 0) { views.Add(view); continue; }
+                    assignedByView[(page.PageNumber, view.Identity)] = view.AssignedPmi;
+                    views.Add(PlaceBalloons(page, view, annotations, balloonDiagnostics) with { AssignedPmi = [] });
+                }
+                placed.Add(page with { Views = views, Annotations = annotations });
+            }
+            var result = DrawingAnnotationLayout.Layout(placed, pmi);
+            return result with
+            {
+                Diagnostics = [.. balloonDiagnostics, .. result.Diagnostics],
+                Pages = result.Pages.Select(page => page with { Views = page.Views.Select(v =>
+                    assignedByView.TryGetValue((page.PageNumber, v.Identity), out var assigned) ? v with { AssignedPmi = assigned } : v).ToArray() }).ToArray()
+            };
+        }
+
+        DrawingViewIr PlaceBalloons(DrawingPageIr page, DrawingViewIr view, List<DrawingAnnotationIr> annotations,
+            List<string> balloonDiagnostics)
+        {
+            var bundled = view.PmiBundle is not null || view.PmiBundles.Count > 0;
+            var surfaceAnchors = new HashSet<string>();
+            DrawingPoint2 Project(Point3D p)
+            {
+                var c = view.Camera!;
+                return new(c.OriginX + view.Scale * (p.X * c.Right[0] + p.Y * c.Right[1] + p.Z * c.Right[2]),
+                    c.OriginY - view.Scale * (p.X * c.Up[0] + p.Y * c.Up[1] + p.Z * c.Up[2]));
+            }
+            // A leader ends on the feature where it reads best: the sample of its outline nearest the outline's middle
+            // (a hole's rim, the middle of an edge-on face), not an arbitrary extreme point.
+            var occupiedAnchors = new List<DrawingPoint2>();
+            var anchors = view.AssignedPmi.ToDictionary(reference => reference, reference =>
+            {
+                var d = view.Direction3;
+                var facing = interiors.GetValueOrDefault(reference)?.Where(f => Math.Abs(f.Normal.X * d[0] + f.Normal.Y * d[1] + f.Normal.Z * d[2]) > .9)
+                    .SelectMany(f => f.Points).Select(Project).ToArray() ?? [];
+                if (facing.Length > 0)
+                {
+                    // Inside the face, near its middle.
+                    var centre = new DrawingPoint2(facing.Average(p => p.X), facing.Average(p => p.Y));
+                    surfaceAnchors.Add(reference);
+                    var point = facing.MinBy(p => Math.Pow(p.X - centre.X, 2) + Math.Pow(p.Y - centre.Y, 2)
+                        + occupiedAnchors.Count(a => Math.Pow(p.X - a.X, 2) + Math.Pow(p.Y - a.Y, 2) < 36) * 64);
+                    if (bundled) occupiedAnchors.Add(point);
+                    return point;
+                }
+                var projected = targets[reference].Select(Project).ToArray();
+                var mid = new DrawingPoint2(projected.Average(p => p.X), projected.Average(p => p.Y));
+                double Distance(DrawingPoint2 a, DrawingPoint2 b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+                // For an elevation, pick the high rim of a raised feature or the low rim of
+                // a recess. At the interface between them the same point could label either.
+                var kind = dimensionKinds.GetValueOrDefault(reference);
+                if (view.Identity != "TOP" && kind is "height" or "depth" or "counterbore depth" or "thickness")
+                {
+                    var y = kind == "height" ? projected.Min(p => p.Y) : projected.Max(p => p.Y);
+                    mid = new(kind == "thickness" ? projected.Max(p => p.X) : mid.X, y);
+                }
+                if (kind == "chamfer") mid = new(projected.Max(p => p.X), projected.Min(p => p.Y));
+                var preferred = projected.MinBy(p => Distance(p, mid));
+                if (!bundled) return preferred;
+                // Separate arrows for related controls, always landing on a sample of the actual feature.
+                var anchor = projected.MinBy(p => Distance(p, preferred) + occupiedAnchors.Sum(a => 3 * Math.Max(0, 6 - Distance(a, p))));
+                occupiedAnchors.Add(anchor);
+                return anchor;
+            }, StringComparer.Ordinal);
+            view = view with { SemanticAnchors = anchors };
             var keepouts = new List<DrawingRect> { new(view.Viewport.X, view.Viewport.Y, view.Viewport.Width, 6) };
             keepouts.AddRange((page.LocatedNotes ?? []).Select(n => n.Bounds));
             if (page.InformationBlock is { } info) keepouts.Add(info.Bounds);
-            keepouts.AddRange(page.Annotations.Select(a => a.SelectedCandidate.Body));
-            var strokes = page.Annotations.SelectMany(a => a.Strokes).ToArray();
+            keepouts.AddRange(annotations.Select(a => a.SelectedCandidate.Body));
+            var strokes = annotations.SelectMany(a => a.Strokes).ToArray();
             var requests = view.AssignedPmi.Select(reference =>
             {
                 var semantic = pmi[reference];
                 var placement = labels.TryGetValue(reference, out var label) && (label.Placement.Side is not null || label.Placement.At is not null) ? label.Placement : null;
                 return new DrawingBalloonLayout.Request(reference, semantic.Display, semantic.Kind, semantic.Provenance, semantic.Kind == DrawingAnnotationKind.Datum, placement)
-                    { SurfaceAnchor = surfaceAnchors.Contains((page.PageNumber, reference)) };
+                    { SurfaceAnchor = surfaceAnchors.Contains(reference) };
             }).ToArray();
             var (balloons, problems) = DrawingBalloonLayout.Place(view, requests, keepouts, strokes);
             balloonDiagnostics.AddRange(problems);
-            return page with { Annotations = [.. page.Annotations, .. balloons], Views = [view with { AssignedPmi = [] }] };
-        }).ToList();
-        if (balloonDiagnostics.Count > 0) return new(false, null, balloonDiagnostics);
-        var layout = DrawingAnnotationLayout.Layout(pages, pmi);
-        if (layout.Diagnostics.Count > 0) return new(false, null, layout.Diagnostics);
-        layout = layout with { Pages = layout.Pages.Select(page => page with { Views = page.Views.Select(v =>
-            assignedByView.TryGetValue((page.PageNumber, v.Identity), out var assignedPmi) ? v with { AssignedPmi = assignedPmi } : v).ToArray() }).ToArray() };
+            annotations.AddRange(balloons);
+            return view;
+        }
+
         var dimensioned = layout.Pages.Select(page => page with
         {
             Annotations = page.Annotations.Select(annotation =>
@@ -492,7 +520,7 @@ public static partial class FirmamentDrawingCompiler
                 var view = page.Views.Single(v => v.Identity == annotation.AssignedView);
                 // The register carries the diameter. An extra arrow through a concentric bore could
                 // look like a dimension of its boss or the adjacent recess.
-                if (view.PmiBundle is not null) return annotation;
+                if (view.PmiBundle is not null || view.PmiBundles.Count > 0) return annotation;
                 var axis = cylinder.Axis.ToVector(); var direction = view.Direction3;
                 if (Math.Abs(axis.X * direction[0] + axis.Y * direction[1] + axis.Z * direction[2]) < 1 - 1e-8) return annotation;
                 var points = targets[annotation.SemanticReference];

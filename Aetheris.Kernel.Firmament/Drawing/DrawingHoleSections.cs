@@ -127,7 +127,12 @@ public static partial class FirmamentDrawingCompiler
         DrawingPoint2[] spots = [new(point.X + r + 1.5, point.Y - r - 5), new(point.X + r + 1.5, point.Y + r - 1),
             new(point.X - r - 1.5 - width, point.Y - r - 5), new(point.X - r - 1.5 - width, point.Y + r - 1),
             new(point.X - width / 2, point.Y - r - 8), new(point.X - width / 2, point.Y + r + 2)];
-        var tag = spots.Select(at => DefinedLabel(identity, view.Identity, identity, at, [], point, provenance))
+        // A counterbore lip or a concentric boss may occupy the first ring of spots.
+        // Search outwards in paper space, retaining the nearest collision-free tag.
+        var tag = Enumerable.Range(0, 4).SelectMany(step => spots.Select(at => new DrawingPoint2(
+                at.X + Math.Sign(at.X + width / 2 - point.X) * step * 2,
+                at.Y + Math.Sign(at.Y + 3 - point.Y) * step * 2)))
+            .Select(at => DefinedLabel(identity, view.Identity, identity, at, [], point, provenance))
             .FirstOrDefault(label => DrawingAnnotationLayout.Contains(view.Viewport, label.SelectedCandidate.Body)
                 && !DrawingAnnotationLayout.CollidesModel(label.SelectedCandidate.Body, view)
                 && !annotations.Any(a => DrawingAnnotationLayout.Pad(a.SelectedCandidate.Body).Intersects(label.SelectedCandidate.Body)))

@@ -126,6 +126,8 @@ public sealed record DrawingViewIr(
     DrawingVisibilityEvidenceIr? VisibilityEvidence = null)
 {
     public string? PmiBundle { get; init; }
+    // Several independent registers can share one projected view on a compact sheet.
+    public IReadOnlyList<string> PmiBundles { get; init; } = [];
     public DrawingCameraIr? Camera { get; init; }
 }
 

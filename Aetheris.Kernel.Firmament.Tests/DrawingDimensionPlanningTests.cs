@@ -314,8 +314,17 @@ public sealed class DrawingDimensionPlanningTests
             Assert.Contains(pages[0].Notes, n => n.Contains("CHECK AXIS LOCATIONS"));
             return;
         }
+        Assert.Equal(2, pages.Count);
+        Assert.All(pages, page => Assert.Equal((420d, 297d), (page.WidthMillimetres, page.HeightMillimetres)));
+        Assert.Equal(new[] { "FRONT", "ISOMETRIC", "RIGHT", "TOP" }, pages[0].Views.Select(v => v.Identity).Order());
+        var bundles = FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value);
+        Assert.Equal(bundles.Select(b => b.Name).Order(), pages.SelectMany(p => p.Views).SelectMany(v => v.PmiBundles).Order());
+        Assert.Equal(28, pages.SelectMany(p => p.Tables).Where(t => t.Kind == DrawingTableKind.Design).Sum(t => t.Rows.Count));
+        Assert.Equal(28, pages.SelectMany(p => p.Views).Sum(v => v.AssignedPmi.Count));
+        Assert.Contains(pages[0].Notes, n => n.Contains("COUNTERBORE FROM STOCK TOP"));
         var sheet = Assert.Single(locationPages);
-        var table = Assert.Single(sheet.Tables);
+        Assert.Contains("Mounting", Assert.Single(sheet.Views).PmiBundles);
+        var table = Assert.Single(sheet.Tables, t => t.Kind == DrawingTableKind.BasicLocations);
         Assert.Equal(new[] { "AXIS", "POS ID", "Ø NOM", "X FROM B", "Y FROM C" }, table.Columns);
         var controls = pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows)
             .Where(row => row[2] == "POSITION").ToDictionary(row => row[1], row => row[0]);
@@ -323,7 +332,7 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Single(table.Rows, row => row.Skip(1).SequenceEqual(new[] { controls["BoreLocation"], "22", "-65", "45" }));
         Assert.Single(table.Rows, row => row.Skip(1).SequenceEqual(new[] { controls["SeatPattern"], "6.6", "-116.125", "13.75" }));
         Assert.Equal(4, table.Rows.Count(row => row[1] == controls["SeatPattern"]));
-        Assert.Equal(table.Rows.Select(row => row[0]).Order(), sheet.Annotations.Select(a => a.EngineeringDisplay).Order());
+        Assert.Equal(table.Rows.Select(row => row[0]).Order(), sheet.Annotations.Where(a => a.Kind == DrawingAnnotationKind.Note).Select(a => a.EngineeringDisplay).Order());
         Assert.Equal(10, Assert.Single(sheet.Views).Primitives.Count(p => p.Kind == DrawingPrimitiveKind.CenterMark));
     }
 

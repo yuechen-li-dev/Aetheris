@@ -39,9 +39,9 @@ Bundle Fasteners {
 }
 ```
 
-The two groups get separate Top sheets. Each sheet pairs a projection with a
-table of at most five requirements. The compiler chooses a side or bottom table
-and a drawing scale. Match each balloon to the ID on that sheet. A note without
+The two groups get separate Top registers. Each register contains at most
+five requirements. Match each balloon to a table ID on that sheet. Several
+registers can share one projection. A note without
 a geometric target belongs in the table alone. A hole callout includes its
 counterbore or countersink details when the AP242 projection supplies them.
 
@@ -57,6 +57,23 @@ remaining PMI stays in the automatic schedule. Grouping never supplies missing
 limits or upgrades a reference drawing to a manufacturing definition.
 PDF, SVG and PPTX share the same sheet plan and measured column widths.
 When space permits, a dimensioned sheet includes an isometric orientation view.
+
+### Compact reference sheets
+
+The [bearing mount](../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+uses eight independent bundles and prints on two A3 landscape sheets.
+Sheet 1 places the form, pocket and elevation registers next to aligned
+orthographic views and an isometric. General notes sit beside the title block.
+Sheet 2 enlarges the top view and keeps the axis register with the position
+controls. Read the scale at each view. Print at actual size to keep that scale.
+
+The compiler tries this layout for reference drawings with at least four
+bundled registers, a single resolved top-view basic location table and no
+manual label placements. It packs whole registers, preserves their view
+directions, then checks the projected leaders and labels together. If a
+requirement or placement does not fit, the separate A4 sheets remain available
+automatically. Unbundled geometry requirements and incomplete axis frames
+also retain the separate sheets.
 
 ### Basic locations for a position control
 

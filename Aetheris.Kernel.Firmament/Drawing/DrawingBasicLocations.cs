@@ -82,8 +82,24 @@ public static partial class FirmamentDrawingCompiler
             (slot.Height - 18) / top.GeometryBounds.Height) * top.Scale));
         var view = Translate(scaled, slot.Center.X - scaled.GeometryBounds.Center.X, slot.Center.Y - scaled.GeometryBounds.Center.Y)
             with { Viewport = slot, Location = new(page, "B2") };
-        var camera = view.Camera!;
         var tags = new List<DrawingAnnotationIr>();
+        view = MarkBasicAxes(view, name, axes, tags);
+        string[] notes = [$"X AND Y ARE BASIC. PRIMARY DATUM {frame.Primary}.",
+            $"X POSITIVE RIGHT FROM {frame.X}. Y POSITIVE UP FROM {frame.Y}.",
+            "POS ID REFERS TO THE POSITION CONTROL IN THE PMI TABLES.",
+            "NOMINAL DIAMETERS IDENTIFY AXES. SEE SIZE CONTROLS FOR LIMITS."];
+        var scheme = Zones(297, 210);
+        var fields = new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = DrawingScaleText.Ratio(view.Scale),
+            ["View"] = "BASIC LOCATIONS", ["Sheet"] = page.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Status"] = status };
+        return new(page, DrawingPageOrientation.Landscape, 297, 210, new(12, 20, 273, 145),
+            [view], tags, [table], notes, scheme,
+            DrawingTitleBlockLayout.Create(metadata, fields, 297, 210, new(page, "D5")),
+            LocateNotes(notes, page, scheme, DrawingTitleBlockLayout.NotesArea(297, 210)));
+    }
+
+    private static DrawingViewIr MarkBasicAxes(DrawingViewIr view, string name, IReadOnlyList<BasicAxis> axes, List<DrawingAnnotationIr> tags)
+    {
+        var camera = view.Camera!;
         var primitives = view.Primitives.ToList();
         var centers = new List<(BasicAxis Axis, DrawingPoint2 Point, double Radius)>();
         foreach (var axis in axes)
@@ -99,16 +115,6 @@ public static partial class FirmamentDrawingCompiler
         view = view with { Primitives = primitives };
         foreach (var (axis, point, r) in centers)
             AddAxisTag(view, tags, axis.Id, point, r, $"Position {axis.Control}, basic axis {axis.Id}");
-        string[] notes = [$"X AND Y ARE BASIC. PRIMARY DATUM {frame.Primary}.",
-            $"X POSITIVE RIGHT FROM {frame.X}. Y POSITIVE UP FROM {frame.Y}.",
-            "POS ID REFERS TO THE POSITION CONTROL IN THE PMI TABLES.",
-            "NOMINAL DIAMETERS IDENTIFY AXES. SEE SIZE CONTROLS FOR LIMITS."];
-        var scheme = Zones(297, 210);
-        var fields = new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = DrawingScaleText.Ratio(view.Scale),
-            ["View"] = "BASIC LOCATIONS", ["Sheet"] = page.ToString(System.Globalization.CultureInfo.InvariantCulture), ["Status"] = status };
-        return new(page, DrawingPageOrientation.Landscape, 297, 210, new(12, 20, 273, 145),
-            [view], tags, [table], notes, scheme,
-            DrawingTitleBlockLayout.Create(metadata, fields, 297, 210, new(page, "D5")),
-            LocateNotes(notes, page, scheme, DrawingTitleBlockLayout.NotesArea(297, 210)));
+        return view;
     }
 }

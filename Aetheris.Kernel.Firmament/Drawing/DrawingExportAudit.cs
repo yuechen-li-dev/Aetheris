@@ -39,7 +39,7 @@ internal static class DrawingExportAudit
         foreach (var page in drawing.Pages)
         {
             expected.Add(evidence.NominalGeometryComplete ? page.InformationBlock!.Fields["Status"] : "REFERENCE ONLY");
-            if (!evidence.NominalGeometryComplete && !page.Views.Any(v => v.PmiBundle is not null)
+            if (!evidence.NominalGeometryComplete && !page.Views.Any(v => v.PmiBundle is not null || v.PmiBundles.Count > 0)
                 && !page.Tables.Any(t => t.Kind == DrawingTableKind.BasicLocations)) continue;
             expected.AddRange(page.Annotations.Select(a => a.EngineeringDisplay));
             expected.AddRange((page.LocatedNotes ?? []).Select(n => n.Text));

@@ -227,7 +227,22 @@ export class ModelSession {
 }
 export type ExportFormat = 'step' | 'glb' | 'usda' | 'stl' | 'obj' | 'pdf' | 'svg' | 'pptx';
 export interface ExportFormatOption { readonly format: ExportFormat; readonly label: string; readonly description: string; readonly available: boolean; readonly reason?: string | null }
-export interface ExportFile { readonly fileName: string; readonly mediaType: string; readonly bytes: Uint8Array }
+export interface DrawingCoverage {
+  readonly family: string;
+  readonly nominalGeometryComplete: boolean;
+  readonly dimensionalTolerancesComplete: boolean;
+  readonly materialSpecified: boolean;
+  readonly processCapabilityVerified: boolean;
+  readonly sheetCount: number;
+  readonly scheduledHoles: number;
+  readonly missingRequirements: readonly string[];
+}
+export interface ExportFile {
+  readonly fileName: string;
+  readonly mediaType: string;
+  readonly bytes: Uint8Array;
+  readonly drawingCoverage?: DrawingCoverage;
+}
 
 export type EdgeFinishKind = 'fillet' | 'chamfer';
 /** One finish address the build offers, shared by its edges; refused ones carry the compiler's code and a reason. */

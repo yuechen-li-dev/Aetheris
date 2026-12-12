@@ -231,10 +231,22 @@ public sealed record DrawingPerformanceIr(
 /// <summary>Explicit authoring inputs, not inferred process capability or approval.
 /// Linear tolerance applies to stock sizes and ordinate coordinates, never overrides PMI.</summary>
 public sealed record DrawingGenerationOptions(bool ReferenceOnly = false, double? LinearToleranceMillimetres = null, string? Material = null,
-    double? AngularToleranceDegrees = null);
+    double? AngularToleranceDegrees = null)
+{
+    internal string? ReferenceReason { get; init; }
+}
 
 public sealed record DrawingDefinedHoleIr(string Identity, double X, double Y, double Diameter, string Extent,
-    string Group, IReadOnlyList<string> SourceReferences);
+    string Group, IReadOnlyList<string> SourceReferences)
+{
+    public string View { get; init; } = "TOP";
+    public string? EntryFace { get; init; }
+    public double? MouthDiameter { get; init; }
+    public double? RecessDepth { get; init; }
+    public double? IncludedAngleDegrees { get; init; }
+    public double? FullDiameterDepth { get; init; }
+    public double? PointDepth { get; init; }
+}
 public sealed record DrawingDefinitionEvidenceIr(bool NominalGeometryComplete, bool DimensionalTolerancesComplete,
     bool MaterialSpecified, bool ProcessCapabilityVerified, string Family, IReadOnlyList<int> CoveredFaces,
     IReadOnlyList<string> MissingRequirements, IReadOnlyDictionary<string, double> StockDimensions,

@@ -39,7 +39,10 @@ public static partial class FirmamentDrawingCompiler
         // layout or requirement conflict is a real failure, not a reason to fall back.
         string[] undefined = ["drawing-definition-incomplete", "drawing-definition-pmi-unsupported", "drawing-pmi-family-unsupported"];
         if (defined.IsSuccess || !defined.Diagnostics.Any(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))) return defined;
-        return GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, new(ReferenceOnly: true));
+        return GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, new(ReferenceOnly: true)
+        {
+            ReferenceReason = defined.Diagnostics.First(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))
+        });
     }
 
     public static IReadOnlyList<string> AuthoredPmiNames(FirmamentStepExportResult product)
@@ -393,7 +396,7 @@ public static partial class FirmamentDrawingCompiler
             LocateAnnotations(dimensioned), layout.Evidence, new(0, 0, 0, 0, 0), [],
             "Shared BRepWireframe sampler: trimmed exact edge curves and optional surface isolines. Wireframe intentionally displays rear edges; no HLR completeness claim.",
             new("Inter", "Embedded TrueType / Type0 Identity-H", "Embedded Inter advance widths", new Dictionary<string, double> { ["body"] = 2.8, ["label"] = 3.2, ["title"] = 4.0 }))
-        { DefinitionEvidence = new(false, false, false, false, "ReferenceOnly", [], ["Complete nominal dimensions and manufacturing requirements were not planned."], new Dictionary<string, double>(), []) };
+        { DefinitionEvidence = new(false, false, false, false, "ReferenceOnly", [], [options.ReferenceReason ?? "Complete nominal dimensions and manufacturing requirements were not planned."], new Dictionary<string, double>(), []) };
         return WriteArtifacts(drawing, Path.GetFullPath(outputDirectory), 1, 0);
     }
 

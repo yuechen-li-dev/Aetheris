@@ -10,7 +10,12 @@ using Aetheris.Kernel.Firmament.Visualization;
 namespace Aetheris.Kernel.Firmament.Export;
 
 public sealed record ProductExportOption(string Format, string Label, string Description, bool Available, string? Reason = null);
-public sealed record ProductExportFile(string FileName, string MediaType, byte[] Bytes);
+public sealed record DrawingCoverage(string Family, bool NominalGeometryComplete, bool DimensionalTolerancesComplete,
+    bool MaterialSpecified, bool ProcessCapabilityVerified, int SheetCount, int ScheduledHoles, IReadOnlyList<string> MissingRequirements);
+public sealed record ProductExportFile(string FileName, string MediaType, byte[] Bytes)
+{
+    public DrawingCoverage? DrawingCoverage { get; init; }
+}
 public sealed record ProductExportSource(string Name, string? StepText, AssemblyDisplayMeshDocument Display,
     AssemblyIr? Assembly = null, CompiledScene? Scene = null,
     IReadOnlyList<string>? ExpectedPmi = null, string? SourceDocument = null,
@@ -31,7 +36,10 @@ public static class ProductArtifactExporter
                 entry.LastWriteTime = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero);
                 using var stream = entry.Open(); stream.Write(file.Bytes);
             }
-        return new(Path.GetFileNameWithoutExtension(files[0].FileName) + "-exports.zip", "application/zip", memory.ToArray());
+        return new(Path.GetFileNameWithoutExtension(files[0].FileName) + "-exports.zip", "application/zip", memory.ToArray())
+        {
+            DrawingCoverage = files.Select(f => f.DrawingCoverage).FirstOrDefault(c => c is not null)
+        };
     }
     public static IReadOnlyList<ProductExportOption> Options(bool hasStep, bool isPart) =>
     [
@@ -141,7 +149,16 @@ public static class ProductArtifactExporter
                         mediaType = format == "pdf" ? "application/pdf" : format == "svg" ? "image/svg+xml" : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
                         break;
                 }
-                files.Add(new(stem + "." + format, mediaType, bytes));
+                var file = new ProductExportFile(stem + "." + format, mediaType, bytes);
+                if (format is "pdf" or "svg" or "pptx")
+                {
+                    var definition = drawing!.Drawing.DefinitionEvidence
+                        ?? throw new InvalidOperationException("Drawing export lacks definition evidence.");
+                    file = file with { DrawingCoverage = new(definition.Family, definition.NominalGeometryComplete,
+                        definition.DimensionalTolerancesComplete, definition.MaterialSpecified, definition.ProcessCapabilityVerified,
+                        drawing.Drawing.Pages.Count, definition.Holes.Count, definition.MissingRequirements) };
+                }
+                files.Add(file);
             }
             return files;
         }

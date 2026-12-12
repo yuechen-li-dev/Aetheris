@@ -81,23 +81,37 @@ public static partial class DrawingPptxWriter
         foreach (var view in page.Views)
             slide.Group($"View.{view.Identity}.Geometry", group =>
             {
+                group.Text($"View.{view.Identity}.Caption", $"{view.Identity}  SCALE {DrawingScaleText.Ratio(view.Scale)}",
+                    view.Viewport.X, view.Viewport.Y, view.Viewport.Width, 5, 2.5);
                 foreach (var primitive in view.Primitives)
+                {
+                    // A single native ellipse preserves the dash phase around a far-side recess.
+                    if (primitive.StableId.StartsWith("rim:", StringComparison.Ordinal))
+                    {
+                        group.Rim(primitive);
+                        continue;
+                    }
                     for (var index = 1; index < primitive.Points.Count; index++)
                         group.Line($"View.{view.Identity}.Edge.{Safe(primitive.StableId)}.{index}", primitive.Points[index - 1].X, primitive.Points[index - 1].Y, primitive.Points[index].X, primitive.Points[index].Y,
                             primitive.Kind == DrawingPrimitiveKind.SurfaceGrid ? "94A3B8" : "111111", primitive.Kind is DrawingPrimitiveKind.SurfaceGrid or DrawingPrimitiveKind.CenterMark ? .12 : .35,
                             dashed: primitive.Kind is DrawingPrimitiveKind.Hidden or DrawingPrimitiveKind.CenterMark);
+                }
             });
         foreach (var annotation in page.Annotations)
             slide.Group($"PMI.{Safe(annotation.Identity)}", group =>
             {
-                var leader = annotation.SelectedCandidate.Leader;
                 var strokeIndex = 0;
                 foreach (var stroke in DrawingAnnotationGeometry.Strokes(annotation))
                     group.Line($"PMI.{Safe(annotation.Identity)}.Leader.{strokeIndex++}", stroke.Start, stroke.End);
                 var body = annotation.SelectedCandidate.Body;
-                group.Text($"PMI.{Safe(annotation.Identity)}.Text", annotation.EngineeringDisplay, body.X, body.Y, body.Width, body.Height, 3.2, centered: true, border: annotation.Shape != DrawingAnnotationShape.Balloon && (annotation.Kind is DrawingAnnotationKind.Datum or DrawingAnnotationKind.FeatureControlFrame || annotation.Shape == DrawingAnnotationShape.DatumFeature));
+                group.Text($"PMI.{Safe(annotation.Identity)}.Text", annotation.EngineeringDisplay, body.X, body.Y, body.Width, body.Height, 3.2, centered: true,
+                    fill: annotation.Shape == DrawingAnnotationShape.Balloon ? null : "FFFFFF", border: annotation.Shape != DrawingAnnotationShape.Balloon && (annotation.Kind is DrawingAnnotationKind.Datum or DrawingAnnotationKind.FeatureControlFrame || annotation.Shape == DrawingAnnotationShape.DatumFeature));
             });
-        foreach (var table in page.Tables) slide.Table($"Table.{(table.Kind == DrawingTableKind.BillOfMaterials ? "BOM" : table.Kind.ToString())}.{Safe(table.Identity)}", table);
+        foreach (var table in page.Tables)
+        {
+            slide.Text($"Table.{Safe(table.Identity)}.Caption", table.Identity, table.Bounds.X, table.Bounds.Y - 7, table.Bounds.Width, 5, 3);
+            slide.Table($"Table.{(table.Kind == DrawingTableKind.BillOfMaterials ? "BOM" : table.Kind.ToString())}.{Safe(table.Identity)}", table);
+        }
         if (page.InformationBlock is not null)
             slide.Group("Metadata.DrawingInfo", group =>
             {
@@ -213,6 +227,16 @@ public static partial class DrawingPptxWriter
             content(child); id = child.id;
             shapes.Append($"<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{Mm(width)}\" cy=\"{Mm(height)}\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"{Mm(width)}\" cy=\"{Mm(height)}\"/></a:xfrm></p:grpSpPr>{child.shapes}</p:grpSp>");
         }
+        public void Rim(DrawingProjectedPrimitiveIr rim)
+        {
+            var x = rim.Points.Min(p => p.X);
+            var y = rim.Points.Min(p => p.Y);
+            var diameter = Mm(rim.Points.Max(p => p.X) - x);
+            var hidden = rim.Kind == DrawingPrimitiveKind.Hidden;
+            var dash = hidden ? "<a:prstDash val=\"dash\"/>" : "";
+            shapes.Append($"""<p:sp><p:nvSpPr><p:cNvPr id="{id++}" name="View.{Safe(rim.StableId)}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="{Mm(x)}" y="{Mm(y)}"/><a:ext cx="{diameter}" cy="{diameter}"/></a:xfrm><a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="{Mm(hidden ? .18 : .35)}"><a:solidFill><a:srgbClr val="111111"/></a:solidFill>{dash}</a:ln></p:spPr></p:sp>""");
+        }
+
         public void Line(string name, DrawingPoint2 a, DrawingPoint2 b, bool dashed = false, bool arrowEnd = false) => Line(name, a.X, a.Y, b.X, b.Y, "111111", 0.35, dashed, arrowEnd: arrowEnd);
         public void Line(string name, double x1, double y1, double x2, double y2, string color = "111111", double lineMm = .35, bool dashed = false, bool arrowStart = false, bool arrowEnd = false)
         {
@@ -232,7 +256,7 @@ public static partial class DrawingPptxWriter
             var fillXml = fill is null ? "<a:noFill/>" : $"<a:solidFill><a:srgbClr val=\"{fill}\"/></a:solidFill>";
             var lineXml = border ? $"<a:ln w=\"{Mm(.3)}\"><a:solidFill><a:srgbClr val=\"{borderColor}\"/></a:solidFill></a:ln>" : "<a:ln><a:noFill/></a:ln>";
             var paragraphs = text.Replace("\r", "", StringComparison.Ordinal).Split('\n').Select(line => $"<a:p><a:pPr algn=\"{(centered ? "ctr" : "l")}\"/><a:r><a:rPr lang=\"en-US\" sz=\"{Math.Max(100, (int)Math.Round(sizeMm / 0.352777778 * 100))}\"{(bold ? " b=\"1\"" : "")}><a:latin typeface=\"Inter\"/></a:rPr><a:t>{X(line)}</a:t></a:r><a:endParaRPr lang=\"en-US\"/></a:p>");
-            shapes.Append($"<p:sp><p:nvSpPr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{Mm(x)}\" y=\"{Mm(y)}\"/><a:ext cx=\"{Mm(w)}\" cy=\"{Mm(h)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{fillXml}{lineXml}</p:spPr><p:txBody><a:bodyPr wrap=\"square\" lIns=\"{Mm(.8)}\" tIns=\"{Mm(.4)}\" rIns=\"{Mm(.8)}\" bIns=\"{Mm(.4)}\"/><a:lstStyle/>{string.Concat(paragraphs)}</p:txBody></p:sp>");
+            shapes.Append($"<p:sp><p:nvSpPr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{Mm(x)}\" y=\"{Mm(y)}\"/><a:ext cx=\"{Mm(w)}\" cy=\"{Mm(h)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{fillXml}{lineXml}</p:spPr><p:txBody><a:bodyPr anchor=\"ctr\" wrap=\"square\" lIns=\"{Mm(.8)}\" tIns=\"{Mm(.4)}\" rIns=\"{Mm(.8)}\" bIns=\"{Mm(.4)}\"/><a:lstStyle/>{string.Concat(paragraphs)}</p:txBody></p:sp>");
         }
         public void Table(string name, DrawingTableIr table)
         {
@@ -246,17 +270,21 @@ public static partial class DrawingPptxWriter
         {
             var table = block.Table!;
             string Paragraph(string value, double size, bool label, bool bold = false) =>
-                $"<a:p><a:pPr><a:lnSpc><a:spcPct val=\"115000\"/></a:lnSpc><a:spcBef><a:spcPts val=\"0\"/></a:spcBef><a:spcAft><a:spcPts val=\"0\"/></a:spcAft></a:pPr><a:r><a:rPr lang=\"en-US\" sz=\"{(int)Math.Round(size * 72 / 25.4 * 100)}\"{(bold ? " b=\"1\"" : "")}><a:solidFill><a:srgbClr val=\"{(label ? "64748B" : "111827")}\"/></a:solidFill><a:latin typeface=\"Inter\"/></a:rPr><a:t>{X(value)}</a:t></a:r><a:endParaRPr/></a:p>";
+                $"<a:p><a:pPr><a:lnSpc><a:spcPct val=\"100000\"/></a:lnSpc><a:spcBef><a:spcPts val=\"0\"/></a:spcBef><a:spcAft><a:spcPts val=\"0\"/></a:spcAft></a:pPr><a:r><a:rPr lang=\"en-US\" sz=\"{(int)Math.Round(size * 72 / 25.4 * 100)}\"{(bold ? " b=\"1\"" : "")}><a:solidFill><a:srgbClr val=\"{(label ? "64748B" : "111827")}\"/></a:solidFill><a:latin typeface=\"Inter\"/></a:rPr><a:t>{X(value)}</a:t></a:r><a:endParaRPr/></a:p>";
             string Cell(DrawingTitleBlockCellIr cell)
             {
                 var body = Paragraph(cell.Label, 1.8, true) + string.Concat(cell.ValueLines.Select(line => Paragraph(line, cell.ValueSizeMillimetres, false, cell.Emphasized)));
                 var borders = string.Concat(new[] { "L", "R", "T", "B" }.Select(edge => $"<a:ln{edge} w=\"5400\"><a:solidFill><a:srgbClr val=\"475569\"/></a:solidFill></a:ln{edge}>"));
-                var master = $"<a:tc gridSpan=\"{cell.ColumnSpan}\"><a:txBody><a:bodyPr/><a:lstStyle/>{body}</a:txBody><a:tcPr marL=\"{Mm(.8)}\" marR=\"{Mm(.8)}\" marT=\"{Mm(.1)}\" marB=\"0\" anchor=\"t\">{borders}<a:solidFill><a:srgbClr val=\"{(cell.Emphasized ? "F1F5F9" : "FFFFFF")}\"/></a:solidFill></a:tcPr></a:tc>";
-                return master + string.Concat(Enumerable.Range(1, cell.ColumnSpan - 1).Select(_ => "<a:tc hMerge=\"1\"><a:txBody><a:bodyPr/><a:lstStyle/><a:p/></a:txBody><a:tcPr/></a:tc>"));
+                return $"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>{body}</a:txBody><a:tcPr marL=\"{Mm(.8)}\" marR=\"{Mm(.8)}\" marT=\"{Mm(.1)}\" marB=\"0\" anchor=\"t\">{borders}<a:solidFill><a:srgbClr val=\"{(cell.Emphasized ? "F1F5F9" : "FFFFFF")}\"/></a:solidFill></a:tcPr></a:tc>";
             }
-            var grid = string.Concat(table.ColumnWidths.Select(w => $"<a:gridCol w=\"{Mm(w)}\"/>"));
-            var rows = string.Concat(table.Rows.Select(row => $"<a:tr h=\"{Mm(row.Height)}\">{string.Concat(row.Cells.Select(Cell))}</a:tr>"));
-            shapes.Append($"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{Mm(block.Bounds.X)}\" y=\"{Mm(block.Bounds.Y)}\"/><a:ext cx=\"{Mm(block.Bounds.Width)}\" cy=\"{Mm(block.Bounds.Height)}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid>{grid}</a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
+            // Each title row has its own grid. Horizontal merge continuations are
+            // can leave spurious cells in Impress on successive rows.
+            foreach (var row in table.Rows)
+            {
+                var grid = string.Concat(row.Cells.Select(cell => $"<a:gridCol w=\"{Mm(cell.Bounds.Width)}\"/>"));
+                var rows = $"<a:tr h=\"{Mm(row.Height)}\">{string.Concat(row.Cells.Select(Cell))}</a:tr>";
+                shapes.Append($"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id++}\" name=\"{X(name + "." + row.Cells[0].Key)}\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{Mm(block.Bounds.X)}\" y=\"{Mm(row.Cells[0].Bounds.Y)}\"/><a:ext cx=\"{Mm(block.Bounds.Width)}\" cy=\"{Mm(row.Height)}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr/><a:tblGrid>{grid}</a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
+            }
         }
 
         public string Build() => $"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"Slide\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>";

@@ -71,7 +71,9 @@ public static class ProfileStackExtrudeExecutor
                 ? SupportedBooleanHoleSpanKind.Through
                 : (Math.Abs(l.ZMax - spec.ZMax) < 1e-9
                     ? SupportedBooleanHoleSpanKind.BlindFromTop
-                    : SupportedBooleanHoleSpanKind.Contained);
+                    : Math.Abs(l.ZMin - spec.ZMin) < 1e-9
+                        ? SupportedBooleanHoleSpanKind.BlindFromBottom
+                        : SupportedBooleanHoleSpanKind.Contained);
             if (l.TopInnerCircleRadius.HasValue && Math.Abs(l.TopInnerCircleRadius.Value - l.InnerCircleRadius.Value) > 1e-9)
             {
                 var bottomRadius = l.InnerCircleRadius.Value;

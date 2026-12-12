@@ -157,9 +157,22 @@ public sealed class DrawingGenerationTests
         {
             using var stream = slide.Open(); var xml = System.Xml.Linq.XDocument.Load(stream);
             System.Xml.Linq.XNamespace a = "http://schemas.openxmlformats.org/drawingml/2006/main";
-            var table = Assert.Single(xml.Descendants(a + "tbl"), t => t.Descendants(a + "gridCol").Count() == 6);
-            Assert.Equal(6, table.Descendants(a + "gridCol").Count());
-            Assert.All(table.Elements(a + "tr"), row => Assert.Equal(6, row.Elements(a + "tc").Count()));
+            System.Xml.Linq.XNamespace p = "http://schemas.openxmlformats.org/presentationml/2006/main";
+            var title = Assert.Single(xml.Descendants(p + "grpSp"), group =>
+                group.Descendants(p + "cNvPr").Any(n => (string?)n.Attribute("name") == "Metadata.DrawingInfo"));
+            var rows = title.Descendants(a + "tbl").ToArray();
+            var plan = result.Artifacts.Drawing.Pages[0].InformationBlock!.Table!.Rows;
+            Assert.Equal(plan.Count, rows.Length);
+            for (var i = 0; i < plan.Count; i++)
+            {
+                var expected = plan[i].Cells;
+                var cells = Assert.Single(rows[i].Elements(a + "tr")).Elements(a + "tc").ToArray();
+                Assert.Equal(expected.Count, cells.Length);
+                Assert.Equal(expected.Select(c => (long)Math.Round(c.Bounds.Width * 36000)),
+                    rows[i].Descendants(a + "gridCol").Select(c => (long)c.Attribute("w")!));
+                for (var j = 0; j < expected.Count; j++)
+                    Assert.Equal(expected[j].ValueLines.Prepend(expected[j].Label), cells[j].Descendants(a + "t").Select(x => x.Value));
+            }
         }
         using var core = new StreamReader(archive.GetEntry("docProps/core.xml")!.Open());
         Assert.Contains("Codex (AI)", core.ReadToEnd(), StringComparison.Ordinal);

@@ -322,7 +322,7 @@ export class ModelSession {
       return result.files.map(file => {
         const binary = atob(file.base64);
         const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
-        return { fileName: file.fileName, mediaType: file.mediaType, bytes };
+        return { fileName: file.fileName, mediaType: file.mediaType, bytes, ...(file.drawingCoverage && { drawingCoverage: file.drawingCoverage }) };
       });
     });
   }

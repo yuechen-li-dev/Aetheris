@@ -412,7 +412,7 @@ public static partial class Program
                 var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets),
                     formats, Path.GetTempPath());
                 var file = ProductArtifactExporter.Package(files);
-                return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, base64 = Convert.ToBase64String(file.Bytes) } } };
+                return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, file.DrawingCoverage, base64 = Convert.ToBase64String(file.Bytes) } } };
             }
             catch (InvalidOperationException error)
             {

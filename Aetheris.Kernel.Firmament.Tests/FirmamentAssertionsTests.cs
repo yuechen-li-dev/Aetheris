@@ -31,6 +31,24 @@ public sealed class FirmamentAssertionsTests
             .Single(h => h.Name == "sensor").EntryMm[0]);
     }
 
+    [Fact]
+    public void NamedHoleExpectationsFollowTheParameterAndCatchAFrozenCoordinate()
+    {
+        var source = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
+            "fixtures/Regression/OrientedComposeHoles/parametric-traced-bracket-finished.firmament"));
+        var checkedPart = source.Insert(source.LastIndexOf('}'),
+            "  Assert.Near Hole mount { center: Point2(13mm, width / 2); diameter: 4mm; tolerance: 0.001mm }\n");
+        Assert.True(FirmamentBuildAndExport.CompileSource(checkedPart).IsSuccess);
+        var wider = checkedPart.Replace("width: Length = 20mm", "width: Length = 26mm");
+        Assert.Contains(FirmamentBuildAndExport.CompileSource(wider).Diagnostics,
+            d => d.Message.Contains("mount.Center") && d.Message.Contains("[13, 13]"));
+        var following = wider.Replace("Point2(13mm, 10mm)", "Point2(13mm, width / 2)");
+        var built = FirmamentBuildAndExport.CompileSource(following);
+        Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal([13d, 13], Assert.Single(new FirmamentMeasurements(built.Value).Holes).CenterMm);
+        Assert.False(FirmamentBuildAndExport.CompileSource(following.Replace("width / 2); diameter: 4mm", "missing / 2); diameter: 4mm")).IsSuccess);
+    }
+
     [Theory]
     [InlineData("counterboreDepth: 4mm", "counterboreDepth: 3mm")]
     [InlineData("counterboreDepth: 4mm", "countersinkDepth: 4mm")]

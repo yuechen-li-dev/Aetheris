@@ -26,7 +26,7 @@ internal static class FirmamentAssertionSyntax
             .Where(IsAssertion).ToArray();
 
     internal static (IReadOnlyList<FirmamentV2VolumeAssertion> Volume, IReadOnlyList<FirmamentGeometryAssertion> Geometry) Parse(
-        string source, List<string> diagnostics)
+        string source, List<string> diagnostics, FirmamentCompileTimeValues compileTime)
     {
         var volume = new List<FirmamentV2VolumeAssertion>();
         var geometry = new List<FirmamentGeometryAssertion>();
@@ -44,7 +44,10 @@ internal static class FirmamentAssertionSyntax
             { diagnostics.Add($"{FirmamentV2Parser.AssertVolumeKindUnsupported}:{kind}:{target}"); continue; }
             if (declaration.Body is null || target.Length == 0)
             { diagnostics.Add($"{FirmamentV2Parser.AssertVolumeMalformed}:{target}"); continue; }
-            var fields = new FirmamentSyntaxFields(declaration, diagnostics);
+            // Hole expectations may track a design parameter independently of the feature.
+            // Bind the same typed scalar expressions used to place the hole.
+            var fields = new FirmamentSyntaxFields(declaration, diagnostics,
+                bind: kind == "Hole" ? compileTime.NominalExpression : null);
             var noteExpression = fields.Take("Note");
             var note = noteExpression is LiteralSyntax { Kind: LiteralKind.String } ? FirmamentSyntaxValues.Reference(noteExpression) : null;
             if (noteExpression is not null && note is null) diagnostics.Add($"{FirmamentV2Parser.AssertVolumeMalformed}:{target}:Note");

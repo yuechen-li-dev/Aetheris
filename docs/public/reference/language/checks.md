@@ -64,6 +64,13 @@ recess. Use `counterboreDiameter` and `counterboreDepth` for a flat recess, or
 A missing name, ambiguous target, missing recess or unverified pair of rims
 rejects the check. Blind holes and anonymous imported faces are outside this check.
 
+A hole check can follow a design parameter. For an upright with local X running
+across the extrusion, use `center: Point2(width / 2, 35mm)` inside
+`Assert.Near Hole`. Widening a 20 mm extrusion to 26 mm changes the expected
+X coordinate from 10 to 13 mm. A hole left at 10 mm then fails the build.
+A fixed interface can instead use a literal expected point. The tolerance is
+a numerical verification threshold, independent of manufacturing PMI.
+
 ### Check a body
 
 Use `Assert.Near Volume` and `Assert.Near Bounds` for comparisons with an

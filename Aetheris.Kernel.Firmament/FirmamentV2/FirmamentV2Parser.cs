@@ -708,14 +708,14 @@ public static partial class FirmamentV2Parser
             }
             if (standaloneConstruction) parsed = parsed with { Document = parsed.Document with { ModelName = parsed.BoundProfile?.Name ?? parsed.BoundComposition?.Feature?.Name ?? parsed.Document.ModelName } };
             return WithFeatureMetadata(
-                AttachVolumeAssertionsAndSymbols(WithPolygonMetadata(parsed, polygonExpansion), source, canonicalStaticExpansion.Document, diagnostics),
+                AttachVolumeAssertionsAndSymbols(WithPolygonMetadata(parsed, polygonExpansion), source, canonicalStaticExpansion.Document, diagnostics, compileTime),
                 featureExpansion, compileTime) with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true, BoundSchema = FirmamentFrontendSchema.Mechanical, BoundSource = parsed.BoundSource ?? source };
         }
 
         if (syntax.Document.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text is "Model" or "Struct" or "Concept"
             || d.Modifiers.Any(m => m.Name.Text == "Concept")))
             return Recognized(WithFeatureMetadata(
-                AttachVolumeAssertionsAndSymbols(WithPolygonMetadata(ParseConceptModelingDocument(RemoveCanonicalVolumeAssertions(source), diagnostics, templateExpansion.Instantiations, compileTime), polygonExpansion), source, canonicalStaticExpansion.Document, diagnostics),
+                AttachVolumeAssertionsAndSymbols(WithPolygonMetadata(ParseConceptModelingDocument(RemoveCanonicalVolumeAssertions(source), diagnostics, templateExpansion.Instantiations, compileTime), polygonExpansion), source, canonicalStaticExpansion.Document, diagnostics, compileTime),
                 featureExpansion, compileTime)) with { ParserRoute = "ConceptModeling" };
 
         if (ContainsRawBackendId(source)) diagnostics.Add(RawBackendIdReferenceForbidden);
@@ -1820,7 +1820,7 @@ public static partial class FirmamentV2Parser
 
     private static string RemoveCanonicalVolumeAssertions(string source) => FirmamentAssertionSyntax.Mask(source);
 
-    private static FirmamentV2ParseResult AttachVolumeAssertionsAndSymbols(FirmamentV2ParseResult parsed, string source, FirmamentV2StaticAuthoringDocument? staticAuthoring, List<string> diagnostics)
+    private static FirmamentV2ParseResult AttachVolumeAssertionsAndSymbols(FirmamentV2ParseResult parsed, string source, FirmamentV2StaticAuthoringDocument? staticAuthoring, List<string> diagnostics, FirmamentCompileTimeValues compileTime)
     {
         if (parsed.BoundProfile is { } profile && staticAuthoring?.EquationCurves is { Count: > 0 } curves)
             parsed = parsed with { BoundProfile = EquationCurveAuthoring.RestoreProvenance(profile, curves) };
@@ -1828,7 +1828,7 @@ public static partial class FirmamentV2Parser
         var threads = ParseCanonicalThreads(source, diagnostics);
         if (threads is null)
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
-        var assertions = FirmamentAssertionSyntax.Parse(source, diagnostics);
+        var assertions = FirmamentAssertionSyntax.Parse(source, diagnostics, compileTime);
         var normalized = parsed.Document with { StaticAuthoring = staticAuthoring, VolumeAssertions = assertions.Volume, GeometryAssertions = assertions.Geometry, Threads = threads };
         normalized = BindSemanticConstraintProjections(normalized, source, diagnostics);
         if (diagnostics.Any(IsFatalDiagnosticCode))

@@ -74,17 +74,31 @@ public static class PmiDisplayProjection
         var between = new List<(Step242SemanticPmiInspectionItem Item, Vector3D Normal, IReadOnlyList<Point3D> A, IReadOnlyList<Point3D> B)>();
         var fromModel = new HashSet<int>();
         var unlocated = new List<Step242SemanticPmiInspectionItem>();
-        PlanarFeature Lead(DisplayFaceMeshPatch[] faces)
+        PlanarFeature? Lead(DisplayFaceMeshPatch[] faces)
         {
             var lead = faces.MaxBy(Area)!;
-            var sum = new Vector3D(0, 0, 0);
+            var sum = Vector3D.Zero;
+            var largest = Vector3D.Zero;
+            var largestArea = 0d;
+            var totalArea = 0d;
             for (var i = 0; i + 2 < lead.TriangleIndices.Count; i += 3)
             {
                 var a = lead.Positions[lead.TriangleIndices[i]]; var b = lead.Positions[lead.TriangleIndices[i + 1]]; var c = lead.Positions[lead.TriangleIndices[i + 2]];
-                sum += (b - a).Cross(c - a);
+                var areaVector = (b - a).Cross(c - a);
+                var area = areaVector.Length;
+                if (!double.IsFinite(area)) continue;
+                sum += areaVector;
+                totalArea += area;
+                if (area > largestArea)
+                {
+                    largest = areaVector;
+                    largestArea = area;
+                }
             }
-            var normal = sum.Length > 1e-12 ? sum / sum.Length : new Vector3D(0, 0, 1);
-            return new PlanarFeature(normal, [lead]);
+            // Opposing normals on a curved face can cancel. Use an actual triangle's
+            // normal when the residual is small relative to the area of the face.
+            var direction = sum.Length > totalArea * 1e-9 ? sum : largest;
+            return direction.TryNormalizeNonzero(out var normal) ? new PlanarFeature(normal, [lead]) : null;
         }
         static double Area(DisplayFaceMeshPatch patch)
         {
@@ -136,7 +150,7 @@ public static class PmiDisplayProjection
                     continue;
                 }
             }
-            Feature feature;
+            Feature? feature;
             static bool OnePlane(SurfaceGeometry[] faces)
             {
                 var plane = faces[0].Plane!.Value; var n = plane.Normal.ToVector();
@@ -178,6 +192,11 @@ public static class PmiDisplayProjection
             }
             // Cones, tori, spheres and freeform faces: the callout points at the largest face along its mean normal.
             else feature = Lead(targets);
+            if (feature is null)
+            {
+                unlocated.Add(item);
+                continue;
+            }
             specs.Add(new(item, targets, feature));
         }
 

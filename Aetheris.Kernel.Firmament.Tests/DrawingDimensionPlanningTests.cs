@@ -290,6 +290,43 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Contains(result.Diagnostics, d => (d.Source + d.Message).Contains("pmi-bundle-invalid"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PositionScheduleUsesBoundPlanesAndPhysicalAxes(bool incompleteFrame)
+    {
+        using var scratch = new Scratch();
+        var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical/PMI/showcase-bearing-mount.firmament"))
+            .Replace("[-mountX, -mountY]", "[-51.125mm, -31.25mm]")
+            .Replace("Datum B { target: face(-X)", "Datum B { target: face(+X)")
+            .Replace("MountLocation", "SeatPattern");
+        if (incompleteFrame) source = source.Replace("datumRefs: [A, B, C]", "datumRefs: [A, B]");
+        var model = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(model.IsSuccess, string.Join("; ", model.Diagnostics.Select(i => i.Message)));
+        var result = FirmamentDrawingCompiler.GenerateFromStepOrReference(model.Value.StepText, "Fixture", "fixture.step",
+            FirmamentDrawingCompiler.AuthoredPmiNames(model.Value), scratch.Path, FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics));
+        var pages = result.Artifacts!.Drawing.Pages;
+        var locationPages = pages.Where(p => p.Tables.Any(t => t.Kind == DrawingTableKind.BasicLocations)).ToArray();
+        if (incompleteFrame)
+        {
+            Assert.Empty(locationPages);
+            Assert.Contains(pages[0].Notes, n => n.Contains("CHECK AXIS LOCATIONS"));
+            return;
+        }
+        var sheet = Assert.Single(locationPages);
+        var table = Assert.Single(sheet.Tables);
+        Assert.Equal(new[] { "AXIS", "POS ID", "Ø NOM", "X FROM B", "Y FROM C" }, table.Columns);
+        var controls = pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows)
+            .Where(row => row[2] == "POSITION").ToDictionary(row => row[1], row => row[0]);
+        Assert.Equal(5, table.Rows.Count);
+        Assert.Single(table.Rows, row => row.Skip(1).SequenceEqual(new[] { controls["BoreLocation"], "22", "-65", "45" }));
+        Assert.Single(table.Rows, row => row.Skip(1).SequenceEqual(new[] { controls["SeatPattern"], "6.6", "-116.125", "13.75" }));
+        Assert.Equal(4, table.Rows.Count(row => row[1] == controls["SeatPattern"]));
+        Assert.Equal(table.Rows.Select(row => row[0]).Order(), sheet.Annotations.Select(a => a.EngineeringDisplay).Order());
+        Assert.Equal(10, Assert.Single(sheet.Views).Primitives.Count(p => p.Kind == DrawingPrimitiveKind.CenterMark));
+    }
+
     private static string Fixture() => System.IO.Path.Combine(Root(), "fixtures/Regression/DrawingGeneration/inspection-plate.firmament");
     private sealed class Scratch : IDisposable
     {

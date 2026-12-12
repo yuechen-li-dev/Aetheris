@@ -10,7 +10,7 @@ public enum DrawingAnnotationKind { LinearDimension, DiameterDimension, RadiusDi
 /// <summary>How an annotation's body is drawn: a text box, a numbered balloon (a circle around the number) or a datum
 /// feature symbol (a boxed letter whose leader ends in a filled triangle on the feature).</summary>
 public enum DrawingAnnotationShape { Box, Balloon, DatumFeature }
-public enum DrawingTableKind { Design, BillOfMaterials, HoleCoordinates }
+public enum DrawingTableKind { Design, BillOfMaterials, HoleCoordinates, BasicLocations }
 
 public readonly record struct DrawingPoint2(double X, double Y);
 

@@ -113,19 +113,25 @@ public static partial class FirmamentDrawingCompiler
             var point = Center(hole);
             var r = (hole.MouthDiameter ?? hole.Diameter) * view.Scale / 2;
             var provenance = $"Coordinate schedule: {hole.X:R}, {hole.Y:R}; {string.Join("; ", hole.SourceReferences)}";
-            // A hole's tag sits at one of its four diagonals: the first clear of the part's edges, its own and other
-            // holes' center marks and the tags already placed, so a hole near an edge or a neighbour still gets one.
-            var width = DrawingInterFont.Load().MeasureMillimetres(hole.Identity, 3.2) + 3;
-            DrawingPoint2[] spots = [new(point.X + r + 1.5, point.Y - r - 5), new(point.X + r + 1.5, point.Y + r - 1),
-                new(point.X - r - 1.5 - width, point.Y - r - 5), new(point.X - r - 1.5 - width, point.Y + r - 1),
-                new(point.X - width / 2, point.Y - r - 8), new(point.X - width / 2, point.Y + r + 2)];
-            var tag = spots.Select(at => DefinedLabel(hole.Identity, view.Identity, hole.Identity, at, [], point, provenance))
-                .FirstOrDefault(label => DrawingAnnotationLayout.Contains(view.Viewport, label.SelectedCandidate.Body)
-                    && !DrawingAnnotationLayout.CollidesModel(label.SelectedCandidate.Body, view)
-                    && !annotations.Any(a => DrawingAnnotationLayout.Pad(a.SelectedCandidate.Body).Intersects(label.SelectedCandidate.Body)))
-                ?? DefinedLabel(hole.Identity, view.Identity, hole.Identity, spots[0], [], point, provenance);
-            annotations.Add(tag);
+            AddAxisTag(view, annotations, hole.Identity, point, r, provenance);
         }
         return view;
+    }
+
+    private static void AddAxisTag(DrawingViewIr view, List<DrawingAnnotationIr> annotations, string identity,
+        DrawingPoint2 point, double r, string provenance)
+    {
+        // A hole's tag sits at one of its four diagonals: the first clear of the part's edges, its own and other
+        // holes' center marks and the tags already placed, so a hole near an edge or a neighbour still gets one.
+        var width = DrawingInterFont.Load().MeasureMillimetres(identity, 3.2) + 3;
+        DrawingPoint2[] spots = [new(point.X + r + 1.5, point.Y - r - 5), new(point.X + r + 1.5, point.Y + r - 1),
+            new(point.X - r - 1.5 - width, point.Y - r - 5), new(point.X - r - 1.5 - width, point.Y + r - 1),
+            new(point.X - width / 2, point.Y - r - 8), new(point.X - width / 2, point.Y + r + 2)];
+        var tag = spots.Select(at => DefinedLabel(identity, view.Identity, identity, at, [], point, provenance))
+            .FirstOrDefault(label => DrawingAnnotationLayout.Contains(view.Viewport, label.SelectedCandidate.Body)
+                && !DrawingAnnotationLayout.CollidesModel(label.SelectedCandidate.Body, view)
+                && !annotations.Any(a => DrawingAnnotationLayout.Pad(a.SelectedCandidate.Body).Intersects(label.SelectedCandidate.Body)))
+            ?? DefinedLabel(identity, view.Identity, identity, spots[0], [], point, provenance);
+        annotations.Add(tag);
     }
 }

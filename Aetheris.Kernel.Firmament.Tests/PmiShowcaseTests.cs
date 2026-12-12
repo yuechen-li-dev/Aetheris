@@ -170,8 +170,8 @@ public sealed class PmiShowcaseTests
         var result = FirmamentBuildAndExport.CompileSource(Showcase());
         Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
         var inspection = Step242SemanticPmiInspector.Inspect(result.Value.StepText);
-        Assert.Equal(3, inspection.DatumCount); Assert.Equal(17, inspection.DimensionCount);
-        Assert.Equal(5, inspection.GeometricToleranceCount); Assert.Equal(3, inspection.AnnotationCount);
+        Assert.Equal(3, inspection.DatumCount); Assert.Equal(20, inspection.DimensionCount);
+        Assert.Equal(5, inspection.GeometricToleranceCount); Assert.Equal(9, inspection.AnnotationCount);
         Assert.All(inspection.Items.Where(i => i.Kind != "Annotation"), i => Assert.NotEmpty(i.GeometricFaceEntityIds));
         var display = PmiDisplayProjection.FromStep(result.Value.StepText);
         Assert.Equal(inspection.Items.Count, display.Count);

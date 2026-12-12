@@ -170,6 +170,7 @@ public static partial class FirmamentDrawingCompiler
         var schedule = new List<IReadOnlyList<string>>();
         var dimensionKinds = new Dictionary<string, string>();
         var groupedRows = new Dictionary<string, (DrawingPmiBundle Bundle, IReadOnlyList<string> Row)>();
+        var positionIds = new Dictionary<int, string>();
         var balloon = 0;
         // Authored balloon placement (Label records in the source's Pmi block), keyed by each PMI reference.
         var labelDiagnostics = new List<string>();
@@ -212,6 +213,7 @@ public static partial class FirmamentDrawingCompiler
             if (bundle is not null && dimensionKind is not null) dimensionKinds[reference] = dimensionKind;
             void AddRow(IReadOnlyList<string> row)
             {
+                if (item.Kind == "Position") positionIds.Add(item.EntityId, row[0]);
                 if (bundle is null) schedule.Add(row);
                 else
                 {
@@ -301,10 +303,10 @@ public static partial class FirmamentDrawingCompiler
             name + "Drawing", "AutomaticPmiSheets", Author: signoff?.Drawn.Name, Date: signoff?.Drawn.Date,
             Description: "Semantic PMI projection; manufacturing release requires engineering review") { Signoff = signoff };
         var envelope = samples.Boundaries.SelectMany(line => line.Points).ToArray();
-        string[] notes = [ "DIMENSIONS: mm. PMI VALUES AND TOLERANCES RETAIN SOURCE AUTHORITY.",
+        string[] notes = [ "DIMENSIONS: mm. SOURCE PMI GOVERNS.",
             "INCOMPLETE GEOMETRY DEFINITION - NOT FOR MANUFACTURE.",
             FormattableString.Invariant($"REFERENCE ENVELOPE (mm): X ~{envelope.Max(p => p.X) - envelope.Min(p => p.X):0.###} / Y ~{envelope.Max(p => p.Y) - envelope.Min(p => p.Y):0.###} / Z ~{envelope.Max(p => p.Z) - envelope.Min(p => p.Z):0.###}. SAMPLED; NO TOLERANCE."),
-            inspected.Items.Count == 0 ? "NO SUPPORTED SEMANTIC PMI FOUND. GEOMETRY VIEWS ONLY." : "BALLOONS IDENTIFY ASSOCIATED FACES; EACH REQUIREMENT IS ONE ROW OF THE PMI SCHEDULE.",
+            inspected.Items.Count == 0 ? "NO SUPPORTED SEMANTIC PMI FOUND. GEOMETRY VIEWS ONLY." : "MATCH BALLOONS TO PMI TABLE IDS.",
             "VALUES IN PARENTHESES ARE MODEL NOMINALS FOR SIZES THE FILE STATES WITHOUT A VALUE (REFERENCE)." ];
         var requested = new List<(string Name, double[] Direction, string? Bundle, string[] Pmi, IReadOnlyList<string>[] Rows)>();
         foreach (var view in definitions)
@@ -314,6 +316,9 @@ public static partial class FirmamentDrawingCompiler
                 group.Key is null ? [] : chunk.Select(r => groupedRows[r].Row).ToArray()));
 
         var pages = nominal?.Pages.ToList() ?? [];
+        var basics = PlanBasicLocations(body, inspected.Items, faceMap, positionIds);
+        if (basics.Select(x => x.Control).Distinct().Count() != positionIds.Count)
+            notes = [.. notes, "INCOMPLETE BASIC DIMENSIONS. CHECK AXIS LOCATIONS IN MODEL."];
         if (nominal is null)
         {
             var overview = OverviewViews(name, body);
@@ -325,6 +330,16 @@ public static partial class FirmamentDrawingCompiler
         }
         var status = nominal?.Pages[0].InformationBlock!.Fields["Status"] ?? "REFERENCE ONLY";
         var projections = new Dictionary<(string, DrawingHiddenLinePolicy), DrawingViewIr>();
+        if (basics.Count > 0)
+        {
+            var policy = DrawingHiddenLinePolicy.VisibleAndHidden;
+            var top = DrawingProjectionEngine.Project([new(name, name, body)], "TOP", DrawingProjectionKind.Orthographic,
+                policy, [0, 0, 1], [], new(0, 0, 124, 124), new(2, "B2"));
+            projections.Add(("TOP", policy), top);
+            foreach (var group in basics.GroupBy(b => b.Frame))
+            foreach (var chunk in group.Chunk(14))
+                pages.Add(BasicLocationSheet(name, metadata, status, pages.Count + 1, top, chunk));
+        }
         foreach (var request in requested)
         {
             var page = pages.Count + 1;

@@ -58,6 +58,26 @@ limits or upgrades a reference drawing to a manufacturing definition.
 PDF, SVG and PPTX share the same sheet plan and measured column widths.
 When space permits, a dimensioned sheet includes an isometric orientation view.
 
+### Basic locations for a position control
+
+On reference drawings, **Basic axis locations** keys each physical axis to
+its position control by table ID. Read X to the right and Y up in the top
+view. Both distances are signed from the named datum planes. A datum on the
+right can therefore give negative X values. The nominal diameter identifies
+the feature. The size limits and position tolerance stay in the PMI tables.
+
+The compiler reads the final cylinder axes and datum planes through their
+AP242 associations. It needs Z-parallel axes and three simple planar datums,
+primary normal to Z and the other two normal to X and Y in either order.
+Split walls on the same axis and diameter give one row. An unresolved frame,
+mixed wall diameters on one axis or a quantity mismatch leaves that control
+out of the coordinate table and adds a warning to the overview.
+
+Try the [bearing mount](../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+with `drawing generate` and `--reference-only`. Moving a hole changes its
+coordinates without editing the drawing. Separate `Location` records locate
+both pockets and the hub. These ordinary dimensions carry no position control.
+
 ## What gets dimensioned automatically
 
 - Rectangular plate or box stock with holes normal to its top or bottom.

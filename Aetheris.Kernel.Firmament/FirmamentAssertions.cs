@@ -42,6 +42,37 @@ public static partial class FirmamentBuildAndExport
         var geometryResults = new List<FirmamentGeometryAssertionResult>();
         foreach (var assertion in geometry)
         {
+            if (assertion.HoleChecks is { } checks)
+            {
+                var matches = measurements.Holes.Where(h => h.Name == assertion.TargetBodyId).ToArray();
+                if (matches.Length != 1 || export.Features?.Count(h => h.Name == assertion.TargetBodyId) != 1)
+                {
+                    Error($"firmament-v2-assert-hole-unverified: '{assertion.TargetBodyId}' needs one named hole with measurable entry and exit rims. Use measure to list available holes.", assertion.SourceSpan);
+                    continue;
+                }
+                var hole = matches[0];
+                var failures = new List<string>();
+                foreach (var (field, expected) in checks)
+                {
+                    double[]? actual = field switch
+                    {
+                        "Center" => hole.CenterMm, "Entry" => hole.EntryMm, "Exit" => hole.ExitMm,
+                        "Diameter" => [hole.DiameterMm], "Depth" => [hole.DepthMm],
+                        "CounterboreDiameter" when hole.CounterboreDiameterMm is double bd => [bd],
+                        "CounterboreDepth" when hole.CounterboreDepthMm is double bh => [bh],
+                        "CountersinkDiameter" when hole.CountersinkDiameterMm is double sd => [sd],
+                        "CountersinkDepth" when hole.CountersinkDepthMm is double sh => [sh],
+                        _ => null
+                    };
+                    if (actual is not null && actual.Zip(expected).All(pair => Math.Abs(pair.First - pair.Second) <= assertion.ToleranceMm)) continue;
+                    var measured = actual is null ? "unavailable" : string.Join(", ", actual);
+                    failures.Add($"firmament-v2-assert-hole-failed: {hole.Name}.{field} expected [{string.Join(", ", expected)}] mm, measured [{measured}] mm, tolerance {assertion.ToleranceMm} mm.");
+                }
+                foreach (var failure in failures) Error(failure, assertion.SourceSpan);
+                geometryResults.Add(new(assertion.Id, assertion.Kind, hole.FeatureId, failures.Count == 0,
+                    hole.Method, failures.FirstOrDefault(), assertion.SourceSpan));
+                continue;
+            }
             if (!Target(assertion.TargetBodyId, assertion.SourceSpan)) continue;
             bool passed; string method; string? reason;
             if (assertion.Kind == "Bounds")

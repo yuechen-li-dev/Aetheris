@@ -150,6 +150,9 @@ internal static class FirmamentV2CanonicalSymbolBinder
         }
         foreach (var assertion in document.GeometryAssertions)
         {
+            // Patterns create keyed hole names during expansion. Bind these against
+            // the exported feature receipts, never a same-named material body.
+            if (assertion.HoleChecks is not null) continue;
             if (!byName.TryGetValue(assertion.TargetBodyId, out var target)) diagnostics.Add($"firmament-v2-assert-target-unknown:{assertion.TargetBodyId}");
             else if (target.Kind is not (FirmamentV2CanonicalSymbolKind.Body or FirmamentV2CanonicalSymbolKind.Compose)) diagnostics.Add($"firmament-v2-assert-target-not-material-body:{assertion.TargetBodyId}:{target.Kind}");
             else bindings.Add(new($"Assert{assertion.Kind}:{assertion.Id}", "Target", target.CanonicalId, assertion.SourceSpan));

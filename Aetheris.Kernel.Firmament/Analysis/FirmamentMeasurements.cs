@@ -33,6 +33,7 @@ public sealed class FirmamentMeasurements
     private readonly BrepSdfVolumeField? finalField;
     private readonly string fieldRejection;
     public BrepBody Body { get; }
+    public IReadOnlyList<FirmamentHoleMeasurement> Holes { get; }
     public string? TargetBodyId { get; }
     public FirmamentTopologyMeasurement Topology { get; }
     public FirmamentBoundsMeasurement? Bounds { get; }
@@ -40,6 +41,7 @@ public sealed class FirmamentMeasurements
     public FirmamentMeasurements(FirmamentStepExportResult product)
     {
         this.product = product;
+        Holes = FirmamentHoleMeasurement.MeasureAll(product);
         var imported = Step242Importer.ImportBody(product.StepText);
         if (!imported.IsSuccess) throw new InvalidOperationException("firmament-measurement-import-failed: " + string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
         Body = imported.Value;

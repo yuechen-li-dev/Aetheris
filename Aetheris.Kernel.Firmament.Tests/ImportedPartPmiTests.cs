@@ -20,6 +20,34 @@ public sealed class ImportedPartPmiTests
     }
     private static string Source() => File.ReadAllText(Path.Combine(Repo(), "fixtures/Regression/ImportedPartPmi/annotated-part.firmament"));
     private static string Step() => File.ReadAllText(Path.Combine(Repo(), "testdata/firmament/inline-step/canonical-through-hole.step"));
+
+    [Fact, Trait("Category", "SlowCorpus")]
+    public void Stc09ImportedCalloutsProjectOnCurvedFaces()
+    {
+        const string file = "nist_stc_09_asme1_ap242-e3.stp";
+        var step = File.ReadAllText(Path.Combine(Repo(), "testdata/step242/nist/STC", file));
+        const string source = """
+            Model Stc09 {
+                units: mm
+                InlineStep part { path: "nist_stc_09_asme1_ap242-e3.stp" textSha256: "dbae6993d83ced7e116fccb8e3fce4a8dfa5044e1ac565efb8df589d3860e3ad" }
+            }
+            """;
+        var built = FirmamentBuildAndExport.CompileSource(source, resources: new Dictionary<string, string> { [file] = step });
+        Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics));
+        var inspection = Step242SemanticPmiInspector.Inspect(built.Value.StepText);
+        Assert.True(inspection.Success, string.Join("; ", inspection.Diagnostics));
+
+        var annotations = PmiDisplayProjection.FromStep(built.Value.StepText);
+        Assert.NotEmpty(annotations);
+        Assert.Equal(inspection.Items.Count, annotations.Count);
+        Assert.All(annotations, annotation =>
+        {
+            Assert.All(annotation.Anchor, value => Assert.True(double.IsFinite(value)));
+            Assert.All(annotation.LabelPosition, value => Assert.True(double.IsFinite(value)));
+        });
+        Assert.Contains(annotations, annotation => annotation.Target is not null && annotation.StepFaceEntities.Count > 0);
+    }
+
     [Fact]
     public void SnapshotAssets_AreExplicitAndRemainImmutableAfterAdmission()
     {

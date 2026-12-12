@@ -237,6 +237,59 @@ public sealed class DrawingDimensionPlanningTests
         while (directory is not null && !File.Exists(System.IO.Path.Combine(directory.FullName, "Aetheris.slnx"))) directory = directory.Parent;
         return directory!.FullName;
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BundlesKeepTheDefinitionAndPutEachRegisterBesideItsOwnProjection(bool reference)
+    {
+        using var scratch = new Scratch();
+        var source = File.ReadAllText(Fixture()).Replace("Pmi {", """
+            Pmi {
+                Bundle Mount { records: [Size1, Size2]; view: Front }
+                Bundle Pilot { records: [Size3]; view: Front }
+                Bundle Locate { records: [A, Size4]; view: Top }
+            """);
+        var product = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(product.IsSuccess, string.Join("\n", product.Diagnostics));
+        var bundles = FirmamentDrawingCompiler.AuthoredPmiBundles(product.Value);
+        var expected = FirmamentDrawingCompiler.AuthoredPmiNames(product.Value);
+        Assert.Equal(11, expected.Count);
+        var result = FirmamentDrawingCompiler.GenerateFromStep(product.Value.StepText, "Plate", "part.firmament",
+            expected, scratch.Path, new(reference) { Bundles = bundles });
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
+        var drawing = result.Artifacts!.Drawing;
+        Assert.Equal(!reference, drawing.DefinitionEvidence!.NominalGeometryComplete);
+        if (!reference) Assert.Equal(10, Assert.Single(drawing.Pages[0].Tables).Rows.Count);
+        foreach (var bundle in bundles)
+        {
+            var page = Assert.Single(drawing.Pages, p => p.Views.Any(v => v.PmiBundle == bundle.Name));
+            var view = Assert.Single(page.Views);
+            Assert.Equal(bundle.View, view.Identity);
+            Assert.Equal(DrawingHiddenLinePolicy.VisibleAndHidden, view.HiddenLinePolicy);
+            var table = Assert.Single(page.Tables);
+            Assert.False(table.Bounds.Intersects(view.Viewport));
+            Assert.Equal(table.Bounds.Width, table.ColumnWidths!.Sum(), 6);
+            Assert.Equal(bundle.Records.Order(), table.Rows.Select(row => row[1]).Order());
+            Assert.Equal(bundle.Records.Order(), view.AssignedPmi.Select(r => r.Split(':').Last()).Order());
+        }
+        if (reference) Assert.Equal(11, drawing.Pages.SelectMany(page => page.Tables).Sum(t => t.Rows.Count));
+    }
+
+    [Theory]
+    [InlineData("Bundle X { records: [Lost] }")]
+    [InlineData("Bundle X { records: [] }")]
+    [InlineData("Bundle X { records: [A]; view: Back }")]
+    [InlineData("Bundle X { records: [A]; view: Top; view: Right }")]
+    [InlineData("Bundle X { records: [A] } Bundle Y { records: [A] }")]
+    [InlineData("Bundle X { records: [A] } Bundle X { records: [Size1] }")]
+    [InlineData("Bundle X { records: [A]; view: Front } Label L { record: A; view: Top }")]
+    public void BrokenBundleOwnershipIsAnAuthoringError(string directive)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(File.ReadAllText(Fixture()).Replace("Pmi {", "Pmi {\n" + directive + "\n"));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => (d.Source + d.Message).Contains("pmi-bundle-invalid"));
+    }
+
     private static string Fixture() => System.IO.Path.Combine(Root(), "fixtures/Regression/DrawingGeneration/inspection-plate.firmament");
     private sealed class Scratch : IDisposable
     {

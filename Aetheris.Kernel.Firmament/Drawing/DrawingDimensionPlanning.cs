@@ -19,7 +19,7 @@ public static partial class FirmamentDrawingCompiler
 
     private static DrawingCompileResult GenerateDefinedPart(string path, string source, string name, string sourceKind,
         BrepBody body, IReadOnlyList<Step242SemanticPmiInspectionItem> pmi, IReadOnlyDictionary<int, FaceId> faceMap,
-        DrawingSignoffIr? signoff, DrawingGenerationOptions options, string outputDirectory)
+        DrawingSignoffIr? signoff, DrawingGenerationOptions options, Func<DrawingIr, DrawingCompileResult> finish)
     {
         // A general note named Material states the material: it fills the title block unless one was given.
         if (MaterialNote(pmi) is { } material)
@@ -204,6 +204,19 @@ public static partial class FirmamentDrawingCompiler
                 $"STEP #{datum.EntityId}; face {faceIds[0].Value}; plane {plane.Origin}") with { Kind = DrawingAnnotationKind.Datum };
             annotations.Add(label);
         }
+        // Use the free area under the hole specifications for orientation. Never displace a dimension.
+        var freeTop = 45 + 7 * (chunks[0].Length + groupLines.Count);
+        if (freeTop <= 111)
+        {
+            var area = new DrawingRect(185, freeTop, 100, 154 - freeTop);
+            var iso = DrawingProjectionEngine.Project([new(name, name, body)], "ISOMETRIC", DrawingProjectionKind.Isometric,
+                DrawingHiddenLinePolicy.VisibleOnly, [1, 1, 1], [], area, new(1, "C5"));
+            var fit = Math.Min(94 / iso.GeometryBounds.Width, (area.Height - 14) / iso.GeometryBounds.Height) * iso.Scale;
+            // An orientation view may use an intermediate reduction if the next preferred
+            // scale would leave most of the space empty.
+            var isoScale = new[] { 1d / 3, 1d / 4, StandardScale(fit) }.Where(s => s <= fit * (1 + 1e-12)).Max();
+            views.Add(AtScale(iso, isoScale) with { Viewport = area });
+        }
         for (int i = 0; i < groupLines.Count; i++)
         {
             var line = groupLines[i];
@@ -223,7 +236,7 @@ public static partial class FirmamentDrawingCompiler
                 new(185, 30, 100, 7 * (chunk.Length + 1)), new(number, "B5"))];
             if (tables.SelectMany(t => t.Rows.Prepend(t.Columns)).SelectMany(r => r).Any(value => DrawingInterFont.Load().MeasureMillimetres(value, 2.8) > 100d / 4 - 2))
                 return Failure("drawing-layout-impossible: A hole-schedule value exceeds its measured cell width. Use an authored wider schedule; values were not truncated.");
-            var fields = new Dictionary<string, string> { ["Units"] = "mm", ["Scale"] = "×" + Number(scale), ["Sheet"] = $"{number}/{chunks.Length}",
+            var fields = new Dictionary<string, string> { ["Units"] = "mm", ["Scale"] = views.Any(v => v.Scale != scale) ? "SEE VIEWS" : DrawingScaleText.Ratio(scale), ["Sheet"] = $"{number}/{chunks.Length}",
                 ["Status"] = missing.Count == 0 ? "DIMENSIONED - REVIEW" : "INCOMPLETE REQUIREMENTS" };
             pages.Add(new(number, DrawingPageOrientation.Landscape, 297, 210, new(12, 18, 273, 135),
                 index == 0 ? views : [], index == 0 ? annotations : [], tables, notes, zones,
@@ -236,7 +249,7 @@ public static partial class FirmamentDrawingCompiler
             new Dictionary<string, string> { ["Source"] = path, ["SHA256"] = StableHash(source), ["Requirements"] = $"linear={options.LinearToleranceMillimetres?.ToString("R", CultureInfo.InvariantCulture) ?? "unspecified"}; angular={options.AngularToleranceDegrees?.ToString("R", CultureInfo.InvariantCulture) ?? "unspecified"}; material={options.Material ?? "unspecified"}" },
             StableHash(source)[..16], [], sourceKind), LocateAnnotations(layout.Pages), layout.Evidence, new(0, 0, 0, 0, 0), [],
             "Exact stock boundaries and axial sections; coordinate dimensions from finished left/bottom edges.") { DefinitionEvidence = evidence };
-        return WriteArtifacts(result, Path.GetFullPath(outputDirectory), 1, 0);
+        return finish(result);
     }
 
     private static DrawingViewIr PlaceDefinitionView(BrepBody body, string name, string identity, double[] direction, DrawingRect slot, double scale, DrawingRect allocation)

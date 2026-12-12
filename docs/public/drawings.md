@@ -23,6 +23,41 @@ validation report share the same dimension plan. The compiler preserves source a
 body geometry. Generation options are explicit drawing authoring inputs; they do
 not rewrite the part or add these requirements to its AP242 PMI.
 
+## Assign requirements to views
+
+Put a named `Bundle` in the part’s existing `Pmi` block. For the inspection plate above,
+these two declarations group four of the hole size requirements.
+
+```firmament
+Bundle Locating {
+  records: [Size1, Size2]
+  view: Top
+}
+Bundle Fasteners {
+  records: [Size3, Size4]
+  view: Top
+}
+```
+
+The two groups get separate Top sheets. Each sheet pairs a projection with a
+table of at most five requirements. The compiler chooses a side or bottom table
+and a drawing scale. Match each balloon to the ID on that sheet. A note without
+a geometric target belongs in the table alone. A hole callout includes its
+counterbore or countersink details when the AP242 projection supplies them.
+
+Choose `Top`, `Front` or `Right`. Omit `view` to let each feature choose its
+projection. That can split a group across views. A record belongs to at most
+one bundle. Use unique record names. An individual `Label` must agree with
+the group's explicit view. Keep the Firmament source to preserve the grouping.
+A standalone STEP carries the requirements without these presentation choices.
+
+Dimensioned parts retain their defining dimensions, coordinates and notes on
+the main sheets. Bundle sheets supplement them. On reference drawings the
+remaining PMI stays in the automatic schedule. Grouping never supplies missing
+limits or upgrades a reference drawing to a manufacturing definition.
+PDF, SVG and PPTX share the same sheet plan and measured column widths.
+When space permits, a dimensioned sheet includes an isometric orientation view.
+
 ## What gets dimensioned automatically
 
 - Rectangular plate or box stock with holes normal to its top or bottom.

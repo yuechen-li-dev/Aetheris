@@ -19,7 +19,7 @@ public sealed record ProductExportFile(string FileName, string MediaType, byte[]
 public sealed record ProductExportSource(string Name, string? StepText, AssemblyDisplayMeshDocument Display,
     AssemblyIr? Assembly = null, CompiledScene? Scene = null,
     IReadOnlyList<string>? ExpectedPmi = null, string? SourceDocument = null,
-    IReadOnlyDictionary<string, double[]>? PmiOffsets = null);
+    IReadOnlyDictionary<string, double[]>? PmiOffsets = null, IReadOnlyList<DrawingPmiBundle>? PmiBundles = null);
 
 /// <summary>Download adapters over the existing engineering and presentation exporters.
 /// Scratch files belong to this invocation and are removed even when an exporter rejects a product.</summary>
@@ -91,7 +91,7 @@ public static class ProductArtifactExporter
                     case "step": bytes = Encoding.UTF8.GetBytes(source.StepText!); mediaType = "model/step"; break;
                     case "glb":
                         var annotatedDisplay = source.StepText is not null && source.Assembly is null && source.Scene is null
-                            ? source.Display with { Annotations = Visualization.PmiDisplayProjection.FromStep(source.StepText, source.Display.TessellationOptions) } : source.Display;
+                            ? source.Display with { Annotations = Visualization.PmiDisplayProjection.FromStep(source.StepText, source.Display.TessellationOptions, source.PmiBundles) } : source.Display;
                         if (annotatedDisplay.Annotations.Count > 0)
                             annotatedDisplay = annotatedDisplay with
                             {
@@ -141,7 +141,7 @@ public static class ProductArtifactExporter
                         {
                             Directory.CreateDirectory(scratch);
                             var generated = FirmamentDrawingCompiler.GenerateFromStepOrReference(source.StepText!, stem,
-                                source.SourceDocument ?? stem + ".step", source.ExpectedPmi ?? [], Path.Combine(scratch, "drawing"));
+                                source.SourceDocument ?? stem + ".step", source.ExpectedPmi ?? [], Path.Combine(scratch, "drawing"), source.PmiBundles);
                             if (!generated.IsSuccess) throw new InvalidOperationException(string.Join("; ", generated.Diagnostics));
                             drawing = generated.Artifacts!;
                         }

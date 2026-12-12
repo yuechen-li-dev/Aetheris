@@ -43,6 +43,8 @@ export interface DisplayBoundary { readonly path: string; readonly room: string;
 export interface DisplayMesh { readonly schema: 'aetheris/display-mesh/1' | 'aetheris/assembly-display-mesh/1' | 'aetheris/scene-display-mesh/1'; readonly name: string; readonly units: 'mm'; readonly definitions: readonly DisplayMeshDefinition[]; readonly occurrences: readonly DisplayMeshOccurrence[]; readonly cameras?: readonly DisplayCamera[]; readonly minimumMm?: readonly number[]; readonly maximumMm?: readonly number[]; readonly boundaries?: readonly DisplayBoundary[]; readonly annotations?: readonly PmiDisplayAnnotation[] }
 /** AP242-authoritative requirements and separate presentation curves, Z-up millimetres. */
 export interface PmiDisplayAnnotation {
+  readonly bundle?: string | null;
+  readonly bundleView?: 'TOP' | 'FRONT' | 'RIGHT' | null;
   readonly id: string; readonly kind: string; readonly name: string; readonly text: string;
   readonly value: number | null; readonly tolerancePlus: number | null; readonly toleranceMinus: number | null;
   readonly stepFaceEntities: readonly number[]; readonly anchor: readonly number[];

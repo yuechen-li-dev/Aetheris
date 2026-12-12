@@ -15,6 +15,8 @@ public sealed record PmiDisplayAnnotation(string Id, string Kind, string Name, s
     double? Value, double? TolerancePlus, double? ToleranceMinus, IReadOnlyList<int> StepFaceEntities,
     double[] Anchor, double[] LabelPosition, double TextHeight, IReadOnlyList<double[][]> Lines)
 {
+    public string? Bundle { get; init; }
+    public string? BundleView { get; init; }
     public PmiDisplayTarget? Target { get; init; }
     /// <summary>Filled glyphs, arrowheads and datum triangles (dark), in model millimetres.
     /// Geometry only: GLB metadata keeps the semantic fields, not these triangles.</summary>
@@ -44,10 +46,12 @@ public sealed record PmiDisplayTarget(string Kind, double[] Normal, double StemL
 
 public static class PmiDisplayProjection
 {
-    public static IReadOnlyList<PmiDisplayAnnotation> FromStep(string step, DisplayTessellationOptions? options = null)
+    public static IReadOnlyList<PmiDisplayAnnotation> FromStep(string step, DisplayTessellationOptions? options = null, IReadOnlyList<Drawing.DrawingPmiBundle>? bundles = null)
     {
         var inspection = Step242SemanticPmiInspector.Inspect(step);
         if (!inspection.Success) throw new InvalidOperationException("pmi-display-inspection-failed: " + string.Join("; ", inspection.Diagnostics));
+        var membership = Drawing.DrawingPmiBundle.Resolve(bundles, inspection.Items);
+        string? Group(Step242SemanticPmiInspectionItem item) => membership.GetValueOrDefault(item.EntityId)?.Name;
         if (inspection.Items.Count == 0) return [];
         var imported = Step242Importer.ImportBody(step);
         if (!imported.IsSuccess) throw new InvalidOperationException("pmi-display-body-unavailable");
@@ -203,7 +207,7 @@ public static class PmiDisplayProjection
         // 2. Group records that describe the same feature into one callout (size above its frames).
         var layout = new Layout(height, minX, maxX, minY, maxY, minZ, maxZ);
         var output = new Dictionary<int, PmiDisplayAnnotation>();
-        var groups = specs.GroupBy(s => string.Join(",", s.Item.GeometricFaceEntityIds.Order())).Select(g => g.ToArray()).ToArray();
+        var groups = specs.GroupBy(s => (Group(s.Item), string.Join(",", s.Item.GeometricFaceEntityIds.Order()))).Select(g => g.ToArray()).ToArray();
         var datumFaces = specs.Where(s => s.Item.Kind == "Datum" && s.Feature is PlanarFeature)
             .ToDictionary(s => s.Item.Name, s => s, StringComparer.Ordinal);
 
@@ -237,9 +241,6 @@ public static class PmiDisplayProjection
         }
         var basics = BasicDimensions(specs, datumFaces, locations, layout);
         var dimensionPlane = new PmiPlane(new Point3D(0, 0, layout.DimensionLevel), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
-
-        var noteLines = notes.Select(n => n.Text ?? "").Concat(unlocated.Select(u => "NOT LOCATED ON PART: " + CalloutText(u))).ToArray();
-        var notesBlock = noteLines.Length > 0 ? PmiDrafting.Notes(noteLines, .8 * height) : null;
 
         var attachedTo = new Dictionary<int, int>(); // records drawn as part of another record's line
         // Each feature's leaders and dimensions share a colour, so a callout reads with its feature in 3D.
@@ -309,7 +310,7 @@ public static class PmiDisplayProjection
 
         // 3. Sizes projected from construction, drawn on their features.
         foreach (var feature in projected.Where(p => p.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) != true)
-                     .GroupBy(FeatureKey).OrderBy(g => g.Key, StringComparer.Ordinal))
+                     .GroupBy(i => (Feature: FeatureKey(i), Bundle: Group(i))).OrderBy(g => g.Key.Feature, StringComparer.Ordinal))
         {
             var items = feature.ToArray();
             var faces = items.SelectMany(Patches).ToArray();
@@ -349,7 +350,7 @@ public static class PmiDisplayProjection
             var round = diameterFaces.Select(f => body.GetFaceSurface(f.FaceId).Cylinder).FirstOrDefault(c => c is not null);
             var placed = layout.PlaceFeatureCallout(faces, items, center, stackWidth, stackHeight, points, round);
             var placement = placed.LabelPlacement("callout:" + blocks[0].Item.Name, stackWidth, stackHeight);
-            var featureColor = featureColors[feature.Key] = palette[nextColor++ % palette.Length];
+            var featureColor = featureColors[feature.Key.Feature] = palette[nextColor++ % palette.Length];
             var y = placed.Y + stackHeight;
             for (var k = 0; k < blocks.Length; k++)
             {
@@ -407,18 +408,18 @@ public static class PmiDisplayProjection
         }
 
         // 4. General notes: one block in the front plane below the part, clear of the datum callouts.
-        if (notesBlock is not null)
+        foreach (var noteGroup in notes.Concat(unlocated).GroupBy(Group))
         {
             var plane = new PmiPlane(new Point3D(0, minY, 0), new Vector3D(1, 0, 0), new Vector3D(0, 0, 1));
-            var block = notesBlock!;
+            var block = PmiDrafting.Notes(noteGroup.Select(n => n.Kind == "Annotation" ? n.Text ?? "" : "NOT LOCATED ON PART: " + CalloutText(n)).ToArray(), .8 * height);
             // Notes go last, below the part on the right, clear of every callout in the default view.
             var (x, top) = layout.PlaceNotes(plane, block.Width, block.Height);
             var canvas = new PmiCanvas();
             canvas.Append(block.Canvas, x, top - block.Height);
             var at = P(plane.At(x, top));
-            var placement = LabelPlacement("notes", plane, x, top - block.Height, block.Width, block.Height)
+            var placement = LabelPlacement(noteGroup.Key is null ? "notes" : "notes:" + noteGroup.Key, plane, x, top - block.Height, block.Width, block.Height)
                 .ForRow(block.Canvas, canvas, false, 0, true);
-            foreach (var (note, index) in notes.Concat(unlocated).Select((n, k) => (n, k)))
+            foreach (var (note, index) in noteGroup.Select((n, k) => (n, k)))
                 output[note.EntityId] = new PmiDisplayAnnotation("pmi:" + note.EntityId, note.Kind == "Annotation" ? "Note" : note.Kind, note.Name,
                     note.Kind == "Annotation" ? note.Text ?? "" : "NOT LOCATED ON PART: " + CalloutText(note),
                     null, null, null, [], at, at, height, index == 0 ? Lines3D(canvas, plane, 0) : [[at, at]])
@@ -431,7 +432,9 @@ public static class PmiDisplayProjection
         }
         foreach (var id in fromModel.Where(output.ContainsKey).Where(id => !output[id].Text.StartsWith('(')))
             output[id] = output[id] with { Text = $"({output[id].Text})" };
-        return inspection.Items.Where(i => output.ContainsKey(i.EntityId)).Select(i => output[i.EntityId]).ToArray();
+        return inspection.Items.Where(i => output.ContainsKey(i.EntityId)).Select(i => membership.TryGetValue(i.EntityId, out var bundle)
+            ? output[i.EntityId] with { Bundle = bundle.Name, BundleView = bundle.View }
+            : output[i.EntityId]).ToArray();
     }
 
     /// <summary>One-line text of a record, as its callout reads.</summary>

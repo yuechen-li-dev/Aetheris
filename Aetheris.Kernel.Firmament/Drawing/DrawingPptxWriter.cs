@@ -261,8 +261,8 @@ public static partial class DrawingPptxWriter
         public void Table(string name, DrawingTableIr table)
         {
             var columns = Math.Max(1, table.Columns.Count); var rows = Math.Max(1, table.Rows.Count + 1);
-            string Cell(string text, bool header) => $"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"700\"{(header ? " b=\"1\"" : "")}><a:latin typeface=\"Inter\"/></a:rPr><a:t>{X(text)}</a:t></a:r><a:endParaRPr/></a:p></a:txBody><a:tcPr><a:solidFill><a:srgbClr val=\"{(header ? "E4E8ED" : "FFFFFF")}\"/></a:solidFill></a:tcPr></a:tc>";
-            var grid = string.Concat(Enumerable.Range(0, columns).Select(_ => $"<a:gridCol w=\"{Mm(table.Bounds.Width / columns)}\"/>"));
+            string Cell(string text, bool header) => $"<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"700\"{(header ? " b=\"1\"" : "")}><a:latin typeface=\"Inter\"/></a:rPr><a:t>{X(text)}</a:t></a:r><a:endParaRPr/></a:p></a:txBody><a:tcPr marL=\"36000\" marR=\"36000\"><a:solidFill><a:srgbClr val=\"{(header ? "E4E8ED" : "FFFFFF")}\"/></a:solidFill></a:tcPr></a:tc>";
+            var grid = string.Concat(Enumerable.Range(0, columns).Select(column => $"<a:gridCol w=\"{Mm(table.CellWidth(column, table.Bounds.Width))}\"/>"));
             var rowXml = $"<a:tr h=\"{Mm(table.Bounds.Height / rows)}\">{string.Concat(table.Columns.Select(value => Cell(value, true)))}</a:tr>" + string.Concat(table.Rows.Select(row => $"<a:tr h=\"{Mm(table.Bounds.Height / rows)}\">{string.Concat(row.Select(value => Cell(value, false)))}</a:tr>"));
             shapes.Append($"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{Mm(table.Bounds.X)}\" y=\"{Mm(table.Bounds.Y)}\"/><a:ext cx=\"{Mm(table.Bounds.Width)}\" cy=\"{Mm(table.Bounds.Height)}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"/><a:tblGrid>{grid}</a:tblGrid>{rowXml}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>");
         }

@@ -395,6 +395,7 @@ public static partial class Program
         private CompiledScene? _pendingScene;
         private AssemblyDisplayMeshDocument? _exportDisplay;
         private bool _dirty = true;
+        private IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> _bundles = [];
         private IReadOnlyList<string> _expectedPmi = [];
         public void RequireExportRevision(int? revision)
         {
@@ -409,7 +410,7 @@ public static partial class Program
                 formats.Contains("glb") && (_expectedPmi.Count > 0 || request.PmiOffsets is { Count: > 0 });
             try
             {
-                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets),
+                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
                     formats, Path.GetTempPath());
                 var file = ProductArtifactExporter.Package(files);
                 return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, file.DrawingCoverage, base64 = Convert.ToBase64String(file.Bytes) } } };
@@ -561,6 +562,7 @@ public static partial class Program
             _exportDisplay = compiled.ExportDisplay ?? (AssemblyDisplayMeshDocument)compiled.Mesh!;
             _dirty = false;
             _expectedPmi = compiled.ExpectedPmi;
+            _bundles = compiled.Bundles;
             _properties = nextProperties;
             _projections = compiled.Projections ?? [];
             _stepText = compiled.StepText;
@@ -657,7 +659,8 @@ public static partial class Program
             var meshPhase = BuildPerfTrace.Phase("web.mesh-build");
             IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation> annotations;
             IReadOnlyList<WebDiagnostic> presentationDiagnostics = [];
-            try { annotations = Aetheris.Kernel.Firmament.Visualization.PmiDisplayProjection.FromStep(step); }
+            var bundles = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(build.Value);
+            try { annotations = Aetheris.Kernel.Firmament.Visualization.PmiDisplayProjection.FromStep(step, bundles: bundles); }
             catch (InvalidOperationException error) when (error.Message.StartsWith("pmi-display-", StringComparison.Ordinal))
             {
                 // A missing presentation adapter cannot invalidate admitted engineering geometry.
@@ -696,7 +699,7 @@ public static partial class Program
             var tree = new { rootId = root.Id, nodes = new[] { root, body }.Concat(featureNodes).ToArray() };
             var expectedPmi = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiNames(build.Value);
             return WebBuildResult.Passed(step, tree, mesh, [Id, entityId, .. featureNodes.Select(item => item.Id)], compileMs, meshMs)
-                with { Projections = projections, ExportDisplay = exportDisplay, ExpectedPmi = expectedPmi, Diagnostics = presentationDiagnostics };
+                with { Projections = projections, ExportDisplay = exportDisplay, ExpectedPmi = expectedPmi, Bundles = bundles, Diagnostics = presentationDiagnostics };
         }
 
         private WebBuildResult CompileAssembly(string effective, List<WebProperty> properties)
@@ -966,7 +969,7 @@ internal static class WebMeshBuilder
             annotations = (annotations ?? []).Select(a => new
             {
                 a.Id, a.Kind, a.Name, a.Text, a.Value, a.TolerancePlus, a.ToleranceMinus, a.StepFaceEntities, a.Anchor, a.LabelPosition, a.TextHeight,
-                a.Lines, a.Target, a.Placement,
+                a.Lines, a.Target, a.Placement, a.Bundle, a.BundleView,
                 drawing = a.TextFill is null && a.Panel is null && a.Placement is not { Alias: true } ? null : new
                 {
                     lines = a.Placement is { Alias: true } ? [] : a.DraftingLines ?? a.Lines,
@@ -1019,6 +1022,7 @@ internal sealed record WebBuildResult(bool Success, int Revision, object? Model,
     IReadOnlyList<FirmamentConstructProjection>? Projections = null, double CompileMilliseconds = 0, double MeshMilliseconds = 0)
 {
     [System.Text.Json.Serialization.JsonIgnore] public AssemblyDisplayMeshDocument? ExportDisplay { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> Bundles { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> ExpectedPmi { get; init; } = [];
     /// <summary>The session that produced this build; never serialized.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public object? Owner { get; init; }

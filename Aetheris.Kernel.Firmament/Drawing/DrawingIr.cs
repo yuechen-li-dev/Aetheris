@@ -125,6 +125,7 @@ public sealed record DrawingViewIr(
     DrawingLocationIr? Location = null,
     DrawingVisibilityEvidenceIr? VisibilityEvidence = null)
 {
+    public string? PmiBundle { get; init; }
     public DrawingCameraIr? Camera { get; init; }
 }
 
@@ -170,7 +171,12 @@ public sealed record DrawingTableIr(
     string Provenance,
     DrawingTableKind Kind = DrawingTableKind.Design,
     DrawingRect Bounds = default,
-    DrawingLocationIr? Location = null);
+    DrawingLocationIr? Location = null)
+{
+    public IReadOnlyList<double>? ColumnWidths { get; init; }
+    internal double CellWidth(int column, double width) => ColumnWidths?[column] ?? width / Math.Max(1, Columns.Count);
+    internal double CellOffset(int column, double width) => ColumnWidths?.Take(column).Sum() ?? column * CellWidth(column, width);
+}
 
 public sealed record DrawingBomItemIr(
     int Item,
@@ -233,6 +239,7 @@ public sealed record DrawingPerformanceIr(
 public sealed record DrawingGenerationOptions(bool ReferenceOnly = false, double? LinearToleranceMillimetres = null, string? Material = null,
     double? AngularToleranceDegrees = null)
 {
+    public IReadOnlyList<DrawingPmiBundle> Bundles { get; init; } = [];
     internal string? ReferenceReason { get; init; }
 }
 

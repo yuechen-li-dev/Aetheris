@@ -97,12 +97,13 @@ public static class DrawingSvgRenderer
         foreach (var table in tables)
         {
             var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60);
-            var y = bounds.Y; var cellWidth = bounds.Width / Math.Max(1, table.Columns.Count);
+            var y = bounds.Y;
             const double rowHeight = 7;
             builder.AppendLine($"<g data-table-kind=\"{table.Kind}\" data-zone=\"{E(table.Location?.Zone ?? "-")}\"><text class=\"label\" x=\"{F(bounds.X)}\" y=\"{F(y - 3)}\">{E(table.Identity)}</text>");
             for (var column = 0; column < table.Columns.Count; column++)
             {
-                var x = bounds.X + column * cellWidth;
+                var x = bounds.X + table.CellOffset(column, bounds.Width);
+                var cellWidth = table.CellWidth(column, bounds.Width);
                 builder.AppendLine($"<rect x=\"{F(x)}\" y=\"{F(y)}\" width=\"{F(cellWidth)}\" height=\"{rowHeight}\" fill=\"#e2e8f0\" stroke=\"#64748b\" stroke-width=\".2\"/>");
                 builder.AppendLine($"<text class=\"table-header\" x=\"{F(x + 1)}\" y=\"{F(y + 4.5)}\">{E(table.Columns[column])}</text>");
             }
@@ -111,7 +112,8 @@ public static class DrawingSvgRenderer
             {
                 for (var column = 0; column < table.Columns.Count; column++)
                 {
-                    var x = bounds.X + column * cellWidth;
+                    var x = bounds.X + table.CellOffset(column, bounds.Width);
+                    var cellWidth = table.CellWidth(column, bounds.Width);
                     builder.AppendLine($"<rect x=\"{F(x)}\" y=\"{F(y)}\" width=\"{F(cellWidth)}\" height=\"{rowHeight}\" fill=\"white\" stroke=\"#94a3b8\" stroke-width=\".18\"/>");
                     builder.AppendLine($"<text class=\"table-cell\" x=\"{F(x + 1)}\" y=\"{F(y + 4.5)}\">{E(row[column])}</text>");
                 }

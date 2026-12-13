@@ -92,6 +92,7 @@ public sealed class FirmamentSemanticSchemaTests
             var source = $"Model Preset {{ units: mm Box Body {{ size: [40mm, 30mm, 20mm] }} Modify Body {{ Hole<Shaft> H {{ on: {on} center: Point2(0mm, 0mm) diameter: 6mm end: {end} }} }} }}";
             var build = FirmamentBuildAndExport.CompileSource(source);
             Assert.True(build.IsSuccess, $"{on}/{end}: {string.Join(';', build.Diagnostics.Select(d => d.Message))}");
+            Assert.Contains(FirmamentBuildAndExport.BoxAsComposeProvenance, build.Value.RuntimeCorrespondence!.ProvenanceChain);
         }
         var finish = FirmamentSemanticSchemas.Get("EdgeFinish")!;
         var completionSource = "Model M { Box B { size: [40mm,30mm,10mm] } Modify B { EdgeFinish F { ";

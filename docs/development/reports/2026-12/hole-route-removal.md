@@ -20,7 +20,49 @@ Results on the four construction-plane and face-local fixtures:
 - `planId` is gone, because the plan it named belongs to the old materializer.
 - The `plan` block now reports `HostMaterialInterval`.
 
-## The routes cannot go yet
+## Rehearsing removal
+
+Use `CheckBoxHoleRemoval` to build Firmament without the `SemanticHole` and
+`CombinedHoleEdgeFinish` entries in the V2 dispatcher. This also exercises refusals, where there
+is no exported body to inspect. The switch leaves V1 and direct materializer unit tests alone.
+The default build keeps both routes.
+
+Run the focused check from the repository root.
+
+```sh
+dotnet test Aetheris.Kernel.Firmament.Tests -c Release -p:CheckBoxHoleRemoval=true --filter "FullyQualifiedName~BoxSingleEdgeFinishTests|FullyQualifiedName~SingleEdgeFinishTrialTests|FullyQualifiedName~CombinedFilletHoleTests|FullyQualifiedName~CombinedCountersinkTests|FullyQualifiedName~EdgeHoleBreakoutTests|FullyQualifiedName~BoxHoleRouteTests|FullyQualifiedName~FirmamentCompileTimeValueBindingTests|FullyQualifiedName~FirmamentScopedDataBindingTests|FullyQualifiedName~GraphAuthoringPresetsComeFromSchema|FullyQualifiedName~HoleEndConditionsControlTheScheduleAndHiddenLines|FullyQualifiedName~BooleanBoundaryFixturesReimportAndMeshAtStlTolerance"
+```
+
+This check returns a failure while any of the selected tests still need either route.
+Rebuild normally before using `--no-build` for regular qualification.
+
+| Remaining dependency | Failing cases with the routes disabled |
+| --- | ---: |
+| A single edge finish on drilled stock, including Concept bounds | 28 |
+| Principal face rims with holes, including refusal diagnostics | 9 |
+| Side breakouts, tangency and unsupported recesses | 4 |
+
+On December 12, all 168 focused cases passed in the regular build. With both entries disabled, 127 passed.
+The graph presets and three record-binding cases from the original failure list now pass.
+The bound model supplies the final dimensions and inspection requirements. Tests read the
+diameter, both tolerance limits and face associations back from AP242 for forwarding and overrides.
+
+`BoxHoleRouteTests` checks the actual builder as well as the geometry. The bottom cap keeps
+the authored X and Y. A drilled blind hole must stop with the point inside the material.
+A flat floor has no through exit. The two cross-drilled BrepBench fixtures now report
+`boundary-compose-cross-drill`. Their STEP files were byte-identical to the previous build.
+
+A separate comparison selected 185 tracked Firmament files containing Box and typed Hole
+declarations, excluding files with InlineStep, Include or Import. The same 137 compiled and the
+same 48 failed standalone compilation before and after disabling both entries. This is a
+comparison of build outcomes only. Use the full lane before deleting the implementations.
+
+The extended affected lane had one failure. The CTC-04 AP242 edition 1 reference drawing
+failed the layout audit for H1–H6, with six text/model and eleven text/text overlaps. An
+isolated rebuild of Firmament from `3a06bb03` reproduced the same diagnostics. CTC-05 passed
+on both builds. Check the basic-axis tag placement before release.
+
+## Original deletion trial
 
 A tracer over all 1838 corpus fixtures found no document reaching the SemanticHole or CombinedHoleEdgeFinish routes.
 They were deleted on that evidence, and the full lane then failed 45 tests in Firmament.Tests. Those tests build
@@ -47,7 +89,7 @@ fixtures.
 `SafeCompositionGraphValidator` and `HoleRecoveryExecutor` are reached only from `NativeGeometryRematerializer`. That
 is the V1 CIR-only export path (`FirmamentStepExporter`), and it is removed with item 1.3.
 
-## Lane
+## Original lane result
 
 `affected` is green with the routes restored. The trial deletion ran `full`, which produced the 45 failures above. All
 other suites passed in that run.

@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- Release gate 2.16. Exercise the actual test sources with both legacy V2 dispatch entries absent. -->
+    <DefineConstants Condition="'$(CheckBoxHoleRemoval)' == 'true'">$(DefineConstants);CHECK_BOX_HOLE_REMOVAL</DefineConstants>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>

@@ -141,7 +141,7 @@ internal static class SectionStackBlindDrillCavityPlanner
         var shaftLoop = Loop((mouthArcA, false), (mouthArcB, false), (shaftSeam, false), (transitionArcB, true), (transitionArcA, true), (shaftSeam, true));
         var coneLoop = Loop((transitionArcA, false), (transitionArcB, false), (coneSeam, false), (coneSeam, true));
         var replacementFace = Face(originalFace!.LoopIds.Concat([mouthLoop]).ToArray(), originalSurface, originalBinding.Orientation.IsAlignedWithSurface);
-        if (mapping!.UpwardRegion is not null)
+        if (mapping!.Kind == "TransitionCap" || source.Bindings.FaceBoundaryRoleBindings.Any(role => role.FaceId == mouthHostFaceId))
         {
             foreach (var role in source.Bindings.FaceBoundaryRoleBindings.Where(role => role.FaceId == mouthHostFaceId))
                 bindings.AddFaceBoundaryRoleBinding(role with { FaceId = replacementFace });

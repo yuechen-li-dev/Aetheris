@@ -83,7 +83,10 @@ public sealed record PrismaticMaterialOffsetFeature(
 public sealed record PrismaticShaftHoleFeature(
     string Name, string StableId, string ProfileReference, double CenterX, double CenterY, double Diameter,
     double From, double To, string SemanticRole, string SourceSpan,
-    string? SupportSpan = null, string? ParentSupport = null, double? SupportBoundaryMargin = null);
+    string? SupportSpan = null, string? ParentSupport = null, double? SupportBoundaryMargin = null)
+{
+    public bool BottomFlatBlind { get; init; }
+}
 /// <summary>
 /// A bounded stepped through cavity in an admitted +Z prismatic compose host.
 /// The two profile references are planner-owned section cuts, not Boolean tools.
@@ -229,6 +232,7 @@ public sealed record PrismaticFaceHoleFeature(string Name, string StableId, stri
     public ConstructionPlane? FromPlane { get; init; }
     public double? BlindShaftDepth { get; init; }
     public double PointAngleDegrees { get; init; } = 118d;
+    public bool IsBottomEntry { get; init; }
     public Point3D? WorldMouth { get; init; }
     public Vector3D? WorldAxis { get; init; }
 }
@@ -848,7 +852,7 @@ public static class PrismaticProfileCompositionParser
         var materialTo = operations.Count == 0 ? 0d : operations.Max(x => x.To);
         var circularHostOperations = operations.ToArray();
         PrismaticSectionStackConstruction? circularHost = null;
-        bool TryCircularHostInterval(string name, double x, double y, double entryRadius, string diagnostic, out double start, out double end)
+        bool TryCircularHostInterval(string name, double x, double y, double entryRadius, string diagnostic, out double start, out double end, bool bottom = false)
         {
             start = end = 0d;
             // Normalize once before drilling. The semantic top is local to the
@@ -868,8 +872,8 @@ public static class PrismaticProfileCompositionParser
             if (intervals.Zip(intervals.Skip(1)).Any(p => Math.Abs(p.First.To - p.Second.From) > 1e-7d))
             { diagnostics.Add($"{diagnostic}:{name}:disconnected-axial-material-spans-not-admitted"); return false; }
             start = intervals[0].From; end = intervals[^1].To;
-            var entryLevel = end;
-            var exposed = circularHost!.Transitions.Where(t => Math.Abs(t.Level - entryLevel) < 1e-7d).SelectMany(t => t.UpwardRegions);
+            var entryLevel = bottom ? start : end;
+            var exposed = circularHost!.Transitions.Where(t => Math.Abs(t.Level - entryLevel) < 1e-7d).SelectMany(t => bottom ? t.DownwardRegions : t.UpwardRegions);
             if (!exposed.Any(r => PrismaticSectionStackHoleTraversal.CheckDisk(r, (x, y), entryRadius, entryLevel, entryLevel).Classification == SectionStackFootprintClassification.InsideMaterial))
             { diagnostics.Add($"{diagnostic}:{name}:entry-footprint-is-not-contained-in-the-exposed-local-support:radius={entryRadius:R}"); return false; }
             return true;
@@ -906,12 +910,16 @@ public static class PrismaticProfileCompositionParser
             var countersinkAngle = fields.Number("CountersinkAngle", "deg");
             var holeDraftExpression = fields.Take("Draft");
             fields.Complete();
-            if (termination.Groups["flat"].Success && !from.Success && !(schemaVariant is "Shaft" or "Countersink" && depthEnd.Success && onName == "+Z" && sideSource is null))
-            { diagnostics.Add($"compose-flat-blind-hole-unsupported:{name}: A flat floor is admitted on a blind Hole<Shaft> or Hole<Countersink> entering the top."); continue; }
+            var bottomFlatBlind = onName == "-Z" && schemaVariant == "Shaft" && depthEnd.Success && termination.Groups["flat"].Success && !from.Success;
+            if (termination.Groups["flat"].Success && !bottomFlatBlind && !from.Success && !(schemaVariant is "Shaft" or "Countersink" && depthEnd.Success && onName == "+Z" && sideSource is null))
+            { diagnostics.Add($"compose-flat-blind-hole-unsupported:{name}: Use a blind shaft on a cap or a blind countersink on the top."); continue; }
             // A molded hole is cored by a pin from the side it opens on, so it narrows away from its entry.
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
-            if (sideSource is not null)
+            var bottomEntry = onName == "-Z" && !bottomFlatBlind;
+            if (sideSource is not null || bottomEntry)
             {
+                if (bottomEntry && holeDraft is not (null or 0d))
+                { diagnostics.Add($"compose-bottom-hole-draft:{name}: Use an undrafted hole on the bottom face."); continue; }
                 var blind = schemaVariant == "Shaft" && depthEnd.Success;
                 var includedAngle = termination.Groups["angle"].Success ? N(termination, "angle") : 118d;
                 double? blindShaft = null;
@@ -929,10 +937,23 @@ public static class PrismaticProfileCompositionParser
                     || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d)
                     diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll for a positive-diameter hole or Blind(depth) for a plain shaft.");
                 else if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
-                else faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", sideSource, center[0], center[1], N(diameter, "d"), schemaVariant,
-                    schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
-                    counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle)
-                    { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle });
+                else
+                {
+                    var hole = new PrismaticFaceHoleFeature(name, $"hole:{compose.Name.Text}.{name}", sideSource ?? "", center[0], center[1], N(diameter, "d"), schemaVariant,
+                        schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
+                        counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle)
+                        { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle };
+                    if (bottomEntry)
+                    {
+                        // Box centers use the stock XY frame on both caps. Only the inward drilling axis flips.
+                        var radius = Math.Max(hole.Diameter, hole.RecessDiameter ?? 0d) / 2d;
+                        if (!TryCircularHostInterval(name, hole.X, hole.Y, radius, "compose-bottom-hole-support", out var floor, out _, bottom: true)) continue;
+                        if (!placement.TryResolveConstructionPlane(out var bottomFrame, out var diagnostic))
+                        { diagnostics.Add(diagnostic!); continue; }
+                        hole = hole with { IsBottomEntry = true, WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), floor), WorldAxis = bottomFrame.AxisZ.ToVector() };
+                    }
+                    faceHoles.Add(hole);
+                }
                 continue;
             }
             if (from.Success && end.Success && string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
@@ -1102,15 +1123,26 @@ public static class PrismaticProfileCompositionParser
                 continue;
             }
             // A flat-floored blind hole is the shaft's circle removed from its floor up: a prism like a through hole.
-            var flatFloor = schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z"
+            var flatFloor = bottomFlatBlind || schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z"
                 && termination.Groups["flat"].Success;
-            var holeFloor = materialFrom;
+            var holeFrom = materialFrom;
+            var holeTo = materialTo;
             if (flatFloor)
             {
                 var flatDepth = N(depthEnd, "depth");
                 if (!double.IsFinite(flatDepth) || flatDepth <= 0d || flatDepth >= materialTo - materialFrom - 1e-7d || holeDraft is not (null or 0))
                 { diagnostics.Add($"compose-flat-blind-hole-invalid-depth:{name}: A flat-floored blind hole needs a positive depth less than the stock thickness, without draft."); continue; }
-                holeFloor = materialTo - flatDepth;
+                if (bottomFlatBlind)
+                {
+                    if (!hasCenter || !diameter.Success)
+                    { diagnostics.Add($"compose-hole-missing-center-or-diameter:{name}"); continue; }
+                    if (!TryCircularHostInterval(name, center[0], center[1], N(diameter, "d") / 2d,
+                        "compose-bottom-hole-support", out holeFrom, out var top, bottom: true)) continue;
+                    holeTo = holeFrom + flatDepth;
+                    if (holeTo >= top - 1e-7d)
+                    { diagnostics.Add($"compose-flat-blind-hole-invalid-depth:{name}: Reduce the depth below the local thickness."); continue; }
+                }
+                else holeFrom = materialTo - flatDepth;
             }
             if (!flatFloor && schemaVariant == "Shaft" && depthEnd.Success && onName == "+Z")
             {
@@ -1146,7 +1178,7 @@ public static class PrismaticProfileCompositionParser
             if (profiles.ContainsKey(profileName)) { diagnostics.Add($"compose-hole-profile-name-collision:{name}:{profileName}"); continue; }
             var stableId = $"hole:{compose.Name.Text}.{name}";
             GeometricSpanView? shaftSupport = null; double? shaftSupportMargin = null;
-            if (on.Success && !string.Equals(on.Groups["face"].Value, "+Z", StringComparison.OrdinalIgnoreCase))
+            if (!bottomFlatBlind && on.Success && !string.Equals(on.Groups["face"].Value, "+Z", StringComparison.OrdinalIgnoreCase))
             {
                 if (!surfaceSpans.TryGetValue(on.Groups["face"].Value, out shaftSupport))
                 { diagnostics.Add($"compose-hole-support-not-found:{name}:{on.Groups["face"].Value}: nothing on {compose.Name.Text} is named {onName ?? on.Groups["face"].Value}."
@@ -1166,8 +1198,8 @@ public static class PrismaticProfileCompositionParser
             profiles.Add(profileName, holeProfile);
             var semanticRole = role.Success ? role.Groups["role"].Value : "ShaftHole";
             var sourceSpan = $"offset:{declaration.Span.Start}";
-            shaftHoles.Add(new(name, stableId, profileName, x, y, d, holeFloor, materialTo, semanticRole, sourceSpan, shaftSupport?.SpanId, shaftSupport?.ParentId, shaftSupportMargin));
-            operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, holeFloor, materialTo, semanticRole, sourceSpan, stableId, "Hole<Shaft>", d) { DraftRadians = holeDraft ?? 0d });
+            shaftHoles.Add(new(name, stableId, profileName, x, y, d, holeFrom, holeTo, semanticRole, sourceSpan, shaftSupport?.SpanId, shaftSupport?.ParentId, shaftSupportMargin) { BottomFlatBlind = bottomFlatBlind });
+            operations.Add(new(name, PrismaticProfileIntent.Remove, profileName, holeFrom, holeTo, semanticRole, sourceSpan, stableId, "Hole<Shaft>", d) { DraftRadians = holeDraft ?? 0d });
         }
         // Source order must not decide whether an intersecting shaft/counterbore
         // pair is accepted.  Counterbores normally reject immediately against

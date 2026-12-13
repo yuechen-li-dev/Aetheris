@@ -1,45 +1,22 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_counterbore_hole
+Model CapScrewSeat {
   units: mm
-
-ops[3]:
-  -
-    op: box
-    id: plate
-    size[3]:
-      70
-      40
-      16
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        -5
-
-  -
-    op: subtract
-    id: counterbore_pocket
-    from: plate
-    with:
-      op: cylinder
-      radius: 7
-      height: 6
-
-  -
-    op: subtract
-    id: counterbore_through
-    from: counterbore_pocket
-    with:
-      op: cylinder
-      radius: 3.5
-      height: 26
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        -10
+  Box plate { size: [70mm, 40mm, 16mm] }
+  Modify plate {
+    Hole<Counterbore> mount {
+      on: +Z
+      center: Point2(0mm, 0mm)
+      diameter: 7mm
+      counterboreDiameter: 14mm
+      counterboreDepth: 6mm
+      end: ThroughAll
+    }
+  }
+  Assert.Near Hole mount {
+    entry: [0mm, 0mm, 16mm]
+    exit: [0mm, 0mm, 0mm]
+    diameter: 7mm
+    counterboreDiameter: 14mm
+    counterboreDepth: 6mm
+    tolerance: 0.001mm
+  }
+}

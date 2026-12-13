@@ -47,7 +47,7 @@ foreach (var relative in new[] { "fixtures/Canonical/Basics/box.firmament", "fix
 var field = CirVisualTsLowerer.Lower(new SdfCylinderNode(10, 30));
 results.Add(new { kind = "standalone-cir-control", field.Success, field.FallbackReason,
     structuralIdentity = field.Program?.StructuralHash, bounds = field.Program?.Bounds });
-var csgSource = File.ReadAllText(Path.Combine(root,"fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament"));
+var csgSource = File.ReadAllText(Path.Combine(root,"fixtures/Compatibility/LegacyV1/Examples/cylinder_basic.firmament"));
 var csgCompatibility = new FirmamentCompiler().Compile(new(new(csgSource,"compatibility-csg.firmament")));
 var csgRoot = csgCompatibility.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState.CirMirror.RuntimeRoot;
 var csgLowering = CirVisualTsLowerer.Lower(csgRoot!);

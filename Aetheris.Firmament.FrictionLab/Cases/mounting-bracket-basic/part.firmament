@@ -1,62 +1,31 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_mounting_bracket_basic
+Model MountingAngle {
   units: mm
-
-ops[4]:
-  -
-    op: box
-    id: base
-    size[3]:
-      60
-      30
-      8
-
-  -
-    op: add
-    id: bracket
-    to: base
-    with:
-      op: box
-      size[3]:
-        8
-        30
-        40
-    place:
-      on: origin
-      offset[3]:
-        26
-        0
-        24
-
-  -
-    op: subtract
-    id: base_hole
-    from: bracket
-    with:
-      op: cylinder
-      radius: 3.5
-      height: 20
-    place:
-      on: origin
-      offset[3]:
-        -15
-        0
-        0
-
-  -
-    op: subtract
-    id: upright_hole
-    from: base_hole
-    with:
-      op: cylinder
-      radius: 3.5
-      height: 20
-    place:
-      on: origin
-      offset[3]:
-        26
-        0
-        18
+  Static reach: Length = 60mm
+  Static rise: Length = 48mm
+  Static wall: Length = 8mm
+  Static width: Length = 30mm
+  Concept Struct layout on XZ {
+    Rect2 foot { center: [0mm, wall / 2]; size: [reach, wall] }
+    Rect2 leg { center: [(reach - wall) / 2, rise / 2]; size: [wall, rise] }
+    Point2 heel { position: [reach / 2 - wall, wall] }
+  }
+  Profile section using layout {
+    Loop Outer {
+      foot.Bottom as Sole
+        |> leg.Right from foot.BottomRight to leg.TopRight as Back
+        |> leg.Top as Crown
+        |> leg.Left from leg.TopLeft to heel as Upright
+        |> foot.Top from heel to foot.TopLeft as Seat
+        |> foot.Left as Toe
+        |> Close
+    }
+  }
+  Extrude bracket { profile: section; from: 0mm; to: width }
+  Modify bracket {
+    Hole<Shaft> footMount { on: face(bracket.Side("profile:section.Outer.Seat")); center: Point2(reach / 4, width / 2); diameter: 7mm; end: ThroughAll }
+    Hole<Shaft> wallMount { on: face(bracket.Side("profile:section.Outer.Upright")); center: Point2(width / 2, 20mm); diameter: 7mm; end: ThroughAll }
+  }
+  Assert.Near Hole footMount { entry: [-15mm, -15mm, 8mm]; exit: [-15mm, -15mm, 0mm]; diameter: 7mm; tolerance: 0.001mm }
+  Assert.Near Hole wallMount { entry: [22mm, -15mm, 28mm]; exit: [30mm, -15mm, 28mm]; diameter: 7mm; tolerance: 0.001mm }
+  Assert.Near Volume bracket { expected: 23384.25mm^3; tolerance: 2mm^3 }
+}

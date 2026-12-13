@@ -100,16 +100,19 @@ General surface blending remains a low-level sculpting operation with explicit
 supports, trims and continuity contracts. It is not a prerequisite for these
 ordinary CAD finishes. See [sculpting](sculpting.md) for that separate authority.
 
-## Bounded concave fillet section laws
+## Inside corners and smooth transitions
 
-The existing concave fillet kernel admits `BoundedFilletProfile.Circular` (default) and `BoundedFilletProfile.CurvatureContinuous`. Both reuse the same trusted-source preflight, selected edges, setback/contact points, source loop, shared edges, and shell construction. The smooth mode replaces the circular quarter-section with a fixed degree-five polynomial and its straight extrusion surface.
+For a circular inside corner that runs through the full extrusion, put
+`Round(radius)` between the two guides in the traced section. The
+[traced frame](../../../fixtures/Regression/Fillet/BrepBench/frame-rim-lobe-into-reverse-arc.firmament)
+shows how to name that arc and apply a separate finish to the top rim.
 
-The size remains the existing `radius` argument for compatibility. In smooth mode it means the equal setback on both planar supports, not constant curvature radius. No author control cage or equation interpreter is involved. Three collinear controls at each endpoint give zero endpoint normal curvature; the straight axial direction has zero curvature as well. Thus the blend matches both planar supports with G2 continuity along its full contact edges. Its top/bottom termination edges remain sharp.
+For a raised region that needs curvature continuity at both planar supports,
+use [Plateau](plateaus.md) with `Continuity: G2`. Specify the footprint,
+height and transition width so the compiler can locate both contact curves.
 
-This mode currently applies to the kernel's existing one/two-edge, orthogonal concave selections on trusted planar source bodies. It does not add support for curved rails, arbitrary face pairs, or circular termination contexts. Unsupported circular termination with smooth mode reports `BoundedFilletSmoothCylindricalTerminationUnsupported`.
-
-The existing explicitly versioned V1 file adapter exposes the mode on `op: fillet` as `profile: CurvatureContinuous`; see [the regression witness](../../../fixtures/Regression/Fillet/concave-curvature-continuous.firmament). This is compatibility-path qualification, not a new recommended V1 authoring surface. Invalid mode names and numeric enum values fail.
-
-The canonical V2 Profile `EdgeFinish` contact-shell path still admits only its circular profile. An explicit `Profile: CurvatureContinuous` request fails with `ProfileBoundaryFilletProfileModeUnsupported:CurvatureContinuous:polynomial-contact-shell-required`. It does not silently perform a circular fillet. [The isolated smooth-loop fixture](../../../fixtures/Invalid/Fillet/smooth-loop-contact-shell.firmament) records the still-unsupported implicit EdgeFinish form.
-
-For a raised region on parallel planar supports, use [Plateau](plateaus.md). That operation supplies explicit height, width, and footprint semantics and reuses the same quintic quarter law with polynomial contacts, support-face trims, and closed-loop topology. The implicit EdgeFinish form above remains rejected; it lacks those two-support inputs.
+A V2 profile rim uses a circular fillet. Requesting `Profile: CurvatureContinuous`
+on that rim [fails explicitly](../../../fixtures/Invalid/Fillet/smooth-loop-contact-shell.firmament)
+with `ProfileBoundaryFilletProfileModeUnsupported`. The V1 reader still
+recognizes the old profile name, but the concave fillet that depended on
+a V1 additive body can no longer execute.

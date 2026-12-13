@@ -1,29 +1,10 @@
-using Aetheris.Kernel.Core.Pmi;
 using Aetheris.Kernel.Core.Diagnostics;
-using Aetheris.Kernel.Core.Results;
 
 namespace Aetheris.Kernel.Firmament.Tests;
 
 [Trait("Suite", "Pmi")]
 public sealed class FirmamentPmiTests
 {
-    [Fact]
-    public void Compile_And_Export_M7_BaselinePmiFixture_Succeeds_With_Structured_Semantic_Entities()
-    {
-        var compile = CompileFixture("fixtures/Compatibility/LegacyV1/Examples/m7_semantic_pmi_baseline.firmament");
-        Assert.True(compile.Compilation.IsSuccess);
-        Assert.NotNull(compile.Compilation.Value.ParsedDocument?.Pmi);
-        Assert.Equal(3, compile.Compilation.Value.ParsedDocument!.Pmi!.Entries.Count);
-
-        var export = ExportFixture("fixtures/Compatibility/LegacyV1/Examples/m7_semantic_pmi_baseline.firmament");
-        Assert.True(export.IsSuccess);
-        Assert.Contains("firmament-feature:main_hole", export.Value.StepText, StringComparison.Ordinal);
-        Assert.Contains("MEASURE_REPRESENTATION_ITEM('diameter',10,#", export.Value.StepText, StringComparison.Ordinal);
-        Assert.Contains("firmament-datum:A", export.Value.StepText, StringComparison.Ordinal);
-        Assert.Contains("semantic note target=main_hole", export.Value.StepText, StringComparison.Ordinal);
-        Assert.DoesNotContain("DRAUGHTING_CALLOUT", export.Value.StepText, StringComparison.Ordinal);
-    }
-
     [Fact]
     public void Compile_PmiDatumAxis_On_NonCylindrical_Target_IsRejected_With_Bounded_Diagnostic()
     {
@@ -62,49 +43,6 @@ public sealed class FirmamentPmiTests
     }
 
     [Fact]
-    public void AnalyzerDisplaysDatum()
-    {
-        var export = ExportFixture("fixtures/Compatibility/LegacyV1/Examples/m7_semantic_pmi_baseline.firmament");
-        Assert.True(export.IsSuccess);
-
-        var datum = Assert.Single(export.Value.DatumInspection!);
-        Assert.Equal("A", datum.Label);
-        Assert.Equal("planar", datum.DatumType);
-        Assert.Equal("base.top_face", datum.Target);
-    }
-
-    [Fact]
-    public void ExplicitDiameterAndLinearDistanceToDatum_AreAuthoredAndInspectable()
-    {
-        var compile = CompileFixture("fixtures/Compatibility/LegacyV1/Examples/m7_pmi_explicit_dimensions.firmament");
-        Assert.True(compile.Compilation.IsSuccess);
-
-        var export = ExportFixture("fixtures/Compatibility/LegacyV1/Examples/m7_pmi_explicit_dimensions.firmament");
-        Assert.True(export.IsSuccess);
-
-        Assert.NotNull(export.Value.DimensionInspection);
-        Assert.Contains(export.Value.DimensionInspection!, dimension =>
-            string.Equals(dimension.Kind, nameof(PmiDimensionKind.Diameter), StringComparison.Ordinal)
-            && string.Equals(dimension.Target, "main_hole", StringComparison.Ordinal)
-            && Math.Abs(dimension.Value - 10d) < 1e-9d);
-        Assert.Contains(export.Value.DimensionInspection!, dimension =>
-            string.Equals(dimension.Kind, nameof(PmiDimensionKind.LinearDistanceToDatum), StringComparison.Ordinal)
-            && string.Equals(dimension.Target, "main_hole", StringComparison.Ordinal)
-            && string.Equals(dimension.Datum, "A", StringComparison.Ordinal)
-            && Math.Abs(dimension.Value - 12d) < 1e-9d);
-    }
-
-    [Fact]
-    public void Compile_PmiDimension_LinearDistanceToDatum_MissingDatum_IsRejected()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/m7e-invalid-pmi-dimension-missing-datum.firmament");
-        Assert.False(result.Compilation.IsSuccess);
-
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Contains("references missing datum label 'Z'", diagnostic.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Compile_PmiDimension_Diameter_OnNonCylindricalTarget_IsRejected()
     {
         var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/m7e-invalid-pmi-dimension-invalid-target.firmament");
@@ -119,11 +57,5 @@ public sealed class FirmamentPmiTests
         var sourceText = FirmamentCorpusHarness.ReadFixtureText(fixturePath);
         var compiler = new FirmamentCompiler();
         return compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(sourceText)));
-    }
-
-    private static KernelResult<FirmamentStepExportResult> ExportFixture(string fixturePath)
-    {
-        var sourceText = FirmamentCorpusHarness.ReadFixtureText(fixturePath);
-        return FirmamentStepExporter.Export(new FirmamentCompileRequest(new FirmamentSourceDocument(sourceText)));
     }
 }

@@ -1,49 +1,12 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_flange_bolt_circle
+Model FourBoltFlange {
   units: mm
-
-ops[6]:
-  -
-    op: cylinder
-    id: flange
-    radius: 40
-    height: 12
-
-  -
-    op: subtract
-    id: center_bore
-    from: flange
-    with:
-      op: cylinder
-      radius: 12
-      height: 24
-
-  -
-    op: cylinder
-    id: axis_ref
-    radius: 1
-    height: 12
-
-  -
-    op: subtract
-    id: bolt_0
-    from: center_bore
-    with:
-      op: cylinder
-      radius: 4
-      height: 24
-    place:
-      on: origin
-      around_axis: axis_ref.side_face
-      radial_offset: 25
-      angle_degrees: 0
-
-  -
-    op: pattern_circular
-    source: bolt_0
-    count: 4
-    axis: axis_ref.side_face
-    angle_step_degrees: 90
+  Axis spindle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Profile disc = Circle2 { center: [0mm, 0mm]; radius: 40mm }
+  Extrude flange { profile: disc; from: 0mm; to: 12mm }
+  Modify flange {
+    Hole<Shaft> bore { on: +Z; center: Point2(0mm, 0mm); diameter: 24mm; end: ThroughAll }
+    Hole<Shaft> bolt { on: +Z; center: Point2(25mm, 0mm); diameter: 8mm; end: ThroughAll }
+    Radial Pattern bolts { source: bolt; about: spindle; count: 4; angle: full }
+  }
+  Assert.Near Volume flange { expected: 52477.16mm^3; tolerance: 90mm^3 }
+}

@@ -1,45 +1,15 @@
-firmament:
-  version: 1
-
-model:
-  name: friction_flange_plate_hole_pattern
+Model PairedMounts {
   units: mm
-
-ops[3]:
-  -
-    op: box
-    id: plate
-    size[3]:
-      80
-      40
-      8
-
-  -
-    op: subtract
-    id: hole_left
-    from: plate
-    with:
-      op: cylinder
-      radius: 4
-      height: 20
-    place:
-      on: origin
-      offset[3]:
-        -20
-        0
-        0
-
-  -
-    op: subtract
-    id: hole_right
-    from: hole_left
-    with:
-      op: cylinder
-      radius: 4
-      height: 20
-    place:
-      on: origin
-      offset[3]:
-        20
-        0
-        0
+  Static pitch: Length = 40mm
+  Static sites: Set<Point2> {
+    Left => Point2(-pitch / 2, 0mm)
+    Right => Point2(pitch / 2, 0mm)
+  }
+  Feature Mount(center: Point2) -> Hole<Shaft> {
+    return Hole<Shaft> { on: +Z; center: center; diameter: 8mm; end: ThroughAll }
+  }
+  Box plate { size: [80mm, 40mm, 8mm] }
+  Modify plate { Pattern mounts over sites { site => Mount(center: site) } }
+  Assert.Near Hole mounts_Left { center: Point2(-20mm, 0mm); diameter: 8mm; tolerance: 0.001mm }
+  Assert.Near Hole mounts_Right { center: Point2(20mm, 0mm); diameter: 8mm; tolerance: 0.001mm }
+}

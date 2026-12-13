@@ -39,11 +39,11 @@ The old `BuildComposition` entry point is absent from the local build. See [the 
 
 ## Cut 1: the general boolean
 
-See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary, hole recovery and removal of the general boolean namespace. Fixture retirement remains open.
+See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary, hole recovery and removal of the general boolean namespace. The fixture migration is included in the local checkpoint.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 1.1 | V1 compatibility sources with `ops: add/subtract/intersect`: refuse with one diagnostic pointing at `aetheris migrate`; `migrate` rewrites axis-aligned box/cylinder add/subtract to Compose and refuses the rest by name; migrate or delete the legacy fixtures | partial locally, fixture retirement pending |
+| 1.1 | V1 compatibility sources with `ops: add/subtract/intersect`: refuse with one diagnostic pointing at `aetheris migrate`; `migrate` rewrites axis-aligned box/cylinder add/subtract to Compose and refuses the rest by name; migrate or delete the legacy fixtures | local checkpoint, including fixture migration |
 | 1.2 | Delete the Server operations/boolean endpoint under both document prefixes and the client wrapper | local checkpoint |
 | 1.3 | `FirmamentPrimitiveExecutor` and `CirBrepMaterializer` boolean calls (the V1 primitive bridge) | local checkpoint, including hole recovery |
 | 1.4 | V1 auto-hole PMI in `FirmamentStepExporter` (uses `HoleFeatureRecognition`) | local checkpoint |

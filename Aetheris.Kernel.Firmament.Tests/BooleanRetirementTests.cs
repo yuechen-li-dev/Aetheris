@@ -11,11 +11,33 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Surfacing")]
 public sealed class BooleanRetirementTests
 {
-    private const string Source = """
-        {"firmament":{"version":1},"model":{"name":"Plate","units":"mm"},"ops":[
-          {"op":"box","id":"stock","size":[40,30,12]},
-          {"op":"subtract","id":"mount","from":"stock","with":{"op":"cylinder","radius":4,"height":20}}]}
-        """;
+    private const string Source = FirmamentCorpusHarness.LegacyPlateCut;
+
+    [Fact]
+    public void CompatibilityCorpusHasNoRetiredOperationsOrDanglingManifestEntries()
+    {
+        var root = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Compatibility/LegacyV1");
+        var reader = new LegacyFirmamentV1SourceReader();
+        foreach (var file in Directory.EnumerateFiles(root, "*.firmament", SearchOption.AllDirectories))
+        {
+            var parsed = reader.ReadAuto(File.ReadAllText(file));
+            // The corpus also contains syntax errors and V2 reconstruction checkpoints.
+            if (!parsed.IsSuccess) continue;
+            var retired = parsed.Value.Ops.Entries.FirstOrDefault(op => op.KnownKind is
+                ParsedModel.FirmamentKnownOpKind.Add or ParsedModel.FirmamentKnownOpKind.Subtract or ParsedModel.FirmamentKnownOpKind.Intersect);
+            Assert.True(retired is null, $"{file} still uses {retired?.OpName}.");
+        }
+
+        var manifests = Directory.GetFiles(Path.Combine(root, "Corpus", "manifests"), "*.corpus.json");
+        Assert.NotEmpty(manifests);
+        foreach (var path in manifests)
+        {
+            var manifest = FirmamentCorpusHarness.LoadManifest(Path.GetRelativePath(FirmamentCorpusHarness.RepoRoot(), path));
+            Assert.NotEmpty(manifest.Entries);
+            foreach (var entry in manifest.Entries)
+                Assert.True(File.Exists(FirmamentCorpusHarness.ResolveFixtureFullPath(entry.FixturePath)), entry.FixturePath);
+        }
+    }
 
     [Theory]
     [InlineData("add")]
@@ -23,9 +45,9 @@ public sealed class BooleanRetirementTests
     [InlineData("intersect")]
     public void CompatibilityCompilerRefusesBeforeExecution(string name)
     {
-        var source = Source.Replace("subtract", name).Replace("\"from\"", name switch
+        var source = Source.Replace("subtract", name).Replace("from:", name switch
         {
-            "add" => "\"to\"", "intersect" => "\"left\"", _ => "\"from\""
+            "add" => "to:", "intersect" => "left:", _ => "from:"
         });
         var result = FirmamentCorpusHarness.Compile(source).Compilation;
         Assert.False(result.IsSuccess);
@@ -51,7 +73,6 @@ public sealed class BooleanRetirementTests
         Assert.IsType<SdfCylinderNode>(Assert.IsType<SdfTransformNode>(subtract.Right).Child);
         Assert.True(CirBoxCylinderRecognizer.Recognize(new CirBoxCylinderRecognizerInput(subtract)).Success);
 
-
         var execution = FirmamentPrimitiveExecutor.Execute(plan);
         Assert.False(execution.IsSuccess);
         Assert.Contains("aetheris migrate", Assert.Single(execution.Diagnostics).Message);
@@ -60,19 +81,35 @@ public sealed class BooleanRetirementTests
     [Theory]
     [InlineData("subtract", "intersect")]
     [InlineData("cylinder", "sphere")]
-    [InlineData("stock\"", "not-valid\"")]
+    [InlineData("stock", "not-valid")]
     public void RefusalNamesTheUnsupportedInput(string token, string replacement)
     {
         var result = FirmamentBooleanMigration.Rewrite(Source.Replace(token, replacement));
         Assert.False(result.IsSuccess);
-        Assert.Contains(replacement.TrimEnd('"'), Assert.Single(result.Diagnostics).Message);
+        Assert.Contains(replacement, Assert.Single(result.Diagnostics).Message);
     }
 
     [Fact]
     public void OverlappingBoreAndSlotMustHaveAValidBodyBeforeStepRepair()
     {
-        var source = Source.Replace("}]}",
-            """},{"op":"subtract","id":"slot","from":"mount","with":{"op":"box","size":[9,8,12]},"place":{"on":"origin","offset":[5,0,0]}}]}""");
+        var source = Source.Replace("ops[2]", "ops[3]") + "\n" + """
+              -
+                op: subtract
+                id: slot
+                from: mount
+                with:
+                  op: box
+                  size[3]:
+                    9
+                    8
+                    12
+                place:
+                  on: origin
+                  offset[3]:
+                    5
+                    0
+                    0
+            """;
         var result = FirmamentBooleanMigration.Rewrite(source);
         if (result.IsSuccess)
         {
@@ -100,7 +137,51 @@ public sealed class BooleanRetirementTests
     [Fact]
     public void PlacedUnionUsesBottomAnchoredStockAndTool()
     {
-        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/boolean_add_basic.firmament");
+        var source = """
+            firmament:
+              version: 1
+
+            model:
+              name: boolean_add_basic
+              units: mm
+
+            ops[3]:
+              -
+                op: box
+                id: carrier
+                size[3]:
+                  6
+                  2
+                  2
+
+              -
+                op: add
+                id: shifted
+                to: carrier
+                with:
+                  op: box
+                  size[3]:
+                    1
+                    1
+                    1
+                place:
+                  on: origin
+                  offset[3]:
+                    3
+                    0
+                    0
+
+              -
+                op: add
+                id: joined
+                to: shifted
+                with:
+                  op: box
+                  size[3]:
+                    3
+                    2
+                    2
+            """;
         var result = FirmamentBooleanMigration.Rewrite(source);
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics));
         Assert.Contains("Base carrier { profile: Section0; from: 0mm; to: 2mm }", result.Value);

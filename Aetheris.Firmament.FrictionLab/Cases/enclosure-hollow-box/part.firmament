@@ -1,32 +1,15 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_enclosure_hollow_box
+Model Enclosure {
   units: mm
-
-ops[2]:
-  -
-    op: box
-    id: outer
-    size[3]:
-      100
-      80
-      50
-
-  -
-    op: subtract
-    id: shell_cut
-    from: outer
-    with:
-      op: box
-      size[3]:
-        88
-        68
-        46
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        2
+  Static width: Length = 100mm
+  Static depth: Length = 80mm
+  Static height: Length = 50mm
+  Static wall: Length = 6mm
+  Static floor: Length = 4mm
+  Profile footprint = Rect2 { center: [0mm, 0mm]; size: [width, depth] }
+  Profile interior = Rect2 { center: [0mm, 0mm]; size: [width - 2 * wall, depth - 2 * wall] }
+  Compose tray {
+    Base blank { profile: footprint; from: 0mm; to: height }
+    Pocket cavity { on: Top; profile: interior; depth: height - floor; minimumFloorThickness: floor }
+  }
+  Assert.Near Volume tray { expected: 124736mm^3; tolerance: 0.001mm^3 }
+}

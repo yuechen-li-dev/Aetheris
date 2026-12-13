@@ -48,41 +48,6 @@ public sealed class FirmamentCirDifferentialAnalysisTests
     }
 
     [Fact]
-    public void CIRvsBRep_BooleanMatrix()
-    {
-        var cases = new[]
-        {
-            new CirBrepDifferentialCase("boolean_box_cylinder_hole", "fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament", true, 0.08d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_material", new BoundsCentreOffsetProbeLocation(new Vector3D(0d, 4d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_void", new AbsoluteProbeLocation(new Point3D(0d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(40d, 40d, 40d)), ProbeExpectation.Certain)
-                ], ExpectedBoundsMismatchClass: "placement drift"),
-            new CirBrepDifferentialCase("boolean_subtract_basic", "fixtures/Compatibility/LegacyV1/Examples/boolean_subtract_basic.firmament", true, 0.10d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_material", new BoundsCentreOffsetProbeLocation(new Vector3D(-2.5d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_void", new AbsoluteProbeLocation(new Point3D(0d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(20d, 0d, 0d)), ProbeExpectation.Certain)
-                ], AllowVolumeUnavailable: true),
-            new CirBrepDifferentialCase("boolean_add_basic", "fixtures/Compatibility/LegacyV1/Examples/boolean_add_basic.firmament", true, 0.10d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_original", new AbsoluteProbeLocation(new Point3D(-2d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_added", new AbsoluteProbeLocation(new Point3D(2.5d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(20d, 0d, 0d)), ProbeExpectation.Certain)
-                ], ExpectedBoundsMismatchClass: "frame convention"),
-            new CirBrepDifferentialCase("boolean_intersect_basic", "fixtures/Compatibility/LegacyV1/Examples/boolean_intersect_basic.firmament", true, 0.12d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_overlap", new AbsoluteProbeLocation(new Point3D(0d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_left", new AbsoluteProbeLocation(new Point3D(-2.8d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(10d, 0d, 0d)), ProbeExpectation.Certain)
-                ], ExpectedBoundsMismatchClass: "placement drift")
-        };
-
-        var report = RunMatrix(cases);
-        Assert.True(report.Success, "Boolean matrix expected success report.");
-    }
-
-    [Fact]
     public void CIRvsBRep_PlacementMatrix()
     {
         var cases = new[]
@@ -93,12 +58,6 @@ public sealed class FirmamentCirDifferentialAnalysisTests
                     new DifferentialProbePoint("inside_offset_post", new BoundsCentreOffsetProbeLocation(new Vector3D(0d, 0d, 10d)), ProbeExpectation.Certain),
                     new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(50d, 0d, 0d)), ProbeExpectation.Certain)
                 ], ExpectedBoundsMismatchClass: "placement drift", AllowVolumeUnavailable: true, AllowBoundsUnavailable: true),
-            new CirBrepDifferentialCase("w2_cylinder_root_blind_bore_semantic", "fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament", true, 0.20d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_material", new AbsoluteProbeLocation(new Point3D(20d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_void", new AbsoluteProbeLocation(new Point3D(0d, 0d, 5d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(60d, 0d, 0d)), ProbeExpectation.Certain)
-                ], AllowVolumeUnavailable: true, AllowBoundsUnavailable: true)
         };
 
         var report = RunMatrix(cases);
@@ -127,8 +86,10 @@ public sealed class FirmamentCirDifferentialAnalysisTests
     [Fact]
     public void CIRvsBRep_DifferentialReport_RecordsFailedFixtureWithoutFailingArtifactTest()
     {
-        var report = CachedReportArtifact.Value.Report;
-        Assert.True(report.FailedCount >= 1);
+        // Deliberately declare support for an unsupported lowering to exercise report failures.
+        var probe = BuildAllCases().Single(c => !c.ExpectedSupport) with { ExpectedSupport = true };
+        var report = RunMatrix([probe], enforceAssertions: false);
+        Assert.Equal(1, report.FailedCount);
         Assert.Contains(report.Fixtures, f => f.Status == "failed");
     }
 
@@ -184,42 +145,12 @@ public sealed class FirmamentCirDifferentialAnalysisTests
                     new DifferentialProbePoint("inside_core", new AbsoluteProbeLocation(new Point3D(0d, 0d, 0d)), ProbeExpectation.Certain),
                     new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(13d, 0d, 0d)), ProbeExpectation.Certain)
                 ], ExpectedBoundsMismatchClass: "placement drift", AllowVolumeUnavailable: true, AllowBoundsUnavailable: true),
-            new CirBrepDifferentialCase("boolean_box_cylinder_hole", "fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament", true, 0.08d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_material", new BoundsCentreOffsetProbeLocation(new Vector3D(0d, 4d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_void", new AbsoluteProbeLocation(new Point3D(0d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(40d, 40d, 40d)), ProbeExpectation.Certain)
-                ]),
-            new CirBrepDifferentialCase("boolean_subtract_basic", "fixtures/Compatibility/LegacyV1/Examples/boolean_subtract_basic.firmament", true, 0.10d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_material", new BoundsCentreOffsetProbeLocation(new Vector3D(-2.5d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_void", new BoundsFractionalProbeLocation(0.5d, 0.5d, 0.5d), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(20d, 0d, 0d)), ProbeExpectation.Certain)
-                ], AllowVolumeUnavailable: true),
-            new CirBrepDifferentialCase("boolean_add_basic", "fixtures/Compatibility/LegacyV1/Examples/boolean_add_basic.firmament", true, 0.10d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_original", new AbsoluteProbeLocation(new Point3D(-2d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_added", new AbsoluteProbeLocation(new Point3D(2.5d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(20d, 0d, 0d)), ProbeExpectation.Certain)
-                ], ExpectedBoundsMismatchClass: "frame convention"),
-            new CirBrepDifferentialCase("boolean_intersect_basic", "fixtures/Compatibility/LegacyV1/Examples/boolean_intersect_basic.firmament", true, 0.12d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_overlap", new AbsoluteProbeLocation(new Point3D(0d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_left", new AbsoluteProbeLocation(new Point3D(-2.8d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(10d, 0d, 0d)), ProbeExpectation.Certain)
-                ], ExpectedBoundsMismatchClass: "placement drift"),
             new CirBrepDifferentialCase("placed_primitive", "fixtures/Compatibility/LegacyV1/Examples/placed_primitive.firmament", true, 0.08d, 0.02d,
                 [
                     new DifferentialProbePoint("inside_anchor", new BoundsFractionalProbeLocation(0.5d, 0.5d, 0.5d), ProbeExpectation.Certain),
                     new DifferentialProbePoint("inside_offset_post", new BoundsCentreOffsetProbeLocation(new Vector3D(0d, 0d, 10d)), ProbeExpectation.Certain),
                     new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(50d, 0d, 0d)), ProbeExpectation.Certain)
                 ], ExpectedBoundsMismatchClass: "placement drift", AllowVolumeUnavailable: true),
-            new CirBrepDifferentialCase("w2_cylinder_root_blind_bore_semantic", "fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament", true, 0.20d, 0.02d,
-                [
-                    new DifferentialProbePoint("inside_material", new AbsoluteProbeLocation(new Point3D(20d, 0d, 0d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("inside_void", new AbsoluteProbeLocation(new Point3D(0d, 0d, 5d)), ProbeExpectation.Certain),
-                    new DifferentialProbePoint("outside_far", new AbsoluteProbeLocation(new Point3D(60d, 0d, 0d)), ProbeExpectation.Certain)
-                ]),
             new CirBrepDifferentialCase("rounded_corner_box_basic", "fixtures/Compatibility/LegacyV1/Examples/rounded_corner_box_basic.firmament", false, 0d, 0d, [])
         ];
 

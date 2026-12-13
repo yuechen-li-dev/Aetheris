@@ -28,13 +28,6 @@ public sealed class FirmamentPlacementValidationTests
     }
 
     [Fact]
-    public void Primitive_With_SelectorShaped_PlaceAnchor_Uses_Selector_Contracts()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m7b-valid-placement-selector-anchors.firmament");
-        Assert.True(result.Compilation.IsSuccess);
-    }
-
-    [Fact]
     public void Semantic_OnFace_Placement_For_Rib_Is_Valid()
     {
         var result = CompileFixture("fixtures/Compatibility/LegacyV1/Examples/p1_bracket_rib_on_face_semantic.firmament");
@@ -106,15 +99,6 @@ ops[2]:
     {
         var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m7b-valid-placement-selector-anchor-sphere.firmament");
         Assert.True(result.Compilation.IsSuccess);
-    }
-
-    [Fact]
-    public void Primitive_With_Boolean_Edges_PlaceAnchor_Runtime_Is_Deterministically_Reported_When_Unresolved()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m7b-valid-placement-selector-anchor-boolean.firmament");
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Contains(FirmamentDiagnosticCodes.ValidationTargetSelectorResolvedEmpty.Value, diagnostic.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -218,40 +202,6 @@ ops[2]:
         Assert.Contains(FirmamentDiagnosticCodes.PlacementInvalidOffsetValue.Value, diagnostic.Message, StringComparison.Ordinal);
     }
 
-
-    [Fact]
-    public void Boolean_With_Origin_Place_Is_Valid()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m7d-valid-boolean-origin-placement.firmament");
-        Assert.True(result.Compilation.IsSuccess);
-    }
-
-    [Fact]
-    public void Boolean_With_SelectorShaped_PlaceAnchor_Is_Valid()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m7d-valid-boolean-selector-placement.firmament");
-        Assert.True(result.Compilation.IsSuccess);
-    }
-
-    [Fact]
-    public void Boolean_Placement_Fails_Early_When_Requested_Boolean_Cannot_Execute()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/m7d-invalid-boolean-placement-selector-runtime-empty.firmament");
-
-        Assert.False(result.Compilation.IsSuccess);
-        Assert.Contains(result.Compilation.Diagnostics, diagnostic => diagnostic.Message.Contains("Requested boolean feature 'cut' (subtract) could not be executed.", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void Placement_Runtime_Selector_Resolution_Failure_Is_Diagnostic()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/m7c-invalid-placement-selector-runtime-empty.firmament");
-
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Contains(FirmamentDiagnosticCodes.ValidationTargetSelectorResolvedEmpty.Value, diagnostic.Message, StringComparison.Ordinal);
-        Assert.Contains("resolved empty", diagnostic.Message, StringComparison.OrdinalIgnoreCase);
-    }
 
     [Fact]
     public void Placement_Diagnostics_Are_Deterministic()

@@ -1,0 +1,12 @@
+Model EnlargedOpening {
+  units: mm
+  Profile outline = Rect2 { center: [0mm, 0mm]; size: [60mm, 40mm] }
+  Profile pilot = Circle2 { center: [0mm, 0mm]; radius: 4mm }
+  Profile window = Rect2 { center: [0mm, 0mm]; size: [18mm, 12mm] }
+  Compose stock {
+    Base blank { profile: outline; from: -10mm; to: 10mm }
+    Remove drill { profile: pilot; from: -10mm; to: 10mm }
+    Remove broach { profile: window; from: -10mm; to: 10mm }
+  }
+  Assert.Near Volume stock { expected: 43680mm^3; tolerance: 0.001mm^3 }
+}

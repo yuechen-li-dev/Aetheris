@@ -1,32 +1,10 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_pocketed_plate
+Model RecessedPlate {
   units: mm
-
-ops[2]:
-  -
-    op: box
-    id: plate
-    size[3]:
-      90
-      60
-      12
-
-  -
-    op: subtract
-    id: pocket
-    from: plate
-    with:
-      op: box
-      size[3]:
-        60
-        30
-        6
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        3
+  Profile footprint = Rect2 { center: [0mm, 0mm]; size: [90mm, 60mm] }
+  Profile recess = Rect2 { center: [0mm, 0mm]; size: [60mm, 30mm] }
+  Compose plate {
+    Base stock { profile: footprint; from: 0mm; to: 12mm }
+    Pocket seat { on: Top; profile: recess; depth: 6mm; minimumFloorThickness: 6mm }
+  }
+  Assert.Near Volume plate { expected: 54000mm^3; tolerance: 0.001mm^3 }
+}

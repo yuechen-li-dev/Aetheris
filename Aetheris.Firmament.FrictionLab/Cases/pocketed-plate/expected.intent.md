@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a rectangular plate.
-- Remove a centered shallow rectangular pocket without cutting through.
+A centered 60 by 30 mm recess leaves a 6 mm floor.

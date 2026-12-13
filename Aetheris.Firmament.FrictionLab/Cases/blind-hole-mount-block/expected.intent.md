@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a rectangular block.
-- Subtract a cylinder that does not fully pass through the block.
+A centered 10 mm flat-bottom bore ends halfway through the 20 mm block.

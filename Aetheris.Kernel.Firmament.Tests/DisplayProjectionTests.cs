@@ -53,7 +53,7 @@ public sealed class DisplayProjectionTests
         var retained = FirmamentCirRetention.FromRoot(mirror.RuntimeRoot, "compatibility-csg-test");
         Assert.Equal("cir-qualified",retained.Qualification);
         Assert.Equal("shader-artifact-bound",CirShaderArtifactProvider.Resolve(retained).Status);
-        var normal = FirmamentBuildAndExport.CompileSource(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament"));
+        var normal = FirmamentBuildAndExport.CompileSource(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/cylinder_basic.firmament"));
         Assert.False(normal.IsSuccess);
         Assert.Contains(normal.Diagnostics,d=>d.Message.StartsWith("firmament-v2-source-required",StringComparison.Ordinal));
     }

@@ -69,55 +69,6 @@ public sealed class FirmamentScaffoldTests
             1);
 
     [Fact]
-    public void Compiler_Accepts_MultipleKnownOps() =>
-        AssertValidOpsCount(
-            """
-            firmament:
-              version: 1
-            
-            model:
-              name: demo
-              units: mm
-            
-            ops[3]:
-              -
-                op: box
-                id: b1
-                size[3]:
-                  1
-                  1
-                  1
-              -
-                op: add
-                id: anchor
-                to: b1
-                with:
-                  op: box
-                  size[3]:
-                    1
-                    1
-                    1
-                place:
-                  on: origin
-                  offset[3]:
-                    10
-                    0
-                    0
-              -
-                op: subtract
-                id: cut1
-                from: anchor
-                with:
-                  op: box
-                  size[3]:
-                    1
-                    1
-                    1
-            """,
-            3);
-
-
-    [Fact]
     public void Compiler_Classifies_KnownOpKind_OnParsedEntry()
     {
         var compiler = new FirmamentCompiler();
@@ -161,107 +112,8 @@ public sealed class FirmamentScaffoldTests
         AssertClassifiedFamily("torus", FirmamentOpFamily.Primitive);
 
     [Fact]
-    public void Compiler_Classifies_KnownBooleanOpFamily() =>
-        AssertClassifiedFamily("intersect", FirmamentOpFamily.Boolean);
-
-    [Fact]
     public void Compiler_Classifies_KnownValidationOpFamily() =>
         AssertClassifiedFamily("expect_selectable", FirmamentOpFamily.Validation);
-
-    [Fact]
-    public void Compiler_Preserves_FamilyClassification_ForMultipleOps()
-    {
-        var compiler = new FirmamentCompiler();
-        var source = """
-        firmament:
-          version: 1
-        
-        model:
-          name: demo
-          units: mm
-        
-        ops[4]:
-          -
-            op: box
-            id: b1
-            size[3]:
-              1
-              1
-              1
-          -
-            op: add
-            id: anchor
-            to: b1
-            with:
-              op: box
-              size[3]:
-                1
-                1
-                1
-            place:
-              on: origin
-              offset[3]:
-                10
-                0
-                0
-          -
-            op: subtract
-            id: s1
-            from: anchor
-            with:
-              op: box
-              size[3]:
-                1
-                1
-                1
-          -
-            op: expect_manifold
-            target: s1
-        """;
-
-        var result = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-
-        Assert.True(result.Compilation.IsSuccess);
-        var ops = result.Compilation.Value.ParsedDocument!.Ops.Entries;
-        Assert.Collection(
-            ops,
-            op => Assert.Equal(FirmamentOpFamily.Primitive, op.Family),
-            op => Assert.Equal(FirmamentOpFamily.Boolean, op.Family),
-            op => Assert.Equal(FirmamentOpFamily.Boolean, op.Family),
-            op => Assert.Equal(FirmamentOpFamily.Validation, op.Family));
-    }
-
-    [Fact]
-    public void Compiler_Accepts_KnownBooleanOp() =>
-        AssertValidOpsCount(
-            """
-            firmament:
-              version: 1
-            
-            model:
-              name: demo
-              units: mm
-            
-            ops[2]:
-              -
-                op: box
-                id: b1
-                size[3]:
-                  1
-                  1
-                  3
-              -
-                op: add
-                id: add1
-                to: b1
-                with:
-                  op: box
-                  size[3]:
-                    1
-                    1
-                    1
-            """,
-            2);
 
     [Fact]
     public void Compiler_Accepts_KnownValidationOp() =>
@@ -969,69 +821,6 @@ public sealed class FirmamentScaffoldTests
     id: s1
     radius: 1
 """,
-            "add" => """
-  -
-    op: box
-    id: b1
-    size[3]:
-      1
-      1
-      1
-  -
-    op: add
-    id: a1
-    to: b1
-    with:
-      op: box
-      size[3]:
-        1
-        1
-        1
-""",
-            "subtract" => """
-  -
-    op: box
-    id: b1
-    size[3]:
-      1
-      1
-      1
-    place:
-      on: origin
-      offset[3]:
-        10
-        0
-        0
-  -
-    op: subtract
-    id: s1
-    from: b1
-    with:
-      op: box
-      size[3]:
-        1
-        1
-        1
-""",
-            "intersect" => """
-  -
-    op: box
-    id: b1
-    size[3]:
-      1
-      1
-      1
-  -
-    op: intersect
-    id: i1
-    left: b1
-    with:
-      op: box
-      size[3]:
-        1
-        1
-        1
-""",
             "expect_exists" => """
   -
     op: box
@@ -1083,7 +872,7 @@ public sealed class FirmamentScaffoldTests
           name: demo
           units: mm
         
-        ops[{{((opName is "add" or "subtract" or "intersect" or "expect_exists" or "expect_selectable" or "expect_manifold") ? 2 : 1)}}]:
+        ops[{{((opName is "expect_exists" or "expect_selectable" or "expect_manifold") ? 2 : 1)}}]:
         {{payload}}
         """;
 

@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a base and a vertical wall.
-- Add thin ribs between them if this can be done cleanly.
+Two 4 mm thick webs connect the base plate to the inside of the wall.

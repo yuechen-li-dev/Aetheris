@@ -75,7 +75,66 @@ The net change from the recovery checkpoint was 156 fewer Core cases and two few
 
 Separate builds with `AETHERIS_RUN_LEGACY_TESTS=1` passed all 368 FrictionLab cases and the two updated Firmament migration checks. The rest of the opt-in Firmament suite was outside this run.
 
-## Remaining work
+## Fixture retirement
 
-1. Port useful legacy intent and retire obsolete fixtures together with their manifest references and opt-in tests. The normal affected lane excludes suites gated by `AETHERIS_RUN_LEGACY_TESTS`.
-2. Repeat the full release lane and canonical STEP replay on the final release revision.
+The compatibility tree now contains 188 Firmament files. The 151 removed
+sources comprised 108 corpus files, 20 examples, 19 early FrictionLab probes
+and four NIST reconstruction checkpoints. The existing V2 CTC-01 blockouts
+cover the drilled plate and web. A separate concave fillet fixture depended
+on an additive root. Its invalid profile check now exercises the reader and
+field validator directly.
+
+The [V2 stock fixtures](../../../../fixtures/Regression/Compose/Stock/) group
+the useful constructions by the geometry they exercise.
+
+| Intent | Current examples |
+| --- | --- |
+| Add stock across a boundary or entirely inside it | OverhangingTab, ContainedAdd |
+| Open a pocket from either side | OffsetPocket, UndersidePocket |
+| Drill or broach rectangular and round stock | CenteredPlate, MixedDrills, BlindFlange, AnnularSleeve, RectangularMortise |
+| Cut again across a bore or add a boss after drilling | BroachedBore, EnlargedOpening, BossAfterBore |
+| Carry a datum, hole size with tolerance and deburring note into STEP | InspectionPlate |
+
+The automatic conversions include repeated contained additions and a malformed
+operation count. These have no separate modeling intent. Earlier invalid and
+deferred cases testing V1 operand order, topology or family selection have
+also been retired. The CLI migration and refusal tests keep small inputs
+local to the tests.
+
+All 14 [FrictionLab cases](../../../../Aetheris.Firmament.FrictionLab/Cases/)
+now use V2. The mounting angle checks hole entry and exit on perpendicular
+faces. Its foot hole at X = −15 mm has the same volume as the misplaced
+trial at X = 7 mm. The shaft uses the metric thread profile at 1.5 mm pitch.
+The metric profile sets groove depth. The V1 placeholder specified 0.8 mm
+independently. The loft joins a 40 × 32 mm rectangle to a Ø30 mm circle
+over 30 mm.
+
+`StockFixtureTests` checks all 27 STEP round trips. For the 25 stock and
+machined parts it checks enclosure, orientation and nominal volume on both
+the built and reimported bodies. The fallback estimate uses finer sampling
+for periodic faces to hold the same 0.01% relative tolerance. For the thread
+and loft it checks spline surfaces and face counts on replay. The runner
+writes reports and exports under `artifacts/local/frictionlab/`.
+
+Three V1 boolean STEP goldens remain in use as independent import specimens
+for a bore, an underside pocket and a spherical void. Nineteen unused goldens
+and eight generated lab exports were removed. The four compatibility
+manifests have 84 entries in total. A default test checks the paths and scans
+the compatibility tree for parsed V1 boolean operations.
+
+### Windows checks after fixture retirement
+
+- `python scripts/test-lane.py affected --include-slow --jobs 2` passed all
+  21 projects in 225 seconds, with 7,424 local passes and two Drawing skips.
+  The first run caught the removed concave fillet example in the public guide.
+  The corrected guide passed both the link test and the rerun.
+- With `AETHERIS_RUN_LEGACY_TESTS=1` and `AETHERIS_RUN_CORPUS_TESTS=1`,
+  445 focused Firmament checks passed, including the opt-in classes, retirement
+  guard and new STEP regressions. The opt-in FrictionLab suite passed 368 tests.
+  These counts overlap the affected lane.
+- The CLI built all 27 models. The 14 FrictionLab STEP exports matched the CLI
+  text after normalizing line endings. Each contained one closed shell.
+
+## Release follow-up
+
+Repeat the full release lane and canonical STEP replay on the final release revision.

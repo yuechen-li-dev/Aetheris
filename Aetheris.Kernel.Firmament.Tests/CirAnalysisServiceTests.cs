@@ -48,7 +48,7 @@ public sealed class CirAnalysisServiceTests
     [Fact]
     public void CirAnalysisService_FirmamentPlan_BoxMinusCylinder_Succeeds()
     {
-        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
+        var plan = FirmamentCorpusHarness.LowerSourceForCir(FirmamentCorpusHarness.LegacyPlateCut);
         var result = CirNativeAnalysisService.AnalyzeFirmamentPlan(plan, denseResolution: 32);
 
         Assert.True(result.Success);
@@ -73,7 +73,7 @@ public sealed class CirAnalysisServiceTests
     [Fact]
     public void AdaptiveVolume_MetadataPresent()
     {
-        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
+        var plan = FirmamentCorpusHarness.LowerSourceForCir(FirmamentCorpusHarness.LegacyPlateCut);
         var options = new SdfAdaptiveVolumeOptions(MaxDepth: 6, DirectSampleGrid: 2, MaxTraceEvents: 20);
 
         var result = CirNativeAnalysisService.AnalyzeFirmamentPlan(plan, adaptiveOptions: options);

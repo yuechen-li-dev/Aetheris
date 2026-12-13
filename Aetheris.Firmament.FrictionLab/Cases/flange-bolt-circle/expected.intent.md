@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a flange-like disk shape (approximated with available primitives).
-- Subtract a center hole and four equally spaced bolt holes.
+Four 8 mm bolt holes sit on a 50 mm pitch circle around a 24 mm bore.

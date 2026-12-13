@@ -39,17 +39,6 @@ ops[1]:
     }
 
     [Fact]
-    public void Compile_WithCncSchema_FailsForInternalCornerToolRadiusViolation()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/m8c-invalid-schema-cnc-minimum-tool-radius.firmament");
-
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Contains(FirmamentDiagnosticCodes.SchemaCncManufacturabilityViolated.Value, diagnostic.Message, StringComparison.Ordinal);
-        Assert.Contains(CncManufacturabilityRuleIds.MinimumInternalCornerRadius, diagnostic.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void Compile_WithCncSchema_FailsForWallThicknessViolation()
     {
         const string source = """

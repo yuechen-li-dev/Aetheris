@@ -1,30 +1,11 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_blind_hole_block_deep
+Model DeepBlindBlock {
   units: mm
-
-ops[2]:
-  -
-    op: box
-    id: block
-    size[3]:
-      50
-      50
-      40
-
-  -
-    op: subtract
-    id: deep_blind_hole
-    from: block
-    with:
-      op: cylinder
-      radius: 6
-      height: 30
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        5
+  Static thickness: Length = 40mm
+  Static boreDepth: Length = 30mm
+  Require floor => thickness - boreDepth >= 10mm
+  Box block { size: [50mm, 50mm, thickness] }
+  Modify block {
+    Hole<Shaft> bore { on: +Z; center: Point2(0mm, 0mm); diameter: 12mm; end: Blind boreDepth; termination: Flat }
+  }
+  Assert.Near Volume block { expected: 96607.08mm^3; tolerance: 6mm^3 }
+}

@@ -1,4 +1,3 @@
 # Expected intent
 
-- Define two profiles on different planes.
-- Create a lofted transition between those profiles.
+A 30 mm long solid connects a 40 by 32 mm rectangle to a 30 mm diameter circle.

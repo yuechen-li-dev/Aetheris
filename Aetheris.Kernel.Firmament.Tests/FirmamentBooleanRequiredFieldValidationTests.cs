@@ -6,7 +6,7 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class FirmamentBooleanRequiredFieldValidationTests
 {
     [Fact]
-    public void Compiler_Accepts_ValidAdd() =>
+    public void Validator_Accepts_ValidAdd() =>
         AssertValidBooleanOp("""
         firmament:
           version: 1
@@ -36,7 +36,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         """);
 
     [Fact]
-    public void Compiler_Accepts_ValidSubtract() =>
+    public void Validator_Accepts_ValidSubtract() =>
         AssertValidBooleanOp("""
         firmament:
           version: 1
@@ -82,7 +82,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         """);
 
     [Fact]
-    public void Compiler_Accepts_ValidIntersect() =>
+    public void Validator_Accepts_ValidIntersect() =>
         AssertValidBooleanOp("""
         firmament:
           version: 1
@@ -112,7 +112,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         """);
 
     [Fact]
-    public void Compiler_Accepts_ValidBoundedDraftShape() =>
+    public void Validator_Accepts_ValidBoundedDraftShape() =>
         AssertValidBooleanOp("""
         firmament:
           version: 1
@@ -141,7 +141,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         """);
 
     [Fact]
-    public void Compiler_Rejects_Draft_UnsupportedPullDirection() =>
+    public void Validator_Rejects_Draft_UnsupportedPullDirection() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -172,7 +172,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'draft' at index 1 has invalid field 'pull'; expected '+z' for bounded M4 draft pull direction.");
 
     [Fact]
-    public void Compiler_Accepts_ValidBoundedChamferShape() =>
+    public void Validator_Accepts_ValidBoundedChamferShape() =>
         AssertValidBooleanOp("""
         firmament:
           version: 1
@@ -199,7 +199,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         """);
 
     [Fact]
-    public void Compiler_Rejects_Chamfer_UnsupportedEdgeToken() =>
+    public void Validator_Rejects_Chamfer_UnsupportedEdgeToken() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -229,7 +229,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'chamfer' at index 1 has invalid field 'edges'; supported bounded M5a edge tokens are x_min_y_min, x_min_y_max, x_max_y_min, x_max_y_max, inner_x_min_y_min, inner_x_min_y_max, inner_x_max_y_min, inner_x_max_y_max.");
 
     [Fact]
-    public void Compiler_Rejects_ChamferCornerIncidentEdgeSelector_DuplicateEdgeToken() =>
+    public void Validator_Rejects_ChamferCornerIncidentEdgeSelector_DuplicateEdgeToken() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -262,7 +262,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'chamfer' at index 1 has invalid field 'corner_edges'; bounded E5b corner-edge selector requires two distinct incident edge tokens.");
 
     [Fact]
-    public void Compiler_Rejects_Chamfer_TwoEdge_NonCornerFirst_Selector_Form() =>
+    public void Validator_Rejects_Chamfer_TwoEdge_NonCornerFirst_Selector_Form() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -293,7 +293,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'chamfer' at index 1 has invalid field 'edges'; expected a single-item string array with one explicit edge token.");
 
     [Fact]
-    public void Compiler_Accepts_ValidBoundedChamferCornerE2Shape() =>
+    public void Validator_Accepts_ValidBoundedChamferCornerE2Shape() =>
         AssertValidBooleanOp("""
         firmament:
           version: 1
@@ -320,7 +320,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         """);
 
     [Fact]
-    public void Compiler_Rejects_Chamfer_UnsupportedCornerToken() =>
+    public void Validator_Rejects_Chamfer_UnsupportedCornerToken() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -350,7 +350,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'chamfer' at index 1 has invalid field 'corners'; supported bounded E2 corner tokens are x_max_y_max_z_max.");
 
     [Fact]
-    public void Compiler_Allows_ValidBoundedFilletShape_Past_FieldValidation()
+    public void Validator_Allows_ValidBoundedFilletShape_Past_FieldValidation()
     {
         const string source = """
         firmament:
@@ -387,17 +387,11 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             radius: 1.25
         """;
 
-        var compiler = new FirmamentCompiler();
-        var result = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-
-        Assert.False(result.Compilation.IsSuccess);
-        Assert.DoesNotContain(result.Compilation.Diagnostics, diagnostic => diagnostic.Message.Contains("[FIRM-STRUCT-", StringComparison.Ordinal));
-        Assert.Contains(result.Compilation.Diagnostics, diagnostic =>
-            diagnostic.Source == "firmament.fillet-bounded");
+        Assert.True(Validate(source).IsSuccess);
     }
 
     [Fact]
-    public void Compiler_Rejects_Fillet_UnsupportedEdgeToken() =>
+    public void Validator_Rejects_Fillet_UnsupportedEdgeToken() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -427,7 +421,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'fillet' at index 1 has invalid field 'edges'; supported bounded M5b edge tokens are inner_x_min_y_min, inner_x_min_y_max, inner_x_max_y_min, inner_x_max_y_max.");
 
     [Fact]
-    public void Compiler_Rejects_Fillet_ThreeEdgeChainShape() =>
+    public void Validator_Rejects_Fillet_ThreeEdgeChainShape() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -459,7 +453,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'fillet' at index 1 has invalid field 'edges'; expected a one- or two-item string array with explicit internal edge tokens.");
 
     [Fact]
-    public void Compiler_Allows_ValidTorusBooleanToolShape_Past_FieldValidation()
+    public void Validator_Allows_ValidTorusBooleanToolShape_Past_FieldValidation()
     {
         const string source = """
         firmament:
@@ -487,19 +481,11 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
               minor_radius: 3
         """;
 
-        var compiler = new FirmamentCompiler();
-        var result = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-
-        Assert.False(result.Compilation.IsSuccess);
-        Assert.DoesNotContain(result.Compilation.Diagnostics, diagnostic => diagnostic.Message.Contains("[FIRM-STRUCT-", StringComparison.Ordinal));
-        Assert.Contains(result.Compilation.Diagnostics, diagnostic =>
-            diagnostic.Code == Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticCode.NotImplemented
-            && (diagnostic.Message.Contains("bounded boolean family only supports recognized axis-aligned boxes from BrepPrimitives.CreateBox(...).", StringComparison.Ordinal)
-                || diagnostic.Message.Contains("analytic tool surface kind", StringComparison.Ordinal)));
+        Assert.True(Validate(source).IsSuccess);
     }
 
     [Fact]
-    public void Compiler_Rejects_Add_MissingId() =>
+    public void Validator_Rejects_Add_MissingId() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -520,7 +506,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 0 is missing required field 'id'.");
 
     [Fact]
-    public void Compiler_Rejects_Add_MissingTo() =>
+    public void Validator_Rejects_Add_MissingTo() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -541,7 +527,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 0 is missing required field 'to'.");
 
     [Fact]
-    public void Compiler_Rejects_Add_MissingWith() =>
+    public void Validator_Rejects_Add_MissingWith() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -561,7 +547,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 0 is missing required field 'with'.");
 
     [Fact]
-    public void Compiler_Rejects_Add_InvalidWithShape() =>
+    public void Validator_Rejects_Add_InvalidWithShape() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -582,7 +568,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 0 has invalid field 'with'; expected an object-like mapping.");
 
     [Fact]
-    public void Compiler_Rejects_Add_MissingWithOp() =>
+    public void Validator_Rejects_Add_MissingWithOp() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -604,7 +590,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 0 has invalid field 'with.op'; expected a non-empty scalar/string-like value.");
 
     [Fact]
-    public void Compiler_Rejects_TorusTool_MajorRadius_NotGreaterThan_MinorRadius() =>
+    public void Validator_Rejects_TorusTool_MajorRadius_NotGreaterThan_MinorRadius() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -635,7 +621,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 1 has invalid field 'with.major_radius'; expected a numeric value greater than 'with.minor_radius'.");
 
     [Fact]
-    public void Compiler_Rejects_Subtract_MissingId() =>
+    public void Validator_Rejects_Subtract_MissingId() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -656,7 +642,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'subtract' at index 0 is missing required field 'id'.");
 
     [Fact]
-    public void Compiler_Rejects_Subtract_MissingFrom() =>
+    public void Validator_Rejects_Subtract_MissingFrom() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -677,7 +663,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'subtract' at index 0 is missing required field 'from'.");
 
     [Fact]
-    public void Compiler_Rejects_Subtract_MissingWith() =>
+    public void Validator_Rejects_Subtract_MissingWith() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -697,7 +683,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'subtract' at index 0 is missing required field 'with'.");
 
     [Fact]
-    public void Compiler_Rejects_Subtract_InvalidWithShape() =>
+    public void Validator_Rejects_Subtract_InvalidWithShape() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -719,7 +705,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'subtract' at index 0 has invalid field 'with'; expected an object-like mapping.");
 
     [Fact]
-    public void Compiler_Rejects_Subtract_MissingWithOp() =>
+    public void Validator_Rejects_Subtract_MissingWithOp() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -741,7 +727,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'subtract' at index 0 has invalid field 'with.op'; expected a non-empty scalar/string-like value.");
 
     [Fact]
-    public void Compiler_Rejects_Intersect_MissingId() =>
+    public void Validator_Rejects_Intersect_MissingId() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -762,7 +748,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'intersect' at index 0 is missing required field 'id'.");
 
     [Fact]
-    public void Compiler_Rejects_Intersect_MissingLeft() =>
+    public void Validator_Rejects_Intersect_MissingLeft() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -783,7 +769,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'intersect' at index 0 is missing required field 'left'.");
 
     [Fact]
-    public void Compiler_Rejects_Intersect_MissingWith() =>
+    public void Validator_Rejects_Intersect_MissingWith() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -803,7 +789,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'intersect' at index 0 is missing required field 'with'.");
 
     [Fact]
-    public void Compiler_Rejects_Intersect_InvalidWithShape() =>
+    public void Validator_Rejects_Intersect_InvalidWithShape() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -824,7 +810,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'intersect' at index 0 has invalid field 'with'; expected an object-like mapping.");
 
     [Fact]
-    public void Compiler_Rejects_Intersect_MissingWithOp() =>
+    public void Validator_Rejects_Intersect_MissingWithOp() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -846,7 +832,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'intersect' at index 0 has invalid field 'with.op'; expected a non-empty scalar/string-like value.");
 
     [Fact]
-    public void Compiler_Rejects_Add_BoxTool_MissingSize() =>
+    public void Validator_Rejects_Add_BoxTool_MissingSize() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -868,7 +854,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'add' at index 0 is missing required field 'with.size'.");
 
     [Fact]
-    public void Compiler_Rejects_Subtract_CylinderTool_MissingHeight() =>
+    public void Validator_Rejects_Subtract_CylinderTool_MissingHeight() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -891,7 +877,7 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
             "Boolean op 'subtract' at index 0 is missing required field 'with.height'.");
 
     [Fact]
-    public void Compiler_Rejects_Intersect_SphereTool_InvalidRadiusValue() =>
+    public void Validator_Rejects_Intersect_SphereTool_InvalidRadiusValue() =>
         AssertBooleanFailure(
             """
             firmament:
@@ -933,15 +919,14 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
               id: tool
         """;
 
-        var compiler = new FirmamentCompiler();
-        var first = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-        var second = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
+        var first = Validate(source);
+        var second = Validate(source);
 
-        Assert.False(first.Compilation.IsSuccess);
-        Assert.False(second.Compilation.IsSuccess);
+        Assert.False(first.IsSuccess);
+        Assert.False(second.IsSuccess);
 
-        var firstDiagnostic = Assert.Single(first.Compilation.Diagnostics);
-        var secondDiagnostic = Assert.Single(second.Compilation.Diagnostics);
+        var firstDiagnostic = Assert.Single(first.Diagnostics);
+        var secondDiagnostic = Assert.Single(second.Diagnostics);
 
         Assert.Equal(firstDiagnostic.Code, secondDiagnostic.Code);
         Assert.Equal(firstDiagnostic.Severity, secondDiagnostic.Severity);
@@ -949,20 +934,26 @@ public sealed class FirmamentBooleanRequiredFieldValidationTests
         Assert.Equal(firstDiagnostic.Source, secondDiagnostic.Source);
     }
 
+    // Migration still needs structural diagnostics even though execution rejects these operations.
+    private static Core.Results.KernelResult<bool> Validate(string source)
+    {
+        var parsed = new global::Aetheris.Kernel.Firmament.Compatibility.V1.LegacyFirmamentV1SourceReader().ReadAuto(source);
+        Assert.True(parsed.IsSuccess);
+        return Validation.FirmamentBooleanRequiredFieldValidator.Validate(parsed.Value);
+    }
+
     private static void AssertValidBooleanOp(string source)
     {
-        var compiler = new FirmamentCompiler();
-        var result = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-        Assert.True(result.Compilation.IsSuccess);
+        var result = Validate(source);
+        Assert.True(result.IsSuccess);
     }
 
     private static void AssertBooleanFailure(string source, FirmamentDiagnosticCode expectedCode, string expectedMessageTail)
     {
-        var compiler = new FirmamentCompiler();
-        var result = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
+        var result = Validate(source);
 
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
+        Assert.False(result.IsSuccess);
+        var diagnostic = Assert.Single(result.Diagnostics);
         Assert.Equal($"[{expectedCode.Value}] {expectedMessageTail}", diagnostic.Message);
     }
 }

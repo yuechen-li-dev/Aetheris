@@ -191,7 +191,9 @@ public sealed partial class NativeGeometryStateTests
     [Fact]
     public void RetiredSubtractCannotFallForwardToAnUnexportableCirOnlyBody()
     {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/deferred/m10l-unsupported-box-subtract-sphere-touching-boundary.firmament"));
+        var source = FirmamentCorpusHarness.LegacyPlateCut.ReplaceRequired("op: cylinder", "op: sphere")
+            .ReplaceRequired("radius: 4", "radius: 6").ReplaceRequired("height: 20", "");
+        var result = FirmamentCorpusHarness.Compile(source);
         Assert.False(result.Compilation.IsSuccess);
         Assert.Contains("aetheris migrate", Assert.Single(result.Compilation.Diagnostics).Message);
     }
@@ -206,8 +208,10 @@ public sealed partial class NativeGeometryStateTests
     [Fact]
     public void FallForward_BoxMinusTorus_DoesNotMaskUpstreamCompileFailure()
     {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/deferred/m10n-unsupported-box-subtract-torus.firmament"));
+        var source = FirmamentCorpusHarness.LegacyPlateCut.ReplaceRequired("op: cylinder", "op: torus")
+            .ReplaceRequired("radius: 4", "major_radius: 6").ReplaceRequired("height: 20", "minor_radius: 2");
+        var result = FirmamentCorpusHarness.Compile(source);
         Assert.False(result.Compilation.IsSuccess);
-        Assert.DoesNotContain(result.Compilation.Diagnostics, d => d.Message.Contains("CIR fallback lowering failed", StringComparison.Ordinal));
+        Assert.Contains("aetheris migrate", Assert.Single(result.Compilation.Diagnostics).Message);
     }
 }

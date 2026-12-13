@@ -1,6 +1,6 @@
 case_id: countersink-hole
-verdict: pass
-review_notes:
-  - "Bounded countersink family accepted: one world-Z conical entry plus one coaxial cylindrical continuation."
-  - "STEP export includes both conical and cylindrical analytic faces for the hole."
-reviewer_verdict: "M1 bounded countersink family works for the canonical through countersink case."
+possible: true
+awkwardness: low
+pain_points[0]:
+proposed_features[0]:
+reviewer_verdict: "A 4 mm through hole opens to 8 mm at the top. The taper runs 6 mm down the plate."

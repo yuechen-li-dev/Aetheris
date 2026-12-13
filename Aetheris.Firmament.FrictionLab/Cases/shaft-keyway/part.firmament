@@ -1,30 +1,13 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_shaft_keyway
+Model KeyedShaft {
   units: mm
-
-ops[2]:
-  -
-    op: cylinder
-    id: shaft
-    radius: 15
-    height: 80
-
-  -
-    op: subtract
-    id: keyway
-    from: shaft
-    with:
-      op: box
-      size[3]:
-        10
-        6
-        90
-    place:
-      on: origin
-      offset[3]:
-        10
-        0
-        0
+  Static seatDepth: Length = 10mm
+  Static length: Length = 80mm
+  Profile shaft = Circle2 { center: [0mm, 0mm]; radius: 15mm }
+  // Extend the slot past the OD so the mouth is open along the whole shaft.
+  Profile keyway = Rect2 { center: [15mm, 0mm]; size: [2 * seatDepth, 6mm] }
+  Compose spindle {
+    Base bar { profile: shaft; from: 0mm; to: length }
+    Remove keySeat { profile: keyway; from: 0mm; to: length }
+  }
+  Assert.Near Volume spindle { expected: 51796.96mm^3; tolerance: 0.05mm^3 }
+}

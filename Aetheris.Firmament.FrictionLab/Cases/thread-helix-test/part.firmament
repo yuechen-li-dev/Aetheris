@@ -1,20 +1,11 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_thread_helix_test
+Model ThreadedShaft {
   units: mm
-
-ops[2]:
-  -
-    op: cylinder
-    id: shaft
-    radius: 8
-    height: 40
-
-  -
-    op: helix_thread
-    id: external_thread
-    target: shaft
-    pitch: 1.5
-    depth: 0.8
+  Cylinder shaft { Radius: 8mm; Height: 40mm }
+  Thread external {
+    Surface: face(shaft.OuterWall)
+    MajorDiameter: 16mm
+    Pitch: 1.5mm
+    StartOffset: 2mm
+    Length: 36mm
+  }
+}

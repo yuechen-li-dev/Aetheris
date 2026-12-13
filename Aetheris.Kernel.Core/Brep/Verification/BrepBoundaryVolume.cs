@@ -31,7 +31,8 @@ public readonly record struct BrepBoundaryMassProperties(double Volume, double A
 /// rules exact on each knot span; and the trims', where a pcurve only follows its edge to a tolerance.
 /// </summary>
 /// <remarks>
-/// A face's loops run with its region on their left about its normal. Periodic parameters are unwrapped along each
+/// Planar openings are subtracted regardless of their winding. Elsewhere a face's loops run with its region on
+/// their left about its normal. Periodic parameters are unwrapped along each
 /// loop; a loop through a pole jumps along the pole's line, and that jump is part of it. A loop that winds once round
 /// a periodic direction is closed by a pole on the region's side (a sphere's, a cone's apex) or by another winding
 /// loop; loops running clockwise about the region on a closed surface (a sphere, a torus) bound the rest of it.
@@ -200,10 +201,33 @@ public static class BrepBoundaryVolume
         var floor = 1e-11d * scale;
         var integral = Sample.Zero;
         var error = 0d;
-        foreach (var piece in loops.SelectMany(l => l))
+        // On a plane the largest loop encloses the face, as in STEP orientation recovery. An opening
+        // can run the same way as that outline. Keep the outline's winding for AgainstLoops, but subtract
+        // each opening's area, flux and moments. Periodic bands still need their loops taken together.
+        var planar = surface.Kind == SurfaceGeometryKind.Plane && loops.Count > 1 ? new Sample[loops.Count] : null;
+        for (var i = 0; i < loops.Count; i++)
         {
-            var (value, e) = Line(field, piece, alongU, reference, floor);
-            integral += value; error += e;
+            foreach (var piece in loops[i])
+            {
+                var (value, e) = Line(field, piece, alongU, reference, floor);
+                if (planar is null) integral += value;
+                else planar[i] += value;
+                error += e;
+            }
+        }
+        if (planar is not null)
+        {
+            var outer = 0;
+            for (var i = 1; i < planar.Length; i++)
+                if (double.Abs(planar[i].P) > double.Abs(planar[outer].P)) outer = i;
+            integral = planar[outer];
+            for (var i = 0; i < planar.Length; i++)
+            {
+                if (i == outer) continue;
+                integral += double.Sign(planar[i].P) == double.Sign(planar[outer].P) ? planar[i] * -1d : planar[i];
+            }
+            if (integral.P * planar[outer].P <= 0d)
+            { reason = "planar openings leave no positive face area"; return false; }
         }
 
         // On a closed surface, in (u, v) the loops run counter-clockwise round the region when the face runs with its

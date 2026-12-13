@@ -41,7 +41,7 @@ no V2 document. See `compose-continuous-walls.md` for what is done.
 
 ## Cut 1: the general boolean
 
-See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary and remaining recovery calls.
+See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary, hole recovery checks and remaining type dependencies.
 
 `BrepBoolean.Execute` (union, subtract, intersect), the orthogonal-union builder, the pocket, keyway and slot
 families, body recognition, `SafeComposition.TryRecognize` and `HoleFeatureRecognition`. No V2 document reaches
@@ -51,9 +51,9 @@ them.
 | --- | --- | --- |
 | 1.1 | V1 compatibility sources with `ops: add/subtract/intersect`: refuse with one diagnostic pointing at `aetheris migrate`; `migrate` rewrites axis-aligned box/cylinder add/subtract to Compose and refuses the rest by name; migrate or delete the legacy fixtures | partial locally, fixture retirement pending |
 | 1.2 | Delete the Server operations/boolean endpoint under both document prefixes and the client wrapper | local checkpoint |
-| 1.3 | `FirmamentPrimitiveExecutor` and `CirBrepMaterializer` boolean calls (the V1 primitive bridge) | local checkpoint, separate recovery paths remain |
+| 1.3 | `FirmamentPrimitiveExecutor` and `CirBrepMaterializer` boolean calls (the V1 primitive bridge) | local checkpoint, including hole recovery |
 | 1.4 | V1 auto-hole PMI in `FirmamentStepExporter` (uses `HoleFeatureRecognition`) | local checkpoint |
-| 1.5 | FrictionLab CIR labs that call the boolean: delete or move to a lab-only copy | open |
+| 1.5 | Remove boolean calls from the FrictionLab CIR experiments | local checkpoint, section and recognition checks run by default |
 | 1.6 | Delete the namespace; delete or port its tests | open |
 
 ## Release

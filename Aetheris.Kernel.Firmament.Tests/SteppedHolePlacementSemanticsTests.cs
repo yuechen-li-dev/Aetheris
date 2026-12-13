@@ -58,8 +58,8 @@ public sealed class SteppedHolePlacementSemanticsTests
     public void SteppedPlan_PlacementNoLongerMissingPolarity()
     {
         var exec = HoleRecoveryExecutor.Execute(BuildPlan());
-        Assert.DoesNotContain(exec.Diagnostics, d => d.Contains("missing-stepped-entry-side-polarity", StringComparison.Ordinal));
-        Assert.Contains(exec.Diagnostics, d => d.Contains("no-hidden-placement-inference", StringComparison.Ordinal));
+        Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, exec.Status);
+        Assert.Contains(exec.Diagnostics, d => d.Contains("entry=" + BuildPlan().ProfileStack[0].AnchorSide));
     }
 
     [Fact]

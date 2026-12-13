@@ -30,15 +30,31 @@ Of the 19 initial candidates, nine had measurable legacy bodies. Seven matched v
 
 The nineteenth candidate, `chimera_a_zone_h_partial_overlap`, exposed a disconnected loop where a box slot overlaps a cylindrical bore. STEP replay alone hid the defect. The converter now checks the original body too and refuses this conversion before writing. `BooleanRetirementTests` carries a small reproduction. Fixing the underlying arrangement remains open.
 
-## Checks run
+## Initial checks at `42ae9738`
 
 - `python scripts/test-lane.py affected --include-slow --jobs 2` completed in 224 seconds with zero failed projects. Twenty projects reported 7,529 passes and two skips in Drawing. `Aetheris.FrictionLab.Tests` exited successfully without a test count. This was the affected lane, with the legacy opt-in unset.
 - The web client reported 102 tests passing. TypeScript project compilation passed.
 - The CLI refused to build `boolean_box_cylinder_hole.firmament` directly and wrote no STEP. After migration the same example built a 7,270-byte STEP. The rejected overlap conversion wrote no output.
 
+## Hole recovery and FrictionLab
+
+The policy still decides which geometry is a recoverable hole. For rectangular stock and a Z-axis bore, the executor now uses the profile-hole emitter for a plain through cut and the prismatic section compiler for blind, counterbored, countersunk, chamfered and stepped cuts. Cylinders with nested depths become adjoining intervals. A conical entry uses the larger circle at the selected face and drafts down to the shaft. The stack carries the bore centre relative to the stock and axial levels in world coordinates.
+
+The conversion rejects mixed entry faces, nonpositive intervals, inconsistent shaft or cone radii and missing side clearance. A translated through tool must span both end faces. Translation previously changed the recognized length as well as the centre. The regression shifts a 14 mm tool by 2 mm in 10 mm stock and rejects a 13.9 mm tool at the same offset.
+
+The placement tests check enclosed, consistently oriented bodies before export and after STEP reimport. The mass estimator must agree with analytic removed volume within 0.1% of the void. The centroid must shift away from the recess. A translated, off-centre stepped hole also checks the radii and heights of all six rings from both entry directions, so a mirrored or recentred bore cannot pass on volume alone.
+
+FrictionLab now exercises the production section executor. Removing the stepped experiment eliminated four direct boolean calls. Removing the generic experiment eliminated three method-group references that a search for calls with parentheses missed. The first opt-in run also exposed seven tests that required successful compilation of V1 subtraction. The typed lowering check now lives beside the execution refusal in `BooleanRetirementTests`. The lab checks geometry and replay agreement directly, without reflection or a V1 execution fixture.
+
+A source search for `BrepBoolean\.(Union|Subtract|Intersect|Execute)\b` found no remaining references outside the implementation and tests. Neither FrictionLab nor the Firmament materializer references `BrepBoolean`, `SafeBooleanComposition` or the `Brep.Boolean` namespace.
+
+### Recovery checks on Windows
+
+- `python scripts/test-lane.py affected --include-slow --jobs 2` and `python scripts/test-lane.py full --no-build --jobs 1` each reported 7,555 passes and zero failures in 21 projects. Both skipped the same two Drawing tests gated by `ExternalPdfRendererFact`. The serial run used the Release build from the affected lane.
+- The normal lane includes 24 FrictionLab tests. A separate Release run of `Aetheris.FrictionLab.Tests` with `AETHERIS_RUN_LEGACY_TESTS=1` passed all 368 tests, including those 24. Other legacy suites were not enabled.
+
 ## Remaining deletion work
 
 1. Port useful legacy intent and retire obsolete fixtures together with their manifest references and opt-in tests. The normal affected lane excludes suites gated by `AETHERIS_RUN_LEGACY_TESTS`.
-2. Replace the five direct subtract calls in `HoleRecoveryExecutor`. Blind and counterbore recovery have fallback paths. Countersinks and chamfered entries still use a separate cone route. `AirProfileStackExtrudeAdapter` explicitly defers conical sections.
-3. Retire the four direct calls in `SteppedHoleExecutionArchitectureLab`. Audit the remaining type and recipe dependencies in profile-stack emission, bounded finishes, recognition and void analysis before removing `Brep/Boolean`.
-4. Repeat the full release lane and canonical STEP replay after the remaining deletions.
+2. Remove the remaining type and recipe dependencies before deleting `Brep/Boolean`. They include bounded finishes, primitive recognition, body and assembly translation, void analysis, manufacturing queries and STEP normalization. Port or retire the associated tests.
+3. Repeat the full release lane and canonical STEP replay after the remaining deletions.

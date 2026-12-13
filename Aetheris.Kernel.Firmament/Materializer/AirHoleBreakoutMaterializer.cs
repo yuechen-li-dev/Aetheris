@@ -19,9 +19,10 @@ internal static class AirHoleBreakoutMaterializer
     {
         var diagnostics = new List<string> { "hole-breakout: a hole crosses the edge of its entry face; lowering the Box and its holes as a prismatic section stack." };
         var halfW = host.SizeX / 2d; var halfD = host.SizeY / 2d;
+        var sections = new HoleSectionProfiles("hole-breakout", "HoleBreakout");
         var profiles = new Dictionary<string, ResolvedProfile2D>(StringComparer.Ordinal)
         {
-            ["stock"] = Profile("stock", "Stock", Rectangle(halfW, halfD))
+            ["stock"] = sections.Profile("stock", "Stock", HoleSectionProfiles.Rectangle(halfW, halfD))
         };
         var operations = new List<PrismaticProfileOperation>
         {
@@ -53,7 +54,7 @@ internal static class AirHoleBreakoutMaterializer
                 return Fail(diagnostics, $"Hole '{feature.FeatureId}' cuts through a side face with end condition {feature.EndCondition.Kind}, which this route does not support yet.");
 
             var shaftKey = $"{feature.FeatureId}.shaft";
-            profiles[shaftKey] = Profile(shaftKey, "Bore", new LineArcFullCircle2D((placement.U, placement.V), feature.Shaft.Radius));
+            profiles[shaftKey] = sections.Profile(shaftKey, "Bore", new LineArcFullCircle2D((placement.U, placement.V), feature.Shaft.Radius));
             owners[$"profile:{shaftKey}.Outer.Bore"] = (feature.FeatureId, SemanticTopologyRole.HoleWallFace);
             operations.Add(new(feature.FeatureId, PrismaticProfileIntent.Remove, shaftKey, cutMin, cutMax, "Hole", feature.FeatureId, feature.FeatureId, "Hole", feature.Shaft.Diameter));
 
@@ -63,7 +64,7 @@ internal static class AirHoleBreakoutMaterializer
                     return Fail(diagnostics, $"Hole '{feature.FeatureId}' needs a shaft below the counterbore. Reduce the recess depth below {cutMax - cutMin} mm.");
                 var (boreMin, boreMax) = top ? (cutMax - counterbore.Depth, cutMax) : (cutMin, cutMin + counterbore.Depth);
                 var counterboreKey = $"{feature.FeatureId}.counterbore";
-                profiles[counterboreKey] = Profile(counterboreKey, "Counterbore", new LineArcFullCircle2D((placement.U, placement.V), counterbore.Radius));
+                profiles[counterboreKey] = sections.Profile(counterboreKey, "Counterbore", new LineArcFullCircle2D((placement.U, placement.V), counterbore.Radius));
                 owners[$"profile:{counterboreKey}.Outer.Counterbore"] = (feature.FeatureId, SemanticTopologyRole.HoleCounterboreWallFace);
                 operations.Add(new($"{feature.FeatureId}.Counterbore", PrismaticProfileIntent.Remove, counterboreKey, boreMin, boreMax, "Hole", feature.FeatureId, feature.FeatureId, "Hole", counterbore.Radius * 2d));
             }
@@ -97,27 +98,5 @@ internal static class AirHoleBreakoutMaterializer
     {
         diagnostics.Add("rejected: " + reason);
         return new(null, null, diagnostics);
-    }
-
-    private static IReadOnlyList<LineArcProfileCurve2D> Rectangle(double halfW, double halfD) =>
-    [
-        new LineArcLineSegment2D((-halfW, -halfD), (halfW, -halfD)),
-        new LineArcLineSegment2D((halfW, -halfD), (halfW, halfD)),
-        new LineArcLineSegment2D((halfW, halfD), (-halfW, halfD)),
-        new LineArcLineSegment2D((-halfW, halfD), (-halfW, -halfD)),
-    ];
-
-    private static ResolvedProfile2D Profile(string name, string segmentPrefix, params LineArcProfileCurve2D[] curves) => Profile(name, segmentPrefix, (IReadOnlyList<LineArcProfileCurve2D>)curves);
-
-    private static ResolvedProfile2D Profile(string name, string segmentPrefix, IReadOnlyList<LineArcProfileCurve2D> curves)
-    {
-        string[] sides = ["Bottom", "Right", "Top", "Left"];
-        var segments = curves.Select((curve, index) =>
-        {
-            var segmentName = curves.Count == 4 ? sides[index] : segmentPrefix;
-            return new ResolvedProfileSegment2D(segmentName, curve,
-                new ProfileSegmentProvenance($"profile:{name}.Outer.{segmentName}", $"hole-breakout:{name}", "hole-breakout", "HoleBreakout", "XY"));
-        }).ToArray();
-        return new ResolvedProfile2D(name, "XY", [new ResolvedProfileLoop2D("Outer", true, segments)]);
     }
 }

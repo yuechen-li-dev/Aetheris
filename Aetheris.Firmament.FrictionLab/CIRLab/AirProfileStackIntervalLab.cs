@@ -29,9 +29,7 @@ public static class AirProfileStackIntervalLab
     public static readonly HashSet<string> AllowedRecommendations =
     [
         "use contiguous layers",
-        "use direct SafeBooleanComposition descriptor",
         "extend profile-stack layer model with explicit no-hole regions",
-        "keep legacy for now",
         "split AIR atoms",
         "another evidence-backed route"
     ];
@@ -70,7 +68,7 @@ public static class AirProfileStackIntervalLab
                 "lab-not-implemented",
                 "Cap/floor transition metadata has no executable emitter in current lab APIs."),
 
-            RunLegacyBlindBaseline("Blind-hole", "B5-LegacyBooleanBaseline"),
+            RunRecoveryBlindBaseline("Blind-hole", "B5-RecoveryPlan"),
 
             RunProfileStack(
                 "Counterbore",
@@ -102,12 +100,12 @@ public static class AirProfileStackIntervalLab
                 "lab-not-implemented",
                 "Direct descriptor API not exposed at AIR lab surface yet."),
 
-            RunLegacyCounterboreBaseline("Counterbore", "C5-LegacyBooleanBaseline")
+            RunRecoveryCounterboreBaseline("Counterbore", "C5-RecoveryPlan")
         };
 
         return new AirIntervalLabResult(
             rows,
-            "extend profile-stack layer model with explicit no-hole regions",
+            "use contiguous layers",
             "use contiguous layers");
     }
 
@@ -139,7 +137,7 @@ public static class AirProfileStackIntervalLab
         return BuildStepRow(scenario, representation, execution.Body, execution.Diagnostics, "ProfileStack succeeded.");
     }
 
-    private static AirIntervalLabRow RunLegacyBlindBaseline(string scenario, string representation)
+    private static AirIntervalLabRow RunRecoveryBlindBaseline(string scenario, string representation)
     {
         var plan = new HoleRecoveryPlan(
             HoleHostKind.RectangularBox,
@@ -170,18 +168,18 @@ public static class AirProfileStackIntervalLab
                 false,
                 false,
                 false,
-                "legacy-executor",
+                "recovery-executor",
                 execution.Status.ToString(),
                 execution.Diagnostics,
                 "no-body",
                 Array.Empty<string>(),
-                "Legacy blind failed.");
+                "Recovery blind failed.");
         }
 
-        return BuildStepRow(scenario, representation, execution.Body, execution.Diagnostics, "Legacy baseline succeeded.");
+        return BuildStepRow(scenario, representation, execution.Body, execution.Diagnostics, "Recovery baseline succeeded.");
     }
 
-    private static AirIntervalLabRow RunLegacyCounterboreBaseline(string scenario, string representation)
+    private static AirIntervalLabRow RunRecoveryCounterboreBaseline(string scenario, string representation)
     {
         var plan = new HoleRecoveryPlan(
             HoleHostKind.RectangularBox,
@@ -215,15 +213,15 @@ public static class AirProfileStackIntervalLab
                 false,
                 false,
                 false,
-                "legacy-executor",
+                "recovery-executor",
                 execution.Status.ToString(),
                 execution.Diagnostics,
                 "no-body",
                 Array.Empty<string>(),
-                "Legacy counterbore failed.");
+                "Recovery counterbore failed.");
         }
 
-        return BuildStepRow(scenario, representation, execution.Body, execution.Diagnostics, "Legacy baseline succeeded.");
+        return BuildStepRow(scenario, representation, execution.Body, execution.Diagnostics, "Recovery baseline succeeded.");
     }
 
     private static AirIntervalLabRow BuildStepRow(

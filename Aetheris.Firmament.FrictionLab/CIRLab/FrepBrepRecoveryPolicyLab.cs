@@ -113,7 +113,7 @@ public static class FrepBrepRecoveryPolicyLab
             if (context.ExportCapabilityAvailable) { evidence.Add("export=elementary_supported"); score += 8; }
             if (context.TopologyTemplateReady) { evidence.Add("topology_template=ready"); score += 6; } else diagnostics.Add("topology_template=deferred");
             diagnostics.AddRange(recognition.Diagnostics);
-            return new(Name, rejects.Count == 0, score, FrepBrepRecoveryCapability.ExactBrepAndStep, "Use existing BRep primitive + BrepBoolean.Subtract exact path", evidence, rejects, diagnostics);
+            return new(Name, rejects.Count == 0, score, FrepBrepRecoveryCapability.ExactBrepAndStep, "Recover a cylindrical bore from the rectangular host and explicit tool span", evidence, rejects, diagnostics);
         }
     }
 

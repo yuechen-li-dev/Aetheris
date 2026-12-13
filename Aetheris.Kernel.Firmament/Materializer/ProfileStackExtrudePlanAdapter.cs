@@ -1,79 +1,98 @@
+using Aetheris.Kernel.Core.Numerics;
+
 namespace Aetheris.Kernel.Firmament.Materializer;
 
+/// <summary>Convert overlapping coaxial tools into disjoint intervals of the final bore.</summary>
 public static class ProfileStackExtrudePlanAdapter
 {
     public static bool TryFromHoleRecoveryPlan(HoleRecoveryPlan plan, out ProfileStackExtrudeSpec? spec, out IReadOnlyList<string> diagnostics)
     {
-        if (plan.HoleKind == HoleKind.Stepped)
-        {
-            return TryFromSteppedHolePlan(plan, out spec, out diagnostics);
-        }
-
-        var d = new List<string> { "profile-stack adapter started." };
         spec = null;
-
-        if (plan.HoleKind is HoleKind.Countersink or HoleKind.ChamferedEntry)
+        var messages = new List<string>();
+        diagnostics = messages;
+        bool Reject(string issue)
         {
-            d.Add($"profile-stack adapter deferred: conical profile for {plan.HoleKind} stays on conical route.");
-            diagnostics = d;
+            messages.Add($"profile-stack rejected: {plan.HoleKind}: {issue}");
             return false;
         }
 
-        if (plan.HoleKind is HoleKind.Blind or HoleKind.Counterbore)
+        var tol = ToleranceContext.Default.Linear;
+        var spans = plan.ProfileStack;
+        var expected = (plan.HoleKind, plan.DepthKind) switch
         {
-            d.Add($"profile-stack adapter deferred: {plan.HoleKind} currently requires non-contiguous/overlapping cylindrical spans unsupported by ProfileStackExtrudeExecutor V2.");
-            diagnostics = d;
-            return false;
+            (HoleKind.Through, HoleDepthKind.Through) or (HoleKind.Blind, HoleDepthKind.Blind) => 1,
+            (HoleKind.Counterbore or HoleKind.Countersink or HoleKind.ChamferedEntry,
+                HoleDepthKind.ThroughWithEntryRelief or HoleDepthKind.BlindWithEntryRelief) => 2,
+            (HoleKind.Stepped, HoleDepthKind.ThroughWithEntryRelief) => 3,
+            _ => 0
+        };
+        if (plan.HostKind != HoleHostKind.RectangularBox || plan.Axis != HoleAxisKind.Z ||
+            expected == 0 || spans.Count != expected)
+            return Reject("expected a rectangular host, Z axis and matching segment count and depth kind.");
+        if (!HoleProfileSegmentPlacementValidator.TryValidate(plan, out var issues))
+            return Reject(string.Join(", ", issues));
+
+        if (!double.IsFinite(plan.ToolTranslation.Z) || !double.IsFinite(plan.HostTranslation.Z) ||
+            !double.IsFinite(plan.ThroughLength) || plan.ThroughLength <= tol)
+            return Reject("invalid axial placement or tool length.");
+
+        var low = plan.HostTranslation.Z - plan.HostSizeZ / 2;
+        var high = plan.HostTranslation.Z + plan.HostSizeZ / 2;
+        var shaft = spans[^1];
+        var through = plan.DepthKind is HoleDepthKind.Through or HoleDepthKind.ThroughWithEntryRelief;
+        if (shaft.IsThrough != through || shaft.SegmentKind != HoleProfileSegmentKind.Cylindrical)
+            return Reject("the last segment must be the matching cylindrical shaft.");
+        var entry = spans[0].AnchorSide;
+        var top = entry == HoleTierAnchorSide.Top;
+        var conical = plan.HoleKind is HoleKind.Countersink or HoleKind.ChamferedEntry;
+        var layers = new List<ProfileStackLayer>();
+        var cursor = top ? high : low;
+
+        // Segments are ordered from the widest mouth to the shaft. Each new
+        // tier starts at the preceding floor, even when the tool spans overlap.
+        for (var i = 0; i < spans.Count; i++)
+        {
+            var s = spans[i];
+            if (!(double.IsFinite(s.ZMin) && double.IsFinite(s.ZMax) &&
+                  double.IsFinite(s.RadiusStart) && double.IsFinite(s.RadiusEnd) &&
+                  s.RadiusStart > tol && s.RadiusEnd > tol))
+                return Reject($"segment {i} requires finite coordinates and positive radii.");
+            if (s.IsThrough && i != spans.Count - 1)
+                return Reject("only the last segment may be through.");
+            var cone = conical && i == 0;
+            if (cone)
+            {
+                if (s.SegmentKind != HoleProfileSegmentKind.Conical ||
+                    Math.Abs(s.RadiusEnd - shaft.RadiusStart) > tol)
+                    return Reject("the conical entry must meet the shaft radius.");
+            }
+            else if (s.SegmentKind != HoleProfileSegmentKind.Cylindrical || Math.Abs(s.RadiusStart - s.RadiusEnd) > tol)
+                return Reject($"segment {i} must be cylindrical.");
+            if (i > 0 && !(spans[i - 1].RadiusStart > s.RadiusStart + tol))
+                return Reject("radii must decrease from the entry to the shaft.");
+
+            if (!s.IsThrough && (s.AnchorSide != entry || !double.IsFinite(s.DepthFromAnchor) ||
+                Math.Abs((top ? s.ZMax - high : s.ZMin - low)) > tol ||
+                Math.Abs(s.DepthFromAnchor - (s.ZMax - s.ZMin)) > tol ||
+                s.ZMin < low - tol || s.ZMax > high + tol ||
+                (top ? s.ZMin <= low + tol : s.ZMax >= high - tol)))
+                return Reject($"segment {i} must start at the same entry face and stop inside the stock.");
+
+            var stop = s.IsThrough ? (top ? low : high) : (top ? s.ZMin : s.ZMax);
+            var (from, to) = top ? (stop, cursor) : (cursor, stop);
+            if (!(to - from > tol)) return Reject($"segment {i} leaves no positive axial interval.");
+            var role = cone ? "cone" : i == spans.Count - 1 ? "shaft" : $"tier-{i}";
+            layers.Add(new(from, to, top ? s.RadiusEnd : s.RadiusStart, role, [],
+                cone ? (top ? s.RadiusStart : s.RadiusEnd) : null));
+            cursor = stop;
         }
 
-        if (plan.HoleKind != HoleKind.Through || plan.HostKind != HoleHostKind.RectangularBox || plan.Axis != HoleAxisKind.Z || plan.ProfileStack.Count != 1)
-        {
-            d.Add("profile-stack adapter rejected: only through-hole cylindrical profile-stack is currently admissible in V2 route.");
-            diagnostics = d;
-            return false;
-        }
-
-        if (!HoleProfileSegmentPlacementValidator.TryValidate(plan, out var placementIssues))
-        {
-            d.AddRange(placementIssues.Select(x => $"profile-stack adapter rejected: {x}."));
-            diagnostics = d;
-            return false;
-        }
-
-        var s = plan.ProfileStack[0];
-        var hostMinZ = plan.HostTranslation.Z - (plan.HostSizeZ * 0.5d);
-        var hostMaxZ = plan.HostTranslation.Z + (plan.HostSizeZ * 0.5d);
-        spec = new ProfileStackExtrudeSpec(plan.HostSizeX, plan.HostSizeY, hostMinZ, hostMaxZ,
-            [new ProfileStackLayer(s.ZMin, s.ZMax, s.RadiusStart, "through-layer[0]", [])],
-            ["hole-family profile-stack adapter selected.", "variant=Through cylindrical-only profile-stack accepted.", "layer-count=1."]);
-        d.Add("profile-stack adapter selected for Through.");
-        diagnostics = d;
+        if (!through)
+            layers.Add(top ? new(low, cursor, null, "solid", []) : new(cursor, high, null, "solid", []));
+        layers.Sort((a, b) => a.ZMin.CompareTo(b.ZMin));
+        messages.Add($"profile-stack: {plan.HoleKind}, entry={entry}, layers={layers.Count}.");
+        spec = new(plan.HostSizeX, plan.HostSizeY, low, high, layers, [],
+            plan.ToolTranslation.X - plan.HostTranslation.X, plan.ToolTranslation.Y - plan.HostTranslation.Y);
         return true;
-    }
-
-    private static bool TryFromSteppedHolePlan(HoleRecoveryPlan plan, out ProfileStackExtrudeSpec? spec, out IReadOnlyList<string> diagnostics)
-    {
-        var d = new List<string> { "profile-stack adapter started." };
-        spec = null;
-        var tol = 1e-9;
-        if (plan.HoleKind != HoleKind.Stepped || plan.DepthKind != HoleDepthKind.ThroughWithEntryRelief || plan.HostKind != HoleHostKind.RectangularBox || plan.Axis != HoleAxisKind.Z || plan.ProfileStack.Count != 3)
-        { d.Add("Stepped plan rejected before Boolean: profile-stack adapter requires bounded stepped plan shape."); diagnostics = d; return false; }
-        if (!HoleProfileSegmentPlacementValidator.TryValidate(plan, out var placementIssues))
-        { d.AddRange(placementIssues.Select(x => $"Stepped plan rejected before Boolean: {x}.")); diagnostics = d; return false; }
-        var large = plan.ProfileStack[0]; var medium = plan.ProfileStack[1]; var small = plan.ProfileStack[2];
-        if (plan.ProfileStack.Any(s => s.SegmentKind != HoleProfileSegmentKind.Cylindrical)) { d.Add("Stepped plan rejected before Boolean: all profile segments must be cylindrical."); diagnostics = d; return false; }
-        if (!small.IsThrough || small.AnchorSide != HoleTierAnchorSide.Through) { d.Add("Stepped plan rejected before Boolean: small tier must explicitly be through with through anchor."); diagnostics = d; return false; }
-        if (medium.IsThrough || large.IsThrough) { d.Add("Stepped plan rejected before Boolean: medium/large tiers must be blind tiers (IsThrough=false)."); diagnostics = d; return false; }
-        if (medium.AnchorSide != large.AnchorSide || (medium.AnchorSide != HoleTierAnchorSide.Top && medium.AnchorSide != HoleTierAnchorSide.Bottom)) { d.Add("Stepped plan rejected before Boolean: medium and large blind tiers must share a concrete entry anchor side."); diagnostics = d; return false; }
-        if (small.RadiusStart >= medium.RadiusStart - tol || medium.RadiusStart >= large.RadiusStart - tol) { d.Add("Stepped plan rejected before Boolean: strict radius ordering (small < medium < large) is required."); diagnostics = d; return false; }
-        var hostMinZ = plan.HostTranslation.Z - (plan.HostSizeZ * 0.5d); var hostMaxZ = plan.HostTranslation.Z + (plan.HostSizeZ * 0.5d);
-        ProfileStackLayer[] layers;
-        if (medium.AnchorSide == HoleTierAnchorSide.Top)
-            layers = [new(hostMinZ, medium.ZMin, small.RadiusStart, "stepped-bottom-small", []), new(medium.ZMin, large.ZMin, medium.RadiusStart, "stepped-middle-medium", []), new(large.ZMin, hostMaxZ, large.RadiusStart, "stepped-top-large", [])];
-        else
-            layers = [new(hostMinZ, large.ZMax, large.RadiusStart, "stepped-bottom-large", []), new(large.ZMax, medium.ZMax, medium.RadiusStart, "stepped-middle-medium", []), new(medium.ZMax, hostMaxZ, small.RadiusStart, "stepped-top-small", [])];
-        if (layers.Any(l => l.ZMax - l.ZMin <= tol)) { d.Add("Stepped plan rejected before Boolean: every tier must provide a valid explicit z-span."); diagnostics = d; return false; }
-        spec = new ProfileStackExtrudeSpec(plan.HostSizeX, plan.HostSizeY, hostMinZ, hostMaxZ, layers, ["Stepped explicit-placement validation succeeded.", "stepped plan converted to profile-stack-extrude spec."]);
-        d.Add("stepped plan converted to profile-stack-extrude spec."); diagnostics = d; return true;
     }
 }

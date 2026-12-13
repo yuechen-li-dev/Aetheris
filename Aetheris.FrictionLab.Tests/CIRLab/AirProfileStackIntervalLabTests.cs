@@ -8,14 +8,14 @@ public class AirProfileStackIntervalLabTests
     public void AirIntervalLab_BlindMatrix_HasAllCandidateRows()
     {
         var rows = AirProfileStackIntervalLab.Run().Rows.Where(r => r.ScenarioName == "Blind-hole").Select(r => r.RepresentationName).ToHashSet();
-        Assert.Subset(new HashSet<string>{"B1-NullInnerLoopSolidLayer","B2-ZeroRadiusInnerLoop","B3-ExplicitBlindPocketDescriptor","B4-SplitCapTransitionModel","B5-LegacyBooleanBaseline"}, rows);
+        Assert.Subset(new HashSet<string>{"B1-NullInnerLoopSolidLayer","B2-ZeroRadiusInnerLoop","B3-ExplicitBlindPocketDescriptor","B4-SplitCapTransitionModel","B5-RecoveryPlan"}, rows);
     }
 
     [Fact]
     public void AirIntervalLab_CounterboreMatrix_HasAllCandidateRows()
     {
         var rows = AirProfileStackIntervalLab.Run().Rows.Where(r => r.ScenarioName == "Counterbore").Select(r => r.RepresentationName).ToHashSet();
-        Assert.Subset(new HashSet<string>{"C1-ContiguousLayerRadii","C2-OverlappingToolIntervals","C3-NormalizedSteppedStack","C4-DirectSafeCompositionDescriptor","C5-LegacyBooleanBaseline"}, rows);
+        Assert.Subset(new HashSet<string>{"C1-ContiguousLayerRadii","C2-OverlappingToolIntervals","C3-NormalizedSteppedStack","C4-DirectSafeCompositionDescriptor","C5-RecoveryPlan"}, rows);
     }
 
     [Fact]
@@ -62,10 +62,10 @@ public class AirProfileStackIntervalLabTests
     }
 
     [Fact]
-    public void AirIntervalLab_LegacyBaselinesRemainGreen()
+    public void AirIntervalLab_RecoveryBaselinesRemainGreen()
     {
         var result = AirProfileStackIntervalLab.Run();
-        Assert.Equal("succeeded", result.Rows.Single(r => r.RepresentationName == "B5-LegacyBooleanBaseline").Status);
-        Assert.Equal("succeeded", result.Rows.Single(r => r.RepresentationName == "C5-LegacyBooleanBaseline").Status);
+        Assert.Equal("succeeded", result.Rows.Single(r => r.RepresentationName == "B5-RecoveryPlan").Status);
+        Assert.Equal("succeeded", result.Rows.Single(r => r.RepresentationName == "C5-RecoveryPlan").Status);
     }
 }

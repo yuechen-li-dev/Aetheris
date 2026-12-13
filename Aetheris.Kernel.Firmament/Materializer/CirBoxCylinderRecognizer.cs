@@ -146,7 +146,7 @@ internal static class CirBoxCylinderRecognizer
             boxTranslation,
             cylinderTranslation,
             CirBoxCylinderAxisKind.Z,
-            cylinder.Height + (cylinderTranslation.Z - boxTranslation.Z),
+            cylinder.Height,
             clearanceXMinus,
             clearanceXPlus,
             clearanceYMinus,

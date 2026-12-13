@@ -1655,7 +1655,7 @@ public static class PrismaticProfileCompositionParser
     }
 
     // One full-circle segment: a hole's wall is one cylindrical face with one seam, not quarters.
-    private static ResolvedProfile2D CircleProfile(string profileName, double x, double y, double radius, string holeStableId, string sourceSpan) =>
+    internal static ResolvedProfile2D CircleProfile(string profileName, double x, double y, double radius, string holeStableId, string sourceSpan) =>
         new(profileName, "XY", [new ResolvedProfileLoop2D("Outer", true, [new ResolvedProfileSegment2D(
             "Circle", new LineArcCircularArc2D((x, y), radius, 0d, 2d * Math.PI),
             new($"profile:{profileName}.Outer.Circle", $"{holeStableId}.axis", sourceSpan, $"Hole<Shaft>({holeStableId})", "XY"))])]);

@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Brep;
-using Aetheris.Kernel.Core.Brep.Recipes;
+using Aetheris.Kernel.Core.Numerics;
+using Aetheris.Kernel.Firmament.Execution;
 
 namespace Aetheris.Kernel.Firmament.Materializer;
 
@@ -42,39 +43,39 @@ public static class ThroughHoleRecoveryExecutor
 
         diagnostics.Add("Plan specialization accepted: rectangular-box + cylindrical + circular + Z-axis.");
 
-        var throughLength = double.Max(plan.ThroughLength, plan.HostSizeZ);
-        var request = ThroughHoleRecipeRequestBuilder.FromBoxAndZCylinder(
-            plan.HostSizeX,
-            plan.HostSizeY,
-            plan.HostSizeZ,
-            plan.HostTranslation,
-            plan.ToolRadius,
-            throughLength,
-            plan.ToolTranslation);
-        if (!request.IsSuccess)
+        var halfLength = plan.ThroughLength / 2;
+        var dz = Math.Abs(plan.ToolTranslation.Z - plan.HostTranslation.Z);
+        if (!double.IsFinite(halfLength) || !double.IsFinite(dz) ||
+            halfLength + Math.Max(1e-12, plan.HostSizeZ * ToleranceContext.Default.Relative) < plan.HostSizeZ / 2 + dz)
+            return new(ThroughHoleRecoveryExecutionStatus.UnsupportedPlan, null,
+                [.. diagnostics, "The cylindrical tool must cover both end faces of the stock."]);
+
+        var local = plan.ToolTranslation - plan.HostTranslation;
+        var emitted = ProfileHoleExtrudeEmitter.TryEmit(new ProfileHoleExtrudeRequest(
+            plan.HostSizeX, plan.HostSizeY, plan.HostSizeZ, [new ProfileHoleLoop2D(local.X, local.Y, plan.ToolRadius)]));
+        diagnostics.AddRange(emitted.Diagnostics.Select(MapProfileHoleDiagnostic));
+        if (emitted.Body is null || emitted.Status != ProfileHoleExtrudeStatus.Succeeded)
+            return new(ThroughHoleRecoveryExecutionStatus.UnsupportedPlan, null, diagnostics);
+
+        var body = FirmamentPrimitiveExecutionTranslation.TranslateBody(emitted.Body, plan.HostTranslation);
+        return new(ThroughHoleRecoveryExecutionStatus.Succeeded, body, diagnostics);
+    }
+
+    private static string MapProfileHoleDiagnostic(string d)
+    {
+        return d switch
         {
-            diagnostics.Add($"Recipe request construction failed: {string.Join(" | ", request.Diagnostics.Select(d => d.Message))}");
-            return new(ThroughHoleRecoveryExecutionStatus.PrimitiveConstructionFailed, null, diagnostics);
-        }
-
-        diagnostics.Add($"Through-hole Recipe request constructed from recognized semantics (height={throughLength:G17}).");
-        diagnostics.Add("Direct ThroughHoleConstructionRecipe invoked; no temporary tool BRep or Boolean recognition pass.");
-        var recipe = ThroughHoleConstructionRecipe.Execute(request.Value);
-        if (!recipe.IsSuccess)
-        {
-            diagnostics.Add($"Through-hole Recipe failed: {string.Join(" | ", recipe.Diagnostics.Select(d => d.Message))}");
-            return new(ThroughHoleRecoveryExecutionStatus.BooleanFailed, null, diagnostics);
-        }
-
-        diagnostics.Add("Through-hole Recipe succeeded.");
-
-        if (recipe.Value is null)
-        {
-            diagnostics.Add("Invalid result: Recipe success returned null body.");
-            return new(ThroughHoleRecoveryExecutionStatus.InvalidResult, null, diagnostics);
-        }
-
-        diagnostics.Add("Result BRep body produced.");
-        return new(ThroughHoleRecoveryExecutionStatus.Succeeded, recipe.Value, diagnostics);
+            "v2-v1-profile-hole-extrude-attempted" => "v2-v2-profile-hole-extrude-attempted",
+            "v2-v1-profile-hole-extrude-accepted" => "v2-v2-profile-hole-extrude-accepted",
+            "v2-v1-profile-hole-extrude-no-3d-boolean-subtract" => "v2-v2-profile-hole-extrude-no-3d-boolean-subtract",
+            "v2-v1-profile-hole-extrude-succeeded" => "v2-v2-profile-hole-extrude-succeeded",
+            var x when x.StartsWith("v2-v1-profile-hole-extrude-rejected:hole-outside-or-touches-boundary", StringComparison.Ordinal)
+                => "v2-v2-profile-hole-extrude-rejected:hole-outside-rectangle",
+            var x when x.StartsWith("v2-v1-profile-hole-extrude-rejected:holes-overlap", StringComparison.Ordinal)
+                => "v2-v2-profile-hole-extrude-rejected:hole-overlaps-or-touches-boundary",
+            var x when x.StartsWith("v2-v1-profile-hole-extrude-rejected:", StringComparison.Ordinal)
+                => "v2-v2-profile-hole-extrude-rejected:emitter-validation-failed",
+            _ => d
+        };
     }
 }

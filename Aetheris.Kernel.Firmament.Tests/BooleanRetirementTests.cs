@@ -1,3 +1,6 @@
+using Aetheris.Continuum.Backends.Sdf;
+using Aetheris.Kernel.Firmament.Lowering;
+using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Compatibility.V1;
@@ -34,7 +37,21 @@ public sealed class BooleanRetirementTests
     [Fact]
     public void DirectExecutionOfALoweredBooleanCannotBypassTheGuard()
     {
-        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
+        var parsed = new LegacyFirmamentV1SourceReader().ReadAuto(Source);
+        Assert.True(parsed.IsSuccess);
+        var lowered = FirmamentPrimitiveLowerer.Lower(parsed.Value);
+        Assert.True(lowered.IsSuccess);
+        var plan = lowered.Value;
+
+        // A typed plan still supports geometric analysis without executing a V1 operation.
+        var cir = FirmamentCirLowerer.Lower(plan);
+        Assert.True(cir.IsSuccess);
+        var subtract = Assert.IsType<SdfSubtractNode>(cir.Value.Root);
+        Assert.IsType<SdfBoxNode>(Assert.IsType<SdfTransformNode>(subtract.Left).Child);
+        Assert.IsType<SdfCylinderNode>(Assert.IsType<SdfTransformNode>(subtract.Right).Child);
+        Assert.True(CirBoxCylinderRecognizer.Recognize(new CirBoxCylinderRecognizerInput(subtract)).Success);
+
+
         var execution = FirmamentPrimitiveExecutor.Execute(plan);
         Assert.False(execution.IsSuccess);
         Assert.Contains("aetheris migrate", Assert.Single(execution.Diagnostics).Message);

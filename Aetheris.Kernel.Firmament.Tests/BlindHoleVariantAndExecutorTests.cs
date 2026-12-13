@@ -46,8 +46,7 @@ public sealed class BlindHoleVariantAndExecutorTests
         var result = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
         Assert.NotNull(result.Body);
-        Assert.Contains(result.Diagnostics, d => d.Contains("Blind cylinder constructed", StringComparison.Ordinal));
-        Assert.Contains(result.Diagnostics, d => d.Contains("Blind subtract succeeded", StringComparison.Ordinal));
+        Assert.Contains("profile-stack composition build succeeded.", result.Diagnostics);
     }
 
     [Fact]

@@ -72,8 +72,7 @@ public sealed class ChamferedEntryHoleVariantAndExecutorTests
         Assert.Equal(2, inwardFaces.Length);
         Assert.All(inwardFaces, binding => Assert.False(binding.Orientation.IsAlignedWithSurface));
         AssertConeBoundaryVerticesLieOnSupport(result.Body!);
-        Assert.Contains(result.Diagnostics, d => d.Contains("cylinder subtract invoked", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(result.Diagnostics, d => d.Contains("chamfer cone subtract invoked", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains("profile-stack composition build succeeded.", result.Diagnostics);
     }
     
     [Fact]
@@ -83,9 +82,9 @@ public sealed class ChamferedEntryHoleVariantAndExecutorTests
         var result = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
         Assert.NotNull(result.Body);
-        Assert.Contains(result.Diagnostics, d => d.Contains("cylinder subtract invoked", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(result.Diagnostics, d => d.Contains("chamfer cone subtract invoked", StringComparison.OrdinalIgnoreCase));
-        Assert.Contains(result.Diagnostics, d => d.Contains("bottom(-Z)", StringComparison.OrdinalIgnoreCase));
+        AssertAllFaceLoopsAreTopologicallyClosed(result.Body!);
+        AssertConeBoundaryVerticesLieOnSupport(result.Body!);
+        Assert.Contains(result.Diagnostics, d => d.Contains("entry=Bottom"));
     }
 
     [Fact]

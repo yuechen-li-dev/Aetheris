@@ -8,14 +8,15 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Holes")]
 public sealed class SteppedHoleCorpusHardeningTests
 {
-    [Fact]
-    public void SteppedHole_TopEntry_ExecutesAndExports()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SteppedHole_ExecutesAndExportsFromEitherSide(bool top)
     {
-        var eval = new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildStepped(topEntry: true)));
+        var eval = new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildStepped(topEntry: top)));
         Assert.True(eval.Admissible);
         Assert.Contains("selected-variant:SteppedHoleVariant", eval.Evidence);
-        Assert.Contains(eval.Diagnostics, d => d.Contains("entry side detected: top(+Z)", StringComparison.Ordinal));
-
+        Assert.Contains(eval.Diagnostics, d => d.Contains(top ? "entry side detected: top(+Z)" : "entry side detected: bottom(-Z)"));
         var plan = Assert.IsType<HoleRecoveryPlan>(eval.Plan);
         var exec = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, exec.Status);
@@ -23,34 +24,6 @@ public sealed class SteppedHoleCorpusHardeningTests
         Assert.True(step.IsSuccess);
         Assert.Contains("MANIFOLD_SOLID_BREP", step.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("BREP_WITH_VOIDS", step.Value, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void SteppedHole_BottomEntry_ExecutesAndExportsOrRejectsExplicitly()
-    {
-        var eval = new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildStepped(topEntry: false)));
-        if (eval.Admissible)
-        {
-            Assert.Contains("selected-variant:SteppedHoleVariant", eval.Evidence);
-            Assert.Contains(eval.Diagnostics, d => d.Contains("entry side detected: bottom(-Z)", StringComparison.Ordinal));
-            var exec = HoleRecoveryExecutor.Execute((HoleRecoveryPlan)eval.Plan!);
-            if (exec.Status == HoleRecoveryExecutionStatus.Succeeded)
-            {
-                var step = Step242Exporter.ExportBody(Assert.IsType<Aetheris.Kernel.Core.Brep.BrepBody>(exec.Body));
-                Assert.True(step.IsSuccess);
-                Assert.Contains("MANIFOLD_SOLID_BREP", step.Value, StringComparison.Ordinal);
-                Assert.DoesNotContain("BREP_WITH_VOIDS", step.Value, StringComparison.Ordinal);
-            }
-            else
-            {
-                Assert.True(exec.Status is HoleRecoveryExecutionStatus.BooleanFailed or HoleRecoveryExecutionStatus.UnsupportedPlan);
-                Assert.Contains(exec.Diagnostics, d => d.Contains("profile-stack", StringComparison.OrdinalIgnoreCase) || d.Contains("rejected before", StringComparison.OrdinalIgnoreCase));
-            }
-            return;
-        }
-
-        Assert.Contains(eval.RejectionReasons, r => r.Contains("Unsupported", StringComparison.Ordinal));
-        Assert.Contains(eval.Diagnostics, d => d.Contains("entry side", StringComparison.OrdinalIgnoreCase) || d.Contains("anchor", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -71,28 +44,28 @@ public sealed class SteppedHoleCorpusHardeningTests
     }
 
     [Fact]
-    public void SteppedHole_InvalidUnknownAnchor_RejectsBeforeBoolean()
+    public void SteppedHole_InvalidUnknownAnchor_RejectsBeforeEmission()
     {
         var invalid = MutatePlan(s => s with { AnchorSide = HoleTierAnchorSide.Unknown }, idx: 0);
-        AssertRejectsBeforeBoolean(invalid, "anchor side cannot be Unknown");
+        AssertRejectsBeforeEmission(invalid, "blind-anchor");
     }
 
     [Fact]
-    public void SteppedHole_InvalidThroughFlag_RejectsBeforeBoolean()
+    public void SteppedHole_InvalidThroughFlag_RejectsBeforeEmission()
     {
         var invalid = MutatePlan(s => s with { IsThrough = true }, idx: 1);
-        AssertRejectsBeforeBoolean(invalid, "medium/large tiers must be blind tiers");
+        AssertRejectsBeforeEmission(invalid, "through-anchor");
     }
 
     [Fact]
-    public void SteppedHole_InvalidZSpan_RejectsBeforeBoolean()
+    public void SteppedHole_InvalidZSpan_RejectsBeforeEmission()
     {
         var invalid = MutatePlan(s => s with { ZMin = s.ZMax }, idx: 0);
-        AssertRejectsBeforeBoolean(invalid, "valid explicit z-span");
+        AssertRejectsBeforeEmission(invalid, "z-span");
     }
 
     [Fact]
-    public void SteppedHole_AnchorMismatch_RejectsBeforeBoolean()
+    public void SteppedHole_AnchorMismatch_RejectsBeforeEmission()
     {
         var basePlan = GetPlan();
         var mutated = basePlan with
@@ -104,7 +77,7 @@ public sealed class SteppedHoleCorpusHardeningTests
                 basePlan.ProfileStack[2]
             ]
         };
-        AssertRejectsBeforeBoolean(mutated, "must share a concrete entry anchor side");
+        AssertRejectsBeforeEmission(mutated, "same entry face");
     }
 
     [Fact]
@@ -142,13 +115,12 @@ public sealed class SteppedHoleCorpusHardeningTests
         return p with { ProfileStack = stack };
     }
 
-    private static void AssertRejectsBeforeBoolean(HoleRecoveryPlan plan, string contains)
+    private static void AssertRejectsBeforeEmission(HoleRecoveryPlan plan, string contains)
     {
         var exec = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.UnsupportedPlan, exec.Status);
-        Assert.Contains(exec.Diagnostics, d => d.Contains("rejected before Boolean", StringComparison.Ordinal));
-        Assert.Contains(exec.Diagnostics, d => d.Contains(contains, StringComparison.Ordinal) || d.Contains("placement-invalid", StringComparison.Ordinal));
-        Assert.DoesNotContain(exec.Diagnostics, d => d.Contains("Stepped subtract", StringComparison.Ordinal));
+        Assert.Null(exec.Body);
+        Assert.Contains(exec.Diagnostics, d => d.Contains(contains, StringComparison.Ordinal));
     }
 
     private static SdfNode BuildStepped(bool topEntry, Vector3D? hostTranslation = null, Vector3D? toolTranslation = null, double mediumRadius = 3, double mediumHeight = 6, double largeRadius = 4, double largeHeight = 4)

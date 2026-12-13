@@ -14,12 +14,6 @@
       "expectedOutcome": "success"
     },
     {
-      "id": "m0b-valid-two-ops",
-      "name": "Valid multiple structurally parsed ops",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m0b-valid-two-ops.firmament",
-      "expectedOutcome": "success"
-    },
-    {
       "id": "m0b-invalid-op-missing-op",
       "name": "Invalid op entry missing op field",
       "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m0b-invalid-op-missing-op.firmament",

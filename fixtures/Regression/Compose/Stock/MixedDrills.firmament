@@ -1,0 +1,10 @@
+Model MixedDrills {
+  units: mm
+  Box plate { size: [40mm, 30mm, 12mm] }
+  Modify plate {
+    Hole<Shaft> eccentric { on: +Z; center: Point2(-15mm, 0mm); diameter: 8mm; end: ThroughAll }
+    Hole<Shaft> centerBore { on: +Z; center: Point2(0mm, 0mm); diameter: 6mm; end: ThroughAll }
+  }
+  Assert.Near Hole eccentric { center: Point2(-15mm, 0mm); diameter: 8mm; tolerance: 0.001mm }
+  Assert.Near Hole centerBore { center: Point2(0mm, 0mm); diameter: 6mm; tolerance: 0.001mm }
+}

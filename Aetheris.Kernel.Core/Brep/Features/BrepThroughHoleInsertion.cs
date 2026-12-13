@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Brep.Queries;
-using Aetheris.Kernel.Core.Brep.Recipes;
+using Aetheris.Kernel.Core.Geometry.Curves;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
@@ -58,15 +59,7 @@ public static partial class BrepThroughHoleRevision
                     !CylinderClearsRegion(source, face.Id, center, box, span, tolerance))
                     throw new ArgumentException($"The region may intersect unrelated face {face.Id.Value}.");
 
-            // Borrow only the existing recipe's analytic bore, using a temporary
-            // coupon whose support stations match the selected stock.
-            var midpoint = new Vector3D(center.X, center.Y, low + (high - low) / 2);
-            var request = ThroughHoleRecipeRequestBuilder.FromBoxAndZCylinder(
-                4 * span, 4 * span, high - low, midpoint, radius, (high - low) + 2 * clearance, midpoint);
-            if (!request.IsSuccess) return KernelResult<ThroughHoleInsertionWitness>.Failure(request.Diagnostics);
-            var coupon = ThroughHoleConstructionRecipe.Execute(request.Value);
-            if (!coupon.IsSuccess) return KernelResult<ThroughHoleInsertionWitness>.Failure(coupon.Diagnostics);
-            var (body, wall) = GraftZBore(source, coupon.Value, lower, upper, low, high, tolerance);
+            var (body, wall) = GraftZBore(source, center, radius, lower, upper, low, high, tolerance);
             RequireQualified(body, tolerance);
             return KernelResult<ThroughHoleInsertionWitness>.Success(new(body, new(entry, exit, new(box.Min, box.Max), span), wall));
         }
@@ -143,24 +136,10 @@ public static partial class BrepThroughHoleRevision
 
     private static double RadialDistance(Point3D a, Point3D b) => double.Hypot(a.X - b.X, a.Y - b.Y);
 
-    private static (BrepBody Body, FaceId Wall) GraftZBore(BrepBody stock, BrepBody coupon,
+    private static (BrepBody Body, FaceId Wall) GraftZBore(BrepBody stock, Point3D center, double radius,
         FaceId lower, FaceId upper, double low, double high, double tolerance)
     {
-        var wall = coupon.Topology.Faces.Single(face => Surface(coupon, face.Id).Cylinder is not null);
-        var wallEdges = Edges(coupon, wall).ToHashSet();
         var wallId = new FaceId(stock.Topology.Faces.Max(item => item.Id.Value) + 1);
-        var loopOwners = wall.LoopIds.ToDictionary(id => id, _ => wallId);
-        var supportLoops = new Dictionary<FaceId, LoopId>();
-        foreach (var (target, station) in new[] { (lower, low), (upper, high) })
-        {
-            var loop = coupon.Topology.Faces.Where(face => Surface(coupon, face.Id).Plane is { } plane
-                    && double.Abs(plane.Normal.Z) > .99 && double.Abs(plane.Origin.Z - station) <= Tol)
-                .SelectMany(face => face.LoopIds).Select(coupon.Topology.GetLoop)
-                .Single(loop => loop.CoedgeIds.All(id => wallEdges.Contains(coupon.Topology.GetCoedge(id).EdgeId)));
-            supportLoops.Add(target, loop.Id);
-            loopOwners.Add(loop.Id, target);
-        }
-
         var topology = new TopologyModel();
         foreach (var vertex in stock.Topology.Vertices) topology.AddVertex(vertex);
         foreach (var edge in stock.Topology.Edges) topology.AddEdge(edge);
@@ -170,52 +149,69 @@ public static partial class BrepThroughHoleRevision
         var edgeOffset = stock.Topology.Edges.Max(item => item.Id.Value);
         var useOffset = stock.Topology.Coedges.Max(item => item.Id.Value);
         var loopOffset = stock.Topology.Loops.Max(item => item.Id.Value);
-        VertexId VertexIdFor(VertexId id) => new(vertexOffset + id.Value);
-        EdgeId EdgeIdFor(EdgeId id) => new(edgeOffset + id.Value);
-        CoedgeId UseIdFor(CoedgeId id) => new(useOffset + id.Value);
-        LoopId LoopIdFor(LoopId id) => new(loopOffset + id.Value);
-
         var vertices = Points(stock);
-        var donorPoints = Points(coupon);
         var geometry = stock.Geometry.Clone();
         var bindings = stock.Bindings.Clone();
         var curveOffset = stock.Geometry.Curves.Max(item => item.Key.Value);
-        var donorVertices = wallEdges.Select(coupon.Topology.GetEdge)
-            .SelectMany(edge => new[] { edge.StartVertexId, edge.EndVertexId }).Distinct();
-        foreach (var id in donorVertices)
+        var axis = Direction3D.Create(AxisVector(2));
+        var radial = Direction3D.Create(AxisVector(0));
+
+        EdgeId AddEdge(VertexId from, VertexId to, CurveGeometry curve, double end)
         {
-            topology.AddVertex(new(VertexIdFor(id)));
-            vertices.Add(VertexIdFor(id), donorPoints[id]);
+            var id = new EdgeId(++edgeOffset);
+            var curveId = new CurveGeometryId(++curveOffset);
+            topology.AddEdge(new(id, from, to));
+            geometry.AddCurve(curveId, curve);
+            bindings.AddEdgeBinding(new(id, curveId, new ParameterInterval(0, end)));
+            return id;
         }
-        foreach (var id in wallEdges)
+
+        (VertexId Vertex, EdgeId Rim) AddRim(double z)
         {
-            var edge = coupon.Topology.GetEdge(id);
-            topology.AddEdge(new(EdgeIdFor(id), VertexIdFor(edge.StartVertexId), VertexIdFor(edge.EndVertexId)));
-            var binding = coupon.Bindings.GetEdgeBinding(id);
-            var curveId = new CurveGeometryId(curveOffset + binding.CurveGeometryId.Value);
-            if (!geometry.TryGetCurve(curveId, out _)) geometry.AddCurve(curveId, coupon.Geometry.GetCurve(binding.CurveGeometryId));
-            bindings.AddEdgeBinding(binding with { EdgeId = EdgeIdFor(id), CurveGeometryId = curveId, SourceStepEntityId = null });
+            var circle = new Circle3Curve(new(center.X, center.Y, z), axis, radius, radial);
+            var vertex = new VertexId(++vertexOffset);
+            topology.AddVertex(new(vertex));
+            vertices.Add(vertex, circle.Evaluate(0));
+            return (vertex, AddEdge(vertex, vertex, CurveGeometry.FromCircle(circle), 2 * double.Pi));
         }
-        foreach (var (loopId, owner) in loopOwners)
+
+        var loopOwners = new Dictionary<LoopId, FaceId>();
+        LoopId AddLoop(FaceId owner, params (EdgeId Edge, bool Reversed)[] edges)
         {
-            var loop = coupon.Topology.GetLoop(loopId);
-            foreach (var use in loop.CoedgeIds.Select(coupon.Topology.GetCoedge))
-                topology.AddCoedge(new(UseIdFor(use.Id), EdgeIdFor(use.EdgeId), LoopIdFor(use.LoopId),
-                    UseIdFor(use.NextCoedgeId), UseIdFor(use.PrevCoedgeId), use.IsReversed));
-            topology.AddLoop(new(LoopIdFor(loopId), loop.CoedgeIds.Select(UseIdFor).ToArray()));
-            bindings.AddFaceBoundaryRoleBinding(new(owner, LoopIdFor(loopId),
+            var loop = new LoopId(++loopOffset);
+            var ids = edges.Select(_ => new CoedgeId(++useOffset)).ToArray();
+            for (var i = 0; i < ids.Length; i++)
+                topology.AddCoedge(new(ids[i], edges[i].Edge, loop, ids[(i + 1) % ids.Length],
+                    ids[(i + ids.Length - 1) % ids.Length], edges[i].Reversed));
+            topology.AddLoop(new(loop, ids));
+            loopOwners.Add(loop, owner);
+            bindings.AddFaceBoundaryRoleBinding(new(owner, loop,
                 owner == wallId ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
+            return loop;
         }
+
+        // Share each rim vertex with the seam. The two uses of the seam close
+        // the periodic wall and traverse it in opposite directions.
+        var top = AddRim(high);
+        var bottom = AddRim(low);
+        var seam = AddEdge(top.Vertex, bottom.Vertex, CurveGeometry.FromLine(
+            new Line3Curve(vertices[top.Vertex], Direction3D.Create(new Vector3D(0, 0, -1)))), high - low);
+        var wallLoop = AddLoop(wallId, (seam, false), (bottom.Rim, false), (seam, true), (top.Rim, true));
+        var supportLoops = new Dictionary<FaceId, LoopId>
+        {
+            [lower] = AddLoop(lower, (bottom.Rim, true)),
+            [upper] = AddLoop(upper, (top.Rim, false))
+        };
         foreach (var face in stock.Topology.Faces)
             topology.AddFace(supportLoops.TryGetValue(face.Id, out var loop)
-                ? face with { LoopIds = face.LoopIds.Append(LoopIdFor(loop)).ToArray() } : face);
-        topology.AddFace(new(wallId, wall.LoopIds.Select(LoopIdFor).ToArray()));
+                ? face with { LoopIds = face.LoopIds.Append(loop).ToArray() } : face);
+        topology.AddFace(new(wallId, [wallLoop]));
         foreach (var shell in stock.Topology.Shells)
             topology.AddShell(shell with { FaceIds = shell.FaceIds.Append(wallId).ToArray() });
         foreach (var body in stock.Topology.Bodies) topology.AddBody(body);
 
         var surfaceId = new SurfaceGeometryId(stock.Geometry.Surfaces.Max(item => item.Key.Value) + 1);
-        geometry.AddSurface(surfaceId, Surface(coupon, wall.Id));
+        geometry.AddSurface(surfaceId, SurfaceGeometry.FromCylinder(new CylinderSurface(new(center.X, center.Y, low), axis, radius, radial)));
         bindings.AddFaceBinding(new(wallId, surfaceId, ResolvedFaceOrientation.Opposed));
         // Only build trims for the new uses. Retained trims can have their own
         // parameter sense and qualification, which the complete-body gate checks.
@@ -223,7 +219,7 @@ public static partial class BrepThroughHoleRevision
         {
             var supportId = bindings.GetFaceBinding(owner).SurfaceGeometryId;
             var support = geometry.GetSurface(supportId);
-            foreach (var use in topology.GetLoop(LoopIdFor(loopId)).CoedgeIds.Select(topology.GetCoedge))
+            foreach (var use in topology.GetLoop(loopId).CoedgeIds.Select(topology.GetCoedge))
             {
                 var edge = bindings.GetEdgeBinding(use.EdgeId);
                 var curve = geometry.GetCurve(edge.CurveGeometryId);

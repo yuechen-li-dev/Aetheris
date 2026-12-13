@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a block body.
-- Subtract a cylinder with finite depth that does not break through the bottom face.
+A centered 12 mm flat-bottom bore leaves a 10 mm floor in a 40 mm block.

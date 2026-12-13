@@ -1,0 +1,12 @@
+Model BossAfterBore {
+  units: mm
+  Profile outline = Rect2 { center: [0mm, 0mm]; size: [40mm, 30mm] }
+  Profile tool = Circle2 { center: [0mm, 0mm]; radius: 4mm }
+  Profile pad = Circle2 { center: [8mm, 0mm]; radius: 3mm }
+  Compose stock {
+    Base blank { profile: outline; from: -6mm; to: 6mm }
+    Remove bore { profile: tool; from: -6mm; to: 6mm }
+    Add boss { profile: pad; from: 0mm; to: 20mm }
+  }
+  Assert.Near Volume stock { expected: 14192.6549mm^3; tolerance: 0.05mm^3 }
+}

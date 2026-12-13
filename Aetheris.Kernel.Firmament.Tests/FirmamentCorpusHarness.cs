@@ -5,6 +5,47 @@ namespace Aetheris.Kernel.Firmament.Tests;
 
 internal static class FirmamentCorpusHarness
 {
+    // Keep decoder and migration inputs separate from the executable fixture corpus.
+    public const string LegacyPlateCut = """
+        firmament:
+          version: 1
+
+        model:
+          name: Plate
+          units: mm
+
+        ops[2]:
+          -
+            op: box
+            id: stock
+            size[3]:
+              40
+              30
+              12
+
+          -
+            op: subtract
+            id: mount
+            from: stock
+            with:
+              op: cylinder
+              radius: 4
+              height: 20
+        """;
+
+    // CIR analysis accepts typed plans independently of the retired V1 execution bridge.
+    public static Lowering.FirmamentPrimitiveLoweringPlan LowerForCir(string fixture) =>
+        LowerSourceForCir(ReadFixtureText(fixture));
+
+    public static Lowering.FirmamentPrimitiveLoweringPlan LowerSourceForCir(string source)
+    {
+        var parsed = new global::Aetheris.Kernel.Firmament.Compatibility.V1.LegacyFirmamentV1SourceReader().ReadAuto(source);
+        Assert.True(parsed.IsSuccess);
+        var plan = Lowering.FirmamentPrimitiveLowerer.Lower(parsed.Value);
+        Assert.True(plan.IsSuccess);
+        return plan.Value;
+    }
+
     public static FirmamentCorpusManifest LoadManifest(string relativePath)
     {
         var fullPath = Path.Combine(RepoRoot(), relativePath.Replace('/', Path.DirectorySeparatorChar));

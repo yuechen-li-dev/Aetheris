@@ -49,7 +49,7 @@ public sealed class CounterboreVariantTests
         Assert.NotNull(result.Body);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.ExecutionStatus);
         Assert.Contains(result.Diagnostics, d => d.Contains("selected policy: HoleRecoveryPolicy", StringComparison.Ordinal));
-        Assert.Contains(result.Diagnostics, d => d.Contains("Second subtract succeeded", StringComparison.Ordinal));
+        Assert.Contains("profile-stack composition build succeeded.", result.Diagnostics);
     }
 
 

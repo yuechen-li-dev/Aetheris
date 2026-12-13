@@ -58,7 +58,7 @@ internal static class BrepLocalEditValidation
         var pcurves = BrepPcurveRecovery.Populate(topology, source.Geometry, bindings);
         if (!pcurves.IsSuccess)
             throw new ArgumentException(string.Join("; ", pcurves.Diagnostics.Select(diagnostic => diagnostic.Message)));
-        return new BrepBody(topology, source.Geometry, bindings, points, null, source.ShellRepresentation);
+        return new BrepBody(topology, source.Geometry, bindings, points, source.ShellRepresentation);
     }
 
     internal static void RequireQualified(BrepBody body, double tolerance)

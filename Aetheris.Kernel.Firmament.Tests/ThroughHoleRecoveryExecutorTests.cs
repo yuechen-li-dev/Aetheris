@@ -21,9 +21,7 @@ public sealed class ThroughHoleRecoveryExecutorTests
 
         Assert.Equal(ThroughHoleRecoveryExecutionStatus.Succeeded, result.Status);
         Assert.NotNull(result.Body);
-        Assert.Contains(result.Diagnostics, d => d.Contains("Recipe request constructed from recognized semantics", StringComparison.Ordinal));
-        Assert.Contains(result.Diagnostics, d => d.Contains("no temporary tool BRep or Boolean recognition pass", StringComparison.Ordinal));
-        Assert.Contains("Through-hole Recipe succeeded.", result.Diagnostics);
+        Assert.Contains("v2-v2-profile-hole-extrude-succeeded", result.Diagnostics);
     }
 
     [Fact]
@@ -38,7 +36,22 @@ public sealed class ThroughHoleRecoveryExecutorTests
 
         Assert.Equal(ThroughHoleRecoveryExecutionStatus.Succeeded, result.Status);
         Assert.NotNull(result.Body);
-        Assert.Contains("Through-hole Recipe succeeded.", result.Diagnostics);
+        var circle = result.Body.Geometry.Curves.Select(entry => entry.Value).First(curve => curve.Kind == CurveGeometryKind.Circle3).Circle3!.Value;
+        Assert.Equal(4d, circle.Center.X, 9);
+        Assert.Equal(1d, circle.Center.Y, 9);
+        Assert.Equal(3d, circle.Radius, 9);
+    }
+
+    [Fact]
+    public void ThroughLengthIsInvariantUnderAsymmetricOverrun()
+    {
+        var tool = new SdfTransformNode(new SdfCylinderNode(2, 14), Transform3D.CreateTranslation(new Vector3D(0, 0, -2)));
+        var plan = BuildPlanFromPlanner(new SdfSubtractNode(new SdfBoxNode(20, 20, 10), tool));
+        Assert.Equal(14d, plan.ThroughLength);
+        Assert.Equal(ThroughHoleRecoveryExecutionStatus.Succeeded, ThroughHoleRecoveryExecutor.Execute(plan).Status);
+        var shortTool = ThroughHoleRecoveryExecutor.Execute(plan with { ThroughLength = 13.9 });
+        Assert.Equal(ThroughHoleRecoveryExecutionStatus.UnsupportedPlan, shortTool.Status);
+        Assert.Null(shortTool.Body);
     }
 
     [Fact]

@@ -1,0 +1,10 @@
+Model CenteredPlate {
+  units: mm
+  Profile outline = Rect2 { center: [0mm, 0mm]; size: [40mm, 30mm] }
+  Profile tool = Circle2 { center: [0mm, 0mm]; radius: 4mm }
+  Compose stock {
+    Base blank { profile: outline; from: -6mm; to: 6mm }
+    Remove bore { profile: tool; from: -6mm; to: 6mm }
+  }
+  Assert.Near Volume stock { expected: 13796.8142mm^3; tolerance: 0.05mm^3 }
+}

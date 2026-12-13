@@ -23,7 +23,6 @@
     <Compile Remove="FirmamentPlacement*.cs" />
     <Compile Remove="FirmamentPmiTests.cs" />
     <Compile Remove="FirmamentPrimitive*.cs" />
-    <Compile Remove="FirmamentSafeSubtractFeatureGraphValidationTests.cs" />
     <Compile Remove="FirmamentScaffoldTests.cs" />
     <Compile Remove="FirmamentSchema*.cs" />
     <Compile Remove="FirmamentStepExporterTests.cs" />

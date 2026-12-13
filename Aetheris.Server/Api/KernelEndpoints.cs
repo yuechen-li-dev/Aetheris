@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Picking;
@@ -182,41 +181,6 @@ public static class KernelEndpoints
 
                 return ApiMappings.Ok(CreateBodyResponse(document, kernel.Value));
             }));
-
-        documents.MapPost("/{documentId:guid}/operations/boolean", (Guid documentId, BooleanRequestDto request, KernelDocumentStore store) =>
-            WithDocument(store, documentId, document =>
-            {
-                if (!document.TryGetBody(request.LeftBodyId, out var left))
-                {
-                    return ApiMappings.NotFound($"Body '{request.LeftBodyId}' was not found.", "operations.boolean");
-                }
-
-                if (!document.TryGetBody(request.RightBodyId, out var right))
-                {
-                    return ApiMappings.NotFound($"Body '{request.RightBodyId}' was not found.", "operations.boolean");
-                }
-
-                var kernel = request.Operation.ToLowerInvariant() switch
-                {
-                    "union" => BrepBoolean.Union(left, right),
-                    "subtract" => BrepBoolean.Subtract(left, right),
-                    "intersect" => BrepBoolean.Intersect(left, right),
-                    _ => null,
-                };
-
-                if (kernel is null)
-                {
-                    return ApiMappings.BadRequestFromMessage("Operation must be one of: union, subtract, intersect.", "operations.boolean");
-                }
-
-                if (!kernel.IsSuccess)
-                {
-                    return ApiMappings.KernelFailure(kernel.Diagnostics);
-                }
-
-                return ApiMappings.Ok(CreateBodyResponse(document, kernel.Value));
-            }))
-            .WithDescription("Compatibility Boolean API for bounded recognized BRep families. Unsupported arbitrary body combinations return typed kernel rejections; this is not a general-purpose exact Boolean guarantee.");
 
         documents.MapPost("/{documentId:guid}/occurrences", (Guid documentId, CreateOccurrenceRequestDto request, KernelDocumentStore store) =>
             WithDocument(store, documentId, document =>

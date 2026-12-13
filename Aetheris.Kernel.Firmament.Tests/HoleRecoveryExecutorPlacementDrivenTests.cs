@@ -1,5 +1,6 @@
 using Aetheris.Continuum.Backends.Sdf;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Materializer;
 
@@ -21,8 +22,7 @@ public sealed class HoleRecoveryExecutorPlacementDrivenTests
         var result = HoleRecoveryExecutor.Execute(plan);
 
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
-        Assert.Contains(result.Diagnostics, d => d.Contains("air-profile-stack-v2b-fallback-legacy-blind", StringComparison.Ordinal));
-        Assert.Contains(result.Diagnostics, d => d.Contains("placement-driven segment=blind-cylinder", StringComparison.Ordinal));
+        CheckRoundTrip(result, 16, 1);
     }
 
     [Fact]
@@ -38,8 +38,7 @@ public sealed class HoleRecoveryExecutorPlacementDrivenTests
         var result = HoleRecoveryExecutor.Execute(plan);
 
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
-        Assert.Contains(result.Diagnostics, d => d.Contains("segment=counterbore-through", StringComparison.Ordinal));
-        Assert.Contains(result.Diagnostics, d => d.Contains("segment=counterbore-relief", StringComparison.Ordinal));
+        CheckRoundTrip(result, 88, -1);
     }
 
     [Fact]
@@ -54,11 +53,9 @@ public sealed class HoleRecoveryExecutorPlacementDrivenTests
             .Plan!;
 
         var result = HoleRecoveryExecutor.Execute(plan);
-        var step = Step242Exporter.ExportBody(result.Body!);
 
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
-        Assert.Contains(result.Diagnostics, d => d.Contains("segment=cone", StringComparison.Ordinal));
-        Assert.True(step.IsSuccess);
+        CheckRoundTrip(result, 24 + 4 * (4 + 8 + 16) / 3d, 1);
     }
 
     [Fact]
@@ -77,12 +74,12 @@ public sealed class HoleRecoveryExecutorPlacementDrivenTests
 
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, topResult.Status);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, bottomResult.Status);
-        Assert.Contains(topResult.Diagnostics, d => d.Contains("segment=chamfer cone", StringComparison.Ordinal));
-        Assert.Contains(bottomResult.Diagnostics, d => d.Contains("segment=chamfer cone", StringComparison.Ordinal));
+        CheckRoundTrip(topResult, 36 + (4 + 5.6 + 7.84) / 3d, 1);
+        CheckRoundTrip(bottomResult, 36 + (4 + 5.6 + 7.84) / 3d, -1);
     }
 
     [Fact]
-    public void PlacementDriven_InvalidSegmentRejectsBeforeBoolean()
+    public void PlacementDriven_InvalidSegmentRejectsBeforeEmission()
     {
         var plan = new HoleRecoveryPlan(
             HoleHostKind.RectangularBox,
@@ -106,8 +103,8 @@ public sealed class HoleRecoveryExecutorPlacementDrivenTests
         var result = HoleRecoveryExecutor.Execute(plan);
 
         Assert.Equal(HoleRecoveryExecutionStatus.UnsupportedPlan, result.Status);
-        Assert.Contains(result.Diagnostics, d => d.Contains("placement-validation-failed", StringComparison.Ordinal));
-        Assert.DoesNotContain(result.Diagnostics, d => d.Contains("subtract invoked", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(result.Diagnostics, d => d.Contains("placement-invalid"));
+        Assert.Null(result.Body);
     }
 
     [Fact]
@@ -125,6 +122,27 @@ public sealed class HoleRecoveryExecutorPlacementDrivenTests
         var result = HoleRecoveryExecutor.Execute((HoleRecoveryPlan)eval.Plan!);
 
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
-        Assert.Contains(result.Diagnostics, d => d.Contains("Stepped explicit-placement validation succeeded", StringComparison.Ordinal));
+        CheckRoundTrip(result, 4 * 4 + 2 * 9 + 4 * 16, -1);
+    }
+
+    // The removed volumes are sums of cylinders and conical frusta divided by pi.
+    // Equal volumes cannot distinguish a recess cut from the wrong end.
+    private static void CheckRoundTrip(HoleRecoveryExecutionResult result, double removedOverPi, int entry)
+    {
+        Assert.NotNull(result.Body);
+        var step = Step242Exporter.ExportBody(result.Body);
+        Assert.True(step.IsSuccess, string.Join(" | ", step.Diagnostics));
+        var replay = Step242Importer.ImportBody(step.Value);
+        Assert.True(replay.IsSuccess, string.Join(" | ", replay.Diagnostics));
+        foreach (var body in new[] { result.Body, replay.Value })
+        {
+            var mass = BrepMassProperties.Evaluate(body);
+            Assert.True(mass.IsEnclosed && mass.IsOrientationConsistent, string.Join(" | ", mass.Diagnostics));
+            // The mesh estimator approximates circular sections with chords. Bound
+            // the error relative to the void, independently of the stock volume.
+            var removed = Math.PI * removedOverPi;
+            Assert.InRange(Math.Abs(4000 - mass.SignedVolume - removed), 0, removed * 0.001);
+            Assert.True(entry * mass.Centroid!.Value.Z < 0, "The removed material must be on the selected side.");
+        }
     }
 }

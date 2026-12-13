@@ -1,6 +1,4 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
-using Aetheris.Kernel.Core.Brep.Recipes;
 using Aetheris.Continuum.Backends.Sdf;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Judgment;
@@ -58,18 +56,7 @@ internal static class CirBrepMaterializer
         public CirBrepMaterializationResult Materialize(CirBrepMaterializerContext context)
         {
             if (!TryMatch(context, true, out var m, out var reason)) return new(false, null, BoxMinusCylinderPattern, "strategy-no-longer-admissible", [], reason, Name, []);
-            var request = ThroughHoleRecipeRequestBuilder.FromBoxAndZCylinder(
-                m!.LeftBox.Width,
-                m.LeftBox.Height,
-                m.LeftBox.Depth,
-                m.LeftTranslation,
-                m.Cylinder!.Radius,
-                m.Cylinder.Height,
-                m.RightTranslation,
-                context.LatestOperation?.FeatureId);
-            if (!request.IsSuccess) return Failed(BoxMinusCylinderPattern, "Failed to construct recognized CIR through-hole Recipe request.", request.Diagnostics);
-            var recipe = ThroughHoleConstructionRecipe.Execute(request.Value);
-            return recipe.IsSuccess ? new(true, recipe.Value, BoxMinusCylinderPattern, null, [], "matched-box-minus-cylinder-direct-recipe", Name, []) : Failed(BoxMinusCylinderPattern, "Failed to execute through-hole Recipe during CIR rematerialization.", recipe.Diagnostics);
+            return EmitCut(m!, BoxMinusCylinderPattern, context.LatestOperation?.FeatureId ?? "cut");
         }
     }
 
@@ -82,12 +69,7 @@ internal static class CirBrepMaterializer
         public CirBrepMaterializationResult Materialize(CirBrepMaterializerContext context)
         {
             if (!TryMatch(context, false, out var m, out var reason)) return new(false, null, BoxMinusBoxPattern, "strategy-no-longer-admissible", [], reason, Name, []);
-            var l = BrepPrimitives.CreateBox(m!.LeftBox.Width, m.LeftBox.Height, m.LeftBox.Depth);
-            var r = BrepPrimitives.CreateBox(m.RightBox!.Width, m.RightBox.Height, m.RightBox.Depth);
-            if (!l.IsSuccess) return Failed(BoxMinusBoxPattern, "Failed to create lhs BRep box primitive.", l.Diagnostics);
-            if (!r.IsSuccess) return Failed(BoxMinusBoxPattern, "Failed to create rhs BRep box primitive.", r.Diagnostics);
-            var s = BrepBoolean.Subtract(TranslateBody(l.Value, m.LeftTranslation), TranslateBody(r.Value, m.RightTranslation));
-            return s.IsSuccess ? new(true, s.Value, BoxMinusBoxPattern, null, [], "matched-box-minus-box", Name, []) : Failed(BoxMinusBoxPattern, "Failed to boolean subtract box/box during CIR rematerialization.", s.Diagnostics);
+            return EmitCut(m!, BoxMinusBoxPattern, context.LatestOperation?.FeatureId ?? "cut");
         }
     }
 
@@ -137,10 +119,85 @@ internal static class CirBrepMaterializer
     }
 
     private static CirBrepMaterializationResult Failed(string pattern, string message, IReadOnlyList<KernelDiagnostic> d) => new(false, null, pattern, "materialize-failed", d, message, null, []);
-    private static BrepBody TranslateBody(BrepBody body, Vector3D t) => t == Vector3D.Zero ? body : FirmamentPrimitiveExecutionTranslation.TranslateBody(body, t);
+
+    // CIR primitives are centred. Preserve both world frames and clip the removal to the
+    // stock's axial interval before asking the same planar arrangement used by Compose.
+    private static CirBrepMaterializationResult EmitCut(Match m, string pattern, string featureId)
+    {
+        CirBrepMaterializationResult Reject(string reason) => Failed(pattern, reason,
+            [new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, reason, "Firmament.CirRematerializer")]);
+
+        var stock = m.LeftBox;
+        var s = m.LeftTranslation;
+        var t = m.RightTranslation;
+        var zMin = s.Z - stock.Depth / 2;
+        var zMax = s.Z + stock.Depth / 2;
+        var halfDepth = (m.Cylinder?.Height ?? m.RightBox!.Depth) / 2;
+        var from = double.Max(zMin, t.Z - halfDepth);
+        var to = double.Min(zMax, t.Z + halfDepth);
+        var dx = double.Abs(t.X - s.X) - stock.Width / 2;
+        var dy = double.Abs(t.Y - s.Y) - stock.Height / 2;
+        var overlaps = m.Cylinder is { } circle
+            ? double.Hypot(double.Max(dx, 0), double.Max(dy, 0)) < circle.Radius
+            : dx < m.RightBox!.Width / 2 && dy < m.RightBox.Height / 2;
+        if (!(from < to && overlaps))
+            return Reject($"Tool '{featureId}' does not cut into the stock.");
+
+        var toolKey = $"tool:{featureId}";
+        var profiles = new Dictionary<string, ResolvedProfile2D>(StringComparer.Ordinal)
+        {
+            ["stock"] = Rectangle("stock", s, stock),
+            [toolKey] = m.Cylinder is { } cylinder
+                ? Profile(toolKey, [("Wall", new LineArcFullCircle2D((t.X, t.Y), cylinder.Radius))])
+                : Rectangle(toolKey, t, m.RightBox!, (s, stock))
+        };
+        PrismaticProfileOperation[] operations =
+        [
+            new("Stock", PrismaticProfileIntent.Base, "stock", zMin, zMax, "Stock", "cir:stock"),
+            new(featureId, PrismaticProfileIntent.Remove, toolKey, from, to, "Relief", $"cir:{featureId}")
+        ];
+        var composition = new PrismaticProfileCompositionFeature("Body", "XY", "+Z",
+            new PrismaticProfilePlacement("LegacyImplicitWorldXY", 0, 0, 0, "XY", "+Z", "+X", false),
+            operations, new[] { zMin, from, to, zMax }.Distinct().Order().ToArray(), "cir");
+        var stack = PrismaticSectionStackCompiler.Normalize(new(composition, profiles, []), out var diagnostics);
+        if (stack is null) return Reject(string.Join(" | ", diagnostics));
+        var emitted = PrismaticSectionStackEmitter.Emit(stack);
+        if (emitted.Body is null) return Reject(string.Join(" | ", emitted.Diagnostics));
+        return new(true, emitted.Body, pattern, null, [], "cir-section-stack", null, [], emitted.Correspondence);
+    }
+
+    private static ResolvedProfile2D Rectangle(string name, Vector3D center, SdfBoxNode box,
+        (Vector3D Center, SdfBoxNode Box)? stock = null)
+    {
+        var x0 = center.X - box.Width / 2;
+        var x1 = center.X + box.Width / 2;
+        var y0 = center.Y - box.Height / 2;
+        var y1 = center.Y + box.Height / 2;
+        // Only the intersection with stock matters. Extend exactly flush tool sides
+        // outward to avoid coincident add/remove curves without moving any cut face.
+        if (stock is { } host)
+        {
+            if (x0 == host.Center.X - host.Box.Width / 2) x0 -= host.Box.Width;
+            if (x1 == host.Center.X + host.Box.Width / 2) x1 += host.Box.Width;
+            if (y0 == host.Center.Y - host.Box.Height / 2) y0 -= host.Box.Height;
+            if (y1 == host.Center.Y + host.Box.Height / 2) y1 += host.Box.Height;
+        }
+        return Profile(name, [
+            ("Bottom", new LineArcLineSegment2D((x0,y0), (x1,y0))),
+            ("Right", new LineArcLineSegment2D((x1,y0), (x1,y1))),
+            ("Top", new LineArcLineSegment2D((x1,y1), (x0,y1))),
+            ("Left", new LineArcLineSegment2D((x0,y1), (x0,y0)))
+        ]);
+    }
+
+    private static ResolvedProfile2D Profile(string name, (string Id, LineArcProfileCurve2D Curve)[] curves) =>
+        new(name, "XY", [new ResolvedProfileLoop2D("Outer", true, curves.Select(c =>
+            new ResolvedProfileSegment2D(c.Id, c.Curve,
+                new ProfileSegmentProvenance($"profile:{name}.Outer.{c.Id}", $"cir:{name}", "cir", "CIR", "XY"))).ToArray())]);
+
     private static bool TryUnwrapTranslation(SdfNode node, out SdfNode unwrapped, out Vector3D translation) { var total = Vector3D.Zero; var cur = node; while (cur is SdfTransformNode tr) { if (!TryExtractPureTranslation(tr.Transform, out var local)) { unwrapped = node; translation = Vector3D.Zero; return false; } total += local; cur = tr.Child; } unwrapped = cur; translation = total; return true; }
     private static bool TryExtractPureTranslation(Transform3D transform, out Vector3D translation) { var o = transform.Apply(Point3D.Origin); var x = transform.Apply(new Point3D(1,0,0)); var y = transform.Apply(new Point3D(0,1,0)); var z = transform.Apply(new Point3D(0,0,1)); var eps=1e-9d; if(!NearlyEqual(x-o,new Vector3D(1,0,0),eps)||!NearlyEqual(y-o,new Vector3D(0,1,0),eps)||!NearlyEqual(z-o,new Vector3D(0,0,1),eps)){ translation=Vector3D.Zero; return false;} translation=o-Point3D.Origin; return true; }
     private static bool NearlyEqual(Vector3D l, Vector3D r, double eps) => double.Abs(l.X-r.X)<=eps && double.Abs(l.Y-r.Y)<=eps && double.Abs(l.Z-r.Z)<=eps;
 }
 
-internal sealed record CirBrepMaterializationResult(bool IsSuccess, BrepBody? Body, string PatternName, string? UnsupportedReason, IReadOnlyList<KernelDiagnostic> Diagnostics, string Message, string? SelectedStrategy, IReadOnlyList<JudgmentRejection> StrategyRejections);
+internal sealed record CirBrepMaterializationResult(bool IsSuccess, BrepBody? Body, string PatternName, string? UnsupportedReason, IReadOnlyList<KernelDiagnostic> Diagnostics, string Message, string? SelectedStrategy, IReadOnlyList<JudgmentRejection> StrategyRejections, SemanticTopologyCorrespondence? Correspondence = null);

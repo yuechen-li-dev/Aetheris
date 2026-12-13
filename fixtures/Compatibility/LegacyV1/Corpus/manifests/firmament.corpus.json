@@ -47,12 +47,6 @@
       "expectedOutcome": "success"
     },
     {
-      "id": "m0b-valid-two-ops",
-      "name": "Valid multiple known ops",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m0b-valid-two-ops.firmament",
-      "expectedOutcome": "success"
-    },
-    {
       "id": "m0c-invalid-unknown-op",
       "name": "Invalid unknown op kind",
       "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m0c-invalid-unknown-op.firmament",
@@ -62,12 +56,6 @@
         "kernelCode": "ValidationFailed",
         "firmamentCode": "FIRM-STRUCT-0008"
       }
-    },
-    {
-      "id": "m0c-valid-known-boolean-op",
-      "name": "Valid known boolean op",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m0c-valid-known-boolean-op.firmament",
-      "expectedOutcome": "success"
     },
     {
       "id": "m0c-valid-known-validation-op",
@@ -187,189 +175,6 @@
       "expectedOutcome": "success"
     },
     {
-      "id": "m1b-invalid-add-invalid-with-shape",
-      "name": "Invalid add invalid with shape",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-add-invalid-with-shape.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0013"
-      }
-    },
-    {
-      "id": "m1b-invalid-add-missing-id",
-      "name": "Invalid add missing id",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-add-missing-id.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-add-missing-to",
-      "name": "Invalid add missing to",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-add-missing-to.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-add-missing-with",
-      "name": "Invalid add missing with",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-add-missing-with.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-add-missing-with-op",
-      "name": "Invalid add missing with.op",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-add-missing-with-op.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0013"
-      }
-    },
-    {
-      "id": "m1b-invalid-intersect-invalid-with-shape",
-      "name": "Invalid intersect invalid with shape",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-intersect-invalid-with-shape.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0013"
-      }
-    },
-    {
-      "id": "m1b-invalid-intersect-missing-id",
-      "name": "Invalid intersect missing id",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-intersect-missing-id.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-intersect-missing-left",
-      "name": "Invalid intersect missing left",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-intersect-missing-left.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-intersect-missing-with",
-      "name": "Invalid intersect missing with",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-intersect-missing-with.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-intersect-missing-with-op",
-      "name": "Invalid intersect missing with.op",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-intersect-missing-with-op.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0013"
-      }
-    },
-    {
-      "id": "m1b-invalid-subtract-invalid-with-shape",
-      "name": "Invalid subtract invalid with shape",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-subtract-invalid-with-shape.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0013"
-      }
-    },
-    {
-      "id": "m1b-invalid-subtract-missing-from",
-      "name": "Invalid subtract missing from",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-subtract-missing-from.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-subtract-missing-id",
-      "name": "Invalid subtract missing id",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-subtract-missing-id.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-subtract-missing-with",
-      "name": "Invalid subtract missing with",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-subtract-missing-with.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0012"
-      }
-    },
-    {
-      "id": "m1b-invalid-subtract-missing-with-op",
-      "name": "Invalid subtract missing with.op",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1b-invalid-subtract-missing-with-op.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-STRUCT-0013"
-      }
-    },
-    {
-      "id": "m1b-valid-add",
-      "name": "Valid add boolean required fields",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m1b-valid-add.firmament",
-      "expectedOutcome": "success"
-    },
-    {
-      "id": "m1b-valid-intersect",
-      "name": "Valid intersect boolean required fields",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m1b-valid-intersect.firmament",
-      "expectedOutcome": "success"
-    },
-    {
-      "id": "m1b-valid-subtract",
-      "name": "Valid subtract boolean required fields",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m1b-valid-subtract.firmament",
-      "expectedOutcome": "success"
-    },
-    {
       "id": "m1c-invalid-expect-exists-missing-target",
       "name": "Invalid expect_exists missing target",
       "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m1c-invalid-expect-exists-missing-target.firmament",
@@ -449,28 +254,6 @@
       "expectedOutcome": "success"
     },
     {
-      "id": "m2a-invalid-add-to-missing-id",
-      "name": "Invalid M2a add.to references missing feature",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-add-to-missing-id.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-REF-0002"
-      }
-    },
-    {
-      "id": "m2a-invalid-duplicate-id-across-primitive-boolean",
-      "name": "Invalid M2a duplicate id across primitive and boolean",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-duplicate-id-across-primitive-boolean.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-REF-0001"
-      }
-    },
-    {
       "id": "m2a-invalid-duplicate-primitive-id",
       "name": "Invalid M2a duplicate primitive id",
       "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-duplicate-primitive-id.firmament",
@@ -480,51 +263,6 @@
         "kernelCode": "ValidationFailed",
         "firmamentCode": "FIRM-REF-0001"
       }
-    },
-    {
-      "id": "m2a-invalid-forward-reference",
-      "name": "Invalid M2a boolean forward reference",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-forward-reference.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-REF-0002"
-      }
-    },
-    {
-      "id": "m2a-invalid-intersect-left-missing-id",
-      "name": "Invalid M2a intersect.left references missing feature",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-intersect-left-missing-id.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-REF-0002"
-      }
-    },
-    {
-      "id": "m2a-invalid-subtract-from-missing-id",
-      "name": "Invalid M2a subtract.from references missing feature",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-subtract-from-missing-id.firmament",
-      "expectedOutcome": "failure",
-      "expectedDiagnostic": {
-        "source": "firmament",
-        "kernelCode": "ValidationFailed",
-        "firmamentCode": "FIRM-REF-0002"
-      }
-    },
-    {
-      "id": "m2a-valid-boolean-references-earlier-id",
-      "name": "Valid M2a boolean references earlier feature id",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m2a-valid-boolean-references-earlier-id.firmament",
-      "expectedOutcome": "success"
-    },
-    {
-      "id": "m2a-valid-chained-features",
-      "name": "Valid M2a chained feature ids and references",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m2a-valid-chained-features.firmament",
-      "expectedOutcome": "success"
     },
     {
       "id": "m2a-valid-two-primitives-distinct-ids",
@@ -709,12 +447,6 @@
       "expectedOutcome": "success"
     },
     {
-      "id": "m3a-mixed-primitive-boolean",
-      "name": "Valid M3a mixed primitive and boolean with primitive-only lowering",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m3a-mixed-primitive-boolean.firmament",
-      "expectedOutcome": "success"
-    },
-    {
       "id": "m3c-valid-box-exec",
       "name": "Valid M3c box primitive execution",
       "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m3c-valid-box-exec.firmament",
@@ -736,12 +468,6 @@
       "id": "m3c-valid-multiple-primitives-exec",
       "name": "Valid M3c multiple primitive execution",
       "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m3c-valid-multiple-primitives-exec.firmament",
-      "expectedOutcome": "success"
-    },
-    {
-      "id": "m3c-mixed-primitive-boolean-validation",
-      "name": "Valid M3c mixed document executes primitives only",
-      "fixturePath": "fixtures/Compatibility/LegacyV1/Corpus/valid/m3c-mixed-primitive-boolean-validation.firmament",
       "expectedOutcome": "success"
     },
     {

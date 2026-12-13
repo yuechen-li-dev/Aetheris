@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a shaft body.
-- Apply helical thread geometry on the outer surface.
+The 16 mm shaft has 24 complete turns at 1.5 mm pitch. The metric profile determines the groove depth.

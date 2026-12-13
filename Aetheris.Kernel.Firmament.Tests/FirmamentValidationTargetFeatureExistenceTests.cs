@@ -3,7 +3,7 @@ using Aetheris.Kernel.Firmament.Diagnostics;
 namespace Aetheris.Kernel.Firmament.Tests;
 
 [Trait("Suite", "Language")]
-public sealed partial class FirmamentValidationTargetFeatureExistenceTests
+public sealed class FirmamentValidationTargetFeatureExistenceTests
 {
     [Theory]
     [InlineData("fixtures/Compatibility/LegacyV1/Corpus/valid/m2c-valid-expect-exists-bare-target-earlier.firmament")]
@@ -162,11 +162,7 @@ ops[2]:
             $"[{FirmamentDiagnosticCodes.ValidationTargetSelectorPortNotAllowedForFeatureKind.Value}] Validation op 'expect_exists' at index 1 has selector port '{portToken}' not allowed for feature kind 'sphere' on feature id 'sphere' via field 'target'.",
             diagnostic.Message);
     }
-}
 
-[Trait("Suite", "Language")]
-public sealed partial class FirmamentValidationTargetFeatureExistenceTests
-{
     [Theory]
     [InlineData("base.top_face", "Face", "One")]
     [InlineData("base.side_faces", "FaceSet", "Many")]
@@ -276,109 +272,5 @@ ops[2]:
         Assert.Equal("FeatureId", validationOp.ClassifiedFields!["targetShape"]);
         Assert.False(validationOp.ClassifiedFields.ContainsKey("selectorResultKind"));
         Assert.False(validationOp.ClassifiedFields.ContainsKey("selectorCardinality"));
-    }
-
-    [Theory]
-    [InlineData("add", "join", "to", "base", "join.top_face", "Face", "One", "10\n      20\n      30", "")]
-    [InlineData("subtract", "cut", "from", "anchor", "cut.side_faces", "FaceSet", "Many", "1\n      1\n      1", "\n  -\n    op: add\n    id: anchor\n    to: base\n    with:\n      op: box\n      size[3]:\n        1\n        1\n        1\n    place:\n      on: origin\n      offset[3]:\n        10\n        0\n        0")]
-    [InlineData("intersect", "clip", "left", "base", "clip.edges", "EdgeSet", "Many", "10\n      20\n      30", "")]
-    public void Compiler_Attaches_SelectorContractMetadata_For_Legal_BooleanRoot_SelectorTargets(
-        string booleanOp,
-        string featureId,
-        string referenceField,
-        string primaryReferenceFeatureId,
-        string selectorTarget,
-        string expectedResultKind,
-        string expectedCardinality,
-        string baseSize,
-        string preambleOps)
-    {
-        var source = $$"""
-firmament:
-  version: 1
-
-model:
-  name: demo
-  units: mm
-
-ops[3]:
-  -
-    op: box
-    id: base
-    size[3]:
-      {{baseSize}}
-{{preambleOps}}
-  -
-    op: {{booleanOp}}
-    id: {{featureId}}
-    {{referenceField}}: {{primaryReferenceFeatureId}}
-    with:
-      op: box
-      size[3]:
-        1
-        1
-        1
-  -
-    op: expect_exists
-    target: {{selectorTarget}}
-""";
-
-        var result = new FirmamentCompiler().Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-
-        Assert.True(result.Compilation.IsSuccess);
-        var validationOp = result.Compilation.Value.ParsedDocument!.Ops.Entries[^1];
-        Assert.NotNull(validationOp.ClassifiedFields);
-        Assert.Equal("SelectorShaped", validationOp.ClassifiedFields!["targetShape"]);
-        Assert.Equal(expectedResultKind, validationOp.ClassifiedFields["selectorResultKind"]);
-        Assert.Equal(expectedCardinality, validationOp.ClassifiedFields["selectorCardinality"]);
-    }
-
-    [Fact]
-    public void Compiler_Rejects_SelectorShapedValidationTargets_WhenPortNotAllowedByBooleanFeatureContract()
-    {
-        const string source = """
-firmament:
-  version: 1
-
-model:
-  name: demo
-  units: mm
-
-ops[3]:
-  -
-    op: box
-    id: base
-    size[3]:
-      10
-      20
-      30
-  -
-    op: subtract
-    id: cut
-    from: base
-    with:
-      op: box
-      size[3]:
-        1
-        1
-        1
-  -
-    op: expect_exists
-    target: cut.circular_edges
-""";
-
-        var first = new FirmamentCompiler().Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-        var second = new FirmamentCompiler().Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-
-        Assert.False(first.Compilation.IsSuccess);
-        Assert.False(second.Compilation.IsSuccess);
-
-        var firstDiagnostic = Assert.Single(first.Compilation.Diagnostics);
-        var secondDiagnostic = Assert.Single(second.Compilation.Diagnostics);
-
-        Assert.Equal(firstDiagnostic.Message, secondDiagnostic.Message);
-        Assert.Equal(
-            $"[{FirmamentDiagnosticCodes.ValidationTargetSelectorPortNotAllowedForFeatureKind.Value}] Validation op 'expect_exists' at index 2 has selector port 'circular_edges' not allowed for feature kind 'subtract' on feature id 'cut' via field 'target'.",
-            firstDiagnostic.Message);
     }
 }

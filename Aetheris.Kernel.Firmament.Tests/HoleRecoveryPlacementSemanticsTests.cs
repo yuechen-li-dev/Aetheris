@@ -71,7 +71,7 @@ public sealed class HoleRecoveryPlacementSemanticsTests
         {
             var plan = Assert.IsType<HoleRecoveryPlan>(new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(root)).Plan);
             var exec = HoleRecoveryExecutor.Execute(plan);
-            Assert.True(exec.Status is HoleRecoveryExecutionStatus.Succeeded or HoleRecoveryExecutionStatus.BooleanFailed);
+            Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, exec.Status);
         }
     }
 

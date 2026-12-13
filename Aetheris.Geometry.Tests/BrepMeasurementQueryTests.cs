@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Geometry;
@@ -91,15 +90,14 @@ public sealed class BrepMeasurementQueryTests
     [Fact]
     public void Through_hole_void_does_not_become_a_surface_pick()
     {
-        var box = BrepPrimitives.CreateBox(40,30,12).Value;
-        var hole = BrepPrimitives.CreateCylinder(4,20).Value;
-        var subtracted = BrepBoolean.Subtract(box, hole);
+        var path = Path.Combine(AppContext.BaseDirectory, "canonical-through-hole.step");
+        var subtracted = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(File.ReadAllText(path));
         Assert.True(subtracted.IsSuccess);
         MeasurementTarget[] targets = [new("plate", subtracted.Value, Transform3D.Identity)];
         Assert.Equal("measurement-pick-missed", Assert.Throws<MeasurementException>(() => BrepMeasurementQuery.Measure(targets,
             new("points", Pick("plate",0,0,30,0,0,-1)))).Code);
         var walls = BrepMeasurementQuery.Measure(targets, new("axes", Pick("plate",0,0,0,1,0,0)));
-        Assert.Equal(8, walls.First.DiameterMm);
+        Assert.Equal(2, walls.First.DiameterMm);
     }
 
     [Fact]

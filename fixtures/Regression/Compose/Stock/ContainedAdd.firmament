@@ -1,0 +1,10 @@
+Model ContainedAdd {
+  units: mm
+  Profile outer = Rect2 { center: [0mm, 0mm]; size: [4mm, 4mm] }
+  Profile inner = Rect2 { center: [0mm, 0mm]; size: [2mm, 2mm] }
+  Compose stock {
+    Base blank { profile: outer; from: -2mm; to: 2mm }
+    Add core { profile: inner; from: -1mm; to: 1mm }
+  }
+  Assert.Near Volume stock { expected: 64mm^3; tolerance: 0.001mm^3 }
+}

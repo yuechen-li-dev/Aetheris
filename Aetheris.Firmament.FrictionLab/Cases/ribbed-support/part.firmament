@@ -1,32 +1,14 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_ribbed_support
+Model RibbedSupport {
   units: mm
-
-ops[2]:
-  -
-    op: box
-    id: base
-    size[3]:
-      80
-      40
-      8
-
-  -
-    op: add
-    id: wall
-    to: base
-    with:
-      op: box
-      size[3]:
-        8
-        40
-        36
-    place:
-      on: origin
-      offset[3]:
-        36
-        0
-        22
+  Profile foot = Rect2 { center: [0mm, 0mm]; size: [80mm, 40mm] }
+  Profile upright = Rect2 { center: [36mm, 0mm]; size: [8mm, 40mm] }
+  Profile nearRib = Rect2 { center: [20mm, -12mm]; size: [24mm, 4mm] }
+  Profile farRib = Rect2 { center: [20mm, 12mm]; size: [24mm, 4mm] }
+  Compose support {
+    Base plate { profile: foot; from: 0mm; to: 8mm }
+    Add wall { profile: upright; from: 8mm; to: 40mm }
+    Add nearWeb { profile: nearRib; from: 8mm; to: 24mm }
+    Add farWeb { profile: farRib; from: 8mm; to: 24mm }
+  }
+  Assert.Near Volume support { expected: 38912mm^3; tolerance: 0.001mm^3 }
+}

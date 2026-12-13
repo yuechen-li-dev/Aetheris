@@ -29,7 +29,7 @@ public sealed class SteppedHoleVariantAndExecutorTests
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, exec.Status); // diag: string.Join(" | ", exec.Diagnostics)
         Assert.NotNull(exec.Body);
         Assert.Contains(exec.Diagnostics, d => d.Contains("profile-stack layer-count", StringComparison.Ordinal));
-        Assert.Contains(exec.Diagnostics, d => d.Contains("no-hidden-placement-inference", StringComparison.Ordinal));
+        Assert.Contains(exec.Diagnostics, d => d.Contains("layers=3"));
         Assert.Contains(exec.Diagnostics, d => d.Contains("profile-stack composition build succeeded", StringComparison.Ordinal));
         Assert.Contains(exec.Diagnostics, d => d.Contains("stepped executor route: profile-stack-extrude", StringComparison.Ordinal));
         Assert.Contains(exec.Diagnostics, d => d.Contains("profile-stack executor route: no 3D subtract route used", StringComparison.Ordinal));
@@ -52,30 +52,41 @@ public sealed class SteppedHoleVariantAndExecutorTests
         Assert.Contains(exec.Diagnostics, d => d.Contains("stepped executor route: profile-stack-extrude", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void SteppedRouteComparison_LabAndProductionGeometryMatchOrReportMismatch()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(-1)]
+    public void TranslatedOffCenterBoreKeepsItsWorldAxisAndShoulders(int side)
     {
-        var plan = (HoleRecoveryPlan)new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildStepped())).Plan!;
-        var mediumDepth = plan.ProfileStack[1].DepthEnd - plan.ProfileStack[1].DepthStart;
-        var largeDepth = plan.ProfileStack[0].DepthEnd - plan.ProfileStack[0].DepthStart;
-        var throughHeight = double.Max(plan.ThroughLength, plan.HostSizeZ);
-        var entryZ = plan.HostTranslation.Z + (plan.HostSizeZ * 0.5d);
-
-        var productionMediumCenter = entryZ + (mediumDepth * 0.5d);
-        var productionLargeCenter = entryZ + (largeDepth * 0.5d);
-        var expectedLabMediumCenter = productionMediumCenter;
-        var expectedLabLargeCenter = productionLargeCenter;
-
-        var mismatch = new List<string>();
-        if (Math.Abs(productionMediumCenter - expectedLabMediumCenter) > 1e-9) mismatch.Add("medium.centerZ");
-        if (Math.Abs(productionLargeCenter - expectedLabLargeCenter) > 1e-9) mismatch.Add("large.centerZ");
-
-        var report = $"Box={plan.HostSizeX}x{plan.HostSizeY}x{plan.HostSizeZ}@{plan.HostTranslation}; small(h={throughHeight},z=[{plan.ToolTranslation.Z - throughHeight*0.5},{plan.ToolTranslation.Z + throughHeight*0.5}]); medium(h={mediumDepth},centerZ={productionMediumCenter},z=[{productionMediumCenter-mediumDepth*0.5},{productionMediumCenter+mediumDepth*0.5}]); large(h={largeDepth},centerZ={productionLargeCenter},z=[{productionLargeCenter-largeDepth*0.5},{productionLargeCenter+largeDepth*0.5}]); order=small->medium->large; mismatch={(mismatch.Count == 0 ? "none" : string.Join(",", mismatch))}";
-        Assert.True(mismatch.Count == 0, report);
+        SdfNode Move(SdfNode shape, double x, double y, double z) =>
+            new SdfTransformNode(shape, Transform3D.CreateTranslation(new Vector3D(x, y, z)));
+        var stock = Move(new SdfBoxNode(30, 24, 10), 25, -14, 7);
+        var shaft = Move(new SdfCylinderNode(2, 20), 28, -12, 7);
+        var mid = Move(new SdfCylinderNode(3, 6), 28, -12, 7 + side * 2);
+        var mouth = Move(new SdfCylinderNode(4, 4), 28, -12, 7 + side * 3);
+        var root = new SdfSubtractNode(new SdfSubtractNode(new SdfSubtractNode(stock, shaft), mid), mouth);
+        var result = FrepSemanticRecoveryRematerializer.TryRecover(root);
+        Assert.True(result.Succeeded, string.Join(" | ", result.Diagnostics));
+        var exported = Step242Exporter.ExportBody(result.Body!);
+        Assert.True(exported.IsSuccess);
+        var replay = Step242Importer.ImportBody(exported.Value);
+        Assert.True(replay.IsSuccess);
+        foreach (var body in new[] { result.Body!, replay.Value })
+        {
+            var rings = body.Geometry.Curves.Select(pair => pair.Value)
+                .Where(curve => curve.Kind == Aetheris.Kernel.Core.Geometry.CurveGeometryKind.Circle3)
+                .Select(curve => curve.Circle3!.Value).ToArray();
+            Assert.All(rings, ring =>
+            {
+                Assert.Equal(28d, ring.Center.X, 8);
+                Assert.Equal(-12d, ring.Center.Y, 8);
+            });
+            Assert.Equal(new[] { (-5d, 2d), (-1d, 2d), (-1d, 3d), (1d, 3d), (1d, 4d), (5d, 4d) },
+                rings.Select(r => (Math.Round(side * (r.Center.Z - 7), 8), Math.Round(r.Radius, 8))).Distinct().Order().ToArray());
+        }
     }
 
     [Fact]
-    public void SteppedHole_InvalidPlanShape_RejectsBeforeBoolean()
+    public void SteppedHole_InvalidPlanShape_RejectsBeforeEmission()
     {
         var eval = new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildStepped()));
         var plan = Assert.IsType<HoleRecoveryPlan>(eval.Plan);
@@ -83,12 +94,12 @@ public sealed class SteppedHoleVariantAndExecutorTests
         var exec = HoleRecoveryExecutor.Execute(invalid);
         Assert.Equal(HoleRecoveryExecutionStatus.UnsupportedPlan, exec.Status);
         Assert.Null(exec.Body);
-        Assert.Contains(exec.Diagnostics, d => d.Contains("rejected before Boolean", StringComparison.Ordinal));
-        Assert.DoesNotContain(exec.Diagnostics, d => d.Contains("Stepped subtract", StringComparison.Ordinal));
+        Assert.Contains(exec.Diagnostics, d => d.Contains("profile-stack rejected"));
+        Assert.Null(exec.Body);
     }
 
     [Fact]
-    public void SteppedHole_InvalidPlacement_RejectsBeforeBoolean()
+    public void SteppedHole_InvalidPlacement_RejectsBeforeEmission()
     {
         var eval = new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildStepped()));
         var plan = Assert.IsType<HoleRecoveryPlan>(eval.Plan);
@@ -99,8 +110,8 @@ public sealed class SteppedHoleVariantAndExecutorTests
         var exec = HoleRecoveryExecutor.Execute(invalid);
         Assert.Equal(HoleRecoveryExecutionStatus.UnsupportedPlan, exec.Status);
         Assert.Null(exec.Body);
-        Assert.Contains(exec.Diagnostics, d => d.Contains("rejected before Boolean", StringComparison.Ordinal));
-        Assert.DoesNotContain(exec.Diagnostics, d => d.Contains("Stepped subtract", StringComparison.Ordinal));
+        Assert.Contains(exec.Diagnostics, d => d.Contains("profile-stack rejected"));
+        Assert.Null(exec.Body);
     }
 
     [Fact] public void SteppedHoleVariant_DoesNotStealCounterbore() => Assert.Contains("selected-variant:CounterboreVariant", new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(BuildCounterbore())).Evidence);

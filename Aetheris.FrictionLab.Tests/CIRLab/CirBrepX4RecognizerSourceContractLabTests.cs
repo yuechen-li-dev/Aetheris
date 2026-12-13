@@ -1,31 +1,18 @@
 using Aetheris.FrictionLab;
 using Aetheris.Continuum.Backends.Sdf;
 using Aetheris.Kernel.Core.Math;
-using Aetheris.Kernel.Firmament;
 using Aetheris.Kernel.Firmament.Execution;
-using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.Firmament.Diagnostics;
-using Aetheris.Kernel.Firmament.Lowering;
 
 namespace Aetheris.FrictionLab.Tests.CIRLab;
 
 public sealed class CirBrepX4RecognizerSourceContractLabTests
 {
-    [Fact]
-    public void Experiment1_SourceInventory_CollectsAllCandidateSourcesForBooleanBoxCylinderHole()
-    {
-        var compile = CompileFixture();
-        var lowered = CirBrepX4RecognizerSourceContractLab.LowerViaReflection(compile.PrimitiveLoweringPlan!);
+    private static SdfNode Hole() => new SdfSubtractNode(new SdfBoxNode(40, 30, 12), new SdfCylinderNode(4, 20));
 
-        var inventory = CirBrepX4RecognizerSourceContractLab.BuildInventory(compile, lowered.Root);
-
-        Assert.True(inventory.HasRootNode, "Lowered SdfNode root must be available for direct geometric recognition.");
-        Assert.True(inventory.HasLoweringPlan, "Lowering plan should be available in Firmament compilation artifact.");
-        Assert.True(inventory.HasExecutionResult, "Execution result should be available after successful compile.");
-        Assert.True(inventory.HasNativeGeometryState, "NativeGeometryState should be available from execution result.");
-        Assert.True(inventory.HasReplayLog, "Replay log should be available as provenance source.");
-        Assert.True(inventory.HasCirMirrorSummary, "CIR mirror summary should be available as envelope diagnostic.");
-    }
+    private static NativeGeometryReplayLog Replay() => new([
+        new NativeGeometryReplayOperation(2, "hole", "boolean:subtract", "base", "cylinder", "tool", null, default, "ref")
+    ]);
 
     [Fact]
     public void Experiment2_NodeOnlyEnvelope_RecognizesDirectAndTransformWrappedSubtract_ButLacksProvenance()
@@ -44,11 +31,7 @@ public sealed class CirBrepX4RecognizerSourceContractLabTests
     [Fact]
     public void Experiment3_NodePlusReplay_PreservesRecognition_AndAddsProvenanceDiagnostics()
     {
-        var compile = CompileFixture();
-        var lowered = CirBrepX4RecognizerSourceContractLab.LowerViaReflection(compile.PrimitiveLoweringPlan!);
-        var replay = compile.PrimitiveExecutionResult!.NativeGeometryState.ReplayLog;
-
-        var result = CirBrepX4RecognizerSourceContractLab.Recognize(CirBoxCylinderRecognizerInput.FromNode(lowered.Root, replay));
+        var result = CirBrepX4RecognizerSourceContractLab.Recognize(CirBoxCylinderRecognizerInput.FromNode(Hole(), Replay()));
 
         Assert.True(result.Recognition.Success, $"Node+replay should preserve geometric recognition; got {result.Recognition.Reason}: {result.Recognition.Diagnostic}");
         Assert.Contains(result.Diagnostics, d => d.Contains("Replay matched subtract op", StringComparison.Ordinal));
@@ -58,37 +41,24 @@ public sealed class CirBrepX4RecognizerSourceContractLabTests
     [Fact]
     public void Experiment4_NativeStateAlone_IsInsufficientWithoutExplicitRoot()
     {
-        var compile = CompileFixture();
-        var nativeState = compile.PrimitiveExecutionResult!.NativeGeometryState;
+        var nativeState = new NativeGeometryState(NativeGeometryExecutionMode.CirOnly,
+            NativeGeometryMaterializationAuthority.PendingRematerialization, null, "hole", Replay(), [],
+            new NativeGeometryCirMirrorState(CirMirrorStatus.NotAttempted, null, []));
 
         var ex = Assert.Throws<InvalidOperationException>(() => CirBoxCylinderRecognizerInput.FromNativeState(nativeState));
         Assert.Contains("explicit SdfNode root is required", ex.Message, StringComparison.Ordinal);
 
-        var lowered = CirBrepX4RecognizerSourceContractLab.LowerViaReflection(compile.PrimitiveLoweringPlan!);
-        var input = CirBoxCylinderRecognizerInput.FromNativeState(nativeState, lowered.Root);
+        var input = CirBoxCylinderRecognizerInput.FromNativeState(nativeState, Hole());
+        Assert.Same(nativeState.ReplayLog, input.ReplayLog);
         var recognized = CirBrepX4RecognizerSourceContractLab.Recognize(input);
         Assert.True(recognized.Recognition.Success, "NativeState wrapper with explicit root should recognize because geometry still comes from node.");
-    }
-
-    [Fact]
-    public void Experiment5_LoweringPlanAndExecutionResult_AreUsefulEnvelopesButNotPrimaryGeometrySource()
-    {
-        var compile = CompileFixture();
-        var plan = compile.PrimitiveLoweringPlan!;
-        var execution = compile.PrimitiveExecutionResult!;
-
-        Assert.Contains(plan.Booleans, b => b.Kind == FirmamentLoweredBooleanKind.Subtract && b.Tool.OpName == "cylinder");
-        Assert.NotNull(execution.NativeGeometryState.ReplayLog);
-        Assert.True(string.IsNullOrWhiteSpace(execution.NativeGeometryState.CirIntentRootReference) || execution.NativeGeometryState.CirIntentRootReference == "hole");
     }
 
     [Fact]
     public void Experiment6_MismatchPolicy_NodeGeometryIsAuthoritative_ReplayIsDiagnosticOnly()
     {
         var geometry = new SdfSubtractNode(new SdfBoxNode(10, 10, 10), new SdfSphereNode(2));
-        var replay = new NativeGeometryReplayLog([
-            new NativeGeometryReplayOperation(2, "hole", "boolean:subtract", "base", "cylinder", "tool", null, default, "ref")
-        ]);
+        var replay = Replay();
 
         var result = CirBrepX4RecognizerSourceContractLab.Recognize(CirBoxCylinderRecognizerInput.FromNode(geometry, replay));
 
@@ -107,28 +77,5 @@ public sealed class CirBrepX4RecognizerSourceContractLabTests
         var nodeReplayInput = CirBoxCylinderRecognizerInput.FromNode(nodeInput.Root, replay, "fixture");
         Assert.Same(replay, nodeReplayInput.ReplayLog);
         Assert.Equal("fixture", nodeReplayInput.SourceLabel);
-    }
-
-    private static FirmamentCompilationArtifact CompileFixture()
-    {
-        var root = ResolveRepoRoot();
-        var absolute = Path.Combine(root, "fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
-        var source = File.ReadAllText(absolute);
-        var compiler = new FirmamentCompiler();
-        var result = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source, absolute)));
-        Assert.True(result.Compilation.IsSuccess, string.Join(" | ", result.Compilation.Diagnostics.Select(d => d.Message)));
-        return result.Compilation.Value;
-    }
-
-    private static string ResolveRepoRoot()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AGENTS.md")))
-        {
-            dir = dir.Parent;
-        }
-
-        Assert.NotNull(dir);
-        return dir!.FullName;
     }
 }

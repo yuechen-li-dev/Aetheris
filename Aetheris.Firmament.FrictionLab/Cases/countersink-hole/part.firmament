@@ -1,46 +1,22 @@
-firmament:
-  version: 1
-
-model:
-  name: fl_m1_countersink_hole
+Model TaperedSeat {
   units: mm
-
-ops[3]:
-  -
-    op: box
-    id: plate
-    size[3]:
-      70
-      40
-      16
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        -2
-
-  -
-    op: subtract
-    id: countersink_entry
-    from: plate
-    with:
-      op: cone
-      bottom_radius: 1.75
-      top_radius: 3.5
-      height: 4
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        6
-
-  -
-    op: subtract
-    id: countersink_through
-    from: countersink_entry
-    with:
-      op: cylinder
-      radius: 1.75
-      height: 26
+  Box plate { size: [70mm, 40mm, 16mm] }
+  Modify plate {
+    Hole<Countersink> mount {
+      on: +Z
+      center: Point2(0mm, 0mm)
+      diameter: 4mm
+      countersinkDiameter: 8mm
+      // Included angle for a 2 mm change in radius over 6 mm depth.
+      countersinkAngle: 36.86989764584402deg
+      end: ThroughAll
+    }
+  }
+  Assert.Near Hole mount {
+    entry: [0mm, 0mm, 16mm]
+    exit: [0mm, 0mm, 0mm]
+    diameter: 4mm
+    countersinkDiameter: 8mm
+    tolerance: 0.001mm
+  }
+}

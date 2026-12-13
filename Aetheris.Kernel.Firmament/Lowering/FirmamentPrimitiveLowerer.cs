@@ -272,11 +272,12 @@ internal static class FirmamentPrimitiveLowerer
             Placement: null);
     }
 
-    private static FirmamentLoweredToolOp ParseTool(string rawWith)
+    internal static FirmamentLoweredToolOp ParseTool(string rawWith)
     {
         var trimmed = rawWith.Trim();
 
-        if (trimmed.StartsWith("{", StringComparison.Ordinal) && trimmed.EndsWith("}", StringComparison.Ordinal))
+        if (trimmed.StartsWith("{", StringComparison.Ordinal) && trimmed.EndsWith("}", StringComparison.Ordinal)
+            && !trimmed[1..].TrimStart().StartsWith('"'))
         {
             var body = trimmed[1..^1].Trim();
             var pairs = SplitTopLevelCommaSeparated(body);

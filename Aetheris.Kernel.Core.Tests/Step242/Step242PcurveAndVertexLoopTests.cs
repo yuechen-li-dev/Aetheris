@@ -250,7 +250,7 @@ public sealed class Step242PcurveAndVertexLoopTests
             source.TryGetVertexPoint(vertex.Id, out var point);
             return point;
         });
-        return new BrepBody(source.Topology, source.Geometry, bindings, points, source.SafeBooleanComposition, source.ShellRepresentation, source.FaceOrientationReport);
+        return new BrepBody(source.Topology, source.Geometry, bindings, points, source.ShellRepresentation, source.FaceOrientationReport);
     }
 
     private static SurfaceParameterPoint Project(CylinderSurface cylinder, Point3D point)

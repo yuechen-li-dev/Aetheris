@@ -1,39 +1,24 @@
-firmament:
-  version: 1
-
-model:
-  name: friction_simple_bracket
+Model PlainAngle {
   units: mm
-
-ops[2]:
-  -
-    op: box
-    id: base
-    size[3]:
-      60
-      20
-      10
-    place:
-      on: origin
-      offset[3]:
-        30
-        10
-        0
-
-  -
-    op: add
-    id: bracket
-    to: base
-    with:
-      op: box
-      id: upright
-      size[3]:
-        10
-        20
-        60
-    place:
-      on: origin
-      offset[3]:
-        5
-        10
-        0
+  Static reach: Length = 60mm
+  Static rise: Length = 60mm
+  Static wall: Length = 10mm
+  Static width: Length = 20mm
+  Concept Struct layout on XZ {
+    Rect2 foot { center: [reach / 2, wall / 2]; size: [reach, wall] }
+    Rect2 leg { center: [wall / 2, rise / 2]; size: [wall, rise] }
+    Point2 heel { position: [wall, wall] }
+  }
+  Profile section using layout {
+    Loop Outer {
+      foot.Bottom as Sole
+        |> foot.Right as Toe
+        |> foot.Top from foot.TopRight to heel as Seat
+        |> leg.Right from heel to leg.TopRight as Upright
+        |> leg.Top as Crown
+        |> leg.Left to foot.BottomLeft as Back
+        |> Close
+    }
+  }
+  Extrude angle { profile: section; from: -width; to: 0mm }
+}

@@ -1,0 +1,12 @@
+Model UndersidePocket {
+  units: mm
+  Profile footprint = Rect2 { center: [0mm, 0mm]; size: [6mm, 2mm] }
+  Profile insert = Rect2 { center: [2mm, 0mm]; size: [1mm, 1mm] }
+  Profile recess = Rect2 { center: [0mm, 0mm]; size: [1mm, 1mm] }
+  Compose stock {
+    Base plate { profile: footprint; from: 0mm; to: 2mm }
+    Add infill { profile: insert; from: 0mm; to: 1mm }
+    Remove pocket { profile: recess; from: 0mm; to: 0.5mm }
+  }
+  Assert.Near Volume stock { expected: 23.5mm^3; tolerance: 0.05mm^3 }
+}

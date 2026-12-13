@@ -18,8 +18,7 @@ public sealed class CounterboreRecoveryExecutorTests
 
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, result.Status);
         Assert.NotNull(result.Body);
-        Assert.Contains(result.Diagnostics, d => d.Contains("First subtract succeeded", StringComparison.Ordinal));
-        Assert.Contains(result.Diagnostics, d => d.Contains("Second subtract succeeded", StringComparison.Ordinal));
+        Assert.Contains("profile-stack composition build succeeded.", result.Diagnostics);
     }
 
     [Fact]
@@ -38,7 +37,7 @@ public sealed class CounterboreRecoveryExecutorTests
             [new(HoleProfileSegmentKind.Cylindrical, 2,2,0,4)], [], [], FrepMaterializerCapability.ExactBRep, []);
         var result = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.UnsupportedPlan, result.Status);
-        Assert.Contains(result.Diagnostics, d => d.Contains("shape mismatch", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, d => d.Contains("segment count"));
     }
 
     [Fact]

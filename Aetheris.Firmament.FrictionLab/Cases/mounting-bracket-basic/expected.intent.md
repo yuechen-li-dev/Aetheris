@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a base plate and an upright plate in an L arrangement.
-- Add one through-hole in the base and one through-hole in the upright leg.
+The foot and upright each have a 7 mm hole normal to the mounting face and centered across the width.

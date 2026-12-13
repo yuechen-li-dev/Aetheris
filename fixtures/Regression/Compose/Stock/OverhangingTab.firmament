@@ -1,0 +1,12 @@
+Model OverhangingTab {
+  units: mm
+  Profile footprint = Rect2 { center: [0mm, 0mm]; size: [6mm, 2mm] }
+  Profile tab = Rect2 { center: [3mm, 0mm]; size: [1mm, 1mm] }
+  Profile lug = Rect2 { center: [0mm, 0mm]; size: [3mm, 2mm] }
+  Compose stock {
+    Base plate { profile: footprint; from: 0mm; to: 2mm }
+    Add ear { profile: tab; from: 0mm; to: 1mm }
+    Add boss { profile: lug; from: -1mm; to: 1mm }
+  }
+  Assert.Near Volume stock { expected: 30.5mm^3; tolerance: 0.05mm^3 }
+}

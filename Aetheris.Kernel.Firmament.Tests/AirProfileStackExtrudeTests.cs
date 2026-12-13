@@ -44,28 +44,27 @@ public sealed class AirProfileStackExtrudeTests
     }
 
     [Fact]
-    public void BlindHole_AirV2B_FinalRouteStatus()
+    public void BlindHole_HasContiguousSections()
     {
         var plan = (HoleRecoveryPlan)new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(new SdfSubtractNode(new SdfBoxNode(20,20,10), new SdfTransformNode(new SdfCylinderNode(2,4), Transform3D.CreateTranslation(new Vector3D(0,0,3)))))).Plan!;
-        Assert.False(AirProfileStackExtrudeAdapter.TryFromHoleRecoveryPlan(plan, out _, out var d));
-        Assert.Contains(d, x => x.Contains("air-profile-stack-v2b-blind-solid-interval-recognized", StringComparison.Ordinal));
-        Assert.Contains(d, x => x.Contains("air-profile-stack-v2b-blind-emitter-deferred", StringComparison.Ordinal));
+        Assert.True(AirProfileStackExtrudeAdapter.TryFromHoleRecoveryPlan(plan, out var air, out _));
+        Assert.Collection(air!.Layers, l => Assert.Null(l.Region.InnerCircle),
+            l => Assert.Equal(2, l.Region.InnerCircle!.Radius));
         var exec = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, exec.Status);
-        Assert.Contains(exec.Diagnostics, x => x.Contains("air-profile-stack-v2b-fallback-legacy-blind", StringComparison.Ordinal));
-        Assert.Contains(exec.Diagnostics, x => x.Contains("Blind subtract succeeded", StringComparison.Ordinal));
+        Assert.Contains("profile-stack composition build succeeded.", exec.Diagnostics);
     }
 
     [Fact]
-    public void Counterbore_AirV2B_FinalRouteStatus()
+    public void Counterbore_HasContiguousSections()
     {
         var root = new SdfSubtractNode(new SdfSubtractNode(new SdfBoxNode(20,20,10), new SdfCylinderNode(2,20)), new SdfTransformNode(new SdfCylinderNode(4,4), Transform3D.CreateTranslation(new Vector3D(0,0,3))));
         var plan = (HoleRecoveryPlan)new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(root)).Plan!;
-        Assert.True(AirProfileStackExtrudeAdapter.TryFromHoleRecoveryPlan(plan, out _, out var d));
-        Assert.Contains(d, x => x.Contains("air-profile-stack-v2b-counterbore-contiguous-accepted", StringComparison.Ordinal));
+        Assert.True(AirProfileStackExtrudeAdapter.TryFromHoleRecoveryPlan(plan, out var air, out _));
+        Assert.Equal(new[] { 2d, 4d }, air!.Layers.Select(l => l.Region.InnerCircle!.Radius));
         var exec = HoleRecoveryExecutor.Execute(plan);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, exec.Status);
-        Assert.Contains(exec.Diagnostics, x => x.Contains("Second subtract succeeded", StringComparison.Ordinal));
+        Assert.Contains("profile-stack composition build succeeded.", exec.Diagnostics);
     }
 
     [Fact]
@@ -73,8 +72,10 @@ public sealed class AirProfileStackExtrudeTests
     {
         var root = new SdfSubtractNode(new SdfSubtractNode(new SdfBoxNode(20,20,10), new SdfCylinderNode(2,20)), new SdfTransformNode(new SdfConeNode(2, 4, 4), Transform3D.CreateTranslation(new Vector3D(0, 0, 3))));
         var plan = (HoleRecoveryPlan)new HoleRecoveryPolicy().Evaluate(new FrepMaterializerContext(root)).Plan!;
-        Assert.False(AirProfileStackExtrudeAdapter.TryFromHoleRecoveryPlan(plan, out _, out var d));
-        Assert.Contains(d, x => x.Contains("air-profile-stack-v1-conical-deferred", StringComparison.Ordinal));
+        Assert.True(AirProfileStackExtrudeAdapter.TryFromHoleRecoveryPlan(plan, out var air, out _));
+        Assert.True(AirProfileStackExtrudeAdapter.TryToProfileStackSpec(air!, out var spec, out _));
+        Assert.Equal(2d, spec!.Layers[^1].InnerCircleRadius);
+        Assert.Equal(4d, spec.Layers[^1].TopInnerCircleRadius);
         Assert.Equal(HoleRecoveryExecutionStatus.Succeeded, HoleRecoveryExecutor.Execute(plan).Status);
     }
 

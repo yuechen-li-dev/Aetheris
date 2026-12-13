@@ -1,14 +1,12 @@
-firmament:
-  version: 1
-
-model:
-  name: fl2_loft_transition_test
+Model DuctTransition {
   units: mm
-
-ops[1]:
-  -
-    op: loft
-    id: transition
-    profiles[2]:
-      rectangle_profile
-      circle_profile
+  Profile inlet = Rect2 { center: [0mm, 0mm]; size: [40mm, 32mm] }
+  Circle2 rim { center: [0mm, 0mm]; radius: 15mm }
+  Profile outlet { Loop Outer { rim |> TraceLoop } }
+  Loft<Convex> body {
+    rearProfile: inlet
+    frontProfile: outlet
+    from: 0mm
+    to: 30mm
+  }
+}

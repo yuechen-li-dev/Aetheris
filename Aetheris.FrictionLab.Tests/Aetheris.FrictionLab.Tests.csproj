@@ -8,6 +8,11 @@
 
   <ItemGroup Condition="'$(AETHERIS_RUN_LEGACY_TESTS)' != '1'">
     <Compile Remove="**/*.cs" />
+    <!-- Current recognition and section compiler tests run in the normal lane. -->
+    <Compile Include="CIRLab/CirBrepX4RecognizerSourceContractLabTests.cs" />
+    <Compile Include="CIRLab/ProfileStackExtrudeLabTests.cs" />
+    <Compile Include="CIRLab/AirProfileStackIntervalLabTests.cs" />
+    <Compile Include="CIRLab/AirProfileStackExtrudeLabTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

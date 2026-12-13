@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
@@ -22,7 +21,6 @@ public sealed class BrepBody
         BrepGeometryStore geometry,
         BrepBindingModel bindings,
         IReadOnlyDictionary<VertexId, Point3D>? vertexPoints,
-        SafeBooleanComposition? safeBooleanComposition = null,
         BrepBodyShellRepresentation? shellRepresentation = null,
         FaceOrientationReport? faceOrientationReport = null)
     {
@@ -30,7 +28,6 @@ public sealed class BrepBody
         Geometry = geometry;
         Bindings = bindings;
         _vertexPoints = vertexPoints ?? new Dictionary<VertexId, Point3D>();
-        SafeBooleanComposition = safeBooleanComposition;
         ShellRepresentation = shellRepresentation ?? TryCreateLegacySingleShellRepresentation(topology);
         FaceOrientationReport = faceOrientationReport;
     }
@@ -40,8 +37,6 @@ public sealed class BrepBody
     public BrepGeometryStore Geometry { get; }
 
     public BrepBindingModel Bindings { get; }
-
-    public SafeBooleanComposition? SafeBooleanComposition { get; }
 
     public BrepBodyShellRepresentation? ShellRepresentation { get; }
 
@@ -65,7 +60,7 @@ public sealed class BrepBody
     /// are immutable and shared. Enumeration order is preserved, so downstream output is identical.
     /// </summary>
     public BrepBody Clone() => new(Topology.Clone(), Geometry.Clone(), Bindings.Clone(),
-        new Dictionary<VertexId, Point3D>(_vertexPoints), SafeBooleanComposition, ShellRepresentation, FaceOrientationReport)
+        new Dictionary<VertexId, Point3D>(_vertexPoints), ShellRepresentation, FaceOrientationReport)
     {
         PcurveRecoveryReport = PcurveRecoveryReport,
         ImportQualification = ImportQualification,
@@ -85,7 +80,6 @@ public sealed class BrepBody
 
         return Geometry.TryGetCurve(binding.CurveGeometryId, out curve);
     }
-
 
     private static BrepBodyShellRepresentation? TryCreateLegacySingleShellRepresentation(TopologyModel topology)
     {

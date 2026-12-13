@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Numerics;
@@ -134,10 +133,9 @@ ops[2]:
         var basePrimitive = Assert.Single(plan.Primitives);
         var addBoolean = Assert.Single(plan.Booleans);
 
-        var compilation = Compile(source);
-        Assert.True(compilation.Compilation.IsSuccess);
-
-        var publishedBase = compilation.Compilation.Value.PrimitiveExecutionResult!.ExecutedPrimitives.Single(p => p.FeatureId == "base").Body;
+        var stock = FirmamentPrimitiveExecutor.Execute(plan with { Booleans = [] });
+        Assert.True(stock.IsSuccess);
+        var publishedBase = Assert.Single(stock.Value.ExecutedPrimitives).Body;
         var publishedBaseBounds = GetBounds(publishedBase);
         Assert.Equal(new Point3D(0d, 0d, 0d), publishedBaseBounds.Min);
         Assert.Equal(new Point3D(60d, 20d, 10d), publishedBaseBounds.Max);
@@ -160,10 +158,10 @@ ops[2]:
         Assert.Equal(new Point3D(0d, 0d, 0d), publishedToolBounds.Min);
         Assert.Equal(new Point3D(10d, 20d, 60d), publishedToolBounds.Max);
 
-        var publishedBoolean = compilation.Compilation.Value.PrimitiveExecutionResult.ExecutedBooleans.Single(b => b.FeatureId == "bracket").Body;
-        var publishedBooleanBounds = GetBounds(publishedBoolean);
-        Assert.Equal(new Point3D(0d, 0d, 0d), publishedBooleanBounds.Min);
-        Assert.Equal(new Point3D(60d, 20d, 60d), publishedBooleanBounds.Max);
+        var root = FirmamentCirLowerer.Lower(plan);
+        Assert.True(root.IsSuccess);
+        Assert.Equal(new Point3D(0d, 0d, 0d), root.Value.Root.Bounds.Min);
+        Assert.Equal(new Point3D(60d, 20d, 60d), root.Value.Root.Bounds.Max);
     }
 
     [Fact]
@@ -269,24 +267,15 @@ ops[4]:
 
     private static (Point3D Min, Point3D Max) GetBounds(BrepBody body)
     {
-        if (body.SafeBooleanComposition is { } composition)
-        {
-            var extents = composition.OuterBox;
-            return (
-                new Point3D(extents.MinX, extents.MinY, extents.MinZ),
-                new Point3D(extents.MaxX, extents.MaxY, extents.MaxZ));
-        }
-
-        if (BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(body, ToleranceContext.Default, out var box, out _))
+        if (AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(body, ToleranceContext.Default, out var box, out _))
         {
             return (
                 new Point3D(box.MinX, box.MinY, box.MinZ),
                 new Point3D(box.MaxX, box.MaxY, box.MaxZ));
         }
 
-        if (BrepBooleanAnalyticSurfaceRecognition.TryRecognizeSphere(body, ToleranceContext.Default, out var sphereSurface, out _))
+        if (body.Topology.Faces.Count() == 1 && body.GetFaceSurface(body.Topology.Faces.Single().Id).Sphere is { } sphere)
         {
-            var sphere = sphereSurface.Sphere!.Value;
             return (
                 new Point3D(sphere.Center.X - sphere.Radius, sphere.Center.Y - sphere.Radius, sphere.Center.Z - sphere.Radius),
                 new Point3D(sphere.Center.X + sphere.Radius, sphere.Center.Y + sphere.Radius, sphere.Center.Z + sphere.Radius));

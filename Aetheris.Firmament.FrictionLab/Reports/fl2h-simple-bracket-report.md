@@ -14,7 +14,7 @@ Single-case normalization only: `simple-bracket`.
 ## Pipeline result
 
 - FrictionLab run (`--cases=simple-bracket`) completed with `buildStatus = success` and `artifactPresent = true`.
-- Exported STEP: `Aetheris.Firmament.FrictionLab/Reports/Artifacts/simple-bracket.step`.
+- This historical export was retired with the V1 case. See the [V2 bracket](../Cases/simple-bracket/PROBE1-design-note.md) for the current geometry.
 
 ## Direct STEP inspection
 

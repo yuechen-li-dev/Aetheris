@@ -453,7 +453,7 @@ internal static class BlendNetworkRemoval
             }
             else bindings.AddPcurveBinding(b);
         }
-        return new(new BrepBody(model, geometry, bindings, points, null, body.ShellRepresentation), null, newEdges.Count, clusters.Count);
+        return new(new BrepBody(model, geometry, bindings, points, body.ShellRepresentation), null, newEdges.Count, clusters.Count);
     }
 
     private sealed record NewEdgeData(EdgeId Id, VertexId Start, VertexId End, CurveGeometryId Curve, CurveGeometry Geometry, ParameterInterval Trim)

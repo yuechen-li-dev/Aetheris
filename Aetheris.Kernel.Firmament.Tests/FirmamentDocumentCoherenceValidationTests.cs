@@ -15,41 +15,16 @@ public sealed class FirmamentDocumentCoherenceValidationTests
     [Fact]
     public void Compiler_Rejects_DuplicateFeatureId_Deterministically()
     {
-        var fixturePath = "fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-duplicate-id-across-primitive-boolean.firmament";
-        var first = CompileFixture(fixturePath);
-        var second = CompileFixture(fixturePath);
-
-        Assert.False(first.Compilation.IsSuccess);
-        Assert.False(second.Compilation.IsSuccess);
-
-        var firstDiagnostic = Assert.Single(first.Compilation.Diagnostics);
-        var secondDiagnostic = Assert.Single(second.Compilation.Diagnostics);
-
-        Assert.Equal($"[{FirmamentDiagnosticCodes.ReferenceDuplicateFeatureId.Value}] Feature-producing op 'add' at index 1 reuses duplicate feature id 'base'.", firstDiagnostic.Message);
-        Assert.Equal(firstDiagnostic.Message, secondDiagnostic.Message);
-        Assert.Equal(firstDiagnostic.Code, secondDiagnostic.Code);
-        Assert.Equal(firstDiagnostic.Source, secondDiagnostic.Source);
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/valid/m2a-valid-two-primitives-distinct-ids.firmament")
+            .ReplaceRequired("id: cap", "id: base");
+        var first = FirmamentCorpusHarness.Compile(source).Compilation;
+        var second = FirmamentCorpusHarness.Compile(source).Compilation;
+        Assert.False(first.IsSuccess);
+        Assert.False(second.IsSuccess);
+        var diagnostic = Assert.Single(first.Diagnostics);
+        Assert.Equal($"[{FirmamentDiagnosticCodes.ReferenceDuplicateFeatureId.Value}] Feature-producing op 'sphere' at index 1 reuses duplicate feature id 'base'.", diagnostic.Message);
+        Assert.Equal(diagnostic.Message, Assert.Single(second.Diagnostics).Message);
     }
-
-    [Fact]
-    public void Compiler_Accepts_BooleanReferencesToPriorFeatures()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m2a-valid-chained-features.firmament");
-        Assert.True(result.Compilation.IsSuccess);
-    }
-
-    [Fact]
-    public void Compiler_Rejects_PatternCircular_With_Unknown_Axis_Root()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/p2_invalid_pattern_unknown_axis.firmament");
-
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Equal(
-            $"[{FirmamentDiagnosticCodes.ValidationTargetUnknownSelectorRootFeatureId.Value}] Pattern op 'pattern_circular' at index 2 references unknown selector root feature id 'missing' via field 'axis'.",
-            diagnostic.Message);
-    }
-
 
     [Fact]
     public void Compiler_Rejects_PatternLinear_With_Primitive_Source_Feature()
@@ -60,46 +35,6 @@ public sealed class FirmamentDocumentCoherenceValidationTests
         var diagnostic = Assert.Single(result.Compilation.Diagnostics);
         Assert.Equal(
             $"[{FirmamentDiagnosticCodes.PatternInvalidFieldValue.Value}] Pattern op 'pattern_linear' at index 1 uses unsupported source feature id 'hole_marker_1'; only 'subtract' boolean features are currently patternable.",
-            diagnostic.Message);
-    }
-
-    [Fact]
-    public void Compiler_Rejects_PatternMirror_With_Unsupported_Plane()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/p3_invalid_pattern_mirror_plane.firmament");
-
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Equal(
-            $"[{FirmamentDiagnosticCodes.PatternInvalidFieldValue.Value}] Pattern op 'pattern_mirror' at index 2 has invalid field 'plane' value; supported planes are 'xy', 'xz', and 'yz'.",
-            diagnostic.Message);
-    }
-
-    [Fact]
-    public void Compiler_Rejects_PatternMirror_With_NonOrigin_Source_Placement()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/p3_invalid_pattern_mirror_source_placement.firmament");
-
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Equal(
-            $"[{FirmamentDiagnosticCodes.PatternInvalidFieldValue.Value}] Pattern op 'pattern_mirror' at index 2 uses unsupported source feature id 'hole_cut'; only origin-anchored source placements are mirrorable in M2.",
-            diagnostic.Message);
-    }
-
-    [Theory]
-    [InlineData("fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-add-to-missing-id.firmament", "add", "to", "missing")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-subtract-from-missing-id.firmament", "subtract", "from", "missing")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-intersect-left-missing-id.firmament", "intersect", "left", "missing")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Corpus/invalid/m2a-invalid-forward-reference.firmament", "add", "to", "later")]
-    public void Compiler_Rejects_BooleanReference_ToUnknownOrForwardFeatureId(string fixturePath, string opName, string fieldName, string refId)
-    {
-        var result = CompileFixture(fixturePath);
-
-        Assert.False(result.Compilation.IsSuccess);
-        var diagnostic = Assert.Single(result.Compilation.Diagnostics);
-        Assert.Equal(
-            $"[{FirmamentDiagnosticCodes.ReferenceUnknownFeatureId.Value}] Boolean op '{opName}' at index 0 references unknown feature id '{refId}' via field '{fieldName}'.",
             diagnostic.Message);
     }
 

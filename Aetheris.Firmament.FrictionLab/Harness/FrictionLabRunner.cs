@@ -64,7 +64,7 @@ internal sealed class FrictionLabRunner
         }
 
         var sourceText = NormalizeLf(File.ReadAllText(sourcePath, Encoding.UTF8));
-        var exportResult = FirmamentStepExporter.Export(new FirmamentCompileRequest(new FirmamentSourceDocument(sourceText)));
+        var exportResult = FirmamentBuildAndExport.CompileSource(sourceText);
 
         var artifactPath = Path.Combine(paths.ArtifactsDirectory, caseId + ".step");
         if (File.Exists(artifactPath))
@@ -203,8 +203,8 @@ internal sealed record FrictionLabPaths(string RepoRoot, string ProjectRoot, str
             repoRoot,
             projectRoot,
             Path.Combine(projectRoot, "Cases"),
-            Path.Combine(projectRoot, "Reports"),
-            Path.Combine(projectRoot, "Reports", "Artifacts"));
+            Path.Combine(repoRoot, "artifacts", "local", "frictionlab"),
+            Path.Combine(repoRoot, "artifacts", "local", "frictionlab", "Artifacts"));
     }
 
     private static string FindRepoRoot()

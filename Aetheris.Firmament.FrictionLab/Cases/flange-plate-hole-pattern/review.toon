@@ -1,8 +1,6 @@
 case_id: flange-plate-hole-pattern
 possible: true
 awkwardness: low
-pain_points[1]:
-  - "Hole arrays require repeated manual feature chaining."
-proposed_features[1]:
-  - "Pattern helper for repeated boolean tools with spacing controls."
-reviewer_verdict: "Expressible and useful as a repeatable starter case."
+pain_points[0]:
+proposed_features[0]:
+reviewer_verdict: "Two 8 mm through holes sit 20 mm either side of the center."

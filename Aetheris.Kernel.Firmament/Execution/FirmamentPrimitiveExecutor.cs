@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Globalization;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Blends;
@@ -22,6 +21,8 @@ namespace Aetheris.Kernel.Firmament.Execution;
 
 internal static class FirmamentPrimitiveExecutor
 {
+    private enum StockKind { Other, BoxRoot }
+
     public static KernelResult<FirmamentPrimitiveExecutionResult> Execute(FirmamentPrimitiveLoweringPlan loweringPlan)
         => Execute(loweringPlan, FirmamentAirChamferExperimentalOptions.Disabled);
 
@@ -36,10 +37,15 @@ internal static class FirmamentPrimitiveExecutor
         var executedBooleans = new List<FirmamentExecutedBoolean>(loweringPlan.Booleans.Count);
         var publishedBodiesByFeatureId = new Dictionary<string, BrepBody>(StringComparer.Ordinal);
         var booleanExecutionBodiesByFeatureId = new Dictionary<string, BrepBody>(StringComparer.Ordinal);
-        var featureGraphStates = new Dictionary<string, FirmamentSafeSubtractFeatureGraphState>(StringComparer.Ordinal);
+        var stockKinds = new Dictionary<string, StockKind>(StringComparer.Ordinal);
         var resolvedPlacementByOpIndex = new Dictionary<int, NativeGeometryResolvedPlacement>();
 
-        var tolerance = ToleranceContext.Default;
+        // Internal callers can supply a lowered plan without going through the V1 reader.
+        var retired = loweringPlan.Booleans.FirstOrDefault(op => op.Kind is FirmamentLoweredBooleanKind.Add
+            or FirmamentLoweredBooleanKind.Subtract or FirmamentLoweredBooleanKind.Intersect);
+        if (retired is not null)
+            return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
+                [Compatibility.V1.FirmamentBooleanMigration.Retired(retired.Kind.ToString().ToLowerInvariant())]);
 
         foreach (var primitive in loweringPlan.Primitives.OrderBy(p => p.OpIndex))
         {
@@ -53,11 +59,10 @@ internal static class FirmamentPrimitiveExecutor
             resolvedPlacementByOpIndex[primitive.OpIndex] = BuildResolvedPlacement(primitive.Placement, bodyResult.Value.PlacementTranslation);
             publishedBodiesByFeatureId[primitive.FeatureId] = bodyResult.Value.Published;
             booleanExecutionBodiesByFeatureId[primitive.FeatureId] = bodyResult.Value.LegacyForBoolean;
-            featureGraphStates[primitive.FeatureId] = primitive.Kind switch
+            stockKinds[primitive.FeatureId] = primitive.Kind switch
             {
-                FirmamentLoweredPrimitiveKind.Box when primitive.StockChamfer is null && primitive.Parameters is FirmamentLoweredBoxParameters { UniformFilletRadius: null } => FirmamentSafeSubtractFeatureGraphState.BoxRoot,
-                FirmamentLoweredPrimitiveKind.Cylinder => FirmamentSafeSubtractFeatureGraphState.CylinderRoot,
-                _ => FirmamentSafeSubtractFeatureGraphState.Other
+                FirmamentLoweredPrimitiveKind.Box when primitive.StockChamfer is null && primitive.Parameters is FirmamentLoweredBoxParameters { UniformFilletRadius: null } => StockKind.BoxRoot,
+                _ => StockKind.Other
             };
         }
 
@@ -70,7 +75,7 @@ internal static class FirmamentPrimitiveExecutor
 
             if (boolean.Kind == FirmamentLoweredBooleanKind.Draft)
             {
-                var draftResult = ExecuteBoundedDraftOnRecognizedOrthogonalRoot(boolean, baseBody, featureGraphStates);
+                var draftResult = ExecuteBoundedDraftOnRecognizedOrthogonalRoot(boolean, baseBody, stockKinds);
                 if (!draftResult.IsSuccess)
                 {
                     return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
@@ -84,14 +89,14 @@ internal static class FirmamentPrimitiveExecutor
                 executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, draftedBody));
                 publishedBodiesByFeatureId[boolean.FeatureId] = draftedBody;
                 booleanExecutionBodiesByFeatureId[boolean.FeatureId] = draftedBody;
-                featureGraphStates[boolean.FeatureId] = FirmamentSafeSubtractFeatureGraphState.Other;
+                stockKinds[boolean.FeatureId] = StockKind.Other;
                 resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, Vector3D.Zero);
                 continue;
             }
 
             if (boolean.Kind == FirmamentLoweredBooleanKind.Chamfer)
             {
-                var chamferResult = ExecuteBoundedChamferOnRecognizedOrthogonalRoot(boolean, baseBody, featureGraphStates);
+                var chamferResult = ExecuteBoundedChamferOnRecognizedOrthogonalRoot(boolean, baseBody, stockKinds);
                 if (!chamferResult.IsSuccess)
                 {
                     return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
@@ -104,7 +109,7 @@ internal static class FirmamentPrimitiveExecutor
                 var selectedChamfer = SelectAirChamferExperimentalRouteOrLegacy(
                     boolean,
                     baseBody,
-                    featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var chamferSourceState) ? chamferSourceState : FirmamentSafeSubtractFeatureGraphState.Other,
+                    stockKinds.TryGetValue(boolean.PrimaryReferenceFeatureId, out var chamferSourceState) ? chamferSourceState : StockKind.Other,
                     distance: TryReadFiniteChamferDistance(boolean, out var parsedDistance) ? parsedDistance : double.NaN,
                     legacyBody: chamferResult.Value,
                     airChamferExperimentalOptions);
@@ -112,202 +117,20 @@ internal static class FirmamentPrimitiveExecutor
                 executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, chamferedBody));
                 publishedBodiesByFeatureId[boolean.FeatureId] = chamferedBody;
                 booleanExecutionBodiesByFeatureId[boolean.FeatureId] = chamferedBody;
-                featureGraphStates[boolean.FeatureId] = FirmamentSafeSubtractFeatureGraphState.Other;
+                stockKinds[boolean.FeatureId] = StockKind.Other;
                 resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, Vector3D.Zero);
                 continue;
             }
 
+            // The V1 concave fillet required additive-root history. That history can
+            // no longer be produced, even when a caller supplies its own lowered plan.
             if (boolean.Kind == FirmamentLoweredBooleanKind.Fillet)
-            {
-                var filletResult = ExecuteBoundedManufacturingFilletOnRecognizedOrthogonalRoot(boolean, baseBody, featureGraphStates);
-                if (!filletResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
-                    [
-                        CreateBooleanExecutionFailureDiagnostic(boolean),
-                        .. WithBooleanContext(boolean, filletResult.Diagnostics)
-                    ]);
-                }
+                return KernelResult<FirmamentPrimitiveExecutionResult>.Failure([
+                    new KernelDiagnostic(KernelDiagnosticCode.NotImplemented, KernelDiagnosticSeverity.Error,
+                        "V1 concave fillets require a retired boolean root. Use an arc in the V2 stock profile or a supported EdgeFinish.",
+                        "Firmament.V1.Fillet")]);
 
-                var filletedBody = filletResult.Value;
-                executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, filletedBody));
-                publishedBodiesByFeatureId[boolean.FeatureId] = filletedBody;
-                booleanExecutionBodiesByFeatureId[boolean.FeatureId] = filletedBody;
-                featureGraphStates[boolean.FeatureId] = FirmamentSafeSubtractFeatureGraphState.Other;
-                resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, Vector3D.Zero);
-                continue;
-            }
-
-            if (IsPatternGeneratedFeature(boolean.FeatureId))
-            {
-                var patternToolResult = FirmamentBooleanToolBodyFactory.CreateBody(boolean.Tool);
-                if (!patternToolResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(patternToolResult.Diagnostics);
-                }
-
-                var patternPlacementResult = FirmamentPlacementResolver.ResolvePlacementTranslation(boolean, publishedBodiesByFeatureId);
-                if (!patternPlacementResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(patternPlacementResult.Diagnostics);
-                }
-
-                var placedToolBody = TranslateBody(patternToolResult.Value, patternPlacementResult.Value);
-                var patternGraphValidation = FirmamentSafeSubtractFeatureGraphValidator.ValidateNextBoolean(
-                    boolean,
-                    featureGraphStates,
-                    booleanExecutionBodiesByFeatureId,
-                    resolvedToolBody: placedToolBody);
-                if (!patternGraphValidation.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
-                    [
-                        CreateBooleanExecutionFailureDiagnostic(boolean),
-                        .. WithBooleanContext(boolean, patternGraphValidation.Diagnostics)
-                    ]);
-                }
-
-                var patternBooleanResult = ExecuteBoolean(boolean.Kind, baseBody, placedToolBody);
-                if (!patternBooleanResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
-                    [
-                        CreateBooleanExecutionFailureDiagnostic(boolean),
-                        .. WithBooleanContext(boolean, patternBooleanResult.Diagnostics)
-                    ]);
-                }
-
-                var patternBooleanBody = patternBooleanResult.Value;
-                executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, patternBooleanBody));
-                publishedBodiesByFeatureId[boolean.FeatureId] = patternBooleanBody;
-                booleanExecutionBodiesByFeatureId[boolean.FeatureId] = patternBooleanBody;
-                featureGraphStates[boolean.FeatureId] = DetermineBooleanFeatureGraphState(
-                    boolean,
-                    patternGraphValidation.Value.ResultState,
-                    patternBooleanBody,
-                    tolerance);
-                resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, patternPlacementResult.Value);
-                continue;
-            }
-
-            var toolResult = FirmamentBooleanToolBodyFactory.CreateBody(boolean.Tool);
-            if (!toolResult.IsSuccess)
-            {
-                return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(toolResult.Diagnostics);
-            }
-
-            var featureGraphValidation = FirmamentSafeSubtractFeatureGraphValidator.ValidateNextBoolean(
-                boolean,
-                featureGraphStates,
-                booleanExecutionBodiesByFeatureId,
-                resolvedToolBody: ResolveValidationToolBody(boolean, baseBody, toolResult.Value, publishedBodiesByFeatureId));
-            if (!featureGraphValidation.IsSuccess)
-            {
-                return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
-                [
-                    CreateBooleanExecutionFailureDiagnostic(boolean),
-                    .. WithBooleanContext(boolean, featureGraphValidation.Diagnostics)
-                ]);
-            }
-
-            var canUsePublishedFrameAdditiveExecution = boolean.Kind == FirmamentLoweredBooleanKind.Add
-                && boolean.Placement is not null;
-            var usedPublishedFrameAdditiveExecution = false;
-            var useSemanticToolPlacement = !canUsePublishedFrameAdditiveExecution
-                && ShouldUseSemanticToolPlacement(boolean, baseBody, toolResult.Value);
-            BrepBody? toolBodyUsedForBoolean = null;
-            Vector3D deferredPlacementTranslation = Vector3D.Zero;
-
-            KernelResult<BrepBody> booleanResult;
-            if (canUsePublishedFrameAdditiveExecution)
-            {
-                if (!publishedBodiesByFeatureId.TryGetValue(boolean.PrimaryReferenceFeatureId, out var publishedBaseBody))
-                {
-                    continue;
-                }
-
-                var placementResult = FirmamentPlacementResolver.ResolvePlacementTranslation(boolean, publishedBodiesByFeatureId);
-                if (!placementResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(placementResult.Diagnostics);
-                }
-
-                deferredPlacementTranslation = placementResult.Value;
-                var translatedToolBody = TranslateBody(ApplyDefaultToolLocalFrame(boolean.Tool, toolResult.Value), placementResult.Value);
-                toolBodyUsedForBoolean = translatedToolBody;
-                booleanResult = ExecuteBoolean(boolean.Kind, publishedBaseBody, translatedToolBody);
-
-                if (booleanResult.IsSuccess)
-                {
-                    usedPublishedFrameAdditiveExecution = true;
-                }
-                else
-                {
-                    toolBodyUsedForBoolean = toolResult.Value;
-                    booleanResult = ExecuteBoolean(boolean.Kind, baseBody, toolResult.Value);
-                }
-            }
-            else if (useSemanticToolPlacement)
-            {
-                var placementResult = FirmamentPlacementResolver.ResolvePlacementTranslation(boolean, publishedBodiesByFeatureId);
-                if (!placementResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(placementResult.Diagnostics);
-                }
-
-                deferredPlacementTranslation = placementResult.Value;
-                var translatedToolBody = PlaceSemanticToolBody(boolean, toolResult.Value, placementResult.Value);
-                toolBodyUsedForBoolean = translatedToolBody;
-                booleanResult = ExecuteBoolean(boolean.Kind, baseBody, translatedToolBody);
-            }
-            else
-            {
-                toolBodyUsedForBoolean = toolResult.Value;
-                booleanResult = ExecuteBoolean(boolean.Kind, baseBody, toolResult.Value);
-            }
-
-            if (!booleanResult.IsSuccess)
-            {
-                var fallbackReplayLog = BuildReplayLog(loweringPlan, resolvedPlacementByOpIndex);
-                var fallForward = TryBuildCirOnlyFallback(loweringPlan, fallbackReplayLog, boolean, booleanResult.Diagnostics);
-                if (fallForward.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Success(
-                        new FirmamentPrimitiveExecutionResult(executedPrimitives, executedBooleans, fallForward.Value));
-                }
-
-                var failureDiagnostics = new List<KernelDiagnostic>
-                {
-                    CreateBooleanExecutionFailureDiagnostic(boolean)
-                };
-                failureDiagnostics.AddRange(WithBooleanContext(boolean, booleanResult.Diagnostics));
-                failureDiagnostics.AddRange(fallForward.Diagnostics);
-                return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(failureDiagnostics);
-            }
-
-            var placedBooleanBody = booleanResult.Value;
-            if (!useSemanticToolPlacement && !usedPublishedFrameAdditiveExecution)
-            {
-                var placementResult = FirmamentPlacementResolver.ResolvePlacementTranslation(boolean, publishedBodiesByFeatureId);
-                if (!placementResult.IsSuccess)
-                {
-                    return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(placementResult.Diagnostics);
-                }
-
-                deferredPlacementTranslation = placementResult.Value;
-                placedBooleanBody = TranslateBody(placedBooleanBody, placementResult.Value);
-            }
-
-            var semanticSafeComposition = TryBuildSemanticSafeComposition(boolean, baseBody, toolBodyUsedForBoolean, deferredPlacementTranslation);
-            executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, placedBooleanBody, semanticSafeComposition));
-            publishedBodiesByFeatureId[boolean.FeatureId] = placedBooleanBody;
-            booleanExecutionBodiesByFeatureId[boolean.FeatureId] = placedBooleanBody;
-            featureGraphStates[boolean.FeatureId] = DetermineBooleanFeatureGraphState(
-                boolean,
-                featureGraphValidation.Value.ResultState,
-                placedBooleanBody,
-                tolerance);
-            resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, deferredPlacementTranslation);
+            return KernelResult<FirmamentPrimitiveExecutionResult>.Failure([CreateBooleanExecutionFailureDiagnostic(boolean)]);
         }
 
         var replayLog = BuildReplayLog(loweringPlan, resolvedPlacementByOpIndex);
@@ -371,65 +194,6 @@ internal static class FirmamentPrimitiveExecutor
         return new NativeGeometryCirMirrorState(CirMirrorStatus.Available, summary, []) { RuntimeRoot = lower.Value.Root };
     }
 
-    private static KernelResult<NativeGeometryState> TryBuildCirOnlyFallback(
-        FirmamentPrimitiveLoweringPlan loweringPlan,
-        NativeGeometryReplayLog replayLog,
-        FirmamentLoweredBoolean failedBoolean,
-        IReadOnlyList<KernelDiagnostic> brepDiagnostics)
-    {
-        if (ClassifyFallForwardEligibility(failedBoolean, brepDiagnostics) != NativeGeometryTransitionReasonCategory.MaterializationUnsupported)
-        {
-            return KernelResult<NativeGeometryState>.Failure([]);
-        }
-
-        var cirLower = FirmamentCirLowerer.Lower(loweringPlan);
-        if (!cirLower.IsSuccess)
-        {
-            var loweredDiagnostics = cirLower.Diagnostics.Select(d => d with
-            {
-                Message = $"CIR fallback lowering failed after unsupported BRep materialization for '{failedBoolean.FeatureId}': {d.Message}"
-            }).ToArray();
-            return KernelResult<NativeGeometryState>.Failure(loweredDiagnostics);
-        }
-
-        var nativeState = new NativeGeometryState(
-            NativeGeometryExecutionMode.CirOnly,
-            NativeGeometryMaterializationAuthority.CirIntentOnly,
-            null,
-            failedBoolean.FeatureId,
-            replayLog,
-            [
-                new NativeGeometryTransitionEvent(
-                    NativeGeometryExecutionMode.BRepActive,
-                    NativeGeometryExecutionMode.CirOnly,
-                    failedBoolean.FeatureId,
-                    failedBoolean.OpIndex,
-                    NativeGeometryTransitionReasonCategory.MaterializationUnsupported,
-                    $"BRep materialization unsupported for boolean '{failedBoolean.FeatureId}'; transitioned to CirOnly intent execution.")
-            ],
-            BuildCirMirrorState(loweringPlan));
-
-        return KernelResult<NativeGeometryState>.Success(nativeState);
-    }
-
-    private static NativeGeometryTransitionReasonCategory ClassifyFallForwardEligibility(FirmamentLoweredBoolean failedBoolean, IReadOnlyList<KernelDiagnostic> diagnostics)
-    {
-        var isBoundedCandidate = failedBoolean.Kind == FirmamentLoweredBooleanKind.Subtract
-            && string.Equals(failedBoolean.Tool.OpName, "sphere", StringComparison.Ordinal)
-            && diagnostics.Any(d => d.Code == KernelDiagnosticCode.NotImplemented
-                && string.Equals(d.Source, "BrepBoolean.AnalyticHole.TangentContact", StringComparison.Ordinal));
-        if (isBoundedCandidate)
-        {
-            return NativeGeometryTransitionReasonCategory.MaterializationUnsupported;
-        }
-
-        if (diagnostics.Any(d => d.Code == KernelDiagnosticCode.ValidationFailed))
-        {
-            return NativeGeometryTransitionReasonCategory.InvalidIntent;
-        }
-
-        return NativeGeometryTransitionReasonCategory.AnalyzerUncertainty;
-    }
     private static IReadOnlyList<KernelDiagnostic> WithBooleanContext(FirmamentLoweredBoolean boolean, IReadOnlyList<KernelDiagnostic> diagnostics)
         => diagnostics.Select(diagnostic =>
         {
@@ -554,40 +318,6 @@ internal static class FirmamentPrimitiveExecutor
         }
 
         return new NativeGeometryResolvedPlacement(NativeGeometryPlacementKind.Offset, null, null, offset, translation, true, null);
-    }
-
-    private static bool IsPatternGeneratedFeature(string featureId)
-        => featureId.Contains("__lin", StringComparison.Ordinal)
-           || featureId.Contains("__cir", StringComparison.Ordinal)
-           || featureId.Contains("__mir_", StringComparison.Ordinal);
-
-    private static SafeBooleanComposition? TryBuildSemanticSafeComposition(
-        FirmamentLoweredBoolean boolean,
-        BrepBody baseBody,
-        BrepBody? toolBodyUsedForBoolean,
-        Vector3D deferredPlacementTranslation)
-    {
-        if (boolean.Kind != FirmamentLoweredBooleanKind.Subtract || toolBodyUsedForBoolean is null)
-        {
-            return null;
-        }
-
-        if (!BrepBooleanSafeComposition.TryRecognize(baseBody, ToleranceContext.Default, out var composition, out _)
-            || !BrepBooleanAnalyticSurfaceRecognition.TryRecognizeAnalyticSurface(toolBodyUsedForBoolean, ToleranceContext.Default, out var analyticSurface, out _)
-            || !BrepBooleanSafeCompositionGraphValidator.TryValidateNextSubtract(
-                composition,
-                analyticSurface,
-                ToleranceContext.Default,
-                out var updated,
-                out _,
-                boolean.FeatureId))
-        {
-            return null;
-        }
-
-        return deferredPlacementTranslation == Vector3D.Zero
-            ? updated
-            : updated.Translate(deferredPlacementTranslation);
     }
 
     private static KernelResult<FirmamentExecutedPrimitiveBodies> ExecutePrimitive(FirmamentLoweredPrimitive primitive, IReadOnlyDictionary<string, BrepBody> publishedBodies)
@@ -732,284 +462,24 @@ internal static class FirmamentPrimitiveExecutor
             axis);
     }
 
-    private static KernelResult<BrepBody> ExecuteBoolean(FirmamentLoweredBooleanKind kind, BrepBody left, BrepBody right) =>
-        kind switch
-        {
-            FirmamentLoweredBooleanKind.Add => BrepBoolean.Union(left, right),
-            FirmamentLoweredBooleanKind.Subtract => BrepBoolean.Subtract(left, right),
-            FirmamentLoweredBooleanKind.Intersect => BrepBoolean.Intersect(left, right),
-            _ => KernelResult<BrepBody>.Failure([new KernelDiagnostic(KernelDiagnosticCode.NotImplemented, KernelDiagnosticSeverity.Error, $"Boolean execution for kind '{kind}' is not implemented.")])
-        };
-
-    private static FirmamentSafeSubtractFeatureGraphState DetermineBooleanFeatureGraphState(
-        FirmamentLoweredBoolean boolean,
-        FirmamentSafeSubtractFeatureGraphState validatedResultState,
-        BrepBody resultBody,
-        ToleranceContext tolerance)
-    {
-        if (validatedResultState == FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition)
-        {
-            return validatedResultState;
-        }
-
-        if (boolean.Kind == FirmamentLoweredBooleanKind.Add)
-        {
-            return BrepBooleanSafeComposition.TryRecognize(resultBody, tolerance, out _, out _)
-                ? FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-                : FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot;
-        }
-
-        if (boolean.Kind == FirmamentLoweredBooleanKind.Subtract
-            && validatedResultState == FirmamentSafeSubtractFeatureGraphState.Other
-            && BrepBooleanSafeComposition.TryRecognize(resultBody, tolerance, out _, out _))
-        {
-            return FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition;
-        }
-
-        return validatedResultState;
-    }
-
-    private static BrepBody ApplyDefaultToolLocalFrame(FirmamentLoweredToolOp tool, BrepBody body)
-    {
-        if (string.Equals(tool.OpName, "box", StringComparison.Ordinal)
-            && tool.RawFields.TryGetValue("size", out var boxSizeRaw)
-            && !string.IsNullOrWhiteSpace(boxSizeRaw))
-        {
-            var box = FirmamentPrimitiveToolParsing.ParseBox(boxSizeRaw);
-            return TranslateBody(body, new Vector3D(0d, 0d, box.SizeZ * 0.5d));
-        }
-
-        if (string.Equals(tool.OpName, "cylinder", StringComparison.Ordinal)
-            && tool.RawFields.TryGetValue("height", out var cylinderHeightRaw)
-            && !string.IsNullOrWhiteSpace(cylinderHeightRaw))
-        {
-            var height = FirmamentPrimitiveToolParsing.ParseScalar(cylinderHeightRaw);
-            return TranslateBody(body, new Vector3D(0d, 0d, height * 0.5d));
-        }
-
-        if (string.Equals(tool.OpName, "cone", StringComparison.Ordinal)
-            && tool.RawFields.TryGetValue("height", out var coneHeightRaw)
-            && !string.IsNullOrWhiteSpace(coneHeightRaw))
-        {
-            var height = FirmamentPrimitiveToolParsing.ParseScalar(coneHeightRaw);
-            return TranslateBody(body, new Vector3D(0d, 0d, height * 0.5d));
-        }
-
-        if (FirmamentPrismFamilyTools.IsPrismTool(tool.OpName))
-        {
-            return TranslateBody(body, FirmamentPrismFamilyTools.ResolveDefaultFrameTranslation(tool));
-        }
-
-        return body;
-    }
-
-    private static bool ShouldUseSemanticToolPlacement(FirmamentLoweredBoolean boolean, BrepBody baseBody, BrepBody toolBody)
-    {
-        if (boolean.Kind != FirmamentLoweredBooleanKind.Subtract)
-        {
-            return false;
-        }
-
-        if (boolean.Placement is null)
-        {
-            return false;
-        }
-
-        if (string.Equals(boolean.Tool.OpName, "box", StringComparison.Ordinal))
-        {
-            return BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out _, out _)
-                && BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(toolBody, ToleranceContext.Default, out _, out _);
-        }
-
-        var isCylinderTool = string.Equals(boolean.Tool.OpName, "cylinder", StringComparison.Ordinal);
-        var isConeTool = string.Equals(boolean.Tool.OpName, "cone", StringComparison.Ordinal);
-        var isSphereTool = string.Equals(boolean.Tool.OpName, "sphere", StringComparison.Ordinal);
-        if (!isCylinderTool && !isConeTool && !isSphereTool)
-        {
-            return false;
-        }
-
-        if (isSphereTool)
-        {
-            return boolean.Placement.UsesSemanticAnchor
-                && BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out _, out _);
-        }
-
-        if (isConeTool)
-        {
-            // Cone tools require real placed-body validation/execution for bounded blind-entry families
-            // (e.g., countersink entry cones); validating unplaced cones collapses them into contained tools.
-            return true;
-        }
-
-        if (baseBody.SafeBooleanComposition is { Holes.Count: > 0 })
-        {
-            return true;
-        }
-
-        if (boolean.Placement.UsesSemanticAnchor
-            && BrepBooleanCylinderRecognition.TryRecognizeCylinder(baseBody, ToleranceContext.Default, out _, out _))
-        {
-            return true;
-        }
-
-        if (!boolean.Placement.UsesSemanticAnchor)
-        {
-            return false;
-        }
-
-        if (!BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var rootBox, out _)
-            || !BrepBooleanCylinderRecognition.TryRecognizeCylinder(toolBody, ToleranceContext.Default, out var cylinder, out _))
-        {
-            return false;
-        }
-
-        var boundaryAtMinZ = rootBox.MinZ - cylinder.AxisOrigin.Z;
-        var boundaryAtMaxZ = rootBox.MaxZ - cylinder.AxisOrigin.Z;
-        var coversMin = boundaryAtMinZ >= cylinder.MinAxisParameter - ToleranceContext.Default.Linear
-                        && boundaryAtMinZ <= cylinder.MaxAxisParameter + ToleranceContext.Default.Linear;
-        var coversMax = boundaryAtMaxZ >= cylinder.MinAxisParameter - ToleranceContext.Default.Linear
-                        && boundaryAtMaxZ <= cylinder.MaxAxisParameter + ToleranceContext.Default.Linear;
-
-        return !coversMin && !coversMax;
-    }
-
-    private static BrepBody? ResolveValidationToolBody(
-        FirmamentLoweredBoolean boolean,
-        BrepBody baseBody,
-        BrepBody toolBody,
-        IReadOnlyDictionary<string, BrepBody> publishedBodiesByFeatureId)
-    {
-        if (!ShouldUseSemanticToolPlacement(boolean, baseBody, toolBody))
-        {
-            return null;
-        }
-
-        var placementResult = FirmamentPlacementResolver.ResolvePlacementTranslation(boolean, publishedBodiesByFeatureId);
-        if (!placementResult.IsSuccess)
-        {
-            return null;
-        }
-
-        return PlaceSemanticToolBody(boolean, toolBody, placementResult.Value);
-    }
-
-    private static BrepBody PlaceSemanticToolBody(FirmamentLoweredBoolean boolean, BrepBody toolBody, Vector3D placementTranslation)
-    {
-        var shouldApplyDefaultToolFrame = string.IsNullOrWhiteSpace(boolean.Placement?.AroundAxis);
-        var localFrameBody = shouldApplyDefaultToolFrame
-            ? ApplyDefaultToolLocalFrame(boolean.Tool, toolBody)
-            : toolBody;
-        return TranslateBody(localFrameBody, placementTranslation);
-    }
-
-    private static KernelResult<BrepBody> ExecuteBoundedPrismSubtractOnBoxRoot(
-        FirmamentLoweredBoolean boolean,
-        FirmamentPrismToolDescriptor prismTool,
-        BrepBody baseBody,
-        IReadOnlyDictionary<string, FirmamentSafeSubtractFeatureGraphState> featureGraphStates)
-    {
-        if (boolean.Kind != FirmamentLoweredBooleanKind.Subtract)
-        {
-            return KernelResult<BrepBody>.Failure([
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.NotImplemented,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded prism-family boolean support accepts subtract only; got '{boolean.Kind.ToString().ToLowerInvariant()}' for tool op '{prismTool.OpName}'.",
-                    Source: "firmament.prism-bounded-subtract")
-            ]);
-        }
-
-        if (!featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState)
-            || sourceState != FirmamentSafeSubtractFeatureGraphState.BoxRoot)
-        {
-            return KernelResult<BrepBody>.Failure([
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded prism-family subtract requires a direct box-root source feature; '{boolean.PrimaryReferenceFeatureId}' is not a supported box root input for tool op '{prismTool.OpName}'.",
-                    Source: "firmament.prism-bounded-subtract")
-            ]);
-        }
-
-        if (boolean.Placement is not null)
-        {
-            return KernelResult<BrepBody>.Failure([
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded prism-family subtract on box-root supports default tool placement only; placement directives are not supported for tool op '{prismTool.OpName}'.",
-                    Source: "firmament.prism-bounded-subtract")
-            ]);
-        }
-
-        if (!BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var rootBox, out var reason))
-        {
-            return KernelResult<BrepBody>.Failure([
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.NotImplemented,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded prism-family subtract requires an axis-aligned box root from BrepPrimitives.CreateBox(...); failed to recognize source body ({reason}).",
-                    Source: "firmament.prism-bounded-subtract")
-            ]);
-        }
-
-        var toolHeight = prismTool.ResolveHeight(boolean.Tool);
-        var rootHeight = rootBox.MaxZ - rootBox.MinZ;
-        if (toolHeight < rootHeight - ToleranceContext.Default.Linear)
-        {
-            return KernelResult<BrepBody>.Failure([
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded prism-family subtract on box-root requires a through-cut tool that spans the full root height ({rootHeight.ToString("G", CultureInfo.InvariantCulture)}). Got height '{toolHeight.ToString("G", CultureInfo.InvariantCulture)}' for tool op '{prismTool.OpName}'.",
-                    Source: "firmament.prism-bounded-subtract")
-            ]);
-        }
-
-        var footprint = FirmamentPrismFamilyTools.ResolveFootprint(prismTool, boolean.Tool)
-            .Select(point => (X: point.X, Y: point.Y))
-            .ToArray();
-
-        foreach (var point in footprint)
-        {
-            var insideX = point.X > rootBox.MinX + ToleranceContext.Default.Linear && point.X < rootBox.MaxX - ToleranceContext.Default.Linear;
-            var insideY = point.Y > rootBox.MinY + ToleranceContext.Default.Linear && point.Y < rootBox.MaxY - ToleranceContext.Default.Linear;
-            if (!insideX || !insideY)
-            {
-                return KernelResult<BrepBody>.Failure([
-                    new KernelDiagnostic(
-                        KernelDiagnosticCode.ValidationFailed,
-                        KernelDiagnosticSeverity.Error,
-                        $"Bounded prism-family subtract on box-root requires the prism footprint to remain strictly inside the source box bounds; tool op '{prismTool.OpName}' is out of bounds.",
-                        Source: "firmament.prism-bounded-subtract")
-                ]);
-            }
-        }
-
-        return BrepBooleanBoxPrismThroughCutBuilder.Build(rootBox, footprint, ToleranceContext.Default);
-    }
-
     private static KernelResult<BrepBody> ExecuteBoundedDraftOnRecognizedOrthogonalRoot(
         FirmamentLoweredBoolean boolean,
         BrepBody baseBody,
-        IReadOnlyDictionary<string, FirmamentSafeSubtractFeatureGraphState> featureGraphStates)
+        IReadOnlyDictionary<string, StockKind> stockKinds)
     {
-        if (!featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState)
-            || sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoxRoot
-                or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-                or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot))
+        if (!stockKinds.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState)
+            || sourceState != StockKind.BoxRoot)
         {
             return KernelResult<BrepBody>.Failure([
                 new KernelDiagnostic(
                     KernelDiagnosticCode.ValidationFailed,
                     KernelDiagnosticSeverity.Error,
-                    $"Bounded draft requires a box-root or recognized orthogonal additive root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
+                    $"Bounded draft requires an unmodified box input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
                     Source: "firmament.draft-bounded")
             ]);
         }
 
-        if (!BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
+        if (!AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
         {
             return KernelResult<BrepBody>.Failure([
                 new KernelDiagnostic(
@@ -1061,9 +531,9 @@ internal static class FirmamentPrimitiveExecutor
     private static KernelResult<BrepBody> ExecuteBoundedChamferOnRecognizedOrthogonalRoot(
         FirmamentLoweredBoolean boolean,
         BrepBody baseBody,
-        IReadOnlyDictionary<string, FirmamentSafeSubtractFeatureGraphState> featureGraphStates)
+        IReadOnlyDictionary<string, StockKind> stockKinds)
     {
-        if (!featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState))
+        if (!stockKinds.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState))
         {
             return KernelResult<BrepBody>.Failure(
             [
@@ -1105,36 +575,26 @@ internal static class FirmamentPrimitiveExecutor
         {
             if (edge.Value.IsInternalConcaveToken())
             {
-                if (sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-                    or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot
-                    or FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition))
-                {
-                    return KernelResult<BrepBody>.Failure(
-                    [
-                        new KernelDiagnostic(
-                            KernelDiagnosticCode.ValidationFailed,
-                            KernelDiagnosticSeverity.Error,
-                            $"Bounded concave chamfer edge mode requires a recognized occupied-cell additive or safe-subtract composition root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
-                            Source: "firmament.chamfer-bounded")
-                    ]);
-                }
-
-                return BrepBoundedChamfer.ChamferTrustedPolyhedralSingleInternalConcaveEdge(baseBody, edge.Value, distance);
+                return KernelResult<BrepBody>.Failure([
+                    new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                        "An internal corner requires a concave stock profile. Trace the chamfer in a V2 profile.",
+                        Source: "firmament.chamfer-bounded")
+                ]);
             }
 
-            if (sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoxRoot or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot))
+            if (sourceState != StockKind.BoxRoot)
             {
                 return KernelResult<BrepBody>.Failure(
                 [
                     new KernelDiagnostic(
                         KernelDiagnosticCode.ValidationFailed,
                         KernelDiagnosticSeverity.Error,
-                        $"Bounded chamfer edge mode requires a box-root or recognized orthogonal additive root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
+                        $"Bounded chamfer edge mode requires an unmodified box input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
                         Source: "firmament.chamfer-bounded")
                 ]);
             }
 
-            if (!BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
+            if (!AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
             {
                 return KernelResult<BrepBody>.Failure(
                 [
@@ -1156,7 +616,7 @@ internal static class FirmamentPrimitiveExecutor
 
         if (corner.HasValue)
         {
-            if (BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out _))
+            if (AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out _))
             {
                 return BrepBoundedChamfer.ChamferAxisAlignedBoxSingleCorner(box, corner.Value, distance);
             }
@@ -1180,7 +640,7 @@ internal static class FirmamentPrimitiveExecutor
     private static AirChamferExperimentalSelection SelectAirChamferExperimentalRouteOrLegacy(
         FirmamentLoweredBoolean boolean,
         BrepBody sourceBody,
-        FirmamentSafeSubtractFeatureGraphState sourceState,
+        StockKind sourceState,
         double distance,
         BrepBody legacyBody,
         FirmamentAirChamferExperimentalOptions options)
@@ -1258,14 +718,14 @@ internal static class FirmamentPrimitiveExecutor
 
     private static string? GetAirChamferExperimentalSupportedCaseRejection(
         FirmamentLoweredBoolean boolean,
-        FirmamentSafeSubtractFeatureGraphState sourceState,
+        StockKind sourceState,
         double distance,
         FirmamentAirChamferExperimentalOptions options)
     {
         if (boolean.FeatureId != "edge_x13_legacy_edge_break" || boolean.PrimaryReferenceFeatureId != "base")
             return "unsupported-fixture";
 
-        if (sourceState != FirmamentSafeSubtractFeatureGraphState.BoxRoot)
+        if (sourceState != StockKind.BoxRoot)
             return "unsupported-source-state";
 
         if (!double.IsFinite(distance) || distance <= 0d)
@@ -1328,109 +788,6 @@ internal static class FirmamentPrimitiveExecutor
         return boolean.Tool.RawFields.TryGetValue("distance", out var distanceRaw)
             && double.TryParse(distanceRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out distance)
             && double.IsFinite(distance);
-    }
-
-    private static KernelResult<BrepBody> ExecuteBoundedManufacturingFilletOnRecognizedOrthogonalRoot(
-        FirmamentLoweredBoolean boolean,
-        BrepBody baseBody,
-        IReadOnlyDictionary<string, FirmamentSafeSubtractFeatureGraphState> featureGraphStates)
-    {
-        if (!featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState)
-            || sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-                or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot
-                or FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition))
-        {
-            if (baseBody.SafeBooleanComposition is not null)
-            {
-                sourceState = FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition;
-            }
-            else
-            {
-                return KernelResult<BrepBody>.Failure(
-                [
-                    new KernelDiagnostic(
-                        KernelDiagnosticCode.ValidationFailed,
-                        KernelDiagnosticSeverity.Error,
-                        $"Bounded M5b fillet requires a recognized orthogonal additive or safe subtract root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
-                        Source: "firmament.fillet-bounded")
-                ]);
-            }
-        }
-
-        if (sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-            or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot
-            or FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition))
-        {
-            return KernelResult<BrepBody>.Failure(
-            [
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded M5b fillet requires a recognized orthogonal additive or safe subtract root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
-                    Source: "firmament.fillet-bounded")
-            ]);
-        }
-
-        if (!boolean.Tool.RawFields.TryGetValue("radius", out var radiusRaw)
-            || !double.TryParse(radiusRaw, NumberStyles.Float, CultureInfo.InvariantCulture, out var radius)
-            || !double.IsFinite(radius))
-        {
-            return KernelResult<BrepBody>.Failure(
-            [
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error,
-                    "Bounded M5b fillet execution expected validated 'radius' scalar.",
-                    Source: "firmament.fillet-bounded")
-            ]);
-        }
-
-        if (!BrepBoundedEdgeFinishingToolParser.TryParseFilletEdges(boolean.Tool.RawFields, out var edges, out var edgeError))
-        {
-            return KernelResult<BrepBody>.Failure(
-            [
-                new KernelDiagnostic(
-                    KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error,
-                    $"Bounded fillet edges are invalid: {edgeError}.",
-                    Source: "firmament.fillet-bounded")
-            ]);
-        }
-
-        var composition = baseBody.SafeBooleanComposition;
-        if (composition is null)
-        {
-            if (!BrepBooleanSafeComposition.TryRecognize(baseBody, ToleranceContext.Default, out var recognized, out var reason))
-            {
-                return KernelResult<BrepBody>.Failure(
-                [
-                    new KernelDiagnostic(
-                        KernelDiagnosticCode.ValidationFailed,
-                        KernelDiagnosticSeverity.Error,
-                        $"Bounded M5b fillet requires source safe-composition recognition for explicit internal concave edge preflight; recognition failed ({reason}).",
-                        Source: "firmament.fillet-bounded")
-                ]);
-            }
-
-            composition = recognized;
-        }
-
-        var preflight = BrepBoundedManufacturingFilletPreflight.ResolveInternalConcaveVerticalEdges(
-            composition,
-            edges,
-            radius);
-        if (!preflight.IsSuccess)
-        {
-            return KernelResult<BrepBody>.Failure(preflight.Diagnostics);
-        }
-
-        var selection = preflight.Value;
-        var profile = BoundedFilletProfile.Circular;
-        if (boolean.Tool.RawFields.TryGetValue("profile", out var profileText) &&
-            (!Enum.TryParse(profileText, false, out profile) || !Enum.IsDefined(profile) || profileText != profile.ToString()))
-            return KernelResult<BrepBody>.Failure([new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed,
-                KernelDiagnosticSeverity.Error, "BoundedFilletProfileUnsupported", Source: "firmament.fillet-profile")]);
-        return BrepBoundedFillet.FilletTrustedPolyhedralSingleInternalConcaveEdge(baseBody, selection, radius, profile);
     }
 
     private static bool TryParseDraftFaces(

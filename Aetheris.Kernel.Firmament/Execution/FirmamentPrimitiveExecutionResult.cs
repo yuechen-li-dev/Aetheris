@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Firmament.Lowering;
@@ -21,5 +20,4 @@ public sealed record FirmamentExecutedBoolean(
     int OpIndex,
     string FeatureId,
     FirmamentLoweredBooleanKind Kind,
-    BrepBody Body,
-    SafeBooleanComposition? SemanticSafeComposition = null);
+    BrepBody Body);

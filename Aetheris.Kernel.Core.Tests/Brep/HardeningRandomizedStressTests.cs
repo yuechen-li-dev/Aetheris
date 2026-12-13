@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Picking;
 using Aetheris.Kernel.Core.Brep.Tessellation;
@@ -23,29 +22,6 @@ public sealed class HardeningRandomizedStressTests
             var result = BrepPrimitives.CreateBox(width, height, depth);
             Assert.True(result.IsSuccess);
             Assert.True(BrepDisplayTessellator.Tessellate(result.Value).IsSuccess);
-        }
-    }
-
-    [Fact]
-    public void Randomized_BoxBooleanClassification_WithFixedSeed_IsNoThrowAndDeterministicDiagnostics()
-    {
-        var random = new Random(19840615);
-
-        for (var i = 0; i < 80; i++)
-        {
-            var left = CreateRandomAxisAlignedBox(random);
-            var right = CreateRandomAxisAlignedBox(random);
-
-            var exception = Record.Exception(() => BrepBoolean.Union(left, right));
-            Assert.Null(exception);
-
-            var result = BrepBoolean.Union(left, right);
-            if (!result.IsSuccess)
-            {
-                var diagnostic = Assert.Single(result.Diagnostics);
-                Assert.Equal(KernelDiagnosticCode.NotImplemented, diagnostic.Code);
-                Assert.False(string.IsNullOrWhiteSpace(diagnostic.Message));
-            }
         }
     }
 
@@ -88,16 +64,5 @@ public sealed class HardeningRandomizedStressTests
 
             Assert.Equal(first.Value, second.Value);
         }
-    }
-
-    private static BrepBody CreateRandomAxisAlignedBox(Random random)
-    {
-        var minX = (random.NextDouble() * 12d) - 6d;
-        var minY = (random.NextDouble() * 12d) - 6d;
-        var minZ = (random.NextDouble() * 12d) - 6d;
-        var sizeX = 0.2d + (random.NextDouble() * 4d);
-        var sizeY = 0.2d + (random.NextDouble() * 4d);
-        var sizeZ = 0.2d + (random.NextDouble() * 4d);
-        return BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(minX, minX + sizeX, minY, minY + sizeY, minZ, minZ + sizeZ)).Value;
     }
 }

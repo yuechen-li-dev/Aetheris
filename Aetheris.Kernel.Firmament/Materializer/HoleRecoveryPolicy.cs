@@ -519,7 +519,7 @@ internal sealed class CounterboreVariant : IHoleRecoveryVariant
         }
 
         var floorDepth = Math.Min(largeCylinder.Height, host.BoxDepth);
-        var evidence = new List<string> { "counterbore", "rectangular-box-host", "coaxial-cylinders", "entry-relief", "through-core", "planned-exact-no-executor" };
+        var evidence = new List<string> { "counterbore", "rectangular-box-host", "coaxial-cylinders", "entry-relief", "through-core", "profile-stack-extrude" };
         var plan = new HoleRecoveryPlan(
             HoleHostKind.RectangularBox,
             HoleAxisKind.Z,
@@ -545,7 +545,7 @@ internal sealed class CounterboreVariant : IHoleRecoveryVariant
             ],
             [new(HoleTrimCurveRole.CircularRimTrim, "Circular trims at counterbore rim and through core transitions are expected.")],
             FrepMaterializerCapability.ExactBRep,
-            ["Counterbore variant plan produced; executor support pending."]);
+            ["Counterbore plan produced for the section compiler."]);
 
         return new(Name, true, Score, plan, evidence, Array.Empty<string>(), ["CounterboreVariant admitted canonical nested subtract pattern."]);
     }

@@ -198,61 +198,6 @@ public static class BrepBoundedEdgeFinishingToolParser
         return true;
     }
 
-    public static bool TryParseFilletEdges(
-        IReadOnlyDictionary<string, string> fields,
-        out BrepBoundedManufacturingFilletEdge[] edges,
-        out string error)
-    {
-        edges = [];
-        error = string.Empty;
-
-        if (!fields.TryGetValue("edges", out var edgesRaw) || string.IsNullOrWhiteSpace(edgesRaw))
-        {
-            error = "missing required edges list";
-            return false;
-        }
-
-        var tokens = ParseSingleTokenArray(edgesRaw, out error);
-        if (tokens is null)
-        {
-            return false;
-        }
-
-        if (tokens.Length is < 1 or > 2)
-        {
-            error = "bounded M5b/F1 supports either one explicit internal edge token or two explicitly chained internal edge tokens";
-            return false;
-        }
-
-        var parsed = new BrepBoundedManufacturingFilletEdge[tokens.Length];
-        for (var i = 0; i < tokens.Length; i++)
-        {
-            parsed[i] = tokens[i] switch
-            {
-                "inner_x_min_y_min" => BrepBoundedManufacturingFilletEdge.InnerXMinYMin,
-                "inner_x_min_y_max" => BrepBoundedManufacturingFilletEdge.InnerXMinYMax,
-                "inner_x_max_y_min" => BrepBoundedManufacturingFilletEdge.InnerXMaxYMin,
-                "inner_x_max_y_max" => BrepBoundedManufacturingFilletEdge.InnerXMaxYMax,
-                _ => BrepBoundedManufacturingFilletEdge.InnerXMinYMin
-            };
-
-            if (tokens[i] is not ("inner_x_min_y_min" or "inner_x_min_y_max" or "inner_x_max_y_min" or "inner_x_max_y_max"))
-            {
-                error = "supported tokens are inner_x_min_y_min, inner_x_min_y_max, inner_x_max_y_min, inner_x_max_y_max";
-                return false;
-            }
-        }
-
-        if (parsed.Distinct().Count() != parsed.Length)
-        {
-            error = "bounded M5b/F1 chained edge selection requires distinct edge tokens";
-            return false;
-        }
-
-        edges = parsed;
-        return true;
-    }
-
     private static bool TryParseIncidentCornerEdgeToken(string token, out BrepBoundedChamferCornerIncidentEdge edge)
     {
         edge = token switch

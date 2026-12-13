@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create an outer box.
-- Create an inner offset box and subtract it to leave walls and bottom thickness.
+The open tray has 6 mm walls and a 4 mm floor.

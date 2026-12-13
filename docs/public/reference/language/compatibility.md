@@ -22,6 +22,26 @@ V1 `model:` and `firmament:` documents (TOON- or JSON-shaped) are a separate leg
 input with their own compatibility path. Historical JSON-shaped `.firmasm` assembly
 files are also legacy; current `.firmasm` uses the V2 assembly syntax.
 
+The V1 `ops` list can no longer execute `add`, `subtract` or `intersect`.
+For a chain of axis-aligned boxes and vertical cylinders in millimetres, try
+
+```sh
+aetheris migrate old.firmament --output converted.firmament
+aetheris build converted.firmament --out converted.step
+```
+
+Omit `--output` to preview the generated V2 `Compose` source on stdout. The
+command refuses to overwrite a file. It builds the conversion and checks the
+solid before and after STEP replay. Review the positions, dimensions and design
+intent against the original part. These checks cannot establish equivalence
+with the old model.
+
+Intersections, branching histories, ambiguous placements, other tools, schema
+and PMI need manual conversion. For a plate with a drilled hole, use an
+explicit V2 hole and author any required PMI. For a union of plates with a
+rounded inside corner, trace the perimeter and use [`Round(r)`](profiles.md#rounding-a-corner-with-roundr)
+between the adjoining edges.
+
 The formatter preserves names, published members and numeric values. It does
 not migrate solid grammar into native declarations or prove a program builds.
 Validate the consuming artifact after formatting.

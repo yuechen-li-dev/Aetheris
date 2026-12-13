@@ -22,16 +22,15 @@ public sealed partial class NativeGeometryStateTests
     }
 
     [Fact]
-    public void ReplayLog_BoxMinusCylinder_RecordsOps()
+    public void ReplayLog_PlacedPrimitives_RecordsOps()
     {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament"));
-
+        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/placed_primitive.firmament"));
         Assert.True(result.Compilation.IsSuccess);
         var log = result.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState.ReplayLog;
 
         Assert.True(log.Operations.Count >= 2);
         Assert.Contains(log.Operations, op => op.OperationKind.StartsWith("primitive:", StringComparison.Ordinal));
-        Assert.Contains(log.Operations, op => op.OperationKind.StartsWith("boolean:", StringComparison.Ordinal));
+        Assert.Contains(log.Operations, op => op.FeatureId == "post");
         Assert.Equal(log.Operations.OrderBy(op => op.OpIndex).Select(op => op.OpIndex), log.Operations.Select(op => op.OpIndex));
         Assert.All(log.Operations, op => Assert.False(string.IsNullOrWhiteSpace(op.FeatureId)));
     }
@@ -98,17 +97,6 @@ public sealed partial class NativeGeometryStateTests
     }
 
     [Fact]
-    public void NativeGeometryState_CirMirror_BoxMinusCylinder_Available()
-    {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament"));
-        var state = result.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState;
-
-        Assert.True(result.Compilation.IsSuccess);
-        Assert.Equal(CirMirrorStatus.Available, state.CirMirror.Status);
-        Assert.NotNull(state.CirMirror.Summary);
-    }
-
-    [Fact]
     public void NativeGeometryState_CirMirror_Unsupported_DoesNotFailProduction()
     {
         var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/rounded_corner_box_basic.firmament"));
@@ -146,7 +134,27 @@ public sealed partial class NativeGeometryStateTests
     [Fact]
     public void ReplayPlacement_Offset_CapturesTranslation()
     {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/boolean_add_basic.firmament"));
+        var result = FirmamentCorpusHarness.Compile("""
+            firmament:
+              version: 1
+            model:
+              name: offset
+              units: mm
+            ops[1]:
+              -
+                op: box
+                id: shifted
+                size[3]:
+                  4
+                  3
+                  2
+                place:
+                  on: origin
+                  offset[3]:
+                    3
+                    0
+                    0
+            """);
         var op = result.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState.ReplayLog.Operations.Single(o => o.FeatureId == "shifted");
 
         Assert.Equal(NativeGeometryPlacementKind.Offset, op.ResolvedPlacement.Kind);
@@ -181,31 +189,13 @@ public sealed partial class NativeGeometryStateTests
     }
 
     [Fact]
-    public void FallForward_EligibleUnsupportedBRep_TransitionsToCirOnly()
+    public void RetiredSubtractCannotFallForwardToAnUnexportableCirOnlyBody()
     {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/deferred/m10l-unsupported-box-subtract-sphere-touching-boundary.firmament"));
-        Assert.True(result.Compilation.IsSuccess);
-
-        var state = result.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState;
-        Assert.Equal(NativeGeometryExecutionMode.CirOnly, state.ExecutionMode);
-        Assert.Equal(NativeGeometryMaterializationAuthority.CirIntentOnly, state.MaterializationAuthority);
-        Assert.Null(state.MaterializedBody);
-        Assert.Contains(state.TransitionEvents, e =>
-            e.FromMode == NativeGeometryExecutionMode.BRepActive
-            && e.ToMode == NativeGeometryExecutionMode.CirOnly
-            && e.ReasonCategory == NativeGeometryTransitionReasonCategory.MaterializationUnsupported);
-        Assert.NotNull(state.CirIntentRootReference);
-    }
-
-    [Fact]
-    public void FallForward_CirOnly_CanAnalyze()
-    {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/deferred/m10l-unsupported-box-subtract-sphere-touching-boundary.firmament"));
-        var state = result.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState;
-        Assert.Equal(NativeGeometryExecutionMode.CirOnly, state.ExecutionMode);
-        Assert.Equal(CirMirrorStatus.Available, state.CirMirror.Status);
-        Assert.NotNull(state.CirMirror.Summary);
-        Assert.True(state.CirMirror.Summary!.EstimatedVolume > 0d);
+        var source = FirmamentCorpusHarness.LegacyPlateCut.ReplaceRequired("op: cylinder", "op: sphere")
+            .ReplaceRequired("radius: 4", "radius: 6").ReplaceRequired("height: 20", "");
+        var result = FirmamentCorpusHarness.Compile(source);
+        Assert.False(result.Compilation.IsSuccess);
+        Assert.Contains("aetheris migrate", Assert.Single(result.Compilation.Diagnostics).Message);
     }
 
     [Fact]
@@ -218,8 +208,10 @@ public sealed partial class NativeGeometryStateTests
     [Fact]
     public void FallForward_BoxMinusTorus_DoesNotMaskUpstreamCompileFailure()
     {
-        var result = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/deferred/m10n-unsupported-box-subtract-torus.firmament"));
+        var source = FirmamentCorpusHarness.LegacyPlateCut.ReplaceRequired("op: cylinder", "op: torus")
+            .ReplaceRequired("radius: 4", "major_radius: 6").ReplaceRequired("height: 20", "minor_radius: 2");
+        var result = FirmamentCorpusHarness.Compile(source);
         Assert.False(result.Compilation.IsSuccess);
-        Assert.DoesNotContain(result.Compilation.Diagnostics, d => d.Message.Contains("CIR fallback lowering failed", StringComparison.Ordinal));
+        Assert.Contains("aetheris migrate", Assert.Single(result.Compilation.Diagnostics).Message);
     }
 }

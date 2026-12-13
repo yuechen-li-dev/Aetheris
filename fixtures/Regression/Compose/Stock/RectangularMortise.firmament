@@ -1,0 +1,10 @@
+Model RectangularMortise {
+  units: mm
+  Profile outside = Circle2 { center: [0mm, 0mm]; radius: 25mm }
+  Profile window = Rect2 { center: [0mm, 0mm]; size: [10mm, 8mm] }
+  Compose stock {
+    Base bar { profile: outside; from: -10mm; to: 10mm }
+    Remove mortise { profile: window; from: -10mm; to: 10mm }
+  }
+  Assert.Near Volume stock { expected: 37669.9082mm^3; tolerance: 0.05mm^3 }
+}

@@ -19,14 +19,6 @@ public sealed class FirmamentExamplePackSmokeTests
         "fixtures/Compatibility/LegacyV1/Examples/rounded_corner_box_basic.firmament",
         "fixtures/Compatibility/LegacyV1/Examples/slot_cut_basic.firmament",
         "fixtures/Compatibility/LegacyV1/Examples/library_part_cube_with_hole_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/box_add_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/boolean_add_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/boolean_subtract_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/boolean_intersect_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/boolean_two_cylinder_holes_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/boolean_cylinder_cone_holes_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/boolean_box_sphere_cavity_basic.firmament",
-        "fixtures/Compatibility/LegacyV1/Examples/p2_mirror_hole_pair.firmament",
         "fixtures/Compatibility/LegacyV1/Examples/placed_primitive.firmament",
         "fixtures/Compatibility/LegacyV1/Examples/schema_box_basic.firmament"
     ];
@@ -58,14 +50,6 @@ public sealed class FirmamentExamplePackSmokeTests
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/rounded_corner_box_basic.firmament", "rbox1", 0, "primitive", "roundedcornerbox")]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/slot_cut_basic.firmament", "slot_cut_1", 0, "primitive", "slotcut")]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/library_part_cube_with_hole_basic.firmament", "lib_part_1", 0, "primitive", "librarypart")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/box_add_basic.firmament", "joined", 1, "boolean", "add")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/boolean_add_basic.firmament", "joined", 2, "boolean", "add")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/boolean_subtract_basic.firmament", "carved", 2, "boolean", "subtract")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/boolean_intersect_basic.firmament", "overlap", 2, "boolean", "intersect")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/boolean_two_cylinder_holes_basic.firmament", "hole_b", 2, "boolean", "subtract")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/boolean_cylinder_cone_holes_basic.firmament", "cut_b", 2, "boolean", "subtract")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/boolean_box_sphere_cavity_basic.firmament", "cavity", 1, "boolean", "subtract")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/p2_mirror_hole_pair.firmament", "hole_cut_left__mir_yz", 2, "boolean", "subtract")]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/placed_primitive.firmament", "post", 1, "primitive", "cylinder")]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/schema_box_basic.firmament", "schema_box", 0, "primitive", "box")]
     public void ExamplePack_GoldenPath_Examples_Export(string fixturePath, string expectedFeatureId, int expectedOpIndex, string expectedBodyCategory, string expectedFeatureKind)
@@ -99,8 +83,6 @@ public sealed class FirmamentExamplePackSmokeTests
     [Theory]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/p1_blind_hole_on_face_semantic.firmament")]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/p1_flange_radial_hole_semantic.firmament")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament")]
-    [InlineData("fixtures/Compatibility/LegacyV1/Examples/w2_box_sphere_exterior_opening_pocket_semantic.firmament")]
     [InlineData("fixtures/Compatibility/LegacyV1/Examples/placed_primitive.firmament")]
     public void CanonicalExamples_StillBuild(string fixturePath)
     {

@@ -27,22 +27,6 @@ public sealed class FirmamentValidationExecutionTests
     }
 
     [Fact]
-    public void Compile_Executes_ExpectExists_For_TopologyBacked_SelectorTargets()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m6b-valid-selector-exists.firmament");
-
-        Assert.True(result.Compilation.IsSuccess);
-        var validations = result.Compilation.Value.ValidationExecutionResult!.Validations;
-        Assert.Equal(4, validations.Count);
-        Assert.All(validations, validation =>
-        {
-            Assert.True(validation.IsExecuted);
-            Assert.True(validation.IsSuccess);
-            Assert.Null(validation.Reason);
-        });
-    }
-
-    [Fact]
     public void Compile_Rejects_Sphere_Edge_Selector_After_Contract_Is_Reduced_To_Truthful_Surface_Only()
     {
         var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/m6b-invalid-selector-empty.firmament");
@@ -52,22 +36,6 @@ public sealed class FirmamentValidationExecutionTests
         Assert.Equal(
             "[FIRM-REF-0006] Validation op 'expect_exists' at index 1 has selector port 'edges' not allowed for feature kind 'sphere' on feature id 'sphere' via field 'target'.",
             diagnostic.Message);
-    }
-
-    [Fact]
-    public void Compile_Executes_ExpectSelectable_With_TopologyBacked_Counts_As_Successes()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m6c-valid-selectable-count.firmament");
-
-        Assert.True(result.Compilation.IsSuccess);
-        var validations = result.Compilation.Value.ValidationExecutionResult!.Validations;
-        Assert.Equal(4, validations.Count);
-        Assert.All(validations, validation =>
-        {
-            Assert.True(validation.IsExecuted);
-            Assert.True(validation.IsSuccess);
-            Assert.Null(validation.Reason);
-        });
     }
 
     [Fact]
@@ -281,11 +249,19 @@ ops[2]:
     [Fact]
     public void Compile_Executes_ExpectManifold_For_Valid_Solids()
     {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m6d-valid-manifold.firmament");
-
-        Assert.True(result.Compilation.IsSuccess);
-        var validations = result.Compilation.Value.ValidationExecutionResult!.Validations;
-        Assert.Equal(4, validations.Count);
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Corpus/valid/m2a-valid-two-primitives-distinct-ids.firmament")
+            .ReplaceRequired("ops[2]", "ops[4]").TrimEnd() + "\n" + """
+              -
+                op: expect_manifold
+                target: base
+              -
+                op: expect_manifold
+                target: cap
+            """;
+        var result = Compile(source).Compilation;
+        Assert.True(result.IsSuccess);
+        var validations = result.Value.ValidationExecutionResult!.Validations;
+        Assert.Equal(2, validations.Count);
         Assert.All(validations, validation =>
         {
             Assert.Equal(FirmamentKnownOpKind.ExpectManifold, validation.Kind);
@@ -406,16 +382,6 @@ ops[4]:
                 Assert.Equal(3, third.OpIndex);
                 Assert.Equal(FirmamentKnownOpKind.ExpectManifold, third.Kind);
             });
-    }
-
-    [Fact]
-    public void Compile_Still_Executes_Primitives_And_Booleans_With_M6b_ValidationExecution_Output()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/m10h1-valid-mixed-primitive-boolean-validation.firmament");
-
-        Assert.True(result.Compilation.IsSuccess);
-        Assert.NotEmpty(result.Compilation.Value.PrimitiveExecutionResult!.ExecutedPrimitives);
-        Assert.NotEmpty(result.Compilation.Value.ValidationExecutionResult!.Validations);
     }
 
     private static BrepBody BuildNonManifoldBody()

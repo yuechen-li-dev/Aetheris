@@ -1,4 +1,3 @@
 # Expected intent
 
-- Create a plate body.
-- Subtract a larger shallow bore and a smaller through-hole on the same axis.
+A 7 mm through hole has a 14 mm flat seat 6 mm deep on the top face.

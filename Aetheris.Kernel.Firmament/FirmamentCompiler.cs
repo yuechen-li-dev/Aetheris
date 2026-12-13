@@ -24,6 +24,12 @@ public sealed class FirmamentCompiler
                 KernelResult<FirmamentCompilationArtifact>.Failure(parseResult.Diagnostics));
         }
 
+        var retired = parseResult.Value.Ops.Entries.FirstOrDefault(op => op.KnownKind is
+            ParsedModel.FirmamentKnownOpKind.Add or ParsedModel.FirmamentKnownOpKind.Subtract or ParsedModel.FirmamentKnownOpKind.Intersect);
+        if (retired is not null)
+            return new FirmamentCompileResult(KernelResult<FirmamentCompilationArtifact>.Failure(
+                [FirmamentBooleanMigration.Retired(retired.OpName)]));
+
         var schemaValidationResult = FirmamentSchemaValidator.Validate(parseResult.Value);
         if (!schemaValidationResult.IsSuccess)
         {

@@ -27,7 +27,7 @@ public static class BoundedFaceGraft
             input.TryGetVertexPoint(v.Id, out var p) ? p : throw new InvalidOperationException("Unbound graft vertex."));
         // A support edit invalidates any cached analytic Boolean decomposition.
         // Shell membership is unchanged; the edited BRep is the new authority.
-        var body = new BrepBody(input.Topology, geometry, bindings, points, null, input.ShellRepresentation);
+        var body = new BrepBody(input.Topology, geometry, bindings, points, input.ShellRepresentation);
         var built = BoundedPcurveBuilder.Populate(body.Topology, geometry, bindings, tolerance);
         if (!built.IsSuccess) return new(null, null, built.Diagnostics);
         var pcurves = BrepPcurveValidator.Validate(body, tolerance, requireEveryCoedge: true);

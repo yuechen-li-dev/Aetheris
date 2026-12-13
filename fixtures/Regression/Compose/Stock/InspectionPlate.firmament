@@ -1,0 +1,14 @@
+Model InspectionPlate {
+  units: mm
+  Static drill: Length = 10mm tol 0.1mm
+  Box plate { size: [100mm, 60mm, 20mm] }
+  Modify plate {
+    Hole<Shaft> mount { on: +Z; center: Point2(0mm, 0mm); diameter: drill; end: ThroughAll }
+  }
+  Pmi {
+    Datum A { target: face(+Z) }
+    HoleDiameter MountSize { target: mount dimension: drill }
+    Note Finish { text: "DEBURR AND BREAK SHARP EDGES" }
+  }
+  Assert.Near Hole mount { center: Point2(0mm, 0mm); diameter: 10mm; depth: 20mm; tolerance: 0.001mm }
+}

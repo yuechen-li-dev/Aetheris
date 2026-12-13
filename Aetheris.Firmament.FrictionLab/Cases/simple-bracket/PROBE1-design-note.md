@@ -1,50 +1,15 @@
-# PROBE1 design note — canonical simple bracket
+# Simple bracket geometry
 
-## 1) Exact spans (world space)
+The two legs share a 10 by 10 mm heel in the XZ section. Trace the six
+exposed sides once, then extrude the section 20 mm. The normal of the XZ
+plane points toward negative Y, so the extrusion starts at minus the width
+and ends at zero to preserve the original world coordinates.
 
-- Base prism (`size = [60,20,10]`):
-  - X: 0 → 60
-  - Y: 0 → 20
-  - Z: 0 → 10
-- Vertical prism (`size = [10,20,60]`):
-  - X: 0 → 10
-  - Y: 0 → 20
-  - Z: 0 → 60
-- Overlap region:
-  - X: 0 → 10
-  - Y: 0 → 20
-  - Z: 0 → 10
-- Final union (`bracket`):
-  - X: 0 → 60
-  - Y: 0 → 20
-  - Z: 0 → 60
+| Leg | X (mm) | Y (mm) | Z (mm) |
+| --- | --- | --- | --- |
+| Foot | 0 to 60 | 0 to 20 | 0 to 10 |
+| Upright | 0 to 10 | 0 to 20 | 0 to 60 |
 
-## 2) Placement interpretation (Firmament documented semantics)
-
-For `box`, the documented default local frame is:
-- X span `[-sizeX/2, +sizeX/2]`
-- Y span `[-sizeY/2, +sizeY/2]`
-- Z span `[0, sizeZ]`
-
-With `place.on: origin`, `offset[3]` is world-XYZ translation added after anchor resolution.
-
-Therefore:
-
-- Base box `size[3]=[60,20,10]` with `offset[3]=[30,10,0]` gives:
-  - X = `[-30,+30] + 30 = [0,60]`
-  - Y = `[-10,+10] + 10 = [0,20]`
-  - Z = `[0,10] + 0 = [0,10]`
-
-- Vertical tool box `size[3]=[10,20,60]` inside `add.with` with top-level boolean `place.offset[3]=[5,10,0]` gives tool span:
-  - X = `[-5,+5] + 5 = [0,10]`
-  - Y = `[-10,+10] + 10 = [0,20]`
-  - Z = `[0,60] + 0 = [0,60]`
-
-Then additive union (`op: add`) of `base` and placed tool yields the target union bounds.
-
-## 3) Why this is not a cross/T-shape
-
-- The model contains exactly two rectangular prisms only.
-- They are orthogonal in extent (one long in +X, one long in +Z) and share one corner overlap block.
-- There is no third arm and no mirrored extension in −X/−Z directions.
-- There are no subtracts, holes, pockets, fillets, chamfers, diagonals, or extra support geometry.
+The section area is 60 × 10 + 50 × 10 = 1,100 mm². The solid volume is
+22,000 mm³. The two named rectangles in the layout share a wall thickness,
+so a thickness edit moves the inside corner with both legs.

@@ -1,36 +1,8 @@
-firmament:
-  version: 1
-
-model:
-  name: friction_blind_hole_mount_block
+Model BlindMount {
   units: mm
-
-ops[2]:
-  -
-    op: box
-    id: base
-    size[3]:
-      50
-      40
-      20
-    place:
-      on: origin
-      offset[3]:
-        0
-        0
-        -5
-
-  -
-    op: subtract
-    id: blind_hole
-    from: base
-    with:
-      op: cylinder
-      radius: 5
-      height: 10
-    place:
-      on_face: base.top_face
-      offset[3]:
-        0
-        0
-        -10
+  Box block { size: [50mm, 40mm, 20mm] }
+  Modify block {
+    Hole<Shaft> mount { on: +Z; center: Point2(0mm, 0mm); diameter: 10mm; end: Blind 10mm; termination: Flat }
+  }
+  Assert.Near Volume block { expected: 39214.60mm^3; tolerance: 2mm^3 }
+}

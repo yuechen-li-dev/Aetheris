@@ -1,1 +1,3 @@
-Author a rectangular plate with a single countersunk through-hole at the origin using a conical entry followed by a coaxial cylindrical continuation.
+# Prompt
+
+Author a plate with a centered 4 mm through hole and an 8 mm countersink 6 mm deep.

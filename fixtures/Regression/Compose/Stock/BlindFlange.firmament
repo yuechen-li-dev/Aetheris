@@ -1,0 +1,9 @@
+Model BlindFlange {
+  units: mm
+  Profile outline = Circle2 { center: [0mm, 0mm]; radius: 40mm }
+  Extrude flange { profile: outline; from: 0mm; to: 12mm }
+  Modify flange {
+    Hole<Shaft> seat { on: +Z; center: Point2(0mm, 0mm); diameter: 24mm; end: Blind 8mm; termination: Flat }
+  }
+  Assert.Near Hole seat { entry: [0mm, 0mm, 12mm]; diameter: 24mm; depth: 8mm; tolerance: 0.001mm }
+}

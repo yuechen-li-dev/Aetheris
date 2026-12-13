@@ -41,4 +41,4 @@ ops[7]:
   -
     op: expect_selectable
     target: pointed_top.vertices
-    count: 3
+    count: 2

@@ -9,15 +9,14 @@ Aetheris.Firmament.FrictionLab is an **authoring friction lab** for Firmament, n
 - Emit STEP artifacts and per-run summary output for quick friction review.
 - Record authoring friction explicitly in `review.toon` instead of forcing workarounds.
 
-## FL2 milestone
+## Current cases
 
-FL2 expands the lab with a focused 10-case suite covering brackets, holes, patterns, pockets, support structures, shaft features, shelling, and intentionally missing advanced geometry (thread helix and loft transition).
+The 14 parts under `Cases/` use Firmament V2. The original FL2 study recorded
+loft and thread as unsupported. The current cases use `Loft<Convex>` for the
+rectangle-to-round transition and `Thread` for the metric shaft.
 
-The suite is designed for measurement, not pass-rate inflation:
-
-- successes identify what is currently easy,
-- partials expose awkward or fragile expressions,
-- failures document genuinely missing shape capabilities.
+`StockFixtureTests` builds each part and reads its STEP export back into the
+kernel. Generated reports and solids stay under `artifacts/local/frictionlab/`.
 
 ## FL3 milestone — placement/reference ergonomics mini-lab
 
@@ -51,8 +50,8 @@ dotnet run --project Aetheris.Firmament.FrictionLab/Aetheris.Firmament.FrictionL
 ```
 
 Outputs:
-- `Reports/summary.json`
-- `Reports/Artifacts/*.step` (only when export succeeds)
+- `artifacts/local/frictionlab/summary.json`
+- `artifacts/local/frictionlab/Artifacts/*.step` (only when export succeeds)
 
 Report JSON is reproducible local diagnostic output and is ignored by Git. Promote an individual
 small report only with `git add -f` after confirming that it is a durable review baseline.

@@ -15,8 +15,7 @@ namespace Aetheris.Kernel.Core.Brep.Queries;
 /// Supported v1 subset:
 /// - First-hit ray query on bodies supported by <see cref="BrepSpatialQueries.Raycast"/> (primitive bodies only).
 /// - Local thickness probe for planar faces, measuring along inward face normal only.
-/// - Internal concave manufacturing edge facts for axis-aligned occupied-cell compositions
-///   produced by supported safe boolean additive-root flows.
+/// - Sharp vertical internal edges of simple orthogonal prisms, from their boundary faces.
 ///
 /// Unsupported requests return explicit diagnostics instead of approximate results.
 /// </summary>
@@ -99,187 +98,68 @@ public static class BrepManufacturingQueries
         ToleranceContext? tolerance = null)
     {
         var context = tolerance ?? ToleranceContext.Default;
-        var composition = body.SafeBooleanComposition;
-        if (composition?.OccupiedCells is null || composition.OccupiedCells.Count == 0)
+        var sides = new Dictionary<EdgeId, List<(FaceId Face, Vector3D Normal, Vector3D Away)>>();
+        var caps = 0;
+        foreach (var face in body.Topology.Faces)
         {
-            return KernelResult<IReadOnlyList<ConcaveManufacturingEdgeFact>>.Failure([
-                NotImplemented("Concave manufacturing-edge query v1 supports occupied-cell additive-root compositions only.")
+            if (face.LoopIds.Count != 1 || body.GetFaceSurface(face.Id).Plane is not { } plane)
+                return Unsupported();
+
+            var binding = body.Bindings.GetFaceBinding(face.Id);
+            var normal = plane.Normal.ToVector() * (binding.Orientation.IsAlignedWithSurface ? 1 : -1);
+            var uses = body.Topology.GetLoop(face.LoopIds[0]).CoedgeIds;
+            if (IsUnit(normal.Z))
+            {
+                caps++;
+                continue;
+            }
+            if (uses.Count != 4 || !(IsUnit(normal.X) || IsUnit(normal.Y)))
+                return Unsupported();
+
+            var vertical = 0;
+            foreach (var use in uses.Select(body.Topology.GetCoedge))
+            {
+                if (!body.TryGetEdgeCurve(use.EdgeId, out var curve) || curve?.Line3 is not { } line)
+                    return Unsupported();
+                if (!IsUnit(line.Direction.Z)) continue;
+                vertical++;
+
+                // Follow the next horizontal edge away from this corner. At a
+                // reentrant edge both adjacent faces extend outside the other
+                // face's support plane. Reversing either loop leaves this unchanged.
+                var next = body.Topology.GetCoedge(use.NextCoedgeId);
+                if (!body.TryGetEdgeCurve(next.EdgeId, out var adjacent) || adjacent?.Line3 is not { } rail ||
+                    !ToleranceMath.AlmostZero(rail.Direction.Z, context))
+                    return Unsupported();
+                var away = rail.Direction.ToVector() * (next.IsReversed ? -1 : 1);
+                if (!sides.TryGetValue(use.EdgeId, out var pair))
+                    sides[use.EdgeId] = pair = [];
+                pair.Add((face.Id, normal, away));
+            }
+            if (vertical != 2) return Unsupported();
+        }
+
+        if (caps != 2 || sides.Count < 4) return Unsupported();
+        var facts = new List<ConcaveManufacturingEdgeFact>();
+        foreach (var (edge, pair) in sides.OrderBy(entry => entry.Key.Value))
+        {
+            if (pair.Count != 2) return Unsupported();
+            var a = pair[0];
+            var b = pair[1];
+            var first = a.Away.Dot(b.Normal);
+            var second = b.Away.Dot(a.Normal);
+            if (!IsUnit(first) || !IsUnit(second) || first * second < 0) return Unsupported();
+            if (first > 0)
+                facts.Add(new(edge, a.Face, b.Face, ConcaveManufacturingEdgeGeometryClass.PlanarPlanarLinearSharp,
+                    RequiresFiniteToolRadius: true, MinimumToolRadiusLowerBound: 0));
+        }
+        return KernelResult<IReadOnlyList<ConcaveManufacturingEdgeFact>>.Success(facts);
+
+        bool IsUnit(double component) => ToleranceMath.AlmostEqual(double.Abs(component), 1, context);
+        static KernelResult<IReadOnlyList<ConcaveManufacturingEdgeFact>> Unsupported() =>
+            KernelResult<IReadOnlyList<ConcaveManufacturingEdgeFact>>.Failure([
+                NotImplemented("Internal corner inspection requires a simple axis-aligned prism with rectangular side faces.")
             ]);
-        }
-
-        var faces = body.Bindings.FaceBindings
-            .Select(binding => (binding.FaceId, Surface: body.Geometry.GetSurface(binding.SurfaceGeometryId)))
-            .Where(entry => entry.Surface.Kind == SurfaceGeometryKind.Plane && entry.Surface.Plane is not null)
-            .Select(entry => (entry.FaceId, Plane: entry.Surface.Plane!.Value))
-            .ToArray();
-
-        var xNegative = faces.Where(f => IsAxisNormal(f.Plane.Normal, AxisKind.X, false, context)).ToArray();
-        var xPositive = faces.Where(f => IsAxisNormal(f.Plane.Normal, AxisKind.X, true, context)).ToArray();
-        var yNegative = faces.Where(f => IsAxisNormal(f.Plane.Normal, AxisKind.Y, false, context)).ToArray();
-        var yPositive = faces.Where(f => IsAxisNormal(f.Plane.Normal, AxisKind.Y, true, context)).ToArray();
-
-        var cornerCandidates = EnumerateInternalCorners(composition.OccupiedCells, context.Linear);
-        var edgeFacts = new List<ConcaveManufacturingEdgeFact>();
-
-        foreach (var corner in cornerCandidates)
-        {
-            var xFace = ResolveCornerFace(corner.X, corner.EmptyToPositiveX ? xPositive : xNegative, AxisKind.X, context);
-            var yFace = ResolveCornerFace(corner.Y, corner.EmptyToPositiveY ? yPositive : yNegative, AxisKind.Y, context);
-            if (!xFace.HasValue || !yFace.HasValue)
-            {
-                continue;
-            }
-
-            var sharedEdgeId = TryResolveSharedLinearEdge(body, xFace.Value.FaceId, yFace.Value.FaceId);
-            if (!sharedEdgeId.HasValue)
-            {
-                continue;
-            }
-
-            edgeFacts.Add(new ConcaveManufacturingEdgeFact(
-                sharedEdgeId.Value,
-                xFace.Value.FaceId,
-                yFace.Value.FaceId,
-                ConcaveManufacturingEdgeGeometryClass.PlanarPlanarLinearSharp,
-                RequiresFiniteToolRadius: true,
-                MinimumToolRadiusLowerBound: 0d));
-        }
-
-        return KernelResult<IReadOnlyList<ConcaveManufacturingEdgeFact>>.Success(edgeFacts
-            .DistinctBy(fact => fact.EdgeId)
-            .OrderBy(fact => fact.EdgeId.Value)
-            .ToArray());
-    }
-
-    private static EdgeId? TryResolveSharedLinearEdge(BrepBody body, FaceId firstFaceId, FaceId secondFaceId)
-    {
-        var firstEdges = body.GetEdges(firstFaceId);
-        var secondEdges = new HashSet<EdgeId>(body.GetEdges(secondFaceId));
-
-        foreach (var edgeId in firstEdges)
-        {
-            if (!secondEdges.Contains(edgeId))
-            {
-                continue;
-            }
-
-            if (!body.TryGetEdgeCurve(edgeId, out var curve) || curve is null || curve.Kind != CurveGeometryKind.Line3)
-            {
-                continue;
-            }
-
-            return edgeId;
-        }
-
-        return null;
-    }
-
-    private static (FaceId FaceId, PlaneSurface Plane)? ResolveCornerFace(
-        double coordinate,
-        IReadOnlyList<(FaceId FaceId, PlaneSurface Plane)> faces,
-        AxisKind axis,
-        ToleranceContext tolerance)
-    {
-        foreach (var face in faces)
-        {
-            var value = axis == AxisKind.X ? face.Plane.Origin.X : face.Plane.Origin.Y;
-            if (ToleranceMath.AlmostEqual(value, coordinate, tolerance))
-            {
-                return face;
-            }
-        }
-
-        return null;
-    }
-
-    private static bool IsAxisNormal(Direction3D direction, AxisKind axis, bool positive, ToleranceContext tolerance)
-    {
-        var expected = axis switch
-        {
-            AxisKind.X => positive ? new Vector3D(1d, 0d, 0d) : new Vector3D(-1d, 0d, 0d),
-            AxisKind.Y => positive ? new Vector3D(0d, 1d, 0d) : new Vector3D(0d, -1d, 0d),
-            _ => Vector3D.Zero,
-        };
-
-        var vector = direction.ToVector();
-        return ToleranceMath.AlmostEqual(vector.X, expected.X, tolerance)
-            && ToleranceMath.AlmostEqual(vector.Y, expected.Y, tolerance)
-            && ToleranceMath.AlmostEqual(vector.Z, expected.Z, tolerance);
-    }
-
-    private static IReadOnlyList<InternalCornerCandidate> EnumerateInternalCorners(
-        IReadOnlyList<AxisAlignedBoxExtents> cells,
-        double tolerance)
-    {
-        var xCoords = cells.SelectMany(cell => new[] { cell.MinX, cell.MaxX }).Distinct().OrderBy(v => v).ToArray();
-        var yCoords = cells.SelectMany(cell => new[] { cell.MinY, cell.MaxY }).Distinct().OrderBy(v => v).ToArray();
-
-        if (xCoords.Length < 3 || yCoords.Length < 3)
-        {
-            return [];
-        }
-
-        var occupied = new bool[xCoords.Length - 1, yCoords.Length - 1];
-        for (var xi = 0; xi < xCoords.Length - 1; xi++)
-        {
-            for (var yi = 0; yi < yCoords.Length - 1; yi++)
-            {
-                var cx = 0.5d * (xCoords[xi] + xCoords[xi + 1]);
-                var cy = 0.5d * (yCoords[yi] + yCoords[yi + 1]);
-                occupied[xi, yi] = cells.Any(cell =>
-                    cx > cell.MinX + tolerance
-                    && cx < cell.MaxX - tolerance
-                    && cy > cell.MinY + tolerance
-                    && cy < cell.MaxY - tolerance);
-            }
-        }
-
-        var result = new List<InternalCornerCandidate>();
-        for (var xi = 1; xi < xCoords.Length - 1; xi++)
-        {
-            for (var yi = 1; yi < yCoords.Length - 1; yi++)
-            {
-                var sw = occupied[xi - 1, yi - 1];
-                var se = occupied[xi, yi - 1];
-                var nw = occupied[xi - 1, yi];
-                var ne = occupied[xi, yi];
-                var count = (sw ? 1 : 0) + (se ? 1 : 0) + (nw ? 1 : 0) + (ne ? 1 : 0);
-                if (count != 3)
-                {
-                    continue;
-                }
-
-                // Empty quadrant direction decides which pair of boundary normals meet at the re-entrant corner.
-                // Coordinate points to the corner line x=xCoords[xi], y=yCoords[yi].
-                var emptyToPositiveX = !se && !ne;
-                var emptyToPositiveY = !nw && !ne;
-
-                if (!sw)
-                {
-                    emptyToPositiveX = false;
-                    emptyToPositiveY = false;
-                }
-                else if (!se)
-                {
-                    emptyToPositiveX = true;
-                    emptyToPositiveY = false;
-                }
-                else if (!nw)
-                {
-                    emptyToPositiveX = false;
-                    emptyToPositiveY = true;
-                }
-                else if (!ne)
-                {
-                    emptyToPositiveX = true;
-                    emptyToPositiveY = true;
-                }
-
-                result.Add(new InternalCornerCandidate(xCoords[xi], yCoords[yi], emptyToPositiveX, emptyToPositiveY));
-            }
-        }
-
-        return result;
     }
 
     private static KernelDiagnostic NotImplemented(string message)
@@ -289,13 +169,6 @@ public static class BrepManufacturingQueries
             message,
             Source: nameof(BrepManufacturingQueries));
 
-    private enum AxisKind
-    {
-        X,
-        Y,
-    }
-
-    private readonly record struct InternalCornerCandidate(double X, double Y, bool EmptyToPositiveX, bool EmptyToPositiveY);
 }
 
 public enum LocalThicknessDirectionMode

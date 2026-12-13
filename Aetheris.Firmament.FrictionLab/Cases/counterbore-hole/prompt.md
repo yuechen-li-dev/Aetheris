@@ -1,3 +1,3 @@
 # Prompt
 
-Author a plate with one counterbore hole using stacked subtract operations.
+Author a plate with one through hole and a flat counterbore on its top face.

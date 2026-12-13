@@ -49,8 +49,8 @@ public sealed class FirmamentCirLoweringTests
     [Fact]
     public void FirmamentCirLowerer_OnFacePlacement_UsesSharedAnchor()
     {
-        var compile = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament"));
-        var lower = FirmamentCirLowerer.Lower(compile.Compilation.Value.PrimitiveLoweringPlan!);
+        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament");
+        var lower = FirmamentCirLowerer.Lower(plan);
         Assert.True(lower.IsSuccess);
         Assert.True(lower.Value.Root.Bounds.Max.Z > 5d);
     }

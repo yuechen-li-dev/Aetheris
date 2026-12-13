@@ -134,10 +134,9 @@ ops[2]:
         var basePrimitive = Assert.Single(plan.Primitives);
         var addBoolean = Assert.Single(plan.Booleans);
 
-        var compilation = Compile(source);
-        Assert.True(compilation.Compilation.IsSuccess);
-
-        var publishedBase = compilation.Compilation.Value.PrimitiveExecutionResult!.ExecutedPrimitives.Single(p => p.FeatureId == "base").Body;
+        var stock = FirmamentPrimitiveExecutor.Execute(plan with { Booleans = [] });
+        Assert.True(stock.IsSuccess);
+        var publishedBase = Assert.Single(stock.Value.ExecutedPrimitives).Body;
         var publishedBaseBounds = GetBounds(publishedBase);
         Assert.Equal(new Point3D(0d, 0d, 0d), publishedBaseBounds.Min);
         Assert.Equal(new Point3D(60d, 20d, 10d), publishedBaseBounds.Max);
@@ -160,10 +159,10 @@ ops[2]:
         Assert.Equal(new Point3D(0d, 0d, 0d), publishedToolBounds.Min);
         Assert.Equal(new Point3D(10d, 20d, 60d), publishedToolBounds.Max);
 
-        var publishedBoolean = compilation.Compilation.Value.PrimitiveExecutionResult.ExecutedBooleans.Single(b => b.FeatureId == "bracket").Body;
-        var publishedBooleanBounds = GetBounds(publishedBoolean);
-        Assert.Equal(new Point3D(0d, 0d, 0d), publishedBooleanBounds.Min);
-        Assert.Equal(new Point3D(60d, 20d, 60d), publishedBooleanBounds.Max);
+        var root = FirmamentCirLowerer.Lower(plan);
+        Assert.True(root.IsSuccess);
+        Assert.Equal(new Point3D(0d, 0d, 0d), root.Value.Root.Bounds.Min);
+        Assert.Equal(new Point3D(60d, 20d, 60d), root.Value.Root.Bounds.Max);
     }
 
     [Fact]

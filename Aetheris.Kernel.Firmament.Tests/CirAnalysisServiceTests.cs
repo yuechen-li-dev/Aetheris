@@ -33,7 +33,7 @@ public sealed class CirAnalysisServiceTests
     [Fact]
     public void CirAnalysisService_FirmamentPlan_BoxBasic_Succeeds()
     {
-        var plan = CompilePlan("fixtures/Compatibility/LegacyV1/Examples/box_basic.firmament");
+        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/box_basic.firmament");
         var result = CirNativeAnalysisService.AnalyzeFirmamentPlan(plan, denseResolution: 30);
 
         Assert.True(result.Success);
@@ -48,7 +48,7 @@ public sealed class CirAnalysisServiceTests
     [Fact]
     public void CirAnalysisService_FirmamentPlan_BoxMinusCylinder_Succeeds()
     {
-        var plan = CompilePlan("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
+        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
         var result = CirNativeAnalysisService.AnalyzeFirmamentPlan(plan, denseResolution: 32);
 
         Assert.True(result.Success);
@@ -61,7 +61,7 @@ public sealed class CirAnalysisServiceTests
     [Fact]
     public void CirAnalysisService_UnsupportedFirmamentPlan_FailsClearly()
     {
-        var plan = CompilePlan("fixtures/Compatibility/LegacyV1/Examples/rounded_corner_box_basic.firmament");
+        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/rounded_corner_box_basic.firmament");
         var result = CirNativeAnalysisService.AnalyzeFirmamentPlan(plan, denseResolution: 24);
 
         Assert.False(result.Success);
@@ -73,7 +73,7 @@ public sealed class CirAnalysisServiceTests
     [Fact]
     public void AdaptiveVolume_MetadataPresent()
     {
-        var plan = CompilePlan("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
+        var plan = FirmamentCorpusHarness.LowerForCir("fixtures/Compatibility/LegacyV1/Examples/boolean_box_cylinder_hole.firmament");
         var options = new SdfAdaptiveVolumeOptions(MaxDepth: 6, DirectSampleGrid: 2, MaxTraceEvents: 20);
 
         var result = CirNativeAnalysisService.AnalyzeFirmamentPlan(plan, adaptiveOptions: options);
@@ -88,10 +88,4 @@ public sealed class CirAnalysisServiceTests
         Assert.True(result.Volume.RegionsSubdivided >= 0);
     }
 
-    private static Lowering.FirmamentPrimitiveLoweringPlan CompilePlan(string fixture)
-    {
-        var compile = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText(fixture));
-        Assert.True(compile.Compilation.IsSuccess);
-        return compile.Compilation.Value.PrimitiveLoweringPlan!;
-    }
 }

@@ -853,7 +853,7 @@ public sealed class CliBaselineTests
         var buildStdout = new StringWriter();
         var buildStderr = new StringWriter();
         var buildExitCode = Aetheris.CLI.CliRunner.Run(
-            ["build", Path.Combine(RepoRoot, "fixtures/Compatibility/LegacyV1/Corpus/valid/m5b-valid-fillet-concave-overlap-lroot.firmament"), "--out", outputPath],
+            ["build", Path.Combine(RepoRoot, "fixtures/Regression/Fillet/offset-l-round.firmament"), "--out", outputPath],
             buildStdout,
             buildStderr);
         Assert.Equal(0, buildExitCode);
@@ -881,7 +881,7 @@ public sealed class CliBaselineTests
     }
 
     [Fact]
-    public void Build_And_Analyze_BoundedChainedSameRadiusFillet_Reports_MultipleCylindricalSurfaces_And_Manifoldness()
+    public void Build_And_Analyze_AdjacentWebRootRounds_Reports_MultipleCylindricalSurfaces_And_Manifoldness()
     {
         var outputPath = Path.Combine(Path.GetTempPath(), $"cli-m5b-bounded-chained-fillet-{Guid.NewGuid():N}.step");
         if (File.Exists(outputPath))
@@ -892,7 +892,7 @@ public sealed class CliBaselineTests
         var buildStdout = new StringWriter();
         var buildStderr = new StringWriter();
         var buildExitCode = Aetheris.CLI.CliRunner.Run(
-            ["build", Path.Combine(RepoRoot, "fixtures/Compatibility/LegacyV1/Corpus/valid/m5b-valid-fillet-concave-chained-adjacent-pair.firmament"), "--out", outputPath],
+            ["build", Path.Combine(RepoRoot, "fixtures/Regression/Fillet/web-root-rounds.firmament"), "--out", outputPath],
             buildStdout,
             buildStderr);
         Assert.Equal(0, buildExitCode);
@@ -912,7 +912,7 @@ public sealed class CliBaselineTests
             .Count(face => face.GetProperty("surfaceType").GetString() is "Cylinder"
                 && Math.Abs(face.GetProperty("radius").GetDouble() - 0.4d) <= 1e-8);
 
-        Assert.True(cylinderCountAtRadius >= 2, "Expected at least two radius-0.4 cylindrical faces in bounded chained fillet export.");
+        Assert.True(cylinderCountAtRadius >= 2, "Expected at least two radius-0.4 cylindrical faces in the traced web export.");
         File.Delete(outputPath);
     }
 
@@ -1010,7 +1010,7 @@ public sealed class CliBaselineTests
         var buildStdout = new StringWriter();
         var buildStderr = new StringWriter();
         var buildExitCode = Aetheris.CLI.CliRunner.Run(
-            ["build", Path.Combine(RepoRoot, "fixtures/Compatibility/LegacyV1/Corpus/valid/e7-valid-chamfer-concave-overlap-lroot.firmament"), "--out", outputPath],
+            ["build", Path.Combine(RepoRoot, "fixtures/Regression/Fillet/offset-l-chamfer.firmament"), "--out", outputPath],
             buildStdout,
             buildStderr);
         Assert.Equal(0, buildExitCode);

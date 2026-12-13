@@ -33,7 +33,7 @@ IR) goes, once nothing builds through it.
 | 2.13 | Side-face holes: the only box side hole on the old route (`region … cut Cylinder` from +X through -X) is an Extrude with a side `Hole<Shaft>`, same centre, radius and centred frame; a blind countersink on top (`end: depth d`) is a flat-floored Compose countersink. A trace of `BuildComposition` over all 1838 fixtures now fires for none | done |
 | 2.14 | `BrepBoundedFillet/Chamfer`, `BrepBody.SafeBooleanComposition`: their only production caller is the V1 `FirmamentPrimitiveExecutor` (`ops:`), so they leave with item 1.3 rather than being reworked first | moved to cut 1 (1.3) |
 | 2.15 | `AxisAlignedBoxExtents` and the analytic surface records (`AnalyticSurface`, `AnalyticSurfaceKind`, `RecognizedCylinder/Cone/Sphere/Torus`) live in `Brep/Analytic` (namespace `Aetheris.Kernel.Core.Brep`). LatticeFill, Draft, the bounded chamfer, DFM enforcement and the build route no longer import the Boolean namespace; void facts and STEP normalization still read `SafeBooleanComposition` (goes with 1.3) | done |
-| 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. V1-only dependencies remain with 1.3. | verified locally, pending merge |
+| 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. V1-only dependencies remain with 1.3. | done ([#849](https://github.com/yuechen-li-dev/Aetheris/pull/849)) |
 | 2.17 | Re-baseline STEP and topology fixtures once, after 2.8–2.13 | open |
 
 How to know 2.8–2.13 are finished: the 1,741-file corpus run with a tracer on `BuildComposition` reaches it from
@@ -41,16 +41,18 @@ no V2 document. See `compose-continuous-walls.md` for what is done.
 
 ## Cut 1: the general boolean
 
+See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary and remaining recovery calls.
+
 `BrepBoolean.Execute` (union, subtract, intersect), the orthogonal-union builder, the pocket, keyway and slot
 families, body recognition, `SafeComposition.TryRecognize` and `HoleFeatureRecognition`. No V2 document reaches
 them.
 
 | # | Item | Status |
 | --- | --- | --- |
-| 1.1 | V1 compatibility sources with `ops: add/subtract/intersect`: refuse with one diagnostic pointing at `aetheris migrate`; `migrate` rewrites axis-aligned box/cylinder add/subtract to Compose and refuses the rest by name; migrate or delete the ~78 LegacyV1 fixtures | open |
-| 1.2 | `Aetheris.Server` `/union`, `/subtract`, `/intersect` (`KernelEndpoints.cs`): delete | open |
-| 1.3 | `FirmamentPrimitiveExecutor` and `CirBrepMaterializer` boolean calls (the V1 primitive bridge) | open |
-| 1.4 | V1 auto-hole PMI in `FirmamentStepExporter` (uses `HoleFeatureRecognition`) | open |
+| 1.1 | V1 compatibility sources with `ops: add/subtract/intersect`: refuse with one diagnostic pointing at `aetheris migrate`; `migrate` rewrites axis-aligned box/cylinder add/subtract to Compose and refuses the rest by name; migrate or delete the legacy fixtures | partial locally, fixture retirement pending |
+| 1.2 | Delete the Server operations/boolean endpoint under both document prefixes and the client wrapper | local checkpoint |
+| 1.3 | `FirmamentPrimitiveExecutor` and `CirBrepMaterializer` boolean calls (the V1 primitive bridge) | local checkpoint, separate recovery paths remain |
+| 1.4 | V1 auto-hole PMI in `FirmamentStepExporter` (uses `HoleFeatureRecognition`) | local checkpoint |
 | 1.5 | FrictionLab CIR labs that call the boolean: delete or move to a lab-only copy | open |
 | 1.6 | Delete the namespace; delete or port its tests | open |
 

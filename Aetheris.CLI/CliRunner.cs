@@ -233,6 +233,7 @@ public static class CliRunner
                 "validate" => RunValidate(args.Skip(1).ToArray(), stdout, stderr),
                 "frontend-shadow" => FrontendShadowCommand.Run(args.Skip(1).ToArray(), stdout, stderr),
                 "format" => RunFormat(args.Skip(1).ToArray(), stdout, stderr),
+                "migrate" => RunBooleanMigration(args.Skip(1).ToArray(), stdout, stderr),
                 "migrate-feature-templates" => RunRecipeMigration(args.Skip(1).ToArray(), stdout, stderr),
                 "imported-features" => ImportedFeaturesCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
@@ -280,6 +281,35 @@ public static class CliRunner
             return 1;
         }
         catch (Exception ex)
+        {
+            stderr.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
+    private static int RunBooleanMigration(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        const string usage = "Usage: aetheris migrate <input.firmament> [--output <new.firmament>]";
+        if (args is ["--help"] or ["-h"]) { stdout.WriteLine(usage); return 0; }
+        if (args is not ([_] or [_, "--output", _])) { stderr.WriteLine(usage); return 2; }
+        try
+        {
+            var result = Kernel.Firmament.Compatibility.V1.FirmamentBooleanMigration.Rewrite(File.ReadAllText(args[0]));
+            if (!result.IsSuccess)
+            {
+                foreach (var diagnostic in result.Diagnostics) stderr.WriteLine(diagnostic.Message);
+                return 1;
+            }
+            if (args.Length == 1) stdout.Write(result.Value);
+            else
+            {
+                using var stream = new FileStream(args[2], FileMode.CreateNew, FileAccess.Write);
+                using var writer = new StreamWriter(stream);
+                writer.Write(result.Value);
+            }
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             stderr.WriteLine(ex.Message);
             return 1;
@@ -5619,6 +5649,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  mesh       Export a supported exact B-rep as STL or topology-preserving OBJ.");
         stdout.WriteLine("  view       Build/open a model in Cadmata.");
         stdout.WriteLine("  imported-features Discover proved imported-hole candidates and build named revision plans.");
+        stdout.WriteLine("  migrate             Rewrite compatible V1 box/cylinder operations as V2 Compose.");
         stdout.WriteLine("  migrate-feature-templates Verify and rewrite compatible record Patterns as Feature recipes.");
         stdout.WriteLine("  lock          Generate or explicitly update firmament.lock.toml dependency receipts.");
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
@@ -5678,7 +5709,7 @@ Model CanonicalPanel {
     private static void WriteBuildHelp(TextWriter stdout)
     {
         stdout.WriteLine("Build a Firmament product. Exact geometry exports as STEP, and a sculpting mesh state exports as GLB or STL.");
-        stdout.WriteLine("Explicitly versioned Firmament V1 TOON/JSON files remain readable through the historical compatibility route and emit one warning.");
+        stdout.WriteLine("V1 add, subtract and intersect are retired. Use 'aetheris migrate' for compatible box and cylinder operations.");
         stdout.WriteLine("Legacy JSON .firmasm is a separate assembly compatibility format; inspect or export it with 'aetheris asm'.");
         stdout.WriteLine();
         stdout.WriteLine(BuildUsage);

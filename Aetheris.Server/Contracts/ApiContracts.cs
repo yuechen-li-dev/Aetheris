@@ -71,8 +71,6 @@ public sealed record RevolveRequestDto(
     Vector3Dto UAxis,
     double AngleRadians = 0d);
 
-public sealed record BooleanRequestDto(Guid LeftBodyId, Guid RightBodyId, string Operation);
-
 public sealed record TessellationOptionsDto(double? AngularToleranceRadians, double? ChordTolerance, int? MinimumSegments, int? MaximumSegments);
 
 public sealed record TessellateRequestDto(TessellationOptionsDto? Options);

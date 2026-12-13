@@ -5,6 +5,16 @@ namespace Aetheris.Kernel.Firmament.Tests;
 
 internal static class FirmamentCorpusHarness
 {
+    // CIR analysis accepts typed plans independently of the retired V1 execution bridge.
+    public static Lowering.FirmamentPrimitiveLoweringPlan LowerForCir(string fixture)
+    {
+        var parsed = new global::Aetheris.Kernel.Firmament.Compatibility.V1.LegacyFirmamentV1SourceReader().ReadAuto(ReadFixtureText(fixture));
+        Assert.True(parsed.IsSuccess);
+        var plan = Lowering.FirmamentPrimitiveLowerer.Lower(parsed.Value);
+        Assert.True(plan.IsSuccess);
+        return plan.Value;
+    }
+
     public static FirmamentCorpusManifest LoadManifest(string relativePath)
     {
         var fullPath = Path.Combine(RepoRoot(), relativePath.Replace('/', Path.DirectorySeparatorChar));

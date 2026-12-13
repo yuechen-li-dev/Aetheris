@@ -43,9 +43,9 @@ public sealed class DisplayProjectionTests
     }
 
     [Fact]
-    public void ExistingBoundedCsgMirrorRetainsItsEvaluableRootWithoutSerializingAst()
+    public void PrimitiveMirrorRetainsItsEvaluableRootWithoutSerializingAst()
     {
-        var compilation = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/w2_cylinder_root_blind_bore_semantic.firmament"));
+        var compilation = FirmamentCorpusHarness.Compile(FirmamentCorpusHarness.ReadFixtureText("fixtures/Compatibility/LegacyV1/Examples/cylinder_basic.firmament"));
         Assert.True(compilation.Compilation.IsSuccess);
         var mirror = compilation.Compilation.Value.PrimitiveExecutionResult!.NativeGeometryState.CirMirror;
         Assert.NotNull(mirror.RuntimeRoot);

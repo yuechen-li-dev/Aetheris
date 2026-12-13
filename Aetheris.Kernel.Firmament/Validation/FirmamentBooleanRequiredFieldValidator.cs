@@ -243,6 +243,9 @@ internal static class FirmamentBooleanRequiredFieldValidator
 
     private static KernelResult<bool> ValidateFilletEntry(FirmamentParsedOpEntry entry, int opIndex)
     {
+        if (entry.RawFields.TryGetValue("profile", out var profile) && profile is not ("Circular" or "CurvatureContinuous"))
+            return InvalidFieldValue("profile", opIndex, entry.OpName, "BoundedFilletProfileUnsupported: expected Circular or CurvatureContinuous");
+
         if (!TryGetRequiredNonEmptyScalar(entry, "id", opIndex, out var missingOrTypeDiagnostic))
         {
             return KernelResult<bool>.Failure([missingOrTypeDiagnostic!]);

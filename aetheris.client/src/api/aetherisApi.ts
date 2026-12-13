@@ -102,14 +102,6 @@ export interface ForgeTemplateDescriptionDto { id: string; displayName: string; 
 export interface GalleryArtifactDto { kind: ForgeArtifactKindDto; name: string; exportPath?: string | null; contentType: string; size: number; sha256: string; content: string; }
 export interface GalleryInvocationResponseDto { success: boolean; identity: { template: string; templateVersion: string; specialization?: string | null }; diagnostics: { code: string; severity: string; message: string; target?: string | null }[]; artifacts: GalleryArtifactDto[]; executionMilliseconds: number; }
 
-export type BooleanOperation = "union" | "subtract" | "intersect";
-
-export interface BooleanRequestDto {
-	leftBodyId: string;
-	rightBodyId: string;
-	operation: BooleanOperation;
-}
-
 export interface Point3Dto {
 	x: number;
 	y: number;
@@ -578,16 +570,6 @@ export async function translateBody(
 			body: JSON.stringify({ translation }),
 		},
 	);
-}
-
-export async function executeBoolean(
-	documentId: string,
-	requestDto: BooleanRequestDto,
-): Promise<BodyCreatedResponseDto> {
-	return request<BodyCreatedResponseDto>(`/api/v1/documents/${documentId}/operations/boolean`, {
-		method: "POST",
-		body: JSON.stringify(requestDto),
-	});
 }
 
 export async function exportDefinitionStep(

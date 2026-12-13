@@ -16,14 +16,15 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class G3DebugSpanAlignmentTests
 {
     [Fact]
-    public void BlindHoleMountBlock_ProductionBooleanInputs_Resolve_To_BlindFromTop_With_TopFace_Entry()
+    public void BlindHoleMountBlock_LoweredInputs_Resolve_To_BlindFromTop_With_TopFace_Entry()
     {
         var plan = LowerCase("Aetheris.Firmament.FrictionLab/Cases/blind-hole-mount-block/part.firmament");
         var root = Assert.Single(plan.Primitives);
         var cut = Assert.Single(plan.Booleans);
 
-        var execution = CompileCase("Aetheris.Firmament.FrictionLab/Cases/blind-hole-mount-block/part.firmament");
-        var rootBody = execution.PrimitiveExecutionResult!.ExecutedPrimitives.Single(p => p.FeatureId == root.FeatureId).Body;
+        var stock = FirmamentPrimitiveExecutor.Execute(plan with { Booleans = [] });
+        Assert.True(stock.IsSuccess);
+        var rootBody = Assert.Single(stock.Value.ExecutedPrimitives).Body;
         Assert.True(BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(rootBody, Tolerance, out var rootBox, out _));
         Assert.Equal(-5d, rootBox.MinZ);
         Assert.Equal(15d, rootBox.MaxZ);
@@ -140,12 +141,5 @@ public sealed class G3DebugSpanAlignmentTests
 
     private static readonly ToleranceContext Tolerance = ToleranceContext.Default;
 
-    private static FirmamentCompilationArtifact CompileCase(string relativePath)
-    {
-        var source = FirmamentCorpusHarness.ReadFixtureText(relativePath);
-        var compile = new FirmamentCompiler().Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(source)));
-        Assert.True(compile.Compilation.IsSuccess);
-        return compile.Compilation.Value;
-    }
 
 }

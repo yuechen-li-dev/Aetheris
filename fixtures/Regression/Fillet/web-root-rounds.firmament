@@ -1,0 +1,28 @@
+Model WebRootRounds {
+  units: mm
+  Concept Struct layout on XY {
+    Rect2 foot { center: [0mm, 0mm]; size: [12mm, 4mm] }
+    Rect2 web { center: [0mm, 2.5mm]; size: [6mm, 1mm] }
+    Rect2 cap { center: [0mm, 4mm]; size: [12mm, 2mm] }
+  }
+  Profile section using layout {
+    Loop Outer {
+      foot.Bottom as Base
+        |> foot.Right as RightToe
+        |> foot.Top to web.BottomRight as Seat
+        |> web.Right as RightWeb
+        |> cap.Bottom from web.TopRight as Ledge
+        |> cap.Right as RightCap
+        |> cap.Top as Crown
+        |> cap.Left as LeftCap
+        |> cap.Bottom to web.TopLeft as Lip
+        |> Round(0.4mm) as UpperRound
+        |> web.Left as LeftWeb
+        |> Round(0.4mm) as LowerRound
+        |> foot.Top from web.BottomLeft as Deck
+        |> foot.Left as LeftToe
+        |> Close
+    }
+  }
+  Extrude stock { profile: section; from: 0mm; to: 10mm }
+}

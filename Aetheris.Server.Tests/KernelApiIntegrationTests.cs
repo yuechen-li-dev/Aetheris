@@ -147,30 +147,19 @@ public sealed class KernelApiIntegrationTests : IClassFixture<WebApplicationFact
     public async Task DisplayPrepare_BoxCylinderThroughHole_SuppliesTrimmedPlanarFallbacks()
     {
         var document = await CreateDocumentAsync("/api/v1/documents");
-        var box = await CreateBoxAsync("/api/v1/documents", document.Data!.DocumentId, 40, 30, 12);
-
-        var cylinderResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/documents/{document.Data.DocumentId}/bodies/primitives/cylinder",
-            new CylinderCreateRequestDto(4, 20));
-        cylinderResponse.EnsureSuccessStatusCode();
-        var cylinder = await cylinderResponse.Content.ReadFromJsonAsync<ApiResponseDto<BodyCreatedResponseDto>>();
-        Assert.NotNull(cylinder);
-        Assert.True(cylinder!.Success);
-
-        var translateResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/documents/{document.Data.DocumentId}/bodies/{cylinder.Data!.BodyId}/transform",
-            new TranslateBodyRequestDto(new Vector3Dto(3, -2, 6)));
-        translateResponse.EnsureSuccessStatusCode();
-
-        var booleanResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/documents/{document.Data.DocumentId}/operations/boolean",
-            new BooleanRequestDto(box.Data!.BodyId, cylinder.Data.BodyId, "subtract"));
-        booleanResponse.EnsureSuccessStatusCode();
-        var resultBody = await booleanResponse.Content.ReadFromJsonAsync<ApiResponseDto<BodyCreatedResponseDto>>();
-        Assert.NotNull(resultBody);
-        Assert.True(resultBody!.Success);
-
-        var prepared = await PrepareDisplayAsync(document.Data.DocumentId, resultBody.Data!.BodyId);
+        var plate = Aetheris.Kernel.Firmament.FirmamentBuildAndExport.CompileSource("""
+            Model Plate {
+              units: mm
+              Box Stock { size: [40mm, 30mm, 12mm] }
+              Modify Stock { Hole<Shaft> Mount { on: +Z; center: Point2(3mm, -2mm); diameter: 8mm; end: ThroughAll } }
+            }
+            """);
+        Assert.True(plate.IsSuccess, string.Join(" | ", plate.Diagnostics));
+        var response = await _client.PostAsJsonAsync($"/api/v1/documents/{document.Data!.DocumentId}/import/step",
+            new StepImportRequestDto(plate.Value.StepText, "plate.step"));
+        response.EnsureSuccessStatusCode();
+        var imported = await response.Content.ReadFromJsonAsync<ApiResponseDto<StepImportResponseDto>>();
+        var prepared = await PrepareDisplayAsync(document.Data.DocumentId, imported!.Data!.OccurrenceId);
 
         Assert.Equal("analytic-only", prepared.Data!.Lane);
         Assert.NotEmpty(prepared.Data.AnalyticPacket.AnalyticFaces);
@@ -463,42 +452,21 @@ public sealed class KernelApiIntegrationTests : IClassFixture<WebApplicationFact
         Assert.InRange(pick.Data.Hits[0].Point.X, 2d, 4d);
     }
 
-    [Fact]
-    public async Task UnsupportedBoolean_OnV1_ReturnsUnprocessableEntityWithDiagnosticEnvelope()
+    [Theory]
+    [InlineData("/api/v1/documents")]
+    [InlineData("/api/documents")]
+    public async Task RetiredBooleanEndpointIsNotMapped(string prefix)
     {
-        var document = await CreateDocumentAsync("/api/v1/documents");
-        var left = await CreateBoxAsync("/api/v1/documents", document.Data!.DocumentId, 1, 1, 1);
-
-        var extrudeResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/documents/{document.Data.DocumentId}/operations/extrude",
-            new ExtrudeRequestDto(
-                [new ProfilePoint2Dto(-0.5, -0.5), new ProfilePoint2Dto(0.5, -0.5), new ProfilePoint2Dto(0.5, 0.5), new ProfilePoint2Dto(-0.5, 0.5)],
-                new Point3Dto(4, 0, 0),
-                new Vector3Dto(0, 0, 1),
-                new Vector3Dto(1, 0, 0),
-                1));
-        extrudeResponse.EnsureSuccessStatusCode();
-
-        var moved = await extrudeResponse.Content.ReadFromJsonAsync<ApiResponseDto<BodyCreatedResponseDto>>();
-        Assert.NotNull(moved);
-        Assert.NotNull(moved!.Data);
-
-        var booleanResponse = await _client.PostAsJsonAsync(
-            $"/api/v1/documents/{document.Data.DocumentId}/operations/boolean",
-            new BooleanRequestDto(left.Data!.BodyId, moved.Data!.BodyId, "union"));
-
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, booleanResponse.StatusCode);
-        var envelope = await booleanResponse.Content.ReadFromJsonAsync<ApiResponseDto<object>>();
-        Assert.NotNull(envelope);
-        Assert.False(envelope!.Success);
-        Assert.Null(envelope.Data);
-        Assert.Contains(envelope.Diagnostics, d => d.Code == "NotImplemented");
-        Assert.All(envelope.Diagnostics, d =>
-        {
-            Assert.False(string.IsNullOrWhiteSpace(d.Code));
-            Assert.False(string.IsNullOrWhiteSpace(d.Severity));
-            Assert.False(string.IsNullOrWhiteSpace(d.Message));
-        });
+        var document = await CreateDocumentAsync(prefix);
+        var path = $"{prefix}/{document.Data!.DocumentId}";
+        var box = await _client.PostAsJsonAsync($"{path}/bodies/primitives/box", new BoxCreateRequestDto(2, 2, 2));
+        box.EnsureSuccessStatusCode();
+        var body = await box.Content.ReadFromJsonAsync<ApiResponseDto<BodyCreatedResponseDto>>();
+        var id = body!.Data!.BodyId;
+        var response = await _client.PostAsJsonAsync($"{path}/operations/boolean",
+            new { leftBodyId = id, rightBodyId = id, operation = "union" });
+        // The web host's GET fallback can return 405 for an unknown POST.
+        Assert.Contains(response.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed });
     }
 
     [Fact]

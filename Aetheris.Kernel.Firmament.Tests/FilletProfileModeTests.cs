@@ -7,16 +7,12 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class FilletProfileModeTests
 {
     [Fact]
-    public void ExistingConcaveFilletRouteCarriesSmoothProfileToStep()
+    public void LegacyConcaveFilletReportsRetiredUnionBeforeAnyProfileIsBuilt()
     {
         var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Fillet/concave-curvature-continuous.firmament");
-        var smooth = CompatibilityBuild(source);
-        Assert.True(smooth.IsSuccess, string.Join("\n", smooth.Diagnostics.Select(d => d.Message)));
-        Assert.Contains("B_SPLINE_SURFACE_WITH_KNOTS", smooth.Value.Export.StepText);
-        var circular = CompatibilityBuild(source.Replace("profile: CurvatureContinuous", "profile: Circular"));
-        Assert.True(circular.IsSuccess, string.Join("\n", circular.Diagnostics.Select(d => d.Message)));
-        Assert.Contains("CYLINDRICAL_SURFACE", circular.Value.Export.StepText);
-        Assert.DoesNotContain("B_SPLINE_SURFACE_WITH_KNOTS", circular.Value.Export.StepText);
+        var result = CompatibilityBuild(source);
+        Assert.False(result.IsSuccess);
+        Assert.Contains("aetheris migrate", Assert.Single(result.Diagnostics).Message);
     }
 
     [Theory]
@@ -26,7 +22,9 @@ public sealed class FilletProfileModeTests
     {
         var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Fillet/concave-curvature-continuous.firmament")
             .Replace("profile: CurvatureContinuous", "profile: " + mode);
-        var result = CompatibilityBuild(source);
+        var parsed = new global::Aetheris.Kernel.Firmament.Compatibility.V1.LegacyFirmamentV1SourceReader().ReadAuto(source);
+        Assert.True(parsed.IsSuccess);
+        var result = Validation.FirmamentBooleanRequiredFieldValidator.Validate(parsed.Value);
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, d => d.Message.Contains("BoundedFilletProfileUnsupported"));
     }

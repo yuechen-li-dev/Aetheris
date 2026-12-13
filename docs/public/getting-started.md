@@ -3,7 +3,7 @@
 Start with a self-contained [bundle](release-bundle.md) for Windows x64, Linux x64 or macOS Apple Silicon. It includes the compiler, Cadmata viewer, examples and runtime. If you only need the CLI, install the .NET global tool with the .NET 10 SDK:
 
 ```powershell
-dotnet tool install --global Aetheris.CLI --version 2.0.0
+dotnet tool install --global Aetheris.CLI --version 2.1.0
 aetheris --help
 ```
 

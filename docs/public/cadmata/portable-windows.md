@@ -1,6 +1,6 @@
 # Cadmata — browser-first Windows bundle
 
-Download `Aetheris-2.0.0-win-x64.zip` from
+Download `Aetheris-2.1.0-win-x64.zip` from
 [Aetheris releases](https://github.com/yuechen-li-dev/Aetheris/releases).
 Extract the entire ZIP to a local folder. Open `Aetheris-win-x64` and run
 **Cadmata.exe**. It starts a local CAD session and opens your default browser.

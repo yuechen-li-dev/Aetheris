@@ -31,9 +31,28 @@ The V2 routes have moved to Compose. Cut 1 also removes the old box-hole builder
 | 2.14 | Remove the occupied-cell fillet, internal chamfer and `BrepBody.SafeBooleanComposition`. Standalone box and corner chamfers remain. | done |
 | 2.15 | Keep box extents and analytic records under `Brep/Analytic`. CNC queries read the face boundary. Void checks use shell roles. STEP normalization preserves those roles. | done |
 | 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. | done ([#849](https://github.com/yuechen-li-dev/Aetheris/pull/849)) |
-| 2.17 | Compare STEP and topology fixtures against the 2.0.0 baseline. Review intentional changes to wall and seam counts before updating expectations. | [63 older inputs checked](v1-boolean-retirement.md#upgrade-check-against-200), baseline review open |
+| 2.17 | Review changes in STEP wall and seam counts relative to 2.0.0 | done for the [63-input upgrade set](v1-boolean-retirement.md#upgrade-check-against-200), see below |
 
 The old `BuildComposition` entry point is absent from the kernel. See [the retirement checks](v1-boolean-retirement.md) for comparison against the canonical STEP outputs.
+
+### Topology review
+
+The 57 paired exports include 18 with unchanged face, edge, vertex and shell
+counts. All 39 count changes fall into three groups.
+
+| Pairs | Change | Check |
+| ---: | --- | --- |
+| 28 | Fewer coincident seam vertices | Unique vertex positions rounded to 0.000001 mm are identical. The decline in repeated positions equals the decline in vertex count for every pair. |
+| 10 | Continuous walls replace faces split at section boundaries | FreeCAD grouped the faces by supporting plane, cylinder or cone. Area on each support agreed within 0.001 mm². The machined mounting block goes from 90 to 29 faces. |
+| 1 | The blind shaft's flat floor becomes a drill point | Explicit `termination: Flat` recovers the previous volume and area. |
+
+The only canonical 2.0.0 `Assert Topology` was Learn lesson 5, outside
+those 57 pairs. The new lesson expects 10 vertices, retaining 7 faces,
+15 edges and one shell. Five other inputs produced no standalone STEP.
+The STEP golden tree has no in-place edits relative to 2.0.0. The
+retirement removes 19 legacy files and adds four [stock inputs](../../../../testdata/step242/golden/stock/README.md)
+with their provenance. Keep the existing platform-specific NIST baselines.
+These checks do not establish persistent face IDs.
 
 ## Cut 1: the general boolean
 
@@ -52,8 +71,8 @@ See the [retirement report](v1-boolean-retirement.md) for the migration boundary
 
 | # | Item | Status |
 | --- | --- | --- |
-| R.1 | Release notes: breaking changes (topology of holed boxes and of every Compose body with continuous walls or holes, V1 ops, Server endpoints). Include the 118° default drill point and the flat-floor spelling. | open |
+| R.1 | Breaking changes, migration, topology, drill clearance and API removals | [2.1.0 release notes](../../../release/2.1.0-notes.md) |
 | R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | source key survived row reversal, Helios reopen still open |
 | R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | done (re-pin at release) |
-| R.4 | Version props, SDK package version, release lane tag (2.1.0) | open |
+| R.4 | Version props, SDK, client, public package checks and release lane defaults | 2.1.0 prepared. Pushing the tag starts publication. |
 | R.5 | Full lane, [canonical STEP replay and clean Learn builds](v1-boolean-retirement.md#canonical-replay). Repeat on the final release revision. | serial Windows and canonical replay passed on bfcb57b8, repeat at release |

@@ -19,7 +19,7 @@ on:
       release_tag:
         description: Existing release to extend without replacing its binaries
         type: string
-        default: v2.0.0
+        default: v2.1.0
   workflow_call:
     inputs:
       product_ref:
@@ -107,7 +107,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.product_ref || (github.event_name == 'pull_request' && github.sha) || inputs.release_tag || 'v2.0.0' }}
+          ref: ${{ inputs.product_ref || (github.event_name == 'pull_request' && github.sha) || inputs.release_tag || 'v2.1.0' }}
           path: artifacts/local/product-source
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -131,7 +131,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FRONTEND_RUN: ${{ inputs.frontend_run_id }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'v2.0.0' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v2.1.0' }}
           CANDIDATE_REFERENCE: ${{ needs.candidate-reference.result }}
         run: |
           $ErrorActionPreference = 'Stop'

@@ -46,10 +46,10 @@ Dangerous operations which may generate degenerate/sliver/zero-dimension geometr
 
 ## Try it
 
-Download a self-contained [release bundle](https://github.com/yuechen-li-dev/Aetheris/releases/tag/v2.0.0) for Windows x64, Linux x64 or macOS Apple Silicon. Each includes the CLI, Cadmata browser viewer, Forge Host, documentation, examples and material catalog; no SDK or Node.js installation is needed. Follow the [bundle walkthrough](docs/public/release-bundle.md). For the CLI alone, install the managed .NET tool with the .NET 10 SDK:
+Download a self-contained [release bundle](https://github.com/yuechen-li-dev/Aetheris/releases/latest) for Windows x64, Linux x64 or macOS Apple Silicon. Each includes the CLI, Cadmata browser viewer, Forge Host, documentation, examples and material catalog; no SDK or Node.js installation is needed. Follow the [bundle walkthrough](docs/public/release-bundle.md). For the CLI alone, install the managed .NET tool with the .NET 10 SDK:
 
 ```powershell
-dotnet tool install --global Aetheris.CLI --version 2.0.0
+dotnet tool install --global Aetheris.CLI --version 2.1.0
 aetheris --version
 aetheris build fixtures/Canonical/PMI/hole-diameter-and-datum.firmament --output artifacts/local/first-part.step --json
 aetheris analyze artifacts/local/first-part.step --json
@@ -74,19 +74,19 @@ $forgeHost = ".\forge-host\Aetheris.Forge.Host.exe"
 python .\samples\forge-interop-x1\python\client.py $forgeHost .\samples\forge-interop-x1\request.json .\out\forge-python
 ```
 
-The bundle contains equivalent [Go, Rust, and TypeScript clients](samples/forge-interop-x1/README.md). Forge Host Protocol v1 is independently versioned from Aetheris `2.0.0`.
+The bundle contains equivalent [Go, Rust, and TypeScript clients](samples/forge-interop-x1/README.md). Forge Host Protocol v1 is independently versioned from Aetheris `2.1.0`.
 
 ## Installation surfaces
 
-| Surface | Use | 2.0.0 status |
+| Surface | Use | 2.1.0 status |
 |---|---|---|
 | Windows release ZIP | Complete CLI + Cadmata + Forge.Host experience | Qualified on `win-x64` |
 | `Aetheris.CLI` .NET tool | Firmament, STEP, Sheet Metal, and FEA commands | Published package; Cadmata not included |
-| Public NuGet libraries | Direct .NET integration | 25 dependency-closed, version-aligned packages |
+| Public NuGet libraries | Direct .NET integration | Version-aligned packages including their project dependencies |
 | Forge.Host | Language-neutral Template invocation | NativeAOT `win-x64`, Protocol v1 |
 | VS Code extension | Firmament syntax and CLI-backed commands | Independently versioned `0.3.0-preview.3` VSIX |
 
-The managed CLI is qualified on Windows x64 and Linux x64. The self-contained desktop ZIP targets Windows x64; macOS is not a qualified release target. See the [release notes](docs/release/2.0.0-notes.md) for capability and experimental API boundaries.
+The managed CLI is qualified on Windows x64 and Linux x64. The self-contained bundles target Windows x64, Linux x64 and macOS on Apple Silicon. See the [release notes](docs/release/2.1.0-notes.md) for capability and experimental API boundaries.
 
 ## License and acknowledgments
 

@@ -1,13 +1,34 @@
-# Aetheris 2.0.0 release notes
+# Aetheris 2.1.0 release notes
 
-Aetheris compiles Firmament engineering source into reviewable artifacts. The
-managed CLI runs in local development and CI; the Windows bundle also includes
-Cadmata and the NativeAOT Forge Host.
+## Before upgrading from 2.0.0
+
+V1 `add`, `subtract` and `intersect` no longer execute. Preserve the old
+model and try `aetheris migrate old.firmament --output converted.firmament`
+for compatible box and cylinder operations. Review the output before
+replacing the original. Intersections and branching histories need a
+[manual rewrite](language/compatibility.md). Author hole PMI explicitly.
+
+The document API no longer accepts POST `operations/boolean` under
+`/api/documents/{id}` or `/api/v1/documents/{id}`. The client helper
+`executeBoolean` and the .NET namespace `Aetheris.Kernel.Core.Brep.Boolean`
+have been removed.
+
+Recheck selections and topology assertions on drilled boxes and Compose
+parts. Continuous walls can replace several faces, and a bore can now share
+its seam vertices with the rims. A through-drilled box can have 10 vertices
+where it once had 12. Prefer pattern keys and named selections to face numbers.
+The exact volume calculation now subtracts planar openings even when their
+loops follow the outline's winding in an older STEP file.
+
+Check the remaining wall below blind holes. The default 118° tip extends
+below the full-diameter depth. Use `termination: Flat` to keep a flat floor.
+
+## Install and build
 
 ```powershell
-dotnet tool install --global Aetheris.CLI --version 2.0.0
+dotnet tool install --global Aetheris.CLI --version 2.1.0
 aetheris validate fixtures/Canonical/Learn/01-plate.firmament --json
-aetheris build fixtures/Canonical/Learn/01-plate.firmament --out artifacts/local/first-plate.step --json
+aetheris build fixtures/Canonical/Learn/01-plate.firmament --output artifacts/local/first-plate.step --json
 ```
 
 Use the first-plate source from the [learning guide](../learn/01-first-part.md).
@@ -22,8 +43,7 @@ units reject at their owning binders. Native V2 `model` is a case alias for
 compatibility boundaries. Normal validation includes required engineering
 preflight; parse-only validation explicitly reports its limited level.
 
-The managed tool is qualified on Windows x64 and Linux x64. The self-contained
-desktop bundle targets Windows x64. The public NuGet library set includes its
+The managed tool is qualified on Windows x64 and Linux x64. Portable bundles target Windows x64, Linux x64 and macOS arm64. The public NuGet library set includes its
 full dependency closure and pins Copeland's managed VTS/WGSL compiler to 0.1.0.
 No Copeland checkout or private feed is needed. The core CLI has no third-party
 OS-native dependencies; SQLite and 3DM remain optional adapters. Drawing Notes

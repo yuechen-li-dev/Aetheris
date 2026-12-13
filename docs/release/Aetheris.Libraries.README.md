@@ -21,7 +21,7 @@ licenses and provenance. Alternative licensing is available on request.
 Documentation and examples are available at
 <https://yuechen-li-dev.github.io/aetheris/>.
 
-The stable 2.0.0 set includes the complete project dependency closure. Firmament
+The stable 2.1.0 set includes the complete project dependency closure. Firmament
 restores the public managed Copeland VTS/WGSL compiler family at 0.1.0. A sibling
 checkout and a private NuGet feed are not required. Cloth3D and Humanoid remain
 experimental APIs even though their package versions align with the product.

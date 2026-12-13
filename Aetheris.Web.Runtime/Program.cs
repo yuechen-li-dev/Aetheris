@@ -112,7 +112,7 @@ public static partial class Program
             packageVersion = version[0],
             sourceRevision = version.Length == 2 ? version[1].Split('.').LastOrDefault(part => part.Length == 40 && part.All(Uri.IsHexDigit)) : null,
             execution = OperatingSystem.IsBrowser() ? "wasm" : "dotnet",
-            runtimeVersion = assembly.GetName().Version?.ToString() ?? "2.0.0",
+            runtimeVersion = assembly.GetName().Version?.ToString() ?? "2.1.0",
             contractVersion = ContractVersion,
             language = "Firmament",
             capabilities = new

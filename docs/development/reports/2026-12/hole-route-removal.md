@@ -76,7 +76,9 @@ comparison of build outcomes only. Use the full lane before deleting the impleme
 The extended affected lane had one failure. The CTC-04 AP242 edition 1 reference drawing
 failed the layout audit for H1–H6, with six text/model and eleven text/text overlaps. An
 isolated rebuild of Firmament from `3a06bb03` reproduced the same diagnostics. CTC-05 passed
-on both builds. Check the basic-axis tag placement before release.
+on both builds. A separate drawing change now retries crowded basic-location sheets with
+leaders anchored at the projected axis centres. CTC-04 retains all six axis IDs and both
+reference parts pass the layout audit.
 
 ## Original deletion trial
 

@@ -118,7 +118,7 @@ public static partial class FirmamentDrawingCompiler
         return view;
     }
 
-    private static void AddAxisTag(DrawingViewIr view, List<DrawingAnnotationIr> annotations, string identity,
+    private static bool AddAxisTag(DrawingViewIr view, List<DrawingAnnotationIr> annotations, string identity,
         DrawingPoint2 point, double r, string provenance)
     {
         // A hole's tag sits at one of its four diagonals: the first clear of the part's edges, its own and other
@@ -135,8 +135,9 @@ public static partial class FirmamentDrawingCompiler
             .Select(at => DefinedLabel(identity, view.Identity, identity, at, [], point, provenance))
             .FirstOrDefault(label => DrawingAnnotationLayout.Contains(view.Viewport, label.SelectedCandidate.Body)
                 && !DrawingAnnotationLayout.CollidesModel(label.SelectedCandidate.Body, view)
-                && !annotations.Any(a => DrawingAnnotationLayout.Pad(a.SelectedCandidate.Body).Intersects(label.SelectedCandidate.Body)))
-            ?? DefinedLabel(identity, view.Identity, identity, spots[0], [], point, provenance);
-        annotations.Add(tag);
+                && !annotations.Any(a => DrawingAnnotationLayout.Pad(a.SelectedCandidate.Body).Intersects(label.SelectedCandidate.Body)));
+        // Retain the failed candidate for the final layout audit unless the caller can replan the view.
+        annotations.Add(tag ?? DefinedLabel(identity, view.Identity, identity, spots[0], [], point, provenance));
+        return tag is not null;
     }
 }

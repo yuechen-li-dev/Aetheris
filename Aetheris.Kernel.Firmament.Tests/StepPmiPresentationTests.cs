@@ -112,6 +112,27 @@ public sealed class StepPmiPresentationTests
         var result = FirmamentDrawingCompiler.Generate(Nist(file), scratch.Path, null, new(ReferenceOnly: true));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
         Assert.Equal(count, result.Artifacts!.Drawing.Pages.SelectMany(p => p.Tables).Where(t => t.Identity.StartsWith("PMI SCHEDULE", StringComparison.Ordinal)).Sum(t => t.Rows.Count));
+        var locationSheets = result.Artifacts.Drawing.Pages.Where(p => p.Tables.Any(t => t.Kind == DrawingTableKind.BasicLocations)).ToArray();
+        if (file == "CTC/nist_ctc_04_asme1_ap242-e1.stp")
+        {
+            var sheet = Assert.Single(locationSheets);
+            Assert.Equal(6, Assert.Single(sheet.Tables, t => t.Kind == DrawingTableKind.BasicLocations).Rows.Count);
+            Assert.All(sheet.Annotations, tag => Assert.Equal(DrawingAnnotationShape.Balloon, tag.Shape));
+        }
+        foreach (var page in locationSheets)
+        {
+            var rows = Assert.Single(page.Tables, t => t.Kind == DrawingTableKind.BasicLocations).Rows;
+            var view = Assert.Single(page.Views);
+            foreach (var row in rows)
+            {
+                var tag = Assert.Single(page.Annotations, a => a.EngineeringDisplay == row[0]);
+                var mark = Assert.Single(view.Primitives, p => p.StableId == $"center:{row[0]}:x");
+                Assert.Equal((mark.Points[0].X + mark.Points[1].X) / 2, tag.ProjectedAnchor.X, 8);
+                Assert.Equal(mark.Points[0].Y, tag.ProjectedAnchor.Y, 8);
+                if (tag.Shape == DrawingAnnotationShape.Balloon)
+                    Assert.Equal(tag.ProjectedAnchor, tag.SelectedCandidate.Leader[0]);
+            }
+        }
     }
 
     [Fact]

@@ -60,7 +60,7 @@ public static partial class FirmamentBuildAndExport
             if (builtStock.IsSuccess) builtStock = KernelResult<FirmamentStepExportResult>.Success(builtStock.Value with
                 { MaterializedFeatures = builtStock.Value.MaterializedFeatures?.Where(r => !(r.Kind == "Base" && r.Name == r.Host)).ToArray() }, builtStock.Diagnostics);
         }
-        else if (holes.Length > 0 && finishes.Length > 0) builtStock = TryExportV2CombinedHoleEdgeFinishBody(baseDocument);
+        else if (holes.Length > 0 && finishes.Length > 0) builtStock = TryExportV2DrilledBoxEdge(baseDocument) ?? TryExportV2CombinedHoleEdgeFinishBody(baseDocument);
         else if (holes.Length > 0) builtStock = ExportV2BoxThroughHoleStock(baseDocument, allowUnfinished: true);
         else if (finishes.Length > 0) builtStock = TryExportV2AirChamferBody(baseDocument);
         if (builtStock is { IsSuccess: false }) return builtStock;

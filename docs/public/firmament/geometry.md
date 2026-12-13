@@ -245,10 +245,19 @@ EdgeFinish<Fillet> FrontEdge { face: -Y; target: SharedEdgePlusZ; radius: 1mm }
 ```
 
 Use `SharedEdgePlusX`, `SharedEdgeMinusX`, and the corresponding Y or Z targets
-to name the second face. A Box with top-entry through holes accepts one such
-finish when its full cut stays clear of the shaft and recesses. Preview refuses
-an oversized finish, a finish that reaches a hole, and a second finish on the
-drilled Box.
+to name the second face. A Box with through holes accepts one such finish.
+A shaft, counterbore or countersink can enter from any of the six stock faces.
+The two signs of a face use the same centre coordinates. Use Y and Z for an
+X face, X and Z for a Y face, and X and Y for a Z face.
+
+Leave clearance for the entire recess at the entry and the shaft at the exit.
+If the preview refuses the cut, reduce the radius or chamfer distance, or move
+the hole farther from the edge. This combination requires disjoint through
+holes. Blind holes, intersecting bores and a second finish are unsupported.
+
+The [drilled plate](../../../fixtures/Regression/Fillet/drilled-box-single-edge.firmament) combines a
+bottom countersink, a side counterbore and one fillet. Its two diameter
+requirements attach to the shaft walls.
 
 ## Compose with traced faces
 

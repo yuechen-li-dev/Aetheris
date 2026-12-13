@@ -38,11 +38,27 @@ Rebuild normally before using `--no-build` for regular qualification.
 
 | Remaining dependency | Failing cases with the routes disabled |
 | --- | ---: |
-| A single edge finish on drilled stock, including Concept bounds | 28 |
 | Principal face rims with holes, including refusal diagnostics | 9 |
 | Side breakouts, tangency and unsupported recesses | 4 |
 
-On December 12, all 168 focused cases passed in the regular build. With both entries disabled, 127 passed.
+The first migration left 41 failures out of 168 focused cases with both entries disabled.
+Moving the drilled single-edge cases removed 28 of those failures. With seven additional
+regressions, 162 of 175 focused cases now pass with the entries disabled.
+
+### One edge on drilled stock
+
+The single-edge route uses the localized fillet or chamfer builder once, then applies the
+Compose planar cutter to the retained stock. It no longer materializes each hole separately
+or supplies a fictitious hole-first history. The existing 24 combinations of edge and finish
+produced byte-identical STEP to the previous build. Clearance refusals still name the recess.
+
+The signed stock frame maps the opening to the correct side of each principal axis.
+The six counterbore tests measure entry, exit, shoulder depth and volume. They also check
+that AP242 links the diameter to the shaft face alone. A seventh test rejects a blind end.
+The principal rim route still needs its legacy planning step.
+
+### Cap holes and cross-drilling
+
 The graph presets and three record-binding cases from the original failure list now pass.
 The bound model supplies the final dimensions and inspection requirements. Tests read the
 diameter, both tolerance limits and face associations back from AP242 for forwarding and overrides.

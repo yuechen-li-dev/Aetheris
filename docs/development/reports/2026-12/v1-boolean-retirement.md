@@ -166,17 +166,45 @@ face identity.
 
 ### Direct STEP volume discrepancy
 
-The candidate CLI measured all 113 single-solid outputs through `InlineStep`
-within 0.001 mm³ of FreeCAD. Passing `Step242Importer.ImportBody(text)`
-directly to `BrepMassProperties.TryEvaluateExactVolume` disagreed on 36 of
-the 57 old single-solid exports and none of the 56 new ones. The same probe
-on pre-Cut 1 `b701e9ac` gave identical results. Check the normalization
-contract before relying on that lower-level measurement path.
+The old blind-hole export exposed a winding error. Its top face has an outline
+and a circular opening that run in the same direction. The boundary integral
+added the disk to the top face, giving 2,450.26548 mm² instead of 2,349.73452 mm².
+The cylindrical wall and floor already had the correct signs. The direct
+volume was 48,167.55161 mm³, greater than the uncut 48,000 mm³ block.
+Pre-Cut 1 `b701e9ac` gave the same result.
 
-To reproduce, export the blind-hole example above with the published 2.0.0
-CLI and run the two APIs in sequence on its text. The direct result is
-48,167.55161 mm³, greater than the uncut 48,000 mm³ block. FreeCAD and the
-candidate `InlineStep` measurement both give 47,497.34518 mm³.
+`InlineStep` re-exports the imported body. The STEP writer corrects loop
+winding and `FirmamentMeasurements` imports that output again. The first
+import now gets the same 47,497.34518 mm³ as the round trip and FreeCAD.
+`BrepBoundaryVolume.TryFaceTerm` takes the largest planar loop as the outline
+and subtracts each opening's area, flux and first moments regardless of
+winding. It keeps the outline direction for shell orientation checks.
+Periodic surfaces still use their joint loop integral.
+
+The replay verified the SHA-256 of all 115 STEP exports and read them again
+with FreeCAD 1.0.2. Both exports of the two-solid assembly were excluded.
+The table counts single solids within 0.001 mm³ of FreeCAD. The direct
+path calls `Step242Importer.ImportBody(text)` followed immediately by
+`BrepMassProperties.TryEvaluateExactVolume`.
+
+| Exporter | Direct before | Direct after | InlineStep after |
+| --- | ---: | ---: | ---: |
+| Published 2.0.0 | 21/57 | 57/57 | 57/57 |
+| Cut 1 candidate `bfcb57b8` | 56/56 | 56/56 | 56/56 |
+
+Maximum direct volume difference was 6.25 × 10⁻⁹ mm³ or less. Evaluating
+the boundary integral separately on all 113 solids also matched FreeCAD
+within 4.01 × 10⁻¹⁰ mm² in area and 3.50 × 10⁻¹² mm in centroid distance.
+The regression in `Step242DerivedFaceOrientationTests` uses the existing
+10 × 8 × 6 mm through-hole fixture. Its two caps have different winding
+conventions. It checks both caps, shell volume, mass properties and the
+re-exported body against the analytic result.
+
+As a separate stress check, the 2.0.0 export of `Patterns/four-hole-pattern.firmament`
+was imported with every combination of the eight circular rim directions.
+All 256 variants matched the analytic volume, area and centroid (0, 0, 4) mm
+of the 80 × 50 × 8 mm plate with four 6 mm through holes within 10⁻⁶ in the
+respective units.
 
 ## Release follow-up
 

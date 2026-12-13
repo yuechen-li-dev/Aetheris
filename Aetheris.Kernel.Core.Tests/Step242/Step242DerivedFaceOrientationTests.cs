@@ -9,6 +9,34 @@ namespace Aetheris.Kernel.Core.Tests.Step242;
 public sealed class Step242DerivedFaceOrientationTests
 {
     [Fact]
+    public void ThroughHole_RemovesTheOpeningOnBothCapsBeforeAndAfterReexport()
+    {
+        // The top rim runs with its outline, the bottom rim against it. Re-export normalizes winding.
+        var original = Step242Corpus.Body("testdata/firmament/inline-step/canonical-through-hole.step");
+        Check(original);
+        var exported = Step242Exporter.ExportBody(original);
+        Assert.True(exported.IsSuccess);
+        Check(Step242Importer.ImportBody(exported.Value).Value);
+
+        static void Check(BrepBody body)
+        {
+            const double cap = 10 * 8 - double.Pi;
+            Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var mass));
+            Assert.Equal(6 * cap, mass.SignedVolume, 9);
+            Assert.Equal(2 * cap + 6 * (2 * (10 + 8) + 2 * double.Pi), mass.SurfaceArea, 9);
+            Assert.Equal(0, mass.Centroid!.Value.Z, 9);
+            Assert.Equal(6 * cap, Assert.Single(body.FaceOrientationReport!.Shells).SignedVolumeAfterGlobalProjection!.Value, 9);
+            var caps = body.Topology.Faces.Where(face => face.LoopIds.Count == 2).ToArray();
+            Assert.Equal(2, caps.Length);
+            foreach (var face in caps)
+            {
+                Assert.True(BrepBoundaryVolume.TryFaceTerm(body, face.Id, out var term, out var reason), reason);
+                Assert.Equal(cap, term.Area, 9);
+            }
+        }
+    }
+
+    [Fact]
     public void CanonicalThroughHole_IsQuietQualifiedAndKeepsItsGeometryAndPmiIdentity()
     {
         var import = Step242Corpus.Import("testdata/firmament/inline-step/canonical-through-hole.step");

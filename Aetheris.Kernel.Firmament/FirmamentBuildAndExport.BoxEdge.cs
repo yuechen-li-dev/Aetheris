@@ -15,52 +15,6 @@ public static partial class FirmamentBuildAndExport
 {
     private const string BoxSingleEdgeRoute = "BoxSingleEdgeFinish";
 
-    // Build one finished stock, then drill its retained planes. The actual entry/exit trims and
-    // finite tool corridor decide clearance, including the larger opening of a recess.
-    private static KernelResult<FirmamentStepExportResult>? TryExportV2DrilledBoxEdge(FirmamentV2Document document)
-    {
-        var blocks = document.ModifyBlocks ?? [];
-        if (blocks.SelectMany(m => m.EdgeFinishes ?? []).ToArray() is not [var finish]
-            || BoxEdgeFacePair.Parse(finish.FaceAxis, finish.Target) is not { } pair
-            || !blocks.Any(m => m.SemanticHoles.Count > 0)) return null;
-        if (blocks.Any(m => m.TargetSolid != blocks[0].TargetSolid || m.Regions.Count != 0 || m.Perforations is { Count: > 0 })
-            || document.Solids.SingleOrDefault(s => s.Name == blocks[0].TargetSolid) is not { Primitive: FirmamentV2BoxRecord { Size.Count: 3 } box } solid
-            || finish.Kind is not ("Chamfer" or "Fillet") || finish.SideDistance is not null || finish.Corner is not null || finish.ImportedTarget is not null)
-            return CombinedFailure("BoxSingleEdgeHostUnsupported: Select one original edge on the same Box as the through holes.", sourceSpan: finish.SourceSpan);
-
-        foreach (var hole in blocks.SelectMany(m => m.SemanticHoles))
-            if (hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
-                || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement
-                || hole.EntryFace.Axis is not ("+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z")
-                || hole.Variant is not (FirmamentV2SemanticHoleVariant.Shaft or FirmamentV2SemanticHoleVariant.Counterbore or FirmamentV2SemanticHoleVariant.Countersink))
-                return CombinedFailure($"BoxSingleEdgeHoleUnsupported: Hole '{hole.Name}' needs a Box face and End: ThroughAll to share a single edge finish.", sourceSpan: hole.SourceSpan);
-
-        var holes = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(document);
-        var (stock, edgeVolume, issues) = BuildBoxSingleEdgeStock(document, solid, box, finish, pair);
-        if (stock is null)
-            return CombinedFailure("BoxSingleEdgeSizeRejected: Reduce the finish size to fit both faces at the selected corner.", issues, finish.SourceSpan);
-
-        var hostId = $"box-edge:{solid.Name}.{finish.Name}";
-        var planId = $"{hostId}:holes:{string.Join(",", holes.Select(h => h.FeatureId))}";
-        var emitted = AttachBoxThroughHoles(stock, planId, solid.Name, box.Size, holes,
-            [BoxSingleEdgeReplacement(finish)], BoxSingleEdgeRoute, allowConvexRoundedCorner: finish.Kind == "Fillet");
-        if (emitted.Body is null || emitted.Correspondence is null)
-            return CombinedFailure("CombinedFeatureInteractionUnsupported: Move the hole away from the finished edge and other holes, or reduce the finish or recess size.",
-                emitted.Diagnostics, finish.SourceSpan);
-
-        var size = box.Size;
-        var holeVolume = holes.Sum(h =>
-        {
-            var axis = h.Axis.Direction;
-            var length = Math.Abs(axis.X) > .5d ? size[0] : Math.Abs(axis.Y) > .5d ? size[1] : size[2];
-            return BoxThroughHoleSection(h).RemovedVolume(length);
-        });
-        return ExportDrilledStock(document, solid, box, finish, holes, emitted.Body, emitted.Correspondence,
-            new("box-single-edge-through-holes", BoxSingleEdgeRoute, hostId, [BoxSingleEdgeRoute, "PlanarFaceThroughHole"],
-                planId, "PlanarFaceThroughHole", "PrismaticSectionStack",
-                holeVolume, size[0] * size[1] * size[2] - edgeVolume - holeVolume), checkPreflight: true);
-    }
-
     private static (BrepBody? Body, double RemovedVolume, IReadOnlyList<string> Diagnostics) BuildBoxSingleEdgeStock(
         FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box,
         FirmamentV2EdgeFinishDecl finish, BoxEdgeFacePair pair)

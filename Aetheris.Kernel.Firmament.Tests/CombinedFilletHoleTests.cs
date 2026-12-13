@@ -3,6 +3,7 @@ using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Firmament.Analysis;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.Materializer;
 
@@ -130,6 +131,7 @@ public sealed class CombinedFilletHoleTests
         Assert.True(BrepExportPreflight.Validate(body).IsValid);
         Assert.True(BrepMassProperties.Evaluate(body).IsEnclosed);
         Assert.Equal(16, body.Topology.Faces.Count());
+        AssertFinishedSide(body, axis);
         var normal = new Vector3D(x, y, z);
         var cylinders = body.Geometry.Surfaces.Select(s => s.Value.Cylinder).OfType<Aetheris.Kernel.Core.Geometry.Surfaces.CylinderSurface>().ToArray();
         Assert.Equal(4, cylinders.Count(c => Math.Abs(c.Radius - 1) < 1e-8 && Math.Abs(c.Axis.ToVector().Dot(normal)) < 1e-8));
@@ -155,6 +157,75 @@ public sealed class CombinedFilletHoleTests
         Assert.Equal(12, product.RuntimeBody!.Topology.Faces.Count());
         Assert.Contains(product.RuntimeCorrespondence!.Descendants, d => d.Role == SemanticTopologyRole.HoleCountersinkWallFace);
         Assert.Contains(product.RuntimeCorrespondence.Descendants, d => d.Role == SemanticTopologyRole.HoleCounterboreShoulderFace);
+    }
+
+    [Theory]
+    [InlineData("+Z")]
+    [InlineData("-Z")]
+    [InlineData("+X")]
+    [InlineData("-X")]
+    [InlineData("+Y")]
+    [InlineData("-Y")]
+    public void ChamferLeavesTheRecessesOnTopAndTheDiameterOnTheShaft(string axis)
+    {
+        var source = MixedHoles()
+            .Replace("EdgeFinish<Fillet>", "EdgeFinish<Chamfer>")
+            .Replace("face: +Z; target: Boundary; radius:", $"face: {axis}; target: Boundary; distance:");
+        source = source.Insert(source.LastIndexOf('}'), "  Pmi { HoleDiameter Size { target: Fastener value: 4mm } }\n");
+        var product = AdmitAndBuild(source, true);
+        var body = Step242Importer.ImportBody(product.StepText).Value;
+        AssertFinishedSide(body, axis);
+        Assert.True(BrepExportPreflight.Validate(body).IsValid);
+        if (axis != "+Z")
+        {
+            Assert.Equal(["BoxFaceBoundaryFinish", "PlanarFaceThroughHole"], product.Combined!.OrderedStages);
+            Assert.Equal(4, product.Combined.EdgeFinishDescendantCount);
+        }
+
+        var holes = FirmamentHoleMeasurement.MeasureAll(product).ToDictionary(h => h.Name);
+        Assert.Equal(3, holes.Count);
+        var bore = holes["Fastener"];
+        Assert.Equal([12d, 0, 10], bore.EntryMm);
+        Assert.Equal([12d, 0, 0], bore.ExitMm);
+        Assert.Equal(3, bore.CounterboreDepthMm!.Value, 8);
+        Assert.Equal(8, bore.CounterboreDiameterMm!.Value, 8);
+        Assert.Equal([0d, -10, 10], holes["Flush"].EntryMm);
+        Assert.Equal(1, holes["Flush"].CountersinkDepthMm!.Value, 8);
+        var diameter = Assert.Single(Step242SemanticPmiInspector.Inspect(product.StepText).Items, i => i.Kind == "Diameter");
+        Assert.Equal(4, diameter.Value);
+        var entity = Assert.Single(diameter.GeometricFaceEntityIds);
+        var shaft = Assert.Single(body.Bindings.FaceBindings, binding => binding.SourceStepEntityId == entity);
+        Assert.Equal(2d, body.GetFaceSurface(shaft.FaceId).Cylinder!.Value.Radius, 9);
+    }
+
+    [Theory]
+    [InlineData("24.99", true)]
+    [InlineData("24.995", false)]
+    public void SideRimChecksClearanceAtTheCounterboreMouth(string x, bool accepted)
+    {
+        // The +X round leaves the top plane at X=29. The recess radius is 4, the shaft radius only 2.
+        var source = MixedHoles().Replace("face: +Z", "face: +X")
+            .Replace("[12mm, 0mm]", $"[{x}mm, 0mm]");
+        AdmitAndBuild(source, accepted);
+        if (!accepted)
+            Assert.Contains(FirmamentBuildAndExport.CompileSource(source).Diagnostics,
+                d => d.SourceSpan is not null && d.Message.Contains("Fastener") && d.Message.Contains("0.01mm"));
+    }
+
+    // Axis alignment alone cannot distinguish a finish from its mirror. Only the four
+    // original corners on the opposite plane survive a complete rim cut.
+    private static void AssertFinishedSide(BrepBody body, string face)
+    {
+        foreach (var x in new[] { -30, 30 })
+        foreach (var y in new[] { -20, 20 })
+        foreach (var z in new[] { 0, 10 })
+        {
+            var coordinate = face[1] switch { 'X' => x, 'Y' => y, _ => z - 5 };
+            var selected = (face[0] == '+') == (coordinate > 0);
+            var present = body.Topology.Vertices.Any(v => body.TryGetVertexPoint(v.Id, out var p)
+                && Math.Abs(p.X - x) < 1e-8 && Math.Abs(p.Y - y) < 1e-8 && Math.Abs(p.Z - z) < 1e-8);
+            Assert.Equal(!selected, present);
+        }
     }
 
     private static string MixedHoles() => Source("Regression/Fillet/top-boundary-with-counterbore.firmament").Replace("\r\n", "\n")

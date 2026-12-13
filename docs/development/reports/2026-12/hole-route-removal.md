@@ -22,10 +22,9 @@ Results on the four construction-plane and face-local fixtures:
 
 ## Rehearsing removal
 
-Use `CheckBoxHoleRemoval` to build Firmament without the `SemanticHole` and
-`CombinedHoleEdgeFinish` entries in the V2 dispatcher. This also exercises refusals, where there
-is no exported body to inspect. The switch leaves V1 and direct materializer unit tests alone.
-The default build keeps both routes.
+The V2 dispatcher no longer has a `CombinedHoleEdgeFinish` entry. Use `CheckBoxHoleRemoval`
+to disable the remaining `SemanticHole` entry. This exercises refusals as well as successful
+exports. The switch leaves V1 and direct materializer unit tests alone.
 
 Run the focused check from the repository root.
 
@@ -33,17 +32,19 @@ Run the focused check from the repository root.
 dotnet test Aetheris.Kernel.Firmament.Tests -c Release -p:CheckBoxHoleRemoval=true --filter "FullyQualifiedName~BoxSingleEdgeFinishTests|FullyQualifiedName~SingleEdgeFinishTrialTests|FullyQualifiedName~CombinedFilletHoleTests|FullyQualifiedName~CombinedCountersinkTests|FullyQualifiedName~EdgeHoleBreakoutTests|FullyQualifiedName~BoxHoleRouteTests|FullyQualifiedName~FirmamentCompileTimeValueBindingTests|FullyQualifiedName~FirmamentScopedDataBindingTests|FullyQualifiedName~GraphAuthoringPresetsComeFromSchema|FullyQualifiedName~HoleEndConditionsControlTheScheduleAndHiddenLines|FullyQualifiedName~BooleanBoundaryFixturesReimportAndMeshAtStlTolerance"
 ```
 
-This check returns a failure while any of the selected tests still need either route.
+This check returns a failure while any of the selected tests still need the old hole route.
 Rebuild normally before using `--no-build` for regular qualification.
 
-| Remaining dependency | Failing cases with the routes disabled |
+| Remaining dependency | Failing cases with `SemanticHole` disabled |
 | --- | ---: |
-| Principal face rims with holes, including refusal diagnostics | 9 |
 | Side breakouts, tangency and unsupported recesses | 4 |
 
 The first migration left 41 failures out of 168 focused cases with both entries disabled.
 Moving the drilled single-edge cases removed 28 of those failures. With seven additional
-regressions, 162 of 175 focused cases now pass with the entries disabled.
+regressions, 162 of 175 focused cases passed. The principal rim migration resolved another
+nine cases. Including eight new cases, **179 of 183 pass** with `SemanticHole` disabled.
+All four failures are in `EdgeHoleBreakoutTests`. The normal affected lane including slow
+tests passed all 21 projects, including 4,192 Firmament tests.
 
 ### One edge on drilled stock
 
@@ -55,7 +56,26 @@ produced byte-identical STEP to the previous build. Clearance refusals still nam
 The signed stock frame maps the opening to the correct side of each principal axis.
 The six counterbore tests measure entry, exit, shoulder depth and volume. They also check
 that AP242 links the diameter to the shaft face alone. A seventh test rejects a blind end.
-The principal rim route still needs its legacy planning step.
+
+### Principal face rims on drilled stock
+
+A top rim with compatible holes still uses `ProfileRimCavityRetention`. For other principal
+rims, `DrilledBoxFinish` builds the same analytic shell as a bare rim and passes the retained
+planes to `PlanarFaceThroughHole`. This removes the per-hole planning pass and records the
+actual order of operations. The holes enter from +Z regardless of the selected rim.
+
+The mixed shaft, counterbore and countersink fixture produced byte-identical STEP to the
+previous build for both finishes on all six faces. The tests check which four corners
+survive reimport. The chamfer cases also measure the two recesses and follow the AP242
+diameter to the reimported 4 mm shaft. Both finishes on all four side faces accepted
+0.01 mm of material at the counterbore mouth and refused 0.005 mm. The CLI reimported
+the +X fillet as one enclosed manifold with 16 faces. Tangency on the original stock
+points to the hole declaration. A collision introduced by the rim points to the finish.
+
+A separate diagnostic gap remains outside this through-hole check. In the mixed fixture,
+changing Pilot to `Blind(2mm)` builds without a rim. Adding the 1 mm top chamfer gives
+`BlindDrillToolCorridorAxialNoFloor` at line 1. This comes from the top Compose path.
+The message does not establish that the drill would break through the 10 mm stock.
 
 ### Cap holes and cross-drilling
 
@@ -84,19 +104,18 @@ reference parts pass the layout audit.
 
 A tracer over all 1838 corpus fixtures found no document reaching the SemanticHole or CombinedHoleEdgeFinish routes.
 They were deleted on that evidence, and the full lane then failed 45 tests in Firmament.Tests. Those tests build
-inline sources that are not in the corpus. All of them still reach the old routes:
+inline sources that are not in the corpus. The original failures were grouped as follows.
 
 | Shape | Tests |
 | --- | --- |
 | Through holes entered from −Z or ±Y, with one Box edge finish | `BoxSingleEdgeFinishTests` (27), `SingleEdgeFinishTrialTests.ConceptBoundedBox_TakesAFilletRadius` |
-| Mixed-direction through holes with a principal rim fillet | `CombinedFilletHoleTests` (7), `CombinedCountersinkTests.UnsupportedInteractionsRejectAtTheFeature` (2) |
+| Top-entry through holes with a principal rim fillet | `CombinedFilletHoleTests` (7), `CombinedCountersinkTests.UnsupportedInteractionsRejectAtTheFeature` (2) |
 | A hole breaking out through a side face, and its tangency and countersink refusals | `EdgeHoleBreakoutTests` (4) |
 | A −Z through hole from a schema graph preset | `FirmamentSemanticSchemaTests.GraphAuthoringPresetsComeFromSchemaAndBuildOnTheirDocumentedHost` |
 | Template and record-bound holes outside the lowering's binding | `FirmamentCompileTimeValueBindingTests` (2), `FirmamentScopedDataBindingTests` (1) |
 
-The routes and materializers are restored, and 2.16 stays open. Each shape lowers to Compose first, with its
-refusals kept in the author's terms. The tests above are the measure: when they pass with the routes deleted, the
-deletion lands.
+That trial restored the routes and materializers. Item 2.16 remains open until the remaining
+side breakouts and refusals pass without the legacy route and the full lane confirms deletion.
 
 The corpus trace was not enough evidence. A deletion has to be checked against the full lane, not only against
 fixtures.

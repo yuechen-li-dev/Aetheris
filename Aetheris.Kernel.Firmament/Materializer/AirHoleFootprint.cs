@@ -20,8 +20,9 @@ internal sealed record AirHoleFootprint(AirHoleFootprintContact Contact, string?
     /// Classifies a face-local hole mouth against the rectangular entry face of a Box host. This is the only place the
     /// question "does this hole break out?" is answered, so every hole route gives the same answer to it.
     /// </summary>
-    public static AirHoleFootprint Classify(AirHoleFeature feature, AirHoleSimpleShaftHost host, double tolerance)
+    public static AirHoleFootprint Classify(AirHoleFeature feature, AirHoleSimpleShaftHost host)
     {
+        const double tolerance = 1e-6; // Kernel linear tolerance for tangency, distinct from the machining clearance.
         if (feature.Placement is not AirFaceLocalHolePlacement placement) return new(AirHoleFootprintContact.Inside, null, null, "");
         var u = placement.U; var v = placement.V; var r = feature.Shaft.Radius;
         var halfW = host.Width / 2d; var halfD = host.Depth / 2d;

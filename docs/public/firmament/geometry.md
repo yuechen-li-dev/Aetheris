@@ -223,6 +223,10 @@ without a rim finish. Allow at least 0.01 mm between openings and between
 each opening and the retained outer edge. Clearance uses the larger entry
 diameter for counterbores and countersinks. With a side or bottom rim, the
 planner also checks the exit and the full cutting path against the finished rim.
+Changing the rim face leaves the recess on top. For example, on a 60 mm wide
+Box with a 1 mm +X fillet, the flat top ends at X = 29 mm. An 8 mm counterbore
+needs its centre at X ≤ 24.99 mm to clear that rim. Move the centre inward or
+reduce the counterbore diameter or fillet radius if the opening is too close.
 
 The radius must be positive, smaller than the stock depth measured from the
 selected face, and smaller than half the face width and height. Mixed blind or

@@ -22,6 +22,7 @@ public static partial class FirmamentBuildAndExport
         // orientation. Canonical +Z keeps its established byte-stable route.
         return face switch
         {
+            "+Z" => (x, y, z, new double[] { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }),
             "-Z" => (x, y, z, new double[] { 1,0,0,0, 0,-1,0,0, 0,0,-1,0, 0,0,z,1 }),
             "+X" => (y, z, x, new double[] { 0,1,0,0, 0,0,1,0, 1,0,0,0, -x/2,0,z/2,1 }),
             "-X" => (y, z, x, new double[] { 0,-1,0,0, 0,0,1,0, -1,0,0,0, x/2,0,z/2,1 }),
@@ -31,20 +32,28 @@ public static partial class FirmamentBuildAndExport
         };
     }
 
-    private static KernelResult<FirmamentStepExportResult> ExportV2BoxFaceBoundaryFinish(
-        FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2EdgeFinishDecl finish, FirmamentV2BoxRecord box)
+    private static (BrepBody? Body, double RemovedVolume, IReadOnlyList<string> Diagnostics) BuildBoxRimStock(
+        FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box, FirmamentV2EdgeFinishDecl finish)
     {
         if (BoxBoundaryFrame(finish.FaceAxis, box) is not { } frame)
-            return CombinedFailure($"EdgeFinishFaceUnsupported: '{finish.FaceAxis}' is not a principal Box face.", sourceSpan: finish.SourceSpan);
+            return (null, 0, [$"EdgeFinishFaceUnsupported: '{finish.FaceAxis}' is not a principal Box face."]);
         var kind = finish.Kind == "Fillet" ? TopBoundaryEdgeFinishKind.Fillet : TopBoundaryEdgeFinishKind.Chamfer;
         var plan = new CombinedTopBoundaryEdgeFinishThroughHolePlan(
             $"edgefinish:{solid.Name}:{finish.Name}", $"stock:{solid.Name}", [finish.Name],
             frame.Width, frame.Depth, 0, frame.Height, finish.Distance, [], kind);
         var built = CombinedTopBoundaryEdgeFinishThroughHoleBuilder.Build(plan);
-        if (!built.IsSuccess)
-            return CombinedFailure("EdgeFinishFaceBoundaryRejected: Finish size must fit the selected face and its stock depth.",
-                built.Diagnostics.Select(d => d.Message), finish.SourceSpan);
+        if (!built.IsSuccess) return (null, 0, built.Diagnostics.Select(d => d.Message).ToArray());
         var body = FirmasmAssemblyExecutor.TransformBody(built.Value, Transform3D.FromRowMajor(frame.Matrix));
+        return (body, frame.Width * frame.Depth * frame.Height - plan.AnalyticVolume, []);
+    }
+
+    private static KernelResult<FirmamentStepExportResult> ExportV2BoxFaceBoundaryFinish(
+        FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2EdgeFinishDecl finish, FirmamentV2BoxRecord box)
+    {
+        var (body, _, issues) = BuildBoxRimStock(solid, box, finish);
+        if (body is null)
+            return CombinedFailure("EdgeFinishFaceBoundaryRejected: Finish size must fit the selected face and its stock depth.",
+                issues, finish.SourceSpan);
         if (!FirmamentManifoldChecker.IsManifold(body))
             return CombinedFailure("EdgeFinishFaceBoundaryNonManifold", sourceSpan: finish.SourceSpan);
         var preflight = BrepExportPreflight.Validate(body);
@@ -66,18 +75,6 @@ public static partial class FirmamentBuildAndExport
                 finish.FaceAxis, "Boundary", finish.Distance, finish.Kind == "Fillet" ? "Radius" : "Distance", "Remove",
                 PolicySource: finish.Kind, MaterializationRoute: "BoxFaceBoundaryFinish")]
         });
-    }
-
-    /// <summary>The oriented rim owns the outer shell. Insert circles on the retained world-Z
-    /// supports using the same planar through-hole planner as a composed extrusion.</summary>
-    private static PrismaticSectionStackEmissionResult BuildOrientedBoxRimWithHoles(
-        CombinedTopBoundaryEdgeFinishThroughHolePlan plan, Transform3D toWorld, string bodyName, string finishName,
-        IReadOnlyList<double> size, IReadOnlyList<AirHoleFeature> holes)
-    {
-        var stock = CombinedTopBoundaryEdgeFinishThroughHoleBuilder.Build(plan with { Holes = [] });
-        if (!stock.IsSuccess) return new(null, null, stock.Diagnostics.Select(d => d.Message).ToArray());
-        var body = FirmasmAssemblyExecutor.TransformBody(stock.Value, toWorld);
-        return AttachBoxThroughHoles(body, plan.PlanId, bodyName, size, holes, BoxRimFinishFaces(finishName), "BoxFaceBoundaryFinish");
     }
 
     private static PrismaticSectionStackEmissionResult AttachBoxThroughHoles(BrepBody body, string planId, string bodyName,

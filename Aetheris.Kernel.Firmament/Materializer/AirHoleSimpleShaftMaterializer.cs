@@ -49,12 +49,6 @@ internal static class AirHoleSimpleShaftMaterializer
 {
     private const double Tolerance = 1e-9;
 
-    /// <summary>
-    /// Wall thickness below which a hole is treated as tangent to a side face rather than as leaving a wall or cutting
-    /// through it. It matches the kernel's linear tolerance so every route agrees on where tangency is.
-    /// </summary>
-    internal const double FootprintTolerance = 1e-6;
-
     public static AirHoleSimpleShaftMaterializationResult Execute(AirHoleFeature feature, AirHoleSimpleShaftHost host)
     {
         if (feature.ConstructionPlanePlacement is { } constructionPlacement)
@@ -62,7 +56,7 @@ internal static class AirHoleSimpleShaftMaterializer
         if (FaceDrillPoint(feature, host) is { } drilled)
             return ExecuteConstructionPlaneThroughAll(drilled, host, drilled.ConstructionPlanePlacement!);
 
-        var footprint = AirHoleFootprint.Classify(feature, host, FootprintTolerance);
+        var footprint = AirHoleFootprint.Classify(feature, host);
         if (footprint.Contact is AirHoleFootprintContact.Tangent or AirHoleFootprintContact.Misses)
             return new(AirHoleSimpleShaftMaterializationStatus.UnsupportedPlacement, null, null, ["rejected: " + footprint.Explain(feature)]);
         if (footprint.Contact == AirHoleFootprintContact.Breakout)

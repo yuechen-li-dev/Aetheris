@@ -34,7 +34,7 @@ internal static class AirHoleCompositeMaterializer
         }
         // Classify every hole before planning any: one tangent hole rejects the set with its own reason, and one hole
         // that breaks out moves the whole set onto the section-stack route, which resolves all of them together.
-        var footprints = features.Select(f => (Feature: f, Footprint: AirHoleFootprint.Classify(f, host, AirHoleSimpleShaftMaterializer.FootprintTolerance))).ToArray();
+        var footprints = features.Select(f => (Feature: f, Footprint: AirHoleFootprint.Classify(f, host))).ToArray();
         if (footprints.FirstOrDefault(x => x.Footprint.Contact is AirHoleFootprintContact.Tangent or AirHoleFootprintContact.Misses) is { Feature: not null } blocked)
         {
             diagnostics.Add("rejected: " + blocked.Footprint.Explain(blocked.Feature));

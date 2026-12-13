@@ -61,7 +61,7 @@ public static partial class FirmamentBuildAndExport
                 { MaterializedFeatures = builtStock.Value.MaterializedFeatures?.Where(r => !(r.Kind == "Base" && r.Name == r.Host)).ToArray() }, builtStock.Diagnostics);
         }
         else if (holes.Length > 0 && finishes.Length > 0) builtStock = TryExportV2DrilledBoxFinish(baseDocument);
-        else if (holes.Length > 0) builtStock = ExportV2BoxThroughHoleStock(baseDocument);
+        else if (holes.Length > 0) return Fail("Keep hole openings inside the stock perimeter when adding ribs or grooves.");
         else if (finishes.Length > 0) builtStock = TryExportV2AirChamferBody(baseDocument);
         if (builtStock is { IsSuccess: false }) return builtStock;
         BrepBody host; SemanticTopologyCorrespondence? stockCorrespondence = null;

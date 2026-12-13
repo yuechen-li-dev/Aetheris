@@ -33,7 +33,7 @@ IR) goes, once nothing builds through it.
 | 2.13 | Side-face holes: the only box side hole on the old route (`region … cut Cylinder` from +X through -X) is an Extrude with a side `Hole<Shaft>`, same centre, radius and centred frame; a blind countersink on top (`end: depth d`) is a flat-floored Compose countersink. A trace of `BuildComposition` over all 1838 fixtures now fires for none | done |
 | 2.14 | `BrepBoundedFillet/Chamfer`, `BrepBody.SafeBooleanComposition`: their only production caller is the V1 `FirmamentPrimitiveExecutor` (`ops:`), so they leave with item 1.3 rather than being reworked first | moved to cut 1 (1.3) |
 | 2.15 | `AxisAlignedBoxExtents` and the analytic surface records (`AnalyticSurface`, `AnalyticSurfaceKind`, `RecognizedCylinder/Cone/Sphere/Torus`) live in `Brep/Analytic` (namespace `Aetheris.Kernel.Core.Brep`). LatticeFill, Draft, the bounded chamfer, DFM enforcement and the build route no longer import the Boolean namespace; void facts and STEP normalization still read `SafeBooleanComposition` (goes with 1.3) | done |
-| 2.16 | Remove the remaining V2 box-hole route after side breakouts migrate. Single edges and principal face rims use the finished stock and the Compose planar cutter or the existing top-rim Compose plan. Bottom-entry presets and specialized records now use Compose. Cross-drilling goes directly to BoundaryCompose. The [removal check](hole-route-removal.md) finds four dependent tests, all in `EdgeHoleBreakoutTests`. The V1-only recipe, request builder, ProfileStackExtrude hole path, `SafeCompositionGraphValidator` and `HoleRecoveryExecutor` leave with 1.3. | open, 1 group left |
+| 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. V1-only dependencies remain with 1.3. | verified locally, pending merge |
 | 2.17 | Re-baseline STEP and topology fixtures once, after 2.8–2.13 | open |
 
 How to know 2.8–2.13 are finished: the 1,741-file corpus run with a tracer on `BuildComposition` reaches it from
@@ -62,4 +62,4 @@ them.
 | R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | open |
 | R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | done (re-pin at release) |
 | R.4 | Version props, SDK package version, release lane tag (2.1.0) | open |
-| R.5 | Full lane, canonical corpus STEP determinism, Learn lessons build from a clean directory | open |
+| R.5 | Full lane, [canonical STEP replay and clean Learn builds](hole-route-removal.md#canonical-replay). Repeat on the final release revision. | verified locally, repeat at release |

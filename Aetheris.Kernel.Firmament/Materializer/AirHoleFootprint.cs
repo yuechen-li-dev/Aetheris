@@ -20,12 +20,12 @@ internal sealed record AirHoleFootprint(AirHoleFootprintContact Contact, string?
     /// Classifies a face-local hole mouth against the rectangular entry face of a Box host. This is the only place the
     /// question "does this hole break out?" is answered, so every hole route gives the same answer to it.
     /// </summary>
-    public static AirHoleFootprint Classify(AirHoleFeature feature, AirHoleSimpleShaftHost host)
+    public static AirHoleFootprint Classify(AirHoleFeature feature, FirmamentStockFrame host, double? openingRadius = null)
     {
         const double tolerance = 1e-6; // Kernel linear tolerance for tangency, distinct from the machining clearance.
         if (feature.Placement is not AirFaceLocalHolePlacement placement) return new(AirHoleFootprintContact.Inside, null, null, "");
-        var u = placement.U; var v = placement.V; var r = feature.Shaft.Radius;
-        var halfW = host.Width / 2d; var halfD = host.Depth / 2d;
+        var u = placement.U; var v = placement.V; var r = openingRadius ?? feature.Shaft.Radius;
+        var halfW = host.SizeX / 2d; var halfD = host.SizeY / 2d;
 
         // Nearest distance from the mouth centre to the face rectangle. A mouth that at most grazes the rectangle removes
         // no material from the face, which is never what an author means by a hole.
@@ -50,10 +50,10 @@ internal sealed record AirHoleFootprint(AirHoleFootprintContact Contact, string?
     }
 
     /// <summary>The author-facing rejection for a tangent or missing hole, in the author's own terms and units.</summary>
-    public string Explain(AirHoleFeature feature) => Contact switch
+    public string Explain(AirHoleFeature feature, double? openingRadius = null) => Contact switch
     {
         AirHoleFootprintContact.Tangent =>
-            $"Hole '{feature.FeatureId}' (diameter {Format(feature.Shaft.Diameter)}) is exactly tangent to the {Face} face: its wall would be zero thickness along a line, "
+            $"Hole '{feature.FeatureId}' (diameter {Format(openingRadius is { } radius ? 2 * radius : feature.Shaft.Diameter)}) is exactly tangent to the {Face} face: its wall would be zero thickness along a line, "
             + $"which is neither machinable nor a valid solid. Put Center {Axis} {(Face!.StartsWith('+') ? "below" : "above")} {Format(Threshold!.Value)} to keep a wall on that side, "
             + $"or {(Face!.StartsWith('+') ? "above" : "below")} it to cut through the {Face} face.",
         AirHoleFootprintContact.Misses =>

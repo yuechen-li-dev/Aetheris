@@ -1,5 +1,16 @@
 # Removing the old box-hole routes (gate item 2.16)
 
+## Local qualification after deletion
+
+The Windows Release lane (`python scripts/test-lane.py full`) exited successfully.
+20 projects reported 7,515 passes, zero failures and two skips. Firmament contributed
+4,202 passes. `Aetheris.FrictionLab.Tests` excludes all C# sources in its project file
+and discovered no tests. The two optional PDF tests ran in a separate rerun with
+`AETHERIS_TEST_PDFTOPPM` set to the installed renderer. All 16 Drawing tests passed.
+
+This qualifies the V2 migration locally. The V1 boolean bridge and its dependencies
+remain in cut 1.
+
 ## Hole inspection builds through Compose
 
 `SemanticHoleInspection` serves `aetheris inspect-selections` and the Cadmata hole fixtures. It used to build its body
@@ -20,31 +31,50 @@ Results on the four construction-plane and face-local fixtures:
 - `planId` is gone, because the plan it named belongs to the old materializer.
 - The `plan` block now reports `HostMaterialInterval`.
 
-## Rehearsing removal
+## Removing the two V2 dispatch entries
 
-The V2 dispatcher no longer has a `CombinedHoleEdgeFinish` entry. Use `CheckBoxHoleRemoval`
-to disable the remaining `SemanticHole` entry. This exercises refusals as well as successful
-exports. The switch leaves V1 and direct materializer unit tests alone.
+The focused trial went from 41 failures to 13 after single edges, to four after
+principal rims, and to zero after side breakouts. All 183 cases passed with the old
+`SemanticHole` entry disabled. The dispatcher, its test switch, the single-shaft and
+composite materializers, and their private local-frame planners have since been removed.
+The construction-plane tests now inspect the workplane, traversal, retained wall, selection
+and reimported geometry through the production compiler.
 
-Run the focused check from the repository root.
+Run the focused check after deletion (206 cases).
 
-```sh
-dotnet test Aetheris.Kernel.Firmament.Tests -c Release -p:CheckBoxHoleRemoval=true --filter "FullyQualifiedName~BoxSingleEdgeFinishTests|FullyQualifiedName~SingleEdgeFinishTrialTests|FullyQualifiedName~CombinedFilletHoleTests|FullyQualifiedName~CombinedCountersinkTests|FullyQualifiedName~EdgeHoleBreakoutTests|FullyQualifiedName~BoxHoleRouteTests|FullyQualifiedName~FirmamentCompileTimeValueBindingTests|FullyQualifiedName~FirmamentScopedDataBindingTests|FullyQualifiedName~GraphAuthoringPresetsComeFromSchema|FullyQualifiedName~HoleEndConditionsControlTheScheduleAndHiddenLines|FullyQualifiedName~BooleanBoundaryFixturesReimportAndMeshAtStlTolerance"
+```bash
+dotnet test Aetheris.Kernel.Firmament.Tests -c Release --filter "FullyQualifiedName~BoxShaftConstructionTests|FullyQualifiedName~LocalFrameHoleBRepPlanTests|FullyQualifiedName~StackedHoleConstructionTests|FullyQualifiedName~BoxSingleEdgeFinishTests|FullyQualifiedName~SingleEdgeFinishTrialTests|FullyQualifiedName~CombinedFilletHoleTests|FullyQualifiedName~CombinedCountersinkTests|FullyQualifiedName~EdgeHoleBreakoutTests|FullyQualifiedName~BoxHoleRouteTests|FullyQualifiedName~FirmamentCompileTimeValueBindingTests|FullyQualifiedName~FirmamentScopedDataBindingTests|FullyQualifiedName~GraphAuthoringPresetsComeFromSchema|FullyQualifiedName~HoleEndConditionsControlTheScheduleAndHiddenLines|FullyQualifiedName~BooleanBoundaryFixturesReimportAndMeshAtStlTolerance"
 ```
 
-This check returns a failure while any of the selected tests still need the old hole route.
-Rebuild normally before using `--no-build` for regular qualification.
+### Side breakouts
 
-| Remaining dependency | Failing cases with `SemanticHole` disabled |
-| --- | ---: |
-| Side breakouts, tangency and unsupported recesses | 4 |
+On an unfinished Box with a face-local +Z or −Z opening, classify the shaft and the
+outer recess separately. If either crosses the boundary, lower the whole group to a
+rectangular Base and clipped circular Remove operations in one prismatic section stack.
+The source profile of each surviving wall patch identifies its hole. The AP242 shaft
+diameter includes all its trimmed patches and excludes recesses and neighbouring shafts.
 
-The first migration left 41 failures out of 168 focused cases with both entries disabled.
-Moving the drilled single-edge cases removed 28 of those failures. With seven additional
-regressions, 162 of 175 focused cases passed. The principal rim migration resolved another
-nine cases. Including eight new cases, **179 of 183 pass** with `SemanticHole` disabled.
-All four failures are in `EdgeHoleBreakoutTests`. The normal affected lane including slow
-tests passed all 21 projects, including 4,192 Firmament tests.
+For a 50 × 30 × 12 mm plate with a 12 mm shaft and 16 mm counterbore, X = 17 mm is
+recess tangency and X = 19 mm is shaft tangency. At X = 18 mm the old route failed with
+`crosses_outer_boundary_with_outside_vertices`. The new route builds the recess-only
+breakout from either end. Reimport tests compare the shoulder station and volume against
+two circular segments. Conical breakouts remain unsupported, and a blind cut that would
+reach the back face now requires an explicit change to `ThroughAll`.
+
+The CLI built and reimported the X = 18 and X = 22 mm examples as single enclosed
+manifolds with 17 and 18 faces respectively. At X = 17 and X = 19 mm it rejected
+tangency and gave the appropriate threshold.
+
+### Canonical replay
+
+Two separate processes ran the CLI build command on all 471 `.firmament` files and
+seven `.firmasm` files under `fixtures/Canonical`. A third used the same CLI with an
+isolated Firmament build from `b7e451e8`. All three runs agreed on every outcome.
+388 inputs built and 90 did not produce a standalone STEP, including scene and
+declaration inputs. The latter count includes existing failures and is excluded from
+the successful exports. SHA-256 matched on all 388 main outputs and nine extra mold
+components. All six Learn lessons also built via the CLI executable in separate empty
+working directories and matched their replay hashes.
 
 ### One edge on drilled stock
 
@@ -91,7 +121,7 @@ A flat floor has no through exit. The two cross-drilled BrepBench fixtures now r
 A separate comparison selected 185 tracked Firmament files containing Box and typed Hole
 declarations, excluding files with InlineStep, Include or Import. The same 137 compiled and the
 same 48 failed standalone compilation before and after disabling both entries. This is a
-comparison of build outcomes only. Use the full lane before deleting the implementations.
+comparison of build outcomes only.
 
 The extended affected lane had one failure. The CTC-04 AP242 edition 1 reference drawing
 failed the layout audit for H1–H6, with six text/model and eleven text/text overlaps. An
@@ -114,8 +144,8 @@ inline sources that are not in the corpus. The original failures were grouped as
 | A −Z through hole from a schema graph preset | `FirmamentSemanticSchemaTests.GraphAuthoringPresetsComeFromSchemaAndBuildOnTheirDocumentedHost` |
 | Template and record-bound holes outside the lowering's binding | `FirmamentCompileTimeValueBindingTests` (2), `FirmamentScopedDataBindingTests` (1) |
 
-That trial restored the routes and materializers. Item 2.16 remains open until the remaining
-side breakouts and refusals pass without the legacy route and the full lane confirms deletion.
+That trial restored the routes and materializers. It established the starting point for the
+focused check above.
 
 The corpus trace was not enough evidence. A deletion has to be checked against the full lane, not only against
 fixtures.

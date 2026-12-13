@@ -27,11 +27,11 @@ The V2 routes have moved to Compose. Cut 1 also removes the old box-hole builder
 | 2.10 | `Hole<Shaft> { From: <Construction Plane>; End: ThroughAll }` on a Compose: a planar-face through hole entering the one face the plane lies on; a Box with such a hole lowers to it (`construction-plane-through-hole.firmament`, both) | done |
 | 2.11 | `Box` with `bounds:` (Concept-valued stock), and other Box fields, lowered too: the Box record holds only its resolved size and exposures, and the bound-document lowering builds it as a Compose (the DFM-policy Templates are `bounds:` Boxes) | done |
 | 2.12 | Planar perforation on a Box built as a holed Compose (one seamed wall per opening); the `cube_with_cylindrical_hole` library part moved from StandardLibrary to Firmament and built from Firmament source as a Compose (`compose-continuous-walls.md`) | done |
-| 2.13 | Side-face holes: the only box side hole on the old route (`region … cut Cylinder` from +X through -X) is an Extrude with a side `Hole<Shaft>`, same centre, radius and centred frame; a blind countersink on top (`end: depth d`) is a flat-floored Compose countersink. A trace of `BuildComposition` over all 1838 fixtures now fires for none | done |
+| 2.13 | Side-face holes: the only box side hole on the old route (`region â€¦ cut Cylinder` from +X through -X) is an Extrude with a side `Hole<Shaft>`, same centre, radius and centred frame; a blind countersink on top (`end: depth d`) is a flat-floored Compose countersink. A trace of `BuildComposition` over all 1838 fixtures now fires for none | done |
 | 2.14 | Remove the occupied-cell fillet, internal chamfer and `BrepBody.SafeBooleanComposition`. Standalone box and corner chamfers remain. | done |
 | 2.15 | Keep box extents and analytic records under `Brep/Analytic`. CNC queries read the face boundary. Void checks use shell roles. STEP normalization preserves those roles. | done |
 | 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. | done ([#849](https://github.com/yuechen-li-dev/Aetheris/pull/849)) |
-| 2.17 | Compare STEP and topology fixtures against the 2.0.0 baseline. Review intentional changes to wall and seam counts before updating expectations. | open |
+| 2.17 | Compare STEP and topology fixtures against the 2.0.0 baseline. Review intentional changes to wall and seam counts before updating expectations. | [63 older inputs checked](v1-boolean-retirement.md#upgrade-check-against-200), baseline review open |
 
 The old `BuildComposition` entry point is absent from the kernel. See [the retirement checks](v1-boolean-retirement.md) for comparison against the canonical STEP outputs.
 
@@ -52,8 +52,8 @@ See the [retirement report](v1-boolean-retirement.md) for the migration boundary
 
 | # | Item | Status |
 | --- | --- | --- |
-| R.1 | Release notes: breaking changes (topology of holed boxes and of every Compose body with continuous walls or holes, V1 ops, Server endpoints) | open |
-| R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | open |
+| R.1 | Release notes: breaking changes (topology of holed boxes and of every Compose body with continuous walls or holes, V1 ops, Server endpoints). Include the 118° default drill point and the flat-floor spelling. | open |
+| R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | source key survived row reversal, Helios reopen still open |
 | R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | done (re-pin at release) |
 | R.4 | Version props, SDK package version, release lane tag (2.1.0) | open |
-| R.5 | Full lane, [canonical STEP replay and clean Learn builds](v1-boolean-retirement.md#canonical-replay). Repeat on the final release revision. | verified locally after namespace deletion, repeat at release |
+| R.5 | Full lane, [canonical STEP replay and clean Learn builds](v1-boolean-retirement.md#canonical-replay). Repeat on the final release revision. | serial Windows and canonical replay passed on bfcb57b8, repeat at release |

@@ -103,10 +103,10 @@ local to the tests.
 
 All 14 [FrictionLab cases](../../../../Aetheris.Firmament.FrictionLab/Cases/)
 now use V2. The mounting angle checks hole entry and exit on perpendicular
-faces. Its foot hole at X = −15 mm has the same volume as the misplaced
+faces. Its foot hole at X = âˆ’15 mm has the same volume as the misplaced
 trial at X = 7 mm. The shaft uses the metric thread profile at 1.5 mm pitch.
 The metric profile sets groove depth. The V1 placeholder specified 0.8 mm
-independently. The loft joins a 40 × 32 mm rectangle to a Ø30 mm circle
+independently. The loft joins a 40 Ã— 32 mm rectangle to a Ã˜30 mm circle
 over 30 mm.
 
 `StockFixtureTests` checks all 27 STEP round trips. For the 25 stock and
@@ -134,6 +134,49 @@ the compatibility tree for parsed V1 boolean operations.
   These counts overlap the affected lane.
 - The CLI built all 27 models. The 14 FrictionLab STEP exports matched the CLI
   text after normalizing line endings. Each contained one closed shell.
+
+## Upgrade check against 2.0.0
+
+The Windows `full --jobs 1` lane on `bfcb57b8` passed 7,424 tests across 21
+projects with two Drawing skips. A fresh canonical replay against the
+post-Compose baseline matched 388 primary exports and nine extra components.
+The same 90 inputs produced no standalone STEP. The six Learn sources built
+in clean directories and matched their hashes.
+
+For an independent upgrade check, the published CLI at `91b25f3f` and the
+candidate built the same 2.0.0 sources. The sample covers the 2.0.0
+`fixtures/Canonical` Firmament files containing `Hole<` or `Compose ` plus
+all six lessons. Of 63 inputs, five were modules or non-STEP jobs. The old
+lesson 5 assertion stopped the candidate at 10 vertices instead of 12. The
+updated lesson built with unchanged volume and surface area.
+
+Both compilers exported the other 57. FreeCAD 1.0.2 accepted every pair.
+39 pairs changed at least one face, edge, vertex or closed-shell count.
+56 agreed within 0.001 mm³ volume and 0.001 mm² area, with the same solid
+count and bounds rounded to five decimal places. Those checks do not prove
+face identity.
+
+- In `Features/Holes/blind-hole.firmament` the 8 mm drill now leaves a
+  118° point 2.403 mm below the specified 10 mm full-diameter depth. Adding
+  `termination: Flat` restored the old volume and area. Call this out in
+  the release notes because it affects clearance at the bottom of a hole.
+- The Helios keyed mount example with a 0.5 mm fillet on `mounts.left`
+  placed the torus at (−15, 0, 7.5) mm before and after reversing the site
+  order. Helios save, reopen and viewport selection still need qualification.
+
+### Direct STEP volume discrepancy
+
+The candidate CLI measured all 113 single-solid outputs through `InlineStep`
+within 0.001 mm³ of FreeCAD. Passing `Step242Importer.ImportBody(text)`
+directly to `BrepMassProperties.TryEvaluateExactVolume` disagreed on 36 of
+the 57 old single-solid exports and none of the 56 new ones. The same probe
+on pre-Cut 1 `b701e9ac` gave identical results. Check the normalization
+contract before relying on that lower-level measurement path.
+
+To reproduce, export the blind-hole example above with the published 2.0.0
+CLI and run the two APIs in sequence on its text. The direct result is
+48,167.55161 mm³, greater than the uncut 48,000 mm³ block. FreeCAD and the
+candidate `InlineStep` measurement both give 47,497.34518 mm³.
 
 ## Release follow-up
 

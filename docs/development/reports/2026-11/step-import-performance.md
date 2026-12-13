@@ -110,9 +110,10 @@ nothing reads more than its sign.
 The shared NIST snapshot is updated for the six changed canonical hashes. Each of the six was a plain hash update;
 every other report field is unchanged. The Linux overrides are unchanged.
 
-The Windows x64 and Apple Silicon overrides for CTC-02, FTC-07, FTC-10, STC-07 and STC-10 are now stale.
-`NistCorpus_PerFile_AuditReport_MatchesSnapshot` fails on those platforms until those overrides are regenerated
-there. CTC-05 has no override, so the shared snapshot covers it on every platform.
+CTC-02, FTC-07, FTC-10, STC-07 and STC-10 also needed new platform hashes.
+Windows x64 was refreshed in `ceb31bd4`. The [macOS 15 arm64 audit](https://github.com/yuechen-li-dev/Aetheris/actions/runs/49082157296/job/150983852275)
+supplied the five Apple Silicon hashes for 2.1.0. Every other audit field matched.
+CTC-05 has no override, so the shared snapshot covers it on every platform.
 
 ## Tests
 

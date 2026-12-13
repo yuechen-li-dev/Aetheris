@@ -73,7 +73,8 @@ public static partial class FirmamentBuildAndExport
         // belongs to Base. Publish that interval to the profile plan explicitly;
         // otherwise its compatibility default centers the extrusion on the plane.
         profile = profile with { LocalStartDepth = operation.From, LocalEndDepth = operation.To };
-        if (!requested && (feature.FaceHoles.Count == 0 || source.Contains("EdgeFinish", StringComparison.Ordinal)
+        // Bottom drilling needs the section stack cap mapping, absent on a longitudinal side host.
+        if (!requested && (feature.FaceHoles.Count == 0 || feature.FaceHoles.Any(h => h.IsBottomEntry) || source.Contains("EdgeFinish", StringComparison.Ordinal)
             || profile.Loops.Count != 1 || profile.Loops[0].Segments.Any(s => s.Geometry is not LineArcLineSegment2D))) return null;
         return ExportProfileCornerHost(source, profile, operation.To, feature.Name, diagnosticSource, feature, document);
     }

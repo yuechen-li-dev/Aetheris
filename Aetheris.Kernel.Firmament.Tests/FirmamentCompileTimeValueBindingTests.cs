@@ -99,7 +99,12 @@ public sealed class FirmamentCompileTimeValueBindingTests
         Assert.Equal(0.2, pmi.DimensionTolerance!.Plus);
         Assert.Equal(0.2, pmi.DimensionTolerance.Minus);
         Assert.Contains(pmi.DimensionOrigins, o => source.Substring(o.SourceSpan.Start, o.SourceSpan.Length).Contains("tol 0.2mm", StringComparison.Ordinal));
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        var built = BoxHoleRouteTests.RequireCompose(source);
+        var callout = Assert.Single(Step242SemanticPmiInspector.Inspect(built.StepText).Items, i => i.Kind == "Diameter");
+        Assert.Equal(8, callout.Value);
+        Assert.Equal(0.2, callout.TolerancePlus);
+        Assert.Equal(0.2, callout.ToleranceMinus);
+        Assert.NotEmpty(callout.GeometricFaceEntityIds);
     }
 
     [Fact]
@@ -136,7 +141,7 @@ public sealed class FirmamentCompileTimeValueBindingTests
         var parsed = FirmamentV2Parser.Parse(source);
         Assert.True(parsed.IsSuccess, string.Join("\n", parsed.Diagnostics));
         Assert.Contains(parsed.SyntaxDiagnostics, d => d.Code == FirmamentV2Parser.ToleranceDroppedThroughArithmetic && d.Severity == "warning");
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
     }
 
     [Fact]
@@ -166,7 +171,7 @@ public sealed class FirmamentCompileTimeValueBindingTests
         Assert.Contains("spec", arguments.Keys);
         Assert.Contains("spec.diameter", arguments.Keys);
         Assert.Contains("spec.width", arguments.Keys);
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
         var wrongType = source.Replace("Feature Drill(spec: BoreSpec)", "Record OtherSpec { diameter: Length }\nFeature Drill(spec: OtherSpec)");
         Assert.False(FirmamentBuildAndExport.CompileSource(wrongType, null).IsSuccess);
     }
@@ -186,7 +191,12 @@ public sealed class FirmamentCompileTimeValueBindingTests
         Assert.Equal("standardBore.diameter", dimension.ProjectionSource);
         Assert.Contains(dimension.DimensionOrigins, o => o.Binding == "Template Forward.outer.diameter");
         Assert.Contains(dimension.DimensionOrigins, o => o.Binding == "Template PlateFamily.spec.diameter");
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        var built = BoxHoleRouteTests.RequireCompose(source);
+        var callout = Assert.Single(Step242SemanticPmiInspector.Inspect(built.StepText).Items, i => i.Kind == "Diameter");
+        Assert.Equal(8, callout.Value);
+        Assert.Equal(0.10, callout.TolerancePlus);
+        Assert.Equal(0.05, callout.ToleranceMinus);
+        Assert.NotEmpty(callout.GeometricFaceEntityIds);
     }
 
     [Fact]
@@ -215,7 +225,7 @@ public sealed class FirmamentCompileTimeValueBindingTests
         var parsed = FirmamentV2Parser.Parse(source);
         Assert.True(parsed.IsSuccess, string.Join("\n", parsed.Diagnostics));
         Assert.Equal("diameter", parsed.Document!.BoundLets!.Single(v => v.Name == "message").Value.Value);
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
     }
 
     [Fact]
@@ -239,7 +249,7 @@ public sealed class FirmamentCompileTimeValueBindingTests
         Assert.Equal("standardBore.diameter", requirement.ProjectionSource);
         Assert.Contains(requirement.DimensionOrigins, o => o.Binding == "nominal");
         Assert.Equal(0.10, requirement.DimensionTolerance!.Plus);
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
     }
 
     [Fact]
@@ -252,7 +262,7 @@ public sealed class FirmamentCompileTimeValueBindingTests
         Assert.True(parsed.IsSuccess, string.Join("\n", parsed.Diagnostics));
         Assert.Contains(parsed.SyntaxDiagnostics, d => d.Code == FirmamentV2Parser.ToleranceDroppedThroughArithmetic && d.Severity == "warning");
         Assert.DoesNotContain(parsed.SyntaxDiagnostics, d => d.Severity is "error" or "fatal");
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
     }
 
     [Fact]
@@ -316,6 +326,6 @@ public sealed class FirmamentCompileTimeValueBindingTests
         var arguments = Assert.Single(parsed.Document.FeatureInvocations!).Arguments;
         Assert.Contains("spec.bore.diameter", arguments.Keys);
         Assert.Contains("spec.bore.width", arguments.Keys);
-        Assert.True(FirmamentBuildAndExport.CompileSource(source, null).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
     }
 }

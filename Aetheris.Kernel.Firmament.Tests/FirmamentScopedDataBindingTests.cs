@@ -176,7 +176,7 @@ public sealed class FirmamentScopedDataBindingTests
         var parse = FirmamentV2Parser.Parse(source);
         Assert.True(parse.IsSuccess, string.Join("\n", parse.Diagnostics));
         Assert.Equal(6, Assert.Single(Assert.Single(parse.Document!.ModifyBlocks!).SemanticHoles).ShaftDiameter);
-        Assert.True(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
+        BoxHoleRouteTests.RequireCompose(source);
     }
 
     [Fact]

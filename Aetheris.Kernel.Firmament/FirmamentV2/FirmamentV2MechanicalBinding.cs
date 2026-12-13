@@ -49,8 +49,8 @@ public static partial class FirmamentV2Parser
             DeclarationSyntax { Type.Name.Text: "Pattern" } pattern => !ConceptPattern(pattern)
                 && !(pattern.Body?.Statements is [MappingSyntax { Value: DeclarationSyntax { Type.Name.Text: "Hole" } hole }]
                     && MechanicalFaceAxis(Field(hole, "On"), box.Name.Text) is { } patternAxis && patternAxis != "+Z"),
-            // Compose drills a hole from a Construction Plane only blind, and drills a Box's top only (side and
-            // bottom holes keep the box-hole route).
+            // Non-top entries need the bound host and end condition. LowerBoundBoxHolesToCompose
+            // handles the supported underside and construction-plane cases after this fast path.
             DeclarationSyntax { Type.Name.Text: "Hole" } hole => Field(hole, "From") is { } from
                 ? FirmamentSyntaxValues.Reference(Field(hole, "End")) != "ThroughAll"
                 : MechanicalFaceAxis(Field(hole, "On"), box.Name.Text) == "+Z",

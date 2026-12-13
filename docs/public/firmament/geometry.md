@@ -52,6 +52,18 @@ presentation. This does not change the engineering body.
 See the [local bracket rehearsal](../code-native-bracket.md) for a typed
 Template, two-Rect2 traced L, countersink and PDF-only reconstruction witness.
 
+### Drilling a Box from below
+
+Use `on: -Z` to open a hole on the bottom of a Box. Keep the same X and Y
+you would use from above. For example, `center: Point2(2mm, 5mm)` puts the
+mouth at (2, 5, 0) mm and the drill advances toward positive Z.
+
+For a through hole, choose a shaft, counterbore or countersink. The recess
+opens on the selected face. For a blind shaft, `end: Blind(3mm)` cuts 3 mm
+of cylindrical wall plus the drill point. Leave enough stock for the tip,
+or use `termination: Flat` for a flat floor at 3 mm. Keep the opening clear
+of other holes and the plate edge.
+
 ## Boss
 
 Direct Box stock and its semantic Hole host use the same bottom-anchored frame:

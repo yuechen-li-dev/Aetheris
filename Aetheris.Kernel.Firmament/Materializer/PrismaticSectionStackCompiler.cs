@@ -755,11 +755,11 @@ public static class PrismaticSectionStackEmitter
                 .Select(id => (Edge: id, Topology: builder.Model.GetEdge(id)))
                 .Where(x => Math.Abs(points[x.Topology.StartVertexId].Z - points[x.Topology.EndVertexId].Z) <= Tol)
                 .Select(x => (x.Edge, Z: points[x.Topology.StartVertexId].Z)).ToArray();
-            var entryZ = horizontalEdges.Max(x => x.Z);
+            var entryZ = hole.BottomFlatBlind ? horizontalEdges.Min(x => x.Z) : horizontalEdges.Max(x => x.Z);
             var exitZ = horizontalEdges.Min(x => x.Z);
             var entryEdges = horizontalEdges.Where(x => Math.Abs(x.Z - entryZ) <= Tol).Select(x => x.Edge).Distinct().OrderBy(x => x.Value).ToArray();
-            var exitEdges = horizontalEdges.Where(x => Math.Abs(x.Z - exitZ) <= Tol).Select(x => x.Edge).Distinct().OrderBy(x => x.Value).ToArray();
-            foreach (var edge in entryEdges) AddFeatureDescendant(new($"material:{hole.StableId}:entry-edge:{edge.Value}", "Edge", SemanticTopologyRole.TopBoundary, hole.StableId, Edge: edge, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.Diameter:R}"));
+            var exitEdges = hole.BottomFlatBlind ? [] : horizontalEdges.Where(x => Math.Abs(x.Z - exitZ) <= Tol).Select(x => x.Edge).Distinct().OrderBy(x => x.Value).ToArray();
+            foreach (var edge in entryEdges) AddFeatureDescendant(new($"material:{hole.StableId}:entry-edge:{edge.Value}", "Edge", hole.BottomFlatBlind ? SemanticTopologyRole.BottomBoundary : SemanticTopologyRole.TopBoundary, hole.StableId, Edge: edge, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.Diameter:R}"));
             foreach (var edge in exitEdges) AddFeatureDescendant(new($"material:{hole.StableId}:exit-edge:{edge.Value}", "Edge", SemanticTopologyRole.BottomBoundary, hole.StableId, Edge: edge, ParentStableId: hole.StableId, GeometryPreview: $"diameter={hole.Diameter:R}"));
             foreach (var side in holeSides)
             {

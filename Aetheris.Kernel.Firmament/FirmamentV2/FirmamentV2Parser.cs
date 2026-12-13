@@ -1328,9 +1328,9 @@ public static partial class FirmamentV2Parser
 
     internal static string? LowerBoxHolesToCompose(string source)
     {
-        // A tolerance introduced by a derived record (`Static b = a with { d: 8mm tol 0.2mm }`) is not carried through
-        // the Compose build yet; such documents keep the box-hole route.
-        if (Regex.IsMatch(source, @"\bwith\s*\{[^}]*\btol\b", RegexOptions.CultureInvariant)) return null;
+        // Rebinding a derived record after rewriting the template loses the override.
+        if (Regex.IsMatch(source, @"\bwith\s*\{[^}]*\btol\b", RegexOptions.CultureInvariant))
+            return LowerBoundBoxHolesToCompose(source, hasToleranceOverride: true);
         if (LowerBoxHolesToComposeAsWritten(source) is { } lowered) return lowered;
         // Statics, Series, Mirrored and radial patterns, Functions and Feature calls expand to plain holes first; the
         // expanded text keeps the authored offsets where it can, and the Compose build expands it again unchanged.
@@ -1349,15 +1349,20 @@ public static partial class FirmamentV2Parser
     /// Box and its Modify blocks are blanked in place and rebuilt from the bound document, the Box as the Compose and
     /// every hole as written out with its resolved center. Only top holes, through or blind, are rebuilt.
     /// </summary>
-    private static string? LowerBoundBoxHolesToCompose(string source)
+    private static string? LowerBoundBoxHolesToCompose(string source, bool hasToleranceOverride = false)
     {
         var syntax = FirmamentSyntaxParser.Parse(source).Document;
         // The compatibility spelling (`model`, `solid stock: Box`, `modify`, `units mm`) binds to the same document; its
         // declarations are read under their canonical names, and its Compose is a model of its own (below).
         var compatibility = syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "model" && d.Body is not null).Count() == 1;
         string Kind(DeclarationSyntax d) => compatibility ? d.Type.Name.Text switch { "solid" => "Box", "modify" => "Modify", var t => t } : d.Type.Name.Text;
-        if (syntax.Statements.OfType<DeclarationSyntax>().Where(d => (compatibility ? d.Type.Name.Text == "model" : d.Type.Name.Text is "Model" or "Struct") && d.Body is not null
-                && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]) return null;
+        var owners = syntax.Statements.OfType<DeclarationSyntax>().Where(d => (compatibility ? d.Type.Name.Text == "model" : d.Type.Name.Text is "Model" or "Struct") && d.Body is not null
+                && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray();
+        // A forwarding template or a model instantiating a Struct can wrap the only stock declaration.
+        // Resolve its dimensions from the final specialization, never the template defaults.
+        var wrapped = !compatibility && owners.Length > 1;
+        if (wrapped) owners = owners.Where(d => MechanicalDeclarations(d.Body!.Statements).Any(IsPrimitiveDeclaration)).ToArray();
+        if (owners is not [var model]) return null;
         var declarations = (compatibility ? model.Body!.Statements.OfType<DeclarationSyntax>() : MechanicalDeclarations(model.Body!.Statements)).ToArray();
         // A model whose only body is a Template's (one specialization of it): the Template's body holds the Box.
         if (!compatibility && !declarations.Any(IsPrimitiveDeclaration)
@@ -1373,7 +1378,9 @@ public static partial class FirmamentV2Parser
         var compatibilityPmi = model.Body.Statements.OfType<DeclarationSyntax>().Where(st => st.Type.Name.Text == "pmi").ToArray();
         if (compatibility && compatibilityPmi.Any(block => block.Body?.Statements.Any(r => r is not DeclarationSyntax { Type.Name.Text: "diameter" or "datum", Name: not null, Body: { } recordBody }
                 || recordBody.Statements.Any(f => f is not FieldSyntax { Name.Text: "target" or "value" })) != false)) return null;
-        var standalone = compatibility || model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" or "expose" })
+        // Record overrides can carry tolerances that belong to the authored binding, outside the geometry snippet.
+        var boundSpecialization = wrapped || hasToleranceOverride;
+        var standalone = compatibility || boundSpecialization || model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" or "expose" })
             || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Expose|Require)\b", RegexOptions.CultureInvariant);
         var solids = declarations.Where(d => compatibility ? Kind(d) == "Box" : IsPrimitiveDeclaration(d)).ToArray();
         // In the compatibility spelling a variant (`solid wider: base with { … }`) is a solid of its own; the one the
@@ -1396,6 +1403,7 @@ public static partial class FirmamentV2Parser
         FirmamentV2ParseResult parsed;
         try { parsed = Parse(source); } catch (Exception) { return null; }
         if (!parsed.IsSuccess || parsed.Document is not { } document
+            || wrapped && document.Solids.Count != 1
             || document.Solids.SingleOrDefault(s => s.Name == box.Name.Text)?.Primitive is not FirmamentV2BoxRecord { Size.Count: 3 }) return null;
         // The bound Modify blocks must hold holes, and at most one top-boundary chamfer or fillet (a called Feature
         // may return a finish or a region).
@@ -1422,6 +1430,7 @@ public static partial class FirmamentV2Parser
         }
         // A standalone model has no Construction Planes to drill from.
         if (standalone && construction.Contains("From: ", StringComparison.Ordinal)) return null;
+        if (boundSpecialization) pmi = ""; // The exporter uses the authored BoundPmi, including forwarded record values.
         if (standalone) return $"Model {document.ModelName} {{\nunits: mm\n{construction}{pmi}}}\n";
         var close = model.Span.Start + model.Span.Length - 1;
         if (source[close] != '}') return null;
@@ -1433,7 +1442,7 @@ public static partial class FirmamentV2Parser
     }
 
     /// <summary>
-    /// The Compose a bound size-based Box with top holes (and at most one top-boundary chamfer or fillet) builds as:
+    /// The Compose a bound size-based Box with cap holes (and at most one top-boundary chamfer or fillet) builds as:
     /// the outline Profile, the Compose and its Modify blocks, with every value resolved. Null when the document holds
     /// anything else, or a hole whose opening reaches a side (a breakout, which the box-hole route explains).
     /// </summary>
@@ -1473,7 +1482,10 @@ public static partial class FirmamentV2Parser
                 holes.Append($"Hole<Shaft> {throughName} {{ From: {planeName}; Center: Point2({N(fromPlane.Center.U)}, {N(fromPlane.Center.V)}); Diameter: {N(hole.ShaftDiameter)}; End: {planeEnd}{planeTip} }}\n");
                 continue;
             }
-            if (hole.EntryFace.Axis != "+Z") return null;
+            if (hole.EntryFace.Axis is not ("+Z" or "-Z")) return null;
+            if (hole.EntryFace.Axis == "-Z" && (finishes.Length != 0
+                || hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
+                    && hole.Variant != FirmamentV2SemanticHoleVariant.Shaft)) return null;
             // An opening that reaches a side is a breakout: the box-hole route builds and explains it.
             var opening = Math.Max(hole.ShaftDiameter, Math.Max(hole.CounterboreDiameter ?? 0d, hole.CountersinkDiameter ?? 0d)) / 2d;
             if (Math.Abs(hole.Center.U) + opening >= boxRecord.Size[0] / 2d - 1e-9 || Math.Abs(hole.Center.V) + opening >= boxRecord.Size[1] / 2d - 1e-9) return null;
@@ -1488,7 +1500,7 @@ public static partial class FirmamentV2Parser
             if (end is null) return null;
             var name = Regex.Replace(hole.Name, @"\[(\d+)\]$", PatternItemSeparator + "$1");
             if (!Regex.IsMatch(name, @"^[A-Za-z_]\w*$")) return null;
-            holes.Append($"Hole<{hole.Variant}> {name} {{ on: +Z; center: Point2({N(hole.Center.U)}, {N(hole.Center.V)}); diameter: {N(hole.ShaftDiameter)}; end: {end}");
+            holes.Append($"Hole<{hole.Variant}> {name} {{ on: {hole.EntryFace.Axis}; center: Point2({N(hole.Center.U)}, {N(hole.Center.V)}); diameter: {N(hole.ShaftDiameter)}; end: {end}");
             if (hole.CounterboreDiameter is { } cbd && hole.CounterboreDepth is { } cbh) holes.Append($"; counterboreDiameter: {N(cbd)}; counterboreDepth: {N(cbh)}");
             if (hole.CountersinkDiameter is { } csd && hole.CountersinkAngleDegrees is { } csa)
                 holes.Append($"; countersinkDiameter: {N(csd)}; countersinkAngle: {csa.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}deg");

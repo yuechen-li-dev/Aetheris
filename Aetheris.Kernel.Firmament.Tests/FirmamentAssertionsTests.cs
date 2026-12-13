@@ -9,6 +9,74 @@ public sealed class FirmamentAssertionsTests
     private static string Source(string name) => File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/Assertions/" + name + ".firmament"));
 
     [Fact]
+    public void NamedMeasurementsUseTheFinalRimsAndResolvePatternMembers()
+    {
+        var source = Source("named-holes");
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(2, built.Value.GeometryAssertions.Count);
+        var holes = new FirmamentMeasurements(built.Value).Holes;
+        Assert.Equal(3, holes.Count);
+        var left = Assert.Single(holes, h => h.Name == "mounts_Left");
+        Assert.Equal([-18d, 0, 10], left.EntryMm);
+        Assert.Equal([-18d, 0, 0], left.ExitMm);
+        Assert.Equal([0d, 0, -1], left.Axis);
+        Assert.Equal(6, left.DiameterMm);
+        Assert.Equal(4, left.CounterboreDepthMm);
+        Assert.Null(left.CountersinkDepthMm);
+        var mirrored = source.Replace("center: Point2(6mm, 3mm); diameter: 5mm; end", "center: Point2(-6mm, 3mm); diameter: 5mm; end");
+        Assert.Contains(FirmamentBuildAndExport.CompileSource(mirrored).Diagnostics,
+            d => d.Message.Contains("sensor.Center") && d.Message.Contains("[-6, 3]"));
+        Assert.Equal(-6, FirmamentHoleMeasurement.MeasureAll(FirmamentBuildAndExport.CompileForMeasurement(mirrored).Value)
+            .Single(h => h.Name == "sensor").EntryMm[0]);
+    }
+
+    [Fact]
+    public void NamedHoleExpectationsFollowTheParameterAndCatchAFrozenCoordinate()
+    {
+        var source = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
+            "fixtures/Regression/OrientedComposeHoles/parametric-traced-bracket-finished.firmament"));
+        var checkedPart = source.Insert(source.LastIndexOf('}'),
+            "  Assert.Near Hole mount { center: Point2(13mm, width / 2); diameter: 4mm; tolerance: 0.001mm }\n");
+        Assert.True(FirmamentBuildAndExport.CompileSource(checkedPart).IsSuccess);
+        var wider = checkedPart.Replace("width: Length = 20mm", "width: Length = 26mm");
+        Assert.Contains(FirmamentBuildAndExport.CompileSource(wider).Diagnostics,
+            d => d.Message.Contains("mount.Center") && d.Message.Contains("[13, 13]"));
+        var following = wider.Replace("Point2(13mm, 10mm)", "Point2(13mm, width / 2)");
+        var built = FirmamentBuildAndExport.CompileSource(following);
+        Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal([13d, 13], Assert.Single(new FirmamentMeasurements(built.Value).Holes).CenterMm);
+        Assert.False(FirmamentBuildAndExport.CompileSource(following.Replace("width / 2); diameter: 4mm", "missing / 2); diameter: 4mm")).IsSuccess);
+    }
+
+    [Theory]
+    [InlineData("counterboreDepth: 4mm", "counterboreDepth: 3mm")]
+    [InlineData("counterboreDepth: 4mm", "countersinkDepth: 4mm")]
+    [InlineData("Hole mounts_Right", "Hole Missing")]
+    [InlineData("tolerance: 0.001mm", "tolerance: 0mm")]
+    [InlineData("tolerance: 0.001mm", "tolerance: 1deg")]
+    [InlineData("tolerance: 0.001mm", "")]
+    [InlineData("entry: [18mm, 0mm, 10mm]", "entry: [18mm, 0mm]")]
+    public void NamedHoleChecksFailClosed(string before, string after)
+    {
+        var original = Source("named-holes");
+        var start = original.IndexOf("Assert.Near", StringComparison.Ordinal);
+        var source = original[..start] + original[start..].Replace(before, after);
+        Assert.NotEqual(original, source);
+        Assert.False(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
+    }
+
+    [Fact]
+    public void CountersinkDepthIsMeasuredToTheShaftJunction()
+    {
+        var source = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Features/Holes/countersink.firmament"));
+        var check = "Assert.Near Hole Mount { countersinkDiameter: 14mm; countersinkDepth: 4mm; tolerance: 0.001mm }";
+        var built = FirmamentBuildAndExport.CompileSource(source.Insert(source.LastIndexOf('}'), check));
+        Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(4, Assert.Single(new FirmamentMeasurements(built.Value).Holes).CountersinkDepthMm);
+    }
+
+    [Fact]
     public void FilletVolumeIsMeasuredFromItsBoundaryAndAWrongAssertionFails()
     {
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Regression/CanonicalGeometry/profile-fillet-convex-two-segment-top.firmament");

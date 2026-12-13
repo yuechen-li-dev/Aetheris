@@ -95,7 +95,7 @@ internal static class DrawingBalloonLayout
                 var leader = Leader(anchor, s.Point);
                 var turn = Math.Abs(Math.IEEERemainder(Angle(s.Point) - theta, 2 * Math.PI));
                 var cost = turn * 30 + s.Ring * 12 + Distance(anchor, s.Point) * .15
-                    + Crossings(leader, placed.Select(p => Leader(p.Anchor, p.Center))) * 200 + EdgeCrossings(leader) * 4;
+                    + Crossings(leader, placed.Select(p => Leader(p.Anchor, p.Center))) * 200 + EdgeCrossings(leader) * (view.PmiBundles.Count > 1 ? 12 : 4);
                 return new JudgmentCandidate<int>($"slot:{i}", _ => true, _ => -cost, TieBreakerPriority: i);
             }).ToArray());
             if (!judgment.IsSuccess)

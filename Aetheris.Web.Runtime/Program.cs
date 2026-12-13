@@ -395,6 +395,7 @@ public static partial class Program
         private CompiledScene? _pendingScene;
         private AssemblyDisplayMeshDocument? _exportDisplay;
         private bool _dirty = true;
+        private IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> _bundles = [];
         private IReadOnlyList<string> _expectedPmi = [];
         public void RequireExportRevision(int? revision)
         {
@@ -409,10 +410,10 @@ public static partial class Program
                 formats.Contains("glb") && (_expectedPmi.Count > 0 || request.PmiOffsets is { Count: > 0 });
             try
             {
-                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets),
+                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
                     formats, Path.GetTempPath());
                 var file = ProductArtifactExporter.Package(files);
-                return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, base64 = Convert.ToBase64String(file.Bytes) } } };
+                return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, file.DrawingCoverage, base64 = Convert.ToBase64String(file.Bytes) } } };
             }
             catch (InvalidOperationException error)
             {
@@ -561,6 +562,7 @@ public static partial class Program
             _exportDisplay = compiled.ExportDisplay ?? (AssemblyDisplayMeshDocument)compiled.Mesh!;
             _dirty = false;
             _expectedPmi = compiled.ExpectedPmi;
+            _bundles = compiled.Bundles;
             _properties = nextProperties;
             _projections = compiled.Projections ?? [];
             _stepText = compiled.StepText;
@@ -657,7 +659,8 @@ public static partial class Program
             var meshPhase = BuildPerfTrace.Phase("web.mesh-build");
             IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation> annotations;
             IReadOnlyList<WebDiagnostic> presentationDiagnostics = [];
-            try { annotations = Aetheris.Kernel.Firmament.Visualization.PmiDisplayProjection.FromStep(step); }
+            var bundles = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(build.Value);
+            try { annotations = Aetheris.Kernel.Firmament.Visualization.PmiDisplayProjection.FromStep(step, bundles: bundles); }
             catch (InvalidOperationException error) when (error.Message.StartsWith("pmi-display-", StringComparison.Ordinal))
             {
                 // A missing presentation adapter cannot invalidate admitted engineering geometry.
@@ -671,11 +674,15 @@ public static partial class Program
                 parsed.Document?.Solids.SingleOrDefault()?.InlineStep);
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
+            var holeMeasurements = Aetheris.Kernel.Firmament.Analysis.FirmamentHoleMeasurement.MeasureAll(build.Value)
+                .GroupBy(m => m.FeatureId, StringComparer.Ordinal).Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
             var featureNodes = (build.Value.EngineeringFeatures ?? []).Select(feature => new WebTreeNode(feature.FeatureId, feature.Kind, feature.Name, entityId, [], true,
                     projections.FirstOrDefault(item => item.SemanticId == feature.FeatureId)?.ConstructSpan is { } span
                         ? SourceRefAt(_sourceName, effective, span.Start, span.Length) : null))
                 .Concat((build.Value.Features ?? []).Select(feature => new WebTreeNode(feature.FeatureId, feature.Kind, feature.Name, entityId, [], true, featureSources[feature.FeatureId], feature.Diameter,
-                    HolePlacement: new(feature.PlacementFace, feature.LocalU, feature.LocalV, feature.ResolvedPoint3)))).ToArray();
+                    HolePlacement: new(feature.PlacementFace, feature.LocalU, feature.LocalV, feature.ResolvedPoint3),
+                    HoleMeasurement: holeMeasurements.GetValueOrDefault(feature.FeatureId)))).ToArray();
             var projectedBodySource = projections.FirstOrDefault(item => item.SemanticId == entityId)?.ConstructSpan is { } bodySpan
                 ? SourceRefAt(_sourceName, effective, bodySpan.Start, bodySpan.Length) : null;
             // The tree shows the names the source declares (`Model Bracket`, `Extrude body`); the file
@@ -692,7 +699,7 @@ public static partial class Program
             var tree = new { rootId = root.Id, nodes = new[] { root, body }.Concat(featureNodes).ToArray() };
             var expectedPmi = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiNames(build.Value);
             return WebBuildResult.Passed(step, tree, mesh, [Id, entityId, .. featureNodes.Select(item => item.Id)], compileMs, meshMs)
-                with { Projections = projections, ExportDisplay = exportDisplay, ExpectedPmi = expectedPmi, Diagnostics = presentationDiagnostics };
+                with { Projections = projections, ExportDisplay = exportDisplay, ExpectedPmi = expectedPmi, Bundles = bundles, Diagnostics = presentationDiagnostics };
         }
 
         private WebBuildResult CompileAssembly(string effective, List<WebProperty> properties)
@@ -962,7 +969,7 @@ internal static class WebMeshBuilder
             annotations = (annotations ?? []).Select(a => new
             {
                 a.Id, a.Kind, a.Name, a.Text, a.Value, a.TolerancePlus, a.ToleranceMinus, a.StepFaceEntities, a.Anchor, a.LabelPosition, a.TextHeight,
-                a.Lines, a.Target, a.Placement,
+                a.Lines, a.Target, a.Placement, a.Bundle, a.BundleView,
                 drawing = a.TextFill is null && a.Panel is null && a.Placement is not { Alias: true } ? null : new
                 {
                     lines = a.Placement is { Alias: true } ? [] : a.DraftingLines ?? a.Lines,
@@ -1002,7 +1009,7 @@ internal sealed record WebPropertyValue(double Value, string Unit);
 internal sealed record WebSourceRef(string Source, int Line, int Column, int Start, int Length);
 internal sealed record WebProperty(string Id, string OwnerEntityId, string Name, string Type, string Unit, double Value, bool Writable, int Start, int Length, WebSourceRef Source);
 internal sealed record WebTreeNode(string Id, string Kind, string Name, string? ParentId, IReadOnlyList<string> Children, bool Visible, WebSourceRef? Source, double? HoleDiameterMm = null, string? SemanticConstruct = null,
-    WebHolePlacement? HolePlacement = null);
+    WebHolePlacement? HolePlacement = null, Aetheris.Kernel.Firmament.Analysis.FirmamentHoleMeasurement? HoleMeasurement = null);
 /// <summary>Where a built hole sits: its support face, the center in that face's local frame, and the world point when resolved.</summary>
 internal sealed record WebHolePlacement(string Face, double U, double V, IReadOnlyList<double>? PointMm);
 internal sealed record WebDiagnostic(string Severity, string Code, string Message, WebSourceRef? Source = null, string? Details = null)
@@ -1015,6 +1022,7 @@ internal sealed record WebBuildResult(bool Success, int Revision, object? Model,
     IReadOnlyList<FirmamentConstructProjection>? Projections = null, double CompileMilliseconds = 0, double MeshMilliseconds = 0)
 {
     [System.Text.Json.Serialization.JsonIgnore] public AssemblyDisplayMeshDocument? ExportDisplay { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> Bundles { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> ExpectedPmi { get; init; } = [];
     /// <summary>The session that produced this build; never serialized.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public object? Owner { get; init; }

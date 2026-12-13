@@ -23,13 +23,113 @@ validation report share the same dimension plan. The compiler preserves source a
 body geometry. Generation options are explicit drawing authoring inputs; they do
 not rewrite the part or add these requirements to its AP242 PMI.
 
-The current complete-definition family is an axis-aligned rectangular plate/box
-with disjoint circular Z-through holes. Recognition accounts for every face,
-rectangular stock boundary, full circular opening and cylinder seam. Fillets,
-chamfers, blind holes, counterbores, nonrectangular outlines, oblique holes and other
-families require an authored complete drawing until their dimension planners are
-qualified. They fail automatic generation with `drawing-definition-incomplete`;
-a sampled bounding box is never used to claim complete dimensions.
+## Assign requirements to views
+
+Put a named `Bundle` in the part’s existing `Pmi` block. For the inspection plate above,
+these two declarations group four of the hole size requirements.
+
+```firmament
+Bundle Locating {
+  records: [Size1, Size2]
+  view: Top
+}
+Bundle Fasteners {
+  records: [Size3, Size4]
+  view: Top
+}
+```
+
+The two groups get separate Top registers. Each register contains at most
+five requirements. Match each balloon to a table ID on that sheet. Several
+registers can share one projection. A note without
+a geometric target belongs in the table alone. A hole callout includes its
+counterbore or countersink details when the AP242 projection supplies them.
+
+Choose `Top`, `Front` or `Right`. Omit `view` to let each feature choose its
+projection. That can split a group across views. A record belongs to at most
+one bundle. Use unique record names. An individual `Label` must agree with
+the group's explicit view. Keep the Firmament source to preserve the grouping.
+A standalone STEP carries the requirements without these presentation choices.
+
+Dimensioned parts retain their defining dimensions, coordinates and notes on
+the main sheets. Bundle sheets supplement them. On reference drawings the
+remaining PMI stays in the automatic schedule. Grouping never supplies missing
+limits or upgrades a reference drawing to a manufacturing definition.
+PDF, SVG and PPTX share the same sheet plan and measured column widths.
+When space permits, a dimensioned sheet includes an isometric orientation view.
+
+### Compact reference sheets
+
+The [bearing mount](../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+uses eight independent bundles and prints on two A3 landscape sheets.
+Sheet 1 places the form, pocket and elevation registers next to aligned
+orthographic views and an isometric. General notes sit beside the title block.
+Sheet 2 enlarges the top view and keeps the axis register with the position
+controls. Read the scale at each view. Print at actual size to keep that scale.
+
+The compiler tries this layout for reference drawings with at least four
+bundled registers, a single resolved top-view basic location table and no
+manual label placements. It packs whole registers, preserves their view
+directions, then checks the projected leaders and labels together. If a
+requirement or placement does not fit, the separate A4 sheets remain available
+automatically. Unbundled geometry requirements and incomplete axis frames
+also retain the separate sheets.
+
+### Basic locations for a position control
+
+On reference drawings, **Basic axis locations** keys each physical axis to
+its position control by table ID. Read X to the right and Y up in the top
+view. Both distances are signed from the named datum planes. A datum on the
+right can therefore give negative X values. The nominal diameter identifies
+the feature. The size limits and position tolerance stay in the PMI tables.
+
+The compiler reads the final cylinder axes and datum planes through their
+AP242 associations. It needs Z-parallel axes and three simple planar datums,
+primary normal to Z and the other two normal to X and Y in either order.
+Split walls on the same axis and diameter give one row. An unresolved frame,
+mixed wall diameters on one axis or a quantity mismatch leaves that control
+out of the coordinate table and adds a warning to the overview.
+
+Try the [bearing mount](../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+with `drawing generate` and `--reference-only`. Moving a hole changes its
+coordinates without editing the drawing. Separate `Location` records locate
+both pockets and the hub. These ordinary dimensions carry no position control.
+
+## What gets dimensioned automatically
+
+- Rectangular plate or box stock with holes normal to its top or bottom.
+- A square-cornered L section in XZ, extruded along Y, with the upright at
+  minimum X and the foot at minimum Z. The front shows the two wall thicknesses
+  and both leg lengths. The top gives the width. T holes are on the foot and
+  R holes on the upright. Read U to the right and V upwards from the lower
+  left of the named view. For example, R1 at 13, 38 is 13 mm from the left
+  edge of the right view and 38 mm above the bottom of the bracket.
+
+The compiler traces circular trims through the final solid to distinguish
+through holes, flat or drill-point blind holes, and through holes with a
+counterbore or countersink. The schedule groups only matching sections and
+limits. A drill depth ends at full diameter. A counterbore gives diameter
+and depth. A countersink gives major diameter and included angle. The named
+face identifies the open end. Dashed lines show those sections in elevation.
+
+Try the [adapter](../../fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament)
+or [bracket](../../fixtures/Regression/DrawingGeneration/drilled-angle.firmament)
+in the command above. Omit the material and tolerance flags to see the
+nominal-only result. Section tolerances and interference at the limits remain
+unqualified for detailed holes and drilled angles.
+
+Recognition requires a single closed solid, straight stock edges, separated
+openings and supported analytical walls. Fillets, chamfers, pockets, bosses,
+oblique holes, partial breakouts and unsupported PMI need authored dimensions.
+The CLI rejects incomplete plans by default. Helios can download explicitly
+marked reference sheets for unsupported families. Conflicting PMI, illegible
+layouts and missing export labels stop generation.
+
+For automatic drawings the compiler reads back the status from all three
+outputs. On dimensioned sheets it also compares the printed dimensions,
+identifiers, schedule cells and notes, including repeated values. The
+validation JSON records the number of labels checked per format and file
+hashes. A text check cannot establish fit or process capability.
 
 The [code-native bracket rehearsal](code-native-bracket.md) demonstrates the
 authored route for a traced L outline with a countersunk through hole. Its final
@@ -41,7 +141,7 @@ A qualified plate receives:
 - Exact controlling width and height dimensions, and thickness on an aligned edge
   view. These values come from stock planes, not sampled display bounds.
 - Hole center marks and IDs, a coordinate schedule from the left and bottom
-  finished edges, entry-face/orientation information, and explicit THRU extents.
+  finished edges, entry-face/orientation information, and through or blind extent.
   Visible X0 and Y0 leaders identify those zero edges; `(0,0)` marks their
   intersection on the top face. The table's X and Y headers each state their
   bilateral tolerance, for example `X ±0.1` and `Y ±0.1` (mm).
@@ -49,8 +149,7 @@ A qualified plate receives:
   Original PMI names, targets and face identities remain in provenance.
 - A datum indication on the actual associated plane in a useful view. Coordinate
   edge references do not silently create extra GD&T datums.
-- Light internal hole-wall lines in the side view, rather than treating a
-  cylinder's parameter seam as an exterior edge.
+- Dashed hole outlines in the front view. Cylinder seams are omitted.
 
 Coordinates are independent baseline dimensions. No row/column pattern is guessed
 from an apparently regular picture. Irregular coordinates remain individual values.
@@ -69,7 +168,7 @@ Each table coordinate is measured from its marked zero edge with its own ± limi
 the two limits define independent Cartesian intervals, not a circular GD&T position
 zone. X0/Y0 are drawing coordinate references, distinct from authored datum PMI
 such as A. They do not silently add B/C datum requirements to the source or AP242.
-An unspecified coordinate tolerance prints `TOL?` in each header and remains an
+An unspecified coordinate tolerance prints `NOM` in each header and remains an
 incomplete requirement.
 
 Without these inputs, nominal dimensions are still complete for a recognized part,

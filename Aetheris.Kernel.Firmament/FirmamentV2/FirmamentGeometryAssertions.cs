@@ -4,7 +4,10 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 public sealed record FirmamentGeometryAssertion(string Id, string Kind, string TargetBodyId,
     double[]? Minimum, double[]? Maximum, double ToleranceMm, IReadOnlyDictionary<string, int>? Counts,
-    string? Note, FirmamentV2SourceSpan SourceSpan);
+    string? Note, FirmamentV2SourceSpan SourceSpan)
+{
+    public IReadOnlyDictionary<string, double[]>? HoleChecks { get; init; }
+}
 public sealed record FirmamentGeometryAssertionResult(string AssertionId, string Kind, string TargetBodyId,
     bool Passed, string MeasurementMethod, string? Diagnostic, FirmamentV2SourceSpan SourceSpan);
 
@@ -23,7 +26,7 @@ internal static class FirmamentAssertionSyntax
             .Where(IsAssertion).ToArray();
 
     internal static (IReadOnlyList<FirmamentV2VolumeAssertion> Volume, IReadOnlyList<FirmamentGeometryAssertion> Geometry) Parse(
-        string source, List<string> diagnostics)
+        string source, List<string> diagnostics, FirmamentCompileTimeValues compileTime)
     {
         var volume = new List<FirmamentV2VolumeAssertion>();
         var geometry = new List<FirmamentGeometryAssertion>();
@@ -32,16 +35,19 @@ internal static class FirmamentAssertionSyntax
             var kind = declaration.Type.Name.Text;
             var target = declaration.Name?.Text ?? "";
             var near = IsNear(declaration);
-            if (near && kind is not ("Volume" or "Bounds"))
+            if (near && kind is not ("Volume" or "Bounds" or "Hole"))
             {
-                diagnostics.Add($"firmament-v2-assert-near-kind-unsupported:{kind}:{target}: Assert.Near admits Volume and Bounds.");
+                diagnostics.Add($"firmament-v2-assert-near-kind-unsupported:{kind}:{target}: Assert.Near admits Volume, Bounds and Hole.");
                 continue;
             }
-            if (kind is not ("Volume" or "Bounds" or "Topology"))
+            if (kind is not ("Volume" or "Bounds" or "Topology") && !(near && kind == "Hole"))
             { diagnostics.Add($"{FirmamentV2Parser.AssertVolumeKindUnsupported}:{kind}:{target}"); continue; }
             if (declaration.Body is null || target.Length == 0)
             { diagnostics.Add($"{FirmamentV2Parser.AssertVolumeMalformed}:{target}"); continue; }
-            var fields = new FirmamentSyntaxFields(declaration, diagnostics);
+            // Hole expectations may track a design parameter independently of the feature.
+            // Bind the same typed scalar expressions used to place the hole.
+            var fields = new FirmamentSyntaxFields(declaration, diagnostics,
+                bind: kind == "Hole" ? compileTime.NominalExpression : null);
             var noteExpression = fields.Take("Note");
             var note = noteExpression is LiteralSyntax { Kind: LiteralKind.String } ? FirmamentSyntaxValues.Reference(noteExpression) : null;
             if (noteExpression is not null && note is null) diagnostics.Add($"{FirmamentV2Parser.AssertVolumeMalformed}:{target}:Note");
@@ -57,6 +63,29 @@ internal static class FirmamentAssertionSyntax
                 if (expected < 0) diagnostics.Add($"{FirmamentV2Parser.AssertVolumeMalformed}:{target}:negative-expected");
                 if (expectedOk && toleranceOk && expected >= 0 && (near ? tolerance > 0 : tolerance >= 0))
                     volume.Add(new(id, target, expected, tolerance, note, declaration.Span));
+            }
+            else if (kind == "Hole")
+            {
+                var tolerance = fields.Number("Tolerance", "mm");
+                var checks = new Dictionary<string, double[]>(StringComparer.Ordinal);
+                if (!double.IsFinite(tolerance) || tolerance <= 0) diagnostics.Add(NearTolerance(target));
+                foreach (var field in new[] { "Center", "Entry", "Exit" })
+                {
+                    if (fields.Take(field) is not { } expression) continue;
+                    var size = field == "Center" ? 2 : 3;
+                    if (FirmamentSyntaxValues.Vector(expression, "mm", out var values) && values.Length == size && values.All(double.IsFinite))
+                        checks.Add(field, values);
+                    else diagnostics.Add($"firmament-v2-assert-hole-malformed:{target}:{field}: expected {size} coordinates in mm.");
+                }
+                foreach (var field in new[] { "Diameter", "Depth", "CounterboreDiameter", "CounterboreDepth", "CountersinkDiameter", "CountersinkDepth" })
+                {
+                    if (fields.Take(field) is not { } expression) continue;
+                    if (FirmamentSyntaxValues.TryMeasure(expression, "mm", out var value) && double.IsFinite(value) && value > 0)
+                        checks.Add(field, [value]);
+                    else diagnostics.Add($"firmament-v2-assert-hole-malformed:{target}:{field}: expected a positive length in mm.");
+                }
+                if (checks.Count == 0) diagnostics.Add($"firmament-v2-assert-hole-malformed:{target}: specify a centre, entry, exit, diameter or depth.");
+                else geometry.Add(new(id, kind, target, null, null, tolerance, null, note, declaration.Span) { HoleChecks = checks });
             }
             else if (kind == "Bounds")
             {

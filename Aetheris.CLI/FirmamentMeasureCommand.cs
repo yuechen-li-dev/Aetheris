@@ -51,7 +51,7 @@ internal static class FirmamentMeasureCommand
             "Suggested verification tolerances cover numerical uncertainty; choose the design's acceptance range independently.",
             "Bounds are exact only for qualified rectangular stock or planar straight-edge bodies. SDF bounds are enclosing domains, not necessarily the tight bounds of Boolean results." };
         if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "measure", success = volume.Authoritative, geometryBuilt = true,
-            status = "MeasuredNotAsserted", assertionsEvaluated = false, target = measurements.TargetBodyId, volume, bounds, topology,
+            status = "MeasuredNotAsserted", assertionsEvaluated = false, target = measurements.TargetBodyId, volume, bounds, topology, holes = measurements.Holes,
             meshComparison = comparison, assertionTemplates = snippets, notes }, jsonOptions));
         else
         {
@@ -59,6 +59,8 @@ internal static class FirmamentMeasureCommand
             stdout.WriteLine(FormattableString.Invariant($"Volume: {volume.ValueMm3:G17} mm^3; interval [{volume.LowerBoundMm3:G17}, {volume.UpperBoundMm3:G17}]; method={volume.Method}; errorBound={volume.ErrorBoundMm3:G17} mm^3"));
             if (volume.Diagnostic is { } message) stderr.WriteLine(message);
             stdout.WriteLine($"Topology: {topology.Faces} faces, {topology.Edges} edges, {topology.Vertices} vertices, {topology.Shells} shells");
+            foreach (var hole in measurements.Holes)
+                stdout.WriteLine($"Hole {hole.Name}: {JsonSerializer.Serialize(hole, jsonOptions)}");
             foreach (var snippet in snippets) stdout.WriteLine(snippet);
             if (comparison is not null) stdout.WriteLine(FormattableString.Invariant($"Mesh comparison (diagnostic only): {comparison.AbsoluteVolume:G17} mm^3; {comparison.EvaluationMethod}"));
             stdout.WriteLine(notes[1]);

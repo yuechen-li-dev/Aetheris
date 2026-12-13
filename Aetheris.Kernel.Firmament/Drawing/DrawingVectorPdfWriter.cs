@@ -90,9 +90,9 @@ public static class DrawingVectorPdfWriter
 
     private static void RenderTable(DrawingTableIr table, DrawingRect content, StringBuilder b, Action<DrawingRect, double, bool> rect, Action<double, double, string, double> text)
     {
-        var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60); var y = bounds.Y; var cellWidth = bounds.Width / table.Columns.Count; const double rowHeight = 7; text(bounds.X, y - 3, table.Identity, 9);
-        for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + column * cellWidth, y, cellWidth, rowHeight); b.Append("0.88 0.91 0.95 rg "); rect(cell, .2, true); b.Append("0 0 0 rg\n"); text(cell.X + 1, cell.Y + 4.6, table.Columns[column], 7); }
-        y += rowHeight; foreach (var row in table.Rows) { for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + column * cellWidth, y, cellWidth, rowHeight); rect(cell, .2, false); text(cell.X + 1, cell.Y + 4.6, row[column], 7); } y += rowHeight; }
+        var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60); var y = bounds.Y; const double rowHeight = 7; text(bounds.X, y - 3, table.Identity, 9);
+        for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); b.Append("0.88 0.91 0.95 rg "); rect(cell, .2, true); b.Append("0 0 0 rg\n"); text(cell.X + 1, cell.Y + 4.6, table.Columns[column], 7); }
+        y += rowHeight; foreach (var row in table.Rows) { for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); rect(cell, .2, false); text(cell.X + 1, cell.Y + 4.6, row[column], 7); } y += rowHeight; }
     }
 
     private static void RenderInformation(DrawingInformationBlockIr? block, StringBuilder b, Action<DrawingRect, double, bool> rect, Action<double, double, string, double> text)

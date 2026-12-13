@@ -79,7 +79,7 @@ public sealed class ProductArtifactExportTests
     [Fact]
     public void APartTheDimensionPlannerDoesNotCover_DownloadsMarkedReferenceViews()
     {
-        // Lesson 3's countersink, pocket and boss are outside the dimensioned plate family: its drawings download as
+        // Lesson 3's pocket and boss are outside the dimensioned plate family: its drawings download as
         // reference views that say so, instead of failing the export.
         var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Learn/03-machined-block.firmament");
         var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(fixture));
@@ -89,6 +89,11 @@ public sealed class ProductArtifactExportTests
             [new("occurrence", "Block", null, "definition", [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])]);
         var scratch = Path.Combine(Path.GetDirectoryName(fixture)!, "../../../artifacts/local/tests/product-export-reference");
         var files = ProductArtifactExporter.Export(new("Block", compiled.Value.StepText, display), ["pdf", "svg", "pptx"], scratch);
+        var coverage = ProductArtifactExporter.Package(files).DrawingCoverage!;
+        Assert.Equal("ReferenceOnly", coverage.Family);
+        Assert.False(coverage.NominalGeometryComplete);
+        Assert.Contains("drawing-definition-incomplete", Assert.Single(coverage.MissingRequirements));
+        Assert.All(files, file => Assert.Equal(coverage, file.DrawingCoverage));
         Assert.Equal(3, files.Count);
         Assert.Equal("%PDF-", Encoding.ASCII.GetString(files.Single(f => f.FileName.EndsWith(".pdf", StringComparison.Ordinal)).Bytes, 0, 5));
         var svg = Encoding.UTF8.GetString(files.Single(f => f.FileName.EndsWith(".svg", StringComparison.Ordinal)).Bytes);

@@ -471,8 +471,15 @@ The largest radius reserves a full-depth cylindrical clearance envelope against
 all earlier cavities. This deliberately rejects crossing envelopes instead of
 performing surface/surface intersections. See the [multiple-hole bracket](../../../../fixtures/Regression/OrientedComposeHoles/bracket-multiple-face-holes.firmament).
 
-Blind terminations on these oriented side supports are not admitted. Hole cuts
-that disconnect the remaining solid reject.
+For a blind bore on a planar side, use a plain `Hole<Shaft>` with
+`end: Blind(1mm)`. The depth measures the full-diameter shaft. The drill
+point adds half the diameter divided by the tangent of half the included
+angle (118° by default). On a 3 mm wall a 6 mm drill with a 1 mm shaft
+reaches 2.803 mm. Leave at least 0.01 mm of shaft and 0.01 mm of material
+behind the tip. The cutter must clear other features along its full travel
+and the opposite parallel face must cover the shaft footprint. Recessed
+side holes require `ThroughAll`. Flat floors and draft are unsupported on
+blind side holes. Hole cuts that disconnect the remaining solid reject.
 
 | Variant | Fields |
 | --- | --- |

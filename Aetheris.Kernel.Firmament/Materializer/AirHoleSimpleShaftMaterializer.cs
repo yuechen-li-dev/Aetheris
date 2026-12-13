@@ -59,7 +59,7 @@ internal static class AirHoleSimpleShaftMaterializer
     {
         if (feature.ConstructionPlanePlacement is { } constructionPlacement)
             return ExecuteConstructionPlaneThroughAll(feature, host, constructionPlacement);
-        if (TopFaceDrillPoint(feature, host) is { } drilled)
+        if (FaceDrillPoint(feature, host) is { } drilled)
             return ExecuteConstructionPlaneThroughAll(drilled, host, drilled.ConstructionPlanePlacement!);
 
         var footprint = AirHoleFootprint.Classify(feature, host, FootprintTolerance);
@@ -127,20 +127,22 @@ internal static class AirHoleSimpleShaftMaterializer
     }
 
     /// <summary>
-    /// A blind drilled hole on the top face is the same construction as a drill from a plane coincident with that
-    /// face: the plane is derived from the host, never a reference to its face. The frame is right-handed (X, -Y, -Z)
-    /// at the top centre, so the face-local (U, V) maps to local (U, -V) and the drill enters along -Z.
+    /// Derive a right-handed drilling frame from the selected stock face.
+    /// Mirror V with Z at the top so the world XY centre stays unchanged.
     /// </summary>
-    private static AirHoleFeature? TopFaceDrillPoint(AirHoleFeature feature, AirHoleSimpleShaftHost host)
+    private static AirHoleFeature? FaceDrillPoint(AirHoleFeature feature, AirHoleSimpleShaftHost host)
     {
-        if (feature.Placement is not AirFaceLocalHolePlacement { FaceName: "top" } face
+        if (feature.Placement is not AirFaceLocalHolePlacement { FaceName: "top" or "bottom" } face
             || feature.Termination is not AirHoleTermination.DrillPoint
             || feature.EndCondition is not AirHoleEndCondition.Depth depth
             || feature.Stack.Kind != AirHoleStackKind.SimpleShaft) return null;
-        var placement = new AirConstructionPlaneHolePlacement($"derived:{feature.TargetBodyId}.top", $"derived:{feature.TargetBodyId}.top",
-            new Aetheris.Kernel.Core.Math.Point3D(0d, 0d, host.ZMax),
-            Direction3D.Create(new Vector3D(1d, 0d, 0d)), Direction3D.Create(new Vector3D(0d, -1d, 0d)), Direction3D.Create(new Vector3D(0d, 0d, -1d)),
-            face.U, -face.V, "", "top-face-derived-plane");
+        var top = face.FaceName == "top";
+        var sign = top ? -1d : 1d;
+        var id = $"derived:{feature.TargetBodyId}.{face.FaceName}";
+        var placement = new AirConstructionPlaneHolePlacement(id, id,
+            new Point3D(0d, 0d, top ? host.ZMax : host.ZMin),
+            Direction3D.Create(new Vector3D(1d, 0d, 0d)), Direction3D.Create(new Vector3D(0d, sign, 0d)), Direction3D.Create(new Vector3D(0d, 0d, sign)),
+            face.U, sign * face.V, "", $"{face.FaceName}-face-derived-plane");
         return feature with
         {
             Placement = placement,
@@ -196,7 +198,7 @@ internal static class AirHoleSimpleShaftMaterializer
             return new(AirHoleSimpleShaftMaterializationStatus.UnsupportedPlacement, null, null, diagnostics);
         }
 
-        var layers = BuildLayers(feature, host, cutZMin, cutZMax).ToArray();
+        var layers = BuildLayers(feature, host, cutZMin, cutZMax, top).ToArray();
         var spec = new ProfileStackExtrudeSpec(host.Width, host.Depth, host.ZMin, host.ZMax, layers,
             [$"air-hole-x2 provenance featureId={feature.FeatureId}", $"air-hole-x2 provenance source={nameof(AirHoleFeature)}"],
             placement.U,
@@ -239,23 +241,28 @@ internal static class AirHoleSimpleShaftMaterializer
             ["HoleAIR", "AirHoleSimpleShaftMaterializationPlan", "ThroughHoleConstructionRecipe", "BrepSurgery", "RetainedBoxCaps"]);
     }
 
-    private static IEnumerable<ProfileStackLayer> BuildLayers(AirHoleFeature feature, AirHoleSimpleShaftHost host, double cutZMin, double cutZMax)
+    private static IEnumerable<ProfileStackLayer> BuildLayers(AirHoleFeature feature, AirHoleSimpleShaftHost host, double cutZMin, double cutZMax, bool top)
     {
         if (cutZMin > host.ZMin + Tolerance) yield return new(host.ZMin, cutZMin, null, "air-hole-x2-solid-before-blind-depth", []);
         if (feature.Stack.Kind == AirHoleStackKind.Counterbore)
         {
             var cb = feature.Stack.Components.OfType<AirHoleCounterboreComponent>().Single();
-            var entryMin = Math.Max(cutZMin, cutZMax - cb.Depth);
+            var entryMin = top ? cutZMax - cb.Depth : cutZMin;
+            var entryMax = top ? cutZMax : cutZMin + cb.Depth;
             yield return new(cutZMin, cutZMax, feature.Shaft.Radius, $"air-hole-x3-shaft:{feature.FeatureId}", []);
-            yield return new(entryMin, cutZMax, cb.Radius, $"air-hole-x3-counterbore-entry:{feature.FeatureId}", []);
+            yield return new(entryMin, entryMax, cb.Radius, $"air-hole-x3-counterbore-entry:{feature.FeatureId}", []);
         }
         else if (feature.Stack.Kind == AirHoleStackKind.Countersink)
         {
             var cs = feature.Stack.Components.OfType<AirHoleCountersinkComponent>().Single();
             var sinkDepth = cs.DerivedDepthForShaft(feature.Shaft);
-            var entryMin = Math.Max(cutZMin, cutZMax - sinkDepth);
+            var entryMin = top ? cutZMax - sinkDepth : cutZMin;
+            var entryMax = top ? cutZMax : cutZMin + sinkDepth;
             yield return new(cutZMin, cutZMax, feature.Shaft.Radius, $"air-hole-x3-shaft:{feature.FeatureId}", []);
-            yield return new(entryMin, cutZMax, cs.EntryRadius, $"air-hole-x3-countersink-entry:{feature.FeatureId}", [], feature.Shaft.Radius);
+            // The coaxial classifier reads the first radius at the +Z end of
+            // the interval and the second at -Z. Reverse both span and taper.
+            yield return new(entryMin, entryMax, top ? cs.EntryRadius : feature.Shaft.Radius,
+                $"air-hole-x3-countersink-entry:{feature.FeatureId}", [], top ? feature.Shaft.Radius : cs.EntryRadius);
         }
         else
         {

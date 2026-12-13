@@ -1,0 +1,32 @@
+Model DrilledAngle {
+  units: mm
+
+  Static footLength: Length = 30mm
+  Static uprightHeight: Length = 52mm
+  Static wall: Length = 3mm
+  Static width: Length = 26mm
+  Require proportions => wall > 0mm && footLength > wall && uprightHeight > wall && width > 0mm
+
+  // The two leg envelopes share the heel. Change the dimensions above to
+  // move the named construction edges together.
+  Concept Struct layout on XZ {
+    Rect2 foot { center: [footLength / 2, wall / 2]; size: [footLength, wall] }
+    Rect2 upright { center: [wall / 2, uprightHeight / 2]; size: [wall, uprightHeight] }
+    Point2 heel { position: [wall, wall] }
+  }
+  Profile section using layout {
+    Loop Outer {
+      foot.Bottom as FootOutside
+        |> foot.Right as Toe
+        |> foot.Top from foot.TopRight to heel as FootSeat
+        |> upright.Right from heel to upright.TopRight as UprightSeat
+        |> upright.Top as Crown
+        |> upright.Left to foot.BottomLeft as Back
+        |> Close
+    }
+  }
+  Extrude bracket { profile: section; from: 0mm; to: width }
+  Modify bracket {
+    Hole<Shaft> UprightHole { On: face(bracket.Side("profile:section.Outer.UprightSeat")) Center: Point2(width / 2, 35mm) Diameter: 6mm End: ThroughAll }
+  }
+}

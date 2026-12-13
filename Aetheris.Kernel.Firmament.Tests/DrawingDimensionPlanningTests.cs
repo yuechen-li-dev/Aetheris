@@ -80,7 +80,7 @@ public sealed class DrawingDimensionPlanningTests
 
     [Theory]
     [InlineData("Model Egg { units: mm Sphere Stock { radius: 10mm } }", false)]
-    [InlineData("Model Blind { units: mm Box Stock { size: [40mm, 30mm, 8mm] } Modify Stock { Hole<Shaft> Bore { on: +Z; center: Point2(0mm, 0mm); diameter: 4mm; end: Blind 3mm } } }", true)]
+    [InlineData("Model Bevel { units: mm Box Stock { size: [40mm, 30mm, 8mm] } Modify Stock { EdgeFinish<Chamfer> rim { face: +Z; target: Boundary; distance: 1mm } } }", true)]
     public void UncoveredGeometryCannotBecomeACompleteDefinition(string source, bool referenceSupported)
     {
         using var scratch = new Scratch(); var path = System.IO.Path.Combine(scratch.Path, "input.firmament"); File.WriteAllText(path, source);
@@ -103,7 +103,7 @@ public sealed class DrawingDimensionPlanningTests
         Assert.True(evidence.NominalGeometryComplete); Assert.False(evidence.DimensionalTolerancesComplete);
         Assert.False(evidence.MaterialSpecified); Assert.Null(evidence.LinearToleranceMillimetres); Assert.Null(evidence.AngularToleranceDegrees);
         Assert.Equal(3, evidence.MissingRequirements.Count);
-        Assert.Equal(new[] { "HOLE", "X (TOL?)", "Y (TOL?)", "TYPE" }, result.Artifacts.Drawing.Pages[0].Tables.Single().Columns);
+        Assert.Equal(new[] { "HOLE", "X (NOM)", "Y (NOM)", "TYPE" }, result.Artifacts.Drawing.Pages[0].Tables.Single().Columns);
         Assert.Contains(result.Artifacts.Drawing.Pages[0].Notes, n => n.Contains("NOT FOR MANUFACTURE", StringComparison.Ordinal));
     }
 
@@ -162,12 +162,180 @@ public sealed class DrawingDimensionPlanningTests
         Assert.False(Directory.Exists(System.IO.Path.Combine(scratch.Path, "out")));
     }
 
+    [Theory]
+    [InlineData("counterbored-adapter", "MachinedPlate", 5, "C'BORE Ø11 DEPTH 6.5 FROM TOP")]
+    [InlineData("drilled-angle", "AngleStock", 1, "1X Ø6 (TOL UNSPECIFIED) THRU")]
+    public void MachinedStockSurvivesExchangeAndAllThreeWriters(string fixture, string family, int count, string callout)
+    {
+        using var scratch = new Scratch();
+        var source = Path.Combine(Path.GetDirectoryName(Fixture())!, fixture + ".firmament");
+        var part = FirmamentDrawingCompiler.Generate(source, Path.Combine(scratch.Path, "part"));
+        Assert.True(part.IsSuccess, string.Join("\n", part.Diagnostics));
+        var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(source));
+        Assert.True(compiled.IsSuccess);
+        var exchanged = FirmamentDrawingCompiler.GenerateFromStepOrReference(compiled.Value.StepText, "Stock", "test.step", [], scratch.Path);
+        Assert.True(exchanged.IsSuccess, string.Join("\n", exchanged.Diagnostics));
+        var artifacts = exchanged.Artifacts!;
+        var evidence = artifacts.Drawing.DefinitionEvidence!;
+        Assert.True(evidence.NominalGeometryComplete);
+        Assert.False(evidence.DimensionalTolerancesComplete);
+        Assert.Equal(family, evidence.Family);
+        Assert.Equal(count, evidence.Holes.Count);
+        Assert.Equal(Step242Importer.ImportBody(compiled.Value.StepText).Value.Topology.Faces.Count(), evidence.CoveredFaces.Distinct().Count());
+        var sheet = Assert.Single(artifacts.Drawing.Pages);
+        Assert.Equal(part.Artifacts!.Drawing.Pages[0].Annotations.Select(a => a.EngineeringDisplay), sheet.Annotations.Select(a => a.EngineeringDisplay));
+        Assert.Contains(sheet.Annotations, a => a.EngineeringDisplay.Contains(callout, StringComparison.Ordinal));
+        var schedule = Assert.Single(sheet.Tables);
+        if (family == "AngleStock")
+        {
+            Assert.Equal(5, sheet.Annotations.Count(a => a.Kind == DrawingAnnotationKind.LinearDimension));
+            Assert.Equal("RIGHT", Assert.Single(evidence.Holes).View);
+            Assert.Equal(new[] { "R1", "13", "38", "D1" }, Assert.Single(schedule.Rows));
+        }
+        else
+        {
+            Assert.Contains(schedule.Rows, r => r.SequenceEqual(new[] { "H3", "64", "35", "D2" }));
+            Assert.Equal(4, evidence.Holes.Count(h => h.MouthDiameter == 11 && h.RecessDepth == 6.5 && h.EntryFace == "TOP"));
+        }
+        // A well-formed file with a single dropped dimension must fail the readback gate.
+        var xml = File.ReadAllText(artifacts.SvgPath);
+        var damaged = xml.Replace("THRU", "OMITTED", StringComparison.Ordinal);
+        Assert.NotEqual(xml, damaged);
+        File.WriteAllText(artifacts.SvgPath, damaged);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            DrawingExportAudit.Verify(artifacts.Drawing, artifacts.PdfPath, artifacts.SvgPath, artifacts.PptxPath));
+        Assert.StartsWith("drawing-export-incomplete: SVG", error.Message);
+    }
+
+    [Theory]
+    [InlineData("Hole<Shaft> Bore { on: +Z; center: Point2(0mm, 0mm); diameter: 4mm; end: Blind 3mm }", "DEPTH 3", "FROM TOP", "BLIND")]
+    [InlineData("Hole<Shaft> Bore { on: -Z; center: Point2(2mm, 5mm); diameter: 4mm; end: Blind 3mm }", "DEPTH 3", "FROM BOTTOM", "BLIND")]
+    [InlineData("Hole<Counterbore> Bore { on: -Z; center: Point2(2mm, 5mm); diameter: 6mm; counterboreDiameter: 12mm; counterboreDepth: 5mm; end: ThroughAll }", "THRU", "C'BORE Ø12 DEPTH 5 FROM BOTTOM", "THRU")]
+    [InlineData("Hole<Countersink> Bore { on: -Z; center: Point2(0mm, 0mm); diameter: 6mm; countersinkDiameter: 14mm; countersinkAngle: 90deg; end: ThroughAll }", "THRU", "C'SINK Ø14 × 90° FROM BOTTOM", "THRU")]
+    public void HoleEndConditionsControlTheScheduleAndHiddenLines(string feature, string size, string detail, string extent)
+    {
+        using var scratch = new Scratch();
+        var path = Path.Combine(scratch.Path, "plate.firmament");
+        File.WriteAllText(path, "Model Plate { units: mm Box Stock { size: [50mm, 40mm, 12mm] } Modify Stock { " + feature + " } }");
+        var result = FirmamentDrawingCompiler.Generate(path, scratch.Path);
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
+        var drawing = result.Artifacts!.Drawing;
+        var page = Assert.Single(drawing.Pages);
+        Assert.Equal(extent, Assert.Single(drawing.DefinitionEvidence!.Holes).Extent);
+        Assert.Contains(size, page.Annotations.Single(a => a.Identity == "group:D1").EngineeringDisplay);
+        Assert.Contains(detail, page.Annotations.Single(a => a.Identity == "section:D1").EngineeringDisplay);
+        Assert.True(page.Views.Single(v => v.Identity == "FRONT").Primitives.Count(p => p.Kind == DrawingPrimitiveKind.Hidden) >= 3);
+        if (feature.Contains("2mm, 5mm", StringComparison.Ordinal))
+            Assert.Equal(new[] { "H1", "27", "25", "D1" }, Assert.Single(Assert.Single(page.Tables).Rows));
+        if (extent == "BLIND") Assert.DoesNotContain("THRU", File.ReadAllText(result.Artifacts.SvgPath));
+        else Assert.Contains(page.Views.Single(v => v.Identity == "TOP").Primitives, p => p.Kind == DrawingPrimitiveKind.Hidden);
+    }
+
     private static string Root()
     {
         var directory = new DirectoryInfo(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(System.IO.Path.Combine(directory.FullName, "Aetheris.slnx"))) directory = directory.Parent;
         return directory!.FullName;
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BundlesKeepTheDefinitionAndPutEachRegisterBesideItsOwnProjection(bool reference)
+    {
+        using var scratch = new Scratch();
+        var source = File.ReadAllText(Fixture()).Replace("Pmi {", """
+            Pmi {
+                Bundle Mount { records: [Size1, Size2]; view: Front }
+                Bundle Pilot { records: [Size3]; view: Front }
+                Bundle Locate { records: [A, Size4]; view: Top }
+            """);
+        var product = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(product.IsSuccess, string.Join("\n", product.Diagnostics));
+        var bundles = FirmamentDrawingCompiler.AuthoredPmiBundles(product.Value);
+        var expected = FirmamentDrawingCompiler.AuthoredPmiNames(product.Value);
+        Assert.Equal(11, expected.Count);
+        var result = FirmamentDrawingCompiler.GenerateFromStep(product.Value.StepText, "Plate", "part.firmament",
+            expected, scratch.Path, new(reference) { Bundles = bundles });
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
+        var drawing = result.Artifacts!.Drawing;
+        Assert.Equal(!reference, drawing.DefinitionEvidence!.NominalGeometryComplete);
+        if (!reference) Assert.Equal(10, Assert.Single(drawing.Pages[0].Tables).Rows.Count);
+        foreach (var bundle in bundles)
+        {
+            var page = Assert.Single(drawing.Pages, p => p.Views.Any(v => v.PmiBundle == bundle.Name));
+            var view = Assert.Single(page.Views);
+            Assert.Equal(bundle.View, view.Identity);
+            Assert.Equal(DrawingHiddenLinePolicy.VisibleAndHidden, view.HiddenLinePolicy);
+            var table = Assert.Single(page.Tables);
+            Assert.False(table.Bounds.Intersects(view.Viewport));
+            Assert.Equal(table.Bounds.Width, table.ColumnWidths!.Sum(), 6);
+            Assert.Equal(bundle.Records.Order(), table.Rows.Select(row => row[1]).Order());
+            Assert.Equal(bundle.Records.Order(), view.AssignedPmi.Select(r => r.Split(':').Last()).Order());
+        }
+        if (reference) Assert.Equal(11, drawing.Pages.SelectMany(page => page.Tables).Sum(t => t.Rows.Count));
+    }
+
+    [Theory]
+    [InlineData("Bundle X { records: [Lost] }")]
+    [InlineData("Bundle X { records: [] }")]
+    [InlineData("Bundle X { records: [A]; view: Back }")]
+    [InlineData("Bundle X { records: [A]; view: Top; view: Right }")]
+    [InlineData("Bundle X { records: [A] } Bundle Y { records: [A] }")]
+    [InlineData("Bundle X { records: [A] } Bundle X { records: [Size1] }")]
+    [InlineData("Bundle X { records: [A]; view: Front } Label L { record: A; view: Top }")]
+    public void BrokenBundleOwnershipIsAnAuthoringError(string directive)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(File.ReadAllText(Fixture()).Replace("Pmi {", "Pmi {\n" + directive + "\n"));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => (d.Source + d.Message).Contains("pmi-bundle-invalid"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PositionScheduleUsesBoundPlanesAndPhysicalAxes(bool incompleteFrame)
+    {
+        using var scratch = new Scratch();
+        var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical/PMI/showcase-bearing-mount.firmament"))
+            .Replace("[-mountX, -mountY]", "[-51.125mm, -31.25mm]")
+            .Replace("Datum B { target: face(-X)", "Datum B { target: face(+X)")
+            .Replace("MountLocation", "SeatPattern");
+        if (incompleteFrame) source = source.Replace("datumRefs: [A, B, C]", "datumRefs: [A, B]");
+        var model = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(model.IsSuccess, string.Join("; ", model.Diagnostics.Select(i => i.Message)));
+        var result = FirmamentDrawingCompiler.GenerateFromStepOrReference(model.Value.StepText, "Fixture", "fixture.step",
+            FirmamentDrawingCompiler.AuthoredPmiNames(model.Value), scratch.Path, FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics));
+        var pages = result.Artifacts!.Drawing.Pages;
+        var locationPages = pages.Where(p => p.Tables.Any(t => t.Kind == DrawingTableKind.BasicLocations)).ToArray();
+        if (incompleteFrame)
+        {
+            Assert.Empty(locationPages);
+            Assert.Contains(pages[0].Notes, n => n.Contains("CHECK AXIS LOCATIONS"));
+            return;
+        }
+        Assert.Equal(2, pages.Count);
+        Assert.All(pages, page => Assert.Equal((420d, 297d), (page.WidthMillimetres, page.HeightMillimetres)));
+        Assert.Equal(new[] { "FRONT", "ISOMETRIC", "RIGHT", "TOP" }, pages[0].Views.Select(v => v.Identity).Order());
+        var bundles = FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value);
+        Assert.Equal(bundles.Select(b => b.Name).Order(), pages.SelectMany(p => p.Views).SelectMany(v => v.PmiBundles).Order());
+        Assert.Equal(28, pages.SelectMany(p => p.Tables).Where(t => t.Kind == DrawingTableKind.Design).Sum(t => t.Rows.Count));
+        Assert.Equal(28, pages.SelectMany(p => p.Views).Sum(v => v.AssignedPmi.Count));
+        Assert.Contains(pages[0].Notes, n => n.Contains("COUNTERBORE FROM STOCK TOP"));
+        var sheet = Assert.Single(locationPages);
+        Assert.Contains("Mounting", Assert.Single(sheet.Views).PmiBundles);
+        var table = Assert.Single(sheet.Tables, t => t.Kind == DrawingTableKind.BasicLocations);
+        Assert.Equal(new[] { "AXIS", "POS ID", "Ø NOM", "X FROM B", "Y FROM C" }, table.Columns);
+        var controls = pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows)
+            .Where(row => row[2] == "POSITION").ToDictionary(row => row[1], row => row[0]);
+        Assert.Equal(5, table.Rows.Count);
+        Assert.Single(table.Rows, row => row.Skip(1).SequenceEqual(new[] { controls["BoreLocation"], "22", "-65", "45" }));
+        Assert.Single(table.Rows, row => row.Skip(1).SequenceEqual(new[] { controls["SeatPattern"], "6.6", "-116.125", "13.75" }));
+        Assert.Equal(4, table.Rows.Count(row => row[1] == controls["SeatPattern"]));
+        Assert.Equal(table.Rows.Select(row => row[0]).Order(), sheet.Annotations.Where(a => a.Kind == DrawingAnnotationKind.Note).Select(a => a.EngineeringDisplay).Order());
+        Assert.Equal(10, Assert.Single(sheet.Views).Primitives.Count(p => p.Kind == DrawingPrimitiveKind.CenterMark));
+    }
+
     private static string Fixture() => System.IO.Path.Combine(Root(), "fixtures/Regression/DrawingGeneration/inspection-plate.firmament");
     private sealed class Scratch : IDisposable
     {

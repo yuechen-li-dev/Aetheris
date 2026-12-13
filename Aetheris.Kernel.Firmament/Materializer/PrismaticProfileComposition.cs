@@ -227,6 +227,8 @@ public sealed record PrismaticFaceHoleFeature(string Name, string StableId, stri
     /// the planar face the mouth lies on, facing against the axis; X and Y stay the authored plane-frame center.
     /// </summary>
     public ConstructionPlane? FromPlane { get; init; }
+    public double? BlindShaftDepth { get; init; }
+    public double PointAngleDegrees { get; init; } = 118d;
     public Point3D? WorldMouth { get; init; }
     public Vector3D? WorldAxis { get; init; }
 }
@@ -562,7 +564,7 @@ public static class PrismaticProfileCompositionParser
             foreach (var dependent in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>()
                 .Where(d => d.Type.Name.Text is "Boss" or "Pocket" or "Hole" or "Slot" or "EdgeFinish")
                 .Where(d => !IsAdmittedOrientedHole(d, compose.Name.Text, stock.Name) && !ProfileLongitudinalEdgeFinish.IsLongitudinal(d)))
-                diagnostics.Add($"compose-oriented-feature-not-admitted:{dependent.Type.Name.Text}:{dependent.Name?.Text}: Oriented Compose admits Base/Add/Remove, local +Z through shafts, and separated through shafts/counterbores/countersinks on qualified source Side faces; this feature needs another support adapter."
+                diagnostics.Add($"compose-oriented-feature-not-admitted:{dependent.Type.Name.Text}:{dependent.Name?.Text}: Oriented Compose admits Base/Add/Remove, local +Z through shafts, and separated shafts (through or blind) and through counterbores/countersinks on qualified source Side faces; this feature needs another support adapter."
                     + SideFaceSpellings(compose.Name.Text, stockProfile));
         }
         if (stock is not null)
@@ -910,14 +912,27 @@ public static class PrismaticProfileCompositionParser
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             if (sideSource is not null)
             {
+                var blind = schemaVariant == "Shaft" && depthEnd.Success;
+                var includedAngle = termination.Groups["angle"].Success ? N(termination, "angle") : 118d;
+                double? blindShaft = null;
+                if (blind)
+                {
+                    if (!diameter.Success || !double.IsFinite(includedAngle) || includedAngle is <= 0 or >= 180
+                        || holeDraft is not (null or 0) || (!termination.Success && Regex.IsMatch(body, @"\bTermination\s*:", RegexOptions.IgnoreCase)))
+                    { diagnostics.Add($"compose-side-blind-drill-invalid:{name}: Use an undrafted shaft with a drill point between 0 and 180 degrees."); continue; }
+                    blindShaft = N(depthEnd, "depth");
+                    if (string.Equals(depthEnd.Groups["kind"].Value, "TotalDepth", StringComparison.OrdinalIgnoreCase))
+                        blindShaft -= N(diameter, "d") / 2d / Math.Tan(includedAngle * Math.PI / 360d);
+                }
                 if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !hasCenter || !diameter.Success
-                    || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase)
+                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
                     || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d)
-                    diagnostics.Add($"compose-face-hole-contract:{name}: A planar side supports Shaft, Counterbore or Countersink with a positive diameter and End: ThroughAll.");
+                    diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll for a positive-diameter hole or Blind(depth) for a plain shaft.");
                 else if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
                 else faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", sideSource, center[0], center[1], N(diameter, "d"), schemaVariant,
                     schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
-                    counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle));
+                    counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle)
+                    { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle });
                 continue;
             }
             if (from.Success && end.Success && string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
@@ -1242,10 +1257,13 @@ public static class PrismaticProfileCompositionParser
         if (declaration.Type.Name.Text != "Hole" || declaration.Body is null) return false;
         var variant = FirmamentSyntaxValues.Reference(declaration.Type.Arguments.FirstOrDefault()?.Value);
         var fields = declaration.Body.Statements.OfType<FieldSyntax>().ToArray();
+        // The side parser validates the depth and drill point against the selected variant.
+        var sideShaft = string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase)
+            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On") && SideSource(f.Value, bodyName) is not null);
         return !fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "From"))
             && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On") && (string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase) && HostFaceAxis(f.Value, bodyName, stockName) == "+Z"
                 || SideSource(f.Value, bodyName) is not null && new[] { "Shaft", "Counterbore", "Countersink" }.Contains(variant, StringComparer.OrdinalIgnoreCase)))
-            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && FirmamentSyntaxValues.Reference(f.Value) == "ThroughAll");
+            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && (sideShaft || FirmamentSyntaxValues.Reference(f.Value) == "ThroughAll"));
     }
     /// <summary>
     /// The host's planar Side faces, spelled as an author writes them in a hole's On: one per straight

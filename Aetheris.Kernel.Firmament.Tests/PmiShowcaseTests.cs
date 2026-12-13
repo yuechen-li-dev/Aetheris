@@ -44,6 +44,30 @@ public sealed class PmiShowcaseTests
     }
 
     [Fact]
+    public void HidingOneBundleCannotHideAnotherRecordsInk()
+    {
+        var product = Build("""
+            Datum A { target: face(-Z) }
+            HoleDiameter Size { target: h dimension: d }
+            Perpendicularity Square { target: h tolerance: 0.01mm zone: Cylindrical datumRefs: [A] }
+            Note Finish { text: "Deburr" }
+            Note Inspect { text: "Check bore" }
+            Bundle Machining { records: [Size, Finish]; view: Top }
+            Bundle Inspection { records: [Square, Inspect]; view: Front }
+            """);
+        var display = PmiDisplayProjection.FromStep(product.StepText, bundles: Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(product));
+        Assert.Equal(5, display.Count);
+        Assert.Null(display.Single(a => a.Name == "A").Bundle);
+        var bundled = display.Where(a => a.Bundle != null).ToArray();
+        Assert.Equal(4, bundled.Select(a => a.Placement!.Key).Distinct().Count());
+        Assert.All(bundled, a =>
+        {
+            Assert.NotNull(a.TextFill);
+            Assert.Equal(a.Bundle == "Machining" ? "TOP" : "FRONT", a.BundleView);
+        });
+    }
+
+    [Fact]
     public void RoundedStock_RimChamferRetainsBossPocketsAndCounterbores()
     {
         var source = Showcase().Replace(
@@ -146,8 +170,8 @@ public sealed class PmiShowcaseTests
         var result = FirmamentBuildAndExport.CompileSource(Showcase());
         Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
         var inspection = Step242SemanticPmiInspector.Inspect(result.Value.StepText);
-        Assert.Equal(3, inspection.DatumCount); Assert.Equal(17, inspection.DimensionCount);
-        Assert.Equal(5, inspection.GeometricToleranceCount); Assert.Equal(3, inspection.AnnotationCount);
+        Assert.Equal(3, inspection.DatumCount); Assert.Equal(20, inspection.DimensionCount);
+        Assert.Equal(5, inspection.GeometricToleranceCount); Assert.Equal(9, inspection.AnnotationCount);
         Assert.All(inspection.Items.Where(i => i.Kind != "Annotation"), i => Assert.NotEmpty(i.GeometricFaceEntityIds));
         var display = PmiDisplayProjection.FromStep(result.Value.StepText);
         Assert.Equal(inspection.Items.Count, display.Count);

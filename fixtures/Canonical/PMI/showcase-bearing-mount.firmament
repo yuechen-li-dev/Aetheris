@@ -1,9 +1,13 @@
-// A bearing mount block specified for manufacture by its model alone.
+// Bearing mount with bundled inspection views. Basic hole locations follow Position controls.
 Model BearingMount {
   units: mm
 
   Static boreDiameter: Length = 22mm tol +0.021mm -0mm
   Static mountDiameter: Length = 6.6mm tol 0.1mm
+  Static mountX: Length = 53mm
+  Static mountY: Length = 33mm
+  Static headSeatDiameter: Length = 11mm
+  Static headSeatDepth: Length = 6.5mm
 
   Profile stockOutline = Rect2 { center: [0mm, 0mm]; size: [130mm, 90mm] }
   Profile hubOutline = Circle2 { center: [0mm, 0mm]; radius: 22mm }
@@ -16,17 +20,28 @@ Model BearingMount {
     Pocket left { on: stock.Top; profile: leftRecess; depth: 6mm; minimumFloorThickness: 6mm }
     Pocket right { on: stock.Top; profile: rightRecess; depth: 6mm; minimumFloorThickness: 6mm }
     Hole<Shaft> bore { on: +Z; center: [0mm, 0mm]; diameter: boreDiameter; end: ThroughAll }
-    Hole<Counterbore> mountA { on: +Z; center: [-53mm, -33mm]; diameter: mountDiameter; counterboreDiameter: 11mm; counterboreDepth: 6.5mm; end: ThroughAll }
-    Hole<Counterbore> mountB { on: +Z; center: [53mm, -33mm]; diameter: mountDiameter; counterboreDiameter: 11mm; counterboreDepth: 6.5mm; end: ThroughAll }
-    Hole<Counterbore> mountC { on: +Z; center: [53mm, 33mm]; diameter: mountDiameter; counterboreDiameter: 11mm; counterboreDepth: 6.5mm; end: ThroughAll }
-    Hole<Counterbore> mountD { on: +Z; center: [-53mm, 33mm]; diameter: mountDiameter; counterboreDiameter: 11mm; counterboreDepth: 6.5mm; end: ThroughAll }
+    Hole<Counterbore> mountA { on: +Z; center: [-mountX, -mountY]; diameter: mountDiameter; counterboreDiameter: headSeatDiameter; counterboreDepth: headSeatDepth; end: ThroughAll }
+    Hole<Counterbore> mountB { on: +Z; center: [mountX, -mountY]; diameter: mountDiameter; counterboreDiameter: headSeatDiameter; counterboreDepth: headSeatDepth; end: ThroughAll }
+    Hole<Counterbore> mountC { on: +Z; center: [mountX, mountY]; diameter: mountDiameter; counterboreDiameter: headSeatDiameter; counterboreDepth: headSeatDepth; end: ThroughAll }
+    Hole<Counterbore> mountD { on: +Z; center: [-mountX, mountY]; diameter: mountDiameter; counterboreDiameter: headSeatDiameter; counterboreDepth: headSeatDepth; end: ThroughAll }
   }
 
   Modify body {
     EdgeFinish<Chamfer> perimeterBreak { target: stockOutline.Outer; on: Top; distance: 1mm }
   }
 
+  Assert Topology body { shells: 1; note: "The hub and mounting stock must be one shell." }
+
   Pmi {
+    Bundle Bore { records: [BoreSize, BoreSquare, BoreLocation, HubDiameter]; view: Top }
+    Bundle Mounting { records: [MountSize, MountLocation]; view: Top }
+    Bundle Stock { records: [B, C, BlockLength, BlockWidth, EdgeBreak]; view: Top }
+    Bundle Heights { records: [A, MountingFace, BlockThickness, HubHeight, HubFace]; view: Front }
+    Bundle Pockets { records: [PocketLength, PocketWidth, PocketCorner]; view: Top }
+    Bundle Recess { records: [PocketDepth]; view: Right }
+    Bundle PocketCenters { records: [LeftPocketFromB, RightPocketFromB, LeftPocketFromC, RightPocketFromC]; view: Top }
+    Bundle HubCenter { records: [HubFromB, HubFromC]; view: Top }
+
     Datum A { target: face(-Z) }
     Datum B { target: face(-X) }
     Datum C { target: face(-Y) }
@@ -50,11 +65,20 @@ Model BearingMount {
     Dimension PocketDepth { target: [left.Depth, right.Depth] }
     Location LeftPocketFromB { origin: face(-X) to: left }
     Location RightPocketFromB { origin: face(-X) to: right }
-    Location PocketsFromC { origin: face(-Y) to: left }
+    Location LeftPocketFromC { origin: face(-Y) to: left }
+    Location RightPocketFromC { origin: face(-Y) to: right }
+    Location HubFromB { origin: face(-X) to: hub }
+    Location HubFromC { origin: face(-Y) to: hub }
     Dimension EdgeBreak { target: perimeterBreak.Distance }
 
     Note Material { text: "MATERIAL: 6061-T6 ALUMINUM" }
-    Note GeneralTolerance { text: "UNTOLERANCED DIMENSIONS PER ISO 2768-mK. NOMINAL GEOMETRY FROM MODEL." }
-    Note Finish { text: "BREAK SHARP EDGES 0.2-0.5. BORE Ra 0.8, OTHER MACHINED SURFACES Ra 3.2." }
+    Note StockForm { text: "RECTANGULAR STOCK. LENGTH ALONG X, WIDTH ALONG Y. A BASE, B LEFT, C FRONT." }
+    Note HubForm { text: "ROUND HUB RISES FROM STOCK TOP. BEARING BORE THRU HUB AND STOCK." }
+    Note MountForm { text: "MOUNT HOLES THRU. COUNTERBORE FROM STOCK TOP." }
+    Note RecessForm { text: "FLAT POCKETS FROM STOCK TOP. LENGTH ALONG X, WIDTH ALONG Y." }
+    Note Centers { text: "POCKET AND HUB LOCATIONS ARE TO CENTERS." }
+    Note EdgeForm { text: "EDGE BREAK ON ALL FOUR TOP OUTSIDE STOCK EDGES AT 45 DEG." }
+    Note GeneralTolerance { text: "UNTOLERANCED DIMENSIONS PER ISO 2768-mK. BASIC LOCATIONS EXCLUDED." }
+    Note Finish { text: "BREAK OTHER SHARP EDGES 0.2-0.5. BORE Ra 0.8, OTHER MACHINED SURFACES Ra 3.2." }
   }
 }

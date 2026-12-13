@@ -163,6 +163,7 @@ public static partial class FirmamentDrawingCompiler
         var drawing = preliminary with { Performance = new(0, 0, 0, 0, 0, 0) };
         var json = JsonSerializer.Serialize(drawing, JsonOptions); File.WriteAllText(irPath, json, new UTF8Encoding(false));
         var pptxWatch = Stopwatch.StartNew(); DrawingPptxWriter.WriteDrawing(drawing, pptxPath, includeReviews: false); pptxWatch.Stop();
+        var checkedDrawingLabels = DrawingExportAudit.Verify(drawing, pdfPath, svgPath, pptxPath);
         var reviewPptxMilliseconds = 0d; var dfmDeckMilliseconds = 0d;
         if (reviewPptxPath is not null) { var watch = Stopwatch.StartNew(); DrawingPptxWriter.WriteDrawing(drawing, reviewPptxPath, includeReviews: true); watch.Stop(); reviewPptxMilliseconds = watch.Elapsed.TotalMilliseconds; }
         if (dfmPptxPath is not null) { var watch = Stopwatch.StartNew(); DrawingPptxWriter.WriteDfmDeck(drawing, dfmPptxPath); watch.Stop(); dfmDeckMilliseconds = watch.Elapsed.TotalMilliseconds; }
@@ -175,11 +176,14 @@ public static partial class FirmamentDrawingCompiler
             pageCount = drawing.Pages.Count, a4Only = drawing.Pages.All(page => (page.WidthMillimetres, page.HeightMillimetres) is (210, 297) or (297, 210)),
             vectorPdf = true, rasterImages = 0, embeddedFont = "Inter", searchableText = true,
             titleBlockTables = drawing.Pages.Count(page => page.InformationBlock?.Table is not null), signoff = drawing.Metadata.Signoff,
-            definition = drawing.DefinitionEvidence,
+            definition = drawing.DefinitionEvidence, checkedDrawingLabels,
+            svgSha256 = HashBytes(File.ReadAllBytes(svgPath)),
             pptx = DrawingPptxWriter.Inspect(pptxPath), reviewPptx = reviewPptxPath is null ? null : DrawingPptxWriter.Inspect(reviewPptxPath),
             occurrenceCount, bomRows,
-            visibleSegments = drawing.Pages.SelectMany(page => page.Views).Sum(view => view.VisibilityEvidence?.VisibleSegments ?? 0),
-            hiddenSegments = drawing.Pages.SelectMany(page => page.Views).Sum(view => view.VisibilityEvidence?.HiddenSegments ?? 0),
+            visibleSegments = drawing.Pages.SelectMany(page => page.Views).SelectMany(v => v.Primitives)
+                .Where(p => p.Kind is DrawingPrimitiveKind.Visible or DrawingPrimitiveKind.Silhouette).Sum(p => Math.Max(0, p.Points.Count - 1)),
+            hiddenSegments = drawing.Pages.SelectMany(page => page.Views).SelectMany(v => v.Primitives)
+                .Where(p => p.Kind == DrawingPrimitiveKind.Hidden).Sum(p => Math.Max(0, p.Points.Count - 1)),
             splitPoints = drawing.Pages.SelectMany(page => page.Views).Sum(view => view.VisibilityEvidence?.SplitPointCount ?? 0),
             drawing.LayoutEvidence.TextModelCollisionsAfter, drawing.LayoutEvidence.TextTextCollisionsAfter, drawing.LayoutEvidence.TextLeaderCollisionsAfter, drawing.LayoutEvidence.FailedAnnotationCount,
             drawingIrSha256 = irHash, pdfSha256 = pdfHash, pptxSha256 = pptxHash, measuredPerformance = measured,

@@ -140,7 +140,7 @@ public static class PlanarFaceThroughHole
         });
     }
 
-    /// <summary>Insert a cylindrical cavity between two proven planar supports. No guessed face IDs or Boolean tools.</summary>
+    /// <summary>Insert a through or blind cavity inside a proven interval between planar supports. No guessed face IDs or Boolean tools.</summary>
     public static PrismaticSectionStackEmissionResult Apply(PrismaticSectionStackEmissionResult emitted, PrismaticFaceHoleFeature hole) =>
         Apply(emitted, hole, allowConvexRoundedCorner: false);
 
@@ -182,7 +182,21 @@ public static class PlanarFaceThroughHole
             .Select(f => (f.Id, Frame: f.Frame!, Depth: (P(f.Frame!.Origin) - mouth).Dot(axis)))
             .Where(f => f.Depth > MinimumClearance && Contains(f.Frame, mouth + axis * f.Depth, radius)).OrderBy(f => f.Depth).ToArray();
         if (exits.Length == 0) return Fail("no-contained-parallel-exit-support");
-        var exit = exits[0]; var end = mouth + axis * exit.Depth;
+        var exit = exits[0];
+        var cutDepth = exit.Depth;
+        var tipLength = 0d;
+        if (hole.BlindShaftDepth is { } shaft)
+        {
+            if (hole.Variant != "Shaft" || !double.IsFinite(shaft) || shaft < MinimumClearance
+                || !double.IsFinite(hole.PointAngleDegrees) || hole.PointAngleDegrees is <= 0 or >= 180)
+                return Fail("blind-shaft-invalid: Use a shaft depth of at least 0.01 mm and a drill point between 0 and 180 degrees.");
+            tipLength = radius / Math.Tan(hole.PointAngleDegrees * Math.PI / 360d);
+            cutDepth = shaft + tipLength;
+            if (!double.IsFinite(tipLength) || tipLength <= Tol) return Fail("blind-shaft-invalid: Choose a less extreme drill point angle.");
+            if (cutDepth + MinimumClearance > exit.Depth + Tol)
+                return Fail(FormattableString.Invariant($"BlindHoleBreakthrough: totalDepth={cutDepth:R}; hostInterval=[0, {exit.Depth:R}]; tipLength={tipLength:R}; maxShaftDepth={exit.Depth - MinimumClearance - tipLength:R}"));
+        }
+        var end = mouth + axis * cutDepth;
         var recessDepth = 0d;
         if (hole.Variant == "Counterbore") recessDepth = hole.RecessDepth ?? double.NaN;
         if (hole.Variant == "Countersink")
@@ -204,9 +218,9 @@ public static class PlanarFaceThroughHole
             var offset = cavity.Mouth - mouth; var along = offset.Dot(axis);
             var radialDistance = (offset - axis * along).Length;
             var oldEnd = along + cavity.Depth * cavity.Axis.Dot(axis);
-            var separated = parallel && (Math.Max(along, oldEnd) < -MinimumClearance || Math.Min(along, oldEnd) > exit.Depth + MinimumClearance
+            var separated = parallel && (Math.Max(along, oldEnd) < -MinimumClearance || Math.Min(along, oldEnd) > cutDepth + MinimumClearance
                 || radialDistance >= outerRadius + cavity.Radius + MinimumClearance - Tol);
-            if (!separated && !EnvelopesSeparated(mouth, axis, exit.Depth, outerRadius, cavity.Mouth, cavity.Axis, cavity.Depth, cavity.Radius))
+            if (!separated && !EnvelopesSeparated(mouth, axis, cutDepth, outerRadius, cavity.Mouth, cavity.Axis, cavity.Depth, cavity.Radius))
                 return Fail("existing-hole-envelope-clearance-must-be-at-least-0.01mm");
             clearedWalls.UnionWith(cavity.WallFaces);
         }
@@ -248,6 +262,16 @@ public static class PlanarFaceThroughHole
                     || bounds.Min(C) >= Math.Max(C(mouth), C(end)) + extent + MinimumClearance - Tol;
             });
             if (!separated) return Fail("tool-corridor-interaction-not-admitted");
+        }
+        if (hole.BlindShaftDepth is { } shaftDepth)
+        {
+            var drill = SectionStackBlindDrillCavityPlanner.PlanClearedFace(emitted.Plan!, entryId, hole.StableId,
+                mouth, Direction3D.Create(axis), Direction3D.Create(V(entry.X)), radius, shaftDepth, tipLength, hole.PointAngleDegrees, out var issues);
+            if (drill is null) return Fail(string.Join(";", issues));
+            var replacement = drill.ReplacementHostPlan;
+            var drilled = PrismaticSectionStackBrepMaterializer.TryMaterialize(replacement.TopologyPlan!);
+            if (drilled.Body is null) return Fail(string.Join(";", drilled.Diagnostics));
+            return new(drilled.Body, replacement, emitted.Diagnostics, replacement.Correspondence);
         }
         var excluded = new[] { entryId, exit.Id }; var topology = new TopologyModel(); var geometry = new BrepGeometryStore(); var bindings = new BrepBindingModel();
         foreach (var v in source.Topology.Vertices) topology.AddVertex(v);

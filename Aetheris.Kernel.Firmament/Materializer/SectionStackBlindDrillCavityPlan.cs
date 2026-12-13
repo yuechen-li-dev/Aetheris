@@ -72,8 +72,22 @@ internal static class SectionStackBlindDrillCavityPlanner
             d.Add("SectionStackBlindDrillMissingAuthoritativeHostPlan");
         if (d.Count != 0) { diagnostics = d; return null; }
 
-        var mouthHostFaceId = input.MouthHostFaceIds[0];
-        var mapping = source!.FaceMappings.SingleOrDefault(x => x.FaceId == mouthHostFaceId && x.Kind is "PrismaticSide" or "TransitionCap" or "HostFaceReplacement");
+        return PlanClearedFace(input.HostPlan, input.MouthHostFaceIds[0], input.Hole.FeatureId,
+            input.Placement.WorldMouthCenter, input.Placement.AxisZ, input.Placement.AxisX,
+            input.Hole.Shaft.Radius, input.Corridor.ShaftDepth, input.Corridor.TipLength, point!.PointAngleDegrees, out diagnostics);
+    }
+
+    // Both the section-stack and face-selector routes prove the entire finite
+    // drill corridor first. Share the exact mouth, cylinder and apex topology.
+    internal static SectionStackBlindDrillCavityPlan? PlanClearedFace(
+        PrismaticSectionStackBrepPlan hostPlan, FaceId mouthHostFaceId, string featureId,
+        Point3D mouth, Direction3D inward, Direction3D radialAxis, double r, double shaft, double tipLength, double pointAngleDegrees,
+        out IReadOnlyList<string> diagnostics)
+    {
+        var d = new List<string>();
+        var source = hostPlan.TopologyPlan;
+        if (source is null) { diagnostics = ["SectionStackBlindDrillMissingAuthoritativeHostPlan"]; return null; }
+        var mapping = source.FaceMappings.SingleOrDefault(x => x.FaceId == mouthHostFaceId && x.Kind is "PrismaticSide" or "TransitionCap" or "HostFaceReplacement");
         if (mapping is null) d.Add("SectionStackBlindDrillMouthFaceProvenanceMissing");
         if (!source.Topology.TryGetFace(mouthHostFaceId, out var originalFace) || originalFace is null) d.Add("SectionStackBlindDrillMouthFaceMissing");
         SurfaceGeometry? originalSurface = null;
@@ -83,11 +97,10 @@ internal static class SectionStackBlindDrillCavityPlanner
             d.Add("SectionStackBlindDrillMouthRequiresPlanarHostSideFace");
         if (d.Count != 0) { diagnostics = d; return null; }
 
-        var axis = input.Placement.AxisZ.ToVector(); var mouth = input.Placement.WorldMouthCenter;
+        var axis = inward.ToVector();
         var normal = originalSurface!.Plane!.Value.Normal.ToVector();
         if (Math.Abs(Math.Abs(axis.Dot(normal)) - 1d) > Tol || Math.Abs((mouth - originalSurface.Plane.Value.Origin).Dot(normal)) > Tol)
             d.Add("SectionStackBlindDrillMouthFaceDoesNotMatchConstructionPlane");
-        var shaft = input.Corridor.ShaftDepth; var tipLength = input.Corridor.TipLength;
         if (shaft < -Tol || tipLength <= Tol) d.Add("SectionStackBlindDrillDepthInvalid");
         if (d.Count != 0) { diagnostics = d; return null; }
 
@@ -110,12 +123,12 @@ internal static class SectionStackBlindDrillCavityPlanner
         FaceId Face(IReadOnlyList<LoopId> loops, SurfaceGeometry surface, bool sameSense)
         { var id = new FaceId(nextFace++); var surfaceId = new SurfaceGeometryId(nextSurface++); topology.AddFace(new Face(id, loops)); geometry.AddSurface(surfaceId, surface); bindings.AddFaceBinding(new FaceGeometryBinding(id, surfaceId, sameSense)); return id; }
 
-        var r = input.Hole.Shaft.Radius; var radial = input.Placement.AxisX.ToVector();
+        var radial = radialAxis.ToVector();
         var mouthA = Vertex(mouth + radial * r); var mouthB = Vertex(mouth - radial * r);
         var transitionCenter = mouth + axis * shaft; var transitionA = Vertex(transitionCenter + radial * r); var transitionB = Vertex(transitionCenter - radial * r);
         var tip = Vertex(transitionCenter + axis * tipLength);
-        var circle = new Circle3Curve(mouth, input.Placement.AxisZ, r, input.Placement.AxisX);
-        var transitionCircle = new Circle3Curve(transitionCenter, input.Placement.AxisZ, r, input.Placement.AxisX);
+        var circle = new Circle3Curve(mouth, inward, r, radialAxis);
+        var transitionCircle = new Circle3Curve(transitionCenter, inward, r, radialAxis);
         var mouthArcA = Edge(mouthA, mouthB, CurveGeometry.FromCircle(circle), new(0d, Math.PI));
         var mouthArcB = Edge(mouthB, mouthA, CurveGeometry.FromCircle(circle), new(Math.PI, 2d * Math.PI));
         var transitionArcA = Edge(transitionA, transitionB, CurveGeometry.FromCircle(transitionCircle), new(0d, Math.PI));
@@ -134,33 +147,33 @@ internal static class SectionStackBlindDrillCavityPlanner
                 bindings.AddFaceBoundaryRoleBinding(role with { FaceId = replacementFace });
             bindings.AddFaceBoundaryRoleBinding(new(replacementFace, mouthLoop, FaceBoundaryRole.Inner));
         }
-        var shaftFace = Face([shaftLoop], SurfaceGeometry.FromCylinder(new CylinderSurface(mouth, input.Placement.AxisZ, r, input.Placement.AxisX)), false);
-        var coneFace = Face([coneLoop], SurfaceGeometry.FromCone(new ConeSurface(points[tip], Direction3D.Create(-axis), point!.PointAngleDegrees * Math.PI / 360d, input.Placement.AxisX)), false);
+        var shaftFace = Face([shaftLoop], SurfaceGeometry.FromCylinder(new CylinderSurface(mouth, inward, r, radialAxis)), false);
+        var coneFace = Face([coneLoop], SurfaceGeometry.FromCone(new ConeSurface(points[tip], Direction3D.Create(-axis), pointAngleDegrees * Math.PI / 360d, radialAxis)), false);
 
         var shell = source.Topology.Shells.Single(); topology.AddShell(new Shell(shell.Id, shell.FaceIds.Where(x => x != mouthHostFaceId).Append(replacementFace).Append(shaftFace).Append(coneFace).ToArray()));
         var body = source.Topology.Bodies.Single(); topology.AddBody(new Body(body.Id, body.ShellIds.ToArray()));
         // The host face keeps its construction identity through the replacement that carries the mouth.
         var descendants = source.Correspondence.Descendants.Select(x => x.Face == mouthHostFaceId ? x with { Face = replacementFace } : x).Concat(new SemanticTopologyDescendant[]
         {
-            new($"plan:{input.Hole.FeatureId}:mouth-loop", "Loop", SemanticTopologyRole.HoleEntryLoop, input.Hole.FeatureId, Loop: mouthLoop, ParentStableId: input.Hole.FeatureId),
-            new($"plan:{input.Hole.FeatureId}:mouth-edge:a", "Edge", SemanticTopologyRole.TopBoundary, input.Hole.FeatureId, Edge: mouthArcA, ParentStableId: input.Hole.FeatureId),
-            new($"plan:{input.Hole.FeatureId}:mouth-edge:b", "Edge", SemanticTopologyRole.TopBoundary, input.Hole.FeatureId, Edge: mouthArcB, ParentStableId: input.Hole.FeatureId),
-            new($"plan:{input.Hole.FeatureId}:shaft", "Face", SemanticTopologyRole.HoleWallFace, input.Hole.FeatureId, Face: shaftFace, ParentStableId: input.Hole.FeatureId),
-            new($"plan:{input.Hole.FeatureId}:transition-loop", "Loop", SemanticTopologyRole.HoleShaftToDrillPointLoop, input.Hole.FeatureId, Loop: transitionLoop, ParentStableId: input.Hole.FeatureId),
-            new($"plan:{input.Hole.FeatureId}:point", "Face", SemanticTopologyRole.HoleDrillPointFace, input.Hole.FeatureId, Face: coneFace, ParentStableId: input.Hole.FeatureId),
-            new($"plan:{input.Hole.FeatureId}:tip", "Vertex", SemanticTopologyRole.HoleTipVertex, input.Hole.FeatureId, Vertex: tip, ParentStableId: input.Hole.FeatureId)
+            new($"plan:{featureId}:mouth-loop", "Loop", SemanticTopologyRole.HoleEntryLoop, featureId, Loop: mouthLoop, ParentStableId: featureId),
+            new($"plan:{featureId}:mouth-edge:a", "Edge", SemanticTopologyRole.TopBoundary, featureId, Edge: mouthArcA, ParentStableId: featureId),
+            new($"plan:{featureId}:mouth-edge:b", "Edge", SemanticTopologyRole.TopBoundary, featureId, Edge: mouthArcB, ParentStableId: featureId),
+            new($"plan:{featureId}:shaft", "Face", SemanticTopologyRole.HoleWallFace, featureId, Face: shaftFace, ParentStableId: featureId),
+            new($"plan:{featureId}:transition-loop", "Loop", SemanticTopologyRole.HoleShaftToDrillPointLoop, featureId, Loop: transitionLoop, ParentStableId: featureId),
+            new($"plan:{featureId}:point", "Face", SemanticTopologyRole.HoleDrillPointFace, featureId, Face: coneFace, ParentStableId: featureId),
+            new($"plan:{featureId}:tip", "Vertex", SemanticTopologyRole.HoleTipVertex, featureId, Vertex: tip, ParentStableId: featureId)
         }).ToArray();
         var correspondence = new SemanticTopologyCorrespondence(source.Correspondence.BodyStableId, descendants, source.Correspondence.ProvenanceChain.Concat(["SectionStackBlindDrillCavityPlan", "ConstructionProvenanceMouthFace", "NoInternalCaps"]).ToArray());
         var mappings = source.FaceMappings.Where(x => x.FaceId != mouthHostFaceId).Append(mapping with { FaceId = replacementFace, Kind = "HostFaceReplacement" })
-            .Append(new PrismaticSectionStackFacePlanMapping(shaftFace, "BlindDrillShaft", input.Hole.FeatureId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"]))
-            .Append(new PrismaticSectionStackFacePlanMapping(coneFace, "BlindDrillPoint", input.Hole.FeatureId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"])) .ToArray();
-        var topologyPlan = new PrismaticSectionStackTopologyPlan($"{source.StableId}:blind:{input.Hole.FeatureId}", topology, geometry, bindings, points, mappings, correspondence, correspondence.ProvenanceChain)
+            .Append(new PrismaticSectionStackFacePlanMapping(shaftFace, "BlindDrillShaft", featureId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"]))
+            .Append(new PrismaticSectionStackFacePlanMapping(coneFace, "BlindDrillPoint", featureId, mapping.ConstructionStableId, mapping.SlabFrom, mapping.SlabTo, ["SectionStackBlindDrillCavityPlan", "NoInternalCaps"])) .ToArray();
+        var topologyPlan = new PrismaticSectionStackTopologyPlan($"{source.StableId}:blind:{featureId}", topology, geometry, bindings, points, mappings, correspondence, correspondence.ProvenanceChain)
         {
-            FaceHoleCavities = source.FaceHoleCavities.Append(new(input.Hole.FeatureId, mouth, axis, shaft + tipLength, r, [shaftFace, coneFace])).ToArray()
+            FaceHoleCavities = source.FaceHoleCavities.Append(new(featureId, mouth, axis, shaft + tipLength, r, [shaftFace, coneFace])).ToArray()
         };
-        var replacement = new PrismaticSectionStackBrepPlan($"{input.HostPlan.Signature}:blind:{input.Hole.FeatureId}", points.Count, topology.Edges.Count(), topology.Faces.Count(), input.HostPlan.Policy, true, correspondence, topologyPlan);
+        var replacement = new PrismaticSectionStackBrepPlan($"{hostPlan.Signature}:blind:{featureId}", points.Count, topology.Edges.Count(), topology.Faces.Count(), hostPlan.Policy, true, correspondence, topologyPlan);
         d.Add("SectionStackBlindDrillCavityPlanCreated"); d.Add("SectionStackBlindDrillNoInternalCaps"); diagnostics = d;
-        return new($"section-stack-blind:{input.Hole.FeatureId}", input.HostPlan, replacement, [new(mouthHostFaceId, [replacementFace])], d);
+        return new($"section-stack-blind:{featureId}", hostPlan, replacement, [new(mouthHostFaceId, [replacementFace])], d);
     }
 
     /// <summary>

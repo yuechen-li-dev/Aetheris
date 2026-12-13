@@ -40,6 +40,39 @@ add PMI, or specify a manufacturing tolerance. Normal `validate` and `build` bot
 enforce them. A failed assertion or an assertion that cannot be verified rejects
 the build; it is never a successful build with a hidden `passed: false` result.
 
+### Check a named through-hole
+
+Run `aetheris measure part.firmament --json` and look under `holes`. Use a unique
+name, including a generated pattern member such as `mounts_Right`. For a complete
+example see [the checked mounting plate](../../../../fixtures/Regression/Assertions/named-holes.firmament).
+
+```firmament
+Assert.Near Hole mounts_Right {
+    entry: [18mm, 0mm, 10mm]
+    diameter: 6mm
+    counterboreDepth: 4mm
+    tolerance: 0.001mm
+}
+```
+
+Supply at least one measurement and a positive tolerance in mm. Each coordinate
+is checked independently. `center` is the evaluated Point2 in the support frame.
+`entry` and `exit` are world coordinates of the circular rims on the final solid.
+`diameter` is the shaft diameter. `depth` runs from entry to exit, including any
+recess. Use `counterboreDiameter` and `counterboreDepth` for a flat recess, or
+`countersinkDiameter` and `countersinkDepth` for a cone ending at the shaft.
+A missing name, ambiguous target, missing recess or unverified pair of rims
+rejects the check. Blind holes and anonymous imported faces are outside this check.
+
+A hole check can follow a design parameter. For an upright with local X running
+across the extrusion, use `center: Point2(width / 2, 35mm)` inside
+`Assert.Near Hole`. Widening a 20 mm extrusion to 26 mm changes the expected
+X coordinate from 10 to 13 mm. A hole left at 10 mm then fails the build.
+A fixed interface can instead use a literal expected point. The tolerance is
+a numerical verification threshold, independent of manufacturing PMI.
+
+### Check a body
+
 Use `Assert.Near Volume` and `Assert.Near Bounds` for comparisons with an
 explicit positive tolerance. Volume uses `mm^3` and bounds use `mm`. Pick the
 tolerance from the design's verification needs. The compiler uses the same

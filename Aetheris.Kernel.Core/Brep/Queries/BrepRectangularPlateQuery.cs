@@ -6,21 +6,31 @@ using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Queries;
 
+/// <summary>Distances from the entry surface. Blind depth ends at the full-diameter floor.</summary>
+public sealed record HoleSection(string Kind, bool FromHigh, double Depth, double MouthDiameter,
+    double RecessDepth, double? IncludedAngle, double PointDepth, IReadOnlyList<FaceId> DetailFaces);
+public sealed record AngleStock(double UprightThickness, double FootThickness);
+
 public sealed record RectangularPlateHole(FaceId Wall, double X, double Y, double Diameter)
 {
+    // For an upright (X drilling axis), X and Y are world Y and Z in the right view.
+    public int Axis { get; init; } = 2;
+    public HoleSection? Section { get; init; }
+    public double EnvelopeDiameter => Section?.MouthDiameter ?? Diameter;
     /// <summary>Every face of the hole's wall: <see cref="Wall"/> alone when it is one seamed face.</summary>
     public IReadOnlyList<FaceId> Walls { get; init; } = [Wall];
 }
 public sealed record RectangularPlateDefinition(Point3D Origin, double Width, double Height, double Thickness,
     IReadOnlyList<RectangularPlateHole> Holes, IReadOnlyList<FaceId> CoveredFaces)
 {
+    public AngleStock? Angle { get; init; }
     public IReadOnlyList<EdgeId> StockEdges { get; init; } = [];
 }
 
 /// <summary>Exact, deliberately closed recognition of an axis-aligned rectangular plate with
 /// separated circular Z-through holes. Every face/loop/edge must be accounted for. No sampled
 /// bounding box, feature history or display mesh is used to claim a complete definition.</summary>
-public static class BrepRectangularPlateQuery
+public static partial class BrepRectangularPlateQuery
 {
     private const double Epsilon = 1e-7;
     public static bool TryDefine(BrepBody body, out RectangularPlateDefinition? definition, out string reason)

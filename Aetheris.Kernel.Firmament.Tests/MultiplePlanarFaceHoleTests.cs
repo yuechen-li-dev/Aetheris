@@ -9,6 +9,51 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class MultiplePlanarFaceHoleTests
 {
     private static string Source => FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/OrientedComposeHoles/bracket-multiple-face-holes.firmament");
+    private static string Foot => FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/OrientedComposeHoles/bracket-foot-hole.firmament");
+
+    [Theory]
+    [InlineData("Vertex2_Vertex3")]
+    [InlineData("Vertex3_Vertex4")]
+    public void BlindSideShaft_HasOneMouthAndARealDrillPointAfterStepRoundTrip(string side)
+    {
+        var source = Foot.Replace("Vertex2_Vertex3", side).Replace("ThroughAll", "Blind(1mm)");
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join(";", built.Diagnostics.Select(d => d.Message)));
+        var roles = built.Value.RuntimeCorrespondence!.Descendants.Select(d => d.Role).ToArray();
+        Assert.Single(roles, r => r == SemanticTopologyRole.HoleEntryLoop);
+        Assert.Single(roles, r => r == SemanticTopologyRole.HoleTipVertex);
+        Assert.DoesNotContain(SemanticTopologyRole.HoleExitLoop, roles);
+        var tip = 3 / Math.Tan(59 * Math.PI / 180);
+        var expected = 4020 - 9 * Math.PI * (1 + tip / 3);
+        CheckVolume(built.Value.RuntimeBody!, expected);
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess);
+        CheckVolume(imported.Value, expected);
+    }
+
+    [Fact]
+    public void BlindAndRecessedSideHoles_KeepTheirOwnEnvelopes()
+    {
+        var source = Source.Replace("Diameter: 4mm; End: ThroughAll", "Diameter: 4mm; End: Blind(1mm)");
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join(";", built.Diagnostics.Select(d => d.Message)));
+        CheckVolume(built.Value.RuntimeBody!, 4020 - Math.PI * (49.875 - 8 + 4 * (2 / Math.Tan(59 * Math.PI / 180)) / 3));
+        var touching = FirmamentBuildAndExport.CompileSource(source.Replace("Point2(13mm, 10mm)", "Point2(10.5mm, 5mm)"));
+        Assert.False(touching.IsSuccess);
+    }
+
+    [Theory]
+    [InlineData("Blind(1.19mm)", "BlindHoleBreakthrough")]
+    [InlineData("Blind(5mm)", "BlindHoleBreakthrough")]
+    [InlineData("Blind(0mm)", "blind-shaft-invalid")]
+    [InlineData("TotalDepth(1mm)", "blind-shaft-invalid")]
+    public void SideShaft_ReservesThePointAndFloor(string end, string reason)
+    {
+        var built = FirmamentBuildAndExport.CompileSource(Foot.Replace("ThroughAll", end));
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, d => d.Message.Contains(reason, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void CrossingShaftAxes_RejectBeforeAnySurfaceIntersection()
     {

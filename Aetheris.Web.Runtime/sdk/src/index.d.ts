@@ -18,7 +18,15 @@ export interface Diagnostic {
 }
 export interface UnitValue { readonly value: number; readonly unit: Unit }
 export interface EditableProperty { readonly id: string; readonly ownerEntityId: string; readonly name: string; readonly type: 'Length' | 'Angle' | 'Integer' | 'Number' | 'Boolean' | 'Enum'; readonly unit: Unit; readonly value: number; readonly writable: boolean; readonly source: SourceReference }
-export interface ModelTreeNode { readonly id: string; readonly kind: string; readonly name: string; readonly parentId?: string; readonly children: readonly string[]; readonly visible: boolean; readonly source?: SourceReference; readonly holeDiameterMm?: number | null; readonly semanticConstruct?: string | null; /** A hole's support face, its center in that face's local frame, and the world point when resolved. */ readonly holePlacement?: { readonly face: string; readonly u: number; readonly v: number; readonly pointMm: readonly number[] | null } | null }
+/** Named through-hole. Center is support-local, entry and exit are in world space. */
+export interface HoleMeasurement {
+  readonly featureId: string; readonly name: string; readonly kind: string; readonly support: string; readonly method: string;
+  readonly centerMm: readonly number[]; readonly entryMm: readonly number[]; readonly exitMm: readonly number[]; readonly axis: readonly number[];
+  readonly diameterMm: number; readonly depthMm: number;
+  readonly counterboreDiameterMm?: number | null; readonly counterboreDepthMm?: number | null;
+  readonly countersinkDiameterMm?: number | null; readonly countersinkDepthMm?: number | null;
+}
+export interface ModelTreeNode { readonly holeMeasurement?: HoleMeasurement | null; readonly id: string; readonly kind: string; readonly name: string; readonly parentId?: string; readonly children: readonly string[]; readonly visible: boolean; readonly source?: SourceReference; readonly holeDiameterMm?: number | null; readonly semanticConstruct?: string | null; /** A hole's support face, its center in that face's local frame, and the world point when resolved. */ readonly holePlacement?: { readonly face: string; readonly u: number; readonly v: number; readonly pointMm: readonly number[] | null } | null }
 export interface ModelTree { readonly rootId: string; readonly nodes: readonly ModelTreeNode[] }
 export type SourceAddressability = 'AuthoredStable' | 'DerivedStable' | 'ImportedStable' | 'RuntimeOnly' | 'Ambiguous' | 'Unstable';
 export interface MeshRange { readonly startTriangle: number; readonly triangleCount: number; readonly faceId: string; readonly semanticEntityId: string | null; readonly semanticTopologyId?: string | null; readonly topologyKind?: 'Face'; readonly outputRole?: string | null; readonly originFeature?: string | null; readonly sourceAddressability?: SourceAddressability; readonly selector?: string | null; readonly selectorReason?: string | null; readonly source?: SourceReference | null; readonly buildRevision?: number }
@@ -35,6 +43,8 @@ export interface DisplayBoundary { readonly path: string; readonly room: string;
 export interface DisplayMesh { readonly schema: 'aetheris/display-mesh/1' | 'aetheris/assembly-display-mesh/1' | 'aetheris/scene-display-mesh/1'; readonly name: string; readonly units: 'mm'; readonly definitions: readonly DisplayMeshDefinition[]; readonly occurrences: readonly DisplayMeshOccurrence[]; readonly cameras?: readonly DisplayCamera[]; readonly minimumMm?: readonly number[]; readonly maximumMm?: readonly number[]; readonly boundaries?: readonly DisplayBoundary[]; readonly annotations?: readonly PmiDisplayAnnotation[] }
 /** AP242-authoritative requirements and separate presentation curves, Z-up millimetres. */
 export interface PmiDisplayAnnotation {
+  readonly bundle?: string | null;
+  readonly bundleView?: 'TOP' | 'FRONT' | 'RIGHT' | null;
   readonly id: string; readonly kind: string; readonly name: string; readonly text: string;
   readonly value: number | null; readonly tolerancePlus: number | null; readonly toleranceMinus: number | null;
   readonly stepFaceEntities: readonly number[]; readonly anchor: readonly number[];
@@ -219,7 +229,22 @@ export class ModelSession {
 }
 export type ExportFormat = 'step' | 'glb' | 'usda' | 'stl' | 'obj' | 'pdf' | 'svg' | 'pptx';
 export interface ExportFormatOption { readonly format: ExportFormat; readonly label: string; readonly description: string; readonly available: boolean; readonly reason?: string | null }
-export interface ExportFile { readonly fileName: string; readonly mediaType: string; readonly bytes: Uint8Array }
+export interface DrawingCoverage {
+  readonly family: string;
+  readonly nominalGeometryComplete: boolean;
+  readonly dimensionalTolerancesComplete: boolean;
+  readonly materialSpecified: boolean;
+  readonly processCapabilityVerified: boolean;
+  readonly sheetCount: number;
+  readonly scheduledHoles: number;
+  readonly missingRequirements: readonly string[];
+}
+export interface ExportFile {
+  readonly fileName: string;
+  readonly mediaType: string;
+  readonly bytes: Uint8Array;
+  readonly drawingCoverage?: DrawingCoverage;
+}
 
 export type EdgeFinishKind = 'fillet' | 'chamfer';
 /** One finish address the build offers, shared by its edges; refused ones carry the compiler's code and a reason. */

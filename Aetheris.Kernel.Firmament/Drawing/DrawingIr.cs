@@ -10,7 +10,7 @@ public enum DrawingAnnotationKind { LinearDimension, DiameterDimension, RadiusDi
 /// <summary>How an annotation's body is drawn: a text box, a numbered balloon (a circle around the number) or a datum
 /// feature symbol (a boxed letter whose leader ends in a filled triangle on the feature).</summary>
 public enum DrawingAnnotationShape { Box, Balloon, DatumFeature }
-public enum DrawingTableKind { Design, BillOfMaterials, HoleCoordinates }
+public enum DrawingTableKind { Design, BillOfMaterials, HoleCoordinates, BasicLocations }
 
 public readonly record struct DrawingPoint2(double X, double Y);
 
@@ -125,6 +125,9 @@ public sealed record DrawingViewIr(
     DrawingLocationIr? Location = null,
     DrawingVisibilityEvidenceIr? VisibilityEvidence = null)
 {
+    public string? PmiBundle { get; init; }
+    // Several independent registers can share one projected view on a compact sheet.
+    public IReadOnlyList<string> PmiBundles { get; init; } = [];
     public DrawingCameraIr? Camera { get; init; }
 }
 
@@ -170,7 +173,12 @@ public sealed record DrawingTableIr(
     string Provenance,
     DrawingTableKind Kind = DrawingTableKind.Design,
     DrawingRect Bounds = default,
-    DrawingLocationIr? Location = null);
+    DrawingLocationIr? Location = null)
+{
+    public IReadOnlyList<double>? ColumnWidths { get; init; }
+    internal double CellWidth(int column, double width) => ColumnWidths?[column] ?? width / Math.Max(1, Columns.Count);
+    internal double CellOffset(int column, double width) => ColumnWidths?.Take(column).Sum() ?? column * CellWidth(column, width);
+}
 
 public sealed record DrawingBomItemIr(
     int Item,
@@ -231,10 +239,23 @@ public sealed record DrawingPerformanceIr(
 /// <summary>Explicit authoring inputs, not inferred process capability or approval.
 /// Linear tolerance applies to stock sizes and ordinate coordinates, never overrides PMI.</summary>
 public sealed record DrawingGenerationOptions(bool ReferenceOnly = false, double? LinearToleranceMillimetres = null, string? Material = null,
-    double? AngularToleranceDegrees = null);
+    double? AngularToleranceDegrees = null)
+{
+    public IReadOnlyList<DrawingPmiBundle> Bundles { get; init; } = [];
+    internal string? ReferenceReason { get; init; }
+}
 
 public sealed record DrawingDefinedHoleIr(string Identity, double X, double Y, double Diameter, string Extent,
-    string Group, IReadOnlyList<string> SourceReferences);
+    string Group, IReadOnlyList<string> SourceReferences)
+{
+    public string View { get; init; } = "TOP";
+    public string? EntryFace { get; init; }
+    public double? MouthDiameter { get; init; }
+    public double? RecessDepth { get; init; }
+    public double? IncludedAngleDegrees { get; init; }
+    public double? FullDiameterDepth { get; init; }
+    public double? PointDepth { get; init; }
+}
 public sealed record DrawingDefinitionEvidenceIr(bool NominalGeometryComplete, bool DimensionalTolerancesComplete,
     bool MaterialSpecified, bool ProcessCapabilityVerified, string Family, IReadOnlyList<int> CoveredFaces,
     IReadOnlyList<string> MissingRequirements, IReadOnlyDictionary<string, double> StockDimensions,

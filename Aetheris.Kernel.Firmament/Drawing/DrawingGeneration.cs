@@ -32,15 +32,23 @@ public static partial class FirmamentDrawingCompiler
     /// <summary>A part's drawing for a download: dimensioned when its geometry is a family the planner completes, else
     /// the reference-only engineering views, marked REFERENCE ONLY and stating that the definition is incomplete.</summary>
     public static DrawingCompileResult GenerateFromStepOrReference(string step, string name, string sourceDocument,
-        IReadOnlyList<string> expectedPmi, string outputDirectory)
+        IReadOnlyList<string> expectedPmi, string outputDirectory, IReadOnlyList<DrawingPmiBundle>? bundles = null)
     {
-        var defined = GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory);
+        var options = new DrawingGenerationOptions { Bundles = bundles ?? [] };
+        var defined = GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, options);
         // Only where the planner can't define the part (its geometry or PMI is outside the families it completes); a
         // layout or requirement conflict is a real failure, not a reason to fall back.
         string[] undefined = ["drawing-definition-incomplete", "drawing-definition-pmi-unsupported", "drawing-pmi-family-unsupported"];
         if (defined.IsSuccess || !defined.Diagnostics.Any(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))) return defined;
-        return GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, new(ReferenceOnly: true));
+        return GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, options with
+        {
+            ReferenceOnly = true,
+            ReferenceReason = defined.Diagnostics.First(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))
+        });
     }
+
+    public static IReadOnlyList<DrawingPmiBundle> AuthoredPmiBundles(FirmamentStepExportResult product)
+        => product.RuntimeAdmissionDocument?.BoundPmi?.Bundles ?? [];
 
     public static IReadOnlyList<string> AuthoredPmiNames(FirmamentStepExportResult product)
     {
@@ -81,6 +89,7 @@ public static partial class FirmamentDrawingCompiler
             if (!compiled.IsSuccess) return new(false, null, compiled.Diagnostics.Select(d => $"{d.Source}: {d.Message}").ToArray());
             expectedPmi = AuthoredPmiNames(compiled.Value);
             step = compiled.Value.StepText;
+            options = options with { Bundles = AuthoredPmiBundles(compiled.Value) };
             name = compiled.Value.DocumentName ?? name;
             sourceKind = "FirmamentPart";
         }
@@ -119,8 +128,19 @@ public static partial class FirmamentDrawingCompiler
         var faceMap = body.FaceOrientationReport?.Faces.Where(f => f.SourceEvidence.SourceEntityId.HasValue)
             .ToDictionary(f => f.SourceEvidence.SourceEntityId!.Value, f => f.FaceId) ?? [];
         if ((options.ReferenceOnly ? ValidateReferencePmi(inspected.Items, faceMap) : ValidateDrawingPmi(inspected.Items, faceMap)) is { } pmiError) return Failure(pmiError);
-        if (!options.ReferenceOnly)
-            return GenerateDefinedPart(path, source, name, sourceKind, body, inspected.Items, faceMap, signoff, options, outputDirectory);
+        var membership = DrawingPmiBundle.Resolve(options.Bundles, inspected.Items);
+        DrawingCompileResult Finish(DrawingIr? nominal) => nominal is not null && membership.Count == 0
+            ? WriteArtifacts(nominal, Path.GetFullPath(outputDirectory), 1, 0)
+            : GeneratePmiSheets(path, source, name, sourceKind, outputDirectory, signoff, options, body, faceMap, inspected, parsed.Value, membership, nominal);
+        return options.ReferenceOnly ? Finish(null)
+            : GenerateDefinedPart(path, source, name, sourceKind, body, inspected.Items, faceMap, signoff, options, Finish);
+    }
+
+    private static DrawingCompileResult GeneratePmiSheets(string path, string source, string name, string sourceKind,
+        string outputDirectory, DrawingSignoffIr? signoff, DrawingGenerationOptions options, BrepBody body,
+        IReadOnlyDictionary<int, Aetheris.Kernel.Core.Topology.FaceId> faceMap, Step242SemanticPmiInspectionResult inspected,
+        Step242ParsedDocument parsed, IReadOnlyDictionary<int, DrawingPmiBundle> membership, DrawingIr? nominal)
+    {
         BrepWireframeGeometry samples;
         try { samples = BrepWireframeSvgRenderer.SampleGeometry(body, new(CurveSamples: 64, Density: 5)); }
         catch (InvalidOperationException e) { return Failure("drawing-projection-unsupported: " + e.Message); }
@@ -135,9 +155,8 @@ public static partial class FirmamentDrawingCompiler
         var pmi = new Dictionary<string, PmiPresentation>(StringComparer.Ordinal);
         var targets = new Dictionary<string, IReadOnlyList<Point3D>>(StringComparer.Ordinal);
         var interiors = new Dictionary<string, (Vector3D Normal, IReadOnlyList<Point3D> Points)[]>(StringComparer.Ordinal);
-        var surfaceAnchors = new HashSet<(int Page, string Reference)>();
         var patches = new Dictionary<int, Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch>();
-        if (options.ReferenceOnly && Aetheris.Kernel.Core.Brep.Tessellation.BrepDisplayTessellator.Tessellate(body,
+        if (Aetheris.Kernel.Core.Brep.Tessellation.BrepDisplayTessellator.Tessellate(body,
                 Aetheris.Kernel.Core.Brep.Tessellation.DisplayTessellationOptions.ForViewport(body)) is { IsSuccess: true } tessellated)
             foreach (var patch in tessellated.Value.FacePatches) patches[patch.FaceId.Value] = patch;
         static Point3D[] Centres(Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch patch) => Enumerable.Range(0, patch.TriangleIndices.Count / 3)
@@ -148,6 +167,9 @@ public static partial class FirmamentDrawingCompiler
         // Views carry a balloon per requirement; the requirement itself is one row of the PMI schedule, read in one
         // place instead of along crossing leaders. Datums keep their letter.
         var schedule = new List<IReadOnlyList<string>>();
+        var dimensionKinds = new Dictionary<string, string>();
+        var groupedRows = new Dictionary<string, (DrawingPmiBundle Bundle, IReadOnlyList<string> Row)>();
+        var positionIds = new Dictionary<int, string>();
         var balloon = 0;
         // Authored balloon placement (Label records in the source's Pmi block), keyed by each PMI reference.
         var labelDiagnostics = new List<string>();
@@ -180,11 +202,30 @@ public static partial class FirmamentDrawingCompiler
             labels[$"step:{item.EntityId}:{item.AuthoredName ?? item.Name}"] = (directive.View is { } v ? DrawingLabelDirectives.Views[v] : null,
                 new(directive.Side is { } side ? Enum.Parse<DrawingBalloonSide>(side, true) : null, directive.At is { } at ? new DrawingPoint2(at.X, at.Y) : null));
         }
-        foreach (var inspectedItem in inspected.Items.Where(i => !(IsGeneralNote(i) && MaterialNote([i]) is not null)))
+        foreach (var inspectedItem in inspected.Items.Where(i => membership.ContainsKey(i.EntityId) || !(IsGeneralNote(i) && MaterialNote([i]) is not null)))
         {
             var item = inspectedItem with { Name = inspectedItem.AuthoredName ?? inspectedItem.Name };
             var dimensionKind = item.DimensionKind?.ToLowerInvariant();
             var reference = $"step:{item.EntityId}:{item.Name}";
+            var bundle = membership.GetValueOrDefault(item.EntityId);
+            if (nominal is not null && bundle is null) continue;
+            if (bundle is not null && dimensionKind is not null) dimensionKinds[reference] = dimensionKind;
+            void AddRow(IReadOnlyList<string> row)
+            {
+                if (item.Kind == "Position") positionIds.Add(item.EntityId, row[0]);
+                if (bundle is null) schedule.Add(row);
+                else
+                {
+                    // Use readable authored names in the sheet. The semantic reference retains the exact STEP id.
+                    var feature = bundle.Records.Contains(item.Name) ? item.Name : item.Name.Split('.')[0];
+                    var characteristic = row[1];
+                    if (characteristic.StartsWith("SIZE (", StringComparison.Ordinal))
+                        characteristic = characteristic[6..^1].Replace("COUNTERBORE", "C'BORE", StringComparison.Ordinal);
+                    if (characteristic.StartsWith("LOCATION ", StringComparison.Ordinal))
+                        characteristic = "FROM " + characteristic[9..] + " FACE";
+                    groupedRows.Add(reference, (bundle, [row[0], feature, characteristic, row[2], row[3]]));
+                }
+            }
             var faces = item.GeometricFaceEntityIds.Where(faceMap.ContainsKey).Select(id => body.Topology.GetFace(faceMap[id])).ToArray();
             var edges = faces.SelectMany(f => f.LoopIds).Select(body.Topology.GetLoop).SelectMany(l => l.CoedgeIds)
                 .Select(body.Topology.GetCoedge).Select(c => c.EdgeId.Value).ToHashSet();
@@ -193,7 +234,7 @@ public static partial class FirmamentDrawingCompiler
             // Auxiliary geometry carried in its own representation can sit in another frame; points that fall outside
             // the part's envelope do not locate anything on it and are treated as no location.
             var auxiliary = faces.Length == 0 && options.ReferenceOnly
-                ? item.GeometricItemEntityIds.SelectMany(g => Step242AuxiliaryGeometry.Points(parsed.Value, g)).ToArray() : [];
+                ? item.GeometricItemEntityIds.SelectMany(g => Step242AuxiliaryGeometry.Points(parsed, g)).ToArray() : [];
             if (auxiliary.Length > 0)
             {
                 var all = samples.Boundaries.SelectMany(l => l.Points).ToArray();
@@ -202,22 +243,23 @@ public static partial class FirmamentDrawingCompiler
                         || p.Y > all.Max(q => q.Y) + margin || p.Z < all.Min(q => q.Z) - margin || p.Z > all.Max(q => q.Z) + margin))
                     auxiliary = [];
             }
-            if (faces.Length == 0 && options.ReferenceOnly)
+            if (faces.Length == 0)
             {
                 var id0 = item.Kind == "Datum" ? item.Name : (++balloon).ToString(CultureInfo.InvariantCulture);
                 if (auxiliary.Length == 0)
                 {
                     // Nothing in the file says where it applies: listed, not ballooned. A guessed leader would mislead.
                     // A general note (a finish, a process) applies to the whole part by meaning, and says so.
-                    schedule.Add([.. ScheduleRow(id0, item, null).Take(4), IsGeneralNote(item) ? "GENERAL NOTE" : $"#{item.EntityId} NOT LOCATED"]);
+                    AddRow([.. ScheduleRow(id0, item, null).Take(4), IsGeneralNote(item) ? "GENERAL NOTE" : $"#{item.EntityId} NOT LOCATED"]);
+                    if (bundle is not null) assigned[bundle.View ?? "TOP"].Add(reference);
                     continue;
                 }
-                schedule.Add(ScheduleRow(id0, item, null));
+                AddRow(ScheduleRow(id0, item, null));
                 var auxReference = $"step:{item.EntityId}:{item.Name}";
                 pmi.Add(auxReference, new(auxReference, item.Kind == "Datum" ? DrawingAnnotationKind.Datum : DrawingAnnotationKind.Note, id0, item.Value, item.Target,
                     $"{path}; STEP #{item.EntityId}; auxiliary geometry {string.Join(",", item.GeometricItemEntityIds)}; source SHA256 {StableHash(source)}"));
                 targets.Add(auxReference, auxiliary);
-                assigned[labels.TryGetValue(auxReference, out var auxLabel) && auxLabel.View is { } auxView ? auxView : definitions[0].Name].Add(auxReference);
+                assigned[labels.TryGetValue(auxReference, out var auxLabel) && auxLabel.View is { } auxView ? auxView : bundle?.View ?? definitions[0].Name].Add(auxReference);
                 continue;
             }
             if (points.Length == 0) return Failure($"drawing-pmi-target-unprojectable: '{item.Name}' has no supported bound edge samples.");
@@ -232,7 +274,7 @@ public static partial class FirmamentDrawingCompiler
             var nominalFromModel = item.Kind == "Dimension" && item.Value is null
                 ? Visualization.PmiDisplayProjection.ModelNominal(item, faces.Select(f => body.TryGetFaceSurfaceGeometry(f.Id, out var g) ? g : null).OfType<SurfaceGeometry>().ToArray()) : null;
             var id = item.Kind == "Datum" ? item.Name : (++balloon).ToString(CultureInfo.InvariantCulture);
-            schedule.Add(ScheduleRow(id, item, nominalFromModel));
+            AddRow(ScheduleRow(id, item, nominalFromModel));
             var display = item.Kind == "Datum" ? item.Name : id;
             pmi.Add(reference, new(reference, kind, display, item.Value ?? nominalFromModel, item.Target, $"{path}; STEP #{item.EntityId}; faces {string.Join(",", item.GeometricFaceEntityIds)}; source SHA256 {StableHash(source)}"));
             targets.Add(reference, points);
@@ -245,80 +287,109 @@ public static partial class FirmamentDrawingCompiler
             body.TryGetFaceSurfaceGeometry(first.Id, out var surface);
             var axis = surface?.Cylinder?.Axis.ToVector() ?? surface?.Plane?.Normal.ToVector();
             if (kind == DrawingAnnotationKind.DiameterDimension && surface?.Cylinder is { } cylinder
-                && item.Value is { } nominal && Math.Abs(nominal - 2 * cylinder.Radius) < 1e-6)
+                && item.Value is { } diameter && Math.Abs(diameter - 2 * cylinder.Radius) < 1e-6)
                 cylinders[reference] = cylinder;
             var candidates = definitions.Select((view, i) => new JudgmentCandidate<int>(view.Name, _ => true,
                 _ => axis is { } a ? Math.Abs(a.X * view.Direction[0] + a.Y * view.Direction[1] + a.Z * view.Direction[2]) : 0,
                 TieBreakerPriority: i)).ToArray();
             var selected = labels.TryGetValue(reference, out var authored) && authored.View is { } authoredView
-                ? authoredView : new JudgmentEngine<int>().Evaluate(0, candidates).Selection!.Value.Candidate.Name;
+                ? authoredView : bundle?.View ?? new JudgmentEngine<int>().Evaluate(0, candidates).Selection!.Value.Candidate.Name;
             assigned[selected].Add(reference);
         }
 
         var width = 297d; var height = 210d;
-        var metadata = new DrawingMetadataIr(name + " - engineering views", name, null, null, MaterialNote(inspected.Items),
+        var metadata = nominal?.Metadata ?? new DrawingMetadataIr(name + " - engineering views", name, null, null, MaterialNote(inspected.Items),
             name + "Drawing", "AutomaticPmiSheets", Author: signoff?.Drawn.Name, Date: signoff?.Drawn.Date,
             Description: "Semantic PMI projection; manufacturing release requires engineering review") { Signoff = signoff };
         var envelope = samples.Boundaries.SelectMany(line => line.Points).ToArray();
-        string[] notes = [ "DIMENSIONS: mm. PMI VALUES AND TOLERANCES RETAIN SOURCE AUTHORITY.",
+        string[] notes = [ "DIMENSIONS: mm. SOURCE PMI GOVERNS.",
             "INCOMPLETE GEOMETRY DEFINITION - NOT FOR MANUFACTURE.",
             FormattableString.Invariant($"REFERENCE ENVELOPE (mm): X ~{envelope.Max(p => p.X) - envelope.Min(p => p.X):0.###} / Y ~{envelope.Max(p => p.Y) - envelope.Min(p => p.Y):0.###} / Z ~{envelope.Max(p => p.Z) - envelope.Min(p => p.Z):0.###}. SAMPLED; NO TOLERANCE."),
-            inspected.Items.Count == 0 ? "NO SUPPORTED SEMANTIC PMI FOUND. GEOMETRY VIEWS ONLY." : "BALLOONS IDENTIFY ASSOCIATED FACES; EACH REQUIREMENT IS ONE ROW OF THE PMI SCHEDULE.",
+            inspected.Items.Count == 0 ? "NO SUPPORTED SEMANTIC PMI FOUND. GEOMETRY VIEWS ONLY." : "MATCH BALLOONS TO PMI TABLE IDS.",
             "VALUES IN PARENTHESES ARE MODEL NOMINALS FOR SIZES THE FILE STATES WITHOUT A VALUE (REFERENCE)." ];
-        var requested = new List<(string Name, double[] Direction, DrawingProjectionKind Projection, string[] Pmi)>();
+        var requested = new List<(string Name, double[] Direction, string? Bundle, string[] Pmi, IReadOnlyList<string>[] Rows)>();
         foreach (var view in definitions)
+        foreach (var group in assigned[view.Name].GroupBy(r => groupedRows.GetValueOrDefault(r).Bundle?.Name))
+        foreach (var chunk in group.Chunk(group.Key is null ? 18 : 5))
+            requested.Add((view.Name, view.Direction, group.Key, chunk.Where(pmi.ContainsKey).ToArray(),
+                group.Key is null ? [] : chunk.Select(r => groupedRows[r].Row).ToArray()));
+
+        var pages = nominal?.Pages.ToList() ?? [];
+        var basics = PlanBasicLocations(body, inspected.Items, faceMap, positionIds);
+        if (basics.Select(x => x.Control).Distinct().Count() != positionIds.Count)
+            notes = [.. notes, "INCOMPLETE BASIC DIMENSIONS. CHECK AXIS LOCATIONS IN MODEL."];
+        if (nominal is null)
         {
-            var chunks = assigned[view.Name].Chunk(18).ToArray();
-            foreach (var chunk in chunks) requested.Add((view.Name, view.Direction, DrawingProjectionKind.Orthographic, chunk));
+            var overview = OverviewViews(name, body);
+            var overviewScheme = Zones(width, height);
+            pages.Add(new(1, DrawingPageOrientation.Landscape, width, height, new(12, 20, 273, 145), overview, [], [], notes, overviewScheme,
+                DrawingTitleBlockLayout.Create(metadata, new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = "SEE VIEWS",
+                    ["View"] = "OVERVIEW", ["Sheet"] = $"1/{requested.Count + 1}", ["Status"] = "REFERENCE ONLY" }, width, height, new(1, "D5")),
+                LocateNotes(notes, 1, overviewScheme, DrawingTitleBlockLayout.NotesArea(width, height))));
         }
-        var pages = new List<DrawingPageIr>();
-        var overview = OverviewViews(name, body);
-        var overviewScheme = Zones(width, height);
-        pages.Add(new(1, DrawingPageOrientation.Landscape, width, height, new(12, 20, 273, 145), overview, [], [], notes, overviewScheme,
-            DrawingTitleBlockLayout.Create(metadata, new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = "SEE VIEWS",
-                ["View"] = "OVERVIEW", ["Sheet"] = $"1/{requested.Count + 1}", ["Status"] = "REFERENCE ONLY" }, width, height, new(1, "D5")),
-            LocateNotes(notes, 1, overviewScheme, DrawingTitleBlockLayout.NotesArea(width, height))));
+        var status = nominal?.Pages[0].InformationBlock!.Fields["Status"] ?? "REFERENCE ONLY";
+        var projections = new Dictionary<(string, DrawingHiddenLinePolicy), DrawingViewIr>();
+        if (basics.Count > 0)
+        {
+            var policy = DrawingHiddenLinePolicy.VisibleAndHidden;
+            var top = DrawingProjectionEngine.Project([new(name, name, body)], "TOP", DrawingProjectionKind.Orthographic,
+                policy, [0, 0, 1], [], new(0, 0, 124, 124), new(2, "B2"));
+            projections.Add(("TOP", policy), top);
+            foreach (var group in basics.GroupBy(b => b.Frame))
+            foreach (var chunk in group.Chunk(14))
+                pages.Add(BasicLocationSheet(name, metadata, status, pages.Count + 1, top, chunk));
+        }
         foreach (var request in requested)
         {
             var page = pages.Count + 1;
             var scheme = Zones(width, height);
-            var viewport = new DrawingRect(12, 20, 273, 134);
+            var tableHeight = request.Bundle is null ? 0 : 7 * (request.Rows.Length + 1);
+            string[] columns = ["ID", "FEATURE", "CONTROL", "VALUE (mm)", "DATUMS"];
+            var widths = request.Bundle is null ? [] : MinimumColumnWidths(columns, request.Rows);
+            var caption = $"PMI / {request.Bundle} / {request.Name}";
+            var captionWidth = request.Bundle is null ? 0 : DrawingInterFont.Load().MeasureMillimetres(caption, 3.4);
+            if (captionWidth > 273) return Failure("drawing-layout-impossible: Shorten the bundle name so its heading fits the sheet.");
+            var sideWidth = Math.Max(110, Math.Ceiling(Math.Max(widths.Sum(), captionWidth)));
+            var reserve = tableHeight == 0 ? 0 : tableHeight + 10;
+            var viewport = new DrawingRect(12, 20, 273, 134 - reserve);
             // Balloons ring the geometry, so the view takes the sheet's middle with one balloon ring of margin on every
             // side (26..271 x 41..140 mm); the projection keeps 12 mm of its own inside the rectangle it is given.
-            var geometryViewport = new DrawingRect(14, 29, 269, 123);
-            var view = DrawingProjectionEngine.Project([new(name, name, body)], request.Name, request.Projection,
-                DrawingHiddenLinePolicy.Wireframe, request.Direction, request.Pmi, geometryViewport, new(page, "B2"));
-            view = AtScale(view, StandardScale(view.Scale));
-            DrawingPoint2 Project(Point3D p)
+            var geometryViewport = new DrawingRect(14, 29, 269, 123 - reserve);
+            // Project each orientation once, including the outlines of curved faces on profile views.
+            // Page layout only translates and scales that geometry, never recomputes visibility.
+            var policy = request.Bundle is null ? DrawingHiddenLinePolicy.Wireframe : DrawingHiddenLinePolicy.VisibleAndHidden;
+            if (!projections.TryGetValue((request.Name, policy), out var template))
             {
-                var c = view.Camera!;
-                return new(c.OriginX + view.Scale * (p.X * c.Right[0] + p.Y * c.Right[1] + p.Z * c.Right[2]),
-                    c.OriginY - view.Scale * (p.X * c.Up[0] + p.Y * c.Up[1] + p.Z * c.Up[2]));
+                template = DrawingProjectionEngine.Project([new(name, name, body)], request.Name, DrawingProjectionKind.Orthographic,
+                    policy, request.Direction, [], new(0, 0, 124, 124), new(page, "B2"));
+                projections.Add((request.Name, policy), template);
             }
-            // A leader ends on the feature where it reads best: the sample of its outline nearest the outline's middle
-            // (a hole's rim, the middle of an edge-on face), not an arbitrary extreme point.
-            var anchors = request.Pmi.ToDictionary(reference => reference, reference =>
+            double Fit(DrawingRect area) => StandardScale(Math.Min((area.Width - 24) / template.GeometryBounds.Width,
+                (area.Height - 24) / template.GeometryBounds.Height) * template.Scale);
+            var tableBounds = new DrawingRect(12, 154 - tableHeight, 273, tableHeight);
+            var side = new DrawingRect(14, 29, 265 - sideWidth, 123);
+            if (request.Bundle is not null && sideWidth < 165 && !request.Pmi.Any(r => labels.GetValueOrDefault(r).Placement?.At is not null)
+                && Fit(side) > Fit(geometryViewport))
             {
-                var d = request.Direction;
-                var facing = interiors.GetValueOrDefault(reference)?.Where(f => Math.Abs(f.Normal.X * d[0] + f.Normal.Y * d[1] + f.Normal.Z * d[2]) > .9)
-                    .SelectMany(f => f.Points).Select(Project).ToArray() ?? [];
-                if (facing.Length > 0)
-                {
-                    // Inside the face, near its middle.
-                    var centre = new DrawingPoint2(facing.Average(p => p.X), facing.Average(p => p.Y));
-                    surfaceAnchors.Add((page, reference));
-                    return facing.MinBy(p => Math.Pow(p.X - centre.X, 2) + Math.Pow(p.Y - centre.Y, 2));
-                }
-                var projected = targets[reference].Select(Project).ToArray();
-                var mid = new DrawingPoint2(projected.Average(p => p.X), projected.Average(p => p.Y));
-                return projected.MinBy(p => Math.Pow(p.X - mid.X, 2) + Math.Pow(p.Y - mid.Y, 2));
-            }, StringComparer.Ordinal);
-            view = view with { Viewport = viewport, SemanticAnchors = anchors };
+                geometryViewport = side;
+                viewport = new(12, 20, 269 - sideWidth, 134);
+                tableBounds = new(285 - sideWidth, 35, sideWidth, tableHeight);
+            }
+            var scaled = AtScale(template, Fit(geometryViewport));
+            var view = Translate(scaled, geometryViewport.Center.X - scaled.GeometryBounds.Center.X,
+                geometryViewport.Center.Y - scaled.GeometryBounds.Center.Y) with { Location = new(page, "B2"), AssignedPmi = request.Pmi };
+            view = view with { Viewport = viewport, PmiBundle = request.Bundle };
             var fields = new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = DrawingScaleText.Ratio(view.Scale),
-                ["View"] = request.Name, ["Sheet"] = $"{page}/{requested.Count + 1}", ["Status"] = "REFERENCE ONLY" };
+                ["View"] = request.Name, ["Sheet"] = $"{page}/{requested.Count + 1}", ["Status"] = status };
+            IReadOnlyList<DrawingTableIr> tables = request.Bundle is null ? [] : [new(caption,
+                columns, request.Rows, name, "Named PMI bundle. Values from AP242 readback.", DrawingTableKind.Design,
+                tableBounds, new(page, tableBounds.X > 12 ? "B5" : "C2")) { ColumnWidths = FitColumns(widths, tableBounds.Width) }];
+            string[] pageNotes = request.Bundle is null ? notes :
+                [ "DIMENSIONS IN mm. BALLOONS REFER TO THIS SHEET.",
+                  nominal is null ? "INCOMPLETE GEOMETRY DEFINITION - NOT FOR MANUFACTURE." : "REFERENCE COPY. SHEET 1 GOVERNS DIMENSIONS AND NOTES." ];
             var info = DrawingTitleBlockLayout.Create(metadata, fields, width, height, new(page, "D5"));
-            pages.Add(new(page, DrawingPageOrientation.Landscape, width, height, new(12, 20, 273, 145), [view], [], [], notes,
-                scheme, info, LocateNotes(notes, page, scheme, DrawingTitleBlockLayout.NotesArea(width, height))));
+            pages.Add(new(page, DrawingPageOrientation.Landscape, width, height, new(12, 20, 273, 145), [view], [], tables, pageNotes,
+                scheme, info, LocateNotes(pageNotes, page, scheme, DrawingTitleBlockLayout.NotesArea(width, height))));
         }
         // The PMI schedule: one row per requirement, as many sheets as it needs.
         const int rowsPerSheet = 15;
@@ -333,46 +404,123 @@ public static partial class FirmamentDrawingCompiler
                 ["ID", "CHARACTERISTIC", "REQUIREMENT (mm)", "DATUMS", "STEP"], rows, name,
                 "AP242 semantic PMI read through the schema; values converted to millimetres and degrees from each measure's unit.",
                 DrawingTableKind.Design, new(12, 30, 273, 7 * (rows.Length + 1)), new(page, "B2"));
+            if (membership.Count > 0 || rows.Any(row => row.Any(cell => DrawingInterFont.Load().MeasureMillimetres(cell, 2.8) > 51)))
+                table = table with { ColumnWidths = FitColumns(MinimumColumnWidths(table.Columns, table.Rows), table.Bounds.Width, valueColumn: 2) };
             var fields = new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = "-", ["View"] = "PMI SCHEDULE",
                 ["Sheet"] = $"{page}/{total}", ["Status"] = "REFERENCE ONLY" };
             pages.Add(new(page, DrawingPageOrientation.Landscape, width, height, new(12, 20, 273, 145), [], [], [table], notes, scheme,
                 DrawingTitleBlockLayout.Create(metadata, fields, width, height, new(page, "D5")), LocateNotes(notes, page, scheme, DrawingTitleBlockLayout.NotesArea(width, height))));
         }
-        // Balloons for each view sheet; the general layout then audits them with everything else on the sheet.
-        var balloonDiagnostics = new List<string>();
-        var assignedByView = new Dictionary<(int, string), IReadOnlyList<string>>();
-        pages = pages.Select(page =>
+        var compact = nominal is null && labels.Count == 0 && basics.Count > 0
+            && basics.Select(x => x.Control).Distinct().Count() == positionIds.Count
+            ? CompactReferenceSheets(pages, metadata, name, basics) : null;
+        // A dense layout must pass the same measured balloon and collision checks as separate sheets.
+        var layout = compact is null ? null : Arrange(compact);
+        if (layout is null || layout.Diagnostics.Count > 0) layout = Arrange(pages);
+        if (layout.Diagnostics.Count > 0) return new(false, null, layout.Diagnostics);
+
+        DrawingAnnotationLayout.Result Arrange(IReadOnlyList<DrawingPageIr> plan)
         {
-            if (page.PageNumber == 1 || page.Views.Count != 1 || page.Views[0].AssignedPmi.Count == 0) return page;
-            var view = page.Views[0];
-            assignedByView[(page.PageNumber, view.Identity)] = view.AssignedPmi;
+            var balloonDiagnostics = new List<string>();
+            var assignedByView = new Dictionary<(int, string), IReadOnlyList<string>>();
+            var placed = new List<DrawingPageIr>();
+            foreach (var page in plan)
+            {
+                var annotations = page.Annotations.ToList();
+                var views = new List<DrawingViewIr>();
+                foreach (var view in page.Views)
+                {
+                    if (view.AssignedPmi.Count == 0) { views.Add(view); continue; }
+                    assignedByView[(page.PageNumber, view.Identity)] = view.AssignedPmi;
+                    views.Add(PlaceBalloons(page, view, annotations, balloonDiagnostics) with { AssignedPmi = [] });
+                }
+                placed.Add(page with { Views = views, Annotations = annotations });
+            }
+            var result = DrawingAnnotationLayout.Layout(placed, pmi);
+            return result with
+            {
+                Diagnostics = [.. balloonDiagnostics, .. result.Diagnostics],
+                Pages = result.Pages.Select(page => page with { Views = page.Views.Select(v =>
+                    assignedByView.TryGetValue((page.PageNumber, v.Identity), out var assigned) ? v with { AssignedPmi = assigned } : v).ToArray() }).ToArray()
+            };
+        }
+
+        DrawingViewIr PlaceBalloons(DrawingPageIr page, DrawingViewIr view, List<DrawingAnnotationIr> annotations,
+            List<string> balloonDiagnostics)
+        {
+            var bundled = view.PmiBundle is not null || view.PmiBundles.Count > 0;
+            var surfaceAnchors = new HashSet<string>();
+            DrawingPoint2 Project(Point3D p)
+            {
+                var c = view.Camera!;
+                return new(c.OriginX + view.Scale * (p.X * c.Right[0] + p.Y * c.Right[1] + p.Z * c.Right[2]),
+                    c.OriginY - view.Scale * (p.X * c.Up[0] + p.Y * c.Up[1] + p.Z * c.Up[2]));
+            }
+            // A leader ends on the feature where it reads best: the sample of its outline nearest the outline's middle
+            // (a hole's rim, the middle of an edge-on face), not an arbitrary extreme point.
+            var occupiedAnchors = new List<DrawingPoint2>();
+            var anchors = view.AssignedPmi.ToDictionary(reference => reference, reference =>
+            {
+                var d = view.Direction3;
+                var facing = interiors.GetValueOrDefault(reference)?.Where(f => Math.Abs(f.Normal.X * d[0] + f.Normal.Y * d[1] + f.Normal.Z * d[2]) > .9)
+                    .SelectMany(f => f.Points).Select(Project).ToArray() ?? [];
+                if (facing.Length > 0)
+                {
+                    // Inside the face, near its middle.
+                    var centre = new DrawingPoint2(facing.Average(p => p.X), facing.Average(p => p.Y));
+                    surfaceAnchors.Add(reference);
+                    var point = facing.MinBy(p => Math.Pow(p.X - centre.X, 2) + Math.Pow(p.Y - centre.Y, 2)
+                        + occupiedAnchors.Count(a => Math.Pow(p.X - a.X, 2) + Math.Pow(p.Y - a.Y, 2) < 36) * 64);
+                    if (bundled) occupiedAnchors.Add(point);
+                    return point;
+                }
+                var projected = targets[reference].Select(Project).ToArray();
+                var mid = new DrawingPoint2(projected.Average(p => p.X), projected.Average(p => p.Y));
+                double Distance(DrawingPoint2 a, DrawingPoint2 b) => Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+                // For an elevation, pick the high rim of a raised feature or the low rim of
+                // a recess. At the interface between them the same point could label either.
+                var kind = dimensionKinds.GetValueOrDefault(reference);
+                if (view.Identity != "TOP" && kind is "height" or "depth" or "counterbore depth" or "thickness")
+                {
+                    var y = kind == "height" ? projected.Min(p => p.Y) : projected.Max(p => p.Y);
+                    mid = new(kind == "thickness" ? projected.Max(p => p.X) : mid.X, y);
+                }
+                if (kind == "chamfer") mid = new(projected.Max(p => p.X), projected.Min(p => p.Y));
+                var preferred = projected.MinBy(p => Distance(p, mid));
+                if (!bundled) return preferred;
+                // Separate arrows for related controls, always landing on a sample of the actual feature.
+                var anchor = projected.MinBy(p => Distance(p, preferred) + occupiedAnchors.Sum(a => 3 * Math.Max(0, 6 - Distance(a, p))));
+                occupiedAnchors.Add(anchor);
+                return anchor;
+            }, StringComparer.Ordinal);
+            view = view with { SemanticAnchors = anchors };
             var keepouts = new List<DrawingRect> { new(view.Viewport.X, view.Viewport.Y, view.Viewport.Width, 6) };
             keepouts.AddRange((page.LocatedNotes ?? []).Select(n => n.Bounds));
             if (page.InformationBlock is { } info) keepouts.Add(info.Bounds);
-            keepouts.AddRange(page.Annotations.Select(a => a.SelectedCandidate.Body));
-            var strokes = page.Annotations.SelectMany(a => a.Strokes).ToArray();
+            keepouts.AddRange(annotations.Select(a => a.SelectedCandidate.Body));
+            var strokes = annotations.SelectMany(a => a.Strokes).ToArray();
             var requests = view.AssignedPmi.Select(reference =>
             {
                 var semantic = pmi[reference];
                 var placement = labels.TryGetValue(reference, out var label) && (label.Placement.Side is not null || label.Placement.At is not null) ? label.Placement : null;
                 return new DrawingBalloonLayout.Request(reference, semantic.Display, semantic.Kind, semantic.Provenance, semantic.Kind == DrawingAnnotationKind.Datum, placement)
-                    { SurfaceAnchor = surfaceAnchors.Contains((page.PageNumber, reference)) };
+                    { SurfaceAnchor = surfaceAnchors.Contains(reference) };
             }).ToArray();
             var (balloons, problems) = DrawingBalloonLayout.Place(view, requests, keepouts, strokes);
             balloonDiagnostics.AddRange(problems);
-            return page with { Annotations = [.. page.Annotations, .. balloons], Views = [view with { AssignedPmi = [] }] };
-        }).ToList();
-        if (balloonDiagnostics.Count > 0) return new(false, null, balloonDiagnostics);
-        var layout = DrawingAnnotationLayout.Layout(pages, pmi);
-        if (layout.Diagnostics.Count > 0) return new(false, null, layout.Diagnostics);
-        layout = layout with { Pages = layout.Pages.Select(page => page with { Views = page.Views.Select(v =>
-            assignedByView.TryGetValue((page.PageNumber, v.Identity), out var assignedPmi) ? v with { AssignedPmi = assignedPmi } : v).ToArray() }).ToArray() };
+            annotations.AddRange(balloons);
+            return view;
+        }
+
         var dimensioned = layout.Pages.Select(page => page with
         {
             Annotations = page.Annotations.Select(annotation =>
             {
                 if (!cylinders.TryGetValue(annotation.SemanticReference, out var cylinder)) return annotation;
                 var view = page.Views.Single(v => v.Identity == annotation.AssignedView);
+                // The register carries the diameter. An extra arrow through a concentric bore could
+                // look like a dimension of its boss or the adjacent recess.
+                if (view.PmiBundle is not null || view.PmiBundles.Count > 0) return annotation;
                 var axis = cylinder.Axis.ToVector(); var direction = view.Direction3;
                 if (Math.Abs(axis.X * direction[0] + axis.Y * direction[1] + axis.Z * direction[2]) < 1 - 1e-8) return annotation;
                 var points = targets[annotation.SemanticReference];
@@ -388,13 +536,30 @@ public static partial class FirmamentDrawingCompiler
                 return annotation with { DimensionLines = [new(new(projected.X - r, projected.Y), new(projected.X + r, projected.Y), true, true)] };
             }).ToArray()
         }).ToArray();
+        if (nominal is not null)
+            return WriteArtifacts(nominal with { Pages = LocateAnnotations(dimensioned), LayoutEvidence = layout.Evidence }, Path.GetFullPath(outputDirectory), 1, 0);
         var drawing = new DrawingIr(name + "Drawing", metadata,
             new(name, null, "AutomaticPmiSheets", new Dictionary<string, string> { ["Source"] = path, ["SHA256"] = StableHash(source) }, StableHash(source)[..16], [], sourceKind),
             LocateAnnotations(dimensioned), layout.Evidence, new(0, 0, 0, 0, 0), [],
+            membership.Count > 0 ? "Bundle sheets classify visible and hidden edges against tessellated faces. Unassigned PMI views retain wireframe edges." :
             "Shared BRepWireframe sampler: trimmed exact edge curves and optional surface isolines. Wireframe intentionally displays rear edges; no HLR completeness claim.",
             new("Inter", "Embedded TrueType / Type0 Identity-H", "Embedded Inter advance widths", new Dictionary<string, double> { ["body"] = 2.8, ["label"] = 3.2, ["title"] = 4.0 }))
-        { DefinitionEvidence = new(false, false, false, false, "ReferenceOnly", [], ["Complete nominal dimensions and manufacturing requirements were not planned."], new Dictionary<string, double>(), []) };
+        { DefinitionEvidence = new(false, false, false, false, "ReferenceOnly", [], [options.ReferenceReason ?? "Complete nominal dimensions and manufacturing requirements were not planned."], new Dictionary<string, double>(), []) };
         return WriteArtifacts(drawing, Path.GetFullPath(outputDirectory), 1, 0);
+    }
+
+    private static double[] MinimumColumnWidths(IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string>> rows)
+    {
+        var font = DrawingInterFont.Load();
+        return headers.Select((header, i) => 4 + Math.Max(font.MeasureMillimetres(header, 3.2),
+            rows.Select(row => font.MeasureMillimetres(row[i], 2.8)).DefaultIfEmpty().Max())).ToArray();
+    }
+
+    private static double[] FitColumns(double[] widths, double available, int valueColumn = 3)
+    {
+        var spare = available - widths.Sum();
+        if (spare < 0) throw new InvalidOperationException("drawing-layout-impossible: PMI table text exceeds the available width. Shorten long notes or separate their bundles.");
+        return widths.Select((w, i) => w + spare * (i == valueColumn ? .4 : .15)).ToArray();
     }
 
     private static double StandardScale(double fit)
@@ -563,13 +728,14 @@ public static partial class FirmamentDrawingCompiler
         else if (item.Kind == "Annotation") requirement = item.Text ?? "";
         else if (item.Value is { } value)
         {
-            requirement = quantity + SizePrefix(item) + N(value);
+            var prefix = kind == "counterbore diameter" || kind == "countersink diameter" ||
+                item.ZoneForms.Any(f => f.Contains("cylind", StringComparison.OrdinalIgnoreCase)) ? "Ø" : SizePrefix(item);
+            requirement = quantity + prefix + N(value);
             if (item.TolerancePlus is { } plus && item.ToleranceMinus is { } minus)
                 requirement += Math.Abs(plus - minus) < 1e-12 ? " ±" + N(plus)
                     : $" {(Math.Abs(plus) < 1e-12 ? "0" : "+" + N(plus))}/{(Math.Abs(minus) < 1e-12 ? "0" : "-" + N(minus))}";
             if (item.Kind is not ("Dimension" or "Diameter"))
-                requirement = (item.ZoneForms.Any(f => f.Contains("cylind", StringComparison.OrdinalIgnoreCase)) ? "Ø" : "") + requirement
-                    + string.Concat(item.Modifiers.Select(m => m switch { "MAXIMUM_MATERIAL_REQUIREMENT" => " (M)", "LEAST_MATERIAL_REQUIREMENT" => " (L)",
+                requirement += string.Concat(item.Modifiers.Select(m => m switch { "MAXIMUM_MATERIAL_REQUIREMENT" => " (M)", "LEAST_MATERIAL_REQUIREMENT" => " (L)",
                         "FREE_STATE" => " (F)", "STATISTICAL_TOLERANCE" => " (ST)", "COMMON_ZONE" => " CZ", "TANGENT_PLANE" => " (T)", _ => " " + m }))
                     + string.Concat(item.ToleranceParameters.Select(p => " " + p));
             requirement += string.Concat(item.ValueQualifiers.Select(q => " " + q));

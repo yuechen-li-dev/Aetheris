@@ -70,7 +70,7 @@ public static class FirmamentV2DiagnosticAdapter
         "firmament-v2-pmi-zone-form-invalid" => "zone requires Cylindrical, Spherical or BetweenSurfaces.",
         FirmamentV2Parser.ToleranceDroppedThroughArithmetic => "A toleranced value was used in arithmetic and only the nominal value was preserved.",
         _ when diagnosticCode.StartsWith(FirmamentV2Parser.AssertVolumeKindUnsupported + ":", StringComparison.Ordinal)
-            => "This part admits Assert Volume, Assert Bounds and Assert Topology. Assert ToleranceStackup belongs on an Assembly with dimensional relations.",
+            => "Use Assert Volume, Assert Bounds or Assert Topology on a body, or Assert.Near Hole on a named through-hole. Assert ToleranceStackup belongs on an Assembly with dimensional relations.",
         _ when diagnosticCode.StartsWith(FirmamentV2Parser.AssertVolumeExpectedDimensionMismatch + ":", StringComparison.Ordinal)
             => "Assert Volume expected requires a finite nonnegative volume literal in mm^3.",
         _ when diagnosticCode.StartsWith(FirmamentV2Parser.AssertVolumeToleranceDimensionMismatch + ":", StringComparison.Ordinal)

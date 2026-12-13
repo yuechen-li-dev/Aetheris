@@ -1,0 +1,31 @@
+Model CheckedMounts {
+    units: mm
+    Static sites: Set<Point2> {
+        Left => Point2(-18mm, 0mm)
+        Right => Point2(18mm, 0mm)
+    }
+    Feature Mount(center: Point2) -> Hole<Counterbore> {
+        return Hole<Counterbore> {
+            on: +Z
+            center: center
+            diameter: 6mm
+            counterboreDiameter: 11mm
+            counterboreDepth: 4mm
+            end: ThroughAll
+        }
+    }
+    Box plate { size: [60mm, 32mm, 10mm] }
+    Modify plate {
+        Pattern mounts over sites { site => Mount(center: site) }
+        Hole<Shaft> sensor { on: +Z; center: Point2(6mm, 3mm); diameter: 5mm; end: ThroughAll }
+    }
+    Assert.Near Hole sensor { center: Point2(6mm, 3mm); diameter: 5mm; tolerance: 0.001mm }
+    Assert.Near Hole mounts_Right {
+        entry: [18mm, 0mm, 10mm]
+        exit: [18mm, 0mm, 0mm]
+        depth: 10mm
+        counterboreDiameter: 11mm
+        counterboreDepth: 4mm
+        tolerance: 0.001mm
+    }
+}

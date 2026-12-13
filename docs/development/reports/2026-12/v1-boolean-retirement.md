@@ -103,10 +103,10 @@ local to the tests.
 
 All 14 [FrictionLab cases](../../../../Aetheris.Firmament.FrictionLab/Cases/)
 now use V2. The mounting angle checks hole entry and exit on perpendicular
-faces. Its foot hole at X = âˆ’15 mm has the same volume as the misplaced
+faces. Its foot hole at X = −15 mm has the same volume as the misplaced
 trial at X = 7 mm. The shaft uses the metric thread profile at 1.5 mm pitch.
 The metric profile sets groove depth. The V1 placeholder specified 0.8 mm
-independently. The loft joins a 40 Ã— 32 mm rectangle to a Ã˜30 mm circle
+independently. The loft joins a 40 × 32 mm rectangle to a Ø30 mm circle
 over 30 mm.
 
 `StockFixtureTests` checks all 27 STEP round trips. For the 25 stock and

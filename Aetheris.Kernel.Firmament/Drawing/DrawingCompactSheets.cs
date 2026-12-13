@@ -107,7 +107,7 @@ public static partial class FirmamentDrawingCompiler
                     PmiBundles = group.Select(b => b.View.PmiBundle!).Distinct().ToArray(),
                     AssignedPmi = group.SelectMany(b => b.View.AssignedPmi).ToArray()
                 };
-                views.Add(first ? placed : MarkBasicAxes(placed, name, axes, tags));
+                views.Add(first ? placed : MarkBasicAxes(placed, name, axes, tags, out _));
             }
             if (selected.Concat(spanning ? wide : []).Any(b => !views.Any(v => v.Identity == b.View.Identity))) return null;
             string[] lines = first ? ["GENERAL NOTES   /   mm   /   REFERENCE ONLY - NOT FOR MANUFACTURE", .. notes]

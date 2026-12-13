@@ -26,7 +26,18 @@ Analytic single solids use the same direct named declaration family: `Sphere Bod
 
 Use named features and selectors, never raw internal B-rep IDs in native authoring. [`multiple-hole-dimensions-with-chamfer.firmament`](../../../fixtures/Canonical/PMI/multiple-hole-dimensions-with-chamfer.firmament) demonstrates two holes, an outer-boundary chamfer, and PMI surviving the same AP242 build. [`counterbore-shaft-diameter.firmament`](../../../fixtures/Canonical/PMI/counterbore-shaft-diameter.firmament) demonstrates a profile-composed part, pattern holes, a counterbore, a chamfer, and shaft-diameter PMI.
 
-A face-local `Hole<Shaft>` or `Hole<Counterbore>` on a `Box` may cross the edge of its entry face: a through hole drilled near an edge leaves a notch, and it builds as one. Only exact tangency is rejected, because the wall there would have zero thickness along a line; the diagnostic gives the threshold in your own terms (for example, "Put Center X below 19mm to keep a wall on that side, or above it to cut through the +X face"). Countersunk and drill-point holes, whose entries are conical, are not yet supported when they break out, and say so.
+A face-local `Hole<Shaft>` or `Hole<Counterbore>` drilled from `+Z` or `-Z` on an unfinished
+`Box` can open through a side. The counterbore can cross the edge even when the shaft
+stays inside. Its shoulder stays on the selected entry side.
+
+On a 50 mm wide Box, a 12 mm shaft with a 16 mm counterbore touches the right edge at
+two different centre positions. At X = 17 mm the recess is tangent. At X = 19 mm the
+shaft is tangent. Both leave zero thickness, so move the centre in or out. At X = 18 mm
+only the recess opens through the side. At X = 22 mm both cuts open through it.
+
+The shaft must overlap the stock. For a blind notch, use `Termination: Flat` and leave
+material below the floor. Choose `ThroughAll` to cut through the plate. Countersinks and
+drill points need an intact wall. Move those holes inward or use a cylindrical cut.
 
 `HoleDiameter` on `Hole<Counterbore>` and `Hole<Countersink>` targets the shaft `Diameter`; `CounterboreDiameter` remains a distinct feature field and has no separate public PMI record kind in Preview 3. Pattern generation supports geometry as a semantic whole; authored names for generated instances are not a stable public instance-selector family in Preview 3.
 
@@ -223,6 +234,10 @@ without a rim finish. Allow at least 0.01 mm between openings and between
 each opening and the retained outer edge. Clearance uses the larger entry
 diameter for counterbores and countersinks. With a side or bottom rim, the
 planner also checks the exit and the full cutting path against the finished rim.
+Changing the rim face leaves the recess on top. For example, on a 60 mm wide
+Box with a 1 mm +X fillet, the flat top ends at X = 29 mm. An 8 mm counterbore
+needs its centre at X ≤ 24.99 mm to clear that rim. Move the centre inward or
+reduce the counterbore diameter or fillet radius if the opening is too close.
 
 The radius must be positive, smaller than the stock depth measured from the
 selected face, and smaller than half the face width and height. Mixed blind or
@@ -245,10 +260,19 @@ EdgeFinish<Fillet> FrontEdge { face: -Y; target: SharedEdgePlusZ; radius: 1mm }
 ```
 
 Use `SharedEdgePlusX`, `SharedEdgeMinusX`, and the corresponding Y or Z targets
-to name the second face. A Box with top-entry through holes accepts one such
-finish when its full cut stays clear of the shaft and recesses. Preview refuses
-an oversized finish, a finish that reaches a hole, and a second finish on the
-drilled Box.
+to name the second face. A Box with through holes accepts one such finish.
+A shaft, counterbore or countersink can enter from any of the six stock faces.
+The two signs of a face use the same centre coordinates. Use Y and Z for an
+X face, X and Z for a Y face, and X and Y for a Z face.
+
+Leave clearance for the entire recess at the entry and the shaft at the exit.
+If the preview refuses the cut, reduce the radius or chamfer distance, or move
+the hole farther from the edge. This combination requires disjoint through
+holes. Blind holes, intersecting bores and a second finish are unsupported.
+
+The [drilled plate](../../../fixtures/Regression/Fillet/drilled-box-single-edge.firmament) combines a
+bottom countersink, a side counterbore and one fillet. Its two diameter
+requirements attach to the shaft walls.
 
 ## Compose with traced faces
 

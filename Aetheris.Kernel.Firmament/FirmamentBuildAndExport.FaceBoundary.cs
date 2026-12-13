@@ -22,6 +22,7 @@ public static partial class FirmamentBuildAndExport
         // orientation. Canonical +Z keeps its established byte-stable route.
         return face switch
         {
+            "+Z" => (x, y, z, new double[] { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 }),
             "-Z" => (x, y, z, new double[] { 1,0,0,0, 0,-1,0,0, 0,0,-1,0, 0,0,z,1 }),
             "+X" => (y, z, x, new double[] { 0,1,0,0, 0,0,1,0, 1,0,0,0, -x/2,0,z/2,1 }),
             "-X" => (y, z, x, new double[] { 0,-1,0,0, 0,0,1,0, -1,0,0,0, x/2,0,z/2,1 }),
@@ -31,20 +32,28 @@ public static partial class FirmamentBuildAndExport
         };
     }
 
-    private static KernelResult<FirmamentStepExportResult> ExportV2BoxFaceBoundaryFinish(
-        FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2EdgeFinishDecl finish, FirmamentV2BoxRecord box)
+    private static (BrepBody? Body, double RemovedVolume, IReadOnlyList<string> Diagnostics) BuildBoxRimStock(
+        FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box, FirmamentV2EdgeFinishDecl finish)
     {
         if (BoxBoundaryFrame(finish.FaceAxis, box) is not { } frame)
-            return CombinedFailure($"EdgeFinishFaceUnsupported: '{finish.FaceAxis}' is not a principal Box face.", sourceSpan: finish.SourceSpan);
+            return (null, 0, [$"EdgeFinishFaceUnsupported: '{finish.FaceAxis}' is not a principal Box face."]);
         var kind = finish.Kind == "Fillet" ? TopBoundaryEdgeFinishKind.Fillet : TopBoundaryEdgeFinishKind.Chamfer;
         var plan = new CombinedTopBoundaryEdgeFinishThroughHolePlan(
             $"edgefinish:{solid.Name}:{finish.Name}", $"stock:{solid.Name}", [finish.Name],
             frame.Width, frame.Depth, 0, frame.Height, finish.Distance, [], kind);
         var built = CombinedTopBoundaryEdgeFinishThroughHoleBuilder.Build(plan);
-        if (!built.IsSuccess)
-            return CombinedFailure("EdgeFinishFaceBoundaryRejected: Finish size must fit the selected face and its stock depth.",
-                built.Diagnostics.Select(d => d.Message), finish.SourceSpan);
+        if (!built.IsSuccess) return (null, 0, built.Diagnostics.Select(d => d.Message).ToArray());
         var body = FirmasmAssemblyExecutor.TransformBody(built.Value, Transform3D.FromRowMajor(frame.Matrix));
+        return (body, frame.Width * frame.Depth * frame.Height - plan.AnalyticVolume, []);
+    }
+
+    private static KernelResult<FirmamentStepExportResult> ExportV2BoxFaceBoundaryFinish(
+        FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2EdgeFinishDecl finish, FirmamentV2BoxRecord box)
+    {
+        var (body, _, issues) = BuildBoxRimStock(solid, box, finish);
+        if (body is null)
+            return CombinedFailure("EdgeFinishFaceBoundaryRejected: Finish size must fit the selected face and its stock depth.",
+                issues, finish.SourceSpan);
         if (!FirmamentManifoldChecker.IsManifold(body))
             return CombinedFailure("EdgeFinishFaceBoundaryNonManifold", sourceSpan: finish.SourceSpan);
         var preflight = BrepExportPreflight.Validate(body);
@@ -68,20 +77,8 @@ public static partial class FirmamentBuildAndExport
         });
     }
 
-    /// <summary>The oriented rim owns the outer shell. Insert circles on the retained world-Z
-    /// supports using the same planar through-hole planner as a composed extrusion.</summary>
-    private static PrismaticSectionStackEmissionResult BuildOrientedBoxRimWithHoles(
-        CombinedTopBoundaryEdgeFinishThroughHolePlan plan, Transform3D toWorld, string bodyName, string finishName,
-        double stockHeight, IReadOnlyList<AirHoleFeature> holes)
-    {
-        var stock = CombinedTopBoundaryEdgeFinishThroughHoleBuilder.Build(plan with { Holes = [] });
-        if (!stock.IsSuccess) return new(null, null, stock.Diagnostics.Select(d => d.Message).ToArray());
-        var body = FirmasmAssemblyExecutor.TransformBody(stock.Value, toWorld);
-        return AttachBoxTopHoles(body, plan.PlanId, bodyName, stockHeight, holes, BoxRimFinishFaces(finishName), "BoxFaceBoundaryFinish");
-    }
-
-    private static PrismaticSectionStackEmissionResult AttachBoxTopHoles(BrepBody body, string planId, string bodyName,
-        double stockHeight, IReadOnlyList<AirHoleFeature> holes, IEnumerable<SemanticTopologyDescendant> finishFaces,
+    private static PrismaticSectionStackEmissionResult AttachBoxThroughHoles(BrepBody body, string planId, string bodyName,
+        IReadOnlyList<double> size, IReadOnlyList<AirHoleFeature> holes, IEnumerable<SemanticTopologyDescendant> finishFaces,
         string finishRoute, bool allowConvexRoundedCorner = false)
     {
         // The oriented Box emitter produces one cap for each world-Z direction. A fillet
@@ -93,24 +90,28 @@ public static partial class FirmamentBuildAndExport
 
         var caps = BoxConstructionCorrespondence.RetainedCaps(bodyName, bottoms[0], tops[0], body);
         var entry = caps.Single(face => face.Face == tops[0]);
-        var descendants = caps.Select(face => face == entry ? face with { SupportOrigin = [0d, 0d, stockHeight] } : face);
+        var descendants = caps.Select(face => face == entry ? face with { SupportOrigin = [0d, 0d, size[2]] } : face);
         var correspondence = new SemanticTopologyCorrespondence(bodyName,
             [.. descendants, .. finishFaces], [finishRoute, "OrientedBoxStock"]);
-        var mapping = new PrismaticSectionStackFacePlanMapping(tops[0], "PrismaticSide", entry.StableId, entry.StableId,
-            null, null, correspondence.ProvenanceChain);
         var points = body.Topology.Vertices.ToDictionary(vertex => vertex.Id, vertex =>
             body.TryGetVertexPoint(vertex.Id, out var point) ? point : throw new InvalidOperationException("Missing Box rim vertex."));
         var topology = new PrismaticSectionStackTopologyPlan(planId, body.Topology, body.Geometry, body.Bindings, points,
-            [mapping], correspondence, correspondence.ProvenanceChain);
+            [], correspondence, correspondence.ProvenanceChain);
         var emitted = new PrismaticSectionStackEmissionResult(body, new(planId, points.Count, body.Topology.Edges.Count(),
             body.Topology.Faces.Count(), finishRoute, true, correspondence, topology), [], correspondence);
         foreach (var hole in holes)
         {
-            var counterbore = hole.Stack.Components.OfType<AirHoleCounterboreComponent>().SingleOrDefault();
-            var countersink = hole.Stack.Components.OfType<AirHoleCountersinkComponent>().SingleOrDefault();
-            emitted = PlanarFaceThroughHole.Apply(emitted, new(hole.Name, $"hole:{hole.FeatureId}", entry.StableId,
-                hole.Placement.U, hole.Placement.V, hole.Shaft.Diameter, hole.Stack.Kind == AirHoleStackKind.SimpleShaft ? "Shaft" : hole.Stack.Kind.ToString(),
-                countersink?.EntryDiameter ?? counterbore?.Radius * 2d, counterbore?.Depth, countersink?.AngleDegrees),
+            var section = BoxThroughHoleSection(hole);
+            var cut = new PrismaticFaceHoleFeature(hole.Name, $"hole:{hole.FeatureId}", "", section.CenterX, section.CenterY,
+                hole.Shaft.Diameter, hole.Stack.Kind == AirHoleStackKind.SimpleShaft ? "Shaft" : hole.Stack.Kind.ToString(),
+                2d * (section.CounterboreRadius ?? section.CountersinkRadius), section.CounterboreDepth, section.CountersinkAngleDegrees);
+            // The two signs of a Box face share the same positive U,V axes. Resolve the mouth in
+            // stock space before looking up the retained support, whose local frame may have flipped.
+            var outward = hole.Axis.Direction.ToVector();
+            var mouth = Math.Abs(outward.X) > .5d ? new Point3D(outward.X * size[0] / 2, cut.X, cut.Y)
+                : Math.Abs(outward.Y) > .5d ? new Point3D(cut.X, outward.Y * size[1] / 2, cut.Y)
+                : new Point3D(cut.X, cut.Y, outward.Z > 0 ? size[2] : 0);
+            emitted = PlanarFaceThroughHole.Apply(emitted, cut with { WorldMouth = mouth, WorldAxis = -outward },
                 allowConvexRoundedCorner);
             if (emitted.Body is null) return emitted;
         }

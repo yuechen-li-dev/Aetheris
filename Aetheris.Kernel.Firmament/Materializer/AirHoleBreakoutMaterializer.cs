@@ -15,10 +15,10 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 /// </summary>
 internal static class AirHoleBreakoutMaterializer
 {
-    public static AirHoleSimpleShaftMaterializationResult Execute(IReadOnlyList<AirHoleFeature> features, AirHoleSimpleShaftHost host)
+    public static PrismaticSectionStackEmissionResult Execute(IReadOnlyList<AirHoleFeature> features, FirmamentStockFrame host)
     {
         var diagnostics = new List<string> { "hole-breakout: a hole crosses the edge of its entry face; lowering the Box and its holes as a prismatic section stack." };
-        var halfW = host.Width / 2d; var halfD = host.Depth / 2d;
+        var halfW = host.SizeX / 2d; var halfD = host.SizeY / 2d;
         var profiles = new Dictionary<string, ResolvedProfile2D>(StringComparer.Ordinal)
         {
             ["stock"] = Profile("stock", "Stock", Rectangle(halfW, halfD))
@@ -28,6 +28,9 @@ internal static class AirHoleBreakoutMaterializer
             new("Stock", PrismaticProfileIntent.Base, "stock", host.ZMin, host.ZMax, "Stock", "hole-breakout:stock")
         };
 
+        // The arrangement can split a single bore into several arcs. Preserve the semantic
+        // owner on every surviving cylindrical patch, without inferring it from a radius.
+        var owners = new Dictionary<string, (string Id, SemanticTopologyRole Role)>(StringComparer.Ordinal);
         foreach (var feature in features)
         {
             if (feature.Placement is not AirFaceLocalHolePlacement placement)
@@ -37,11 +40,13 @@ internal static class AirHoleBreakoutMaterializer
             if (feature.Termination is AirHoleTermination.DrillPoint)
                 return Fail(diagnostics, $"Hole '{feature.FeatureId}' cuts through a side face, but its drill-point tip is conical and is not supported when the hole breaks out yet. Use a flat-bottomed or through hole there.");
 
+            if (feature.EndCondition is AirHoleEndCondition.Depth blind && blind.Value >= host.SizeZ)
+                return Fail(diagnostics, $"Hole '{feature.FeatureId}' reaches the opposite face. Reduce its blind depth below {host.SizeZ} mm or choose ThroughAll.");
             var top = feature.Axis.Direction.Z > 0d;
             var (cutMin, cutMax) = feature.EndCondition switch
             {
                 AirHoleEndCondition.ThroughAll => (host.ZMin, host.ZMax),
-                AirHoleEndCondition.Depth depth => top ? (Math.Max(host.ZMin, host.ZMax - depth.Value), host.ZMax) : (host.ZMin, Math.Min(host.ZMax, host.ZMin + depth.Value)),
+                AirHoleEndCondition.Depth depth => top ? (host.ZMax - depth.Value, host.ZMax) : (host.ZMin, host.ZMin + depth.Value),
                 _ => (double.NaN, double.NaN)
             };
             if (double.IsNaN(cutMin))
@@ -49,13 +54,17 @@ internal static class AirHoleBreakoutMaterializer
 
             var shaftKey = $"{feature.FeatureId}.shaft";
             profiles[shaftKey] = Profile(shaftKey, "Bore", new LineArcFullCircle2D((placement.U, placement.V), feature.Shaft.Radius));
+            owners[$"profile:{shaftKey}.Outer.Bore"] = (feature.FeatureId, SemanticTopologyRole.HoleWallFace);
             operations.Add(new(feature.FeatureId, PrismaticProfileIntent.Remove, shaftKey, cutMin, cutMax, "Hole", feature.FeatureId, feature.FeatureId, "Hole", feature.Shaft.Diameter));
 
             if (feature.Stack.Components.OfType<AirHoleCounterboreComponent>().SingleOrDefault() is { } counterbore)
             {
-                var (boreMin, boreMax) = top ? (Math.Max(cutMin, cutMax - counterbore.Depth), cutMax) : (cutMin, Math.Min(cutMax, cutMin + counterbore.Depth));
+                if (counterbore.Depth >= cutMax - cutMin)
+                    return Fail(diagnostics, $"Hole '{feature.FeatureId}' needs a shaft below the counterbore. Reduce the recess depth below {cutMax - cutMin} mm.");
+                var (boreMin, boreMax) = top ? (cutMax - counterbore.Depth, cutMax) : (cutMin, cutMin + counterbore.Depth);
                 var counterboreKey = $"{feature.FeatureId}.counterbore";
                 profiles[counterboreKey] = Profile(counterboreKey, "Counterbore", new LineArcFullCircle2D((placement.U, placement.V), counterbore.Radius));
+                owners[$"profile:{counterboreKey}.Outer.Counterbore"] = (feature.FeatureId, SemanticTopologyRole.HoleCounterboreWallFace);
                 operations.Add(new($"{feature.FeatureId}.Counterbore", PrismaticProfileIntent.Remove, counterboreKey, boreMin, boreMax, "Hole", feature.FeatureId, feature.FeatureId, "Hole", counterbore.Radius * 2d));
             }
         }
@@ -73,14 +82,21 @@ internal static class AirHoleBreakoutMaterializer
         diagnostics.AddRange(emitted.Diagnostics);
         if (emitted.Body is null) return Fail(diagnostics, "The section stack for the broken-out hole resolved but did not materialize a body.");
 
-        diagnostics.Add("hole-breakout: materialized through the prismatic section stack.");
-        return new(AirHoleSimpleShaftMaterializationStatus.Succeeded, null, emitted.Body, diagnostics, emitted.Correspondence);
+        if (emitted.Correspondence is not { } map) return Fail(diagnostics, "Missing topology for the side opening.");
+        var descendants = map.Descendants.Select(d =>
+            d.Role == SemanticTopologyRole.ExtrusionSideFace && d.Face is not null && owners.TryGetValue(d.SourceStableId, out var owner)
+                ? d with { Role = owner.Role, SourceStableId = $"hole:{owner.Id}", ParentStableId = owner.Id }
+                : d).ToArray();
+        foreach (var feature in features)
+            if (!descendants.Any(d => d.Role == SemanticTopologyRole.HoleWallFace && d.ParentStableId == feature.FeatureId))
+                return Fail(diagnostics, $"Hole '{feature.FeatureId}' leaves no shaft wall. Move the holes apart or reduce their diameters.");
+        return emitted with { Diagnostics = diagnostics, Correspondence = map with { Descendants = descendants } };
     }
 
-    private static AirHoleSimpleShaftMaterializationResult Fail(List<string> diagnostics, string reason)
+    private static PrismaticSectionStackEmissionResult Fail(List<string> diagnostics, string reason)
     {
         diagnostics.Add("rejected: " + reason);
-        return new(AirHoleSimpleShaftMaterializationStatus.UnsupportedPlacement, null, null, diagnostics);
+        return new(null, null, diagnostics);
     }
 
     private static IReadOnlyList<LineArcProfileCurve2D> Rectangle(double halfW, double halfD) =>

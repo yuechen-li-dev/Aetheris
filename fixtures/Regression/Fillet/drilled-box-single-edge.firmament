@@ -1,0 +1,31 @@
+Model DrilledPlate {
+    units: mm
+    Box Plate { size: [50mm, 40mm, 12mm] }
+    Modify Plate {
+        Hole<Countersink> Mount {
+            on: -Z
+            center: Point2(-10mm, -12mm)
+            diameter: 4mm
+            countersinkDiameter: 8mm
+            countersinkAngle: 90deg
+            end: ThroughAll
+        }
+        Hole<Counterbore> Pin {
+            on: +X
+            center: Point2(7mm, 6mm)
+            diameter: 3mm
+            counterboreDiameter: 6mm
+            counterboreDepth: 2mm
+            end: ThroughAll
+        }
+        EdgeFinish<Fillet> FrontEdge {
+            face: -Y
+            target: SharedEdgePlusZ
+            radius: 1mm
+        }
+    }
+    Pmi {
+        HoleDiameter MountSize { target: Mount value: 4mm }
+        HoleDiameter PinSize { target: Pin value: 3mm }
+    }
+}

@@ -78,12 +78,30 @@ public static partial class FirmamentDrawingCompiler
             DrawingTableKind.BasicLocations, new(285 - width, 43, width, 7 * (rows.Length + 1)), new(page, "B5"))
             { ColumnWidths = FitColumns(widths, width) };
         var slot = new DrawingRect(12, 25, 268 - width, 128);
-        var scaled = AtScale(top, StandardScale(Math.Min((slot.Width - 16) / top.GeometryBounds.Width,
-            (slot.Height - 18) / top.GeometryBounds.Height) * top.Scale));
-        var view = Translate(scaled, slot.Center.X - scaled.GeometryBounds.Center.X, slot.Center.Y - scaled.GeometryBounds.Center.Y)
-            with { Viewport = slot, Location = new(page, "B2") };
         var tags = new List<DrawingAnnotationIr>();
-        view = MarkBasicAxes(view, name, axes, tags);
+        DrawingViewIr Arrange(double margin, out bool clear)
+        {
+            var scaled = AtScale(top, StandardScale(Math.Min((slot.Width - 2 * margin) / top.GeometryBounds.Width,
+                (slot.Height - 2 * margin - 2) / top.GeometryBounds.Height) * top.Scale));
+            var placed = Translate(scaled, slot.Center.X - scaled.GeometryBounds.Center.X, slot.Center.Y - scaled.GeometryBounds.Center.Y)
+                with { Viewport = slot, Location = new(page, "B2") };
+            tags.Clear();
+            return MarkBasicAxes(placed, name, axes, tags, out clear);
+        }
+
+        var view = Arrange(8, out var clear);
+        if (!clear)
+        {
+            // A dense pattern may have no free paper beside its centres. Reserve a balloon ring
+            // and move the entire set together so no leader has to cross a local tag.
+            view = Arrange(22, out _);
+            var anchors = tags.ToDictionary(t => t.SemanticReference, t => t.ProjectedAnchor, StringComparer.Ordinal);
+            var requests = tags.Select(t => new DrawingBalloonLayout.Request(t.SemanticReference,
+                t.EngineeringDisplay, t.Kind, t.Provenance, false, null)).ToArray();
+            var layout = DrawingBalloonLayout.Place(view with { SemanticAnchors = anchors }, requests, [table.Bounds], []);
+            if (layout.Diagnostics.Count == 0 && layout.Annotations.Count == axes.Length)
+                tags = layout.Annotations.ToList();
+        }
         string[] notes = [$"X AND Y ARE BASIC. PRIMARY DATUM {frame.Primary}.",
             $"X POSITIVE RIGHT FROM {frame.X}. Y POSITIVE UP FROM {frame.Y}.",
             "POS ID REFERS TO THE POSITION CONTROL IN THE PMI TABLES.",
@@ -97,7 +115,7 @@ public static partial class FirmamentDrawingCompiler
             LocateNotes(notes, page, scheme, DrawingTitleBlockLayout.NotesArea(297, 210)));
     }
 
-    private static DrawingViewIr MarkBasicAxes(DrawingViewIr view, string name, IReadOnlyList<BasicAxis> axes, List<DrawingAnnotationIr> tags)
+    private static DrawingViewIr MarkBasicAxes(DrawingViewIr view, string name, IReadOnlyList<BasicAxis> axes, List<DrawingAnnotationIr> tags, out bool clear)
     {
         var camera = view.Camera!;
         var primitives = view.Primitives.ToList();
@@ -113,8 +131,9 @@ public static partial class FirmamentDrawingCompiler
             centers.Add((axis, point, r));
         }
         view = view with { Primitives = primitives };
+        clear = true;
         foreach (var (axis, point, r) in centers)
-            AddAxisTag(view, tags, axis.Id, point, r, $"Position {axis.Control}, basic axis {axis.Id}");
+            clear &= AddAxisTag(view, tags, axis.Id, point, r, $"Position {axis.Control}, basic axis {axis.Id}");
         return view;
     }
 }

@@ -1,5 +1,3 @@
-using Aetheris.Kernel.Firmament.Materializer;
-
 namespace Aetheris.Kernel.Firmament;
 
 /// <summary>
@@ -26,7 +24,4 @@ public sealed record FirmamentStockFrame(
     /// <summary>Current Firmament Box law: XY-centered, Bottom at local Z=0, Top at local Z=Height.</summary>
     public static FirmamentStockFrame ForBox(double width, double depth, double height) =>
         new("FirmamentBoxBottomAnchoredV2", 0d, 0d, 0d, width, depth, height);
-
-    internal AirHoleSimpleShaftHost CreateHoleHost() =>
-        new(SizeX, SizeY, ZMin, ZMax, StockFrame: this);
 }

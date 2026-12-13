@@ -998,14 +998,10 @@ public static partial class FirmamentBuildAndExport
             }
 
             var routed = DispatchV2Routes(v2Parse.Document,
-#if !CHECK_BOX_HOLE_REMOVAL
-                ("CombinedHoleEdgeFinish", TryExportV2CombinedHoleEdgeFinishBody),
-#endif
+                ("DrilledBoxFinish", TryExportV2DrilledBoxFinish),
                 ("AirChamfer", TryExportV2AirChamferBody),
                 ("CrossDrilledBox", TryExportV2CrossDrilledBox),
-#if !CHECK_BOX_HOLE_REMOVAL
-                ("SemanticHole", TryExportV2SemanticHoleBody),
-#endif
+                ("BoxHoleBreakout", TryExportV2BoxHoleBreakout),
                 ("ControlledSideHole", TryExportV2ControlledSideHoleBody),
                 ("InlineStepReplacement", TryExportV2InlineStepReplacementBody),
                 ("InlineStep", TryExportV2InlineStepBody));
@@ -1913,149 +1909,104 @@ public static partial class FirmamentBuildAndExport
         return null;
     }
 
-    private static KernelResult<FirmamentStepExportResult>? TryExportV2CombinedHoleEdgeFinishBody(FirmamentV2Document document)
-        => ExportV2BoxThroughHoleStock(document, allowUnfinished: false);
-
-    private static KernelResult<FirmamentStepExportResult>? ExportV2BoxThroughHoleStock(FirmamentV2Document document, bool allowUnfinished)
+    // Build one finished stock, then drill its retained planes. The actual entry/exit trims and
+    // finite tool corridor decide clearance, including the larger opening of a recess.
+    private static KernelResult<FirmamentStepExportResult>? TryExportV2DrilledBoxFinish(FirmamentV2Document document)
     {
-        var modifies = document.ModifyBlocks ?? [];
-        var holesDeclared = modifies.SelectMany(m => m.SemanticHoles).ToArray();
-        var finishes = modifies.SelectMany(m => (m.EdgeFinishes ?? [])).ToArray();
-        if (holesDeclared.Length == 0 || finishes.Length == 0 && !allowUnfinished)
-        {
-            return null;
-        }
-
-        if (modifies.Select(m => m.TargetSolid).Distinct(StringComparer.Ordinal).Count() != 1 || modifies.Any(m => m.Regions.Count != 0))
-        {
-            return CombinedFailure("CombinedFeatureHostUnsupported: Put the holes and any face rim finish on the same Box, without Region operations.", sourceSpan: holesDeclared[0].SourceSpan);
-        }
-
-        var modify = modifies[0];
-        var solid = document.Solids.SingleOrDefault(s => s.Name == modify.TargetSolid);
-        if (solid is not { Primitive: FirmamentV2BoxRecord box } || box.Size.Count != 3)
-        {
-            return CombinedFailure($"CombinedFeatureHostUnsupported: Modify target '{modify.TargetSolid}' must resolve to an admitted Box for combined holes and a boundary finish.", sourceSpan: solid?.SourceSpan ?? holesDeclared[0].SourceSpan);
-        }
-
+        var blocks = document.ModifyBlocks ?? [];
+        var finishes = blocks.SelectMany(m => m.EdgeFinishes ?? []).ToArray();
+        var declared = blocks.SelectMany(m => m.SemanticHoles).ToArray();
+        if (finishes.Length == 0 || declared.Length == 0) return null;
         if (finishes.Length > 1)
-        {
             return CombinedFailure($"CombinedFeatureThirdFamilyUnsupported: This Box with holes admits one EdgeFinish (actual={finishes.Length}).", sourceSpan: finishes[1].SourceSpan);
-        }
 
-        var finish = finishes.SingleOrDefault();
-        var finishSpan = finish?.SourceSpan ?? holesDeclared[0].SourceSpan;
-        var finishName = finish?.Name ?? "UnfinishedStock";
-        var edgePair = finish is null ? null : BoxEdgeFacePair.Parse(finish.FaceAxis, finish.Target);
-        var orientedFrame = finish is { Target: "Boundary" } ? BoxBoundaryFrame(finish.FaceAxis, box) : null;
-        if (finish is not null && (edgePair is null && (finish.Target != "Boundary" || finish.FaceAxis != "+Z" && orientedFrame is null)
-            || finish.Kind is not ("Chamfer" or "Fillet")))
-        {
-            return CombinedFailure($"CombinedFeatureSelectionLost: EdgeFinish '{finishName}' must select a Box face rim or one edge shared by two perpendicular Box faces.", sourceSpan: finishSpan);
-        }
+        var finish = finishes[0];
+        var rim = finish.Target == "Boundary";
+        var pair = BoxEdgeFacePair.Parse(finish.FaceAxis, finish.Target);
+        if ((!rim && pair is null) || finish.Kind is not ("Chamfer" or "Fillet")
+            || finish.SideDistance is not null || finish.Corner is not null || finish.ImportedTarget is not null)
+            return CombinedFailure($"CombinedFeatureSelectionLost: EdgeFinish '{finish.Name}' must select a Box face rim or an edge shared by two perpendicular Box faces.", sourceSpan: finish.SourceSpan);
+        if (blocks.Any(m => m.TargetSolid != blocks[0].TargetSolid || m.Regions.Count != 0 || m.Perforations is { Count: > 0 })
+            || document.Solids.SingleOrDefault(s => s.Name == blocks[0].TargetSolid) is not { Primitive: FirmamentV2BoxRecord { Size.Count: 3 } box } solid)
+            return CombinedFailure("CombinedFeatureHostUnsupported: Put the through holes and finish on the same Box without Region operations or perforations.", sourceSpan: finish.SourceSpan);
+
+        foreach (var hole in declared)
+            if (hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
+                || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement
+                || hole.EntryFace.Axis is not ("+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z")
+                || (rim && hole.EntryFace.Axis != "+Z")
+                || hole.Variant is not (FirmamentV2SemanticHoleVariant.Shaft or FirmamentV2SemanticHoleVariant.Counterbore or FirmamentV2SemanticHoleVariant.Countersink))
+                return CombinedFailure(rim
+                    ? $"CombinedFeaturePlanChainInvalid: Hole '{hole.Name}' needs a +Z entry and End: ThroughAll to share a Box rim finish."
+                    : $"BoxSingleEdgeHoleUnsupported: Hole '{hole.Name}' needs a Box face and End: ThroughAll to share a single edge finish.", sourceSpan: hole.SourceSpan);
 
         var holes = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(document);
-        if (holes.Count != holesDeclared.Length || holes.Count == 0)
+        if (holes.Count != declared.Length)
+            return CombinedFailure("CombinedFeaturePlanChainInvalid: semantic Hole lowering did not preserve the admitted source hole set.", sourceSpan: declared[0].SourceSpan);
+        if (rim)
         {
-            return CombinedFailure("CombinedFeaturePlanChainInvalid: semantic Hole lowering did not preserve the admitted source hole set.", sourceSpan: holesDeclared[0].SourceSpan);
+            // Attribute a tangent or breakout on the original stock to the hole. The cutter
+            // checks the full recess against the finished trims and the other cavities below.
+            var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]);
+            for (var i = 0; i < holes.Count; i++)
+                if (AirHoleFootprint.Classify(holes[i], host).Contact != AirHoleFootprintContact.Inside)
+                    return CombinedFailure($"CombinedFeaturePlanChainInvalid: Move hole '{holes[i].Name}' inside the Box. Leave at least {PlanarFaceThroughHole.MinimumClearance} mm between its opening and the finished rim.", sourceSpan: declared[i].SourceSpan);
         }
 
-        // Hole is intentionally the first construction stage.  Existing materialization
-        // is used as the semantic/host proof; the bounded final plan below then consumes
-        // its same source intent alongside the admitted outer-boundary finish.
-        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).CreateHoleHost();
-        var holeStages = holes.Select(h => AirHoleSimpleShaftMaterializer.Execute(h, host)).ToArray();
-        for (var i = 0; i < holeStages.Length; i++)
-        {
-            var stage = holeStages[i];
-            if (!stage.Succeeded || stage.Plan is null)
-                return CombinedFailure($"CombinedFeaturePlanChainInvalid: Hole '{holes[i].FeatureId}' could not materialize its semantic plan.",
-                    stage.Diagnostics, holesDeclared[i].SourceSpan);
-        }
+        var (stock, edgeVolume, issues) = pair is null
+            ? BuildBoxRimStock(solid, box, finish)
+            : BuildBoxSingleEdgeStock(document, solid, box, finish, pair);
+        if (stock is null)
+            return CombinedFailure(rim
+                ? "EdgeFinishFaceBoundaryRejected: Reduce the finish size to fit the selected face and its stock depth."
+                : "BoxSingleEdgeSizeRejected: Reduce the finish size to fit both faces at the selected corner.", issues, finish.SourceSpan);
 
-        var combinedHoles = new List<CombinedTopBoundaryEdgeFinishThroughHole>(holes.Count);
-        for (var i = 0; i < holes.Count; i++)
-        {
-            var hole = holes[i];
-            if (hole.EndCondition is not AirHoleEndCondition.ThroughAll || hole.Stack.Kind is not (AirHoleStackKind.SimpleShaft or AirHoleStackKind.Counterbore or AirHoleStackKind.Countersink) || hole.Placement is not AirFaceLocalHolePlacement placement || hole.Axis.Direction.Z < 1d - 1e-9)
-            {
-                return CombinedFailure($"CombinedFeaturePlanChainInvalid: Hole '{hole.FeatureId}' cannot share this boundary finish. Use a top/+Z ThroughAll shaft, counterbore or countersink; blind and side-entry combined holes are not admitted.", sourceSpan: holesDeclared[i].SourceSpan);
-            }
-            var counterbore=hole.Stack.Components.OfType<AirHoleCounterboreComponent>().SingleOrDefault();
-            var countersink = hole.Stack.Components.OfType<AirHoleCountersinkComponent>().SingleOrDefault();
-            combinedHoles.Add(new CombinedTopBoundaryEdgeFinishThroughHole(hole.FeatureId, placement.U, placement.V, hole.Shaft.Radius,
-                counterbore?.Radius,counterbore?.Depth,countersink?.EntryDiameter / 2d,countersink?.AngleDegrees));
-        }
+        var route = rim ? "BoxFaceBoundaryFinish" : BoxSingleEdgeRoute;
+        var hostId = $"{(rim ? "box-rim" : "box-edge")}:{solid.Name}.{finish.Name}";
+        var planId = $"{hostId}:holes:{string.Join(",", holes.Select(h => h.FeatureId))}";
+        var emitted = AttachBoxThroughHoles(stock, planId, solid.Name, box.Size, holes,
+            rim ? BoxRimFinishFaces(finish.Name) : [BoxSingleEdgeReplacement(finish)], route,
+            allowConvexRoundedCorner: !rim && finish.Kind == "Fillet");
+        if (emitted.Body is null || emitted.Correspondence is null)
+            return CombinedFailure("CombinedFeatureInteractionUnsupported: Move the hole away from the finished edge and other holes, or reduce the finish or recess size.",
+                emitted.Diagnostics, finish.SourceSpan);
 
-        // Preserve the existing chamfer admission and realization unchanged. Fillet
-        // admission is owned by the same bounded final plan that realizes its cylinders.
-        if (finish is { Kind: "Chamfer", FaceAxis: "+Z", Target: "Boundary" })
+        var size = box.Size;
+        var holeVolume = holes.Sum(h =>
         {
-            var compiledFinish = AirTopFaceBoundaryChamferCompiler.Compile(new(
-                solid.Name, $"{solid.Name}.{finishName}", finish.Name,
-                box.Size[0], box.Size[1], box.Size[2], finish.FaceAxis, finish.Target, finish.Kind, finish.Distance,
-                new AirSourceSpan(finishSpan.Start, finishSpan.Length, document.ModelName)));
-            if (!compiledFinish.Succeeded || compiledFinish.BRepPlan?.RealizationPlan is null)
-                return CombinedFailure("CombinedFeatureSelectionLost: post-Hole outer boundary selection did not admit the exact chamfer planner.", compiledFinish.Diagnostics, finishSpan);
-        }
+            var axis = h.Axis.Direction;
+            var length = Math.Abs(axis.X) > .5d ? size[0] : Math.Abs(axis.Y) > .5d ? size[1] : size[2];
+            return BoxThroughHoleSection(h).RemovedVolume(length);
+        });
+        return ExportDrilledStock(document, solid, box, finish, holes, emitted.Body, emitted.Correspondence,
+            new(rim ? "box-rim-through-holes" : "box-single-edge-through-holes", route, hostId, [route, "PlanarFaceThroughHole"],
+                planId, "PlanarFaceThroughHole", "PrismaticSectionStack",
+                holeVolume, size[0] * size[1] * size[2] - edgeVolume - holeVolume));
+    }
 
-        var parentHolePlan = string.Join(",", holeStages.Select(s => s.Plan!.HoleBRepPlan?.StableId ?? s.Plan!.SemanticFeatureId));
-        var finalPlan = new CombinedTopBoundaryEdgeFinishThroughHolePlan(
-            $"brep-plan:combined-hole-edgefinish:{solid.Name}:{finishName}",
-            $"brep-plan:host:{solid.Name}->[{parentHolePlan}]",
-            finish is null ? ["HostBRepPlan", "HoleChangedBRepPlan"] : ["HostBRepPlan", "HoleChangedBRepPlan", "EdgeFinishChangedBRepPlan"],
-            box.Size[0], box.Size[1], host.ZMin, host.ZMax, finish?.Distance ?? 0, combinedHoles,
-            finish is null ? TopBoundaryEdgeFinishKind.None : finish.Kind == "Fillet" ? TopBoundaryEdgeFinishKind.Fillet : TopBoundaryEdgeFinishKind.Chamfer);
-        var holeRemoved = combinedHoles.Sum(h => h.RemovedVolume(host.ZMax - host.ZMin));
-        BrepBody body;
-        SemanticTopologyCorrespondence correspondence;
-        double finalVolume;
-        if (edgePair is not null && finish is not null)
-        {
-            var (stockBody, removed, buildDiagnostics) = BuildBoxSingleEdgeStock(document, solid, box, finish, edgePair);
-            if (stockBody is null)
-                return CombinedFailure("BoxSingleEdgeSizeRejected: The finish must fit both faces at the selected corner.", buildDiagnostics, finishSpan);
-            var emitted = AttachBoxTopHoles(stockBody, finalPlan.PlanId, solid.Name, host.ZMax, holes,
-                [BoxSingleEdgeReplacement(finish)], BoxSingleEdgeRoute,
-                allowConvexRoundedCorner: finish.Kind == "Fillet" && edgePair.First[1] != 'Z' && edgePair.Second[1] != 'Z');
-            if (emitted.Body is null || emitted.Correspondence is null)
-                return CombinedFailure("CombinedFeatureInteractionUnsupported: The holes need clearance from the finished edge.", emitted.Diagnostics, finishSpan);
-            body = emitted.Body;
-            correspondence = emitted.Correspondence;
-            finalVolume = box.Size[0] * box.Size[1] * box.Size[2] - holeRemoved - removed;
-        }
-        else if (orientedFrame is { } frame)
-        {
-            var orientedPlan = finalPlan with { Width = frame.Width, Depth = frame.Depth, ZMin = 0, ZMax = frame.Height, Holes = [] };
-            var emitted = BuildOrientedBoxRimWithHoles(orientedPlan, Transform3D.FromRowMajor(frame.Matrix), solid.Name, finishName, host.ZMax, holes);
-            if (emitted.Body is null || emitted.Correspondence is null)
-                return CombinedFailure("CombinedFeatureInteractionUnsupported: The holes need clearance from the finished rim.", emitted.Diagnostics, finishSpan);
-            body = emitted.Body;
-            correspondence = emitted.Correspondence;
-            finalVolume = orientedPlan.AnalyticVolume - holeRemoved;
-        }
-        else
-        {
-            var materialized = CombinedTopBoundaryEdgeFinishThroughHoleBuilder.Build(finalPlan);
-            if (!materialized.IsSuccess || materialized.Value is null)
-                return CombinedFailure("CombinedFeatureInteractionUnsupported: the Box hole and rim plan was rejected.", materialized.Diagnostics.Select(d => d.Message), finishSpan);
-            body = materialized.Value;
-            correspondence = BoxThroughHoleCorrespondence(body, solid.Name, holes, combinedHoles, finish);
-            finalVolume = finalPlan.AnalyticVolume;
-        }
+    private static CombinedTopBoundaryEdgeFinishThroughHole BoxThroughHoleSection(AirHoleFeature hole)
+    {
+        var bore = hole.Stack.Components.OfType<AirHoleCounterboreComponent>().SingleOrDefault();
+        var sink = hole.Stack.Components.OfType<AirHoleCountersinkComponent>().SingleOrDefault();
+        return new(hole.FeatureId, hole.Placement.U, hole.Placement.V, hole.Shaft.Radius,
+            bore?.Radius, bore?.Depth, sink?.EntryRadius, sink?.AngleDegrees);
+    }
 
-        if (finish?.Kind == "Fillet" || edgePair is not null)
-        {
-            var preflight = BrepExportPreflight.Validate(body);
-            if (!preflight.IsValid)
-                return CombinedFailure("CombinedFeatureMaterializerDiverged: the finished boundary failed analytic export preflight.", preflight.Diagnostics.Select(d => d.Message), finishSpan);
-        }
+    private sealed record DrilledStockHistory(string Category, string FeatureKind, string HostId, IReadOnlyList<string> Stages, string PlanId,
+        string HoleRoute, string HoleConstruction, double HoleVolume, double FinalVolume);
+
+    private static KernelResult<FirmamentStepExportResult> ExportDrilledStock(FirmamentV2Document document,
+        FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box, FirmamentV2EdgeFinishDecl finish,
+        IReadOnlyList<AirHoleFeature> holes, BrepBody body, SemanticTopologyCorrespondence correspondence,
+        DrilledStockHistory history)
+    {
+        var preflight = BrepExportPreflight.Validate(body);
+        if (!preflight.IsValid)
+            return CombinedFailure("CombinedFeatureMaterializerDiverged: the finished boundary failed analytic export preflight.", preflight.Diagnostics.Select(d => d.Message), finish.SourceSpan);
         if (!FirmamentManifoldChecker.IsManifold(body))
         {
             return CombinedFailure("CombinedFeaturePlanChainInvalid: final combined plan did not produce one enclosed manifold body.");
         }
-        if (finish is null)
-            correspondence = BoxThroughHolePickEdges(correspondence, body, solid, box, holes) ?? correspondence;
         correspondence = AnnotateBoxHoleCorrespondence(correspondence, document, solid, holes);
         var pmiSupport = ValidateV2PmiExportSupport(document);
         if (!pmiSupport.IsSuccess)
@@ -2063,7 +2014,7 @@ public static partial class FirmamentBuildAndExport
             return KernelResult<FirmamentStepExportResult>.Failure(pmiSupport.Diagnostics);
         }
         var semanticPmi = BuildV2SemanticPmi(document, holes, solid.Name, correspondence: correspondence, body: body);
-        var step = Step242Exporter.ExportBody(body, semanticPmi);
+        var step = Step242Exporter.ExportBodyWithFaceEntities(body, semanticPmi, out var faceEntities);
         if (!step.IsSuccess || step.Value is null)
         {
             return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
@@ -2080,62 +2031,39 @@ public static partial class FirmamentBuildAndExport
         }
 
         var descendants = correspondence.Descendants;
-        var featureKind = finish is null ? "BoxThroughHoles" : "CombinedHoleEdgeFinish";
+        var featureKind = history.FeatureKind;
         var report = new FirmamentCombinedFeaturePlanReport(
-            featureKind, "Succeeded", finalPlan.ParentHostPlanId!, finalPlan.AppliedFeatureIds, finalPlan.PlanId, "Disjoint",
+            featureKind, "Succeeded", history.HostId, history.Stages, history.PlanId, "Disjoint",
             descendants.Count(d => d.SourceStableId.StartsWith("hole:", StringComparison.Ordinal)),
             descendants.Count(d => d.Role == SemanticTopologyRole.EdgeFinishReplacementFace),
-            box.Size[0] * box.Size[1] * (host.ZMax - host.ZMin), holeRemoved, finalVolume,
+            box.Size[0] * box.Size[1] * box.Size[2], history.HoleVolume, history.FinalVolume,
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(),
             body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Plane), body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder), true, true);
-        var featureReports = holes.Select(h => new FirmamentHoleFeatureReport(h.Name, "Hole", h.FeatureId, h.Shaft.Diameter, h.Placement.U, h.Placement.V, null, null, null, null, "top", null, nameof(AirHoleSimpleShaftMaterializer), "HoleChangedBRepPlan", h.Stack.Kind.ToString(), featureKind, h.Stack.Kind==AirHoleStackKind.Counterbore?2:1, h.Stack.Kind==AirHoleStackKind.Countersink?1:0, h.Stack.Kind==AirHoleStackKind.Counterbore?1:0, report.StepSha256, true)).ToArray();
+        var featureReports = holes.Select(h => WithResolvedCenter(new FirmamentHoleFeatureReport(
+            h.Name, "Hole", h.FeatureId, h.Shaft.Diameter, h.Placement.U, h.Placement.V, null, null, null, null,
+            ((AirFaceLocalHolePlacement)h.Placement).EntryFaceName, null, history.HoleRoute, history.HoleConstruction,
+            h.Stack.Kind.ToString(), featureKind, h.Stack.Kind == AirHoleStackKind.Counterbore ? 2 : 1,
+            h.Stack.Kind == AirHoleStackKind.Countersink ? 1 : 0, h.Stack.Kind == AirHoleStackKind.Counterbore ? 1 : 0,
+            report.StepSha256, true), document)).ToArray();
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
             step.Value,
             document.ModelName,
             0,
-            finish is null ? "box-through-holes" : "combined-hole-edgefinish",
+            history.Category,
             featureKind,
             DatumInspection: document.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
             DimensionInspection: document.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-semantic-pmi", p.Name)).ToArray() ?? [],
             ConceptIr: document.ConceptIr,
             Features: featureReports,
-            Combined: report) { RuntimeBody = body, RuntimeCorrespondence = correspondence, MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", holes.Select(h => h.Name).ToArray()).Concat(finish is null ? [] : new[] { new FirmamentFeatureReceipt(solid.Name, "EdgeFinish", finish.Name) }).ToArray() });
-    }
-
-    private static SemanticTopologyCorrespondence BoxThroughHoleCorrespondence(BrepBody body, string solid, IReadOnlyList<AirHoleFeature> holes,
-        IReadOnlyList<CombinedTopBoundaryEdgeFinishThroughHole> planHoles, FirmamentV2EdgeFinishDecl? finish)
-    {
-        var finalTop = body.Topology.GetFace(new FaceId(2));
-        var finalBottom = body.Topology.GetFace(new FaceId(1));
-        var descendants = BoxConstructionCorrespondence.RetainedCaps(solid, finalBottom.Id, finalTop.Id, body).ToList();
-        // The builder emits the relief wall and any shoulder before the shaft.
-        var faceId = finish is null ? 7 : 11;
-        for (var i = 0; i < holes.Count; i++)
+            Combined: report)
         {
-            var hole = holes[i];
-            var source = $"hole:{hole.FeatureId}";
-            descendants.Add(new($"combined:{source}:mouth-loop", "Loop", SemanticTopologyRole.HoleEntryLoop, source, Loop: finalTop.LoopIds[i + 1], ParentStableId: hole.FeatureId));
-            descendants.Add(new($"combined:{source}:exit-loop", "Loop", SemanticTopologyRole.HoleExitLoop, source, Loop: finalBottom.LoopIds[i + 1], ParentStableId: hole.FeatureId));
-            if (planHoles[i].IsCounterbore)
-            {
-                AddFace("counterbore-wall", finish is null ? SemanticTopologyRole.HoleCounterboreWallFace : SemanticTopologyRole.HoleWallFace);
-                if (finish is null) AddFace("shoulder", SemanticTopologyRole.HoleCounterboreShoulderFace);
-                else faceId++; // The established top-rim route exposes the cavity walls as one set.
-            }
-            if (planHoles[i].IsCountersink)
-                AddFace("countersink-wall", finish is null ? SemanticTopologyRole.HoleCountersinkWallFace : SemanticTopologyRole.HoleWallFace);
-            AddFace("shaft-wall", SemanticTopologyRole.HoleWallFace);
-
-            void AddFace(string name, SemanticTopologyRole role) =>
-                descendants.Add(new($"combined:{source}:{name}", "Face", role, source, Face: new FaceId(faceId++), ParentStableId: hole.FeatureId));
-        }
-        if (finish is not null) descendants.AddRange(BoxRimFinishFaces(finish.Name));
-        return new(solid, descendants, finish is null ? ["HostBRepPlan", "HoleChangedBRepPlan", "AuthoritativeBRepPlan"]
-            : ["HostBRepPlan", "HoleChangedBRepPlan", "EdgeFinishChangedBRepPlan", "AuthoritativeBRepPlan"]);
+            RuntimeBody = body, RuntimeCorrespondence = correspondence,
+            RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
+            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", holes.Select(h => h.Name).ToArray())
+                .Append(new FirmamentFeatureReceipt(solid.Name, "EdgeFinish", finish.Name)).ToArray()
+        });
     }
 
-    /// <summary>A Box built as a Compose answers for its holes the way the Box route did: each hole's faces belong to
-    /// <c>Box.H</c>, whose source span (and the Box's) the correspondence carries.</summary>
     /// <summary>A hole placed on a Concept point reports that point (and its member and ordinal), as the Box route did.</summary>
     private static FirmamentHoleFeatureReport WithResolvedCenter(FirmamentHoleFeatureReport report, FirmamentV2Document? document)
     {
@@ -2194,16 +2122,23 @@ public static partial class FirmamentBuildAndExport
         {
             SourceSpans = sourceSpans,
             Descendants = correspondence.Descendants.Select(descendant =>
-                ownerBySource.TryGetValue(descendant.SourceStableId, out var hole) && FirmamentV2HoleWallSelector.Format(descendant, hole.Name, hole.FeatureId) is { } selector
-                    ? descendant with { FirmamentSelector = selector } : descendant).ToArray()
+            {
+                if (!ownerBySource.TryGetValue(descendant.SourceStableId, out var hole)) return descendant;
+                // The planar cutter keys faces by "hole:<id>". Authored dimensions use the unprefixed
+                // feature id. Keep both identities so the AP242 exporter can resolve the shaft alone.
+                return descendant with
+                {
+                    ParentStableId = descendant.ParentStableId == descendant.SourceStableId ? hole.FeatureId : descendant.ParentStableId,
+                    FirmamentSelector = FirmamentV2HoleWallSelector.Format(descendant, hole.Name, hole.FeatureId) ?? descendant.FirmamentSelector,
+                };
+            }).ToArray()
         };
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportV2TopBoundaryFillet(
         FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2EdgeFinishDecl finish, FirmamentV2BoxRecord box)
     {
-        var frame = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]);
-        var host = frame.CreateHoleHost();
+        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]);
         var plan = new CombinedTopBoundaryEdgeFinishThroughHolePlan(
             $"brep-plan:top-boundary-fillet:{solid.Name}:{finish.Name}", $"brep-plan:host:{solid.Name}",
             ["HostBRepPlan", "EdgeFinishChangedBRepPlan"], box.Size[0], box.Size[1], host.ZMin, host.ZMax,
@@ -2240,7 +2175,6 @@ public static partial class FirmamentBuildAndExport
         var finishes = (document.ModifyBlocks ?? []).SelectMany(m => (m.EdgeFinishes ?? []).Select(f => (Modify: m, Finish: f))).ToArray();
         if (finishes.Length == 0 || finishes.Any(f => f.Finish.Target == "AllEdges")) return null;
         // A narrow finish-only route never owns a document that also has semantic holes.
-        // CombinedHoleEdgeFinish is the only X1 route permitted to claim that shape.
         if ((document.ModifyBlocks ?? []).Any(m => m.SemanticHoles.Count > 0)) return null;
         if (finishes.Length == 2 && finishes.All(x => string.Equals(x.Finish.Kind, "Chamfer", StringComparison.Ordinal)))
         {
@@ -3382,49 +3316,39 @@ public static partial class FirmamentBuildAndExport
         return stock?.Primitive is FirmamentV2BoxRecord { Size.Count: 3 } box ? (stock, box) : null;
     }
 
-    private static KernelResult<FirmamentStepExportResult>? TryExportV2SemanticHoleBody(FirmamentV2Document document)
+    // A shaft crossing the stock boundary is a notch in the outer loop. Resolve all
+    // its neighbours in the same section stack, including the second level of a counterbore.
+    private static KernelResult<FirmamentStepExportResult>? TryExportV2BoxHoleBreakout(FirmamentV2Document document)
     {
-        if (BoxHoleStock(document) is not { } hostStock) return null;
-        var (targetSolid, box) = hostStock;
-        var semanticHoles = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(document);
-        if (semanticHoles.Count == 0) return null;
+        if (BoxHoleStock(document) is not { } stock
+            || document.ModifyBlocks!.Any(m => m.Regions.Count != 0 || m.Perforations is { Count: > 0 })) return null;
+        var declared = document.ModifyBlocks!.SelectMany(m => m.SemanticHoles).ToArray();
+        if (declared.Length == 0 || declared.Any(h => h.EntryFace.Axis is not ("+Z" or "-Z")
+            || h.Placement is FirmamentV2ConstructionPlaneHolePlacement)) return null;
 
-        if (semanticHoles.Count > 1 && semanticHoles.Any(h => h.Stack.Kind is AirHoleStackKind.Counterbore or AirHoleStackKind.Countersink)
-            && semanticHoles.All(h => h.EndCondition is AirHoleEndCondition.ThroughAll && h.Axis.Direction.Z >= 1d - 1e-9)
-            && document.ModifyBlocks!.All(m => m.Regions.Count == 0))
-            return ExportV2BoxThroughHoleStock(document, allowUnfinished: true);
-
-        var feature = semanticHoles[0];
-        // The stock frame is authored by the Box, never inferred from ConceptIr presence.
-        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).CreateHoleHost();
-        Aetheris.Kernel.Core.Brep.BrepBody? body;
-        SemanticTopologyCorrespondence? runtimeCorrespondence = null;
-        IReadOnlyList<string> diagnostics;
-        if (semanticHoles.Count == 1)
+        var (solid, box) = stock;
+        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]);
+        var holes = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(document);
+        var breakout = -1;
+        for (var i = 0; i < holes.Count; i++)
         {
-            var materialized = AirHoleSimpleShaftMaterializer.Execute(feature, host);
-            body = materialized.Body;
-            runtimeCorrespondence = materialized.Correspondence;
-            diagnostics = materialized.Diagnostics;
-            if (!materialized.Succeeded || body is null)
-            {
-                return SemanticHoleFailure(diagnostics);
-            }
+            var hole = holes[i];
+            var section = BoxThroughHoleSection(hole);
+            var shaft = AirHoleFootprint.Classify(hole, host);
+            if (shaft.Contact is AirHoleFootprintContact.Tangent or AirHoleFootprintContact.Misses)
+                return SemanticHoleFailure(["rejected: " + shaft.Explain(hole)], declared[i].SourceSpan);
+            var mouth = section.EntryRadius == section.Radius ? shaft : AirHoleFootprint.Classify(hole, host, section.EntryRadius);
+            if (mouth.Contact == AirHoleFootprintContact.Tangent)
+                return SemanticHoleFailure(["rejected: " + mouth.Explain(hole, section.EntryRadius)], declared[i].SourceSpan);
+            if (mouth.Contact == AirHoleFootprintContact.Breakout && breakout < 0) breakout = i;
         }
-        else
-        {
-            var materialized = AirHoleCompositeMaterializer.Execute(semanticHoles, host);
-            body = materialized.Body;
-            runtimeCorrespondence = materialized.Correspondence;
-            diagnostics = materialized.Diagnostics;
-            if (!materialized.Succeeded || body is null)
-            {
-                return SemanticHoleFailure(diagnostics);
-            }
-        }
+        if (breakout < 0) return null;
 
-        var route = semanticHoles.Count == 1 ? nameof(AirHoleSimpleShaftMaterializer) : nameof(AirHoleCompositeMaterializer);
-        return ExportBoxHoleBody(document, targetSolid, box, semanticHoles, body, runtimeCorrespondence, route, route, "HoleProfileStack");
+        var cut = AirHoleBreakoutMaterializer.Execute(holes, host);
+        if (cut.Body is null || cut.Correspondence is null)
+            return SemanticHoleFailure(cut.Diagnostics, declared[breakout].SourceSpan);
+        return ExportBoxHoleBody(document, solid, box, holes, cut.Body, cut.Correspondence,
+            "box-hole-breakout", "PrismaticSectionStack/Remove", "PrismaticSectionStack");
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportBoxHoleBody(FirmamentV2Document document,
@@ -3450,9 +3374,7 @@ public static partial class FirmamentBuildAndExport
                 return SemanticHoleFailure([$"firmament-v2-hole-wall-role-unavailable:{selector.HoleName}:{resolution.Failure}"]);
         }
         var semanticPmi = BuildV2SemanticPmi(document, semanticHoles, targetSolid.Name, correspondence: runtimeCorrespondence, body: body);
-        // Semantic-hole/profile-stack and bounded-Boolean routes remain Audit until their
-        // historical coincident/seam topology is remediated producer-by-producer.
-        var step = Step242Exporter.ExportBody(body, semanticPmi);
+        var step = Step242Exporter.ExportBodyWithFaceEntities(body, semanticPmi, out var faceEntities);
         if (!step.IsSuccess)
         {
             return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
@@ -3503,12 +3425,13 @@ public static partial class FirmamentBuildAndExport
                 feature.FeatureId,
                 0,
                 category,
-                semanticHoles.Count == 1 ? feature.Stack.Kind.ToString() : constructionKind == "CrossDrilledBox" ? constructionKind : "CompositeSimpleShaft",
+                semanticHoles.Count == 1 ? feature.Stack.Kind.ToString() : constructionKind,
                 DatumInspection: document.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
                 DimensionInspection: document.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-semantic-pmi", p.Name)).ToArray() ?? [],
                 ConceptIr: document.ConceptIr,
                 Features: featureReports)
             {
+                RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
                 RuntimeBody = runtimeCorrespondence is null ? null : body,
                 RuntimeCorrespondence = runtimeCorrespondence,
                 MaterializedFeatures = FirmamentFeatureAccounting.Receipts(targetSolid.Name, "Hole", semanticHoles.Select(h => h.Name).ToArray())
@@ -4031,7 +3954,7 @@ public static partial class FirmamentBuildAndExport
     /// and then state the one thing that stopped them. Reporting every line as an error buried that cause under the
     /// narration, so only lines that state a cause are errors; the narration is kept, as information, for provenance.
     /// </summary>
-    private static KernelResult<FirmamentStepExportResult> SemanticHoleFailure(IEnumerable<string> diagnostics)
+    private static KernelResult<FirmamentStepExportResult> SemanticHoleFailure(IEnumerable<string> diagnostics, FirmamentV2SourceSpan? sourceSpan = null)
     {
         var lines = diagnostics.ToArray();
         var anyCause = lines.Any(IsSemanticHoleFailureCause);
@@ -4039,7 +3962,8 @@ public static partial class FirmamentBuildAndExport
             Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,
             !anyCause || IsSemanticHoleFailureCause(d) ? Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error : Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Info,
             d,
-            "FirmamentV2.SemanticHoleBuild")).ToArray());
+            "FirmamentV2.SemanticHoleBuild")
+            { SourceSpan = sourceSpan is null ? null : new(sourceSpan.Start, sourceSpan.Length) }).ToArray());
     }
 
     private static bool IsSemanticHoleFailureCause(string line) =>

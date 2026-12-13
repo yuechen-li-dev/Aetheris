@@ -23,19 +23,6 @@ public sealed record SemanticHoleInspectionResult(bool Succeeded, string? HoleId
     public string? SourceStableId => HoleId is null ? null : "hole:" + HoleId;
 }
 
-/// <summary>The Box a semantic hole is inspected against: XY-centred, Z from <see cref="ZMin"/> to <see cref="ZMax"/>.</summary>
-internal sealed record AirHoleSimpleShaftHost(
-    double Width,
-    double Depth,
-    double ZMin,
-    double ZMax,
-    string TopFaceName = "top",
-    string BottomFaceName = "bottom",
-    FirmamentStockFrame? StockFrame = null)
-{
-    public double Thickness => ZMax - ZMin;
-}
-
 /// <summary>
 /// Inspects one hole in one Box: the source placement, the host interval the drill crosses and the end-condition
 /// contract, with the body and its correspondence built by the production route the document compiles through.
@@ -50,7 +37,7 @@ public static class SemanticHoleInspection
         var binding = document.Solids.FirstOrDefault();
         if (holes.Count != 1 || binding?.Primitive is not FirmamentV2BoxRecord box || box.Size.Count != 3)
             return new(false, null, null, null, ["MissingCorrespondenceEvidence: bounded inspection requires one shaft hole in one Box host."]);
-        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).CreateHoleHost();
+        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]);
         var feature = holes[0];
         var placement = feature.ConstructionPlanePlacement;
         var drill = feature.Termination as AirHoleTermination.DrillPoint;
@@ -80,7 +67,7 @@ public static class SemanticHoleInspection
             Evidence(feature, placement, host, hostDepth, traversal, contract, declaredDepth, shaftDepth, tipLength, totalDepth, drill));
     }
 
-    private static SemanticHoleSourceInspectionEvidence Evidence(AirHoleFeature feature, AirConstructionPlaneHolePlacement? placement, AirHoleSimpleShaftHost host,
+    private static SemanticHoleSourceInspectionEvidence Evidence(AirHoleFeature feature, AirConstructionPlaneHolePlacement? placement, FirmamentStockFrame host,
         double? hostDepth, HoleHostTraversalEvidence? traversal, HoleEndConditionContractEvidence? contract,
         double? declaredDepth, double? shaftDepth, double? tipLength, double? totalDepth, AirHoleTermination.DrillPoint? drill)
     {
@@ -88,19 +75,19 @@ public static class SemanticHoleInspection
         return placement is null
             ? new(feature.FeatureId, "FaceLocal", null, null, null, null, null, null,
                 [feature.Placement.U, feature.Placement.V], null, feature.Shaft.Diameter, feature.Shaft.Radius, feature.EndCondition.Kind.ToString(), null, null, null,
-                declaredDepth, shaftDepth, tipLength, totalDepth, drill?.PointAngleDegrees, StockFrame: host.StockFrame)
+                declaredDepth, shaftDepth, tipLength, totalDepth, drill?.PointAngleDegrees, StockFrame: host)
             : new(feature.FeatureId, "ConstructionPlane", placement.ConstructionPlaneId, placement.SourceConceptPlaneId,
                 [placement.FrameOrigin.X, placement.FrameOrigin.Y, placement.FrameOrigin.Z], Vector(placement.AxisX.ToVector()), Vector(placement.AxisY.ToVector()), Vector(placement.AxisZ.ToVector()),
                 [placement.LocalCenterX, placement.LocalCenterY], [placement.WorldMouthCenter.X, placement.WorldMouthCenter.Y, placement.WorldMouthCenter.Z],
                 feature.Shaft.Diameter, feature.Shaft.Radius, feature.EndCondition.Kind.ToString(), hostDepth is { } depth ? [0d, depth] : null,
-                null, placement.SourceSpan, declaredDepth, shaftDepth, tipLength, totalDepth, drill?.PointAngleDegrees, traversal, contract, host.StockFrame);
+                null, placement.SourceSpan, declaredDepth, shaftDepth, tipLength, totalDepth, drill?.PointAngleDegrees, traversal, contract, host);
     }
 
     /// <summary>
     /// The drill from a Construction Plane crosses the Box along the plane's local Z: the mouth must sit on the Box,
     /// the plane frame must be a signed permutation of the Box axes, and a DrillPoint must stop inside the material.
     /// </summary>
-    private static bool AdmitConstructionPlaneHole(AirHoleFeature feature, AirHoleSimpleShaftHost host, AirConstructionPlaneHolePlacement placement,
+    private static bool AdmitConstructionPlaneHole(AirHoleFeature feature, FirmamentStockFrame host, AirConstructionPlaneHolePlacement placement,
         List<string> diagnostics, out HoleHostTraversalEvidence? traversal, out HoleEndConditionContractEvidence? contract, out double? hostDepth)
     {
         traversal = null; contract = null; hostDepth = null;
@@ -128,8 +115,8 @@ public static class SemanticHoleInspection
             return false;
         }
 
-        var local = new[] { -host.Width / 2d, host.Width / 2d }
-            .SelectMany(x => new[] { -host.Depth / 2d, host.Depth / 2d }.SelectMany(y => new[] { host.ZMin, host.ZMax }.Select(z => new Point3D(x, y, z))))
+        var local = new[] { host.XMin, host.XMax }
+            .SelectMany(x => new[] { host.YMin, host.YMax }.SelectMany(y => new[] { host.ZMin, host.ZMax }.Select(z => new Point3D(x, y, z))))
             .Select(point =>
             {
                 var delta = point - placement.FrameOrigin;

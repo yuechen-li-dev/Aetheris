@@ -1,4 +1,4 @@
-using Aetheris.Kernel.Core.Air;
+using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
@@ -12,31 +12,25 @@ public sealed class LocalFrameHoleBRepPlanTests
     [Fact]
     public void PositiveXConstructionPlane_BlindDrillPoint_IsExactPlanOwnedAndSelectable()
     {
-        var placement = new AirConstructionPlaneHolePlacement(
-            "construction:PositiveXWorkplane", "concept:SideLayout.PositiveXDatum",
-            new Point3D(-50, 0, 0), Direction3D.Create(new Vector3D(0, 1, 0)), Direction3D.Create(new Vector3D(0, 0, 1)), Direction3D.Create(new Vector3D(1, 0, 0)),
-            10, 6, "fixture", "test");
-        var feature = AirHoleFeature.CreateConstructionPlaneSimpleShaft("PositiveXBlind", "base.PositiveXBlind", "base", placement,
-            new AirHoleShaft(8), new AirHoleEndCondition.ShaftDepth(30), termination: new AirHoleTermination.DrillPoint());
-
-        var result = AirHoleSimpleShaftMaterializer.Execute(feature, new AirHoleSimpleShaftHost(100, 60, -20, 20));
-
+        var result = Inspect(Blind);
         Assert.True(result.Succeeded, string.Join(" | ", result.Diagnostics));
-        var plan = Assert.IsType<LocalFrameHoleBRepPlan>(result.Plan!.HoleBRepPlan);
-        Assert.Equal(HoleHostTraversalClassification.OneContiguousInterval, plan.TraversalEvidence!.Classification);
-        Assert.True(plan.ContractEvidence!.ContractSatisfied);
-        Assert.True(plan.ContractEvidence.IsBlind);
-        Assert.False(plan.ContractEvidence.HasExit);
-        Assert.True(plan.ContractEvidence.RemainingWall > 0d);
-        Assert.DoesNotContain(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleExitLoop);
-        Assert.Contains(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleShaftToDrillPointLoop);
-        Assert.Contains(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleDrillPointFace);
-        Assert.Contains(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleTipVertex);
-        Assert.Contains(plan.Topology.Surfaces, s => s.Geometry.Cylinder is { } c && Math.Abs(c.Axis.ToVector().X - 1d) < 1e-12 && Math.Abs(c.Radius - 4d) < 1e-12);
-        Assert.Contains(plan.Topology.Surfaces, s => s.Geometry.Cone is { } c && Math.Abs(c.Axis.ToVector().X + 1d) < 1e-12 && Math.Abs(c.SemiAngleRadians - 59d * Math.PI / 180d) < 1e-12);
+        var evidence = result.Evidence!;
+        Assert.Equal(HoleHostTraversalClassification.OneContiguousInterval, evidence.HostTraversal!.Classification);
+        Assert.True(evidence.Contract!.ContractSatisfied);
+        Assert.True(evidence.Contract.IsBlind);
+        Assert.False(evidence.Contract.HasExit);
+        Assert.True(evidence.Contract.RemainingWall > 0d);
+        var plan = result.Correspondence!;
+        Assert.DoesNotContain(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleExitLoop);
+        Assert.Contains(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleShaftToDrillPointLoop);
+        Assert.Contains(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleDrillPointFace);
+        Assert.Contains(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleTipVertex);
+        Assert.Contains(result.Body!.Geometry.Surfaces, s => s.Value.Cylinder is { } c && Math.Abs(c.Axis.ToVector().X - 1d) < 1e-12 && Math.Abs(c.Radius - 4d) < 1e-12);
+        Assert.Contains(result.Body!.Geometry.Surfaces, s => s.Value.Cone is { } c && Math.Abs(c.Axis.ToVector().X + 1d) < 1e-12 && Math.Abs(c.SemiAngleRadians - 59d * Math.PI / 180d) < 1e-12);
 
-        var transition = new SemanticSelectionRequest("selection:transition", "transition", "base", ["base.PositiveXBlind"], SemanticTopologyRole.HoleShaftToDrillPointLoop, SemanticSelectionRequirement.ClosedLoop, "fixture");
-        Assert.True(SemanticTopologySelectionResolver.Resolve(result.Body!, plan.Correspondence, transition).Succeeded);
+        var transition = new SemanticSelectionRequest("selection:transition", "transition", "Base", [result.SourceStableId!],
+            SemanticTopologyRole.HoleShaftToDrillPointLoop, SemanticSelectionRequirement.ClosedLoop, "fixture");
+        Assert.True(SemanticTopologySelectionResolver.Resolve(result.Body!, plan, transition).Succeeded);
         var mass = BrepMassProperties.Evaluate(result.Body!);
         Assert.True(mass.IsEnclosed);
         Assert.True(mass.IsOrientationConsistent);
@@ -50,23 +44,17 @@ public sealed class LocalFrameHoleBRepPlanTests
     [Fact]
     public void PositiveXConstructionPlane_ThroughAll_IsExactAndPlanOwned()
     {
-        var placement = new AirConstructionPlaneHolePlacement(
-            "construction:PositiveXWorkplane", "concept:SideLayout.PositiveXDatum",
-            new Point3D(-50, 0, 0), Direction3D.Create(new Vector3D(0, 1, 0)), Direction3D.Create(new Vector3D(0, 0, 1)), Direction3D.Create(new Vector3D(1, 0, 0)),
-            0, 0, "fixture", "test");
-        var feature = AirHoleFeature.CreateConstructionPlaneSimpleShaft("PositiveXThrough", "base.PositiveXThrough", "base", placement,
-            new AirHoleShaft(8), new AirHoleEndCondition.ThroughAll());
-
-        var result = AirHoleSimpleShaftMaterializer.Execute(feature, new AirHoleSimpleShaftHost(100, 60, -6, 6));
-
+        var result = Inspect(Through);
         Assert.True(result.Succeeded, string.Join(" | ", result.Diagnostics));
-        var plan = Assert.IsType<LocalFrameHoleBRepPlan>(result.Plan!.HoleBRepPlan);
-        Assert.Equal((0d, 100d), plan.HostMaterialInterval);
-        Assert.Equal("construction:PositiveXWorkplane", plan.Placement.ConstructionPlaneId);
-        Assert.Contains(plan.Topology.Surfaces, s => s.Geometry.Cylinder is { } c && Math.Abs(c.Axis.ToVector().X - 1d) < 1e-12 && Math.Abs(c.Radius - 4d) < 1e-12);
-        Assert.Contains(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleEntryLoop);
-        Assert.Contains(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleExitLoop);
-        Assert.Contains(plan.Correspondence.Descendants, d => d.Role == SemanticTopologyRole.HoleWallFace);
+        Assert.Equal([0d, 100d], result.Evidence!.HostInterval);
+        Assert.Equal("construction:PositiveXWorkplane", result.Evidence.ConstructionPlaneId);
+        Assert.Equal([1d, 0, 0], result.Evidence.AxisZ);
+        Assert.Equal([-50d, 10, 6], result.Evidence.WorldMouthCenter);
+        var plan = result.Correspondence!;
+        Assert.Contains(result.Body!.Geometry.Surfaces, s => s.Value.Cylinder is { } c && Math.Abs(Math.Abs(c.Axis.ToVector().X) - 1d) < 1e-12 && Math.Abs(c.Radius - 4d) < 1e-12);
+        Assert.Contains(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleEntryLoop);
+        Assert.Contains(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleExitLoop);
+        Assert.Contains(plan.Descendants, d => d.Role == SemanticTopologyRole.HoleWallFace);
 
         var mass = BrepMassProperties.Evaluate(result.Body!);
         Assert.True(mass.IsEnclosed);
@@ -79,21 +67,18 @@ public sealed class LocalFrameHoleBRepPlanTests
         Assert.True(step.IsSuccess);
         var reimport = Step242Importer.ImportBody(step.Value!);
         Assert.True(reimport.IsSuccess);
-        Assert.Contains(reimport.Value!.Geometry.Surfaces, s => s.Value.Cylinder is { } c && Math.Abs(c.Axis.ToVector().X - 1d) < 1e-12);
+        // The cylinder parameter axis may point out of the stock. Entry and exit
+        // are fixed by the authored workplane and the actual trims.
+        var rims = reimport.Value.Geometry.Curves.Select(c => c.Value.Circle3).Where(c => c.HasValue).Select(c => c!.Value.Center);
+        Assert.Equal([-50d, 50d], rims.Select(p => p.X).Distinct().Order().ToArray());
+        Assert.All(rims, p => { Assert.Equal(10d, p.Y); Assert.Equal(6d, p.Z); });
+        Assert.Contains(reimport.Value!.Geometry.Surfaces, s => s.Value.Cylinder is { } c && Math.Abs(Math.Abs(c.Axis.ToVector().X) - 1d) < 1e-12);
     }
 
     [Fact]
     public void PositiveXConstructionPlane_BlindDrillPoint_BreakthroughIsRejectedWithoutReinterpretation()
     {
-        var placement = new AirConstructionPlaneHolePlacement(
-            "construction:PositiveXWorkplane", "concept:SideLayout.PositiveXDatum",
-            new Point3D(-50, 0, 0), Direction3D.Create(new Vector3D(0, 1, 0)), Direction3D.Create(new Vector3D(0, 0, 1)), Direction3D.Create(new Vector3D(1, 0, 0)),
-            0, 0, "fixture", "test");
-        var feature = AirHoleFeature.CreateConstructionPlaneSimpleShaft("Breakthrough", "base.Breakthrough", "base", placement,
-            new AirHoleShaft(8), new AirHoleEndCondition.TotalDepth(100), termination: new AirHoleTermination.DrillPoint());
-
-        var result = AirHoleSimpleShaftMaterializer.Execute(feature, new AirHoleSimpleShaftHost(100, 60, -6, 6));
-
+        var result = Inspect(Blind.Replace("ShaftDepth(30mm)", "TotalDepth(100mm)"));
         Assert.False(result.Succeeded);
         Assert.Contains(result.Diagnostics, d => d.StartsWith("BlindHoleBreakthrough:", StringComparison.Ordinal));
         Assert.Null(result.Body);
@@ -103,16 +88,18 @@ public sealed class LocalFrameHoleBRepPlanTests
     [Fact]
     public void ConstructionPlane_MouthAwayFromBoxBoundary_IsRejectedExplicitly()
     {
-        var placement = new AirConstructionPlaneHolePlacement(
-            "construction:Bad", "concept:Bad", new Point3D(0, 0, 0),
-            Direction3D.Create(new Vector3D(0, 1, 0)), Direction3D.Create(new Vector3D(0, 0, 1)), Direction3D.Create(new Vector3D(1, 0, 0)),
-            0, 0, "fixture", "test");
-        var feature = AirHoleFeature.CreateConstructionPlaneSimpleShaft("Bad", "base.Bad", "base", placement,
-            new AirHoleShaft(8), new AirHoleEndCondition.ThroughAll());
-
-        var result = AirHoleSimpleShaftMaterializer.Execute(feature, new AirHoleSimpleShaftHost(100, 60, -6, 6));
-
+        var result = Inspect(Through.Replace("-50mm", "0mm"));
         Assert.False(result.Succeeded);
         Assert.Contains(result.Diagnostics, d => d.StartsWith("HoleDirectionDoesNotEnterHost", StringComparison.Ordinal));
+    }
+
+    private static string Blind => FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Hole/valid/construction-plane-blind-drillpoint-shaft-depth.firmament");
+    private static string Through => FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Hole/valid/construction-plane-through-hole.firmament");
+
+    private static SemanticHoleInspectionResult Inspect(string source)
+    {
+        var parsed = FirmamentV2Parser.Parse(source);
+        Assert.True(parsed.IsSuccess, string.Join(" | ", parsed.Diagnostics));
+        return SemanticHoleInspection.Inspect(parsed.Document!, source);
     }
 }

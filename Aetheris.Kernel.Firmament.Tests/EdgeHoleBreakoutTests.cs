@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Step242;
@@ -89,6 +90,78 @@ public sealed class EdgeHoleBreakoutTests
         Assert.Equal(-Math.Sqrt(0.5d), hit.Point.X, 12);
         Assert.Equal(0.5d, hit.SecondParameter, 12);
     }
+
+    [Theory]
+    [InlineData("+Z", 18, 9)]
+    [InlineData("-Z", 18, 3)]
+    [InlineData("+Z", 22, 9)]
+    [InlineData("-Z", -22, 3)]
+    public void CounterboreBreakoutChecksBothDiscsAndKeepsTheShoulderOnTheEntrySide(string entry, int x, int shoulder)
+    {
+        var source = CounterboreSource(x).Replace("On: +Z", $"On: {entry}");
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics));
+        Assert.Equal("PrismaticSectionStack/Remove", Assert.Single(built.Value.Features!).MaterializationRoute);
+        var body = Step242Importer.ImportBody(built.Value.StepText).Value;
+        var mass = BrepMassProperties.Evaluate(body);
+        Assert.True(mass.IsEnclosed);
+        Assert.True(mass.IsOrientationConsistent);
+        var wall = HalfLength - Math.Abs(x);
+        double ClippedArea(double r) => Math.PI * r * r - (wall >= r ? 0 :
+            r * r * Math.Acos(wall / r) - wall * Math.Sqrt(r * r - wall * wall));
+        var expected = 50 * 30 * 12 - 9 * ClippedArea(6) - 3 * ClippedArea(8);
+        Assert.InRange(Math.Abs(mass.AbsoluteVolume - expected) / expected, 0, 1e-4);
+        Assert.Contains(body.Topology.Vertices, v => body.TryGetVertexPoint(v.Id, out var p) && Math.Abs(p.Z - shoulder) < 1e-8);
+    }
+
+    [Fact]
+    public void OpenShaftDiameterNamesEveryClippedPatchAndNoOtherWall()
+    {
+        var source = CounterboreSource(22).Replace("Point2(22mm, 0mm)", "Point2(22mm, 12mm)")
+            .Replace("Hole<Counterbore>", """
+                Hole<Shaft> Pilot { on: +Z; center: Point2(-10mm, 0mm); diameter: 4mm; end: ThroughAll }
+                Hole<Counterbore>
+                """);
+        source = source.Insert(source.LastIndexOf('}'), " Pmi { HoleDiameter Size { target: Bolt value: 12mm } }\n");
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics));
+        var body = Step242Importer.ImportBody(built.Value.StepText).Value;
+        var size = Assert.Single(Step242SemanticPmiInspector.Inspect(built.Value.StepText).Items, p => p.Kind == "Diameter");
+        Assert.Equal(12, size.Value);
+        var shaft = body.Bindings.FaceBindings.Where(binding => body.GetFaceSurface(binding.FaceId).Cylinder?.Radius == 6)
+            .Select(binding => binding.SourceStepEntityId!.Value).Order().ToArray();
+        Assert.True(shaft.Length > 1);
+        Assert.Equal(shaft, size.GeometricFaceEntityIds.Order().ToArray());
+        Assert.Contains(body.Geometry.Surfaces, s => s.Value.Cylinder?.Radius == 2);
+        Assert.Contains(body.Geometry.Surfaces, s => s.Value.Cylinder?.Radius == 8);
+    }
+
+    [Theory]
+    [InlineData(17, "Put Center X below 17mm")]
+    [InlineData(-17, "Put Center X above -17mm")]
+    [InlineData(19, "Put Center X below 19mm")]
+    [InlineData(32, "does not overlap")]
+    public void BothShaftAndRecessMustAvoidZeroThickness(int x, string action)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(CounterboreSource(x));
+        Assert.False(result.IsSuccess);
+        var error = Assert.Single(result.Diagnostics, d => d.Severity == KernelDiagnosticSeverity.Error);
+        Assert.Contains(action, error.Message);
+        Assert.NotNull(error.SourceSpan);
+    }
+
+    [Fact]
+    public void BlindBreakoutCannotBeClampedIntoAThroughCut()
+    {
+        var source = SemanticHoleSource(22).Replace("ThroughAll", "Blind(12mm); Termination: Flat");
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("below 12 mm or choose ThroughAll") && d.SourceSpan is not null);
+    }
+
+    private static string CounterboreSource(double x) => SemanticHoleSource(x)
+        .Replace("Hole<Shaft>", "Hole<Counterbore>")
+        .Replace("Diameter: 12mm", "Diameter: 12mm; CounterboreDiameter: 16mm; CounterboreDepth: 3mm");
 
     private static void AssertBuildsWithAnalyticVolume(string source, double x, double relativeTolerance)
     {

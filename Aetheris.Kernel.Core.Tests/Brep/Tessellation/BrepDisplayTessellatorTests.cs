@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Tessellation;
@@ -165,15 +164,11 @@ public sealed class BrepDisplayTessellatorTests
     }
 
     [Fact]
-    public void Tessellate_BoundedBooleanBoxOutput_Succeeds()
+    public void Tessellate_TranslatedBox_Succeeds()
     {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(0d, 4d, 0d, 4d, 0d, 4d)).Value;
-        var right = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(2d, 6d, 1d, 3d, -1d, 2d)).Value;
-        var booleanResult = BrepBoolean.Intersect(left, right);
+        var box = TestStock.Box(new(2, 4, 1, 3, 0, 2));
+        var tessellation = BrepDisplayTessellator.Tessellate(box);
 
-        var tessellation = BrepDisplayTessellator.Tessellate(booleanResult.Value);
-
-        Assert.True(booleanResult.IsSuccess);
         Assert.True(tessellation.IsSuccess);
         Assert.NotEmpty(tessellation.Value.FacePatches);
     }

@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Tessellation;
@@ -176,11 +175,8 @@ public sealed class SurfaceMeshIrTests
     [Fact]
     public void ThroughHolePlate_UsesMultiLoopPlanarBands_AndLowersToWatertightMesh()
     {
-        var plate = BrepPrimitives.CreateBox(40d, 30d, 4d).Value;
-        var cutter = BrepPrimitives.CreateCylinder(3d, 10d).Value;
-        var body = BrepBoolean.Subtract(plate, cutter);
-        Assert.True(body.IsSuccess, string.Join(Environment.NewLine, body.Diagnostics.Select(d => d.Message)));
-        Assert.True(SurfaceMeshIrTessellator.TryBuild(body.Value, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var document));
+        var body = TestStock.DrilledPlate(40, 30, 4, 3);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var document));
         var caps = document.Patches.Where(patch => patch.Support.Kind == SurfaceMeshSupportKind.Plane && patch.TrimLoops.Count == 2).ToArray();
         Assert.Equal(2, caps.Length);
         // The two caps are mirror images, so their decompositions must agree structurally. A pinned
@@ -223,14 +219,14 @@ public sealed class SurfaceMeshIrTests
             40d * 30d * 4d - 36d * double.Pi + 2);
         Assert.True(topology.IsOutwardOriented);
         Assert.NotEmpty(mesh.HardEdges);
-        var legacy = BrepDisplayTessellator.TessellateLegacyForComparison(body.Value);
+        var legacy = BrepDisplayTessellator.TessellateLegacyForComparison(body);
         Assert.True(legacy.IsSuccess);
         // The legacy route now emits a single axial row per straight-generator wall, so it is no longer larger than the
         // watertight IR mesh; the IR only has to stay within an order of magnitude of it.
         Assert.True(topology.TriangleCount <= 10 * legacy.Value.FacePatches.Sum(patch => patch.TriangleIndices.Count / 3));
         // Focused evidence assertion keeps the comparison on the real legacy route.
 
-        var displayed = BrepDisplayTessellator.TessellateSurfaceMeshIr(body.Value);
+        var displayed = BrepDisplayTessellator.TessellateSurfaceMeshIr(body);
         Assert.True(displayed.IsSuccess);
         var capFaceIds = caps.Select(cap => cap.FaceId).ToHashSet();
         foreach (var cap in displayed.Value.FacePatches.Where(patch => capFaceIds.Contains(patch.FaceId)))
@@ -336,7 +332,7 @@ public sealed class SurfaceMeshIrTests
     [Fact]
     public void BinaryStlExporter_WritesExactTriangleRecordCount()
     {
-        var body = BrepBoolean.Subtract(BrepPrimitives.CreateBox(20d, 20d, 2d).Value, BrepPrimitives.CreateCylinder(2d, 6d).Value).Value;
+        var body = TestStock.DrilledPlate(20, 20, 2, 2);
         Assert.True(SurfaceMeshIrTessellator.TryBuild(body, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var document));
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out var mesh, out var topology), topology.ToString());
         var path = Path.Combine(Path.GetTempPath(), $"aetheris-{Guid.NewGuid():N}.stl");

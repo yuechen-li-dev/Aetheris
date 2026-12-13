@@ -293,7 +293,7 @@ public static partial class BrepThroughHoleRevision
             var radial = Radial(d, region.Axis);
             points[id] = p + Radial(center - region.Cylinder.Origin, region.Axis) + radial * (radius / radial.Length - 1);
         }
-        return new(source.Topology.Clone(), geometry, bindings, points, null, source.ShellRepresentation);
+        return new(source.Topology.Clone(), geometry, bindings, points, source.ShellRepresentation);
     }
 
     static BrepBody Suppress(BrepBody source, Region region)
@@ -340,7 +340,7 @@ public static partial class BrepThroughHoleRevision
         var geometry = new BrepGeometryStore();
         foreach (var id in bindings.EdgeBindings.Select(b => b.CurveGeometryId).Distinct()) geometry.AddCurve(id, geometrySource.Geometry.GetCurve(id));
         foreach (var id in bindings.FaceBindings.Select(b => b.SurfaceGeometryId).Distinct()) geometry.AddSurface(id, geometrySource.Geometry.GetSurface(id));
-        return new(topology, geometry, bindings, points, null, geometrySource.ShellRepresentation);
+        return new(topology, geometry, bindings, points, geometrySource.ShellRepresentation);
     }
 
     static Box FaceBounds(BrepBody body, Face face)

@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Text.Json;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
@@ -23,14 +22,7 @@ public sealed class BrepThroughHoleRevisionTests
     [Fact]
     public void DestinationContainment_ExcludesEntireInteriorOfAnExistingOpening()
     {
-        var cut = BrepBoolean.Subtract(BrepPrimitives.CreateBox(40, 40, 10).Value,
-            StandardLibrary.StandardLibraryPrimitives.CreateSlotCut(16, 8, 24, 4).Value);
-        Assert.True(cut.IsSuccess, string.Join(" | ", cut.Diagnostics.Select(d => d.Message)));
-        var exported = Step242Exporter.ExportBody(cut.Value);
-        Assert.True(exported.IsSuccess);
-        var imported = Step242Importer.ImportBody(exported.Value);
-        Assert.True(imported.IsSuccess);
-        var body = imported.Value;
+        var body = TestStock.Import("slotted-plate");
         var top = Assert.Single(body.Topology.Faces, f => body.GetFaceSurface(f.Id).Plane is { } p
             && System.Math.Abs(p.Origin.Z - 5) < 1e-6 && System.Math.Abs(p.Normal.Z) > .99);
         Assert.True(AnalyticPlanarFaceDomain.TryContainsInPlanarFace(body, top.Id, new(0, 0, 5), ToleranceContext.Default, default, out var inOpening));

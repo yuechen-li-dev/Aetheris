@@ -53,8 +53,29 @@ A source search for `BrepBoolean\.(Union|Subtract|Intersect|Execute)\b` found no
 - `python scripts/test-lane.py affected --include-slow --jobs 2` and `python scripts/test-lane.py full --no-build --jobs 1` each reported 7,555 passes and zero failures in 21 projects. Both skipped the same two Drawing tests gated by `ExternalPdfRendererFact`. The serial run used the Release build from the affected lane.
 - The normal lane includes 24 FrictionLab tests. A separate Release run of `Aetheris.FrictionLab.Tests` with `AETHERIS_RUN_LEGACY_TESTS=1` passed all 368 tests, including those 24. Other legacy suites were not enabled.
 
-## Remaining deletion work
+## Removing the namespace
+
+All 23 source files under `Aetheris.Kernel.Core/Brep/Boolean` are gone. The Windows Release assembly contained 2,153 type definitions. None belonged to the old namespace or defined `SafeBooleanComposition`, `BrepBoolean*` or `BrepBoundedFillet`. This breaks callers using the old public API, including the construction-history parameter on `BrepBody`.
+
+- STEP insertion previously built a temporary box with a through hole to obtain a cylinder. After the same region and clearance checks, it now adds two rim vertices, two circle edges, a shared seam and one inward-facing cylindrical wall. It recovers trims just for the new coedges and revalidates the solid. This witness still requires two opposed planar Z supports and a single qualified shell.
+- The CNC query inspects the two side faces at each vertical edge. At a concave corner each face extends into the outward half-space of the other. An extruded L section and its STEP reimport both locate the sole internal edge at (2, 2). This check supports simple orthogonal prisms. Openings, curved walls and other unsupported forms return an explicit diagnostic.
+- The enclosed-void analyzer reads the inner shell IDs. The cylinder-root exception only covered artifacts of a deleted builder. STEP normalization and transforms preserve shell roles without propagating construction history.
+- The V1 occupied-cell fillet and internal chamfer, their preflights and the unused subtract validator and recipes were retired. Standalone chamfers and draft still use axis-aligned box recognition. V2 edge finishes and CIR analysis remain separate.
+- Tests for the removed builders, composition metadata and V1 execution expectations were retired. Boundary, measurement, STEP and tessellation checks use current constructors, region insertion or [four preserved STEP specimens](../../../../testdata/step242/golden/stock/README.md). The focused run passed 104 Core and eight Geometry tests.
+
+### Canonical replay
+
+The CLI built the same 478 inputs as the earlier [side-breakout replay](hole-route-removal.md#canonical-replay). SHA-256 matched for all 388 main exports and nine additional mold components. The same 90 inputs did not yield standalone STEP. These include existing failures and are excluded from the export count. The six Learn examples matched in separate empty working directories. No canonical hashes were updated.
+
+### Windows validation after deletion
+
+Both `python scripts/test-lane.py affected --include-slow --jobs 2` and `python scripts/test-lane.py full --no-build --jobs 1` passed 7,397 tests across 21 projects. Both skipped the two external PDF renderer tests in Drawing. The serial run reused the Release build from the affected lane.
+
+The net change from the recovery checkpoint was 156 fewer Core cases and two fewer Firmament cases. No test project was dropped. The local checkout also compiles an ignored tessellation diagnostic, which now uses the same direct bore witness as the mesh tests. It accounts for one local pass and is absent in a clean checkout.
+
+Separate builds with `AETHERIS_RUN_LEGACY_TESTS=1` passed all 368 FrictionLab cases and the two updated Firmament migration checks. The rest of the opt-in Firmament suite was outside this run.
+
+## Remaining work
 
 1. Port useful legacy intent and retire obsolete fixtures together with their manifest references and opt-in tests. The normal affected lane excludes suites gated by `AETHERIS_RUN_LEGACY_TESTS`.
-2. Remove the remaining type and recipe dependencies before deleting `Brep/Boolean`. They include bounded finishes, primitive recognition, body and assembly translation, void analysis, manufacturing queries and STEP normalization. Port or retire the associated tests.
-3. Repeat the full release lane and canonical STEP replay after the remaining deletions.
+2. Repeat the full release lane and canonical STEP replay on the final release revision.

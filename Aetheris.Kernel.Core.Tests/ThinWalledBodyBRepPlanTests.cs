@@ -16,7 +16,7 @@ public sealed class ThinWalledBodyBRepPlanTests
         Assert.Equal(5, value.Body.Topology.Faces.Count());
         Assert.Equal(2, value.Body.Geometry.Surfaces.Count(x => x.Value.Kind == SurfaceGeometryKind.Cone));
         Assert.Equal(2, value.Construction.ThicknessWitnesses[0].Distance);
-        Assert.Null(value.Body.SafeBooleanComposition);
+
     }
 
     [Fact]
@@ -31,7 +31,7 @@ public sealed class ThinWalledBodyBRepPlanTests
         Assert.Equal(0.8, value.Construction.ThicknessWitnesses[0].Distance);
         Assert.Equal(0.8, value.Construction.ThicknessWitnesses[1].Distance);
         Assert.Single(value.Plan.RimFaces);
-        Assert.Null(value.Body.SafeBooleanComposition);
+
         var step = Step242Exporter.ExportBody(value.Body, new Step242ExportOptions { BrepExportPreflightMode = BrepExportPreflightMode.Enforce });
         Assert.True(step.IsSuccess, string.Join(", ", step.Diagnostics.Select(x => x.Message)));
         Assert.True(Step242Importer.ImportBody(step.Value).IsSuccess);

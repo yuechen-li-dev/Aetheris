@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
 
@@ -9,8 +8,8 @@ public sealed class BrepSolidInterferenceTests
     [Fact]
     public void OverlappingConvexPlanarSolids_ProducePositiveVolumeProof()
     {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new(0, 2, 0, 2, 0, 2)).Value;
-        var right = BrepBooleanBoxRecognition.CreateBoxFromExtents(new(1, 3, 1, 3, 1, 3)).Value;
+        var left = TestStock.Box(new(0, 2, 0, 2, 0, 2));
+        var right = TestStock.Box(new(1, 3, 1, 3, 1, 3));
 
         var result = BrepSolidInterference.Analyze(left, right);
 
@@ -23,8 +22,8 @@ public sealed class BrepSolidInterferenceTests
     [Fact]
     public void FaceContact_IsAdmissibleAndHasNoSolidInterference()
     {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new(0, 2, 0, 2, 0, 2)).Value;
-        var right = BrepBooleanBoxRecognition.CreateBoxFromExtents(new(2, 4, 0, 2, 0, 2)).Value;
+        var left = TestStock.Box(new(0, 2, 0, 2, 0, 2));
+        var right = TestStock.Box(new(2, 4, 0, 2, 0, 2));
 
         var result = BrepSolidInterference.Analyze(left, right);
 
@@ -35,7 +34,7 @@ public sealed class BrepSolidInterferenceTests
     public void CurvedPair_IsOutsideBoundedProofInsteadOfUsingBoundingBoxGuess()
     {
         var sphere = BrepPrimitives.CreateSphere(2).Value;
-        var box = BrepBooleanBoxRecognition.CreateBoxFromExtents(new(-1, 1, -1, 1, -1, 1)).Value;
+        var box = TestStock.Box(new(-1, 1, -1, 1, -1, 1));
 
         var result = BrepSolidInterference.Analyze(sphere, box);
 

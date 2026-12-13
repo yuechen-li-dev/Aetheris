@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Numerics;
@@ -268,24 +267,15 @@ ops[4]:
 
     private static (Point3D Min, Point3D Max) GetBounds(BrepBody body)
     {
-        if (body.SafeBooleanComposition is { } composition)
-        {
-            var extents = composition.OuterBox;
-            return (
-                new Point3D(extents.MinX, extents.MinY, extents.MinZ),
-                new Point3D(extents.MaxX, extents.MaxY, extents.MaxZ));
-        }
-
-        if (BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(body, ToleranceContext.Default, out var box, out _))
+        if (AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(body, ToleranceContext.Default, out var box, out _))
         {
             return (
                 new Point3D(box.MinX, box.MinY, box.MinZ),
                 new Point3D(box.MaxX, box.MaxY, box.MaxZ));
         }
 
-        if (BrepBooleanAnalyticSurfaceRecognition.TryRecognizeSphere(body, ToleranceContext.Default, out var sphereSurface, out _))
+        if (body.Topology.Faces.Count() == 1 && body.GetFaceSurface(body.Topology.Faces.Single().Id).Sphere is { } sphere)
         {
-            var sphere = sphereSurface.Sphere!.Value;
             return (
                 new Point3D(sphere.Center.X - sphere.Radius, sphere.Center.Y - sphere.Radius, sphere.Center.Z - sphere.Radius),
                 new Point3D(sphere.Center.X + sphere.Radius, sphere.Center.Y + sphere.Radius, sphere.Center.Z + sphere.Radius));

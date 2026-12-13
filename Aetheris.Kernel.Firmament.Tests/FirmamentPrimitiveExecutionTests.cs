@@ -484,24 +484,6 @@ public sealed class FirmamentPrimitiveExecutionTests
     }
 
     [Fact]
-    public void Compile_Diagnoses_E8_MixedZ_AdditiveRoot_Metadata_As_NonPrismatic()
-    {
-        var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/valid/e8b-diagnostic-additive-root-mixed-z.firmament");
-
-        Assert.True(result.Compilation.IsSuccess, string.Join(Environment.NewLine, result.Compilation.Diagnostics.Select(d => d.Message)));
-        var croot = Assert.Single(
-            result.Compilation.Value.PrimitiveExecutionResult!.ExecutedBooleans,
-            executed => executed.FeatureId == "croot");
-        var occupiedCells = croot.Body.SafeBooleanComposition?.OccupiedCells;
-        Assert.NotNull(occupiedCells);
-        Assert.NotEmpty(occupiedCells);
-
-        var minZSet = occupiedCells.Select(cell => cell.MinZ).Distinct().OrderBy(z => z).ToArray();
-        var maxZSet = occupiedCells.Select(cell => cell.MaxZ).Distinct().OrderBy(z => z).ToArray();
-        Assert.True(minZSet.Length > 1 || maxZSet.Length > 1);
-    }
-
-    [Fact]
     public void Compile_Rejects_BoundedConcaveChamfer_For_E8_MixedZ_TwoEdgeFixture()
     {
         var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/invalid/e8-invalid-chamfer-concave-2edge-mixed-z.firmament");
@@ -737,26 +719,11 @@ public sealed class FirmamentPrimitiveExecutionTests
     }
 
     [Fact]
-    public void Compile_PrismSubtract_Uses_Shared_BoundedPath_Diagnostics()
+    public void PrismSubtract_ReportsMigrationBeforeExecution()
     {
         var result = CompileFixture("fixtures/Compatibility/LegacyV1/Corpus/deferred/m3b-unsupported-cylinder-subtract-triangular-prism.firmament");
-
         Assert.False(result.Compilation.IsSuccess);
-        Assert.Contains(result.Compilation.Diagnostics, diagnostic =>
-            string.Equals(diagnostic.Source, "BrepBoolean.RebuildResult", StringComparison.Ordinal));
-    }
-
-    [Theory]
-    [InlineData("fixtures/Compatibility/LegacyV1/Corpus/invalid/m3b-invalid-box-subtract-triangular-prism-short-height.firmament", "through-cut tool") ]
-    [InlineData("fixtures/Compatibility/LegacyV1/Corpus/invalid/m3b-invalid-box-subtract-hexagonal-prism-out-of-bounds.firmament", "strictly inside the box-root XY bounds") ]
-    public void Compile_PrismSubtract_Rejects_Invalid_BoundedConfigurations(string fixturePath, string expectedMessagePart)
-    {
-        var result = CompileFixture(fixturePath);
-
-        Assert.False(result.Compilation.IsSuccess);
-        Assert.Contains(result.Compilation.Diagnostics, diagnostic =>
-            string.Equals(diagnostic.Source, "BrepBoolean.RebuildResult", StringComparison.Ordinal)
-            && diagnostic.Message.Contains(expectedMessagePart, StringComparison.Ordinal));
+        Assert.Contains("aetheris migrate", Assert.Single(result.Compilation.Diagnostics).Message);
     }
 
     [Fact]

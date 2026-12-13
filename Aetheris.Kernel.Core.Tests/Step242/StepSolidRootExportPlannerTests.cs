@@ -30,7 +30,7 @@ public sealed class StepSolidRootExportPlannerTests
     public void Planner_MultiShellWithoutRoles_SelectsUnsupported()
     {
         var imported = LoadVoidFixture();
-        var noRoles = new BrepBody(imported.Topology, imported.Geometry, imported.Bindings, vertexPoints: null, safeBooleanComposition: imported.SafeBooleanComposition, shellRepresentation: null);
+        var noRoles = new BrepBody(imported.Topology, imported.Geometry, imported.Bindings, vertexPoints: null, shellRepresentation: null);
 
         var decision = StepSolidRootExportPlanner.Decide(noRoles);
 
@@ -42,7 +42,7 @@ public sealed class StepSolidRootExportPlannerTests
     public void Planner_DiagnosticsIncludeRejectedPolicies()
     {
         var imported = LoadVoidFixture();
-        var noRoles = new BrepBody(imported.Topology, imported.Geometry, imported.Bindings, vertexPoints: null, safeBooleanComposition: imported.SafeBooleanComposition, shellRepresentation: null);
+        var noRoles = new BrepBody(imported.Topology, imported.Geometry, imported.Bindings, vertexPoints: null, shellRepresentation: null);
 
         var decision = StepSolidRootExportPlanner.Decide(noRoles);
 

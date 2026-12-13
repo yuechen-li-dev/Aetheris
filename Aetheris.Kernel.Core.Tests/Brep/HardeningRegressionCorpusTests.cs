@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Picking;
@@ -42,24 +41,6 @@ public sealed class HardeningRegressionCorpusTests
         Assert.True(supported.IsSuccess);
         Assert.False(unsupported.IsSuccess);
         Assert.Contains(unsupported.Diagnostics, d => d.Code == KernelDiagnosticCode.NotImplemented);
-    }
-
-    [Fact]
-    public void Corpus_BoxBoolean_SupportedAndUnsupported_Matrix_AreStable()
-    {
-        var left = HardeningRegressionFixtures.OverlapLeftBox();
-        var overlapRight = HardeningRegressionFixtures.OverlapRightBox();
-        var touchingRight = HardeningRegressionFixtures.TouchingOnlyBox();
-        var lShapeLeft = HardeningRegressionFixtures.LShapeUnionLeftBox();
-        var lShapeRight = HardeningRegressionFixtures.LShapeUnionRightBox();
-        var contained = HardeningRegressionFixtures.ContainedBox();
-
-        Assert.True(BrepBoolean.Intersect(left, overlapRight).IsSuccess);
-        Assert.False(BrepBoolean.Intersect(left, touchingRight).IsSuccess);
-        Assert.True(BrepBoolean.Union(lShapeLeft, lShapeRight).IsSuccess);
-
-        var containmentUnion = BrepBoolean.Union(left, contained);
-        Assert.True(containmentUnion.IsSuccess);
     }
 
     [Fact]

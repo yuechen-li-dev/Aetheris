@@ -65,7 +65,7 @@ public sealed class ContinuumM4Tests
         foreach(var face in original.Bindings.FaceBindings) bindings.AddFaceBinding(face with { Orientation=face.Orientation.Reversed() });
         var reversed=new BrepBody(original.Topology,original.Geometry,bindings,
             vertexPoints:null,
-            original.SafeBooleanComposition,original.ShellRepresentation);
+           original.ShellRepresentation);
         var fixture=Fixture(Transform3D.CreateRotationY(.27d),reversed);
         var result=Run(fixture,12);
 

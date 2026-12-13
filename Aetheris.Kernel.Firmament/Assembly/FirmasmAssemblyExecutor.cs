@@ -120,7 +120,6 @@ public sealed class FirmasmAssemblyExecutor
             transformedGeometry,
             sourceBody.Bindings,
             transformedVertices,
-            sourceBody.SafeBooleanComposition,
             sourceBody.ShellRepresentation);
     }
 

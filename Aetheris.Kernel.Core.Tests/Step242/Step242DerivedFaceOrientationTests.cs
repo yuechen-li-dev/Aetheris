@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Text.RegularExpressions;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Verification;
@@ -102,13 +101,7 @@ public sealed class Step242DerivedFaceOrientationTests
     [Fact]
     public void BrepWithVoid_ProjectsOuterPositiveAndInnerNegativeShellOrientation()
     {
-        var outer = BrepPrimitives.CreateBox(20d, 18d, 16d);
-        var inner = BrepPrimitives.CreateSphere(3d);
-        Assert.True(outer.IsSuccess);
-        Assert.True(inner.IsSuccess);
-        var cavity = BrepBoolean.Subtract(outer.Value, inner.Value);
-        Assert.True(cavity.IsSuccess);
-        var export = Step242Exporter.ExportBody(cavity.Value);
+        var export = Step242Exporter.ExportBody(Brep.TestStock.Import("sphere-cavity"));
         Assert.True(export.IsSuccess);
 
         var import = Step242Importer.ImportBody(export.Value);

@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Queries;
@@ -92,7 +91,7 @@ public sealed class AnalyticDisplayPacketBuilderTests
     [Fact]
     public void Build_BoxCylinderThroughHole_ProducesPlanarAndCylindricalAnalyticEntries()
     {
-        var body = CreateBoxCylinderThroughHole();
+        var body = TestStock.Import("offset-bore");
 
         var packet = AnalyticDisplayPacketBuilder.Build(body);
 
@@ -105,7 +104,7 @@ public sealed class AnalyticDisplayPacketBuilderTests
     [Fact]
     public void Build_BoxConeThroughHole_ProducesPlanarAndConicalAnalyticEntries()
     {
-        var body = CreateBoxConeThroughHole();
+        var body = TestStock.Import("tapered-bore");
 
         var packet = AnalyticDisplayPacketBuilder.Build(body);
 
@@ -118,7 +117,7 @@ public sealed class AnalyticDisplayPacketBuilderTests
     [Fact]
     public void Build_BoxSphereCavity_ReflectsOuterAndInnerVoidShellRoles()
     {
-        var body = CreateBoxSphereCavity();
+        var body = TestStock.Import("sphere-cavity");
 
         var packet = AnalyticDisplayPacketBuilder.Build(body);
 
@@ -193,7 +192,7 @@ public sealed class AnalyticDisplayPacketBuilderTests
     [Fact]
     public void Build_SameBodyTwice_ProducesDeterministicPacketContentAndOrdering()
     {
-        var body = CreateBoxConeThroughHole();
+        var body = TestStock.Import("tapered-bore");
 
         var first = AnalyticDisplayPacketBuilder.Build(body);
         var second = AnalyticDisplayPacketBuilder.Build(body);
@@ -204,7 +203,7 @@ public sealed class AnalyticDisplayPacketBuilderTests
     [Fact]
     public void Build_SupportedNativeBody_DoesNotRequireSpatialOrTessellationLaneToClassify()
     {
-        var body = CreateBoxCylinderThroughHole();
+        var body = TestStock.Import("offset-bore");
         var openingRay = new Ray3D(new Point3D(3d, -2d, 20d), Direction3D.Create(new Vector3D(0d, 0d, -1d)));
 
         var spatial = BrepSpatialQueries.Raycast(body, openingRay);
@@ -255,7 +254,7 @@ public sealed class AnalyticDisplayPacketBuilderTests
             bindings.AddFaceBinding(remapped);
         }
 
-        return new BrepBody(box.Topology, geometry, bindings, vertexPoints: null, safeBooleanComposition: box.SafeBooleanComposition, shellRepresentation: box.ShellRepresentation);
+        return new BrepBody(box.Topology, geometry, bindings, vertexPoints: null, shellRepresentation: box.ShellRepresentation);
     }
 
     private static BSplineSurfaceWithKnots CreateBilinearBsplineSurface()
@@ -279,33 +278,6 @@ public sealed class AnalyticDisplayPacketBuilderTests
             knotSpec: "UNSPECIFIED");
     }
 
-    private static BrepBody CreateBoxCylinderThroughHole()
-    {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-20d, 20d, -15d, 15d, 0d, 12d)).Value;
-        var right = TransformBody(BrepPrimitives.CreateCylinder(4d, 20d).Value, Transform3D.CreateTranslation(new Vector3D(3d, -2d, 6d)));
-        var result = BrepBoolean.Subtract(left, right);
-        Assert.True(result.IsSuccess);
-        return result.Value;
-    }
-
-    private static BrepBody CreateBoxConeThroughHole()
-    {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-12d, 12d, -10d, 10d, 0d, 10d)).Value;
-        var right = CreateCone(bottomRadius: 6d, topRadius: 0d, height: 20d);
-        var result = BrepBoolean.Subtract(left, right);
-        Assert.True(result.IsSuccess);
-        return result.Value;
-    }
-
-    private static BrepBody CreateBoxSphereCavity()
-    {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-10d, 10d, -10d, 10d, -10d, 10d)).Value;
-        var right = TransformBody(BrepPrimitives.CreateSphere(6d).Value, Transform3D.CreateTranslation(new Vector3D(0d, 0d, 0d)));
-        var result = BrepBoolean.Subtract(left, right);
-        Assert.True(result.IsSuccess);
-        return result.Value;
-    }
-
     private static BrepBody CreateTrimmedSphereBody()
     {
         return ImportFromCorpus("testdata/step242/nist/STC/nist_stc_06_asme1_ap242-e3.stp");
@@ -323,26 +295,6 @@ public sealed class AnalyticDisplayPacketBuilderTests
         var import = Step242Importer.ImportBody(text);
         Assert.True(import.IsSuccess);
         return import.Value;
-    }
-
-    private static BrepBody CreateCone(double bottomRadius, double topRadius, double height)
-    {
-        var frame = new ExtrudeFrame3D(
-            origin: Point3D.Origin,
-            normal: Direction3D.Create(new Vector3D(0d, 0d, 1d)),
-            uAxis: Direction3D.Create(new Vector3D(1d, 0d, 0d)));
-        var axis = new RevolveAxis3D(Point3D.Origin, new Vector3D(0d, 0d, 1d));
-
-        var result = BrepRevolve.Create(
-            [
-                new ProfilePoint2D(bottomRadius, 0d),
-                new ProfilePoint2D(topRadius, height)
-            ],
-            frame,
-            axis);
-
-        Assert.True(result.IsSuccess);
-        return result.Value;
     }
 
     private static BrepBody TransformBody(BrepBody body, Transform3D transform)
@@ -407,6 +359,6 @@ public sealed class AnalyticDisplayPacketBuilderTests
             }
         }
 
-        return new BrepBody(body.Topology, geometry, body.Bindings, points, body.SafeBooleanComposition, body.ShellRepresentation);
+        return new BrepBody(body.Topology, geometry, body.Bindings, points, body.ShellRepresentation);
     }
 }

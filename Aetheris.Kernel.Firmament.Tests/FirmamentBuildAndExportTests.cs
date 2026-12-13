@@ -639,25 +639,6 @@ public sealed class FirmamentBuildAndExportTests
 
 
     [Fact]
-    public void Run_FrictionLabMountingBracketBasic_ContinuedRoot_SubtractPlacement_Uses_World_Frame()
-    {
-        var sourceText = File.ReadAllText(
-            Path.Combine(FirmamentCorpusHarness.RepoRoot(), "Aetheris.Firmament.FrictionLab/Cases/mounting-bracket-basic/part.firmament"),
-            Encoding.UTF8);
-        var compiler = new FirmamentCompiler();
-        var compilation = compiler.Compile(new FirmamentCompileRequest(new FirmamentSourceDocument(sourceText))).Compilation;
-
-        Assert.True(compilation.IsSuccess, string.Join(Environment.NewLine, compilation.Diagnostics.Select(d => d.Message)));
-        var finalBody = Assert.Single(compilation.Value.PrimitiveExecutionResult!.ExecutedBooleans, b => b.FeatureId == "upright_hole").Body;
-        Assert.NotNull(finalBody.SafeBooleanComposition);
-        var composition = finalBody.SafeBooleanComposition!;
-        Assert.Equal(2, composition.Holes.Count);
-
-        Assert.Contains(composition.Holes, hole => Math.Abs(hole.CenterX + 15d) < 1e-6d && Math.Abs(hole.CenterY) < 1e-6d);
-        Assert.Contains(composition.Holes, hole => Math.Abs(hole.CenterX - 26d) < 1e-6d && Math.Abs(hole.CenterY) < 1e-6d);
-    }
-
-    [Fact]
     public void Run_FrictionLabMountingBracketBasic_ExportedStep_Holes_Are_At_Intended_X_Positions()
     {
         var fullSourcePath = Path.Combine(FirmamentCorpusHarness.RepoRoot(), "Aetheris.Firmament.FrictionLab/Cases/mounting-bracket-basic/part.firmament");
@@ -777,9 +758,7 @@ public sealed class FirmamentBuildAndExportTests
 
         Assert.False(result.IsSuccess);
         Assert.False(File.Exists(expectedOutputPath));
-        Assert.Contains(result.Diagnostics, diagnostic =>
-            diagnostic.Source == "BrepBoolean.RebuildResult"
-            && diagnostic.Message.Contains("requires the subtract box to open to exactly one exterior root face", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("aetheris migrate", StringComparison.Ordinal));
     }
 
     private static void AssertExampleBuildAndExport(string sourcePath, string expectedFileName, string expectedFeatureId, int expectedOpIndex, string expectedBodyCategory, string expectedFeatureKind)

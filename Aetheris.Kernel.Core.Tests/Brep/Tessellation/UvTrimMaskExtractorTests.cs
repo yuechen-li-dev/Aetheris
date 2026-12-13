@@ -259,7 +259,7 @@ public sealed class UvTrimMaskExtractorTests
                 return point;
             });
 
-        return new BrepBody(source.Topology, geometry, bindings, vertexPoints, source.SafeBooleanComposition, source.ShellRepresentation);
+        return new BrepBody(source.Topology, geometry, bindings, vertexPoints, source.ShellRepresentation);
     }
 
     internal static BrepBody CreateBodyWithUnsupportedTrimEdge(BrepBody source)
@@ -304,6 +304,6 @@ public sealed class UvTrimMaskExtractorTests
                 return point;
             });
 
-        return new BrepBody(source.Topology, geometry, bindings, vertexPoints, source.SafeBooleanComposition, source.ShellRepresentation);
+        return new BrepBody(source.Topology, geometry, bindings, vertexPoints, source.ShellRepresentation);
     }
 }

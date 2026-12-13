@@ -147,7 +147,7 @@ public sealed class SurfX1aTrimIntersectionClosureTests
                 : pcurve);
         var points = body.Topology.Vertices.Where(vertex => body.TryGetVertexPoint(vertex.Id, out _)).ToDictionary(vertex => vertex.Id,
             vertex => { body.TryGetVertexPoint(vertex.Id, out var point); return point; });
-        var corrupted = new BrepBody(body.Topology, body.Geometry, bindings, points, body.SafeBooleanComposition, body.ShellRepresentation);
+        var corrupted = new BrepBody(body.Topology, body.Geometry, bindings, points, body.ShellRepresentation);
         Assert.True(BrepExportPreflight.Validate(corrupted).IsValid);
         var evidence = BrepPcurveValidator.Validate(corrupted, 1e-5, requireEveryCoedge: true);
         Assert.False(evidence.IsValid); Assert.Contains(evidence.Diagnostics, message => message.StartsWith("surf-pcurve-invalid", StringComparison.Ordinal));

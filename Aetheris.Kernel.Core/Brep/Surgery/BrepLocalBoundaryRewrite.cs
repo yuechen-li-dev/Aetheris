@@ -115,6 +115,6 @@ internal static class BrepLocalBoundaryRewrite
         foreach (var shell in source.Topology.Shells)
             topology.AddShell(shell with { FaceIds = shell.FaceIds.Where(id => !removedFaces.Contains(id)).ToArray() });
         foreach (var body in source.Topology.Bodies) topology.AddBody(body);
-        return new(topology, geometry, bindings, points, null, source.ShellRepresentation);
+        return new(topology, geometry, bindings, points, source.ShellRepresentation);
     }
 }

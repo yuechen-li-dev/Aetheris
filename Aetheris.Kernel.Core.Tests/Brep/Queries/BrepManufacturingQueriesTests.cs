@@ -1,10 +1,10 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Numerics;
+using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Tests.Brep.Queries;
@@ -74,66 +74,48 @@ public sealed class BrepManufacturingQueriesTests
         Assert.Contains(result.Diagnostics, d => d.Code == KernelDiagnosticCode.NotImplemented);
     }
 
-    [Fact]
-    public void EnumerateInternalConcaveEdges_OccupiedCellLShape_ReturnsSharpConcaveFacts()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EnumerateInternalConcaveEdges_LShape_FindsOnlyTheInsideEdge(bool roundTrip)
     {
-        var lShaped = CreateSupportedLShapedAdditiveBody();
+        var body = TestStock.LShape();
+        if (roundTrip)
+            body = Step242Importer.ImportBody(Step242Exporter.ExportBody(body).Value).Value;
 
-        var result = BrepManufacturingQueries.EnumerateInternalConcaveEdges(lShaped);
+        var result = BrepManufacturingQueries.EnumerateInternalConcaveEdges(body);
 
         Assert.True(result.IsSuccess);
-        Assert.NotEmpty(result.Value);
-        Assert.All(result.Value, fact =>
-        {
-            Assert.Equal(ConcaveManufacturingEdgeGeometryClass.PlanarPlanarLinearSharp, fact.GeometryClass);
-            Assert.True(fact.RequiresFiniteToolRadius);
-            Assert.Equal(0d, fact.MinimumToolRadiusLowerBound, 9);
-            Assert.NotEqual(fact.FirstFaceId, fact.SecondFaceId);
-        });
+        var fact = Assert.Single(result.Value);
+        Assert.Equal(ConcaveManufacturingEdgeGeometryClass.PlanarPlanarLinearSharp, fact.GeometryClass);
+        Assert.True(fact.RequiresFiniteToolRadius);
+        Assert.Equal(0d, fact.MinimumToolRadiusLowerBound, 9);
+        Assert.NotEqual(fact.FirstFaceId, fact.SecondFaceId);
+        Assert.Contains(fact.EdgeId, body.GetEdges(fact.FirstFaceId));
+        Assert.Contains(fact.EdgeId, body.GetEdges(fact.SecondFaceId));
+        Assert.True(body.TryGetEdgeCurve(fact.EdgeId, out var edge));
+        var line = edge!.Line3!.Value;
+        Assert.Equal(2, line.Origin.X, 9);
+        Assert.Equal(2, line.Origin.Y, 9);
+        Assert.Equal(1, double.Abs(line.Direction.Z), 9);
     }
 
     [Fact]
-    public void EnumerateInternalConcaveEdges_WithoutOccupiedCells_ReturnsNotImplemented()
+    public void EnumerateInternalConcaveEdges_OpeningsAreOutsideTheSimplePrismDomain()
     {
-        var box = BrepPrimitives.CreateBox(2d, 2d, 2d).Value;
+        var result = BrepManufacturingQueries.EnumerateInternalConcaveEdges(TestStock.Import("slotted-plate"));
+        Assert.False(result.IsSuccess);
+        Assert.Equal(KernelDiagnosticCode.NotImplemented, Assert.Single(result.Diagnostics).Code);
+    }
 
-        var result = BrepManufacturingQueries.EnumerateInternalConcaveEdges(box);
+    [Fact]
+    public void EnumerateInternalConcaveEdges_NonPlanarStock_ReturnsNotImplemented()
+    {
+        var cylinder = BrepPrimitives.CreateCylinder(2, 4).Value;
+        var result = BrepManufacturingQueries.EnumerateInternalConcaveEdges(cylinder);
 
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, d => d.Code == KernelDiagnosticCode.NotImplemented);
-    }
-
-    private static BrepBody CreateSupportedLShapedAdditiveBody()
-    {
-        var cells = new[]
-        {
-            new AxisAlignedBoxExtents(0d, 2d, 0d, 2d, 0d, 1d),
-            new AxisAlignedBoxExtents(2d, 4d, 0d, 2d, 0d, 1d),
-            new AxisAlignedBoxExtents(0d, 2d, 2d, 4d, 0d, 1d),
-        };
-
-        var built = BrepBooleanOrthogonalUnionBuilder.BuildFromCells(cells);
-        Assert.True(built.IsSuccess);
-
-        var composition = new SafeBooleanComposition(
-            new AxisAlignedBoxExtents(0d, 4d, 0d, 4d, 0d, 1d),
-            [],
-            SafeBooleanRootDescriptor.FromBox(new AxisAlignedBoxExtents(0d, 4d, 0d, 4d, 0d, 1d)),
-            OccupiedCells: cells);
-
-        return new BrepBody(
-            built.Value.Topology,
-            built.Value.Geometry,
-            built.Value.Bindings,
-            built.Value.Topology.Vertices
-                .Where(v => built.Value.TryGetVertexPoint(v.Id, out _))
-                .ToDictionary(v => v.Id, v =>
-                {
-                    built.Value.TryGetVertexPoint(v.Id, out var point);
-                    return point;
-                }),
-            composition,
-            built.Value.ShellRepresentation);
     }
 
     private static FaceId ResolveFaceByNormal(BrepBody body, Vector3D normal)

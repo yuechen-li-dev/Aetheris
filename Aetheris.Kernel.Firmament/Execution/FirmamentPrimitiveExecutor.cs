@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using System.Globalization;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Blends;
@@ -22,6 +21,8 @@ namespace Aetheris.Kernel.Firmament.Execution;
 
 internal static class FirmamentPrimitiveExecutor
 {
+    private enum StockKind { Other, BoxRoot }
+
     public static KernelResult<FirmamentPrimitiveExecutionResult> Execute(FirmamentPrimitiveLoweringPlan loweringPlan)
         => Execute(loweringPlan, FirmamentAirChamferExperimentalOptions.Disabled);
 
@@ -36,7 +37,7 @@ internal static class FirmamentPrimitiveExecutor
         var executedBooleans = new List<FirmamentExecutedBoolean>(loweringPlan.Booleans.Count);
         var publishedBodiesByFeatureId = new Dictionary<string, BrepBody>(StringComparer.Ordinal);
         var booleanExecutionBodiesByFeatureId = new Dictionary<string, BrepBody>(StringComparer.Ordinal);
-        var featureGraphStates = new Dictionary<string, FirmamentSafeSubtractFeatureGraphState>(StringComparer.Ordinal);
+        var stockKinds = new Dictionary<string, StockKind>(StringComparer.Ordinal);
         var resolvedPlacementByOpIndex = new Dictionary<int, NativeGeometryResolvedPlacement>();
 
         // Internal callers can supply a lowered plan without going through the V1 reader.
@@ -58,11 +59,10 @@ internal static class FirmamentPrimitiveExecutor
             resolvedPlacementByOpIndex[primitive.OpIndex] = BuildResolvedPlacement(primitive.Placement, bodyResult.Value.PlacementTranslation);
             publishedBodiesByFeatureId[primitive.FeatureId] = bodyResult.Value.Published;
             booleanExecutionBodiesByFeatureId[primitive.FeatureId] = bodyResult.Value.LegacyForBoolean;
-            featureGraphStates[primitive.FeatureId] = primitive.Kind switch
+            stockKinds[primitive.FeatureId] = primitive.Kind switch
             {
-                FirmamentLoweredPrimitiveKind.Box when primitive.StockChamfer is null && primitive.Parameters is FirmamentLoweredBoxParameters { UniformFilletRadius: null } => FirmamentSafeSubtractFeatureGraphState.BoxRoot,
-                FirmamentLoweredPrimitiveKind.Cylinder => FirmamentSafeSubtractFeatureGraphState.CylinderRoot,
-                _ => FirmamentSafeSubtractFeatureGraphState.Other
+                FirmamentLoweredPrimitiveKind.Box when primitive.StockChamfer is null && primitive.Parameters is FirmamentLoweredBoxParameters { UniformFilletRadius: null } => StockKind.BoxRoot,
+                _ => StockKind.Other
             };
         }
 
@@ -75,7 +75,7 @@ internal static class FirmamentPrimitiveExecutor
 
             if (boolean.Kind == FirmamentLoweredBooleanKind.Draft)
             {
-                var draftResult = ExecuteBoundedDraftOnRecognizedOrthogonalRoot(boolean, baseBody, featureGraphStates);
+                var draftResult = ExecuteBoundedDraftOnRecognizedOrthogonalRoot(boolean, baseBody, stockKinds);
                 if (!draftResult.IsSuccess)
                 {
                     return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
@@ -89,14 +89,14 @@ internal static class FirmamentPrimitiveExecutor
                 executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, draftedBody));
                 publishedBodiesByFeatureId[boolean.FeatureId] = draftedBody;
                 booleanExecutionBodiesByFeatureId[boolean.FeatureId] = draftedBody;
-                featureGraphStates[boolean.FeatureId] = FirmamentSafeSubtractFeatureGraphState.Other;
+                stockKinds[boolean.FeatureId] = StockKind.Other;
                 resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, Vector3D.Zero);
                 continue;
             }
 
             if (boolean.Kind == FirmamentLoweredBooleanKind.Chamfer)
             {
-                var chamferResult = ExecuteBoundedChamferOnRecognizedOrthogonalRoot(boolean, baseBody, featureGraphStates);
+                var chamferResult = ExecuteBoundedChamferOnRecognizedOrthogonalRoot(boolean, baseBody, stockKinds);
                 if (!chamferResult.IsSuccess)
                 {
                     return KernelResult<FirmamentPrimitiveExecutionResult>.Failure(
@@ -109,7 +109,7 @@ internal static class FirmamentPrimitiveExecutor
                 var selectedChamfer = SelectAirChamferExperimentalRouteOrLegacy(
                     boolean,
                     baseBody,
-                    featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var chamferSourceState) ? chamferSourceState : FirmamentSafeSubtractFeatureGraphState.Other,
+                    stockKinds.TryGetValue(boolean.PrimaryReferenceFeatureId, out var chamferSourceState) ? chamferSourceState : StockKind.Other,
                     distance: TryReadFiniteChamferDistance(boolean, out var parsedDistance) ? parsedDistance : double.NaN,
                     legacyBody: chamferResult.Value,
                     airChamferExperimentalOptions);
@@ -117,7 +117,7 @@ internal static class FirmamentPrimitiveExecutor
                 executedBooleans.Add(new FirmamentExecutedBoolean(boolean.OpIndex, boolean.FeatureId, boolean.Kind, chamferedBody));
                 publishedBodiesByFeatureId[boolean.FeatureId] = chamferedBody;
                 booleanExecutionBodiesByFeatureId[boolean.FeatureId] = chamferedBody;
-                featureGraphStates[boolean.FeatureId] = FirmamentSafeSubtractFeatureGraphState.Other;
+                stockKinds[boolean.FeatureId] = StockKind.Other;
                 resolvedPlacementByOpIndex[boolean.OpIndex] = BuildResolvedPlacement(boolean.Placement, Vector3D.Zero);
                 continue;
             }
@@ -465,23 +465,21 @@ internal static class FirmamentPrimitiveExecutor
     private static KernelResult<BrepBody> ExecuteBoundedDraftOnRecognizedOrthogonalRoot(
         FirmamentLoweredBoolean boolean,
         BrepBody baseBody,
-        IReadOnlyDictionary<string, FirmamentSafeSubtractFeatureGraphState> featureGraphStates)
+        IReadOnlyDictionary<string, StockKind> stockKinds)
     {
-        if (!featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState)
-            || sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoxRoot
-                or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-                or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot))
+        if (!stockKinds.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState)
+            || sourceState != StockKind.BoxRoot)
         {
             return KernelResult<BrepBody>.Failure([
                 new KernelDiagnostic(
                     KernelDiagnosticCode.ValidationFailed,
                     KernelDiagnosticSeverity.Error,
-                    $"Bounded draft requires a box-root or recognized orthogonal additive root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
+                    $"Bounded draft requires an unmodified box input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
                     Source: "firmament.draft-bounded")
             ]);
         }
 
-        if (!BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
+        if (!AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
         {
             return KernelResult<BrepBody>.Failure([
                 new KernelDiagnostic(
@@ -533,9 +531,9 @@ internal static class FirmamentPrimitiveExecutor
     private static KernelResult<BrepBody> ExecuteBoundedChamferOnRecognizedOrthogonalRoot(
         FirmamentLoweredBoolean boolean,
         BrepBody baseBody,
-        IReadOnlyDictionary<string, FirmamentSafeSubtractFeatureGraphState> featureGraphStates)
+        IReadOnlyDictionary<string, StockKind> stockKinds)
     {
-        if (!featureGraphStates.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState))
+        if (!stockKinds.TryGetValue(boolean.PrimaryReferenceFeatureId, out var sourceState))
         {
             return KernelResult<BrepBody>.Failure(
             [
@@ -577,36 +575,26 @@ internal static class FirmamentPrimitiveExecutor
         {
             if (edge.Value.IsInternalConcaveToken())
             {
-                if (sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot
-                    or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveOutsideSafeRoot
-                    or FirmamentSafeSubtractFeatureGraphState.SafeSubtractComposition))
-                {
-                    return KernelResult<BrepBody>.Failure(
-                    [
-                        new KernelDiagnostic(
-                            KernelDiagnosticCode.ValidationFailed,
-                            KernelDiagnosticSeverity.Error,
-                            $"Bounded concave chamfer edge mode requires a recognized occupied-cell additive or safe-subtract composition root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
-                            Source: "firmament.chamfer-bounded")
-                    ]);
-                }
-
-                return BrepBoundedChamfer.ChamferTrustedPolyhedralSingleInternalConcaveEdge(baseBody, edge.Value, distance);
+                return KernelResult<BrepBody>.Failure([
+                    new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                        "An internal corner requires a concave stock profile. Trace the chamfer in a V2 profile.",
+                        Source: "firmament.chamfer-bounded")
+                ]);
             }
 
-            if (sourceState is not (FirmamentSafeSubtractFeatureGraphState.BoxRoot or FirmamentSafeSubtractFeatureGraphState.BoundedOrthogonalAdditiveSafeRoot))
+            if (sourceState != StockKind.BoxRoot)
             {
                 return KernelResult<BrepBody>.Failure(
                 [
                     new KernelDiagnostic(
                         KernelDiagnosticCode.ValidationFailed,
                         KernelDiagnosticSeverity.Error,
-                        $"Bounded chamfer edge mode requires a box-root or recognized orthogonal additive root input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
+                        $"Bounded chamfer edge mode requires an unmodified box input; '{boolean.PrimaryReferenceFeatureId}' is not eligible.",
                         Source: "firmament.chamfer-bounded")
                 ]);
             }
 
-            if (!BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
+            if (!AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out var reason))
             {
                 return KernelResult<BrepBody>.Failure(
                 [
@@ -628,7 +616,7 @@ internal static class FirmamentPrimitiveExecutor
 
         if (corner.HasValue)
         {
-            if (BrepBooleanBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out _))
+            if (AxisAlignedBoxRecognition.TryRecognizeAxisAlignedBox(baseBody, ToleranceContext.Default, out var box, out _))
             {
                 return BrepBoundedChamfer.ChamferAxisAlignedBoxSingleCorner(box, corner.Value, distance);
             }
@@ -652,7 +640,7 @@ internal static class FirmamentPrimitiveExecutor
     private static AirChamferExperimentalSelection SelectAirChamferExperimentalRouteOrLegacy(
         FirmamentLoweredBoolean boolean,
         BrepBody sourceBody,
-        FirmamentSafeSubtractFeatureGraphState sourceState,
+        StockKind sourceState,
         double distance,
         BrepBody legacyBody,
         FirmamentAirChamferExperimentalOptions options)
@@ -730,14 +718,14 @@ internal static class FirmamentPrimitiveExecutor
 
     private static string? GetAirChamferExperimentalSupportedCaseRejection(
         FirmamentLoweredBoolean boolean,
-        FirmamentSafeSubtractFeatureGraphState sourceState,
+        StockKind sourceState,
         double distance,
         FirmamentAirChamferExperimentalOptions options)
     {
         if (boolean.FeatureId != "edge_x13_legacy_edge_break" || boolean.PrimaryReferenceFeatureId != "base")
             return "unsupported-fixture";
 
-        if (sourceState != FirmamentSafeSubtractFeatureGraphState.BoxRoot)
+        if (sourceState != StockKind.BoxRoot)
             return "unsupported-source-state";
 
         if (!double.IsFinite(distance) || distance <= 0d)

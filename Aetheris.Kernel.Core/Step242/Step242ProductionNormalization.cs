@@ -45,7 +45,7 @@ public static class Step242ProductionNormalization
                 bindings.AddPcurveBinding(binding);
         var points = source.Topology.Vertices.Where(v => source.TryGetVertexPoint(v.Id, out _))
             .ToDictionary(v => v.Id, v => { source.TryGetVertexPoint(v.Id, out var point); return point; });
-        var body = new BrepBody(source.Topology, geometry, bindings, points, source.SafeBooleanComposition,
+        var body = new BrepBody(source.Topology, geometry, bindings, points,
             source.ShellRepresentation, source.FaceOrientationReport);
         var tolerance = source.ImportQualification?.PcurveToleranceMillimetres ?? 1e-3d;
         body.PcurveRecoveryReport = BrepPcurveRecovery.Populate(body.Topology, geometry, bindings, tolerance,

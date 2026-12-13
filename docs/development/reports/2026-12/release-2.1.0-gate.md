@@ -1,6 +1,6 @@
 # 2.1.0 release gate: retiring the boolean
 
-2.1.0 is the release that removes `Aetheris.Kernel.Core/Brep/Boolean` (23 files, about 8,400 lines). Both cuts
+2.1.0 is the release that removes `Aetheris.Kernel.Core/Brep/Boolean` (23 files, 8,210 lines at the last checkpoint). Both cuts
 change what users get, so both ship in 2.1.0 and nothing below goes into a 2.0.x patch. It stays 2.1.0 rather than
 3.0.0: V1 was deprecated when V2 shipped, and its removal was always planned. The release notes open with the
 breaking changes.
@@ -9,12 +9,11 @@ Defaults for cut 1 (see below): drop V1 boolean `ops`, and give `aetheris migrat
 that maps onto Compose; migrate the LegacyV1 fixtures that translate and delete the rest; delete the Server boolean
 endpoints outright (nothing calls them).
 
-Status key: **done** (on master), **open** (work to do), **decide** (needs a product call).
+Status key: **done** (on master), **local checkpoint** (tested on the working branch), **open** (work to do), **decide** (needs a product call).
 
 ## Cut 2: box-hole bodies on Compose
 
-The intent-level box-hole builder (`BrepBooleanBoxCylinderHoleBuilder.BuildComposition`, the `SafeBooleanComposition`
-IR) goes, once nothing builds through it.
+The V2 routes have moved to Compose. The local Cut 1 checkpoint also removes the old box-hole builder and the composition history it stored on bodies.
 
 | # | Item | Status |
 | --- | --- | --- |
@@ -31,21 +30,16 @@ IR) goes, once nothing builds through it.
 | 2.11 | `Box` with `bounds:` (Concept-valued stock), and other Box fields, lowered too: the Box record holds only its resolved size and exposures, and the bound-document lowering builds it as a Compose (the DFM-policy Templates are `bounds:` Boxes) | done |
 | 2.12 | Planar perforation on a Box built as a holed Compose (one seamed wall per opening); the `cube_with_cylindrical_hole` library part moved from StandardLibrary to Firmament and built from Firmament source as a Compose (`compose-continuous-walls.md`) | done |
 | 2.13 | Side-face holes: the only box side hole on the old route (`region … cut Cylinder` from +X through -X) is an Extrude with a side `Hole<Shaft>`, same centre, radius and centred frame; a blind countersink on top (`end: depth d`) is a flat-floored Compose countersink. A trace of `BuildComposition` over all 1838 fixtures now fires for none | done |
-| 2.14 | `BrepBoundedFillet/Chamfer`, `BrepBody.SafeBooleanComposition`: their only production caller is the V1 `FirmamentPrimitiveExecutor` (`ops:`), so they leave with item 1.3 rather than being reworked first | moved to cut 1 (1.3) |
-| 2.15 | `AxisAlignedBoxExtents` and the analytic surface records (`AnalyticSurface`, `AnalyticSurfaceKind`, `RecognizedCylinder/Cone/Sphere/Torus`) live in `Brep/Analytic` (namespace `Aetheris.Kernel.Core.Brep`). LatticeFill, Draft, the bounded chamfer, DFM enforcement and the build route no longer import the Boolean namespace; void facts and STEP normalization still read `SafeBooleanComposition` (goes with 1.3) | done |
-| 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. V1-only dependencies remain with 1.3. | done ([#849](https://github.com/yuechen-li-dev/Aetheris/pull/849)) |
+| 2.14 | Remove the occupied-cell fillet, internal chamfer and `BrepBody.SafeBooleanComposition`. Standalone box and corner chamfers remain. | local checkpoint |
+| 2.15 | Keep box extents and analytic records under `Brep/Analytic`. CNC queries read the face boundary. Void checks use shell roles. STEP normalization preserves those roles. | done for records, local checkpoint for remaining readers |
+| 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. | done ([#849](https://github.com/yuechen-li-dev/Aetheris/pull/849)) |
 | 2.17 | Re-baseline STEP and topology fixtures once, after 2.8–2.13 | open |
 
-How to know 2.8–2.13 are finished: the 1,741-file corpus run with a tracer on `BuildComposition` reaches it from
-no V2 document. See `compose-continuous-walls.md` for what is done.
+The old `BuildComposition` entry point is absent from the local build. See [the retirement checks](v1-boolean-retirement.md) for comparison against the canonical STEP outputs.
 
 ## Cut 1: the general boolean
 
-See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary, hole recovery checks and remaining type dependencies.
-
-`BrepBoolean.Execute` (union, subtract, intersect), the orthogonal-union builder, the pocket, keyway and slot
-families, body recognition, `SafeComposition.TryRecognize` and `HoleFeatureRecognition`. No V2 document reaches
-them.
+See the [local checkpoint](v1-boolean-retirement.md) for the migration boundary, hole recovery and removal of the general boolean namespace. Fixture retirement remains open.
 
 | # | Item | Status |
 | --- | --- | --- |
@@ -54,7 +48,7 @@ them.
 | 1.3 | `FirmamentPrimitiveExecutor` and `CirBrepMaterializer` boolean calls (the V1 primitive bridge) | local checkpoint, including hole recovery |
 | 1.4 | V1 auto-hole PMI in `FirmamentStepExporter` (uses `HoleFeatureRecognition`) | local checkpoint |
 | 1.5 | Remove boolean calls from the FrictionLab CIR experiments | local checkpoint, section and recognition checks run by default |
-| 1.6 | Delete the namespace; delete or port its tests | open |
+| 1.6 | Delete the namespace and port or retire its tests | local checkpoint |
 
 ## Release
 
@@ -64,4 +58,4 @@ them.
 | R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | open |
 | R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | done (re-pin at release) |
 | R.4 | Version props, SDK package version, release lane tag (2.1.0) | open |
-| R.5 | Full lane, [canonical STEP replay and clean Learn builds](hole-route-removal.md#canonical-replay). Repeat on the final release revision. | verified locally, repeat at release |
+| R.5 | Full lane, [canonical STEP replay and clean Learn builds](v1-boolean-retirement.md#canonical-replay). Repeat on the final release revision. | verified locally after namespace deletion, repeat at release |

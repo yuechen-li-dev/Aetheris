@@ -48,6 +48,6 @@ internal static class FirmamentPrimitiveExecutionTranslation
             }
         }
 
-        return new BrepBody(body.Topology, translatedGeometry, body.Bindings, vertexPoints, body.SafeBooleanComposition?.Translate(translation));
+        return new BrepBody(body.Topology, translatedGeometry, body.Bindings, vertexPoints, body.ShellRepresentation);
     }
 }

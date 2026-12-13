@@ -335,7 +335,7 @@ internal static class StepFaceOrientationResolver
         var points = body.Topology.Vertices
             .Where(vertex => body.TryGetVertexPoint(vertex.Id, out _))
             .ToDictionary(vertex => vertex.Id, vertex => { body.TryGetVertexPoint(vertex.Id, out var point); return point; });
-        return new BrepBody(body.Topology, body.Geometry, bindings, points, body.SafeBooleanComposition, body.ShellRepresentation, faceOrientationReport);
+        return new BrepBody(body.Topology, body.Geometry, bindings, points, body.ShellRepresentation, faceOrientationReport);
     }
 
     /// <summary>A mesh for the volume sign only: coarse in angle, a chord of a fortieth of the part's smallest

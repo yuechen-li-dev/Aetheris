@@ -1,14 +1,9 @@
-using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
-using Aetheris.Kernel.Core.Geometry.Curves;
-using Aetheris.Kernel.Core.Geometry.Surfaces;
-using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Numerics;
-using Aetheris.Kernel.Core.Results;
 
-namespace Aetheris.Kernel.Core.Brep.Boolean;
+namespace Aetheris.Kernel.Core.Brep;
 
-public static class BrepBooleanBoxRecognition
+internal static class AxisAlignedBoxRecognition
 {
     public static bool TryRecognizeAxisAlignedBox(BrepBody body, ToleranceContext tolerance, out AxisAlignedBoxExtents extents, out string reason)
     {
@@ -17,20 +12,13 @@ public static class BrepBooleanBoxRecognition
 
         if (body.Topology.Vertices.Count() != 8 || body.Topology.Edges.Count() != 12 || body.Topology.Faces.Count() != 6)
         {
-            reason = "topology does not match M08 box counts.";
+            reason = "topology does not match box counts.";
             return false;
         }
 
-        var profile = BrepRecognitionProfile.Scan(body, tolerance);
-        if (profile.FaceCount != 6)
+        if (body.Bindings.FaceBindings.Count() != 6)
         {
             reason = "box recognition requires exactly six face bindings.";
-            return false;
-        }
-        
-        if (!profile.IsSingleSurface || profile.PrimarySurfaceKind != SurfaceGeometryKind.Plane)
-        {
-            reason = "box recognition requires planar surfaces for all faces.";
             return false;
         }
 
@@ -113,7 +101,7 @@ public static class BrepBooleanBoxRecognition
 
         if (!(hasXMin && hasXMax && hasYMin && hasYMax && hasZMin && hasZMax))
         {
-            reason = "box recognition requires ±X/±Y/±Z face normals.";
+            reason = "box recognition requires Ã‚Â±X/Ã‚Â±Y/Ã‚Â±Z face normals.";
             return false;
         }
 
@@ -125,36 +113,5 @@ public static class BrepBooleanBoxRecognition
         }
 
         return true;
-    }
-
-    public static KernelResult<BrepBody> CreateBoxFromExtents(AxisAlignedBoxExtents extents)
-    {
-        var width = extents.MaxX - extents.MinX;
-        var height = extents.MaxY - extents.MinY;
-        var depth = extents.MaxZ - extents.MinZ;
-        var create = BrepPrimitives.CreateBox(width, height, depth);
-        if (!create.IsSuccess)
-        {
-            return create;
-        }
-
-        var center = new Vector3D((extents.MinX + extents.MaxX) * 0.5d, (extents.MinY + extents.MaxY) * 0.5d, (extents.MinZ + extents.MaxZ) * 0.5d);
-        var translatedGeometry = new BrepGeometryStore();
-
-        foreach (var curve in create.Value.Geometry.Curves)
-        {
-            translatedGeometry.AddCurve(curve.Key, curve.Value.Kind == CurveGeometryKind.Line3 && curve.Value.Line3 is Line3Curve line
-                ? CurveGeometry.FromLine(new Line3Curve(line.Origin + center, line.Direction))
-                : curve.Value);
-        }
-
-        foreach (var surface in create.Value.Geometry.Surfaces)
-        {
-            translatedGeometry.AddSurface(surface.Key, surface.Value.Kind == SurfaceGeometryKind.Plane && surface.Value.Plane is PlaneSurface plane
-                ? SurfaceGeometry.FromPlane(new PlaneSurface(plane.Origin + center, plane.Normal, plane.UAxis))
-                : surface.Value);
-        }
-
-        return KernelResult<BrepBody>.Success(new BrepBody(create.Value.Topology, translatedGeometry, create.Value.Bindings), create.Diagnostics);
     }
 }

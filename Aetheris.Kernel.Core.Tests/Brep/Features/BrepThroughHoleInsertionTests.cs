@@ -24,6 +24,9 @@ public sealed class BrepThroughHoleInsertionTests
         Assert.InRange((region.Bounds.Max - new Point3D(-4.9, 5.1, 4)).Length, 0, 1e-9);
         Assert.Equal(3.1, region.ClearanceRadius, 10);
         Assert.Equal(source.Topology.Faces.Count() + 1, body.Topology.Faces.Count());
+        Assert.Equal(source.Topology.Vertices.Count() + 2, body.Topology.Vertices.Count());
+        Assert.Equal(source.Topology.Edges.Count() + 3, body.Topology.Edges.Count());
+        Assert.False(body.Bindings.GetFaceBinding(wall).Orientation.IsAlignedWithSurface);
         Assert.Equal(3, body.GetFaceSurface(wall).Cylinder!.Value.Radius, 10);
         Assert.Null(body.Bindings.GetFaceBinding(wall).SourceStepEntityId);
         foreach (var face in source.Topology.Faces)

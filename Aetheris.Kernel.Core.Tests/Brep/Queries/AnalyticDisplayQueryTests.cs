@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Queries;
@@ -262,7 +261,7 @@ public sealed class AnalyticDisplayQueryTests
     [Fact]
     public void BodyLevelNearestHit_BoxCylinderThroughHole_QueriesExteriorAndHoleSurface()
     {
-        var body = CreateBoxCylinderThroughHole();
+        var body = TestStock.Import("offset-bore");
 
         var exteriorRay = new Ray3D(new Point3D(-30d, 0d, 6d), Direction3D.Create(new Vector3D(1d, 0d, 0d)));
         Assert.True(AnalyticDisplayQuery.TryIntersectBody(body, exteriorRay, out var exteriorHit));
@@ -287,7 +286,7 @@ public sealed class AnalyticDisplayQueryTests
     [Fact]
     public void BodyLevelNearestHit_BoxConeThroughHole_QueriesExteriorOpeningAndConicalSide()
     {
-        var body = CreateBoxConeThroughHole();
+        var body = TestStock.Import("tapered-bore");
 
         var exteriorRay = new Ray3D(new Point3D(-30d, 0d, 6d), Direction3D.Create(new Vector3D(1d, 0d, 0d)));
         Assert.True(AnalyticDisplayQuery.TryIntersectBody(body, exteriorRay, out var exteriorHit));
@@ -308,7 +307,7 @@ public sealed class AnalyticDisplayQueryTests
     [Fact]
     public void BodyLevelNearestHit_BoxSphereCavity_DoesNotExposeCavityToExteriorRays()
     {
-        var body = CreateBoxSphereCavity();
+        var body = TestStock.Import("sphere-cavity");
 
         var exteriorRay = new Ray3D(new Point3D(-30d, 0d, 0d), Direction3D.Create(new Vector3D(1d, 0d, 0d)));
         Assert.True(AnalyticDisplayQuery.TryIntersectBody(body, exteriorRay, out var exteriorHit));
@@ -320,15 +319,11 @@ public sealed class AnalyticDisplayQueryTests
     }
 
     [Fact]
-    public void BodyLevelNearestHit_BoxBooleanRegression_StillResolvesNearestHit()
+    public void BodyLevelNearestHit_TranslatedBox_StillResolvesNearestHit()
     {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-2d, 2d, -2d, 2d, -2d, 2d)).Value;
-        var right = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(1d, 3d, -2d, 2d, -2d, 2d)).Value;
-        var result = BrepBoolean.Intersect(left, right);
-        Assert.True(result.IsSuccess);
-
+        var box = TestStock.Box(new(1, 2, -2, 2, -2, 2));
         var ray = new Ray3D(new Point3D(-5d, 0d, 0d), Direction3D.Create(new Vector3D(1d, 0d, 0d)));
-        Assert.True(AnalyticDisplayQuery.TryIntersectBody(result.Value, ray, out var hit));
+        Assert.True(AnalyticDisplayQuery.TryIntersectBody(box, ray, out var hit));
         Assert.Equal(SurfaceGeometryKind.Plane, hit.SurfaceKind);
         Assert.Equal(1d, hit.Position.X, 12);
     }
@@ -345,33 +340,6 @@ public sealed class AnalyticDisplayQueryTests
         }
 
         throw new InvalidOperationException($"Face kind {kind} not found.");
-    }
-
-    private static BrepBody CreateBoxCylinderThroughHole()
-    {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-20d, 20d, -15d, 15d, 0d, 12d)).Value;
-        var right = TransformBody(BrepPrimitives.CreateCylinder(4d, 20d).Value, Transform3D.CreateTranslation(new Vector3D(3d, -2d, 6d)));
-        var result = BrepBoolean.Subtract(left, right);
-        Assert.True(result.IsSuccess);
-        return result.Value;
-    }
-
-    private static BrepBody CreateBoxConeThroughHole()
-    {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-12d, 12d, -10d, 10d, 0d, 10d)).Value;
-        var right = CreateCone(bottomRadius: 6d, topRadius: 0d, height: 20d);
-        var result = BrepBoolean.Subtract(left, right);
-        Assert.True(result.IsSuccess);
-        return result.Value;
-    }
-
-    private static BrepBody CreateBoxSphereCavity()
-    {
-        var left = BrepBooleanBoxRecognition.CreateBoxFromExtents(new AxisAlignedBoxExtents(-10d, 10d, -10d, 10d, -10d, 10d)).Value;
-        var right = TransformBody(BrepPrimitives.CreateSphere(6d).Value, Transform3D.CreateTranslation(new Vector3D(0d, 0d, 0d)));
-        var result = BrepBoolean.Subtract(left, right);
-        Assert.True(result.IsSuccess);
-        return result.Value;
     }
 
     private static BrepBody CreateTrimmedSphereBody()
@@ -482,6 +450,6 @@ public sealed class AnalyticDisplayQueryTests
             }
         }
 
-        return new BrepBody(body.Topology, geometry, body.Bindings, vertexPoints, body.SafeBooleanComposition, body.ShellRepresentation);
+        return new BrepBody(body.Topology, geometry, body.Bindings, vertexPoints, body.ShellRepresentation);
     }
 }

@@ -1,4 +1,3 @@
-using Aetheris.Kernel.Core.Brep.Boolean;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Picking;
 using Aetheris.Kernel.Core.Brep.Tessellation;
@@ -59,34 +58,28 @@ public sealed class Step242InnerShellExportTests
     }
 
     [Fact]
-    public void Subtract_BoxSphereCavity_InnerShellBody_ValidatesExportsAndExternalPickerStaysOnOuterShell()
+    public void Imported_BoxSphereCavity_InnerShellBody_ValidatesExportsAndExternalPickerStaysOnOuterShell()
     {
-        var outer = BrepPrimitives.CreateBox(40d, 30d, 12d);
-        var inner = BrepPrimitives.CreateSphere(4d);
-        Assert.True(outer.IsSuccess);
-        Assert.True(inner.IsSuccess);
+        var body = Brep.TestStock.Import("sphere-cavity");
+        Assert.NotNull(body.ShellRepresentation);
+        Assert.Single(body.ShellRepresentation!.InnerShellIds);
 
-        var subtract = BrepBoolean.Subtract(outer.Value, inner.Value);
-        Assert.True(subtract.IsSuccess);
-        Assert.NotNull(subtract.Value.ShellRepresentation);
-        Assert.Single(subtract.Value.ShellRepresentation!.InnerShellIds);
-
-        var validation = BrepBindingValidator.Validate(subtract.Value, requireAllEdgeAndFaceBindings: true);
+        var validation = BrepBindingValidator.Validate(body, requireAllEdgeAndFaceBindings: true);
         Assert.True(validation.IsSuccess);
 
-        var export = Step242Exporter.ExportBody(subtract.Value);
+        var export = Step242Exporter.ExportBody(body);
         Assert.True(export.IsSuccess);
         Assert.Contains("BREP_WITH_VOIDS", export.Value, StringComparison.Ordinal);
 
-        var tessellation = BrepDisplayTessellator.Tessellate(subtract.Value);
+        var tessellation = BrepDisplayTessellator.Tessellate(body);
         Assert.True(tessellation.IsSuccess);
         Assert.NotEmpty(tessellation.Value.FacePatches);
 
-        var outerFaceIds = subtract.Value.Topology.GetShell(subtract.Value.ShellRepresentation.OuterShellId).FaceIds.ToHashSet();
+        var outerFaceIds = body.Topology.GetShell(body.ShellRepresentation.OuterShellId).FaceIds.ToHashSet();
         var ray = new Ray3D(
             new Point3D(0d, 0d, 100d),
             Direction3D.Create(new Vector3D(0d, 0d, -1d)));
-        var pick = BrepPicker.Pick(subtract.Value, tessellation.Value, ray, PickQueryOptions.Default with { NearestOnly = true });
+        var pick = BrepPicker.Pick(body, tessellation.Value, ray, PickQueryOptions.Default with { NearestOnly = true });
 
         Assert.True(pick.IsSuccess);
         var hit = Assert.Single(pick.Value);
@@ -106,7 +99,6 @@ public sealed class Step242InnerShellExportTests
             box.Value.Geometry,
             box.Value.Bindings,
             vertexPoints: null,
-            safeBooleanComposition: null,
             shellRepresentation: new BrepBodyShellRepresentation(shellId, [shellId]));
 
         var validation = BrepBindingValidator.Validate(invalid);
@@ -257,7 +249,6 @@ public sealed class Step242InnerShellExportTests
             geometry,
             bindings,
             vertexPoints: null,
-            safeBooleanComposition: null,
             shellRepresentation: new BrepBodyShellRepresentation(outerShellId, [innerShellId]));
     }
 

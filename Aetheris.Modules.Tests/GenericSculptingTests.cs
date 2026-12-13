@@ -14,7 +14,7 @@ public sealed class GenericSculptingTests
     {
         var result = Compile("exact-face"); var before = result.States["exact"]; var after = result.OutputState!;
         Assert.Null(after.Construction); Assert.Same(before.Body.Topology, after.Body.Topology);
-        Assert.Null(after.Body.SafeBooleanComposition);
+
         Assert.Equal(before.Body.Geometry.Curves, after.Body.Geometry.Curves);
         foreach (var face in before.Body.Topology.Faces.Where(f => f.Id.Value != 2))
         {

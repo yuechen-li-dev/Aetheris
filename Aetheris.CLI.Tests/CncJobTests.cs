@@ -446,16 +446,16 @@ public sealed class CncJobTests
     [InlineData("maxStepDown: Length", "maxStepDown: Angle", true, "Angle")]
     [InlineData("slot: 2", "slot: 1", true, "slot")]
     [InlineData("fluteLength: 18mm", "fluteLength: 28mm", true, "stickout")]
-    [InlineData("diameter: 6mm", "diameter: 6deg", true, "mm")]
+    [InlineData("diameter: 6mm", "diameter: 6deg", true, "requires Length")]
     [InlineData("tool: Rougher", "tool: MountDrill", true, "end mill")]
-    [InlineData("tool.cutter.diameter * 0.3", "tool.cutter.diameter * 2", true, "step-over")]
+    [InlineData("radial: 0.3", "radial: 2.0", true, "step-over")]
     [InlineData("finishing: Finish", "finishing: Bulk", false, "zero")]
     [InlineData("axis: +Z", "axis: -Z", false, "+Z")]
     [InlineData("tools: [Rougher, Finisher", "tools: [Finisher", false, "Rougher")]
     [InlineData("top: 32mm", "top: 14mm", false, "enclose")]
     [InlineData("clearance: 5mm", "clearance: 5mm extra: 4mm", false, "Unexpected")]
     [InlineData("target: Mount", "target: Missing", false, "Part")]
-    [InlineData("diameter: 6mm", "diameter: 6mm diameter: 3mm", true, "exactly once")]
+    [InlineData("diameter: 6mm", "diameter: 6mm diameter: 3mm", true, "more than once")]
     [InlineData("clearance: 5mm", "clearance: -1mm", false, "greater than zero")]
     [InlineData("tools: [Rougher", "tools: [Rougher, Rougher", false, "duplicate")]
     public void InvalidJobsRejectWithSource(string before, string after, bool shop, string reason)
@@ -467,6 +467,7 @@ public sealed class CncJobTests
         Assert.Contains(reason, diagnostic.Message);
         Assert.True(diagnostic.Line > 0);
         Assert.EndsWith(".firmament", diagnostic.SourceFile);
-        if (reason == "mm") Assert.EndsWith("shop.firmament", diagnostic.SourceFile);
+        // A slot collision belongs to the setup mounting both tools.
+        if (shop) Assert.EndsWith(reason == "slot" ? Source : "shop.firmament", diagnostic.SourceFile);
     }
 }

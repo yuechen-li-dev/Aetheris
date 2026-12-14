@@ -3,7 +3,7 @@ schema CNC
 include Mount: Part = Firmament("../PMI/showcase-bearing-mount").BearingMount;
 include "shop";
 
-Concept Struct Billet: RectangularStock {
+Static Billet: RectangularStock = RectangularStock {
     material: "6061-T6 aluminum"
     width: 140mm
     depth: 100mm

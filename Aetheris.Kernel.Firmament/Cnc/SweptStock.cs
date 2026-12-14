@@ -3,10 +3,11 @@ using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Firmament.Cnc;
 
-/// <summary>Contact along one flat-end sweep, in fractions of move length. Constant-Z
+/// <summary>Contact along a tool sweep, in fractions of move length. Constant-Z
 /// lines and circular arcs need first contact. A descending ramp also needs last
 /// contact, which sets the lowest cut height at this XY.</summary>
-internal readonly struct CutterStroke(MillMove move, double startZ, double endZ, double radius)
+internal readonly struct CutterStroke(MillMove move, double startZ, double endZ, double radius,
+    double flatRadius = 0, double rise = 0)
 {
     private readonly double dx = move.End.X - move.Start.X, dy = move.End.Y - move.Start.Y;
     private readonly double r2 = radius * radius;
@@ -14,6 +15,9 @@ internal readonly struct CutterStroke(MillMove move, double startZ, double endZ,
     private readonly double angle = move.Center is { } c ? Math.Atan2(move.Start.Y - c.Y, move.Start.X - c.X) : 0;
     internal double Length { get; } = double.Hypot(move.Length, endZ - startZ);
     internal double MinZ => endZ;
+    // Dilation and erosion by a cell's enclosing disk bound contact at every point
+    // of that cell. The flat tip radius may go negative for an eroded drill cone.
+    internal CutterStroke Offset(double delta) => new(move,startZ,endZ,radius+delta,flatRadius+delta,rise);
 
     // Axis-aligned envelope of a monotone line or an arc (extrema included).
     internal (double X0, double Y0, double X1, double Y1) Envelope()
@@ -33,6 +37,34 @@ internal readonly struct CutterStroke(MillMove move, double startZ, double endZ,
     private double Turn(double a) => ((a - angle) * Math.Sign(move.Sweep) + Math.Tau) % Math.Tau;
 
     internal bool Contact(double x, double y, out double first, out double height)
+    {
+        if (!Disk(x,y,out first,out height)) return false;
+        if (rise == 0) return true;
+        // Admitted tapers move either axially or at constant Z.
+        var u = x-move.Start.X;
+        var v = y-move.Start.Y;
+        double distance;
+        if (move.Center is { } center)
+        {
+            var a = x-center.X;
+            var b = y-center.Y;
+            distance = Turn(Math.Atan2(b,a)) <= Math.Abs(move.Sweep)
+                ? Math.Abs(Math.Sqrt(a*a+b*b)-arc)
+                : Math.Sqrt(Math.Min(u*u+v*v,(u-dx)*(u-dx)+(v-dy)*(v-dy)));
+        }
+        else
+        {
+            var l2 = dx*dx+dy*dy;
+            var t = l2 == 0 ? 0 : Math.Clamp((u*dx+v*dy)/l2,0,1);
+            u -= t*dx;
+            v -= t*dy;
+            distance = Math.Sqrt(u*u+v*v);
+        }
+        height += rise*Math.Max(0,distance-flatRadius);
+        return true;
+    }
+
+    private bool Disk(double x, double y, out double first, out double height)
     {
         first = 0;
         height = endZ;
@@ -65,7 +97,7 @@ internal readonly struct CutterStroke(MillMove move, double startZ, double endZ,
 /// <summary>+Z removal stock. CIR occupancy is the input prism minus the ordered
 /// cutter sweeps. The XY cache integrates volume and tracks engagement. Off-grid
 /// queries replay the same swept columns, without snapping to a nearby cell.</summary>
-internal sealed class SweptStock : IContinuumRegion
+internal sealed partial class SweptStock : IContinuumRegion
 {
     private readonly IContinuumRegion initial;
     private readonly List<CutterStroke> history = [];

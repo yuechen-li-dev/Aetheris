@@ -11,6 +11,9 @@ internal static class ProgramView
 #program output{font:13px ui-monospace,Consolas,monospace}
 #program p{margin-top:8px}
 #program button:first-child{min-width:65px}
+#stockCheck{margin:12px 0;padding:12px 14px;background:#fff4e2;border-left:3px solid #b35823}
+#stockCheck.ok{background:#edf6f3;border-color:#228674}
+#stockCheck p{margin-top:4px}
 """;
 
     internal const string Script = """
@@ -24,9 +27,24 @@ function showProgram(s){
   add(head,'h2','Setup replay');
   const events=run.events;
   add(head,'b',events.length+' events · '+(run.errors.length?'Replay failed':run.ready?'Motion checked':'Partial paths only'));
+  const v=data.verification;
+  const check=add(root,'div');check.id='stockCheck';
+  add(check,'b','Stock against final STEP · '+(v?.status??'Unchecked'));
+  if(v?.verified)check.className='ok';
+  if(!v)add(check,'p','Resolve outstanding operations and declare travel limits, then build with --require-verified.');
+  if(v?.columns){
+    add(check,'p',fmt(v.columns)+' columns at '+fmt(v.pitch)+' mm · XY comparison within '+(Math.ceil(v.horizontalBound*1000)/1000)+' mm · Geometric review only.');
+    if(v.events===events.length)add(check,'p','Removal in mm³ · STEP '+fmt(blank.volume-report.stepVolume)+' · Swept estimate '+fmt(v.removed)+' · Bounds '+fmt(v.removalLower)+' – '+fmt(v.removalUpper));
+  }
+  for(const f of v?.findings??[]){
+    const p=f.witness;
+    add(check,'p',(f.eventNumber?'#'+f.eventNumber+' · ':'')+(f.operation?f.operation+' · ':'')+f.message+
+      (p?' Work XYZ ('+[p.xy.x,p.xy.y,p.z].map(fmt).join(', ')+') mm':'')+(f.targetZ!=null?' · STEP Z '+fmt(f.targetZ)+' mm':''));
+  }
   if(run.errors.length){add(root,'p',run.errors.join(' '));return}
   if(!events.length){add(root,'p','No motion to review. Check the operation dependencies below.');return}
   const passes=add(root,'div');passes.className='passes';
+  const passInfo=add(root,'p');
   const views=add(root,'div');views.className='views';
   const controls=add(root,'div');controls.className='row';
   const play=add(controls,'button','Play'),slider=add(controls,'input'),read=add(controls,'output');
@@ -79,6 +97,8 @@ function showProgram(s){
     const progress=Number(slider.value)/10000*spans.length;
     const k=passIndex??Math.min(spans.length-1,Math.floor(progress)), span=spans[k];
     spans.forEach((a,j)=>a.button.setAttribute('aria-pressed',k===j));
+    const pass=v?.passes[k];
+    passInfo.textContent=pass?'Pass '+(k+1)+' · '+pass.operation+' · '+pass.stage+' · Estimated removal over this pass '+fmt(pass.removed)+' mm³':'';
     let rest=(progress-k)*span.length;
     const c=plan();
     c.fillStyle='#47616a';c.fillRect(stockX,stockY,blank.width,blank.depth);

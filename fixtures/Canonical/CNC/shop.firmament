@@ -1,17 +1,29 @@
 // Illustrative inventory. Slot and projection belong to the mounted assembly.
-Concept Struct EM6: FlatEndMill {
+Record RectangularStock {
+    material: String
+    width: Length
+    depth: Length
+    bottom: Length
+    top: Length
+}
+Record FlatEndMill { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+Record Drill { diameter: Length; fluteLength: Length; length: Length; pointAngle: Angle }
+Record Counterbore { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+Record BoringTool { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+Record ChamferMill { diameter: Length; tipDiameter: Length; pointAngle: Angle; fluteLength: Length; length: Length; flutes: Int }
+
+Static EM6: FlatEndMill = FlatEndMill {
     diameter: 6mm
     fluteLength: 18mm
     length: 55mm
     flutes: 3
 }
-Concept Struct EM4: FlatEndMill {
+Static EM4: FlatEndMill = EM6 with {
     diameter: 4mm
     fluteLength: 16mm
     length: 50mm
-    flutes: 3
 }
-Concept Struct ClearanceDrill: Drill {
+Static ClearanceDrill: Drill = Drill {
     diameter: 6.6mm
     fluteLength: 32mm
     length: 72mm
@@ -45,17 +57,42 @@ Concept MillPass {
     floorAllowance: Length
 }
 
-Concept Struct Bulk: MillPass {
-    tool: Rougher
-    maxStepDown: tool.cutter.diameter * 0.5
-    maxStepOver: tool.cutter.diameter * 0.3
+Record PassSpec {
+    axial: Float
+    radial: Float
+    wallAllowance: Length
+    floorAllowance: Length
+}
+Static Roughing: PassSpec = PassSpec {
+    axial: 0.5
+    radial: 0.3
     wallAllowance: 0.2mm
     floorAllowance: 0.1mm
 }
-Concept Struct Finish: MillPass {
-    tool: Finisher
-    maxStepDown: tool.cutter.diameter * 0.5
-    maxStepOver: tool.cutter.diameter * 0.1
+Static Finishing: PassSpec = Roughing with {
+    radial: 0.1
     wallAllowance: 0mm
     floorAllowance: 0mm
+}
+
+Concept PositiveEngagement(axial: Float, radial: Float) => axial > 0.0 && radial > 0.0
+Require ValidFinish => PositiveEngagement(Finishing.axial, Finishing.radial)
+
+Template<Spec: PassSpec>
+Concept Struct RoughPass: MillPass {
+    Require ValidRoughing => PositiveEngagement(Spec.axial, Spec.radial)
+    tool: Rougher
+    maxStepDown: tool.cutter.diameter * Spec.axial
+    maxStepOver: tool.cutter.diameter * Spec.radial
+    wallAllowance: Spec.wallAllowance
+    floorAllowance: Spec.floorAllowance
+}
+Concept Struct Bulk = RoughPass<Spec: Roughing>
+
+Concept Struct Finish: MillPass {
+    tool: Finisher
+    maxStepDown: tool.cutter.diameter * Finishing.axial
+    maxStepOver: tool.cutter.diameter * Finishing.radial
+    wallAllowance: Finishing.wallAllowance
+    floorAllowance: Finishing.floorAllowance
 }

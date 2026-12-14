@@ -5,6 +5,11 @@ public readonly record struct WorkPose(MillPoint XY, double Z);
 public sealed record MotionEvent(string Kind, string Mode, string? Operation, string? Feature, string? Tool,
     string? Stage, WorkPose From, WorkPose To, MillPoint? Center = null, double Sweep = 0)
 {
+    // Keep the process state on the same ordered stream that stock verification consumes.
+    public int? Slot { get; init; }
+    public CuttingData? Cutting { get; init; }
+    public double? FeedMmPerMin { get; init; }
+
     public double Length => Center is { } c ? From.XY.Distance(c)*Math.Abs(Sweep)
         : double.Hypot(From.XY.Distance(To.XY), From.Z-To.Z);
 }
@@ -16,6 +21,7 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
     internal static MotionProgram Build(MillingSetup setup, SetupCoverage coverage, Blank blank)
     {
         var moves = new List<MotionEvent>();
+        var tools = setup.Tools.ToDictionary(t => t.Name,StringComparer.Ordinal);
         WorkPose cursor = default;
         string? active = null;
         foreach (var op in coverage.Operations.Where(o => o.PathIndex.HasValue))
@@ -23,6 +29,8 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
             var path = setup.Paths[op.PathIndex!.Value];
             foreach (var stage in path.Stages)
             {
+                if (!tools.TryGetValue(stage.Tool,out var tool))
+                    return new(setup.Name, [], false, [$"{op.Id} · mount {stage.Tool} in {setup.Name}."]);
                 long count = stage.Links.Length + (long)stage.Depths.Length * stage.Chains.Sum(c => c.Length);
                 if (count + moves.Count + 4 > 250_000)
                     return new(setup.Name, [], coverage.Complete, ["Replay exceeds 250,000 events. Increase the milling increments."]);
@@ -74,12 +82,15 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
         if (setup.Name != coverage.Setup) return ["Coverage belongs to a different setup."];
         bool Near(double a, double b) => Math.Abs(a-b) < tol;
         bool Same(WorkPose a, WorkPose b) => Near(a.Z,b.Z) && a.XY.Distance(b.XY) < tol;
+        if (coverage.Complete && ProcessPlan.CheckOrder(setup,coverage) is { } errorMessage)
+            return [errorMessage];
         var tools = setup.Tools.ToDictionary(t => t.Name);
         var expected = coverage.Operations.Where(o => o.PathIndex.HasValue)
             .SelectMany(o => setup.Paths[o.PathIndex!.Value].Stages.Select(stage => (op:o,stage))).ToArray();
         if (events.Count == 0) return expected.Length == 0 ? [] : ["Missing setup and cutting events."];
         var cursor = events[0].From;
         if (events[0].Kind != "Setup" || events[0].Mode != "State" || !Same(cursor,events[0].To) ||
+            events[0] is not { Slot: null, Cutting: null, FeedMmPerMin: null } ||
             !Near(cursor.Z,setup.ClearanceZ)) return ["Start at setup clearance."];
         string? active = null;
         int i = 1;
@@ -87,12 +98,13 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
         {
             string error = $"{op.Id} / {stage.Kind}";
             if (!tools.TryGetValue(stage.Tool,out var tool)) return [$"{error} · tool is absent."];
+            if (ProcessPlan.CheckTool(setup,stage,tool) is { } issue) return [$"{error} · {issue}"];
             if (active != stage.Tool)
             {
                 if (!State("ToolChange")) return [$"{error} · select {stage.Tool} at clearance."];
                 active = stage.Tool;
             }
-            if (!State("Begin")) return [$"{error} · missing or out-of-order operation."];
+            if (!State("Begin")) return [$"{error} · missing or out-of-order operation, or mismatched cutting data."];
             int first = i;
             double length = 0;
             while (i < events.Count && events[i].Mode != "State")
@@ -100,6 +112,8 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                 var m = events[i++];
                 if (!Tagged(m) || !Same(cursor,m.From) || !double.IsFinite(m.Length))
                     return [$"{error} · discontinuity or incorrect feature/tool at event {i}."];
+                if (m.Slot != null || m.Cutting != null || m.FeedMmPerMin != tool.CuttingData?.FeedFor(m.Mode,m.Kind))
+                    return [$"{error} · unexpected process change or feed at event {i}. Rebuild with the selected cutting data."];
                 if (m.Mode == "Rapid")
                 {
                     bool valid = m.Kind switch
@@ -201,6 +215,8 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
             bool State(string kind)
             {
                 if (i >= events.Count || events[i] is not { Mode:"State" } m || m.Kind != kind ||
+                    m.Slot != (kind == "ToolChange" ? tool.Slot : (int?)null) ||
+                    m.Cutting != (kind == "Begin" ? tool.CuttingData : null) || m.FeedMmPerMin != null ||
                     !Tagged(m) || !Near(cursor.Z,setup.ClearanceZ) || !Same(cursor,m.From) || !Same(cursor,m.To)) return false;
                 i++;
                 return true;

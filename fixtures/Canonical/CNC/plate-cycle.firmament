@@ -3,7 +3,7 @@ schema CNC
 include Target: Part = Firmament("counterbored-plate").CounterboredPlate;
 include "shop";
 
-Concept Struct Blank: RectangularStock {
+Static Blank: RectangularStock = RectangularStock {
     material: "6061-T6 aluminum"
     width: 48mm
     depth: 32mm
@@ -12,7 +12,7 @@ Concept Struct Blank: RectangularStock {
 }
 
 // Flat-bottom axial cutter for a pre-drilled hole.
-Concept Struct Seat11: Counterbore {
+Static Seat11: Counterbore = Counterbore {
     diameter: 11mm
     fluteLength: 12mm
     length: 55mm
@@ -39,6 +39,9 @@ Concept Struct TopSide: MillingSetup {
     axis: +Z
     origin: [0mm, 0mm, Blank.top]
     clearance: 5mm
+    // Illustrative tool-tip travel in work coordinates.
+    travelMin: [-90mm, -70mm, -50mm]
+    travelMax: [90mm, 70mm, 30mm]
     tools: [Rougher, Finisher, MountDrill, SeatTool]
     roughing: Bulk
     finishing: Finish

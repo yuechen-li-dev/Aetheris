@@ -3,7 +3,7 @@ schema CNC
 include Mount: Part = Firmament("../PMI/showcase-bearing-mount").BearingMount;
 include "shop";
 
-Concept Struct Billet: RectangularStock {
+Static Billet: RectangularStock = RectangularStock {
     material: "6061-T6 aluminum"
     width: 140mm
     depth: 100mm
@@ -27,11 +27,11 @@ Concept Struct Nest: BondedPad {
     ]
 }
 
-Concept Struct Pilot: Drill { diameter: 21.5mm; fluteLength: 40mm; length: 95mm; pointAngle: 118deg }
-Concept Struct Bore22: BoringTool { diameter: 22mm; fluteLength: 32mm; length: 80mm; flutes: 1 }
-Concept Struct Seat11: Counterbore { diameter: 11mm; fluteLength: 15mm; length: 60mm; flutes: 3 }
-Concept Struct EM12: FlatEndMill { diameter: 12mm; fluteLength: 22mm; length: 75mm; flutes: 3 }
-Concept Struct Bevel: ChamferMill {
+Static Pilot: Drill = Drill { diameter: 21.5mm; fluteLength: 40mm; length: 95mm; pointAngle: 118deg }
+Static Bore22: BoringTool = BoringTool { diameter: 22mm; fluteLength: 32mm; length: 80mm; flutes: 1 }
+Static Seat11: Counterbore = Counterbore { diameter: 11mm; fluteLength: 15mm; length: 60mm; flutes: 3 }
+Static EM12: FlatEndMill = FlatEndMill { diameter: 12mm; fluteLength: 22mm; length: 75mm; flutes: 3 }
+Static Bevel: ChamferMill = ChamferMill {
     diameter: 10mm
     tipDiameter: 2mm
     pointAngle: 90deg
@@ -45,12 +45,16 @@ Concept Struct SeatTool: ToolAssembly { cutter: Seat11; slot: 6; stickout: 30mm;
 Concept Struct ProfileTool: ToolAssembly { cutter: EM12; slot: 7; stickout: 36mm; holderDiameter: 32mm }
 Concept Struct EdgeTool: ToolAssembly { cutter: Bevel; slot: 8; stickout: 24mm; holderDiameter: 20mm }
 
+Static ProfileSettings: PassSpec = Finishing with {
+    axial: 0.25
+    radial: 0.5
+}
 Concept Struct Perimeter: MillPass {
     tool: ProfileTool
-    maxStepDown: 3mm
-    maxStepOver: 6mm
-    wallAllowance: 0mm
-    floorAllowance: 0mm
+    maxStepDown: tool.cutter.diameter * ProfileSettings.axial
+    maxStepOver: tool.cutter.diameter * ProfileSettings.radial
+    wallAllowance: ProfileSettings.wallAllowance
+    floorAllowance: ProfileSettings.floorAllowance
 }
 Concept Struct Cycle: ProfiledPlateCycle {
     facing: Perimeter
@@ -68,6 +72,9 @@ Concept Struct Op10: MillingSetup {
     axis: +Z
     origin: [0mm, 0mm, Billet.top]
     clearance: 5mm
+    // Illustrative tool-tip travel in work coordinates.
+    travelMin: [-90mm, -70mm, -50mm]
+    travelMax: [90mm, 70mm, 30mm]
     tools: [Rougher, Finisher, MountDrill, PilotTool, BoreTool, SeatTool, ProfileTool, EdgeTool]
     roughing: Bulk
     finishing: Finish

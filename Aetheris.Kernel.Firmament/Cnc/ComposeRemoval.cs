@@ -45,6 +45,7 @@ public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, doub
     public double ResidualVolume => ComposeVolume - StepVolume;
     public double ShadowVolume => Bands.Sum(b => b.ShadowArea * (b.To - b.From));
     public InspectionRequirements? Inspection { get; init; }
+    [JsonIgnore] internal Aetheris.Kernel.Core.Brep.BrepBody? FinalBody { get; init; }
 }
 
 /// <summary>Measure obligations in the normalized stack. No cutter, setup or scheduling assumptions.</summary>
@@ -115,6 +116,7 @@ public static class ComposeRemoval
         return new(parsed.Document?.ModelName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
             mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
         {
+            FinalBody = step.Value,
             Inspection = new(pmi.OfType<Step242SemanticPmiDatum>().ToArray(), pmi.OfType<Step242SemanticPmiDimension>().ToArray(),
                 pmi.OfType<Step242SemanticPmiHole>().ToArray(), pmi.OfType<Step242SemanticPmiGeometricTolerance>().ToArray(),
                 pmi.OfType<Step242SemanticPmiNote>().ToArray())

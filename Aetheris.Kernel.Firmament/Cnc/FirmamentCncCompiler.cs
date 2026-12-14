@@ -6,7 +6,10 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 
 public sealed record CncTool(string Name, string Kind, double Diameter, double FluteLength, double Length,
     int? Flutes = null, double? PointAngle = null, double? TipDiameter = null);
-public sealed record CncAssembly(string Name, int Slot, CncTool Cutter, double Stickout, double HolderDiameter);
+public sealed record CncAssembly(string Name, int Slot, CncTool Cutter, double Stickout, double HolderDiameter)
+{
+    public CuttingData? CuttingData { get; init; }
+}
 public sealed record MillingPolicy(string Name, string Tool, double MaxStepDown, double MaxStepOver,
     double WallAllowance, double FloorAllowance);
 public sealed record WorkBand(double From, double To, double RemovalVolume);
@@ -18,13 +21,18 @@ public sealed record MillingSetup(string Name, string Axis, double[] Origin, dou
     public MillingPath[] Paths { get; init; } = [];
     public PlateCycle? PlateCycle { get; init; }
     public MotionProgram? Program { get; init; }
+    public MachineLimits? Machine { get; init; }
+    public ProcessPlan? Process { get; init; }
+    public TravelLimits? Travel { get; init; }
 }
 public sealed record CncJob(string Name, string Target, string Stock, string Material, MillingSetup[] Setups,
     RemovalReport Removal, SetupCoverage[] Coverage)
 {
     public bool Complete => Coverage.Length > 0 && Coverage.All(c => c.Complete) &&
         Setups.All(s => s.Program is { Ready: true });
-    // A complete operation plan still needs independent verification and a controller post.
+    public StockVerification? Verification { get; init; }
+    public bool PlanReady => Complete && Verification?.Verified == true && Setups.All(s => s.Process?.Ready == true);
+    // The controller post and independent output replay remain separate gates.
     public bool CanPost => false;
 }
 public sealed record CncCompilation(CncJob? Job, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
@@ -54,13 +62,14 @@ public static class FirmamentCncCompiler
                     SourceSpan = d.SourceSpan is { } span ? new(span.Start, span.Length) : null
                 }).ToArray());
             var projection = graph.ProjectSource(graph.Root);
+            var binding = new FirmamentDomainBinding(projection.Text, path, "Job", new HashSet<string>());
             try
             {
-                return new(new CncBinding(graph, projection.Text).Bind(), []);
+                return new(new CncBinding(graph, binding).Bind(), []);
             }
             catch (CncBinding.Rejection error)
             {
-                var origin = projection.Original(error.Span);
+                var origin = projection.Original(error.Original ? error.Span : binding.OriginalSpan(error.Span) ?? error.Span);
                 var file = origin?.Source ?? path;
                 var text = file == path ? source : File.ReadAllText(file);
                 var span = origin == null ? new FirmamentV2SourceSpan(0, 0) : new(origin.Start, origin.Length);
@@ -78,58 +87,85 @@ public static class FirmamentCncCompiler
         new(null, [new(code, "error", message) { SourceFile = path }]);
 }
 
-internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
+internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBinding binding)
 {
-    internal sealed class Rejection(string code, string message, FirmamentV2SourceSpan span) : Exception(message)
+    internal sealed class Rejection(string code, string message, FirmamentV2SourceSpan span, bool original = false) : Exception(message)
     {
+        internal bool Original => original;
         internal string Code { get; } = code;
         internal FirmamentV2SourceSpan Span { get; } = span;
     }
 
     private readonly Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, FirmamentNumericEvaluation.Value> values = new(StringComparer.Ordinal);
+    private readonly Dictionary<(Entry, string), FirmamentNumericEvaluation.Value> values = [];
+    private readonly HashSet<(Entry, string)> resolving = [];
     private readonly Dictionary<string, CncTool> cutters = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, MachineLimits> machines = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CncAssembly> assemblies = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MillingPolicy> policies = new(StringComparer.Ordinal);
 
     internal CncJob Bind()
     {
-        var syntax = FirmamentSyntaxParser.Parse(source);
-        if (!syntax.IsSuccess) throw Diagnostic(syntax.Diagnostics[0]);
-        var concepts = new FirmamentConcepts(source);
-        if (concepts.Diagnostics.Count > 0) throw Diagnostic(concepts.Diagnostics[0]);
-        foreach (var statement in syntax.Document.Statements)
+        var document = binding.Document;
+        var concepts = binding.Concepts;
+        CheckBinding();
+        binding.BindCommonRequirements(document.Statements);
+        CheckBinding();
+        foreach (var statement in document.Statements)
         {
-            if (statement is not DeclarationSyntax { Name: { } name, Body: not null, HasParameterList: false,
-                Type.Arguments.Count: 0, Initializer: null, ResultType: null, Clauses.Count: 0, Occurrence: false, Target: null } d)
-                throw new Rejection("cnc-declaration", "Use a Job, a structural Concept or a typed Concept Struct.", statement.Span);
-            if (d.Type.Name.Text == "Concept" && d.Modifiers.Count == 0 && concepts.HasContract(name.Text))
+            if (statement is DeclarationSyntax common && binding.OwnsCommonDeclaration(common))
             {
-                if (IsBuiltIn(name.Text) || name.Text == "Job")
-                    throw new Rejection("cnc-contract", $"'{name.Text}' is a built-in CNC type. Choose another contract name.", name.Span);
+                if (common.Type.Name.Text == "Concept" && common.Name is { } contract &&
+                    (IsBuiltIn(contract.Text) || contract.Text == "Job"))
+                    throw new Rejection("cnc-contract", $"'{contract.Text}' is a built-in CNC type. Choose another contract name.", contract.Span);
+                if (common.Type.Name.Text == "Static" && common.Name is { } id &&
+                    binding.TryRecord(id.Text, out var record) && IsCatalogType(record.TypeName))
+                {
+                    // Read the bound fields after ordinary Record validation and with overrides.
+                    var fields = record.Fields.Keys.Order(StringComparer.Ordinal).Select(key =>
+                    {
+                        var member = new MemberSyntax(new ReferenceSyntax(id, id.Span), new(key, id.Span), id.Span);
+                        // Nominal numeric conversion erases the distinction between Int and Float.
+                        if (key is "flutes" or "minRpm" or "maxRpm" or "maxSlot" or "rpm" && (!binding.TryValue(member, out var count) || count.Type != FirmamentV2PrimitiveType.Int))
+                            throw new Rejection("cnc-binding", $"Declare {record.TypeName}.{key} as Int.", id.Span);
+                        return new FieldSyntax(member.Member, binding.Nominal(member), id.Span);
+                    }).ToArray();
+                    Add(common with { Body = new(fields,common.Span), Initializer = null }, id, record.TypeName);
+                }
                 continue;
             }
+            if (statement is not DeclarationSyntax { Name: { } name, Body: not null, HasParameterList: false,
+                Type.Arguments.Count: 0, Initializer: null, ResultType: null, Clauses.Count: 0, Occurrence: false, Target: null } d)
+                throw new Rejection("cnc-declaration", "Use a Job, shared data or a typed Concept Struct.", statement.Span);
             var job = d.Type.Name.Text == "Job" && d.Modifiers.Count == 0 && d.Annotation == null;
             var kind = job ? "Job" : d.Type.Name.Text == "Struct" && d.Modifiers is [{ Name.Text: "Concept", Arguments.Count: 0 }]
                 && d.Annotation is ReferenceSyntax type ? type.Name.Text : null;
             if (kind == null || !job && kind == "Job")
                 throw new Rejection("cnc-declaration", "Use Job Name or Concept Struct Name: Type.", d.Span);
-            if (!entries.TryAdd(name.Text, new(d, name.Text, kind)))
-                throw new Rejection("cnc-duplicate", $"'{name.Text}' is declared twice. Give each item a unique name.", name.Span);
+            Add(d,name,kind);
+        }
+        void Add(DeclarationSyntax declaration, IdentifierSyntax id, string kind)
+        {
+            if (!entries.TryAdd(id.Text,new(declaration,id.Text,kind)))
+                throw new Rejection("cnc-duplicate", $"'{id.Text}' is declared twice. Give each item a unique name.", id.Span);
+        }
+        void CheckBinding()
+        {
+            if (binding.Diagnostics.FirstOrDefault(d => d.Severity is "error" or "fatal") is { } error)
+                throw new Rejection(error.Code,error.Message,error.SourceSpan ?? new(0,0),original:true);
         }
         var jobs = Of("Job");
-        if (jobs.Length != 1) throw new Rejection("cnc-job", "Declare exactly one Job.", syntax.Document.Span);
+        if (jobs.Length != 1) throw new Rejection("cnc-job", "Declare exactly one Job.", document.Span);
         var root = jobs[0];
         var target = root.Identifier("target");
         var stock = root.Link("stock", entries);
-        if (stock.Kind != "RectangularStock" || Of("RectangularStock").Length != 1)
-            throw root.Error("stock", "Use one RectangularStock for the job.");
-        if (stock.Field("material") is not LiteralSyntax { Kind: LiteralKind.String } label
-            || FirmamentSyntaxValues.Reference(label) is not { } material || string.IsNullOrWhiteSpace(material))
-            throw stock.Error("material", "Name the stock material in quotes.");
-        var blank = new Blank(Length(stock, "width"), Length(stock, "depth"), Mm(stock, "bottom"), Mm(stock, "top"));
-        if (blank.Top <= blank.Bottom) throw stock.Error("top", "Set top above bottom in part coordinates.");
-        foreach (var item in entries.Values.Where(e => e.Kind is "FlatEndMill" or "Drill" or "Counterbore" or "BoringTool" or "ChamferMill"))
+        if (stock.Kind != "RectangularStock")
+            throw root.Error("stock", "Select one RectangularStock for the job.");
+        // A catalog can contain several sizes and with-derived blanks. Only the
+        // job's selection enters the planner, but validate every declared blank.
+        var blanks = Of("RectangularStock").ToDictionary(item => item.Name, BindStock);
+        var (blank,material) = blanks[stock.Name];
+        foreach (var item in entries.Values.Where(e => IsInventory(e.Kind) && e.Kind != "RectangularStock"))
         {
             var diameter = Length(item, "diameter");
             var flute = Length(item, "fluteLength");
@@ -147,6 +183,16 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
             }
             cutters.Add(item.Name, tool);
         }
+        foreach (var limits in Of("MachineLimits"))
+        {
+            var machine = new MachineLimits(limits.Name, Count(limits,"minRpm"), Count(limits,"maxRpm"),
+                Rate(limits,"maxFeedMmPerMin"), Count(limits,"maxSlot"), Coolant(limits));
+            if (machine.MaxRpm < machine.MinRpm) throw limits.Error("maxRpm","Set maxRpm at or above minRpm.");
+            machines.Add(limits.Name, machine);
+        }
+        var recipes = Of("CuttingData").ToDictionary(r => r.Name, r => new CuttingData(r.Name,
+            Text(r,"material"), Length(r,"cutterDiameter"), Count(r,"rpm"), Rate(r,"feedMmPerMin"),
+            Rate(r,"entryMmPerMin"), Coolant(r)), StringComparer.Ordinal);
         foreach (var a in Of("ToolAssembly"))
         {
             var cutter = a.Link("cutter", cutters);
@@ -155,10 +201,21 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
                 throw a.Error("stickout", $"Expose the full flute length of {cutter.Name} and leave some shank in the holder.");
             var holder = Length(a, "holderDiameter");
             if (holder < cutter.Diameter) throw a.Error("holderDiameter", "Use a holder envelope at least as wide as this cutter.");
-            assemblies.Add(a.Name, new(a.Name, Count(a, "slot"), cutter, projection, holder));
+            assemblies.Add(a.Name, new(a.Name, Count(a, "slot"), cutter, projection, holder)
+            {
+                CuttingData = a.Has("cuttingData") ? a.Link("cuttingData", recipes) : null
+            });
         }
-        foreach (var policy in entries.Values.Where(e => e.Kind != "Job" && !IsBuiltIn(e.Kind)))
-            policies.Add(policy.Name, Policy(policy, concepts));
+        // A library can also contain unselected passes and unrelated construction
+        // values. Recognize the pass shape structurally, regardless of contract name.
+        var passTypes = concepts.Contracts.Where(c => PassMembers.Keys.All(c.Members.ContainsKey))
+            .Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var item in entries.Values.Where(e => !IsBuiltIn(e.Kind) && e.Kind != "Job" &&
+            (passTypes.Contains(e.Kind) || PassMembers.Keys.All(e.Has))))
+            policies.Add(item.Name, Policy(item,concepts));
+        bool Ordinary(Entry e) => e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
+        concepts.ValidateClaims(d => d.Name != null && entries.TryGetValue(d.Name.Text,out var e) && Ordinary(e));
+        CheckBinding();
 
         var setupNames = root.Names("setups");
         if (!setupNames.ToHashSet().SetEquals(Of("MillingSetup").Select(s => s.Name)))
@@ -168,16 +225,31 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
         if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Profile != null))
             throw root.Error("setups", "Keep the bonded part in one setup. Stock transfer and rebonding are unsupported.");
-        foreach (var item in entries.Values) item.Finish();
+        foreach (var item in entries.Values.Where(e => !Ordinary(e))) item.Finish();
         var coverage = setups.Select(inventory.Assess).ToArray();
         for (int i = 0; i < setups.Length; i++)
-            setups[i] = setups[i] with { Program = MotionProgram.Build(setups[i], coverage[i], report.Blank) };
+        {
+            var setup = setups[i] with { Program = MotionProgram.Build(setups[i], coverage[i], report.Blank) };
+            setups[i] = setup with { Process = ProcessPlan.Assess(setup, coverage[i], material) };
+        }
         return new(root.Name, target, stock.Name, material, setups, report, coverage);
     }
 
     private Entry[] Of(string kind) => entries.Values.Where(e => e.Kind == kind).ToArray();
-    private static bool IsBuiltIn(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "ToolAssembly"
-        or "MillingSetup" or "Counterbore" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad" or "BoringTool" or "ChamferMill";
+
+    private (Blank Blank, string Material) BindStock(Entry stock)
+    {
+        if (binding.Nominal(stock.Field("material")) is not LiteralSyntax { Kind: LiteralKind.String } label
+            || FirmamentSyntaxValues.Reference(label) is not { } material || string.IsNullOrWhiteSpace(material))
+            throw stock.Error("material", "Name the stock material in quotes.");
+        var blank = new Blank(Length(stock, "width"), Length(stock, "depth"), Mm(stock, "bottom"), Mm(stock, "top"));
+        if (blank.Top <= blank.Bottom) throw stock.Error("top", "Set top above bottom in part coordinates.");
+        return (blank,material);
+    }
+
+    private static bool IsInventory(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "Counterbore" or "BoringTool" or "ChamferMill";
+    private static bool IsCatalogType(string kind) => IsInventory(kind) || kind is "MachineLimits" or "CuttingData";
+    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad";
 
     private RemovalReport InspectTarget(Entry job, string target, Blank blank)
     {
@@ -193,30 +265,26 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         }
     }
 
+    private static readonly Dictionary<string, string> PassMembers = new(StringComparer.Ordinal)
+    {
+        ["tool"] = "ToolAssembly", ["maxStepDown"] = "Length", ["maxStepOver"] = "Length",
+        ["wallAllowance"] = "Length", ["floorAllowance"] = "Length"
+    };
+
     private MillingPolicy Policy(Entry p, FirmamentConcepts concepts)
     {
         if (!concepts.HasContract(p.Kind))
             throw p.Error(null, $"Unknown CNC type '{p.Kind}'. For milling policies declare a structural Concept.");
         var tool = p.Link("tool", assemblies);
         if (tool.Cutter.Kind != "FlatEndMill") throw p.Error("tool", "Choose a mounted flat end mill for milling.");
-        // Resolve the policy's own tool link so a cutter swap updates every dependent dimension.
-        var scope = new Dictionary<string, FirmamentNumericEvaluation.Value>(values)
-        {
-            ["tool.cutter.diameter"] = new(tool.Cutter.Diameter, "mm"),
-            ["tool.cutter.fluteLength"] = new(tool.Cutter.FluteLength, "mm"),
-            ["tool.stickout"] = new(tool.Stickout, "mm")
-        };
-        var down = Number(p.Field("maxStepDown"), "mm", scope);
-        var over = Number(p.Field("maxStepOver"), "mm", scope);
-        var wall = Number(p.Field("wallAllowance"), "mm", scope);
-        var floor = Number(p.Field("floorAllowance"), "mm", scope);
-        if (down <= 0 || over <= 0) throw p.Error(down <= 0 ? "maxStepDown" : "maxStepOver", "Use a positive milling increment.");
+        var down = Length(p, "maxStepDown");
+        var over = Length(p, "maxStepOver");
+        var wall = Mm(p, "wallAllowance");
+        var floor = Mm(p, "floorAllowance");
         if (down > tool.Cutter.FluteLength) throw p.Error("maxStepDown", "Limit step-down to the cutter flute length.");
         if (over > tool.Cutter.Diameter) throw p.Error("maxStepOver", "Limit step-over to the cutter diameter.");
         if (wall < 0 || floor < 0) throw p.Error(wall < 0 ? "wallAllowance" : "floorAllowance", "Leave zero or positive stock.");
-        var types = new Dictionary<string, string> { ["tool"] = "ToolAssembly", ["maxStepDown"] = "Length",
-            ["maxStepOver"] = "Length", ["wallAllowance"] = "Length", ["floorAllowance"] = "Length" };
-        if (!concepts.CheckMembers(p.Kind, types, p.Name, p.Span)) throw Diagnostic(concepts.Diagnostics.Last());
+        if (!concepts.CheckMembers(p.Kind, PassMembers, p.Name, p.Span, exact: true)) throw Diagnostic(concepts.Diagnostics.Last());
         return new(p.Name, tool.Name, down, over, wall, floor);
     }
 
@@ -243,6 +311,21 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
                 f.Diameter!.Value, f.SeatDiameter, f.SeatDepth, tools.Where(a => a.Cutter.Kind == "Drill"
                     && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray())).ToArray();
         var setup = new MillingSetup(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes);
+        if (s.Has("machine")) setup = setup with { Machine = s.Link("machine",machines) };
+        if (s.Has("travelMin") || s.Has("travelMax"))
+        {
+            WorkPose Limit(string name)
+            {
+                var parts = s.List(name);
+                if (parts.Length != 3) throw s.Error(name,"Declare tool-tip limits as [X, Y, Z] in work coordinates.");
+                return new(new(Number(parts[0],"mm"), Number(parts[1],"mm")), Number(parts[2],"mm"));
+            }
+            var low = Limit("travelMin");
+            var high = Limit("travelMax");
+            if (low.XY.X >= high.XY.X || low.XY.Y >= high.XY.Y || low.Z >= high.Z)
+                throw s.Error("travelMax","Each travel maximum must exceed the corresponding minimum.");
+            setup = setup with { Travel = new(low,high) };
+        }
         if (s.Has("plateCycle"))
         {
             var p = s.Link("plateCycle", entries);
@@ -318,11 +401,29 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
             Tool("boreDrill","Drill"),Tool("boreFinish","BoringTool"),Length(p,"boreAllowance")) };
     }
 
+    private string Text(Entry item, string field)
+    {
+        if (binding.Nominal(item.Field(field)) is LiteralSyntax { Kind: LiteralKind.String } label &&
+            FirmamentSyntaxValues.Reference(label) is { } text && !string.IsNullOrWhiteSpace(text)) return text;
+        throw item.Error(field,"Use a nonempty string.");
+    }
+
+    private string Coolant(Entry item, string field = "coolant") => Text(item,field) switch
+    {
+        "Off" => "Off",
+        "Flood" => "Flood",
+        _ => throw item.Error(field,"Use \"Off\" or \"Flood\".")
+    };
+
+    private double Rate(Entry item, string field)
+    {
+        double feed = Measure(item,field,"");
+        return feed > 0 ? feed : throw item.Error(field,"Enter a positive feed in mm/min.");
+    }
+
     private double Measure(Entry item, string field, string unit)
     {
-        var n = Number(item.Field(field), unit);
-        values[$"{item.Name}.{field}"] = new(n, unit);
-        return n;
+        return Number(item.Field(field),unit,item);
     }
 
     private double Mm(Entry item, string field) => Measure(item, field, "mm");
@@ -337,11 +438,50 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         return n > 0 && n <= int.MaxValue && Math.Truncate(n) == n ? (int)n : throw item.Error(field, "Use a positive integer.");
     }
 
-    private double Number(ExpressionSyntax e, string unit, Dictionary<string, FirmamentNumericEvaluation.Value>? scope = null)
+    private double Number(ExpressionSyntax e, string unit, Entry? owner = null)
     {
-        if (!FirmamentNumericEvaluation.TryEvaluate(e, out var value, scope ?? values) || value.Unit != unit || !double.IsFinite(value.Number))
+        var value = Evaluate(e,owner);
+        if (value.Unit != unit)
             throw new Rejection("cnc-measure", $"Expected a finite {(unit == "" ? "number" : unit + " quantity")}. Check units and member references.", e.Span);
         return value.Number;
+    }
+
+    // The shared binder owns data expressions. Follow domain object links only
+    // for members left in the nominal AST, independent of declaration order.
+    private FirmamentNumericEvaluation.Value Evaluate(ExpressionSyntax expression, Entry? owner)
+    {
+        if (!FirmamentNumericEvaluation.TryEvaluate(binding.Nominal(expression), out var value,
+            resolveMember: member => ResolveMember(member,owner)) || !double.IsFinite(value.Number))
+            throw new Rejection("cnc-measure","Expected a finite quantity. Check units and member references.", expression.Span);
+        return value;
+    }
+
+    private FirmamentNumericEvaluation.Value ResolveMember(MemberSyntax member, Entry? owner)
+    {
+        var target = ObjectAt(member.Target,0);
+        var field = member.Member.Text;
+        var key = (target,field);
+        if (values.TryGetValue(key,out var scalar)) return scalar;
+        if (resolving.Count >= 128 || !resolving.Add(key))
+            throw new Rejection("cnc-member-cycle",$"Cyclic or excessively deep reference to '{target.Name}.{field}'.",member.Span);
+        var expression = target.Peek(field) ??
+            throw new Rejection("cnc-member",$"Unknown member '{target.Name}.{field}'.",member.Span);
+        values[key] = scalar = Evaluate(expression,target);
+        resolving.Remove(key);
+        return scalar;
+
+        Entry ObjectAt(ExpressionSyntax node, int depth)
+        {
+            if (depth >= 128) throw new Rejection("cnc-member","Member path is too deep.",node.Span);
+            var reference = node switch
+            {
+                ReferenceSyntax id => owner?.Peek(id.Name.Text) ?? id,
+                MemberSyntax link => ObjectAt(link.Target,depth+1).Peek(link.Member.Text),
+                _ => null
+            };
+            if (reference is ReferenceSyntax name && entries.TryGetValue(name.Name.Text,out var entry)) return entry;
+            throw new Rejection("cnc-member",$"Expected a named object at '{FirmamentSyntaxValues.Reference(node)}'.",node.Span);
+        }
     }
 
     private static Rejection Diagnostic(FirmamentV2ValidationDiagnostic d) => new(d.Code, d.Message, d.SourceSpan ?? new(0, 0));
@@ -353,6 +493,8 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         public FirmamentV2SourceSpan Span => declaration.Span;
         private readonly FirmamentSyntaxFields fields = new(declaration, []);
         private readonly HashSet<FieldSyntax> read = [];
+        public ExpressionSyntax? Peek(string field) => declaration.Body!.Statements.OfType<FieldSyntax>()
+            .FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text,field))?.Value;
         public bool Has(string field) => declaration.Body!.Statements.OfType<FieldSyntax>().Any(f => f.Name.Text == field);
         public ExpressionSyntax Field(string field)
         {

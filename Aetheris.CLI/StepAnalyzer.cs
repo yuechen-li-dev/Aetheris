@@ -2502,10 +2502,14 @@ public sealed record VolumeAnalysisResult(
                 var candidate = edgeTrim.End - edgeTrim.Start;
                 if (candidate < 2d * Math.PI - 1e-9d) circularBoundarySweeps.Add(candidate);
             }
-            var boundedSweep = circularBoundarySweeps.DefaultIfEmpty(angles[1] - angles[0]).Max();
-            var minorSweep = angles[1] - angles[0];
-            var startAngle = boundedSweep > Math.PI + 1e-9d ? angles[1] : angles[0];
-            var sweep = boundedSweep > Math.PI + 1e-9d ? 2d * Math.PI - minorSweep : minorSweep;
+            // Sorted atan2 endpoints can enclose the major arc when the trim crosses ±π.
+            // Match the actual circular boundary span, falling back to the shorter arc.
+            var direct = angles[1] - angles[0];
+            var wrapped = Math.Tau - direct;
+            var boundedSweep = circularBoundarySweeps.DefaultIfEmpty(Math.Min(direct, wrapped)).Max();
+            var wraps = Math.Abs(wrapped - boundedSweep) + 1e-9 < Math.Abs(direct - boundedSweep);
+            var startAngle = wraps ? angles[1] : angles[0];
+            var sweep = wraps ? wrapped : direct;
             var start = new Point2D(center.U + cylinder.Radius * Math.Cos(startAngle), center.V + cylinder.Radius * Math.Sin(startAngle));
             var end = new Point2D(center.U + cylinder.Radius * Math.Cos(startAngle + sweep), center.V + cylinder.Radius * Math.Sin(startAngle + sweep));
             var sameSense = body.Bindings.TryGetFaceBinding(face.Id, out var binding) && binding.Orientation.IsAlignedWithSurface;

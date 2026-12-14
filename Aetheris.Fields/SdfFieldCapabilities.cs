@@ -18,6 +18,7 @@ public static class SdfCapabilityAnalyzer
         SdfBoxNode or SdfCylinderNode or SdfConeNode or SdfSphereNode or SdfTorusNode =>
             SdfFieldCapabilities.SignCorrectOccupancy | SdfFieldCapabilities.ConservativeIntervals |
             SdfFieldCapabilities.ExactEuclideanSignedDistance | SdfFieldCapabilities.Gradient,
+        SdfProfileExtrusionNode => SdfFieldCapabilities.SignCorrectOccupancy | SdfFieldCapabilities.ConservativeIntervals,
         SdfTransformNode transformed => Transform(Analyze(transformed.Child), transformed.Transform.IsRigid()),
         SdfUnionNode union => Composition(Analyze(union.Left), Analyze(union.Right)),
         SdfIntersectNode intersection => Composition(Analyze(intersection.Left), Analyze(intersection.Right)),

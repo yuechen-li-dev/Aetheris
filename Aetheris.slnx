@@ -43,6 +43,7 @@
   <Project Path="tools/Aetheris.Continuum.M4B/Aetheris.Continuum.M4B.csproj" />
   <Project Path="tools/Aetheris.Continuum.M4C/Aetheris.Continuum.M4C.csproj" />
   <Project Path="tools/Aetheris.Forge.M1Evidence/Aetheris.Forge.M1Evidence.csproj" />
+  <Project Path="tools/Aetheris.FreeCad/Aetheris.FreeCad.csproj" />
   <Project Path="tools/Aetheris.Geometry.M0Evidence/Aetheris.Geometry.M0Evidence.csproj" />
   <Project Path="tools/Aetheris.Geometry.M1Evidence/Aetheris.Geometry.M1Evidence.csproj" />
   <Project Path="tools/Aetheris.Geometry.M2Evidence/Aetheris.Geometry.M2Evidence.csproj" />

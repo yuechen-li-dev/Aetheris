@@ -176,9 +176,7 @@ internal static class FacePatchCandidateGenerator
             }
 
             diagnostics.Add("unsupported-node-shape: face patch dry-run currently supports subtract-tree retention classification only.");
-            candidates = RetainedLoopTrimOracleIntegrator.Attach(root, candidates, diagnostics);
-
-        diagnostics.Add("topology-assembly-not-implemented: dry-run emits candidate descriptors only and does not emit BRep topology.");
+            diagnostics.Add("topology-assembly-not-implemented: dry-run emits candidate descriptors only and does not emit BRep topology.");
             return new(false, candidates, extraction.Descriptors, trimSummaries, extraction.Diagnostics, deferred, diagnostics, TopologyAssemblyImplemented: false);
         }
 
@@ -187,9 +185,10 @@ internal static class FacePatchCandidateGenerator
 
         trimSummaries.AddRange(ComputeUniqueTrimSummaries(left.Descriptors, right.Descriptors));
 
-        foreach (var source in extraction.Descriptors)
+        // Primitive kinds cannot identify the side of a transformed or same-kind pair.
+        foreach (var (source, isBase) in left.Descriptors.Select(d => (d, true))
+                     .Concat(right.Descriptors.Select(d => (d, false))))
         {
-            var isBase = IsFromNode(source, subtract.Left);
             var role = isBase ? "base-surface-candidate" : "tool-surface-candidate";
             var relevantOther = isBase ? right.Descriptors : left.Descriptors;
             var oppositeFamilies = relevantOther.Select(d => d.Family).Distinct().ToArray();
@@ -243,7 +242,7 @@ internal static class FacePatchCandidateGenerator
             candidates.Add(new FacePatchCandidate(source, patch, role, readiness, trim, retentionRole, retentionStatus, retentionReason, oppositeFamilies, loopDescriptors, loopGroups, loopReadiness, loopDiagnostic, candidateDiagnostics));
         }
 
-        candidates = RetainedLoopTrimOracleIntegrator.Attach(root, candidates, diagnostics);
+        candidates = RetainedLoopTrimOracleIntegrator.Attach(subtract, left.Descriptors, right.Descriptors, candidates, diagnostics);
 
         diagnostics.Add("topology-assembly-not-implemented: dry-run emits candidate descriptors only and does not emit BRep topology.");
         diagnostics.Add("topology-assembly-not-implemented: retained-region loop scaffolding emits descriptor diagnostics only; no BRep loops/coedges/edges/vertices are created.");
@@ -318,9 +317,6 @@ internal static class FacePatchCandidateGenerator
             TrimCapabilityClassification.Unsupported => FacePatchCandidateReadiness.Unsupported,
             _ => FacePatchCandidateReadiness.Unsupported
         };
-
-    private static bool IsFromNode(SourceSurfaceDescriptor source, SdfNode node)
-        => source.OwningSdfNodeKind == node.GetType().Name;
 
     private static int Score(TrimCapabilityClassification c)
         => c switch

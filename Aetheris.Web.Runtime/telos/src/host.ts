@@ -35,9 +35,30 @@ type Draw<T> = {
   binding: GPUBindGroup;
   pipeline: GPURenderPipeline;
   vertices?: GPUBuffer;
+  parameters?: GPUTexture;
   geometry?: GeometryBuffers;
   count: number;
 };
+function supportedField({ artifact, parameters }: TelosField) {
+  const [material, values, sampler] = artifact.bindings;
+  if (material?.group !== 0 || material.binding !== 0 || material.kind !== "uniform" ||
+      !artifact.capabilities.some(c => c === "telos-field-rays/1" || c === "telos-field-rays/2"))
+    return false;
+
+  if (parameters == null)
+    return artifact.bindings.length === 1 && material.byteSize === 32;
+  if (!Array.isArray(parameters) || parameters.length === 0 || parameters.length > 512 ||
+      parameters.length % 4 !== 0 || !parameters.every(v => Number.isFinite(Math.fround(v))))
+    return false;
+
+  const bytes = parameters.length * 4;
+  if (artifact.bindings.length === 1) return material.byteSize === 32 + bytes;
+  return artifact.bindings.length === 3 && material.byteSize === 32 &&
+    values.group === 0 && values.binding === 1 && values.kind === "rgba32float" &&
+    sampler.group === 0 && sampler.binding === 2 && sampler.kind === "non-filtering" &&
+    sampler.byteSize === 0 && values.byteSize === bytes;
+}
+
 const meshKey = (item: TelosMesh) =>
   JSON.stringify([
     item.identity.occurrenceId,
@@ -302,18 +323,36 @@ export class TelosHost {
     pipeline: GPURenderPipeline,
     bytes: number,
     count: number,
+    parameterCount = 0,
   ): Draw<T> {
     const uniform = this.owner.resources.buffer(
       new Float32Array(bytes / 4),
       GPUBufferUsage.UNIFORM,
     );
+    const entries: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: uniform } }];
+    let parameters: GPUTexture | undefined;
+    if (parameterCount) {
+      parameters = this.owner.resources.texture({
+        size: [parameterCount / 4, 1],
+        format: "rgba32float",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+      });
+      entries.push({ binding: 1, resource: parameters.createView() },
+        { binding: 2, resource: this.owner.device.createSampler() });
+    }
     const binding = this.owner.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: uniform } }],
+      layout: pipeline.getBindGroupLayout(0), entries,
     });
-    return { item, pipeline, uniform, binding, count };
+    return { item, pipeline, uniform, binding, count, parameters };
   }
   private requestedScene: TelosScene = emptyScene();
+  /** A deferred client refits once the field binds, or supplies its real mesh
+   * when validation fails. A pending shader must never upload empty buffers. */
+  onFieldValidated?: () => void;
+  needsFieldFallback(field: TelosField) {
+    return !supportedField(field) ||
+      this.fieldStates.get(this.fieldKey(field))?.startsWith("shader-artifact-gpu-failed") === true;
+  }
   private fieldStates = new Map<string, string>();
   private fieldKey(field: TelosField) {
     return (
@@ -326,16 +365,6 @@ export class TelosHost {
   }
   private async validateField(field: TelosField, key: string) {
     try {
-      if (
-        field.artifact.bindings.length !== 1 ||
-        field.artifact.bindings[0].group !== 0 ||
-        field.artifact.bindings[0].binding !== 0 ||
-        field.artifact.bindings[0].byteSize !== 32 ||
-        !field.artifact.capabilities.some(
-          (c) => c === "telos-field-rays/1" || c === "telos-field-rays/2",
-        )
-      )
-        throw new Error("telos-field-abi-unsupported");
       this.owner.device.pushErrorScope("validation");
       let module: GPUShaderModule;
       let moduleError: GPUError | null;
@@ -381,7 +410,10 @@ export class TelosHost {
           String(error),
       );
     }
-    if (!this.owner.stopped) this.setScene(this.requestedScene);
+    if (!this.owner.stopped) {
+      this.setScene(this.requestedScene);
+      this.onFieldValidated?.();
+    }
   }
   /** Developer inspection: CPU picking proxies are not visual mesh surfaces. */
   inspectDisplay() {
@@ -436,7 +468,7 @@ export class TelosHost {
         Math.abs(axes[0].dot(axes[2])) > 1e-6 ||
         Math.abs(axes[1].dot(axes[2])) > 1e-6
       ) {
-        fallback.push({
+        if (!field.fallback.definition.deferredMesh) fallback.push({
           ...field.fallback,
           material: field.material,
           selected: field.selected,
@@ -449,10 +481,15 @@ export class TelosHost {
         continue;
       }
       const key = this.fieldKey(field);
+      if (!supportedField(field)) {
+        if (!field.fallback.definition.deferredMesh) fallback.push(field.fallback);
+        console.warn("mesh-fallback: telos-field-abi-unsupported");
+        continue;
+      }
       if (this.fieldStates.get(key) === "shader-artifact-bound")
         fields.push(field);
       else {
-        fallback.push({
+        if (!field.fallback.definition.deferredMesh) fallback.push({
           ...field.fallback,
           material: field.material,
           selected: field.selected,
@@ -602,15 +639,7 @@ export class TelosHost {
     this.metrics.lineUploadMs = performance.now() - lineStart;
     const fieldStart = performance.now();
     for (const item of scene.fields) {
-      if (
-        item.artifact.bindings.length !== 1 ||
-        item.artifact.bindings[0].group !== 0 ||
-        item.artifact.bindings[0].binding !== 0 ||
-        item.artifact.bindings[0].byteSize !== 32 ||
-        !item.artifact.capabilities.some(
-          (c) => c === "telos-field-rays/1" || c === "telos-field-rays/2",
-        )
-      )
+      if (!supportedField(item))
         throw new Error("telos-field-abi-unsupported");
       const model = matrix(item.transform),
         e = model.elements;
@@ -636,8 +665,23 @@ export class TelosHost {
       const old = oldFields.get(
         item.identity.occurrenceId + ":" + item.artifact.shaderId,
       );
+      const uniformBytes = item.artifact.bindings[0].byteSize;
+      const textureValues = item.artifact.bindings.length === 3 ? item.parameters?.length : 0;
       const draw =
-        old?.pipeline === pipeline ? old : this.draw(item, pipeline, 32, 6);
+        old?.pipeline === pipeline && old.item.parameters?.length === item.parameters?.length
+          ? old : this.draw(item, pipeline, uniformBytes, 6, textureValues);
+      if (item.parameters &&
+          (draw !== old || draw.item.artifact.sourceIdentity !== item.artifact.sourceIdentity)) {
+        const values = Float32Array.from(item.parameters);
+        if (draw.parameters) {
+          this.owner.device.queue.writeTexture(
+            { texture: draw.parameters }, values, {}, [values.length / 4, 1],
+          );
+        } else {
+          // Per-frame tint and roughness writes cover only the first 32 bytes.
+          this.owner.device.queue.writeBuffer(draw.uniform, 32, values);
+        }
+      }
       if (draw !== old)
         draw.vertices = resources.buffer(
           new Float32Array(
@@ -655,6 +699,7 @@ export class TelosHost {
     for (const draw of previous)
       if (!retained.has(draw)) {
         resources.release(draw.uniform);
+        if (draw.parameters) resources.release(draw.parameters);
         if (draw.vertices) resources.release(draw.vertices);
       }
     const programs = new Set(
@@ -690,7 +735,8 @@ export class TelosHost {
         if (plan) bounds.expandByPoint(point.set(p[i], p[i + 1], plan.topZ).applyMatrix4(transform));
       }
     }
-    for (const field of this.scene.fields)
+    // The requested bounds are available even during asynchronous GPU validation.
+    for (const field of this.requestedScene.fields)
       if (!occurrenceIds || occurrenceIds.has(field.identity.occurrenceId))
         bounds.union(
           new Box3(
@@ -1087,6 +1133,7 @@ export class TelosHost {
   private releaseDraws() {
     for (const draw of [...this.meshes, ...this.lines, ...this.fields]) {
       this.owner.resources.release(draw.uniform);
+      if (draw.parameters) this.owner.resources.release(draw.parameters);
       if (draw.vertices) this.owner.resources.release(draw.vertices);
     }
     this.meshes = [];

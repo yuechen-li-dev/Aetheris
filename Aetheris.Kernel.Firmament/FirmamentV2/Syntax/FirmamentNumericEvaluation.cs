@@ -25,7 +25,8 @@ internal static partial class FirmamentNumericEvaluation
 
     internal static bool TryEvaluate(ExpressionSyntax? expression, out Value value,
         IReadOnlyDictionary<string, Value>? variables = null,
-        Func<string, IReadOnlyList<Value>, Value>? functions = null, bool typeOnly = false)
+        Func<string, IReadOnlyList<Value>, Value>? functions = null, bool typeOnly = false,
+        Func<MemberSyntax, Value>? resolveMember = null)
     {
         var remaining = 8192;
         bool Evaluate(ExpressionSyntax? node, int depth, out Value result)
@@ -40,6 +41,9 @@ internal static partial class FirmamentNumericEvaluation
                     result = new(number, ""); return true;
                 case ReferenceSyntax r:
                     return variables is not null && variables.TryGetValue(r.Name.Text, out result);
+                case MemberSyntax member when resolveMember != null:
+                    result = resolveMember(member);
+                    return double.IsFinite(result.Number);
                 case MemberSyntax m when FirmamentSyntaxValues.Reference(m) is { } name:
                     return variables is not null && variables.TryGetValue(name, out result);
                 case QuantitySyntax q when q.Unit.Text is "mm" or "deg" or "rad" or "s" or "ms":

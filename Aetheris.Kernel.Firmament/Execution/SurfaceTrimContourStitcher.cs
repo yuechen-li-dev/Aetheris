@@ -78,7 +78,13 @@ internal static class SurfaceTrimContourStitcher
             .ThenBy(e => e.endpoint, StringComparer.Ordinal)
             .ToList();
 
-        var clusterCenters = new List<(double u, double v)>();
+        // UV proximity alone can collapse distinct hits on a large patch.
+        // Retain the UV check too so periodic seams stay separate in this chart.
+        bool Near(double u, double v, Point3D? a, double s, double t, Point3D? b)
+            => DistanceSquared(u, v, s, t) <= tol.Linear * tol.Linear
+                && (a is null || b is null || (a.Value - b.Value).Length <= tol.Linear);
+
+        var clusterCenters = new List<(double u, double v, Point3D? world)>();
         var endpointToCluster = new Dictionary<(int segmentIndex, string endpoint), int>();
 
         foreach (var endpoint in orderedEndpoints)
@@ -87,9 +93,7 @@ internal static class SurfaceTrimContourStitcher
             for (var i = 0; i < clusterCenters.Count; i++)
             {
                 var c = clusterCenters[i];
-                var du = endpoint.point.U - c.u;
-                var dv = endpoint.point.V - c.v;
-                if ((du * du) + (dv * dv) <= (tol.Linear * tol.Linear))
+                if (Near(endpoint.point.U, endpoint.point.V, endpoint.point3D?.Point, c.u, c.v, c.world))
                 {
                     assigned = i;
                     break;
@@ -99,7 +103,7 @@ internal static class SurfaceTrimContourStitcher
             if (assigned < 0)
             {
                 assigned = clusterCenters.Count;
-                clusterCenters.Add((endpoint.point.U, endpoint.point.V));
+                clusterCenters.Add((endpoint.point.U, endpoint.point.V, endpoint.point3D?.Point));
             }
 
             endpointToCluster[(endpoint.segmentIndex, endpoint.endpoint)] = assigned;
@@ -151,7 +155,7 @@ internal static class SurfaceTrimContourStitcher
             var start = orderedPoints.FirstOrDefault();
             var end = orderedPoints.LastOrDefault();
             var closedByDistance = orderedPoints.Count > 2 && start is not null && end is not null &&
-                                   DistanceSquared(start.U, start.V, end.U, end.V) <= (tol.Linear * tol.Linear);
+                                   Near(start.U, start.V, start.Point3D, end.U, end.V, end.Point3D);
 
             var boundaryTouching = endpointsOpen.Any(c => IsBoundary(clusterCenters[c], tol));
             var status = SurfaceTrimContourChainStatus.OpenChain;
@@ -279,7 +283,7 @@ internal static class SurfaceTrimContourStitcher
         return ordered;
     }
 
-    private static bool IsBoundary((double u, double v) p, ToleranceContext tol)
+    private static bool IsBoundary((double u, double v, Point3D? world) p, ToleranceContext tol)
         => double.Abs(p.u - 0d) <= tol.Linear || double.Abs(p.u - 1d) <= tol.Linear || double.Abs(p.v - 0d) <= tol.Linear || double.Abs(p.v - 1d) <= tol.Linear;
 
     private static double ChainLength(IReadOnlyList<SurfaceTrimContourChainPoint2D> points)

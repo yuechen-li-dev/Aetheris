@@ -77,10 +77,11 @@ export function fromDisplayMesh(
     ) {
       fields.push({
         artifact,
+        parameters: cir.parameters,
         identity,
         transform: occurrence.transform,
         material: mesh.material,
-        proxy: definition,
+        proxy: definition.deferredMesh ? undefined : definition,
         fallback: mesh,
         bounds: {
           minimum: [...cir.minimumMm] as [number, number, number],

@@ -71,6 +71,7 @@ public static partial class Program
                 "describeConstruct" => DescribeConstruct(request),
                 "rewriteField" => RewriteField(request),
                 "snapshot" => Session(request).Snapshot,
+                "displayProxy" => Session(request).DisplayProxy(request.BuildRevision),
                 "sampleMotion" => Session(request).SampleMotion(request),
                 "measure" => Session(request).Measure(request),
                 "edgeFinishAdmission" => Session(request).EdgeFinishAdmission(request),
@@ -154,7 +155,7 @@ public static partial class Program
         if (string.IsNullOrWhiteSpace(request.Source))
             throw new WebRuntimeException("source-required", "compile requires Firmament source text.");
         var id = $"model-{++_nextSession}";
-        var session = new WebModelSession(id, request.Source, request.SourceName ?? "model.firmament", request.ProjectDocuments, request.Bridge == 1 && request.PlanPrisms);
+        var session = new WebModelSession(id, request.Source, request.SourceName ?? "model.firmament", request.ProjectDocuments, request.Bridge == 1 && request.PlanPrisms, request.FieldDisplay);
         var result = session.Rebuild();
         if (result.Success) Sessions[id] = session;
         else session.Dispose();
@@ -351,7 +352,7 @@ public static partial class Program
         string? SourceRevision = null, int? Offset = null, string? ConstructSemanticId = null,
         string? FieldId = null, FirmamentProjectedValue? FieldValue = null, int? BuildRevision = null,
         bool Performance = false, IReadOnlyDictionary<string, string>? ProjectDocuments = null, string? ProjectRoot = null,
-        bool PlanPrisms = false, int? Bridge = null, IReadOnlyList<FirmamentLanguageEditOperation>? Operations = null,
+        bool PlanPrisms = false, string? FieldDisplay = null, int? Bridge = null, IReadOnlyList<FirmamentLanguageEditOperation>? Operations = null,
         string? Motion = null, double? TimeSeconds = null, bool PreserveEndpoint = false,
         IReadOnlyList<string>? Formats = null, Aetheris.Geometry.MeasurementRequest? Measurement = null,
         IReadOnlyDictionary<string, double[]>? PmiOffsets = null,
@@ -381,7 +382,7 @@ public static partial class Program
         public string Code { get; } = code;
     }
 
-    private sealed partial class WebModelSession(string id, string source, string sourceName, IReadOnlyDictionary<string, string>? projectDocuments, bool planPrisms) : IDisposable
+    private sealed partial class WebModelSession(string id, string source, string sourceName, IReadOnlyDictionary<string, string>? projectDocuments, bool planPrisms, string? fieldDisplay) : IDisposable
     {
         private string _source = source;
         private string _sourceName = sourceName;
@@ -394,6 +395,17 @@ public static partial class Program
         private CompiledScene? _scene;
         private CompiledScene? _pendingScene;
         private Lazy<AssemblyDisplayMeshDocument>? _exportDisplay;
+        private Lazy<WebDisplayProxy>? _displayProxy;
+
+        // A failed edit still shows the last good revision. Its pick proxy remains valid
+        // even though that revision must no longer be exported.
+        public object DisplayProxy(int? revision)
+        {
+            if (_displayProxy is null || revision != Revision)
+                throw new WebRuntimeException("display-stale-revision", "Request the proxy for the displayed revision.");
+            return new { mesh = _displayProxy.Value.Mesh };
+        }
+
         private bool _dirty = true;
         private IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> _bundles = [];
         private IReadOnlyList<string> _expectedPmi = [];
@@ -421,7 +433,7 @@ public static partial class Program
                 throw new WebRuntimeException(separator > 0 ? error.Message[..separator] : "export-failed", error.Message);
             }
         }
-        public void Dispose() { _measurementTargets = []; _pendingMeasurementTargets = []; _finishContext = null; _pendingFinishContext = null; _admissions.Clear(); _selectionAdmissions.Clear(); _assembly = null; _pendingAssembly = null; _scene = null; _pendingScene = null; _exportDisplay = null; _compilationSession.Dispose(); _sceneSession.Dispose(); }
+        public void Dispose() { _measurementTargets = []; _pendingMeasurementTargets = []; _finishContext = null; _pendingFinishContext = null; _admissions.Clear(); _selectionAdmissions.Clear(); _assembly = null; _pendingAssembly = null; _scene = null; _pendingScene = null; _exportDisplay = null; _displayProxy = null; _compilationSession.Dispose(); _sceneSession.Dispose(); }
         internal object SampleMotion(WebRequest request)
         {
             if (_assembly is null || request.Motion is null || request.TimeSeconds is null)
@@ -559,8 +571,10 @@ public static partial class Program
             _finishContext = _pendingFinishContext;
             _assembly = _pendingAssembly;
             _scene = _pendingScene;
-            var display = compiled.ExportDisplay ?? (AssemblyDisplayMeshDocument)compiled.Mesh!;
-            _exportDisplay = compiled.ExportFactory ?? new Lazy<AssemblyDisplayMeshDocument>(display);
+            _displayProxy = compiled.Proxy;
+            _exportDisplay = compiled.ExportFactory ?? (compiled.Proxy is { } proxy
+                ? new Lazy<AssemblyDisplayMeshDocument>(() => proxy.Value.Export)
+                : new Lazy<AssemblyDisplayMeshDocument>(compiled.ExportDisplay ?? (AssemblyDisplayMeshDocument)compiled.Mesh!));
             _dirty = false;
             _expectedPmi = compiled.ExpectedPmi;
             _bundles = compiled.Bundles;
@@ -669,10 +683,10 @@ public static partial class Program
                 annotations = [];
                 presentationDiagnostics = [new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
             }
-            var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay,
-                build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
+            var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay is "deferred" or "deferred-texture",
+                build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
                 build.Value.ExportedBodyCategory is "inline-step" or "inline-step-edge-finish" ? entityId : null, annotations,
-                parsed.Document?.Solids.SingleOrDefault()?.InlineStep);
+                parsed.Document?.Solids.SingleOrDefault()?.InlineStep, forceFieldTexture: fieldDisplay == "deferred-texture");
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
             var holeMeasurements = Aetheris.Kernel.Firmament.Analysis.FirmamentHoleMeasurement.MeasureAll(build.Value)
@@ -700,7 +714,7 @@ public static partial class Program
             var tree = new { rootId = root.Id, nodes = new[] { root, body }.Concat(featureNodes).ToArray() };
             var expectedPmi = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiNames(build.Value);
             return WebBuildResult.Passed(step, tree, mesh, [Id, entityId, .. featureNodes.Select(item => item.Id)], compileMs, meshMs)
-                with { Projections = projections, ExportDisplay = exportDisplay, ExpectedPmi = expectedPmi, Bundles = bundles, Diagnostics = presentationDiagnostics };
+                with { Projections = projections, ExportDisplay = exportDisplay, Proxy = proxy, ExpectedPmi = expectedPmi, Bundles = bundles, Diagnostics = presentationDiagnostics };
         }
 
         private WebBuildResult CompileAssembly(string effective, List<WebProperty> properties)
@@ -915,30 +929,51 @@ internal static class WebMeshBuilder
 {
     /// <summary>Viewport detail scales with the part; see <see cref="DisplayTessellationOptions.ForViewport"/>.</summary>
     internal static DisplayTessellationOptions TessellationOptions(BrepBody body) => DisplayTessellationOptions.ForViewport(body);
-    public static object Build(string name, string definitionId, string entityId, BrepBody body, out AssemblyDisplayMeshDocument exportDisplay,
+    public static object Build(string name, string definitionId, string entityId, BrepBody body, out AssemblyDisplayMeshDocument? exportDisplay,
+        out Lazy<WebDisplayProxy>? proxy, bool deferFieldMesh,
         Aetheris.Kernel.Firmament.Materializer.SemanticTopologyCorrespondence? correspondence = null,
         WebSourceRef? source = null, int buildRevision = 0, IReadOnlyDictionary<string, WebSourceRef?>? featureSources = null,
         FirmamentCirRetention? cir = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.ConceptDisplayWire>? concepts = null,
         string? importedBodyName = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation>? annotations = null,
-        FirmamentV2InlineStepRecord? importedAsset = null)
+        FirmamentV2InlineStepRecord? importedAsset = null, bool forceFieldTexture = false)
     {
         // Browser WASM has no blocking monitor wait. Use the existing synchronous
         // tessellator authority; the Worker transport supplies UI responsiveness.
-        var tessPhase = BuildPerfTrace.Phase("web.tessellation");
         var options = TessellationOptions(body);
-        var tessellation = BrepDisplayTessellator.Tessellate(body, options);
-        tessPhase.Dispose();
-        if (!tessellation.IsSuccess) throw new InvalidOperationException(string.Join("; ", tessellation.Diagnostics.Select(item => item.Message)));
+        var shader = CirShaderArtifactProvider.Resolve(cir, forceFieldTexture);
+        DisplayTessellationResult display;
+        proxy = null;
+        if (deferFieldMesh && shader.Artifact is not null && cir?.DefinitionId == definitionId
+            && BrepDisplayTessellator.TryTessellateOutlines(body, options) is { } outlines)
+        {
+            // Zero-length ranges carry face identity and support for the source map.
+            // Only a demand for triangles (pick, inspection, fallback or export) fills them.
+            display = new(body.Topology.Faces.Select(face => new DisplayFaceMeshPatch(face.Id, [], [], [])).ToArray(), outlines);
+            proxy = new(() =>
+            {
+                var mesh = Build(name, definitionId, entityId, body, out var export, out _, false,
+                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset);
+                return new(mesh, export!);
+            });
+            BuildPerfTrace.Count("display.deferred-fields", 1);
+        }
+        else
+        {
+            using var phase = BuildPerfTrace.Phase("web.tessellation");
+            var tessellation = BrepDisplayTessellator.Tessellate(body, options);
+            if (!tessellation.IsSuccess) throw new InvalidOperationException(string.Join("; ", tessellation.Diagnostics.Select(item => item.Message)));
+            display = tessellation.Value;
+        }
         BuildPerfTrace.Count("brep.faces", body.Topology.Faces.Count());
         BuildPerfTrace.Count("brep.edges", body.Topology.Edges.Count());
-        BuildPerfTrace.Count("display.triangles", tessellation.Value.FacePatches.Sum(face => face.TriangleIndices.Count / 3));
-        BuildPerfTrace.Count("display.edge-polylines", tessellation.Value.EdgePolylines.Count);
+        BuildPerfTrace.Count("display.triangles", display.FacePatches.Sum(face => face.TriangleIndices.Count / 3));
+        BuildPerfTrace.Count("display.edge-polylines", display.EdgePolylines.Count);
         var mapPhase = BuildPerfTrace.Phase("web.mesh-source-map-and-arrays");
         var positions = new List<double>(); var normals = new List<double>(); var indices = new List<int>(); var ranges = new List<object>();
         var sourceMap = correspondence is null ? null : new Aetheris.Kernel.Firmament.Materializer.GeometrySourceMap(correspondence);
         var edgeFinishes = correspondence is null ? null : Aetheris.Kernel.Firmament.Materializer.SingleEdgeFinishSelection.Index(correspondence);
         var edgeFinishReason = correspondence is null ? null : Aetheris.Kernel.Firmament.Materializer.SingleEdgeFinishSelection.UnavailableReason(correspondence);
-        foreach (var face in tessellation.Value.FacePatches.OrderBy(face => face.FaceId.Value))
+        foreach (var face in display.FacePatches.OrderBy(face => face.FaceId.Value))
         {
             var vertexOffset = positions.Count / 3; var triangleStart = indices.Count / 3;
             positions.AddRange(face.Positions.SelectMany(point => new[] { point.X, point.Y, point.Z }));
@@ -962,10 +997,9 @@ internal static class WebMeshBuilder
                 source = semanticFace is null ? null : faceSource, buildRevision });
         }
         mapPhase.Dispose();
-        var shader = CirShaderArtifactProvider.Resolve(cir);
         var positionArray = positions.ToArray(); var normalArray = normals.ToArray(); var indexArray = indices.ToArray();
         var transform = new double[] { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-        exportDisplay = new("aetheris/display-mesh/1", name, "mm",
+        exportDisplay = proxy is not null ? null : new("aetheris/display-mesh/1", name, "mm",
             [new(definitionId, entityId, positionArray, normalArray, indexArray)],
             [new(entityId + ":occurrence", name, null, definitionId, transform, entityId)]) { Annotations = annotations ?? [], TessellationOptions = options };
         return new
@@ -973,6 +1007,8 @@ internal static class WebMeshBuilder
             schema = "aetheris/display-mesh/1",
             name,
             units = "mm",
+            minimumMm = proxy is null ? null : cir!.MinimumMm,
+            maximumMm = proxy is null ? null : cir!.MaximumMm,
             // The record fields and, for the Drawing style, the filled ASME presentation the GLB export carries.
             annotations = (annotations ?? []).Select(a => new
             {
@@ -988,9 +1024,9 @@ internal static class WebMeshBuilder
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
                 evidence = importedAsset.CanonicalEvidence, qualification = body.ImportQualification },
             definitions = new[] { new { id = definitionId, identity = entityId, positions = positionArray, normals = normalArray, indices = indexArray, ranges,
-                cir, shader, geometryRevision = definitionId, displayPath = shader.Artifact is not null ? "cir" : "mesh", fallbackReason = shader.Reason,
+                cir, shader, deferredMesh = proxy is not null, geometryRevision = definitionId, displayPath = shader.Artifact is not null ? "cir" : "mesh", fallbackReason = shader.Reason,
                 concepts = concepts ?? [],
-                edges = tessellation.Value.EdgePolylines.Select(edge =>
+                edges = display.EdgePolylines.Select(edge =>
                 {
                     Aetheris.Kernel.Firmament.Materializer.SemanticTopologyDescendant? semanticEdge = null;
                     if (sourceMap is not null && sourceMap.TryGetByBrepEdge(edge.EdgeId, out var mappedEdge)) semanticEdge = mappedEdge;
@@ -1025,10 +1061,12 @@ internal sealed record WebDiagnostic(string Severity, string Code, string Messag
     public string? ApplicationIdentity { get; init; }
     public IReadOnlyList<FirmamentV2InputOrigin> InputOrigins { get; init; } = [];
 }
+internal sealed record WebDisplayProxy(object Mesh, AssemblyDisplayMeshDocument Export);
 internal sealed record WebBuildResult(bool Success, int Revision, object? Model, IReadOnlyList<WebDiagnostic> Diagnostics, bool RetainedPreviousGeometry,
     object? Tree = null, object? Mesh = null, IReadOnlyList<string>? EntityIds = null, object? Timings = null, object? Changes = null, string? StepText = null,
     IReadOnlyList<FirmamentConstructProjection>? Projections = null, double CompileMilliseconds = 0, double MeshMilliseconds = 0)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public Lazy<WebDisplayProxy>? Proxy { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public Lazy<AssemblyDisplayMeshDocument>? ExportFactory { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public AssemblyDisplayMeshDocument? ExportDisplay { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> Bundles { get; init; } = [];

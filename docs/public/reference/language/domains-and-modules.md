@@ -24,6 +24,7 @@ stays in the domain it was admitted to.
 | `Structural` | [Nodes, straight members and weldments](../../firmament/structural.md) |
 | `Sculpting` | [Immutable body and surfacing states](../../firmament/sculpting.md) |
 | `Analysis` | [Linear-elastic analysis](../../firmament/fea.md) |
+| `CNC` | [CNC setups, tooling and removal regions](../../firmament/cnc.md) |
 | `Garment` | [Panels and stitches](../../experimental/garments/garments.md) (experimental) |
 
 Assembly, Scene, SheetMetal, Drawing and Mold are not schemas; each has its own entry

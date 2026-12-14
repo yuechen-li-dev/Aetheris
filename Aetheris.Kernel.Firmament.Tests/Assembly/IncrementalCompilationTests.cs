@@ -49,15 +49,25 @@ public sealed class IncrementalCompilationTests
     [Fact]
     public void SessionDisplayMeshOfReusedDefinitionMatchesAFreshExport()
     {
+        // A cold shader compilation and a cache hit have different timings.
+        // Compare every serialized field except those two execution counters.
+        static string Content(AssemblyDisplayMeshDocument document) =>
+            AssemblyDisplayMeshExporter.Serialize(document with
+            {
+                Definitions = document.Definitions.Select(d => d.Shader is { } binding
+                    ? d with { Shader = binding with { CacheHit = false, GenerationMilliseconds = 0 } }
+                    : d).ToArray()
+            });
+
         using var session = new FirmamentCompilationSession();
         var first = Good(session.Compile(Source()));
-        var firstMesh = AssemblyDisplayMeshExporter.Serialize(session.ExportDisplayMesh(first));
+        var firstMesh = Content(session.ExportDisplayMesh(first));
         var second = Good(session.Compile(Source()));
         Assert.Equal(1, second.Reuse!.ReusedDefinitions);
         var baseline = Good(new AssemblyM1Pipeline().Compile(Source()));
-        var expected = AssemblyDisplayMeshExporter.Serialize(AssemblyDisplayMeshExporter.Export(baseline));
+        var expected = Content(AssemblyDisplayMeshExporter.Export(baseline));
         Assert.Equal(expected, firstMesh);
-        Assert.Equal(expected, AssemblyDisplayMeshExporter.Serialize(session.ExportDisplayMesh(second)));
+        Assert.Equal(expected, Content(session.ExportDisplayMesh(second)));
     }
 
     [Fact]

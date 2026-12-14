@@ -66,7 +66,7 @@ internal static class MaterializationReadinessAnalyzer
         {
             SummarizeSource(source),
             SummarizeCandidates(candidates),
-            SummarizeTrimOracle(candidates),
+            SummarizeTrimOracle(candidates, root as SdfSubtractNode),
             SummarizeTopology(topology),
             SummarizePairing(pairing)
         };
@@ -89,7 +89,7 @@ internal static class MaterializationReadinessAnalyzer
             $"face-patch: generated {candidates.Candidates.Count} candidates",
             $"topology-dry-run: planned {topology.PlannedFaces.Count} faces and {topology.PlannedFaces.SelectMany(f => f.LoopGroups).Count()} loops",
             $"pairing-evidence: edge-uses={pairing.PlannedEdgeUses.Count} coedge-pairings={pairing.PlannedCoedgePairings.Count} closure={pairing.LoopClosureEvidence.Count}",
-            "topology-emission: not implemented",
+            "topology-emission: not implemented by the generic dry run. Bounded strategies are evaluated separately by the CIR materializer.",
             "judgment-engine-not-used: readiness gate is a conservative deterministic reduction with no competing bounded strategies."
         };
         diagnostics.AddRange(candidates.TrimCapabilitySummaries
@@ -199,10 +199,58 @@ internal static class MaterializationReadinessAnalyzer
     }
 
 
-    private static ReadinessLayerSummary SummarizeTrimOracle(FacePatchCandidateGenerationResult candidates)
+    private static ReadinessLayerSummary SummarizeTrimOracle(FacePatchCandidateGenerationResult candidates, SdfSubtractNode? subtract)
     {
         var reps = candidates.Candidates.SelectMany(c => c.RetainedRegionLoops).Select(l => l.OracleTrimRepresentation).Where(r => r is not null).ToArray();
         var diagnostics = new List<string>();
+        // Report discovery separately. Candidate cells cannot change emission readiness.
+        var cells = 0;
+        var deferred = 0;
+        var traced = 0;
+        var sampled = 0;
+        if (subtract is not null)
+        {
+            RestrictedFieldDiscovery? leftWall = null, rightWall = null;
+            foreach (var candidate in candidates.Candidates)
+            {
+                var search = RetainedLoopTrimOracleIntegrator.Discover(subtract, candidate);
+                if (candidate.SourceSurface.Family == SurfacePatchFamily.Cylindrical)
+                {
+                    if (candidate.CandidateRole == "base-surface-candidate") leftWall = search;
+                    else rightWall = search;
+                }
+                var label = $"{candidate.CandidateRole}/{candidate.SourceSurface.Provenance}";
+                if (!search.Complete)
+                {
+                    deferred++;
+                    diagnostics.Add($"oracle-trim: interval-discovery-deferred {label} {search.DeferredReason}");
+                    continue;
+                }
+                cells += search.Candidates.Count;
+                diagnostics.Add($"oracle-trim: interval-discovery {label} depth={search.Depth} queries={search.Queries} candidates={search.Candidates.Count}");
+            }
+
+            var wall = leftWall ?? rightWall;
+            if (wall?.Field.OppositeTape?.Instructions is [{ OpCode: SdfTapeOpCode.EvalTorus }])
+            {
+                var trace = CirNumericalRingTrace.Trace(wall);
+                sampled = trace.Branches.Count;
+                diagnostics.AddRange(trace.Diagnostics.Select(d => $"oracle-trim: {d}"));
+                foreach (var branch in trace.Branches)
+                    diagnostics.Add(FormattableString.Invariant(
+                        $"oracle-trim: {branch.StableId} samples={branch.Evidence.Samples} sampled-residual-mm={branch.Evidence.MaximumResidual:R}"));
+            }
+            if (leftWall is not null && rightWall is not null &&
+                RestrictedCylinderTrace.IsCylinder(subtract.Left) && RestrictedCylinderTrace.IsCylinder(subtract.Right))
+            {
+                var trace = RestrictedCylinderTrace.Trace(leftWall, rightWall);
+                traced = trace.Branches.Count;
+                diagnostics.AddRange(trace.Diagnostics.Select(d => $"oracle-trim: {d}"));
+                foreach (var branch in trace.Branches)
+                    diagnostics.Add(FormattableString.Invariant(
+                        $"oracle-trim: {branch.StableId} samples={branch.Evidence.Samples} max-lift-mm={branch.Evidence.MaximumResidual:R}"));
+            }
+        }
         diagnostics.Add(reps.Length == 0 ? "oracle-trim: no-tiered-trim-representations-attached" : $"oracle-trim: attached={reps.Length}");
         diagnostics.AddRange(reps.SelectMany(r => r!.Diagnostics).Select(d => d.StartsWith("oracle-trim:", StringComparison.Ordinal) ? d : $"oracle-trim: {d}"));
         diagnostics.AddRange(reps.Where(r => r!.Circle is not null).Select(_ => "oracle-trim: analytic-circle-candidate"));
@@ -217,6 +265,10 @@ internal static class MaterializationReadinessAnalyzer
             diagnostics.Distinct().ToArray(),
             new Dictionary<string, int>
             {
+                ["traced-cylinder-branches"] = traced,
+                ["sampled-ring-branches"] = sampled,
+                ["interval-candidate-cells"] = cells,
+                ["interval-deferred-patches"] = deferred,
                 ["trim-oracle-representations"] = reps.Length,
                 ["strong-trim-oracle"] = candidates.Candidates.SelectMany(c => c.RetainedRegionLoops).Count(l => l.OracleTrimStrongEvidence),
                 ["selected-field-deferred-trim-oracle"] = candidates.Candidates.SelectMany(c => c.RetainedRegionLoops).Count(l => l.OracleTrimRoutingDiagnostic.StartsWith("oracle-trim: selected-opposite-field-deferred:", StringComparison.Ordinal)),

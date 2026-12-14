@@ -81,6 +81,8 @@ public sealed class FirmamentDomainBinding
     }
 
     public ExpressionSyntax Nominal(ExpressionSyntax expression) => values.NominalExpression(expression);
+    internal FirmamentConcepts Concepts => concepts;
+    internal bool TryRecord(string name, out TemplateStaticRecordIr record) => values.TryRecord(name, out record!);
     internal (Dictionary<string, (double X, double Y)> Points, Dictionary<string, Materializer.LineArcProfileCurve2D> Guides, IReadOnlyList<string> Diagnostics)
         InspectConstruction() => ProfileAuthoringParser.InspectConstruction(Source, values);
     public Materializer.ResolvedProfile2D? ResolveProfile(string name,out IReadOnlyList<string> diagnostics) =>

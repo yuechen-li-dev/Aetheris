@@ -76,6 +76,7 @@ export class Aetheris {
     const transport = options.worker === true ? new WorkerTransport(runtimeBase) : new DirectTransport(runtimeBase);
     const cad = new Aetheris(transport, options.diagnostics);
     cad.tessellation = options.tessellation;
+    cad.fieldDisplay = options.fieldDisplay;
     try { cad.runtimeInfo = await cad.info(); }
     catch (error) { transport.terminate?.(); throw error; }
     return cad;
@@ -119,7 +120,7 @@ export class Aetheris {
   }
   async compile(source, options = {}) {
     throwIfAborted(options.signal);
-    const result = await this.transport.request({ operation: 'compile', tessellation: this.tessellation, source, sourceName: options.sourceName, sourceRevision: options.sourceRevision, performance: options.performance, projectDocuments: options.projectDocuments });
+    const result = await this.transport.request({ operation: 'compile', fieldDisplay: this.fieldDisplay, tessellation: this.tessellation, source, sourceName: options.sourceName, sourceRevision: options.sourceRevision, performance: options.performance, projectDocuments: options.projectDocuments });
     this.diagnostics?.(result.diagnostics);
     return { model: result.success ? new ModelSession(this.transport, result.model) : null, diagnostics: result.diagnostics };
   }
@@ -170,6 +171,22 @@ export class ModelSession {
         semanticKey: edge.semanticTopologyId ?? null, outputRole: edge.outputRole ?? null, originFeature: edge.originFeature ?? null,
         source: edge.source ?? null, selector: edge.selector ?? null, qualification: edge.sourceAddressability ?? 'RuntimeOnly', buildRevision: edge.buildRevision ?? this.revision });
     }
+  }
+  get displayMeshDeferred() { return this.mesh.definitions.some(d => d.deferredMesh); }
+  // A queued request belongs only to the displayed build. Multiple callers share
+  // the result and a rebuild can never install the previous revision's triangles.
+  ensureDisplayMesh() {
+    const revision = this.revision;
+    if (!this.displayMeshDeferred) return Promise.resolve();
+    if (this.pendingProxy?.revision === revision) return this.pendingProxy.promise;
+    const promise = this.serial(async () => {
+      if (this.revision !== revision) throw new AetherisError('display-stale-revision', 'The displayed revision changed.');
+      const result = await this.transport.request({ operation: 'displayProxy', sessionId: this.id, buildRevision: revision });
+      if (this.revision !== revision) throw new AetherisError('display-stale-revision', 'The displayed revision changed.');
+      this.apply(result);
+    }).finally(() => { if (this.pendingProxy?.promise === promise) this.pendingProxy = null; });
+    this.pendingProxy = { revision, promise };
+    return promise;
   }
   entity(id) { return this.tree.nodes.find(node => node.id === id); }
   property(id) { return this.properties.find(property => property.id === id); }

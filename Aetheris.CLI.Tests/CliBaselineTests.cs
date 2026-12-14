@@ -790,6 +790,33 @@ public sealed class CliBaselineTests
     }
 
     [Fact]
+    public void Analyze_Section_Mount_Uses_Trim_Spans_Across_Atan2_Seam()
+    {
+        var source = Path.Combine(RepoRoot, "fixtures/Canonical/PMI/showcase-bearing-mount.firmament");
+        var dir = Directory.CreateDirectory(Path.Combine(RepoRoot, "artifacts/local/cli-sections"));
+        var step = Path.Combine(dir.FullName, $"mount-{Guid.NewGuid():N}.step");
+        try
+        {
+            var stderr = new StringWriter();
+            Assert.True(CliRunner.Run(["build", source, "--output", step], new StringWriter(), stderr) == 0, stderr.ToString());
+            Check(21, 2, 22, 4);
+            Check(11, 8, 4, 8);
+        }
+        finally { File.Delete(step); }
+
+        void Check(double z, int loops, double radius, int quarters)
+        {
+            using var doc = RunAnalyzeSection(step, "--xy", z);
+            var root = doc.RootElement;
+            Assert.Equal(loops, root.GetProperty("summary").GetProperty("closedLoopCount").GetInt32());
+            var arcs = root.GetProperty("loops").EnumerateArray().SelectMany(l => l.GetProperty("segments").EnumerateArray())
+                .Where(s => s.GetProperty("kind").GetString() == "arc" && s.GetProperty("radius").GetDouble() == radius).ToArray();
+            Assert.Equal(quarters, arcs.Length);
+            Assert.All(arcs, a => Assert.Equal(Math.PI / 2, Math.Abs(a.GetProperty("sweepRadians").GetDouble()), 8));
+        }
+    }
+
+    [Fact]
     public void Analyze_Section_BoxWithHole_XY_Produces_Multiple_Loops()
     {
         var stepPath = Path.Combine(RepoRoot, "testdata/step242/golden/firmament-v1/boolean_box_cylinder_hole.step");

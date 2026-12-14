@@ -1,0 +1,51 @@
+# CAM MVP and deferred work
+
+Proposed sequence, 2026-12-14. Keep the [bearing mount job](../../../fixtures/Canonical/CNC/bearing-mount.firmament) and its [mechanical target](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) as the acceptance case. The [CNC guide](../../public/firmament/cnc.md) documents what runs today.
+
+**MVP exit** — compile a locked job from its specified blank to one documented controller dialect, independently replay the emitted program, and show that every required operation is accounted for. Record unresolved process and inspection requirements. The milestone ends at software verification. Physical machine qualification is a separate decision.
+
+## Baseline before operation accounting
+
+[M3a coverage and dependencies](../reports/2026-12/cam-coverage-m3a.md) flags the original review job as incomplete. The [M3b plate](../reports/2026-12/cam-plate-m3b.md) and [M3c profiled mount](../reports/2026-12/cam-mount-m3c.md) pass [M4 stock verification](../reports/2026-12/cam-stock-m4.md) in one +Z setup. Multiple-setup stock transfer remains open and fails strict verification. Both examples pass [M5 process planning](../reports/2026-12/cam-planning-m5.md) with explicit shop choices. Both pass [M6 LinuxCNC output and independent replay](../reports/2026-12/cam-controller-m6.md) at the software boundary. The generated programs use synthetic shop inputs. Physical machine qualification remains open.
+
+The original review succeeded with three path groups and no refusals. Only pockets and bosses entered the path planner. A diameter match, a removal region and a finish receipt each describe work that can still lack a path.
+
+| Bearing mount obligation | Nominal removal (mm³) | Current status |
+| --- | ---: | --- |
+| Face the 140 × 100 blank from work Z 0 to −4 | 56,000.00 | Assumed exposed at the first hub cut |
+| Clear around the Ø44 island to Z −18 | 174,712.57 | Planned |
+| Two R4 pockets to Z −24 | 7,515.19 | Planned |
+| Reduce the lower 14 mm to the 130 × 90 outline | 32,200.00 | Region only |
+| Four Ø6.6 shafts and Ø11 × 6.5 seats | 3,497.22 | Diameter matches for shafts only |
+| Ø22 bearing bore through 28 mm | 10,643.72 | Geometry only |
+| 1 mm top perimeter chamfer | 218.67 | Separate post-Compose receipt |
+
+The three groups represent 182,227.75 of 284,787.36 mm³, about 64%. These figures partition target geometry. They do not measure simulated removal or certify completeness. The chamfer accounts for the difference between Compose and the final STEP. See [removal evidence](../reports/2026-12/cam-removal-m0.md).
+
+## Original ladder, adjusted
+
+Keep M0–M2b as the foundation. Carry the missing outside profile into M3. [Incremental roughing](../reports/2026-12/cam-engagement-m2b.md) delivers part of M4, and [rest contours](../reports/2026-12/cam-stock-m2a.md) and bounded path selection deliver part of M5. Neither verifies a complete job.
+
+| Gate | Deliverable and exit check |
+| --- | --- |
+| **M3a · Coverage and order** | Derive a checklist from the blank, section regions, features and post-stack receipts before selecting supported operations. Assign stable IDs and report planned, blocked or missing work with a reason and remedy. Map every required region to a workingstep or explicit precondition. Keep partial reviews usable. Refuse complete status and posting if any obligation is unresolved. The unchanged mount must initially fail this gate even with zero path refusals. |
+| **M3b · First complete example** | Normalize the existing chains, depth levels and links into one ordered stream of tool, setup, motion and process events. Preserve feature IDs. Add facing, through drilling and counterbore seats. Use a small faced plate with one counterbored hole and a declared support model to exercise the stream from stock to replay. Check a missing cutter, missing facing, obstructed exit and incorrect seat depth. Reuse this stream in the viewer, verification and post. |
+| **M3c · Close the mount** | Add bore roughing and finishing, outside profiling, perimeter chamfer and any required setup transfer. Define how the blank is held, what remains supported at release, and what permits through exits. Preserve stock across setups. Reject absent support, tool reach or holder clearance. Keep the original blank and part dimensions. Carry the bore tolerance, finish and other inspection notes into the review. |
+| **M4 · Whole-job verification** | Replay every motion against one evolving blank, including entries, links, finish tools, drill tips and setup changes. Verify protected material and residual stock locally against the final product, plus tool assembly, fixture, rapid and machine limits. State error bounds and refuse an inconclusive verification. Test deliberate gouge, missed seat, fixture conflict and equal-volume wrong-location edits. |
+| [M4.5 · Shared Firmament authoring](../reports/2026-12/cam-language-m45.md) | Use shared data, templates, requirements and structural checks for shop definitions. Preserve both verified job outputs. |
+| [M5 · Minimum planning](../reports/2026-12/cam-planning-m5.md) | Allow explicit shop choices. Require deterministic dependency order, eligible mounted tools, validated process inputs and actionable refusals. Keep existing JudgmentEngine choices where useful. The mount must pass without automatic tool search or cycle-time optimization. |
+| [M6 · Single controller and independent replay](../reports/2026-12/cam-controller-m6.md) | Select the dialect and supported subset during M3b. Smoke-test the small example early. For the full gate, emit from the verified stream and independently parse the actual output. Compare tool, units, frames, modes, feeds, arcs, events and resulting stock. A corrupted offset, missing operation or reversed arc must fail. Retain the locked inputs, coverage, program and replay result together. |
+| **M7 · Later delivery** | AP238 and the Helios CAM workspace consume the same plan and motion stream after the CLI workflow passes. |
+
+The first example tests the pipeline. It cannot substitute for the mount. The mount's 21 µm bore tolerance and surface finish require process capability and inspection evidence. Geometric replay alone cannot establish either.
+
+## Backlog after the MVP
+
+- [ ] Compare adaptive and constant-engagement clearing with the saved raster baseline, including peak engagement and total travel.
+- [ ] Try helical entries, alternative pocket offsets, climb-direction policies and smoother links.
+- [ ] Evaluate multi-tool rest machining, automatic tool selection, tool-change costs and cycle-time estimates.
+- [ ] Investigate local CIR indexing and WebGPU stock playback on larger jobs.
+- [ ] Extend to constant-Z and scallop-controlled surfacing.
+- [ ] Add controller dialects, AP238 workingsteps and an interactive Helios CAM workspace.
+
+Promote a backlog item only when a failed acceptance case needs it. Keep coverage, clearance and process evidence as hard requirements independent of path ranking.

@@ -92,10 +92,13 @@ internal sealed class FirmamentConcepts
     internal IReadOnlyList<ConceptIrDefinition> Contracts => contracts.Values.ToArray();
     internal bool HasContract(string name) => declarations.TryGetValue(name, out var d) && !IsPredicate(d);
 
-    internal bool CheckMembers(string name, IReadOnlyDictionary<string, string> members, string owner, FirmamentV2SourceSpan span)
+    internal bool CheckMembers(string name, IReadOnlyDictionary<string, string> members, string owner, FirmamentV2SourceSpan span,
+        bool exact = false)
     {
         if (!contracts.TryGetValue(name, out var contract))
         { Add("contract-unresolved", $"'{owner}' claims unknown structural Concept '{name}'.", span); return false; }
+        if (exact && members.Keys.FirstOrDefault(k => !contract.Members.ContainsKey(k)) is { } extra)
+        { Add("unknown-member", $"'{owner}.{extra}' is outside Concept '{name}'. Declare it in the contract or remove it.", span); return false; }
         foreach (var member in contract.Members.Values)
         {
             if (!members.TryGetValue(member.Name, out var actual))
@@ -106,7 +109,7 @@ internal sealed class FirmamentConcepts
         return true;
     }
 
-    internal void ValidateClaims()
+    internal void ValidateClaims(Func<DeclarationSyntax, bool>? include = null)
     {
         Visit(syntax.Statements);
         void Visit(IReadOnlyList<StatementSyntax> statements)
@@ -116,6 +119,7 @@ internal sealed class FirmamentConcepts
                 if (d.Type.Name.Text is "Template" or "Feature" || d.Modifiers.Any(m => m.Name.Text == "Template")) continue;
                 if (d.Type.Name.Text == "Struct" && d.Modifiers.Any(m => m.Name.Text == "Concept") && d.Annotation is not null)
                 {
+                    if (include != null && !include(d)) continue;
                     var name = FirmamentSyntaxValues.Reference(d.Annotation);
                     if (name is null || !contracts.TryGetValue(name, out var contract))
                         Add("contract-unresolved", "A Concept Struct conformance annotation must name a declared structural Concept; compose contracts in a named Concept first.", d.Annotation.Span);

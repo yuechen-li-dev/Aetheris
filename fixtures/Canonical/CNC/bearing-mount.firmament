@@ -1,0 +1,27 @@
+schema CNC
+
+include Mount: Part = Firmament("../PMI/showcase-bearing-mount").BearingMount;
+include "shop";
+
+Static Billet: RectangularStock = RectangularStock {
+    material: "6061-T6 aluminum"
+    width: 140mm
+    depth: 100mm
+    bottom: 0mm
+    top: 32mm
+}
+
+Concept Struct Op10: MillingSetup {
+    axis: +Z
+    origin: [0mm, 0mm, Billet.top]
+    clearance: 5mm
+    tools: [Rougher, Finisher, MountDrill]
+    roughing: Bulk
+    finishing: Finish
+}
+
+Job BearingMountProduction {
+    target: Mount
+    stock: Billet
+    setups: [Op10]
+}

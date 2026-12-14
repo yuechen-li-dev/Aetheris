@@ -6,7 +6,7 @@ namespace Aetheris.Kernel.Firmament;
 
 /// <summary>Program-level selection of an existing Firmament frontend.  This is deliberately
 /// not a second parser or semantic IR: it only makes the current parser boundary explicit.</summary>
-public enum FirmamentFrontendSchema { Mechanical, WireForm, Sweep, SectionChain, Garment, Piping, Structural, Sculpting, Analysis }
+public enum FirmamentFrontendSchema { Mechanical, WireForm, Sweep, SectionChain, Garment, Piping, Structural, Sculpting, Analysis, CNC }
 
 public sealed record FirmamentFrontendSelection(FirmamentFrontendSchema? Schema, string Source, IReadOnlyList<string> Diagnostics)
 {
@@ -22,7 +22,7 @@ public sealed record FirmamentFrontendSelection(FirmamentFrontendSchema? Schema,
 
 public static class FirmamentFrontendSchemas
 {
-    public static readonly IReadOnlyList<string> Names = ["Mechanical", "WireForm", "Sweep", "SectionChain", "Garment", "Piping", "Structural", "Sculpting", "Analysis"];
+    public static readonly IReadOnlyList<string> Names = ["Mechanical", "WireForm", "Sweep", "SectionChain", "Garment", "Piping", "Structural", "Sculpting", "Analysis", "CNC"];
 
     private const string RetiredPlasticShellMessage = "PlasticShell has been retired. Define the part with Compose<Hollow> and review it with a Mold block.";
 

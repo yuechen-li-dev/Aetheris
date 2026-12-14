@@ -1,0 +1,15 @@
+Model CounterboredPlate {
+    units: mm
+    Profile outline = Rect2 { center: [0mm, 0mm]; size: [48mm, 32mm] }
+    Compose plate {
+        Base stock { profile: outline; from: 0mm; to: 10mm; role: Stock }
+        Hole<Counterbore> fixing {
+            on: +Z
+            center: [6mm, -3mm]
+            diameter: 6.6mm
+            counterboreDiameter: 11mm
+            counterboreDepth: 4mm
+            end: ThroughAll
+        }
+    }
+}

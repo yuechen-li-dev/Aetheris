@@ -1,0 +1,357 @@
+# CNC setup and stock removal review
+
+Use `schema CNC` to check a milling job against an existing Firmament part. You can inspect material at each height, find regions hidden from above and replay a setup from its first tool selection to final retract. Ordinary builds produce a review. Request a LinuxCNC program explicitly to check controller output.
+
+## Replay a counterbored plate
+
+Build the [plate job](../../../fixtures/Canonical/CNC/plate-cycle.firmament) from the repository root. It imports the [plate geometry](../../../fixtures/Canonical/CNC/counterbored-plate.firmament) and [shop library](../../../fixtures/Canonical/CNC/shop.firmament).
+
+```sh
+aetheris build fixtures/Canonical/CNC/plate-cycle.firmament --require-planned --output artifacts/local/cnc/plate
+```
+
+Open `review.html`. Under **Setup replay**, choose a pass to see its last cut before retraction. The top view shows travel. The section through the hole shows the cut depths and the relief in the support. The blank top starts at work Z 0. Facing removes 1 mm. The drill point passes the underside at Z −11 and reaches Z −13.28. The 4 mm seat ends at Z −5. **Play** gives each pass the same time on screen. Facing updates the section at the end of the pass.
+
+The optional `plateCycle` field on `MillingSetup` names a `PlateCycle` Concept Struct. It selects a zero-allowance facing policy and two tool assemblies. The compiler uses the part's hole location, diameters and seat depth. The drill and the axial, flat-bottom counterbore cutter must match the respective diameters.
+
+The backing plate contacts the blank bottom. Its single circular relief is specified by `exitCenter` in **part XY**, `exitDiameter` and `exitDepth`. The compiler converts the center to work coordinates. It checks the relief boundary against the full drill radius and checks depth against both the point length and the full-diameter `breakthrough` allowance. Changing the support location leaves the part unchanged. An offset or shallow relief can block the shaft and its dependent seat.
+
+### Read the ordered events
+
+Each setup's `program.events` in `job.json` includes setup, tool changes, pass boundaries, rapid and feed moves. Each move retains operation, feature, tool and stage. Poses use absolute work coordinates in mm. Arcs have an absolute XY center and a signed sweep in radians. The initial pose is at clearance. Machine home and actual tool-change travel are unspecified.
+
+The compiler checks continuity, tool and pass order, clearance transfers, arc endpoints, travel and move counts. Facing checks full-width intervals at final depth. Axial checks compare position, diameter and depth with the part. A setup with missing work can still replay available paths. Check `program.ready` and `program.errors` before using a review. A replay is limited to 250,000 events per setup.
+
+## Review the complete bearing mount
+
+The [profiled job](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament) uses the [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) and a 140 × 100 × 32 mm blank. Run it from the repository root.
+
+```sh
+aetheris build fixtures/Canonical/CNC/bearing-mount-production.firmament --require-planned --output artifacts/local/cnc/profiled
+```
+
+Open `review.html`. Choose **Rough bore** and **Finish bore** to see the two stages of the central hole. The first drill leaves a radial allowance of 0.25 mm for a nominal Ø22 boring tool. The support view shows the raised pad in green, its five reliefs in dark blue and the selected tool in amber. The blank stays bonded to the pad throughout this single setup. Bond strength, part removal from the fixture, cutting loads and actual bore quality remain shop decisions.
+
+Choose **Profile** to see the final outside cut. The tool center follows a radius around each sharp rectangular corner. The cutter has to clear the whole trim strip, including the farthest blank corner, and reach below the part without touching the pad or the table. The planner schedules the profile after all pockets, shafts and seats. **Chamfer** follows the established outline. The 90° tool has a flat tip. Its displayed Z is the tip height, while the side of the taper forms the 1 mm break.
+
+The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, one circular upper island, isolated holes and at most one top outer chamfer. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
+
+## Check the process plan
+
+Use `--require-planned` with `validate` or `build` to check a plan before posting. The [example shop](../../../fixtures/Canonical/CNC/shop.firmament) supplies synthetic machine limits and cutting data for testing. They have no shop qualification.
+
+| Option | Required evidence |
+| --- | --- |
+| `--require-complete` | Every operation has a path, its prerequisites are present and structural replay succeeds. |
+| `--require-verified` | Also check stock, fixture clearance and tool-tip travel against the final STEP and setup. |
+| `--require-planned` | Also check the mounted tools, process settings and machine limits for the ordered passes. |
+
+Select a pass in **Setup replay** to see its dependency group, slot, strategy, cutting data, spindle speed, working feed, entry feed and coolant. The first tool selection counts toward the total. The compiler schedules prerequisites first and orders operations in the same group by ordinal ID. The setup's magazine list does not control cutting order. The planner retains the tool you chose. The roughing planner can compare path variants for that tool.
+
+The setup names a `MachineLimits` instance through `machine`. Each used `ToolAssembly` selects a `CuttingData` instance through `cuttingData`. For example, the plate's `TopSide` uses `ReviewMill`, and `MountDrill` uses `DrillData`. Use ordinary `Static` and `with` declarations to maintain these selections in a versioned shop library.
+
+| Record | Inputs |
+| --- | --- |
+| `MachineLimits` | Positive integer `minRpm`, `maxRpm` and `maxSlot`, positive `maxFeedMmPerMin` and a coolant capability of `"Off"` or `"Flood"`. |
+| `CuttingData` | Matching `material` string and `cutterDiameter` length, positive integer `rpm`, positive `feedMmPerMin` and `entryMmPerMin`, and `coolant`. |
+
+The RPM range and slot limit are inclusive. Both feeds are scalar values in mm/min. The example process requires entry feed at or below working feed. Approach, outside descent, open-core entry, ramp, side entry and lead moves use entry feed. Drilling, boring and other cutting moves use working feed. Rapid moves have no feed setting. In `program.events`, read `slot` on ToolChange, `cutting` on Begin and `feedMmPerMin` on Feed moves.
+
+Read `planReady` in the strict result. A job with verified geometry can still have a blocked process. Check `setups[].process.findings` and `passes[].blockedBy` in `job.json`. For example, removing the drilling data leaves facing available but blocks the shaft and the dependent seat. A failed process check preserves the geometric review. Jobs without process inputs remain available for the earlier checks. The compiler does not infer rates from material names or certify the selected values.
+
+## Check a LinuxCNC program
+
+Use a separate project directory for each job. A directory has one `firmament.lock.toml` and the lock belongs to one root. For example, copy the [plate job](../../../fixtures/Canonical/CNC/plate-cycle.firmament), [part](../../../fixtures/Canonical/CNC/counterbored-plate.firmament) and [shop](../../../fixtures/Canonical/CNC/shop.firmament) together into an empty directory. Run these commands there.
+
+```sh
+aetheris lock plate-cycle.firmament
+aetheris build plate-cycle.firmament --post linuxcnc --output plate-review
+aetheris validate plate-cycle.firmament --replay-nc plate-review/program.ngc --json
+```
+
+For the [bearing mount](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament), preserve the `CNC/` and `PMI/` directories inside the repository so the relative include can resolve. Copy the job and shop into the first directory and [target](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) into the second. Lock the copied job before building it. Keep each package in a new output directory.
+
+Both controller commands require a matching dependency lock and a verified process plan. The post writes a candidate, reads the actual bytes back, and only publishes a controller package after replay succeeds. `validate --replay-nc` checks an existing file without writing a replacement. A failed check reports `cnc-controller-replay` and identifies a line or mismatch when available. A missing or stale lock, incomplete operation or rejected setup fails its earlier check.
+
+| File | Review use |
+| --- | --- |
+| `inputs/` | Copies of the root job, lock and imported sources at their original project-relative paths. Restore these under the same project layout before rebuilding. |
+| `job.json` and `review.html` | Coverage, operations, process settings, inspection notes, motion and stock evidence. |
+| `program.ngc` | LinuxCNC subset for software review. |
+| `replay.json` | Input and job hashes, controller file SHA-256, event and arc counts, and verification of decoded stock. |
+
+The reader accepts only this post's block structure. It checks G21, G17, absolute XYZ endpoints and absolute IJ centers, feed per minute, RPM mode, G54 and exact stop. It reads explicit G0/G1 moves and partial, constant-Z G2/G3 arcs. Tool selection uses matching T and H numbers, with G43 after M6. Each pass starts the clockwise spindle with an explicit speed and coolant choice, then stops both at its end. No macros, canned cycles, helical arcs, cutter-radius compensation or additional coordinate systems. See the LinuxCNC [G-code](https://linuxcnc.org/docs/stable/html/gcode/g-code.html) and [M-code](https://linuxcnc.org/docs/stable/html/gcode/m-code.html) references.
+
+The reader reconstructs positions, signed sweeps and process state from the file. It compares them in order with the verified plan and retains the plan's operation IDs. It rejects position or center differences above 10⁻⁹ mm and sweep differences above 10⁻⁹ radians. The stock verifier runs again on decoded motion against the final STEP. Total removal, its bounds and each pass must agree within 10⁻⁶ mm³. These are software comparison thresholds, independent of the stock grid's accuracy.
+
+**Software verification only.** `canPost` becomes true for a successfully replayed file. The origin comment records the expected position of G54 in part coordinates. The post assumes an externally established G54 with no extra coordinate shifts or rotation, the matching tool table and a clear tool-change return. Replay checks the compensation number and return to the planned clearance pose. It cannot observe physical offsets, initial positioning, controller-specific tool-change travel, machine limits outside the declared frame or actual cutting conditions. The example data is synthetic. The bearing bore tolerance and finish still require process capability and inspection evidence.
+
+### Cross-check with LinuxCNC
+
+On Linux with [LinuxCNC rs274](https://linuxcnc.org/docs/stable/html/man/man1/rs274.1.html) available, run the following from the repository root. Pass the directory containing the trusted package you built.
+
+```sh
+python3 scripts/qualify-cnc-linuxcnc.py path/to/plate-review
+```
+
+The script verifies the job and program hashes, runs the standalone interpreter in a fresh simulation directory and compares its canonical calls with the planned moves, tool changes and process settings. Read `comparison.json`, `canonical.txt` and `stderr.txt` in the printed directory. This optional comparison uses the four-decimal precision of the interpreter trace. Keep the compiler's full-precision stock check as well.
+
+The test uses a synthetic table with a distinct Z offset per tool. The [machine's linear units](https://linuxcnc.org/docs/stable/html/config/ini-config.html#sub:ini:sec:traj) govern the table values. G21 specifies program units only. The script explicitly uses a metric machine configuration. Its tool lengths are test inputs and have no relationship to a physical setup.
+
+## Check the stock against the final STEP
+
+Declare both tool-tip travel limits on the `MillingSetup` in work coordinates. The example values are illustrative. Replace them with the limits for your setup.
+
+```firmament
+travelMin: [-90mm, -70mm, -50mm]
+travelMax: [90mm, 70mm, 30mm]
+```
+
+Use `--require-verified` on `build` or `validate` to require complete coverage, structural replay and stock verification. A regular build also runs verification when the plan is complete and travel is declared. A failed or inconclusive check returns exit code 1. For a compiled job, the build keeps the review files so you can inspect the problem.
+
+In **Setup replay**, select a pass to see how much material it removed from the stock left by preceding passes. The verifier follows the ordered moves through one blank, including links, ramps, signed arcs, axial drill points and the flat tip and taper of the chamfer cutter. It checks rapid withdrawal and transfer, tool-tip travel, cylindrical shank and holder clearance, and the declared backing or bonded pad with its reliefs.
+
+In `job.json`, read `verification.status` and `verification.findings`. A missing verification means the job is unchecked. A gouge identifies material cut below the local STEP surface. Residual stock identifies material left above it. Check the reported work coordinates, the feature location and the cut depth. Event numbers start at one. A missing cut may have no event to identify.
+
+### Resolution and scope
+
+The verifier reads the final STEP back into the kernel. It samples upward planar faces with line and circular trims at column centers. A through opening has the height of the blank bottom. The underside must lie on that plane. One +Z setup is supported. Multiple setups, overhangs and unsupported surfaces cannot pass.
+
+The default pitch is 0.1 mm. Expanding and shrinking the tool by half a cell diagonal gives bounds on each column's remaining height and on total removal. Each height interval must fit between the lowest and highest STEP samples in its 3 × 3 neighborhood. A sample can be up to 0.213 mm away in XY. The Z comparison allows 0.000001 mm for arithmetic. The volume removed according to STEP must also fall inside the swept interval. A sample mismatch fails. If only the bounds disagree, the result is inconclusive.
+
+This check can miss subgrid features and small shifts near walls. It cannot qualify the bearing fit, surface finish, cutting loads, clamps outside the declared support, machine kinematics or controller output. The kernel API `StockVerification.Verify(job, pitch)` accepts a pitch from 0.01 to 0.1 mm that tiles the blank, up to two million cells and 600 million cell visits. Use independent controller replay to check emitted motion.
+
+## Inspect the incomplete bearing mount
+
+Run these commands from the repository root with a CLI built from this checkout. Keep the [job](../../../fixtures/Canonical/CNC/bearing-mount.firmament), [shop library](../../../fixtures/Canonical/CNC/shop.firmament) and [part](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) in their relative locations.
+
+```sh
+aetheris validate fixtures/Canonical/CNC/bearing-mount.firmament --json
+aetheris build fixtures/Canonical/CNC/bearing-mount.firmament --output artifacts/local/cnc/mount
+```
+
+Open `review.html` in a browser. Select `mountA` to see the larger counterbore narrow to its shaft. The stock top is work Z zero. The counterbore opens at −18 mm and ends at −24.5 mm. Its shaft continues to −32 mm. The pocket floors are at −24 mm.
+
+The same directory contains `job.json`. Its `removal` section uses part coordinates, with XY paths in millimetres, positive Y up and even-odd fill. Each setup has its own work-coordinate bands and holes. The bands describe simultaneous cross-sections of the target at different heights. They do not prescribe a cutting sequence.
+
+## Check operation coverage
+
+Open **Operation dependencies**. Select **Clear around · hub** and follow **Requires Face top**. The first hub cut starts 4 mm below the blank top. Its path assumes that material is gone. The same missing face cut also blocks the pockets through their dependency on hub clearing.
+
+| Status | Meaning |
+| --- | --- |
+| Planned | The path exists and every prerequisite is planned. |
+| Missing | No path covers this operation. The review explains what to add. |
+| Blocked | The compiler found an obstruction, ambiguous region, refused path or unmet prerequisite for a generated path. |
+
+The groups show the earliest point at which dependencies allow an operation. Two operations in the same group may still compete for a tool or require different workholding. The mount's center bore and hub clearing both start at the faced surface. Each mounting shaft starts at the lower surface exposed by hub clearing. The planner chooses shaft before seat for a counterbore. The outside profile establishes the perimeter for its chamfer.
+
+To require all operations to be planned, run
+
+```sh
+aetheris validate fixtures/Canonical/CNC/bearing-mount.firmament --require-complete --json
+```
+
+The example exits with status 1 and `cnc-incomplete`. A regular review can succeed with `complete: false`. A strict `build` still writes both review files for an incomplete plan. Coverage alone is insufficient for posting.
+
+In `job.json`, each entry in `coverage` describes one setup independently. No stock transfers between setups. Each operation has an ID, direct prerequisites in `requires`, and unresolved parent IDs in `blockedBy`. A zero-based `pathIndex` points into the setup's `paths` when a path exists. The CLI summary's `planned` counts generated path groups. Use `coverage[].planned` for the count with satisfied dependencies.
+
+Each share identifies a zero-based band and region in `removal.bands`. A counterbore splits the wider disk between the shaft core and the annular seat. `pathVolume` counts nominal shares with paths, including blocked ones. It also includes the calculated volume of a planned rectangular chamfer when that volume agrees with the net STEP change. A receipt alone has no assigned volume. These figures describe target geometry. Use the replay to inspect actual cuts.
+
+Open **Inspection and shop notes** to review available semantic PMI from the part. The bore tolerance, datum controls, edge treatment and finish notes still require independent checks.
+
+## Inspect the cut
+
+In **Compensated toolpaths**, choose **Rough**, **Finish walls** or **Finish floor**. Select a work Z on a card and press **Play** or drag the slider. Each card replays one layer independently by travel distance. The strip below shows work Z, including the descent and retract. Mint shows the disk swept by the cutting chains. Amber marks the target outside the displayed cuts. Gray shows the prior roughing footprint on wall and rest passes. The blue line is the final contour of that pass.
+
+Select **Inspect contact** after roughing. The thin amber strip is the 0.2 mm wall allowance. Switch to **Finish floor** to see the final contour touch the wall. The 0.1 mm floor allowance shows up in the Z values.
+
+| Feature | Rough with Ø6 | Finish with Ø4 |
+| --- | --- | --- |
+| R4 pocket corner | R0.8 centerline, last Z −23.9 | R2 centerline, floor Z −24 |
+| R22 hub | R25.2 centerline, last Z −17.9 | R24 centerline, floor Z −18 |
+
+The planner subtracts cutter radius plus wall allowance from a pocket corner and adds it to an island radius. At the hub, split raster passes connect along the expanded circle. A straight chord between those contacts would cut into the allowance. Wall passes use intermediate finishing depths. The floor pass includes the last wall contour.
+
+In `job.json`, inspect `setups[].paths[]`. Each stage repeats its ordered XY `chains` at each work Z in `depths`. Straight moves have a start and end. Arcs also give the center and signed sweep in radians, positive counterclockwise. Moves use work coordinates. The SVG outline in `targetPath` uses part coordinates. Cutting length sums XY motion at all levels. Rough stock volume is the nominal material left by the allowances.
+
+The planner checks wall clearance along lines and arcs. It separately samples the union of swept disks on a grid for rough and floor passes. See `check.gridPitch` for the spacing in mm. Gaps smaller than the grid may go undetected.
+
+## Remaining stock and travel
+
+Each `stock` entry gives nominal floor and wall volumes remaining in one feature after a depth. The roughing simulation also starts with the feature's removal region in CIR and subtracts each flat-end sweep in execution order. A descending ramp cuts each column to the height at the last contact of the disk. A second pass through the same space only removes material if it reaches deeper. The model assumes an exposed feature top. It tracks each feature separately.
+
+### Read the roughing graph
+
+Select **Rough** and drag the slider. The line shows Z against total travel. The bars below it show approximate removal in mm³ per mm of feed, averaged over equal lengths of the selected level. The bar cursor pauses during positioning. Red ticks mark intervals of feed with no sampled removal. The **Air feed** comparison sums all roughing levels for that feature.
+
+The planner tries leaving material for the compensated contour and starting it near the last raster contact. Around an island it can also shorten a reversal when both legs and the turn cross already cleared stock at every depth. It rechecks wall clearance, swept coverage and the final height at every sampled column. A variant must reduce air feed, feed length and total local travel to replace the original raster. The lowest air feed wins among qualifying variants.
+
+In `job.json`, the rough stage's `engagement` gives the baseline and selected totals. Comparison travel excludes setup transfers between features. Feed includes ramps, side entry, lead-in, direct links and cutting chains. Air spans use cumulative feed distance within a level. The simulator integrates column heights on a grid spaced by `pitch` and groups contacts into intervals up to `binLength` mm long. Grid spacing and bin boundaries affect the estimates. The graph cannot establish continuous coverage, cutting force or cycle time. The simulation budget per feature is two million mm of rough travel and 100,000 repeated chain moves.
+
+Try setting `Bulk.floorAllowance` to `0mm` in a copy of the shop library. That asks the rougher to produce the final floor surface. When the floor is already open and the wall strip fits the finishing cutter, **Finish floor** uses a rest contour. The planner checks the CIR core and replays the earlier swept disks on the finishing grid. A point credited to a prior cut must pass both checks. Any positive floor allowance requires a floor raster. Keep the original allowance if the floor needs a separate finishing cut.
+
+For an ordered replay, visit paths, stages and depth levels in array order. At a given zero-based `level`, play the `links` with `beforeChain` equal to the next chain index in order, then the chain at constant Z. Index `chains.length` is the final retract. `travelLength` adds the three-dimensional lengths of these links to the XY cutting length. Distance does not predict cycle time.
+
+- **Pocket** uses a reversing ramp along its long axis, limited to 3° in this review. A finish pass can descend through the open core. A straight feed joins the raster to the wall inside the convex inset.
+- **Island** descends outside the blank, leaving 1 mm beyond the cutter radius, then feeds in from the side. Raster endpoints account for disk coverage at the stock edges and corners.
+- **Clearance** traverses between disconnected chains, levels, stages and features occur at setup clearance Z. The first move starts at its declared XY. The review assumes the correct tool is mounted at the start of each stage.
+
+The CLI can build a valid review with refused features. Check `pathRefusals` in the CLI JSON and `refusal` on each path. A refused feature has no stages. For example, a Ø8 rougher collapses the pocket corner offset. A 12 mm flute cannot finish the 14 mm hub wall under the reach check. The example uses a 16 mm flute.
+
+## Write a job
+
+Start with the job header and a typed Part include. Use ordinary declaration includes to share your tool inventory and policies. The following is the complete job from the example, with those two dependencies.
+
+```firmament
+schema CNC
+
+include Mount: Part = Firmament("../PMI/showcase-bearing-mount").BearingMount;
+include "shop";
+
+Static Billet: RectangularStock = RectangularStock {
+    material: "6061-T6 aluminum"
+    width: 140mm
+    depth: 100mm
+    bottom: 0mm
+    top: 32mm
+}
+
+Concept Struct Op10: MillingSetup {
+    axis: +Z
+    origin: [0mm, 0mm, Billet.top]
+    clearance: 5mm
+    tools: [Rougher, Finisher, MountDrill]
+    roughing: Bulk
+    finishing: Finish
+}
+
+Job BearingMountProduction {
+    target: Mount
+    stock: Billet
+    setups: [Op10]
+}
+```
+
+A job takes one rectangular blank centered on the part's XY origin. The blank must contain the complete Compose stack, including bosses. The stock material is a descriptive label. The compiler does not infer material properties or cutting data from it.
+
+List each setup once. The origin is a point in part coordinates. Subtract that point to get work coordinates. Clearance is a positive distance above the blank top. Multiple setups let you review alternative origins, tools and policies against the same stock. Each starts from the full blank. Stock transfer between setups is unsupported.
+
+## Define the shop
+
+Use ordinary [Firmament data and templates](templates.md) for the catalog. Declare a `Record` for each stock or cutter type you use. A `Static` names an instance and `with` derives a variant. The [shop example](../../../fixtures/Canonical/CNC/shop.firmament) derives a smaller cutter while retaining its flute count.
+
+```firmament
+Record FlatEndMill { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+
+Static EM6: FlatEndMill = FlatEndMill {
+    diameter: 6mm
+    fluteLength: 18mm
+    length: 55mm
+    flutes: 3
+}
+Static EM4: FlatEndMill = EM6 with {
+    diameter: 4mm
+    fluteLength: 16mm
+    length: 50mm
+}
+```
+
+Use `Concept Struct` for the mounted assemblies, passes, cycles, supports and setups that relate these values. A shop can supply several stock sizes. The job selects one by name. Existing direct stock and cutter declarations using `Concept Struct` remain supported.
+
+| CNC type | Required fields |
+| --- | --- |
+| `RectangularStock` | `material` as String and `width`, `depth`, `bottom`, `top` as Length |
+| `FlatEndMill` | `diameter`, `fluteLength`, `length`, positive integer `flutes` |
+| `Drill` | `diameter`, `fluteLength`, `length`, `pointAngle` in degrees |
+| `Counterbore` | `diameter`, `fluteLength`, `length`, positive integer `flutes` |
+| `BoringTool` | `diameter`, `fluteLength`, `length`, positive integer `flutes`. The model uses a cylindrical finish envelope. |
+| `ChamferMill` | `diameter`, `tipDiameter`, `pointAngle` of 90 degrees, `fluteLength`, `length`, positive integer `flutes` |
+| `BondedPad` | `center` in part XY, `width`, `depth`, `height`, `reliefs` as rows of [X, Y, diameter, depth] in mm |
+| `ProfiledPlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `support`, `boreDrill`, `boreFinish`, `boreAllowance`, `profile`, `chamfer` |
+| `PlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `exitCenter`, `exitDiameter`, `exitDepth` |
+| `ToolAssembly` | `cutter`, positive integer `slot`, `stickout`, `holderDiameter` |
+| `MillingSetup` | `axis`, `origin`, `clearance`, `tools`, `roughing`, `finishing` |
+
+Lengths use mm. Keep the flutes exposed and leave part of the shank inside the holder. The simple assembly model requires the holder diameter to be at least the cutter diameter. Slot numbers must be unique within each setup.
+
+### Derive a milling pass
+
+A pass publishes the mounted tool, two increments and two allowances. Its structural contract must match those five members exactly. You can rename or compose the contract. The shop can also contain unrelated structural values.
+
+The fractions below are illustrative. `Roughing` supplies defaults. The finishing configuration inherits the axial fraction, changes the radial fraction and takes the remaining allowances to zero. The following excerpt assumes the shop's `Rougher` and `Finisher` assemblies.
+
+```firmament
+Concept MillPass {
+    tool: ToolAssembly
+    maxStepDown: Length
+    maxStepOver: Length
+    wallAllowance: Length
+    floorAllowance: Length
+}
+
+Record PassSpec {
+    axial: Float
+    radial: Float
+    wallAllowance: Length
+    floorAllowance: Length
+}
+Static Roughing: PassSpec = PassSpec {
+    axial: 0.5
+    radial: 0.3
+    wallAllowance: 0.2mm
+    floorAllowance: 0.1mm
+}
+Static Finishing: PassSpec = Roughing with {
+    radial: 0.1
+    wallAllowance: 0mm
+    floorAllowance: 0mm
+}
+
+Concept PositiveEngagement(axial: Float, radial: Float) => axial > 0.0 && radial > 0.0
+Require ValidFinish => PositiveEngagement(Finishing.axial, Finishing.radial)
+
+Template<Spec: PassSpec>
+Concept Struct RoughPass: MillPass {
+    Require ValidRoughing => PositiveEngagement(Spec.axial, Spec.radial)
+    tool: Rougher
+    maxStepDown: tool.cutter.diameter * Spec.axial
+    maxStepOver: tool.cutter.diameter * Spec.radial
+    wallAllowance: Spec.wallAllowance
+    floorAllowance: Spec.floorAllowance
+}
+Concept Struct Bulk = RoughPass<Spec: Roughing>
+
+Concept Struct Finish: MillPass {
+    tool: Finisher
+    maxStepDown: tool.cutter.diameter * Finishing.axial
+    maxStepOver: tool.cutter.diameter * Finishing.radial
+    wallAllowance: Finishing.wallAllowance
+    floorAllowance: Finishing.floorAllowance
+}
+```
+
+To try a different pass, derive a new specification and specialize the existing template. Add these declarations after the shop include and select `roughing: LightBulk` in the setup.
+
+```firmament
+Static Light: PassSpec = Roughing with { radial: 0.2 }
+Concept Struct LightBulk = RoughPass<Spec: Light>
+```
+
+With the 6 mm cutter, the new radial increment is 1.2 mm. Changing the cutter on `Rougher` to `EM4` makes it 0.8 mm. The expression follows the assembly's actual cutter. A named reference such as `Rougher.cutter.length` follows the same links. Unknown members and circular dependencies fail binding.
+
+Use `Require` for predicates on compile-time values, including record fields and template arguments. The compiler resolves mounted tool links later, when it checks milling expressions. For example, a requirement can use `EM6.diameter`. Use `tool.cutter.diameter` inside a pass calculation.
+
+Step-down and step-over must be positive and no larger than flute length and diameter respectively. Both allowances must be nonnegative. The finishing policy must leave zero allowance. Each selected policy must use a mounted flat end mill from the setup. Actual cutting parameters require shop qualification.
+
+## Review limits
+
+- The compiler admits constant XY sections with line and circular boundaries along world +Z. Unsupported orientations and varying sections such as countersinks reject.
+- Paths cover isolated axis-aligned rectangular pockets with four equal tangent corner radii and a single circular island in open rectangular stock. The outline must remain constant through the cut. The island strategy allows the cutter to overhang the blank.
+- Each individual path assumes its top is exposed. The dependency check traces that assumption through overlapping sections. The review checks flute length and holder height conservatively. It assumes a ramp-capable cutter, open space outside the blank and unobstructed setup clearance. It does not qualify fixtures, entry loads, surface finish, feeds or tool changes.
+- The basic plate cycle covers facing, drilling and counterboring from a flat top. The profiled cycle also permits exposed lower faces and a rough and finish bore. Every through cut needs clear space below the blank. Use **Inspection and shop notes** for bore tolerance and surface finish requirements. Complete coverage does not establish process capability.
+- A drill match compares diameter only. The shadow calculation checks vertical rays. Neither establishes cutter reach, holder clearance, workholding or machine feasibility.
+- The compiler compares the nominal removal volume with the reimported STEP. Downstream features such as the mount's perimeter chamfer are reported separately. A zero net difference cannot establish local agreement.
+- `validate` builds the job in memory. `build` writes a directory. Use [dependency locks](inventory.md) to detect changes to the shop or imported part.
+
+See also [Concepts](../reference/language/requirements.md) and [solids and features](../reference/language/solids-and-features.md).

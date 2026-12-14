@@ -34,7 +34,7 @@ internal sealed record SurfaceTrimContourExtractionResult(
 
 internal static class RestrictedFieldMarchingSquaresExtractor
 {
-    internal static SurfaceTrimContourExtractionResult Extract(RestrictedFieldSampleGrid grid, PlanarRectangleParameterization? parameterization = null, ToleranceContext? tolerance = null)
+    internal static SurfaceTrimContourExtractionResult Extract(RestrictedFieldSampleGrid grid, RestrictedSurface? parameterization = null, ToleranceContext? tolerance = null)
     {
         ArgumentNullException.ThrowIfNull(grid);
 
@@ -138,7 +138,7 @@ internal static class RestrictedFieldMarchingSquaresExtractor
         RestrictedFieldGridSample a,
         RestrictedFieldGridSample b,
         ToleranceContext tol,
-        PlanarRectangleParameterization? parameterization,
+        RestrictedSurface? parameterization,
         List<(int edge, SurfaceTrimContourPoint2D point, SurfaceTrimContourPoint3D? point3D)> hits)
     {
         var va = a.Sample.Value;
@@ -187,6 +187,8 @@ internal static class RestrictedFieldMarchingSquaresExtractor
             point3D = new SurfaceTrimContourPoint3D(p.Evaluate(u, v), u, v);
         }
 
+        // A zero at a shared corner is one hit, not a segment of length zero.
+        if ((sa == 0 || sb == 0) && hits.Any(hit => hit.point.U == u && hit.point.V == v)) return;
         hits.Add((edgeId, new SurfaceTrimContourPoint2D(u, v, value), point3D));
     }
 }

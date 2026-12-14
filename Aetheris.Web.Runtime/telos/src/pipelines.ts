@@ -5,6 +5,21 @@ const vertexLayout: GPUVertexBufferLayout = {
   attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }],
 };
 
+// rgba32float must work without the optional float32-filterable feature.
+// Auto layout would infer a filtering sampler for textureSample.
+function fieldLayout(device: GPUDevice) {
+  const visibility = GPUShaderStage.FRAGMENT;
+  return device.createPipelineLayout({
+    bindGroupLayouts: [device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility, buffer: { type: "uniform" } },
+        { binding: 1, visibility, texture: { sampleType: "unfilterable-float" } },
+        { binding: 2, visibility, sampler: { type: "non-filtering" } },
+      ],
+    })],
+  });
+}
+
 /** Cache identity includes shader semantics, drawing state and authoritative attachment formats. */
 export function telosPipeline(
   owner: TelosDevice,
@@ -44,7 +59,9 @@ export function telosPipeline(
   return resources.pipeline(key, () =>
     owner.device.createRenderPipeline({
       label: key,
-      layout: "auto",
+      layout: artifact?.bindings[1]?.kind === "rgba32float"
+        ? fieldLayout(owner.device)
+        : "auto",
       vertex: {
         module: shader,
         entryPoint: artifact?.vertexEntryPoint ?? "vertex",

@@ -1,5 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$CopelandRoot,
+    [switch]$ExtendedMaterials,
     [switch]$VerifyOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -31,12 +32,17 @@ $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.En
 [xml]$properties = Get-Content (Join-Path $repo 'Directory.Build.props') -Raw
 $version = [string]$properties.Project.PropertyGroup.ManagedWgslVersion
 $pin = Join-Path $repo 'scripts/managed-wgsl-source-pin.txt'
+$output = Join-Path $repo 'artifacts/local/cir-artifact-binding/packages'
+if ($ExtendedMaterials) {
+    $version = [string]$properties.Project.PropertyGroup.ExtendedMaterialWgslVersion
+    $pin = Join-Path $repo 'scripts/extended-material-wgsl-source-pin.txt'
+    $output = Join-Path $repo 'artifacts/local/field-material/nuget'
+}
 if (-not (Test-Path $pin)) { throw 'Managed WGSL producer source pin is missing.' }
 if ((Get-Content $pin -Raw).Trim() -ne $hash) { throw "Managed WGSL producer source differs from the reviewed source pin: actual $hash." }
 Write-Output "Source pin: $hash"
 Write-Output "Package version: $version"
 if ($VerifyOnly) { return }
-$output = Join-Path $repo 'artifacts/local/cir-artifact-binding/packages'
 New-Item -ItemType Directory -Force $output | Out-Null
 foreach ($project in $projects | Sort-Object) {
     dotnet pack $project -c Release -m:1 -nr:false -p:UseSharedCompilation=false -o $output "-p:PackageVersion=$version" "-p:Version=$version" --nologo

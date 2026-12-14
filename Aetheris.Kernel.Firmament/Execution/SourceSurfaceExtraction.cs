@@ -39,11 +39,11 @@ internal static class TrimCapabilityMatrix
             var k when k == Normalize(SurfacePatchFamily.Planar, SurfacePatchFamily.Toroidal)
                 => new(a, b, TrimCapabilityClassification.Deferred, [TrimCurveFamily.AlgebraicImplicit], true, "General planar/toroidal intersections are quartic/algebraic."),
             var k when k == Normalize(SurfacePatchFamily.Cylindrical, SurfacePatchFamily.Cylindrical)
-                => new(a, b, TrimCapabilityClassification.Deferred, [TrimCurveFamily.AlgebraicImplicit], true, "Cylindrical/cylindrical exact support is not centralized yet."),
+                => new(a, b, TrimCapabilityClassification.Deferred, [TrimCurveFamily.AlgebraicImplicit], true, "Regular perpendicular cylinders use the bounded cross-drill strategy. General cylinder trims remain deferred."),
             var k when k == Normalize(SurfacePatchFamily.Spherical, SurfacePatchFamily.Cylindrical)
                 => new(a, b, TrimCapabilityClassification.Deferred, [TrimCurveFamily.AlgebraicImplicit], true, "Spherical/cylindrical support is deferred to broader analytic curve policy."),
             var k when k.Item1 == SurfacePatchFamily.Toroidal || k.Item2 == SurfacePatchFamily.Toroidal
-                => new(a, b, TrimCapabilityClassification.Deferred, [TrimCurveFamily.AlgebraicImplicit], true, "Toroidal pairings remain deferred except future explicit special-cases."),
+                => new(a, b, TrimCapabilityClassification.Deferred, [TrimCurveFamily.AlgebraicImplicit], true, "Regular cylinder/torus traces are diagnostic only. Toroidal topology remains deferred."),
             _ => new(a, b, TrimCapabilityClassification.Unsupported, [TrimCurveFamily.Unsupported], true, "No trim capability entry for the requested source surface family pair.")
         };
     }
@@ -81,7 +81,8 @@ internal static class SourceSurfaceExtractor
         switch (node)
         {
             case SdfTransformNode transformNode:
-                Visit(transformNode.Child, Transform3D.Compose(accumulated, transformNode.Transform), descriptors, diagnostics, unsupported, replayLog);
+                // Row-vector convention: apply the inner transform before its parents.
+                Visit(transformNode.Child, Transform3D.Compose(transformNode.Transform, accumulated), descriptors, diagnostics, unsupported, replayLog);
                 return;
             case SdfBoxNode box:
                 AddBoxDescriptors(box, accumulated, descriptors, replayLog, nameof(SdfBoxNode));

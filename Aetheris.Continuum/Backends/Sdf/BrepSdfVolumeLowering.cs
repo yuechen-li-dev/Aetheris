@@ -26,6 +26,18 @@ public static class BrepSdfVolumeLowering
             reason = "Final-body SDF requires one qualified closed material shell with resolved orientation.";
             return false;
         }
+        return TryRecognizePlate(body, out field, out reason);
+    }
+
+    /// <summary>Display only. The caller supplies canonical authored stock with verified
+    /// incidence. Imported volume still requires the resolved shell report above.</summary>
+    public static SdfNode? AuthoredPlateDisplay(BrepBody body) =>
+        body.FaceOrientationReport is null && TryRecognizePlate(body, out var field, out _)
+            ? field!.Root : null;
+
+    private static bool TryRecognizePlate(BrepBody body, out BrepSdfVolumeField? field, out string reason)
+    {
+        field = null;
         if (!BrepRectangularPlateQuery.TryDefine(body, out var plate, out reason)) return false;
         var stock = plate!;
         var center = new Vector3D(stock.Origin.X + stock.Width / 2,

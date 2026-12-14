@@ -568,8 +568,12 @@ public static class CliRunner
         var sourcePath = args[0];
         string? outPath = null;
         string? selectedState = null;
+        bool post = false;
         var json = false;
         var locked = false;
+        var requireComplete = false;
+        var verifyStock = false;
+        var requirePlan = false;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -593,6 +597,23 @@ public static class CliRunner
                 case "--state":
                     stderr.WriteLine("Build option --state requires a single sculpting state name.");
                     return 1;
+                case "--post":
+                    if (post || ++i >= args.Length || args[i] != "linuxcnc")
+                    {
+                        stderr.WriteLine("Specify --post linuxcnc once for a locked CNC build.");
+                        return 1;
+                    }
+                    post = locked = true;
+                    goto case "--require-planned";
+                case "--require-planned":
+                    requirePlan = true;
+                    goto case "--require-verified";
+                case "--require-verified":
+                    verifyStock = true;
+                    goto case "--require-complete";
+                case "--require-complete":
+                    requireComplete = true;
+                    break;
                 case "--locked":
                     locked = true;
                     break;
@@ -619,6 +640,13 @@ public static class CliRunner
             if (selectedState is not null && domain != FirmamentCommandDomain.Sculpting)
             {
                 stderr.WriteLine("Build option --state applies to a sculpting source.");
+                return 1;
+            }
+            if (domain == FirmamentCommandDomain.CNC)
+                return CncCommand.Run(sourcePath, true, outPath, json, stdout, stderr, requireComplete, verifyStock, requirePlan, post);
+            if (requireComplete)
+            {
+                stderr.WriteLine((requirePlan ? "--require-planned" : verifyStock ? "--require-verified" : "--require-complete") + " applies only to CNC jobs.");
                 return 1;
             }
             if((domain == FirmamentCommandDomain.Drawing||domain == FirmamentCommandDomain.Analysis) && outPath is not null && Path.GetExtension(outPath).Equals(".step",StringComparison.OrdinalIgnoreCase))
@@ -2654,6 +2682,10 @@ Model CanonicalPanel {
         var explain = false;
         var parseOnly = false;
         var locked = false;
+        var requireComplete = false;
+        var verifyStock = false;
+        var requirePlan = false;
+        string? replayNc = null;
         var shadow = false;
         var shadowAst = false;
         var forgePackPaths = new List<string>();
@@ -2680,6 +2712,24 @@ Model CanonicalPanel {
                 case "--parse-only":
                     parseOnly = true;
                     break;
+                case "--replay-nc":
+                    if (replayNc != null || ++i >= args.Length || args[i].StartsWith('-'))
+                    {
+                        stderr.WriteLine("Specify --replay-nc <program.ngc> once for a locked CNC job.");
+                        return 1;
+                    }
+                    replayNc = args[i];
+                    locked = true;
+                    goto case "--require-planned";
+                case "--require-planned":
+                    requirePlan = true;
+                    goto case "--require-verified";
+                case "--require-verified":
+                    verifyStock = true;
+                    goto case "--require-complete";
+                case "--require-complete":
+                    requireComplete = true;
+                    break;
                 case "--locked":
                     locked = true;
                     break;
@@ -2704,6 +2754,7 @@ Model CanonicalPanel {
         }
 
         if (shadowAst && !shadow) { stderr.WriteLine("--ast requires --shadow."); return 1; }
+        if (shadow && requireComplete) { stderr.WriteLine((requirePlan ? "--require-planned" : verifyStock ? "--require-verified" : "--require-complete") + " cannot be combined with --shadow."); return 1; }
         if (!DependencyLockCommand.Verify(sourcePath, locked, json, stdout, stderr, JsonOptions, "validate")) return 1;
         if (shadow)
         {
@@ -2726,6 +2777,13 @@ Model CanonicalPanel {
         if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, validationSource, sourcePath, "validate", json, stdout, stderr);
         validationSource = frontend.Source;
         var domain = FirmamentCommandRouting.Select(validationSource, sourcePath, frontend.Schema);
+        if (domain == FirmamentCommandDomain.CNC)
+            return parseOnly ? RejectParseOnly("CNC") : CncCommand.Run(sourcePath, false, null, json, stdout, stderr, requireComplete, verifyStock, requirePlan, replayNc: replayNc);
+        if (requireComplete)
+        {
+            stderr.WriteLine((requirePlan ? "--require-planned" : verifyStock ? "--require-verified" : "--require-complete") + " applies only to CNC jobs.");
+            return 1;
+        }
         if(domain == FirmamentCommandDomain.Drawing)
         {
             if (parseOnly) return RejectParseOnly("Drawing");
@@ -5709,6 +5767,7 @@ Model CanonicalPanel {
     private static void WriteBuildHelp(TextWriter stdout)
     {
         stdout.WriteLine("Build a Firmament product. Exact geometry exports as STEP, and a sculpting mesh state exports as GLB or STL.");
+        stdout.WriteLine("CNC jobs write job.json and review.html. Controller output requires an explicit post.");
         stdout.WriteLine("V1 add, subtract and intersect are retired. Use 'aetheris migrate' for compatible box and cylinder operations.");
         stdout.WriteLine("Legacy JSON .firmasm is a separate assembly compatibility format; inspect or export it with 'aetheris asm'.");
         stdout.WriteLine();
@@ -5718,6 +5777,10 @@ Model CanonicalPanel {
         stdout.WriteLine("Options:");
         stdout.WriteLine("  --output <path> Optional output STEP path; defaults to a .step file beside the source.");
         stdout.WriteLine("  --locked        Require firmament.lock.toml; an existing lock is always checked.");
+        stdout.WriteLine("  --require-complete  CNC only. Write the review but fail if any operation is missing or blocked.");
+        stdout.WriteLine("  --require-verified  CNC only. Also require whole-setup stock and travel verification.");
+        stdout.WriteLine("  --require-planned   CNC only. Also require eligible tools and checked shop settings for every pass.");
+        stdout.WriteLine("  --post linuxcnc     CNC only. Require a locked plan and independently replay output in a new directory.");
         stdout.WriteLine("  --json         Emit machine-readable success/failure JSON.");
         stdout.WriteLine("  -h, --help     Show this help.");
         stdout.WriteLine();
@@ -5750,6 +5813,10 @@ Model CanonicalPanel {
         stdout.WriteLine("  --ast                 Include the detailed AST with --shadow. Structural parsing does not establish semantic admission.");
         stdout.WriteLine("  --parse-only          Use an available static analyzer; success is labelled parsed-not-built.");
         stdout.WriteLine("  --locked              Require firmament.lock.toml; an existing lock is always checked.");
+        stdout.WriteLine("  --require-complete    CNC only. Fail if any operation is missing or blocked.");
+        stdout.WriteLine("  --require-verified    CNC only. Also require whole-setup stock and travel verification.");
+        stdout.WriteLine("  --require-planned     CNC only. Also require eligible tools and checked shop settings for every pass.");
+        stdout.WriteLine("  --replay-nc <path>    CNC only. Check LinuxCNC output against a locked plan and reverify stock.");
         stdout.WriteLine("  --forge-pack <path>   Load a trusted local .NET assembly containing IForgeConceptPack implementations. This executes local code; Aetheris does not sandbox external packs. Do not load untrusted packs.");
     }
 

@@ -112,32 +112,25 @@ public sealed class CylinderCylinderIntersectionCurve
 
     /// <summary>
     /// A bound on the fourth derivative |P⁽⁴⁾| over [start, end], for the cubic Hermite remainder |P⁽⁴⁾|·h⁴/384.
-    /// Crossing axes keep the closed-form chain-rule bound. Offset or touching cutters use a Cauchy estimate: P is
-    /// analytic in the strip |Im t| &lt; ρ, so |P⁽⁴⁾| ≤ 4!·M/ρ⁴ with M bounding |P − centre| there.
+    /// Bound the regular branches by the chain rule on each span. At exact internal
+    /// contact the derivative formula changes, so retain the analytic strip bound.
     /// </summary>
     internal double FourthDerivativeBound(double start, double end)
     {
-        if (_offset == 0d && _touching == Touching.None) return CrossingFourthDerivativeBound(Host.Radius, Tool.Radius, start, end);
+        if (_touching == Touching.None)
+        {
+            var axialBound = AxialFourthBound(start, end);
+            return double.Sqrt(axialBound * axialBound + 2d * Tool.Radius * Tool.Radius);
+        }
         var (R, r, e) = (Host.Radius, Tool.Radius, double.Abs(_offset));
         var best = double.PositiveInfinity;
         for (var i = 1; i <= 64; i++)
         {
             var rho = 3d * i / 64d;
             var c = double.Cosh(rho);
-            // In the strip |cos t| ≤ cosh ρ, so |y| ≤ e + r·cosh ρ. Each square-rooted factor must keep a positive
-            // real part there (no branch point): R - y and R + y, or the one left after the double root comes out.
-            double axial;
-            if (_touching == Touching.None)
-            {
-                if (R - e - r * c <= 0) break;
-                axial = R + e + r * c;
-            }
-            else
-            {
-                // Remaining factor R + e - r·cos t (Re ≥ R + e - r·cosh ρ), times √(2r)·|cos(t/2)| ≤ √(2r)·cosh(ρ/2).
-                if (R + e - r * c <= 0) break;
-                axial = double.Sqrt(R + e + r * c) * double.Sqrt(2d * r) * double.Cosh(rho / 2d);
-            }
+            // Cauchy estimate after factoring out the double root.
+            if (R + e - r * c <= 0) break;
+            var axial = double.Sqrt(R + e + r * c) * double.Sqrt(2d * r) * double.Cosh(rho / 2d);
             var section = e + r * c;
             var m = double.Sqrt(axial * axial + 2d * section * section);
             best = double.Min(best, 24d * m / double.Pow(rho, 4d));
@@ -145,26 +138,33 @@ public sealed class CylinderCylinderIntersectionCurve
         return best;
     }
 
-    private static double CrossingFourthDerivativeBound(double hostRadius, double toolRadius, double start, double end)
+    internal static double MaxAbsCos(double start, double end)
+        => double.Ceiling(start / double.Pi) * double.Pi <= end ? 1d
+            : double.Max(double.Abs(double.Cos(start)), double.Abs(double.Cos(end)));
+
+    internal static double MaxAbsSin(double start, double end)
+        => double.Ceiling((start - double.Pi / 2) / double.Pi) * double.Pi + double.Pi / 2 <= end ? 1d
+            : double.Max(double.Abs(double.Sin(start)), double.Abs(double.Sin(end)));
+
+    internal double AxialFourthBound(double start, double end)
     {
-        var r2 = toolRadius * toolRadius;
-        var maxCosSq = double.Max(double.Pow(double.Cos(start), 2d), double.Pow(double.Cos(end), 2d));
-        if (double.Ceiling(start / double.Pi) * double.Pi <= end)
-            maxCosSq = 1d;
-        var minG = hostRadius * hostRadius - r2 * maxCosSq;
-        if (minG <= 0d) return double.PositiveInfinity;
-        var sqrtG = double.Sqrt(minG);
-        var g3 = minG * sqrtG;
-        var g5 = minG * g3;
-        var g7 = minG * g5;
-        // For x=sqrt(g), g=R²-r²cos²(t): the first four derivatives of g are bounded by r², 2r², 4r² and 8r².
-        // The chain rule bounds the fourth derivative of x by the expression below. Both remaining
-        // coordinates are r*cos(t), r*sin(t), with fourth derivatives <=r.
-        var xFourth = (15d * double.Pow(r2, 4d) / (16d * g7))
-            + (4.5d * double.Pow(r2, 3d) / g5)
-            + (7d * r2 * r2 / g3)
-            + (4d * r2 / sqrtG);
-        return double.Sqrt(xFourth * xFourth + 2d * toolRadius * toolRadius);
+        // x = sqrt(g), g = R² - (e + r cos t)². Keep the sine factors
+        // in the odd derivatives where the remaining clearance gets small.
+        var r = Tool.Radius;
+        var reach = double.Abs(_offset) + r * MaxAbsCos(start, end);
+        var g = (Host.Radius - reach) * (Host.Radius + reach);
+        if (g <= 0) return double.PositiveInfinity;
+        var er = 2 * double.Abs(_offset) * r;
+        var first = er * MaxAbsSin(start, end);
+        var second = r * r * MaxAbsSin(2 * start, 2 * end);
+        var d1 = first + second;
+        var d2 = er + 2 * r * r;
+        var d3 = first + 4 * second;
+        var d4 = er + 8 * r * r;
+        var root = double.Sqrt(g);
+        return d4 / (2 * root) + (4 * d1 * d3 + 3 * d2 * d2) / (4 * g * root)
+            + 9 * d1 * d1 * d2 / (4 * g * g * root)
+            + 15 * double.Pow(d1, 4) / (16 * g * g * g * root);
     }
 
     public static KernelResult<CylinderCylinderIntersectionCurve> Create(

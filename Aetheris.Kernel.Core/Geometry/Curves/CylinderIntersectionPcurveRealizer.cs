@@ -22,7 +22,7 @@ public sealed record QualifiedCylinderIntersectionPcurves(
 
 /// <summary>
 /// Adaptive cubic Hermite pcurves. The host angular fourth derivative is bounded
-/// using its rotated ±asin((r/R)cos(t)) form; the cutter angular coordinate is
+/// using its rotated ±asin((e+r cos(t))/R) form; the cutter angular coordinate is
 /// affine and its axial fourth derivative shares the exact 3D x-coordinate bound.
 /// </summary>
 public static class CylinderIntersectionPcurveRealizer
@@ -64,8 +64,8 @@ public static class CylinderIntersectionPcurveRealizer
         {
             var (start, end) = pending.Pop();
             var bound = host
-                ? HostLiftBound(authority.Host.Radius, authority.Tool.Radius, start, end)
-                : ToolLiftBound(authority.Host.Radius, authority.Tool.Radius, start, end);
+                ? HostLiftBound(authority.Host.Radius, authority.Tool.Radius, authority.Offset, start, end)
+                : authority.AxialFourthBound(start, end) * double.Pow(end - start, 4d) / 384d;
             if (!double.IsFinite(bound))
                 return FailureSpan("Pcurve lift bound is nonfinite.", "Geometry.CylinderIntersection.NonFinitePcurveBound");
             if (bound > budget)
@@ -85,14 +85,15 @@ public static class CylinderIntersectionPcurveRealizer
                 b - Derivative(authority, host, end) * h, b));
         }
 
-        var controls = new List<Point3D>(spans.Count * 4);
+        var controls = new List<Point3D>(spans.Count * 3 + 1) { spans[0].P0 };
         var knots = new List<double>(spans.Count + 1) { spans[0].Start };
         var multiplicities = new List<int>(spans.Count + 1) { 4 };
         foreach (var span in spans)
         {
-            controls.AddRange([span.P0, span.P1, span.P2, span.P3]);
+            // Adjacent cubic spans share their endpoint, just as on the 3D edge.
+            controls.AddRange([span.P1, span.P2, span.P3]);
             knots.Add(span.End);
-            multiplicities.Add(4);
+            multiplicities.Add(span.End == authority.Domain.End ? 4 : 3);
         }
         return KernelResult<(BSpline3Curve, double, int)>.Success((
             new BSpline3Curve(3, controls, multiplicities, knots,
@@ -123,10 +124,10 @@ public static class CylinderIntersectionPcurveRealizer
             dp.Dot(curve.Host.Axis.ToVector()), 0d);
     }
 
-    private static double HostLiftBound(double radius, double toolRadius, double start, double end)
+    private static double HostLiftBound(double radius, double toolRadius, double offset, double start, double end)
     {
         var q = toolRadius / radius;
-        var maxS = q * double.Sqrt(MaxCosSquared(start, end));
+        var maxS = (double.Abs(offset) + toolRadius * CylinderCylinderIntersectionCurve.MaxAbsCos(start, end)) / radius;
         var oneMinus = 1d - maxS * maxS;
         if (oneMinus <= 0d) return double.PositiveInfinity;
         var sqrt = double.Sqrt(oneMinus);
@@ -134,31 +135,11 @@ public static class CylinderIntersectionPcurveRealizer
         var h2 = maxS / (oneMinus * sqrt);
         var h3 = (1d + 2d * maxS * maxS) / (oneMinus * oneMinus * sqrt);
         var h4 = maxS * (9d + 6d * maxS * maxS) / (oneMinus * oneMinus * oneMinus * sqrt);
-        var uFourth = h4 * double.Pow(q, 4d) + 6d * h3 * double.Pow(q, 3d)
-            + 7d * h2 * q * q + h1 * q;
+        // The odd derivatives of q cos(t) vanish at the near-singular points.
+        var s2 = double.Pow(CylinderCylinderIntersectionCurve.MaxAbsSin(start, end), 2);
+        var uFourth = h4 * double.Pow(q, 4d) * s2 * s2 + 6d * h3 * double.Pow(q, 3d) * s2
+            + (3d + 4d * s2) * h2 * q * q + h1 * q;
         return (radius * uFourth + toolRadius) * double.Pow(end - start, 4d) / 384d;
-    }
-
-    private static double ToolLiftBound(double radius, double toolRadius, double start, double end)
-    {
-        var r2 = toolRadius * toolRadius;
-        var minG = radius * radius - r2 * MaxCosSquared(start, end);
-        if (minG <= 0d) return double.PositiveInfinity;
-        var sqrtG = double.Sqrt(minG);
-        var g3 = minG * sqrtG;
-        var g5 = minG * g3;
-        var g7 = minG * g5;
-        var fourth = (15d * double.Pow(r2, 4d) / (16d * g7))
-            + (4.5d * double.Pow(r2, 3d) / g5)
-            + (7d * r2 * r2 / g3)
-            + (4d * r2 / sqrtG);
-        return fourth * double.Pow(end - start, 4d) / 384d;
-    }
-
-    private static double MaxCosSquared(double start, double end)
-    {
-        var result = double.Max(double.Pow(double.Cos(start), 2d), double.Pow(double.Cos(end), 2d));
-        return double.Ceiling(start / double.Pi) * double.Pi <= end ? 1d : result;
     }
 
     private static KernelResult<QualifiedCylinderIntersectionPcurves> Failure(string message, string source)

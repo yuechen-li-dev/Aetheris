@@ -1,0 +1,151 @@
+// Illustrative inventory. Slot and projection belong to the mounted assembly.
+Record RectangularStock {
+    material: String
+    width: Length
+    depth: Length
+    bottom: Length
+    top: Length
+}
+Record FlatEndMill { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+Record Drill { diameter: Length; fluteLength: Length; length: Length; pointAngle: Angle }
+Record Counterbore { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+Record BoringTool { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
+Record ChamferMill { diameter: Length; tipDiameter: Length; pointAngle: Angle; fluteLength: Length; length: Length; flutes: Int }
+
+Static EM6: FlatEndMill = FlatEndMill {
+    diameter: 6mm
+    fluteLength: 18mm
+    length: 55mm
+    flutes: 3
+}
+Static EM4: FlatEndMill = EM6 with {
+    diameter: 4mm
+    fluteLength: 16mm
+    length: 50mm
+}
+Static ClearanceDrill: Drill = Drill {
+    diameter: 6.6mm
+    fluteLength: 32mm
+    length: 72mm
+    pointAngle: 118deg
+}
+
+// Synthetic values for compiler tests. No machine or cutting process has been qualified.
+Record MachineLimits {
+    minRpm: Int
+    maxRpm: Int
+    maxFeedMmPerMin: Float
+    maxSlot: Int
+    coolant: String
+}
+Static ReviewMill: MachineLimits = MachineLimits {
+    minRpm: 500
+    maxRpm: 10000
+    maxFeedMmPerMin: 2000.0
+    maxSlot: 12
+    coolant: "Flood"
+}
+
+Record CuttingData {
+    material: String
+    cutterDiameter: Length
+    rpm: Int
+    feedMmPerMin: Float
+    entryMmPerMin: Float
+    coolant: String
+}
+Static RoughData: CuttingData = CuttingData {
+    material: "6061-T6 aluminum"
+    cutterDiameter: 6mm
+    rpm: 6000
+    feedMmPerMin: 720.0
+    entryMmPerMin: 180.0
+    coolant: "Flood"
+}
+Static FinishData: CuttingData = RoughData with {
+    cutterDiameter: 4mm
+    rpm: 8000
+    feedMmPerMin: 480.0
+    entryMmPerMin: 120.0
+}
+Static DrillData: CuttingData = RoughData with {
+    cutterDiameter: 6.6mm
+    rpm: 3000
+    feedMmPerMin: 240.0
+    entryMmPerMin: 90.0
+}
+Static SeatData: CuttingData = DrillData with {
+    cutterDiameter: 11mm
+    rpm: 2000
+    feedMmPerMin: 160.0
+}
+
+Concept Struct Rougher: ToolAssembly {
+    cutter: EM6
+    cuttingData: RoughData
+    slot: 1
+    stickout: 26mm
+    holderDiameter: 32mm
+}
+Concept Struct Finisher: ToolAssembly {
+    cutter: EM4
+    cuttingData: FinishData
+    slot: 2
+    stickout: 22mm
+    holderDiameter: 24mm
+}
+Concept Struct MountDrill: ToolAssembly {
+    cutter: ClearanceDrill
+    cuttingData: DrillData
+    slot: 3
+    stickout: 40mm
+    holderDiameter: 24mm
+}
+
+Concept MillPass {
+    tool: ToolAssembly
+    maxStepDown: Length
+    maxStepOver: Length
+    wallAllowance: Length
+    floorAllowance: Length
+}
+
+Record PassSpec {
+    axial: Float
+    radial: Float
+    wallAllowance: Length
+    floorAllowance: Length
+}
+Static Roughing: PassSpec = PassSpec {
+    axial: 0.5
+    radial: 0.3
+    wallAllowance: 0.2mm
+    floorAllowance: 0.1mm
+}
+Static Finishing: PassSpec = Roughing with {
+    radial: 0.1
+    wallAllowance: 0mm
+    floorAllowance: 0mm
+}
+
+Concept PositiveEngagement(axial: Float, radial: Float) => axial > 0.0 && radial > 0.0
+Require ValidFinish => PositiveEngagement(Finishing.axial, Finishing.radial)
+
+Template<Spec: PassSpec>
+Concept Struct RoughPass: MillPass {
+    Require ValidRoughing => PositiveEngagement(Spec.axial, Spec.radial)
+    tool: Rougher
+    maxStepDown: tool.cutter.diameter * Spec.axial
+    maxStepOver: tool.cutter.diameter * Spec.radial
+    wallAllowance: Spec.wallAllowance
+    floorAllowance: Spec.floorAllowance
+}
+Concept Struct Bulk = RoughPass<Spec: Roughing>
+
+Concept Struct Finish: MillPass {
+    tool: Finisher
+    maxStepDown: tool.cutter.diameter * Finishing.axial
+    maxStepOver: tool.cutter.diameter * Finishing.radial
+    wallAllowance: Finishing.wallAllowance
+    floorAllowance: Finishing.floorAllowance
+}

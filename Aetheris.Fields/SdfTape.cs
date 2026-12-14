@@ -13,6 +13,7 @@ public enum SdfTapeOpCode
     Min,
     Max,
     Neg,
+    EvalProfileExtrusion,
 }
 
 public readonly record struct SdfTapeInstruction(
@@ -29,6 +30,8 @@ public readonly record struct SdfTapeCylinderPayload(double Radius, double Heigh
 public readonly record struct SdfTapeSpherePayload(double Radius, Transform3D InverseTransform);
 public readonly record struct SdfTapeTorusPayload(double MajorRadius, double MinorRadius, Transform3D InverseTransform);
 public readonly record struct SdfTapeConePayload(double BottomRadius, double TopRadius, double Height, Transform3D InverseTransform);
+
+public readonly record struct SdfTapeProfilePayload(SdfProfileExtrusionNode Profile, Transform3D InverseTransform);
 
 public readonly record struct FieldInterval(double MinValue, double MaxValue)
 {
@@ -76,6 +79,7 @@ public sealed partial class SdfTape
     public IReadOnlyList<SdfTapeSpherePayload> SpherePayloads { get; }
     public IReadOnlyList<SdfTapeTorusPayload> TorusPayloads { get; }
     public IReadOnlyList<SdfTapeConePayload> ConePayloads { get; }
+    public IReadOnlyList<SdfTapeProfilePayload> ProfilePayloads { get; init; } = [];
     public int OutputSlot { get; }
     public int SlotCount { get; }
 
@@ -115,6 +119,12 @@ public sealed partial class SdfTape
                 {
                     var payload = ConePayloads[instruction.PayloadIndex];
                     slots[instruction.DestSlot] = EvaluateCone(point, payload);
+                    break;
+                }
+                case SdfTapeOpCode.EvalProfileExtrusion:
+                {
+                    var payload = ProfilePayloads[instruction.PayloadIndex];
+                    slots[instruction.DestSlot] = payload.Profile.Evaluate(payload.InverseTransform.Apply(point));
                     break;
                 }
                 case SdfTapeOpCode.Min:
@@ -161,6 +171,14 @@ public sealed partial class SdfTape
                     break;
                 case SdfTapeOpCode.EvalCone:
                     slots[instruction.DestSlot] = EvaluateConeInterval(region, ConePayloads[instruction.PayloadIndex]);
+                    break;
+                case SdfTapeOpCode.EvalProfileExtrusion:
+                    // Local 1-Lipschitz bound, including corners without a unique normal.
+                    var payload = ProfilePayloads[instruction.PayloadIndex];
+                    var local = TransformBounds(region, payload.InverseTransform);
+                    var distance = payload.Profile.Evaluate(Center(local));
+                    var radius = Math.Sqrt(HalfDiagonalSquared(local));
+                    slots[instruction.DestSlot] = new(distance - radius, distance + radius);
                     break;
                 case SdfTapeOpCode.Min:
                 {
@@ -409,13 +427,17 @@ public static class SdfTapeLowerer
             state.TorusPayloads,
             state.ConePayloads,
             outputSlot,
-            state.NextSlot);
+            state.NextSlot) { ProfilePayloads = state.ProfilePayloads };
     }
 
     private static int LowerNode(SdfNode node, Transform3D accumulatedInverse, LoweringState state)
     {
         switch (node)
         {
+            case SdfProfileExtrusionNode profile:
+                var index = state.ProfilePayloads.Count;
+                state.ProfilePayloads.Add(new(profile, accumulatedInverse));
+                return state.Emit(SdfTapeOpCode.EvalProfileExtrusion, -1, -1, index, node.Kind);
             case SdfBoxNode box:
             {
                 var payloadIndex = state.BoxPayloads.Count;
@@ -482,6 +504,7 @@ public static class SdfTapeLowerer
         public List<SdfTapeCylinderPayload> CylinderPayloads { get; } = new();
         public List<SdfTapeSpherePayload> SpherePayloads { get; } = new();
         public List<SdfTapeTorusPayload> TorusPayloads { get; } = new();
+        public List<SdfTapeProfilePayload> ProfilePayloads { get; } = new();
         public List<SdfTapeConePayload> ConePayloads { get; } = new();
         public int NextSlot { get; private set; }
 

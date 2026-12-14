@@ -22,7 +22,21 @@ Each setup's `program.events` in `job.json` includes setup, tool changes, pass b
 
 The compiler checks continuity, tool and pass order, clearance transfers, arc endpoints, travel and move counts. Facing checks full-width intervals at final depth. Axial checks compare position, diameter and depth with the part. A setup with missing work can still replay available paths. Check `program.ready` and `program.errors` before using a review. A replay is limited to 250,000 events per setup. These checks leave full stock, holder, clamp and machine simulation open.
 
-## Try the bearing mount
+## Review the complete bearing mount
+
+The [profiled job](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament) uses the [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) and a 140 × 100 × 32 mm blank. Run it from the repository root.
+
+```sh
+aetheris build fixtures/Canonical/CNC/bearing-mount-production.firmament --require-complete --output artifacts/local/cnc/profiled
+```
+
+Open `review.html`. Choose **Rough bore** and **Finish bore** to see the two stages of the central hole. The first drill leaves a radial allowance of 0.25 mm for a nominal Ø22 boring tool. The support view shows the raised pad in green, its five reliefs in dark blue and the selected tool in amber. The blank stays bonded to the pad throughout this single setup. Bond strength, part removal from the fixture, cutting loads and actual bore quality remain shop decisions.
+
+Choose **Profile** to see the final outside cut. The tool center follows a radius around each sharp rectangular corner. The cutter has to clear the whole trim strip, including the farthest blank corner, and reach below the part without touching the pad or the table. The planner schedules the profile after all pockets, shafts and seats. **Chamfer** follows the established outline. The 90° tool has a flat tip. Its displayed Z is the tip height, while the side of the taper forms the 1 mm break.
+
+The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, one circular upper island, isolated holes and at most one top outer chamfer. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
+
+## Inspect the incomplete bearing mount
 
 Run these commands from the repository root with a CLI built from this checkout. Keep the [job](../../../fixtures/Canonical/CNC/bearing-mount.firmament), [shop library](../../../fixtures/Canonical/CNC/shop.firmament) and [part](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) in their relative locations.
 
@@ -57,7 +71,7 @@ The example exits with status 1 and `cnc-incomplete`. A regular review can succe
 
 In `job.json`, each entry in `coverage` describes one setup independently. No stock transfers between setups. Each operation has an ID, direct prerequisites in `requires`, and unresolved parent IDs in `blockedBy`. A zero-based `pathIndex` points into the setup's `paths` when a path exists. The CLI summary's `planned` counts generated path groups. Use `coverage[].planned` for the count with satisfied dependencies.
 
-Each share identifies a zero-based band and region in `removal.bands`. A counterbore splits the wider disk between the shaft core and the annular seat. `pathVolume` counts nominal shares with paths, including blocked ones. The post-Compose finish has its own operation. Its volume is unspecified because `postStackDifference` measures only the net change to the final STEP. These figures describe target geometry. Use the replay to inspect actual cuts.
+Each share identifies a zero-based band and region in `removal.bands`. A counterbore splits the wider disk between the shaft core and the annular seat. `pathVolume` counts nominal shares with paths, including blocked ones. It also includes the calculated volume of a planned rectangular chamfer when that volume agrees with the net STEP change. A receipt alone has no assigned volume. These figures describe target geometry. Use the replay to inspect actual cuts.
 
 Open **Inspection and shop notes** to review available semantic PMI from the part. The bore tolerance, datum controls, edge treatment and finish notes still require independent checks.
 
@@ -145,6 +159,10 @@ List each setup once. The origin is a point in part coordinates. Subtract that p
 | `FlatEndMill` | `diameter`, `fluteLength`, `length`, positive integer `flutes` |
 | `Drill` | `diameter`, `fluteLength`, `length`, `pointAngle` in degrees |
 | `Counterbore` | `diameter`, `fluteLength`, `length`, positive integer `flutes` |
+| `BoringTool` | `diameter`, `fluteLength`, `length`, positive integer `flutes`. The model uses a cylindrical finish envelope. |
+| `ChamferMill` | `diameter`, `tipDiameter`, `pointAngle` of 90 degrees, `fluteLength`, `length`, positive integer `flutes` |
+| `BondedPad` | `center` in part XY, `width`, `depth`, `height`, `reliefs` as rows of [X, Y, diameter, depth] in mm |
+| `ProfiledPlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `support`, `boreDrill`, `boreFinish`, `boreAllowance`, `profile`, `chamfer` |
 | `PlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `exitCenter`, `exitDiameter`, `exitDepth` |
 | `ToolAssembly` | `cutter`, positive integer `slot`, `stickout`, `holderDiameter` |
 | `MillingSetup` | `axis`, `origin`, `clearance`, `tools`, `roughing`, `finishing` |
@@ -178,7 +196,7 @@ The policy's own tool supplies `tool.cutter.diameter`, `tool.cutter.fluteLength`
 - The compiler admits constant XY sections with line and circular boundaries along world +Z. Unsupported orientations and varying sections such as countersinks reject.
 - Paths cover isolated axis-aligned rectangular pockets with four equal tangent corner radii and a single circular island in open rectangular stock. The outline must remain constant through the cut. The island strategy allows the cutter to overhang the blank.
 - Each individual path assumes its top is exposed. The dependency check traces that assumption through overlapping sections. The review checks flute length and holder height conservatively. It assumes a ramp-capable cutter, open space outside the blank and unobstructed setup clearance. It does not qualify fixtures, entry loads, surface finish, feeds or tool changes.
-- Facing, through drilling and counterboring require an explicit plate cycle. The axial process covers a flat top and a through exit at the bottom of the blank. Outside profiling, precision boring and chamfering remain inventory entries without generated paths.
+- The basic plate cycle covers facing, drilling and counterboring from a flat top. The profiled cycle also permits exposed lower faces and a rough and finish bore. Every through cut needs clear space below the blank. Use **Inspection and shop notes** for bore tolerance and surface finish requirements. Complete coverage does not establish process capability.
 - A drill match compares diameter only. The shadow calculation checks vertical rays. Neither establishes cutter reach, holder clearance, workholding or machine feasibility.
 - The compiler compares the nominal removal volume with the reimported STEP. Downstream features such as the mount's perimeter chamfer are reported separately. A zero net difference cannot establish local agreement.
 - `validate` builds the job in memory. `build` writes a directory. Use [dependency locks](inventory.md) to detect changes to the shop or imported part.

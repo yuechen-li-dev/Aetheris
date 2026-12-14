@@ -111,7 +111,7 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                     if (!valid) return [$"{error} · invalid rapid at event {i}."];
                 }
                 else if (m.Mode != "Feed" || m.Kind is not ("Line" or "Arc" or "Ramp" or "Lead" or "StayDown"
-                    or "SideFeed" or "Outside" or "OpenCore" or "Approach" or "Drill" or "Counterbore"))
+                    or "SideFeed" or "Outside" or "OpenCore" or "Approach" or "Drill" or "Counterbore" or "BoreRough" or "BoreFinish"))
                     return [$"{error} · unexpected motion mode."];
                 if (m.Center is { } center)
                 {
@@ -133,16 +133,47 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                 var hole = setup.Holes.Single(h => h.Name == op.Feature);
                 var xy = new MillPoint(hole.X,hole.Y);
                 bool seat = op.Kind == "Seat";
-                var target = seat ? hole.EntryZ-hole.SeatDepth!.Value :
-                    hole.EndZ-setup.PlateCycle!.Breakthrough-hole.Diameter/2 / Math.Tan(tool.Cutter.PointAngle!.Value*Math.PI/360);
+                var cycle = setup.PlateCycle!;
+                var diameter = seat ? hole.SeatDiameter!.Value : stage.Kind == "BoreRough"
+                    ? hole.Diameter-2*cycle.Profile!.BoreAllowance : hole.Diameter;
+                var tip = tool.Cutter.PointAngle is double angle ? diameter/2/Math.Tan(angle*Math.PI/360) : 0;
+                var target = seat ? hole.EntryZ-hole.SeatDepth!.Value : hole.EndZ-cycle.Breakthrough-tip;
                 if (last-first < 3) return [$"{error} · missing axial motion."];
                 var cut = events[last-2];
                 if (last-first > 4 || last-first == 4 && events[first].Kind != "Traverse" ||
                     events[last-3].Kind != "Approach" || events[last-1].Kind != "Retract" ||
                     !Same(events[last-3].From,new(xy,setup.ClearanceZ)) ||
-                    cut.Kind != (seat ? "Counterbore" : "Drill") || !Same(cut.From,new(xy,hole.EntryZ)) ||
-                    !Same(cut.To,new(xy,target)) || !Near(tool.Cutter.Diameter,seat ? hole.SeatDiameter!.Value : hole.Diameter))
+                    cut.Kind != stage.Kind || !Same(cut.From,new(xy,hole.EntryZ)) ||
+                    !Same(cut.To,new(xy,target)) || !Near(tool.Cutter.Diameter,diameter))
                     return [$"{error} · incorrect {(seat ? "seat depth" : "drill breakthrough")}, diameter or location."];
+                if (!seat && !cycle.Reliefs.Any(r => xy.Distance(r.Center)+diameter/2 < r.Diameter/2-tol &&
+                    hole.EndZ-target < r.Depth-tol)) return [$"{error} · blocked exit."];
+            }
+            if (op.Kind is "Profile" or "Chamfer")
+            {
+                if (setup.PlateCycle?.Profile?.Support is not { } pad)
+                    return [$"{error} · missing bonded support."];
+                var corners = stage.Chains[0].Where(m => m.Center.HasValue).Select(m => m.Center!.Value).ToArray();
+                if (corners.Length != 4 || pad.Center.X-pad.Width/2 <= corners.Min(c => c.X)+tol ||
+                    pad.Center.X+pad.Width/2 >= corners.Max(c => c.X)-tol ||
+                    pad.Center.Y-pad.Depth/2 <= corners.Min(c => c.Y)+tol ||
+                    pad.Center.Y+pad.Depth/2 >= corners.Max(c => c.Y)-tol)
+                    return [$"{error} · pad extends into the outside cut."];
+                var highest = coverage.Operations.SingleOrDefault(o => o.Id == "face/top")?.EndZ ?? blank.Top-setup.Origin[2];
+                var entry = setup.Paths[op.PathIndex!.Value].Top;
+                if (entry-stage.Depths[^1] > tool.Cutter.FluteLength+tol ||
+                    stage.Depths[^1]+tool.Stickout <= highest+tol || stage.Depths[^1] <= blank.Bottom-setup.Origin[2]-pad.Height+tol)
+                    return [$"{error} · check cutter reach, holder and pad height."];
+                int n = first;
+                foreach (var z in stage.Depths)
+                foreach (var move in stage.Chains[0])
+                {
+                    while (n < last && events[n].Kind is not ("Line" or "Arc")) n++;
+                    if (n == last || !Same(events[n].From,new(move.Start,z)) || !Same(events[n].To,new(move.End,z)) ||
+                        events[n].Center != move.Center || !Near(events[n].Sweep,move.Sweep))
+                        return [$"{error} · incorrect perimeter offset, depth or corner."];
+                    n++;
+                }
             }
             if (op.Kind == "Facing")
             {

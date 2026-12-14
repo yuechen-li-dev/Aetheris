@@ -34,9 +34,11 @@ function showProgram(s){
   const tools=new Map(s.tools.map(t=>[t.name,t]));
   const stockX=-blank.width/2-s.origin[0], stockY=-blank.depth/2-s.origin[1];
   const top=blank.top-s.origin[2],bottom=blank.bottom-s.origin[2],cycle=s.plateCycle;
-  const section=cycle&&s.holes.length===1&&run.ready;
+  const pad=cycle?.profile?.support,exit=cycle?.reliefs[0];
+  const section=exit&&!pad&&s.holes.length===1&&run.ready;
   add(root,'p','Work coordinates in mm. Teal shows feed, dashed blue shows rapid travel. Playback is illustrative. '+
-    (section?'Section through the hole shows facing at pass end and the drill point inside the backing relief.':'Review only. Check coverage below before relying on individual paths.'));
+    (pad?'The raised pad stays bonded inside the finished outline through release. Amber rings show the cutter envelope. Bond strength and cutting loads are unverified.':
+    section?'Section through the hole shows facing at pass end and the drill point inside the backing relief.':'Review only. Check coverage below before relying on individual paths.'));
   function view(label,x,y,w,h){
     const canvas=add(views,'canvas');canvas.width=1280;canvas.height=640;canvas.setAttribute('aria-label',label);
     const c=canvas.getContext('2d'), scale=Math.min(1150/w,520/h);
@@ -49,12 +51,15 @@ function showProgram(s){
   let x0=stockX,x1=stockX+blank.width,y0=stockY,y1=stockY+blank.depth;
   for(const m of events){x0=Math.min(x0,m.to.xy.x);x1=Math.max(x1,m.to.xy.x);y0=Math.min(y0,m.to.xy.y);y1=Math.max(y1,m.to.xy.y)}
   const plan=view('XY  /  TOP',x0,y0,x1-x0,y1-y0);
-  const side=section&&view('XZ  /  Y '+fmt(s.holes[0].y),stockX,bottom-cycle.exitDepth-1,blank.width,s.clearanceZ-bottom+cycle.exitDepth+3);
+  const side=section&&view('XZ  /  Y '+fmt(s.holes[0].y),stockX,bottom-exit.depth-1,blank.width,s.clearanceZ-bottom+exit.depth+3);
+  const support=pad&&view('SUPPORT  /  '+fmt(pad.width)+' × '+fmt(pad.depth)+' × '+fmt(pad.height)+' mm   ·   '+cycle.reliefs.length+' RELIEFS',x0,y0,x1-x0,y1-y0);
+  const profile=report.bands.flatMap(b=>b.regions).find(r=>r.boundaries.some(v=>v.kind==='Base'));
   const spans=[];
   for(let i=0;i<events.length;i++){
     const m=events[i];
     if(m.kind==='Begin'){
-      const button=add(passes,'button','T'+tools.get(m.tool).slot+' · '+(m.feature?m.feature+' / ':'')+m.stage);
+      const label={BoreRough:'Rough bore',BoreFinish:'Finish bore'}[m.stage]??m.stage;
+      const button=add(passes,'button','T'+tools.get(m.tool).slot+' · '+(m.feature?m.feature+' / ':'')+label);
       spans.push({i,button,length:0});
     }
     if(!spans.length)continue;
@@ -66,8 +71,8 @@ function showProgram(s){
   // Give each pass equal scrub width so an axial cut stays visible next to long rasters.
   for(const [k,a] of spans.entries())a.button.onclick=()=>{
     pause();
-    const end=a.end-2;
-    const at=a.length-events[a.end-1].length;
+    const end=a.end-(events[a.end-2].kind==='Lead'?3:2);
+    const at=a.length-events.slice(end+1,a.end).reduce((sum,m)=>sum+m.length,0);
     slider.value=Math.round(10000*(k+at/a.length)/spans.length);draw(k,end);
   };
   function draw(passIndex,stopAt){
@@ -83,6 +88,8 @@ function showProgram(s){
       const m=events[i];
       if(m.kind==='End'&&m.stage==='Face')level=events[i-1].from.z;
       if(m.mode==='State')continue;
+      const axial=['Drill','Counterbore','BoreRough','BoreFinish'].includes(m.kind);
+      if(pad&&i<span.i&&!axial&&(m.stage==='Face'||m.mode==='Rapid'||m.stage==='Rough'))continue;
       const t=i<span.i||stopAt!=null?1:Math.min(1,rest/(m.length||1));
       const a=m.from.xy,b=m.to.xy;
       let x=a.x+t*(b.x-a.x),y=a.y+t*(b.y-a.y),z=m.from.z+t*(m.to.z-m.from.z);
@@ -95,13 +102,14 @@ function showProgram(s){
       const rapid=m.mode==='Rapid';
       c.lineWidth=blank.width/450;c.strokeStyle=i<span.i?'#6b8991':rapid?'#93bafa':'#74ebcd';
       c.setLineDash(rapid?[blank.width/90,blank.width/90]:[]);c.stroke();
-      if(m.kind==='Drill'||m.kind==='Counterbore'){
+      if(axial){
         const r=tools.get(m.tool).cutter.diameter/2;
-        cuts.push({x,z,r,tip:m.kind==='Drill'?r/Math.tan(tools.get(m.tool).cutter.pointAngle*Math.PI/360):0});
-        c.fillStyle=m.kind==='Drill'?'#142e38':'#9fc5c9';
+        const angle=tools.get(m.tool).cutter.pointAngle;
+        cuts.push({x,y,z,r,tip:angle?r/Math.tan(angle*Math.PI/360):0});
+        c.fillStyle=m.kind==='Counterbore'?'#9fc5c9':'#142e38';
         c.beginPath();c.arc(x,y,r,0,2*Math.PI);c.fill();
         if(m.kind==='Counterbore'){
-          const drill=cuts.find(p=>p.x===x&&p.tip>0);
+          const drill=cuts.find(p=>p.x===x&&p.y===y&&p.tip>0);
           if(drill){c.fillStyle='#142e38';c.beginPath();c.arc(x,y,drill.r,0,2*Math.PI);c.fill()}
         }
       }
@@ -112,11 +120,28 @@ function showProgram(s){
     const cutter=tools.get(current.tool).cutter,r=cutter.diameter/2;
     c.setLineDash([]);c.beginPath();c.arc(pose.xy.x,pose.xy.y,r,0,2*Math.PI);
     c.fillStyle='#ffb96685';c.fill();c.strokeStyle='#ffbe62';c.lineWidth=blank.width/240;c.stroke();
+    if(support){
+      const g=support();
+      g.fillStyle='#47616a';g.fillRect(stockX,stockY,blank.width,blank.depth);
+      if(profile){
+        g.save();g.translate(-s.origin[0],-s.origin[1]);g.fillStyle='#263f4b';
+        g.fill(new Path2D(profile.path),'evenodd');g.restore();
+      }
+      g.fillStyle='#6bc4ac';g.fillRect(pad.center.x-pad.width/2,pad.center.y-pad.depth/2,pad.width,pad.depth);
+      g.lineWidth=blank.width/360;
+      for(const v of cycle.reliefs){
+        g.beginPath();g.arc(v.center.x,v.center.y,v.diameter/2,0,2*Math.PI);g.fillStyle='#142e38';g.fill();
+      }
+      for(const h of s.holes){
+        g.beginPath();g.arc(h.x,h.y,h.diameter/2,0,2*Math.PI);g.strokeStyle='#bbd4da';g.stroke();
+      }
+      g.beginPath();g.arc(pose.xy.x,pose.xy.y,r,0,2*Math.PI);g.strokeStyle='#ffbe62';g.stroke();
+    }
     if(side){
       const g=side();
-      g.fillStyle='#617783';g.fillRect(stockX,bottom-cycle.exitDepth-1,blank.width,cycle.exitDepth+1);
-      const relief=Math.sqrt((cycle.exitDiameter/2)**2-(cycle.exitCenter.y-s.holes[0].y)**2);
-      g.fillStyle='#142e38';g.fillRect(cycle.exitCenter.x-relief,bottom-cycle.exitDepth,2*relief,cycle.exitDepth);
+      g.fillStyle='#617783';g.fillRect(stockX,bottom-exit.depth-1,blank.width,exit.depth+1);
+      const relief=Math.sqrt((exit.diameter/2)**2-(exit.center.y-s.holes[0].y)**2);
+      g.fillStyle='#142e38';g.fillRect(exit.center.x-relief,bottom-exit.depth,2*relief,exit.depth);
       g.fillStyle='#9dc9c5';g.fillRect(stockX,bottom,blank.width,level-bottom);
       function tool(x,z,r,tip,color){
         g.fillStyle=color;g.beginPath();g.moveTo(x,z);g.lineTo(x-r,z+tip);g.lineTo(x-r,s.clearanceZ+3);

@@ -7,12 +7,12 @@ internal static class CoverageView
 #coverage h2{margin-bottom:4px}
 #coverage .counts{font-weight:600;padding:6px 10px;background:#fff1d9;color:#854112;border-radius:5px}
 #coverage .complete{background:#dff4ed;color:#136957}
-#coverage .sequence{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin-top:16px}
+#coverage .sequence{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:12px;margin-top:16px}
 #coverage .lane{background:#f1f5f5;padding:10px;border-radius:7px;min-width:0}
 #coverage small{display:block;margin:0 0 8px}
 #coverage .op{width:100%;display:flex;align-items:center;gap:8px;justify-content:space-between;text-align:left;padding:8px;margin-top:4px;background:white;border:1px solid #d6ddda;overflow-wrap:anywhere}
 #coverage .op:hover,#coverage .op[aria-pressed=true]{color:white;background:#183849;border-color:#183849}
-#coverage .op span{font-size:11px;padding:2px 6px;border-radius:4px}
+#coverage .op span{white-space:nowrap;flex:none;font-size:11px;padding:2px 6px;border-radius:4px}
 #coverage .Missing{background:#ffeddf;color:#903609}
 #coverage .Blocked{background:#ffe9b9;color:#684500}
 #coverage .Planned{background:#dff4ed;color:#136957}
@@ -43,7 +43,7 @@ function showCoverage(s){
     for(const [id,b] of buttons)b.setAttribute('aria-pressed',o.id===id);
     detail.replaceChildren();
     const z=o.entryZ==null?'':' · Z '+fmt(o.entryZ)+' → '+fmt(o.endZ)+' mm';
-    add(detail,'b',title(o)+z+(o.shares.length?' · '+fmt(o.volume)+' mm³':'')+(o.pathIndex!=null?' · Path available':''));
+    add(detail,'b',title(o)+z+(o.volume!=null?' · '+fmt(o.volume)+' mm³':'')+(o.pathIndex!=null?' · Path available':''));
     add(detail,'p',o.reason+' '+o.remedy);
     for(const d of o.requires){
       const parent=byId.get(d.id);

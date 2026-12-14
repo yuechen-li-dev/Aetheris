@@ -5,7 +5,7 @@ using Aetheris.Kernel.Firmament.Modules;
 namespace Aetheris.Kernel.Firmament.Cnc;
 
 public sealed record CncTool(string Name, string Kind, double Diameter, double FluteLength, double Length,
-    int? Flutes = null, double? PointAngle = null);
+    int? Flutes = null, double? PointAngle = null, double? TipDiameter = null);
 public sealed record CncAssembly(string Name, int Slot, CncTool Cutter, double Stickout, double HolderDiameter);
 public sealed record MillingPolicy(string Name, string Tool, double MaxStepDown, double MaxStepOver,
     double WallAllowance, double FloorAllowance);
@@ -129,7 +129,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
             throw stock.Error("material", "Name the stock material in quotes.");
         var blank = new Blank(Length(stock, "width"), Length(stock, "depth"), Mm(stock, "bottom"), Mm(stock, "top"));
         if (blank.Top <= blank.Bottom) throw stock.Error("top", "Set top above bottom in part coordinates.");
-        foreach (var item in entries.Values.Where(e => e.Kind is "FlatEndMill" or "Drill" or "Counterbore"))
+        foreach (var item in entries.Values.Where(e => e.Kind is "FlatEndMill" or "Drill" or "Counterbore" or "BoringTool" or "ChamferMill"))
         {
             var diameter = Length(item, "diameter");
             var flute = Length(item, "fluteLength");
@@ -139,6 +139,12 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
                 ? new CncTool(item.Name, item.Kind, diameter, flute, length, Flutes: Count(item, "flutes"))
                 : new CncTool(item.Name, item.Kind, diameter, flute, length, PointAngle: Measure(item, "pointAngle", "deg"));
             if (tool.PointAngle is <= 0 or >= 180) throw item.Error("pointAngle", "Choose a drill point angle between 0 and 180 degrees.");
+            if (item.Kind == "ChamferMill")
+            {
+                tool = tool with { PointAngle = Measure(item,"pointAngle","deg"), TipDiameter = Length(item,"tipDiameter") };
+                if (tool.PointAngle != 90 || tool.TipDiameter >= diameter || (diameter-tool.TipDiameter)/2 > flute)
+                    throw item.Error("tipDiameter", "Use a 90 degree mill with a smaller flat tip and flutes covering the taper.");
+            }
             cutters.Add(item.Name, tool);
         }
         foreach (var a in Of("ToolAssembly"))
@@ -160,6 +166,8 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         var report = InspectTarget(root, target, blank);
         var inventory = MachiningInventory.Derive(report);
         var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
+        if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Profile != null))
+            throw root.Error("setups", "Keep the bonded part in one setup. Stock transfer and rebonding are unsupported.");
         foreach (var item in entries.Values) item.Finish();
         var coverage = setups.Select(inventory.Assess).ToArray();
         for (int i = 0; i < setups.Length; i++)
@@ -169,7 +177,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
 
     private Entry[] Of(string kind) => entries.Values.Where(e => e.Kind == kind).ToArray();
     private static bool IsBuiltIn(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "ToolAssembly"
-        or "MillingSetup" or "Counterbore" or "PlateCycle";
+        or "MillingSetup" or "Counterbore" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad" or "BoringTool" or "ChamferMill";
 
     private RemovalReport InspectTarget(Entry job, string target, Blank blank)
     {
@@ -238,9 +246,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         if (s.Has("plateCycle"))
         {
             var p = s.Link("plateCycle", entries);
-            if (p.Kind != "PlateCycle") throw s.Error("plateCycle", "Select a PlateCycle.");
-            var center = p.List("exitCenter");
-            if (center.Length != 2) throw p.Error("exitCenter", "Provide the relief center in part XY.");
+            if (p.Kind is not ("PlateCycle" or "ProfiledPlateCycle")) throw s.Error("plateCycle", "Select a PlateCycle or ProfiledPlateCycle.");
             var face = p.Link("facing", policies);
             if (face.WallAllowance != 0 || face.FloorAllowance != 0)
                 throw p.Error("facing", "Face to final size using a zero-allowance policy.");
@@ -248,10 +254,24 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
             var seat = p.Link("counterbore", assemblies);
             if (drill.Cutter.Kind != "Drill") throw p.Error("drill", "Select a drill assembly.");
             if (seat.Cutter.Kind != "Counterbore") throw p.Error("counterbore", "Select a flat-bottom counterbore assembly.");
-            setup = setup with { PlateCycle = new(face, drill.Name, seat.Name, Length(p,"breakthrough"),
-                new(Number(center[0],"mm")-xyz[0], Number(center[1],"mm")-xyz[1]), Length(p,"exitDiameter"), Length(p,"exitDepth")) };
+            var cycle = new PlateCycle(face, drill.Name, seat.Name, Length(p,"breakthrough"), []);
+            if (p.Kind == "PlateCycle")
+            {
+                var center = p.List("exitCenter");
+                if (center.Length != 2) throw p.Error("exitCenter", "Provide the relief center in part XY.");
+                cycle = cycle with { Reliefs = [new(new(Number(center[0],"mm")-xyz[0], Number(center[1],"mm")-xyz[1]),
+                    Length(p,"exitDiameter"), Length(p,"exitDepth"))] };
+            }
+            else
+            {
+                cycle = BindProfile(p, cycle, xyz);
+            }
+            setup = setup with { PlateCycle = cycle };
         }
-        var paths = PlatePlanning.Plan(setup, report, inventory.Assess(setup));
+        var requirements = inventory.Assess(setup);
+        if (setup.PlateCycle?.Profile != null && requirements.Operations.Count(o => o.Kind == "Profile") != 1)
+            throw s.Error("plateCycle","A bonded profile cycle requires a single outside profile to verify the pad footprint.");
+        var paths = PlatePlanning.Plan(setup, report, requirements);
         return setup with { Paths = MillLinking.Connect(paths, setup.ClearanceZ) };
 
         MillingPolicy Pass(string field)
@@ -261,6 +281,41 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
                 throw s.Error(field, $"Add {policy.Tool} to this setup's tools or select another policy.");
             return policy;
         }
+    }
+
+    private PlateCycle BindProfile(Entry p, PlateCycle cycle, double[] origin)
+    {
+        var pad = p.Link("support", entries);
+        if (pad.Kind != "BondedPad") throw p.Error("support","Declare a BondedPad under the retained footprint.");
+        var center = pad.List("center");
+        if (center.Length != 2) throw pad.Error("center","Provide [X, Y] in part coordinates.");
+        MillPoint XY(ExpressionSyntax x, ExpressionSyntax y) => new(Number(x,"mm")-origin[0],Number(y,"mm")-origin[1]);
+        var support = new BondedPad(XY(center[0],center[1]),Length(pad,"width"),Length(pad,"depth"),Length(pad,"height"));
+        var reliefs = new List<ExitRelief>();
+        foreach (var row in pad.List("reliefs"))
+        {
+            if (row is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: 4 } list ||
+                list.Items.Any(i => i.Name != null || i.Default != null))
+                throw pad.Error("reliefs","Give each relief as [X, Y, diameter, depth].");
+            var values = list.Items.Select(i => i.Value).ToArray();
+            var r = new ExitRelief(XY(values[0],values[1]),Number(values[2],"mm"),Number(values[3],"mm"));
+            if (r.Diameter <= 0 || r.Depth <= 0 || r.Depth >= support.Height ||
+                Math.Abs(r.Center.X-support.Center.X)+r.Diameter/2 >= support.Width/2 ||
+                Math.Abs(r.Center.Y-support.Center.Y)+r.Diameter/2 >= support.Depth/2 ||
+                reliefs.Any(other => other.Center.Distance(r.Center) <= (r.Diameter+other.Diameter)/2))
+                throw pad.Error("reliefs","Keep positive, separated reliefs inside the pad with material below each floor.");
+            reliefs.Add(r);
+        }
+        var profile = p.Link("profile", policies);
+        if (profile.FloorAllowance != 0 || profile.WallAllowance != 0)
+            throw p.Error("profile","Use a zero-allowance perimeter pass.");
+        string Tool(string key, string kind)
+        {
+            var tool = p.Link(key,assemblies);
+            return tool.Cutter.Kind == kind ? tool.Name : throw p.Error(key,$"Select a {kind} assembly.");
+        }
+        return cycle with { Reliefs = reliefs.ToArray(), Profile = new(support,profile,Tool("chamfer","ChamferMill"),
+            Tool("boreDrill","Drill"),Tool("boreFinish","BoringTool"),Length(p,"boreAllowance")) };
     }
 
     private double Measure(Entry item, string field, string unit)

@@ -42,7 +42,7 @@ public sealed class RemovalLabTests
         Assert.Equal(448000 - retained, report.RemovalVolume, 6);
         // At height t above the chamfer root, lost area is 2t*(width+depth) - 4t².
         double chamfer = 130 + 90 - 4d / 3;
-        Assert.Equal(new Deferred("perimeterBreak", "Chamfer", "stockOutline.Outer", 1), Assert.Single(report.OutsideStack));
+        Assert.Equal(new Deferred("perimeterBreak", "Chamfer", "stockOutline.Outer", 1, "Top"), Assert.Single(report.OutsideStack));
         Assert.Equal(chamfer, report.ResidualVolume, 6);
         Assert.Equal(retained - chamfer, report.StepVolume, 6);
     }

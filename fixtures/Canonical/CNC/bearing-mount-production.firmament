@@ -1,0 +1,81 @@
+schema CNC
+
+include Mount: Part = Firmament("../PMI/showcase-bearing-mount").BearingMount;
+include "shop";
+
+Concept Struct Billet: RectangularStock {
+    material: "6061-T6 aluminum"
+    width: 140mm
+    depth: 100mm
+    bottom: 0mm
+    top: 32mm
+}
+
+// The part stays bonded to the raised pad when the outside cut passes Z zero.
+// Relief rows are [part X, part Y, diameter, depth below the contact plane].
+Concept Struct Nest: BondedPad {
+    center: [0mm, 0mm]
+    width: 120mm
+    depth: 80mm
+    height: 16mm
+    reliefs: [
+        [0mm, 0mm, 26mm, 10mm],
+        [-53mm, -33mm, 10mm, 5mm],
+        [53mm, -33mm, 10mm, 5mm],
+        [53mm, 33mm, 10mm, 5mm],
+        [-53mm, 33mm, 10mm, 5mm]
+    ]
+}
+
+Concept Struct Pilot: Drill { diameter: 21.5mm; fluteLength: 40mm; length: 95mm; pointAngle: 118deg }
+Concept Struct Bore22: BoringTool { diameter: 22mm; fluteLength: 32mm; length: 80mm; flutes: 1 }
+Concept Struct Seat11: Counterbore { diameter: 11mm; fluteLength: 15mm; length: 60mm; flutes: 3 }
+Concept Struct EM12: FlatEndMill { diameter: 12mm; fluteLength: 22mm; length: 75mm; flutes: 3 }
+Concept Struct Bevel: ChamferMill {
+    diameter: 10mm
+    tipDiameter: 2mm
+    pointAngle: 90deg
+    fluteLength: 4mm
+    length: 55mm
+    flutes: 2
+}
+Concept Struct PilotTool: ToolAssembly { cutter: Pilot; slot: 4; stickout: 48mm; holderDiameter: 40mm }
+Concept Struct BoreTool: ToolAssembly { cutter: Bore22; slot: 5; stickout: 42mm; holderDiameter: 40mm }
+Concept Struct SeatTool: ToolAssembly { cutter: Seat11; slot: 6; stickout: 30mm; holderDiameter: 24mm }
+Concept Struct ProfileTool: ToolAssembly { cutter: EM12; slot: 7; stickout: 36mm; holderDiameter: 32mm }
+Concept Struct EdgeTool: ToolAssembly { cutter: Bevel; slot: 8; stickout: 24mm; holderDiameter: 20mm }
+
+Concept Struct Perimeter: MillPass {
+    tool: ProfileTool
+    maxStepDown: 3mm
+    maxStepOver: 6mm
+    wallAllowance: 0mm
+    floorAllowance: 0mm
+}
+Concept Struct Cycle: ProfiledPlateCycle {
+    facing: Perimeter
+    drill: MountDrill
+    counterbore: SeatTool
+    breakthrough: 0.3mm
+    support: Nest
+    boreDrill: PilotTool
+    boreFinish: BoreTool
+    boreAllowance: 0.25mm
+    profile: Perimeter
+    chamfer: EdgeTool
+}
+Concept Struct Op10: MillingSetup {
+    axis: +Z
+    origin: [0mm, 0mm, Billet.top]
+    clearance: 5mm
+    tools: [Rougher, Finisher, MountDrill, PilotTool, BoreTool, SeatTool, ProfileTool, EdgeTool]
+    roughing: Bulk
+    finishing: Finish
+    plateCycle: Cycle
+}
+
+Job BearingMountProduction {
+    target: Mount
+    stock: Billet
+    setups: [Op10]
+}

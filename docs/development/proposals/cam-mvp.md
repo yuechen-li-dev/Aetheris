@@ -6,7 +6,7 @@ Proposed sequence, 2026-12-14. Keep the [bearing mount job](../../../fixtures/Ca
 
 ## Baseline before operation accounting
 
-[M3a coverage and dependencies](../reports/2026-12/cam-coverage-m3a.md) flags the unchanged mount as incomplete. The three paths below are blocked until facing is planned. The [M3b plate](../reports/2026-12/cam-plate-m3b.md) now passes coverage and structural replay. M3c is next.
+[M3a coverage and dependencies](../reports/2026-12/cam-coverage-m3a.md) flags the original review job as incomplete. The [M3b plate](../reports/2026-12/cam-plate-m3b.md) and [M3c profiled mount](../reports/2026-12/cam-mount-m3c.md) pass coverage and structural replay. M4 is next. Both examples stay in one setup. Multiple-setup stock transfer remains open.
 
 The original review succeeded with three path groups and no refusals. Only pockets and bosses entered the path planner. A diameter match, a removal region and a finish receipt each describe work that can still lack a path.
 

@@ -33,7 +33,7 @@ public sealed record MillStage(string Kind, string Tool, double Diameter, double
 }
 
 public sealed record MillingPath(string Feature, string Kind, double Top, double Floor, string? Refusal,
-    MillStage[] Stages, string? TargetPath = null, double? RoughStockVolume = null);
+    MillStage[] Stages, string? TargetPath = null, double? RoughStockVolume = null, double? FinishVolume = null);
 
 /// <summary>Flat end mill review for isolated rounded pockets and a single circular island in open stock.
 /// The input is the normalized material difference. Never substitute a feature's bounding box for its boundary.</summary>

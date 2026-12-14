@@ -10,7 +10,8 @@ public sealed record MachiningOperation(string Id, string Kind, string? Feature,
     RegionShare[] Shares, OperationDependency[] Requires, int OrderGroup, string Status,
     int? PathIndex, string[] BlockedBy, string Reason, string Remedy)
 {
-    public double? Volume => Shares.Length == 0 ? null : Shares.Sum(s => s.Volume);
+    public double? FinishVolume { get; init; }
+    public double? Volume => Shares.Length == 0 ? FinishVolume : Shares.Sum(s => s.Volume);
 }
 
 public sealed record SetupCoverage(string Setup, MachiningOperation[] Operations, double RequiredVolume,
@@ -189,17 +190,23 @@ internal sealed class MachiningInventory(RemovalReport report)
     {
         var ordered = new Dictionary<string,MachiningOperation>(StringComparer.Ordinal);
         var pending = work.Values.OrderBy(w => w.Id,StringComparer.Ordinal).ToList();
+        var dependencies = pending.ToDictionary(w => w, w => new Dictionary<string,string>(w.Parents));
+        // Preserve the surrounding stock until all interior machining is complete.
+        if (setup.PlateCycle?.Profile != null)
+            foreach (var profile in pending.Where(w => w.Kind == "Profile"))
+            foreach (var cut in pending.Where(w => w.Kind is "Pocket" or "Shaft" or "Seat"))
+                dependencies[profile][cut.Id] = "Finish internal cuts before profiling the bonded part";
         int group = 0;
         while (pending.Count > 0)
         {
             group++;
-            var next = pending.Where(w => w.Parents.Keys.All(ordered.ContainsKey)).ToArray();
+            var next = pending.Where(w => dependencies[w].Keys.All(ordered.ContainsKey)).ToArray();
             bool cycle = next.Length == 0;
             if (cycle) next = pending.ToArray();
             foreach (var w in next)
             {
                 pending.Remove(w);
-                var parents = w.Parents.OrderBy(p => p.Key,StringComparer.Ordinal)
+                var parents = dependencies[w].OrderBy(p => p.Key,StringComparer.Ordinal)
                     .Select(p => new OperationDependency(p.Key,p.Value)).ToArray();
                 var blockers = parents.Where(p => !ordered.TryGetValue(p.Id,out var previous) || previous.Status != "Planned")
                     .Select(p => p.Id).ToArray();
@@ -215,7 +222,8 @@ internal sealed class MachiningInventory(RemovalReport report)
                     : blockers.Length > 0 ? ("The path assumes an exposed entry.", "Resolve the prerequisites before using this path.")
                     : ("Path and prerequisites are present.", "Verify the complete setup before posting.");
                 ordered.Add(w.Id,new(w.Id,w.Kind,w.Feature,w.Top-setup.Origin[2],w.Bottom-setup.Origin[2],
-                    w.Shares.ToArray(),parents,group,status,hasPath ? index : null,blockers,reason,remedy));
+                    w.Shares.ToArray(),parents,group,status,hasPath ? index : null,blockers,reason,remedy)
+                    { FinishVolume = path?.FinishVolume });
             }
         }
         return new(setup.Name,ordered.Values.ToArray(),report.Blank.Volume-report.StepVolume,report.ResidualVolume);

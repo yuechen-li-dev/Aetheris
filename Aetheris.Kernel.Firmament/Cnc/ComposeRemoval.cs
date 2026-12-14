@@ -35,7 +35,7 @@ public sealed record Obligation(string Name, string Kind, string[] Operations, d
 {
     public string? Profile { get; init; }
 }
-public sealed record Deferred(string Name, string Kind, string? Target, double? Extent);
+public sealed record Deferred(string Name, string Kind, string? Target, double? Extent, string? Support = null);
 public sealed record InspectionRequirements(Step242SemanticPmiDatum[] Datums, Step242SemanticPmiDimension[] Dimensions,
     Step242SemanticPmiHole[] Holes, Step242SemanticPmiGeometricTolerance[] Controls, Step242SemanticPmiNote[] Notes);
 public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, double ComposeVolume,
@@ -109,7 +109,7 @@ public static class ComposeRemoval
             .Select(r =>
             {
                 var info = build.Value.EngineeringFeatures?.FirstOrDefault(f => f.Host == r.Host && f.Name == r.Name);
-                return new Deferred(r.Name, info?.PolicySource ?? r.Kind, info?.Profile, info?.Extent);
+                return new Deferred(r.Name, info?.PolicySource ?? r.Kind, info?.Profile, info?.Extent, info?.Support);
             }).ToArray();
         var pmi = build.Value.RuntimeStepPmi ?? build.Value.GeneratedSemanticPmi;
         return new(parsed.Document?.ModelName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,

@@ -1,8 +1,13 @@
 namespace Aetheris.Kernel.Firmament.Cnc;
 
-/// <summary>Explicit tooling and one circular relief in the backing plate. Center in work XY.</summary>
+public sealed record ExitRelief(MillPoint Center, double Diameter, double Depth);
+public sealed record BondedPad(MillPoint Center, double Width, double Depth, double Height);
+public sealed record ProfileProcess(BondedPad Support, MillingPolicy Perimeter, string Chamfer,
+    string BoreDrill, string BoreFinish, double BoreAllowance);
+
+/// <summary>Explicit tooling and backing reliefs. Centers in work XY.</summary>
 public sealed record PlateCycle(MillingPolicy Facing, string Drill, string Counterbore, double Breakthrough,
-    MillPoint ExitCenter, double ExitDiameter, double ExitDepth);
+    ExitRelief[] Reliefs, ProfileProcess? Profile = null);
 
 internal static class PlatePlanning
 {
@@ -19,18 +24,29 @@ internal static class PlatePlanning
                 paths.AddRange(planar.Where(p => p.Feature == op.Feature && p.Kind == op.Kind));
                 continue;
             }
-            if (setup.PlateCycle is not { } cycle || op.Status == "Blocked" ||
-                !(op.Id == "face/top" || op.Kind is "Shaft" or "Seat")) continue;
-            var top = op.EntryZ!.Value;
-            var floor = op.EndZ!.Value;
+            if (setup.PlateCycle is not { } cycle || op.Status == "Blocked") continue;
+            if (cycle.Profile != null && op.Kind is "Profile" or "Chamfer")
+            {
+                paths.Add(PerimeterPlanning.Plan(setup, report, inventory, op, cycle));
+                continue;
+            }
+            if (!(op.Id == "face/top" || op.Kind is "Shaft" or "Seat")) continue;
+            double top = op.EntryZ!.Value, floor = op.EndZ!.Value;
             try
             {
-                var toolName = op.Kind switch { "Facing" => cycle.Facing.Tool, "Shaft" => cycle.Drill, _ => cycle.Counterbore };
-                var tool = setup.Tools.SingleOrDefault(t => t.Name == toolName)
-                    ?? throw new InvalidDataException($"Mount {toolName} in setup {setup.Name} or change the plate cycle.");
-                var stage = op.Kind == "Facing" ? Face(report.Blank, setup, cycle.Facing, tool, top, floor)
-                    : Axial(report, setup, cycle, tool, setup.Holes.Single(h => h.Name == op.Feature), op.Kind == "Seat");
-                paths.Add(new(op.Feature ?? op.Id, op.Kind, top, floor, null, [stage]));
+                MillStage[] stages;
+                if (op.Kind == "Facing")
+                    stages = [Face(report.Blank,setup,cycle.Facing,Mounted(setup,cycle.Facing.Tool),top,floor)];
+                else
+                {
+                    var h = setup.Holes.Single(h => h.Name == op.Feature);
+                    MillStage Cut(string tool, string kind) => Axial(report,setup,cycle,Mounted(setup,tool),h,kind);
+                    if (op.Kind == "Seat") stages = [Cut(cycle.Counterbore,"Counterbore")];
+                    else if (cycle.Profile is { } process && h.SeatDepth == null && !h.MatchingDrills.Contains(cycle.Drill))
+                        stages = [Cut(process.BoreDrill,"BoreRough"),Cut(process.BoreFinish,"BoreFinish")];
+                    else stages = [Cut(cycle.Drill,"Drill")];
+                }
+                paths.Add(new(op.Feature ?? op.Id, op.Kind, top, floor, null, stages));
             }
             catch (InvalidDataException error)
             {
@@ -41,6 +57,10 @@ internal static class PlatePlanning
         paths.AddRange(planar.Except(paths).ToArray());
         return paths.ToArray();
     }
+
+    internal static CncAssembly Mounted(MillingSetup setup, string name) =>
+        setup.Tools.SingleOrDefault(t => t.Name == name)
+            ?? throw new InvalidDataException($"Mount {name} in setup {setup.Name} or change the cycle.");
 
     private static MillStage Face(Blank stock, MillingSetup s, MillingPolicy policy, CncAssembly tool, double top, double floor)
     {
@@ -74,16 +94,18 @@ internal static class PlatePlanning
             [moves.ToArray()],new(0,0,0,0) { Method = "FacingIntervals" }) { Links = links.ToArray() };
     }
 
-    private static MillStage Axial(RemovalReport report, MillingSetup s, PlateCycle cycle, CncAssembly tool, WorkHole h, bool seat)
+    private static MillStage Axial(RemovalReport report, MillingSetup s, PlateCycle cycle, CncAssembly tool, WorkHole h, string kind)
     {
         var stock = report.Blank;
         var point = new MillPoint(h.X,h.Y);
         var cutter = tool.Cutter;
-        if (Math.Abs(cutter.Diameter - (seat ? h.SeatDiameter!.Value : h.Diameter)) > Tol)
-            throw new InvalidDataException($"Select a {(seat ? "counterbore" : "drill")} matching the target diameter.");
+        bool seat = kind == "Counterbore";
+        double diameter = seat ? h.SeatDiameter!.Value : kind == "BoreRough" ? h.Diameter-2*cycle.Profile!.BoreAllowance : h.Diameter;
+        if (Math.Abs(cutter.Diameter - diameter) > Tol)
+            throw new InvalidDataException($"Select a {kind} cutter matching the required diameter of {diameter:0.###} mm.");
         var bottom = stock.Bottom-s.Origin[2];
         var exposedTop = report.Bands.First(b => b.Regions.All(r => r.Kind != "Layer")).To - s.Origin[2];
-        if (Math.Abs(h.EndZ-bottom) > Tol || Math.Abs(h.EntryZ-exposedTop) > Tol)
+        if (Math.Abs(h.EndZ-bottom) > Tol || cycle.Profile == null && Math.Abs(h.EntryZ-exposedTop) > Tol)
             throw new InvalidDataException("Select a through hole in a flat plate supported at the blank bottom.");
         double z;
         if (seat)
@@ -93,19 +115,21 @@ internal static class PlatePlanning
         }
         else
         {
-            double tip = cutter.Diameter/2 / Math.Tan(cutter.PointAngle!.Value * Math.PI/360);
+            double tip = cutter.PointAngle is double angle ? cutter.Diameter/2 / Math.Tan(angle * Math.PI/360) : 0;
             z = bottom - cycle.Breakthrough - tip;
-            if (Math.Abs(cycle.ExitCenter.X+s.Origin[0])+cycle.ExitDiameter/2 >= stock.Width/2 ||
-                Math.Abs(cycle.ExitCenter.Y+s.Origin[1])+cycle.ExitDiameter/2 >= stock.Depth/2)
-                throw new InvalidDataException("Keep the backing relief inside the plate footprint.");
-            if (point.Distance(cycle.ExitCenter) + cutter.Diameter/2 >= cycle.ExitDiameter/2 - Tol)
+            var relief = cycle.Reliefs.FirstOrDefault(r => point.Distance(r.Center)+cutter.Diameter/2 < r.Diameter/2-Tol);
+            if (relief == null)
                 throw new InvalidDataException("Drill exit intersects the backing plate. Align or enlarge the relief.");
-            if (bottom-z >= cycle.ExitDepth-Tol)
+            if (Math.Abs(relief.Center.X+s.Origin[0])+relief.Diameter/2 >= stock.Width/2 ||
+                Math.Abs(relief.Center.Y+s.Origin[1])+relief.Diameter/2 >= stock.Depth/2)
+                throw new InvalidDataException("Keep the backing relief inside the plate footprint.");
+            if (bottom-z >= relief.Depth-Tol)
                 throw new InvalidDataException("Drill tip reaches the relief floor. Increase exitDepth or reduce breakthrough.");
         }
         if (h.EntryZ-z > cutter.FluteLength || z+tool.Stickout <= h.EntryZ+Tol)
             throw new InvalidDataException("Choose a longer cutter and projection for the full axial travel.");
-        var kind = seat ? "Counterbore" : "Drill";
+        if (z+tool.Stickout <= exposedTop+Tol)
+            throw new InvalidDataException("Increase stickout to keep the holder above the highest retained surface.");
         return new(kind,tool.Name,cutter.Diameter,0,0,0,0,0,[z],[],new(0,0,0,0) { Method = "AxialDimensions" })
         {
             Links = [new(0,0,"Approach",point,s.ClearanceZ,point,h.EntryZ),

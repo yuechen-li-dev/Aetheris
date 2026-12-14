@@ -13,7 +13,10 @@ public sealed record WorkBand(double From, double To, double RemovalVolume);
 public sealed record WorkHole(string Name, double X, double Y, double EntryZ, double EndZ, double Diameter,
     double? SeatDiameter, double? SeatDepth, string[] MatchingDrills);
 public sealed record MillingSetup(string Name, string Axis, double[] Origin, double Clearance, double ClearanceZ,
-    CncAssembly[] Tools, MillingPolicy Roughing, MillingPolicy Finishing, WorkBand[] Bands, WorkHole[] Holes);
+    CncAssembly[] Tools, MillingPolicy Roughing, MillingPolicy Finishing, WorkBand[] Bands, WorkHole[] Holes)
+{
+    public MillingPath[] Paths { get; init; } = [];
+}
 public sealed record CncJob(string Name, string Target, string Stock, string Material, MillingSetup[] Setups, RemovalReport Removal);
 public sealed record CncCompilation(CncJob? Job, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
 {
@@ -217,7 +220,8 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
             new WorkHole(f.Name, f.X!.Value - xyz[0], f.Y!.Value - xyz[1], f.To - xyz[2], f.From - xyz[2],
                 f.Diameter!.Value, f.SeatDiameter, f.SeatDepth, tools.Where(a => a.Cutter.Kind == "Drill"
                     && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray())).ToArray();
-        return new(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes);
+        var setup = new MillingSetup(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes);
+        return setup with { Paths = PlanarMilling.Plan(setup, report) };
 
         MillingPolicy Pass(string field)
         {

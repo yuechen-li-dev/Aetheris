@@ -7,7 +7,7 @@ Concept Struct EM6: FlatEndMill {
 }
 Concept Struct EM4: FlatEndMill {
     diameter: 4mm
-    fluteLength: 12mm
+    fluteLength: 16mm
     length: 50mm
     flutes: 3
 }

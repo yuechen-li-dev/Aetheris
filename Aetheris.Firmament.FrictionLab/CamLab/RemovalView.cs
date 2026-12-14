@@ -9,7 +9,7 @@ public static class RemovalView
     internal static string Render(string json) => """
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Compose · Removal study</title>
+<title>Aetheris · Milling review</title>
 <style>
 *{box-sizing:border-box}
 body{background:#f5f6f3;color:#182c36;font:15px system-ui,sans-serif;margin:0;font-variant-numeric:tabular-nums}
@@ -43,11 +43,18 @@ table{width:100%;font-size:13px;border-collapse:collapse;text-align:right}
 td,th{padding:4px 2px;border-top:1px solid #e5ebea}
 th{color:#55727b;font-weight:500}td:first-child,th:first-child{text-align:left}
 @media(max-width:850px){footer,#list,#inventory{grid-template-columns:1fr}.stat{flex:1 0 40%}main{padding:20px}#inventory{gap:12px}#job{padding:10px}table{font-size:11px}}
+""" + MillingView.Style + """
 </style>
 <main>
 <header><div><div class="eyebrow">Aetheris &nbsp; / &nbsp; CAM study &nbsp; / &nbsp; 01</div><h1 id="model"></h1>
 <p id="blank"></p></div><div class="eyebrow">XY sections &nbsp; · &nbsp; Viewed from +Z &nbsp; · &nbsp; mm</div></header>
 <section id="job" hidden><div class="row" id="setups"></div><div id="inventory"></div></section>
+<section id="motion" hidden>
+<div class="row"><h2>Compensated toolpaths</h2><div id="stages"></div><button id="zoom" aria-pressed="false">Inspect contact</button>
+<div id="scrub"><button id="play">Play</button><input id="progress" aria-label="Cut progress" type="range" min="0" max="1000" value="1000"><output id="percent"></output></div></div>
+<div id="charts"></div>
+<div class="legend" id="key"></div><p id="pathNote"></p>
+</section>
 <div class="stats" id="stats"></div>
 <div class="legend" id="legend"></div>
 <div id="bands"></div>
@@ -82,7 +89,7 @@ if(data.setups){
 function showSetup(s){
   setup=s;
   for(const b of $('setups').querySelectorAll('button')) b.setAttribute('aria-pressed',b.textContent===s.name);
-  $('frame').textContent='Origin ['+s.origin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+' · Review only, no toolpaths';
+  $('frame').textContent='Origin ['+s.origin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+' · Review only, no machine code';
   $('inventory').replaceChildren();
   function table(head,rows){
     const t=add($('inventory'),'table');
@@ -96,6 +103,7 @@ function showSetup(s){
   table(['Policy','Tool','Step ↓','Step ↔','Wall','Floor'],[s.roughing,s.finishing].map(p=>
     [p.name,p.tool,...[p.maxStepDown,p.maxStepOver,p.wallAllowance,p.floorAllowance].map(fmt)]));
   document.querySelectorAll('article strong').forEach((label,i)=>label.textContent='Z '+fmt(s.bands[i].to)+' → '+fmt(s.bands[i].from));
+  showPaths(s);
   select(null);
 }
 for(const [title,value] of [['Blank',blank.volume],['Compose removal',report.removalVolume],['Retained by Compose',report.composeVolume],['Finished STEP',report.stepVolume],['Difference',report.residualVolume]]){
@@ -150,10 +158,11 @@ for(const f of report.features){
   buttons.push([button,f]);button.onclick=()=>select(button.getAttribute('aria-pressed')==='true'?null:f);
 }
 $('reset').onclick=()=>select(null);select(null);
+""" + MillingView.Script + """
 if(data.setups)showSetup(data.setups[0]);
 $('missing').textContent=report.outsideStack.map(f=>f.name+' · '+f.kind+(f.extent==null?'':' '+f.extent+' mm')+(f.target?' on '+f.target:'')).join(' / ')||'No unmatched feature receipts';
 $('delta').textContent='Compose volume minus reimported STEP volume is '+fmt(report.residualVolume)+' mm³. This net difference cannot locate every local change.';
-$('shadow').textContent=fmt(report.shadowVolume)+' mm³ of removal lies below retained material. This checks vertical rays only. Cutter size, holder clearance and workholding remain untested.';
+$('shadow').textContent=fmt(report.shadowVolume)+' mm³ of removal lies below retained material. This checks vertical rays only. Full assembly collisions and workholding remain untested.';
 </script>
 </html>
 """;

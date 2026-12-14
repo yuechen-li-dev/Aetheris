@@ -91,7 +91,7 @@ export interface TelosShaderArtifact {
   sourceIdentity: string;
 }
 /** Rays/1 uses 72-byte vertices; rays/2 adds metallic at location 6 (76 bytes).
- * Both retain the canonical 32-byte tint/roughness uniform. Rigid occurrences only. */
+ * Both start with a 32-byte tint/roughness header. Parameter vectors follow at byte 32 or live in a separate texture. Rigid occurrences only. */
 export interface TelosField {
   artifact: TelosShaderArtifact;
   parameters?: readonly number[] | null;

@@ -39,12 +39,27 @@ that ID while changing `cir.structuralIdentity`, the matching artifact
 to `fromDisplayMesh` on each revision. Caching the whole previous packet by
 shader ID will display stale geometry.
 
-The material remains a 32-byte uniform at binding 0. For parameterized
-fields, binding 1 is a single row of rgba32float texels and binding 2 is
-a nearest, non-filtering sampler. The row stores four consecutive values
-per texel with trailing zero padding. Telos manages the upload per draw.
-A custom viewer that only supports the single binding should request the
-mesh for these packets. The same mesh fallback applies on validation failure.
+Read the binding descriptors on each shader artifact. Binding 0 starts
+with 32 bytes of appearance data. With the published compiler, parameterized
+fields also use a row of rgba32float texels at binding 1 and a non-filtering
+sampler at binding 2. With extended materials, parameters follow the
+appearance data at byte 32 of binding 0. Both layouts use groups of four
+floats with trailing zero padding. Telos uploads values per occurrence.
+Custom viewers should request the mesh for unrecognized layouts.
+
+To try the single-buffer layout from the Aetheris root in PowerShell 7,
+use a sibling Copeland checkout at `ec68bb8771cde8987347e67e647613d2cde6de3c`.
+The producer script verifies the compiler sources before packing them.
+
+```powershell
+./scripts/prepare-managed-wgsl.ps1 -CopelandRoot (Resolve-Path ../Copeland).Path -ExtendedMaterials
+$env:AetherisExtendedMaterials = 'true'
+npm run build:production --prefix Aetheris.Web.Runtime/sdk
+```
+
+In this build, use `fieldDisplay: 'deferred-texture'` for a comparison
+with the original layout on the same compiler. Clear the environment
+variable before building with published packages again.
 
 ## Experimental assembly preview
 

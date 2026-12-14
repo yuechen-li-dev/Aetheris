@@ -683,10 +683,10 @@ public static partial class Program
                 annotations = [];
                 presentationDiagnostics = [new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
             }
-            var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay == "deferred",
+            var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay is "deferred" or "deferred-texture",
                 build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
                 build.Value.ExportedBodyCategory is "inline-step" or "inline-step-edge-finish" ? entityId : null, annotations,
-                parsed.Document?.Solids.SingleOrDefault()?.InlineStep);
+                parsed.Document?.Solids.SingleOrDefault()?.InlineStep, forceFieldTexture: fieldDisplay == "deferred-texture");
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
             var holeMeasurements = Aetheris.Kernel.Firmament.Analysis.FirmamentHoleMeasurement.MeasureAll(build.Value)
@@ -935,12 +935,12 @@ internal static class WebMeshBuilder
         WebSourceRef? source = null, int buildRevision = 0, IReadOnlyDictionary<string, WebSourceRef?>? featureSources = null,
         FirmamentCirRetention? cir = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.ConceptDisplayWire>? concepts = null,
         string? importedBodyName = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation>? annotations = null,
-        FirmamentV2InlineStepRecord? importedAsset = null)
+        FirmamentV2InlineStepRecord? importedAsset = null, bool forceFieldTexture = false)
     {
         // Browser WASM has no blocking monitor wait. Use the existing synchronous
         // tessellator authority; the Worker transport supplies UI responsiveness.
         var options = TessellationOptions(body);
-        var shader = CirShaderArtifactProvider.Resolve(cir);
+        var shader = CirShaderArtifactProvider.Resolve(cir, forceFieldTexture);
         DisplayTessellationResult display;
         proxy = null;
         if (deferFieldMesh && shader.Artifact is not null && cir?.DefinitionId == definitionId

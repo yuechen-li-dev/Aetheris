@@ -175,7 +175,7 @@ export interface AetherisOptions {
   /** Allow qualified parts to arrive with field, outlines and topology only.
    * Call ensureDisplayMesh() before triangle selection or raster fallback.
    * 'mesh' skips part shader generation. Omit to keep eager part proxies. */
-  readonly fieldDisplay?: 'deferred' | 'mesh';
+  readonly fieldDisplay?: 'deferred' | 'deferred-texture' | 'mesh';
   /** Experimental straight-extrusion preview. Omit for the original kernel mesh. */
   readonly tessellation?: 'cpu' | 'webgpu' | 'resident';
   readonly worker?: boolean; readonly wasmUrl?: string | URL; readonly diagnostics?: (diagnostics: readonly Diagnostic[]) => void }

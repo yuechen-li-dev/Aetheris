@@ -66,7 +66,7 @@ public static class CirVisualTsLowerer
                 SdfTapeOpCode.Neg => $"-v{instruction.InputA}",
                 _ => EmitPrimitive(source, tape, instruction, Argument),
             };
-            source.AppendLine($"    const v{instruction.DestSlot}: f32 = {value};");
+            source.AppendLine($"    let v{instruction.DestSlot}: f32 = {value};");
         }
         source.AppendLine($"    return v{tape.OutputSlot};");
         source.AppendLine("}");
@@ -136,7 +136,7 @@ public static class CirVisualTsLowerer
         string prefix = $"p{instruction.DestSlot}";
         for (int axis = 0; axis < 3; axis++)
         {
-            source.AppendLine($"    const {prefix}{axis}: f32 = x * {argument(matrix[axis])} + y * {argument(matrix[4 + axis])} + z * {argument(matrix[8 + axis])} + {argument(matrix[12 + axis])};");
+            source.AppendLine($"    let {prefix}{axis}: f32 = x * {argument(matrix[axis])} + y * {argument(matrix[4 + axis])} + z * {argument(matrix[8 + axis])} + {argument(matrix[12 + axis])};");
         }
         string x = prefix + "0";
         string y = prefix + "1";
@@ -150,36 +150,36 @@ public static class CirVisualTsLowerer
                 return $"Sqrt({x} * {x} + {y} * {y} + {z} * {z}) - {argument(tape.SpherePayloads[index].Radius)}";
             case SdfTapeOpCode.EvalTorus:
                 var torus = tape.TorusPayloads[index];
-                source.AppendLine($"    const {prefix}r: f32 = {radial} - {argument(torus.MajorRadius)};");
+                source.AppendLine($"    let {prefix}r: f32 = {radial} - {argument(torus.MajorRadius)};");
                 return $"Sqrt({prefix}r * {prefix}r + {z} * {z}) - {argument(torus.MinorRadius)}";
             case SdfTapeOpCode.EvalCylinder:
                 var cylinder = tape.CylinderPayloads[index];
-                source.AppendLine($"    const {prefix}r: f32 = {radial} - {argument(cylinder.Radius)};");
-                source.AppendLine($"    const {prefix}h: f32 = Abs({z}) - {argument(cylinder.Height * 0.5)};");
-                source.AppendLine($"    const {prefix}a: f32 = Max({prefix}r, 0.0);");
-                source.AppendLine($"    const {prefix}b: f32 = Max({prefix}h, 0.0);");
+                source.AppendLine($"    let {prefix}r: f32 = {radial} - {argument(cylinder.Radius)};");
+                source.AppendLine($"    let {prefix}h: f32 = Abs({z}) - {argument(cylinder.Height * 0.5)};");
+                source.AppendLine($"    let {prefix}a: f32 = Max({prefix}r, 0.0);");
+                source.AppendLine($"    let {prefix}b: f32 = Max({prefix}h, 0.0);");
                 return $"Sqrt({prefix}a * {prefix}a + {prefix}b * {prefix}b) + Min(Max({prefix}r, {prefix}h), 0.0)";
             case SdfTapeOpCode.EvalBox:
                 var box = tape.BoxPayloads[index];
-                source.AppendLine($"    const {prefix}a: f32 = Abs({x}) - {argument(box.Width * 0.5)};");
-                source.AppendLine($"    const {prefix}b: f32 = Abs({y}) - {argument(box.Height * 0.5)};");
-                source.AppendLine($"    const {prefix}c: f32 = Abs({z}) - {argument(box.Depth * 0.5)};");
-                source.AppendLine($"    const {prefix}u: f32 = Max({prefix}a, 0.0);");
-                source.AppendLine($"    const {prefix}v: f32 = Max({prefix}b, 0.0);");
-                source.AppendLine($"    const {prefix}w: f32 = Max({prefix}c, 0.0);");
+                source.AppendLine($"    let {prefix}a: f32 = Abs({x}) - {argument(box.Width * 0.5)};");
+                source.AppendLine($"    let {prefix}b: f32 = Abs({y}) - {argument(box.Height * 0.5)};");
+                source.AppendLine($"    let {prefix}c: f32 = Abs({z}) - {argument(box.Depth * 0.5)};");
+                source.AppendLine($"    let {prefix}u: f32 = Max({prefix}a, 0.0);");
+                source.AppendLine($"    let {prefix}v: f32 = Max({prefix}b, 0.0);");
+                source.AppendLine($"    let {prefix}w: f32 = Max({prefix}c, 0.0);");
                 return $"Sqrt({prefix}u * {prefix}u + {prefix}v * {prefix}v + {prefix}w * {prefix}w) + Min(Max({prefix}a, Max({prefix}b, {prefix}c)), 0.0)";
             case SdfTapeOpCode.EvalCone:
                 // Same capped-frustum formula as SdfConeNode/SdfTape, expressed as straight-line typed locals.
                 var cone = tape.ConePayloads[index];
-                source.AppendLine($"    const {prefix}r: f32 = {radial};");
+                source.AppendLine($"    let {prefix}r: f32 = {radial};");
                 source.AppendLine($"    var {prefix}cap: f32 = {argument(cone.TopRadius)};");
                 source.AppendLine($"    if ({z} < 0.0) {{ {prefix}cap = {argument(cone.BottomRadius)}; }}");
                 double delta = cone.TopRadius - cone.BottomRadius;
-                source.AppendLine($"    const {prefix}a: f32 = {prefix}r - Min({prefix}r, {prefix}cap);");
-                source.AppendLine($"    const {prefix}b: f32 = Abs({z}) - {argument(cone.Height * 0.5)};");
-                source.AppendLine($"    const {prefix}h: f32 = Clamp((({argument(cone.TopRadius)} - {prefix}r) * {argument(delta)} + ({argument(cone.Height * 0.5)} - {z}) * {argument(cone.Height)}) / {argument(delta * delta + cone.Height * cone.Height)}, 0.0, 1.0);");
-                source.AppendLine($"    const {prefix}c: f32 = {prefix}r - {argument(cone.TopRadius)} + {argument(delta)} * {prefix}h;");
-                source.AppendLine($"    const {prefix}d: f32 = {z} - {argument(cone.Height * 0.5)} + {argument(cone.Height)} * {prefix}h;");
+                source.AppendLine($"    let {prefix}a: f32 = {prefix}r - Min({prefix}r, {prefix}cap);");
+                source.AppendLine($"    let {prefix}b: f32 = Abs({z}) - {argument(cone.Height * 0.5)};");
+                source.AppendLine($"    let {prefix}h: f32 = Clamp((({argument(cone.TopRadius)} - {prefix}r) * {argument(delta)} + ({argument(cone.Height * 0.5)} - {z}) * {argument(cone.Height)}) / {argument(delta * delta + cone.Height * cone.Height)}, 0.0, 1.0);");
+                source.AppendLine($"    let {prefix}c: f32 = {prefix}r - {argument(cone.TopRadius)} + {argument(delta)} * {prefix}h;");
+                source.AppendLine($"    let {prefix}d: f32 = {z} - {argument(cone.Height * 0.5)} + {argument(cone.Height)} * {prefix}h;");
                 source.AppendLine($"    var {prefix}sign: f32 = 1.0;");
                 source.AppendLine($"    if ({prefix}c < 0.0 && {prefix}b < 0.0) {{ {prefix}sign = -1.0; }}");
                 return $"{prefix}sign * Sqrt(Min({prefix}a * {prefix}a + {prefix}b * {prefix}b, {prefix}c * {prefix}c + {prefix}d * {prefix}d))";
@@ -207,7 +207,7 @@ public static class CirVisualTsLowerer
             var dy = b.Y - a.Y;
             string Bind(string name, string expression)
             {
-                Write($"const {key}{name}: f32 = {expression};");
+                Write($"let {key}{name}: f32 = {expression};");
                 return key + name;
             }
             var px = Bind("x", $"{x} - {F(a.X)}");
@@ -239,10 +239,10 @@ public static class CirVisualTsLowerer
             if (dy > 0)
                 Write($"if ({y} >= {F(a.Y)} && {y} < {F(b.Y)} && ({crosses})) {{ {sign} = -{sign}; }}");
         }
-        Write($"const {prefix}d: f32 = {sign} * Sqrt({min});");
-        Write($"const {prefix}h: f32 = Max({F(profile.Bounds.Min.Z)} - {z}, {z} - {F(profile.Bounds.Max.Z)});");
-        Write($"const {prefix}a: f32 = Max({prefix}d, 0.0);");
-        Write($"const {prefix}b: f32 = Max({prefix}h, 0.0);");
+        Write($"let {prefix}d: f32 = {sign} * Sqrt({min});");
+        Write($"let {prefix}h: f32 = Max({F(profile.Bounds.Min.Z)} - {z}, {z} - {F(profile.Bounds.Max.Z)});");
+        Write($"let {prefix}a: f32 = Max({prefix}d, 0.0);");
+        Write($"let {prefix}b: f32 = Max({prefix}h, 0.0);");
         return $"Sqrt({prefix}a * {prefix}a + {prefix}b * {prefix}b) + Min(Max({prefix}d, {prefix}h), 0.0)";
     }
 

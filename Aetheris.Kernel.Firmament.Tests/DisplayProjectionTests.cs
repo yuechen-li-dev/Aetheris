@@ -137,10 +137,23 @@ public sealed class DisplayProjectionTests
         Assert.NotNull(shader.Artifact);
         Assert.Equal(cir.StructuralIdentity, shader.Artifact.SourceIdentity);
         Assert.Contains("@fragment", shader.Artifact.Wgsl);
-        Assert.Collection(shader.Artifact.Bindings,
+        var compatibility = CirShaderArtifactProvider.Resolve(cir, forceTexture: true).Artifact!;
+        Assert.Collection(compatibility.Bindings,
             b => Assert.Equal(new DisplayShaderBinding(0, 0, "uniform", 32), b),
             b => Assert.Equal(new DisplayShaderBinding(0, 1, "rgba32float", cir.Parameters!.Count * 4), b),
             b => Assert.Equal(new DisplayShaderBinding(0, 2, "non-filtering", 0), b));
+        if (CirShaderArtifactProvider.SupportsExtendedMaterials)
+        {
+            Assert.NotEqual(compatibility.ShaderId, shader.Artifact.ShaderId);
+            Assert.Equal(compatibility.SourceIdentity, shader.Artifact.SourceIdentity);
+            Assert.Equal(new DisplayShaderBinding(0, 0, "uniform", 32 + cir.Parameters!.Count * 4),
+                Assert.Single(shader.Artifact.Bindings));
+            Assert.DoesNotContain("textureSample", shader.Artifact.Wgsl);
+            Assert.Contains("textureSample", compatibility.Wgsl);
+        }
+        else
+            Assert.Equal(compatibility.ShaderId, shader.Artifact.ShaderId);
+        Assert.Equal(shader.Artifact.ShaderId, CirShaderArtifactProvider.Resolve(cir).Artifact!.ShaderId);
         Assert.True(CirShaderArtifactProvider.Resolve(cir).CacheHit);
         var roundtrip = JsonSerializer.Deserialize<DisplayShaderArtifact>(JsonSerializer.Serialize(shader.Artifact))!;
         Assert.Equal(shader.Artifact.ShaderId, roundtrip.ShaderId);

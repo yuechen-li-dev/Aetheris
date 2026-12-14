@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- The published 0.1.0 binder restricts materials to fixed built-in shapes. -->
+    <ManagedWgslVersion Condition="'$(AetherisExtendedMaterials)' == 'true'">$(ExtendedMaterialWgslVersion)</ManagedWgslVersion>
+    <DefineConstants Condition="'$(ManagedWgslVersion)' == '$(ExtendedMaterialWgslVersion)'">$(DefineConstants);COPELAND_EXTENDED_MATERIALS</DefineConstants>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>

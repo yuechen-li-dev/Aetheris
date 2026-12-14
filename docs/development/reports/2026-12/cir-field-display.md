@@ -113,3 +113,26 @@ shares the shoulder ring and contributes no separate edges.
 To replay, run the production Playwright graph-authoring test matching
 `a Box accepts` with `--repeat-each 8`. A successful run also checks the
 refused radius, STEP surface types, and final face count.
+
+## Native material experiment
+
+Copeland `ec68bb8771cde8987347e67e647613d2cde6de3c` accepts additional
+`float4` members in a Visual TypeScript material record. The runtime
+expressions in the generated field and its pixel shader use `let`, which
+both compiler versions accept. The published 0.1.0 compiler still builds
+the three-binding variant. See the [SDK build instructions](../../../../Aetheris.Web.Runtime/sdk/README.md#reusing-a-field-shader)
+to opt into the local compiler.
+
+The uniform variant keeps the tint and roughness at offsets 0 and 16.
+Telos checks binding size against the actual parameter count and writes
+geometry starting at byte 32 when the source identity changes. The frame
+update only touches the header. The largest admitted layout has 128
+vectors and occupies 2,080 bytes. Compiler probes at 4, 32 and 128 vectors
+confirmed this packing. The provider checks reflected offsets, sizes and
+field count before accepting a shader. The two layouts have separate cache
+keys even if field source and parameter count match.
+
+The same AOT worker can force texture-backed parameters with
+`deferred-texture` for a single-part comparison. Assembly policy, picking
+and export are unchanged. See the Helios field display report for the
+editing and drawing measurements.

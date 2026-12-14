@@ -33,15 +33,26 @@ public static class CirShaderArtifactProvider
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
-    // The pinned Visual TS backend has a fixed 32-byte material layout.
-    // Fetch one row of exact float4 values outside divergent ray-march control
-    // flow. Only the argument count and field operations specialize the shader.
-    private static string DisplayTemplate(int vectors)
+#if COPELAND_EXTENDED_MATERIALS
+    internal static bool SupportsExtendedMaterials => true;
+#else
+    internal static bool SupportsExtendedMaterials => false;
+#endif
+
+    private static string DisplayTemplate(int vectors, bool uniform)
     {
         if (vectors == 0) return Template;
         var names = Enumerable.Range(0, vectors).Select(i => $"q{i}").ToArray();
+        if (uniform)
+        {
+            var members = string.Join(" ", names.Select(name => name + ": float4;"));
+            var values = string.Join(", ", names.Select(name => "resources.frame." + name));
+            return Template.Replace("/*FieldMembers*/", members)
+                .Replace("/*FieldValues*/", values + ", ");
+        }
+        // The compatibility path loads values before divergent ray-march control flow.
         var loads = names.Select((name, i) => FormattableString.Invariant(
-            $"const {name}: float4 = Sample(resources.values, resources.nearest, float2({2 * i + 1}.0 / {2 * vectors}.0, 0.5));"));
+            $"let {name}: float4 = Sample(resources.values, resources.nearest, float2({2 * i + 1}.0 / {2 * vectors}.0, 0.5));"));
         return Template.Replace("/*FieldResources*/", "@binding(1) values: Texture2D<float4>; @binding(2) nearest: Sampler;")
             .Replace("/*FieldArguments*/", string.Join("\n    ", loads))
             .Replace("/*FieldValues*/", string.Join(", ", names) + ", ");
@@ -54,7 +65,9 @@ public static class CirShaderArtifactProvider
             ? new(null, "mesh-fallback", "profile-aggregate-uses-prepared-mesh", false, 0)
             : Resolve(cir);
 
-    public static CirShaderBinding Resolve(FirmamentCirRetention? cir)
+    public static CirShaderBinding Resolve(FirmamentCirRetention? cir) => Resolve(cir, false);
+
+    internal static CirShaderBinding Resolve(FirmamentCirRetention? cir, bool forceTexture)
     {
         if (cir?.Qualification != "cir-qualified")
             return new(null, "mesh-fallback", cir?.FallbackReason ?? "no-field-representation", false, 0);
@@ -65,7 +78,8 @@ public static class CirShaderArtifactProvider
         // Cached code belongs to a layout. SourceIdentity belongs to this
         // definition and must also match its values on cache hits.
         var vectors = (cir.Parameters?.Count ?? 0) / 4;
-        var key = Contract + ":" + vectors + ":" + Hash(cir.FieldSource);
+        var uniform = vectors > 0 && SupportsExtendedMaterials && !forceTexture;
+        var key = Contract + (uniform ? ":uniform:" : ":texture:") + vectors + ":" + Hash(cir.FieldSource);
         lock (Gate)
         {
             if (Cache.TryGetValue(key, out var cached)) return cached with
@@ -74,15 +88,23 @@ public static class CirShaderArtifactProvider
                 CacheHit = true, GenerationMilliseconds = 0
             };
             var timer = Stopwatch.StartNew();
-            var result = WgslGraphicsBackend.Compile(new GpuCompilationRequest([new GpuSourceFile("TelosField.v.ts", cir.FieldSource + DisplayTemplate(vectors))]));
+            var result = WgslGraphicsBackend.Compile(new GpuCompilationRequest([new GpuSourceFile("TelosField.v.ts", cir.FieldSource + DisplayTemplate(vectors, uniform))]));
             CirShaderBinding binding;
             if (!result.Success)
                 binding = new(null, "shader-artifact-generation-failed", string.Join("; ", result.Diagnostics.Select(d => d.Code + ": " + d.Message)), false, timer.Elapsed.TotalMilliseconds);
             else
             {
                 var program = result.Program!;
-                var bindings = new List<DisplayShaderBinding> { new(0, 0, "uniform", program.Semantics.Material!.Size) };
-                if (vectors > 0)
+                var material = program.Semantics.Material!;
+                // Telos updates appearance independently of the parameter tail.
+                // Refuse a layout change instead of silently reading the wrong geometry.
+                var slots = uniform ? vectors : 0;
+                if (material.Size != 32 + slots * 16 || material.Fields.Count != 2 + slots ||
+                    material.Fields[0].Offset != 0 || material.Fields[1].Offset != 16 ||
+                    material.Fields.Skip(2).Where((field, i) => field.Offset != 32 + i * 16 || field.Size != 16).Any())
+                    return new(null, "shader-artifact-generation-failed", "Unexpected field material layout.", false, timer.Elapsed.TotalMilliseconds);
+                var bindings = new List<DisplayShaderBinding> { new(0, 0, "uniform", material.Size) };
+                if (vectors > 0 && !uniform)
                 {
                     bindings.Add(new(0, 1, "rgba32float", vectors * 16));
                     bindings.Add(new(0, 2, "non-filtering", 0));

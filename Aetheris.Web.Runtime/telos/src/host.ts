@@ -42,16 +42,21 @@ type Draw<T> = {
 function supportedField({ artifact, parameters }: TelosField) {
   const [material, values, sampler] = artifact.bindings;
   if (material?.group !== 0 || material.binding !== 0 || material.kind !== "uniform" ||
-      material.byteSize !== 32 || !artifact.capabilities.some(
-        (c) => c === "telos-field-rays/1" || c === "telos-field-rays/2",
-      )) return false;
-  if (artifact.bindings.length === 1) return parameters == null;
-  return artifact.bindings.length === 3 &&
+      !artifact.capabilities.some(c => c === "telos-field-rays/1" || c === "telos-field-rays/2"))
+    return false;
+
+  if (parameters == null)
+    return artifact.bindings.length === 1 && material.byteSize === 32;
+  if (!Array.isArray(parameters) || parameters.length === 0 || parameters.length > 512 ||
+      parameters.length % 4 !== 0 || !parameters.every(v => Number.isFinite(Math.fround(v))))
+    return false;
+
+  const bytes = parameters.length * 4;
+  if (artifact.bindings.length === 1) return material.byteSize === 32 + bytes;
+  return artifact.bindings.length === 3 && material.byteSize === 32 &&
     values.group === 0 && values.binding === 1 && values.kind === "rgba32float" &&
-    sampler.group === 0 && sampler.binding === 2 && sampler.kind === "non-filtering" && sampler.byteSize === 0 &&
-    !!parameters && parameters.length > 0 && parameters.length <= 512 &&
-    parameters.length % 4 === 0 && parameters.length * 4 === values.byteSize &&
-    parameters.every(v => Number.isFinite(Math.fround(v)));
+    sampler.group === 0 && sampler.binding === 2 && sampler.kind === "non-filtering" &&
+    sampler.byteSize === 0 && values.byteSize === bytes;
 }
 
 const meshKey = (item: TelosMesh) =>
@@ -660,15 +665,22 @@ export class TelosHost {
       const old = oldFields.get(
         item.identity.occurrenceId + ":" + item.artifact.shaderId,
       );
+      const uniformBytes = item.artifact.bindings[0].byteSize;
+      const textureValues = item.artifact.bindings.length === 3 ? item.parameters?.length : 0;
       const draw =
         old?.pipeline === pipeline && old.item.parameters?.length === item.parameters?.length
-          ? old : this.draw(item, pipeline, 32, 6, item.parameters?.length);
-      if (draw.parameters && item.parameters &&
+          ? old : this.draw(item, pipeline, uniformBytes, 6, textureValues);
+      if (item.parameters &&
           (draw !== old || draw.item.artifact.sourceIdentity !== item.artifact.sourceIdentity)) {
-        this.owner.device.queue.writeTexture(
-          { texture: draw.parameters }, Float32Array.from(item.parameters),
-          {}, [item.parameters.length / 4, 1],
-        );
+        const values = Float32Array.from(item.parameters);
+        if (draw.parameters) {
+          this.owner.device.queue.writeTexture(
+            { texture: draw.parameters }, values, {}, [values.length / 4, 1],
+          );
+        } else {
+          // Per-frame tint and roughness writes cover only the first 32 bytes.
+          this.owner.device.queue.writeBuffer(draw.uniform, 32, values);
+        }
       }
       if (draw !== old)
         draw.vertices = resources.buffer(

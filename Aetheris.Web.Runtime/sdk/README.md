@@ -37,6 +37,13 @@ planned preview can incur extra tessellation time. If a plan was expanded,
 optional GPU timings and any fallback reason. Add its total to
 `meshMilliseconds` to include SDK work in mesh timings.
 
+For a breakdown, pass `performance: true` in the second argument to
+`compile` and inspect `model.timings.profile.phases`. In an assembly,
+`web.assembly-display-mesh` includes one `mesh.definition` per unique mesh
+in output order. The `mesh.planar.*` and `mesh.ir.*` phases include child
+work. Compare the same phase across builds or sum repeated calls to one
+phase within a build. Adding parent and child times double counts work.
+
 ## Selection correspondence
 
 `model.describeSelection(definitionId, triangleIndex, occurrenceId)` returns the picked face's runtime ID, semantic topology ID when known, source addressability, canonical selector when admitted, source range, and build revision. `model.selectionForSemanticId(id)` and `model.selectionForSourceSymbol(symbol)` find display ranges in the current model. Use these ranges only with the current model revision.

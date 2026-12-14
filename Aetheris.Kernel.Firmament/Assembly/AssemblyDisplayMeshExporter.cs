@@ -94,6 +94,7 @@ public static class AssemblyDisplayMeshExporter
         var definitions = new List<AssemblyDisplayMeshDefinition>();
         foreach (var (identity, body) in geometry.DefinitionBodies.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
+            using var phase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("mesh.definition");
             var artifact = geometry.Artifact.Definitions.Single(d => d.DefinitionIdentity == identity);
             var externalStep = artifact.Provenance.Any(p => p.Stage == "imported-step-definition");
             definitions.Add(definition(() => (planPrisms && !externalStep

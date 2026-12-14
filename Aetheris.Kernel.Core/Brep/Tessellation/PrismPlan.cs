@@ -1,5 +1,7 @@
+using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Tessellation;
@@ -16,6 +18,7 @@ public static partial class BrepDisplayTessellator
     internal static PrismPlan? PlanPrism(BrepBody body, DisplayTessellationOptions options)
     {
         if (!body.Geometry.Surfaces.Any(s => s.Value.LinearExtrusion.HasValue)) return null;
+        using var prismPhase = BuildPerfTrace.Phase("mesh.prism");
         var caps = new List<(FaceId Face, double Z)>();
         var sides = new List<FaceId>();
         foreach (var face in body.Topology.Faces.OrderBy(f => f.Id.Value))
@@ -47,6 +50,7 @@ public static partial class BrepDisplayTessellator
             var upper = Edges(top).ToHashSet();
             if (lower.Count != sides.Count || upper.Count != sides.Count) return null;
             var samples = new Dictionary<EdgeId, DisplayEdgePolyline>();
+            using (BuildPerfTrace.Phase("mesh.prism.edges"))
             foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
             {
                 budget.ThrowIfExpired("PrismEdges");
@@ -54,7 +58,9 @@ public static partial class BrepDisplayTessellator
                 if (!result.IsSuccess || result.Diagnostics.Count != 0 || result.Value.Points.Count < 2) return null;
                 samples.Add(edge.Id, result.Value);
             }
-            var cap = TessellateFace(body, bottom, options, budget);
+            KernelResult<DisplayFaceMeshPatch> cap;
+            using (BuildPerfTrace.Phase("mesh.prism.cap"))
+                cap = TessellateFace(body, bottom, options, budget);
             if (!cap.IsSuccess || cap.Diagnostics.Count != 0 || cap.Value.Normals.Any(n => n.Z != -1)) return null;
             // Cancel interior half-edges. The reversed cap perimeter gives the
             // required direction of the bottom row of every outward side strip.
@@ -62,27 +68,31 @@ public static partial class BrepDisplayTessellator
             // zero. Snap to the actual cap sample only when the key is unique.
             static (double, double) Key(Point3D p) => (double.Round(p.X, 9), double.Round(p.Y, 9));
             var canonical = new Dictionary<(double, double), Point3D>();
-            foreach (var p in cap.Value.Positions)
-                if (!canonical.TryAdd(Key(p), p) && canonical[Key(p)] != p) return null;
             var boundary = new HashSet<((double, double), (double, double))>();
-            var tris = cap.Value.TriangleIndices;
-            var points = cap.Value.Positions;
-            for (int i = 0; i < tris.Count; i += 3)
+            using (BuildPerfTrace.Phase("mesh.prism.boundary"))
             {
-                // Reject sections that collapse or change winding at WebGPU precision.
-                var a = points[tris[i]];
-                var b = points[tris[i + 1]];
-                var c = points[tris[i + 2]];
-                var cross = ((float)b.X - (float)a.X) * ((float)c.Y - (float)a.Y)
-                    - ((float)b.Y - (float)a.Y) * ((float)c.X - (float)a.X);
-                if (!float.IsFinite(cross) || cross >= 0) return null;
-                for (int j = 0; j < 3; j++)
+                foreach (var p in cap.Value.Positions)
+                    if (!canonical.TryAdd(Key(p), p) && canonical[Key(p)] != p) return null;
+                var tris = cap.Value.TriangleIndices;
+                var points = cap.Value.Positions;
+                for (int i = 0; i < tris.Count; i += 3)
                 {
-                    var from = Key(points[tris[i + j]]);
-                    var to = Key(points[tris[i + (j + 1) % 3]]);
-                    if (from == to || !boundary.Remove((from, to)) && !boundary.Add((to, from))) return null;
+                    // Reject sections that collapse or change winding at WebGPU precision.
+                    var a = points[tris[i]];
+                    var b = points[tris[i + 1]];
+                    var c = points[tris[i + 2]];
+                    var cross = ((float)b.X - (float)a.X) * ((float)c.Y - (float)a.Y)
+                        - ((float)b.Y - (float)a.Y) * ((float)c.X - (float)a.X);
+                    if (!float.IsFinite(cross) || cross >= 0) return null;
+                    for (int j = 0; j < 3; j++)
+                    {
+                        var from = Key(points[tris[i + j]]);
+                        var to = Key(points[tris[i + (j + 1) % 3]]);
+                        if (from == to || !boundary.Remove((from, to)) && !boundary.Add((to, from))) return null;
+                    }
                 }
             }
+            using var bandPhase = BuildPerfTrace.Phase("mesh.prism.bands");
             var bands = new List<(FaceId, int)>();
             var columns = new List<double>();
             foreach (var face in sides)

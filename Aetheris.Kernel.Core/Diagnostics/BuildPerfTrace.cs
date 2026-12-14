@@ -30,6 +30,7 @@ public static class BuildPerfTrace
 
     public sealed record Sample(string Name, double InclusiveMilliseconds, double ExclusiveMilliseconds, long AllocatedBytes);
     public sealed record BuildPerfSnapshot(Sample[] Phases, Dictionary<string, long> Counts, int Gc0, int Gc1, int Gc2);
+    private static readonly Scope Disabled = new(null);
     private static Frame? _current;
     private static bool _enabled;
     private static readonly List<Sample> Samples = [];
@@ -46,7 +47,7 @@ public static class BuildPerfTrace
 
     public static IDisposable Phase(string name)
     {
-        if (!_enabled) return new Scope(null);
+        if (!_enabled) return Disabled;
         var frame = new Frame(name, Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread(), _current);
         _current = frame;
         return new Scope(frame);

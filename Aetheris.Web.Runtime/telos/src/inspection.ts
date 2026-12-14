@@ -17,7 +17,7 @@ export function surfaceInspectionFaces(scene: TelosScene): SurfaceInspectionFace
   const faces = new Map<string, SurfaceInspectionFace>();
   for (const item of [...scene.meshes, ...scene.fields]) {
     if ("overlay" in item && item.overlay) continue;
-    const geometry = "definition" in item ? item.definition : item.proxy;
+    const geometry = "definition" in item ? item.definition : item.proxy ?? item.fallback?.definition;
     const ids = item.identity.faceId !== undefined ? [item.identity.faceId] : geometry?.ranges?.map(r => r.faceId) ?? [];
     for (const faceId of ids) {
       const occurrenceId = item.identity.occurrenceId;

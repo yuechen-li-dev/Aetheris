@@ -16,6 +16,13 @@ public sealed record FirmamentCirRetention(string DefinitionId, string Qualifica
     // exporter grants this only when the same single primitive produced STEP.
     [JsonIgnore] public bool RuntimeRootIsExportedPrimitive { get; init; }
 
+    // Admit the complete final boundary only. Bound specialized shader size even
+    // for dense perforations (six planes and up to sixteen single-wall holes).
+    internal static FirmamentCirRetention? FromDrilledStock(Core.Brep.BrepBody body, string step) =>
+        body.Topology.Faces.Take(23).Count() <= 22 && Execution.FirmamentManifoldChecker.IsManifold(body)
+            && BrepSdfVolumeLowering.AuthoredPlateDisplay(body) is { } root
+            ? FromRoot(root, step) : null;
+
     internal static FirmamentCirRetention FromRoot(SdfNode? root, string step, bool exportedPrimitive = false)
     {
         var definition = "definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step)))[..16].ToLowerInvariant();

@@ -32,6 +32,7 @@ export interface ResidentPrism {
   readonly expanded: boolean;
 }
 export interface TelosGeometry {
+  readonly deferredMesh?: boolean;
   readonly residentPrism?: ResidentPrism;
   id: string;
   /** Immutable geometry content identity supplied by the compiler/projector. */

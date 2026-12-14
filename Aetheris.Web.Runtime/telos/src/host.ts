@@ -314,6 +314,12 @@ export class TelosHost {
     return { item, pipeline, uniform, binding, count };
   }
   private requestedScene: TelosScene = emptyScene();
+  /** A deferred client refits once the field binds, or supplies its real mesh
+   * when validation fails. A pending shader must never upload empty buffers. */
+  onFieldValidated?: () => void;
+  needsFieldFallback(field: TelosField) {
+    return this.fieldStates.get(this.fieldKey(field))?.startsWith("shader-artifact-gpu-failed") ?? false;
+  }
   private fieldStates = new Map<string, string>();
   private fieldKey(field: TelosField) {
     return (
@@ -381,7 +387,10 @@ export class TelosHost {
           String(error),
       );
     }
-    if (!this.owner.stopped) this.setScene(this.requestedScene);
+    if (!this.owner.stopped) {
+      this.setScene(this.requestedScene);
+      this.onFieldValidated?.();
+    }
   }
   /** Developer inspection: CPU picking proxies are not visual mesh surfaces. */
   inspectDisplay() {
@@ -436,7 +445,7 @@ export class TelosHost {
         Math.abs(axes[0].dot(axes[2])) > 1e-6 ||
         Math.abs(axes[1].dot(axes[2])) > 1e-6
       ) {
-        fallback.push({
+        if (!field.fallback.definition.deferredMesh) fallback.push({
           ...field.fallback,
           material: field.material,
           selected: field.selected,
@@ -452,7 +461,7 @@ export class TelosHost {
       if (this.fieldStates.get(key) === "shader-artifact-bound")
         fields.push(field);
       else {
-        fallback.push({
+        if (!field.fallback.definition.deferredMesh) fallback.push({
           ...field.fallback,
           material: field.material,
           selected: field.selected,
@@ -690,7 +699,8 @@ export class TelosHost {
         if (plan) bounds.expandByPoint(point.set(p[i], p[i + 1], plan.topZ).applyMatrix4(transform));
       }
     }
-    for (const field of this.scene.fields)
+    // The requested bounds are available even during asynchronous GPU validation.
+    for (const field of this.requestedScene.fields)
       if (!occurrenceIds || occurrenceIds.has(field.identity.occurrenceId))
         bounds.union(
           new Box3(

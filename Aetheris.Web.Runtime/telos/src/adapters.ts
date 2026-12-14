@@ -80,7 +80,7 @@ export function fromDisplayMesh(
         identity,
         transform: occurrence.transform,
         material: mesh.material,
-        proxy: definition,
+        proxy: definition.deferredMesh ? undefined : definition,
         fallback: mesh,
         bounds: {
           minimum: [...cir.minimumMm] as [number, number, number],

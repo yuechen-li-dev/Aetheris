@@ -9,6 +9,31 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class DisplayProjectionTests
 {
     private static string PathFor(string relative) => FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/"+relative);
+    [Fact]
+    public void DrilledStockRequiresCompleteFinalBoundaryAndDoesNotGrantVolumeAuthority()
+    {
+        var part = FirmamentBuildAndExport.CompileSource(File.ReadAllText(PathFor("Features/Holes/through-hole.firmament"))).Value;
+        var field = Assert.IsType<FirmamentCirRetention>(part.Cir);
+        Assert.False(field.RuntimeRootIsExportedPrimitive);
+        Assert.False(Continuum.Backends.Sdf.BrepSdfVolumeLowering.TryLower(part.RuntimeBody!, out _, out _));
+        Assert.Equal("cir-qualified", field.Qualification);
+        Assert.NotNull(CirShaderArtifactProvider.Resolve(field).Artifact);
+        var mid = (field.MinimumMm![2] + field.MaximumMm![2]) / 2;
+        Assert.True(field.RuntimeRoot!.Evaluate(new(0, 0, mid)) > 0);
+        Assert.True(field.RuntimeRoot.Evaluate(new(10, 0, mid)) < 0);
+        Assert.True(field.RuntimeRoot.Evaluate(new(0, 0, field.MaximumMm[2])) > 0);
+        var pattern = FirmamentBuildAndExport.CompileSource(File.ReadAllText(PathFor("Patterns/four-hole-pattern.firmament"))).Value;
+        var multiple = Assert.IsType<FirmamentCirRetention>(pattern.Cir);
+        Assert.NotEqual(field.StructuralIdentity, multiple.StructuralIdentity);
+        Assert.NotNull(CirShaderArtifactProvider.Resolve(multiple).Artifact);
+        foreach (var x in new[] { -30, 30 })
+        foreach (var y in new[] { -15, 15 })
+            Assert.True(multiple.RuntimeRoot!.Evaluate(new(x, y, 4)) > 0);
+        Assert.True(multiple.RuntimeRoot!.Evaluate(new(0, 0, 4)) < 0);
+        var blind = FirmamentBuildAndExport.CompileSource(File.ReadAllText(PathFor("Features/Holes/blind-hole.firmament"))).Value;
+        Assert.Null(blind.Cir);
+    }
+
     [Theory]
     [InlineData("Basics/box.firmament")]
     [InlineData("Basics/cylinder.firmament")]

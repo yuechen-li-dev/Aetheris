@@ -4390,6 +4390,21 @@ public static partial class BrepDisplayTessellator
     /// imported vertex; faces pin their boundary ends to the vertex, and every edge meeting at a corner must end on
     /// that one point for the faces either side to meet there.
     /// </summary>
+    /// <summary>Produce the same engineering edge samples for field display without
+    /// triangulating any face. Missing edges require the normal display path.</summary>
+    public static IReadOnlyList<DisplayEdgePolyline>? TryTessellateOutlines(BrepBody body, DisplayTessellationOptions options)
+    {
+        if (options.Validate().Count != 0) return null;
+        var lines = new List<DisplayEdgePolyline>();
+        foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
+        {
+            var line = TessellateEdge(body, edge.Id, options);
+            if (!line.IsSuccess) return null;
+            lines.Add(line.Value);
+        }
+        return lines;
+    }
+
     private static KernelResult<DisplayEdgePolyline> TessellateEdge(BrepBody body, EdgeId edgeId, DisplayTessellationOptions options)
     {
         var result = TessellateEdgeOnCurve(body, edgeId, options);

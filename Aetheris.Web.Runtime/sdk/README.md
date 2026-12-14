@@ -10,6 +10,24 @@ const { model, diagnostics } = await cad.compile(source, { sourceName: 'bracket.
 
 Vite projects add `aetherisCad()` from `@aetheris/cad/vite` to `vite.config.js`. `npm run build` builds the fast non-AOT development package. `npm run build:production` also publishes the Worker runtime with .NET browser WebAssembly AOT (`RunAOTCompilation=true`, `WasmStripILAfterAOT=false`) using the installed Microsoft `wasm-tools` workload. The production package contains both `runtime/` for page-thread language assistance and `runtime-aot/` for geometry in the Worker. A production Vite build requires that AOT package and copies both runtimes; Vite dev and a development-mode build use only the non-AOT runtime, unless `aetherisCad({ aotWorker: true })` or `AETHERIS_DEV_AOT=1` points the dev server's Workers at the AOT runtime (it requires the AOT package); geometry then builds as fast as in production. The caller's `wasmUrl` option remains an explicit override.
 
+## Deferred field display
+
+For a viewer that can request triangles on demand, use
+`Aetheris.create({ worker: true, fieldDisplay: 'deferred' })`. A qualified
+single part can arrive with a shader, bounds, face identities and edge
+polylines. While `model.displayMeshDeferred` is true, its body vertex and
+index arrays are empty and its face ranges have zero triangles. Call
+`await model.ensureDisplayMesh()` before triangle picking, per-face
+inspection or raster fallback, then read the updated `model.mesh`.
+Concurrent requests share the result. A changed revision invalidates
+outstanding requests. Export obtains the complete surface independently.
+
+This path covers the existing field primitives and completely recognized
+authored rectangular stock with separated round Z-through holes. Complex
+cuts, partial matches and imported parts use normal tessellation. Assembly
+and scene packets keep their existing proxies. Omit the option for eager
+proxies, or use `fieldDisplay: 'mesh'` to skip part shaders.
+
 ## Experimental assembly preview
 
 `Aetheris.create({ worker: true, tessellation: 'webgpu' })` requests a
@@ -205,8 +223,8 @@ identity, typed field source and bounds. Runtime BRep and CIR ASTs do not cross
 JSON. Display projection lazily resolves qualified definitions through the managed
 Copeland VD-MIR/direct-WGSL backend. Optional `shader` contains the deterministic
 artifact, compiler/source identities and binding state. The shared Telos adapter
-automatically creates a field with an invisible engineering picking proxy and
-visual mesh fallback until GPU validation succeeds. Generation, missing transport
+creates a field. In the default eager mode it includes a picking proxy
+and a visual mesh fallback during GPU validation. Generation, missing transport
 and GPU failures remain separately inspectable; imported STEP and unsupported
 geometry keep the mesh path.
 

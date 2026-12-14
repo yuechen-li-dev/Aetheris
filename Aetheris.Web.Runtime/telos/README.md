@@ -20,8 +20,12 @@ This package owns the device, attachments, camera, ray query, raw mesh/field/lin
 
 `fromDisplayMesh` projects compiler-qualified definitions with matching generated
 shader artifacts into normal fields. It retains authoritative bounds, occurrence
-transforms, resolved material and an invisible BRep picking proxy. A visual mesh
-stays active while Telos validates the module and pipeline, and on rejection.
+transforms and resolved material. Eager packets supply an invisible BRep picking
+proxy and a visible mesh during shader validation or rejection. Deferred part
+packets keep bounds and outlines during validation. Listen to
+`host.onFieldValidated` and check `host.needsFieldFallback(field)`. Request
+the session proxy and set the scene again on rejection, before picking or
+before switching to per-face inspection.
 Telos compiles WGSL for the GPU; it never compiles CIR or generates shader source.
 The shared typed field source lives in `Aetheris.Kernel.Firmament/Display/telos-field.v.ts`.
 

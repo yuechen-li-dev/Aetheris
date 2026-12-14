@@ -1,6 +1,7 @@
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Modules;
+using Aetheris.Kernel.Firmament.Assembly;
 
 namespace Aetheris.Kernel.Firmament.Cnc;
 
@@ -45,17 +46,21 @@ public sealed record CncCompilation(CncJob? Job, IReadOnlyList<FirmamentV2Valida
 /// Compiles a setup review only. No machine commands are generated.</summary>
 public static class FirmamentCncCompiler
 {
-    public static CncCompilation Compile(string path)
+    public static CncCompilation Compile(string path) => Compile(Path.GetFullPath(path), null);
+
+    public static CncCompilation CompileProject(FirmamentProjectSnapshot project) => Compile(project.RootDocument, project);
+
+    private static CncCompilation Compile(string path, FirmamentProjectSnapshot? project)
     {
-        path = Path.GetFullPath(path);
         try
         {
-            var source = File.ReadAllText(path);
+            var source = project == null ? File.ReadAllText(path) : project.Documents.GetValueOrDefault(path);
+            if (source == null) return Failure("cnc-input", $"Missing root document '{path}'.", path);
             var frontend = FirmamentFrontendSchemas.Select(source);
             if (!frontend.IsSuccess) return new(null, frontend.LocatedDiagnostics);
             if (frontend.Schema != FirmamentFrontendSchema.CNC)
                 return Failure("cnc-schema", "Begin the job with schema CNC.", path);
-            var graph = FirmamentModuleGraph.Load(frontend.Source, path);
+            var graph = FirmamentModuleGraph.Load(frontend.Source, path, project);
             if (graph.Diagnostics.Count > 0)
                 return new(null, graph.Diagnostics.Select(d => new FirmamentV2ValidationDiagnostic(d.Code, "error", d.Message)
                 {
@@ -72,7 +77,7 @@ public static class FirmamentCncCompiler
             {
                 var origin = projection.Original(error.Original ? error.Span : binding.OriginalSpan(error.Span) ?? error.Span);
                 var file = origin?.Source ?? path;
-                var text = file == path ? source : File.ReadAllText(file);
+                var text = file == path ? source : project == null ? File.ReadAllText(file) : project.Documents.GetValueOrDefault(file, "");
                 var span = origin == null ? new FirmamentV2SourceSpan(0, 0) : new(origin.Start, origin.Length);
                 return new(null, [FirmamentFrontendSchemas.Located(text, error.Code, error.Message, span) with
                     { SourceFile = file, Stage = "CNC binding", Target = null }]);
@@ -259,7 +264,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
             || part.Module == null || part.Export == null || part.Export.Modifiers.Count != 0)
             throw job.Error("target", "Use a typed Part include naming a concrete Firmament Compose export.");
         var product = graph.ProjectSource(part.Module, part.Export, partContext: true);
-        try { return ComposeRemoval.Inspect(product.Text, Path.GetDirectoryName(part.Path)!, blank); }
+        try { return ComposeRemoval.Inspect(product.Text, Path.GetDirectoryName(part.Path)!, blank, graph.Project?.Documents); }
         catch (InvalidDataException error)
         {
             throw new Rejection("cnc-removal", $"{part.Definition}: {error.Message}", job.Field("target").Span);

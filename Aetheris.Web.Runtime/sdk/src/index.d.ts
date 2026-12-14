@@ -182,6 +182,10 @@ export interface AetherisOptions {
 export class AetherisError extends Error { readonly code: string; readonly details?: string }
 export interface StepAssemblyWorkspace { readonly root: string; readonly documents: Record<string, string>; readonly solidCount: number; readonly warnings: readonly string[] }
 export class Aetheris {
+  buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc' }): Promise<{
+    jobJson: string; reviewHtml: string; program: string | null; receipt: string | null;
+    inputs: Record<string,string>; issues: string[];
+  }>;
   static create(options?: AetherisOptions): Promise<Aetheris>;
   readonly runtimeInfo: RuntimeInfo;
   readonly workerTiming: WorkerTiming | null;

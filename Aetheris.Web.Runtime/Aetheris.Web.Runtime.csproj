@@ -28,4 +28,5 @@
     <!-- Artifact/display metadata also carries collaboration review contracts. -->
     <TrimmerRootAssembly Include="Aetheris.Collaboration" />
   </ItemGroup>
+  <Import Project="Cnc.projitems" />
 </Project>

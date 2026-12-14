@@ -1,0 +1,7 @@
+<Project>
+  <!-- Share the CLI post and offline HTML renderer without pulling the CLI or lab hosts into WASM. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/LinuxCncPost.cs" Link="Cnc/LinuxCncPost.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.Firmament.FrictionLab/CamLab/*View.cs" Link="Cnc/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

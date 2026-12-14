@@ -120,7 +120,19 @@ public static class FirmamentDependencies
     public static FirmamentDependencyInspection InspectSource(string source, string path, bool update = false)
     {
         var full = Path.GetFullPath(path);
-        var graph = FirmamentModuleGraph.Load(source, full, validateLock: false);
+        return Inspect(FirmamentModuleGraph.Load(source, full, validateLock: false), full, update);
+    }
+
+    public static FirmamentDependencyInspection InspectProject(FirmamentProjectSnapshot project)
+    {
+        var root = project.RootDocument;
+        if (!project.TryResolve(root, out var source))
+            return new(null, [], [new("firmament-project-root-missing", $"Missing root document '{root}'.")]);
+        return Inspect(FirmamentModuleGraph.Load(source, root, project), root, false);
+    }
+
+    private static FirmamentDependencyInspection Inspect(FirmamentModuleGraph graph, string full, bool update)
+    {
         if (graph.Diagnostics.Count > 0) return new(null, graph.SurgicalAssets.ToArray(), graph.Diagnostics);
         var entries = graph.Dependencies.Where(d => !d.IsRoot).Select(d => new FirmamentLockedDependency(graph.Relative(d.Path),
             FirmamentProjectSnapshot.IsStepAsset(d.Path) ? "step" : "firmament",

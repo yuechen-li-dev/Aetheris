@@ -20,4 +20,8 @@
     <Compile Include="VerifyIncremental.cs" />
     <Compile Include="VerifyMotion.cs" />
   </ItemGroup>
+  <Import Project="../Aetheris.Web.Runtime/Cnc.projitems" />
+  <ItemGroup>
+    <Compile Include="../Aetheris.Web.Runtime/Program.Cnc.cs" Link="Program.Cnc.cs" />
+  </ItemGroup>
 </Project>

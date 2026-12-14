@@ -10,6 +10,34 @@ const { model, diagnostics } = await cad.compile(source, { sourceName: 'bracket.
 
 Vite projects add `aetherisCad()` from `@aetheris/cad/vite` to `vite.config.js`. `npm run build` builds the fast non-AOT development package. `npm run build:production` also publishes the Worker runtime with .NET browser WebAssembly AOT (`RunAOTCompilation=true`, `WasmStripILAfterAOT=false`) using the installed Microsoft `wasm-tools` workload. The production package contains both `runtime/` for page-thread language assistance and `runtime-aot/` for geometry in the Worker. A production Vite build requires that AOT package and copies both runtimes; Vite dev and a development-mode build use only the non-AOT runtime, unless `aetherisCad({ aotWorker: true })` or `AETHERIS_DEV_AOT=1` points the dev server's Workers at the AOT runtime (it requires the AOT package); geometry then builds as fast as in production. The caller's `wasmUrl` option remains an explicit override.
 
+## Verify a CNC project
+
+Pass a map of project-relative paths to source text. Include the CNC root,
+its target part and the shop library. The worker can generate a missing
+dependency lock. It checks any lock you supply.
+
+```js
+const worker = await Aetheris.create({ worker: true });
+try {
+  const result = await worker.buildCnc('bearing-mount-production.firmament', documents, { post: 'linuxcnc' });
+  const job = JSON.parse(result.jobJson);
+  if (job.canPost && result.receipt) {
+    // Preserve the exact strings as UTF-8 when saving the package.
+    console.log(job.controller.sha256, Object.keys(result.inputs));
+  } else {
+    console.log(result.issues, job.coverage);
+  }
+} finally {
+  worker.terminate();
+}
+```
+
+Omit the post option for a planning and stock review. Compilation errors
+reject the call. A compiled job can still have unresolved operations.
+Display `reviewHtml` in a sandboxed frame with only `allow-scripts`. The
+receipt covers software replay. Machine setup and physical inspection
+remain separate checks.
+
 ## Deferred field display
 
 For a viewer that can request triangles on demand, use

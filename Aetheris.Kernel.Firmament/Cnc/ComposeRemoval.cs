@@ -51,13 +51,14 @@ public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, doub
 /// <summary>Measure obligations in the normalized stack. No cutter, setup or scheduling assumptions.</summary>
 public static class ComposeRemoval
 {
-    public static RemovalReport Inspect(string source, string directory, Blank blank)
+    public static RemovalReport Inspect(string source, string directory, Blank blank,
+        IReadOnlyDictionary<string, string>? resources = null)
     {
         if (!(blank.Width > 0 && blank.Depth > 0 && blank.Top > blank.Bottom && double.IsFinite(blank.Volume)))
             throw new InvalidDataException("Specify finite positive blank dimensions and top above bottom.");
-        var build = FirmamentBuildAndExport.CompileSource(source, directory);
+        var build = FirmamentBuildAndExport.CompileSource(source, directory, resources);
         if (!build.IsSuccess) throw new InvalidDataException(string.Join(" | ", build.Diagnostics.Select(d => d.Message)));
-        var parsed = FirmamentV2Parser.Parse(source, directory);
+        var parsed = FirmamentV2Parser.Parse(source, directory, null, null, resources);
         if (parsed.BoundComposition is not { } bound)
             throw new InvalidDataException("Expected a directly bound Mechanical Compose model.");
         var stack = Normalize(bound, out var diagnostics);

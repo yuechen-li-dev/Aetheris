@@ -1,9 +1,33 @@
 using Aetheris.Kernel.Firmament.Cnc;
+using Aetheris.Kernel.Firmament.Assembly;
+using Aetheris.Kernel.Firmament.Modules;
 
 namespace Aetheris.CLI.Tests;
 
 public sealed class CncLanguageTests
 {
+    [Fact]
+    public void SnapshotJobUsesOnlyItsOwnDocumentsAndHonorsTheLock()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName,"Aetheris.slnx"))) dir = dir.Parent;
+        var folder = Path.Combine(dir!.FullName,"fixtures","Canonical","CNC");
+        const string root = "plate-cycle.firmament";
+        var docs = new[] { root, "shop.firmament", "counterbored-plate.firmament" }
+            .ToDictionary(name => name, name => File.ReadAllText(Path.Combine(folder,name)));
+        var inspection = FirmamentDependencies.InspectProject(new(root, docs));
+        Assert.True(inspection.IsSuccess);
+        docs[FirmamentDependencyLock.FileName] = inspection.Manifest!.ToToml();
+        var project = new FirmamentProjectSnapshot(root, docs);
+        docs["shop.firmament"] += "\n// modified";
+        var job = Built(FirmamentCncCompiler.CompileProject(project));
+        Assert.True((job with { Verification = StockVerification.Verify(job) }).PlanReady);
+        Assert.Contains(FirmamentCncCompiler.CompileProject(new(root, docs)).Diagnostics,
+            d => d.Code == "firmament-lock-dependency-mismatch");
+        docs.Remove("shop.firmament");
+        Assert.False(FirmamentCncCompiler.CompileProject(new(root, docs)).IsSuccess);
+    }
+
     private static CncCompilation Compile(Func<string,string> library, Func<string,string>? job = null)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

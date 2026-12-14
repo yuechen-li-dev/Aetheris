@@ -63,13 +63,18 @@ public sealed record SurfaceIntersectionRequest(
 /// Bounded, explicitly qualified surface-intersection facade. It retains exact curves for the
 /// analytic and isoparametric cases it claims and rejects all other combinations by classification.
 /// </summary>
-public static class BoundedSurfaceIntersector
+public static partial class BoundedSurfaceIntersector
 {
     public static SurfaceIntersectionResult Intersect(SurfaceIntersectionRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (!request.DomainA.IsValid || !request.DomainB.IsValid || request.IntersectionTolerance <= 0d || request.PcurveTolerance <= 0d)
+        if (!request.DomainA.IsValid || !request.DomainB.IsValid ||
+            !double.IsFinite(request.IntersectionTolerance) || !double.IsFinite(request.PcurveTolerance) ||
+            request.IntersectionTolerance <= 0d || request.PcurveTolerance <= 0d)
             return Failure(request, SurfaceIntersectionClassification.NumericalFailure, "surf-intersection-domain-invalid");
+
+        if (request.SurfaceA.Cylinder is { } a && request.SurfaceB.Cylinder is { } b)
+            return CylinderPair(request, a, b);
 
         if (request.SurfaceA.Plane is { } parallelA && request.SurfaceB.Plane is { } parallelB
             && parallelA.Normal.ToVector().Cross(parallelB.Normal.ToVector()).Length <= request.IntersectionTolerance)
@@ -90,13 +95,21 @@ public static class BoundedSurfaceIntersector
             _ => null
         };
         if (branches is null) return Failure(request, SurfaceIntersectionClassification.Unsupported, "surf-intersection-class-unsupported");
+        return Complete(request, branches);
+    }
+
+    private static SurfaceIntersectionResult Complete(SurfaceIntersectionRequest request, IReadOnlyList<SurfaceIntersectionBranch> branches)
+    {
         if (branches.Count == 0) return Failure(request, SurfaceIntersectionClassification.NoIntersection, "surf-intersection-none");
 
         branches = branches.OrderBy(branch => branch.StableId, StringComparer.Ordinal).ToArray();
-        var selected = SelectBranch(branches, request.SeedOnA);
+        var selected = SelectBranch(branches, request);
         return new(request.SupportA, request.SupportB,
             branches.Count == 1 ? SurfaceIntersectionClassification.SingleCurve : SurfaceIntersectionClassification.MultipleCurves,
-            branches, selected, selected is null ? ["surf-intersection-ambiguous"] : ["surf-intersection-qualified", "surf-branch-selected-by-judgment"]);
+            branches, selected, selected is null ? ["surf-intersection-ambiguous"] :
+                branches.Count > 1 && branches[0].Curve3D.CertifiedIntersection is not null
+                    ? ["surf-intersection-qualified", "surf-branch-selected-by-axial-sign"]
+                    : ["surf-intersection-qualified", "surf-branch-selected-by-judgment"]);
     }
 
     private static IReadOnlyList<SurfaceIntersectionBranch>? PlanePlane(SurfaceIntersectionRequest request)
@@ -179,9 +192,20 @@ public static class BoundedSurfaceIntersector
         return branches.GroupBy(branch => branch.StableId, StringComparer.Ordinal).Select(group => group.First()).ToArray();
     }
 
-    private static string? SelectBranch(IReadOnlyList<SurfaceIntersectionBranch> branches, SurfaceParameterPoint? seed)
+    private static string? SelectBranch(IReadOnlyList<SurfaceIntersectionBranch> branches, SurfaceIntersectionRequest request)
     {
         if (branches.Count == 1) return branches[0].StableId;
+        var seed = request.SeedOnA;
+        // Opposite cross-drill branches are separated by the tool's axial sign.
+        // Lift the seed first so a different UV seam cannot reverse the decision.
+        if (seed is { } uv && branches[0].Curve3D.CertifiedIntersection is { } edge)
+        {
+            var point = request.SurfaceA.Cylinder!.Value.Evaluate(uv.U, uv.V);
+            var axial = (point - edge.Authority.Center).Dot(edge.Authority.Tool.Axis.ToVector());
+            if (!double.IsFinite(axial) || double.Abs(axial) <= request.IntersectionTolerance) return null;
+            var side = axial > 0 ? CylinderIntersectionBranch.PositiveCutterAxis : CylinderIntersectionBranch.NegativeCutterAxis;
+            return branches.Single(b => b.Curve3D.CertifiedIntersection!.Authority.Branch == side).StableId;
+        }
         var context = new BranchSelectionContext(branches, seed);
         var candidates = branches.Select((branch, index) => new JudgmentCandidate<BranchSelectionContext>(branch.StableId,
             _ => seed.HasValue,

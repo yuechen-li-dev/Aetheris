@@ -206,11 +206,18 @@ internal static class MaterializationReadinessAnalyzer
         // Report discovery separately. Candidate cells cannot change emission readiness.
         var cells = 0;
         var deferred = 0;
+        var traced = 0;
         if (subtract is not null)
         {
+            RestrictedFieldDiscovery? leftWall = null, rightWall = null;
             foreach (var candidate in candidates.Candidates)
             {
                 var search = RetainedLoopTrimOracleIntegrator.Discover(subtract, candidate);
+                if (candidate.SourceSurface.Family == SurfacePatchFamily.Cylindrical)
+                {
+                    if (candidate.CandidateRole == "base-surface-candidate") leftWall = search;
+                    else rightWall = search;
+                }
                 var label = $"{candidate.CandidateRole}/{candidate.SourceSurface.Provenance}";
                 if (!search.Complete)
                 {
@@ -220,6 +227,17 @@ internal static class MaterializationReadinessAnalyzer
                 }
                 cells += search.Candidates.Count;
                 diagnostics.Add($"oracle-trim: interval-discovery {label} depth={search.Depth} queries={search.Queries} candidates={search.Candidates.Count}");
+            }
+
+            if (leftWall is not null && rightWall is not null &&
+                RestrictedCylinderTrace.IsCylinder(subtract.Left) && RestrictedCylinderTrace.IsCylinder(subtract.Right))
+            {
+                var trace = RestrictedCylinderTrace.Trace(leftWall, rightWall);
+                traced = trace.Branches.Count;
+                diagnostics.AddRange(trace.Diagnostics.Select(d => $"oracle-trim: {d}"));
+                foreach (var branch in trace.Branches)
+                    diagnostics.Add(FormattableString.Invariant(
+                        $"oracle-trim: {branch.StableId} samples={branch.Evidence.Samples} max-lift-mm={branch.Evidence.MaximumResidual:R}"));
             }
         }
         diagnostics.Add(reps.Length == 0 ? "oracle-trim: no-tiered-trim-representations-attached" : $"oracle-trim: attached={reps.Length}");
@@ -236,6 +254,7 @@ internal static class MaterializationReadinessAnalyzer
             diagnostics.Distinct().ToArray(),
             new Dictionary<string, int>
             {
+                ["traced-cylinder-branches"] = traced,
                 ["interval-candidate-cells"] = cells,
                 ["interval-deferred-patches"] = deferred,
                 ["trim-oracle-representations"] = reps.Length,

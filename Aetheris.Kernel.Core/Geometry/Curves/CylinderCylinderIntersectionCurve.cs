@@ -147,24 +147,35 @@ public sealed class CylinderCylinderIntersectionCurve
 
     private static double CrossingFourthDerivativeBound(double hostRadius, double toolRadius, double start, double end)
     {
+        var xFourth = CrossingAxialFourthBound(hostRadius, toolRadius, start, end);
+        return double.Sqrt(xFourth * xFourth + 2d * toolRadius * toolRadius);
+    }
+
+    internal static double MaxAbsCos(double start, double end)
+        => double.Ceiling(start / double.Pi) * double.Pi <= end ? 1d
+            : double.Max(double.Abs(double.Cos(start)), double.Abs(double.Cos(end)));
+
+    internal static double MaxAbsSin(double start, double end)
+        => double.Ceiling((start - double.Pi / 2) / double.Pi) * double.Pi + double.Pi / 2 <= end ? 1d
+            : double.Max(double.Abs(double.Sin(start)), double.Abs(double.Sin(end)));
+
+    internal static double CrossingAxialFourthBound(double hostRadius, double toolRadius, double start, double end)
+    {
         var r2 = toolRadius * toolRadius;
-        var maxCosSq = double.Max(double.Pow(double.Cos(start), 2d), double.Pow(double.Cos(end), 2d));
-        if (double.Ceiling(start / double.Pi) * double.Pi <= end)
-            maxCosSq = 1d;
+        var maxCosSq = double.Pow(MaxAbsCos(start, end), 2);
         var minG = hostRadius * hostRadius - r2 * maxCosSq;
         if (minG <= 0d) return double.PositiveInfinity;
         var sqrtG = double.Sqrt(minG);
         var g3 = minG * sqrtG;
         var g5 = minG * g3;
         var g7 = minG * g5;
-        // For x=sqrt(g), g=R²-r²cos²(t): the first four derivatives of g are bounded by r², 2r², 4r² and 8r².
-        // The chain rule bounds the fourth derivative of x by the expression below. Both remaining
-        // coordinates are r*cos(t), r*sin(t), with fourth derivatives <=r.
-        var xFourth = (15d * double.Pow(r2, 4d) / (16d * g7))
-            + (4.5d * double.Pow(r2, 3d) / g5)
-            + (7d * r2 * r2 / g3)
+        // For x=sqrt(g), g=R²-r²cos²(t), g' and g''' both contain
+        // sin(2t). Keeping that factor is critical near the smallest gap.
+        var s2 = double.Pow(MaxAbsSin(2 * start, 2 * end), 2);
+        return (15d * double.Pow(r2, 4d) * s2 * s2 / (16d * g7))
+            + (4.5d * double.Pow(r2, 3d) * s2 / g5)
+            + ((3d + 4d * s2) * r2 * r2 / g3)
             + (4d * r2 / sqrtG);
-        return double.Sqrt(xFourth * xFourth + 2d * toolRadius * toolRadius);
     }
 
     public static KernelResult<CylinderCylinderIntersectionCurve> Create(

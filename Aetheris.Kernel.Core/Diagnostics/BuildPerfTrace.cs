@@ -30,8 +30,20 @@ public static class BuildPerfTrace
 
     public sealed record Sample(string Name, double InclusiveMilliseconds, double ExclusiveMilliseconds, long AllocatedBytes);
     public sealed record BuildPerfSnapshot(Sample[] Phases, Dictionary<string, long> Counts, int Gc0, int Gc1, int Gc2);
+    private static readonly Scope Disabled = new(null);
     private static Frame? _current;
     private static bool _enabled;
+    private static readonly AsyncLocal<bool> Suppressed = new();
+
+    // A parallel batch owns one wall-clock phase. Child jobs (including the
+    // one on the caller) must not push onto the synchronous phase stack.
+    internal static T WithoutChildSamples<T>(Func<T> run)
+    {
+        if (!_enabled || Suppressed.Value) return run();
+        Suppressed.Value = true;
+        try { return run(); }
+        finally { Suppressed.Value = false; }
+    }
     private static readonly List<Sample> Samples = [];
     private static readonly Dictionary<string, long> Counts = new(StringComparer.Ordinal);
     private static int _gc0, _gc1, _gc2;
@@ -46,7 +58,7 @@ public static class BuildPerfTrace
 
     public static IDisposable Phase(string name)
     {
-        if (!_enabled) return new Scope(null);
+        if (!_enabled || Suppressed.Value) return Disabled;
         var frame = new Frame(name, Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread(), _current);
         _current = frame;
         return new Scope(frame);
@@ -54,7 +66,7 @@ public static class BuildPerfTrace
 
     public static void Count(string name, long value)
     {
-        if (_enabled) Counts[name] = value;
+        if (_enabled && !Suppressed.Value) Counts[name] = value;
     }
 
     /// <summary>Phases closed so far and the collections since <see cref="Start"/>.</summary>

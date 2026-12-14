@@ -262,21 +262,25 @@ internal static class PlanarDomainPlanner
         // topology pass into quadratic (and visibly non-interactive) work.
         for (var pass = 0; pass < MaximumPolygonVertices; pass++)
         {
-            var owners = new Dictionary<(int A, int B), List<int>>();
+            var owners = new Dictionary<(int, int), (int A, int EdgeA, int B, int EdgeB)>();
             for (var index = 0; index < cells.Count; index++)
             {
-                foreach (var edge in Edges(cells[index]))
+                var cell = cells[index];
+                for (var edge = 0; edge < cell.Count; edge++)
                 {
-                    var key = edge.Start < edge.End ? (edge.Start, edge.End) : (edge.End, edge.Start);
-                    if (!owners.TryGetValue(key, out var list)) owners[key] = list = [];
-                    list.Add(index);
+                    var start = cell[edge];
+                    var end = cell[(edge + 1) % cell.Count];
+                    var key = start < end ? (start, end) : (end, start);
+                    // -1 denotes a boundary. Never merge an edge with three or more owners.
+                    if (!owners.TryGetValue(key, out var pair)) owners.Add(key, (index, edge, -1, -1));
+                    else owners[key] = (pair.A, pair.EdgeA, pair.B == -1 ? index : -2, edge);
                 }
             }
             var candidates = new List<MergeCandidate>();
-            foreach (var pair in owners.Values.Where(pair => pair.Count == 2))
+            foreach (var (a, edgeA, b, edgeB) in owners.Values)
             {
-                var a = pair[0]; var b = pair[1];
-                if (TryMerge(cells[a], cells[b], uv, out var merged)) candidates.Add(new MergeCandidate(a, b, merged, Score(merged, uv)));
+                if (b >= 0 && a != b && TryMerge(cells[a], edgeA, cells[b], edgeB, uv, out var merged))
+                    candidates.Add(new MergeCandidate(a, b, merged, Score(merged, uv)));
             }
             var selected = new List<MergeCandidate>();
             var claimed = new HashSet<int>();
@@ -293,36 +297,36 @@ internal static class PlanarDomainPlanner
         return cells;
     }
 
-    private static bool TryMerge(IReadOnlyList<int> a, IReadOnlyList<int> b, IReadOnlyDictionary<int, (double U, double V)> uv, out IReadOnlyList<int> merged)
+    private static bool TryMerge(IReadOnlyList<int> a, int edgeA, IReadOnlyList<int> b, int edgeB,
+        IReadOnlyDictionary<int, (double U, double V)> uv, out IReadOnlyList<int> merged)
     {
         merged = Array.Empty<int>();
-        var directed = new List<(int Start, int End)>();
-        AddEdges(a, directed); AddEdges(b, directed);
-        var boundary = directed.Where(edge => !directed.Any(other => other.Start == edge.End && other.End == edge.Start)).ToArray();
-        if (boundary.Length != a.Count + b.Count - 2 || boundary.Length > MaximumPolygonVertices) return false;
-        var next = boundary.GroupBy(edge => edge.Start).ToDictionary(group => group.Key, group => group.ToArray());
-        if (next.Any(pair => pair.Value.Length != 1)) return false;
-        var ids = new List<int> { boundary[0].Start };
-        while (ids.Count <= boundary.Length)
-        {
-            var edge = next[ids[^1]][0];
-            ids.Add(edge.End);
-            if (edge.End == ids[0]) break;
-        }
-        if (ids.Count != boundary.Length + 1 || ids[^1] != ids[0]) return false;
-        ids.RemoveAt(ids.Count - 1);
-        if (ids.Distinct().Count() != ids.Count || !IsSimple(ids.Select(id => uv[id]).ToArray()) || !IsConvex(ids.Select(id => uv[id]).ToArray())) return false;
-        merged = EnsureCounterClockwise(ids, uv);
-        return true;
-    }
+        var count = a.Count + b.Count - 2;
+        if (count > MaximumPolygonVertices || a[edgeA] != b[(edgeB + 1) % b.Count]
+            || a[(edgeA + 1) % a.Count] != b[edgeB]) return false;
 
-    private static void AddEdges(IReadOnlyList<int> ids, ICollection<(int Start, int End)> edges)
-    {
-        for (var index = 0; index < ids.Count; index++) edges.Add((ids[index], ids[(index + 1) % ids.Count]));
-    }
-    private static IEnumerable<(int Start, int End)> Edges(IReadOnlyList<int> ids)
-    {
-        for (var index = 0; index < ids.Count; index++) yield return (ids[index], ids[(index + 1) % ids.Count]);
+        // Splice the two counter-clockwise cells across the known shared edge.
+        // Start at the first surviving edge of A to preserve deterministic scores.
+        Span<int> ids = stackalloc int[MaximumPolygonVertices];
+        var n = 0;
+        for (var i = 0; i < a.Count; i++)
+        {
+            var index = (i + (edgeA == 0 ? 1 : 0)) % a.Count;
+            ids[n++] = a[index];
+            if (index != edgeA) continue;
+            for (var k = 2; k < b.Count; k++) ids[n++] = b[(edgeB + k) % b.Count];
+        }
+
+        var points = new (double U, double V)[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (ids[..i].Contains(ids[i])) return false; // additional shared vertex or edge
+            points[i] = uv[ids[i]];
+        }
+        if (!IsSimple(points) || !IsConvex(points)) return false;
+        if (SignedArea(points) < 0d) ids[..count].Reverse();
+        merged = ids[..count].ToArray();
+        return true;
     }
 
     private static SurfaceMeshCell CreateCell(IReadOnlyList<int> ids) => ids.Count switch

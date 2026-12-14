@@ -10,6 +10,41 @@ namespace Aetheris.Kernel.Core.Tests.Brep.Tessellation;
 public sealed class PlanarDomainPlannerTests
 {
     [Fact]
+    public void IndexedBridgeSearchPreservesStationOrderAndTolerance()
+    {
+        // The sample just beyond the vertical bridge's bounding box is within
+        // its collinearity tolerance. The more distant sample must not split it.
+        SurfaceMeshTrimLoop loop = new(new LoopId(1), [0, 1, 2, 3, 4, 5],
+            [(0, 0), (0, 10), (-5, 5), (0, 7), (5e-11, 2), (2e-10, 4)], false, 25);
+        var cells = SurfaceMeshIrTessellator.PreserveBoundaryVerticesInParameterSpace(
+            [new TriangleCell([0, 1, 2])], [loop], includeVerticesOnBridges: true);
+        Assert.Equal(new[] { "0,4,2", "4,3,2", "3,1,2" }, cells.Select(cell => string.Join(',', cell.VertexIds)));
+    }
+
+    [Fact]
+    public void MergeDeclinesAnEdgeSharedByThreeCells()
+    {
+        Dictionary<int, (double, double)> uv = new()
+        {
+            [0] = (0, 0), [1] = (1, 1), [2] = (0, 1), [3] = (1, 0), [4] = (1, -1)
+        };
+        var cells = PlanarDomainPlanner.MergeConformingCells(
+            [new TriangleCell([0, 1, 2]), new TriangleCell([1, 0, 3]), new TriangleCell([1, 0, 4])], uv, true);
+        Assert.Equal(3, cells.Count);
+    }
+
+    [Theory]
+    [InlineData(true, "1,2,0,3")]
+    [InlineData(false, "3,0,2,1")]
+    public void MergePreservesFirstSurvivingEdgeAndSense(bool sameSense, string expected)
+    {
+        Dictionary<int, (double, double)> uv = new() { [0] = (0, 0), [1] = (1, 1), [2] = (0, 1), [3] = (1, 0) };
+        var cells = PlanarDomainPlanner.MergeConformingCells(
+            [new TriangleCell([0, 1, 2]), new TriangleCell([1, 0, 3])], uv, sameSense);
+        Assert.Equal(expected, string.Join(',', Assert.Single(cells).VertexIds));
+    }
+
+    [Fact]
     public void MultipleCircularFeatures_AreDeterministicallyPartitionedIntoConvexCells()
     {
         var vertices = new Dictionary<int, SurfaceMeshVertex>();

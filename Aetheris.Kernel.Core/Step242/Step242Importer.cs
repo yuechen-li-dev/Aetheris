@@ -115,6 +115,12 @@ public static class Step242Importer
         return new PlanarMultiBoundJudgmentDiagnosticsScope(previous);
     }
 
+    // Diagnostic sinks flow into worker execution contexts and may be ordinary
+    // caller-owned collections. Keep their import order and writes serial.
+    internal static bool CanShareImports => !RationalSurfacesArePreserved && CircularSamplingDiagnosticsSink.Value is null
+        && CoedgeGapDiagnosticsSink.Value is null && CylinderProjectionDiagnosticsSink.Value is null
+        && TorusProjectionDiagnosticsSink.Value is null && PlanarMultiBoundJudgmentDiagnosticsSink.Value is null;
+
     public static KernelResult<BrepBody> ImportBody(string stepText, ImportPolicy? policy = null)
     {
         using var buildPerfPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("step.import-body");
@@ -122,9 +128,7 @@ public static class Step242Importer
         // validation, volume assertions, the assembly definition). Import is a pure function of the
         // text and policy (a value record) unless a diagnostics capture or rational preservation is in
         // effect, so a recent successful import is replayed as an independent clone of the same body.
-        var memoizable = !RationalSurfacesArePreserved && CircularSamplingDiagnosticsSink.Value is null
-            && CoedgeGapDiagnosticsSink.Value is null && CylinderProjectionDiagnosticsSink.Value is null
-            && TorusProjectionDiagnosticsSink.Value is null && PlanarMultiBoundJudgmentDiagnosticsSink.Value is null;
+        var memoizable = CanShareImports;
         if (memoizable)
         {
             lock (RecentImports)

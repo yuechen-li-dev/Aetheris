@@ -69,6 +69,26 @@ public sealed class AssemblyGlbExportTests
     }
 
     [Fact]
+    public void PlanetaryPreviewPlansPreserveEveryFaceAndDoNotReplaceTheExportMesh()
+    {
+        using var session = new FirmamentCompilationSession();
+        var compilation = session.CompileFile(FirmamentCorpusHarness.ResolveFixtureFullPath(
+            "fixtures/Canonical/AssemblyInterfaces/planetary-engagement.firmament"));
+        var preview = session.ExportDisplayMesh(compilation, planPrisms: true);
+        var export = session.ExportDisplayMesh(compilation);
+        Assert.Equal(3, preview.Definitions.Count);
+        foreach (var plan in preview.Definitions)
+        {
+            var original = export.Definitions.Single(d => d.Id == plan.Id);
+            Assert.Null(original.Prism);
+            Assert.NotNull(plan.Prism);
+            Assert.Equal(original.Ranges!.Select(r => r.FaceId).Order(), plan.Ranges!.Select(r => r.FaceId).Order());
+            Assert.Equal(plan.Prism.Columns.Length / 4, plan.Ranges!.Skip(2).Sum(r => r.TriangleCount / 2 + 1));
+            Assert.Equal(original.Indices.Length, plan.Ranges!.Sum(r => r.TriangleCount * 3));
+        }
+    }
+
+    [Fact]
     public void PlanetaryGlbHasClosedOutwardWheelsAndRoundAnnulus()
     {
         var compilation = Compile("planetary-engagement.firmament");

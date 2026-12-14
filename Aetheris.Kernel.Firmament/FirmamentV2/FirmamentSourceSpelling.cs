@@ -39,9 +39,17 @@ public static class FirmamentSourceSpelling
     {
         ArgumentNullException.ThrowIfNull(compile);
         if (compilation.Value is not null) return compile();
+        return WithinIsolatedCompilation(compile);
+    }
+
+    // A sibling template can inherit an enclosing compilation via AsyncLocal.
+    // Its binder and any memoized derivations belong only to that specialization.
+    internal static T WithinIsolatedCompilation<T>(Func<T> compile)
+    {
+        var previous = compilation.Value;
         compilation.Value = new();
         try { return compile(); }
-        finally { compilation.Value = null; }
+        finally { compilation.Value = previous; }
     }
 
     /// <summary>

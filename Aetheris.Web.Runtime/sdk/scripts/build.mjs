@@ -30,7 +30,8 @@ if (production) {
 }
 await copyFile(join(sdk, 'src', 'index.js'), join(dist, 'index.js'));
 await copyFile(join(sdk, 'src', 'worker.js'), join(dist, 'worker.js'));
-await copyFile(join(sdk, 'src', 'runtime.js'), join(dist, 'runtime.js'));
+for (const file of ['runtime.js', 'prism.js', 'prism.wgsl'])
+  await copyFile(join(sdk, 'src', file), join(dist, file));
 await copyFile(join(sdk, 'src', 'index.d.ts'), join(dist, 'index.d.ts'));
 await copyFile(join(sdk, 'src', 'vite.js'), join(dist, 'vite.js'));
 await copyFile(join(sdk, 'src', 'vite.d.ts'), join(dist, 'vite.d.ts'));

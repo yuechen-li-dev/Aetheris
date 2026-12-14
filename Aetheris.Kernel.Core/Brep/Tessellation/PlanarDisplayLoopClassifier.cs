@@ -234,17 +234,27 @@ internal sealed class PlanarDisplayLoopClassifier
 
     private static bool HasSelfIntersection(IReadOnlyList<PlanarDisplayPoint2D> points)
     {
-        for (var i = 0; i < points.Count; i++)
-        for (var j = i + 1; j < points.Count; j++)
+        // Sweep the segments by their left endpoint. Only overlapping boxes
+        // can cross. Keep the same orientation predicate and adjacency rules.
+        var edges = new (int Index, double MinX, double MaxX, double MinY, double MaxY)[points.Count];
+        for (var i = 0; i < edges.Length; i++)
         {
-            if (i == j || (i + 1) % points.Count == j || i == (j + 1) % points.Count)
+            var a = points[i];
+            var b = points[(i + 1) % edges.Length];
+            edges[i] = (i, double.Min(a.X, b.X), double.Max(a.X, b.X), double.Min(a.Y, b.Y), double.Max(a.Y, b.Y));
+        }
+        Array.Sort(edges, static (a, b) => a.MinX.CompareTo(b.MinX));
+        for (var i = 0; i < edges.Length; i++)
+        {
+            var a = edges[i];
+            for (var j = i + 1; j < edges.Length && edges[j].MinX <= a.MaxX; j++)
             {
-                continue;
-            }
-
-            if (Intersects(points[i], points[(i + 1) % points.Count], points[j], points[(j + 1) % points.Count]))
-            {
-                return true;
+                var b = edges[j];
+                if (a.MaxY < b.MinY || b.MaxY < a.MinY) continue;
+                var gap = int.Abs(a.Index - b.Index);
+                if (gap == 1 || gap == edges.Length - 1) continue;
+                if (Intersects(points[a.Index], points[(a.Index + 1) % edges.Length],
+                    points[b.Index], points[(b.Index + 1) % edges.Length])) return true;
             }
         }
 

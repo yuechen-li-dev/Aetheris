@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Diagnostics;
+using Aetheris.Kernel.Core.Execution;
 using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Text;
@@ -169,31 +170,15 @@ internal static partial class AssemblyDefinitionMaterializer
                 return new(definitionIdentity, "section-chain:" + sectionHash[..16], sectionImport.Value, ports,
                     new(sectionStableId, definitionIdentity, "section-chain:" + sectionHash[..16], sectionHash, Metrics(sectionImport.Value), sectionProvenance), sectionStep.Value);
             }
-            var gearDocument = GearAuthoring.ParseDefinitions(definitionSource);
+            var catalog = DeclarationTextFacts.Of(definitionSource);
+            var gearDocument = catalog.Gears;
             var gear = gearDocument.Gears.SingleOrDefault(candidate => string.Equals(candidate.Name, definitionIdentity, StringComparison.Ordinal));
-            if (gear is not null)
-            {
-                var materialization = GearAuthoring.Materialize(gear, out var gearDiagnostics);
-                if (materialization is null)
-                {
-                    foreach (var diagnostic in gearDiagnostics)
-                        diagnostics.Add(new("assembly-definition-materialization-failed", $"Gear definition '{definitionIdentity}' failed Gear-authoritative materialization: {diagnostic}"));
-                    return null;
-                }
-                var step = Step242Exporter.ExportBody(materialization.Body);
-                var gearHash = step.IsSuccess
-                    ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value)))
-                    : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)));
-                var gearStableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)))[..16];
-                var gearProvenance = new[] { new SemanticProvenance("gear-definition", definitionIdentity, "GearAuthoring.Materialize", SemanticSourceSpan.Generated(sourceIdentity)) };
-                return new(definitionIdentity, "gear:" + definitionIdentity, materialization.Body, [],
-                    new(gearStableId, definitionIdentity, "gear:" + definitionIdentity, gearHash, Metrics(materialization.Body), gearProvenance));
-            }
+            if (gear is not null) return MaterializeGear(gear, sourceIdentity, diagnostics);
             // An ordinary template specialization must not see sibling Gear roots:
             // the standalone build route would otherwise select the Gear profile and
             // successfully return that gear for every shaft, support and wheel.
             // Use producer-owned declaration spans; retain offsets for diagnostics.
-            definitionSource = WithoutGears(definitionSource, gearDocument);
+            definitionSource = catalog.Ordinary;
         }
         var externalStep = System.Text.RegularExpressions.Regex.Match(definitionIdentity, "^ExternalStep<\\\"(?<path>[^\\\"]+)\\\">$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         if (externalStep.Success)
@@ -227,6 +212,12 @@ internal static partial class AssemblyDefinitionMaterializer
                 new(externalStableId, definitionIdentity, "external-step:" + externalHash[..16], externalHash, Metrics(externalImport.Value), externalProvenance), stepText);
         }
         if (string.IsNullOrWhiteSpace(definitionSource) || !definitionIdentity.Contains('<', StringComparison.Ordinal)) return null;
+        return MaterializeTemplate(definitionIdentity, definitionSource, sourceIdentity, diagnostics, importBody);
+    }
+
+    internal static MaterializedAssemblyDefinition? MaterializeTemplate(string definitionIdentity, string definitionSource,
+        string sourceIdentity, List<AssemblyDiagnostic> diagnostics, Func<string, KernelResult<BrepBody>> importBody)
+    {
         // BUILD-PERF-M2: compile from the declarations this definition depends on. If that closure
         // does not compile on its own (the scope analysis is conservative, but not a full binder),
         // the definition compiles against the whole catalog exactly as before.
@@ -255,13 +246,7 @@ internal static partial class AssemblyDefinitionMaterializer
 
     /// <summary>The declarations an ordinary (non-Gear) definition compiles against: Gear roots are
     /// blanked (offsets kept), so a template specialization never selects a sibling Gear profile.</summary>
-    internal static string OrdinaryDeclarations(string declarations)
-    {
-        if (!GearAuthoring.HasGearDefinitions(declarations)) return declarations;
-        return WithoutGears(declarations, GearAuthoring.ParseDefinitions(declarations));
-    }
-
-    private static string WithoutGears(string declarations, GearAuthoringDocument gearDocument)
+    internal static string WithoutGears(string declarations, GearAuthoringDocument gearDocument)
     {
         if (gearDocument.Gears.Count == 0) return declarations;
         var ordinaryDeclarations = declarations.ToCharArray();
@@ -417,6 +402,27 @@ internal static partial class AssemblyDefinitionMaterializer
         };
     }
 
+    internal static MaterializedAssemblyDefinition? MaterializeGear(GearAir gear, string sourceIdentity,
+        List<AssemblyDiagnostic> diagnostics)
+    {
+        var definitionIdentity = gear.Name;
+        var materialization = GearAuthoring.Materialize(gear, out var gearDiagnostics);
+        if (materialization is null)
+        {
+            foreach (var diagnostic in gearDiagnostics)
+                diagnostics.Add(new("assembly-definition-materialization-failed", $"Gear definition '{definitionIdentity}' failed Gear-authoritative materialization: {diagnostic}"));
+            return null;
+        }
+        var step = Step242Exporter.ExportBody(materialization.Body);
+        var gearHash = step.IsSuccess
+            ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value)))
+            : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)));
+        var gearStableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)))[..16];
+        var gearProvenance = new[] { new SemanticProvenance("gear-definition", definitionIdentity, "GearAuthoring.Materialize", SemanticSourceSpan.Generated(sourceIdentity)) };
+        return new(definitionIdentity, "gear:" + definitionIdentity, materialization.Body, [],
+            new(gearStableId, definitionIdentity, "gear:" + definitionIdentity, gearHash, Metrics(materialization.Body), gearProvenance));
+    }
+
     internal static AssemblyGeometryMetricsIr Metrics(BrepBody body)
     {
         var box = Analysis.FirmamentMeasurements.BoundaryExtrema(body, allowConservative: true);
@@ -470,16 +476,29 @@ public sealed class AssemblyM1Pipeline
         parsed = parsed with { Source = routeSource };
         routeWatch.Stop();
         var materializationWatch = Stopwatch.StartNew();
-        var definitions = parsed.Source.Root.Flatten().Where(member => member.Kind == AssemblyInstanceKind.Part)
-            .Select(member => member.DefinitionIdentity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
-            .Select(identity => { using var definitionPhase = BuildPerfTrace.Phase("assembly.definition");
-                if (parsed.Source.ModuleGraph?.TryReference(identity, out var imported) == true)
-                    return AssemblyDefinitionMaterializer.MaterializeModule(parsed.Source.ModuleGraph, imported, identity, diagnostics, cache);
-                return cache is null
-                ? Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, domainMaterializer, project)
-                : cache.Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, project,
-                    () => Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, domainMaterializer, project, cache.ImportCanonical)); })
-            .Where(definition => definition is not null).Cast<MaterializedAssemblyDefinition>().ToDictionary(definition => definition.DefinitionIdentity, StringComparer.Ordinal);
+        var identities = parsed.Source.Root.Flatten().Where(member => member.Kind == AssemblyInstanceKind.Part)
+            .Select(member => member.DefinitionIdentity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var prepared = domainMaterializer is null ? PrepareDefinitions(parsed.Source, identities) : null;
+        var definitions = new Dictionary<string, MaterializedAssemblyDefinition>(StringComparer.Ordinal);
+        foreach (var identity in identities)
+        {
+            using var definitionPhase = BuildPerfTrace.Phase("assembly.definition");
+            MaterializedAssemblyDefinition? Build()
+            {
+                if (prepared is not null && prepared.TryGetValue(identity, out var ready))
+                {
+                    diagnostics.AddRange(ready.Diagnostics);
+                    return ready.Definition;
+                }
+                return Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics,
+                    domainMaterializer, project, cache is null ? null : cache.ImportCanonical);
+            }
+            var definition = parsed.Source.ModuleGraph?.TryReference(identity, out var imported) == true
+                ? AssemblyDefinitionMaterializer.MaterializeModule(parsed.Source.ModuleGraph, imported, identity, diagnostics, cache)
+                : cache is null ? Build() : cache.Materialize(identity, parsed.Source.DefinitionSource,
+                    parsed.Source.SourceIdentity, diagnostics, project, Build, localCatalog: true);
+            if (definition is not null) definitions.Add(definition.DefinitionIdentity, definition);
+        }
         materializationWatch.Stop();
         var enriched = parsed.Source with { Root = Enrich(parsed.Source.Root, definitions) };
         AssemblyCompilationResult compiled;
@@ -501,6 +520,64 @@ public sealed class AssemblyM1Pipeline
             DefinitionInputKeys = definitions.Values.Where(definition => definition.InputKey is not null)
                 .ToDictionary(definition => definition.DefinitionIdentity, definition => definition.InputKey!, StringComparer.Ordinal)
         };
+    }
+
+    private sealed record DefinitionJob(string Name, GearAir? Gear);
+    private sealed record PreparedDefinition(DefinitionJob Job, MaterializedAssemblyDefinition? Definition,
+        List<AssemblyDiagnostic> Diagnostics, int Worker);
+
+    // Schedule local, self-contained definitions after binding. Shared declarations
+    // are immutable. Each job owns its compiler state, diagnostics and body.
+    // The caller alone resolves modules, invokes callbacks and publishes to cache.
+    private Dictionary<string, PreparedDefinition>? PrepareDefinitions(AssemblySource source, string[] identities)
+    {
+        if (OperatingSystem.IsBrowser() || KernelParallel.MaxDegree == 1 || identities.Length < 2 ||
+            string.IsNullOrWhiteSpace(source.DefinitionSource)) return null;
+        var text = source.DefinitionSource;
+        var facts = DeclarationTextFacts.Of(text);
+        if (facts.HasInlineStep || !Step242Importer.CanShareImports) return null;
+        // A template-only catalog does not need the gear front end's Units or gear root.
+        if (facts.Gears.Gears.Count > 0 && !facts.Gears.IsSuccess) return null;
+        var allowTemplates = !text.Contains("MakerMark", StringComparison.OrdinalIgnoreCase);
+        var sourceIdentity = source.SourceIdentity;
+        var jobs = new List<DefinitionJob>();
+        foreach (var name in identities)
+        {
+            if (source.ModuleGraph?.TryReference(name, out _) == true) continue;
+            if (name.Contains('<'))
+            {
+                if (AssemblyDefinitionMaterializer.TemplateName(name) is "SectionChainFile" or "LoftFile" or "ExternalStep"
+                    || !allowTemplates
+                    || cache?.HasTemplate(name, text, sourceIdentity) == true) continue;
+                jobs.Add(new(name, null));
+            }
+            else if (facts.Gears.Gears.SingleOrDefault(g => g.Name == name) is { Family: GearFamily.SpurGear or GearFamily.InternalSpurGear } gear
+                && cache?.HasGear(facts, gear, sourceIdentity) != true)
+                jobs.Add(new(name, gear));
+        }
+        if (jobs.Count < 2) return null;
+
+        // Avoid serializing the largest definition as a timing probe. A simple
+        // block measures ~5 ms including specialization, export and import.
+        var work = TimeSpan.FromMilliseconds(jobs.Sum(j => j.Gear is null ? 1d : j.Gear.Teeth.GetValueOrDefault() * 0.05));
+        if (work < KernelParallel.MinimumParallelWork) return null;
+        var ordinary = facts.Ordinary;
+        using var batch = BuildPerfTrace.Phase("assembly.definition-batch");
+        var results = BuildPerfTrace.WithoutChildSamples(() => KernelParallel.Map(jobs, job =>
+        {
+            var messages = new List<AssemblyDiagnostic>();
+            var definition = job.Gear is { } gear
+                ? AssemblyDefinitionMaterializer.MaterializeGear(gear, sourceIdentity, messages)
+                : FirmamentSourceSpelling.WithinIsolatedCompilation(() =>
+                    AssemblyDefinitionMaterializer.MaterializeTemplate(job.Name, ordinary, sourceIdentity, messages,
+                        step => Step242Importer.ImportBody(step)));
+            return new PreparedDefinition(job, definition, messages, Environment.CurrentManagedThreadId);
+        }, work));
+        BuildPerfTrace.Count("assembly.template-jobs", jobs.Count(j => j.Gear is null));
+        BuildPerfTrace.Count("assembly.gear-jobs", jobs.Count(j => j.Gear is not null));
+        BuildPerfTrace.Count("assembly.gear-workers", results.Where(r => r.Job.Gear is not null).Select(r => r.Worker).Distinct().Count());
+        BuildPerfTrace.Count("assembly.definition-workers", results.Select(r => r.Worker).Distinct().Count());
+        return results.ToDictionary(r => r.Job.Name, StringComparer.Ordinal);
     }
 
     private static MaterializedAssemblyDefinition? Materialize(string identity, string? declarations, string sourceIdentity,
@@ -545,20 +622,36 @@ public sealed class AssemblyM1Pipeline
         // A world body is determined by its definition's input key and its exact transform.
         var worldKeys = new Dictionary<string, string>(StringComparer.Ordinal);
         var instanceArtifacts = new List<AssemblyInstanceGeometryIr>();
-        foreach (var instance in ir.Instances.Where(item => item.Kind == AssemblyInstanceKind.Part).OrderBy(item => item.StableId, StringComparer.Ordinal))
+        var parts = ir.Instances.Where(i => i.Kind == AssemblyInstanceKind.Part && definitions.ContainsKey(i.DefinitionIdentity))
+            .OrderBy(i => i.StableId, StringComparer.Ordinal).ToArray();
+        // Placement is solved. Occurrences can share a definition: TransformBody
+        // reads its topology and bindings and creates private geometry and vertices.
+        // Publish all artifacts, cache keys and diagnostics in stable order below.
+        (BrepBody Body, AssemblyGeometryMetricsIr Metrics)?[] placed;
+        using (BuildPerfTrace.Phase("assembly.place-bodies"))
+            placed = KernelParallel.Map(parts, Place);
+
+        (BrepBody, AssemblyGeometryMetricsIr)? Place(AssemblyInstanceIr instance)
         {
-            if (!definitions.TryGetValue(instance.DefinitionIdentity, out var definition)) continue;
+            if (instance.ResolvedTransform is null) return null;
+            var transform = Transform3D.FromRowMajor(instance.ResolvedTransform.Matrix);
+            var body = FirmasmAssemblyExecutor.TransformBody(definitions[instance.DefinitionIdentity].Body, transform);
+            return (body, AssemblyDefinitionMaterializer.Metrics(body));
+        }
+
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var instance = parts[i];
+            var definition = definitions[instance.DefinitionIdentity];
             if (instance.ResolvedTransform is null)
             {
                 diagnostics.Add(new("assembly-geometry-unresolved-transform", $"Part instance '{instance.Path}' has geometry but no resolved transform."));
                 continue;
             }
-            var transform = Transform3D.FromRowMajor(instance.ResolvedTransform.Matrix);
-            var body = FirmasmAssemblyExecutor.TransformBody(definition.Body, transform);
-            instances[instance.StableId] = body;
+            instances[instance.StableId] = placed[i]!.Value.Body;
             if (definition.InputKey is { } inputKey)
                 worldKeys[instance.StableId] = inputKey + "|" + string.Join(',', instance.ResolvedTransform.Matrix.Select(value => BitConverter.DoubleToInt64Bits(value).ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            instanceArtifacts.Add(new(instance.StableId, definition.Artifact.StableId, instance.ResolvedTransform, AssemblyDefinitionMaterializer.Metrics(body)));
+            instanceArtifacts.Add(new(instance.StableId, definition.Artifact.StableId, instance.ResolvedTransform, placed[i]!.Value.Metrics));
         }
         if (definitions.Count == 0 || instanceArtifacts.Count == 0)
         {
@@ -595,11 +688,8 @@ public sealed class AssemblyM1Pipeline
     {
         var ordered = instances.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
         var paths = ir.Instances.ToDictionary(instance => instance.StableId, instance => instance.Path.ToString(), StringComparer.Ordinal);
-        for (var left = 0; left < ordered.Length - 1; left++)
-        for (var right = left + 1; right < ordered.Length; right++)
+        foreach (var (left, right, result) in BrepSolidInterference.FindInterferences(ordered.Select(p => p.Value).ToArray()))
         {
-            var result = BrepSolidInterference.Analyze(ordered[left].Value, ordered[right].Value);
-            if (result.Status != BrepSolidInterferenceStatus.Interfering) continue;
             diagnostics.Add(new(
                 "assembly-solid-volume-interference",
                 $"Part occurrences '{paths[ordered[left].Key]}' and '{paths[ordered[right].Key]}' occupy overlapping solid volume. "

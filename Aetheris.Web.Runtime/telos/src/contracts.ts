@@ -22,7 +22,17 @@ export interface MeshRange {
   triangleCount: number;
   faceId: string | number;
 }
+/** SDK section packet, held by reference only on the original immutable definition. */
+export interface ResidentPrism {
+  input: ArrayBuffer;
+  topZ: number;
+  positions: Float64Array;
+  indices: Uint32Array;
+  sideIndices: number;
+  readonly expanded: boolean;
+}
 export interface TelosGeometry {
+  readonly residentPrism?: ResidentPrism;
   id: string;
   /** Immutable geometry content identity supplied by the compiler/projector. */
   geometryRevision?: string | null;

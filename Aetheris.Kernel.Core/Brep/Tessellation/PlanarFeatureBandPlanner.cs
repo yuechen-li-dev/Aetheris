@@ -429,24 +429,20 @@ internal static class PlanarFeatureBandPlanner
         IReadOnlyList<int> seed, IReadOnlyList<(double U, double V)> fullGuide,
         SurfaceMeshTrimLoop source, bool isOuter, PlanarDomain domain)
     {
-        var selected = new SortedSet<int>(seed);
-        while (selected.Count < int.Min(MaximumGuideSamples, fullGuide.Count))
+        // SelectGuideIndices starts at zero and is ordered around the ring.
+        // Splitting one chord never changes the already accepted prefix.
+        var selected = seed.ToList();
+        var limit = int.Min(MaximumGuideSamples, fullGuide.Count);
+        for (var index = 0; index < selected.Count && selected.Count < limit;)
         {
-            var ordered = selected.ToArray();
-            int? insertion = null;
-            for (var index = 0; index < ordered.Length; index++)
-            {
-                var start = ordered[index]; var end = ordered[(index + 1) % ordered.Length];
-                var midpoint = Midpoint(fullGuide[start], fullGuide[end]);
-                if (PointIsInMaterial(midpoint, source, isOuter, domain)) continue;
-                var span = (end - start + fullGuide.Count) % fullGuide.Count;
-                if (span <= 1) return selected.ToArray();
-                insertion = (start + (span / 2)) % fullGuide.Count;
-                break;
-            }
-            if (insertion is null || !selected.Add(insertion.Value)) break;
+            var start = selected[index];
+            var end = index + 1 < selected.Count ? selected[index + 1] : fullGuide.Count;
+            var midpoint = Midpoint(fullGuide[start], fullGuide[end % fullGuide.Count]);
+            if (PointIsInMaterial(midpoint, source, isOuter, domain)) { index++; continue; }
+            if (end - start <= 1) break;
+            selected.Insert(index + 1, start + (end - start) / 2);
         }
-        return selected.ToArray();
+        return selected;
     }
 
     private static IReadOnlyList<(double U, double V)> OffsetLoop(IReadOnlyList<(double U, double V)> points, double width)
@@ -498,9 +494,28 @@ internal static class PlanarFeatureBandPlanner
     }
 
     private static double MinimumClearance(SurfaceMeshTrimLoop loop, IEnumerable<SurfaceMeshTrimLoop> others)
-        => others.SelectMany(other => loop.LocalCoordinates.SelectMany(a => other.LocalCoordinates.Select(b => Distance(a, b)))).DefaultIfEmpty(double.PositiveInfinity).Min();
+        => others.Where(other => other.LocalCoordinates.Count > 0 && loop.LocalCoordinates.Count > 0)
+            .Select(other => DistanceToLoop(loop.LocalCoordinates, other.LocalCoordinates))
+            .DefaultIfEmpty(double.PositiveInfinity).Min();
+
     private static double DistanceToLoop(IReadOnlyList<(double U, double V)> a, IReadOnlyList<(double U, double V)> b)
-        => a.SelectMany(x => b.Select(y => Distance(x, y))).DefaultIfEmpty().Min();
+    {
+        if (a.Count == 0 || b.Count == 0) return 0d;
+        // Compare squared distances and avoid iterator allocation per pair.
+        var best = double.PositiveInfinity;
+        var samples = b as (double U, double V)[] ?? b.ToArray();
+        foreach (var p in a)
+        {
+            foreach (var q in samples)
+            {
+                var du = p.U - q.U;
+                if (du * du >= best) continue;
+                var dv = p.V - q.V;
+                best = double.Min(best, du * du + dv * dv);
+            }
+        }
+        return double.Sqrt(best);
+    }
     private static (double MinU, double MinV, double MaxU, double MaxV) Bounds(IReadOnlyList<(double U, double V)> points) => (points.Min(point => point.U), points.Min(point => point.V), points.Max(point => point.U), points.Max(point => point.V));
     private static (double U, double V) Midpoint((double U, double V) a, (double U, double V) b) => ((a.U + b.U) * 0.5d, (a.V + b.V) * 0.5d);
     private static (double U, double V) PolygonAverage(IReadOnlyList<(double U, double V)> points) => (points.Average(point => point.U), points.Average(point => point.V));
@@ -545,11 +560,14 @@ internal static class PlanarFeatureBandPlanner
     }
     private static bool PointInPolygon((double U, double V) point, IReadOnlyList<(double U, double V)> polygon)
     {
+        if (polygon.Count == 0) return false;
         var inside = false;
-        for (var index = 0; index < polygon.Count; index++)
+        var points = polygon as (double U, double V)[] ?? polygon.ToArray();
+        var a = points[^1];
+        foreach (var b in points)
         {
-            var a = polygon[index]; var b = polygon[(index + 1) % polygon.Count];
             if ((a.V > point.V) != (b.V > point.V) && point.U < (((b.U - a.U) * (point.V - a.V)) / (b.V - a.V)) + a.U) inside = !inside;
+            a = b;
         }
         return inside;
     }

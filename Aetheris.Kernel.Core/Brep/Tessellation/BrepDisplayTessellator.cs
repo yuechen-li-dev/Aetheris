@@ -381,7 +381,9 @@ public static partial class BrepDisplayTessellator
                 SurfaceGeometryKind.Plane);
         }
 
+        using var planarPhase = BuildPerfTrace.Phase("mesh.planar");
         var flattenedLoops = new Dictionary<LoopId, IReadOnlyList<Point3D>>();
+        using (BuildPerfTrace.Phase("mesh.planar.flatten"))
         foreach (var loopId in loopIds.OrderBy(id => id.Value))
         {
             var flattenedLoop = ExecuteWithinOptionalBudget(
@@ -398,6 +400,7 @@ public static partial class BrepDisplayTessellator
             flattenedLoops[loopId] = flattenedLoop.Value;
         }
 
+        var classifyPhase = BuildPerfTrace.Phase("mesh.planar.classify");
         var loopClassification = ExecuteWithinOptionalBudget(
             () => KernelResult<IReadOnlyList<PlanarLoopClassification>>.Success(new PlanarDisplayLoopClassifier().Classify(
                 faceId.Value,
@@ -406,6 +409,7 @@ public static partial class BrepDisplayTessellator
             "PlanarLoopClassification",
             faceId,
             SurfaceGeometryKind.Plane);
+        classifyPhase.Dispose();
         if (!loopClassification.IsSuccess)
         {
             return KernelResult<DisplayFaceMeshPatch>.Failure(loopClassification.Diagnostics);
@@ -440,6 +444,7 @@ public static partial class BrepDisplayTessellator
             .Select(item => item.Loop.Points3D)
             .ToArray();
 
+        var triangulatePhase = BuildPerfTrace.Phase("mesh.planar.triangulate");
         var triangulationResult = ExecuteWithinOptionalBudget(
             () =>
             {
@@ -492,6 +497,7 @@ public static partial class BrepDisplayTessellator
             faceId,
             SurfaceGeometryKind.Plane);
 
+        triangulatePhase.Dispose();
         if (!triangulationResult.IsSuccess)
         {
             if (triangulationResult.Diagnostics.Any(diagnostic => string.Equals(diagnostic.Source, "Viewer.Tessellation.Timeout", StringComparison.Ordinal)))

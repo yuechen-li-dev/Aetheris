@@ -154,7 +154,7 @@ public static partial class Program
         if (string.IsNullOrWhiteSpace(request.Source))
             throw new WebRuntimeException("source-required", "compile requires Firmament source text.");
         var id = $"model-{++_nextSession}";
-        var session = new WebModelSession(id, request.Source, request.SourceName ?? "model.firmament", request.ProjectDocuments);
+        var session = new WebModelSession(id, request.Source, request.SourceName ?? "model.firmament", request.ProjectDocuments, request.Bridge == 1 && request.PlanPrisms);
         var result = session.Rebuild();
         if (result.Success) Sessions[id] = session;
         else session.Dispose();
@@ -351,7 +351,7 @@ public static partial class Program
         string? SourceRevision = null, int? Offset = null, string? ConstructSemanticId = null,
         string? FieldId = null, FirmamentProjectedValue? FieldValue = null, int? BuildRevision = null,
         bool Performance = false, IReadOnlyDictionary<string, string>? ProjectDocuments = null, string? ProjectRoot = null,
-        int? Bridge = null, IReadOnlyList<FirmamentLanguageEditOperation>? Operations = null,
+        bool PlanPrisms = false, int? Bridge = null, IReadOnlyList<FirmamentLanguageEditOperation>? Operations = null,
         string? Motion = null, double? TimeSeconds = null, bool PreserveEndpoint = false,
         IReadOnlyList<string>? Formats = null, Aetheris.Geometry.MeasurementRequest? Measurement = null,
         IReadOnlyDictionary<string, double[]>? PmiOffsets = null,
@@ -381,7 +381,7 @@ public static partial class Program
         public string Code { get; } = code;
     }
 
-    private sealed partial class WebModelSession(string id, string source, string sourceName, IReadOnlyDictionary<string, string>? projectDocuments) : IDisposable
+    private sealed partial class WebModelSession(string id, string source, string sourceName, IReadOnlyDictionary<string, string>? projectDocuments, bool planPrisms) : IDisposable
     {
         private string _source = source;
         private string _sourceName = sourceName;
@@ -393,7 +393,7 @@ public static partial class Program
         private AssemblyIr? _pendingAssembly;
         private CompiledScene? _scene;
         private CompiledScene? _pendingScene;
-        private AssemblyDisplayMeshDocument? _exportDisplay;
+        private Lazy<AssemblyDisplayMeshDocument>? _exportDisplay;
         private bool _dirty = true;
         private IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> _bundles = [];
         private IReadOnlyList<string> _expectedPmi = [];
@@ -410,7 +410,7 @@ public static partial class Program
                 formats.Contains("glb") && (_expectedPmi.Count > 0 || request.PmiOffsets is { Count: > 0 });
             try
             {
-                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
+                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!.Value, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
                     formats, Path.GetTempPath());
                 var file = ProductArtifactExporter.Package(files);
                 return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, file.DrawingCoverage, base64 = Convert.ToBase64String(file.Bytes) } } };
@@ -559,7 +559,8 @@ public static partial class Program
             _finishContext = _pendingFinishContext;
             _assembly = _pendingAssembly;
             _scene = _pendingScene;
-            _exportDisplay = compiled.ExportDisplay ?? (AssemblyDisplayMeshDocument)compiled.Mesh!;
+            var display = compiled.ExportDisplay ?? (AssemblyDisplayMeshDocument)compiled.Mesh!;
+            _exportDisplay = compiled.ExportFactory ?? new Lazy<AssemblyDisplayMeshDocument>(display);
             _dirty = false;
             _expectedPmi = compiled.ExpectedPmi;
             _bundles = compiled.Bundles;
@@ -742,7 +743,7 @@ public static partial class Program
             }
             watch.Restart();
             var assemblyMeshPhase = BuildPerfTrace.Phase("web.assembly-display-mesh");
-            var mesh = _compilationSession.ExportDisplayMesh(compilation);
+            var mesh = _compilationSession.ExportDisplayMesh(compilation, planPrisms);
             assemblyMeshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
             var nodes = compilation.Ir.Instances.OrderBy(instance => instance.Path.Segments.Count).Select(instance =>
@@ -756,7 +757,14 @@ public static partial class Program
             _pendingMeasurementTargets = compilation.Geometry.Artifact.Instances.Select(instance =>
                 new Aetheris.Geometry.MeasurementTarget(instance.InstanceStableId, measurementDefinitions[instance.DefinitionArtifactStableId],
                     Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(instance.WorldTransform.Matrix))).ToArray();
-            return WebBuildResult.Passed(null, tree, mesh, nodes.Select(node => node.Id).Prepend(root.Id).Distinct().ToArray(), compileMs, meshMs) with { StepWriter = StepWriter };
+            return WebBuildResult.Passed(null, tree, mesh, nodes.Select(node => node.Id).Prepend(root.Id).Distinct().ToArray(), compileMs, meshMs) with
+            {
+                StepWriter = StepWriter,
+                // The GPU projection is for display only. Artifact exports keep the
+                // native double-precision tessellator, built only on first request.
+                ExportFactory = mesh.Definitions.Any(d => d.Prism is not null)
+                    ? new Lazy<AssemblyDisplayMeshDocument>(() => _compilationSession.ExportDisplayMesh(compilation)) : null
+            };
         }
 
         private WebBuildResult CompileScene(string effective)
@@ -1021,6 +1029,7 @@ internal sealed record WebBuildResult(bool Success, int Revision, object? Model,
     object? Tree = null, object? Mesh = null, IReadOnlyList<string>? EntityIds = null, object? Timings = null, object? Changes = null, string? StepText = null,
     IReadOnlyList<FirmamentConstructProjection>? Projections = null, double CompileMilliseconds = 0, double MeshMilliseconds = 0)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public Lazy<AssemblyDisplayMeshDocument>? ExportFactory { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public AssemblyDisplayMeshDocument? ExportDisplay { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Firmament.Drawing.DrawingPmiBundle> Bundles { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> ExpectedPmi { get; init; } = [];

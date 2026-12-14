@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -225,9 +226,14 @@ public static partial class SurfaceMeshIrTessellator
     {
         result = default!;
         var policy = SurfaceMeshPolicy.FromDisplayOptions(options);
-        if (!TryBuild(body, policy, out var document)) return false;
-        if (!SurfaceMeshIrValidator.TryValidate(document, out _)) return false;
-        if (!TryLowerToTriangleMesh(document, out _, out _)) return false;
+        SurfaceMeshDocument document;
+        using (BuildPerfTrace.Phase("mesh.ir.build"))
+            if (!TryBuild(body, policy, out document)) return false;
+        using (BuildPerfTrace.Phase("mesh.ir.validate"))
+            if (!SurfaceMeshIrValidator.TryValidate(document, out _)) return false;
+        using (BuildPerfTrace.Phase("mesh.ir.lower"))
+            if (!TryLowerToTriangleMesh(document, out _, out _, validationOnly: true)) return false;
+        using var patchPhase = BuildPerfTrace.Phase("mesh.ir.patches");
         var patches = document.Patches.OrderBy(p => p.FaceId.Value).Select(p => LowerPatch(document, p)).ToArray();
         var edges = document.SharedBoundaries.OrderBy(p => p.EdgeId.Value)
             .Select(p => new DisplayEdgePolyline(p.EdgeId, p.Samples.Select(s => s.Position).ToArray(), p.IsClosed)).ToArray();
@@ -282,6 +288,10 @@ public static partial class SurfaceMeshIrTessellator
 
     /// <summary>Final deterministic lowering seam used by export.  Consumers only see triangles.</summary>
     public static bool TryLowerToTriangleMesh(SurfaceMeshDocument document, out TriangleMesh mesh, out TriangleMeshTopologyReport report)
+        => TryLowerToTriangleMesh(document, out mesh, out report, validationOnly: false);
+
+    private static bool TryLowerToTriangleMesh(SurfaceMeshDocument document, out TriangleMesh mesh,
+        out TriangleMeshTopologyReport report, bool validationOnly)
     {
         var vertices = document.Vertices.OrderBy(v => v.Id).ToArray();
         var positions = vertices.Select(v => v.Position).ToArray();
@@ -341,6 +351,13 @@ public static partial class SurfaceMeshIrTessellator
                 normals[index] = exactNormal(positions[index]);
                 normalPatch[index] = patchNumber;
             }
+        }
+        // The display path only needs closure and winding here. It publishes
+        // per-face patches, so avoid constructing a second export hash and crease set.
+        if (validationOnly)
+        {
+            mesh = new TriangleMesh(positions, normals, indices, new HashSet<(int, int)>(), "");
+            return TriangleMeshValidator.TryValidateClosed(mesh, out report, out _);
         }
         var hard = BuildHardEdges(document, indexById);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", positions.Select(p => $"{p.X:R},{p.Y:R},{p.Z:R}") ) + ";" + string.Join(',', indices)))).ToLowerInvariant();
@@ -958,7 +975,10 @@ public static partial class SurfaceMeshIrTessellator
             if (coedges.Length == 0) return null;
             var ids = FlattenLoop(coedges, plans);
             if (ids.Count < 3) return null;
-            var local = ids.Select(id => ToPlaneLocal(plane, vertices.First(v => v.Id == id).Position)).ToArray();
+            // Shared samples are sorted by ID, normally dense from zero. An
+            // omitted seam sample can leave a gap, so verify the ID before use.
+            var local = ids.Select(id => ToPlaneLocal(plane,
+                (id >= 0 && id < vertices.Count && vertices[id].Id == id ? vertices[id] : vertices.First(v => v.Id == id)).Position)).ToArray();
             var spans = BuildBoundarySpans(coedges, plans);
             loopData.Add(new SurfaceMeshTrimLoop(loop, ids, local, false, SignedArea(local), spans));
         }
@@ -991,6 +1011,7 @@ public static partial class SurfaceMeshIrTessellator
         PlanarFeatureDecompositionPlan? failedFeaturePlan = null;
         if (inners.Length > 0)
         {
+            using var featurePhase = BuildPerfTrace.Phase("mesh.ir.features");
             var featureDomain = PlanarDomainPlanner.Create(annotatedLoops);
             var originalVertexCount = vertices.Count;
             var originalNextVertexId = nextVertexId;
@@ -1010,9 +1031,12 @@ public static partial class SurfaceMeshIrTessellator
             var domain = PlanarDomainPlanner.Create(annotatedLoops);
             if (inners.Length > 0)
             {
+                using var decomposePhase = BuildPerfTrace.Phase("mesh.ir.decompose");
                 if (!PlanarDomainPlanner.TryDecompose(domain, plane, domainVertices, sameSense, out var fallbackCells, out var fallbackPath)) return null;
-                var fallbackConforming = PreserveBoundaryVerticesInParameterSpace(fallbackCells, annotatedLoops,
-                    includeVerticesOnBridges: inners.Length > 1);
+                IReadOnlyList<SurfaceMeshCell> fallbackConforming;
+                using (BuildPerfTrace.Phase("mesh.ir.conform"))
+                    fallbackConforming = PreserveBoundaryVerticesInParameterSpace(fallbackCells, annotatedLoops,
+                        includeVerticesOnBridges: inners.Length > 1);
                 var fallbackCompact = PlanarDomainPlanner.MergeConformingCells(fallbackConforming, domain.BoundaryVertices, sameSense);
                 return new SurfacePatch(faceId, new SurfaceMeshSupport(SurfaceMeshSupportKind.Plane, Plane: plane), loops, fallbackCompact, sameSense,
                     TrimLoopData: annotatedLoops, PlanarPlannerPath: fallbackPath + ".M7Fallback", PlanarFeaturePlan: failedFeaturePlan);
@@ -1080,6 +1104,10 @@ public static partial class SurfaceMeshIrTessellator
             ? loops.SelectMany(loop => loop.VertexIds.Zip(loop.LocalCoordinates)).ToLookup(pair => pair.First, pair => pair.Second)
                 .ToDictionary(group => group.Key, group => group.First())
             : null;
+        // A triangulated face tests three sides per triangle. Index the trim
+        // samples once, retaining their original order for equal stations.
+        var sorted = coordinates?.Select((p, order) => new BridgePoint(p.Key, p.Value.U, p.Value.V, order))
+            .OrderBy(p => p.U).ToArray();
         var pending = new Queue<SurfaceMeshCell>(source);
         var result = new List<SurfaceMeshCell>(source.Count);
         while (pending.Count > 0)
@@ -1098,7 +1126,7 @@ public static partial class SurfaceMeshIrTessellator
             {
                 var start = ids[edge];
                 var end = ids[(edge + 1) % 3];
-                splitPath = coordinates is not null ? FindVerticesOnBridge(start, end, coordinates)
+                splitPath = coordinates is not null ? FindVerticesOnBridge(start, end, coordinates, sorted!)
                     : FindCollinearLoopPath(start, end, loops);
                 if (splitPath is not null) splitEdge = edge;
             }
@@ -1117,7 +1145,10 @@ public static partial class SurfaceMeshIrTessellator
         return result;
     }
 
-    private static int[]? FindVerticesOnBridge(int start, int end, IReadOnlyDictionary<int, (double U, double V)> coordinates)
+    private readonly record struct BridgePoint(int Id, double U, double V, int Order);
+
+    private static int[]? FindVerticesOnBridge(int start, int end, IReadOnlyDictionary<int, (double U, double V)> coordinates,
+        BridgePoint[] sorted)
     {
         var a = coordinates[start];
         var b = coordinates[end];
@@ -1125,17 +1156,30 @@ public static partial class SurfaceMeshIrTessellator
         var dv = b.V - a.V;
         var length = double.Hypot(du, dv);
         if (length <= Epsilon) return null;
-        var along = new List<(int Id, double Station)>();
-        foreach (var (id, point) in coordinates)
+        const double tolerance = 1e-10d;
+        var minU = double.Min(a.U, b.U) - tolerance;
+        var maxU = double.Max(a.U, b.U) + tolerance;
+        var minV = double.Min(a.V, b.V) - tolerance;
+        var maxV = double.Max(a.V, b.V) + tolerance;
+        int lo = 0, hi = sorted.Length;
+        while (lo < hi)
         {
-            if (id == start || id == end) continue;
+            var mid = (lo + hi) / 2;
+            if (sorted[mid].U < minU) lo = mid + 1;
+            else hi = mid;
+        }
+        List<(int Id, double Station, int Order)>? along = null;
+        for (var i = lo; i < sorted.Length && sorted[i].U <= maxU; i++)
+        {
+            var point = sorted[i];
+            if (point.Id == start || point.Id == end || point.V < minV || point.V > maxV) continue;
             var u = point.U - a.U;
             var v = point.V - a.V;
             var station = (u * du + v * dv) / length;
-            if (station > 1e-10d && station < length - 1e-10d && double.Abs(u * dv - v * du) <= 1e-10d * length)
-                along.Add((id, station));
+            if (station > tolerance && station < length - tolerance && double.Abs(u * dv - v * du) <= tolerance * length)
+                (along ??= []).Add((point.Id, station, point.Order));
         }
-        return along.Count == 0 ? null : [start, .. along.OrderBy(item => item.Station).Select(item => item.Id), end];
+        return along is null ? null : [start, .. along.OrderBy(item => item.Station).ThenBy(item => item.Order).Select(item => item.Id), end];
     }
 
     private static IReadOnlyList<int>? FindCollinearLoopPath(

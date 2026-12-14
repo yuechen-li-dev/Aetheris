@@ -15,6 +15,8 @@ async function loadShader(url: URL): Promise<string> {
   }
 }
 
+export const loadPrismShader = () => loadShader(new URL("./shaders/prism.wgsl", import.meta.url));
+
 /** Static asset URLs work in native ESM and are rewritten by browser bundlers. */
 export async function loadTelosShaders(): Promise<TelosShaderSources> {
   const [mesh, line, background] = await Promise.all([

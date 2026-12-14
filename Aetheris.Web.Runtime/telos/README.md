@@ -6,6 +6,16 @@ Reuse upstream data structures. Own downstream GPU behavior.
 
 Mesh and line shaders are standalone `src/shaders/*.wgsl` source files. The TypeScript loader fetches their static asset URLs before requesting a GPU device; load failures fail initialization with `telos-shader-load`. Package and native browser witness builds copy these files alongside the emitted modules. Vite rewrites the same URLs for production assets. WebGPU validates WGSL during module/pipeline creation. CIR field shaders continue through Copeland's typed VTS compiler.
 
+The optional `TelosHost.create(canvas, diagnostic, signal, { residentPrisms: true })`
+path uses the SDK's shared `prism.wgsl` on the render device. Pass the original
+`fromDisplayMesh(model.mesh)` definitions. Use `triangleRange` for overlays
+to keep a single GPU buffer per definition. Cloning a definition by spreading
+its fields requests the ordinary CPU mesh. A pick expands a CPU proxy only
+when its ray reaches the bounds of a prism. Unsupported plans and missing
+compute support use ordinary uploads. `metrics.residentDefinitions` counts
+current definitions. `metrics.prismDispatches` and `metrics.prismUploadBytes`
+are cumulative. `prismFallback` records a pipeline or dispatch failure.
+
 This package owns the device, attachments, camera, ray query, raw mesh/field/line submission and lifetime. Three 0.183.2 supplies math and input adapters, never a GPU renderer. See `docs/release/THREE-TELOS-X0.md` and `docs/release/THREE-TELOS-X1.md` in the repository for qualification and product boundaries.
 
 `fromDisplayMesh` projects compiler-qualified definitions with matching generated

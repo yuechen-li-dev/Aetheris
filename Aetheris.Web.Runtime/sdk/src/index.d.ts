@@ -171,7 +171,10 @@ export interface FieldProjection { readonly fieldId: string; readonly name: stri
 export interface ConstructProjection { readonly version: 'firmament-field-projection/1'; readonly constructId: string; readonly semanticId: string; readonly featureApplicationIdentity?: string | null; readonly sourceRevision: string; readonly buildRevision: number; readonly source: SourceReference | null; readonly fields: readonly FieldProjection[]; readonly outputs: readonly SemanticOutputSchema[] }
 export interface FieldRewrite { readonly source: string; readonly sourceRevision: string; readonly replaced: SourceReference; readonly replacement: string }
 export interface SelectorCandidate { readonly selector: string; readonly kind: string; readonly semanticKey: string | null; readonly outputRole: string | null; readonly source: SourceReference; readonly qualification: SourceAddressability; readonly buildRevision: number }
-export interface AetherisOptions { readonly worker?: boolean; readonly wasmUrl?: string | URL; readonly diagnostics?: (diagnostics: readonly Diagnostic[]) => void }
+export interface AetherisOptions {
+  /** Experimental straight-extrusion preview. Omit for the original kernel mesh. */
+  readonly tessellation?: 'cpu' | 'webgpu' | 'resident';
+  readonly worker?: boolean; readonly wasmUrl?: string | URL; readonly diagnostics?: (diagnostics: readonly Diagnostic[]) => void }
 export class AetherisError extends Error { readonly code: string; readonly details?: string }
 export interface StepAssemblyWorkspace { readonly root: string; readonly documents: Record<string, string>; readonly solidCount: number; readonly warnings: readonly string[] }
 export class Aetheris {
@@ -206,7 +209,17 @@ export class ModelSession {
   selectionFinishRange(finishKind: EdgeFinishKind, body: string, target: string, options?: OperationOptions): Promise<SelectionFinishRange>;
   readonly id: string; readonly name: string; readonly revision: number; readonly source: string; readonly sourceName: string;
   readonly tree: ModelTree; readonly properties: readonly EditableProperty[]; readonly mesh: DisplayMesh; readonly diagnostics: readonly Diagnostic[]; readonly changes: ChangeSet;
-  readonly timings?: { readonly compileMilliseconds: number; readonly meshMilliseconds?: number; readonly totalBeforeSnapshotMilliseconds?: number; readonly profile?: { readonly phases: readonly { readonly name: string; readonly inclusiveMilliseconds: number; readonly exclusiveMilliseconds: number; readonly allocatedBytes: number }[]; readonly counts: Readonly<Record<string, number>>; readonly gc0: number; readonly gc1: number; readonly gc2: number } };
+  readonly timings?: {
+    /** Exact assembly materializations. Display mesh reuse is tracked separately in profile.counts. */
+    readonly reuse?: {
+      readonly definitions: readonly { readonly definitionIdentity: string; readonly reused: boolean; readonly reason: string }[];
+      readonly reusedDefinitions: number;
+      readonly rebuiltDefinitions: number;
+    } | null;
+    readonly prism?: { backend: 'cpu' | 'webgpu' | 'resident-plan'; definitions: number; columns: number; totalMilliseconds: number;
+      setupMilliseconds?: number; gpuMilliseconds?: number; dispatchAndReadbackMilliseconds?: number;
+      cpuMilliseconds?: number; fallback?: string };
+    readonly compileMilliseconds: number; readonly meshMilliseconds?: number; readonly totalBeforeSnapshotMilliseconds?: number; readonly profile?: { readonly phases: readonly { readonly name: string; readonly inclusiveMilliseconds: number; readonly exclusiveMilliseconds: number; readonly allocatedBytes: number }[]; readonly counts: Readonly<Record<string, number>>; readonly gc0: number; readonly gc1: number; readonly gc2: number } };
   readonly workerTiming: WorkerTiming | null;
   entity(id: string): ModelTreeNode | undefined;
   property(id: string): EditableProperty | undefined;

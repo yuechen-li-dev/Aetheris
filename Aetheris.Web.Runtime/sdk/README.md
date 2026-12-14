@@ -10,6 +10,40 @@ const { model, diagnostics } = await cad.compile(source, { sourceName: 'bracket.
 
 Vite projects add `aetherisCad()` from `@aetheris/cad/vite` to `vite.config.js`. `npm run build` builds the fast non-AOT development package. `npm run build:production` also publishes the Worker runtime with .NET browser WebAssembly AOT (`RunAOTCompilation=true`, `WasmStripILAfterAOT=false`) using the installed Microsoft `wasm-tools` workload. The production package contains both `runtime/` for page-thread language assistance and `runtime-aot/` for geometry in the Worker. A production Vite build requires that AOT package and copies both runtimes; Vite dev and a development-mode build use only the non-AOT runtime, unless `aetherisCad({ aotWorker: true })` or `AETHERIS_DEV_AOT=1` points the dev server's Workers at the AOT runtime (it requires the AOT package); geometry then builds as fast as in production. The caller's `wasmUrl` option remains an explicit override.
 
+## Experimental assembly preview
+
+`Aetheris.create({ worker: true, tessellation: 'webgpu' })` requests a
+batched compute pass for the side strips of straight XY extrusions with
+cubic profile spans. The kernel checks both caps, chooses shared edge
+samples and triangulates the lower cap. The SDK mirrors this triangulation
+and expands the side strips. The compute pass returns positions, normals
+and indices to the ordinary mesh and picking APIs. GPU absence or failure
+uses the CPU strip implementation. Use `tessellation: 'cpu'` to run the
+same plan on the CPU directly. Omit the option for standard kernel meshing.
+
+Use `tessellation: 'resident'` with a Telos host created with
+`{ residentPrisms: true }` as its fourth argument to avoid GPU readback.
+The worker supplies a compact lower cap and side columns. Telos expands
+both caps and the side strips directly into its draw buffers. Reading a
+definition's positions, normals or indices builds its usual CPU arrays
+once. This also supports WebGL and browsers without hardware compute.
+A `resident-plan` timing means the SDK sent the plan. Check
+`host.metrics.residentDefinitions` for actual resident geometry.
+
+Other bodies keep the kernel mesher. STEP and artifact exports always use
+the native geometry and CPU export path. The first mesh export after a
+planned preview can incur extra tessellation time. If a plan was expanded,
+`model.timings.prism` reports the actual backend, batch size, expansion time,
+optional GPU timings and any fallback reason. Add its total to
+`meshMilliseconds` to include SDK work in mesh timings.
+
+For a breakdown, pass `performance: true` in the second argument to
+`compile` and inspect `model.timings.profile.phases`. In an assembly,
+`web.assembly-display-mesh` includes one `mesh.definition` per unique mesh
+in output order. The `mesh.planar.*` and `mesh.ir.*` phases include child
+work. Compare the same phase across builds or sum repeated calls to one
+phase within a build. Adding parent and child times double counts work.
+
 ## Selection correspondence
 
 `model.describeSelection(definitionId, triangleIndex, occurrenceId)` returns the picked face's runtime ID, semantic topology ID when known, source addressability, canonical selector when admitted, source range, and build revision. `model.selectionForSemanticId(id)` and `model.selectionForSourceSymbol(symbol)` find display ranges in the current model. Use these ranges only with the current model revision.
@@ -44,6 +78,20 @@ across occurrences, with stable geometry revisions. Occurrences carry world
 transforms and resolved materials; Scene output also carries millimetre bounds,
 environment boundaries and named cameras with poses/look-at/FOV. Scene is display
 composition and does not provide a synthetic engineering STEP export.
+
+For an assembly edit, keep the same model and call
+`await model.setSource(nextRoot, { sourceName, projectDocuments, performance: true })`.
+Send the updated project snapshot even when only an included file changed.
+After a successful build, `model.timings.reuse` lists exact definitions rebuilt
+or reused and explains why. The profile counts `mesh.prepared` and
+`mesh.reused` refer to display definitions. A recompiled template can still
+produce identical geometry and keep its mesh.
+
+Local gears use their own declaration text. Edits that shift source offsets
+can also invalidate a template whose semantic bindings depend on those offsets.
+The assembly still resolves placements and checks interfaces on every rebuild.
+A rejected draft keeps the previous successful mesh available for recovery.
+A new model session starts cold.
 
 Standalone `InlineStep` parts also accept `.step`/`.stp` text in `projectDocuments`.
 Resolve `path` relative to `sourceName` inside that snapshot. The existing

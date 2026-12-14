@@ -188,10 +188,15 @@ public static class CombinedTopBoundaryEdgeFinishThroughHoleBuilder
 
         var geometry = new BrepGeometryStore();
         var bindings = new BrepBindingModel();
-        var points = (unfinished ? bottom.Concat(shoulder) : bottom.Concat(shoulder).Concat(top)).ToArray();
+        Point3D[] points = unfinished ? [.. bottom, .. shoulder] : [.. bottom, .. shoulder, .. top];
         var vertexPoints = vertices.Select((id, index) => new KeyValuePair<VertexId, Point3D>(id, points[index])).ToDictionary(x => x.Key, x => x.Value);
         var edgeCurve = 1;
-        foreach (var edge in bottomEdges.Concat(shoulderEdges).Concat(topEdges).Concat(lowerEdges).Concat(finishEdges).Distinct())
+        // An unfinished top aliases the shoulder ring. Emit it once in curve
+        // ID order, avoiding the generic Concat iterator that traps on WASM AOT.
+        EdgeId[] outerEdges = unfinished
+            ? [.. bottomEdges, .. shoulderEdges, .. lowerEdges]
+            : [.. bottomEdges, .. shoulderEdges, .. topEdges, .. lowerEdges, .. finishEdges];
+        foreach (var edge in outerEdges)
         {
             var start = vertexPoints[b.Model.Edges.Single(e => e.Id == edge).StartVertexId];
             var end = vertexPoints[b.Model.Edges.Single(e => e.Id == edge).EndVertexId];

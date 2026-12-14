@@ -22,11 +22,14 @@ inspection or raster fallback, then read the updated `model.mesh`.
 Concurrent requests share the result. A changed revision invalidates
 outstanding requests. Export obtains the complete surface independently.
 
-This path covers the existing field primitives and completely recognized
-authored rectangular stock with separated round Z-through holes. Complex
-cuts, partial matches and imported parts use normal tessellation. Assembly
-and scene packets keep their existing proxies. Omit the option for eager
-proxies, or use `fieldDisplay: 'mesh'` to skip part shaders.
+This path covers the existing field primitives, fully recognized authored
+rectangular stock with separated round Z-through holes, and straight profile
+extrusions bounded by lines and circular arcs. Inner loops are supported.
+The profile budget is 32 spans after splitting arcs at quadrant boundaries.
+Drafts, unsupported curves, partial matches and imported parts use normal
+tessellation. Assemblies and scenes use their prepared meshes for profile
+extrusions. Omit the option for eager proxies, or use `fieldDisplay: 'mesh'`
+to skip part shaders.
 
 ## Experimental assembly preview
 

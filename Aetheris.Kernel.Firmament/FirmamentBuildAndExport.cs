@@ -924,7 +924,8 @@ public static partial class FirmamentBuildAndExport
                 DatumInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
                 DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? []) {
                 RuntimeBody = emitted.Body, RuntimeCorrespondence = profileCorrespondence, RuntimeBodySourceName = extrusionName,
-                Cir = FirmamentCirRetention.FromDrilledStock(emitted.Body, step.Value) });
+                Cir = FirmamentCirRetention.FromDrilledStock(emitted.Body, step.Value)
+                    ?? FirmamentCirRetention.FromExtrusion(emitted, parsed.Profile, step.Value) });
         }
         if (v2Parse.IsSuccess && v2Parse.Document is not null)
         {

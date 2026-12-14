@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Aetheris.Continuum.Backends.Sdf;
+using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.Assembly;
 using Aetheris.Kernel.Firmament.Scene;
@@ -9,6 +11,74 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class DisplayProjectionTests
 {
     private static string PathFor(string relative) => FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/"+relative);
+    [Fact]
+    public void ConcaveTraceKeepsTheInnerLoopAndBothCaps()
+    {
+        var part = FirmamentBuildAndExport.CompileSource(File.ReadAllText(PathFor("Learn/02-bracket-profile.firmament"))).Value;
+        var field = Assert.IsType<FirmamentCirRetention>(part.Cir);
+        Assert.False(field.RuntimeRootIsExportedPrimitive);
+        Assert.NotNull(CirShaderArtifactProvider.Resolve(field).Artifact);
+        Assert.Equal("profile-aggregate-uses-prepared-mesh", CirShaderArtifactProvider.ResolveAggregate(field).Reason);
+        var root = field.RuntimeRoot!;
+        Assert.Equal(3, root.Evaluate(new(7.5, 30, 3)), 8);
+        Assert.Equal(3, root.Evaluate(new(7.5, 30, 0)), 8);
+        Assert.Equal(0, root.Evaluate(new(10.5, 30, 6)), 8);
+        Assert.True(root.Evaluate(new(3, 30, 3)) < 0);
+        Assert.True(root.Evaluate(new(22, 22, 3)) > 0);
+        Assert.True(root.Evaluate(new(22, 7, 3)) < 0);
+        var mesh = BrepDisplayTessellator.Tessellate(part.RuntimeBody!).Value;
+        Assert.NotEmpty(mesh.FacePatches);
+        foreach (var p in mesh.FacePatches.SelectMany(patch => patch.Positions))
+            Assert.InRange(Math.Abs(root.Evaluate(p)), 0, 1e-6);
+    }
+
+    [Fact]
+    public void StagedRoundsMatchAnalyticDistanceAcrossTangentJoins()
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/AuthoringConvenience/round-stages.firmament");
+        var field = FirmamentBuildAndExport.CompileSource(source).Value.Cir!;
+        Assert.NotNull(CirShaderArtifactProvider.Resolve(field).Artifact);
+        var root = field.RuntimeRoot!;
+        var tape = SdfTapeLowerer.Lower(root);
+        for (var x = -32; x <= 32; x++)
+        for (var y = -17; y <= 17; y++)
+        {
+            var u = Math.Max(Math.Abs(x) - 25, 0);
+            var v = Math.Max(Math.Abs(y) - 10, 0);
+            var expected = Math.Max(-2, Math.Sqrt(u * u + v * v) - 5);
+            var p = new Point3D(x, y, 2);
+            Assert.Equal(expected, root.Evaluate(p), 8);
+            Assert.Equal(expected, tape.Evaluate(p), 8);
+            var interval = tape.EvaluateInterval(new(p, new(x + 1, y + 1, 3)));
+            Assert.InRange(expected, interval.MinValue, interval.MaxValue);
+        }
+    }
+
+    [Fact]
+    public void ClockwiseMajorArcAndChordUseOnlyTheirTrimmedSpans()
+    {
+        var prism = SdfProfileExtrusionNode.TryCreate([[new SdfProfileArc((0, 0), 5, 0, -1.5 * Math.PI),
+            new SdfProfileLine((0, 5), (5, 0))]], -5, 5)!;
+        Assert.Equal(-5 / Math.Sqrt(2), prism.Evaluate(new(0, 0, 0)), 8);
+        Assert.Equal(1 / Math.Sqrt(2), prism.Evaluate(new(3, 3, 0)), 8);
+        Assert.Equal(1, prism.Evaluate(new(-6, 0, 0)), 8);
+        Assert.Null(SdfProfileExtrusionNode.TryCreate([[new SdfProfileArc((0, 0), 5, 0, Math.PI)]], 0, 1));
+        Assert.Null(SdfProfileExtrusionNode.TryCreate(Enumerable.Range(0, 9).Select(i =>
+            new SdfProfileEdge[] { new SdfProfileArc((i * 12, 0), 5, 0, Math.Tau) }), 0, 1));
+    }
+
+    [Theory]
+    [InlineData("Boundary2/closed-ellipse-extrusion.firmament")]
+    [InlineData("Mold/drafted-cover.firmament")]
+    public void UnsupportedSectionsKeepTheirMesh(string fixture)
+    {
+        // Compile the part without any downstream mold tooling declaration.
+        var source = File.ReadAllText(PathFor(fixture)).Split("Mold CoverTool")[0];
+        var part = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(part.IsSuccess, string.Join("\n", part.Diagnostics));
+        Assert.Null(part.Value.Cir);
+    }
+
     [Fact]
     public void DrilledStockRequiresCompleteFinalBoundaryAndDoesNotGrantVolumeAuthority()
     {

@@ -327,7 +327,7 @@ public sealed class FirmamentSceneSession : IDisposable
     public void Dispose() { lock(gate) { foreach (var session in assemblies.Values) session.Dispose(); assemblies.Clear(); foreach(var child in nestedScenes.Values) child.Dispose(); nestedScenes.Clear(); parts.Clear(); sceneDefinitions.Clear(); assemblyDefinitions.Clear(); disposed=true; } }
     // The shader DisplayProjection would attach; attached once here so the cached object is final.
     private static AssemblyDisplayMeshDefinition WithShader(AssemblyDisplayMeshDefinition d) =>
-        d.Shader is null ? d with { Shader = CirShaderArtifactProvider.Resolve(d.Cir) } : d;
+        d.Shader is null ? d with { Shader = CirShaderArtifactProvider.ResolveAggregate(d.Cir) } : d;
     private static string F(double value) => value.ToString("R",CultureInfo.InvariantCulture);
     private static string Id(string value) => "scene:"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..24];
     private sealed record Panel(int Index,double[] At,double[] Size);

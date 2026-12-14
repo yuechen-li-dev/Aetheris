@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Aetheris.Continuum.Backends.Sdf;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -32,6 +33,13 @@ public static class CirShaderArtifactProvider
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd().Replace("\r\n", "\n", StringComparison.Ordinal);
     }
+    // Assemblies and scenes already prepare meshes. Avoid compiling and
+    // drawing a full-screen specialized profile shader per occurrence.
+    internal static CirShaderBinding ResolveAggregate(FirmamentCirRetention? cir) =>
+        cir?.RuntimeRoot is SdfTransformNode { Child: SdfProfileExtrusionNode }
+            ? new(null, "mesh-fallback", "profile-aggregate-uses-prepared-mesh", false, 0)
+            : Resolve(cir);
+
     public static CirShaderBinding Resolve(FirmamentCirRetention? cir)
     {
         if (cir?.Qualification != "cir-qualified")

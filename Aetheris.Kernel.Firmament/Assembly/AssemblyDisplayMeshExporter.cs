@@ -101,7 +101,7 @@ public static class AssemblyDisplayMeshExporter
                 && BrepDisplayTessellator.PlanPrism(body, DisplayTessellationOptions.ForAssembly(body)) is { } plan
                 ? PreparePrism(ids[identity], identity, plan)
                 : PrepareDefinition(ids[identity], identity, body, options, externalStep)) with
-            { Cir = geometry.DefinitionCir.GetValueOrDefault(identity), Shader = CirShaderArtifactProvider.Resolve(geometry.DefinitionCir.GetValueOrDefault(identity)), GeometryRevision = artifact.StepSha256,
+            { Cir = geometry.DefinitionCir.GetValueOrDefault(identity), Shader = CirShaderArtifactProvider.ResolveAggregate(geometry.DefinitionCir.GetValueOrDefault(identity)), GeometryRevision = artifact.StepSha256,
                 Concepts = Visualization.ConceptDisplayProjection.Project(geometry.DefinitionConcepts.GetValueOrDefault(identity) ?? []) }, identity));
         }
         var occurrences = (pose?.Instances ?? compilation.Ir.Instances).OrderBy(i => i.Path.ToString(), StringComparer.Ordinal).Select(instance =>

@@ -13,6 +13,7 @@ public enum SdfNodeKind
     Subtract,
     Intersect,
     Transform,
+    ProfileExtrusion,
 }
 
 public readonly record struct SdfBounds(Point3D Min, Point3D Max)

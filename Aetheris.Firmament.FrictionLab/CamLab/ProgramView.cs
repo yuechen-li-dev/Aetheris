@@ -14,6 +14,10 @@ internal static class ProgramView
 #stockCheck{margin:12px 0;padding:12px 14px;background:#fff4e2;border-left:3px solid #b35823}
 #stockCheck.ok{background:#edf6f3;border-color:#228674}
 #stockCheck p{margin-top:4px}
+#processCheck{padding:4px 0 10px;border-bottom:1px solid #d6ddda}
+#processCheck strong{color:#156657}
+#processCheck.blocked strong,#processCheck.blocked p{color:#9c4324}
+#passSettings{font-variant-numeric:tabular-nums;color:#294d5a}
 """;
 
     internal const string Script = """
@@ -41,10 +45,24 @@ function showProgram(s){
     add(check,'p',(f.eventNumber?'#'+f.eventNumber+' · ':'')+(f.operation?f.operation+' · ':'')+f.message+
       (p?' Work XYZ ('+[p.xy.x,p.xy.y,p.z].map(fmt).join(', ')+') mm':'')+(f.targetZ!=null?' · STEP Z '+fmt(f.targetZ)+' mm':''));
   }
+  const process=s.process;
+  if(process){
+    const panel=add(root,'div');panel.id='processCheck';
+    if(!process.ready)panel.className='blocked';
+    add(panel,'strong','Process · '+(process.ready?'Checked':'Blocked'));
+    add(panel,'span','  ·  '+(s.machine?.name??'No machine selected')+'  ·  '+process.toolChanges+' tool selections  ·  '+process.passes.filter(p=>p.ready).length+' of '+process.passes.length+' passes ready');
+    for(const f of process.findings)add(panel,'p',f.message);
+    if(data.controller){
+      const r=data.controller;
+      add(panel,'p',r.dialect+' · '+r.frame+' · '+r.events+' events replayed · '+(r.clockwiseArcs+r.counterclockwiseArcs)+' arcs · Decoded stock '+r.stock.status);
+      add(panel,'p','Software review only. Confirm work offsets, tool table, change positions and inspection requirements separately.');
+    }else if(data.planReady)add(panel,'p','Plan ready for software review. No controller output requested.');
+  }
   if(run.errors.length){add(root,'p',run.errors.join(' '));return}
   if(!events.length){add(root,'p','No motion to review. Check the operation dependencies below.');return}
   const passes=add(root,'div');passes.className='passes';
   const passInfo=add(root,'p');
+  const settings=add(root,'p');settings.id='passSettings';
   const views=add(root,'div');views.className='views';
   const controls=add(root,'div');controls.className='row';
   const play=add(controls,'button','Play'),slider=add(controls,'input'),read=add(controls,'output');
@@ -99,6 +117,10 @@ function showProgram(s){
     spans.forEach((a,j)=>a.button.setAttribute('aria-pressed',k===j));
     const pass=v?.passes[k];
     passInfo.textContent=pass?'Pass '+(k+1)+' · '+pass.operation+' · '+pass.stage+' · Estimated removal over this pass '+fmt(pass.removed)+' mm³':'';
+    const planned=process?.passes[k],cut=events[span.i].cutting;
+    settings.textContent=planned?'Group '+planned.orderGroup+' · T'+planned.slot+' '+planned.tool+' · '+planned.strategy+
+      (planned.ready?'':' · Blocked')+(planned.blockedBy.length?' · Waiting for '+planned.blockedBy.join(', '):'')+
+      (cut?' · '+cut.name+' · '+fmt(cut.rpm)+' rpm · Feed '+fmt(cut.feedMmPerMin)+' mm/min · Entry '+fmt(cut.entryMmPerMin)+' mm/min · Coolant '+cut.coolant:' · No cutting data'):'';
     let rest=(progress-k)*span.length;
     const c=plan();
     c.fillStyle='#47616a';c.fillRect(stockX,stockY,blank.width,blank.depth);

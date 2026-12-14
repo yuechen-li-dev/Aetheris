@@ -20,6 +20,7 @@ Static Seat11: Counterbore = Counterbore {
 }
 Concept Struct SeatTool: ToolAssembly {
     cutter: Seat11
+    cuttingData: SeatData
     slot: 4
     stickout: 22mm
     holderDiameter: 24mm
@@ -37,6 +38,7 @@ Concept Struct Cycle: PlateCycle {
 }
 Concept Struct TopSide: MillingSetup {
     axis: +Z
+    machine: ReviewMill
     origin: [0mm, 0mm, Blank.top]
     clearance: 5mm
     // Illustrative tool-tip travel in work coordinates.

@@ -1,15 +1,18 @@
 using System.Text.Json;
-using Aetheris.Firmament.FrictionLab.CamLab;
 using Aetheris.Kernel.Firmament.Cnc;
 using Aetheris.Kernel.Firmament.FirmamentV2;
+using Aetheris.Kernel.Firmament.Modules;
 
 namespace Aetheris.CLI;
 
 internal static class CncCommand
 {
     internal static int Run(string source, bool build, string? output, bool json, TextWriter stdout, TextWriter stderr,
-        bool requireComplete, bool verifyStock)
+        bool requireComplete, bool verifyStock, bool requirePlan, bool post = false, string? replayNc = null)
     {
+        var rootBeforeBuild = post ? File.ReadAllBytes(source) : null;
+        var lockBeforeBuild = post ? File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(source))!,
+            FirmamentDependencyLock.FileName)) : null;
         var result = FirmamentCncCompiler.Compile(source);
         var job = result.Job;
         if (job != null && (verifyStock || build && job.Complete && job.Setups.Any(s => s.Travel != null)))
@@ -19,17 +22,16 @@ internal static class CncCommand
         if (build && job != null)
         {
             directory = Path.GetFullPath(output ?? Path.Combine("artifacts", "local", "cnc", Path.GetFileNameWithoutExtension(source)));
-            if (File.Exists(directory) || Path.GetExtension(directory).ToLowerInvariant() is ".step" or ".stp" or ".nc" or ".gcode" or ".json" or ".html")
+            if (File.Exists(directory) || post && Directory.Exists(directory) ||
+                File.Exists(Path.Combine(directory,"program.ngc")) || File.Exists(Path.Combine(directory,"replay.json")) ||
+                Path.GetExtension(directory).ToLowerInvariant() is ".step" or ".stp" or ".nc" or ".ngc" or ".gcode" or ".json" or ".html")
             {
-                const string message = "CNC builds require an output directory. Use --output <directory> for job.json and review.html.";
+                const string message = "CNC builds require an output directory. Use --output <new directory> to preserve earlier controller packages.";
                 if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = false, diagnostics = new[] { new { code = "cnc-output-directory", message } } }, CliRunner.JsonOptions));
                 else stderr.WriteLine(message);
                 return 1;
             }
-            var text = JsonSerializer.Serialize(job, CliRunner.JsonOptions);
-            Directory.CreateDirectory(directory);
-            File.WriteAllText(Path.Combine(directory, "job.json"), text);
-            File.WriteAllText(Path.Combine(directory, "review.html"), RemovalView.Render(job));
+            if (!post || !job.PlanReady) CncPackage.Review(job,directory);
         }
         var pathRefusals = job?.Setups.SelectMany(s => s.Paths.Where(p => p.Refusal != null)
             .Select(p => new { setup = s.Name, feature = p.Feature, reason = p.Refusal })).ToArray() ?? [];
@@ -40,28 +42,51 @@ internal static class CncCommand
         var replayErrors = replay.SelectMany(r => r.errors.Select(error =>
             new FirmamentV2ValidationDiagnostic("cnc-replay", "error", $"{r.setup} · {error}"))).ToArray();
         bool refused = verification is { Verified: false };
-        bool success = result.IsSuccess && !incomplete && replayErrors.Length == 0 && !refused;
+        var process = job?.Setups.Select(s => s.Process!).ToArray() ?? [];
+        bool planReady = job?.PlanReady == true;
+        var processErrors = process.SelectMany(p => p.Findings.Select(f =>
+            new FirmamentV2ValidationDiagnostic(f.Code, "error", $"{p.Setup} · {f.Message}"))).ToArray();
+        bool success = result.IsSuccess && !incomplete && replayErrors.Length == 0 && !refused &&
+            (!requirePlan || planReady);
         var diagnostics = replayErrors.Length > 0 ? replayErrors : incomplete
             ? new[] { new FirmamentV2ValidationDiagnostic("cnc-incomplete", "error",
                 "Missing or blocked CNC operations. Resolve prerequisites listed in coverage before requiring completeness.") }
             : refused ? verification!.Findings.Select(f => new FirmamentV2ValidationDiagnostic(f.Code,"error",f.Message)).ToArray()
+            : requirePlan && processErrors.Length > 0 ? processErrors
             : result.Diagnostics;
         var coverage = job?.Coverage;
+        if (success && (post || replayNc != null))
+        {
+            try
+            {
+                job = post ? CncPackage.Publish(job!,source,directory!,rootBeforeBuild!,lockBeforeBuild!)
+                    : CncPackage.Replay(job!,replayNc!);
+            }
+            catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                success = false;
+                directory = null;
+                diagnostics = new[] { new FirmamentV2ValidationDiagnostic("cnc-controller-replay","error",e.Message) };
+            }
+        }
+        var controller = job?.Controller;
         bool complete = job?.Complete == true, canPost = job?.CanPost == true;
         if (json)
         {
             var validation = new { source, status = success ? "valid" : incomplete ? "incomplete" : "invalid", domain = "CNC",
                 validationLevel = result.IsSuccess ? "Built" : "BuildRejected", parserRoute = "UnifiedCNC", diagnostics,
-                planned, pathRefusals, complete, canPost, coverage, replay, verification };
+                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, planReady, controller };
             object response = build
                 ? new { command = "build", domain = "CNC", success, job = job?.Name,
-                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, diagnostics }
+                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, planReady, controller, diagnostics }
                 : new { firmamentV2Validation = validation };
             stdout.WriteLine(JsonSerializer.Serialize(response, CliRunner.JsonOptions));
         }
         else if (job != null)
         {
-            stdout.WriteLine($"CNC {job.Name}: {job.Setups.Length} setup(s), {job.Removal.Bands.Length} bands, {planned} milling path group(s). Review only, no machine code.");
+            stdout.WriteLine($"CNC {job.Name}: {job.Setups.Length} setup(s), {job.Removal.Bands.Length} bands, {planned} milling path group(s).");
+            stdout.WriteLine(controller == null ? "Review only, no machine code." :
+                $"LinuxCNC · {controller.Events} events replayed · stock verified · software review only.");
             foreach (var review in job.Coverage)
             {
                 stdout.WriteLine($"{review.Setup} · {(review.Complete ? "Complete" : "Incomplete")} · {review.Planned} planned, {review.Missing} missing, {review.Blocked} blocked");
@@ -72,6 +97,11 @@ internal static class CncCommand
             foreach (var run in replay) stdout.WriteLine($"{run.setup} · {run.events} events · {(run.ready ? "replay checked" : "partial or refused replay")}");
             if (verification != null)
                 stdout.WriteLine($"Stock · {verification.Status} · {verification.Columns} columns · XY bound {verification.HorizontalBound:0.######} mm");
+            foreach (var p in process)
+            {
+                stdout.WriteLine($"{p.Setup} · Process {(p.Ready ? "checked" : "blocked")} · {p.Passes.Length} passes · {p.ToolChanges} tool selections");
+                if (!requirePlan) foreach (var issue in p.Findings) stdout.WriteLine($"  {issue.Code} · {issue.Message}");
+            }
             foreach (var diagnostic in diagnostics) stderr.WriteLine($"{diagnostic.Code} · {diagnostic.Message}");
             foreach (var item in pathRefusals) stderr.WriteLine($"{item.setup}/{item.feature}: milling path refused. {item.reason}");
             if (directory != null) stdout.WriteLine(directory);

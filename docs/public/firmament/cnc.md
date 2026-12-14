@@ -1,13 +1,13 @@
 # CNC setup and stock removal review
 
-Use `schema CNC` to check a milling job against an existing Firmament part. You can inspect material at each height, find regions hidden from above and replay a setup from its first tool selection to final retract. The review contains no machine commands.
+Use `schema CNC` to check a milling job against an existing Firmament part. You can inspect material at each height, find regions hidden from above and replay a setup from its first tool selection to final retract. Ordinary builds produce a review. Request a LinuxCNC program explicitly to check controller output.
 
 ## Replay a counterbored plate
 
 Build the [plate job](../../../fixtures/Canonical/CNC/plate-cycle.firmament) from the repository root. It imports the [plate geometry](../../../fixtures/Canonical/CNC/counterbored-plate.firmament) and [shop library](../../../fixtures/Canonical/CNC/shop.firmament).
 
 ```sh
-aetheris build fixtures/Canonical/CNC/plate-cycle.firmament --require-verified --output artifacts/local/cnc/plate
+aetheris build fixtures/Canonical/CNC/plate-cycle.firmament --require-planned --output artifacts/local/cnc/plate
 ```
 
 Open `review.html`. Under **Setup replay**, choose a pass to see its last cut before retraction. The top view shows travel. The section through the hole shows the cut depths and the relief in the support. The blank top starts at work Z 0. Facing removes 1 mm. The drill point passes the underside at Z −11 and reaches Z −13.28. The 4 mm seat ends at Z −5. **Play** gives each pass the same time on screen. Facing updates the section at the end of the pass.
@@ -27,7 +27,7 @@ The compiler checks continuity, tool and pass order, clearance transfers, arc en
 The [profiled job](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament) uses the [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) and a 140 × 100 × 32 mm blank. Run it from the repository root.
 
 ```sh
-aetheris build fixtures/Canonical/CNC/bearing-mount-production.firmament --require-verified --output artifacts/local/cnc/profiled
+aetheris build fixtures/Canonical/CNC/bearing-mount-production.firmament --require-planned --output artifacts/local/cnc/profiled
 ```
 
 Open `review.html`. Choose **Rough bore** and **Finish bore** to see the two stages of the central hole. The first drill leaves a radial allowance of 0.25 mm for a nominal Ø22 boring tool. The support view shows the raised pad in green, its five reliefs in dark blue and the selected tool in amber. The blank stays bonded to the pad throughout this single setup. Bond strength, part removal from the fixture, cutting loads and actual bore quality remain shop decisions.
@@ -35,6 +35,68 @@ Open `review.html`. Choose **Rough bore** and **Finish bore** to see the two sta
 Choose **Profile** to see the final outside cut. The tool center follows a radius around each sharp rectangular corner. The cutter has to clear the whole trim strip, including the farthest blank corner, and reach below the part without touching the pad or the table. The planner schedules the profile after all pockets, shafts and seats. **Chamfer** follows the established outline. The 90° tool has a flat tip. Its displayed Z is the tip height, while the side of the taper forms the 1 mm break.
 
 The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, one circular upper island, isolated holes and at most one top outer chamfer. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
+
+## Check the process plan
+
+Use `--require-planned` with `validate` or `build` to check a plan before posting. The [example shop](../../../fixtures/Canonical/CNC/shop.firmament) supplies synthetic machine limits and cutting data for testing. They have no shop qualification.
+
+| Option | Required evidence |
+| --- | --- |
+| `--require-complete` | Every operation has a path, its prerequisites are present and structural replay succeeds. |
+| `--require-verified` | Also check stock, fixture clearance and tool-tip travel against the final STEP and setup. |
+| `--require-planned` | Also check the mounted tools, process settings and machine limits for the ordered passes. |
+
+Select a pass in **Setup replay** to see its dependency group, slot, strategy, cutting data, spindle speed, working feed, entry feed and coolant. The first tool selection counts toward the total. The compiler schedules prerequisites first and orders operations in the same group by ordinal ID. The setup's magazine list does not control cutting order. The planner retains the tool you chose. The roughing planner can compare path variants for that tool.
+
+The setup names a `MachineLimits` instance through `machine`. Each used `ToolAssembly` selects a `CuttingData` instance through `cuttingData`. For example, the plate's `TopSide` uses `ReviewMill`, and `MountDrill` uses `DrillData`. Use ordinary `Static` and `with` declarations to maintain these selections in a versioned shop library.
+
+| Record | Inputs |
+| --- | --- |
+| `MachineLimits` | Positive integer `minRpm`, `maxRpm` and `maxSlot`, positive `maxFeedMmPerMin` and a coolant capability of `"Off"` or `"Flood"`. |
+| `CuttingData` | Matching `material` string and `cutterDiameter` length, positive integer `rpm`, positive `feedMmPerMin` and `entryMmPerMin`, and `coolant`. |
+
+The RPM range and slot limit are inclusive. Both feeds are scalar values in mm/min. The example process requires entry feed at or below working feed. Approach, outside descent, open-core entry, ramp, side entry and lead moves use entry feed. Drilling, boring and other cutting moves use working feed. Rapid moves have no feed setting. In `program.events`, read `slot` on ToolChange, `cutting` on Begin and `feedMmPerMin` on Feed moves.
+
+Read `planReady` in the strict result. A job with verified geometry can still have a blocked process. Check `setups[].process.findings` and `passes[].blockedBy` in `job.json`. For example, removing the drilling data leaves facing available but blocks the shaft and the dependent seat. A failed process check preserves the geometric review. Jobs without process inputs remain available for the earlier checks. The compiler does not infer rates from material names or certify the selected values.
+
+## Check a LinuxCNC program
+
+Use a separate project directory for each job. A directory has one `firmament.lock.toml` and the lock belongs to one root. For example, copy the [plate job](../../../fixtures/Canonical/CNC/plate-cycle.firmament), [part](../../../fixtures/Canonical/CNC/counterbored-plate.firmament) and [shop](../../../fixtures/Canonical/CNC/shop.firmament) together into an empty directory. Run these commands there.
+
+```sh
+aetheris lock plate-cycle.firmament
+aetheris build plate-cycle.firmament --post linuxcnc --output plate-review
+aetheris validate plate-cycle.firmament --replay-nc plate-review/program.ngc --json
+```
+
+For the [bearing mount](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament), preserve the `CNC/` and `PMI/` directories inside the repository so the relative include can resolve. Copy the job and shop into the first directory and [target](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) into the second. Lock the copied job before building it. Keep each package in a new output directory.
+
+Both controller commands require a matching dependency lock and a verified process plan. The post writes a candidate, reads the actual bytes back, and only publishes a controller package after replay succeeds. `validate --replay-nc` checks an existing file without writing a replacement. A failed check reports `cnc-controller-replay` and identifies a line or mismatch when available. A missing or stale lock, incomplete operation or rejected setup fails its earlier check.
+
+| File | Review use |
+| --- | --- |
+| `inputs/` | Copies of the root job, lock and imported sources at their original project-relative paths. Restore these under the same project layout before rebuilding. |
+| `job.json` and `review.html` | Coverage, operations, process settings, inspection notes, motion and stock evidence. |
+| `program.ngc` | LinuxCNC subset for software review. |
+| `replay.json` | Input and job hashes, controller file SHA-256, event and arc counts, and verification of decoded stock. |
+
+The reader accepts only this post's block structure. It checks G21, G17, absolute XYZ endpoints and absolute IJ centers, feed per minute, RPM mode, G54 and exact stop. It reads explicit G0/G1 moves and partial, constant-Z G2/G3 arcs. Tool selection uses matching T and H numbers, with G43 after M6. Each pass starts the clockwise spindle with an explicit speed and coolant choice, then stops both at its end. No macros, canned cycles, helical arcs, cutter-radius compensation or additional coordinate systems. See the LinuxCNC [G-code](https://linuxcnc.org/docs/stable/html/gcode/g-code.html) and [M-code](https://linuxcnc.org/docs/stable/html/gcode/m-code.html) references.
+
+The reader reconstructs positions, signed sweeps and process state from the file. It compares them in order with the verified plan and retains the plan's operation IDs. It rejects position or center differences above 10⁻⁹ mm and sweep differences above 10⁻⁹ radians. The stock verifier runs again on decoded motion against the final STEP. Total removal, its bounds and each pass must agree within 10⁻⁶ mm³. These are software comparison thresholds, independent of the stock grid's accuracy.
+
+**Software verification only.** `canPost` becomes true for a successfully replayed file. The origin comment records the expected position of G54 in part coordinates. The post assumes an externally established G54 with no extra coordinate shifts or rotation, the matching tool table and a clear tool-change return. Replay checks the compensation number and return to the planned clearance pose. It cannot observe physical offsets, initial positioning, controller-specific tool-change travel, machine limits outside the declared frame or actual cutting conditions. The example data is synthetic. The bearing bore tolerance and finish still require process capability and inspection evidence.
+
+### Cross-check with LinuxCNC
+
+On Linux with [LinuxCNC rs274](https://linuxcnc.org/docs/stable/html/man/man1/rs274.1.html) available, run the following from the repository root. Pass the directory containing the trusted package you built.
+
+```sh
+python3 scripts/qualify-cnc-linuxcnc.py path/to/plate-review
+```
+
+The script verifies the job and program hashes, runs the standalone interpreter in a fresh simulation directory and compares its canonical calls with the planned moves, tool changes and process settings. Read `comparison.json`, `canonical.txt` and `stderr.txt` in the printed directory. This optional comparison uses the four-decimal precision of the interpreter trace. Keep the compiler's full-precision stock check as well.
+
+The test uses a synthetic table with a distinct Z offset per tool. The [machine's linear units](https://linuxcnc.org/docs/stable/html/config/ini-config.html#sub:ini:sec:traj) govern the table values. G21 specifies program units only. The script explicitly uses a metric machine configuration. Its tool lengths are test inputs and have no relationship to a physical setup.
 
 ## Check the stock against the final STEP
 
@@ -57,7 +119,7 @@ The verifier reads the final STEP back into the kernel. It samples upward planar
 
 The default pitch is 0.1 mm. Expanding and shrinking the tool by half a cell diagonal gives bounds on each column's remaining height and on total removal. Each height interval must fit between the lowest and highest STEP samples in its 3 × 3 neighborhood. A sample can be up to 0.213 mm away in XY. The Z comparison allows 0.000001 mm for arithmetic. The volume removed according to STEP must also fall inside the swept interval. A sample mismatch fails. If only the bounds disagree, the result is inconclusive.
 
-This check can miss subgrid features and small shifts near walls. It cannot qualify the bearing fit, surface finish, cutting loads, clamps outside the declared support, machine kinematics or controller output. The kernel API `StockVerification.Verify(job, pitch)` accepts a pitch from 0.01 to 0.1 mm that tiles the blank, up to two million cells and 600 million cell visits. Posting stays disabled.
+This check can miss subgrid features and small shifts near walls. It cannot qualify the bearing fit, surface finish, cutting loads, clamps outside the declared support, machine kinematics or controller output. The kernel API `StockVerification.Verify(job, pitch)` accepts a pitch from 0.01 to 0.1 mm that tiles the blank, up to two million cells and 600 million cell visits. Use independent controller replay to check emitted motion.
 
 ## Inspect the incomplete bearing mount
 
@@ -90,7 +152,7 @@ To require all operations to be planned, run
 aetheris validate fixtures/Canonical/CNC/bearing-mount.firmament --require-complete --json
 ```
 
-The example exits with status 1 and `cnc-incomplete`. A regular review can succeed with `complete: false`. A strict `build` still writes both review files for an incomplete plan. Posting stays disabled even when operation coverage passes.
+The example exits with status 1 and `cnc-incomplete`. A regular review can succeed with `complete: false`. A strict `build` still writes both review files for an incomplete plan. Coverage alone is insufficient for posting.
 
 In `job.json`, each entry in `coverage` describes one setup independently. No stock transfers between setups. Each operation has an ID, direct prerequisites in `requires`, and unresolved parent IDs in `blockedBy`. A zero-based `pathIndex` points into the setup's `paths` when a path exists. The CLI summary's `planned` counts generated path groups. Use `coverage[].planned` for the count with satisfied dependencies.
 

@@ -32,8 +32,9 @@ public sealed record CncJob(string Name, string Target, string Stock, string Mat
         Setups.All(s => s.Program is { Ready: true });
     public StockVerification? Verification { get; init; }
     public bool PlanReady => Complete && Verification?.Verified == true && Setups.All(s => s.Process?.Ready == true);
-    // The controller post and independent output replay remain separate gates.
-    public bool CanPost => false;
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ControllerReplay? Controller { get; internal init; }
+    public bool CanPost => PlanReady && Controller?.Stock.Verified == true;
 }
 public sealed record CncCompilation(CncJob? Job, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
 {

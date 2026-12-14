@@ -66,7 +66,12 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                 void State(string kind) => Move(kind,"State",cursor,cursor);
                 void Move(string kind, string mode, WorkPose from, WorkPose to, MillPoint? center = null, double sweep = 0)
                 {
-                    moves.Add(new(kind,mode,op.Id,op.Feature,stage.Tool,stage.Kind,from,to,center,sweep));
+                    moves.Add(new(kind,mode,op.Id,op.Feature,stage.Tool,stage.Kind,from,to,center,sweep)
+                    {
+                        Slot = kind == "ToolChange" ? tool.Slot : null,
+                        Cutting = kind == "Begin" ? tool.CuttingData : null,
+                        FeedMmPerMin = tool.CuttingData?.FeedFor(mode,kind)
+                    });
                     cursor = to;
                 }
             }

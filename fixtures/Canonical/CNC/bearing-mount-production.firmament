@@ -39,11 +39,29 @@ Static Bevel: ChamferMill = ChamferMill {
     length: 55mm
     flutes: 2
 }
-Concept Struct PilotTool: ToolAssembly { cutter: Pilot; slot: 4; stickout: 48mm; holderDiameter: 40mm }
-Concept Struct BoreTool: ToolAssembly { cutter: Bore22; slot: 5; stickout: 42mm; holderDiameter: 40mm }
-Concept Struct SeatTool: ToolAssembly { cutter: Seat11; slot: 6; stickout: 30mm; holderDiameter: 24mm }
-Concept Struct ProfileTool: ToolAssembly { cutter: EM12; slot: 7; stickout: 36mm; holderDiameter: 32mm }
-Concept Struct EdgeTool: ToolAssembly { cutter: Bevel; slot: 8; stickout: 24mm; holderDiameter: 20mm }
+Static PilotData: CuttingData = DrillData with {
+    cutterDiameter: 21.5mm
+    rpm: 1200
+    feedMmPerMin: 120.0
+}
+Static BoreData: CuttingData = PilotData with {
+    cutterDiameter: 22mm
+    feedMmPerMin: 100.0
+}
+Static ProfileData: CuttingData = RoughData with {
+    cutterDiameter: 12mm
+    rpm: 4000
+}
+Static EdgeData: CuttingData = FinishData with {
+    cutterDiameter: 10mm
+    rpm: 4500
+}
+
+Concept Struct PilotTool: ToolAssembly { cutter: Pilot; cuttingData: PilotData; slot: 4; stickout: 48mm; holderDiameter: 40mm }
+Concept Struct BoreTool: ToolAssembly { cutter: Bore22; cuttingData: BoreData; slot: 5; stickout: 42mm; holderDiameter: 40mm }
+Concept Struct SeatTool: ToolAssembly { cutter: Seat11; cuttingData: SeatData; slot: 6; stickout: 30mm; holderDiameter: 24mm }
+Concept Struct ProfileTool: ToolAssembly { cutter: EM12; cuttingData: ProfileData; slot: 7; stickout: 36mm; holderDiameter: 32mm }
+Concept Struct EdgeTool: ToolAssembly { cutter: Bevel; cuttingData: EdgeData; slot: 8; stickout: 24mm; holderDiameter: 20mm }
 
 Static ProfileSettings: PassSpec = Finishing with {
     axial: 0.25
@@ -70,6 +88,7 @@ Concept Struct Cycle: ProfiledPlateCycle {
 }
 Concept Struct Op10: MillingSetup {
     axis: +Z
+    machine: ReviewMill
     origin: [0mm, 0mm, Billet.top]
     clearance: 5mm
     // Illustrative tool-tip travel in work coordinates.

@@ -91,7 +91,7 @@ if(data.setups){
 function showSetup(s){
   setup=s;
   for(const b of $('setups').querySelectorAll('button')) b.setAttribute('aria-pressed',b.textContent===s.name);
-  $('frame').textContent='Origin ['+s.origin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+' · Review only, no machine code';
+  $('frame').textContent='Origin ['+s.origin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+(data.controller?' · LinuxCNC software replay':' · Review only, no machine code');
   $('inventory').replaceChildren();
   function table(head,rows){
     const t=add($('inventory'),'table');

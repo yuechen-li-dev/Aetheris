@@ -84,7 +84,7 @@ export interface TelosShaderArtifact {
   bindings: readonly {
     group: number;
     binding: number;
-    kind: "uniform";
+    kind: "uniform" | "rgba32float" | "non-filtering";
     byteSize: number;
   }[];
   capabilities: readonly string[];
@@ -94,6 +94,7 @@ export interface TelosShaderArtifact {
  * Both retain the canonical 32-byte tint/roughness uniform. Rigid occurrences only. */
 export interface TelosField {
   artifact: TelosShaderArtifact;
+  parameters?: readonly number[] | null;
   identity: TelosIdentity;
   bounds: { minimum: Vec3; maximum: Vec3 };
   transform?: NumericArray;
@@ -140,6 +141,7 @@ export interface DisplayPacket {
     cir?: {
       qualification: string;
       structuralIdentity?: string | null;
+      parameters?: readonly number[] | null;
       minimumMm?: readonly number[] | null;
       maximumMm?: readonly number[] | null;
     } | null;

@@ -31,6 +31,21 @@ tessellation. Assemblies and scenes use their prepared meshes for profile
 extrusions. Omit the option for eager proxies, or use `fieldDisplay: 'mesh'`
 to skip part shaders.
 
+### Reusing a field shader
+
+A Telos shader ID identifies executable code. A dimension edit can keep
+that ID while changing `cir.structuralIdentity`, the matching artifact
+`sourceIdentity`, the bounds, and `cir.parameters`. Pass the current packet
+to `fromDisplayMesh` on each revision. Caching the whole previous packet by
+shader ID will display stale geometry.
+
+The material remains a 32-byte uniform at binding 0. For parameterized
+fields, binding 1 is a single row of rgba32float texels and binding 2 is
+a nearest, non-filtering sampler. The row stores four consecutive values
+per texel with trailing zero padding. Telos manages the upload per draw.
+A custom viewer that only supports the single binding should request the
+mesh for these packets. The same mesh fallback applies on validation failure.
+
 ## Experimental assembly preview
 
 `Aetheris.create({ worker: true, tessellation: 'webgpu' })` requests a

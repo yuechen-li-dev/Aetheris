@@ -77,6 +77,7 @@ export function fromDisplayMesh(
     ) {
       fields.push({
         artifact,
+        parameters: cir.parameters,
         identity,
         transform: occurrence.transform,
         material: mesh.material,

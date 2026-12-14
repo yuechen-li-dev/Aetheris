@@ -10,6 +10,9 @@ public sealed record CirVisualTsProgram(string StructuralHash, string FieldSourc
     // The admitted rigid primitive/Boolean family is 1-Lipschitz in source units.
     // This is an exterior stepping bound, not a promise of exact Euclidean distance.
     public bool ConservativeExteriorStep { get; internal init; }
+    // Optional packed float4 arguments for a display program. The standalone
+    // lowering remains self-contained for non-Telos consumers.
+    public IReadOnlyList<float>? Parameters { get; init; }
     public string SourceLicense => "AGPL-3.0-only";
 }
 
@@ -23,7 +26,19 @@ public static class CirVisualTsLowerer
 {
     public const string CompatibilityVersion = "cir-visual-ts/2";
 
-    public static CirVisualTsLoweringResult Lower(SdfNode root)
+    public static CirVisualTsLoweringResult Lower(SdfNode root) => Lower(root, false);
+
+    public static CirVisualTsLoweringResult LowerForDisplay(SdfNode root) => Lower(root, true);
+
+    public static string Identity(string field, IReadOnlyList<float>? parameters)
+    {
+        var content = CompatibilityVersion + "\n" + field;
+        if (parameters is not null)
+            content += "\n" + string.Join(",", parameters.Select(v => v.ToString("R", CultureInfo.InvariantCulture)));
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content))).ToLowerInvariant();
+    }
+
+    private static CirVisualTsLoweringResult Lower(SdfNode root, bool parameterize)
     {
         ArgumentNullException.ThrowIfNull(root);
         string? rejection = Validate(root);
@@ -33,7 +48,15 @@ public static class CirVisualTsLowerer
         }
         SdfTape tape = SdfTapeLowerer.Lower(root);
         var source = new StringBuilder();
-        source.AppendLine("export function Field(x: f32, y: f32, z: f32): f32 {");
+        var parameters = new List<float>();
+        string Argument(double value)
+        {
+            if (!parameterize) return Literal(value);
+            // Assign by operand position. Equal dimensions can vary independently.
+            int index = parameters.Count;
+            parameters.Add((float)value);
+            return $"q{index / 4}.{"xyzw"[index % 4]}";
+        }
         foreach (SdfTapeInstruction instruction in tape.Instructions)
         {
             string value = instruction.OpCode switch
@@ -41,16 +64,22 @@ public static class CirVisualTsLowerer
                 SdfTapeOpCode.Min => $"Min(v{instruction.InputA}, v{instruction.InputB})",
                 SdfTapeOpCode.Max => $"Max(v{instruction.InputA}, v{instruction.InputB})",
                 SdfTapeOpCode.Neg => $"-v{instruction.InputA}",
-                _ => EmitPrimitive(source, tape, instruction),
+                _ => EmitPrimitive(source, tape, instruction, Argument),
             };
             source.AppendLine($"    const v{instruction.DestSlot}: f32 = {value};");
         }
         source.AppendLine($"    return v{tape.OutputSlot};");
         source.AppendLine("}");
+        if (parameters.Count > 512 || parameters.Any(v => !float.IsFinite(v)))
+            return new(null, "cir-display-parameter-budget");
+        while (parameters.Count % 4 != 0) parameters.Add(0);
+        var arguments = string.Concat(Enumerable.Range(0, parameters.Count / 4).Select(i => $"q{i}: float4, "));
+        source.Insert(0, $"export function Field({arguments}x: f32, y: f32, z: f32): f32 {{\n");
         string field = source.ToString().Replace("\r\n", "\n", StringComparison.Ordinal);
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CompatibilityVersion + "\n" + field))).ToLowerInvariant();
-        return new(new CirVisualTsProgram(hash, field, root.Bounds)
+        var values = parameterize ? parameters.AsReadOnly() : null;
+        return new(new CirVisualTsProgram(Identity(field, values), field, root.Bounds)
         {
+            Parameters = values,
             ConservativeExteriorStep = true,
         }, null);
     }
@@ -90,7 +119,7 @@ public static class CirVisualTsLowerer
         }
     }
 
-    private static string EmitPrimitive(StringBuilder source, SdfTape tape, SdfTapeInstruction instruction)
+    private static string EmitPrimitive(StringBuilder source, SdfTape tape, SdfTapeInstruction instruction, Func<double, string> argument)
     {
         int index = instruction.PayloadIndex;
         Transform3D inverse = instruction.OpCode switch
@@ -107,7 +136,7 @@ public static class CirVisualTsLowerer
         string prefix = $"p{instruction.DestSlot}";
         for (int axis = 0; axis < 3; axis++)
         {
-            source.AppendLine($"    const {prefix}{axis}: f32 = x * {Literal(matrix[axis])} + y * {Literal(matrix[4 + axis])} + z * {Literal(matrix[8 + axis])} + {Literal(matrix[12 + axis])};");
+            source.AppendLine($"    const {prefix}{axis}: f32 = x * {argument(matrix[axis])} + y * {argument(matrix[4 + axis])} + z * {argument(matrix[8 + axis])} + {argument(matrix[12 + axis])};");
         }
         string x = prefix + "0";
         string y = prefix + "1";
@@ -116,25 +145,25 @@ public static class CirVisualTsLowerer
         switch (instruction.OpCode)
         {
             case SdfTapeOpCode.EvalProfileExtrusion:
-                return EmitProfile(source, tape.ProfilePayloads[index].Profile, prefix, x, y, z);
+                return EmitProfile(source, tape.ProfilePayloads[index].Profile, prefix, x, y, z, argument);
             case SdfTapeOpCode.EvalSphere:
-                return $"Sqrt({x} * {x} + {y} * {y} + {z} * {z}) - {Literal(tape.SpherePayloads[index].Radius)}";
+                return $"Sqrt({x} * {x} + {y} * {y} + {z} * {z}) - {argument(tape.SpherePayloads[index].Radius)}";
             case SdfTapeOpCode.EvalTorus:
                 var torus = tape.TorusPayloads[index];
-                source.AppendLine($"    const {prefix}r: f32 = {radial} - {Literal(torus.MajorRadius)};");
-                return $"Sqrt({prefix}r * {prefix}r + {z} * {z}) - {Literal(torus.MinorRadius)}";
+                source.AppendLine($"    const {prefix}r: f32 = {radial} - {argument(torus.MajorRadius)};");
+                return $"Sqrt({prefix}r * {prefix}r + {z} * {z}) - {argument(torus.MinorRadius)}";
             case SdfTapeOpCode.EvalCylinder:
                 var cylinder = tape.CylinderPayloads[index];
-                source.AppendLine($"    const {prefix}r: f32 = {radial} - {Literal(cylinder.Radius)};");
-                source.AppendLine($"    const {prefix}h: f32 = Abs({z}) - {Literal(cylinder.Height * 0.5)};");
+                source.AppendLine($"    const {prefix}r: f32 = {radial} - {argument(cylinder.Radius)};");
+                source.AppendLine($"    const {prefix}h: f32 = Abs({z}) - {argument(cylinder.Height * 0.5)};");
                 source.AppendLine($"    const {prefix}a: f32 = Max({prefix}r, 0.0);");
                 source.AppendLine($"    const {prefix}b: f32 = Max({prefix}h, 0.0);");
                 return $"Sqrt({prefix}a * {prefix}a + {prefix}b * {prefix}b) + Min(Max({prefix}r, {prefix}h), 0.0)";
             case SdfTapeOpCode.EvalBox:
                 var box = tape.BoxPayloads[index];
-                source.AppendLine($"    const {prefix}a: f32 = Abs({x}) - {Literal(box.Width * 0.5)};");
-                source.AppendLine($"    const {prefix}b: f32 = Abs({y}) - {Literal(box.Height * 0.5)};");
-                source.AppendLine($"    const {prefix}c: f32 = Abs({z}) - {Literal(box.Depth * 0.5)};");
+                source.AppendLine($"    const {prefix}a: f32 = Abs({x}) - {argument(box.Width * 0.5)};");
+                source.AppendLine($"    const {prefix}b: f32 = Abs({y}) - {argument(box.Height * 0.5)};");
+                source.AppendLine($"    const {prefix}c: f32 = Abs({z}) - {argument(box.Depth * 0.5)};");
                 source.AppendLine($"    const {prefix}u: f32 = Max({prefix}a, 0.0);");
                 source.AppendLine($"    const {prefix}v: f32 = Max({prefix}b, 0.0);");
                 source.AppendLine($"    const {prefix}w: f32 = Max({prefix}c, 0.0);");
@@ -143,14 +172,14 @@ public static class CirVisualTsLowerer
                 // Same capped-frustum formula as SdfConeNode/SdfTape, expressed as straight-line typed locals.
                 var cone = tape.ConePayloads[index];
                 source.AppendLine($"    const {prefix}r: f32 = {radial};");
-                source.AppendLine($"    var {prefix}cap: f32 = {Literal(cone.TopRadius)};");
-                source.AppendLine($"    if ({z} < 0.0) {{ {prefix}cap = {Literal(cone.BottomRadius)}; }}");
+                source.AppendLine($"    var {prefix}cap: f32 = {argument(cone.TopRadius)};");
+                source.AppendLine($"    if ({z} < 0.0) {{ {prefix}cap = {argument(cone.BottomRadius)}; }}");
                 double delta = cone.TopRadius - cone.BottomRadius;
                 source.AppendLine($"    const {prefix}a: f32 = {prefix}r - Min({prefix}r, {prefix}cap);");
-                source.AppendLine($"    const {prefix}b: f32 = Abs({z}) - {Literal(cone.Height * 0.5)};");
-                source.AppendLine($"    const {prefix}h: f32 = Clamp((({Literal(cone.TopRadius)} - {prefix}r) * {Literal(delta)} + ({Literal(cone.Height * 0.5)} - {z}) * {Literal(cone.Height)}) / {Literal(delta * delta + cone.Height * cone.Height)}, 0.0, 1.0);");
-                source.AppendLine($"    const {prefix}c: f32 = {prefix}r - {Literal(cone.TopRadius)} + {Literal(delta)} * {prefix}h;");
-                source.AppendLine($"    const {prefix}d: f32 = {z} - {Literal(cone.Height * 0.5)} + {Literal(cone.Height)} * {prefix}h;");
+                source.AppendLine($"    const {prefix}b: f32 = Abs({z}) - {argument(cone.Height * 0.5)};");
+                source.AppendLine($"    const {prefix}h: f32 = Clamp((({argument(cone.TopRadius)} - {prefix}r) * {argument(delta)} + ({argument(cone.Height * 0.5)} - {z}) * {argument(cone.Height)}) / {argument(delta * delta + cone.Height * cone.Height)}, 0.0, 1.0);");
+                source.AppendLine($"    const {prefix}c: f32 = {prefix}r - {argument(cone.TopRadius)} + {argument(delta)} * {prefix}h;");
+                source.AppendLine($"    const {prefix}d: f32 = {z} - {argument(cone.Height * 0.5)} + {argument(cone.Height)} * {prefix}h;");
                 source.AppendLine($"    var {prefix}sign: f32 = 1.0;");
                 source.AppendLine($"    if ({prefix}c < 0.0 && {prefix}b < 0.0) {{ {prefix}sign = -1.0; }}");
                 return $"{prefix}sign * Sqrt(Min({prefix}a * {prefix}a + {prefix}b * {prefix}b, {prefix}c * {prefix}c + {prefix}d * {prefix}d))";
@@ -162,9 +191,8 @@ public static class CirVisualTsLowerer
     // Mirror SdfProfileExtrusionNode on the same canonical spans. Distance is
     // unsigned until all half-open crossings (including inner loops) are counted.
     private static string EmitProfile(StringBuilder source, SdfProfileExtrusionNode profile,
-        string prefix, string x, string y, string z)
+        string prefix, string x, string y, string z, Func<double, string> F)
     {
-        string F(double value) => Literal(value);
         void Write(string line) => source.AppendLine("    " + line);
         var min = prefix + "min";
         var sign = prefix + "sign";

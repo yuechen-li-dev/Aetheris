@@ -34,7 +34,8 @@ Field display is viable for these parts. Keep the BRep for engineering operation
 The extrusion plan owns the section, construction plane and depth range.
 The display field uses that plan after successful boundary construction and
 a manifold check. It carries no exported-primitive volume authority. A changed
-profile or extrusion distance changes the generated shader identity.
+profile or extrusion distance changes the retained field identity. Shader
+reuse is described below.
 
 For a valid closed section, the nearest point on each line or circular arc
 gives the unsigned distance. Splitting arcs at quadrant boundaries makes the
@@ -67,3 +68,48 @@ Only standalone parts defer the display mesh. The 67 new assembly
 definitions keep their prepared meshes to avoid extra shader compilation
 and full-screen draws. The count describes representation coverage.
 It does not establish interactive assembly performance or SSI viability.
+
+## Reusing code across dimension edits
+
+Visual TypeScript generics in the Copeland source tree specialize a typed
+plan. A static dimension would still specialize the code for each value.
+The published Copeland.TS.Backend.Wgsl 0.1.0 used here also rejected a
+generic graphics helper and rejected adding arbitrary float4 fields to
+the canonical material. The same compiler accepted a typed Texture2D<float4>
+and sampler. This is the binding used here. A newer producer with flexible
+material layouts would be worth testing against the draw times below.
+
+`LowerForDisplay` assigns each operand a slot by position, including inverse
+transforms and section coefficients. Coincident values remain independently
+editable. The existing standalone `Lower` still emits a closed field.
+The template fetches the packed operands before the divergent march, then
+passes the same arguments to the distance and normal samples. Packing is
+bounded to 128 texels. Larger fields fall back. The shader cache key includes
+the source, argument count, template and compiler. A hit rebinds source
+identity to the current packet. The full field identity includes the float
+values. Telos shares the pipeline and owns a separate parameter row per draw.
+
+The Helios edit benchmark checks 21 successive resizes across a bracket,
+a drilled plate and a rounded profile. It checks actual module and pipeline
+objects, pixels on both sides of each moved edge, and two simultaneous
+plates with different bores. A rejected or missing parameter row must
+request fallback even when a sibling already validated the pipeline.
+See HeliosCAD `docs/development/reports/2026-12/field-display.md` for
+measurements. Cold creation and steady draw cost remain distinct from edit
+latency. No additional device feature is required for float filtering.
+
+### AOT qualification finding
+
+The mixed-hole box test intermittently failed with a WASM out-of-bounds
+access when applying the +X rim fillet after preview. Four diagnostic
+reproductions had the same stack. A symbol-enabled relink produced the
+same SHA-256 for the native WASM. It mapped the fault to Mono's
+`mono_object_isinst_vtable_mbyref`, reached through
+`Enumerable.Concat<EdgeId>` in `BuildWithHoleTopology`. The precise cause
+inside the runtime is unknown. The builder now lists the distinct rings
+and connectors directly in the original curve order. An unfinished top
+shares the shoulder ring and contributes no separate edges.
+
+To replay, run the production Playwright graph-authoring test matching
+`a Box accepts` with `--repeat-each 8`. A successful run also checks the
+refused radius, STEP surface types, and final face count.

@@ -1,7 +1,7 @@
 @space(clip.position) type ClipPosition = float4;
 @material @binding(0)
 record FieldFrame { tint: float4; roughness: f32; }
-stream Resources { @binding(0) frame: FieldFrame; }
+stream Resources { @binding(0) frame: FieldFrame; /*FieldResources*/ }
 stream Input {
     @location(0) position: float3;
     @location(1) origin: float3;
@@ -25,6 +25,7 @@ stream Output { @target(0) color: float4; @builtin(frag_depth) depth: f32; }
     return { position: float4(input.position, 1.0), origin: input.origin, delta: input.delta, depthRow: input.depthRow, wRow: input.wRow, epsilon: input.epsilon, metallic: input.metallic };
 }
 @pixel function PixelMain(input: Varyings, resources: Resources): Output {
+    /*FieldArguments*/
     const length: f32 = Sqrt(input.delta.x * input.delta.x + input.delta.y * input.delta.y + input.delta.z * input.delta.z);
     const dx: f32 = input.delta.x / length;
     const dy: f32 = input.delta.y / length;
@@ -34,12 +35,12 @@ stream Output { @target(0) color: float4; @builtin(frag_depth) depth: f32; }
         const x: f32 = input.origin.x + t * dx;
         const y: f32 = input.origin.y + t * dy;
         const z: f32 = input.origin.z + t * dz;
-        const d: f32 = Field(x, y, z);
+        const d: f32 = Field(/*FieldValues*/x, y, z);
         if (Abs(d) < input.epsilon) {
             const h: f32 = input.epsilon * 2.0;
-            const gx: f32 = Field(x+h,y,z)-Field(x-h,y,z);
-            const gy: f32 = Field(x,y+h,z)-Field(x,y-h,z);
-            const gz: f32 = Field(x,y,z+h)-Field(x,y,z-h);
+            const gx: f32 = Field(/*FieldValues*/x+h,y,z)-Field(/*FieldValues*/x-h,y,z);
+            const gy: f32 = Field(/*FieldValues*/x,y+h,z)-Field(/*FieldValues*/x,y-h,z);
+            const gz: f32 = Field(/*FieldValues*/x,y,z+h)-Field(/*FieldValues*/x,y,z-h);
             const n: f32 = Max(Sqrt(gx*gx+gy*gy+gz*gz),0.00000001);
             const light: f32 = 0.28 + 0.72 * Abs((gx*0.287347886+gy*0.766261029+gz*0.574695772)/n);
             const s: f32 = Min(Abs((gx*0.161+gy*0.432+gz*0.887)/n),1.0);

@@ -39,6 +39,12 @@ public sealed class DisplayProjectionTests
         var field = FirmamentBuildAndExport.CompileSource(source).Value.Cir!;
         Assert.NotNull(CirShaderArtifactProvider.Resolve(field).Artifact);
         var root = field.RuntimeRoot!;
+        var resized = FirmamentBuildAndExport.CompileSource(source.Replace("Round(5mm)", "Round(3mm)")).Value.Cir!;
+        var binding = CirShaderArtifactProvider.Resolve(resized);
+        Assert.True(binding.CacheHit);
+        Assert.Equal(CirShaderArtifactProvider.Resolve(field).Artifact!.ShaderId, binding.Artifact!.ShaderId);
+        Assert.NotEqual(field.StructuralIdentity, resized.StructuralIdentity);
+        Assert.NotEqual(root.Evaluate(new(29, 14, 2)), resized.RuntimeRoot!.Evaluate(new(29, 14, 2)));
         var tape = SdfTapeLowerer.Lower(root);
         for (var x = -32; x <= 32; x++)
         for (var y = -17; y <= 17; y++)
@@ -95,7 +101,8 @@ public sealed class DisplayProjectionTests
         var pattern = FirmamentBuildAndExport.CompileSource(File.ReadAllText(PathFor("Patterns/four-hole-pattern.firmament"))).Value;
         var multiple = Assert.IsType<FirmamentCirRetention>(pattern.Cir);
         Assert.NotEqual(field.StructuralIdentity, multiple.StructuralIdentity);
-        Assert.NotNull(CirShaderArtifactProvider.Resolve(multiple).Artifact);
+        Assert.NotEqual(CirShaderArtifactProvider.Resolve(field).Artifact!.ShaderId,
+            CirShaderArtifactProvider.Resolve(multiple).Artifact!.ShaderId);
         foreach (var x in new[] { -30, 30 })
         foreach (var y in new[] { -15, 15 })
             Assert.True(multiple.RuntimeRoot!.Evaluate(new(x, y, 4)) > 0);
@@ -130,7 +137,10 @@ public sealed class DisplayProjectionTests
         Assert.NotNull(shader.Artifact);
         Assert.Equal(cir.StructuralIdentity, shader.Artifact.SourceIdentity);
         Assert.Contains("@fragment", shader.Artifact.Wgsl);
-        Assert.Equal(32, Assert.Single(shader.Artifact.Bindings).ByteSize);
+        Assert.Collection(shader.Artifact.Bindings,
+            b => Assert.Equal(new DisplayShaderBinding(0, 0, "uniform", 32), b),
+            b => Assert.Equal(new DisplayShaderBinding(0, 1, "rgba32float", cir.Parameters!.Count * 4), b),
+            b => Assert.Equal(new DisplayShaderBinding(0, 2, "non-filtering", 0), b));
         Assert.True(CirShaderArtifactProvider.Resolve(cir).CacheHit);
         var roundtrip = JsonSerializer.Deserialize<DisplayShaderArtifact>(JsonSerializer.Serialize(shader.Artifact))!;
         Assert.Equal(shader.Artifact.ShaderId, roundtrip.ShaderId);
@@ -201,12 +211,24 @@ public sealed class DisplayProjectionTests
     }
 
     [Fact]
-    public void ShaderIdentityFollowsGeometryAndRejectsCorruptTransport()
+    public void DimensionEditKeepsShaderCodeButChangesItsValuesAndRejectsCorruptTransport()
     {
         var source = File.ReadAllText(PathFor("Basics/cylinder.firmament"));
         var first = FirmamentBuildAndExport.CompileSource(source).Value.Cir!;
         var changed = FirmamentBuildAndExport.CompileSource(source.Replace("12mm", "14mm")).Value.Cir!;
-        Assert.NotEqual(CirShaderArtifactProvider.Resolve(first).Artifact!.ShaderId, CirShaderArtifactProvider.Resolve(changed).Artifact!.ShaderId);
+        Assert.Equal(first.FieldSource, changed.FieldSource);
+        Assert.NotEqual(first.StructuralIdentity, changed.StructuralIdentity);
+        Assert.Contains(12f, first.Parameters!);
+        Assert.Contains(14f, changed.Parameters!);
+        var original = CirShaderArtifactProvider.Resolve(first).Artifact!;
+        var edited = CirShaderArtifactProvider.Resolve(changed);
+        Assert.True(edited.CacheHit);
+        Assert.Equal(0, edited.GenerationMilliseconds);
+        Assert.Equal(original.ShaderId, edited.Artifact!.ShaderId);
+        Assert.Equal(original.Wgsl, edited.Artifact.Wgsl);
+        Assert.Equal(changed.StructuralIdentity, edited.Artifact.SourceIdentity);
+        Assert.Null(CirShaderArtifactProvider.Resolve(first with { Parameters = changed.Parameters }).Artifact);
+        Assert.Null(CirShaderArtifactProvider.Resolve(first with { Parameters = null }).Artifact);
         Assert.Equal(CirShaderArtifactProvider.Resolve(first).Artifact!.ShaderId, CirShaderArtifactProvider.Resolve(first with { DefinitionId = "another-definition" }).Artifact!.ShaderId);
         var failure = CirShaderArtifactProvider.Resolve(first with { FieldSource = "corrupt" });
         Assert.Null(failure.Artifact);

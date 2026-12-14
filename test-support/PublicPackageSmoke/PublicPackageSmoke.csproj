@@ -4,7 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AetherisReleaseVersion Condition="'$(AetherisReleaseVersion)' == ''">2.0.0</AetherisReleaseVersion>
+    <AetherisReleaseVersion Condition="'$(AetherisReleaseVersion)' == ''">2.1.0</AetherisReleaseVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Aetheris.Kernel.Core" Version="$(AetherisReleaseVersion)" />

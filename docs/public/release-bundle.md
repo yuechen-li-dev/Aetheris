@@ -5,14 +5,14 @@ Download a bundle to use the CAD compiler and Cadmata viewer without installing
 
 | System | Archive | Viewer |
 | --- | --- | --- |
-| Windows x64 | `Aetheris-2.0.0-win-x64.zip` | Double-click `Cadmata.exe` |
-| Linux x64 (Intel/AMD, glibc) | `Aetheris-2.0.0-linux-x64.tar.gz` | Run `./Cadmata` in the extracted folder |
-| macOS arm64 (Apple Silicon) | `Aetheris-2.0.0-osx-arm64.tar.gz` | Open `Open Cadmata.command`, or run `./Cadmata` in Terminal |
+| Windows x64 | `Aetheris-2.1.0-win-x64.zip` | Double-click `Cadmata.exe` |
+| Linux x64 (Intel/AMD, glibc) | `Aetheris-2.1.0-linux-x64.tar.gz` | Run `./Cadmata` in the extracted folder |
+| macOS arm64 (Apple Silicon) | `Aetheris-2.1.0-osx-arm64.tar.gz` | Open `Open Cadmata.command`, or run `./Cadmata` in Terminal |
 
-Get the archives from [Releases](https://github.com/yuechen-li-dev/Aetheris/releases/tag/v2.0.0).
+Get the archives from [Releases](https://github.com/yuechen-li-dev/Aetheris/releases/latest).
 Extract the entire archive into a fresh local folder. Preserve executable
 permissions when extracting the Linux/macOS tar archive. You can use
-`tar -xzf Aetheris-2.0.0-linux-x64.tar.gz` (substitute the macOS filename on a Mac).
+`tar -xzf Aetheris-2.1.0-linux-x64.tar.gz` (substitute the macOS filename on a Mac).
 
 Cadmata opens in your existing default browser. Choose a STEP file, click
 **Import STEP 242**, then orbit, select or measure the part. Use **Product Gallery**

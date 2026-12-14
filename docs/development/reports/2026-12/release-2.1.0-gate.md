@@ -31,9 +31,28 @@ The V2 routes have moved to Compose. Cut 1 also removes the old box-hole builder
 | 2.14 | Remove the occupied-cell fillet, internal chamfer and `BrepBody.SafeBooleanComposition`. Standalone box and corner chamfers remain. | done |
 | 2.15 | Keep box extents and analytic records under `Brep/Analytic`. CNC queries read the face boundary. Void checks use shell roles. STEP normalization preserves those roles. | done |
 | 2.16 | Retire the V2 box-hole dispatchers and their private planners. Side breakouts use the prismatic section stack. The [removal report](hole-route-removal.md) covers the 206 focused cases, topology, refusals and STEP replay. | done ([#849](https://github.com/yuechen-li-dev/Aetheris/pull/849)) |
-| 2.17 | Compare STEP and topology fixtures against the 2.0.0 baseline. Review intentional changes to wall and seam counts before updating expectations. | [63 older inputs checked](v1-boolean-retirement.md#upgrade-check-against-200), baseline review open |
+| 2.17 | Review changes in STEP wall and seam counts relative to 2.0.0 | done for the [63-input upgrade set](v1-boolean-retirement.md#upgrade-check-against-200), see below |
 
 The old `BuildComposition` entry point is absent from the kernel. See [the retirement checks](v1-boolean-retirement.md) for comparison against the canonical STEP outputs.
+
+### Topology review
+
+The 57 paired exports include 18 with unchanged face, edge, vertex and shell
+counts. All 39 count changes fall into three groups.
+
+| Pairs | Change | Check |
+| ---: | --- | --- |
+| 28 | Fewer coincident seam vertices | Unique vertex positions rounded to 0.000001 mm are identical. The decline in repeated positions equals the decline in vertex count for every pair. |
+| 10 | Continuous walls replace faces split at section boundaries | FreeCAD grouped the faces by supporting plane, cylinder or cone. Area on each support agreed within 0.001 mm². The machined mounting block goes from 90 to 29 faces. |
+| 1 | The blind shaft's flat floor becomes a drill point | Explicit `termination: Flat` recovers the previous volume and area. |
+
+The only canonical 2.0.0 `Assert Topology` was Learn lesson 5, outside
+those 57 pairs. The new lesson expects 10 vertices, retaining 7 faces,
+15 edges and one shell. Five other inputs produced no standalone STEP.
+The STEP golden tree has no in-place edits relative to 2.0.0. The
+retirement removes 19 legacy files and adds four [stock inputs](../../../../testdata/step242/golden/stock/README.md)
+with their provenance. Keep the existing platform-specific NIST baselines.
+These checks do not establish persistent face IDs.
 
 ## Cut 1: the general boolean
 
@@ -52,8 +71,35 @@ See the [retirement report](v1-boolean-retirement.md) for the migration boundary
 
 | # | Item | Status |
 | --- | --- | --- |
-| R.1 | Release notes: breaking changes (topology of holed boxes and of every Compose body with continuous walls or holes, V1 ops, Server endpoints). Include the 118° default drill point and the flat-floor spelling. | open |
-| R.2 | Persistent face identities: check Helios keyed selections and saved projects survive the hole-wall change | source key survived row reversal, Helios reopen still open |
-| R.3 | Helios: bump the Aetheris pin, resync `src/learn/content.json` (lesson 5 says `vertices: 10`), rerun kernel tests | done (re-pin at release) |
-| R.4 | Version props, SDK package version, release lane tag (2.1.0) | open |
-| R.5 | Full lane, [canonical STEP replay and clean Learn builds](v1-boolean-retirement.md#canonical-replay). Repeat on the final release revision. | serial Windows and canonical replay passed on bfcb57b8, repeat at release |
+| R.1 | Breaking changes, migration, topology, drill clearance and API removals | [2.1.0 release notes](../../../release/2.1.0-notes.md) |
+| R.2 | Reopen saved Helios workspaces and check named selections across the change | passed for both row orders on the [local browser path](https://github.com/yuechen-li-dev/HeliosCAD/blob/4cfc2bae14d57de09805759d8bab803424697043/docs/development/reports/2026-12/aetheris-2.1.0-upgrade.md) |
+| R.3 | Pin the candidate, refresh the learning catalog and test the kernel | [Helios #17](https://github.com/yuechen-li-dev/HeliosCAD/pull/17) pins `d1980775`. Lesson 5 has 10 vertices. All 362 tests passed including the slow gallery. |
+| R.4 | Version props, SDK, client, public package checks and release lane defaults | 2.1.0 prepared. Pushing the tag starts publication. |
+| R.5 | Serial full lane, [canonical STEP replay and clean Learn builds](v1-boolean-retirement.md#canonical-replay) | see candidate evidence below |
+
+### Candidate evidence
+
+The product revision is `d198077567509819fa3d378d0b4664d46895d404`.
+It includes [the direct STEP measurement fix](https://github.com/yuechen-li-dev/Aetheris/pull/851).
+The qualification record is separate so Helios can pin the tested bytes.
+
+- Windows `affected --include-slow --jobs 2` passed 7,425 tests with two
+  optional drawing checks skipped. The serial `full --jobs 1` run with
+  Poppler 26.11.0 passed all 7,427 tests in 21 projects. These local counts
+  include one ignored tessellation diagnostic absent in a clean checkout.
+- Chrome reopened both local ZIPs saved by the prior Helios pin `0a8b8f4d`.
+  The sources and STEP attachments were unchanged. FreeCAD found the 0.5 mm
+  entry round on the left bore in all four exports, including reversed rows.
+  The browser identified each wall independently. Cloud storage, native
+  desktop packaging and arbitrary numeric face IDs were outside this check.
+- The packed CLI reproduced all 388 main STEP hashes and nine extra mold
+  components among 478 canonical inputs. The same 90 inputs had no standalone
+  STEP. All six Learn files built in separate clean directories with matching
+  hashes. Replaying the 63 older inputs reproduced all 57 reviewed outputs
+  byte for byte and the same six non-exports.
+- A clean source archive produced 25 version-aligned public packages.
+  An empty-cache consumer restored the libraries, resolved the 5052-H32
+  material and reimported the STEP generated by a Forge Host template.
+
+The tag triggers the publishing workflow. Keep publication separate from
+qualification and repeat the checks if the product revision changes.

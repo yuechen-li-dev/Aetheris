@@ -19,7 +19,7 @@ foreach (var assemblyName in packageAssemblies)
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
         .InformationalVersion;
 
-    if (version is null || version.Split('+')[0] != (Environment.GetEnvironmentVariable("AETHERIS_RELEASE_VERSION") ?? "2.0.0"))
+    if (version is null || version.Split('+')[0] != (Environment.GetEnvironmentVariable("AETHERIS_RELEASE_VERSION") ?? "2.1.0"))
     {
         throw new InvalidOperationException($"{assemblyName} reported unexpected version '{version}'.");
     }

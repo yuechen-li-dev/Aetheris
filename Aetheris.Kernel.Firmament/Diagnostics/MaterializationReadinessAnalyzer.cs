@@ -66,7 +66,7 @@ internal static class MaterializationReadinessAnalyzer
         {
             SummarizeSource(source),
             SummarizeCandidates(candidates),
-            SummarizeTrimOracle(candidates),
+            SummarizeTrimOracle(candidates, root as SdfSubtractNode),
             SummarizeTopology(topology),
             SummarizePairing(pairing)
         };
@@ -199,10 +199,29 @@ internal static class MaterializationReadinessAnalyzer
     }
 
 
-    private static ReadinessLayerSummary SummarizeTrimOracle(FacePatchCandidateGenerationResult candidates)
+    private static ReadinessLayerSummary SummarizeTrimOracle(FacePatchCandidateGenerationResult candidates, SdfSubtractNode? subtract)
     {
         var reps = candidates.Candidates.SelectMany(c => c.RetainedRegionLoops).Select(l => l.OracleTrimRepresentation).Where(r => r is not null).ToArray();
         var diagnostics = new List<string>();
+        // Report discovery separately. Candidate cells cannot change emission readiness.
+        var cells = 0;
+        var deferred = 0;
+        if (subtract is not null)
+        {
+            foreach (var candidate in candidates.Candidates)
+            {
+                var search = RetainedLoopTrimOracleIntegrator.Discover(subtract, candidate);
+                var label = $"{candidate.CandidateRole}/{candidate.SourceSurface.Provenance}";
+                if (!search.Complete)
+                {
+                    deferred++;
+                    diagnostics.Add($"oracle-trim: interval-discovery-deferred {label} {search.DeferredReason}");
+                    continue;
+                }
+                cells += search.Candidates.Count;
+                diagnostics.Add($"oracle-trim: interval-discovery {label} depth={search.Depth} queries={search.Queries} candidates={search.Candidates.Count}");
+            }
+        }
         diagnostics.Add(reps.Length == 0 ? "oracle-trim: no-tiered-trim-representations-attached" : $"oracle-trim: attached={reps.Length}");
         diagnostics.AddRange(reps.SelectMany(r => r!.Diagnostics).Select(d => d.StartsWith("oracle-trim:", StringComparison.Ordinal) ? d : $"oracle-trim: {d}"));
         diagnostics.AddRange(reps.Where(r => r!.Circle is not null).Select(_ => "oracle-trim: analytic-circle-candidate"));
@@ -217,6 +236,8 @@ internal static class MaterializationReadinessAnalyzer
             diagnostics.Distinct().ToArray(),
             new Dictionary<string, int>
             {
+                ["interval-candidate-cells"] = cells,
+                ["interval-deferred-patches"] = deferred,
                 ["trim-oracle-representations"] = reps.Length,
                 ["strong-trim-oracle"] = candidates.Candidates.SelectMany(c => c.RetainedRegionLoops).Count(l => l.OracleTrimStrongEvidence),
                 ["selected-field-deferred-trim-oracle"] = candidates.Candidates.SelectMany(c => c.RetainedRegionLoops).Count(l => l.OracleTrimRoutingDiagnostic.StartsWith("oracle-trim: selected-opposite-field-deferred:", StringComparison.Ordinal)),

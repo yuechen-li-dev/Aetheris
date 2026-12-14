@@ -30,14 +30,62 @@ internal readonly record struct RestrictedDomain2D(double UMin, double UMax, dou
     internal bool Contains(double u, double v) => u >= UMin && u <= UMax && v >= VMin && v <= VMax;
 }
 
-internal readonly record struct PlanarRectangleParameterization(
-    Point3D Corner00,
-    Vector3D UVector,
-    Vector3D VVector,
-    Vector3D Normal,
-    RestrictedDomain2D Domain)
+internal abstract record RestrictedSurface
 {
-    internal Point3D Evaluate(double u, double v) => Corner00 + (UVector * u) + (VVector * v);
+    internal RestrictedDomain2D Domain => new(0, 1, 0, 1);
+    internal abstract Point3D Evaluate(double u, double v);
+    internal abstract SdfBounds Bounds(RestrictedDomain2D cell);
+
+    protected static SdfBounds Corners(Point3D a, Point3D b, Point3D c, Point3D d)
+        => SdfBounds.Union(SdfBounds.Union(new(a, a), new(b, b)), SdfBounds.Union(new(c, c), new(d, d)));
+}
+
+internal sealed record PlanarRectangleParameterization(
+    Point3D Corner00, Vector3D UVector, Vector3D VVector) : RestrictedSurface
+{
+    internal override Point3D Evaluate(double u, double v) => Corner00 + (UVector * u) + (VVector * v);
+    internal override SdfBounds Bounds(RestrictedDomain2D cell)
+        => Corners(Evaluate(cell.UMin, cell.VMin), Evaluate(cell.UMax, cell.VMin),
+            Evaluate(cell.UMin, cell.VMax), Evaluate(cell.UMax, cell.VMax));
+}
+
+internal sealed record CylinderWallParameterization(
+    Point3D Bottom, Vector3D Axis, Vector3D X, Vector3D Y) : RestrictedSurface
+{
+    internal override Point3D Evaluate(double u, double v)
+    {
+        var (sin, cos) = double.SinCos(u == 1 ? 0 : double.Tau * u);
+        return Bottom + Axis * v + X * cos + Y * sin;
+    }
+
+    internal override SdfBounds Bounds(RestrictedDomain2D cell)
+    {
+        // Endpoints alone miss extrema even on short arcs of a tilted cylinder.
+        // Each world coordinate has two stationary angles per revolution.
+        var bounds = Corners(Evaluate(cell.UMin, cell.VMin), Evaluate(cell.UMax, cell.VMin),
+            Evaluate(cell.UMin, cell.VMax), Evaluate(cell.UMax, cell.VMax));
+        IncludeExtrema(X.X, Y.X);
+        IncludeExtrema(X.Y, Y.Y);
+        IncludeExtrema(X.Z, Y.Z);
+        return bounds;
+
+        void IncludeExtrema(double x, double y)
+        {
+            if (x == 0 && y == 0) return;
+            var u = double.Atan2(y, x) / double.Tau;
+            if (u < 0) u += 0.5;
+            Include(u);
+            Include(u + 0.5);
+        }
+
+        void Include(double u)
+        {
+            if (u <= cell.UMin || u >= cell.UMax) return;
+            var a = Evaluate(u, cell.VMin);
+            var b = Evaluate(u, cell.VMax);
+            bounds = SdfBounds.Union(bounds, SdfBounds.Union(new(a, a), new(b, b)));
+        }
+    }
 }
 
 internal sealed record RestrictedFieldSample(
@@ -50,7 +98,7 @@ internal sealed record RestrictedFieldSample(
 
 internal sealed record SurfaceRestrictedField(
     SourceSurfaceDescriptor SourceSurface,
-    PlanarRectangleParameterization? Parameterization,
+    RestrictedSurface? Parameterization,
     SdfTape? OppositeTape,
     SurfaceRestrictedFieldStatus Status,
     IReadOnlyList<string> Diagnostics)
@@ -64,20 +112,19 @@ internal sealed record SurfaceRestrictedField(
             return new RestrictedFieldSample(u, v, Point3D.Origin, double.NaN, RestrictedFieldSignClassification.Boundary, diag);
         }
 
-        var domain = Parameterization.Value.Domain;
+        var domain = Parameterization.Domain;
         if (!domain.Contains(u, v))
         {
             diag.Add("sample-outside-domain");
         }
 
-        var point = Parameterization.Value.Evaluate(u, v);
+        var point = Parameterization.Evaluate(u, v);
         var value = OppositeTape.Evaluate(point);
         var tol = tolerance ?? ToleranceContext.Default;
         var sign = double.Abs(value) <= tol.Linear
             ? RestrictedFieldSignClassification.Boundary
             : value < 0d ? RestrictedFieldSignClassification.InsideOpposite : RestrictedFieldSignClassification.OutsideOpposite;
         diag.Add("evaluation-available");
-        diag.Add("contour-extraction-not-implemented");
         return new RestrictedFieldSample(u, v, point, value, sign, diag);
     }
 }
@@ -94,14 +141,32 @@ internal static class SurfaceRestrictedFieldFactory
     internal static SurfaceRestrictedField ForSourceAndOpposite(SourceSurfaceDescriptor source, SdfNode opposite, string routingDiagnostic)
     {
         var diagnostics = new List<string>();
-        if (!TryBuildPlanarRectangle(source, out var parameterization, out var parameterizationDiagnostic))
+        RestrictedSurface parameterization;
+        if (source.Family == SurfacePatchFamily.Cylindrical && source.CylindricalGeometryEvidence is { } wall)
+        {
+            var x = source.Transform.Apply(new Vector3D(1, 0, 0));
+            var y = source.Transform.Apply(new Vector3D(0, 1, 0));
+            var axis = wall.TopCenter - wall.BottomCenter;
+            if (!(x.Length > 0 && y.Length > 0 && axis.Length > 0 && wall.Radius > 0) ||
+                double.Abs(x.Dot(y)) > 1e-10 * x.Length * y.Length ||
+                double.Abs(axis.Dot(x)) > 1e-10 * axis.Length * x.Length ||
+                double.Abs(axis.Dot(y)) > 1e-10 * axis.Length * y.Length)
+                return new(source, null, null, SurfaceRestrictedFieldStatus.Unsupported, ["unsupported-cylinder-frame"]);
+            parameterization = new CylinderWallParameterization(wall.BottomCenter, axis,
+                x * (wall.Radius / x.Length), y * (wall.Radius / y.Length));
+            diagnostics.Add("cylinder-wall-parameterization-constructed");
+        }
+        else if (TryBuildPlanarRectangle(source, out var plane, out var parameterizationDiagnostic))
+        {
+            parameterization = plane;
+            diagnostics.Add("planar-rectangle-parameterization-constructed");
+        }
+        else
         {
             diagnostics.Add(parameterizationDiagnostic);
             diagnostics.Add("export-materialization-unchanged");
             return new SurfaceRestrictedField(source, null, null, SurfaceRestrictedFieldStatus.Unsupported, diagnostics);
         }
-
-        diagnostics.Add("planar-rectangle-parameterization-constructed");
 
         diagnostics.Add(routingDiagnostic);
 
@@ -110,7 +175,7 @@ internal static class SurfaceRestrictedFieldFactory
             var tape = SdfTapeLowerer.Lower(opposite);
             diagnostics.Add("opposite-tape-lowered");
             diagnostics.Add("evaluation-available");
-            diagnostics.Add("contour-extraction-not-implemented");
+            diagnostics.Add("interval-discovery-available");
             diagnostics.Add("export-materialization-unchanged");
             return new SurfaceRestrictedField(source, parameterization, tape, SurfaceRestrictedFieldStatus.Ready, diagnostics);
         }
@@ -124,7 +189,7 @@ internal static class SurfaceRestrictedFieldFactory
 
     private static bool TryBuildPlanarRectangle(SourceSurfaceDescriptor source, out PlanarRectangleParameterization parameterization, out string diagnostic)
     {
-        parameterization = default;
+        parameterization = null!;
         if (source.Family != SurfacePatchFamily.Planar)
         {
             diagnostic = "source-surface-unsupported:non-planar";
@@ -158,7 +223,7 @@ internal static class SurfaceRestrictedFieldFactory
             return false;
         }
 
-        parameterization = new PlanarRectangleParameterization(bounded.Corner00, u, v, normal / normal.Length, new RestrictedDomain2D(0d, 1d, 0d, 1d));
+        parameterization = new PlanarRectangleParameterization(bounded.Corner00, u, v);
         diagnostic = "ok";
         return true;
     }

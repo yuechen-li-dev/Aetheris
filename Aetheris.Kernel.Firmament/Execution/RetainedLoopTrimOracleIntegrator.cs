@@ -4,26 +4,25 @@ namespace Aetheris.Kernel.Firmament.Execution;
 
 internal static class RetainedLoopTrimOracleIntegrator
 {
-    internal static List<FacePatchCandidate> Attach(SdfNode root, List<FacePatchCandidate> candidates, List<string> globalDiagnostics)
+    // Search the whole opposite operand even when there is no selected trim.
+    // Keep the fine search out of consumers that only need the existing binder.
+    internal static RestrictedFieldDiscovery Discover(SdfSubtractNode subtract, FacePatchCandidate candidate)
     {
-        if (root is not SdfSubtractNode subtract) return candidates;
+        var side = candidate.CandidateRole == "base-surface-candidate" ? SubtractOperandSide.Left : SubtractOperandSide.Right;
+        var field = SurfaceRestrictedFieldFactory.ForSubtractSource(subtract, candidate.SourceSurface, side);
+        return RestrictedFieldDiscovery.Discover(field);
+    }
 
-        var leftDescriptors = SourceSurfaceExtractor.Extract(subtract.Left).Descriptors;
-        var rightDescriptors = SourceSurfaceExtractor.Extract(subtract.Right).Descriptors;
-
+    internal static List<FacePatchCandidate> Attach(SdfSubtractNode subtract,
+        IReadOnlyList<SourceSurfaceDescriptor> leftDescriptors, IReadOnlyList<SourceSurfaceDescriptor> rightDescriptors,
+        List<FacePatchCandidate> candidates, List<string> globalDiagnostics)
+    {
         var next = new List<FacePatchCandidate>(candidates.Count);
         foreach (var candidate in candidates)
         {
             var sourceSide = candidate.CandidateRole == "base-surface-candidate" ? SubtractOperandSide.Left : SubtractOperandSide.Right;
-            var sourceSet = sourceSide == SubtractOperandSide.Left ? leftDescriptors : rightDescriptors;
             var oppositeSet = sourceSide == SubtractOperandSide.Left ? rightDescriptors : leftDescriptors;
-            var source = sourceSet.FirstOrDefault(d => d.Provenance == candidate.SourceSurface.Provenance);
-            if (source is null)
-            {
-                next.Add(candidate with { Diagnostics = candidate.Diagnostics.Concat(["oracle-trim: source-surface-not-found-for-candidate"]).ToArray() });
-                continue;
-            }
-
+            var source = candidate.SourceSurface;
             var loops = new List<RetainedRegionLoopDescriptor>(candidate.RetainedRegionLoops.Count);
             foreach (var loop in candidate.RetainedRegionLoops)
             {
@@ -35,7 +34,14 @@ internal static class RetainedLoopTrimOracleIntegrator
                     if (build.Status == SelectedOppositeFieldBuildStatus.Success && build.Node is not null)
                     {
                         var oracle = BuildLoopRepresentation(source, build.Node, "selected-opposite-field-used");
-                        loops.Add(loop with { OracleTrimRepresentation = oracle, OracleTrimStrongEvidence = true, OracleTrimRoutingDiagnostic = "oracle-trim: selected-opposite-field-used" });
+                        loops.Add(loop with
+                        {
+                            OracleTrimRepresentation = oracle,
+                            OracleTrimStrongEvidence = oracle is not null,
+                            OracleTrimRoutingDiagnostic = oracle is not null
+                                ? "oracle-trim: selected-opposite-field-used"
+                                : "oracle-trim: selected-opposite-field-deferred:planar-snap-unavailable"
+                        });
                     }
                     else
                     {
@@ -82,10 +88,15 @@ internal static class RetainedLoopTrimOracleIntegrator
         return next;
     }
 
-    private static TieredTrimCurveRepresentation BuildLoopRepresentation(SourceSurfaceDescriptor source, SdfNode opposite, string routing)
+    private static TieredTrimCurveRepresentation? BuildLoopRepresentation(SourceSurfaceDescriptor source, SdfNode opposite, string routing)
     {
         var field = SurfaceRestrictedFieldFactory.ForSourceAndOpposite(source, opposite, routing);
-        var grid = RestrictedFieldGridSampler.Sample(field, new RestrictedFieldGridOptions(65, 65));
+        // Only the pre-existing planar lattice is eligible for analytic snapping.
+        // Refined evidence and cylinder UVs must never authorize a new trim.
+        if (field.Parameterization is not PlanarRectangleParameterization) return null;
+        var search = RestrictedFieldDiscovery.Discover(field, depth: 6);
+        if (!search.Complete) return null;
+        var grid = search.SampleCandidates();
         var extraction = RestrictedFieldMarchingSquaresExtractor.Extract(grid, field.Parameterization);
         var stitched = SurfaceTrimContourStitcher.Stitch(extraction);
         var options = new RestrictedContourSnapOptions(0.06d, 0.02d, 8);

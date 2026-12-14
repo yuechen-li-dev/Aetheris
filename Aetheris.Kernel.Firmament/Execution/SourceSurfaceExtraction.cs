@@ -81,7 +81,8 @@ internal static class SourceSurfaceExtractor
         switch (node)
         {
             case SdfTransformNode transformNode:
-                Visit(transformNode.Child, Transform3D.Compose(accumulated, transformNode.Transform), descriptors, diagnostics, unsupported, replayLog);
+                // Row-vector convention: apply the inner transform before its parents.
+                Visit(transformNode.Child, Transform3D.Compose(transformNode.Transform, accumulated), descriptors, diagnostics, unsupported, replayLog);
                 return;
             case SdfBoxNode box:
                 AddBoxDescriptors(box, accumulated, descriptors, replayLog, nameof(SdfBoxNode));

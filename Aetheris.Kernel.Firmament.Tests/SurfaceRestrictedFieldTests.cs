@@ -105,7 +105,7 @@ public sealed class SurfaceRestrictedFieldTests
         Assert.Equal(s1.Value, s2.Value, 12);
         Assert.Equal(RestrictedFieldSignClassification.InsideOpposite, s1.SignClassification);
         Assert.Contains("evaluation-available", field.Diagnostics);
-        Assert.Contains("contour-extraction-not-implemented", field.Diagnostics);
+        Assert.Contains("interval-discovery-available", field.Diagnostics);
 
         var far = field.Evaluate(0.95d, 0.95d);
         Assert.Equal(RestrictedFieldSignClassification.OutsideOpposite, far.SignClassification);

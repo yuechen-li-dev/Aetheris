@@ -1,0 +1,51 @@
+schema CNC
+
+include Target: Part = Firmament("counterbored-plate").CounterboredPlate;
+include "shop";
+
+Concept Struct Blank: RectangularStock {
+    material: "6061-T6 aluminum"
+    width: 48mm
+    depth: 32mm
+    bottom: 0mm
+    top: 11mm
+}
+
+// Flat-bottom axial cutter for a pre-drilled hole.
+Concept Struct Seat11: Counterbore {
+    diameter: 11mm
+    fluteLength: 12mm
+    length: 55mm
+    flutes: 3
+}
+Concept Struct SeatTool: ToolAssembly {
+    cutter: Seat11
+    slot: 4
+    stickout: 22mm
+    holderDiameter: 24mm
+}
+
+// The backing plate touches the underside. Its circular relief uses part XY.
+Concept Struct Cycle: PlateCycle {
+    facing: Finish
+    drill: MountDrill
+    counterbore: SeatTool
+    breakthrough: 0.3mm
+    exitCenter: [6mm, -3mm]
+    exitDiameter: 12mm
+    exitDepth: 5mm
+}
+Concept Struct TopSide: MillingSetup {
+    axis: +Z
+    origin: [0mm, 0mm, Blank.top]
+    clearance: 5mm
+    tools: [Rougher, Finisher, MountDrill, SeatTool]
+    roughing: Bulk
+    finishing: Finish
+    plateCycle: Cycle
+}
+Job PlateReview {
+    target: Target
+    stock: Blank
+    setups: [TopSide]
+}

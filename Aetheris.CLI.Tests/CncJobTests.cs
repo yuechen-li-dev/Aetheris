@@ -38,6 +38,128 @@ public sealed class CncJobTests
     }
 
     [Fact]
+    public void EveryMountRegionHasAnOwnerEvenWhenPathsAreAbsent()
+    {
+        var job = FirmamentCncCompiler.Compile(Sample).Job!;
+        var coverage = Assert.Single(job.Coverage);
+        Assert.False(job.Complete);
+        Assert.False(job.CanPost);
+        Assert.Equal((15, 0, 12, 3), (coverage.Operations.Length, coverage.Planned, coverage.Missing, coverage.Blocked));
+        var ops = coverage.Operations.ToDictionary(o => o.Id);
+        void Requires(string id, params string[] parents)
+        {
+            Assert.Equal(parents, ops[id].Requires.Select(p => p.Id));
+            Assert.Equal(parents, ops[id].BlockedBy);
+            Assert.All(parents, parent => Assert.True(ops[parent].OrderGroup < ops[id].OrderGroup));
+        }
+        Requires("face/top");
+        Requires("Island/hub", "face/top");
+        Requires("Shaft/bore", "face/top");
+        Requires("Pocket/left", "Island/hub");
+        Requires("Pocket/right", "Island/hub");
+        Requires("Profile/stock", "Island/hub");
+        Requires("finish/perimeterBreak", "Profile/stock");
+        Assert.Null(ops["finish/perimeterBreak"].Volume);
+        foreach (var name in new[] { "mountA", "mountB", "mountC", "mountD" })
+        {
+            Requires($"Shaft/{name}", "Island/hub");
+            Requires($"Seat/{name}", $"Shaft/{name}");
+            Assert.Equal(Math.PI * 3.3 * 3.3 * 14, ops[$"Shaft/{name}"].Volume!.Value, 6);
+            Assert.Equal(Math.PI * (5.5 * 5.5 - 3.3 * 3.3) * 6.5, ops[$"Seat/{name}"].Volume!.Value, 6);
+        }
+        var paths = job.Setups.Single().Paths;
+        Assert.Equal(Enumerable.Range(0, paths.Length), ops.Values.Where(o => o.PathIndex.HasValue).Select(o => o.PathIndex!.Value).Order());
+        foreach (var op in ops.Values)
+        {
+            Assert.NotEmpty(op.Reason);
+            Assert.NotEmpty(op.Remedy);
+            Assert.Equal(op.PathIndex.HasValue ? "Blocked" : "Missing", op.Status);
+            if (op.PathIndex is int i) Assert.Equal(op.Feature, paths[i].Feature);
+        }
+        var shares = ops.Values.SelectMany(o => o.Shares).ToLookup(s => (s.Band, s.Region));
+        Assert.Equal(23, shares.Count);
+        foreach (var (b, band) in job.Removal.Bands.Index())
+        foreach (var (r, region) in band.Regions.Index())
+            Assert.Equal(region.Area * (band.To - band.From), shares[(b,r)].Sum(s => s.Volume), 6);
+        Assert.Equal(218.666667, coverage.PostStackDifference, 6);
+        Assert.Equal(coverage.RequiredVolume, shares.SelectMany(g => g).Sum(s => s.Volume) + coverage.PostStackDifference, 6);
+        Assert.Equal(182227.75, coverage.PathVolume, 2);
+        var inspection = Assert.IsType<InspectionRequirements>(job.Removal.Inspection);
+        var bore = Assert.Single(inspection.Holes, h => h.Name == "BoreSize");
+        Assert.Equal(0.021, bore.TolerancePlus);
+        Assert.Equal(0d, bore.ToleranceMinus);
+        Assert.Equal(3, inspection.Datums.Length);
+        Assert.Equal(5, inspection.Controls.Length);
+        Assert.Contains(inspection.Notes, n => n.Text.Contains("BORE Ra 0.8", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void FacedStockUnblocksOnlyThePathsWeCanActuallyPlan()
+    {
+        var job = FirmamentCncCompiler.Compile(Variant("top: 32mm", "top: 28mm")).Job!;
+        var review = Assert.Single(job.Coverage);
+        Assert.Equal((3, 11, 0), (review.Planned, review.Missing, review.Blocked));
+        Assert.False(review.Complete);
+        Assert.DoesNotContain(review.Operations, o => o.Id == "face/top");
+        Assert.Equal(new[] { "Island/hub", "Pocket/left", "Pocket/right" },
+            review.Operations.Where(o => o.Status == "Planned").Select(o => o.Id));
+    }
+
+    [Theory]
+    [InlineData("validate")]
+    [InlineData("build")]
+    public void StrictCoverageRefusesAnIncompleteJobEvenWithNoPathRefusals(string command)
+    {
+        var folder = Output();
+        var stdout = new StringWriter();
+        string[] args = command == "build" ? [command, Sample, "--output", folder] : [command, Sample];
+        Assert.Equal(1, CliRunner.Run([..args, "--require-complete", "--json"], stdout, new StringWriter()));
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        var result = command == "build" ? doc.RootElement : doc.RootElement.GetProperty("firmamentV2Validation");
+        Assert.False(result.GetProperty("complete").GetBoolean());
+        Assert.False(result.GetProperty("canPost").GetBoolean());
+        Assert.Empty(result.GetProperty("pathRefusals").EnumerateArray());
+        Assert.Equal("cnc-incomplete", result.GetProperty("diagnostics")[0].GetProperty("code").GetString());
+        Assert.Equal(12, result.GetProperty("coverage")[0].GetProperty("missing").GetInt32());
+        if (command == "build")
+        {
+            Assert.False(result.GetProperty("success").GetBoolean());
+            Assert.True(File.Exists(Path.Combine(folder, "job.json")));
+            Assert.Contains("Operation dependencies", File.ReadAllText(Path.Combine(folder, "review.html")));
+        }
+        else Assert.Equal("incomplete", result.GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void TopSideCutsCannotExposeTheEntireBottomAllowance()
+    {
+        var job = FirmamentCncCompiler.Compile(Variant("bottom: 0mm", "bottom: -2mm")).Job!;
+        var bottom = Assert.Single(job.Coverage.Single().Operations, op => op.Id == "face/bottom");
+        Assert.Equal("Blocked", bottom.Status);
+        Assert.Equal(28000d, bottom.Volume);
+        Assert.Empty(bottom.Requires);
+        Assert.Contains("second setup", bottom.Remedy);
+    }
+
+    [Fact]
+    public void StrictCoverageAcceptsOneExposedPocketButStillCannotPost()
+    {
+        var path = Variant("top: 32mm", "top: 14mm");
+        const string model = "pocket-plate.firmament";
+        File.Copy(Path.Combine(Path.GetDirectoryName(Sample)!, model), Path.Combine(Path.GetDirectoryName(path)!, model));
+        File.WriteAllText(path, File.ReadAllText(path).Replace("../PMI/showcase-bearing-mount\").BearingMount", "pocket-plate\").PocketPlate"));
+        var stdout = new StringWriter();
+        Assert.Equal(0, CliRunner.Run(["validate", path, "--require-complete", "--json"], stdout, new StringWriter()));
+        using var doc = JsonDocument.Parse(stdout.ToString());
+        var result = doc.RootElement.GetProperty("firmamentV2Validation");
+        Assert.True(result.GetProperty("complete").GetBoolean());
+        Assert.False(result.GetProperty("canPost").GetBoolean());
+        var op = Assert.Single(result.GetProperty("coverage")[0].GetProperty("operations").EnumerateArray());
+        Assert.Equal("Pocket/tray", op.GetProperty("id").GetString());
+        Assert.Equal("Planned", op.GetProperty("status").GetString());
+    }
+
+    [Fact]
     public void ValidateAndBuildUseSameJob()
     {
         var folder = Output();
@@ -52,6 +174,8 @@ public sealed class CncJobTests
         var paths = plan.RootElement.GetProperty("setups")[0].GetProperty("paths");
         Assert.Equal(3, paths.GetArrayLength());
         Assert.All(paths.EnumerateArray(), path => Assert.Equal(3, path.GetProperty("stages").GetArrayLength()));
+        Assert.All(paths.EnumerateArray(), path =>
+            Assert.True(path.GetProperty("stages")[0].GetProperty("engagement").GetProperty("levels").GetArrayLength() > 0));
         Assert.Equal(284568.690821, removal.GetProperty("removalVolume").GetDouble(), 6);
         Assert.Equal("perimeterBreak", removal.GetProperty("outsideStack")[0].GetProperty("name").GetString());
         Assert.Contains("Work coordinates", File.ReadAllText(Path.Combine(folder, "review.html")));
@@ -113,11 +237,28 @@ public sealed class CncJobTests
             Assert.Null(path.Refusal);
             bool island = path.Feature == "hub";
             var rough = path.Stages[0];
+            var trace = Assert.IsType<RoughEngagement>(rough.Engagement);
+            Assert.True(trace.Selected.AirLength < 0.1 * trace.Baseline.AirLength);
+            Assert.True(trace.Selected.FeedLength < trace.Baseline.FeedLength);
+            Assert.True(trace.Selected.TravelLength < trace.Baseline.TravelLength);
+            Assert.Equal(trace.Baseline.RemovedVolume, trace.Selected.RemovedVolume, 5);
+            Assert.Equal(rough.Depths, trace.Levels.Select(l => l.Z));
+            double prior = path.Top;
+            foreach (var level in trace.Levels)
+            {
+                double expectedArea = island ? 140 * 100 - Math.PI * 22.2 * 22.2 :
+                    15.6 * 39.6 - (4 - Math.PI) * 3.8 * 3.8;
+                Assert.InRange(Math.Abs(level.RemovedVolume / (prior - level.Z) / expectedArea - 1), 0, 0.002);
+                Assert.Equal(level.RemovedVolume, level.VolumeByFeedDistance.Sum(), 5);
+                Assert.InRange(level.AirLength, 0, level.FeedLength);
+                Assert.All(level.Air, span => Assert.True(span.From >= 0 && span.To > span.From && span.To <= level.FeedLength + 1e-7));
+                prior = level.Z;
+            }
             if (island)
             {
                 var horizontal = rough.Chains.SelectMany(c => c)
                     .Where(m => m.Center == null && Math.Abs(m.Start.Y - m.End.Y) < 1e-7);
-                Assert.Equal(2, horizontal.Count(m => Math.Abs(Math.Abs(m.Start.Y) - rough.PathRadius) < 1e-7));
+                Assert.Equal(2, horizontal.Count(m => Math.Abs(Math.Abs(m.Start.Y) - rough.RasterRadius) < 1e-7));
             }
             Assert.Equal(island ? 25.2 : 0.8, rough.PathRadius, 7);
             Assert.Equal(island ? -17.9 : -23.9, rough.Depths.Last(), 7);
@@ -171,8 +312,13 @@ public sealed class CncJobTests
     public void RefusesOnlyAffectedPaths(string before, string after, string feature, string reason, string unaffected)
     {
         var file = Variant(before, after, true);
-        var paths = FirmamentCncCompiler.Compile(file).Job!.Setups.Single().Paths;
+        var job = FirmamentCncCompiler.Compile(file).Job!;
+        var paths = job.Setups.Single().Paths;
         var refused = paths.Single(p => p.Feature == feature);
+        var blocked = job.Coverage.Single().Operations.Single(o => o.Feature == feature);
+        Assert.Equal("Blocked", blocked.Status);
+        Assert.Null(blocked.PathIndex);
+        Assert.Equal(refused.Refusal, blocked.Reason);
         Assert.Contains(reason, refused.Refusal);
         Assert.Empty(refused.Stages);
         Assert.Null(paths.Single(p => p.Feature == unaffected).Refusal);
@@ -273,12 +419,21 @@ public sealed class CncJobTests
         File.AppendAllText(path, "\n" + setup.Replace("Op10", "Op20").Replace("[0mm, 0mm, Billet.top]", "[-65mm, -45mm, 0mm]"));
         var job = FirmamentCncCompiler.Compile(path).Job!;
         Assert.Equal(2, job.Setups.Length);
+        Assert.Equal(2, job.Coverage.Length);
+        foreach (var (first, shifted) in job.Coverage[0].Operations.Zip(job.Coverage[1].Operations))
+        {
+            Assert.Equal(first.Id, shifted.Id);
+            Assert.Equal(first.Requires, shifted.Requires);
+            Assert.Equal(first.EntryZ + 32, shifted.EntryZ);
+        }
         var second = job.Setups[1].Holes.Single(h => h.Name == "mountA");
         Assert.Equal((12d, 12d, 14d), (second.X, second.Y, second.EntryZ));
         Assert.Equal(37, job.Setups[1].ClearanceZ);
         foreach (var (first, shifted) in job.Setups[0].Paths.Zip(job.Setups[1].Paths))
         {
             Assert.Null(shifted.Refusal);
+            Assert.Equal(first.Stages[0].Engagement!.Strategy, shifted.Stages[0].Engagement!.Strategy);
+            Assert.Equal(first.Stages[0].Engagement!.Selected.RemovedVolume, shifted.Stages[0].Engagement!.Selected.RemovedVolume, 5);
             var a = first.Stages[0].Chains[0][0].Start;
             var b = shifted.Stages[0].Chains[0][0].Start;
             Assert.Equal(65, b.X - a.X, 6);

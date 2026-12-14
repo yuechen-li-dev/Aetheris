@@ -14,6 +14,10 @@ internal static class MillingView
 #charts .elevation{height:54px;background:#203e4a;border-top:1px solid #476270}
 #charts .readout{display:block;background:#203e4a;color:white;padding:6px 12px;font:12px monospace}
 #charts .stock{color:#146a61;font-size:12px;padding-top:0}
+#charts .load{height:42px;background:#152d39}
+#charts .feed{display:flex;align-items:center;justify-content:space-between;gap:4px;background:#152d39;color:#d0ebe6;padding:7px 12px;font-size:12px}
+#charts .feed strong{font:12px monospace;color:#a5ead7}
+#charts .air{font-weight:600;color:#15685d;background:#ecf7f4;padding:8px 12px;margin-bottom:8px}
 #charts .row{gap:2px;padding-right:10px}
 #charts select{font:13px system-ui;color:#183849;padding:3px;border:1px solid #c9d4d9;background:white;border-radius:4px}
 #stages,#scrub{display:flex;align-items:center;gap:6px}
@@ -53,7 +57,8 @@ play.onclick=()=>{
 };
 function showPaths(s){
   stop();
-  motion.hidden=!s.paths?.length;
+  const planar=s.paths.filter(p=>p.kind==='Island'||p.kind==='Pocket');
+  motion.hidden=!planar.length;
   if(motion.hidden)return;
   $('stages').replaceChildren();$('key').replaceChildren();
   for(const [label,color] of [['Target','#ebaa55'],['Prior cut','#738b96'],['Swept disk','#98dfcb'],['Centerline','#18675f'],['Contour','#183f94'],['Entry / link','#ce4571'],['Clearance','#6685df'],['Cutter','#f87348']])
@@ -64,7 +69,7 @@ function showPaths(s){
       stop();progress.value=1000;draws=[];charts.replaceChildren();
       for(const b of $('stages').children)b.setAttribute('aria-pressed',b===button);
       let missed=0,samples=0;
-      for(const path of [...s.paths].sort((a,b)=>a.kind===b.kind?0:a.kind==='Pocket'?-1:1)){
+      for(const path of [...planar].sort((a,b)=>a.kind===b.kind?0:a.kind==='Pocket'?-1:1)){
         const article=add(charts,'article');
         if(path.kind==='Island')article.className='island';
         const row=add(article,'div');row.className='row';add(row,'b',path.feature+' · '+path.kind);
@@ -80,7 +85,9 @@ function showPaths(s){
         add(article,'p',(stage.restOnly?'Rest contour':'All levels')+' · '+fmt(stage.cuttingLength)+' mm XY · '+fmt(stage.travelLength)+' mm total').className='metrics';
       }
       $('pathNote').textContent=(samples?fmt(missed)+' misses in '+fmt(samples)+' sampled points. ':'Wall pass only. ')+
-        'Each card replays one level by distance. The strip below shows work Z. Stock is nominal at level end. Facing, drilling, outside profiling and fixtures are excluded.';
+        'Each card replays one level by travel distance. The line shows work Z. '+
+        (key==='Rough'?'Bars show removed volume per mm of feed. Red ticks mark feed with no sampled removal. ':'')+
+        'Stock is nominal at level end. Facing, drilling, outside profiling and fixtures are excluded.';
       seek();
     };
   }
@@ -132,11 +139,32 @@ function drawPath(card,path,stage,origin,levels,clearance){
   const guides=node(profile,'g',{}),overlay=node(g,'g',{'pointer-events':'none'});
   const cursor=node(profile,'line',{y1:0,y2:54,stroke:'#ff9c57','stroke-width':2});
   const readout=add(card,'span');readout.className='readout';
+  const engagement=stage.engagement;
+  let plot,signal,marker,rate,record;
+  if(engagement){
+    const head=add(card,'div');head.className='feed';
+    add(head,'span','Removal / feed');rate=add(head,'strong');
+    plot=node(card,'svg',{class:'load',viewBox:'0 0 512 42',preserveAspectRatio:'none',role:'img','aria-label':'Removed volume per millimetre of feed'});
+    signal=node(plot,'g',{});
+    marker=node(plot,'line',{y1:0,y2:42,stroke:'#ff9c57','stroke-width':2});
+    const before=engagement.baseline.airLength,after=engagement.selected.airLength;
+    add(card,'p','Air feed · '+fmt(before)+' → '+fmt(after)+' mm').className='air';
+  }
   const stock=add(card,'p');stock.className='stock';
   let last=-1,segments,total;
   function prepare(index){
     last=index;segments=[];overlay.replaceChildren();guides.replaceChildren();
     const z=stage.depths[index],balance=stage.stock[index];
+    if(engagement){
+      record=engagement.levels[index];
+      signal.replaceChildren();
+      const values=record.volumeByFeedDistance,peak=Math.max(...values,1e-9);
+      values.forEach((v,i)=>{
+        const h=35*v/peak;
+        node(signal,'rect',{x:i*512/values.length,y:36-h,width:512/values.length-.75,height:h,fill:'#63cbb2'});
+      });
+      for(const span of record.air)node(signal,'rect',{x:512*span.from/record.feedLength,y:37,width:Math.max(1.6,512*(span.to-span.from)/record.feedLength),height:5,fill:'#ff745b'});
+    }
     stock.textContent='After Z '+fmt(z)+' · '+fmt(balance.remainingVolume)+' mm³ left';
     const links=stage.links.filter(m=>m.level===index);
     for(let i=0;i<=chains.length;i++){
@@ -146,7 +174,7 @@ function drawPath(card,path,stage,origin,levels,clearance){
           'stroke-dasharray':link.kind==='Traverse'?'5 4':'none','vector-effect':'non-scaling-stroke'});
         segments.push({...link,trace,color});
       }
-      if(i<chains.length)segments.push({...chains[i],startZ:z,endZ:z,kind:i===chains.length-1?'Contour':'Raster',color:'#98dfcb'});
+      if(i<chains.length)segments.push({...chains[i],feedLength:stage.chains[i].reduce((sum,m)=>sum+m.length,0),startZ:z,endZ:z,kind:i===chains.length-1?'Contour':'Raster',color:'#98dfcb'});
     }
     total=segments.reduce((sum,c)=>sum+c.length,0);
     const y=h=>5+44*(clearance-h)/(clearance-path.floor);
@@ -158,12 +186,16 @@ function drawPath(card,path,stage,origin,levels,clearance){
   }
   draws.push(f=>{
     if(last!==levels.selectedIndex)prepare(levels.selectedIndex);
-    let at=f*total;
+    let at=f*total,feed=0,feeding=false;
     cursor.setAttribute('x1',300*f);cursor.setAttribute('x2',300*f);
     if(f===1)readout.textContent='Retracted · Z '+fmt(clearance)+' mm';
     for(const c of segments){
       const n=Math.max(0,Math.min(at,c.length));
       const ratio=n/c.length;
+      if(engagement&&(c.feedLength||['Ramp','Lead','StayDown','SideFeed'].includes(c.kind))){
+        feed+=ratio*(c.feedLength??c.length);
+        if(at>=0&&at<c.length)feeding=true;
+      }
       if(at>=0&&at<c.length)readout.textContent=c.kind+' · Z '+fmt(c.startZ+ratio*(c.endZ-c.startZ))+' mm';
       if(c.trace){
         const x=c.start.x+ratio*(c.end.x-c.start.x),y=c.start.y+ratio*(c.end.y-c.start.y);
@@ -186,6 +218,15 @@ function drawPath(card,path,stage,origin,levels,clearance){
         for(const el of [cutter,dot]){el.setAttribute('cx',p.x);el.setAttribute('cy',p.y)}
       }
       at-=c.length;
+    }
+    if(record){
+      const position=Math.min(1,feed/record.feedLength);
+      marker.setAttribute('x1',position*512);marker.setAttribute('x2',position*512);
+      const values=record.volumeByFeedDistance;
+      const air=record.air.some(s=>feed>=s.from&&feed<s.to);
+      const load=values[Math.min(values.length-1,Math.floor(position*values.length))]*values.length/record.feedLength;
+      rate.textContent=f===1?fmt(record.removedVolume)+' mm³ cut':!feeding?'Off feed':air?'Air feed':fmt(load)+' mm³/mm';
+      rate.style.color=feeding&&air?'#ff947d':'';
     }
     cutter.style.visibility=dot.style.visibility=f===1?'hidden':'visible';
   });

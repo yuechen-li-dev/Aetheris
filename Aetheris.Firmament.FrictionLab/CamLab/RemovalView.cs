@@ -43,12 +43,14 @@ table{width:100%;font-size:13px;border-collapse:collapse;text-align:right}
 td,th{padding:4px 2px;border-top:1px solid #e5ebea}
 th{color:#55727b;font-weight:500}td:first-child,th:first-child{text-align:left}
 @media(max-width:850px){footer,#list,#inventory{grid-template-columns:1fr}.stat{flex:1 0 40%}main{padding:20px}#inventory{gap:12px}#job{padding:10px}table{font-size:11px}}
-""" + MillingView.Style + """
+""" + MillingView.Style + CoverageView.Style + ProgramView.Style + """
 </style>
 <main>
 <header><div><div class="eyebrow">Aetheris &nbsp; / &nbsp; CAM study &nbsp; / &nbsp; 01</div><h1 id="model"></h1>
 <p id="blank"></p></div><div class="eyebrow">XY sections &nbsp; · &nbsp; Viewed from +Z &nbsp; · &nbsp; mm</div></header>
 <section id="job" hidden><div class="row" id="setups"></div><div id="inventory"></div></section>
+<section id="program" hidden></section>
+<section id="coverage" hidden></section>
 <section id="motion" hidden>
 <div class="row"><h2>Compensated toolpaths</h2><div id="stages"></div><button id="zoom" aria-pressed="false">Inspect contact</button>
 <div id="scrub"><button id="play">Play</button><input id="progress" aria-label="Cut progress" type="range" min="0" max="1000" value="1000"><output id="percent"></output></div></div>
@@ -102,9 +104,11 @@ function showSetup(s){
     t.cutter.kind+' Ø'+fmt(t.cutter.diameter),fmt(t.cutter.fluteLength),fmt(t.stickout),'Ø'+fmt(t.holderDiameter)]));
   table(['Policy','Tool','Step ↓','Step ↔','Wall','Floor'],[s.roughing,s.finishing].map(p=>
     [p.name,p.tool,...[p.maxStepDown,p.maxStepOver,p.wallAllowance,p.floorAllowance].map(fmt)]));
-  document.querySelectorAll('article strong').forEach((label,i)=>label.textContent='Z '+fmt(s.bands[i].to)+' → '+fmt(s.bands[i].from));
+  document.querySelectorAll('#bands article strong').forEach((label,i)=>label.textContent='Z '+fmt(s.bands[i].to)+' → '+fmt(s.bands[i].from));
   showPaths(s);
+  showProgram(s);
   select(null);
+  showCoverage(s);
 }
 for(const [title,value] of [['Blank',blank.volume],['Compose removal',report.removalVolume],['Retained by Compose',report.composeVolume],['Finished STEP',report.stepVolume],['Difference',report.residualVolume]]){
   const el=add($('stats'),'div');el.className='stat';add(el,'small',title+' · mm³');add(el,'strong',fmt(value));
@@ -115,7 +119,7 @@ for(const [key,label] of Object.entries({Keep:'Retain',Exterior:'Clear stock',Po
   add($('legend'),'span',label).prepend(Object.assign(document.createElement('i'),{style:'background:'+colors[key]}));
 }
 const paths=[];
-for(const band of report.bands){
+for(const [b,band] of report.bands.entries()){
   const card=add($('bands'),'article'), row=add(card,'div');row.className='row';
   add(row,'strong','Z '+band.to+' → '+band.from);add(row,'small',fmt(band.to-band.from)+' mm');
   const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');card.append(svg);
@@ -127,25 +131,29 @@ for(const band of report.bands){
   }
   shape('rect',{x:box[0],y:box[1],width:box[2],height:box[3],fill:colors.Keep});
   const group=shape('g',{transform:'scale(1 -1)','fill-rule':'evenodd'});
-  for(const region of band.regions){
+  for(const [r,region] of band.regions.entries()){
     const node=shape('path',{d:region.path,fill:colors[region.kind]},group);
     const ops=region.boundaries.map(b=>b.operation);
     shape('title',{},node).textContent=(ops.join(', ')||'Full layer')+' · '+fmt(region.area)+' mm²';
-    paths.push({node,ops,volume:region.area*(band.to-band.from)});
+    paths.push({node,ops,b,r,volume:region.area*(band.to-band.from)});
   }
   if(band.shadowPath)shape('path',{d:band.shadowPath,fill:colors.Shadow},group);
   const summary=add(card,'div');summary.className='row';
   add(summary,'b',fmt(band.volume)+' mm³');add(summary,'p',band.regions.length+' region'+(band.regions.length===1?'':'s'));
 }
 const buttons=[];
-function select(feature){
+function select(feature,operation){
   let volume=0,shared=false;
-  for(const {node,ops,volume:v} of paths){
-    const active=feature&&ops.some(op=>feature.operations.includes(op));
-    node.style.opacity=(!feature||active)?1:.15;node.classList.toggle('active',!!active);
-    if(active){volume+=v;shared||=ops.some(op=>!feature.operations.includes(op));}
+  for(const {node,ops,b,r,volume:v} of paths){
+    const active=operation?operation.shares.some(s=>s.band===b&&s.region===r):feature&&ops.some(op=>feature.operations.includes(op));
+    node.style.opacity=(!feature&&!operation?.shares.length||active)?1:.15;node.classList.toggle('active',!!active);
+    if(active&&feature){volume+=v;shared||=ops.some(op=>!feature.operations.includes(op));}
   }
   for(const [button,f] of buttons)button.setAttribute('aria-pressed',feature===f);
+  if(operation){
+    $('hint').textContent=operation.id+(operation.shares.length?' · '+fmt(operation.volume)+' mm³ assigned. Highlighted regions may also contain shares of another operation.':' · No isolated section region.');
+    return;
+  }
   const z=setup?.origin[2]??0,hole=setup?.holes.find(h=>h.name===feature?.name);
   $('hint').textContent=feature ? feature.name+' · Z '+fmt(feature.from-z)+' to '+fmt(feature.to-z)+
     (feature.x==null?'':' · XY ('+fmt(hole?.x??feature.x)+', '+fmt(hole?.y??feature.y)+')')+' · '+fmt(volume)+' mm³ in '+(shared?'shared ':'')+'adjacent removal regions.'+
@@ -158,7 +166,7 @@ for(const f of report.features){
   buttons.push([button,f]);button.onclick=()=>select(button.getAttribute('aria-pressed')==='true'?null:f);
 }
 $('reset').onclick=()=>select(null);select(null);
-""" + MillingView.Script + """
+""" + MillingView.Script + CoverageView.Script + ProgramView.Script + """
 if(data.setups)showSetup(data.setups[0]);
 $('missing').textContent=report.outsideStack.map(f=>f.name+' · '+f.kind+(f.extent==null?'':' '+f.extent+' mm')+(f.target?' on '+f.target:'')).join(' / ')||'No unmatched feature receipts';
 $('delta').textContent='Compose volume minus reimported STEP volume is '+fmt(report.residualVolume)+' mm³. This net difference cannot locate every local change.';

@@ -15,6 +15,7 @@ public sealed record MillMove(MillPoint Start, MillPoint End, MillPoint? Center 
 
 public sealed record SweepCheck(double WallClearance, double GridPitch, int InteriorSamples, int MissedSamples)
 {
+    public string Method { get; init; } = "Sampled";
     public int PreviouslyCleared { get; init; }
 }
 
@@ -26,6 +27,8 @@ public sealed record MillStage(string Kind, string Tool, double Diameter, double
     public StockLevel[] Stock { get; init; } = [];
     public MillLink[] Links { get; init; } = [];
     public bool RestOnly { get; init; }
+    public RoughEngagement? Engagement { get; init; }
+    public double RasterRadius { get; init; }
     public double TravelLength => CuttingLength + Links.Sum(m => m.Length);
 }
 
@@ -39,8 +42,8 @@ internal static class PlanarMilling
     private const double Tol = 1e-7;
 
     internal static MillingPath[] Plan(MillingSetup setup, RemovalReport report) =>
-        MillLinking.Connect(report.Features.Where(f => f.Kind is "Pocket" or "Boss").OrderByDescending(f => f.To)
-            .Select(f => PlanFeature(f, setup, report)).ToArray(), setup.ClearanceZ);
+        report.Features.Where(f => f.Kind is "Pocket" or "Boss").OrderByDescending(f => f.To)
+            .Select(f => PlanFeature(f, setup, report)).ToArray();
 
     private static MillingPath PlanFeature(Obligation feature, MillingSetup setup, RemovalReport report)
     {
@@ -100,29 +103,57 @@ internal static class PlanarMilling
                 var contour = Moves(shifted[0], setup.Origin);
                 var arc = contour.First(m => m.Center != null);
                 double pathRadius = arc.Start.Distance(arc.Center!.Value);
-                var chains = new List<MillMove[]>();
-                double spacing = 0;
-                var rest = name == "Floor" ? stock.Remaining() : null;
+                var rest = name == "Floor" ? stock.RoughStock : null;
                 var restOnly = rest != null && stock.CanSkipRaster(rest, tool.Cutter.Diameter);
-                if (fill && !restOnly)
+                var original = Pattern(0);
+                var selected = name == "Rough" ? EngagementPlanner.Select(stock, area, original,
+                    () => Pattern(Math.Min(radius / 2, policy.MaxStepOver * 0.8))) : original;
+                return selected with { Stock = stock.Advance(name, policy.WallAllowance, depths) };
+
+                MillStage Pattern(double reserve)
                 {
-                    if (island) spacing = IslandRaster(area, pathRadius, policy.MaxStepOver, radius, chains);
-                    else spacing = PocketRaster(area, pathRadius, policy.MaxStepOver, chains);
+                    var chains = new List<MillMove[]>();
+                    double spacing = 0, rasterRadius = pathRadius + (island ? reserve : -reserve);
+                    if (fill && !restOnly)
+                    {
+                        if (island) spacing = IslandRaster(area, rasterRadius, policy.MaxStepOver, radius, chains, reserve > 0);
+                        else spacing = PocketRaster(area, rasterRadius, policy.MaxStepOver, chains);
+                    }
+                    chains.Add(reserve == 0 ? contour : StartNear(contour, chains[^1][^1].End, island));
+                    var check = MillSweep.Check(area, chains, radius, policy.WallAllowance, fill,
+                        rest, stock.ProbeZ, restOnly ? cuts[0] : null);
+                    var links = MillLinking.Build(area, setup.ClearanceZ, top, name, depths, chains,
+                        radius, policy.WallAllowance, floor + rough.FloorAllowance, rough.WallAllowance);
+                    return new(name, tool.Name, tool.Cutter.Diameter, policy.WallAllowance, policy.FloorAllowance,
+                        offset, pathRadius, spacing, depths, chains.ToArray(), check)
+                        { Links = links, RestOnly = restOnly, RasterRadius = Math.Max(0,rasterRadius) };
                 }
-                chains.Add(contour);
-                var check = MillSweep.Check(area, chains, radius, policy.WallAllowance, fill,
-                    rest, stock.ProbeZ, restOnly ? cuts[0] : null);
-                var links = MillLinking.Build(area, setup.ClearanceZ, top, name, depths, chains,
-                    radius, policy.WallAllowance, floor + rough.FloorAllowance, rough.WallAllowance);
-                return new(name, tool.Name, tool.Cutter.Diameter, policy.WallAllowance, policy.FloorAllowance,
-                    offset, pathRadius, spacing, depths, chains.ToArray(), check)
-                    { Stock = stock.Advance(name, policy.WallAllowance, depths), Links = links, RestOnly = restOnly };
             }
         }
         catch (InvalidDataException error)
         {
             return new(feature.Name, kind, top, floor, error.Message, []);
         }
+    }
+
+    private static MillMove[] StartNear(MillMove[] contour, MillPoint end, bool island)
+    {
+        if (!island)
+        {
+            int first = Enumerable.Range(0,contour.Length).MinBy(i => end.Distance(contour[i].Start));
+            return [..contour[first..], ..contour[..first]];
+        }
+        // A circular contour can start exactly opposite the last raster contact.
+        var c = contour[0].Center!.Value;
+        double angle = Math.Atan2(end.Y-c.Y,end.X-c.X), r = c.Distance(contour[0].Start);
+        MillPoint At(double a) => new(c.X+r*Math.Cos(a),c.Y+r*Math.Sin(a));
+        var result = new List<MillMove>();
+        foreach (var arc in contour)
+        {
+            result.Add(new(At(angle),At(angle+arc.Sweep),c,arc.Sweep));
+            angle += arc.Sweep;
+        }
+        return result.ToArray();
     }
 
     private static int Count(double distance, double limit)
@@ -133,7 +164,7 @@ internal static class PlanarMilling
         return (int)count;
     }
 
-    private static double[] Steps(double high, double low, double step)
+    internal static double[] Steps(double high, double low, double step)
     {
         int n = Count(high - low, step);
         return Enumerable.Range(1, n).Select(i => i == n ? low : high - i * step).ToArray();
@@ -166,7 +197,7 @@ internal static class PlanarMilling
         {
             double u = i * pitch - across - r;
             var d = Math.Max(Math.Abs(u) - across, 0);
-            double v = along + Math.Sqrt(Math.Max(0, r * r - d * d));
+            double v = along + (r <= 0 ? r : Math.Sqrt(Math.Max(0, r * r - d * d)));
             MillPoint Point(double t) => vertical ? new(a.Center.X + u, a.Center.Y + t) : new(a.Center.X + t, a.Center.Y + u);
             if (i % 2 == 1) v = -v;
             if (i != 0) path.Add(new(path[^1].End, Point(-v)));
@@ -177,7 +208,7 @@ internal static class PlanarMilling
     }
 
     // Split the raster around the expanded island. Connect on the circle, never chord through the island.
-    private static double IslandRaster(MillArea a, double r, double step, double radius, List<MillMove[]> chains)
+    private static double IslandRaster(MillArea a, double r, double step, double radius, List<MillMove[]> chains, bool allowTrim)
     {
         double left = a.StockCenter.X - a.HalfX, right = a.StockCenter.X + a.HalfX;
         double bottom = a.StockCenter.Y - a.HalfY, top = a.StockCenter.Y + a.HalfY;
@@ -190,6 +221,9 @@ internal static class PlanarMilling
         right -= dx;
         bottom += inset;
         top -= inset;
+        if (bottom >= a.Center.Y - r || top <= a.Center.Y + r ||
+            left >= a.Center.X - r || right <= a.Center.X + r)
+            throw new InvalidDataException("Not enough room for the island raster. Use a smaller cutter.");
         var pitch = 0d;
         // End the lower strip on the left and the upper strip on the right.
         // This gives each split strip a short tangent-side link at cutting depth.
@@ -212,7 +246,12 @@ internal static class PlanarMilling
                 double y = i == n ? hi : lo + i * dy;
                 double v = y - a.Center.Y;
                 var inner = a.Center.X + side * Math.Sqrt(Math.Max(0, r * r - v * v));
-                MillPoint p = new(side == 1 ? right : left, y), q = new(side == 0 ? right : inner, y);
+                // Opposing strips can meet three pitches apart after an empty
+                // out-and-back is removed. Extend the neighboring cutter caps
+                // enough to overlap even at the outermost edge of the blank.
+                double extra = allowTrim && Math.Abs(r - Math.Abs(v)) <= 3.01 * step
+                    ? Math.Max(0, dx - Math.Sqrt(Math.Max(0, radius * radius - 2.25 * step * step))) : 0;
+                MillPoint p = new(side == 1 ? right + extra : left - extra, y), q = new(side == 0 ? right + extra : inner, y);
                 bool returning = (i - skip) % 2 == 1;
                 if (side == 0 && (n % 2 == 1) != endLeft) returning = !returning;
                 if (returning) (p, q) = (q, p);

@@ -570,6 +570,7 @@ public static class CliRunner
         string? selectedState = null;
         var json = false;
         var locked = false;
+        var requireComplete = false;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -593,6 +594,9 @@ public static class CliRunner
                 case "--state":
                     stderr.WriteLine("Build option --state requires a single sculpting state name.");
                     return 1;
+                case "--require-complete":
+                    requireComplete = true;
+                    break;
                 case "--locked":
                     locked = true;
                     break;
@@ -622,7 +626,12 @@ public static class CliRunner
                 return 1;
             }
             if (domain == FirmamentCommandDomain.CNC)
-                return CncCommand.Run(sourcePath, true, outPath, json, stdout, stderr);
+                return CncCommand.Run(sourcePath, true, outPath, json, stdout, stderr, requireComplete);
+            if (requireComplete)
+            {
+                stderr.WriteLine("--require-complete applies only to CNC jobs.");
+                return 1;
+            }
             if((domain == FirmamentCommandDomain.Drawing||domain == FirmamentCommandDomain.Analysis) && outPath is not null && Path.GetExtension(outPath).Equals(".step",StringComparison.OrdinalIgnoreCase))
             {
                 var diagnostic=FirmamentBuildAdmissionValidation.Present(new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed,KernelDiagnosticSeverity.Error,
@@ -2656,6 +2665,7 @@ Model CanonicalPanel {
         var explain = false;
         var parseOnly = false;
         var locked = false;
+        var requireComplete = false;
         var shadow = false;
         var shadowAst = false;
         var forgePackPaths = new List<string>();
@@ -2682,6 +2692,9 @@ Model CanonicalPanel {
                 case "--parse-only":
                     parseOnly = true;
                     break;
+                case "--require-complete":
+                    requireComplete = true;
+                    break;
                 case "--locked":
                     locked = true;
                     break;
@@ -2706,6 +2719,7 @@ Model CanonicalPanel {
         }
 
         if (shadowAst && !shadow) { stderr.WriteLine("--ast requires --shadow."); return 1; }
+        if (shadow && requireComplete) { stderr.WriteLine("--require-complete cannot be combined with --shadow."); return 1; }
         if (!DependencyLockCommand.Verify(sourcePath, locked, json, stdout, stderr, JsonOptions, "validate")) return 1;
         if (shadow)
         {
@@ -2729,7 +2743,12 @@ Model CanonicalPanel {
         validationSource = frontend.Source;
         var domain = FirmamentCommandRouting.Select(validationSource, sourcePath, frontend.Schema);
         if (domain == FirmamentCommandDomain.CNC)
-            return parseOnly ? RejectParseOnly("CNC") : CncCommand.Run(sourcePath, false, null, json, stdout, stderr);
+            return parseOnly ? RejectParseOnly("CNC") : CncCommand.Run(sourcePath, false, null, json, stdout, stderr, requireComplete);
+        if (requireComplete)
+        {
+            stderr.WriteLine("--require-complete applies only to CNC jobs.");
+            return 1;
+        }
         if(domain == FirmamentCommandDomain.Drawing)
         {
             if (parseOnly) return RejectParseOnly("Drawing");
@@ -5723,6 +5742,7 @@ Model CanonicalPanel {
         stdout.WriteLine("Options:");
         stdout.WriteLine("  --output <path> Optional output STEP path; defaults to a .step file beside the source.");
         stdout.WriteLine("  --locked        Require firmament.lock.toml; an existing lock is always checked.");
+        stdout.WriteLine("  --require-complete  CNC only. Write the review but fail if any operation is missing or blocked.");
         stdout.WriteLine("  --json         Emit machine-readable success/failure JSON.");
         stdout.WriteLine("  -h, --help     Show this help.");
         stdout.WriteLine();
@@ -5755,6 +5775,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  --ast                 Include the detailed AST with --shadow. Structural parsing does not establish semantic admission.");
         stdout.WriteLine("  --parse-only          Use an available static analyzer; success is labelled parsed-not-built.");
         stdout.WriteLine("  --locked              Require firmament.lock.toml; an existing lock is always checked.");
+        stdout.WriteLine("  --require-complete    CNC only. Fail if any operation is missing or blocked.");
         stdout.WriteLine("  --forge-pack <path>   Load a trusted local .NET assembly containing IForgeConceptPack implementations. This executes local code; Aetheris does not sandbox external packs. Do not load untrusted packs.");
     }
 

@@ -1667,7 +1667,7 @@ public static partial class FirmamentBuildAndExport
             if (!plannedStep.IsSuccess || plannedStep.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(plannedStep.Diagnostics);
             var plannedReimport = Step242Importer.ImportBody(plannedStep.Value);
             if (!plannedReimport.IsSuccess || plannedReimport.Value is null || !FirmamentManifoldChecker.IsManifold(plannedReimport.Value)) return Fail("ProfileBoundaryChamferStepReimportFailed");
-            return KernelResult<FirmamentStepExportResult>.Success(Complete(plannedStep.Value));
+            return KernelResult<FirmamentStepExportResult>.Success(Complete(plannedStep.Value) with { RuntimeStepPmi = semanticPmi });
         }
         if (emitted.Body is null || emitted.Correspondence is null) return Fail("MissingCorrespondenceEvidence");
         // The legacy rectangular-face compiler below rebuilds a single stock prism.

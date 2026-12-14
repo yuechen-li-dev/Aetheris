@@ -1,6 +1,26 @@
 # CNC setup and stock removal review
 
-Use `schema CNC` to check a milling job against an existing Firmament part. You can inspect material at each height, find regions hidden from above and replay compensated cutter paths for rounded pockets and circular islands. The review contains no machine commands.
+Use `schema CNC` to check a milling job against an existing Firmament part. You can inspect material at each height, find regions hidden from above and replay a setup from its first tool selection to final retract. The review contains no machine commands.
+
+## Replay a counterbored plate
+
+Build the [plate job](../../../fixtures/Canonical/CNC/plate-cycle.firmament) from the repository root. It imports the [plate geometry](../../../fixtures/Canonical/CNC/counterbored-plate.firmament) and [shop library](../../../fixtures/Canonical/CNC/shop.firmament).
+
+```sh
+aetheris build fixtures/Canonical/CNC/plate-cycle.firmament --require-complete --output artifacts/local/cnc/plate
+```
+
+Open `review.html`. Under **Setup replay**, choose a pass to see its last cut before retraction. The top view shows travel. The section through the hole shows the cut depths and the relief in the support. The blank top starts at work Z 0. Facing removes 1 mm. The drill point passes the underside at Z −11 and reaches Z −13.28. The 4 mm seat ends at Z −5. **Play** gives each pass the same time on screen. Facing updates the section at the end of the pass.
+
+The optional `plateCycle` field on `MillingSetup` names a `PlateCycle` Concept Struct. It selects a zero-allowance facing policy and two tool assemblies. The compiler uses the part's hole location, diameters and seat depth. The drill and the axial, flat-bottom counterbore cutter must match the respective diameters.
+
+The backing plate contacts the blank bottom. Its single circular relief is specified by `exitCenter` in **part XY**, `exitDiameter` and `exitDepth`. The compiler converts the center to work coordinates. It checks the relief boundary against the full drill radius and checks depth against both the point length and the full-diameter `breakthrough` allowance. Changing the support location leaves the part unchanged. An offset or shallow relief can block the shaft and its dependent seat.
+
+### Read the ordered events
+
+Each setup's `program.events` in `job.json` includes setup, tool changes, pass boundaries, rapid and feed moves. Each move retains operation, feature, tool and stage. Poses use absolute work coordinates in mm. Arcs have an absolute XY center and a signed sweep in radians. The initial pose is at clearance. Machine home and actual tool-change travel are unspecified.
+
+The compiler checks continuity, tool and pass order, clearance transfers, arc endpoints, travel and move counts. Facing checks full-width intervals at final depth. Axial checks compare position, diameter and depth with the part. A setup with missing work can still replay available paths. Check `program.ready` and `program.errors` before using a review. A replay is limited to 250,000 events per setup. These checks leave full stock, holder, clamp and machine simulation open.
 
 ## Try the bearing mount
 
@@ -14,6 +34,32 @@ aetheris build fixtures/Canonical/CNC/bearing-mount.firmament --output artifacts
 Open `review.html` in a browser. Select `mountA` to see the larger counterbore narrow to its shaft. The stock top is work Z zero. The counterbore opens at −18 mm and ends at −24.5 mm. Its shaft continues to −32 mm. The pocket floors are at −24 mm.
 
 The same directory contains `job.json`. Its `removal` section uses part coordinates, with XY paths in millimetres, positive Y up and even-odd fill. Each setup has its own work-coordinate bands and holes. The bands describe simultaneous cross-sections of the target at different heights. They do not prescribe a cutting sequence.
+
+## Check operation coverage
+
+Open **Operation dependencies**. Select **Clear around · hub** and follow **Requires Face top**. The first hub cut starts 4 mm below the blank top. Its path assumes that material is gone. The same missing face cut also blocks the pockets through their dependency on hub clearing.
+
+| Status | Meaning |
+| --- | --- |
+| Planned | The path exists and every prerequisite is planned. |
+| Missing | No path covers this operation. The review explains what to add. |
+| Blocked | The compiler found an obstruction, ambiguous region, refused path or unmet prerequisite for a generated path. |
+
+The groups show the earliest point at which dependencies allow an operation. Two operations in the same group may still compete for a tool or require different workholding. The mount's center bore and hub clearing both start at the faced surface. Each mounting shaft starts at the lower surface exposed by hub clearing. The planner chooses shaft before seat for a counterbore. The outside profile establishes the perimeter for its chamfer.
+
+To require all operations to be planned, run
+
+```sh
+aetheris validate fixtures/Canonical/CNC/bearing-mount.firmament --require-complete --json
+```
+
+The example exits with status 1 and `cnc-incomplete`. A regular review can succeed with `complete: false`. A strict `build` still writes both review files for an incomplete plan. Posting stays disabled even when operation coverage passes.
+
+In `job.json`, each entry in `coverage` describes one setup independently. No stock transfers between setups. Each operation has an ID, direct prerequisites in `requires`, and unresolved parent IDs in `blockedBy`. A zero-based `pathIndex` points into the setup's `paths` when a path exists. The CLI summary's `planned` counts generated path groups. Use `coverage[].planned` for the count with satisfied dependencies.
+
+Each share identifies a zero-based band and region in `removal.bands`. A counterbore splits the wider disk between the shaft core and the annular seat. `pathVolume` counts nominal shares with paths, including blocked ones. The post-Compose finish has its own operation. Its volume is unspecified because `postStackDifference` measures only the net change to the final STEP. These figures describe target geometry. Use the replay to inspect actual cuts.
+
+Open **Inspection and shop notes** to review available semantic PMI from the part. The bore tolerance, datum controls, edge treatment and finish notes still require independent checks.
 
 ## Inspect the cut
 
@@ -34,7 +80,15 @@ The planner checks wall clearance along lines and arcs. It separately samples th
 
 ## Remaining stock and travel
 
-Each `stock` entry gives the nominal floor and wall volumes remaining in that feature after one depth. For a checked fill the planner represents the cleared section as an extrusion, then subtracts it from the feature's removal volume using CIR. Wall finishing reduces the remaining sleeve. This model assumes ideal flat-end cuts and records stock at level boundaries.
+Each `stock` entry gives nominal floor and wall volumes remaining in one feature after a depth. The roughing simulation also starts with the feature's removal region in CIR and subtracts each flat-end sweep in execution order. A descending ramp cuts each column to the height at the last contact of the disk. A second pass through the same space only removes material if it reaches deeper. The model assumes an exposed feature top. It tracks each feature separately.
+
+### Read the roughing graph
+
+Select **Rough** and drag the slider. The line shows Z against total travel. The bars below it show approximate removal in mm³ per mm of feed, averaged over equal lengths of the selected level. The bar cursor pauses during positioning. Red ticks mark intervals of feed with no sampled removal. The **Air feed** comparison sums all roughing levels for that feature.
+
+The planner tries leaving material for the compensated contour and starting it near the last raster contact. Around an island it can also shorten a reversal when both legs and the turn cross already cleared stock at every depth. It rechecks wall clearance, swept coverage and the final height at every sampled column. A variant must reduce air feed, feed length and total local travel to replace the original raster. The lowest air feed wins among qualifying variants.
+
+In `job.json`, the rough stage's `engagement` gives the baseline and selected totals. Comparison travel excludes setup transfers between features. Feed includes ramps, side entry, lead-in, direct links and cutting chains. Air spans use cumulative feed distance within a level. The simulator integrates column heights on a grid spaced by `pitch` and groups contacts into intervals up to `binLength` mm long. Grid spacing and bin boundaries affect the estimates. The graph cannot establish continuous coverage, cutting force or cycle time. The simulation budget per feature is two million mm of rough travel and 100,000 repeated chain moves.
 
 Try setting `Bulk.floorAllowance` to `0mm` in a copy of the shop library. That asks the rougher to produce the final floor surface. When the floor is already open and the wall strip fits the finishing cutter, **Finish floor** uses a rest contour. The planner checks the CIR core and replays the earlier swept disks on the finishing grid. A point credited to a prior cut must pass both checks. Any positive floor allowance requires a floor raster. Keep the original allowance if the floor needs a separate finishing cut.
 
@@ -90,6 +144,8 @@ List each setup once. The origin is a point in part coordinates. Subtract that p
 | --- | --- |
 | `FlatEndMill` | `diameter`, `fluteLength`, `length`, positive integer `flutes` |
 | `Drill` | `diameter`, `fluteLength`, `length`, `pointAngle` in degrees |
+| `Counterbore` | `diameter`, `fluteLength`, `length`, positive integer `flutes` |
+| `PlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `exitCenter`, `exitDiameter`, `exitDepth` |
 | `ToolAssembly` | `cutter`, positive integer `slot`, `stickout`, `holderDiameter` |
 | `MillingSetup` | `axis`, `origin`, `clearance`, `tools`, `roughing`, `finishing` |
 
@@ -121,7 +177,8 @@ The policy's own tool supplies `tool.cutter.diameter`, `tool.cutter.fluteLength`
 
 - The compiler admits constant XY sections with line and circular boundaries along world +Z. Unsupported orientations and varying sections such as countersinks reject.
 - Paths cover isolated axis-aligned rectangular pockets with four equal tangent corner radii and a single circular island in open rectangular stock. The outline must remain constant through the cut. The island strategy allows the cutter to overhang the blank.
-- Each feature assumes its top is exposed. The review checks flute length and holder height conservatively. It assumes a ramp-capable cutter, open space outside the blank and unobstructed setup clearance. It does not qualify fixtures, entry loads, surface finish, feeds or tool changes. Facing, outside profiling, drilling and chamfering are excluded.
+- Each individual path assumes its top is exposed. The dependency check traces that assumption through overlapping sections. The review checks flute length and holder height conservatively. It assumes a ramp-capable cutter, open space outside the blank and unobstructed setup clearance. It does not qualify fixtures, entry loads, surface finish, feeds or tool changes.
+- Facing, through drilling and counterboring require an explicit plate cycle. The axial process covers a flat top and a through exit at the bottom of the blank. Outside profiling, precision boring and chamfering remain inventory entries without generated paths.
 - A drill match compares diameter only. The shadow calculation checks vertical rays. Neither establishes cutter reach, holder clearance, workholding or machine feasibility.
 - The compiler compares the nominal removal volume with the reimported STEP. Downstream features such as the mount's perimeter chamfer are reported separately. A zero net difference cannot establish local agreement.
 - `validate` builds the job in memory. `build` writes a directory. Use [dependency locks](inventory.md) to detect changes to the shop or imported part.

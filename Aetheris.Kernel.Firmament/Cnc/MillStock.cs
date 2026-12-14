@@ -3,9 +3,7 @@ using Aetheris.Continuum.Cir;
 
 namespace Aetheris.Kernel.Firmament.Cnc;
 
-/// <summary>Remaining material in one +Z removal obligation. A filled, checked raster is
-/// compacted into its analytic section. Keep the actual disk-union check separate:
-/// CIR occupancy describes the nominal result, not the scallops of an unverified path.</summary>
+/// <summary>Nominal level balances and the incremental CIR roughing stock for one +Z feature.</summary>
 internal sealed class MillStock
 {
     private readonly MillArea area;
@@ -19,23 +17,15 @@ internal sealed class MillStock
         this.area = area;
         this.top = roughZ = wallZ = top;
         this.floor = floor;
-        target = Section(area, 0, floor, top);
+        target = Section(area, floor, top);
     }
 
-    // At most two prisms: the unfinished floor and the sleeve left at the wall.
-    internal SdfContinuumRegion Remaining()
-    {
-        SdfNode rest = target;
-        if (roughZ < wallZ)
-            rest = new SdfSubtractNode(rest, Section(area, roughWall, roughZ, top + 1));
-        if (wallZ < top)
-            rest = new SdfSubtractNode(rest, Section(area, 0, wallZ, top + 1));
-        return new(new("milling.rest"), rest);
-    }
+    internal SweptStock Initial(double pitch) => new(new SdfContinuumRegion(new("milling.target"),target), pitch);
+    internal IContinuumRegion? RoughStock { get; set; }
 
     // For these constant sections the core floor layer is either present everywhere
     // or absent everywhere. Never infer that from a few empty samples alone.
-    internal bool CanSkipRaster(SdfContinuumRegion rest, double diameter)
+    internal bool CanSkipRaster(IContinuumRegion rest, double diameter)
     {
         if (roughZ != floor || roughWall > diameter) return false;
         var core = area.Center;
@@ -64,7 +54,7 @@ internal sealed class MillStock
         return levels.ToArray();
     }
 
-    private static SdfNode Section(MillArea a, double allowance, double from, double to)
+    private static SdfNode Section(MillArea a, double from, double to)
     {
         double x = a.Center.X, y = a.Center.Y;
         var loops = new List<SdfProfileEdge[]>();
@@ -74,11 +64,11 @@ internal sealed class MillStock
             var (w,h) = (a.HalfX, a.HalfY);
             loops.Add([new SdfProfileLine((u-w,v-h),(u+w,v-h)), new SdfProfileLine((u+w,v-h),(u+w,v+h)),
                 new SdfProfileLine((u+w,v+h),(u-w,v+h)), new SdfProfileLine((u-w,v+h),(u-w,v-h))]);
-            loops.Add([new SdfProfileArc((x,y), a.Radius + allowance, 0, Math.Tau)]);
+            loops.Add([new SdfProfileArc((x,y), a.Radius, 0, Math.Tau)]);
         }
         else
         {
-            double w = a.HalfX - a.Radius, h = a.HalfY - a.Radius, r = a.Radius - allowance;
+            double w = a.HalfX - a.Radius, h = a.HalfY - a.Radius, r = a.Radius;
             const double q = Math.PI / 2;
             loops.Add([new SdfProfileLine((x-w,y-h-r),(x+w,y-h-r)), new SdfProfileArc((x+w,y-h),r,-q,q),
                 new SdfProfileLine((x+w+r,y-h),(x+w+r,y+h)), new SdfProfileArc((x+w,y+h),r,0,q),

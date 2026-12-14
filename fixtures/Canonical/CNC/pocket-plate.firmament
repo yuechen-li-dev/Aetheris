@@ -1,0 +1,10 @@
+// A stock-sized plate with one exposed cut for checking operation coverage.
+Model PocketPlate {
+  units: mm
+  Profile outline = Rect2 { center: [0mm, 0mm]; size: [140mm, 100mm] }
+  Profile recess = RoundedRect2 { center: [5mm, 0mm]; size: [16mm, 40mm]; radius: 4mm }
+  Compose body {
+    Base plate { profile: outline; from: 0mm; to: 14mm; role: Stock }
+    Pocket tray { on: plate.Top; profile: recess; depth: 6mm; minimumFloorThickness: 6mm }
+  }
+}

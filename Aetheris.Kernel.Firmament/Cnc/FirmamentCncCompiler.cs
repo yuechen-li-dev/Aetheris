@@ -16,8 +16,17 @@ public sealed record MillingSetup(string Name, string Axis, double[] Origin, dou
     CncAssembly[] Tools, MillingPolicy Roughing, MillingPolicy Finishing, WorkBand[] Bands, WorkHole[] Holes)
 {
     public MillingPath[] Paths { get; init; } = [];
+    public PlateCycle? PlateCycle { get; init; }
+    public MotionProgram? Program { get; init; }
 }
-public sealed record CncJob(string Name, string Target, string Stock, string Material, MillingSetup[] Setups, RemovalReport Removal);
+public sealed record CncJob(string Name, string Target, string Stock, string Material, MillingSetup[] Setups,
+    RemovalReport Removal, SetupCoverage[] Coverage)
+{
+    public bool Complete => Coverage.Length > 0 && Coverage.All(c => c.Complete) &&
+        Setups.All(s => s.Program is { Ready: true });
+    // A complete operation plan still needs independent verification and a controller post.
+    public bool CanPost => false;
+}
 public sealed record CncCompilation(CncJob? Job, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
 {
     public bool IsSuccess => Job != null && Diagnostics.Count == 0;
@@ -120,13 +129,13 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
             throw stock.Error("material", "Name the stock material in quotes.");
         var blank = new Blank(Length(stock, "width"), Length(stock, "depth"), Mm(stock, "bottom"), Mm(stock, "top"));
         if (blank.Top <= blank.Bottom) throw stock.Error("top", "Set top above bottom in part coordinates.");
-        foreach (var item in entries.Values.Where(e => e.Kind is "FlatEndMill" or "Drill"))
+        foreach (var item in entries.Values.Where(e => e.Kind is "FlatEndMill" or "Drill" or "Counterbore"))
         {
             var diameter = Length(item, "diameter");
             var flute = Length(item, "fluteLength");
             var length = Length(item, "length");
             if (flute >= length) throw item.Error("fluteLength", "Leave shank length beyond the flutes.");
-            var tool = item.Kind == "FlatEndMill"
+            var tool = item.Kind != "Drill"
                 ? new CncTool(item.Name, item.Kind, diameter, flute, length, Flutes: Count(item, "flutes"))
                 : new CncTool(item.Name, item.Kind, diameter, flute, length, PointAngle: Measure(item, "pointAngle", "deg"));
             if (tool.PointAngle is <= 0 or >= 180) throw item.Error("pointAngle", "Choose a drill point angle between 0 and 180 degrees.");
@@ -149,13 +158,18 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         if (!setupNames.ToHashSet().SetEquals(Of("MillingSetup").Select(s => s.Name)))
             throw root.Error("setups", "List each declared MillingSetup exactly once.");
         var report = InspectTarget(root, target, blank);
-        var setups = setupNames.Select(n => Setup(entries[n], report)).ToArray();
+        var inventory = MachiningInventory.Derive(report);
+        var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
         foreach (var item in entries.Values) item.Finish();
-        return new(root.Name, target, stock.Name, material, setups, report);
+        var coverage = setups.Select(inventory.Assess).ToArray();
+        for (int i = 0; i < setups.Length; i++)
+            setups[i] = setups[i] with { Program = MotionProgram.Build(setups[i], coverage[i], report.Blank) };
+        return new(root.Name, target, stock.Name, material, setups, report, coverage);
     }
 
     private Entry[] Of(string kind) => entries.Values.Where(e => e.Kind == kind).ToArray();
-    private static bool IsBuiltIn(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "ToolAssembly" or "MillingSetup";
+    private static bool IsBuiltIn(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "ToolAssembly"
+        or "MillingSetup" or "Counterbore" or "PlateCycle";
 
     private RemovalReport InspectTarget(Entry job, string target, Blank blank)
     {
@@ -198,7 +212,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         return new(p.Name, tool.Name, down, over, wall, floor);
     }
 
-    private MillingSetup Setup(Entry s, RemovalReport report)
+    private MillingSetup Setup(Entry s, RemovalReport report, MachiningInventory inventory)
     {
         if (s.Field("axis") is not UnarySyntax { Operator: UnaryOperator.Positive, Operand: ReferenceSyntax { Name.Text: "Z" } })
             throw s.Error("axis", "Only +Z access is supported. Reorient the part for a top-side setup.");
@@ -221,7 +235,24 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
                 f.Diameter!.Value, f.SeatDiameter, f.SeatDepth, tools.Where(a => a.Cutter.Kind == "Drill"
                     && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray())).ToArray();
         var setup = new MillingSetup(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes);
-        return setup with { Paths = PlanarMilling.Plan(setup, report) };
+        if (s.Has("plateCycle"))
+        {
+            var p = s.Link("plateCycle", entries);
+            if (p.Kind != "PlateCycle") throw s.Error("plateCycle", "Select a PlateCycle.");
+            var center = p.List("exitCenter");
+            if (center.Length != 2) throw p.Error("exitCenter", "Provide the relief center in part XY.");
+            var face = p.Link("facing", policies);
+            if (face.WallAllowance != 0 || face.FloorAllowance != 0)
+                throw p.Error("facing", "Face to final size using a zero-allowance policy.");
+            var drill = p.Link("drill", assemblies);
+            var seat = p.Link("counterbore", assemblies);
+            if (drill.Cutter.Kind != "Drill") throw p.Error("drill", "Select a drill assembly.");
+            if (seat.Cutter.Kind != "Counterbore") throw p.Error("counterbore", "Select a flat-bottom counterbore assembly.");
+            setup = setup with { PlateCycle = new(face, drill.Name, seat.Name, Length(p,"breakthrough"),
+                new(Number(center[0],"mm")-xyz[0], Number(center[1],"mm")-xyz[1]), Length(p,"exitDiameter"), Length(p,"exitDepth")) };
+        }
+        var paths = PlatePlanning.Plan(setup, report, inventory.Assess(setup));
+        return setup with { Paths = MillLinking.Connect(paths, setup.ClearanceZ) };
 
         MillingPolicy Pass(string field)
         {
@@ -267,6 +298,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, string source)
         public FirmamentV2SourceSpan Span => declaration.Span;
         private readonly FirmamentSyntaxFields fields = new(declaration, []);
         private readonly HashSet<FieldSyntax> read = [];
+        public bool Has(string field) => declaration.Body!.Statements.OfType<FieldSyntax>().Any(f => f.Name.Text == field);
         public ExpressionSyntax Field(string field)
         {
             var matches = fields.TakeAll(field);

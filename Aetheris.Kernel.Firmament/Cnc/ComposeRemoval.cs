@@ -31,14 +31,20 @@ public sealed record Band(double From, double To, Removal[] Regions,
 }
 
 public sealed record Obligation(string Name, string Kind, string[] Operations, double From, double To,
-    double? X = null, double? Y = null, double? Diameter = null, double? SeatDiameter = null, double? SeatDepth = null);
+    double? X = null, double? Y = null, double? Diameter = null, double? SeatDiameter = null, double? SeatDepth = null)
+{
+    public string? Profile { get; init; }
+}
 public sealed record Deferred(string Name, string Kind, string? Target, double? Extent);
+public sealed record InspectionRequirements(Step242SemanticPmiDatum[] Datums, Step242SemanticPmiDimension[] Dimensions,
+    Step242SemanticPmiHole[] Holes, Step242SemanticPmiGeometricTolerance[] Controls, Step242SemanticPmiNote[] Notes);
 public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, double ComposeVolume,
     double StepVolume, double? StepErrorBound, string StepMethod, Obligation[] Features, Deferred[] OutsideStack)
 {
     public double RemovalVolume => Bands.Sum(b => b.Volume);
     public double ResidualVolume => ComposeVolume - StepVolume;
     public double ShadowVolume => Bands.Sum(b => b.ShadowArea * (b.To - b.From));
+    public InspectionRequirements? Inspection { get; init; }
 }
 
 /// <summary>Measure obligations in the normalized stack. No cutter, setup or scheduling assumptions.</summary>
@@ -105,8 +111,14 @@ public static class ComposeRemoval
                 var info = build.Value.EngineeringFeatures?.FirstOrDefault(f => f.Host == r.Host && f.Name == r.Name);
                 return new Deferred(r.Name, info?.PolicySource ?? r.Kind, info?.Profile, info?.Extent);
             }).ToArray();
+        var pmi = build.Value.RuntimeStepPmi ?? build.Value.GeneratedSemanticPmi;
         return new(parsed.Document?.ModelName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
-            mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside);
+            mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
+        {
+            Inspection = new(pmi.OfType<Step242SemanticPmiDatum>().ToArray(), pmi.OfType<Step242SemanticPmiDimension>().ToArray(),
+                pmi.OfType<Step242SemanticPmiHole>().ToArray(), pmi.OfType<Step242SemanticPmiGeometricTolerance>().ToArray(),
+                pmi.OfType<Step242SemanticPmiNote>().ToArray())
+        };
     }
 
     // Keep both cutting depths of a counterbore together even where its wider disk hides the shaft.
@@ -123,7 +135,7 @@ public static class ComposeRemoval
                 yield return new(shaft.Name, "Shaft", names, shaft.From, shaft.To, shaft.CenterX, shaft.CenterY, shaft.Diameter);
             else
                 yield return new(op.Name, op.SemanticFeatureKind ?? op.Intent.ToString(), names,
-                    group.Min(o => o.From), group.Max(o => o.To));
+                    group.Min(o => o.From), group.Max(o => o.To)) { Profile = op.ProfileReference };
         }
     }
 

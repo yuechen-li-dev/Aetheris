@@ -1,4 +1,5 @@
 import {
+  Box3,
   BufferGeometry,
   BufferAttribute,
   Mesh,
@@ -33,15 +34,39 @@ export class TelosPick {
     this.lines = [];
     this.raycaster = new Raycaster();
   }
+  // Do not turn a hover over empty space into a full assembly CPU tessellation.
+  // The cap encloses every column. Round to the same precision as the pick mesh.
+  private bounds = new WeakMap<TelosGeometry, Box3>();
+  private buffers = new WeakMap<TelosGeometry, { position: BufferAttribute; index: BufferAttribute }>();
+  private populate(geometry: BufferGeometry, definition: TelosGeometry) {
+    let shared = this.buffers.get(definition);
+    if (!shared) {
+      shared = { position: new BufferAttribute(Float32Array.from(definition.positions), 3),
+        index: new BufferAttribute(Uint32Array.from(definition.indices), 1) };
+      this.buffers.set(definition, shared);
+    }
+    geometry.setAttribute("position", shared.position);
+    geometry.setIndex(shared.index);
+  }
+  private lazyProxy(mesh: Mesh, definition: TelosGeometry) {
+    const plan = definition.residentPrism!;
+    let bounds = this.bounds.get(definition);
+    if (!bounds) {
+      bounds = new Box3().setFromArray(Float32Array.from(plan.positions));
+      bounds.max.z = Math.fround(plan.topZ);
+      this.bounds.set(definition, bounds);
+    }
+    const box = bounds;
+    const raycast = mesh.raycast;
+    mesh.raycast = (caster, hits) => {
+      const ray = caster.ray.clone().applyMatrix4(new Matrix4().copy(mesh.matrixWorld).invert());
+      if (!ray.intersectsBox(box)) return;
+      this.populate(mesh.geometry, definition);
+      mesh.raycast = raycast;
+      mesh.raycast(caster, hits);
+    };
+  }
   setScene(scene: TelosScene) {
-    // Per-face draw ranges require separate geometries, but not copies of an
-    // entire body's CPU buffers for every face or repeated occurrence.
-    const buffers = new Map<TelosGeometry, { position: BufferAttribute; index: BufferAttribute }>();
-    for (const mesh of this.proxies)
-      buffers.set(mesh.userData.definition, {
-        position: mesh.geometry.getAttribute("position") as BufferAttribute,
-        index: mesh.geometry.index!,
-      });
     const previous = new Map(
       this.proxies.map((mesh) => [
         JSON.stringify([
@@ -68,22 +93,17 @@ export class TelosPick {
       ]);
       let mesh = previous.get(key);
       if (
-        mesh &&
-        (mesh.userData.definition.positions !== definition.positions ||
+        mesh && mesh.userData.definition !== definition &&
+        (mesh.userData.definition.residentPrism || definition.residentPrism ||
+          mesh.userData.definition.positions !== definition.positions ||
           mesh.userData.definition.indices !== definition.indices)
       )
         mesh = undefined;
       if (!mesh) {
         const geometry = new BufferGeometry();
-        let shared = buffers.get(definition);
-        if (!shared) {
-          shared = { position: new BufferAttribute(Float32Array.from(definition.positions), 3),
-            index: new BufferAttribute(Uint32Array.from(definition.indices), 1) };
-          buffers.set(definition, shared);
-        }
-        geometry.setAttribute("position", shared.position);
-        geometry.setIndex(shared.index);
         mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }));
+        if (definition.residentPrism) this.lazyProxy(mesh, definition);
+        else this.populate(geometry, definition);
       } else previous.delete(key);
       mesh.matrixAutoUpdate = false;
       const range = "triangleRange" in item ? item.triangleRange : undefined;
@@ -225,6 +245,8 @@ export class TelosPick {
     };
   }
   dispose() {
+    this.buffers = new WeakMap();
+    this.bounds = new WeakMap();
     for (const mesh of this.proxies) {
       mesh.geometry.dispose();
       if (!Array.isArray(mesh.material)) mesh.material.dispose();

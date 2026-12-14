@@ -8,6 +8,7 @@ import {
   type TelosAAMode,
   type TelosAADebug,
 } from "./temporal.js";
+import { dispatchPrism, prismPipeline } from "./prism.js";
 import { telosPipeline } from "./pipelines.js";
 import { presentationUniform, type TelosPresentation } from "./presentation.js";
 import type {
@@ -22,6 +23,7 @@ import type {
 
 type GeometryBuffers = {
   definition: TelosGeometry;
+  stride?: number;
   positions: GPUBuffer;
   normals: GPUBuffer;
   indices: GPUBuffer;
@@ -185,7 +187,12 @@ export class TelosHost {
   private detach?: () => void;
   private observer?: ResizeObserver;
   private detachDpr?: () => void;
+  private prism?: GPUComputePipeline;
+  prismFallback?: string;
   metrics = {
+    residentDefinitions: 0,
+    prismDispatches: 0,
+    prismUploadBytes: 0,
     meshUploadMs: 0,
     lineUploadMs: 0,
     fieldPipelineMs: 0,
@@ -200,10 +207,20 @@ export class TelosHost {
     canvas: HTMLCanvasElement,
     diagnostic?: (message: string) => void,
     signal?: AbortSignal,
+    options?: { residentPrisms?: boolean },
   ) {
     const owner = await TelosDevice.create(canvas, diagnostic, signal);
     const host = new TelosHost(owner);
+    // Validation scopes form a device-wide stack. Finish temporal setup before
+    // opening the optional compute scope so errors reach the right fallback.
     host.temporal = await TelosTemporal.create(owner);
+    if (options?.residentPrisms && !signal?.aborted) {
+      try {
+        host.prism = await prismPipeline(owner);
+      } catch (error) {
+        host.prismFallback = String(error);
+      }
+    }
     if (signal?.aborted) {
       host.dispose();
       throw new DOMException("Viewport initialization cancelled", "AbortError");
@@ -386,6 +403,16 @@ export class TelosHost {
       pipelines: this.owner.resources.pipelines.size,
     };
   }
+  private prismFailed(message: string) {
+    if (!this.prism || this.disposed || this.owner.stopped) return;
+    this.prism = undefined;
+    for (const [id, geometry] of this.geometry) if (geometry.stride) {
+      this.releaseGeometry(geometry);
+      this.geometry.delete(id);
+    }
+    this.prismFallback = message;
+    this.setScene(this.requestedScene);
+  }
   setScene(scene: TelosScene) {
     this.requestedScene = scene;
     const fields: TelosField[] = [],
@@ -467,12 +494,13 @@ export class TelosHost {
       used.add(definition.id);
       let geometry = this.geometry.get(definition.id);
       if (
-        geometry &&
+        geometry && geometry.definition !== definition &&
         !(
           definition.geometryRevision &&
           definition.geometryRevision === geometry.definition.geometryRevision
         ) &&
-        (geometry.definition.positions !== definition.positions ||
+        (definition.residentPrism || geometry.definition.residentPrism ||
+          geometry.definition.positions !== definition.positions ||
           geometry.definition.indices !== definition.indices ||
           geometry.definition.normals !== definition.normals)
       ) {
@@ -485,7 +513,14 @@ export class TelosHost {
         geometry = undefined;
       }
       if (!geometry) {
-        geometry = {
+        const resident = this.prism && definition.residentPrism
+          ? dispatchPrism(this.owner, this.prism, definition.residentPrism, message => this.prismFailed(message))
+          : undefined;
+        if (resident) {
+          this.metrics.prismDispatches++;
+          this.metrics.prismUploadBytes += resident.uploadBytes;
+        }
+        geometry = resident ? { definition, ...resident } : {
           definition,
           positions: resources.buffer(
             Float32Array.from(definition.positions),
@@ -527,6 +562,8 @@ export class TelosHost {
         this.releaseGeometry(geometry);
         this.geometry.delete(id);
       }
+    this.metrics.residentDefinitions = [...this.geometry.values()].filter(g => g.stride).length;
+    this.owner.canvas.dataset.residentPrisms = String(this.metrics.residentDefinitions);
     this.metrics.meshUploadMs = performance.now() - start;
     const lineStart = performance.now();
     for (const item of scene.lines) {
@@ -644,11 +681,14 @@ export class TelosHost {
       ? modelMeshes
       : this.scene.meshes) {
       const transform = matrix(item.transform),
-        p = item.definition.positions;
-      for (let i = 0; i < p.length; i += 3)
-        bounds.expandByPoint(
-          new Vector3(p[i], p[i + 1], p[i + 2]).applyMatrix4(transform),
-        );
+        plan = item.definition.residentPrism,
+        p = plan?.positions ?? item.definition.positions;
+      // Every side column is on the cap. Include both planes, even when rotated.
+      const point = new Vector3();
+      for (let i = 0; i < p.length; i += 3) {
+        bounds.expandByPoint(point.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(transform));
+        if (plan) bounds.expandByPoint(point.set(p[i], p[i + 1], plan.topZ).applyMatrix4(transform));
+      }
     }
     for (const field of this.scene.fields)
       if (!occurrenceIds || occurrenceIds.has(field.identity.occurrenceId))
@@ -937,8 +977,9 @@ export class TelosHost {
       pass.setPipeline(draw.pipeline);
       pass.setBindGroup(0, draw.binding);
       pass.setVertexBuffer(0, draw.geometry!.positions);
-      pass.setVertexBuffer(1, draw.geometry!.normals);
-      pass.setIndexBuffer(draw.geometry!.indices, "uint32");
+      const stride = draw.geometry!.stride ?? 0;
+      pass.setVertexBuffer(1, draw.geometry!.normals, stride);
+      pass.setIndexBuffer(draw.geometry!.indices, "uint32", 2 * stride);
       pass.drawIndexed(draw.count, 1, (draw.item.triangleRange?.startTriangle ?? 0) * 3);
       this.metrics.draws++;
     };
@@ -1035,6 +1076,7 @@ export class TelosHost {
     return output;
   }
   private releaseGeometry(geometry: GeometryBuffers) {
+    if (geometry.stride) return this.owner.resources.release(geometry.positions);
     for (const buffer of [
       geometry.positions,
       geometry.normals,

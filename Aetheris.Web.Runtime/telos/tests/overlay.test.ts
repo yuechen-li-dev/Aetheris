@@ -101,3 +101,24 @@ test("selection/filter updates retain CPU geometry; a rebuild replaces it and pr
   assert.equal(pick.pick([400, 300])?.faceId, "face(+Z)");
   pick.dispose();
 });
+
+test("resident picks skip untouched prisms and materialize once per definition", () => {
+  const picker = new TelosPick(camera());
+  let reads = 0;
+  const prism = {
+    ...definition,
+    residentPrism: { input: new ArrayBuffer(64), topZ: 1, sideIndices: 6,
+      positions: Float64Array.from(definition.positions), indices: Uint32Array.from(definition.indices),
+      expanded: false },
+    get positions() { reads++; return definition.positions; },
+  };
+  const scene = { meshes: [{ ...mesh, definition: prism }], fields: [], lines: [] };
+  picker.setScene(scene);
+  assert.equal(picker.pick([5, 5]), null);
+  assert.equal(reads, 0);
+  assert.equal(picker.pick([400, 300])?.faceId, "face(+Z)");
+  picker.setScene(scene);
+  assert.equal(picker.pick([400, 300])?.occurrenceId, "part");
+  assert.equal(reads, 1);
+  picker.dispose();
+});

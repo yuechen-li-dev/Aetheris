@@ -173,7 +173,7 @@ export interface FieldRewrite { readonly source: string; readonly sourceRevision
 export interface SelectorCandidate { readonly selector: string; readonly kind: string; readonly semanticKey: string | null; readonly outputRole: string | null; readonly source: SourceReference; readonly qualification: SourceAddressability; readonly buildRevision: number }
 export interface AetherisOptions {
   /** Experimental straight-extrusion preview. Omit for the original kernel mesh. */
-  readonly tessellation?: 'cpu' | 'webgpu';
+  readonly tessellation?: 'cpu' | 'webgpu' | 'resident';
   readonly worker?: boolean; readonly wasmUrl?: string | URL; readonly diagnostics?: (diagnostics: readonly Diagnostic[]) => void }
 export class AetherisError extends Error { readonly code: string; readonly details?: string }
 export interface StepAssemblyWorkspace { readonly root: string; readonly documents: Record<string, string>; readonly solidCount: number; readonly warnings: readonly string[] }
@@ -210,7 +210,7 @@ export class ModelSession {
   readonly id: string; readonly name: string; readonly revision: number; readonly source: string; readonly sourceName: string;
   readonly tree: ModelTree; readonly properties: readonly EditableProperty[]; readonly mesh: DisplayMesh; readonly diagnostics: readonly Diagnostic[]; readonly changes: ChangeSet;
   readonly timings?: {
-    readonly prism?: { backend: 'cpu' | 'webgpu'; definitions: number; columns: number; totalMilliseconds: number;
+    readonly prism?: { backend: 'cpu' | 'webgpu' | 'resident-plan'; definitions: number; columns: number; totalMilliseconds: number;
       setupMilliseconds?: number; gpuMilliseconds?: number; dispatchAndReadbackMilliseconds?: number;
       cpuMilliseconds?: number; fallback?: string };
     readonly compileMilliseconds: number; readonly meshMilliseconds?: number; readonly totalBeforeSnapshotMilliseconds?: number; readonly profile?: { readonly phases: readonly { readonly name: string; readonly inclusiveMilliseconds: number; readonly exclusiveMilliseconds: number; readonly allocatedBytes: number }[]; readonly counts: Readonly<Record<string, number>>; readonly gc0: number; readonly gc1: number; readonly gc2: number } };

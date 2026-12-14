@@ -113,6 +113,96 @@ function cpu(input, size) {
   return out;
 }
 
+function pack(defs, count) {
+  const input = new ArrayBuffer(count * 32);
+  const src = new Float32Array(input),
+    meta = new Uint32Array(input);
+  let column = 0,
+    index = 0;
+  const batches = defs.map((d) => {
+    const first = column,
+      offset = index,
+      rail = d.prism.columns;
+    for (const range of d.ranges.slice(2)) {
+      const last = column + range.triangleCount / 2;
+      for (; column <= last; column++) {
+        const k = column * 8,
+          j = (column - first) * 4;
+        for (let l = 0; l < 4; l++) src[k + l] = rail[j + l];
+        src[k + 4] = d.positions[2];
+        src[k + 5] = d.prism.topZ;
+        meta[k + 6] = column === last ? 0xffffffff : index;
+        meta[k + 7] = 2 * (d.positions.length / 3 + column - first);
+        if (column !== last) index += 6;
+      }
+    }
+    if ((column - first) * 4 !== rail.length) throw new Error('Invalid prism face ranges');
+    return { d, first, offset, length: column - first, indices: index - offset };
+  });
+  const size = count * 48 + index * 4;
+  return { batches, input, size };
+}
+
+function expand(batches, output, count) {
+  for (const { d, first, offset, length, indices } of batches) {
+    const rows = d.positions.length,
+      cap = d.indices.length;
+    const xyz = new Float64Array(2 * rows + length * 6);
+    const normals = new Float64Array(xyz.length);
+    const triangles = new Uint32Array(2 * cap + indices);
+    xyz.set(d.positions);
+    xyz.set(d.positions, rows);
+    for (let p = 2; p < rows; p += 3) {
+      xyz[p + rows] = d.prism.topZ;
+      normals[p] = -1;
+      normals[p + rows] = 1;
+    }
+    triangles.set(d.indices);
+    for (let p = 0; p < cap; p += 3) {
+      triangles[cap + p] = d.indices[p] + rows / 3;
+      triangles[cap + p + 1] = d.indices[p + 2] + rows / 3;
+      triangles[cap + p + 2] = d.indices[p + 1] + rows / 3;
+    }
+    xyz.set(new Float32Array(output, first * 24, length * 6), 2 * rows);
+    normals.set(new Float32Array(output, (count + first) * 24, length * 6), 2 * rows);
+    triangles.set(new Uint32Array(output, count * 48 + offset * 4, indices), 2 * cap);
+    d.positions = xyz;
+    d.normals = normals;
+    d.indices = triangles;
+    delete d.prism;
+  }
+}
+
+// The worker sends only the lower cap and packed strip commands. Install
+// accessors after structured clone, so WebGL, picking and SDK callers can
+// still ask for exactly the ordinary CPU arrays. Never clone the plan onto
+// a derived mesh (e.g. a selection with a different index array).
+export function attachResidentPrism(d) {
+  if (!d.prism?.input) return;
+  const { input, topZ, indices } = d.prism;
+  const length = input.byteLength / 32;
+  const base = { positions: d.positions, indices: d.indices, prism: { topZ } };
+  delete d.prism;
+  let expanded = false;
+  Object.defineProperty(d, 'residentPrism', {
+    value: { input, topZ, sideIndices: indices, positions: base.positions, indices: base.indices,
+      get expanded() { return expanded; } }
+  });
+  for (const key of ['positions', 'normals', 'indices']) {
+    Object.defineProperty(d, key, {
+      enumerable: true,
+      get() {
+        if (!expanded) {
+          const output = cpu(input, length * 48 + indices * 4);
+          expand([{ d: base, first: 0, offset: 0, length, indices }], output, length);
+          expanded = true;
+        }
+        return base[key];
+      }
+    });
+  }
+}
+
 export function createPrismTessellator(mode) {
   let ready;
   async function complete(model) {
@@ -121,32 +211,18 @@ export function createPrismTessellator(mode) {
     const start = performance.now();
     const count = defs.reduce((n, d) => n + d.prism.columns.length / 4, 0);
     const stats = { backend: 'cpu', definitions: defs.length, columns: count };
-    const input = new ArrayBuffer(count * 32);
-    const src = new Float32Array(input),
-      meta = new Uint32Array(input);
-    let column = 0,
-      index = 0;
-    const batches = defs.map((d) => {
-      const first = column,
-        offset = index,
-        rail = d.prism.columns;
-      for (const range of d.ranges.slice(2)) {
-        const last = column + range.triangleCount / 2;
-        for (; column <= last; column++) {
-          const k = column * 8,
-            j = (column - first) * 4;
-          for (let l = 0; l < 4; l++) src[k + l] = rail[j + l];
-          src[k + 4] = d.positions[2];
-          src[k + 5] = d.prism.topZ;
-          meta[k + 6] = column === last ? 0xffffffff : index;
-          meta[k + 7] = 2 * (d.positions.length / 3 + column - first);
-          if (column !== last) index += 6;
-        }
+    if (mode === 'resident') {
+      // Per-definition offsets let Telos retain and replace wheels independently.
+      for (const d of defs) {
+        const { input, batches } = pack([d], d.prism.columns.length / 4);
+        d.prism = { input, topZ: d.prism.topZ, indices: batches[0].indices };
       }
-      if ((column - first) * 4 !== rail.length) throw new Error('Invalid prism face ranges');
-      return { d, first, offset, length: column - first, indices: index - offset };
-    });
-    const size = count * 48 + index * 4;
+      stats.backend = 'resident-plan';
+      stats.totalMilliseconds = performance.now() - start;
+      if (model.timings) model.timings.prism = stats;
+      return;
+    }
+    const { input, size, batches } = pack(defs, count);
     let output;
     if (mode === 'webgpu') {
       try {
@@ -173,33 +249,7 @@ export function createPrismTessellator(mode) {
       output = cpu(input, size);
       stats.cpuMilliseconds = performance.now() - t;
     }
-    for (const { d, first, offset, length, indices } of batches) {
-      const rows = d.positions.length,
-        cap = d.indices.length;
-      const xyz = new Float64Array(2 * rows + length * 6);
-      const normals = new Float64Array(xyz.length);
-      const triangles = new Uint32Array(2 * cap + indices);
-      xyz.set(d.positions);
-      xyz.set(d.positions, rows);
-      for (let p = 2; p < rows; p += 3) {
-        xyz[p + rows] = d.prism.topZ;
-        normals[p] = -1;
-        normals[p + rows] = 1;
-      }
-      triangles.set(d.indices);
-      for (let p = 0; p < cap; p += 3) {
-        triangles[cap + p] = d.indices[p] + rows / 3;
-        triangles[cap + p + 1] = d.indices[p + 2] + rows / 3;
-        triangles[cap + p + 2] = d.indices[p + 1] + rows / 3;
-      }
-      xyz.set(new Float32Array(output, first * 24, length * 6), 2 * rows);
-      normals.set(new Float32Array(output, (count + first) * 24, length * 6), 2 * rows);
-      triangles.set(new Uint32Array(output, count * 48 + offset * 4, indices), 2 * cap);
-      d.positions = xyz;
-      d.normals = normals;
-      d.indices = triangles;
-      delete d.prism;
-    }
+    expand(batches, output, count);
     stats.totalMilliseconds = performance.now() - start;
     if (model.timings) model.timings.prism = stats;
   }

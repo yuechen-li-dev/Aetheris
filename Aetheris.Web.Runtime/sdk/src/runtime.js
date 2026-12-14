@@ -20,6 +20,7 @@ export function transferables(value) {
   const mesh = value?.model?.mesh ?? value?.mesh;
   for (const definition of mesh?.definitions ?? []) {
     if (definition.retained) continue;
+    if (definition.prism?.input) result.add(definition.prism.input);
     for (const array of [definition.positions, definition.normals, definition.indices]) if (array?.buffer) result.add(array.buffer);
   }
   return [...result];
@@ -59,7 +60,7 @@ export async function createRuntime(runtimeBase = new URL('./runtime/', import.m
   const bridge = typeof takeBinary === 'function' ? 1 : undefined;
   let complete;
   const requestRuntime = request => {
-    if (request.tessellation === 'cpu' || request.tessellation === 'webgpu') {
+    if (['cpu', 'webgpu', 'resident'].includes(request.tessellation)) {
       complete ??= createPrismTessellator(request.tessellation);
       request = { ...request, planPrisms: true };
     }

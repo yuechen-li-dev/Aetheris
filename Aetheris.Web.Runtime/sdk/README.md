@@ -21,6 +21,15 @@ and indices to the ordinary mesh and picking APIs. GPU absence or failure
 uses the CPU strip implementation. Use `tessellation: 'cpu'` to run the
 same plan on the CPU directly. Omit the option for standard kernel meshing.
 
+Use `tessellation: 'resident'` with a Telos host created with
+`{ residentPrisms: true }` as its fourth argument to avoid GPU readback.
+The worker supplies a compact lower cap and side columns. Telos expands
+both caps and the side strips directly into its draw buffers. Reading a
+definition's positions, normals or indices builds its usual CPU arrays
+once. This also supports WebGL and browsers without hardware compute.
+A `resident-plan` timing means the SDK sent the plan. Check
+`host.metrics.residentDefinitions` for actual resident geometry.
+
 Other bodies keep the kernel mesher. STEP and artifact exports always use
 the native geometry and CPU export path. The first mesh export after a
 planned preview can incur extra tessellation time. If a plan was expanded,

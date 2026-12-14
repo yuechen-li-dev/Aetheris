@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPrismTessellator } from '../src/prism.js';
+import { transferables } from '../src/runtime.js';
+import { attachResidentPrism, createPrismTessellator } from '../src/prism.js';
 
 // Two strips from separate faces must not join across the corner.
 function section() {
@@ -47,4 +48,24 @@ test('WebGPU unavailable falls back to the same CPU mesh', async (t) => {
   assert.deepEqual(actual.mesh, expected.mesh);
   assert.equal(actual.timings.prism.backend, 'cpu');
   assert.match(actual.timings.prism.fallback, /No hardware/);
+});
+
+test('resident packets survive worker transfer, with isolated lazy CPU fallback per definition', async () => {
+  const model = { mesh: { definitions: [section(), section()] }, timings: {} };
+  const expected = section();
+  await createPrismTessellator('cpu')({ mesh: { definitions: [expected] } });
+  await createPrismTessellator('resident')(model);
+  const transferred = structuredClone(model, { transfer: transferables(model) });
+  assert.equal(model.mesh.definitions[0].prism.input.byteLength, 0);
+  assert.equal(transferred.timings.prism.backend, 'resident-plan');
+  const [a, b] = transferred.mesh.definitions;
+  for (const d of [a, b]) attachResidentPrism(d);
+  assert.equal(a.residentPrism.expanded, false);
+  assert.deepEqual(a.indices, expected.indices);
+  assert.equal(a.residentPrism.expanded, true);
+  assert.equal(b.residentPrism.expanded, false);
+  assert.deepEqual(a.positions, expected.positions);
+  assert.deepEqual(a.normals, expected.normals);
+  assert.equal(a.positions, a.positions);
+  assert.equal({ ...a, indices: [] }.residentPrism, undefined);
 });

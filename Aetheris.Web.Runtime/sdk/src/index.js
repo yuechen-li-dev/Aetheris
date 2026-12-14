@@ -1,3 +1,4 @@
+import { attachResidentPrism } from './prism.js';
 import { createRuntime } from './runtime.js';
 
 const defaultRuntimeBase = typeof __AETHERIS_RUNTIME_BASE__ !== 'undefined'
@@ -145,6 +146,7 @@ export class ModelSession {
   constructor(transport, snapshot) { this.transport = transport; this.apply(snapshot); this.queue = Promise.resolve(); }
   get workerTiming() { return this.transport.lastTiming ?? null; }
   apply(snapshot) {
+    for (const d of snapshot.mesh.definitions) attachResidentPrism(d);
     resolveRetained(snapshot, this.mesh);
     Object.assign(this, snapshot);
     this._rangesBySemantic = new Map();

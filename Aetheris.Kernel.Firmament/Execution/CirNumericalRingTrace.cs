@@ -9,23 +9,22 @@ using Aetheris.Surfacing;
 namespace Aetheris.Kernel.Firmament.Execution;
 
 /// <summary>
-/// Diagnostic SSI for branches that are graphs over the cylinder angle. CIR supplies
+/// Diagnostic SSI with an axial shortcut for graphs over the cylinder angle. CIR supplies
 /// the brackets and all root evaluations. The other surface supplies a regularity
 /// check and UV coordinates. No analytic pair roots or expected branch count.
 /// </summary>
-internal static class CirNumericalRingTrace
+internal static partial class CirNumericalRingTrace
 {
+    private const double Target = 1e-7;
+    private static SurfaceIntersectionResult Deferred(string reason) =>
+        new("cylinder-wall", "ring-torus", SurfaceIntersectionClassification.Unsupported, [], null, [reason]);
+
     private readonly record struct Band(double Low, double High, bool Increasing, double MinSlope);
     private readonly record struct Jet(Point3D Value, Vector3D Derivative);
     private readonly record struct Station(Jet Edge, Jet OnWall, Jet OnRing);
 
-    internal static SurfaceIntersectionResult Trace(RestrictedFieldDiscovery search, int maxSpans = 2048)
+    internal static SurfaceIntersectionResult Trace(RestrictedFieldDiscovery search, int maxSpans = 2048, bool useAxialShortcut = true)
     {
-        const string a = "cylinder-wall", b = "ring-torus";
-        const double target = 1e-7;
-        SurfaceIntersectionResult Deferred(string reason) =>
-            new(a, b, SurfaceIntersectionClassification.Unsupported, [], null, [reason]);
-
         if (!search.Complete) return Deferred("cir-ring-incomplete-search");
         if (search.Field.Parameterization is not CylinderWallParameterization wall ||
             search.Field.OppositeTape is not { } tape || tape.Instructions.Count != 1 ||
@@ -39,11 +38,24 @@ internal static class CirNumericalRingTrace
         var torus = new TorusSurface(frame.Apply(Point3D.Origin), Direction3D.Create(frame.Apply(new Vector3D(0, 0, 1))),
             payload.MajorRadius, payload.MinorRadius, Direction3D.Create(frame.Apply(new Vector3D(1, 0, 0))));
         var cylinder = new CylinderSurface(wall.Bottom, Direction3D.Create(wall.Axis), wall.X.Length, Direction3D.Create(wall.X));
+        if (search.Candidates.Count == 0)
+            return new("cylinder-wall", "ring-torus", SurfaceIntersectionClassification.NoIntersection, [], null, ["cir-ring-interval-exclusion"]);
+        if (search.Candidates.Any(c => c.J == 0 || c.J == search.Divisions - 1))
+            return Deferred("cir-ring-end-cap");
+        if (useAxialShortcut)
+        {
+            var axial = TraceAxial(search, wall, cylinder, torus, tape, maxSpans);
+            if (axial.IsSuccess || axial.Diagnostics.Contains("cir-ring-fit-budget")) return axial;
+        }
+        return ContinueLoops(search, cylinder, wall.Axis.Length, torus, tape, maxSpans);
+    }
+
+    private static SurfaceIntersectionResult TraceAxial(RestrictedFieldDiscovery search, CylinderWallParameterization wall,
+        CylinderSurface cylinder, TorusSurface torus, SdfTape tape, int maxSpans)
+    {
         var axis = cylinder.Axis.ToVector();
         var height = wall.Axis.Length;
         var n = search.Divisions;
-        if (search.Candidates.Count == 0)
-            return new(a, b, SurfaceIntersectionClassification.NoIntersection, [], null, ["cir-ring-interval-exclusion"]);
         if (n > search.Candidates.Count) return Deferred("cir-ring-incomplete-turn");
 
         // Each column must contain the same number of separated, monotone
@@ -59,7 +71,6 @@ internal static class CirNumericalRingTrace
                 var lo = rows[k];
                 while (k + 1 < rows.Length && rows[k + 1] == rows[k] + 1) k++;
                 var hi = rows[k] + 1;
-                if (lo == 0 || hi == n) return Deferred("cir-ring-end-cap");
                 var u0 = (double)i / n;
                 var u1 = (double)(i + 1) / n;
                 var v0 = (double)lo / n;
@@ -110,7 +121,7 @@ internal static class CirNumericalRingTrace
                     }
                     stations[k] = s;
                 }
-                if ((stations[^1].Edge.Value - stations[0].Edge.Value).Length > target)
+                if ((stations[^1].Edge.Value - stations[0].Edge.Value).Length > Target)
                     return Deferred("cir-ring-open-seam");
 
                 var curve = Fit(stations, s => s.Edge);
@@ -136,18 +147,18 @@ internal static class CirNumericalRingTrace
                     max = double.Max(max, (p - onGenerator).Length + axialError);
                     max = double.Max(max, (p - cylinder.Evaluate(h.X, h.Y)).Length);
                     max = double.Max(max, (p - torus.Evaluate(q.X, q.Y)).Length);
-                    if (!(max <= target)) break;
+                    if (!(max <= Target)) break;
                 }
-                if (!(max <= target)) continue;
+                if (!(max <= Target)) continue;
                 branches.Add(new($"cir-ring-{index}", CurveGeometry.FromBSpline(curve), domain,
                     PcurveGeometry.Polynomial(domain, uvA), PcurveGeometry.Polynomial(domain, uvB), true, true,
-                    new(target, target, max, samples, "cir-axial-bisection-sampled-hermite")));
+                    new(Target, Target, max, samples, "cir-axial-bisection-sampled-hermite")));
                 fitted = true;
                 break;
             }
             if (!fitted) return Deferred("cir-ring-fit-budget");
         }
-        return new(a, b, branches.Count == 1 ? SurfaceIntersectionClassification.SingleCurve : SurfaceIntersectionClassification.MultipleCurves,
+        return new("cylinder-wall", "ring-torus", branches.Count == 1 ? SurfaceIntersectionClassification.SingleCurve : SurfaceIntersectionClassification.MultipleCurves,
             branches, branches.Count == 1 ? branches[0].StableId : null, ["cir-ring-sampled-only"]);
     }
 
@@ -157,16 +168,27 @@ internal static class CirNumericalRingTrace
     // Both distances are 1-Lipschitz. Refuse a ball reaching either singular set.
     private static double MinimumSlope(TorusSurface torus, Point3D point, double radius, Vector3D axis, bool increasing)
     {
+        if (!RingFrame(torus, point, out var normal, out var reach, out _, out _, out _) || reach <= radius)
+            return 0;
+        return (increasing ? 1 : -1) * normal.Dot(axis) - radius / (reach - radius);
+    }
+
+    private static bool RingFrame(TorusSurface torus, Point3D point, out Vector3D normal, out double reach,
+        out Vector3D planar, out double u, out double v)
+    {
         var delta = point - torus.Center;
         var z = torus.Axis.ToVector();
         var h = delta.Dot(z);
-        var planar = delta - z * h;
+        planar = delta - z * h;
         var rho = planar.Length;
         var d = double.Hypot(rho - torus.MajorRadius, h);
-        var clearance = double.Min(rho, d) - radius;
-        if (!(clearance > 0)) return 0;
-        var normal = (planar * ((rho - torus.MajorRadius) / rho) + z * h) / d;
-        return (increasing ? 1 : -1) * normal.Dot(axis) - radius / clearance;
+        reach = double.Min(rho, d);
+        normal = default;
+        u = v = 0;
+        if (!(reach > 1e-9)) return false;
+        normal = (planar * ((rho - torus.MajorRadius) / rho) + z * h) * (1 / d);
+        (u, v) = torus.ProjectNonAxial(planar, h);
+        return true;
     }
 
     private static Station? Solve(double t, Band band, CylinderSurface wall, TorusSurface torus, SdfTape tape)
@@ -184,36 +206,41 @@ internal static class CirNumericalRingTrace
         var p = wall.Evaluate(t, v);
         if (!(double.Abs(tape.Evaluate(p)) <= 1e-9)) return null;
 
-        // Implicit derivative along a regular level set, then resolve the
-        // tangent in each support's own metric. UV seams are unwrapped later.
-        var z = torus.Axis.ToVector();
-        var offset = p - torus.Center;
-        var h = offset.Dot(z);
-        var planar = offset - z * h;
-        var (u, w) = torus.ProjectNonAxial(planar, h);
-        var normal = torus.Normal(u, w).ToVector();
+        return Differentiate(t, v, wall, torus, axial: true);
+    }
+
+    // The wall chart (radius * angle, height) is isometric. A 90 degree
+    // rotation of the restricted gradient gives a tangent even at a fold.
+    private static Station? Differentiate(double t, double v, CylinderSurface wall, TorusSurface torus, bool axial)
+    {
+        var p = wall.Evaluate(t, v);
+        if (!RingFrame(torus, p, out var normal, out _, out var planar, out var u, out var w)) return null;
         var axis = wall.Axis.ToVector();
-        var around = axis.Cross(wall.Normal(t).ToVector()) * wall.Radius;
-        var slope = normal.Dot(axis);
-        if (!(double.Abs(slope) > 1e-10)) return null;
-        var dv = -normal.Dot(around) / slope;
-        var tangent = around + axis * dv;
-        var azimuth = z.Cross(planar) / planar.Length;
+        var around = axis.Cross(wall.Normal(t).ToVector());
+        var ds = normal.Dot(axis);
+        var dv = -normal.Dot(around);
+        var scale = axial ? ds / wall.Radius : double.Hypot(ds, dv);
+        if (!(double.Abs(scale) > 1e-10)) return null;
+        ds /= scale;
+        dv /= scale;
+        var tangent = around * ds + axis * dv;
+        var azimuth = torus.Axis.ToVector().Cross(planar) / planar.Length;
         var du = tangent.Dot(azimuth) / planar.Length;
         var dw = tangent.Dot(normal.Cross(azimuth)) / torus.MinorRadius;
-        return new(new(p, tangent), new(new(t, v, 0), new(1, dv, 0)), new(new(u, w, 0), new(du, dw, 0)));
+        return new(new(p, tangent), new(new(t, v, 0), new(ds / wall.Radius, dv, 0)), new(new(u, w, 0), new(du, dw, 0)));
     }
 
     private static double Unwrap(double angle, double previous) =>
         previous + System.Math.IEEERemainder(angle - previous, double.Tau);
 
-    private static BSpline3Curve Fit(Station[] stations, Func<Station, Jet> select)
+    private static BSpline3Curve Fit(IReadOnlyList<Station> stations, Func<Station, Jet> select, IReadOnlyList<double>? knots = null)
     {
-        var spans = stations.Length - 1;
-        var h = double.Tau / spans;
+        var spans = stations.Count - 1;
+        knots ??= Enumerable.Range(0, spans + 1).Select(i => double.Tau * i / spans).ToArray();
         var points = new List<Point3D>(3 * spans + 1) { select(stations[0]).Value };
         for (var i = 0; i < spans; i++)
         {
+            var h = knots[i + 1] - knots[i];
             var a = select(stations[i]);
             var b = select(stations[i + 1]);
             points.Add(a.Value + a.Derivative * (h / 3));
@@ -221,6 +248,6 @@ internal static class CirNumericalRingTrace
             points.Add(b.Value);
         }
         return new(3, points, Enumerable.Range(0, spans + 1).Select(i => i == 0 || i == spans ? 4 : 3).ToArray(),
-            Enumerable.Range(0, spans + 1).Select(i => i * h).ToArray(), "UNSPECIFIED", false, false, "UNSPECIFIED");
+            knots, "UNSPECIFIED", false, false, "UNSPECIFIED");
     }
 }

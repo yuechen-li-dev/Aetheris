@@ -1,6 +1,5 @@
 using Aetheris.Continuum.Backends.Sdf;
 using Aetheris.Kernel.Core.Math;
-using Aetheris.Kernel.Core.Numerics;
 using Aetheris.Kernel.Firmament.Diagnostics;
 using Aetheris.Kernel.Firmament.Execution;
 using Xunit.Abstractions;
@@ -92,10 +91,10 @@ public sealed class CirNumericalRingTraceTests(ITestOutputHelper output)
 
     [Theory]
     [InlineData(10, 4, "cir-ring-sampled-only")]
-    [InlineData(11, 0, "cir-ring-unresolved-contact")]
-    [InlineData(29, 0, "cir-ring-incomplete-turn")]
+    [InlineData(11, 3, "cir-ring-pseudo-arclength")]
+    [InlineData(29, 1, "cir-ring-pseudo-arclength")]
     [InlineData(30, 0, "cir-ring-interval-exclusion")]
-    public void TiltTransitionDoesNotConfuseUnresolvedWithEmpty(int degrees, int expected, string diagnostic)
+    public void DefaultRouteFollowsFoldsAndDistinguishesExclusion(int degrees, int expected, string diagnostic)
     {
         var root = Pair(double.Pi / 2 - degrees * double.Pi / 180, new(0, .43, .1), .82, Transform3D.Identity);
         var trace = CirNumericalRingTrace.Trace(Search(root));
@@ -105,31 +104,92 @@ public sealed class CirNumericalRingTraceTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void PeriodicDiscoverySeesTheLoopsEvenWhenTheAxialFitDefers()
+    public void ContinuationTracksEveryLoopAcrossTheTiltSweep()
     {
-        // Independent closed wire counts from FreeCAD 1.0 Part.section, sampled
-        // at integer degrees above the torus plane. No fitted curves as seeds.
-        var tolerance = new ToleranceContext(1e-10, 1e-10);
+        // Independent FreeCAD 1.0 Part.section wire counts. Force continuation
+        // even on the initial four loops, where axial bisection also works.
+        var worst = 0d;
+        var loops = 0;
         for (var degrees = 0; degrees <= 30; degrees++)
         {
-            var root = Pair(double.Pi / 2 - degrees * double.Pi / 180, new(0, .43, .1), .82, Transform3D.Identity);
-            var search = Search(root);
-            Assert.True(search.Complete);
-            var extraction = RestrictedFieldMarchingSquaresExtractor.Extract(search.SampleCandidates(),
-                search.Field.Parameterization, tolerance);
-            // Only identify the two copies of the cylindrical seam for counting.
-            // These wrapped UV coordinates cannot be used as continuous pcurves.
-            static SurfaceTrimContourPoint2D Wrap(SurfaceTrimContourPoint2D p) => p.U == 1 ? p with { U = 0 } : p;
-            var wrapped = extraction with
-            {
-                Segments = extraction.Segments.Select(s => s with { A = Wrap(s.A), B = Wrap(s.B) }).ToArray()
-            };
-            var result = SurfaceTrimContourStitcher.Stitch(wrapped, tolerance);
+            var tilt = double.Pi / 2 - degrees * double.Pi / 180;
+            var root = Pair(tilt, new(0, .43, .1), .82, Transform3D.Identity);
+            var result = CirNumericalRingTrace.Trace(Search(root), useAxialShortcut: false);
             var expected = degrees switch { <= 10 => 4, <= 12 => 3, <= 27 => 2, <= 29 => 1, _ => 0 };
-            Assert.True(result.ClosedLoopCount == expected && result.Chains.Count == expected,
-                $"At {degrees} degrees expected {expected} loops, got {result.ClosedLoopCount} closed of {result.Chains.Count}.");
-            Assert.False(result.ExactExportAvailable);
+            Assert.True(result.Branches.Count == expected,
+                $"{degrees}° expected {expected} branches. {string.Join(", ", result.Diagnostics)}");
+            if (expected == 0)
+            {
+                Assert.Contains("cir-ring-interval-exclusion", result.Diagnostics);
+                continue;
+            }
+            var (sin, cos) = double.SinCos(tilt);
+            var turns = 0;
+            foreach (var branch in result.Branches)
+            {
+                loops++;
+                Assert.Null(branch.Curve3D.CertifiedIntersection);
+                var curve = branch.Curve3D.BSpline3!.Value;
+                var end = branch.CurveDomain.End;
+                Assert.True((curve.Evaluate(0) - curve.Evaluate(end)).Length < 1e-10);
+                var start = branch.PcurveOnA.Evaluate(0);
+                var finish = branch.PcurveOnA.Evaluate(end);
+                var wind = (finish.U - start.U) / double.Tau;
+                Assert.Equal(double.Round(wind), wind, 10);
+                if (double.Abs(wind) < .5) turns++;
+                var prev = start;
+                var prevRing = branch.PcurveOnB.Evaluate(0);
+                for (var i = 0; i < 2048; i++)
+                {
+                    var t = end * (i + .367) / 2048;
+                    var p = curve.Evaluate(t);
+                    var a = branch.PcurveOnA.Evaluate(t);
+                    var b = branch.PcurveOnB.Evaluate(t);
+                    Assert.True(double.Abs(a.U - prev.U) < .1 && double.Abs(b.U - prevRing.U) < .1 &&
+                        double.Abs(b.V - prevRing.V) < .1);
+                    prev = a;
+                    prevRing = b;
+                    Point3D Wall(double u, double h) => new(.82 * double.Cos(u) * cos + h * sin,
+                        .43 + .82 * double.Sin(u), .1 - .82 * double.Cos(u) * sin + h * cos);
+                    var w = Wall(a.U, a.V - 12);
+                    var rho = 6 + 2 * double.Cos(b.V);
+                    var ring = new Point3D(rho * double.Cos(b.U), rho * double.Sin(b.U), 2 * double.Sin(b.V));
+                    var drift = (w - p).Length;
+                    worst = double.Max(worst, double.Max(drift, (ring - p).Length));
+
+                    // Bracket a true zero of the quartic within the remaining
+                    // distance budget, transverse to the local wall tangent.
+                    var before = branch.PcurveOnA.Evaluate(t - 1e-6);
+                    var du = a.U - before.U;
+                    var dv = a.V - before.V;
+                    var step = (1e-7 - drift) / double.Hypot(.82 * du, dv);
+                    double Test(double h)
+                    {
+                        var q = Wall(a.U - h * dv / .82, a.V - 12 + h * du * .82);
+                        var r2 = q.X * q.X + q.Y * q.Y;
+                        var x = r2 + q.Z * q.Z + 32;
+                        return x * x - 144 * r2;
+                    }
+                    Assert.True(step > 0 && Test(step) * Test(-step) <= 0, $"Missing bracket at {degrees}°, t={t}");
+                }
+            }
+            Assert.Equal(degrees switch { <= 10 => 0, <= 12 => 1, <= 27 => 2, _ => 1 }, turns);
         }
+        output.WriteLine($"loops={loops} max lift={worst:R}");
+        Assert.InRange(worst, 0, 1e-7);
+    }
+
+    [Fact]
+    public void RotatedPartialTurnClosesAndBudgetFailureReturnsNoBranches()
+    {
+        var pose = Transform3D.CreateRotationX(.32) * Transform3D.CreateTranslation(new(1, 5, -2));
+        var loop = CirNumericalRingTrace.Trace(Search(Pair(0, new(7.5, 0, 0), 1, pose)));
+        Assert.Single(loop.Branches);
+        var partial = Search(Pair(double.Pi / 2 - 11 * double.Pi / 180, new(0, .43, .1), .82, pose));
+        Assert.Equal(3, CirNumericalRingTrace.Trace(partial).Branches.Count);
+        var failed = CirNumericalRingTrace.Trace(partial, maxSpans: 16);
+        Assert.Empty(failed.Branches);
+        Assert.Contains("cir-ring-fit-budget", failed.Diagnostics);
     }
 
     [Fact]
@@ -140,11 +200,17 @@ public sealed class CirNumericalRingTraceTests(ITestOutputHelper output)
         var layer = report.LayerSummaries.Single(l => l.LayerName == "trim-oracle-evidence");
         Assert.Equal(2, layer.Counts["sampled-ring-branches"]);
         Assert.False(report.TopologyEmissionImplemented);
+        var folded = MaterializationReadinessAnalyzer.Analyze(Pair(double.Pi / 2 - 11 * double.Pi / 180,
+            new(0, .43, .1), .82, Transform3D.Identity));
+        Assert.Equal(3, folded.LayerSummaries.Single(l => l.LayerName == "trim-oracle-evidence")
+            .Counts["sampled-ring-branches"]);
+        Assert.False(folded.TopologyEmissionImplemented);
         Assert.Empty(CirNumericalRingTrace.Trace(Search(root, budget: 1)).Branches);
         Assert.Empty(CirNumericalRingTrace.Trace(Search(root), maxSpans: 64).Branches);
         foreach (var pair in new[] {
             Pair(0, new(6, 0, 0), 2, Transform3D.Identity),
-            Pair(0, new(7.5, 0, 0), 1, Transform3D.Identity),
+            Pair(0, new(7, 0, 0), 1, Transform3D.Identity),
+            Pair(0, new(9, 0, 0), 1, Transform3D.Identity),
             Pair(0, new(6, 0, 0), 1, Transform3D.Identity, 3.6)
         })
         {

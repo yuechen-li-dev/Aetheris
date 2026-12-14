@@ -1,3 +1,4 @@
+import { createPrismTessellator } from './prism.js';
 export function normalizeMesh(value) {
   const mesh = value?.model?.mesh ?? value?.mesh;
   if (!mesh?.definitions) return value;
@@ -56,7 +57,12 @@ export async function createRuntime(runtimeBase = new URL('./runtime/', import.m
   // A runtime with TakeBinary speaks bridge 1: binary mesh arrays and retained definitions.
   const takeBinary = exports.Aetheris.Web.Runtime.Program.TakeBinary;
   const bridge = typeof takeBinary === 'function' ? 1 : undefined;
+  let complete;
   const requestRuntime = request => {
+    if (request.tessellation === 'cpu' || request.tessellation === 'webgpu') {
+      complete ??= createPrismTessellator(request.tessellation);
+      request = { ...request, planPrisms: true };
+    }
     const start = performance.now();
     const requestJson = JSON.stringify(bridge ? { ...request, bridge } : request);
     const requestMilliseconds = performance.now() - start;
@@ -90,6 +96,14 @@ export async function createRuntime(runtimeBase = new URL('./runtime/', import.m
       requestMilliseconds, invokeMilliseconds, responseParseMilliseconds, binaryMilliseconds,
       meshNormalizeMilliseconds, responseBytes: responseJson.length, binaryBytes, bridge: bridge ?? 0
     };
+    if (request.operation === 'disposeRuntime' && complete) {
+      const done = complete.dispose();
+      complete = undefined;
+      return Promise.resolve(done).then(() => result);
+    }
+    const model = result?.model ?? result;
+    if (complete && model?.mesh?.definitions?.some(d => d.prism))
+      return complete(model).then(() => result);
     return result;
   };
   requestRuntime.initTiming = { moduleImportMilliseconds, runtimeCreateMilliseconds, assemblyExportsMilliseconds };

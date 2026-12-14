@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Geometry;
 
 namespace Aetheris.Kernel.Firmament.Assembly;
 
+internal sealed record AssemblyPrismBands(double TopZ, double[] Columns);
 public sealed record AssemblyDisplayMeshRange(int StartTriangle, int TriangleCount, string FaceId, string? SemanticEntityId);
 public sealed record DisplayProjectionDiagnostic(string Code, string Message, string? FaceId = null);
 public sealed record DisplayProjectionEdge(string EdgeId, double[][] Points, bool Closed);
@@ -15,6 +16,9 @@ public sealed record AssemblyDisplayMeshDefinition(string Id, string Identity, d
     public string? GeometryRevision { get; init; }
     public CirShaderBinding? Shader { get; init; }
     public IReadOnlyList<DisplayProjectionEdge> Edges { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [System.Text.Json.Serialization.JsonInclude]
+    internal AssemblyPrismBands? Prism { get; init; }
     public string DisplayPath => Shader?.Artifact is not null ? "cir" : "mesh";
     public string? FallbackReason => Shader?.Artifact is not null ? null : Shader?.Reason ?? DisplayProjection.FallbackReason(Cir);
     public IReadOnlyList<DisplayProjectionDiagnostic> Diagnostics { get; init; } = [];
@@ -76,7 +80,7 @@ public static class AssemblyDisplayMeshExporter
     /// <summary>Export with a hook around each definition's preparation (identity → prepared mesh),
     /// used by a compilation session to reuse unchanged definitions.</summary>
     internal static AssemblyDisplayMeshDocument ExportCore(AssemblyM1CompilationResult compilation, DisplayTessellationOptions? options,
-        AssemblyPoseResult? pose, Func<Func<AssemblyDisplayMeshDefinition>, string, AssemblyDisplayMeshDefinition> definition)
+        AssemblyPoseResult? pose, Func<Func<AssemblyDisplayMeshDefinition>, string, AssemblyDisplayMeshDefinition> definition, bool planPrisms = false)
     {
         if (!compilation.IsSuccess || compilation.Ir is null || compilation.Geometry is null)
             throw new InvalidOperationException("assembly-mesh-invalid-compilation");
@@ -92,7 +96,10 @@ public static class AssemblyDisplayMeshExporter
         {
             var artifact = geometry.Artifact.Definitions.Single(d => d.DefinitionIdentity == identity);
             var externalStep = artifact.Provenance.Any(p => p.Stage == "imported-step-definition");
-            definitions.Add(definition(() => PrepareDefinition(ids[identity], identity, body, options, externalStep) with
+            definitions.Add(definition(() => (planPrisms && !externalStep
+                && BrepDisplayTessellator.PlanPrism(body, DisplayTessellationOptions.ForAssembly(body)) is { } plan
+                ? PreparePrism(ids[identity], identity, plan)
+                : PrepareDefinition(ids[identity], identity, body, options, externalStep)) with
             { Cir = geometry.DefinitionCir.GetValueOrDefault(identity), Shader = CirShaderArtifactProvider.Resolve(geometry.DefinitionCir.GetValueOrDefault(identity)), GeometryRevision = artifact.StepSha256,
                 Concepts = Visualization.ConceptDisplayProjection.Project(geometry.DefinitionConcepts.GetValueOrDefault(identity) ?? []) }, identity));
         }
@@ -107,6 +114,31 @@ public static class AssemblyDisplayMeshExporter
                 Concepts = Visualization.ConceptDisplayProjection.Project(instance.SemanticRoot) };
         }).ToArray();
         return new("aetheris/assembly-display-mesh/1", compilation.Ir.Name, "mm", definitions, occurrences);
+    }
+
+    private static AssemblyDisplayMeshDefinition PreparePrism(string id, string identity, PrismPlan plan)
+    {
+        // The SDK completes the opposite cap and the strips before publishing the snapshot.
+        var count = plan.Cap.TriangleIndices.Count / 3;
+        var ranges = new List<AssemblyDisplayMeshRange>
+        {
+            new(0, count, $"face:{plan.Cap.FaceId.Value}", null),
+            new(count, count, $"face:{plan.Top.Value}", null)
+        };
+        var start = count * 2;
+        foreach (var band in plan.Bands)
+        {
+            var triangles = 2 * (band.Count - 1);
+            ranges.Add(new(start, triangles, $"face:{band.Face.Value}", null));
+            start += triangles;
+        }
+        return new(id, identity, plan.Cap.Positions.SelectMany(p => new[] { p.X, p.Y, p.Z }).ToArray(),
+            [], plan.Cap.TriangleIndices.ToArray(), "PrismBands", ranges)
+        {
+            Prism = new(plan.TopZ, plan.Columns),
+            Edges = plan.Edges.Select(e => new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
+                e.Points.Select(p => new[] { p.X, p.Y, p.Z }).ToArray(), e.IsClosed)).ToArray()
+        };
     }
 
     public static AssemblyDisplayMeshDefinition PrepareDefinition(string id, string identity, Aetheris.Kernel.Core.Brep.BrepBody body,

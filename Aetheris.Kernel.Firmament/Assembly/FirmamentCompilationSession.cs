@@ -43,14 +43,17 @@ public sealed class FirmamentCompilationSession : IDisposable
     /// <summary>The display mesh of a compilation from this session. Definitions whose input key is
     /// unchanged since the previous build reuse their prepared mesh instead of tessellating again.</summary>
     public AssemblyDisplayMeshDocument ExportDisplayMesh(AssemblyM1CompilationResult compilation)
+        => ExportDisplayMesh(compilation, false);
+
+    internal AssemblyDisplayMeshDocument ExportDisplayMesh(AssemblyM1CompilationResult compilation, bool planPrisms)
     {
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             return AssemblyDisplayMeshExporter.ExportCore(compilation, null, null, (prepare, identity) =>
                 compilation.DefinitionInputKeys?.GetValueOrDefault(identity) is { } inputKey
-                    ? cache.DisplayDefinitions.GetOrAdd(inputKey + "|" + identity, prepare)
-                    : prepare());
+                    ? cache.DisplayDefinitions.GetOrAdd((planPrisms ? "prism|" : "") + inputKey + "|" + identity, prepare)
+                    : prepare(), planPrisms);
         }
     }
 

@@ -74,6 +74,7 @@ export class Aetheris {
       : options.worker === true ? workerRuntimeBase : defaultRuntimeBase;
     const transport = options.worker === true ? new WorkerTransport(runtimeBase) : new DirectTransport(runtimeBase);
     const cad = new Aetheris(transport, options.diagnostics);
+    cad.tessellation = options.tessellation;
     try { cad.runtimeInfo = await cad.info(); }
     catch (error) { transport.terminate?.(); throw error; }
     return cad;
@@ -117,7 +118,7 @@ export class Aetheris {
   }
   async compile(source, options = {}) {
     throwIfAborted(options.signal);
-    const result = await this.transport.request({ operation: 'compile', source, sourceName: options.sourceName, sourceRevision: options.sourceRevision, performance: options.performance, projectDocuments: options.projectDocuments });
+    const result = await this.transport.request({ operation: 'compile', tessellation: this.tessellation, source, sourceName: options.sourceName, sourceRevision: options.sourceRevision, performance: options.performance, projectDocuments: options.projectDocuments });
     this.diagnostics?.(result.diagnostics);
     return { model: result.success ? new ModelSession(this.transport, result.model) : null, diagnostics: result.diagnostics };
   }

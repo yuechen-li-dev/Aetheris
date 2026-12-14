@@ -10,6 +10,24 @@ const { model, diagnostics } = await cad.compile(source, { sourceName: 'bracket.
 
 Vite projects add `aetherisCad()` from `@aetheris/cad/vite` to `vite.config.js`. `npm run build` builds the fast non-AOT development package. `npm run build:production` also publishes the Worker runtime with .NET browser WebAssembly AOT (`RunAOTCompilation=true`, `WasmStripILAfterAOT=false`) using the installed Microsoft `wasm-tools` workload. The production package contains both `runtime/` for page-thread language assistance and `runtime-aot/` for geometry in the Worker. A production Vite build requires that AOT package and copies both runtimes; Vite dev and a development-mode build use only the non-AOT runtime, unless `aetherisCad({ aotWorker: true })` or `AETHERIS_DEV_AOT=1` points the dev server's Workers at the AOT runtime (it requires the AOT package); geometry then builds as fast as in production. The caller's `wasmUrl` option remains an explicit override.
 
+## Experimental assembly preview
+
+`Aetheris.create({ worker: true, tessellation: 'webgpu' })` requests a
+batched compute pass for the side strips of straight XY extrusions with
+cubic profile spans. The kernel checks both caps, chooses shared edge
+samples and triangulates the lower cap. The SDK mirrors this triangulation
+and expands the side strips. The compute pass returns positions, normals
+and indices to the ordinary mesh and picking APIs. GPU absence or failure
+uses the CPU strip implementation. Use `tessellation: 'cpu'` to run the
+same plan on the CPU directly. Omit the option for standard kernel meshing.
+
+Other bodies keep the kernel mesher. STEP and artifact exports always use
+the native geometry and CPU export path. The first mesh export after a
+planned preview can incur extra tessellation time. If a plan was expanded,
+`model.timings.prism` reports the actual backend, batch size, expansion time,
+optional GPU timings and any fallback reason. Add its total to
+`meshMilliseconds` to include SDK work in mesh timings.
+
 ## Selection correspondence
 
 `model.describeSelection(definitionId, triangleIndex, occurrenceId)` returns the picked face's runtime ID, semantic topology ID when known, source addressability, canonical selector when admitted, source range, and build revision. `model.selectionForSemanticId(id)` and `model.selectionForSourceSymbol(symbol)` find display ranges in the current model. Use these ranges only with the current model revision.

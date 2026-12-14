@@ -13,7 +13,7 @@ self.addEventListener('message', async event => {
       delete request.sourceFile;
     }
     const started = performance.now();
-    const result = invoke(request);
+    const result = await invoke(request);
     const executionMilliseconds = performance.now() - started;
     if (request.operation === 'exportStep') {
       const binary = atob(result.base64);

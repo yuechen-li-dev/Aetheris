@@ -204,6 +204,9 @@ public sealed class AssemblyM0Parser
         var definitionSource = new string(declarationChars);
         foreach (var span in appearanceSpans.OrderByDescending(s => s.Start)) definitionSource = definitionSource.Remove(span.Start, span.Length);
         definitionSource = definitionSource.Trim();
+        // Expand ordinary template ports against the same offset-preserving
+        // catalog as their bodies. Gear interfaces bind separately above.
+        var portDeclarations = gearAuthorities.Count == 0 ? definitionSource : DeclarationTextFacts.Of(definitionSource).Ordinary;
         var portDependencies = new List<AssemblySourceDependencyIr>();
         var portCache = new Dictionary<string, IReadOnlyList<SemanticValue>>(StringComparer.Ordinal);
         IReadOnlyList<SemanticValue> Ports(string identity)
@@ -211,7 +214,7 @@ public sealed class AssemblyM0Parser
             if (graph?.TryReference(identity, out var imported) == true)
                 return graph.Ports(imported, identity, diagnostics, PortCache);
             if (!portCache.TryGetValue(identity, out var ports))
-                using (var portsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.ports")) portCache[identity] = ports = AssemblyPublishedPorts.BindAuthored(identity, definitionSource, sourceIdentity, diagnostics, project, portDependencies, PortCache);
+                using (var portsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.ports")) portCache[identity] = ports = AssemblyPublishedPorts.BindAuthored(identity, portDeclarations, sourceIdentity, diagnostics, project, portDependencies, PortCache);
             return ports;
         }
         var templateRanges = new List<(int Start, int Length)>();

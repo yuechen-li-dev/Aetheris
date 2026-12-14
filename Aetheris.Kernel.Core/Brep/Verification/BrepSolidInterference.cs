@@ -46,6 +46,41 @@ public static class BrepSolidInterference
         if (!HasPositiveBroadPhaseOverlap(leftSolid.Bounds, rightSolid.Bounds, resolvedTolerance.Linear))
             return new(BrepSolidInterferenceStatus.DisjointOrTouching, "exact vertex bounds are disjoint or touching-only");
 
+        return AnalyzeOverlap(leftSolid, rightSolid, resolvedTolerance);
+    }
+
+    // Assembly only reports positive proofs. Prepare each operand once, keeping
+    // unsupported bodies out of the proof set exactly as in pairwise Analyze.
+    // A row reads immutable prepared solids and owns its list of witnesses.
+    internal static IEnumerable<(int Left, int Right, BrepSolidInterferenceResult Result)> FindInterferences(
+        IReadOnlyList<BrepBody> bodies)
+    {
+        if (bodies.Count < 2) yield break;
+        var tolerance = ToleranceContext.Default;
+        var solids = Execution.KernelParallel.Map(bodies, body =>
+            TryBuildConvexPlanarSolid(body, tolerance, out var solid, out _) ? solid : null);
+        var supported = Enumerable.Range(0, solids.Length).Where(i => solids[i] is not null).ToArray();
+        if (supported.Length < 2) yield break;
+        var rows = Execution.KernelParallel.Map(Enumerable.Range(0, supported.Length - 1).ToArray(), i =>
+        {
+            var hits = new List<(int, int, BrepSolidInterferenceResult)>();
+            var left = supported[i];
+            for (var j = i + 1; j < supported.Length; j++)
+            {
+                var right = supported[j];
+                if (!HasPositiveBroadPhaseOverlap(solids[left]!.Bounds, solids[right]!.Bounds, tolerance.Linear)) continue;
+                var proof = AnalyzeOverlap(solids[left]!, solids[right]!, tolerance);
+                if (proof.Status == BrepSolidInterferenceStatus.Interfering) hits.Add((left, right, proof));
+            }
+            return hits;
+        });
+        foreach (var row in rows)
+            foreach (var hit in row) yield return hit;
+    }
+
+    private static BrepSolidInterferenceResult AnalyzeOverlap(ConvexPlanarSolid leftSolid, ConvexPlanarSolid rightSolid,
+        ToleranceContext resolvedTolerance)
+    {
         var halfSpaces = leftSolid.HalfSpaces.Concat(rightSolid.HalfSpaces).ToArray();
         var candidates = IntersectionVertices(halfSpaces, resolvedTolerance);
         if (candidates.Count < 4)
@@ -180,10 +215,10 @@ public static class BrepSolidInterference
     {
         var origin = points[0];
         var farthest = points.Skip(1).MaxBy(point => Distance(origin, point));
-        if (farthest == default) return 0;
+        // The caller has at least four points. The origin is a valid vertex,
+        // and a degenerate baseline or plane gives zero volume below.
         var baseline = farthest - origin;
         var third = points.MaxBy(point => Cross(baseline, point - origin).Length);
-        if (third == default) return 0;
         var normal = Cross(baseline, third - origin);
         return points.Max(point => System.Math.Abs(normal.Dot(point - origin))) / 6d;
     }

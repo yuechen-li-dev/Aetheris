@@ -153,8 +153,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
                 var facts = DeclarationTextFacts.Of(declarations);
                 if (!facts.HasInlineStep && facts.Gears.IsSuccess &&
                     facts.Gears.Gears.SingleOrDefault(g => g.Name == identity) is { } gear)
-                    gearKey = Hash(sourceIdentity, identity, "gear\0" +
-                        declarations.Substring(gear.SourceSpan.Start, gear.SourceSpan.Length));
+                    gearKey = GearKey(facts, gear, sourceIdentity);
             }
             key = gearKey ?? Key(identity, declarations, sourceIdentity, project, localCatalog);
             scopedKey = key is null ? null : ScopedKey(identity, declarations, sourceIdentity);
@@ -219,6 +218,14 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         entries[identity] = new(key, metadata, diagnostics.Skip(diagnosticStart).ToArray(), contentKey);
         return result with { InputKey = contentKey };
     }
+
+    // Admission is read-only. Materialize checks the key again on publication
+    // because a preceding definition may have evicted an entry in a small cache.
+    internal bool HasGear(DeclarationTextFacts facts, FirmamentV2.GearAir gear, string sourceIdentity) =>
+        entries.TryGetValue(gear.Name, out var entry) && entry.Key == GearKey(facts, gear, sourceIdentity);
+
+    private static string GearKey(DeclarationTextFacts facts, FirmamentV2.GearAir gear, string sourceIdentity) =>
+        Hash(sourceIdentity, gear.Name, "gear\0" + facts.Text.Substring(gear.SourceSpan.Start, gear.SourceSpan.Length));
 
     private static string ContentKey(MaterializedAssemblyDefinition definition) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("assembly-definition-content-v1\0"

@@ -212,6 +212,12 @@ internal static partial class AssemblyDefinitionMaterializer
                 new(externalStableId, definitionIdentity, "external-step:" + externalHash[..16], externalHash, Metrics(externalImport.Value), externalProvenance), stepText);
         }
         if (string.IsNullOrWhiteSpace(definitionSource) || !definitionIdentity.Contains('<', StringComparison.Ordinal)) return null;
+        return MaterializeTemplate(definitionIdentity, definitionSource, sourceIdentity, diagnostics, importBody);
+    }
+
+    internal static MaterializedAssemblyDefinition? MaterializeTemplate(string definitionIdentity, string definitionSource,
+        string sourceIdentity, List<AssemblyDiagnostic> diagnostics, Func<string, KernelResult<BrepBody>> importBody)
+    {
         // BUILD-PERF-M2: compile from the declarations this definition depends on. If that closure
         // does not compile on its own (the scope analysis is conservative, but not a full binder),
         // the definition compiles against the whole catalog exactly as before.
@@ -472,17 +478,17 @@ public sealed class AssemblyM1Pipeline
         var materializationWatch = Stopwatch.StartNew();
         var identities = parsed.Source.Root.Flatten().Where(member => member.Kind == AssemblyInstanceKind.Part)
             .Select(member => member.DefinitionIdentity).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        var prepared = domainMaterializer is null ? PrepareGears(parsed.Source, identities) : null;
+        var prepared = domainMaterializer is null ? PrepareDefinitions(parsed.Source, identities) : null;
         var definitions = new Dictionary<string, MaterializedAssemblyDefinition>(StringComparer.Ordinal);
         foreach (var identity in identities)
         {
             using var definitionPhase = BuildPerfTrace.Phase("assembly.definition");
             MaterializedAssemblyDefinition? Build()
             {
-                if (prepared is not null && prepared.TryGetValue(identity, out var gear))
+                if (prepared is not null && prepared.TryGetValue(identity, out var ready))
                 {
-                    diagnostics.AddRange(gear.Diagnostics);
-                    return gear.Definition;
+                    diagnostics.AddRange(ready.Diagnostics);
+                    return ready.Definition;
                 }
                 return Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics,
                     domainMaterializer, project, cache is null ? null : cache.ImportCanonical);
@@ -516,39 +522,62 @@ public sealed class AssemblyM1Pipeline
         };
     }
 
-    private sealed record PreparedGear(string Name, MaterializedAssemblyDefinition? Definition,
+    private sealed record DefinitionJob(string Name, GearAir? Gear);
+    private sealed record PreparedDefinition(DefinitionJob Job, MaterializedAssemblyDefinition? Definition,
         List<AssemblyDiagnostic> Diagnostics, int Worker);
 
-    // Only closed, literal involute roots qualify. Each worker reads one bound
-    // GearAir and owns the entire body, STEP writer and diagnostic list. No
-    // module resolution, callbacks, template expansion or cache access in Map.
-    private Dictionary<string, PreparedGear>? PrepareGears(AssemblySource source, string[] identities)
+    // Schedule local, self-contained definitions after binding. Shared declarations
+    // are immutable. Each job owns its compiler state, diagnostics and body.
+    // The caller alone resolves modules, invokes callbacks and publishes to cache.
+    private Dictionary<string, PreparedDefinition>? PrepareDefinitions(AssemblySource source, string[] identities)
     {
         if (OperatingSystem.IsBrowser() || KernelParallel.MaxDegree == 1 || identities.Length < 2 ||
-            source.DefinitionSource is not { } text) return null;
+            string.IsNullOrWhiteSpace(source.DefinitionSource)) return null;
+        var text = source.DefinitionSource;
         var facts = DeclarationTextFacts.Of(text);
-        if (facts.HasInlineStep || !facts.Gears.IsSuccess) return null;
-        var jobs = facts.Gears.Gears.Where(g =>
-                g.Family is GearFamily.SpurGear or GearFamily.InternalSpurGear &&
-                Array.BinarySearch(identities, g.Name, StringComparer.Ordinal) >= 0 &&
-                source.ModuleGraph?.TryReference(g.Name, out _) != true &&
-                cache?.HasGear(facts, g, source.SourceIdentity) != true)
-            .OrderBy(g => g.Name, StringComparer.Ordinal).ToArray();
-        if (jobs.Length < 2) return null;
-        // Conservative scheduling estimate for profile construction plus STEP
-        // export. One 24-tooth wheel measured ~7 ms on the native benchmark.
-        var work = TimeSpan.FromMilliseconds(jobs.Sum(g => (long)g.Teeth.GetValueOrDefault()) * 0.05);
-        using var batch = BuildPerfTrace.Phase("assembly.gear-batch");
-        BuildPerfTrace.Count("assembly.gear-jobs", jobs.Length);
+        if (facts.HasInlineStep || !Step242Importer.CanShareImports) return null;
+        // A template-only catalog does not need the gear front end's Units or gear root.
+        if (facts.Gears.Gears.Count > 0 && !facts.Gears.IsSuccess) return null;
+        var allowTemplates = !text.Contains("MakerMark", StringComparison.OrdinalIgnoreCase);
         var sourceIdentity = source.SourceIdentity;
-        var results = KernelParallel.Map(jobs, gear =>
+        var jobs = new List<DefinitionJob>();
+        foreach (var name in identities)
+        {
+            if (source.ModuleGraph?.TryReference(name, out _) == true) continue;
+            if (name.Contains('<'))
+            {
+                if (AssemblyDefinitionMaterializer.TemplateName(name) is "SectionChainFile" or "LoftFile" or "ExternalStep"
+                    || !allowTemplates
+                    || cache?.HasTemplate(name, text, sourceIdentity) == true) continue;
+                jobs.Add(new(name, null));
+            }
+            else if (facts.Gears.Gears.SingleOrDefault(g => g.Name == name) is { Family: GearFamily.SpurGear or GearFamily.InternalSpurGear } gear
+                && cache?.HasGear(facts, gear, sourceIdentity) != true)
+                jobs.Add(new(name, gear));
+        }
+        if (jobs.Count < 2) return null;
+
+        // Avoid serializing the largest definition as a timing probe. A simple
+        // block measures ~5 ms including specialization, export and import.
+        var work = TimeSpan.FromMilliseconds(jobs.Sum(j => j.Gear is null ? 1d : j.Gear.Teeth.GetValueOrDefault() * 0.05));
+        if (work < KernelParallel.MinimumParallelWork) return null;
+        var ordinary = facts.Ordinary;
+        using var batch = BuildPerfTrace.Phase("assembly.definition-batch");
+        var results = BuildPerfTrace.WithoutChildSamples(() => KernelParallel.Map(jobs, job =>
         {
             var messages = new List<AssemblyDiagnostic>();
-            var definition = AssemblyDefinitionMaterializer.MaterializeGear(gear, sourceIdentity, messages);
-            return new PreparedGear(gear.Name, definition, messages, Environment.CurrentManagedThreadId);
-        }, work);
-        BuildPerfTrace.Count("assembly.gear-workers", results.Select(g => g.Worker).Distinct().Count());
-        return results.ToDictionary(g => g.Name, StringComparer.Ordinal);
+            var definition = job.Gear is { } gear
+                ? AssemblyDefinitionMaterializer.MaterializeGear(gear, sourceIdentity, messages)
+                : FirmamentSourceSpelling.WithinIsolatedCompilation(() =>
+                    AssemblyDefinitionMaterializer.MaterializeTemplate(job.Name, ordinary, sourceIdentity, messages,
+                        step => Step242Importer.ImportBody(step)));
+            return new PreparedDefinition(job, definition, messages, Environment.CurrentManagedThreadId);
+        }, work));
+        BuildPerfTrace.Count("assembly.template-jobs", jobs.Count(j => j.Gear is null));
+        BuildPerfTrace.Count("assembly.gear-jobs", jobs.Count(j => j.Gear is not null));
+        BuildPerfTrace.Count("assembly.gear-workers", results.Where(r => r.Job.Gear is not null).Select(r => r.Worker).Distinct().Count());
+        BuildPerfTrace.Count("assembly.definition-workers", results.Select(r => r.Worker).Distinct().Count());
+        return results.ToDictionary(r => r.Job.Name, StringComparer.Ordinal);
     }
 
     private static MaterializedAssemblyDefinition? Materialize(string identity, string? declarations, string sourceIdentity,

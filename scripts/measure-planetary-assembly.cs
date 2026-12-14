@@ -52,7 +52,7 @@ try
             if (i < 0) continue;
             double Phase(string phase) => trace.Phases.Where(p => p.Name == phase).Sum(p => p.InclusiveMilliseconds);
             samples.Add(new Sample(name, threads, timer.Elapsed.TotalMilliseconds,
-                Phase("assembly.gear-batch") + Phase("assembly.definition-materialize"),
+                Phase("assembly.definition-batch") + Phase("assembly.definition-materialize"),
                 Phase("assembly.place-bodies"), Phase("assembly.validate-interference"),
                 trace.Counts.GetValueOrDefault("assembly.gear-workers")));
         }

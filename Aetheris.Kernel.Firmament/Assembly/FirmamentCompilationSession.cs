@@ -156,8 +156,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
                     gearKey = GearKey(facts, gear, sourceIdentity);
             }
             key = gearKey ?? Key(identity, declarations, sourceIdentity, project, localCatalog);
-            scopedKey = key is null ? null : ScopedKey(identity, declarations, sourceIdentity);
-            fallbackKey = scopedKey is null ? key : Hash(sourceIdentity, identity, "scope-fallback\0" + key);
+            (scopedKey, fallbackKey) = LookupKeys(key, identity, declarations, sourceIdentity);
         }
         var reason = key is null ? "unsupported-resource-dependency" : "first-build-or-evicted";
         if (key is not null && entries.TryGetValue(identity, out var entry))
@@ -196,7 +195,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
             Evidence[^1] = new(identity, false, "resource-changed-during-build");
             return result;
         }
-        else key = fallbackKey;
+        else key = fallbackKey!;
         // This bounded cache only admits immutable scalar/datum semantic bindings.
         // Domain materializers and geometry-valued ports stay on the uncached path.
         // GearAuthoring produces a native body directly. Keep it separate from
@@ -223,6 +222,21 @@ internal sealed class AssemblyDefinitionCache(int capacity)
     // because a preceding definition may have evicted an entry in a small cache.
     internal bool HasGear(DeclarationTextFacts facts, FirmamentV2.GearAir gear, string sourceIdentity) =>
         entries.TryGetValue(gear.Name, out var entry) && entry.Key == GearKey(facts, gear, sourceIdentity);
+
+    internal bool HasTemplate(string identity, string declarations, string sourceIdentity)
+    {
+        if (!entries.TryGetValue(identity, out var entry)) return false;
+        var key = Key(identity, declarations, sourceIdentity, project: null, localCatalog: true);
+        var (scoped, fallback) = LookupKeys(key, identity, declarations, sourceIdentity);
+        return entry.Key == scoped || entry.Key == fallback;
+    }
+
+    private static (string? Scoped, string? Fallback) LookupKeys(string? key, string identity,
+        string? declarations, string sourceIdentity)
+    {
+        var scoped = key is null ? null : ScopedKey(identity, declarations, sourceIdentity);
+        return (scoped, scoped is null ? key : Hash(sourceIdentity, identity, "scope-fallback\0" + key));
+    }
 
     private static string GearKey(DeclarationTextFacts facts, FirmamentV2.GearAir gear, string sourceIdentity) =>
         Hash(sourceIdentity, gear.Name, "gear\0" + facts.Text.Substring(gear.SourceSpan.Start, gear.SourceSpan.Length));

@@ -45,7 +45,7 @@ internal static partial class CirBrepMaterializer
             var trace = RestrictedCylinderTrace.Trace(left, right);
             if (!trace.IsSuccess || trace.Branches.Count != 2)
                 return Reject("cir-cross-drill-branches",
-                    $"Use perpendicular crossing axes and a through cutter that clears both ends. Two full openings are required ({string.Join(", ", trace.Diagnostics)}).");
+                    $"Use perpendicular axes, keep the bore inside the side silhouette and clear both stock ends. Two full openings are required ({string.Join(", ", trace.Diagnostics)}).");
 
             // Trace order follows the radii. Subtraction order must follow the CIR.
             var stock = (CylinderWallParameterization)left.Field.Parameterization!;
@@ -59,7 +59,9 @@ internal static partial class CirBrepMaterializer
                 return Reject("cir-cross-drill-unqualified", "Both opening curves need qualified trims on both walls.");
             var a = positive.Edge.Authority;
             var along = (a.Center - cutter.Bottom).Dot(a.Tool.Axis.ToVector());
-            if (double.Min(along, cutter.Axis.Length - along) <= a.Host.Radius + tol.Linear)
+            var nearest = double.Max(0, double.Abs(a.Offset) - a.Tool.Radius);
+            var extent = double.Sqrt((a.Host.Radius - nearest) * (a.Host.Radius + nearest));
+            if (double.Min(along, cutter.Axis.Length - along) <= extent + tol.Linear)
                 return Reject("cir-cross-drill-short", "Extend both cutter ends beyond the stock wall.");
 
             var seam = Direction3D.Create(a.Host.Axis.ToVector().Cross(a.Tool.Axis.ToVector()));

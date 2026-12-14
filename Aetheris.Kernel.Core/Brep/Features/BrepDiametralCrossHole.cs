@@ -10,7 +10,7 @@ using Aetheris.Kernel.Core.Topology;
 namespace Aetheris.Kernel.Core.Brep.Features;
 
 /// <summary>
-/// Constructive solid-cylinder through-diameter hole. The host seam is relocated
+/// Constructive solid-cylinder cross-drill. Build supplies the centered case. The host seam is relocated
 /// to the equidistant clear sector between openings; the cutter seam has two
 /// face-local UV uses on one geometric edge. Each opening is two half-branch
 /// edges because strict preflight does not admit a non-conic self-loop edge.
@@ -133,11 +133,13 @@ public static class BrepDiametralCrossHole
         var tool = new CylinderSurface(a.Tool.Origin, a.Tool.Axis, a.Tool.Radius, seam);
         var axial = (a.Center - host.Origin).Dot(host.Axis.ToVector());
         if (a.Branch != CylinderIntersectionBranch.PositiveCutterAxis || b.Branch != CylinderIntersectionBranch.NegativeCutterAxis ||
-            a.Host != b.Host || a.Tool != b.Tool || a.Center != b.Center || a.Offset != 0 || b.Offset != 0 ||
+            a.Host != b.Host || a.Tool != b.Tool || a.Center != b.Center || a.Offset != b.Offset ||
             a.Domain != new ParameterInterval(0, double.Tau) || b.Domain != a.Domain ||
             host.Origin != a.Host.Origin || host.Radius != a.Host.Radius || host.Axis != a.Host.Axis ||
             (host.XAxis.ToVector() - seam.ToVector()).Length > tol.Angular)
             return Failure("Expected opposite full branches on the selected cylinder.", "Brep.CrossHole.RegionMismatch");
+        if (host.Radius - double.Abs(a.Offset) - tool.Radius <= tol.Linear)
+            return Failure("Keep the bore clear of side contact.", "Brep.CrossHole.SideCollision");
         if (axial - tool.Radius <= tol.Linear || region.Length - axial - tool.Radius <= tol.Linear)
             return Failure("The entire cross-hole must clear both stock ends.", "Brep.CrossHole.EndCollision");
         if (new[] { positive, negative }.Any(p => !(p.HostEdgeMismatchBoundMm <= tol.Linear && p.ToolEdgeMismatchBoundMm <= tol.Linear)))
@@ -145,7 +147,7 @@ public static class BrepDiametralCrossHole
 
         // Move U only. The same physical curve, knots and V coordinates survive
         // the change from the discovery charts to the two cut-open charts.
-        var angle = double.Asin(tool.Radius / host.Radius);
+        var angle = double.Asin((a.Offset + tool.Radius) / host.Radius);
         var posHost = ShiftU(positive.Host, 1.5 * double.Pi + angle);
         var negHost = ShiftU(negative.Host, 0.5 * double.Pi - angle);
         var posTool = ShiftU(positive.Tool, 0);

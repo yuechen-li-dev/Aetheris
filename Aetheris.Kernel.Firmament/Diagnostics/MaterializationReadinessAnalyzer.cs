@@ -207,6 +207,7 @@ internal static class MaterializationReadinessAnalyzer
         var cells = 0;
         var deferred = 0;
         var traced = 0;
+        var sampled = 0;
         if (subtract is not null)
         {
             RestrictedFieldDiscovery? leftWall = null, rightWall = null;
@@ -229,6 +230,16 @@ internal static class MaterializationReadinessAnalyzer
                 diagnostics.Add($"oracle-trim: interval-discovery {label} depth={search.Depth} queries={search.Queries} candidates={search.Candidates.Count}");
             }
 
+            var wall = leftWall ?? rightWall;
+            if (wall?.Field.OppositeTape?.Instructions is [{ OpCode: SdfTapeOpCode.EvalTorus }])
+            {
+                var trace = CirNumericalRingTrace.Trace(wall);
+                sampled = trace.Branches.Count;
+                diagnostics.AddRange(trace.Diagnostics.Select(d => $"oracle-trim: {d}"));
+                foreach (var branch in trace.Branches)
+                    diagnostics.Add(FormattableString.Invariant(
+                        $"oracle-trim: {branch.StableId} samples={branch.Evidence.Samples} sampled-residual-mm={branch.Evidence.MaximumResidual:R}"));
+            }
             if (leftWall is not null && rightWall is not null &&
                 RestrictedCylinderTrace.IsCylinder(subtract.Left) && RestrictedCylinderTrace.IsCylinder(subtract.Right))
             {
@@ -255,6 +266,7 @@ internal static class MaterializationReadinessAnalyzer
             new Dictionary<string, int>
             {
                 ["traced-cylinder-branches"] = traced,
+                ["sampled-ring-branches"] = sampled,
                 ["interval-candidate-cells"] = cells,
                 ["interval-deferred-patches"] = deferred,
                 ["trim-oracle-representations"] = reps.Length,

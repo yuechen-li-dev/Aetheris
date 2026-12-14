@@ -22,7 +22,7 @@ public sealed record QualifiedCylinderIntersectionPcurves(
 
 /// <summary>
 /// Adaptive cubic Hermite pcurves. The host angular fourth derivative is bounded
-/// using its rotated ±asin((r/R)cos(t)) form; the cutter angular coordinate is
+/// using its rotated ±asin((e+r cos(t))/R) form; the cutter angular coordinate is
 /// affine and its axial fourth derivative shares the exact 3D x-coordinate bound.
 /// </summary>
 public static class CylinderIntersectionPcurveRealizer
@@ -64,8 +64,8 @@ public static class CylinderIntersectionPcurveRealizer
         {
             var (start, end) = pending.Pop();
             var bound = host
-                ? HostLiftBound(authority.Host.Radius, authority.Tool.Radius, start, end)
-                : ToolLiftBound(authority.Host.Radius, authority.Tool.Radius, start, end);
+                ? HostLiftBound(authority.Host.Radius, authority.Tool.Radius, authority.Offset, start, end)
+                : authority.AxialFourthBound(start, end) * double.Pow(end - start, 4d) / 384d;
             if (!double.IsFinite(bound))
                 return FailureSpan("Pcurve lift bound is nonfinite.", "Geometry.CylinderIntersection.NonFinitePcurveBound");
             if (bound > budget)
@@ -124,10 +124,10 @@ public static class CylinderIntersectionPcurveRealizer
             dp.Dot(curve.Host.Axis.ToVector()), 0d);
     }
 
-    private static double HostLiftBound(double radius, double toolRadius, double start, double end)
+    private static double HostLiftBound(double radius, double toolRadius, double offset, double start, double end)
     {
         var q = toolRadius / radius;
-        var maxS = q * CylinderCylinderIntersectionCurve.MaxAbsCos(start, end);
+        var maxS = (double.Abs(offset) + toolRadius * CylinderCylinderIntersectionCurve.MaxAbsCos(start, end)) / radius;
         var oneMinus = 1d - maxS * maxS;
         if (oneMinus <= 0d) return double.PositiveInfinity;
         var sqrt = double.Sqrt(oneMinus);
@@ -141,10 +141,6 @@ public static class CylinderIntersectionPcurveRealizer
             + (3d + 4d * s2) * h2 * q * q + h1 * q;
         return (radius * uFourth + toolRadius) * double.Pow(end - start, 4d) / 384d;
     }
-
-    private static double ToolLiftBound(double radius, double toolRadius, double start, double end)
-        => CylinderCylinderIntersectionCurve.CrossingAxialFourthBound(radius, toolRadius, start, end)
-            * double.Pow(end - start, 4d) / 384d;
 
     private static KernelResult<QualifiedCylinderIntersectionPcurves> Failure(string message, string source)
         => KernelResult<QualifiedCylinderIntersectionPcurves>.Failure([

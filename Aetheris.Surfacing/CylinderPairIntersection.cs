@@ -32,21 +32,29 @@ public static partial class BoundedSurfaceIntersector
         var toolV = (center - tool.Origin).Dot(tool.Axis.ToVector());
         var domain = new ParameterInterval(0, double.Tau);
         var linear = request.IntersectionTolerance;
-        var gap = double.Sqrt((host.Radius - tool.Radius) * (host.Radius + tool.Radius));
+        // For y=e+r cos(t) the axial extent is sqrt(R²-y²). A bore
+        // entirely to one side of the axis can clear a shorter cutter.
+        var eccentricity = double.Abs((tool.Origin - host.Origin).Dot(z.Cross(tool.Axis.ToVector())));
+        var reach = eccentricity + tool.Radius;
+        if (host.Radius - reach <= linear)
+            return Deferred("surf-cylinder-side-contact-or-breakout");
+        var nearest = double.Max(0, eccentricity - tool.Radius);
+        var gap = double.Sqrt((host.Radius - reach) * (host.Radius + reach));
+        var extent = double.Sqrt((host.Radius - nearest) * (host.Radius + nearest));
         var edgeBudget = double.Min(linear, request.PcurveTolerance / 2);
         if (!(edgeBudget > 0)) return Failed("surf-cylinder-tolerance-exhausted");
         var branches = new List<SurfaceIntersectionBranch>(2);
         foreach (var side in new[] { CylinderIntersectionBranch.PositiveCutterAxis, CylinderIntersectionBranch.NegativeCutterAxis })
         {
-            var exact = CylinderCylinderIntersectionCurve.Create(host, tool, center, side, domain,
+            var exact = CylinderCylinderIntersectionCurve.CreateOffset(host, tool, side, domain,
                 tolerance: new ToleranceContext(linear, 1e-9));
             if (!exact.IsSuccess) return Deferred(exact.Diagnostics[0].Source ?? "surf-cylinder-unsupported");
 
             // Extrema over the whole revolution. Never return one complete
             // branch alongside a silently dropped, partially clipped one.
             var positive = side == CylinderIntersectionBranch.PositiveCutterAxis;
-            var low = toolV + (positive ? gap : -host.Radius);
-            var high = toolV + (positive ? host.Radius : -gap);
+            var low = toolV + (positive ? gap : -extent);
+            var high = toolV + (positive ? extent : -gap);
             if (Outside(hostDomain, hostV - tool.Radius, hostV + tool.Radius) || Outside(toolDomain, low, high)) continue;
             if (!Interior(hostDomain, hostV - tool.Radius, hostV + tool.Radius) || !Interior(toolDomain, low, high))
                 return Deferred("surf-cylinder-axial-trim-required");

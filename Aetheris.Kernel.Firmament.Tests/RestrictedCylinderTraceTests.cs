@@ -22,11 +22,12 @@ public sealed class RestrictedCylinderTraceTests(ITestOutputHelper output)
         "a", SurfaceGeometry.FromCylinder(new CylinderSurface(Point3D.Origin, X, 5, Z)), Full,
         "b", SurfaceGeometry.FromCylinder(new CylinderSurface(Point3D.Origin, Z, radius, X)), Full);
 
-    private static SdfSubtractNode Pair(double radius, bool swap, Transform3D pose)
+    private static SdfSubtractNode Pair(double radius, bool swap, Transform3D pose, double eccentricity = 0)
     {
         var a = new SdfTransformNode(new SdfTransformNode(new SdfCylinderNode(5, 20),
             Transform3D.CreateRotationY(double.Pi / 2)), pose);
-        var b = new SdfTransformNode(new SdfCylinderNode(radius, 30), pose);
+        var b = new SdfTransformNode(new SdfCylinderNode(radius, 30),
+            Transform3D.CreateTranslation(new Vector3D(0, eccentricity, 0)) * pose);
         return swap ? new(b, a) : new(a, b);
     }
 
@@ -42,11 +43,13 @@ public sealed class RestrictedCylinderTraceTests(ITestOutputHelper output)
     [InlineData(3, true, true)]
     [InlineData(4.99999, false, true)]
     [InlineData(5.00001, false, false)]
-    public void BothClosedCurvesLiftFromOriginalCharts(double radius, bool swap, bool moved)
+    [InlineData(1, true, true, -3.99999)]
+    [InlineData(1.25, false, false, 2.5)]
+    public void BothClosedCurvesLiftFromOriginalCharts(double radius, bool swap, bool moved, double eccentricity = 0)
     {
         var pose = moved ? Transform3D.CreateRotationX(0.41) * Transform3D.CreateRotationY(0.77)
             * Transform3D.CreateTranslation(new Vector3D(41, -26, 12)) : Transform3D.Identity;
-        var root = Pair(radius, swap, pose);
+        var root = Pair(radius, swap, pose, eccentricity);
         var a = Wall(root, SubtractOperandSide.Left);
         var b = Wall(root, SubtractOperandSide.Right);
         var result = RestrictedCylinderTrace.Trace(a, b);
@@ -77,7 +80,7 @@ public sealed class RestrictedCylinderTraceTests(ITestOutputHelper output)
                 var t = double.Tau * i / 4096;
                 var point = branch.Curve3D.BSpline3!.Value.Evaluate(t);
                 // Independently solve the two radial equations in the original frame.
-                var side = small * double.Cos(t);
+                var side = small * double.Cos(t) - eccentricity;
                 var height = small * double.Sin(t);
                 var axial = sign * double.Sqrt(double.Max(0, large * large - side * side));
                 var expected = radius < 5 ? new Point3D(height, -side, axial) : new Point3D(axial, side, height);
@@ -167,10 +170,10 @@ public sealed class RestrictedCylinderTraceTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void ObliqueAndOffCenterPairsDoNotUseTheCrossingFormula()
+    public void ObliqueAndSideBreakoutPairsAreDeferred()
     {
         var r = Request();
-        var shifted = new CylinderSurface(new Point3D(0, 0.2, 0), Z, 3, X);
+        var shifted = new CylinderSurface(new Point3D(0, 2.2, 0), Z, 3, X);
         var oblique = new CylinderSurface(Point3D.Origin, Direction3D.Create(new Vector3D(1, 0, 1)), 3, X);
         foreach (var support in new[] { shifted, oblique })
             Assert.Empty(BoundedSurfaceIntersector.Intersect(r with { SurfaceB = SurfaceGeometry.FromCylinder(support) }).Branches);

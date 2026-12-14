@@ -49,3 +49,11 @@ Console.WriteLine(result.GetProperty("valid").GetBoolean());
 Use `FreeCadClient.Spline(curve)` to transfer an Aetheris `BSpline3Curve` into the `curves` array of a section request. Send custom requests with `await session.QueryAsync(request)`.
 
 A failed request produces an `error` row in JSONL mode and an `InvalidDataException` in .NET. Later rows still run, and the .NET command exits nonzero if any request failed. Check the returned shape flags separately. A native crash, timeout or cancellation during a call ends the session. Start another client before retrying.
+
+## Solid subtraction sweep
+
+Run `dotnet run -c Release --project tools/Aetheris.FreeCad -- cut-sweep` from the repository root. The tool builds each experimental torus-minus-cylinder solid, exports STEP, reads it back in Aetheris and meshes both bodies. It writes the STEP and two binary STLs for every angle to `artifacts/local/cir-cut/sweep/`. The command replaces prior outputs there. Capture stdout as JSONL. The command finishes the sweep and returns nonzero if a case fails.
+
+FreeCAD independently cuts the primitives, computes their common solid, reads the exported STEP, and loads both STLs. The JSONL rows preserve FreeCAD's ordinary volume estimates. For a more precise comparison the worker also integrates the oriented intersection edges on the FreeCAD supports. This check assumes a single ring torus with contractible openings and a single through cutter. It uses the divergence field p/3 about the torus center. Compare `boundaryVolume` on the reference and imported shapes and `signedVolume` on the meshes. The mesh calculation sums the triangles FreeCAD read using double precision. It measures a faceted approximation.
+
+The JSONL request `{"op":"mesh","path":"model.stl"}` checks a binary STL separately. The ordinary test suite runs the C# regressions without FreeCAD.

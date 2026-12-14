@@ -26,11 +26,20 @@ public static partial class BrepDisplayTessellator
         try
         {
             budget?.ThrowIfExpired("EdgeBound.Start", faceId, null);
-            if (!TryCollectEdgeBoundLoops(body, faceId, options, budget, out var loops)) return false;
+            // A doubly periodic face can own the entire fundamental rectangle
+            // minus openings. Keep its two paired cuts until after triangulation.
+            var rectangle = body.TryGetFaceSurfaceGeometry(faceId, out var faceSurface)
+                && faceSurface?.Torus is not null
+                && body.GetLoopIds(faceId).Any(id =>
+                {
+                    var edges = body.GetCoedgeIds(id).Select(c => body.Topology.GetCoedge(c).EdgeId).ToArray();
+                    return edges.Length == 4 && edges[0] == edges[2] && edges[1] == edges[3] && edges[0] != edges[1];
+                });
+            if (!TryCollectEdgeBoundLoops(body, faceId, options, budget, out var loops, rectangle)) return false;
             if (loops.Sum(l => l.Count) > 20000) return false;
             // The face lies left of its loops seen along its normal; the mesh must agree, or it is the complement.
             var aligned = !body.Bindings.TryGetFaceBinding(faceId, out var binding) || binding.Orientation.IsAlignedWithSurface;
-            var mesh = EdgeBoundMesh.TryBuild(surfaceFor(loops), loops, options, aligned);
+            var mesh = EdgeBoundMesh.TryBuild(surfaceFor(loops), loops, options, aligned, rectangle);
             if (mesh is null) return false;
             patch = new DisplayFaceMeshPatch(faceId, mesh.Value.Positions, mesh.Value.Normals, mesh.Value.Indices);
             return true;
@@ -39,9 +48,9 @@ public static partial class BrepDisplayTessellator
         catch (ArgumentException) { return false; }
     }
 
-    /// <summary>The face's boundary as closed 3D polylines of canonical edge samples. Seam edges (used twice) are cut out.</summary>
+    /// <summary>The face's boundary as closed 3D polylines of canonical edge samples. Keep paired seams only when they bound a full periodic chart.</summary>
     private static bool TryCollectEdgeBoundLoops(BrepBody body, FaceId faceId, DisplayTessellationOptions options,
-        DisplayTessellationExecutionBudget? budget, out List<List<Point3D>> loops)
+        DisplayTessellationExecutionBudget? budget, out List<List<Point3D>> loops, bool keepSeams = false)
     {
         loops = [];
         var loopIds = body.GetLoopIds(faceId).ToArray();
@@ -58,11 +67,16 @@ public static partial class BrepDisplayTessellator
             List<Point3D>? chain = null;
             foreach (var coedge in body.GetCoedgeIds(loopId).Select(id => body.Topology.GetCoedge(id)))
             {
-                if (uses[coedge.EdgeId] != 1) { if (chain is { Count: > 0 }) chains.Add(chain); chain = null; continue; }
+                if (!keepSeams && uses[coedge.EdgeId] != 1) { if (chain is { Count: > 0 }) chains.Add(chain); chain = null; continue; }
                 var sampled = TrySampleCoedgeForTrimEvaluation(body, faceId, coedge, vertexPoints.Value, options, budget, null);
                 if (!sampled.IsSuccess || sampled.Value.Count < 2) return false;
                 chain ??= [];
-                foreach (var p in sampled.Value)
+                // Both ends of a closed circle are the same vertex, so
+                // endpoint proximity cannot orient its two seam uses.
+                var edge = body.Topology.GetEdge(coedge.EdgeId);
+                var backwards = keepSeams && edge.StartVertexId == edge.EndVertexId &&
+                    (coedge.IsReversed ^ !body.Bindings.GetEdgeBinding(edge.Id).OrientedEdgeSense);
+                foreach (var p in backwards ? sampled.Value.Reverse() : sampled.Value)
                 {
                     if (chain.Count == 0 || (chain[^1] - p).Length > 1e-9) chain.Add(p);
                     scale = double.Max(scale, double.Max(double.Abs(p.X), double.Max(double.Abs(p.Y), double.Abs(p.Z))));
@@ -201,7 +215,7 @@ public static partial class BrepDisplayTessellator
         private EdgeBoundMesh(EdgeBoundSurface surface, Func<double, double, (double X, double Y)> toPlane, Func<double, double, (double U, double V)> fromPlane)
         { this.surface = surface; this.toPlane = toPlane; this.fromPlane = fromPlane; }
 
-        public static EdgeBoundResult? TryBuild(EdgeBoundSurface surface, List<List<Point3D>> loops, DisplayTessellationOptions options, bool aligned)
+        public static EdgeBoundResult? TryBuild(EdgeBoundSurface surface, List<List<Point3D>> loops, DisplayTessellationOptions options, bool aligned, bool rectangle)
         {
             // Project, and unwrap each loop along its periodic directions.
             var uv = new List<(double U, double V)[]>(loops.Count);
@@ -217,6 +231,30 @@ public static partial class BrepDisplayTessellator
                 winding.Add((wu, wv));
             }
 
+            if (rectangle)
+            {
+                if (winding.Any(w => w != (0, 0))) return null;
+                // The seam copies now occupy opposite chart boundaries. Translate
+                // each opening as a whole, never modulo individual samples.
+                var candidates = uv.Where(loop =>
+                    double.Abs(loop.Max(p => p.U) - loop.Min(p => p.U) - surface.PeriodU) < 1e-7 &&
+                    double.Abs(loop.Max(p => p.V) - loop.Min(p => p.V) - surface.PeriodV) < 1e-7).ToArray();
+                if (candidates.Length != 1) return null;
+                var u0 = candidates[0].Min(p => p.U);
+                var v0 = candidates[0].Min(p => p.V);
+                foreach (var loop in uv)
+                {
+                    if (loop == candidates[0]) continue;
+                    var du = surface.PeriodU * double.Ceiling((u0 - loop.Min(p => p.U)) / surface.PeriodU);
+                    var dv = surface.PeriodV * double.Ceiling((v0 - loop.Min(p => p.V)) / surface.PeriodV);
+                    for (int i = 0; i < loop.Length; i++)
+                    {
+                        loop[i] = (loop[i].U + du, loop[i].V + dv);
+                        if (loop[i].U >= u0 + surface.PeriodU || loop[i].V >= v0 + surface.PeriodV) return null;
+                    }
+                }
+                return Open(surface with { PeriodU = 0, PeriodV = 0 }, loops, uv, options, aligned);
+            }
             var ringsU = winding.Count(w => w.U != 0);
             var ringsV = winding.Count(w => w.V != 0);
             if (ringsU == 0 && ringsV == 0) return Open(surface, loops, uv, options, aligned);

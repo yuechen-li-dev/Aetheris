@@ -6,9 +6,9 @@ using Aetheris.Kernel.Firmament.Diagnostics;
 using Aetheris.Kernel.Firmament.Execution;
 using Aetheris.Surfacing;
 
-if (args is not (["sweep"] or ["smoke"] or ["jsonl"] or ["inspect", _, ..]))
+if (args is not (["cut-sweep"] or ["sweep"] or ["smoke"] or ["jsonl"] or ["inspect", _, ..]))
 {
-    Console.Error.WriteLine("Usage: Aetheris.FreeCad smoke | sweep | inspect FILE.step ... | jsonl");
+    Console.Error.WriteLine("Usage: Aetheris.FreeCad smoke | sweep | cut-sweep | inspect FILE.step ... | jsonl");
     return 2;
 }
 
@@ -17,6 +17,9 @@ try
     using var client = new FreeCadClient();
     switch (args[0])
     {
+        case "cut-sweep":
+            await RingCutSweep.Run(client);
+            break;
         case "sweep":
             await Sweep(client);
             break;

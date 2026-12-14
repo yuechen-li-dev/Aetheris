@@ -25,6 +25,15 @@ internal static partial class CirNumericalRingTrace
 
     internal static SurfaceIntersectionResult Trace(RestrictedFieldDiscovery search, int maxSpans = 2048, bool useAxialShortcut = true)
     {
+        return Trace(search, out _, maxSpans, useAxialShortcut);
+    }
+
+    internal sealed record Supports(CylinderSurface Cylinder, double Height, TorusSurface Ring);
+
+    internal static SurfaceIntersectionResult Trace(RestrictedFieldDiscovery search, out Supports? supports,
+        int maxSpans = 2048, bool useAxialShortcut = true)
+    {
+        supports = null;
         if (!search.Complete) return Deferred("cir-ring-incomplete-search");
         if (search.Field.Parameterization is not CylinderWallParameterization wall ||
             search.Field.OppositeTape is not { } tape || tape.Instructions.Count != 1 ||
@@ -38,6 +47,7 @@ internal static partial class CirNumericalRingTrace
         var torus = new TorusSurface(frame.Apply(Point3D.Origin), Direction3D.Create(frame.Apply(new Vector3D(0, 0, 1))),
             payload.MajorRadius, payload.MinorRadius, Direction3D.Create(frame.Apply(new Vector3D(1, 0, 0))));
         var cylinder = new CylinderSurface(wall.Bottom, Direction3D.Create(wall.Axis), wall.X.Length, Direction3D.Create(wall.X));
+        supports = new(cylinder, wall.Axis.Length, torus);
         if (search.Candidates.Count == 0)
             return new("cylinder-wall", "ring-torus", SurfaceIntersectionClassification.NoIntersection, [], null, ["cir-ring-interval-exclusion"]);
         if (search.Candidates.Any(c => c.J == 0 || c.J == search.Divisions - 1))

@@ -34,3 +34,5 @@ Direct sections consisted of degree-one spans. Their discrepancies exceeded 0.00
 The Release `affected --include-slow` lane passed 7,518 tests across 21 projects with no skips. The solution rebuilt with the tool included. The separate FreeCAD smoke test passed. Both the connector and the Aetheris CLI agreed on the solid, face, edge and vertex counts for all four eccentric cross-drill STEP specimens.
 
 Run `dotnet run -c Release --project tools/Aetheris.FreeCad -- sweep` to repeat the external comparison. The ordinary .NET regressions run without FreeCAD.
+
+The subsequent [solid subtraction experiment](cir-ring-subtraction.md) constructs and tests an opt-in BRep from these traces.

@@ -64,7 +64,25 @@ Interface<Gear> Transfer {
 }
 ```
 
-The endpoint holds a typed reference to the existing Gear AIR. Definition-level dimensions and phase remain Gear-owned; the Assembly occurrence supplies the world transform. Module, pressure angle, family, ratio, rotation sign, bevel closure, and ratchet rules still come from the one Gear evaluator. Assembly adds only occurrence-space axis and actual center-distance validation.
+The endpoint holds a typed reference to the existing Gear AIR. Definition-level dimensions and phase remain Gear-owned; the Assembly occurrence supplies the world transform. Module, pressure angle, family, ratio, rotation sign, bevel closure, and ratchet rules still come from the one Gear evaluator. Assembly checks the placed axes and center distance, then evaluates spur gear clocking in the resolved tooth frames.
+
+## Assert tooth engagement in an assembly
+
+The [planetary example](../../../fixtures/Canonical/AssemblyInterfaces/planetary-engagement.firmament) uses a 24-tooth sun, three 18-tooth planets and a 60-tooth internal ring. Each planet is clocked by 10°, half of its 20° pitch. Each of the six interfaces requires centered engagement.
+
+```firmament
+Interface<Gear> SunEast {
+    A: Planetary.East.Teeth;
+    B: Planetary.Center;
+    EngagementPhase: 0deg;
+}
+```
+
+`Phase` rotates the teeth on one gear. In a placed spur pair, `EngagementPhase` asserts the **relative** offset from a tooth centered in a space, measured in degrees of A about its positive local axis, modulo one A tooth pitch. It never moves the gears. A nonzero target and the measured pose must both fit the available backlash. The allowed pitch-circle offset is half the sum of the two gears' `Backlash` values, with 0.000001 mm numerical slack. The target comparison allows 0.00001°.
+
+Try changing the example's satellite phase from 10° to 0°. `asm inspect --json` reports `firmament-gear-engagement-mismatch` for every mesh, and STEP export fails. The correction applies to A while holding B fixed. A shared definition affects every occurrence, so recheck all meshes after an edit.
+
+Read `gearResult.engagement` separately from `compatibilityStatus`. Without an explicit assertion a bad pose produces a warning and the original ratio remains available. This check covers parallel-axis external and external/internal spur gears with coincident axial starts. It checks pitch-circle indexing, not continuous tooth contact or clearance elsewhere on the profiles. Unplaced model pairs have no occurrence pose to test. Ratchet/pawl indexing keeps its separate meaning above.
 
 ## Parameters and boundaries
 
@@ -90,7 +108,10 @@ aetheris validate fixtures/Canonical/Gears/spur-basic.firmament --json
 aetheris inspect fixtures/Canonical/GearInterfaces/spur-pair.firmament --json
 aetheris build fixtures/Canonical/Gears/spur-basic.firmament --out artifacts/local/spur.step --json
 aetheris asm inspect fixtures/Canonical/AssemblyInterfaces/exposed-gear-port.firmament --json
+aetheris asm export-glb fixtures/Canonical/AssemblyInterfaces/planetary-engagement.firmament artifacts/local/planetary.glb --json
 ```
+
+The planetary example exports separate wheels with three instances of the same satellite. The assembly viewer and GLB share the same mesh. The tooth flanks meet the end faces along shared samples, and the inside of the ring is visible with ordinary back-face culling. Use STEP for exact geometry.
 
 `inspect` reports the authored and derived diameters, axis, phase, backlash, stable `Tooth0` through `ToothN-1` identities, and interface results. `build` adds topology and surface counts, involute approximation error, manifold STEP re-import evidence, and a SHA-256 digest. A build emits one gear body; use the typed interfaces as assembly/placement authority for trains rather than treating a multi-gear source as one fused solid.
 

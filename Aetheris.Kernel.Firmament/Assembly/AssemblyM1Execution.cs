@@ -419,10 +419,9 @@ internal static partial class AssemblyDefinitionMaterializer
 
     internal static AssemblyGeometryMetricsIr Metrics(BrepBody body)
     {
-        var points = body.Topology.Vertices.Select(vertex => body.TryGetVertexPoint(vertex.Id, out var point) ? point : (Point3D?)null).Where(point => point.HasValue).Select(point => point!.Value).ToArray();
-        var minimum = points.Length == 0 ? [0d, 0d, 0d] : new[] { points.Min(point => point.X), points.Min(point => point.Y), points.Min(point => point.Z) };
-        var maximum = points.Length == 0 ? [0d, 0d, 0d] : new[] { points.Max(point => point.X), points.Max(point => point.Y), points.Max(point => point.Z) };
-        return new(body.Topology.Bodies.Count(), body.Topology.Faces.Count(), body.Topology.Edges.Count(), body.Topology.Vertices.Count(), minimum, maximum);
+        var box = Analysis.FirmamentMeasurements.BoundaryExtrema(body, allowConservative: true);
+        return new(body.Topology.Bodies.Count(), body.Topology.Faces.Count(), body.Topology.Edges.Count(), body.Topology.Vertices.Count(),
+            box?.MinimumMm ?? [], box?.MaximumMm ?? []) { BoundsMethod = box?.Method ?? "Unavailable" };
     }
 }
 

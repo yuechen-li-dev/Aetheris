@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Numerics;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.Assembly;
 
@@ -65,6 +66,79 @@ public sealed class AssemblyGlbExportTests
         Assert.Equal(.6, pbr.GetProperty("metallicFactor").GetDouble()); Assert.Equal(.7, pbr.GetProperty("roughnessFactor").GetDouble());
         Assert.Equal(.2, pbr.GetProperty("baseColorFactor")[0].GetDouble());
         Assert.False(root.GetProperty("buffers")[0].TryGetProperty("uri", out _));
+    }
+
+    [Fact]
+    public void PlanetaryGlbHasClosedOutwardWheelsAndRoundAnnulus()
+    {
+        var compilation = Compile("planetary-engagement.firmament");
+        Assert.True(compilation.IsSuccess, string.Join("\n", compilation.Diagnostics));
+        var (json, bytes) = Read(AssemblyGlbExporter.Export(compilation));
+        using var document = json;
+        var root = json.RootElement;
+        var wheels = root.GetProperty("nodes").EnumerateArray().Where(n => n.TryGetProperty("mesh", out _)).ToArray();
+        Assert.Equal(5, wheels.Length);
+        var meshes = wheels.Select(n => n.GetProperty("mesh").GetInt32()).Distinct().ToArray();
+        Assert.Equal(3, meshes.Length);
+        var rims = 0;
+        foreach (var mesh in meshes)
+        {
+            var primitive = Assert.Single(root.GetProperty("meshes")[mesh].GetProperty("primitives").EnumerateArray());
+            var attributes = primitive.GetProperty("attributes");
+            var positions = Vectors(attributes.GetProperty("POSITION"));
+            var normals = Vectors(attributes.GetProperty("NORMAL"));
+            var (start, count) = Accessor(primitive.GetProperty("indices"), 5125);
+            var indices = Enumerable.Range(0, count).Select(i => BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(start + i * 4))).ToArray();
+            // Hard edges split normals. Require identical exported float positions across
+            // seams, without rounding or a distance-based weld that could hide cracks.
+            var vertices = positions.Distinct().Select((point, id) => (point, id)).ToDictionary(p => p.point, p => p.id);
+            var edges = new HashSet<(int, int)>();
+            double volume6 = 0;
+            for (var i = 0; i < indices.Length; i += 3)
+            {
+                var ia = indices[i]; var ib = indices[i + 1]; var ic = indices[i + 2];
+                var a = positions[ia]; var b = positions[ib]; var c = positions[ic];
+                var cross = Vector3.Cross(b - a, c - a);
+                Assert.True(Vector3.Dot(cross, normals[ia] + normals[ib] + normals[ic]) > 0, $"Mesh {mesh}, triangle {i / 3} has zero area or inverted normals");
+                // Every tooth is a straight extrusion. Its flank normals must stay
+                // perpendicular to the shaft even at the involute base circle.
+                if (a.Z != b.Z || b.Z != c.Z)
+                    Assert.InRange(float.Abs(Vector3.Normalize(cross).Z), 0, 1e-5f);
+                volume6 += Vector3.Dot(a, cross);
+                Add(a, b); Add(b, c); Add(c, a);
+            }
+            Assert.True(volume6 > 0);
+            foreach (var (from, to) in edges)
+                Assert.True(edges.Contains((to, from)), $"Mesh {mesh} is open at {from}->{to}");
+
+            // Worst chord error, including the wraparound interval, on the 138 mm OD.
+            var angles = vertices.Keys.Where(p => double.Abs(double.Hypot(p.X, p.Y) - 69) < 1e-5)
+                .Select(p => double.Atan2(p.Y, p.X)).Distinct().Order().ToArray();
+            if (angles.Length == 0) continue;
+            rims++;
+            var gap = angles.Zip(angles.Skip(1).Append(angles[0] + double.Tau), (a, b) => b - a).Max();
+            Assert.InRange(69 * (1 - double.Cos(gap / 2)), 0, .01001);
+
+            void Add(Vector3 from, Vector3 to) =>
+                Assert.True(edges.Add((vertices[from], vertices[to])), $"Mesh {mesh} repeats directed edge {from}->{to}");
+        }
+        Assert.Equal(1, rims);
+
+        (int Start, int Count) Accessor(JsonElement id, int type)
+        {
+            var accessor = root.GetProperty("accessors")[id.GetInt32()];
+            Assert.Equal(type, accessor.GetProperty("componentType").GetInt32());
+            var view = root.GetProperty("bufferViews")[accessor.GetProperty("bufferView").GetInt32()];
+            var offset = accessor.TryGetProperty("byteOffset", out var local) ? local.GetInt32() : 0;
+            return (view.GetProperty("byteOffset").GetInt32() + offset, accessor.GetProperty("count").GetInt32());
+        }
+
+        Vector3[] Vectors(JsonElement id)
+        {
+            var (start, count) = Accessor(id, 5126);
+            float At(int index) => BinaryPrimitives.ReadSingleLittleEndian(bytes.AsSpan(start + index * 4));
+            return Enumerable.Range(0, count).Select(i => new Vector3(At(3 * i), At(3 * i + 1), At(3 * i + 2))).ToArray();
+        }
     }
 
     [Fact]

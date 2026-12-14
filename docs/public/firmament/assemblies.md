@@ -30,7 +30,7 @@ The Assembly profile admits this bounded matrix:
 | `Interface<Revolute>` | two semantic datum frames | rotation about frame Z | qualified for state-driven poses; legacy axis/seat form remains accepted |
 | `Interface<Prismatic>` | two semantic datum frames | translation along frame Z | qualified for state-driven poses |
 | `Interface<Custom>` | authored atomic `Mate` lines and bounded numeric `Require` checks | explicitly authored | qualified escape hatch |
-| `Interface<Gear>` | the existing Gear evaluator plus occurrence-space axis and center-distance evidence | ideal ratio/sign metadata | qualified for direct and exposed hierarchical Gear endpoints |
+| `Interface<Gear>` | the existing Gear evaluator plus occurrence-space axis, center distance and [spur engagement](gears.md#assert-tooth-engagement-in-an-assembly) evidence | ideal ratio/sign metadata | qualified for direct and exposed hierarchical Gear endpoints |
 
 These are compiler-owned families, not user-defined generics. Atomic assembly relations remain the existing `AxisCoincident`, `AxisAligned`, `PlaneCoincident`, `PointCoincident`, `OffsetAlongAxis`, and `FrameCoincident` kinds. A typed family expands into those relations before the ordinary Assembly compiler runs.
 
@@ -84,6 +84,9 @@ Interface<Custom> CarryLink {
 ```
 
 `asm inspect` reports the typed Interface, its endpoint paths, expanded atomic Mates, requirement status, shared definition counts, the hierarchical occurrence tree, and the source dependency hashes. JSON inspection retains the same data structurally.
+
+In `geometryArtifact`, definition metrics are local and instance metrics are world-space. Check `boundsMethod` before using `minimum` and `maximum` in millimeters.
+`ExactRuledBoundaryEdgeExtrema` includes the extrema of trimmed circular and elliptical edges. `ConservativeSupportEnvelope` can include space outside the part, for example the unused portion of a torus or a spline control hull. Overlap of two boxes does not establish interference. `Unavailable` has empty coordinate arrays. Never interpret missing bounds as zero size.
 
 ## Multi-file subassemblies
 

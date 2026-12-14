@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Semantics;
@@ -328,6 +329,7 @@ public sealed class AssemblyM0Compiler
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<AssemblyInstanceIr> instances,
         List<AssemblyDiagnostic> diagnostics)
     {
+        var occurrences = instances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
         var values = Flatten(instances.Select(instance => instance.SemanticRoot)).ToDictionary(value => value.StableIdentity, StringComparer.Ordinal);
         return mates.Select(mate =>
         {
@@ -349,21 +351,21 @@ public sealed class AssemblyM0Compiler
             var ownerB = OwnerInstance(valueB.StableIdentity, instances)!;
             var spatialA = Spatial(endpointA, ownerA, valueA, bindingA.Authority);
             var spatialB = Spatial(endpointB, ownerB, valueB, bindingB.Authority);
-            var delta = new Vector3((float)(spatialB.Origin[0] - spatialA.Origin[0]), (float)(spatialB.Origin[1] - spatialA.Origin[1]), (float)(spatialB.Origin[2] - spatialA.Origin[2]));
-            var actualCenter = delta.Length();
-            var axisA = Vector3.Normalize(new((float)spatialA.Axis[0], (float)spatialA.Axis[1], (float)spatialA.Axis[2]));
-            var axisB = Vector3.Normalize(new((float)spatialB.Axis[0], (float)spatialB.Axis[1], (float)spatialB.Axis[2]));
-            var angle = Math.Acos(Math.Clamp(Math.Abs(Vector3.Dot(axisA, axisB)), -1f, 1f)) * 180d / Math.PI;
+            var delta = Vector(spatialB.Origin) - Vector(spatialA.Origin);
+            var actualCenter = delta.Length;
+            var axisA = Vector(spatialA.Axis);
+            var axisB = Vector(spatialB.Axis);
+            var axisCross = axisA.Cross(axisB);
+            var angle = Math.Atan2(axisCross.Length, Math.Abs(axisA.Dot(axisB))) * 180d / Math.PI;
             var rejection = evaluated.RejectionReasons.ToList();
             var bevel = bindingA.Authority.Family is GearFamily.BevelGear or GearFamily.MiterGear
                 && bindingB.Authority.Family is GearFamily.BevelGear or GearFamily.MiterGear;
             if (!bevel && evaluated.Kind != "RatchetPawl" && angle > 1e-5) rejection.Add("axis-relation-mismatch");
-            if (!bevel && evaluated.Kind != "RatchetPawl" && Math.Abs(Vector3.Dot(delta, axisA)) > 1e-5)
+            if (!bevel && evaluated.Kind != "RatchetPawl" && Math.Abs(delta.Dot(axisA)) > 1e-5)
                 rejection.Add("axis-relation-mismatch");
             if (bevel && evaluated.ShaftAngleDegrees is { } expectedAngle
                 && Math.Abs(angle - Math.Min(expectedAngle, 180d - expectedAngle)) > 1e-5) rejection.Add("axis-relation-mismatch");
-            var axisCross = Vector3.Cross(axisA, axisB);
-            if (bevel && axisCross.Length() > 1e-6f && Math.Abs(Vector3.Dot(delta, Vector3.Normalize(axisCross))) > 1e-5)
+            if (bevel && axisCross.Length > 1e-6 && Math.Abs(delta.Dot(axisCross) / axisCross.Length) > 1e-5)
                 rejection.Add("axis-relation-mismatch");
             if (evaluated.ExpectedCenterDistanceMm is { } expectedCenter && Math.Abs(actualCenter - expectedCenter) > 1e-5)
                 rejection.Add("center-distance-mismatch");
@@ -372,18 +374,40 @@ public sealed class AssemblyM0Compiler
                 diagnostics.Add(new("firmament-gear-interface-incompatible", $"Interface<Gear> '{mate.Name}' between '{spatialA.HierarchicalPath}' and '{spatialB.HierarchicalPath}' is incompatible: {reason}."));
             var result = new GearInterfaceResultIr(spatialA, spatialB, evaluated.Kind, evaluated.Ratio, evaluated.RotationSign,
                 evaluated.AxisRelation, evaluated.ExpectedCenterDistanceMm, actualCenter, rejection.Count == 0 ? "compatible" : "incompatible", rejection);
-            return mate with { GearResult = result, ValidationStatus = mate.ValidationStatus == "valid" && rejection.Count == 0 ? "valid" : "invalid" };
+            bool assertionFailed = false;
+            if (rejection.Count == 0 && evaluated.Kind is ("ExternalExternal" or "ExternalInternal"))
+            {
+                var engagement = Engage(bindingA.Authority, bindingB.Authority, delta, axisA, axisB,
+                    occurrences.GetValueOrDefault(spatialA.OccurrenceIdentity)?.ResolvedTransform,
+                    occurrences.GetValueOrDefault(spatialB.OccurrenceIdentity)?.ResolvedTransform, options.EngagementPhaseDegrees);
+                result = result with { Engagement = engagement };
+                if (engagement?.Status != "aligned")
+                {
+                    assertionFailed = options.EngagementPhaseDegrees.HasValue;
+                    var detail = engagement?.Status switch
+                    {
+                        null => "The placed tooth frames could not be resolved.",
+                        "no-face-overlap" => "The gear faces extend in opposite axial directions. Align both positive spindle axes.",
+                        "target-outside-backlash" => "The requested phase exceeds the available backlash. Set EngagementPhase to 0deg for centered engagement.",
+                        _ => FormattableString.Invariant($"Pitch offset {engagement.PitchErrorMm:G7} mm (allowance +/-{engagement.AllowanceMm:G7} mm). Phase residual {engagement.ResidualDegrees:G7} deg. Adjust A ({spatialA.HierarchicalPath}) by {engagement.CorrectionADegrees:G7} deg modulo one tooth.")
+                    };
+                    diagnostics.Add(new("firmament-gear-engagement-mismatch", $"Interface<Gear> '{mate.Name}' between '{spatialA.HierarchicalPath}' and '{spatialB.HierarchicalPath}': {detail}",
+                        assertionFailed ? AssemblyDiagnosticSeverity.Error : AssemblyDiagnosticSeverity.Warning));
+                }
+            }
+            return mate with { GearResult = result, ValidationStatus = mate.ValidationStatus == "valid" && rejection.Count == 0 && !assertionFailed ? "valid" : "invalid" };
         }).ToArray();
+
+        static Vector3D Vector(double[] xyz) => new(xyz[0], xyz[1], xyz[2]);
 
         static GearEndpointIr Spatial(MateEndpointIr endpoint, AssemblyInstanceIr owner, SemanticValue value, GearAir gear)
         {
-            var matrix = owner.ResolvedTransform is null ? Matrix4x4.Identity : ToMatrix(owner.ResolvedTransform);
+            var transform = owner.ResolvedTransform is null ? Transform3D.Identity : Transform3D.FromRowMajor(owner.ResolvedTransform.Matrix);
             value.TryBinding<ExactAxisBinding>(out var localAxis);
-            var localOrigin = localAxis is null ? Vector3.Zero : new((float)localAxis.OriginX, (float)localAxis.OriginY, (float)localAxis.OriginZ);
-            var localDirection = localAxis is null ? new Vector3((float)gear.Axis[0], (float)gear.Axis[1], (float)gear.Axis[2])
-                : new((float)localAxis.DirectionX, (float)localAxis.DirectionY, (float)localAxis.DirectionZ);
-            var origin = Vector3.Transform(localOrigin, matrix);
-            var direction = Vector3.Normalize(Vector3.TransformNormal(localDirection, matrix));
+            var origin = transform.Apply(localAxis is null ? new Point3D(0, 0, 0) : new Point3D(localAxis.OriginX, localAxis.OriginY, localAxis.OriginZ));
+            var localDirection = localAxis is null ? new Vector3D(gear.Axis[0], gear.Axis[1], gear.Axis[2])
+                : new Vector3D(localAxis.DirectionX, localAxis.DirectionY, localAxis.DirectionZ);
+            transform.Apply(localDirection).TryNormalize(out var direction);
             var exposedPath = string.Join('/', endpoint.ParticipantPath.Segments);
             var occurrenceSegments = bindingPath(value) is { Count: > 0 } relative ? owner.Path.Segments.Concat(relative).ToArray() : owner.Path.Segments.ToArray();
             var hierarchyPath = string.Join('/', occurrenceSegments);
@@ -393,6 +417,56 @@ public sealed class AssemblyM0Compiler
 
             static IReadOnlyList<string>? bindingPath(SemanticValue semantic) =>
                 semantic.TryBinding<TypedSemanticAuthorityBinding<GearAir>>(out var binding) ? binding.RelativeOccurrencePath : null;
+        }
+    }
+
+    // Measure each tooth in its own placed datum frame. An external contact
+    // looks along opposing rays. A ring and pinion share the same outward ray.
+    private static GearEngagementIr? Engage(GearAir a, GearAir b, Vector3D delta, Vector3D axisA, Vector3D axisB,
+        AssemblyTransform? placedA, AssemblyTransform? placedB, double? expected)
+    {
+        if (a.Teeth is not > 0 || b.Teeth is not > 0 || a.ModuleMm is not > 0) return null;
+        var internalA = a.Family == GearFamily.InternalSpurGear;
+        var internalB = b.Family == GearFamily.InternalSpurGear;
+        var rayA = internalB ? -delta : delta;
+        var rayB = internalA ? delta : -delta;
+        if (placedA is null || placedB is null) return null;
+        var alpha = Bearing(placedA, rayA);
+        var beta = Bearing(placedB, rayB);
+        var pitchA = 360d / a.Teeth.Value;
+        var pitchB = 360d / b.Teeth.Value;
+        var sign = internalA || internalB ? -1 : 1;
+        // A tooth center must meet a space center (half a pitch). Clocking by
+        // a whole tooth preserves that condition.
+        var turns = (a.PhaseDegrees - alpha) / pitchA + sign * (b.PhaseDegrees - beta) / pitchB;
+        // Choose the same correction for equivalent half-pitch ties on a multi-planet carrier.
+        static double Wrap(double pitches)
+        {
+            var r = Math.IEEERemainder(pitches, 1d);
+            if (Math.Abs(Math.Abs(r) - 0.5) < 1e-10) return -0.5;
+            return Math.Abs(r) < 1e-11 ? 0 : r;
+        }
+        var offset = Wrap(turns - 0.5);
+        var actual = offset * pitchA;
+        var target = Wrap((expected ?? 0) / pitchA);
+        var residual = Wrap(offset - target) * pitchA;
+        var error = offset * Math.PI * a.ModuleMm.Value;
+        var allowance = (a.BacklashMm + b.BacklashMm) / 2;
+        var fits = Math.Abs(error) <= allowance + 1e-6;
+        var matches = expected is null || Math.Abs(residual) <= 1e-5;
+        var status = axisA.Dot(axisB) < 0 ? "no-face-overlap"
+            : Math.Abs(target * Math.PI * a.ModuleMm.Value) > allowance + 1e-6 ? "target-outside-backlash"
+            : !fits ? "outside-backlash" : !matches ? "phase-mismatch" : "aligned";
+        return new(status, expected, actual, residual, -residual, error, allowance);
+
+        static double Bearing(AssemblyTransform placement, Vector3D ray)
+        {
+            // Gear profiles measure phase from definition-local +X around +Z.
+            // Use the leaf occurrence: a published spindle axis loses axial spin.
+            var placed = Transform3D.FromRowMajor(placement.Matrix);
+            var x = placed.Apply(new Vector3D(1, 0, 0));
+            var y = placed.Apply(new Vector3D(0, 1, 0));
+            return Math.Atan2(ray.Dot(y), ray.Dot(x)) * 180d / Math.PI;
         }
     }
 

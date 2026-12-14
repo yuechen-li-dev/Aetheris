@@ -1,0 +1,27 @@
+Units: mm
+SpurGear Sun { Module: 2mm Teeth: 24 PressureAngle: 20deg FaceWidth: 10mm BoreDiameter: 14mm Backlash: 0.12mm }
+SpurGear Satellite { Module: 2mm Teeth: 18 PressureAngle: 20deg FaceWidth: 10mm BoreDiameter: 10mm Backlash: 0.12mm Phase: 10deg }
+InternalSpurGear Ring { Module: 2mm Teeth: 60 PressureAngle: 20deg FaceWidth: 10mm OutsideDiameter: 138mm Backlash: 0.12mm }
+
+Subassembly Cell {
+    <Assembly Cell><Part Wheel = Satellite></Part></Assembly>
+    Anchor: Cell.Wheel;
+    Expose { Gear Teeth = Wheel; }
+}
+
+Assembly Planetary {
+    <Assembly Planetary>
+        <Part Center = Sun></Part>
+        <Part Annulus = Ring> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; </Part>
+        <Assembly East = Cell> Placement { From: Origin; To: World; TranslateLocal: [42mm,0mm,0mm]; } </Assembly>
+        <Assembly North = Cell> Placement { From: Origin; To: World; TranslateLocal: [-21mm,36.37306695894642mm,0mm]; } </Assembly>
+        <Assembly South = Cell> Placement { From: Origin; To: World; TranslateLocal: [-21mm,-36.37306695894642mm,0mm]; } </Assembly>
+    </Assembly>
+    Anchor: Planetary.Center;
+    Interface<Gear> SunEast { A: Planetary.East.Teeth; B: Planetary.Center; EngagementPhase: 0deg; }
+    Interface<Gear> RingEast { A: Planetary.East.Teeth; B: Planetary.Annulus; EngagementPhase: 0deg; }
+    Interface<Gear> SunNorth { A: Planetary.North.Teeth; B: Planetary.Center; EngagementPhase: 0deg; }
+    Interface<Gear> RingNorth { A: Planetary.North.Teeth; B: Planetary.Annulus; EngagementPhase: 0deg; }
+    Interface<Gear> SunSouth { A: Planetary.South.Teeth; B: Planetary.Center; EngagementPhase: 0deg; }
+    Interface<Gear> RingSouth { A: Planetary.South.Teeth; B: Planetary.Annulus; EngagementPhase: 0deg; }
+}

@@ -3,6 +3,7 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Judgment;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.FirmamentV2;
@@ -70,34 +71,92 @@ public sealed class FirmamentMeasurements
             if (points.Length > 0) Bounds = new([points.Min(p => p.X), points.Min(p => p.Y), points.Min(p => p.Z)],
                 [points.Max(p => p.X), points.Max(p => p.Y), points.Max(p => p.Z)], "ExactPlanarLinearBoundaryExtrema");
         }
-        else if (RuledBoundaryExtrema(Body) is { } ruled) Bounds = ruled;
+        else if (BoundaryExtrema(Body, allowConservative: false) is { } ruled) Bounds = ruled;
     }
 
-    // Planes, cylinders and cones are ruled: a coordinate's extremum over such a face is reached on its boundary,
-    // so for a body bounded by them the extrema of its line and circular-arc edges are its exact bounds.
-    private static FirmamentBoundsMeasurement? RuledBoundaryExtrema(BrepBody body)
+    // Every point on a bounded ruled face lies on a segment ending on its boundary.
+    // Assembly inspection can also use enclosing supports and control hulls. Dimension
+    // assertions must only see tight extrema, never the larger conservative box.
+    internal static FirmamentBoundsMeasurement? BoundaryExtrema(BrepBody body, bool allowConservative)
     {
-        if (!body.Geometry.Surfaces.All(s => s.Value.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone)) return null;
-        double[] min = [double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity], max = [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity];
-        void Add(Aetheris.Kernel.Core.Math.Point3D p) { double[] c = [p.X, p.Y, p.Z]; for (var i = 0; i < 3; i++) { min[i] = Math.Min(min[i], c[i]); max[i] = Math.Max(max[i], c[i]); } }
+        double[] min = [double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity];
+        double[] max = [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity];
+        bool conservative = false;
+        void Add(Point3D p)
+        {
+            min[0] = Math.Min(min[0], p.X); max[0] = Math.Max(max[0], p.X);
+            min[1] = Math.Min(min[1], p.Y); max[1] = Math.Max(max[1], p.Y);
+            min[2] = Math.Min(min[2], p.Z); max[2] = Math.Max(max[2], p.Z);
+        }
+        foreach (var face in body.Topology.Faces)
+        {
+            if (!body.TryGetFaceSurface(face.Id, out var surface) || surface is null) return null;
+            if (surface.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone
+                or SurfaceGeometryKind.LinearExtrusion) continue;
+            if (!allowConservative) return null;
+            conservative = true;
+            if (surface.Torus is { } torus)
+            {
+                // Project the centerline circle, then expand by the tube radius.
+                var axis = torus.Axis.ToVector();
+                double Span(double u, double v) => torus.MajorRadius * Math.Sqrt(u * u + v * v) + torus.MinorRadius;
+                var extent = new Vector3D(Span(axis.Y, axis.Z), Span(axis.Z, axis.X), Span(axis.X, axis.Y));
+                Add(torus.Center - extent); Add(torus.Center + extent);
+            }
+            else if (surface.Sphere is { } sphere)
+            {
+                var extent = new Vector3D(sphere.Radius, sphere.Radius, sphere.Radius);
+                Add(sphere.Center - extent); Add(sphere.Center + extent);
+            }
+            else if (surface.BSplineSurfaceWithKnots is { } spline)
+            {
+                foreach (var row in spline.ControlPoints)
+                    foreach (var point in row) Add(point);
+            }
+            else return null;
+        }
+        foreach (var vertex in body.Topology.Vertices)
+            if (body.TryGetVertexPoint(vertex.Id, out var point)) Add(point);
+            else return null;
+
         foreach (var edge in body.Topology.Edges)
         {
-            if (!body.Bindings.TryGetEdgeBinding(edge.Id, out var binding) || binding.TrimInterval is not { } trim
+            if (!body.Bindings.TryGetEdgeBinding(edge.Id, out var binding)
                 || !body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) || curve is null) return null;
-            if (curve.Kind == CurveGeometryKind.Line3 && body.TryGetVertexPoint(edge.StartVertexId, out var a) && body.TryGetVertexPoint(edge.EndVertexId, out var b)) { Add(a); Add(b); continue; }
-            if (curve.Circle3 is not { } circle) return null;
-            Add(circle.Evaluate(trim.Start)); Add(circle.Evaluate(trim.End));
-            double[] xs = [circle.XAxis.X, circle.XAxis.Y, circle.XAxis.Z], ys = [circle.YAxis.X, circle.YAxis.Y, circle.YAxis.Z];
-            for (var i = 0; i < 3; i++)
+            if (curve.Kind == CurveGeometryKind.Line3) continue;
+            if (allowConservative && curve.BSpline3 is { } spline)
             {
-                if (Math.Abs(xs[i]) + Math.Abs(ys[i]) < 1e-15) continue;
-                var stationary = Math.Atan2(ys[i], xs[i]);
-                foreach (var root in new[] { stationary, stationary + Math.PI })
-                    for (var angle = root - 2 * Math.PI * Math.Ceiling((root - trim.Start) / (2 * Math.PI)); angle <= trim.End + 1e-12; angle += 2 * Math.PI)
-                        if (angle >= trim.Start - 1e-12) Add(circle.Evaluate(angle));
+                conservative = true;
+                foreach (var point in spline.ControlPoints) Add(point);
+                continue;
+            }
+            if (binding.TrimInterval is not { } trim) return null;
+            if (curve.Circle3 is { } circle)
+                Arc(circle.XAxis, circle.YAxis, circle.Evaluate);
+            else if (curve.Ellipse3 is { } ellipse)
+                Arc(ellipse.XAxis, ellipse.YAxis, ellipse.Evaluate, ellipse.MajorRadius, ellipse.MinorRadius);
+            else return null;
+
+            void Arc(Direction3D x, Direction3D y,
+                Func<double, Point3D> evaluate, double rx = 1, double ry = 1)
+            {
+                Add(evaluate(trim.Start)); Add(evaluate(trim.End));
+                Coordinate(x.X, y.X); Coordinate(x.Y, y.Y); Coordinate(x.Z, y.Z);
+                void Coordinate(double u, double v)
+                {
+                    if (u == 0 && v == 0) return;
+                    var stationary = Math.Atan2(ry * v, rx * u);
+                    Include(stationary); Include(stationary + Math.PI);
+                }
+                void Include(double angle)
+                {
+                    var first = angle + Math.Tau * Math.Ceiling((trim.Start - angle) / Math.Tau);
+                    if (first <= trim.End + 1e-12) Add(evaluate(first));
+                }
             }
         }
-        return double.IsFinite(min[0]) ? new(min, max, "ExactRuledBoundaryEdgeExtrema") : null;
+        return min.All(double.IsFinite) && max.All(double.IsFinite)
+            ? new(min, max, conservative ? "ConservativeSupportEnvelope" : "ExactRuledBoundaryEdgeExtrema") : null;
     }
 
     private sealed record VolumeContext(BrepMassPropertiesResult? Exact, RectangularPlateDefinition? Plate, SdfNode? Root, bool ForceSdf, string FieldRejection);

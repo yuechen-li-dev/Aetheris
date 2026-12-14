@@ -81,6 +81,58 @@ public sealed class IncrementalCompilationTests
     }
 
     [Fact]
+    public void PlanetaryEditRebuildsOnlyTheChangedGearAndRecoversAfterBadEngagement()
+    {
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/planetary-engagement.firmament");
+        var source = File.ReadAllText(path);
+        using var session = new FirmamentCompilationSession();
+        var first = Good(session.Compile(source));
+        var before = session.ExportDisplayMesh(first).Definitions.ToDictionary(d => d.Identity);
+        var edited = source.Replace("BoreDiameter: 14mm", "BoreDiameter: 16mm", StringComparison.Ordinal);
+        var second = Good(session.Compile(edited));
+        Assert.Equal(2, second.Reuse!.ReusedDefinitions);
+        Assert.Equal("Sun", Assert.Single(second.Reuse.Definitions, d => !d.Reused).DefinitionIdentity);
+        var after = session.ExportDisplayMesh(second);
+        foreach (var d in after.Definitions)
+        {
+            Assert.Equal(d.Identity != "Sun", ReferenceEquals(d, before[d.Identity]));
+            Assert.NotSame(first.Geometry!.DefinitionBodies[d.Identity], second.Geometry!.DefinitionBodies[d.Identity]);
+        }
+        var fresh = Good(new AssemblyM1Pipeline().Compile(edited));
+        Assert.Equal(fresh.Geometry!.Artifact.DeterministicSha256, second.Geometry!.Artifact.DeterministicSha256);
+        Assert.Equal(AssemblyIrAp242Exporter.Export(fresh).Value, AssemblyIrAp242Exporter.Export(second).Value);
+        Assert.Equal(AssemblyDisplayMeshExporter.Serialize(AssemblyDisplayMeshExporter.Export(fresh)),
+            AssemblyDisplayMeshExporter.Serialize(after));
+
+        var invalid = edited.Replace("Phase: 10deg", "Phase: 0deg", StringComparison.Ordinal);
+        for (var i = 0; i < 2; i++)
+        {
+            var failed = session.Compile(invalid);
+            Assert.False(failed.IsSuccess);
+            Assert.Equal(6, failed.Diagnostics.Count(d => d.Code == "firmament-gear-engagement-mismatch"));
+        }
+        var recovered = session.ExportDisplayMesh(Good(session.Compile(edited)));
+        Assert.All(after.Definitions.Zip(recovered.Definitions), pair => Assert.Same(pair.First, pair.Second));
+    }
+
+    [Fact]
+    public void GearAndTemplateEditsInvalidateOnlyTheirOwnInputs()
+    {
+        var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/gear-with-ordinary-part.firmament");
+        var source = File.ReadAllText(path);
+        using var session = new FirmamentCompilationSession();
+        var first = Good(session.Compile(source));
+        var edited = source.Replace("8.4mm", "8.6mm", StringComparison.Ordinal);
+        var wheel = Good(session.Compile(edited));
+        Assert.Equal("Drive", Assert.Single(wheel.Reuse!.Definitions, d => !d.Reused).DefinitionIdentity);
+        var shaft = Good(session.Compile(edited.Replace("40mm>", "42mm>", StringComparison.Ordinal)));
+        Assert.Equal("Drive", Assert.Single(shaft.Reuse!.Definitions, d => d.Reused).DefinitionIdentity);
+        Assert.Equal(1, shaft.Reuse.RebuiltDefinitions);
+        Assert.NotEqual(first.Geometry!.Artifact.DeterministicSha256, wheel.Geometry!.Artifact.DeterministicSha256);
+        Assert.NotEqual(wheel.Geometry.Artifact.DeterministicSha256, shaft.Geometry!.Artifact.DeterministicSha256);
+    }
+
+    [Fact]
     public void SceneRebuildReusesItsDisplayDefinitions()
     {
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Scene/WarmModernHouse/house.firmament");

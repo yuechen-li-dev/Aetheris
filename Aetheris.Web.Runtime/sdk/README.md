@@ -79,6 +79,20 @@ transforms and resolved materials; Scene output also carries millimetre bounds,
 environment boundaries and named cameras with poses/look-at/FOV. Scene is display
 composition and does not provide a synthetic engineering STEP export.
 
+For an assembly edit, keep the same model and call
+`await model.setSource(nextRoot, { sourceName, projectDocuments, performance: true })`.
+Send the updated project snapshot even when only an included file changed.
+After a successful build, `model.timings.reuse` lists exact definitions rebuilt
+or reused and explains why. The profile counts `mesh.prepared` and
+`mesh.reused` refer to display definitions. A recompiled template can still
+produce identical geometry and keep its mesh.
+
+Local gears use their own declaration text. Edits that shift source offsets
+can also invalidate a template whose semantic bindings depend on those offsets.
+The assembly still resolves placements and checks interfaces on every rebuild.
+A rejected draft keeps the previous successful mesh available for recovery.
+A new model session starts cold.
+
 Standalone `InlineStep` parts also accept `.step`/`.stp` text in `projectDocuments`.
 Resolve `path` relative to `sourceName` inside that snapshot. The existing
 canonical-input checks apply; arbitrary vendor/assembly import and existing

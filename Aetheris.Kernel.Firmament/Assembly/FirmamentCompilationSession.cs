@@ -50,10 +50,17 @@ public sealed class FirmamentCompilationSession : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return AssemblyDisplayMeshExporter.ExportCore(compilation, null, null, (prepare, identity) =>
-                compilation.DefinitionInputKeys?.GetValueOrDefault(identity) is { } inputKey
-                    ? cache.DisplayDefinitions.GetOrAdd((planPrisms ? "prism|" : "") + inputKey + "|" + identity, prepare)
-                    : prepare(), planPrisms);
+            var hits = 0;
+            var mesh = AssemblyDisplayMeshExporter.ExportCore(compilation, null, null, (prepare, identity) =>
+            {
+                if (compilation.DefinitionInputKeys?.GetValueOrDefault(identity) is not { } inputKey) return prepare();
+                var key = (planPrisms ? "prism|" : "") + inputKey + "|" + identity;
+                if (cache.DisplayDefinitions.Contains(key)) hits++;
+                return cache.DisplayDefinitions.GetOrAdd(key, prepare);
+            }, planPrisms);
+            BuildPerfTrace.Count("mesh.reused", hits);
+            BuildPerfTrace.Count("mesh.prepared", mesh.Definitions.Count - hits);
+            return mesh;
         }
     }
 
@@ -73,7 +80,11 @@ public sealed class FirmamentCompilationSession : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             cache.BeginBuild();
-            return compile() with { Reuse = new(cache.Evidence.ToArray()) };
+            var result = compile();
+            // Invalid drafts never reach display preparation. Keep the last good
+            // display generation available for the next successful edit.
+            if (result.IsSuccess) cache.DisplayDefinitions.BeginBuild();
+            return result with { Reuse = new(cache.Evidence.ToArray()) };
         }
     }
 }
@@ -118,12 +129,12 @@ internal sealed class AssemblyDefinitionCache(int capacity)
     internal DerivedValueCache<BrepPlanarSeatQuery> SeatQueries { get; } = new();
     internal DerivedValueCache<AssemblyDisplayMeshDefinition> DisplayDefinitions { get; } = new();
     internal DerivedValueCache<PublishedPortBinding> PublishedPorts { get; } = new();
-    internal void BeginBuild() { Evidence.Clear(); SeatQueries.BeginBuild(); DisplayDefinitions.BeginBuild(); PublishedPorts.BeginBuild(); }
+    internal void BeginBuild() { Evidence.Clear(); SeatQueries.BeginBuild(); PublishedPorts.BeginBuild(); }
     internal void Clear() { entries.Clear(); insertionOrder.Clear(); Evidence.Clear(); SeatQueries.Clear(); DisplayDefinitions.Clear(); PublishedPorts.Clear(); }
 
     internal MaterializedAssemblyDefinition? Materialize(string identity, string? declarations, string sourceIdentity,
         List<AssemblyDiagnostic> diagnostics, FirmamentProjectSnapshot? project,
-        Func<MaterializedAssemblyDefinition?> build)
+        Func<MaterializedAssemblyDefinition?> build, bool localCatalog = false)
     {
         // BUILD-PERF-M2: a template definition compiles from its declaration closure when that closure
         // compiles alone, otherwise from the whole catalog (see AssemblyDefinitionMaterializer). The
@@ -131,9 +142,21 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         // the fallback key (closure failed for exactly this catalog) is what a fresh build of the
         // current declarations would produce. Without a closure the whole-catalog key applies.
         string? key, scopedKey, fallbackKey;
+        string? gearKey = null;
         using (BuildPerfTrace.Phase("assembly.cache-key"))
         {
-            key = Key(identity, declarations, sourceIdentity, project);
+            // Local gears bind only literal fields in their own declaration.
+            // The assembly parser still validates the surrounding catalog and
+            // rebinds every interface. Modules and file adapters keep their own keys.
+            if (localCatalog && declarations is not null && !identity.Contains('<'))
+            {
+                var facts = DeclarationTextFacts.Of(declarations);
+                if (!facts.HasInlineStep && facts.Gears.IsSuccess &&
+                    facts.Gears.Gears.SingleOrDefault(g => g.Name == identity) is { } gear)
+                    gearKey = Hash(sourceIdentity, identity, "gear\0" +
+                        declarations.Substring(gear.SourceSpan.Start, gear.SourceSpan.Length));
+            }
+            key = gearKey ?? Key(identity, declarations, sourceIdentity, project, localCatalog);
             scopedKey = key is null ? null : ScopedKey(identity, declarations, sourceIdentity);
             fallbackKey = scopedKey is null ? key : Hash(sourceIdentity, identity, "scope-fallback\0" + key);
         }
@@ -156,7 +179,8 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         if (key is null || result is null || diagnostics.Skip(diagnosticStart).Any(d => d.Severity == AssemblyDiagnosticSeverity.Error))
             return result;
         string? keyAfterBuild;
-        using (BuildPerfTrace.Phase("assembly.cache-key")) keyAfterBuild = Key(identity, declarations, sourceIdentity, project);
+        using (BuildPerfTrace.Phase("assembly.cache-key"))
+            keyAfterBuild = gearKey ?? Key(identity, declarations, sourceIdentity, project, localCatalog);
         if (result.DeclarationScope is not null)
         {
             // Stored under the closure the build compiled; a scoped key that disagrees means the
@@ -176,7 +200,9 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         else key = fallbackKey;
         // This bounded cache only admits immutable scalar/datum semantic bindings.
         // Domain materializers and geometry-valued ports stay on the uncached path.
-        if (!result.Semantics.All(CanCopy) || result.CanonicalStep is null)
+        // GearAuthoring produces a native body directly. Keep it separate from
+        // ImportCanonical, which must only return STEP-reimported topology.
+        if (!result.Semantics.All(CanCopy) || (result.CanonicalStep is null && gearKey is null))
         {
             Evidence[^1] = new(identity, false, "producer-or-semantics-not-cacheable");
             return result;
@@ -189,7 +215,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
             while (entries.Count >= capacity) entries.Remove(insertionOrder.Dequeue());
             insertionOrder.Enqueue(identity);
         }
-        var contentKey = ContentKey(result);
+        var contentKey = gearKey ?? ContentKey(result);
         entries[identity] = new(key, metadata, diagnostics.Skip(diagnosticStart).ToArray(), contentKey);
         return result with { InputKey = contentKey };
     }
@@ -227,7 +253,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             "assembly-definition-cache-v1\0" + sourceIdentity + "\0" + identity + "\0" + inputs)));
 
-    private static string? Key(string identity, string? declarations, string sourceIdentity, FirmamentProjectSnapshot? project)
+    private static string? Key(string identity, string? declarations, string sourceIdentity, FirmamentProjectSnapshot? project, bool localCatalog)
     {
         var file = Regex.Match(identity, "^(?:SectionChainFile|LoftFile|ExternalStep)<\\\"(?<path>[^\\\"]+)\\\">$", RegexOptions.CultureInvariant);
         string inputs;
@@ -264,7 +290,10 @@ internal sealed class AssemblyDefinitionCache(int capacity)
             // Keep exact text, including offsets, because cached semantic evidence
             // carries source spans. The parser already excludes assembly bodies. The
             // catalog is shared by every definition of a build: hash it once.
-            return Hash(sourceIdentity, identity, "declarations-sha256\0" + facts.Hash);
+            // Local templates consume the offset-preserving catalog with
+            // sibling gears blanked, including on the whole-catalog fallback.
+            var hash = localCatalog && identity.Contains('<') ? facts.OrdinaryHash : facts.Hash;
+            return Hash(sourceIdentity, identity, "declarations-sha256\0" + hash);
         }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             "assembly-definition-cache-v1\0" + sourceIdentity + "\0" + identity + "\0" + inputs)));

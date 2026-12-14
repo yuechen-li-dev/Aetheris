@@ -169,7 +169,8 @@ internal static partial class AssemblyDefinitionMaterializer
                 return new(definitionIdentity, "section-chain:" + sectionHash[..16], sectionImport.Value, ports,
                     new(sectionStableId, definitionIdentity, "section-chain:" + sectionHash[..16], sectionHash, Metrics(sectionImport.Value), sectionProvenance), sectionStep.Value);
             }
-            var gearDocument = GearAuthoring.ParseDefinitions(definitionSource);
+            var catalog = DeclarationTextFacts.Of(definitionSource);
+            var gearDocument = catalog.Gears;
             var gear = gearDocument.Gears.SingleOrDefault(candidate => string.Equals(candidate.Name, definitionIdentity, StringComparison.Ordinal));
             if (gear is not null)
             {
@@ -193,7 +194,7 @@ internal static partial class AssemblyDefinitionMaterializer
             // the standalone build route would otherwise select the Gear profile and
             // successfully return that gear for every shaft, support and wheel.
             // Use producer-owned declaration spans; retain offsets for diagnostics.
-            definitionSource = WithoutGears(definitionSource, gearDocument);
+            definitionSource = catalog.Ordinary;
         }
         var externalStep = System.Text.RegularExpressions.Regex.Match(definitionIdentity, "^ExternalStep<\\\"(?<path>[^\\\"]+)\\\">$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
         if (externalStep.Success)
@@ -255,13 +256,7 @@ internal static partial class AssemblyDefinitionMaterializer
 
     /// <summary>The declarations an ordinary (non-Gear) definition compiles against: Gear roots are
     /// blanked (offsets kept), so a template specialization never selects a sibling Gear profile.</summary>
-    internal static string OrdinaryDeclarations(string declarations)
-    {
-        if (!GearAuthoring.HasGearDefinitions(declarations)) return declarations;
-        return WithoutGears(declarations, GearAuthoring.ParseDefinitions(declarations));
-    }
-
-    private static string WithoutGears(string declarations, GearAuthoringDocument gearDocument)
+    internal static string WithoutGears(string declarations, GearAuthoringDocument gearDocument)
     {
         if (gearDocument.Gears.Count == 0) return declarations;
         var ordinaryDeclarations = declarations.ToCharArray();
@@ -478,7 +473,7 @@ public sealed class AssemblyM1Pipeline
                 return cache is null
                 ? Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, domainMaterializer, project)
                 : cache.Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, project,
-                    () => Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, domainMaterializer, project, cache.ImportCanonical)); })
+                    () => Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics, domainMaterializer, project, cache.ImportCanonical), localCatalog: true); })
             .Where(definition => definition is not null).Cast<MaterializedAssemblyDefinition>().ToDictionary(definition => definition.DefinitionIdentity, StringComparer.Ordinal);
         materializationWatch.Stop();
         var enriched = parsed.Source with { Root = Enrich(parsed.Source.Root, definitions) };

@@ -210,6 +210,12 @@ export class ModelSession {
   readonly id: string; readonly name: string; readonly revision: number; readonly source: string; readonly sourceName: string;
   readonly tree: ModelTree; readonly properties: readonly EditableProperty[]; readonly mesh: DisplayMesh; readonly diagnostics: readonly Diagnostic[]; readonly changes: ChangeSet;
   readonly timings?: {
+    /** Exact assembly materializations. Display mesh reuse is tracked separately in profile.counts. */
+    readonly reuse?: {
+      readonly definitions: readonly { readonly definitionIdentity: string; readonly reused: boolean; readonly reason: string }[];
+      readonly reusedDefinitions: number;
+      readonly rebuiltDefinitions: number;
+    } | null;
     readonly prism?: { backend: 'cpu' | 'webgpu' | 'resident-plan'; definitions: number; columns: number; totalMilliseconds: number;
       setupMilliseconds?: number; gpuMilliseconds?: number; dispatchAndReadbackMilliseconds?: number;
       cpuMilliseconds?: number; fallback?: string };

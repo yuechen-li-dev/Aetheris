@@ -161,14 +161,19 @@ internal sealed class DeclarationTextFacts
     private static DeclarationTextFacts? last;
 
     private readonly Lazy<bool> hasInlineStep;
+    private readonly Lazy<GearAuthoringDocument> gears;
     private readonly Lazy<string> ordinary;
+    private readonly Lazy<string> ordinaryHash;
     private readonly Lazy<string> hash;
 
     private DeclarationTextFacts(string text)
     {
         Text = text;
         hasInlineStep = new(() => System.Text.RegularExpressions.Regex.IsMatch(text, @"\bInlineStep\b", System.Text.RegularExpressions.RegexOptions.CultureInvariant));
-        ordinary = new(() => AssemblyDefinitionMaterializer.OrdinaryDeclarations(text));
+        gears = new(() => GearAuthoring.ParseDefinitions(text));
+        ordinary = new(() => AssemblyDefinitionMaterializer.WithoutGears(text, Gears));
+        ordinaryHash = new(() => ReferenceEquals(Ordinary, Text) ? Hash
+            : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Ordinary))));
         hash = new(() => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text))));
     }
 
@@ -176,6 +181,8 @@ internal sealed class DeclarationTextFacts
     public bool HasInlineStep => hasInlineStep.Value;
     /// <summary>The catalog with Gear roots blanked, as ordinary definitions compile it.</summary>
     public string Ordinary => ordinary.Value;
+    public string OrdinaryHash => ordinaryHash.Value;
+    public GearAuthoringDocument Gears => gears.Value;
     /// <summary>SHA-256 (hex) of the UTF-8 text.</summary>
     public string Hash => hash.Value;
 

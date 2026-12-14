@@ -7,13 +7,13 @@ using Aetheris.Kernel.Firmament.Execution;
 
 namespace Aetheris.Kernel.Firmament.Materializer;
 
-internal static class CirBrepMaterializer
+internal static partial class CirBrepMaterializer
 {
     internal const string BoxMinusCylinderPattern = "subtract(box,cylinder)";
     internal const string BoxMinusBoxPattern = "subtract(box,box)";
     internal const string BoxMinusTorusPattern = "subtract(box,torus)";
     private static readonly JudgmentEngine<CirBrepMaterializerContext> Engine = new();
-    private static readonly ICirBrepMaterializerStrategy[] Registry = [new SubtractBoxCylinderStrategy(), new SubtractBoxBoxStrategy(), new SubtractBoxTorusUnsupportedStrategy()];
+    private static readonly ICirBrepMaterializerStrategy[] Registry = [new SubtractBoxCylinderStrategy(), new SubtractBoxBoxStrategy(), new SubtractBoxTorusUnsupportedStrategy(), new CrossDrillStrategy()];
 
     internal static CirBrepMaterializationResult TryMaterialize(SdfNode root) => TryMaterialize(new CirBrepMaterializerContext(root, null));
 

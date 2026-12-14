@@ -34,7 +34,11 @@ public sealed record SurfaceIntersectionBranch(
     PcurveGeometry PcurveOnB,
     bool OrientationOnA,
     bool OrientationOnB,
-    SurfaceIntersectionToleranceEvidence Evidence);
+    SurfaceIntersectionToleranceEvidence Evidence)
+{
+    // In authority order (larger host, smaller tool), independent of request order.
+    public QualifiedCylinderIntersectionPcurves? CylinderFit { get; init; }
+}
 
 public sealed record SurfaceIntersectionResult(
     string SupportA,

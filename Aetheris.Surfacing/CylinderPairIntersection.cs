@@ -81,7 +81,7 @@ public static partial class BoundedSurfaceIntersector
 
             branches.Add(new($"{request.SupportA}|{request.SupportB}|{side}", CurveGeometry.FromCertifiedIntersection(fit.Edge),
                 domain, swap ? toolUv : hostUv, swap ? hostUv : toolUv, true, true,
-                new(linear, request.PcurveTolerance, residual, samples, "perpendicular-cylinder-adaptive-hermite")));
+                new(linear, request.PcurveTolerance, residual, samples, "perpendicular-cylinder-adaptive-hermite")) { CylinderFit = fit });
 
             void Check(double t)
             {

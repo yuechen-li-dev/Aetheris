@@ -89,7 +89,7 @@ internal static class MaterializationReadinessAnalyzer
             $"face-patch: generated {candidates.Candidates.Count} candidates",
             $"topology-dry-run: planned {topology.PlannedFaces.Count} faces and {topology.PlannedFaces.SelectMany(f => f.LoopGroups).Count()} loops",
             $"pairing-evidence: edge-uses={pairing.PlannedEdgeUses.Count} coedge-pairings={pairing.PlannedCoedgePairings.Count} closure={pairing.LoopClosureEvidence.Count}",
-            "topology-emission: not implemented",
+            "topology-emission: not implemented by the generic dry run. Bounded strategies are evaluated separately by the CIR materializer.",
             "judgment-engine-not-used: readiness gate is a conservative deterministic reduction with no competing bounded strategies."
         };
         diagnostics.AddRange(candidates.TrimCapabilitySummaries

@@ -326,7 +326,15 @@ public static partial class BrepDisplayTessellator
         /// </summary>
         private static EdgeBoundResult? Ring(EdgeBoundSurface surface, List<List<Point3D>> loops, List<(double U, double V)[]> uv, bool[] isRing, DisplayTessellationOptions options, bool aligned)
         {
-            if (surface.PeriodV <= 0 || loops.Count != 2) return RingChart(surface, loops, uv, isRing, options, aligned);
+            if (surface.PeriodV <= 0 || loops.Count != 2)
+            {
+                var chart = RingChart(surface, loops, uv, isRing, options, aligned);
+                // Long bores can collapse the inner ring in the exponential chart.
+                // Compress only along straight generators and keep the 3D edge samples.
+                return chart is null && surface.StretchV < 1
+                    ? RingChart(surface, loops, uv, isRing, options, aligned, surface.StretchV)
+                    : chart;
+            }
             var period = surface.PeriodV;
             var (v0, v1) = (uv[0].Average(p => p.V), uv[1].Average(p => p.V));
             List<(double U, double V)[]> Shifted(double target)
@@ -340,7 +348,7 @@ public static partial class BrepDisplayTessellator
         }
 
         /// <summary>A face going once around u between two rings: a conformal annulus, r = exp(t(v)), angle = u.</summary>
-        private static EdgeBoundResult? RingChart(EdgeBoundSurface surface, List<List<Point3D>> loops, List<(double U, double V)[]> uv, bool[] isRing, DisplayTessellationOptions options, bool aligned)
+        private static EdgeBoundResult? RingChart(EdgeBoundSurface surface, List<List<Point3D>> loops, List<(double U, double V)[]> uv, bool[] isRing, DisplayTessellationOptions options, bool aligned, double stretch = 1)
         {
             var vs = uv.SelectMany(l => l).Select(p => p.V).ToArray();
             var (lo, hi) = (vs.Min(), vs.Max());
@@ -348,7 +356,7 @@ public static partial class BrepDisplayTessellator
             (lo, hi) = (lo - margin, hi + margin);
             const int n = 256;
             var table = new double[n + 1];
-            double Rate(double v) { var (pu, pv) = Partials(surface, 0, v); var e = pu.Length; return e <= 1e-12 ? double.NaN : pv.Length / e; }
+            double Rate(double v) { var (pu, pv) = Partials(surface, 0, v); var e = pu.Length; return e <= 1e-12 ? double.NaN : stretch * pv.Length / e; }
             var previous = Rate(lo);
             for (var k = 1; k <= n; k++)
             {
@@ -356,6 +364,13 @@ public static partial class BrepDisplayTessellator
                 if (!double.IsFinite(r) || !double.IsFinite(previous) || r <= 0) return null;
                 table[k] = table[k - 1] + ((previous + r) / 2 * (hi - lo) / n);
                 previous = r;
+            }
+            // On the cylindrical retry, cap the ratio of outer to inner radii
+            // at ten. Scaling both the forward and inverse maps leaves V exact.
+            if (stretch < 1 && table[n] > double.Log(10))
+            {
+                var scale = double.Log(10) / table[n];
+                for (var k = 1; k <= n; k++) table[k] *= scale;
             }
             if (table[n] > 14) return null; // too long for the exponential to stay well conditioned
             var mid = table[n] / 2;
@@ -474,6 +489,20 @@ public static partial class BrepDisplayTessellator
             Refine(options);
             Relax(2);
             Legalize(AllInteriorEdges());
+            // Two nearby openings can share a second face. If both charts draw
+            // the same interior chord between them the weld creates a four-use
+            // edge. Keep the bridge on this surface with an interior sample.
+            if (surface.StretchV < 1 && isRing is not null && isRing.Count(r => !r) >= 2)
+            {
+                var opening = new int[boundaryCount];
+                for (var i = 0; i < rings.Count; i++)
+                    if (!isRing[i]) foreach (var v in rings[i]) opening[v] = i + 1;
+                foreach (var (a, b) in AllInteriorEdges())
+                {
+                    if (b >= boundaryCount || opening[a] == 0 || opening[b] == 0 || opening[a] == opening[b]) continue;
+                    if (!Split(a, b, legalize: false)) return null;
+                }
+            }
             // The chart mesh must still tile the face once: a thin, strongly sheared chart can lose that to refinement,
             // and an overlapping mesh would emit faces covered twice. The caller then meshes the face another way.
             if (!TilesOnce(expected) || escaped) return null;
@@ -670,7 +699,7 @@ public static partial class BrepDisplayTessellator
         /// midpoint would then sit on a neighbouring edge (in a long thin chart, on the face boundary itself), which
         /// leaves a vertex where the next face has none and stacks later midpoints onto the same point.
         /// </summary>
-        private bool Split(int a, int b)
+        private bool Split(int a, int b, bool legalize = true)
         {
             var t = owner[(a, b)]; var u = owner[(b, a)];
             var c = Opposite(triangles[t], a, b); var d = Opposite(triangles[u], a, b);
@@ -684,7 +713,7 @@ public static partial class BrepDisplayTessellator
             // t = (a, b, c) and u = (b, a, d), both counter-clockwise.
             SetTriangle(t, [a, m, c]); AddTriangle([m, b, c]);
             SetTriangle(u, [b, m, d]); AddTriangle([m, a, d]);
-            Legalize([(a, c), (c, b), (b, d), (d, a)]);
+            if (legalize) Legalize([(a, c), (c, b), (b, d), (d, a)]);
             return true;
         }
 

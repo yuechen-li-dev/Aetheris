@@ -8,7 +8,7 @@ using Aetheris.Surfacing;
 namespace Aetheris.Kernel.Firmament.Execution;
 
 /// <summary>Qualify the regular cylinder branches against both CIR discovery
-/// bands. This is diagnostic evidence, never an instruction to change a solid.</summary>
+/// bands. The materializer must separately qualify stock, cut direction and clearance.</summary>
 internal static class RestrictedCylinderTrace
 {
     internal static bool IsCylinder(SdfNode node)

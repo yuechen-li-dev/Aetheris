@@ -53,7 +53,7 @@ public sealed class DifferenceEngineStorageGateTests
         var definition = mesh.Definitions.Single(d => d.Identity.StartsWith("DecimalIndexPlate<", StringComparison.Ordinal));
         Assert.Equal(DisplayMeshPipeline.SurfaceMeshIr.ToString(), definition.MeshPipeline);
         Assert.True(SurfaceMeshIrTessellator.TryBuild(plate,
-            SurfaceMeshPolicy.FromDisplayOptions(new DisplayTessellationOptions(double.Pi / 16, .3, 6, 64)), out var document));
+            SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.ForAssembly(plate)), out var document));
         Assert.True(SurfaceMeshIrValidator.TryValidate(document, out _));
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out var sharedMesh, out var topology));
         Assert.True(topology.IsWatertight);

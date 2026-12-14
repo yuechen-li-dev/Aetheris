@@ -49,6 +49,12 @@ internal static class CurveSampler
     /// curve at its midpoint and turns by no more than the angular tolerance.</summary>
     public static IReadOnlyList<Point3D> SampleBSpline(BSpline3Curve spline, ParameterInterval interval, DisplayTessellationOptions options)
     {
+        // A single clamped cubic has a convex control hull. Subdivide it directly so a
+        // short span need not pay the eight-segment floor of a general knot vector.
+        if (spline is { Degree: 3, ControlPoints.Count: 4, KnotMultiplicities: [4, 4] }
+            && interval.Start == spline.DomainStart && interval.End == spline.DomainEnd)
+            return SampleBezier(spline.ControlPoints, options);
+
         var coarse = SampleBSpline(spline, interval);
         var span = interval.End - interval.Start;
         var result = new List<Point3D> { coarse[0] };
@@ -76,6 +82,41 @@ internal static class CurveSampler
             }
             result.Add(b);
         }
+    }
+
+    internal static IReadOnlyList<Point3D> SampleBezier(IReadOnlyList<Point3D> controls, DisplayTessellationOptions options, List<Vector3D>? tangents = null)
+    {
+        var points = new List<Point3D> { controls[0] };
+        // At an involute's base the first derivative can vanish. The first
+        // distinct control point gives the one-sided tangent in that case.
+        tangents?.Add(controls[1] != controls[0] ? controls[1] - controls[0] : controls[2] - controls[0]);
+        var cosine = double.Cos(double.Min(double.Pi, options.AngularToleranceRadians) / 2);
+        Split(controls[0], controls[1], controls[2], controls[3], 0);
+        return points;
+
+        void Split(Point3D a, Point3D b, Point3D c, Point3D d, int depth)
+        {
+            var chord = d - a;
+            // The derivative is a positive combination of the three control edges.
+            // Bound their turning about the chord and the hull's distance to it.
+            if (depth >= 10 || points.Count >= options.MaximumSegments * 4 ||
+                (chord.TryNormalize(out var axis)
+                 && (b - a).Cross(axis).Length <= options.ChordTolerance
+                 && (c - a).Cross(axis).Length <= options.ChordTolerance
+                 && Along(b - a, axis) && Along(c - b, axis) && Along(d - c, axis)))
+            {
+                tangents?.Add(d != c ? d - c : d - b);
+                points.Add(d);
+                return;
+            }
+            var ab = Mid(a, b); var bc = Mid(b, c); var cd = Mid(c, d);
+            var abc = Mid(ab, bc); var bcd = Mid(bc, cd); var mid = Mid(abc, bcd);
+            Split(a, ab, abc, mid, depth + 1);
+            Split(mid, bcd, cd, d, depth + 1);
+        }
+
+        bool Along(Vector3D tangent, Vector3D axis) => tangent.Dot(axis) >= cosine * tangent.Length;
+        static Point3D Mid(Point3D p, Point3D q) => p + (q - p) * .5;
     }
 
     public static bool TrySampleTrimmedCircleArc(

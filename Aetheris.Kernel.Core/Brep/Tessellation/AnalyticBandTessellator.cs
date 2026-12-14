@@ -7,6 +7,68 @@ namespace Aetheris.Kernel.Core.Brep.Tessellation;
 
 public static partial class BrepDisplayTessellator
 {
+    /// <summary>A full cubic extrusion has two translated rails and two straight
+    /// generators. Reuse the cap samples directly, with exact tangents at each column.
+    /// Partial trims and unmatched rails still use the general surface mesher.</summary>
+    private static bool TryTessellateCubicBand(BrepBody body, FaceId faceId, BSpline3Curve curve,
+        Vector3D vector, DisplayTessellationOptions options, out DisplayFaceMeshPatch patch)
+    {
+        patch = null!;
+        if (curve is not { Degree: 3, ControlPoints.Count: 4, KnotMultiplicities: [4, 4], ClosedCurve: false }
+            || body.GetLoopIds(faceId).ToArray() is not [var loop]) return false;
+        var edges = body.GetCoedgeIds(loop).Select(id => body.Topology.GetCoedge(id).EdgeId).ToArray();
+        if (edges.Length != 4) return false;
+        var controls = curve.ControlPoints;
+        IReadOnlyList<Point3D>? lower = null, upper = null;
+        var start = false;
+        var end = false;
+        foreach (var id in edges)
+        {
+            if (!body.TryGetEdgeCurveGeometry(id, out var geometry) || geometry is null) return false;
+            var sampled = TessellateEdge(body, id, options);
+            if (!sampled.IsSuccess || sampled.Value.Points.Count < 2) return false;
+            var points = sampled.Value.Points;
+            if (geometry.Kind == CurveGeometryKind.Line3)
+            {
+                bool Connects(Point3D p) => Near(points[0], p) && Near(points[^1], p + vector)
+                    || Near(points[^1], p) && Near(points[0], p + vector);
+                if (Connects(controls[0])) start = true;
+                else if (Connects(controls[3])) end = true;
+                else return false;
+                continue;
+            }
+
+            if (geometry.BSpline3 is not { Degree: 3, ControlPoints.Count: 4, KnotMultiplicities: [4, 4] } rail
+                || !body.Bindings.TryGetEdgeBinding(id, out var binding) || binding.TrimInterval is not { } trim
+                || trim.Start != rail.DomainStart || trim.End != rail.DomainEnd) return false;
+            bool Translated(Vector3D offset) => controls.Zip(rail.ControlPoints, (p, q) => Near(p + offset, q)).All(match => match);
+            if (Translated(default)) lower = points;
+            else if (Translated(vector)) upper = points;
+            else return false;
+        }
+        if (!start || !end || lower is null || upper is null || lower.Count != upper.Count) return false;
+
+        var tangents = new List<Vector3D>(lower.Count);
+        CurveSampler.SampleBezier(controls, options, tangents);
+        if (tangents.Count != lower.Count) return false;
+        var positions = new List<Point3D>(lower.Count * 2);
+        var normals = new List<Vector3D>(lower.Count * 2);
+        var indices = new List<int>((lower.Count - 1) * 6);
+        for (var i = 0; i < lower.Count; i++)
+        {
+            if (!Near(lower[i] + vector, upper[i]) || !tangents[i].Cross(vector).TryNormalize(out var normal)) return false;
+            positions.Add(lower[i]); positions.Add(upper[i]);
+            normals.Add(normal); normals.Add(normal);
+            if (i == 0) continue;
+            var j = 2 * i;
+            indices.AddRange([j - 2, j, j - 1, j - 1, j, j + 1]);
+        }
+        patch = new DisplayFaceMeshPatch(faceId, positions, normals, indices);
+        return true;
+
+        static bool Near(Point3D a, Point3D b) => (a - b).Length <= 1e-8;
+    }
+
     /// <summary>
     /// A cylinder or cone face bounded by two coaxial circular rims (whole circles, or arcs closed by straight
     /// generators) is meshed as one row of quads between the rims. Its columns are the union of the two rims' samples,

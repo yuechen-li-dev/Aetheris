@@ -48,6 +48,10 @@ public sealed record AssemblyDisplayMeshDocument(string Schema, string Name, str
 /// <summary>Deterministic local-definition meshes plus world occurrence frames. Never drops failed geometry.</summary>
 public static class AssemblyDisplayMeshExporter
 {
+    // The structured spline grid grows quadratically and rejects limits above
+    // 256. Keep its bounded budget separate from the per-arc presentation limit.
+    private static readonly DisplayTessellationOptions BoundedOptions = new(double.Pi / 16, .3, 6, 64);
+
     /// <summary>Apply a new pure pose to an existing display document without tessellating
     /// or rebuilding any shared part definition.</summary>
     public static AssemblyDisplayMeshDocument WithPose(AssemblyDisplayMeshDocument document, AssemblyPoseResult pose)
@@ -108,7 +112,7 @@ public static class AssemblyDisplayMeshExporter
     public static AssemblyDisplayMeshDefinition PrepareDefinition(string id, string identity, Aetheris.Kernel.Core.Brep.BrepBody body,
         DisplayTessellationOptions? options = null, bool externalStep = false, TimeSpan? executionTimeout = null)
     {
-            var effectiveOptions = options ?? new DisplayTessellationOptions(double.Pi / 16, .3, 6, 64);
+            var effectiveOptions = options ?? (externalStep ? BoundedOptions : DisplayTessellationOptions.ForAssembly(body));
             // Reuse the OBJ export's shared-boundary mesher for planar/cylindrical
             // and formed-wire torus parts. A failure on this admitted family must remain visible; do not
             // silently replace a failed cap or bore with the legacy mesh.
@@ -117,7 +121,7 @@ public static class AssemblyDisplayMeshExporter
             var useSurfaceMeshIr = !externalStep && body.Topology.Faces.All(face =>
                 body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
                 && surface?.Kind is SurfaceGeometryKind.Plane or SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Torus);
-            var structuredSpline = !externalStep && !useSurfaceMeshIr && RectangularSplineDisplayTessellator.TryTessellate(body, effectiveOptions, out var splineMesh)
+            var structuredSpline = !externalStep && !useSurfaceMeshIr && RectangularSplineDisplayTessellator.TryTessellate(body, options ?? BoundedOptions, out var splineMesh)
                 ? splineMesh : null;
             var tessellation = structuredSpline is not null
                 ? Aetheris.Kernel.Core.Results.KernelResult<DisplayTessellationResult>.Success(structuredSpline)

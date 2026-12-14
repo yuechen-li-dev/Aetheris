@@ -55,6 +55,19 @@ public sealed record DisplayTessellationOptions(
         return Default with { Presentation = true, AngularToleranceRadians = double.Pi / 16d, ChordTolerance = double.Clamp(diagonal / 600d, .005d, .25d), MinimumSegments = 8, MaximumSegments = 1024 };
     }
 
+    /// <summary>One presentation mesh per authored assembly definition, shared by
+    /// the interactive viewer and its GLB export. Short arcs pay only for their sweep.</summary>
+    public static DisplayTessellationOptions ForAssembly(BrepBody body)
+    {
+        var fit = ForViewport(body);
+        return fit with
+        {
+            ChordTolerance = double.Clamp(fit.ChordTolerance / 10, .005, .01),
+            AngularToleranceRadians = double.Pi / 36,
+            MinimumSegments = 2
+        };
+    }
+
     public static KernelResult<DisplayTessellationOptions> Create(
         double angularToleranceRadians,
         double chordTolerance,

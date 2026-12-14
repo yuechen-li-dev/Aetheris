@@ -108,7 +108,10 @@ aetheris validate fixtures/Canonical/Gears/spur-basic.firmament --json
 aetheris inspect fixtures/Canonical/GearInterfaces/spur-pair.firmament --json
 aetheris build fixtures/Canonical/Gears/spur-basic.firmament --out artifacts/local/spur.step --json
 aetheris asm inspect fixtures/Canonical/AssemblyInterfaces/exposed-gear-port.firmament --json
+aetheris asm export-glb fixtures/Canonical/AssemblyInterfaces/planetary-engagement.firmament artifacts/local/planetary.glb --json
 ```
+
+The planetary example exports separate wheels with three instances of the same satellite. The assembly viewer and GLB share the same mesh. The tooth flanks meet the end faces along shared samples, and the inside of the ring is visible with ordinary back-face culling. Use STEP for exact geometry.
 
 `inspect` reports the authored and derived diameters, axis, phase, backlash, stable `Tooth0` through `ToothN-1` identities, and interface results. `build` adds topology and surface counts, involute approximation error, manifold STEP re-import evidence, and a SHA-256 digest. A build emits one gear body; use the typed interfaces as assembly/placement authority for trains rather than treating a multi-gear source as one fused solid.
 

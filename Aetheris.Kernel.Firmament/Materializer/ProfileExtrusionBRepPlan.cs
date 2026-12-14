@@ -238,6 +238,9 @@ public static class ProfileExtrusionBRepPlanner
                             Curve(prefix + ":curve:local-end", endSpline, new(0d, 1d), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
                         startLongitudinal = Vertical(sv0, ev0, segmentSource);
                         endLongitudinal = Vertical(sv1, ev1, segmentSource);
+                        // The spline runs in profile order. Tangent cross extrusion already points
+                        // out of a clockwise inner loop, unlike the radial normal of a cylinder.
+                        sideSameSense = materialOnLeft[li];
                         sideSurface = SurfaceGeometry.FromLinearExtrusion(new LinearExtrusionSurface(startSpline, frame.AxisZ.ToVector() * (end - start)));
                         break;
                     }

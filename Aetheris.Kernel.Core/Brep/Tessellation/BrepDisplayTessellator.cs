@@ -289,6 +289,9 @@ public static partial class BrepDisplayTessellator
             SurfaceGeometryKind.BSplineSurfaceWithKnots => TessellateBSplineSurfaceFace(body, faceId, surface.BSplineSurfaceWithKnots!, options, executionBudget),
             SurfaceGeometryKind.LinearExtrusion when surface.LinearExtrusion!.Value.Directrix.Ellipse3.HasValue
                 => TessellateEllipticExtrusionFace(body, faceId, surface.LinearExtrusion.Value, options, executionBudget),
+            SurfaceGeometryKind.LinearExtrusion when options.Presentation && surface.LinearExtrusion!.Value.Directrix.BSpline3 is { } cubic
+                && TryTessellateCubicBand(body, faceId, cubic, surface.LinearExtrusion.Value.ExtrusionVector, options, out var band)
+                => KernelResult<DisplayFaceMeshPatch>.Success(band),
             SurfaceGeometryKind.LinearExtrusion when surface.LinearExtrusion!.Value.Directrix.BSpline3 is { } curve
                 => TessellateBSplineSurfaceFace(body, faceId, new BSplineSurfaceWithKnots(
                     curve.Degree, 1,
@@ -442,8 +445,12 @@ public static partial class BrepDisplayTessellator
             {
                 // The hole-bridging triangulator is super-linear in the number of holes and can exhaust the whole
                 // display budget on a plate with dozens of holes; earcut handles those directly and cheaply.
-                if (holes.Length >= ManyHolesEarCutThreshold
-                    && TryEarCutPlanarLoops(plane, outerLoop, holes, out var manyHolesPoints, out var manyHolesIndices))
+                // A single densely sampled opening can cost as much as many small
+                // ones in WASM. Verify the coverage before accepting that shortcut.
+                var manyHoles = holes.Length >= ManyHolesEarCutThreshold;
+                if ((manyHoles || options.Presentation && outerLoop.Count + holes.Sum(h => h.Count) >= DenseCapEarCutThreshold)
+                    && TryEarCutPlanarLoops(plane, outerLoop, holes, out var manyHolesPoints, out var manyHolesIndices)
+                    && (manyHoles || TilesPlanarRegionOnce(plane, outerLoop, holes, manyHolesPoints, manyHolesIndices)))
                 {
                     return KernelResult<(IReadOnlyList<Point3D> Points, IReadOnlyList<int> Indices, PlanarPolygonTriangulationFailure? Failure)>.Success((manyHolesPoints, manyHolesIndices, null));
                 }
@@ -577,6 +584,7 @@ public static partial class BrepDisplayTessellator
     }
 
     private const int ManyHolesEarCutThreshold = 8;
+    private const int DenseCapEarCutThreshold = 512;
 
     /// <summary>
     /// True when the triangles cover the region bounded by the loops exactly once: all wound one way with real area, no two run along the same side the same way, and their area is the region's.

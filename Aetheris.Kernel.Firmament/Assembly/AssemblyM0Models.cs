@@ -165,10 +165,16 @@ public sealed record GearEndpointIr(
     string ExposedPortPath, string HierarchicalPath, string DefinitionIdentity, string OccurrenceIdentity,
     GearFamily Family, int? Teeth, double? ModuleMm, double? PressureAngleDegrees,
     double? PitchDiameterMm, double PhaseDegrees, double[] Origin, double[] Axis);
+/// <summary>Pitch-circle clocking in the signed local phase of A, modulo one tooth.</summary>
+public sealed record GearEngagementIr(string Status, double? ExpectedPhaseDegrees, double ActualPhaseDegrees,
+    double ResidualDegrees, double CorrectionADegrees, double PitchErrorMm, double AllowanceMm);
 public sealed record GearInterfaceResultIr(
     GearEndpointIr A, GearEndpointIr B, string Kind, double? Ratio, int RotationSign,
     string AxisRelation, double? ExpectedCenterDistanceMm, double ActualCenterDistanceMm,
-    string CompatibilityStatus, IReadOnlyList<string> RejectionReasons);
+    string CompatibilityStatus, IReadOnlyList<string> RejectionReasons)
+{
+    public GearEngagementIr? Engagement { get; init; }
+}
 public sealed record MateIr(string StableId, string Name, string InterfaceStableId, IReadOnlyList<MateEndpointIr> Roles, IReadOnlyList<string> ConstraintIds, string ValidationStatus,
     IReadOnlyList<InterfaceRequirementResultIr>? RequirementResults = null,
     GearInterfaceResultIr? GearResult = null);
@@ -246,7 +252,10 @@ public sealed record AssemblyDefinitionIr(
 }
 
 public sealed record AssemblyPerformanceIr(double ParseMilliseconds, double BindMilliseconds, double MateValidationMilliseconds, double PlacementMilliseconds, double DimensionalGraphMilliseconds, double ToleranceAnalysisMilliseconds, double DefinitionMaterializationMilliseconds = 0, double GeometryExecutionMilliseconds = 0, double RouteBindingMilliseconds = 0);
-public sealed record AssemblyGeometryMetricsIr(int Bodies, int Faces, int Edges, int Vertices, double[] Minimum, double[] Maximum);
+public sealed record AssemblyGeometryMetricsIr(int Bodies, int Faces, int Edges, int Vertices, double[] Minimum, double[] Maximum)
+{
+    public string BoundsMethod { get; init; } = "Unavailable";
+}
 public sealed record AssemblyDefinitionArtifactIr(string StableId, string DefinitionIdentity, string SpecializationIdentity, string StepSha256, AssemblyGeometryMetricsIr Metrics, IReadOnlyList<SemanticProvenance> Provenance);
 public sealed record AssemblyInstanceGeometryIr(string InstanceStableId, string DefinitionArtifactStableId, AssemblyTransform WorldTransform, AssemblyGeometryMetricsIr Metrics);
 public sealed record AssemblyMateResidualIr(string ConstraintStableId, PlacementConstraintKind Kind, double PositionResidualMm, double AngularResidualRadians, bool Passed, string Evidence);

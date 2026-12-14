@@ -621,6 +621,8 @@ public static class CliRunner
                 stderr.WriteLine("Build option --state applies to a sculpting source.");
                 return 1;
             }
+            if (domain == FirmamentCommandDomain.CNC)
+                return CncCommand.Run(sourcePath, true, outPath, json, stdout, stderr);
             if((domain == FirmamentCommandDomain.Drawing||domain == FirmamentCommandDomain.Analysis) && outPath is not null && Path.GetExtension(outPath).Equals(".step",StringComparison.OrdinalIgnoreCase))
             {
                 var diagnostic=FirmamentBuildAdmissionValidation.Present(new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed,KernelDiagnosticSeverity.Error,
@@ -2726,6 +2728,8 @@ Model CanonicalPanel {
         if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, validationSource, sourcePath, "validate", json, stdout, stderr);
         validationSource = frontend.Source;
         var domain = FirmamentCommandRouting.Select(validationSource, sourcePath, frontend.Schema);
+        if (domain == FirmamentCommandDomain.CNC)
+            return parseOnly ? RejectParseOnly("CNC") : CncCommand.Run(sourcePath, false, null, json, stdout, stderr);
         if(domain == FirmamentCommandDomain.Drawing)
         {
             if (parseOnly) return RejectParseOnly("Drawing");
@@ -5709,6 +5713,7 @@ Model CanonicalPanel {
     private static void WriteBuildHelp(TextWriter stdout)
     {
         stdout.WriteLine("Build a Firmament product. Exact geometry exports as STEP, and a sculpting mesh state exports as GLB or STL.");
+        stdout.WriteLine("CNC jobs write job.json and review.html to an output directory. They do not produce machine code.");
         stdout.WriteLine("V1 add, subtract and intersect are retired. Use 'aetheris migrate' for compatible box and cylinder operations.");
         stdout.WriteLine("Legacy JSON .firmasm is a separate assembly compatibility format; inspect or export it with 'aetheris asm'.");
         stdout.WriteLine();

@@ -14,7 +14,7 @@ namespace Aetheris.CLI;
 internal enum FirmamentCommandDomain
 {
     Mechanical, Drawing, Analysis, Garment, Assembly, Scene, Mold,
-    Sculpting, Plateau, Piping, Structural, SectionChain, WireForm, Sweep, SheetMetal
+    Sculpting, Plateau, Piping, Structural, SectionChain, WireForm, Sweep, SheetMetal, CNC
 }
 
 /// <summary>One command-level selection order. Parsing and capability admission
@@ -23,6 +23,7 @@ internal static class FirmamentCommandRouting
 {
     public static FirmamentCommandDomain Select(string source, string path, FirmamentFrontendSchema? schema)
     {
+        if (schema == FirmamentFrontendSchema.CNC) return FirmamentCommandDomain.CNC;
         if (FirmamentDrawingCompiler.IsDrawingSource(source)) return FirmamentCommandDomain.Drawing;
         if (FirmamentAnalysisCompiler.IsAnalysisSource(source)) return FirmamentCommandDomain.Analysis;
         if (Aetheris.Kernel.Firmament.Garment.GarmentAuthoring.HasRoot(source)) return FirmamentCommandDomain.Garment;

@@ -13,6 +13,7 @@
     <Compile Include="CIRLab/ProfileStackExtrudeLabTests.cs" />
     <Compile Include="CIRLab/AirProfileStackIntervalLabTests.cs" />
     <Compile Include="CIRLab/AirProfileStackExtrudeLabTests.cs" />
+    <Compile Include="CamLab/RemovalLabTests.cs" />
   </ItemGroup>
 
   <ItemGroup>

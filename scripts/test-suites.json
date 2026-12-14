@@ -3,6 +3,7 @@
   "firmamentTestProject": "Aetheris.Kernel.Firmament.Tests",
   "firmamentSuites": ["Language", "Profile", "Holes", "EdgeFinish", "Surfacing", "Import", "Pmi", "Drawing", "Assembly", "Experimental"],
   "firmamentSourceSuites": {
+    "Aetheris.Kernel.Firmament/Cnc/": ["Language", "Profile"],
     "Aetheris.Kernel.Firmament/Drawing/": ["Drawing"],
     "Aetheris.Kernel.Firmament/Assembly/": ["Assembly"],
     "Aetheris.Kernel.Firmament/Scene/": ["Assembly"],

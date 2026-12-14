@@ -1,0 +1,61 @@
+// Illustrative inventory. Slot and projection belong to the mounted assembly.
+Concept Struct EM6: FlatEndMill {
+    diameter: 6mm
+    fluteLength: 18mm
+    length: 55mm
+    flutes: 3
+}
+Concept Struct EM4: FlatEndMill {
+    diameter: 4mm
+    fluteLength: 12mm
+    length: 50mm
+    flutes: 3
+}
+Concept Struct ClearanceDrill: Drill {
+    diameter: 6.6mm
+    fluteLength: 32mm
+    length: 72mm
+    pointAngle: 118deg
+}
+
+Concept Struct Rougher: ToolAssembly {
+    cutter: EM6
+    slot: 1
+    stickout: 26mm
+    holderDiameter: 32mm
+}
+Concept Struct Finisher: ToolAssembly {
+    cutter: EM4
+    slot: 2
+    stickout: 22mm
+    holderDiameter: 24mm
+}
+Concept Struct MountDrill: ToolAssembly {
+    cutter: ClearanceDrill
+    slot: 3
+    stickout: 40mm
+    holderDiameter: 24mm
+}
+
+Concept MillPass {
+    tool: ToolAssembly
+    maxStepDown: Length
+    maxStepOver: Length
+    wallAllowance: Length
+    floorAllowance: Length
+}
+
+Concept Struct Bulk: MillPass {
+    tool: Rougher
+    maxStepDown: tool.cutter.diameter * 0.5
+    maxStepOver: tool.cutter.diameter * 0.3
+    wallAllowance: 0.2mm
+    floorAllowance: 0.1mm
+}
+Concept Struct Finish: MillPass {
+    tool: Finisher
+    maxStepDown: tool.cutter.diameter * 0.5
+    maxStepOver: tool.cutter.diameter * 0.1
+    wallAllowance: 0mm
+    floorAllowance: 0mm
+}

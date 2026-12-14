@@ -52,6 +52,8 @@ cannot honour.
 
 ### Manufacturing domains
 
+- [CNC setup and stock removal review](firmament/cnc.md)
+
 - [Sheet metal](firmament/sheet-metal.md)
 - [Mold tooling review](firmament/mold.md)
 - [Formed wire](firmament/wire-form.md), [point wire routes](firmament/wire-point-routes.md),

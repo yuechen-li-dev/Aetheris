@@ -90,7 +90,7 @@ public sealed record ProcessPlan(string Setup, ProcessPass[] Passes, ProcessFind
         {
             void Reject(string code,string reason) => findings.Add(new(code,$"{tool.Name} · {reason}",tool.Name));
             if (machine != null && tool.Slot > machine.MaxSlot)
-                Reject("cnc-slot",$"Select a slot from 1 to {machine.MaxSlot} on {machine.Name}.");
+                Reject("cnc-slot",$"Assigned to T{tool.Slot}. {machine.Name} has {machine.MaxSlot} slots. Choose a compatible machine or revise the tool assignments.");
             if (tool.CuttingData is not { } data)
             {
                 Reject("cnc-cutting-data",$"Set cuttingData to a CuttingData record for {tool.Cutter.Name} in {material}.");

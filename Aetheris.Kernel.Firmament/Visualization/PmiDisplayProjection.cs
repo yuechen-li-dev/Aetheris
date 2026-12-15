@@ -398,11 +398,12 @@ public static class PmiDisplayProjection
             { TextFill = Fill3D(canvas.Fill, canvas.FillIndices, plane, layout.Lift * 2), Panel = Fill3D(canvas.Panel, canvas.PanelIndices, plane, -layout.Lift),
               DraftingLines = Draft3D(canvas, plane) };
         }
-        // Records drawn on another record's line keep their own entry, pointing at the same place.
+        // Share the drawing location, never the host's measurement text. A counterbore
+        // depth and its diameter occupy one row but are separate inspection records.
         foreach (var (attached, owner) in attachedTo)
         {
             var host = output[owner]; var item = inspection.Items.Single(i => i.EntityId == attached);
-            output[attached] = host with { Id = "pmi:" + attached, Kind = "Dimension", Name = item.Name, Value = item.Value, TolerancePlus = item.TolerancePlus,
+            output[attached] = host with { Id = "pmi:" + attached, Kind = "Dimension", Name = item.Name, Text = CalloutText(item), Value = item.Value, TolerancePlus = item.TolerancePlus,
                 ToleranceMinus = item.ToleranceMinus, StepFaceEntities = item.GeometricFaceEntityIds, Lines = [[host.Anchor, host.LabelPosition]], DraftingLines = [], TextFill = null, Panel = null, Target = null,
                 Placement = host.Placement?.AsAlias() };
         }

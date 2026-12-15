@@ -55,6 +55,7 @@ th{color:#55727b;font-weight:500}td:first-child,th:first-child{text-align:left}
 <section id="motion" hidden>
 <div class="row"><h2>Compensated toolpaths</h2><div id="stages"></div><button id="zoom" aria-pressed="false">Inspect contact</button>
 <div id="scrub"><button id="play">Play</button><input id="progress" aria-label="Cut progress" type="range" min="0" max="1000" value="1000"><output id="percent"></output></div></div>
+<p>Pockets and hub only. See Setup replay for all passes, including drilling and the bore.</p>
 <div id="charts"></div>
 <div class="legend" id="key"></div><p id="pathNote"></p>
 </section>

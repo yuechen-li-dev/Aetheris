@@ -65,6 +65,7 @@ function showProgram(s){
   const settings=add(root,'p');settings.id='passSettings';
   const views=add(root,'div');views.className='views';
   const controls=add(root,'div');controls.className='row';
+  const single=add(controls,'button','Play pass'),result=add(controls,'button','Show result');
   const play=add(controls,'button','Play'),slider=add(controls,'input'),read=add(controls,'output');
   slider.type='range';slider.min=0;slider.max=10000;slider.setAttribute('aria-label','Setup progress');
   const tools=new Map(s.tools.map(t=>[t.name,t]));
@@ -105,15 +106,35 @@ function showProgram(s){
   }
   if(!spans.length)return;
   // Give each pass equal scrub width so an axial cut stays visible next to long rasters.
+  let selected=0;
   for(const [k,a] of spans.entries())a.button.onclick=()=>{
+    pause();
+    slider.value=Math.round(10000*k/spans.length);
+    draw(k,undefined,k);
+  };
+  result.onclick=()=>{
+    const k=selected,a=spans[k];
     pause();
     const end=a.end-(events[a.end-2].kind==='Lead'?3:2);
     const at=a.length-events.slice(end+1,a.end).reduce((sum,m)=>sum+m.length,0);
     slider.value=Math.round(10000*(k+at/a.length)/spans.length);draw(k,end);
   };
-  function draw(passIndex,stopAt){
-    const progress=Number(slider.value)/10000*spans.length;
+  single.onclick=()=>{
+    pause();
+    play.textContent='Pause';
+    const k=selected,start=performance.now();
+    function tick(now){
+      // Hold the selected pass even at its exact end, independent of slider rounding.
+      const t=Math.max(0,Math.min(1,(now-start)/3400));
+      slider.value=10000*(k+t)/spans.length;
+      draw(k,undefined,k+t);
+      if(t===1)pause();else replayFrame=requestAnimationFrame(tick);
+    }
+    tick(start);
+  };
+  function draw(passIndex,stopAt,progress=Number(slider.value)/10000*spans.length){
     const k=passIndex??Math.min(spans.length-1,Math.floor(progress)), span=spans[k];
+    selected=k;
     spans.forEach((a,j)=>a.button.setAttribute('aria-pressed',k===j));
     const pass=v?.passes[k];
     passInfo.textContent=pass?'Pass '+(k+1)+' · '+pass.operation+' · '+pass.stage+' · Estimated removal over this pass '+fmt(pass.removed)+' mm³':'';

@@ -220,6 +220,33 @@ public sealed class PmiShowcaseTests
         Assert.Single(dims, i => i.Value == 8 && i.DimensionKind == "linear distance");
     }
 
+    [Theory]
+    [InlineData("11", "6.5")]
+    [InlineData("11", "7")]
+    [InlineData("12", "6.5")]
+    public void SharedCounterboreRow_PreservesIndependentMeasurements(string diameter, string depth)
+    {
+        var source = Showcase().Replace("headSeatDiameter: Length = 11mm", $"headSeatDiameter: Length = {diameter}mm")
+            .Replace("headSeatDepth: Length = 6.5mm", $"headSeatDepth: Length = {depth}mm");
+        var build = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(build.IsSuccess, string.Join("\n", build.Diagnostics.Select(d => d.Message)));
+        var step = build.Value.StepText;
+        var items = Step242SemanticPmiInspector.Inspect(step).Items;
+        var bundles = Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(build.Value);
+        foreach (var bundleMap in new[] { bundles, null })
+        {
+            var display = PmiDisplayProjection.FromStep(step, bundles: bundleMap);
+            var seat = Assert.Single(display, a => a.Name == "MountSize.CounterboreDiameter");
+            var floor = Assert.Single(display, a => a.Name == "MountSize.CounterboreDepth");
+            Assert.Equal($"4X Ø{diameter}", seat.Text);
+            Assert.Equal($"4X ↧{depth}", floor.Text);
+            Assert.Equal(Assert.Single(items, i => i.Name == floor.Name).Value, floor.Value);
+            Assert.Equal(seat.Placement!.Key, floor.Placement!.Key);
+            Assert.Equal(bundleMap is null ? null : "Mounting", floor.Bundle);
+            Assert.Empty(floor.DraftingLines!);
+        }
+    }
+
     [Fact]
     public void HoleCallout_ProjectsItsCounterbore()
     {

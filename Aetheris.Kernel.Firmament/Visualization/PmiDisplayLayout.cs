@@ -141,7 +141,7 @@ internal static class PmiDrafting
     public static string SizePrefix(Aetheris.Kernel.Core.Step242.Step242SemanticPmiInspectionItem item) =>
         item.Kind == "Diameter" ? "Ø" : item.DimensionKind?.ToLowerInvariant() switch
         {
-            "diameter" or "holediameter" => "Ø", "radius" => "R", "spherical diameter" => "SØ", "spherical radius" => "SR",
+            "diameter" or "holediameter" or "counterbore diameter" => "Ø", "counterbore depth" => "↧", "radius" => "R", "spherical diameter" => "SØ", "spherical radius" => "SR",
             "toroidal minor diameter" or "toroidal major diameter" => "Ø", "toroidal minor radius" or "toroidal major radius" => "R", _ => ""
         };
 

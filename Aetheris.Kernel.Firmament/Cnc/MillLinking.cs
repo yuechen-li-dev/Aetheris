@@ -29,10 +29,11 @@ internal static class MillLinking
                     Add("StayDown", start, z);
                 else if (area.Island)
                 {
-                    // The four strips start on the outer side. The contour starts at
-                    // +X. Enter radially from free space, never across the boss.
+                    // A spiral can already start clear of the blank in Y.
+                    // Otherwise enter from the nearer open X side of the boss.
                     var side = start.X < area.Center.X ? -1 : 1;
-                    var outside = new MillPoint(area.StockCenter.X + side * (area.HalfX + radius + 1), start.Y);
+                    var outside = Math.Abs(start.Y-area.StockCenter.Y) >= area.HalfY+radius+1 ? start :
+                        new MillPoint(area.StockCenter.X + side * (area.HalfX + radius + 1), start.Y);
                     Approach(outside, z, "Outside");
                     Add("SideFeed", start, z);
                 }
@@ -106,11 +107,17 @@ internal static class MillLinking
         for (int i = 0; i < path.Stages.Length; i++)
         {
             var stage = path.Stages[i];
-            var start = stage.Links[0].Start;
-            if (end is { } previous && previous != start)
-                path.Stages[i] = stage with { Links = [new(0, 0, "Traverse", previous, clearance, start, clearance), .. stage.Links] };
+            path.Stages[i] = ConnectStage(stage,end,clearance);
             end = stage.Links[^1].End;
         }
         return paths;
+    }
+
+    internal static MillStage ConnectStage(MillStage stage, MillPoint? previous, double clearance)
+    {
+        var start = stage.Links[0].Start;
+        return previous is { } end && end != start
+            ? stage with { Links = [new(0, 0, "Traverse", end, clearance, start, clearance), .. stage.Links] }
+            : stage;
     }
 }

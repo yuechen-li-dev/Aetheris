@@ -182,7 +182,9 @@ export interface AetherisOptions {
 export class AetherisError extends Error { readonly code: string; readonly details?: string }
 export interface StepAssemblyWorkspace { readonly root: string; readonly documents: Record<string, string>; readonly solidCount: number; readonly warnings: readonly string[] }
 export class Aetheris {
-  buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc' }): Promise<{
+  buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc'; stockPreview?: boolean }): Promise<{
+    /** Optional display data. Base64 little-endian runs of u32 count, f32 STEP height and f32 decoded stock height. */
+    surface?: { width: number; height: number; runs: string } | null;
     jobJson: string; reviewHtml: string; program: string | null; receipt: string | null;
     inputs: Record<string,string>; issues: string[];
   }>;

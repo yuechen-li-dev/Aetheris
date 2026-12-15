@@ -16,7 +16,7 @@ internal static class CncCommand
         var result = FirmamentCncCompiler.Compile(source);
         var job = result.Job;
         if (job != null && (verifyStock || build && job.Complete && job.Setups.Any(s => s.Travel != null)))
-            job = job with { Verification = StockVerification.Verify(job) };
+            job = ToolPlanning.VerifyAndSelect(job);
         var verification = job?.Verification;
         string? directory = null;
         if (build && job != null)
@@ -75,10 +75,10 @@ internal static class CncCommand
         {
             var validation = new { source, status = success ? "valid" : incomplete ? "incomplete" : "invalid", domain = "CNC",
                 validationLevel = result.IsSuccess ? "Built" : "BuildRejected", parserRoute = "UnifiedCNC", diagnostics,
-                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, planReady, controller };
+                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller };
             object response = build
                 ? new { command = "build", domain = "CNC", success, job = job?.Name,
-                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, planReady, controller, diagnostics }
+                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, diagnostics }
                 : new { firmamentV2Validation = validation };
             stdout.WriteLine(JsonSerializer.Serialize(response, CliRunner.JsonOptions));
         }
@@ -97,8 +97,14 @@ internal static class CncCommand
             foreach (var run in replay) stdout.WriteLine($"{run.setup} · {run.events} events · {(run.ready ? "replay checked" : "partial or refused replay")}");
             if (verification != null)
                 stdout.WriteLine($"Stock · {verification.Status} · {verification.Columns} columns · XY bound {verification.HorizontalBound:0.######} mm");
+            if (job?.Comparison is { } comparison)
+                stdout.WriteLine($"Island passes · {comparison.Selected} · original feed {comparison.Baseline.FeedMinutes:0.00} min");
+            if (job?.Schedule is { } schedule)
+                stdout.WriteLine($"Pass order · {schedule.OriginalSelections} → {job.Setups[0].Process!.ToolChanges} tool selections · {schedule.OriginalRapidMm:0.0} mm rapid before scheduling · {schedule.Reason ?? "Reordered"}");
             foreach (var p in process)
             {
+                if (p.Timing is { } time)
+                    stdout.WriteLine($"{p.Setup} · Programmed feed {time.FeedMinutes:0.00} min · rapid travel {time.RapidMm:0.0} mm · excludes machine overhead");
                 stdout.WriteLine($"{p.Setup} · Process {(p.Ready ? "checked" : "blocked")} · {p.Passes.Length} passes · {p.ToolChanges} tool selections");
                 if (!requirePlan) foreach (var issue in p.Findings) stdout.WriteLine($"  {issue.Code} · {issue.Message}");
             }

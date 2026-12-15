@@ -46,7 +46,50 @@ Use `--require-planned` with `validate` or `build` to check a plan before postin
 | `--require-verified` | Also check stock, fixture clearance and tool-tip travel against the final STEP and setup. |
 | `--require-planned` | Also check the mounted tools, process settings and machine limits for the ordered passes. |
 
-Select a pass in **Setup replay** to see its dependency group, slot, strategy, cutting data, spindle speed, working feed, entry feed and coolant. The first tool selection counts toward the total. The compiler schedules prerequisites first and orders operations in the same group by ordinal ID. The setup's magazine list does not control cutting order. The planner retains the tool you chose. The roughing planner can compare path variants for that tool.
+Select a pass in **Setup replay** to see its dependency group, slot, strategy, cutting data, spindle speed, working feed, entry feed and coolant. The first tool selection counts toward the total. The default order follows dependency groups and sorts operations in each group by ordinal ID. The setup's magazine list does not control cutting order. By default the planner keeps your tools and can compare roughing paths for the assigned cutter.
+
+### Reduce tool changes
+
+Add `passOrder: "MinimizeToolChanges"` to the `MillingSetup` or uncomment that line in the production bearing mount. Refresh the lock and build the verified job. Omit the field or choose `"Original"` to keep the default order.
+
+The planner keeps the first pass and each feature's internal stage order. A dependent operation waits for all passes of its prerequisites. Independent passes can interleave. On the bearing mount the same rougher visits both pockets before the finisher cuts either pocket. Clearance transfers are rebuilt between passes.
+
+The search minimizes tool selections first, then rapid distance. It runs after any island tool comparison. The selected order must pass motion, process and stock checks with unchanged programmed feed time. A complete search is limited to 64 passes and 100,000 states. If the search exceeds either limit or verification fails, the original verified order stays in place. Look under **Pass order** in the review for the result and any fallback reason.
+
+In `job.json`, `schedule` records the before counts and search result. The setup's `scheduledPasses`, when present, indexes the stages flattened in coverage operation order, starting at zero. Dependency groups describe when work can begin. Use `process.passes` and `program.events` for actual execution order.
+
+### Compare island tools
+
+Start with `fixtures/Canonical/CNC/bearing-mount-production.firmament`. Uncomment these two members of its `MillingSetup`, refresh the lock and build with `--post linuxcnc` as below.
+
+```firmament
+islandRoughingOptions: [WideRough]
+islandFloorOptions: [WideFloor]
+```
+
+Each list names ordinary milling passes with mounted cutters and explicit cutting data. Either list can be omitted. Include the original choice on each axis when counting combinations. The limit is six plans per setup. Here the original and three alternatives reuse the same eight tools.
+
+Comparison starts only after the original single-setup job passes planning and stock verification. A roughing alternative must preserve both allowances. The optional floor pass clears the skin around the circular island while leaving the wall allowance. The original finisher cuts the wall and clears the remaining strip. The planner checks the remaining stock before accepting the shorter contour. Pocket tools stay unchanged.
+
+Open **Programmed feed time** in the review to compare candidates and see why a pass was refused. The fastest verified improvement wins. An unchanged or slower plan keeps the original. The JSON fields are `comparison` and `setups[0].process.timing`. Programmed minutes sum feed distances divided by commanded rates, including entries and arcs. Rapid distance and tool selections appear separately. Acceleration, rapid time, tool changes and spindle transitions are outside this estimate.
+
+### Experiment with island clearing
+
+For a setup with one open circular island, add this member to `MillingSetup`, refresh the lock and rebuild.
+
+```firmament
+islandClearing: "Adaptive"
+```
+
+Choose `"Contour"` to keep the side advance fixed or `"Raster"` to replay the original raster. Omit the field to let the standard planner minimize air feed and travel. The study requires a step-over at most equal to the tool radius and more than one tool diameter of space around the protected island. It changes only island roughing.
+
+Adaptive clearing reduces the side advance where the cutter would encounter more stock as it turns. It also tries entering on the side farthest from the hub and leaving a shrinking band of material around the rim. This gives later laps material to remove on arcs that would otherwise run through air. If that costs too much travel the planner tries half the band width.
+
+Open **Programmed feed time** in the review or inspect `engagement.clearingTrials` on the rough stage. **Adaptive** shows the winning adaptive path. When **Direct** appears, it shows the original adaptive path for comparison. **Tapered** and **HalfTaper** show unsuccessful alternatives. A band must reduce air feed, feed length and local travel, preserve sampled residual stock and hold or reduce sampled peak contact. The selected path still has to pass the stock checks.
+
+Peak and 95th percentile contact measure the occupied angle on the advancing half of the cutter at the first depth. The percentile is weighted by feed distance. Air feed counts intervals with no sampled material removal across all roughing depths. A drop in air feed can mean that the tool cuts for more of the same distance. Check total travel and programmed feed time separately. Sampled contact gives no guarantee of constant load.
+
+### Machine and cutting data
 
 The setup names a `MachineLimits` instance through `machine`. Each used `ToolAssembly` selects a `CuttingData` instance through `cuttingData`. For example, the plate's `TopSide` uses `ReviewMill`, and `MountDrill` uses `DrillData`. Use ordinary `Static` and `with` declarations to maintain these selections in a versioned shop library.
 
@@ -191,7 +234,7 @@ In `job.json`, the rough stage's `engagement` gives the baseline and selected to
 
 Try setting `Bulk.floorAllowance` to `0mm` in a copy of the shop library. That asks the rougher to produce the final floor surface. When the floor is already open and the wall strip fits the finishing cutter, **Finish floor** uses a rest contour. The planner checks the CIR core and replays the earlier swept disks on the finishing grid. A point credited to a prior cut must pass both checks. Any positive floor allowance requires a floor raster. Keep the original allowance if the floor needs a separate finishing cut.
 
-For an ordered replay, visit paths, stages and depth levels in array order. At a given zero-based `level`, play the `links` with `beforeChain` equal to the next chain index in order, then the chain at constant Z. Index `chains.length` is the final retract. `travelLength` adds the three-dimensional lengths of these links to the XY cutting length. Distance does not predict cycle time.
+For ordered replay use `program.events`. To inspect an individual stage, visit depth levels in array order. At a given zero-based `level`, play the `links` with `beforeChain` equal to the next chain index in order, then the chain at constant Z. Index `chains.length` is the final retract. `travelLength` adds the three-dimensional lengths of these links to the XY cutting length. Distance does not predict cycle time.
 
 - **Pocket** uses a reversing ramp along its long axis, limited to 3° in this review. A finish pass can descend through the open core. A straight feed joins the raster to the wall inside the convex inset.
 - **Island** descends outside the blank, leaving 1 mm beyond the cutter radius, then feeds in from the side. Raster endpoints account for disk coverage at the stock edges and corners.

@@ -21,7 +21,7 @@ internal sealed class MillStock
     }
 
     internal SweptStock Initial(double pitch) => new(new SdfContinuumRegion(new("milling.target"),target), pitch);
-    internal IContinuumRegion? RoughStock { get; set; }
+    internal SweptStock? RoughStock { get; set; }
 
     // For these constant sections the core floor layer is either present everywhere
     // or absent everywhere. Never infer that from a few empty samples alone.
@@ -44,7 +44,7 @@ internal sealed class MillStock
         var levels = new List<StockLevel>();
         foreach (var z in depths)
         {
-            if (kind == "Rough") (roughZ, roughWall) = (z, allowance);
+            if (kind is "Rough" or "BulkFloor") (roughZ, roughWall) = (z, allowance);
             else wallZ = z;
             double skin = area.ClearedArea(0) - area.ClearedArea(roughWall);
             var floorVolume = area.ClearedArea(0) * (Math.Min(roughZ, wallZ) - floor);

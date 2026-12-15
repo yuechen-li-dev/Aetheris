@@ -24,56 +24,52 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
         var tools = setup.Tools.ToDictionary(t => t.Name,StringComparer.Ordinal);
         WorkPose cursor = default;
         string? active = null;
-        foreach (var op in coverage.Operations.Where(o => o.PathIndex.HasValue))
+        foreach (var (op,stage) in PassScheduling.Sequence(setup,coverage))
         {
-            var path = setup.Paths[op.PathIndex!.Value];
-            foreach (var stage in path.Stages)
+            if (!tools.TryGetValue(stage.Tool,out var tool))
+                return new(setup.Name, [], false, [$"{op.Id} · mount {stage.Tool} in {setup.Name}."]);
+            long count = stage.Links.Length + (long)stage.Depths.Length * stage.Chains.Sum(c => c.Length);
+            if (count + moves.Count + 4 > 250_000)
+                return new(setup.Name, [], coverage.Complete, ["Replay exceeds 250,000 events. Increase the milling increments."]);
+            if (moves.Count == 0)
             {
-                if (!tools.TryGetValue(stage.Tool,out var tool))
-                    return new(setup.Name, [], false, [$"{op.Id} · mount {stage.Tool} in {setup.Name}."]);
-                long count = stage.Links.Length + (long)stage.Depths.Length * stage.Chains.Sum(c => c.Length);
-                if (count + moves.Count + 4 > 250_000)
-                    return new(setup.Name, [], coverage.Complete, ["Replay exceeds 250,000 events. Increase the milling increments."]);
-                if (moves.Count == 0)
+                cursor = new(stage.Links[0].Start, setup.ClearanceZ);
+                moves.Add(new("Setup","State",null,null,null,null,cursor,cursor));
+            }
+            if (active != stage.Tool)
+            {
+                active = stage.Tool;
+                State("ToolChange");
+            }
+            State("Begin");
+            int link = 0;
+            for (int level = 0; level < stage.Depths.Length; level++)
+            for (int chain = 0; chain <= stage.Chains.Length; chain++)
+            {
+                while (link < stage.Links.Length && stage.Links[link].Level == level && stage.Links[link].BeforeChain == chain)
                 {
-                    cursor = new(stage.Links[0].Start, setup.ClearanceZ);
-                    moves.Add(new("Setup","State",null,null,null,null,cursor,cursor));
+                    var m = stage.Links[link++];
+                    Move(m.Kind, m.Kind is "Traverse" or "Retract" ? "Rapid" : "Feed",
+                        new(m.Start,m.StartZ), new(m.End,m.EndZ));
                 }
-                if (active != stage.Tool)
-                {
-                    active = stage.Tool;
-                    State("ToolChange");
-                }
-                State("Begin");
-                int link = 0;
-                for (int level = 0; level < stage.Depths.Length; level++)
-                for (int chain = 0; chain <= stage.Chains.Length; chain++)
-                {
-                    while (link < stage.Links.Length && stage.Links[link].Level == level && stage.Links[link].BeforeChain == chain)
-                    {
-                        var m = stage.Links[link++];
-                        Move(m.Kind, m.Kind is "Traverse" or "Retract" ? "Rapid" : "Feed",
-                            new(m.Start,m.StartZ), new(m.End,m.EndZ));
-                    }
-                    if (chain == stage.Chains.Length) continue;
-                    double z = stage.Depths[level];
-                    foreach (var m in stage.Chains[chain])
-                        Move(m.Center == null ? "Line" : "Arc","Feed",new(m.Start,z),new(m.End,z),m.Center,m.Sweep);
-                }
-                if (link != stage.Links.Length) return new(setup.Name, [], false, [$"{op.Id} has unordered links."]);
-                State("End");
+                if (chain == stage.Chains.Length) continue;
+                double z = stage.Depths[level];
+                foreach (var m in stage.Chains[chain])
+                    Move(m.Center == null ? "Line" : "Arc","Feed",new(m.Start,z),new(m.End,z),m.Center,m.Sweep);
+            }
+            if (link != stage.Links.Length) return new(setup.Name, [], false, [$"{op.Id} has unordered links."]);
+            State("End");
 
-                void State(string kind) => Move(kind,"State",cursor,cursor);
-                void Move(string kind, string mode, WorkPose from, WorkPose to, MillPoint? center = null, double sweep = 0)
+            void State(string kind) => Move(kind,"State",cursor,cursor);
+            void Move(string kind, string mode, WorkPose from, WorkPose to, MillPoint? center = null, double sweep = 0)
+            {
+                moves.Add(new(kind,mode,op.Id,op.Feature,stage.Tool,stage.Kind,from,to,center,sweep)
                 {
-                    moves.Add(new(kind,mode,op.Id,op.Feature,stage.Tool,stage.Kind,from,to,center,sweep)
-                    {
-                        Slot = kind == "ToolChange" ? tool.Slot : null,
-                        Cutting = kind == "Begin" ? tool.CuttingData : null,
-                        FeedMmPerMin = tool.CuttingData?.FeedFor(mode,kind)
-                    });
-                    cursor = to;
-                }
+                    Slot = kind == "ToolChange" ? tool.Slot : null,
+                    Cutting = kind == "Begin" ? tool.CuttingData : null,
+                    FeedMmPerMin = tool.CuttingData?.FeedFor(mode,kind)
+                });
+                cursor = to;
             }
         }
         var events = moves.ToArray();
@@ -90,8 +86,8 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
         if (coverage.Complete && ProcessPlan.CheckOrder(setup,coverage) is { } errorMessage)
             return [errorMessage];
         var tools = setup.Tools.ToDictionary(t => t.Name);
-        var expected = coverage.Operations.Where(o => o.PathIndex.HasValue)
-            .SelectMany(o => setup.Paths[o.PathIndex!.Value].Stages.Select(stage => (op:o,stage))).ToArray();
+        if (PassScheduling.Check(setup,coverage) is { } scheduleError) return [scheduleError];
+        var expected = PassScheduling.Sequence(setup,coverage);
         if (events.Count == 0) return expected.Length == 0 ? [] : ["Missing setup and cutting events."];
         var cursor = events[0].From;
         if (events[0].Kind != "Setup" || events[0].Mode != "State" || !Same(cursor,events[0].To) ||
@@ -103,7 +99,7 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
         {
             string error = $"{op.Id} / {stage.Kind}";
             if (!tools.TryGetValue(stage.Tool,out var tool)) return [$"{error} · tool is absent."];
-            if (ProcessPlan.CheckTool(setup,stage,tool) is { } issue) return [$"{error} · {issue}"];
+            if (ProcessPlan.CheckTool(setup,op.Kind,stage,tool) is { } issue) return [$"{error} · {issue}"];
             if (active != stage.Tool)
             {
                 if (!State("ToolChange")) return [$"{error} · select {stage.Tool} at clearance."];

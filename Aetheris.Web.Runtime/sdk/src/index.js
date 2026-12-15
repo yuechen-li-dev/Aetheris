@@ -114,7 +114,7 @@ export class Aetheris {
   }
   async capabilities() { return (await this.info()).capabilities; }
   buildCnc(projectRoot, projectDocuments, options = {}) {
-    return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post });
+    return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post, stockPreview: options.stockPreview });
   }
   async prepareStepAssembly(source, sourceName) {
     if (typeof source !== 'string' && this.transport instanceof WorkerTransport)

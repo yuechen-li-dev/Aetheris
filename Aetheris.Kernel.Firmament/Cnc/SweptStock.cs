@@ -133,6 +133,12 @@ internal sealed partial class SweptStock : IContinuumRegion
     }
 
     internal SweptStock Fork() => new(this);
+    // For sampled engagement only. Clearance and stock verification use their own checks.
+    internal bool MaterialAt(double x, double y, double z)
+    {
+        int i = (int)Math.Floor((x-x0)/Pitch), j = (int)Math.Floor((y-y0)/Pitch);
+        return (uint)i < nx && (uint)j < ny && heights[j*nx+i] > z+1e-8;
+    }
     internal bool Matches(SweptStock other)
     {
         if (Pitch != other.Pitch || initial != other.initial) return false;

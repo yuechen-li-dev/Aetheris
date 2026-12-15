@@ -43,6 +43,12 @@ public sealed class CncProcessTests
         Assert.All(process.Passes,p => Assert.True(p.Eligible));
         var stream = setup.Program!.Events;
         Assert.Equal(2235,stream.Length);
+        var timing = Assert.IsType<FeedEstimate>(process.Timing);
+        Assert.Equal(141.49793,timing.FeedMinutes,5);
+        Assert.Equal(3714.321,timing.RapidMm,3);
+        Assert.Equal(62.31,timing.Passes.Single(p => p is { Operation:"Island/hub",Stage:"Floor" }).FeedMinutes,2);
+        Assert.Equal(process.Passes.Select(p => (p.Operation,p.Stage,p.Tool)),
+            timing.Passes.Select(p => (p.Operation,p.Stage,p.Tool)));
         Assert.Equal(process.Passes.Select(p => p.Recipe),stream.Where(m => m.Kind=="Begin").Select(m => m.Cutting?.Name));
         Assert.All(stream.Where(m => m.Kind=="ToolChange"),m => Assert.Equal(setup.Tools.Single(t=>t.Name==m.Tool).Slot,m.Slot));
         Assert.All(stream.Where(m => m.Mode!="Feed"),m => Assert.Null(m.FeedMmPerMin));
@@ -127,12 +133,83 @@ public sealed class CncProcessTests
     {
         var job = FirmamentCncCompiler.Compile(Plate("cuttingData: DrillData","")).Job!;
         var process = job.Setups.Single().Process!;
+        Assert.Null(process.Timing);
         Assert.False(process.Ready);
         Assert.True(process.Passes[0].Ready);
         Assert.False(process.Passes[1].Eligible);
         Assert.True(process.Passes[2].Eligible);
         Assert.False(process.Passes[2].Ready);
         Assert.Equal("Shaft/fixing",Assert.Single(process.Passes[2].BlockedBy));
+    }
+
+    [Fact]
+    public void IslandStudyRequiresAnIslandAndAKnownStrategy()
+    {
+        foreach (var mode in new[]{"Adaptive","Unknown"})
+        {
+            var file = Plate("axis: +Z","axis: +Z\n    islandClearing: \""+mode+"\"");
+            var result = FirmamentCncCompiler.Compile(file);
+            Assert.False(result.IsSuccess);
+            Assert.Contains(result.Diagnostics,d => d.Message.Contains(mode=="Adaptive" ? "one circular island" : "Raster"));
+        }
+    }
+
+    [Fact]
+    public void SchedulingKeepsAnOptimalPlateAndRejectsUnknownPolicies()
+    {
+        var input = Plate("axis: +Z","axis: +Z\n    passOrder: \"MinimizeToolChanges\"");
+        var job = FirmamentCncCompiler.Compile(input).Job!;
+        var result = ToolPlanning.VerifyAndSelect(job);
+        Assert.True(result.PlanReady);
+        Assert.Contains("already optimal",result.Schedule!.Reason);
+        Assert.Same(job.Setups[0].Program,result.Setups[0].Program);
+        Assert.Null(result.Setups[0].ScheduledPasses);
+        var invalid = FirmamentCncCompiler.Compile(Plate("axis: +Z","axis: +Z\n    passOrder: \"Reverse\""));
+        Assert.False(invalid.IsSuccess);
+        Assert.Contains(invalid.Diagnostics,d => d.Message.Contains("MinimizeToolChanges"));
+    }
+
+    [Fact, Trait("Category","Slow")]
+    public void GroupingReordersOnlyWholePassesAndRechecksDependencies()
+    {
+        var source = FirmamentCncCompiler.Compile(Source("bearing-mount-production")).Job!;
+        var before = source.Setups.Single() with { MinimizeToolChanges = true };
+        var job = ToolPlanning.VerifyAndSelect(source with { Setups = [before] });
+        var setup = job.Setups.Single();
+        Assert.True(job.PlanReady);
+        Assert.Null(job.Comparison);
+        Assert.Null(job.Schedule!.Reason);
+        Assert.Equal(13,job.Schedule.OriginalSelections);
+        Assert.Equal(11,setup.Process!.ToolChanges);
+        Assert.Equal(before.Process!.Timing!.FeedMinutes,setup.Process.Timing!.FeedMinutes,8);
+        Assert.True(setup.Process.Timing.RapidMm < before.Process.Timing.RapidMm);
+        var order = Assert.IsType<int[]>(setup.ScheduledPasses);
+        var events = setup.Program!.Events;
+        Assert.Equal(order.Select(i => before.Process.Passes[i]),setup.Process.Passes);
+        Assert.Equal(setup.Process.Passes.Select(p => (p.Operation,p.Stage,p.Tool)),
+            events.Where(e => e.Kind=="Begin").Select(e => (e.Operation!,e.Stage!,e.Tool!)));
+        foreach (var pass in setup.Process.Passes)
+        {
+            bool Match(MotionEvent m) => m.Operation == pass.Operation && m.Stage == pass.Stage && m.Mode == "Feed";
+            Assert.Equal(before.Program!.Events.Where(Match),events.Where(Match));
+        }
+        var coverage = source.Coverage.Single();
+        Assert.Empty(MotionProgram.Replay(before,coverage,source.Removal.Blank,before.Program!.Events));
+        string Reject(int[] edited) => Assert.Single(MotionProgram.Replay(setup with { ScheduledPasses = edited },
+            coverage,job.Removal.Blank,events));
+        int Position(string id,string kind) => Array.FindIndex(setup.Process.Passes,p => p.Operation==id && p.Stage==kind);
+        int[] Swap(int a,int b)
+        {
+            var copy = order.ToArray();
+            (copy[a],copy[b]) = (copy[b],copy[a]);
+            return copy;
+        }
+        Assert.Contains("Complete Shaft/mountA",Reject(Swap(Position("Seat/mountA","Counterbore"),Position("Shaft/mountA","Drill"))));
+        Assert.Contains("stage order",Reject(Swap(Position("Pocket/left","Wall"),Position("Pocket/left","Rough"))));
+        Assert.Contains("starting pass",Reject(Swap(0,1)));
+        Assert.Contains("once",Reject([..order[..^1],order[0]]));
+        Assert.Contains("once",Reject([..order[..^1],-1]));
+        Assert.Contains("once",Reject(order[..^1]));
     }
 
     [Fact]

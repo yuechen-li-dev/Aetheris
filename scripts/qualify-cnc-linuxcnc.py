@@ -112,6 +112,9 @@ def compare(setup, trace):
     actual = actions(trace)
     counts = collections.Counter()
     largest = 0
+    position = None
+    rate = 0
+    minutes = 0.0
     for index, name, args in expected(setup):
         number, got, values = next(actual, ("EOF", "missing call", ()))
         if got != name or len(args) != len(values) or any(
@@ -119,10 +122,32 @@ def compare(setup, trace):
             raise ValueError(f"Event {index}, canonical call {number}: expected {name}{args}, got {got}{values}")
         if name in ("STRAIGHT_TRAVERSE", "STRAIGHT_FEED", "ARC_FEED"):
             largest = max(largest, *(abs(a-b) for a, b in zip(args, values)))
+        # Reconstruct time independently from rs274's rounded canonical calls.
+        # A tiny feed rate or arc can disappear at trace precision.
+        if name == "SET_FEED_RATE":
+            rate = values[0]
+        elif name == "STRAIGHT_TRAVERSE":
+            position = values[:3]
+        elif name in ("STRAIGHT_FEED", "ARC_FEED"):
+            end = values[:3] if name == "STRAIGHT_FEED" else (*values[:2], values[5])
+            if not position or rate <= 0 or (name == "ARC_FEED" and position[:2] == end[:2]):
+                minutes = None
+            if minutes is not None:
+                if name == "STRAIGHT_FEED":
+                    distance = math.dist(position, end)
+                else:
+                    x, y, cx, cy, direction = values[:5]
+                    dx, dy = position[0] - cx, position[1] - cy
+                    sweep = direction * (math.atan2(y - cy, x - cx) - math.atan2(dy, dx))
+                    distance = math.hypot(dx, dy) * (sweep % math.tau)
+                minutes += distance / rate
+            position = end
         counts[name] += 1
     if next(actual, None) is not None:
         raise ValueError("Extra canonical calls")
-    return {"actions": counts, "maxCoordinateDeltaMm": largest}
+    planned = setup["process"].get("timing")
+    return {"actions": counts, "maxCoordinateDeltaMm": largest, "traceFeedMinutes": minutes,
+            "feedDeltaSeconds": (minutes - planned["feedMinutes"]) * 60 if planned and minutes is not None else None}
 
 
 def run(package, binary, output):

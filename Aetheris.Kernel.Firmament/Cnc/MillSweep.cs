@@ -73,13 +73,13 @@ internal static class MillSweep
     {
         var moves = chains.SelectMany(c => c).ToArray();
         // Pockets are convex: straight segments attain minimum clearance at an endpoint.
-        // Island arcs follow the expanded circle. Pocket arcs follow the exact inward corner offsets.
+        // Island arcs can also roll around the evolving outer corners.
         double Closest(MillMove m)
         {
             if (m.Center is { } c)
             {
                 var r = c.Distance(m.Start);
-                if (area.Island) return r - c.Distance(area.Center) - area.Radius;
+                if (area.Island) return ArcDistance(m,area.Center) - area.Radius;
                 var dx = Math.Abs(c.X - area.Center.X) - (area.HalfX - area.Radius);
                 var dy = Math.Abs(c.Y - area.Center.Y) - (area.HalfY - area.Radius);
                 return area.Radius - r - double.Hypot(dx, dy);
@@ -143,16 +143,27 @@ internal static class MillSweep
                         swept[y * nx + x] = LineDistance(m, point) <= radius + 1e-7;
                     else
                     {
-                        var a = Math.Atan2(point.Y - center.Y, point.X - center.X);
-                        var turn = ((a - start) * Math.Sign(m.Sweep) + Math.Tau) % Math.Tau;
-                        var distance = turn <= Math.Abs(m.Sweep) ? Math.Abs(point.Distance(center) - arcR)
-                            : Math.Min(point.Distance(m.Start), point.Distance(m.End));
-                        swept[y * nx + x] = distance <= radius + 1e-7;
+                        swept[y * nx + x] = ArcDistance(m,point,start,arcR) <= radius + 1e-7;
                     }
                 }
             }
             return swept;
         }
+    }
+
+    internal static double ArcDistance(MillMove m, MillPoint point)
+    {
+        var c = m.Center!.Value;
+        return ArcDistance(m,point,Math.Atan2(m.Start.Y-c.Y,m.Start.X-c.X),m.Start.Distance(c));
+    }
+
+    private static double ArcDistance(MillMove m, MillPoint point, double start, double radius)
+    {
+        var c = m.Center!.Value;
+        var a = Math.Atan2(point.Y-c.Y,point.X-c.X);
+        var turn = ((a-start)*Math.Sign(m.Sweep)+Math.Tau)%Math.Tau;
+        return turn <= Math.Abs(m.Sweep) ? Math.Abs(point.Distance(c)-radius)
+            : Math.Min(point.Distance(m.Start),point.Distance(m.End));
     }
 
     internal static double LineDistance(MillMove m, MillPoint p)

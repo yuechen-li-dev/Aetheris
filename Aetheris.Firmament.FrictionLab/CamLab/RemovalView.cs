@@ -50,6 +50,7 @@ th{color:#55727b;font-weight:500}td:first-child,th:first-child{text-align:left}
 <p id="blank"></p></div><div class="eyebrow">XY sections &nbsp; · &nbsp; Viewed from +Z &nbsp; · &nbsp; mm</div></header>
 <section id="job" hidden><div class="row" id="setups"></div><div id="inventory"></div></section>
 <section id="program" hidden></section>
+<section id="timing" hidden style="overflow:auto;margin-top:12px"></section>
 <section id="coverage" hidden></section>
 <section id="motion" hidden>
 <div class="row"><h2>Compensated toolpaths</h2><div id="stages"></div><button id="zoom" aria-pressed="false">Inspect contact</button>
@@ -93,8 +94,8 @@ function showSetup(s){
   for(const b of $('setups').querySelectorAll('button')) b.setAttribute('aria-pressed',b.textContent===s.name);
   $('frame').textContent='Origin ['+s.origin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+(data.controller?' · LinuxCNC software replay':' · Review only, no machine code');
   $('inventory').replaceChildren();
-  function table(head,rows){
-    const t=add($('inventory'),'table');
+  function table(head,rows,parent=$('inventory')){
+    const t=add(parent,'table');
     for(const row of [head,...rows]){
       const tr=add(t,'tr');
       for(const cell of row)add(tr,row===head?'th':'td',cell);
@@ -102,8 +103,45 @@ function showSetup(s){
   }
   table(['Assembly','Cutter','Flute','Projection','Holder'],s.tools.map(t=>['T'+t.slot+' '+t.name,
     t.cutter.kind+' Ø'+fmt(t.cutter.diameter),fmt(t.cutter.fluteLength),fmt(t.stickout),'Ø'+fmt(t.holderDiameter)]));
-  table(['Policy','Tool','Step ↓','Step ↔','Wall','Floor'],[s.roughing,s.finishing].map(p=>
+  table(['Policy','Tool','Step ↓','Step ↔','Wall','Floor'],[s.roughing,s.finishing,s.islandRoughing,s.islandFloor].filter(Boolean).map(p=>
     [p.name,p.tool,...[p.maxStepDown,p.maxStepOver,p.wallAllowance,p.floorAllowance].map(fmt)]));
+  const timing=$('timing'), t=s.process?.timing, comparison=data.comparison;
+  timing.replaceChildren();timing.hidden=false;
+  add(timing,'h2','Programmed feed time');
+  if(!t)add(timing,'p','Complete the motion program and supply feed rates to measure time.');
+  else {
+    const minutes=n=>n.toFixed(2)+' min';
+    add(timing,'p',minutes(t.feedMinutes)+' at commanded feed · '+fmt(t.feedMm)+' mm feed · '+fmt(t.rapidMm)+' mm rapid');
+    add(timing,'p','Excludes rapid time, acceleration, spindle transitions and tool changes. Actual cycle time depends on the machine.');
+    if(data.schedule){
+      const q=data.schedule, passes=s.process.passes;
+      const slots=passes.filter((p,i)=>!i||p.slot!==passes[i-1].slot).map(p=>'T'+p.slot);
+      add(timing,'h3','Pass order · '+q.originalSelections+' → '+slots.length+' tool selections');
+      add(timing,'p',q.reason??'Grouped compatible passes after checking prerequisites and replaying stock.');
+      add(timing,'p','Rapid travel · '+fmt(q.originalRapidMm)+' → '+fmt(t.rapidMm)+' mm · First tool included');
+      add(timing,'p',slots.join(' → '));
+    }
+    if(comparison){
+      const saved=comparison.baseline.feedMinutes-t.feedMinutes;
+      add(timing,'h3',comparison.selected+' · '+minutes(saved)+' saved ('+fmt(100*saved/comparison.baseline.feedMinutes)+'%)');
+      add(timing,'p','Island tools only. Figures cover the whole setup in the original pass order.');
+      table(['Policies','Rough / floor tools','Feed','Rapid mm','Tool selections','Decision'],comparison.trials.map(r=>
+        [r.name,r.roughTool+' / '+r.floorTool,r.feedMinutes==null?'—':minutes(r.feedMinutes),r.rapidMm==null?'—':fmt(r.rapidMm),
+          r.toolSelections??'—',r.rejection??(r.name===comparison.selected?'Selected':'Verified')]),timing);
+    }
+    for(const path of s.paths){
+      const e=path.stages[0]?.engagement;
+      if(!e?.clearingTrials)continue;
+      add(timing,'h3',path.feature+' · roughing comparison');
+      add(timing,'p','First-depth contact on the advancing half of the cutter. Travel and air feed cover every roughing level, excluding the incoming transfer. Only the chosen path is posted.');
+      table(['Path','Peak','95th percentile','Travel mm','Air feed mm','Reduced steps'],e.clearingTrials.map(r=>
+        [r.strategy+(r.strategy===e.strategy?' · chosen':''),r.peakDegrees+'°',r.p95Degrees+'°',
+          fmt(r.metrics.travelLength),fmt(r.metrics.airLength),r.reductions]),timing);
+    }
+    add(timing,'h3','Time by pass');
+    table(['Operation','Pass','Tool','Feed mm','Rapid mm','Minutes','Share'],t.passes.map(p=>
+      [p.operation,p.stage,p.tool,fmt(p.feedMm),fmt(p.rapidMm),p.feedMinutes.toFixed(2),fmt(100*p.feedMinutes/t.feedMinutes)+'%']),timing);
+  }
   document.querySelectorAll('#bands article strong').forEach((label,i)=>label.textContent='Z '+fmt(s.bands[i].to)+' → '+fmt(s.bands[i].from));
   showPaths(s);
   showProgram(s);

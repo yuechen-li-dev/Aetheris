@@ -63,7 +63,8 @@ internal static class PlanarMilling
                 throw new InvalidDataException("Use one isolated region with an unchanged outline through its depth.");
             var region = regions[0][0];
             var area = MillArea.Read(region, island, report.Blank, setup.Origin);
-            var rough = setup.Roughing;
+            var rough = island ? setup.IslandRoughing ?? setup.Roughing : setup.Roughing;
+            var bulkFloor = island ? setup.IslandFloor : null;
             var finish = setup.Finishing;
             if (top - floor <= rough.FloorAllowance + Tol || rough.FloorAllowance > finish.MaxStepDown ||
                 rough.WallAllowance > finish.MaxStepOver)
@@ -72,6 +73,16 @@ internal static class PlanarMilling
             var levels = Steps(top, floor + rough.FloorAllowance, rough.MaxStepDown);
             var cuts = new List<MillStage>();
             cuts.Add(Stage("Rough", rough, levels, true));
+            if (bulkFloor != null)
+            {
+                if (rough.FloorAllowance <= Tol || rough.FloorAllowance > bulkFloor.MaxStepDown ||
+                    rough.WallAllowance <= Tol || bulkFloor.WallAllowance != rough.WallAllowance ||
+                    bulkFloor.FloorAllowance != 0)
+                    throw new InvalidDataException("Clear the floor skin in one pass, retaining the same positive wall stock for the finisher.");
+                var previous = Stage("BulkFloor", bulkFloor, [floor], true);
+                EngagementPlanner.SweepFloor(stock, previous);
+                cuts.Add(previous);
+            }
             var finishing = Steps(top, floor, finish.MaxStepDown);
             if (finishing.Length > 1)
             {
@@ -105,10 +116,21 @@ internal static class PlanarMilling
                 double pathRadius = arc.Start.Distance(arc.Center!.Value);
                 var rest = name == "Floor" ? stock.RoughStock : null;
                 var restOnly = rest != null && stock.CanSkipRaster(rest, tool.Cutter.Diameter);
+                if (name == "Floor" && bulkFloor != null && !restOnly)
+                    throw new InvalidDataException("The finishing contour cannot clear the remaining floor. Use the original floor pass.");
                 var original = Pattern(0);
                 var selected = name == "Rough" ? EngagementPlanner.Select(stock, area, original,
-                    () => Pattern(Math.Min(radius / 2, policy.MaxStepOver * 0.8))) : original;
+                    () => Pattern(Math.Min(radius / 2, policy.MaxStepOver * 0.8)),
+                    island ? setup.IslandClearing : null, Spiral) : original;
                 return selected with { Stock = stock.Advance(name, policy.WallAllowance, depths) };
+
+                (MillStage Stage,int Reductions) Spiral(ContactProbe? probe,HubReserve reserve)
+                {
+                    var (moves,reductions) = IslandClearing.Generate(area,radius,policy.WallAllowance,policy.MaxStepOver,probe,reserve);
+                    var rim = StartNear(contour,moves[^1].End,true);
+                    rim[0] = rim[0] with { Start = moves[^1].End };
+                    return (Assemble([moves,rim],policy.MaxStepOver,pathRadius),reductions);
+                }
 
                 MillStage Pattern(double reserve)
                 {
@@ -120,8 +142,13 @@ internal static class PlanarMilling
                         else spacing = PocketRaster(area, rasterRadius, policy.MaxStepOver, chains);
                     }
                     chains.Add(reserve == 0 ? contour : StartNear(contour, chains[^1][^1].End, island));
+                    return Assemble(chains,spacing,rasterRadius);
+                }
+
+                MillStage Assemble(List<MillMove[]> chains,double spacing,double rasterRadius)
+                {
                     var check = MillSweep.Check(area, chains, radius, policy.WallAllowance, fill,
-                        rest, stock.ProbeZ, restOnly ? cuts[0] : null);
+                        rest, stock.ProbeZ, restOnly ? cuts.Last(c => c.Kind is "Rough" or "BulkFloor") : null);
                     var links = MillLinking.Build(area, setup.ClearanceZ, top, name, depths, chains,
                         radius, policy.WallAllowance, floor + rough.FloorAllowance, rough.WallAllowance);
                     return new(name, tool.Name, tool.Cutter.Diameter, policy.WallAllowance, policy.FloorAllowance,

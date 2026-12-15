@@ -358,7 +358,8 @@ public static partial class Program
         IReadOnlyList<string>? Formats = null, Aetheris.Geometry.MeasurementRequest? Measurement = null,
         IReadOnlyDictionary<string, double[]>? PmiOffsets = null,
         string? Node = null, FirmamentSketchEditRequest? SketchEdit = null,
-        string? FinishKind = null, int? EdgeId = null, string? Body = null, string? Target = null);
+        string? FinishKind = null, int? EdgeId = null, string? Body = null, string? Target = null,
+        bool StockPreview = false);
 
     /// <summary>
     /// BUILD-PERF-M3 response bridge (request <c>bridge: 1</c>, sent by the SDK). Large numeric arrays

@@ -25,6 +25,14 @@ public sealed record MillingSetup(string Name, string Axis, double[] Origin, dou
     public MachineLimits? Machine { get; init; }
     public ProcessPlan? Process { get; init; }
     public TravelLimits? Travel { get; init; }
+    public MillingPolicy[] IslandRoughingOptions { get; init; } = [];
+    public MillingPolicy[] IslandFloorOptions { get; init; } = [];
+    public MillingPolicy? IslandRoughing { get; init; }
+    public MillingPolicy? IslandFloor { get; init; }
+    public bool MinimizeToolChanges { get; init; }
+    public string? IslandClearing { get; init; }
+    // Indices into the canonical coverage operation / stage sequence.
+    public int[]? ScheduledPasses { get; init; }
 }
 public sealed record CncJob(string Name, string Target, string Stock, string Material, MillingSetup[] Setups,
     RemovalReport Removal, SetupCoverage[] Coverage)
@@ -32,6 +40,8 @@ public sealed record CncJob(string Name, string Target, string Stock, string Mat
     public bool Complete => Coverage.Length > 0 && Coverage.All(c => c.Complete) &&
         Setups.All(s => s.Program is { Ready: true });
     public StockVerification? Verification { get; init; }
+    public ToolComparison? Comparison { get; init; }
+    public ScheduleComparison? Schedule { get; init; }
     public bool PlanReady => Complete && Verification?.Verified == true && Setups.All(s => s.Process?.Ready == true);
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ControllerReplay? Controller { get; internal init; }
@@ -316,8 +326,31 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
             new WorkHole(f.Name, f.X!.Value - xyz[0], f.Y!.Value - xyz[1], f.To - xyz[2], f.From - xyz[2],
                 f.Diameter!.Value, f.SeatDiameter, f.SeatDepth, tools.Where(a => a.Cutter.Kind == "Drill"
                     && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray())).ToArray();
-        var setup = new MillingSetup(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes);
+        MillingPolicy[] Options(string field) => !s.Has(field) ? [] : s.Names(field).Select(n =>
+            policies.TryGetValue(n, out var pass) && tools.Any(t => t.Name == pass.Tool) ? pass :
+                throw s.Error(field, $"Select a milling policy with a mounted tool for '{n}'.")).ToArray();
+        var setup = new MillingSetup(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes)
+        {
+            IslandRoughingOptions = Options("islandRoughingOptions"),
+            IslandFloorOptions = Options("islandFloorOptions")
+        };
+        if ((1L + setup.IslandRoughingOptions.Length) * (1L + setup.IslandFloorOptions.Length) > 6)
+            throw s.Error(null, "Limit island choices to six combinations including the original passes.");
         if (s.Has("machine")) setup = setup with { Machine = s.Link("machine",machines) };
+        if (s.Has("islandClearing"))
+        {
+            string mode = Text(s,"islandClearing");
+            if (mode is not ("Raster" or "Contour" or "Adaptive"))
+                throw s.Error("islandClearing","Use Raster, Contour or Adaptive for the island roughing study.");
+            setup = setup with { IslandClearing = mode };
+        }
+        if (s.Has("passOrder"))
+            setup = setup with { MinimizeToolChanges = Text(s,"passOrder") switch
+            {
+                "Original" => false,
+                "MinimizeToolChanges" => true,
+                _ => throw s.Error("passOrder","Choose \"Original\" or \"MinimizeToolChanges\".")
+            }};
         if (s.Has("travelMin") || s.Has("travelMax"))
         {
             WorkPose Limit(string name)
@@ -358,6 +391,8 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
             setup = setup with { PlateCycle = cycle };
         }
         var requirements = inventory.Assess(setup);
+        if (setup.IslandClearing != null && requirements.Operations.Count(o => o.Kind == "Island") != 1)
+            throw s.Error("islandClearing","The clearing study requires one circular island. Remove islandClearing for this setup.");
         if (setup.PlateCycle?.Profile != null && requirements.Operations.Count(o => o.Kind == "Profile") != 1)
             throw s.Error("plateCycle","A bonded profile cycle requires a single outside profile to verify the pad footprint.");
         var paths = PlatePlanning.Plan(setup, report, requirements);

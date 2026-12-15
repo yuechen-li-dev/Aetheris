@@ -41,10 +41,15 @@ The first example tests the pipeline. It cannot substitute for the mount. The mo
 
 ## Backlog after the MVP
 
-- [ ] Compare adaptive and constant-engagement clearing with the saved raster baseline, including peak engagement and total travel.
+- [x] [M9](../reports/2026-12/cam-clearing-m9.md) compares raster, fixed contours and adaptive clearing around one circular island by peak contact and total travel.
+- [x] [M9b](../reports/2026-12/cam-clearing-m9.md#reducing-air-feed-around-the-hub) reduces repeated air cuts around the hub and checks the peak against 69°.
+- [ ] Investigate constant engagement beyond a single convex island and measure the effect of short moves on timing.
 - [ ] Try helical entries, alternative pocket offsets, climb-direction policies and smoother links.
-- [ ] Evaluate multi-tool rest machining, automatic tool selection, tool-change costs and cycle-time estimates.
-- [ ] Investigate local CIR indexing and WebGPU stock playback on larger jobs.
+- [x] [M8a and M8b](../reports/2026-12/cam-tool-planning-m8.md) measure programmed feed time and compare island tools with rest machining on the bearing mount.
+- [x] [M8c](../reports/2026-12/cam-tool-planning-m8.md#passing-work-between-tools) schedules whole passes with dependency, process and stock checks.
+- [ ] Model tool-change costs and machine cycle time.
+- [x] [M10](../reports/2026-12/cam-digital-stock-m10.md) plays verified +Z jobs in Helios with WebGPU and checks the final heightfield against controller replay.
+- [ ] Explore local CIR indexing and volumetric playback on larger jobs.
 - [ ] Extend to constant-Z and scallop-controlled surfacing.
 - [ ] Add controller dialects, AP238 workingsteps and an interactive Helios CAM workspace.
 

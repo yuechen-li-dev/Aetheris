@@ -7,6 +7,8 @@ public sealed record TravelLimits(WorkPose Min, WorkPose Max);
 public sealed record StockFinding(string Code, string Message, int? EventNumber = null,
     string? Operation = null, WorkPose? Witness = null, double? TargetZ = null);
 public sealed record StockPass(string? Operation, string? Stage, string? Tool, double Removed);
+/// <summary>Optional row-major center samples from one completed replay, in part coordinates.</summary>
+public sealed record StockSurface(int Width, int Height, ReadOnlyMemory<double> Target, ReadOnlyMemory<double> Remaining);
 public sealed record StockVerification(string Status, int Events, int Columns, double Pitch, double HorizontalBound,
     double VerticalTolerance, double Removed, double RemovalLower, double RemovalUpper,
     StockPass[] Passes, StockFinding[] Findings)
@@ -15,8 +17,11 @@ public sealed record StockVerification(string Status, int Events, int Columns, d
 
     /// <summary>Check the supplied events against the actual compiled STEP. Never regenerate
     /// missing events from the planner. A partial or unsupported setup cannot pass.</summary>
-    public static StockVerification Verify(CncJob job, double pitch = 0.1)
+    public static StockVerification Verify(CncJob job, double pitch = 0.1) => Verify(job,pitch,out _);
+
+    internal static StockVerification Verify(CncJob job, double pitch, out StockSurface? surface)
     {
+        surface = null;
         try
         {
             if (job.Setups.Length != 1 || job.Coverage.Length != 1)
@@ -38,7 +43,7 @@ public sealed record StockVerification(string Status, int Events, int Columns, d
             var box = new SdfTransformNode(new SdfBoxNode(blank.Width,blank.Depth,blank.Top-blank.Bottom),
                 Transform3D.CreateTranslation(new(0,0,(blank.Top+blank.Bottom)/2)));
             var stock = new SweptStock(new SdfContinuumRegion(new("cnc.blank"),box),pitch);
-            return stock.Replay(s,job.Coverage[0],job.Removal);
+            return stock.Replay(s,job.Coverage[0],job.Removal,out surface);
         }
         catch (InvalidDataException e)
         {
@@ -77,8 +82,9 @@ internal sealed partial class SweptStock
 
     // Stock stays in part coordinates. The caller's events, machine travel and support
     // are in work coordinates. Contact uses the same CIR strokes as feature engagement.
-    internal StockVerification Replay(MillingSetup setup, SetupCoverage coverage, RemovalReport report)
+    internal StockVerification Replay(MillingSetup setup, SetupCoverage coverage, RemovalReport report, out StockSurface? surface)
     {
+        surface = null;
         var blank = report.Blank;
         var origin = setup.Origin;
         var program = setup.Program!;
@@ -229,6 +235,7 @@ internal sealed partial class SweptStock
         string status = findings.Count>0 ? "Failed" : unresolved>=0 ? "Inconclusive" : "Verified";
         if (status=="Inconclusive")
             Witness("cnc-unresolved","Cell bounds exceed the local STEP envelope. Refine the grid.",unresolved,unresolved%nx,unresolved/nx);
+        surface = new(nx,ny,target,heights);
         return new(status,number,heights.Length,Pitch,3*halfDiagonal,Epsilon,removed,minVolume,maxVolume,passes.ToArray(),findings.ToArray());
 
         void Witness(string code,string message,int k,int i,int j)

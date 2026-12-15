@@ -41,17 +41,17 @@ public static partial class Program
             }
             if (job.Complete)
             {
-                var verification = StockVerification.Verify(job);
-                issues.AddRange(verification.Findings.Select(f => f.Message));
-                job = job with { Verification = verification };
+                job = ToolPlanning.VerifyAndSelect(job);
+                issues.AddRange(job.Verification!.Findings.Select(f => f.Message));
             }
             string? program = null;
+            StockSurface? samples = null;
             if (request.Target == "linuxcnc" && job.PlanReady)
             {
                 try
                 {
                     var bytes = LinuxCncPost.Emit(job);
-                    job = ControllerReplay.Check(job, bytes);
+                    job = ControllerReplay.Check(job, bytes, out samples);
                     program = Encoding.ASCII.GetString(bytes);
                 }
                 catch (InvalidDataException error) { issues.Add(error.Message); }
@@ -63,11 +63,34 @@ public static partial class Program
                 manifest.Root, inputs = inputs.ToDictionary(k => k.Key, k => Hash(k.Value)),
                 program = "program.ngc", job.Controller, jobSha256 = Hash(jobJson)
             }, JsonOptions) : null;
-            return new { jobJson, reviewHtml = RemovalView.Render(jobJson), inputs, program, receipt, issues };
+            // Keep the display sidecar out of the locked job, receipt and offline package.
+            var surface = request.StockPreview && samples != null ? new {
+                samples.Width, samples.Height, runs = EncodeSurface(samples)
+            } : null;
+            return new { jobJson, reviewHtml = RemovalView.Render(jobJson), inputs, program, receipt, issues, surface };
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
         {
             throw new WebRuntimeException("cnc-input", error.Message);
         }
+    }
+
+    // Runs of identical height pairs. Count (u32), STEP and replay Z (f32), little endian.
+    private static string EncodeSurface(StockSurface surface)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        var target = surface.Target.Span;
+        var stock = surface.Remaining.Span;
+        for (int i = 0; i < target.Length;)
+        {
+            int end = i + 1;
+            while (end < target.Length && target[end] == target[i] && stock[end] == stock[i]) end++;
+            writer.Write(end-i);
+            writer.Write((float)target[i]);
+            writer.Write((float)stock[i]);
+            i = end;
+        }
+        return Convert.ToBase64String(stream.GetBuffer(),0,(int)stream.Length);
     }
 }

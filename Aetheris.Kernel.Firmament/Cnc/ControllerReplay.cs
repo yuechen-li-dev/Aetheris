@@ -7,7 +7,9 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
 {
     /// <summary>Read back controller bytes and re-sweep stock from decoded motion.
     /// Only feature/process attribution comes from the plan. Units are mm and radians.</summary>
-    public static CncJob Check(CncJob job, byte[] bytes)
+    public static CncJob Check(CncJob job, byte[] bytes) => Check(job,bytes,out _);
+
+    public static CncJob Check(CncJob job, byte[] bytes, out StockSurface? surface)
     {
         if (!job.PlanReady || job.Setups is not [{ Axis: "+Z" } setup])
             throw new InvalidDataException("Require one verified +Z process plan for LinuxCNC.");
@@ -48,7 +50,7 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
         var original = job.Verification!;
         var decoded = job with { Setups = [setup with { Program = program with { Events = events } }],
             Verification = null, Controller = null };
-        var stock = StockVerification.Verify(decoded,original.Pitch);
+        var stock = StockVerification.Verify(decoded,original.Pitch,out var samples);
         if (!stock.Verified)
             throw new InvalidDataException("Decoded stock verification failed. " + stock.Findings.FirstOrDefault()?.Message);
         if (stock.Columns != original.Columns || stock.Events != original.Events ||
@@ -56,6 +58,7 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
             !Equal(stock.RemovalUpper,original.RemovalUpper) || stock.Passes.Length != original.Passes.Length ||
             stock.Passes.Where((p,i) => !Equal(p.Removed,original.Passes[i].Removed)).Any())
             throw new InvalidDataException("Decoded stock or individual pass removal differs from the verified job.");
+        surface = samples;
         return job with { Controller = new("LinuxCNC","G54",Convert.ToHexStringLower(SHA256.HashData(bytes)),
             events.Length,parsed.Blocks.Count(b => b.Code=="G2"),parsed.Blocks.Count(b => b.Code=="G3"),stock) };
 

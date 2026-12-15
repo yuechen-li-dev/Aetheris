@@ -74,6 +74,22 @@ Concept Struct Perimeter: MillPass {
     wallAllowance: ProfileSettings.wallAllowance
     floorAllowance: ProfileSettings.floorAllowance
 }
+// Optional passes for open islands only. The shop keeps its radial ratios,
+// original axial limit and wall stock. A smaller tool still finishes the wall.
+Concept Struct WideRough: MillPass {
+    tool: ProfileTool
+    maxStepDown: tool.cutter.diameter * ProfileSettings.axial
+    maxStepOver: tool.cutter.diameter * Roughing.radial
+    wallAllowance: Roughing.wallAllowance
+    floorAllowance: Roughing.floorAllowance
+}
+Concept Struct WideFloor: MillPass {
+    tool: ProfileTool
+    maxStepDown: tool.cutter.diameter * ProfileSettings.axial
+    maxStepOver: tool.cutter.diameter * Finishing.radial
+    wallAllowance: Roughing.wallAllowance
+    floorAllowance: Finishing.floorAllowance
+}
 Concept Struct Cycle: ProfiledPlateCycle {
     facing: Perimeter
     drill: MountDrill
@@ -97,6 +113,10 @@ Concept Struct Op10: MillingSetup {
     tools: [Rougher, Finisher, MountDrill, PilotTool, BoreTool, SeatTool, ProfileTool, EdgeTool]
     roughing: Bulk
     finishing: Finish
+    // Uncomment to compare with the original passes during verification.
+    // islandRoughingOptions: [WideRough]
+    // islandFloorOptions: [WideFloor]
+    // passOrder: "MinimizeToolChanges"
     plateCycle: Cycle
 }
 

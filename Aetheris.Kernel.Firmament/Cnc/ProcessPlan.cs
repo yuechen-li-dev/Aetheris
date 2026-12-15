@@ -20,6 +20,7 @@ public sealed record ProcessPass(string Operation, int OrderGroup, string Stage,
 /// substitutions. Coverage and geometric stock verification remain separate evidence.</summary>
 public sealed record ProcessPlan(string Setup, ProcessPass[] Passes, ProcessFinding[] Findings, int ToolChanges)
 {
+    public FeedEstimate? Timing { get; init; }
     public bool Ready => Passes.Length > 0 && Findings.Length == 0 && Passes.All(p => p.Ready);
 
     internal static ProcessPlan Assess(MillingSetup setup, SetupCoverage coverage, string material)
@@ -56,11 +57,12 @@ public sealed record ProcessPlan(string Setup, ProcessPass[] Passes, ProcessFind
                     CheckSettings(tool);
                     eligibility[stage.Tool] = eligible = machine != null && findings.Count == before;
                 }
-                var problem = CheckTool(setup,stage,tool);
+                var problem = CheckTool(setup,op.Kind,stage,tool);
                 if (problem != null) findings.Add(new("cnc-tool",$"{op.Id} · {problem}",stage.Tool));
                 var strategy = stage.Engagement?.Strategy ?? stage.Kind switch
                 {
                     "Wall" => "Contour",
+                    "BulkFloor" => "FloorWithWallStock",
                     "Floor" => stage.RestOnly ? "RestContour" : "RasterAndContour",
                     "Face" => "FacingRaster",
                     "Profile" or "Chamfer" => "Perimeter",
@@ -76,7 +78,13 @@ public sealed record ProcessPlan(string Setup, ProcessPass[] Passes, ProcessFind
             }
             if (available) completed.Add(op.Id);
         }
-        return new(setup.Name,passes.ToArray(),findings.ToArray(),setup.Program?.Events.Count(m => m.Kind == "ToolChange") ?? 0);
+        // Eligibility propagates over the canonical dependency graph. Report passes
+        // in execution order so each record matches the corresponding replay span.
+        var ordered = setup.ScheduledPasses is { } order ? order.Select(i => passes[i]).ToArray() : passes.ToArray();
+        return new(setup.Name,ordered,findings.ToArray(),setup.Program?.Events.Count(m => m.Kind == "ToolChange") ?? 0)
+        {
+            Timing = setup.Program is { Ready: true } program ? FeedEstimate.Measure(program.Events) : null
+        };
 
         void CheckSettings(CncAssembly tool)
         {
@@ -104,12 +112,14 @@ public sealed record ProcessPlan(string Setup, ProcessPass[] Passes, ProcessFind
         }
     }
 
-    internal static string? CheckTool(MillingSetup setup, MillStage stage, CncAssembly tool)
+    internal static string? CheckTool(MillingSetup setup, string operationKind, MillStage stage, CncAssembly tool)
     {
         var cycle = setup.PlateCycle;
         (string? name,string kind) = stage.Kind switch
         {
             "Face" => (cycle?.Facing.Tool,"FlatEndMill"),
+            "Rough" when operationKind == "Island" => (setup.IslandRoughing?.Tool ?? setup.Roughing.Tool,"FlatEndMill"),
+            "BulkFloor" when operationKind == "Island" => (setup.IslandFloor?.Tool,"FlatEndMill"),
             "Rough" => (setup.Roughing.Tool,"FlatEndMill"),
             "Wall" or "Floor" => (setup.Finishing.Tool,"FlatEndMill"),
             "Profile" => (cycle?.Profile?.Perimeter.Tool,"FlatEndMill"),

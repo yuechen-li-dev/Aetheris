@@ -38,6 +38,186 @@ public sealed class CncControllerTests
 
     private static string Hash(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
 
+    [Fact, Trait("Category","Slow")]
+    public void ApprovedIslandOptionsClearTheSkinAndPostTheRestContour()
+    {
+        var file = Job(true);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("// island","island"));
+        Run(0,"lock",file);
+        var output = Path.Combine(Path.GetDirectoryName(file)!,"wide");
+        Run(0,"build",file,"--post","linuxcnc","--output",output);
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("canPost").GetBoolean());
+        var comparison = root.GetProperty("comparison");
+        Assert.Equal("WideRough / WideFloor",comparison.GetProperty("selected").GetString());
+        var trials = comparison.GetProperty("trials").EnumerateArray().ToArray();
+        Assert.Equal(4,trials.Length);
+        Assert.All(trials,t => Assert.Equal(JsonValueKind.Null,t.GetProperty("rejection").ValueKind));
+        var setup = root.GetProperty("setups")[0];
+        var minutes = setup.GetProperty("process").GetProperty("timing").GetProperty("feedMinutes").GetDouble();
+        Assert.InRange(minutes,70,71);
+        Assert.Equal(trials.Min(t => t.GetProperty("feedMinutes").GetDouble()),minutes);
+        var paths = setup.GetProperty("paths").EnumerateArray().ToArray();
+        var stages = paths.Single(p => p.GetProperty("kind").GetString()=="Island").GetProperty("stages");
+        Assert.Equal(new[]{"ProfileTool","ProfileTool","Finisher","Finisher"},
+            stages.EnumerateArray().Select(p => p.GetProperty("tool").GetString()));
+        Assert.True(stages[3].GetProperty("restOnly").GetBoolean());
+        Assert.True(stages[3].GetProperty("check").GetProperty("previouslyCleared").GetInt32()>0);
+        foreach (var pocket in paths.Where(p => p.GetProperty("kind").GetString()=="Pocket"))
+            Assert.Equal("Rougher",pocket.GetProperty("stages")[0].GetProperty("tool").GetString());
+        Assert.True(root.GetProperty("controller").GetProperty("stock").GetProperty("verified").GetBoolean());
+    }
+
+    [Fact, Trait("Category","Slow")]
+    public void AdaptiveIslandRollsIntoTheHubAndVerifiesAllPasses()
+    {
+        var file = Job(true);
+        File.WriteAllText(file,File.ReadAllText(file).Replace("// island","island")
+            .Replace("// passOrder","islandClearing: \"Adaptive\"\n    passOrder"));
+        Run(0,"lock",file);
+        string output = Path.Combine(Path.GetDirectoryName(file)!,"adaptive");
+        var built = Run(0,"build",file,"--post","linuxcnc","--output",output);
+        Assert.True(built.GetProperty("canPost").GetBoolean());
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
+        var job = doc.RootElement;
+        Assert.True(job.GetProperty("controller").GetProperty("stock").GetProperty("verified").GetBoolean());
+        var setup = job.GetProperty("setups")[0];
+        var process = setup.GetProperty("process");
+        Assert.Equal(10,process.GetProperty("toolChanges").GetInt32());
+        Assert.InRange(process.GetProperty("timing").GetProperty("feedMinutes").GetDouble(),77,80);
+        var paths = setup.GetProperty("paths").EnumerateArray().ToArray();
+        var rough = paths.Single(p => p.GetProperty("kind").GetString()=="Island").GetProperty("stages")[0];
+        Assert.Equal(12,rough.GetProperty("diameter").GetDouble());
+        Assert.Equal(0,rough.GetProperty("check").GetProperty("missedSamples").GetInt32());
+        Assert.Equal(.2,rough.GetProperty("check").GetProperty("wallClearance").GetDouble(),6);
+        var assessment = rough.GetProperty("engagement");
+        Assert.Equal("Adaptive",assessment.GetProperty("strategy").GetString());
+        var trials = assessment.GetProperty("clearingTrials").EnumerateArray().ToDictionary(t => t.GetProperty("strategy").GetString()!);
+        int Peak(string name) => trials[name].GetProperty("peakDegrees").GetInt32();
+        Assert.Equal(180,Peak("Raster"));
+        Assert.True(Peak("ShortReturns") > Peak("Contour"));
+        Assert.True(Peak("Contour") > Peak("Adaptive"));
+        Assert.InRange(Peak("Adaptive"),60,69);
+        Assert.True(Peak("Adaptive") <= Peak("Direct"));
+        double Metric(string name, string key) => trials[name].GetProperty("metrics").GetProperty(key).GetDouble();
+        Assert.True(Metric("Adaptive","airLength") < .01*Metric("Direct","airLength"));
+        Assert.True(Metric("Adaptive","airLength") < Metric("ShortReturns","airLength"));
+        Assert.True(Metric("Adaptive","feedLength") < Metric("Direct","feedLength"));
+        Assert.True(Metric("Adaptive","travelLength") < Metric("Direct","travelLength"));
+        Assert.Equal(5,rough.GetProperty("depths").GetArrayLength());
+        Assert.True(trials["Adaptive"].GetProperty("reductions").GetInt32()>0);
+        foreach (var t in trials.Values)
+            Assert.Equal(assessment.GetProperty("baseline").GetProperty("removedVolume").GetDouble(),
+                t.GetProperty("metrics").GetProperty("removedVolume").GetDouble(),5);
+        foreach (var pocket in paths.Where(p => p.GetProperty("kind").GetString()=="Pocket"))
+            Assert.Equal("ContourReserve",pocket.GetProperty("stages")[0].GetProperty("engagement").GetProperty("strategy").GetString());
+    }
+
+    [Fact, Trait("Category","Slow")]
+    public void ToolSelectionAndSchedulingPostOneReproducibleProgram()
+    {
+        var file = Job(true);
+        File.WriteAllText(file,File.ReadAllText(file).Replace("// island","island").Replace("// passOrder","passOrder"));
+        Run(0,"lock",file);
+        var output = Path.Combine(Path.GetDirectoryName(file)!,"scheduled");
+        var built = Run(0,"build",file,"--post","linuxcnc","--output",output);
+        Assert.True(built.GetProperty("canPost").GetBoolean());
+        Assert.Equal("WideRough / WideFloor",built.GetProperty("comparison").GetProperty("selected").GetString());
+        var schedule = built.GetProperty("schedule");
+        Assert.Equal(12,schedule.GetProperty("originalSelections").GetInt32());
+        Assert.Equal(JsonValueKind.Null,schedule.GetProperty("reason").ValueKind);
+        using var job = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
+        var process = job.RootElement.GetProperty("setups")[0].GetProperty("process");
+        Assert.Equal(10,process.GetProperty("toolChanges").GetInt32());
+        Assert.Equal(70.42345,process.GetProperty("timing").GetProperty("feedMinutes").GetDouble(),5);
+        Assert.Equal(3684.448,process.GetProperty("timing").GetProperty("rapidMm").GetDouble(),3);
+        Assert.Equal(23,process.GetProperty("passes").GetArrayLength());
+        Assert.True(job.RootElement.GetProperty("controller").GetProperty("stock").GetProperty("verified").GetBoolean());
+        Run(0,"validate",file,"--replay-nc",Path.Combine(output,"program.ngc"));
+    }
+
+    [Theory, Trait("Category","Slow")]
+    [InlineData(2)]
+    [InlineData(8)]
+    public void ExtraMountsEitherCompleteTheSearchOrKeepTheVerifiedSequence(int extra)
+    {
+        string file = Job(true);
+        string part = Path.Combine(Path.GetDirectoryName(file)!,"..","PMI","showcase-bearing-mount.firmament");
+        string source = File.ReadAllText(part);
+        string hole = File.ReadLines(part).Single(line => line.Contains("Hole<Counterbore> mountA "));
+        string recipe = File.ReadAllText(file).Replace("// passOrder","passOrder");
+        const string relief = "[0mm, 0mm, 26mm, 10mm],";
+        int[] xs = extra == 2 ? [-25,25] : [-36,-12,12,36];
+        for (int i = 0; i < extra; i++)
+        {
+            int x = xs[i%xs.Length], y = i < xs.Length ? -33 : 33;
+            string copy = hole.Replace("mountA",$"extra{i}").Replace("-mountX, -mountY",$"{x}mm, {y}mm");
+            source = source.Replace(hole,hole+"\n"+copy);
+            recipe = recipe.Replace(relief,$"{relief}\n        [{x}mm, {y}mm, 10mm, 5mm],");
+        }
+        File.WriteAllText(part,source);
+        File.WriteAllText(file,recipe);
+        var original = FirmamentCncCompiler.Compile(file).Job!;
+        var job = ToolPlanning.VerifyAndSelect(original);
+        Assert.True(job.PlanReady);
+        var report = Assert.IsType<ScheduleComparison>(job.Schedule);
+        Assert.Equal(22+2*extra,job.Setups[0].Process!.Passes.Length);
+        if (extra == 2)
+        {
+            Assert.Null(report.Reason);
+            Assert.Equal(11,job.Setups[0].Process!.ToolChanges);
+        }
+        else
+        {
+            Assert.Contains("search states",report.Reason);
+            Assert.Same(original.Setups[0].Program,job.Setups[0].Program);
+        }
+    }
+
+    [Fact, Trait("Category","Slow")]
+    public void UnqualifiedOrSlowerAlternativesKeepExactOriginalProgram()
+    {
+        var file = Job(true);
+        File.WriteAllText(file,File.ReadAllText(file)
+            .Replace("// islandRoughingOptions: [WideRough]","islandRoughingOptions: [Perimeter, SlowRough, ShortRough]")
+            .Replace("tools: [Rougher,", "tools: [ShortTool, Rougher,")
+            .Replace("Concept Struct Cycle:", """
+                Static ShortMill: FlatEndMill = EM12 with { fluteLength: 10mm }
+                Concept Struct ShortTool: ToolAssembly {
+                    cutter: ShortMill
+                    cuttingData: ProfileData
+                    slot: 9
+                    stickout: 30mm
+                    holderDiameter: 32mm
+                }
+                Concept Struct ShortRough: MillPass {
+                    tool: ShortTool
+                    maxStepDown: 3mm
+                    maxStepOver: 3.6mm
+                    wallAllowance: Roughing.wallAllowance
+                    floorAllowance: Roughing.floorAllowance
+                }
+                Concept Struct SlowRough: MillPass {
+                    tool: ProfileTool
+                    maxStepDown: 1mm
+                    maxStepOver: 1.8mm
+                    wallAllowance: Roughing.wallAllowance
+                    floorAllowance: Roughing.floorAllowance
+                }
+                Concept Struct Cycle:
+                """));
+        var job = FirmamentCncCompiler.Compile(file).Job!;
+        var result = ToolPlanning.VerifyAndSelect(job);
+        var comparison = Assert.IsType<ToolComparison>(result.Comparison);
+        Assert.Equal("Original",comparison.Selected);
+        Assert.Contains(comparison.Trials,t => t.Rejection?.Contains("allowances")==true);
+        Assert.Contains(comparison.Trials,t => t.Rejection?.Contains("flute")==true);
+        Assert.Contains(comparison.Trials,t => t.Rejection?.Contains("No programmed feed")==true);
+        Assert.Same(job.Setups[0].Program,result.Setups[0].Program);
+        Assert.True(result.PlanReady);
+    }
+
     [Theory]
     [InlineData(false,180,0,0)]
     [InlineData(true,2235,258,112)]

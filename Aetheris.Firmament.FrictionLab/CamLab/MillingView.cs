@@ -63,13 +63,15 @@ function showPaths(s){
   $('stages').replaceChildren();$('key').replaceChildren();
   for(const [label,color] of [['Target','#ebaa55'],['Prior cut','#738b96'],['Swept disk','#98dfcb'],['Centerline','#18675f'],['Contour','#183f94'],['Entry / link','#ce4571'],['Clearance','#6685df'],['Cutter','#f87348']])
     add($('key'),'span',label).prepend(Object.assign(document.createElement('i'),{style:'background:'+color}));
-  for(const [key,label] of [['Rough','Rough'],['Wall','Finish walls'],['Floor','Finish floor']]){
+  for(const [key,label] of [['Rough','Rough'],['BulkFloor','Clear floor'],['Wall','Finish walls'],['Floor','Finish floor']]){
+    if(key==='BulkFloor'&&!planar.some(p=>p.stages.some(t=>t.kind===key)))continue;
     const button=add($('stages'),'button',label);
     button.onclick=()=>{
       stop();progress.value=1000;draws=[];charts.replaceChildren();
       for(const b of $('stages').children)b.setAttribute('aria-pressed',b===button);
       let missed=0,samples=0;
       for(const path of [...planar].sort((a,b)=>a.kind===b.kind?0:a.kind==='Pocket'?-1:1)){
+        if(key==='BulkFloor'&&!path.stages.some(t=>t.kind===key))continue;
         const article=add(charts,'article');
         if(path.kind==='Island')article.className='island';
         const row=add(article,'div');row.className='row';add(row,'b',path.feature+' · '+path.kind);
@@ -123,7 +125,7 @@ function drawPath(card,path,stage,origin,levels,clearance){
     return d;
   }
   if(stage.kind==='Wall'||stage.restOnly){
-    const rough=path.stages[0];
+    const rough=path.stages.find(t=>t.kind==='BulkFloor')??path.stages[0];
     for(const chain of rough.chains)node(group,'path',{d:pathData(chain),stroke:'#738b96','stroke-width':rough.diameter});
   }
   const chains=stage.chains.map((chain,i)=>{
@@ -148,6 +150,8 @@ function drawPath(card,path,stage,origin,levels,clearance){
     signal=node(plot,'g',{});
     marker=node(plot,'line',{y1:0,y2:42,stroke:'#ff9c57','stroke-width':2});
     const before=engagement.baseline.airLength,after=engagement.selected.airLength;
+    const trial=engagement.clearingTrials?.find(r=>r.strategy===engagement.strategy);
+    if(trial)add(card,'p',trial.strategy+' · First-depth peak contact '+trial.peakDegrees+'° · P95 '+trial.p95Degrees+'°');
     add(card,'p','Air feed · '+fmt(before)+' → '+fmt(after)+' mm').className='air';
   }
   const stock=add(card,'p');stock.className='stock';

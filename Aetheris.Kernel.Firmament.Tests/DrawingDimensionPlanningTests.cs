@@ -290,6 +290,29 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Contains(result.Diagnostics, d => (d.Source + d.Message).Contains("pmi-bundle-invalid"));
     }
 
+    [Fact]
+    public void ResolvedPolicyFitsTheTwoSheetRegisterWithoutDroppingShopNotes()
+    {
+        using var scratch = new Scratch();
+        var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical/PMI/showcase-bearing-mount.firmament"))
+            .Replace("policy: Prototype", "policy: Standard.Tolerances.ISO2768m; edition: 1989");
+        var model = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(model.IsSuccess, string.Join("; ", model.Diagnostics.Select(i => i.Message)));
+        // Exercise the compact reference register even when the part also qualifies for dimensioned sheets.
+        var result = FirmamentDrawingCompiler.GenerateFromStep(model.Value.StepText, "Fixture", "fixture.step",
+            FirmamentDrawingCompiler.AuthoredPmiNames(model.Value), scratch.Path,
+            new(ReferenceOnly: true) { Bundles = FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value) });
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics));
+        var pages = result.Artifacts!.Drawing.Pages;
+        Assert.Equal(2, pages.Count);
+        var notes = pages.SelectMany(p => p.Notes).ToArray();
+        Assert.Contains(notes, n => n.Contains("ISO2768m 1989 (pinned)"));
+        Assert.Contains(notes, n => n.Contains("BORE Ra 0.8"));
+        var rows = pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows);
+        Assert.Contains(rows, r => r[1] == "PocketDepth" && r[3] == "2X 6 ±0.1");
+        Assert.Contains(rows, r => r[1] == "MountSize" && r[3] == "4X 6.5 ±0.2");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -334,6 +357,83 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Equal(4, table.Rows.Count(row => row[1] == controls["SeatPattern"]));
         Assert.Equal(table.Rows.Select(row => row[0]).Order(), sheet.Annotations.Where(a => a.Kind == DrawingAnnotationKind.Note).Select(a => a.EngineeringDisplay).Order());
         Assert.Equal(10, Assert.Single(sheet.Views).Primitives.Count(p => p.Kind == DrawingPrimitiveKind.CenterMark));
+    }
+
+    private static string BossPlate() =>
+        File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical/PMI/showcase-bearing-mount.firmament"));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BossPlateDefinesTheSolidFromStepWithOrWithoutBundles(bool asymmetric)
+    {
+        using var scratch = new Scratch();
+        var source = BossPlate();
+        if (asymmetric)
+            source = source.Replace("[-mountX, -mountY]", "[-51.125mm, -31.25mm]")
+                .Replace("[-35mm, 0mm]", "[-36mm, 2mm]").Replace("height: 14mm", "height: 12mm")
+                .Replace("6.5mm", "6.25mm").Replace("BearingMount", "Carrier").Replace("MountSize", "Fastener");
+        var model = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(model.IsSuccess, string.Join("; ", model.Diagnostics.Select(i => i.Message)));
+        var result = asymmetric
+            ? FirmamentDrawingCompiler.GenerateFromStep(model.Value.StepText, "Part", "part.step", [], scratch.Path, new(AngularToleranceDegrees: 0.5))
+            : FirmamentDrawingCompiler.GenerateFromStepOrReference(model.Value.StepText, "Part", "part.step",
+                FirmamentDrawingCompiler.AuthoredPmiNames(model.Value), scratch.Path, FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics));
+        var ir = result.Artifacts!.Drawing;
+        var proof = ir.DefinitionEvidence!;
+        Assert.True(proof.NominalGeometryComplete && proof.MaterialSpecified);
+        Assert.Equal(asymmetric, proof.DimensionalTolerancesComplete);
+        if (!asymmetric) Assert.Contains(proof.MissingRequirements, m => m.Contains("angle"));
+        Assert.False(proof.ProcessCapabilityVerified);
+        Assert.Equal(5, proof.Holes.Count);
+        Assert.Equal(2, ir.Pages.Count);
+        Assert.All(ir.Pages, p => Assert.Equal(asymmetric ? "DIMENSIONED - REVIEW" : "INCOMPLETE REQUIREMENTS", p.InformationBlock!.Fields["Status"]));
+        var views = ir.Pages.SelectMany(p => p.Views).ToArray();
+        Assert.Equal(28, views.Sum(v => v.AssignedPmi.Count));
+        Assert.Equal(asymmetric ? 0 : 8, views.Sum(v => v.PmiBundles.Count));
+        Assert.Equal(2, views.Count(v => v.Identity.Contains("SECTION") && v.Primitives.Any(p => p.Kind == DrawingPrimitiveKind.SurfaceGrid)));
+        var text = ir.Pages.SelectMany(p => p.Annotations).ToDictionary(a => a.Identity, a => a.EngineeringDisplay);
+        Assert.Equal(asymmetric ? "6.25 ±0.1" : "6.5 ±0.1", text["dimension:MOUNT:depth"]);
+        Assert.Equal(asymmetric ? "12 ±0.1" : "14 ±0.1", text["dimension:Rise"]);
+        Assert.Equal("Ø11 ±0.1", text["section:MOUNT"]);
+        Assert.Equal("Ø6.6 ±0.1", text["group:MOUNT"]);
+        Assert.Equal("2X 6 ±0.1", text["dimension:POCKET:depth"]);
+        Assert.Contains("Ø22 +0.021/0 THRU", text["group:BORE"]);
+        var rows = ir.Pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows);
+        Assert.Contains(rows, r => r[0] == "P1" && r[1] == (asymmetric ? "29 ±0.2" : "30 ±0.2") && r[2] == (asymmetric ? "47 ±0.2" : "45 ±0.2"));
+        Assert.Contains(rows, r => r.Count == 4 && r[1] == (asymmetric ? "13.875" : "12") &&
+            r[2] == (asymmetric ? "13.75" : "12") && r[3] == "MOUNT");
+        Assert.Contains(rows, r => r[2] == "Ø0.25 (M) | A | B | C");
+        Assert.Contains(rows, r => r[2].EndsWith(asymmetric ? "45° ±0.5°" : "45° (NOM)", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("location: 0.2mm", "location: 4mm", "drawing-tolerance-envelope-invalid")]
+    [InlineData("datumRefs: [A, B, C]", "datumRefs: [A, B]", "drawing-definition-incomplete")]
+    [InlineData("    Dimension HubDiameter { target: hub.Diameter }", "", "drawing-definition-incomplete")]
+    public void BossPlateRejectsIncompleteOrUnsafeRequirements(string from, string to, string code)
+    {
+        using var scratch = new Scratch();
+        var source = BossPlate().Replace(from, to).Replace(", HubDiameter]", "]");
+        var model = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(model.IsSuccess, string.Join("; ", model.Diagnostics.Select(i => i.Message)));
+        var result = FirmamentDrawingCompiler.GenerateFromStep(model.Value.StepText, "Part", "part.step", [], scratch.Path);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.StartsWith(code, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SeatDepthMustAgreeWithThePhysicalStepEvenWithReferenceFallback()
+    {
+        using var scratch = new Scratch();
+        var product = FirmamentBuildAndExport.CompileSource(BossPlate());
+        var original = product.Value.StepText;
+        var edited = original.Replace("('counterbore depth',6.5,", "('counterbore depth',5.5,");
+        Assert.NotEqual(original, edited);
+        var rejected = FirmamentDrawingCompiler.GenerateFromStepOrReference(edited, "Fixture", "fixture.step", [], scratch.Path);
+        Assert.False(rejected.IsSuccess);
+        Assert.Contains(rejected.Diagnostics, d => d.Contains("CounterboreDepth") && d.Contains("6.5"));
     }
 
     private static string Fixture() => System.IO.Path.Combine(Root(), "fixtures/Regression/DrawingGeneration/inspection-plate.firmament");

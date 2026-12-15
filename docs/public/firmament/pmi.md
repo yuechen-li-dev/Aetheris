@@ -79,19 +79,219 @@ the built geometry, so it cannot disagree with the part:
 
 `Length` runs along X and `Width` along Y, as `Rect2` writes `size: [x, y]`. A list
 of the same parameter on several features (`[left.Depth, right.Depth]`) is one
-requirement with a quantity; the values must agree. A value with no stated
-tolerance falls under the part's general-tolerance note; `dimension:` a toleranced
-`Static` or `tolerance: PlusMinus(..)` attaches one.
+requirement with a quantity. The values must agree. Select an individual allowance
+with `dimension:` and a toleranced `Static`, or use `tolerance: PlusMinus(..)`.
+Omitting both lets the part's [general tolerance policy](#general-tolerances)
+supply an allowance. A free-text note alone leaves the limits unresolved.
 
 **`Location`** runs from an axis face (`origin: face(-X)`) to a hole axis or to the
 centre of a boss or pocket (`to: left`). `basic: true` makes it theoretically exact
 (drawn boxed) and admits no tolerance.
 
-**`Note`** records part-level text such as material, general tolerances and finish.
+**`Note`** records part-level text such as material, standards references and finish.
 They read back as annotations.
 
 Fillet radii, countersink callouts and locations between two features are not yet
 projected. A `Dimension` or `Location` that does not resolve to faces rejects.
+
+## General tolerances
+
+The [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+selects a shop policy in its `Pmi` block. The type and values are ordinary
+Firmament declarations. These example allowances have no standards qualification.
+
+```firmament
+Record ShopAllowances { linear: Length; location: Length; radius: Length; chamfer: Length }
+Static Prototype: ShopAllowances = ShopAllowances {
+    linear: 0.1mm
+    location: 0.2mm
+    radius: 0.1mm
+    chamfer: 0.15mm
+}
+```
+
+Add `GeneralTolerance { policy: Prototype }` once inside `Pmi`. The record may
+omit categories. Each supplied field must be a positive, untoleranced Length.
+Each value is a symmetric allowance on the published dimension.
+
+To try a different shop, derive a second value alongside the first and select
+`policy: Refined` in the same block.
+
+```firmament
+Static Refined: ShopAllowances = Prototype with { linear: 0.05mm }
+```
+
+This changes the bearing mount's worst-case pocket floor from 7.8 to 7.9 mm.
+The location, radius and chamfer allowances stay the same.
+
+| Record field | Applies to |
+| --- | --- |
+| `linear` | Length, width, height, depth, thickness, diameter, distance and the projected diameter and depth of a counterbore |
+| `location` | Non-basic projected locations |
+| `radius` | Projected radii |
+| `chamfer` | Projected chamfer distance |
+
+A basic location has no plus/minus limits. An individual allowance wins, including
+zero on either side. Specifying both `dimension` and `tolerance` on one record
+is an error. The shaft's limit does not carry over to the seat. For instance,
+the mount's 6.6 mm shaft keeps its individual allowance while the 6.5 mm seat
+depth gets 6.4 to 6.6 mm from `Prototype.linear`.
+
+Inspect `dimensionalRequirements` in the JSON from `build` or `measure`, or
+`firmamentV2Validation.dimensionalRequirements` after full validation. Each
+entry identifies its source as `Explicit`, `General`, `Basic` or `Unresolved`.
+STEP carries the individual numeric limits. The Firmament report retains the
+policy and field that supplied them. Use [stack-ups](../reference/language/checks.md#tolerance-stack-ups)
+to check a minimum or [CNC checks](cnc.md#assert-manufacturing-requirements)
+to require coverage.
+
+The size policy applies to published dimensions. It leaves model construction,
+geometric controls and kernel tolerances alone. It cannot interpret a standards
+note, set angular limits, infer missing dimensions or qualify a process.
+
+### Standard library and edition pinning
+
+A qualified policy name selects a shipped table. For example, choose the
+medium class inside the part's `Pmi` block.
+
+```firmament
+GeneralTolerance { policy: Standard.Tolerances.ISO2768m }
+```
+
+The default is rolling. It uses the newest edition packaged with the compiler.
+To reproduce a specific edition, pin it explicitly.
+
+```firmament
+GeneralTolerance { policy: Standard.Tolerances.ISO2768m; edition: 1989 }
+```
+
+An unavailable pin fails the build. An upgrade can change rolling limits.
+Check the resolved `edition`, `editionPinned`, `band` and `provenance` in
+`dimensionalRequirements` before accepting a revision. The band includes its
+one-based row, endpoints and deviations in mm. A STEP consumer gets numeric
+limits. Keep the source and report for the rule identity.
+
+The shipped [Firmament tables](../../../Aetheris.Kernel.Firmament/Standard/Tolerances.ISO2768.1989.firmament)
+cover the linear subset of [ISO 2768-1:1989](https://www.iso.org/standard/7748.html)
+for classes `ISO2768f`, `ISO2768m`, `ISO2768c` and `ISO2768v`. They use the linear
+table for sizes, distances, non-basic locations and internal pocket radii.
+Chamfer heights use the broken-edge table up to 4000 mm. The library supplies
+no angular or geometric tolerances. Selecting a table makes no claim about
+the part's eligibility for the standard.
+
+At 6 mm the medium class gives ±0.1 mm. At 6.5 mm it gives ±0.2 mm.
+An uncovered size stays `Unresolved`. Give it individual limits or change the
+policy. A stack that uses it fails, as does a CNC job that requires resolved
+tolerances.
+
+### Custom policies
+
+The [pocket plate](../../../fixtures/Canonical/PMI/tolerance-policy.firmament)
+uses a structural Concept to combine a size table and fixed allowances.
+Its `Shop` instance selects revision 3. This smaller example needs only
+the linear and radius categories.
+
+```firmament
+Record Band { from: Length; through: Length; plus: Length; minus: Length }
+Static Table Sizes: Band {
+    from:    [0.5mm, 6mm, 30mm]
+    through: [6mm, 30mm, 200mm]
+    plus:    [0.08mm, 0.14mm, 0.25mm]
+    minus:   [0.04mm, 0.12mm, 0.30mm]
+}
+Concept ShopPolicy { edition: int; linear: Band[]; radius: Length }
+Concept Struct Shop: ShopPolicy {
+    edition: 3
+    linear: Sizes
+    radius: 0.1mm
+}
+```
+
+Select `GeneralTolerance { policy: Shop }` to follow the current definition.
+Use `GeneralTolerance { policy: Shop; edition: 3 }` to reject a changed or
+missing revision. A custom edition checks the declared revision number.
+Keep the actual shop source under version control and increment the revision
+when its rules change. A fixed Static Record has no edition.
+
+- A category accepts a positive fixed Length or a named Static Table with
+  the declared Record row type. The Concept defines the exact members.
+- Every column must have type Length. For symmetric limits, replace `plus`
+  and `minus` with one `allowance` column. Write both deviations as positive
+  magnitudes or zero. At least one side must be positive.
+- The first lower bound is inclusive with `from`. Name that column `over`
+  to exclude the first lower bound. Each subsequent row begins just above
+  the preceding upper bound. All upper bounds are inclusive. Empty tables,
+  overlaps, gaps and reversed intervals reject.
+- The example makes 6 mm acceptable from 5.96 to 6.08 mm. Its 14 mm stock
+  can be as thin as 13.88 mm. The worst-case remaining floor is 7.80 mm.
+
+## General geometric tolerances
+
+Use a shop policy to set the width of a published control. The
+[datum plate](../../../fixtures/Canonical/PMI/general-geometry.firmament)
+has a mounting face, a raised pad and a through bore. Its `FinishMill`
+Concept Struct specifies a total perpendicularity zone of 0.01 mm.
+The part designer still chooses which bore to control and which face
+establishes the datum.
+
+```firmament
+GeneralTolerance {
+  policy: Standard.Tolerances.ISO2768m
+  edition: 1989
+  geometry: FinishMill
+  geometryEdition: 2
+}
+Datum A { target: face(-Z) }
+Perpendicularity BoreSquare {
+  target: bore
+  tolerance: General
+  zone: Cylindrical
+  datumRefs: [A]
+}
+```
+
+Use one `GeneralTolerance` block inside `Pmi`. You can select either policy
+alone. Omit `geometryEdition` to follow the current definition. A pin
+requires the same positive integer `edition` on the selected Concept Struct.
+The size table and shop policy have independent editions. ISO2768m only
+supplies size limits in this example.
+
+Declare the fields you need as positive, untoleranced `Length` values in mm.
+These are total widths, so 0.01 mm means a zone 0.01 mm wide. With
+`geometry` selected, omitting the tolerance on a named control also requests
+the general rule. An individual tolerance always wins.
+
+| Field | Supported target | Datum |
+| --- | --- | --- |
+| `flatness` | One plane | None |
+| `cylindricity` | One cylinder | None |
+| `parallelism`, `perpendicularity` | One plane or a cylinder axis with `zone: Cylindrical` | One distinct plane |
+
+The compiler checks the finished faces. Split faces can share one plane
+or cylinder. In the example the bore axis is perpendicular to the base
+and parallel to the side. Substituting side datum B for A on `BoreSquare`
+fails. A missing rule, incompatible support, multiple targets or material
+modifiers also prevent inheritance. Give position, profile and more complex
+datum frames their own tolerances. No control is inferred from an unnamed
+surface or free text.
+
+Read `geometricRequirements` beside `dimensionalRequirements` in `measure --json`
+and `build --json`, or under `firmamentV2Validation` in full validation.
+`NominalGeometryChecked` means the modeled surfaces support the inherited
+rule. Inspection of a manufactured part is still required. AP242 carries
+the numeric controls, faces and datum references. A generated
+`TolerancePolicy` annotation names the selected size table or editioned
+size policy and any inherited geometric policy. Reserve that name when
+using these policies. The drawing carries the same note. Use the JSON
+report to trace each requirement back to its rule.
+
+The automatic plate drawing planner can apply a resolved hole diameter
+limit to its hole schedule. Plain plates need separate stock and coordinate
+tolerances. For the [bearing mount](../drawings.md#dimension-a-plate-with-a-bored-boss),
+the planner reads the finished faces and associated dimensional and geometric
+requirements, including counterbore diameter and depth. Use
+`drawing generate --reference-only` to review the original PMI registers.
+Reference sheets are unsuitable for manufacture.
 
 ## Annotating native faces
 

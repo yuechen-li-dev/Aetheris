@@ -23,7 +23,17 @@ public static partial class FirmamentDrawingCompiler
                 notes.AddRange(table.Rows.Select(r => r[2]));
             else return null;
         }
-        if (bundles.Count < 4 || notes.Sum(n => DrawingTitleBlockLayout.Wrap(n, 229, 2.8).Count) > 8) return null;
+        if (bundles.Count < 4) return null;
+        // Keep whole notes together. A short policy annotation can use spare
+        // space on the axis sheet without forcing a separate sheet per bundle.
+        static int Lines(IEnumerable<string> entries) => entries.Sum(n => DrawingTitleBlockLayout.Wrap(n, 229, 2.8).Count);
+        var continued = new List<string>();
+        while (notes.Count > 0 && Lines(notes) > 8)
+        {
+            continued.Insert(0, notes[^1]);
+            notes.RemoveAt(notes.Count - 1);
+        }
+        if (Lines(axisPage.Notes) + Lines(continued) + 2 > 9) return null;
 
         // Position controls travel with their axis register. Elevations stay with the
         // parent views. Move whole top-view bundles to balance remaining paper space.
@@ -111,7 +121,7 @@ public static partial class FirmamentDrawingCompiler
             }
             if (selected.Concat(spanning ? wide : []).Any(b => !views.Any(v => v.Identity == b.View.Identity))) return null;
             string[] lines = first ? ["GENERAL NOTES   /   mm   /   REFERENCE ONLY - NOT FOR MANUFACTURE", .. notes]
-                : [.. axisPage.Notes, "SEE SHEET 1 FOR DATUM FEATURES AND GENERAL NOTES.", "REFERENCE ONLY - NOT FOR MANUFACTURE."];
+                : [.. axisPage.Notes, .. continued, "SEE SHEET 1 FOR DATUM FEATURES AND GENERAL NOTES.", "REFERENCE ONLY - NOT FOR MANUFACTURE."];
             var fields = new Dictionary<string, string> { ["Product"] = name, ["Units"] = "mm", ["Scale"] = "SEE VIEWS",
                 ["Sheet"] = $"{page}/2", ["Status"] = "REFERENCE ONLY" };
             var title = metadata with { Title = name + (first ? " / Form and dimensions" : " / Axis locations and controls") };

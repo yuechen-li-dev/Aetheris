@@ -1043,7 +1043,9 @@ internal static class ConceptIrResolver
     }
 
     private static bool Compatible(ConceptIrType type, ConceptIrValue value) =>
-        type.IsCollection ? type.Name == "Point3" && value is ConceptIrPointSetValue : string.Equals(type.Name, value.Kind.ToString(), StringComparison.Ordinal);
+        type.IsCollection ? type.Name == "Point3" && value is ConceptIrPointSetValue :
+        type.Name == "int" ? value.Kind == ConceptIrValueKind.Int :
+        string.Equals(type.Name, value.Kind.ToString(), StringComparison.Ordinal);
 
     private static bool TryMember<T>(IReadOnlyDictionary<string, ConceptIrStructInstance> instances, Match reference, out T? value, List<string> diagnostics) where T : ConceptIrValue
     {

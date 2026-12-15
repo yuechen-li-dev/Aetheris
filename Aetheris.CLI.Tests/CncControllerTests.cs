@@ -21,7 +21,11 @@ public sealed partial class CncControllerTests
         string file = mount ? "bearing-mount-production.firmament" : "plate-cycle.firmament";
         Copy("CNC",file);
         Copy("CNC","shop.firmament");
-        if (mount) Copy("PMI","showcase-bearing-mount.firmament");
+        if (mount)
+        {
+            Copy("PMI","showcase-bearing-mount.firmament");
+            Copy("CNC","bore-capabilities.firmament");
+        }
         else Copy("CNC","counterbored-plate.firmament");
         return Path.Combine(cnc,file);
     }
@@ -46,7 +50,7 @@ public sealed partial class CncControllerTests
         File.Copy(Path.Combine(root.FullName,"fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament"),
             Path.Combine(dir,"adapter.firmament"));
         // Reuse the shop, bore and profile passes. Fit the stock and pad reliefs to the adapter.
-        var job = File.ReadAllText(source).ReplaceLineEndings("\n")
+        var job = WithoutMountInspection(File.ReadAllText(source)).ReplaceLineEndings("\n")
             .Replace("../PMI/showcase-bearing-mount","adapter").Replace(".BearingMount;",".SensorAdapter;")
             .Replace("width: 140mm","width: 122mm").Replace("depth: 100mm","depth: 70mm").Replace("top: 32mm","top: 14mm")
             .Replace("width: 120mm","width: 110mm").Replace("depth: 80mm","depth: 58mm")
@@ -59,6 +63,7 @@ public sealed partial class CncControllerTests
         Assert.True(posted.GetProperty("canPost").GetBoolean());
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
         var removal = doc.RootElement.GetProperty("removal");
+        Assert.False(posted.GetProperty("inspectionPlan").GetProperty("complete").GetBoolean());
         Assert.Equal("SensorAdapter", removal.GetProperty("model").GetString());
         var features = removal.GetProperty("features").EnumerateArray().ToArray();
         Assert.Equal(4, features.Count(f => f.GetProperty("kind").GetString()=="Counterbore"));

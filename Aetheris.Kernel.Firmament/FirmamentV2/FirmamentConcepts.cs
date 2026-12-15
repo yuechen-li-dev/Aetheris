@@ -103,7 +103,7 @@ internal sealed class FirmamentConcepts
         {
             if (!members.TryGetValue(member.Name, out var actual))
             { Add("missing-member", $"'{owner}' does not expose required semantic member '{member.Name}: {member.Type}' from Concept '{name}'.", member.SourceSpan); return false; }
-            if (member.Type.IsCollection || actual != member.Type.Name)
+            if (actual != member.Type.ToString())
             { Add("type-mismatch", $"'{owner}.{member.Name}' exposes '{actual}', but Concept '{name}' requires '{member.Type}'.", member.SourceSpan); return false; }
         }
         return true;

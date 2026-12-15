@@ -76,7 +76,7 @@ public static class DrawingVectorPdfWriter
             if (annotation.Shape == DrawingAnnotationShape.DatumFeature || annotation.Shape == DrawingAnnotationShape.Box && annotation.Kind is DrawingAnnotationKind.Datum or DrawingAnnotationKind.FeatureControlFrame) Rect(annotation.SelectedCandidate.Body); Text(annotation.SelectedCandidate.Body.X + 1, annotation.SelectedCandidate.Body.Y + 4.2, annotation.EngineeringDisplay, 3.2 * PointsPerMillimetre);
         }
         foreach (var table in page.Tables) RenderTable(table, page.ContentRect, b, Rect, Text);
-        foreach (var note in page.LocatedNotes ?? []) Text(note.Bounds.X, note.Bounds.Y + 3, note.Text, 7);
+        foreach (var note in page.LocatedNotes ?? []) Text(note.Bounds.X, note.Bounds.Y + 3, note.Text, 7.8);
         RenderInformation(page.InformationBlock, b, Rect, Text);
         return Encoding.ASCII.GetBytes(b.ToString());
     }
@@ -91,8 +91,8 @@ public static class DrawingVectorPdfWriter
     private static void RenderTable(DrawingTableIr table, DrawingRect content, StringBuilder b, Action<DrawingRect, double, bool> rect, Action<double, double, string, double> text)
     {
         var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60); var y = bounds.Y; const double rowHeight = 7; text(bounds.X, y - 3, table.Identity, 9);
-        for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); b.Append("0.88 0.91 0.95 rg "); rect(cell, .2, true); b.Append("0 0 0 rg\n"); text(cell.X + 1, cell.Y + 4.6, table.Columns[column], 7); }
-        y += rowHeight; foreach (var row in table.Rows) { for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); rect(cell, .2, false); text(cell.X + 1, cell.Y + 4.6, row[column], 7); } y += rowHeight; }
+        for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); b.Append("0.88 0.91 0.95 rg "); rect(cell, .2, true); b.Append("0 0 0 rg\n"); text(cell.X + 1, cell.Y + 4.6, table.Columns[column], table.ColumnWidths is null ? 7 : 8.5); }
+        y += rowHeight; foreach (var row in table.Rows) { for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); rect(cell, .2, false); text(cell.X + 1, cell.Y + 4.6, row[column], table.ColumnWidths is null ? 7 : 7.9); } y += rowHeight; }
     }
 
     private static void RenderInformation(DrawingInformationBlockIr? block, StringBuilder b, Action<DrawingRect, double, bool> rect, Action<double, double, string, double> text)

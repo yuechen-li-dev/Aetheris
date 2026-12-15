@@ -13,6 +13,24 @@ public sealed class FirmamentMeasureCliTests
     private static string Fixture(string name) => Path.Combine(Root(), "fixtures/Regression/Assertions", name + ".firmament");
 
     [Fact]
+    public void MeasureDistinguishesInheritedLimitsFromInspectionResults()
+    {
+        var path = Path.Combine(Root(), "fixtures/Canonical/PMI/general-geometry.firmament");
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        Assert.Equal(0, CliRunner.Run(["measure", path, "--json"], output, error));
+        using var json = JsonDocument.Parse(output.ToString());
+        var root = json.RootElement;
+        Assert.False(root.GetProperty("assertionsEvaluated").GetBoolean());
+        var axis = root.GetProperty("geometricRequirements").EnumerateArray()
+            .Single(g => g.GetProperty("name").GetString() == "BoreSquare");
+        Assert.Equal("FinishMill@2.perpendicularity", axis.GetProperty("provenance").GetString());
+        Assert.Equal("NominalGeometryChecked", axis.GetProperty("applicability").GetString());
+        Assert.Equal("A", axis.GetProperty("datumReferences")[0].GetString());
+        Assert.Equal(1989, root.GetProperty("dimensionalRequirements")[0].GetProperty("edition").GetInt32());
+    }
+
+    [Fact]
     public void AdapterHoleTemplatesRoundTripAndReportOneLocatedFailure()
     {
         var adapter = Path.Combine(Root(), "fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament");

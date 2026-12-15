@@ -1,0 +1,39 @@
+// Illustrative shop limits for a milled pocket. A positive minus value
+// specifies how far below nominal the dimension may fall.
+Model PocketPlate {
+  units: mm
+
+  Record ShopBand { from: Length; through: Length; plus: Length; minus: Length }
+  Static Table Sizes: ShopBand {
+    from: [0.5mm, 6mm, 30mm]
+    through: [6mm, 30mm, 200mm]
+    plus: [0.08mm, 0.14mm, 0.25mm]
+    minus: [0.04mm, 0.12mm, 0.30mm]
+  }
+  Concept ShopPolicy { edition: int; linear: ShopBand[]; location: Length; radius: Length; chamfer: Length }
+  Concept Struct Shop: ShopPolicy {
+    edition: 3
+    linear: Sizes
+    location: 0.2mm
+    radius: 0.1mm
+    chamfer: 0.15mm
+  }
+
+  Profile blank = Rect2 { center: [0mm, 0mm]; size: [130mm, 90mm] }
+  Profile recess = RoundedRect2 { center: [0mm, 0mm]; size: [16mm, 40mm]; radius: 4mm }
+  Compose plate {
+    Base stock { profile: blank; from: 0mm; to: 14mm; role: Stock }
+    Pocket cut { on: stock.Top; profile: recess; depth: 6mm; minimumFloorThickness: 6mm }
+  }
+  Pmi {
+    GeneralTolerance { policy: Shop; edition: 3 }
+    Dimension PlateLength { target: stock.Length }
+    Dimension Thickness { target: stock.Height }
+    Dimension CutDepth { target: cut.Depth }
+    Dimension Corner { target: cut.Radius }
+  }
+  Assert ToleranceStackup Floor {
+    chain: Thickness - CutDepth
+    require: clearance >= 7.5mm
+  }
+}

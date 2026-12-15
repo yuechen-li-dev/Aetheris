@@ -78,6 +78,7 @@ public static partial class FirmamentBuildAndExport
                 $"{target.ProfileId}.{target.LoopId}", amount, fillet ? "Radius" : "Distance", "Remove", PolicySource: fillet ? "Fillet" : "Chamfer",
                 MaterializationRoute: "ProfileRimCavityRetention")).ToArray())
         {
+            RuntimeStepPmi = pmi,
             RuntimeBody = planned.Body, RuntimeCorrespondence = named, RuntimeBodySourceName = stack.Feature.Name,
             EdgeFinishPlanning = planned.PlanningEvidence,
             MaterializedFeatures = FirmamentFeatureAccounting.Composition(stack, planned.Correspondence)

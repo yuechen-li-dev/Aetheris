@@ -52,6 +52,8 @@ public sealed record IslandContact(string Setup, string Feature, string Strategy
 public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs, double? FeedMinutes,
     int? ToolSelections, FeatureTime[] Features, IslandContact[] IslandContacts, ManufacturingCheck[] Checks)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BoreDecision? BoreCapability { get; init; }
     public bool PlanSatisfied => Checks.All(c => c.Rule.Field == "controllerReplay" || c.Verdict.Evidence != null);
     public bool Satisfied => Checks.All(c => c.Verdict.Evidence != null);
     public FirmamentV2ValidationDiagnostic[] Diagnostics() => Checks.Where(c => c.Verdict.Evidence == null)
@@ -73,11 +75,12 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
                 { Depths: [var z, ..], Engagement: { FirstDepthPeakDegrees: int peak, ContactPitch: double pitch } e })
                 contacts.Add(new(setup, path.Feature, e.Strategy, z, peak, pitch));
         }
+        var bore = job.BoreDecision?.Current(job) == true ? job.BoreDecision : null;
         var checks = new List<ManufacturingCheck>();
         foreach (var rule in job.Rules.Where(r => r.Field != "controllerReplay")) checks.Add(Check(rule));
         if (job.Rules.FirstOrDefault(r => r.Field == "controllerReplay") is { } replayRule)
             checks.Add(Check(replayRule));
-        return new(job.Name, job.Inputs, minutes, selections, features, contacts.ToArray(), checks.ToArray());
+        return new(job.Name, job.Inputs, minutes, selections, features, contacts.ToArray(), checks.ToArray()) { BoreCapability = bore };
 
         ManufacturingCheck Check(ManufacturingRule rule)
         {
@@ -87,6 +90,11 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
 
             switch (rule.Field)
             {
+                case "requireBoreCapability":
+                    const string size = "Declared diameter interval for the verified plan only";
+                    return bore != null && bore.Characteristic == rule.Expected
+                        ? new(rule,bore.Verdict,size,bore.Message)
+                        : Unknown(size,$"Verify the current plan to check {rule.Expected} against shop declarations.");
                 case "coverage":
                     const string coverage = "All removal obligations and complete motion programs";
                     if (job.Complete) return Test(coverage, true, new("Complete"), "All operations have complete motion.");
@@ -115,9 +123,31 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
                     return Test(replay, controller.Stock.Verified,
                         new(controller.Stock.Status, PitchMm: controller.Stock.Pitch, Sha256: controller.Sha256),
                         $"Decoded {controller.Events} events. Stock replay {controller.Stock.Status}.");
+                case "requireResolvedTolerances":
+                    const string limits = "Published non-basic dimensional PMI, excluding geometric controls and notes";
+                    var sizes = job.InspectionPlan.Items.Where(i => i.Nominal.HasValue && !i.Basic).ToArray();
+                    if (sizes.Length == 0) return Unknown(limits, "Publish at least one non-basic dimension in Pmi.");
+                    if (sizes.FirstOrDefault(i => i.Unresolved != null) is { } detached)
+                        return Unknown(limits, $"{detached.Name} · {detached.Unresolved}");
+                    if (sizes.FirstOrDefault(i => i.Plus == null || i.Minus == null) is { } gapSize)
+                        return Test(limits, false, new($"Missing limits for {gapSize.Name}"),
+                            $"Assign explicit limits or a matching GeneralTolerance rule for {gapSize.Name} ({gapSize.Kind}).");
+                    return Test(limits, true, new("Dimension rows with limits", sizes.Length),
+                        $"All {sizes.Length} published non-basic dimensions have limits.");
                 case "requireInspectionPlan":
-                    return Unknown("Assigned methods for inspection characteristics",
-                        "Inspection methods are unproven. PMI describes requirements only. Supply a separately reviewed inspection plan. CNC cannot qualify one yet.");
+                    const string inspection = "Method and frequency assignments for semantic PMI only. Physical acceptance requires independent review.";
+                    var plan = job.InspectionPlan;
+                    if (!plan.Items.Any(i => i.Note == null))
+                        return Unknown(inspection, "Add measurable semantic PMI to the target part before requiring an inspection plan.");
+                    if (plan.Assigned == 0)
+                        return Unknown(inspection, $"Assign InspectionStep records in Job.inspection, starting with {plan.Items[0].Record}.");
+                    if (plan.Items.FirstOrDefault(i => i.Assignment == null) is { } missing)
+                        return Test(inspection, false, new($"Unassigned PMI {missing.Name}", plan.Assigned),
+                            $"Add {missing.Record} to an InspectionStep with a method and frequency. {plan.Assigned}/{plan.Items.Length} assigned.");
+                    if (plan.Items.FirstOrDefault(i => i.Unresolved != null) is { } unresolved)
+                        return Unknown(inspection, $"{unresolved.Name} · {unresolved.Unresolved}");
+                    return Test(inspection, plan.Complete, new("Assigned PMI rows", plan.Assigned),
+                        $"All {plan.Assigned} rows assigned. Review {plan.LimitReviews} implicit limits and {plan.NoteReviews} notes separately.");
                 case "maximumToolSelections":
                     const string tools = "Tool selection events including the first load in each setup";
                     if (selections == null) return Unknown(tools, "Complete the motion program to count tool selections.");

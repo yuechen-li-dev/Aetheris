@@ -2,6 +2,15 @@
 Model BearingMount {
   units: mm
 
+  // Example bilateral shop allowances in mm. Individual tolerances take precedence.
+  Record ShopAllowances { linear: Length; location: Length; radius: Length; chamfer: Length }
+  Static Prototype: ShopAllowances = ShopAllowances {
+    linear: 0.1mm
+    location: 0.2mm
+    radius: 0.1mm
+    chamfer: 0.15mm
+  }
+
   Static boreDiameter: Length = 22mm tol +0.021mm -0mm
   Static mountDiameter: Length = 6.6mm tol 0.1mm
   Static mountX: Length = 53mm
@@ -32,7 +41,18 @@ Model BearingMount {
 
   Assert Topology body { shells: 1; note: "The hub and mounting stock must be one shell." }
 
+  // Each pocket and each mounting seat must retain enough material below its floor.
+  Assert ToleranceStackup PocketFloor {
+    chain: BlockThickness - PocketDepth
+    require: clearance >= 7.5mm
+  }
+  Assert ToleranceStackup SeatFloor {
+    chain: BlockThickness - MountSize.CounterboreDepth
+    require: clearance >= 7mm
+  }
+
   Pmi {
+    GeneralTolerance { policy: Prototype }
     Bundle Bore { records: [BoreSize, BoreSquare, BoreLocation, HubDiameter]; view: Top }
     Bundle Mounting { records: [MountSize, MountLocation]; view: Top }
     Bundle Stock { records: [B, C, BlockLength, BlockWidth, EdgeBreak]; view: Top }
@@ -78,7 +98,7 @@ Model BearingMount {
     Note RecessForm { text: "FLAT POCKETS FROM STOCK TOP. LENGTH ALONG X, WIDTH ALONG Y." }
     Note Centers { text: "POCKET AND HUB LOCATIONS ARE TO CENTERS." }
     Note EdgeForm { text: "EDGE BREAK ON ALL FOUR TOP OUTSIDE STOCK EDGES AT 45 DEG." }
-    Note GeneralTolerance { text: "UNTOLERANCED DIMENSIONS PER ISO 2768-mK. BASIC LOCATIONS EXCLUDED." }
+    Note GeneralTolerance { text: "LIMITS APPLY TO EACH FEATURE IN A PATTERN. BASIC LOCATIONS EXCLUDED." }
     Note Finish { text: "BREAK OTHER SHARP EDGES 0.2-0.5. BORE Ra 0.8, OTHER MACHINED SURFACES Ra 3.2." }
   }
 }

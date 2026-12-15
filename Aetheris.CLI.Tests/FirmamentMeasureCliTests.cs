@@ -44,6 +44,9 @@ public sealed class FirmamentMeasureCliTests
             .Select(e => e.GetString()!).Where(s => s.StartsWith("Assert.Near Hole ", StringComparison.Ordinal)).ToArray();
         Assert.Equal(5, holes.Length);
         Assert.Contains(holes, h => h.Contains("mounts_NW") && h.Contains("counterboreDiameter: 11mm") && h.Contains("counterboreDepth: 6.5mm"));
+        // Through-hole stations follow the stock, so templates leave them to the holes array.
+        Assert.All(holes, h => Assert.DoesNotContain("entry:", h));
+        Assert.All(holes, h => Assert.DoesNotContain("depth: ", h.Replace("counterboreDepth: ", "").Replace("countersinkDepth: ", "")));
         var source = File.ReadAllText(adapter);
         source = source.Insert(source.LastIndexOf('}'), string.Join("\n", holes) + "\n");
         File.WriteAllText(path, source);

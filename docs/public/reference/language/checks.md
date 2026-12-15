@@ -46,7 +46,10 @@ the build; it is never a successful build with a hidden `passed: false` result.
 
 Run `aetheris measure part.firmament --json` and look under `holes`. Copy the corresponding
 `Assert.Near Hole` from `assertionTemplates` into the model and check its expected
-values against your design. The suggested 0.001 mm tolerance is for regression
+values against your design. A template checks the support-local center, the diameter
+and any counterbore or countersink. A through hole's depth, entry and exit follow the
+stock and its placement, so a template leaves them out. Add them from `holes` when they
+are part of the design. The suggested 0.001 mm tolerance is for regression
 checks. Use a unique name, including a generated pattern member such as `mounts_Right`. For a complete
 example see [the checked mounting plate](../../../../fixtures/Regression/Assertions/named-holes.firmament).
 

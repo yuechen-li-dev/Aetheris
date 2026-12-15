@@ -55,11 +55,10 @@ internal static class FirmamentMeasureCommand
         foreach (var hole in holes)
         {
             if (named[hole.Name].Count() != 1) continue;
-            var fields = new List<string>
-            {
-                $"center: {Vector(hole.CenterMm)}", $"entry: {Vector(hole.EntryMm)}", $"exit: {Vector(hole.ExitMm)}",
-                $"diameter: {Mm(hole.DiameterMm)}", $"depth: {Mm(hole.DepthMm)}"
-            };
+            // Measured holes run to an exit rim, so depth, entry and exit follow the
+            // stock and world placement rather than the hole's intent. Templates check
+            // what the author placed; the holes array keeps the stations.
+            var fields = new List<string> { $"center: {Vector(hole.CenterMm)}", $"diameter: {Mm(hole.DiameterMm)}" };
             if (hole.CounterboreDiameterMm is double bd) fields.Add($"counterboreDiameter: {Mm(bd)}");
             if (hole.CounterboreDepthMm is double bh) fields.Add($"counterboreDepth: {Mm(bh)}");
             if (hole.CountersinkDiameterMm is double sd) fields.Add($"countersinkDiameter: {Mm(sd)}");
@@ -68,7 +67,7 @@ internal static class FirmamentMeasureCommand
         }
         var comparison = mesh ? BrepMassProperties.Evaluate(measurements.Body) : null;
         var notes = new[] { "Measurements only: declared assertions were not evaluated. This is not validation success.",
-            holes.Count > 0 ? "Hole templates use a suggested 0.001 mm regression tolerance. Choose design acceptance limits independently."
+            holes.Count > 0 ? "Hole templates check center, diameter and any counterbore or countersink with a suggested 0.001 mm regression tolerance. Add depth, entry or exit from holes only when they are design intent. Choose design acceptance limits independently."
                 : "Suggested verification tolerances cover numerical uncertainty. Choose design acceptance limits independently.",
             "Bounds are exact only for qualified rectangular stock or planar straight-edge bodies. SDF bounds are enclosing domains, not necessarily the tight bounds of Boolean results." };
         if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "measure", success = volume.Authoritative, geometryBuilt = true,

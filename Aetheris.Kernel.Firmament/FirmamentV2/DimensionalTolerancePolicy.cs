@@ -23,8 +23,16 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
     private int? Edition { get; init; }
     private bool EditionPinned { get; init; }
 
-    internal static DimensionalTolerancePolicy? Bind(string source, FirmamentCompileTimeValues values, List<string> errors)
+    internal string? Summary => Edition == null && Bands.Count == 0 ? null :
+        Name.Replace(Module + ".", "", StringComparison.Ordinal) + EditionSuffix(Edition, EditionPinned);
+
+    internal static string EditionSuffix(int? edition, bool pinned) =>
+        edition == null ? "" : $" {edition} ({(pinned ? "pinned" : "rolling")})";
+
+    internal static DimensionalTolerancePolicy? Bind(string source, FirmamentCompileTimeValues values,
+        List<string> errors, out GeometricTolerancePolicy? geometry)
     {
+        geometry = null;
         if (!source.Contains("GeneralTolerance", StringComparison.Ordinal)) return null;
         var declarations = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
             .Where(d => d.Type.Name.Text is "Pmi" or "pmi")
@@ -39,7 +47,18 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
         var fields = new FirmamentSyntaxFields(declaration, errors);
         var policy = fields.Take("policy");
         var requested = fields.Take("edition");
+        var rules = fields.Take("geometry");
+        var geometryEdition = fields.Take("geometryEdition");
         fields.Complete();
+        if (rules != null)
+            geometry = GeometricTolerancePolicy.Bind(rules, geometryEdition, values, errors);
+        else if (geometryEdition != null)
+            errors.Add($"{Code}: Set geometry before pinning geometryEdition.");
+        if (policy == null && rules != null)
+        {
+            if (requested != null) errors.Add($"{Code}: Use geometryEdition to pin geometric rules.");
+            return null;
+        }
         int? pin = null;
         if (requested != null)
         {

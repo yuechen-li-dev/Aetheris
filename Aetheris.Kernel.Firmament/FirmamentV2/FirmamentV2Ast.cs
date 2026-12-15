@@ -319,10 +319,23 @@ public sealed record FirmamentV2PmiField(string Name, string Source, FirmamentV2
 public sealed record FirmamentV2BoundPmiBlock(IReadOnlyList<FirmamentV2BoundPmiRecord> Datums, IReadOnlyList<FirmamentV2BoundPmiRecord> Dimensions, IReadOnlyList<FirmamentV2BoundPmiRecord> Controls, IReadOnlyList<string> Diagnostics)
 {
     internal DimensionalTolerancePolicy? GeneralTolerance { get; init; }
+    internal GeometricTolerancePolicy? GeometryPolicy { get; init; }
+    internal string? PolicyNote
+    {
+        get
+        {
+            var dimensions = GeneralTolerance?.Summary;
+            var geometry = Controls.Any(c => c.UsesGeneralTolerance) ? GeometryPolicy?.Summary : null;
+            if (dimensions == null && geometry == null) return null;
+            return string.Join(". ", new[] { dimensions == null ? null : "Size defaults " + dimensions,
+                geometry == null ? null : "Geometric defaults " + geometry }.OfType<string>());
+        }
+    }
     public IReadOnlyList<Drawing.DrawingPmiBundle> Bundles { get; init; } = [];
 }
 public sealed record FirmamentV2BoundPmiRecord(FirmamentV2PmiKind Kind, string Name, IReadOnlyList<string> Targets, FirmamentV2LiteralValue? DimensionValue, FirmamentV2Tolerance? DimensionTolerance, FirmamentV2LiteralValue? ControlTolerance, IReadOnlyList<string> DatumRefs, FirmamentV2SourceSpan SourceSpan, string? ProjectionSource = null, FirmamentV2HoleWallSelector? HoleWallTarget = null)
 {
+    internal bool UsesGeneralTolerance { get; init; }
     public IReadOnlyList<FirmamentV2ValueOrigin> DimensionOrigins { get; init; } = [];
     public IReadOnlyList<string> Modifiers { get; init; } = [];
     public string? ZoneForm { get; init; }

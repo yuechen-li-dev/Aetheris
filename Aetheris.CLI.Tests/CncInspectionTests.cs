@@ -27,6 +27,31 @@ public sealed partial class CncControllerTests
     }
 
     [Fact]
+    public void PolicyMetadataTravelsWithTheAssignedControl()
+    {
+        var source = Job(true);
+        var part = Path.Combine(Path.GetDirectoryName(source)!, "../PMI/showcase-bearing-mount.firmament");
+        var text = File.ReadAllText(part).Replace("  Static boreDiameter:", """
+              Concept Squareness { perpendicularity: Length }
+              Concept Struct Mill: Squareness { perpendicularity: 0.012mm }
+              Static boreDiameter:
+            """).Replace("policy: Prototype", "policy: Standard.Tolerances.ISO2768m; geometry: Mill")
+            .Replace("target: bore tolerance: 0.01mm", "target: bore tolerance: General");
+        File.WriteAllText(part, text);
+        var job = Assert.IsType<CncJob>(FirmamentCncCompiler.Compile(source).Job);
+        var plan = job.InspectionPlan;
+        Assert.True(plan.Complete);
+        Assert.Equal(37, plan.Assigned);
+        Assert.Equal(9, plan.NoteReviews);
+        var axis = Assert.Single(plan.Items, i => i.Name == "BoreSquare");
+        Assert.Equal("Mill.perpendicularity", axis.Control!.Provenance);
+        Assert.Equal(0.012, axis.ZoneTolerance);
+        Assert.Equal("A", Assert.Single(axis.DatumReferences));
+        Assert.NotEmpty(axis.Faces);
+        Assert.Equal(1989, plan.Items.Single(i => i.Name == "BlockLength").Requirement!.Edition);
+    }
+
+    [Fact]
     public void InspectionUsesNamedAxesAndCompoundCallouts()
     {
         var result = FirmamentCncCompiler.Compile(Job(true));

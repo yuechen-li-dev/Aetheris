@@ -207,6 +207,71 @@ public sealed class PmiShowcaseTests
         Assert.Contains(result.Diagnostics, d => d.Message.Contains(message, StringComparison.Ordinal));
     }
 
+    private static string DatumPlate() => File.ReadAllText(Fixture("fixtures/Canonical/PMI/general-geometry.firmament"));
+
+    [Fact]
+    public void GeometricDefaultsPreserveIndividualOverridesAndPhysicalDatumReferences()
+    {
+        var product = FirmamentBuildAndExport.CompileSource(DatumPlate());
+        Assert.True(product.IsSuccess, string.Join(" | ", product.Diagnostics.Select(d => d.Message)));
+        var rows = product.Value.GeometricRequirements;
+        Assert.Equal(4, rows.Count(r => r.Source == "General"));
+        Assert.Equal(0.02, rows.Single(r => r.Name == "BaseForm").Tolerance);
+        var special = rows.Single(r => r.Name == "Individual");
+        Assert.Equal(0.005, special.Tolerance);
+        Assert.Equal("Explicit", special.Source);
+        Assert.Null(special.Policy);
+        var axis = rows.Single(r => r.Name == "BoreSquare");
+        Assert.True(axis.EditionPinned);
+        Assert.Equal("FinishMill@2.perpendicularity", axis.Provenance);
+        var step = Step242SemanticPmiInspector.Inspect(product.Value.StepText);
+        var note = Assert.Single(step.Items, i => i.Kind == "Annotation");
+        Assert.Contains("ISO2768m 1989 (pinned)", note.Text);
+        Assert.Contains("FinishMill 2 (pinned)", note.Text);
+        foreach (var row in rows)
+        {
+            var control = Assert.Single(step.Items, i => (i.AuthoredName ?? i.Name) == row.Name);
+            Assert.Equal(row.Kind, control.Kind);
+            Assert.Equal(row.Tolerance, control.Value);
+            Assert.Equal(row.DatumReferences, control.DatumReferences);
+            Assert.NotEmpty(control.GeometricFaceEntityIds);
+        }
+    }
+
+    [Theory]
+    [InlineData("Parallelism HubFace", "Perpendicularity HubFace", "not perpendicular")]
+    [InlineData("face(hub.Top)", "face(-Z)", "coincides")]
+    [InlineData("Cylindrical datumRefs: [A]", "Cylindrical datumRefs: [B]", "not perpendicular")]
+    [InlineData("zone: Cylindrical", "", "zone: Cylindrical")]
+    [InlineData("zone: Cylindrical datumRefs: [A]", "zone: Cylindrical datumRefs: [A, B]", "one planar datum")]
+    [InlineData("Flatness BaseForm { target: face(-Z)", "Flatness BaseForm { target: bore", "Flatness needs a plane")]
+    [InlineData("WallForm { target: bore", "WallForm { target: face(-Z)", "needs a cylindrical shaft")]
+    [InlineData("geometryEdition: 2", "geometryEdition: 3", "geometryEdition must match")]
+    [InlineData("flatness: 0.02mm", "flatness: 0mm", "positive untoleranced")]
+    [InlineData("Cylindricity WallForm", "Roundness WallForm", "No general roundness")]
+    public void InapplicableGeometricDefaultsFailClosed(string from, string to, string explanation)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(DatumPlate().Replace(from, to));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains(explanation, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GeneralAxisAndPlaneCheckDifferentDirectionsAndFollowRollingPolicy()
+    {
+        var source = DatumPlate().Replace("geometryEdition: 2", "")
+            .Replace("Perpendicularity BoreSquare", "Parallelism BoreSquare")
+            .Replace("Cylindrical datumRefs: [A]", "Cylindrical datumRefs: [B]")
+            .Replace("Parallelism HubFace", "Perpendicularity HubFace")
+            .Replace("face(hub.Top) tolerance: General datumRefs: [A]", "face(hub.Top) datumRefs: [B]");
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var rows = result.Value.GeometricRequirements;
+        Assert.False(rows.Single(r => r.Name == "HubFace").EditionPinned);
+        Assert.Equal(0.03, rows.Single(r => r.Name == "BoreSquare").Tolerance);
+        Assert.Contains("FinishMill 2 (rolling)", result.Value.StepText);
+    }
+
     private const string Plate = """
         Model P {
           units: mm

@@ -289,6 +289,27 @@ public static partial class FirmamentBuildAndExport
             item.Name == note.Name && item.Text == note.Text)))
             return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                 "firmament-v2-pmi-note-export-missing: The STEP export did not preserve every authored part note.", "FirmamentV2.PmiExportParity")]);
+        if (document.BoundPmi?.PolicyNote is { } summary && !inspection.Items.Any(i =>
+            i.Kind == "Annotation" && i.Name == GeometricTolerancePolicy.NoteName && i.Text == summary))
+            return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                "firmament-v2-pmi-policy-export-missing: STEP did not retain the selected tolerance policy.", "FirmamentV2.PmiExportParity")]);
+        if (document.BoundPmi?.GeneralTolerance != null)
+        {
+            var emitted = inspection.Items.ToLookup(i => i.AuthoredName ?? i.Name, StringComparer.Ordinal);
+            foreach (var requirement in DimensionalTolerancePolicy.Describe(document.BoundPmi, export.RuntimeStepPmi)
+                .Where(d => d.Source == "General"))
+            {
+                if (emitted[requirement.Name].ToArray() is not [var size] ||
+                    size.TolerancePlus != requirement.Plus || size.ToleranceMinus != requirement.Minus)
+                    return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                        $"firmament-v2-pmi-policy-limits: STEP did not preserve the limits for {requirement.Name} from {requirement.Provenance}.",
+                        "FirmamentV2.PmiExportParity")]);
+            }
+        }
+        foreach (var rule in GeometricTolerancePolicy.Describe(document.BoundPmi).Where(g => g.Source == "General"))
+            if (Analysis.GeometricApplicability.Check(export, rule, inspection) is { } reason)
+                return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                    $"firmament-v2-pmi-general-applicability: {rule.Name} ({rule.Kind}). {reason}", "FirmamentV2.PmiExportParity")]);
         if (inspection.Success && inspection.DatumCount == expectedDatums && inspection.DimensionCount == expectedDiameters && inspection.GeometricToleranceCount == expectedControls)
             return KernelResult<bool>.Success(true);
 
@@ -3645,6 +3666,8 @@ public static partial class FirmamentBuildAndExport
                 var ids = b.Targets.Select(t => holeByName.TryGetValue(t, out var h) ? h.FeatureId : explicitFeatureIds?.GetValueOrDefault(t)).ToArray();
                 return ids.Any(id => id is null) ? [-1] : ids.SelectMany(id => ShaftFaces(id!)).Distinct().Order().ToArray();
             }, StringComparer.Ordinal);
+        if (document.BoundPmi?.PolicyNote is { } summary)
+            result.Add(new Step242SemanticPmiNote(GeometricTolerancePolicy.NoteName, targetSolid, summary));
         if (document.BoundPmi?.GeneralTolerance is { } policy)
             for (int i = 0; i < result.Count; i++) result[i] = policy.Apply(result[i], boundPmiByName);
         return result.Select(item => holeSets.TryGetValue(item switch { Step242SemanticPmiHole h => h.Name ?? "", Step242SemanticPmiGeometricTolerance g => g.Name, _ => "" }, out var setFaces)

@@ -22,6 +22,7 @@ public sealed record InspectionItem(string Name, string Record, string Kind, str
     public double? Minus { get; init; }
     public bool Basic { get; init; }
     public DimensionalRequirement? Requirement { get; init; }
+    public GeometricRequirement? Control { get; init; }
     public double? ZoneTolerance { get; init; }
     public string? ZoneForm { get; init; }
     public IReadOnlyList<string> Modifiers { get; init; } = [];
@@ -74,6 +75,7 @@ public sealed record InspectionPlan(InspectionItem[] Items)
                 Basic = authored.GetValueOrDefault(owner)?.Basic == true
             });
         }
+        var controls = GeometricTolerancePolicy.Describe(block).ToDictionary(c => c.Name, StringComparer.Ordinal);
         foreach (var g in pmi.Controls)
         {
             InspectionAxis[] axes = [];
@@ -99,11 +101,16 @@ public sealed record InspectionPlan(InspectionItem[] Items)
             Add(g, new(g.Name, g.Name, g.ToleranceKind, "CMM")
             {
                 Quantity = g.Quantity ?? 1, ZoneTolerance = g.Value, ZoneForm = g.ZoneForm, Modifiers = g.Modifiers,
+                Control = controls.GetValueOrDefault(g.Name),
                 DatumReferences = g.DatumReferences, BasicAxes = axes, Unresolved = issue
             });
         }
         foreach (var n in pmi.Notes)
+        {
+            // The generated policy summary describes existing requirements.
+            if (n.FeatureId == GeometricTolerancePolicy.NoteName && block?.PolicyNote == n.Text) continue;
             Add(n, new(n.FeatureId, n.FeatureId, "Note", "ManualReview") { Note = n.Text, Targets = [n.Target] });
+        }
         foreach (var name in authored.Keys.Except(rows.Select(i => i.Record)))
             rows.Add(new(name, name, "Unresolved", "Review") { Unresolved = "No emitted characteristic for this PMI record." });
         // A step names the authored record. Suggest a method usable for the entire

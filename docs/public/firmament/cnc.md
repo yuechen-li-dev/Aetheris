@@ -106,6 +106,14 @@ In **Inspection and shop notes**, expand a bundle to see target names, model fac
 
 With `requireInspectionPlan: true`, missing assignments in a submitted plan disprove coverage. No plan, no measurable PMI or unresolved geometry leaves the check unknown. Both outcomes block the post. The check covers only requirements present in semantic PMI. Use `requireResolvedTolerances` separately to require numeric limits. The job review shows the selected rule, its resolved edition and table row when applicable, and the intervals of part-level stack-ups. In `job.json` see `removal.toleranceStackups`. Review dimensions marked `needsLimitReview` against the drawing and general tolerances. Free text stays verbatim for review, including finish and material requirements. An assigned plan supplies no measurements, process capability evidence or CMM program.
 
+For [general geometric tolerances](pmi.md#general-geometric-tolerances),
+inspect `inspectionPlan.items[].control` in the job report. It identifies
+the rule, edition, total zone width, targets and datum references.
+Assign the named control to an inspection step. The generated
+`TolerancePolicy` annotation describes existing limits and needs no step.
+Authored shop notes still require review. A nominal geometry check only
+establishes that the rule applies to the CAD model.
+
 ## Check the process plan
 
 Use `--require-planned` with `validate` or `build` to check a plan before posting. The [example shop](../../../fixtures/Canonical/CNC/shop.firmament) supplies synthetic machine limits and cutting data for testing. They have no shop qualification.

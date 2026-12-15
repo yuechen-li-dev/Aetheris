@@ -74,10 +74,21 @@ internal static class FirmamentMeasureCommand
         if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "measure", success = volume.Authoritative, geometryBuilt = true,
             status = "MeasuredNotAsserted", assertionsEvaluated = false, target = measurements.TargetBodyId, volume, bounds, topology, holes,
             dimensionalRequirements = built.Value.DimensionalRequirements,
+            geometricRequirements = built.Value.GeometricRequirements,
             meshComparison = comparison, assertionTemplates = snippets, notes }, jsonOptions));
         else
         {
             stdout.WriteLine("MeasuredNotAsserted — declared assertions were not evaluated.");
+            if (built.Value.DimensionalRequirements.Count + built.Value.GeometricRequirements.Count > 0)
+                stdout.WriteLine("Design requirements (mm). No physical inspection results.");
+            foreach (var d in built.Value.DimensionalRequirements)
+            {
+                var limits = d.Minimum.HasValue && d.Maximum.HasValue
+                    ? FormattableString.Invariant($"[{d.Minimum:G12}, {d.Maximum:G12}]") : "no individual limits";
+                stdout.WriteLine(FormattableString.Invariant($"  {d.Name}  {d.Nominal:G12}  {limits}  {d.Provenance ?? d.Source}"));
+            }
+            foreach (var g in built.Value.GeometricRequirements)
+                stdout.WriteLine(FormattableString.Invariant($"  {g.Name}  {g.Kind} {g.Tolerance:G12} {string.Join(" | ", g.DatumReferences)}  {g.Provenance ?? g.Source}"));
             stdout.WriteLine(FormattableString.Invariant($"Volume: {volume.ValueMm3:G17} mm^3; interval [{volume.LowerBoundMm3:G17}, {volume.UpperBoundMm3:G17}]; method={volume.Method}; errorBound={volume.ErrorBoundMm3:G17} mm^3"));
             if (volume.Diagnostic is { } message) stderr.WriteLine(message);
             stdout.WriteLine($"Topology: {topology.Faces} faces, {topology.Edges} edges, {topology.Vertices} vertices, {topology.Shells} shells");

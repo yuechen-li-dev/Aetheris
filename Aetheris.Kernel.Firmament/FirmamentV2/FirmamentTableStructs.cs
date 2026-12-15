@@ -22,7 +22,7 @@ internal sealed partial class FirmamentCompileTimeValues
             .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
             .Where(d => d.Type.Name.Text == "GeneralTolerance")
             .SelectMany(d => d.Body?.Statements.OfType<FieldSyntax>() ?? [])
-            .Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "policy"))
+            .Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "policy") || FirmamentSyntaxFields.SameField(f.Name.Text, "geometry"))
             .Select(f => FirmamentSyntaxValues.Reference(f.Value)).ToHashSet(StringComparer.Ordinal);
         var concepts = new FirmamentConcepts(text, this);
         foreach (var d in declarations)

@@ -41,6 +41,7 @@ public static class FirmamentBuildAdmissionValidation
         {
             Status = !compilation.IsSuccess || fatal > 0 ? "invalid" : report.Status,
             ValidationLevel = compilation.IsSuccess ? "Built" : "BuildRejected",
+            GeometricRequirements = compilation.IsSuccess ? compilation.Value.GeometricRequirements : [],
             DimensionalRequirements = compilation.IsSuccess ? compilation.Value.DimensionalRequirements : [],
             ToleranceStackups = compilation.IsSuccess ? compilation.Value.ToleranceStackups : [],
             Diagnostics = diagnostics,
@@ -78,6 +79,7 @@ public static class FirmamentBuildAdmissionValidation
         {
             Status = built.IsSuccess && fatal == 0 ? "valid" : "invalid",
             ValidationLevel = built.IsSuccess ? "Built" : "BuildRejected",
+            GeometricRequirements = built.IsSuccess ? built.Value.GeometricRequirements : [],
             DimensionalRequirements = built.IsSuccess ? built.Value.DimensionalRequirements : [],
             ToleranceStackups = built.IsSuccess ? built.Value.ToleranceStackups : [],
             ParserRoute = route,

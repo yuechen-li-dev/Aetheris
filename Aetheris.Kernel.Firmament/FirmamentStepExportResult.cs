@@ -46,6 +46,8 @@ public sealed record FirmamentStepExportResult(
     // Lowerer-owned receipts distinguish generated feature PMI from authored projections.
     [JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Core.Step242.Step242SemanticPmi> GeneratedSemanticPmi { get; init; } = [];
     public IReadOnlyList<Assembly.ToleranceStackupResultIr> ToleranceStackups { get; init; } = [];
+    public IReadOnlyList<FirmamentV2.GeometricRequirement> GeometricRequirements =>
+        FirmamentV2.GeometricTolerancePolicy.Describe(RuntimeAdmissionDocument?.BoundPmi);
     public IReadOnlyList<FirmamentV2.DimensionalRequirement> DimensionalRequirements =>
         FirmamentV2.DimensionalTolerancePolicy.Describe(RuntimeAdmissionDocument?.BoundPmi, RuntimeStepPmi);
     public IReadOnlyList<FirmamentV2.FirmamentGeometryAssertionResult> GeometryAssertions { get; init; } = [];

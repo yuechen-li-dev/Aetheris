@@ -98,6 +98,7 @@ function showCoverage(s){
       if(q.nominal!=null)add(req,'p',q.nominal+tol);
       const r=q.requirement;
       if(r?.source==='General')add(req,'small',r.provenance+(r.edition==null?'':r.editionPinned?' · pinned':' · rolling')+' · '+r.minimum+' to '+r.maximum+' mm');
+      if(q.control?.source==='General')add(req,'small',q.control.provenance+' · nominal geometry checked');
       if(q.zoneTolerance!=null)add(req,'p',[(q.zoneForm==='Cylindrical'?'Ø':'')+q.zoneTolerance,
         ...q.modifiers,...q.datumReferences].join(' | '));
       if(q.note)add(req,'p',q.note);

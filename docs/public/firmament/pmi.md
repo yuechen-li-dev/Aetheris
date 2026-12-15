@@ -145,7 +145,7 @@ policy and field that supplied them. Use [stack-ups](../reference/language/check
 to check a minimum or [CNC checks](cnc.md#assert-manufacturing-requirements)
 to require coverage.
 
-The policy applies to published dimensions. It leaves model construction,
+The size policy applies to published dimensions. It leaves model construction,
 geometric controls and kernel tolerances alone. It cannot interpret a standards
 note, set angular limits, infer missing dimensions or qualify a process.
 
@@ -224,6 +224,73 @@ when its rules change. A fixed Static Record has no edition.
   overlaps, gaps and reversed intervals reject.
 - The example makes 6 mm acceptable from 5.96 to 6.08 mm. Its 14 mm stock
   can be as thin as 13.88 mm. The worst-case remaining floor is 7.80 mm.
+
+## General geometric tolerances
+
+Use a shop policy to set the width of a published control. The
+[datum plate](../../../fixtures/Canonical/PMI/general-geometry.firmament)
+has a mounting face, a raised pad and a through bore. Its `FinishMill`
+Concept Struct specifies a total perpendicularity zone of 0.01 mm.
+The part designer still chooses which bore to control and which face
+establishes the datum.
+
+```firmament
+GeneralTolerance {
+  policy: Standard.Tolerances.ISO2768m
+  edition: 1989
+  geometry: FinishMill
+  geometryEdition: 2
+}
+Datum A { target: face(-Z) }
+Perpendicularity BoreSquare {
+  target: bore
+  tolerance: General
+  zone: Cylindrical
+  datumRefs: [A]
+}
+```
+
+Use one `GeneralTolerance` block inside `Pmi`. You can select either policy
+alone. Omit `geometryEdition` to follow the current definition. A pin
+requires the same positive integer `edition` on the selected Concept Struct.
+The size table and shop policy have independent editions. ISO2768m only
+supplies size limits in this example.
+
+Declare the fields you need as positive, untoleranced `Length` values in mm.
+These are total widths, so 0.01 mm means a zone 0.01 mm wide. With
+`geometry` selected, omitting the tolerance on a named control also requests
+the general rule. An individual tolerance always wins.
+
+| Field | Supported target | Datum |
+| --- | --- | --- |
+| `flatness` | One plane | None |
+| `cylindricity` | One cylinder | None |
+| `parallelism`, `perpendicularity` | One plane or a cylinder axis with `zone: Cylindrical` | One distinct plane |
+
+The compiler checks the finished faces. Split faces can share one plane
+or cylinder. In the example the bore axis is perpendicular to the base
+and parallel to the side. Substituting side datum B for A on `BoreSquare`
+fails. A missing rule, incompatible support, multiple targets or material
+modifiers also prevent inheritance. Give position, profile and more complex
+datum frames their own tolerances. No control is inferred from an unnamed
+surface or free text.
+
+Read `geometricRequirements` beside `dimensionalRequirements` in `measure --json`
+and `build --json`, or under `firmamentV2Validation` in full validation.
+`NominalGeometryChecked` means the modeled surfaces support the inherited
+rule. Inspection of a manufactured part is still required. AP242 carries
+the numeric controls, faces and datum references. A generated
+`TolerancePolicy` annotation names the selected size table or editioned
+size policy and any inherited geometric policy. Reserve that name when
+using these policies. The drawing carries the same note. Use the JSON
+report to trace each requirement back to its rule.
+
+The automatic plate drawing planner can apply a resolved hole diameter
+limit to its hole schedule. Continue to specify stock and coordinate
+tolerances separately. For geometric controls and the bearing mount's
+counterbore callouts, use `drawing generate --reference-only` to review
+the PMI tables. Automatic production layout rejects controls it cannot
+place. Reference sheets are unsuitable for manufacture.
 
 ## Annotating native faces
 

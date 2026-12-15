@@ -290,6 +290,27 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Contains(result.Diagnostics, d => (d.Source + d.Message).Contains("pmi-bundle-invalid"));
     }
 
+    [Fact]
+    public void ResolvedPolicyFitsTheTwoSheetRegisterWithoutDroppingShopNotes()
+    {
+        using var scratch = new Scratch();
+        var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical/PMI/showcase-bearing-mount.firmament"))
+            .Replace("policy: Prototype", "policy: Standard.Tolerances.ISO2768m; edition: 1989");
+        var model = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(model.IsSuccess, string.Join("; ", model.Diagnostics.Select(i => i.Message)));
+        var result = FirmamentDrawingCompiler.GenerateFromStepOrReference(model.Value.StepText, "Fixture", "fixture.step",
+            FirmamentDrawingCompiler.AuthoredPmiNames(model.Value), scratch.Path, FirmamentDrawingCompiler.AuthoredPmiBundles(model.Value));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics));
+        var pages = result.Artifacts!.Drawing.Pages;
+        Assert.Equal(2, pages.Count);
+        var notes = pages.SelectMany(p => p.Notes).ToArray();
+        Assert.Contains(notes, n => n.Contains("ISO2768m 1989 (pinned)"));
+        Assert.Contains(notes, n => n.Contains("BORE Ra 0.8"));
+        var rows = pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows);
+        Assert.Contains(rows, r => r[1] == "PocketDepth" && r[3] == "2X 6 ±0.1");
+        Assert.Contains(rows, r => r[1] == "MountSize" && r[3] == "4X 6.5 ±0.2");
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

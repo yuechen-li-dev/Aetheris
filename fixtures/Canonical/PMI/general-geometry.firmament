@@ -1,0 +1,42 @@
+// Published controls inherit shop rules unless they specify their own limits.
+Model DatumPlate {
+  units: mm
+  Concept SurfaceLimits {
+    edition: int
+    flatness: Length
+    parallelism: Length
+    perpendicularity: Length
+    cylindricity: Length
+  }
+  Concept Struct FinishMill: SurfaceLimits {
+    edition: 2
+    flatness: 0.02mm
+    parallelism: 0.03mm
+    perpendicularity: 0.01mm
+    cylindricity: 0.015mm
+  }
+
+  Profile blank = Rect2 { center: [0mm, 0mm]; size: [60mm, 40mm] }
+  Profile pad = Circle2 { center: [0mm, 0mm]; radius: 10mm }
+  Compose plate {
+    Base stock { profile: blank; from: 0mm; to: 8mm; role: Stock }
+    Boss hub { on: Top; profile: pad; height: 6mm }
+    Hole<Shaft> bore { on: +Z; center: [0mm, 0mm]; diameter: 8mm; end: ThroughAll }
+  }
+  Pmi {
+    GeneralTolerance {
+      policy: Standard.Tolerances.ISO2768m
+      edition: 1989
+      geometry: FinishMill
+      geometryEdition: 2
+    }
+    Datum A { target: face(-Z) }
+    Datum B { target: face(-X) }
+    Dimension Thickness { target: stock.Height }
+    Flatness BaseForm { target: face(-Z) }
+    Parallelism HubFace { target: face(hub.Top) tolerance: General datumRefs: [A] }
+    Perpendicularity BoreSquare { target: bore tolerance: General zone: Cylindrical datumRefs: [A] }
+    Cylindricity WallForm { target: bore tolerance: General }
+    Flatness Individual { target: face(-X) tolerance: 0.005mm }
+  }
+}

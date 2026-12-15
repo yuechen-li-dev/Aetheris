@@ -167,13 +167,15 @@ Instance Seed: MountingPlateContract {
     }
 }
 Instance Design = Seed with {
-    Bounds: Box3 { size: [Width, Height, Thickness] }
+    Bounds: Box3 { size: [Width + 2 * Thickness, Height, Thickness] }
 }
 ```
 
-`Seed` keeps its 60 mm width. In `Design`, the inherited expressions for
-`TopPlane` and `MountPoints` use the new bounds. The compiler checks the
-result against the same contract, including instances that nobody uses.
+`Seed` keeps its 60 mm width. `Design` adds one plate thickness on each
+side of the requested width. With a 64 mm width and 8 mm thickness,
+the finished plate is 80 mm wide. The inherited `TopPlane` and `MountPoints`
+use the new bounds. The compiler checks the result against the same
+contract, including instances that nobody uses.
 
 - Name a typed source in the same scope. Repeat its contract if useful,
   as in `Instance Design: MountingPlateContract = Seed with { ... }`.
@@ -183,6 +185,27 @@ result against the same contract, including instances that nobody uses.
   by overriding its Template arguments. This preserves its requirements.
 - `Concept Struct Name: Contract` remains valid, including as the source
   of an instance variant. Bare `Struct` still defines reusable construction.
+
+### Expressions in spatial members
+
+Both `Instance` and `Concept Struct` accept arithmetic in spatial fields.
+Use Template inputs, checked numeric `Static` values or numeric members of
+the same instance. A member can refer to a later member. Local names take
+precedence over outer values and cycles are errors. A contract-backed box
+cannot carry a tolerance from a `Static` input, so the compiler rejects that
+case.
+
+| Field | Example | Required result |
+| --- | --- | --- |
+| `Box3.size` | `[Width + 10mm, Height / 2, Thickness]` | Three positive lengths |
+| `Plane.origin` | `[0mm, 0mm, Thickness / 2]` | Three coordinates in mm. Bare numbers use mm. |
+| `Plane.normal` and optional `up` | `[Cos(Angle), Sin(Angle), 0]` | Three unitless components |
+| `Grid.within` | `Bounds.Face(+Z).Inset(2.5mm * Pow(2, 2))` | A nonnegative inset that fits the face |
+| `Grid.columns` and `rows` | `Count + 1` | Positive `Int` values, at most 1,024 points total |
+
+Each result must be finite. Division produces a floating-point result for
+two integers, so `4 / 2` cannot serve as a grid count. Use `2` or an
+integer expression instead.
 
 ## Construction data: `Concept Struct`
 

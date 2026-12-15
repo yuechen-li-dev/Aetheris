@@ -175,12 +175,18 @@ public sealed class FirmamentConceptRequirementsTests
         Assert.Equal(valid, FirmamentBuildAndExport.CompileSource(source).IsSuccess);
     }
 
-    [Fact]
-    public void InstanceVariantRebindsInheritedGeometryAndRetainsTheOriginalContract()
+    [Theory]
+    [InlineData(64, 8, 80)]
+    [InlineData(70, 10, 90)]
+    public void InstanceVariantRebindsInheritedGeometryAndRetainsTheOriginalContract(int width, int thickness, int expectedWidth)
     {
-        var variant = Fixture("instance-variant");
+        var variant = Fixture("instance-variant")
+            .Replace("Width: 64mm", $"Width: {width}mm")
+            .Replace("Thickness: 8mm", $"Thickness: {thickness}mm");
         var direct = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
-            "fixtures/Canonical/Templates/generic-mounting-plate.firmament"));
+            "fixtures/Canonical/Templates/generic-mounting-plate.firmament"))
+            .Replace("Width: 80mm", $"Width: {expectedWidth}mm")
+            .Replace("Thickness: 8mm", $"Thickness: {thickness}mm");
         var expected = FirmamentBuildAndExport.CompileSource(direct);
         Assert.True(expected.IsSuccess);
         foreach (var source in new[] { variant, variant.Replace("Instance ", "Concept Struct ") })

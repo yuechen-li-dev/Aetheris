@@ -17,7 +17,7 @@ Struct MountingPlate: MountingPlateContract {
         }
     }
     Instance Design = Seed with {
-        Bounds: Box3 { size: [Width, Height, Thickness] }
+        Bounds: Box3 { size: [Width + 2 * Thickness, Height, Thickness] }
     }
     Box Plate { bounds: Design.Bounds }
     Modify Plate {
@@ -36,7 +36,7 @@ Struct MountingPlate: MountingPlateContract {
 }
 
 Struct StandardMountingPlate = MountingPlate<
-    Width: 80mm,
+    Width: 64mm,
     Height: 50mm,
     Thickness: 8mm,
     HoleDiameter: 8.5mm

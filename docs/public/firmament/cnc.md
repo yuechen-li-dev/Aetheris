@@ -402,7 +402,7 @@ List each setup once. The origin is a point in part coordinates. Subtract that p
 
 ## Define the shop
 
-Use ordinary [Firmament data and templates](templates.md) for the catalog. Declare a `Record` for each stock or cutter type you use. A `Static` names an instance and `with` derives a variant. The [shop example](../../../fixtures/Canonical/CNC/shop.firmament) derives a smaller cutter while retaining its flute count.
+Use ordinary [Firmament data and templates](templates.md) for the catalog. Declare a `Record` for each stock or cutter type you use. A `Static` binds a Record value and `with` derives a variant. The [shop example](../../../fixtures/Canonical/CNC/shop.firmament) derives a smaller cutter while retaining its flute count.
 
 ```firmament
 Record FlatEndMill { diameter: Length; fluteLength: Length; length: Length; flutes: Int }
@@ -420,7 +420,17 @@ Static EM4: FlatEndMill = EM6 with {
 }
 ```
 
-Use `Concept Struct` for the mounted assemblies, passes, cycles, supports and setups that relate these values. A shop can supply several stock sizes. The job selects one by name. Existing direct stock and cutter declarations using `Concept Struct` remain supported.
+Use [Instance](../reference/language/requirements.md#contract-instances) for mounted assemblies, passes, cycles, supports and setups. The [bore study](../../../fixtures/Canonical/CNC/bore-capabilities.firmament) reuses the projection and holder of a mounted tool while changing its cutter, data and slot.
+
+```firmament
+Instance PresetTool = BoreTool with {
+    cutter: Preset22
+    cuttingData: PresetData
+    slot: 9
+}
+```
+
+To change only projection, write `Instance LongTool = BoreTool with { stickout: 46mm }`. Select the desired assembly in the setup and cycle. Two mounted tools need distinct slots. Existing declarations using `Concept Struct` remain supported, including direct stock and cutter declarations.
 
 | CNC type | Required fields |
 | --- | --- |

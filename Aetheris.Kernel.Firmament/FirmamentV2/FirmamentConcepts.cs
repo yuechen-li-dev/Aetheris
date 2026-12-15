@@ -122,8 +122,8 @@ internal sealed class FirmamentConcepts
                     if (include != null && !include(d)) continue;
                     var name = FirmamentSyntaxValues.Reference(d.Annotation);
                     if (name is null || !contracts.TryGetValue(name, out var contract))
-                        Add("contract-unresolved", "A Concept Struct conformance annotation must name a declared structural Concept; compose contracts in a named Concept first.", d.Annotation.Span);
-                    else if (!ConceptIrResolver.ProvidesContract(source, d, contract, out var reasons))
+                        Add("contract-unresolved", "Use Instance name: Contract with a declared structural Concept. Use Static for Record data.", d.Annotation.Span);
+                    else if (!ConceptIrResolver.ProvidesContract(source, d, contract, scalars, out var reasons))
                     {
                         bindingDiagnostics.AddRange(reasons);
                         diagnostics.Add(new("firmament-concept-structural-conformance-failed", "error",
@@ -203,7 +203,7 @@ internal sealed class FirmamentConcepts
             && d.Modifiers.Any(m => m.Name.Text == "Concept") && d.Name?.Text == type).ToArray();
         if (supplied.Length != 1 || supplied[0].Annotation is not ReferenceSyntax claim || !contracts.TryGetValue(claim.Name.Text, out var actual)) return false;
         if (!required.Members.Values.All(m => actual.Members.TryGetValue(m.Name, out var provided) && provided.Type == m.Type)) return false;
-        var valid = ConceptIrResolver.ProvidesContract(source, supplied[0], actual, out var reasons);
+        var valid = ConceptIrResolver.ProvidesContract(source, supplied[0], actual, scalars, out var reasons);
         bindingDiagnostics.AddRange(reasons);
         return valid;
     }

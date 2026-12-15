@@ -312,6 +312,13 @@ public static class FirmamentSyntaxParser
                 var field = new FieldSyntax(new("Units", headerUnit.Span), unit, headerUnit.Span);
                 body = body is null ? new([field], headerUnit.Span) : body with { Statements = new StatementSyntax[] { field }.Concat(body.Statements).ToArray() };
             }
+            // Keep the author's token span for diagnostics. An assembly occurrence
+            // or a reference to a type named Instance keeps its original meaning.
+            if (!occurrence && type.Name.Text == "Instance" && name != null && modifiers.Count == 0)
+            {
+                modifiers.Add(type with { Name = type.Name with { Text = "Concept" } });
+                type = type with { Name = type.Name with { Text = "Struct" } };
+            }
             return new(type, name, modifiers.ToArray(), parameters, annotation, result, clauses.ToArray(), initializer, body, occurrence, Span(start)) { Target = target, HasParameterList = hasParameterList };
         }
 

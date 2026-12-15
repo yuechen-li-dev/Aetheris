@@ -40,6 +40,54 @@ public sealed partial class CncControllerTests
         return doc.RootElement.Clone();
     }
 
+    [Fact]
+    public void StaticAssemblyExplainsTheContractSpelling()
+    {
+        var file = Job();
+        File.WriteAllText(file,File.ReadAllText(file).Replace("Concept Struct SeatTool: ToolAssembly {",
+            "Static SeatTool: ToolAssembly = ToolAssembly {"));
+        var issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
+        Assert.Equal("cnc-instance-required",issue.Code);
+        Assert.Contains("Instance SeatTool: ToolAssembly",issue.Message);
+    }
+
+    [Fact, Trait("Category","Slow")]
+    public void ToolVariantsKeepReferencesAndRecomputePassExpressions()
+    {
+        var file = Job();
+        var source = File.ReadAllText(file).Replace("Concept Struct Cycle: PlateCycle", """
+            Instance LongSeat = SeatTool with { stickout: 26mm }
+            Instance FinalSeat: ToolAssembly = LongSeat with { slot: 5 }
+            Instance Pass: MillPass {
+                tool: Rougher
+                maxStepDown: tool.cutter.diameter * 0.25
+                maxStepOver: tool.cutter.diameter * 0.3
+                wallAllowance: 0.1mm
+                floorAllowance: 0.1mm
+            }
+            Instance Custom = Pass with { tool: Finisher }
+            Instance Cycle: PlateCycle
+            """).Replace("counterbore: SeatTool","counterbore: FinalSeat")
+            .Replace("MountDrill, SeatTool]","MountDrill, FinalSeat]").Replace("roughing: Bulk","roughing: Custom");
+        File.WriteAllText(file,source);
+        Run(0,"lock",file);
+        var result = FirmamentCncCompiler.Compile(file);
+        Assert.True(result.IsSuccess,string.Join("\n",result.Diagnostics.Select(d => d.Message)));
+        var setup = Assert.Single(result.Job!.Setups);
+        var seat = Assert.Single(setup.Tools,t => t.Name == "FinalSeat");
+        Assert.Equal(26,seat.Stickout);
+        Assert.Equal("SeatData",seat.CuttingData!.Name);
+        Assert.Equal(1,setup.Roughing.MaxStepDown);
+        Assert.Equal(1.2,setup.Roughing.MaxStepOver,8);
+        var output = Path.Combine(Path.GetDirectoryName(file)!,"derived");
+        Run(0,"build",file,"--post","linuxcnc","--output",output);
+        Assert.Contains("T5 M6",File.ReadAllText(Path.Combine(output,"program.ngc")));
+        File.WriteAllText(file,source.Replace("26mm","26deg"));
+        var issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
+        Assert.Equal("cnc-measure",issue.Code);
+        Assert.Contains("26deg",source.Replace("26mm","26deg").Substring(issue.SourceSpan!.Start,issue.SourceSpan.Length));
+    }
+
     [Fact, Trait("Category","Slow")]
     public void PatternedBoxUsesTheEmittedStackAndNeedsNoChamferTool()
     {

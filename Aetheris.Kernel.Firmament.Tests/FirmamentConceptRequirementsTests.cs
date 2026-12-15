@@ -175,6 +175,52 @@ public sealed class FirmamentConceptRequirementsTests
         Assert.Equal(valid, FirmamentBuildAndExport.CompileSource(source).IsSuccess);
     }
 
+    [Theory]
+    [InlineData(64, 8, 80)]
+    [InlineData(70, 10, 90)]
+    public void InstanceVariantRebindsInheritedGeometryAndRetainsTheOriginalContract(int width, int thickness, int expectedWidth)
+    {
+        var variant = Fixture("instance-variant")
+            .Replace("Width: 64mm", $"Width: {width}mm")
+            .Replace("Thickness: 8mm", $"Thickness: {thickness}mm");
+        var direct = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
+            "fixtures/Canonical/Templates/generic-mounting-plate.firmament"))
+            .Replace("Width: 80mm", $"Width: {expectedWidth}mm")
+            .Replace("Thickness: 8mm", $"Thickness: {thickness}mm");
+        var expected = FirmamentBuildAndExport.CompileSource(direct);
+        Assert.True(expected.IsSuccess);
+        foreach (var source in new[] { variant, variant.Replace("Instance ", "Concept Struct ") })
+        {
+            var build = FirmamentBuildAndExport.CompileSource(source);
+            Assert.True(build.IsSuccess, string.Join("\n",build.Diagnostics.Select(d => d.Message)));
+            Assert.Equal(expected.Value.StepText,build.Value.StepText);
+        }
+    }
+
+    [Theory]
+    [InlineData("Static Copy: Bounded = Bounded { Bounds: Box3 { Size: [1mm,2mm,3mm] } }","firmament-instance-required")]
+    [InlineData("Instance Copy = Seed with { Bounds: 5mm }","firmament-concept-structural-conformance-failed")]
+    [InlineData("Instance Copy = Seed with { Size: 5mm }","firmament-instance-unknown")]
+    [InlineData("Instance Copy = Seed with { Bounds: 5mm; Bounds: 6mm }","firmament-instance-duplicate")]
+    [InlineData("Instance Copy: Other = Seed with { }","firmament-instance-contract")]
+    [InlineData("Instance Copy = Later with { } Instance Later = Copy with { }","firmament-instance-cycle")]
+    [InlineData("Instance Copy = Missing with { }","firmament-instance-source")]
+    [InlineData("Instance Copy { Bounds: 5mm }","firmament-instance-header")]
+    [InlineData("Record Spec { diameter: Length } Instance Copy: Spec { diameter: 4mm }","firmament-instance-record")]
+    public void InstanceDerivationCannotBypassConformance(string declaration,string diagnostic)
+    {
+        var source = $$"""
+            Concept Bounded { Bounds: Box3 }
+            Instance Seed: Bounded { Bounds: Box3 { Size: [4mm,3mm,2mm] } }
+            {{declaration}}
+            Model Product { units: mm Box Body { size: [4mm,3mm,2mm] } }
+            """;
+        var parsed = FirmamentV2Parser.Parse(source);
+        Assert.False(parsed.IsSuccess);
+        Assert.Contains(parsed.SyntaxDiagnostics,d => d.Code == diagnostic);
+        Assert.False(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
+    }
+
     [Fact]
     public void AnUnusedConformanceClaimStillCannotLie()
     {

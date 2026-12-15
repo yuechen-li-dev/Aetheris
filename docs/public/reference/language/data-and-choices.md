@@ -28,8 +28,9 @@ Inside a `Feature`, use `let` for a local derived value. There is no general
 
 ## Records and `with`
 
-A `Record` declares a named data shape with typed fields. A Record value is
-data, not a body.
+A `Record` declares a named data shape with typed fields. Bind a value with
+`Static`. When a consumer specifies a structural contract, use an
+[Instance](requirements.md#contract-instances) to supply its members.
 
 ```text
 Record PlateSpec { width: Length; depth: Length; thickness: Length }

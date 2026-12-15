@@ -111,7 +111,14 @@ public static class FirmamentDependencies
         var lockPath = Path.Combine(Path.GetDirectoryName(full)!, FirmamentDependencyLock.FileName);
         if (!File.Exists(lockPath)) return requireLock
             ? [new("firmament-lock-required", "Locked compilation requires " + lockPath) { SourceSpan = new(full, 0, 0) }] : [];
-        return FirmamentModuleGraph.Load(File.ReadAllText(full), full).Diagnostics;
+        var graph = FirmamentModuleGraph.Load(File.ReadAllText(full), full);
+        // A dependency-free part can be checked independently next to its owning job,
+        // including while editing it. Never relax explicit locked builds or unrelated roots.
+        if (!requireLock && graph.Diagnostics is [{ Code: "firmament-lock-root-mismatch" }]
+            && graph.Locked is { } owner && graph.Dependencies is [{ IsRoot: true }]
+            && owner.Dependencies.Any(d => d.Format == "firmament" && d.Path == graph.Relative(full)))
+            return [];
+        return graph.Diagnostics;
     }
 
     public static FirmamentDependencyInspection InspectFile(string path, bool update = false)
@@ -141,9 +148,10 @@ public static class FirmamentDependencies
         {
             if (previous.Root != graph.Relative(full)) return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-root-mismatch", "The existing lock belongs to another root document.")]);
             var changed = entries.Where(d => previous.Dependencies.SingleOrDefault(old => old.Path == d.Path)?.Sha256 != d.Sha256).ToArray();
-            if (!update && changed.Length > 0) return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-update-required", "Use an explicit lock update for changed dependencies.")]);
             if (changed.Any(d => graph.SurgicalAssets.Contains(d.Path)))
                 return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-rebind-required", "A changed STEP source has bound surgery. Reinspect and regenerate its selections before replacing the lock; a hash update cannot rebind authoring intent.")]);
+            if (!update && changed.Length > 0)
+                return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-update-required", "Review the changed dependencies before updating the lock.")]);
         }
         return new(new(graph.Relative(full), entries), graph.SurgicalAssets.ToArray(), []);
     }

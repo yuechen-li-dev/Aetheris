@@ -55,7 +55,13 @@ internal static class DependencyLockCommand
             var prefix = File.ReadAllText(file); prefix = prefix[..Math.Min(span.Start,prefix.Length)];
             line = 1 + prefix.Count(c => c == '\n'); column = prefix.Length - prefix.LastIndexOf('\n');
         }
-        return new FirmamentV2ValidationDiagnostic(d.Code,d.Severity.ToString().ToLowerInvariant(),d.Message)
+        var message = d.Message;
+        if (d.Code is "firmament-lock-update-required" or "firmament-lock-dependency-mismatch")
+        {
+            var argument = source.Any(char.IsWhiteSpace) ? $"\"{source}\"" : source;
+            message += $" After review, run aetheris lock {argument} --update.";
+        }
+        return new FirmamentV2ValidationDiagnostic(d.Code,d.Severity.ToString().ToLowerInvariant(),message)
         { SourceFile = file, SourceSpan = span, Line = line, Column = column, Stage = "Dependency binding", IsOriginalSource = true, LocationNote = d.LocationNote };
     }).ToArray();
 

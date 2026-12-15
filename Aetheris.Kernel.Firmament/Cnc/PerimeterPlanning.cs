@@ -36,7 +36,10 @@ internal static class PerimeterPlanning
             if (cycle.Breakthrough >= pad.Height-Tol)
                 throw new InvalidDataException("Reduce breakthrough or raise the pad above the backing table.");
 
-            var tool = PlatePlanning.Mounted(setup,bevel ? process.Chamfer : process.Perimeter.Tool);
+            var name = bevel ? process.Chamfer : process.Perimeter.Tool;
+            if (name == null)
+                throw new InvalidDataException("The part has a chamfer. Set chamfer in ProfiledPlateCycle to a mounted ChamferMill assembly.");
+            var tool = PlatePlanning.Mounted(setup, name);
             var cutter = tool.Cutter;
             double radius = cutter.Diameter/2, offset = radius;
             double? finishVolume = null;

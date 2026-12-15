@@ -46,12 +46,33 @@ internal static class FirmamentMeasureCommand
             if (bounds is not null) snippets.Add($"Assert Bounds {target} {{ min: [{string.Join(", ", bounds.MinimumMm.Select(v => N(v) + "mm"))}]; max: [{string.Join(", ", bounds.MaximumMm.Select(v => N(v) + "mm"))}]; tolerance: 0mm; }}");
             snippets.Add($"Assert Topology {target} {{ faces: {topology.Faces}; edges: {topology.Edges}; vertices: {topology.Vertices}; shells: {topology.Shells}; }}");
         }
+        // Match the assertion binder's unique-name rule. Entry and exit are world
+        // coordinates, while center is measured in the authored support frame.
+        static string Mm(double x) => (x == 0 ? "0" : x.ToString("G15", CultureInfo.InvariantCulture)) + "mm";
+        static string Vector(double[] coords) => "[" + string.Join(", ", coords.Select(Mm)) + "]";
+        var named = (built.Value.Features ?? []).ToLookup(h => h.Name, StringComparer.Ordinal);
+        var holes = measurements.Holes;
+        foreach (var hole in holes)
+        {
+            if (named[hole.Name].Count() != 1) continue;
+            var fields = new List<string>
+            {
+                $"center: {Vector(hole.CenterMm)}", $"entry: {Vector(hole.EntryMm)}", $"exit: {Vector(hole.ExitMm)}",
+                $"diameter: {Mm(hole.DiameterMm)}", $"depth: {Mm(hole.DepthMm)}"
+            };
+            if (hole.CounterboreDiameterMm is double bd) fields.Add($"counterboreDiameter: {Mm(bd)}");
+            if (hole.CounterboreDepthMm is double bh) fields.Add($"counterboreDepth: {Mm(bh)}");
+            if (hole.CountersinkDiameterMm is double sd) fields.Add($"countersinkDiameter: {Mm(sd)}");
+            if (hole.CountersinkDepthMm is double sh) fields.Add($"countersinkDepth: {Mm(sh)}");
+            snippets.Add($"Assert.Near Hole {hole.Name} {{ {string.Join("; ", fields)}; tolerance: 0.001mm; }}");
+        }
         var comparison = mesh ? BrepMassProperties.Evaluate(measurements.Body) : null;
         var notes = new[] { "Measurements only: declared assertions were not evaluated. This is not validation success.",
-            "Suggested verification tolerances cover numerical uncertainty; choose the design's acceptance range independently.",
+            holes.Count > 0 ? "Hole templates use a suggested 0.001 mm regression tolerance. Choose design acceptance limits independently."
+                : "Suggested verification tolerances cover numerical uncertainty. Choose design acceptance limits independently.",
             "Bounds are exact only for qualified rectangular stock or planar straight-edge bodies. SDF bounds are enclosing domains, not necessarily the tight bounds of Boolean results." };
         if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "measure", success = volume.Authoritative, geometryBuilt = true,
-            status = "MeasuredNotAsserted", assertionsEvaluated = false, target = measurements.TargetBodyId, volume, bounds, topology, holes = measurements.Holes,
+            status = "MeasuredNotAsserted", assertionsEvaluated = false, target = measurements.TargetBodyId, volume, bounds, topology, holes,
             meshComparison = comparison, assertionTemplates = snippets, notes }, jsonOptions));
         else
         {
@@ -59,7 +80,7 @@ internal static class FirmamentMeasureCommand
             stdout.WriteLine(FormattableString.Invariant($"Volume: {volume.ValueMm3:G17} mm^3; interval [{volume.LowerBoundMm3:G17}, {volume.UpperBoundMm3:G17}]; method={volume.Method}; errorBound={volume.ErrorBoundMm3:G17} mm^3"));
             if (volume.Diagnostic is { } message) stderr.WriteLine(message);
             stdout.WriteLine($"Topology: {topology.Faces} faces, {topology.Edges} edges, {topology.Vertices} vertices, {topology.Shells} shells");
-            foreach (var hole in measurements.Holes)
+            foreach (var hole in holes)
                 stdout.WriteLine($"Hole {hole.Name}: {JsonSerializer.Serialize(hole, jsonOptions)}");
             foreach (var snippet in snippets) stdout.WriteLine(snippet);
             if (comparison is not null) stdout.WriteLine(FormattableString.Invariant($"Mesh comparison (diagnostic only): {comparison.AbsoluteVolume:G17} mm^3; {comparison.EvaluationMethod}"));

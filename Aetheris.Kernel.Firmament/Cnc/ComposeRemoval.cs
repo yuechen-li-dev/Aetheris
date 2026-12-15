@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json.Serialization;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Step242;
-using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.Materializer;
 using static Aetheris.Kernel.Firmament.Materializer.PrismaticSectionStackCompiler;
 
@@ -58,9 +57,8 @@ public static class ComposeRemoval
             throw new InvalidDataException("Specify finite positive blank dimensions and top above bottom.");
         var build = FirmamentBuildAndExport.CompileSource(source, directory, resources);
         if (!build.IsSuccess) throw new InvalidDataException(string.Join(" | ", build.Diagnostics.Select(d => d.Message)));
-        var parsed = FirmamentV2Parser.Parse(source, directory, null, null, resources);
-        if (parsed.BoundComposition is not { } bound)
-            throw new InvalidDataException("Expected a directly bound Mechanical Compose model.");
+        if (build.Value.RuntimeComposition is not { } bound)
+            throw new InvalidDataException("CNC needs a bound section stack. Use a Mechanical Compose or a Box with supported Modify holes.");
         var stack = Normalize(bound, out var diagnostics);
         if (stack is null || diagnostics.Count > 0) throw new InvalidDataException(string.Join(" | ", diagnostics));
         var feature = stack.Feature;
@@ -114,7 +112,7 @@ public static class ComposeRemoval
                 return new Deferred(r.Name, info?.PolicySource ?? r.Kind, info?.Profile, info?.Extent, info?.Support);
             }).ToArray();
         var pmi = build.Value.RuntimeStepPmi ?? build.Value.GeneratedSemanticPmi;
-        return new(parsed.Document?.ModelName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
+        return new(build.Value.RuntimeAdmissionDocument?.ModelName ?? build.Value.DocumentName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
             mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
         {
             FinalBody = step.Value,

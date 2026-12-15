@@ -44,8 +44,10 @@ the build; it is never a successful build with a hidden `passed: false` result.
 
 ### Check a named through-hole
 
-Run `aetheris measure part.firmament --json` and look under `holes`. Use a unique
-name, including a generated pattern member such as `mounts_Right`. For a complete
+Run `aetheris measure part.firmament --json` and look under `holes`. Copy the corresponding
+`Assert.Near Hole` from `assertionTemplates` into the model and check its expected
+values against your design. The suggested 0.001 mm tolerance is for regression
+checks. Use a unique name, including a generated pattern member such as `mounts_Right`. For a complete
 example see [the checked mounting plate](../../../../fixtures/Regression/Assertions/named-holes.firmament).
 
 ```firmament

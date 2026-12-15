@@ -36,6 +36,90 @@ public sealed partial class CncControllerTests
         return doc.RootElement.Clone();
     }
 
+    [Fact, Trait("Category","Slow")]
+    public void PatternedBoxUsesTheEmittedStackAndNeedsNoChamferTool()
+    {
+        var source = Job(true);
+        var dir = Path.GetDirectoryName(source)!;
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName,"Aetheris.slnx"))) root = root.Parent!;
+        File.Copy(Path.Combine(root.FullName,"fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament"),
+            Path.Combine(dir,"adapter.firmament"));
+        // Reuse the shop, bore and profile passes. Fit the stock and pad reliefs to the adapter.
+        var job = File.ReadAllText(source).ReplaceLineEndings("\n")
+            .Replace("../PMI/showcase-bearing-mount","adapter").Replace(".BearingMount;",".SensorAdapter;")
+            .Replace("width: 140mm","width: 122mm").Replace("depth: 100mm","depth: 70mm").Replace("top: 32mm","top: 14mm")
+            .Replace("width: 120mm","width: 110mm").Replace("depth: 80mm","depth: 58mm")
+            .Replace("[0mm, 0mm, 26mm","[6mm, 3mm, 26mm").Replace("53mm","46mm").Replace("33mm","20mm")
+            .Replace("    chamfer: EdgeTool\n","").Replace(", EdgeTool]","]");
+        File.WriteAllText(source,job);
+        Run(0,"lock",source);
+        var output = Path.Combine(dir,"adapter-review");
+        var posted = Run(0,"build",source,"--post","linuxcnc","--output",output);
+        Assert.True(posted.GetProperty("canPost").GetBoolean());
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
+        var removal = doc.RootElement.GetProperty("removal");
+        Assert.Equal("SensorAdapter", removal.GetProperty("model").GetString());
+        var features = removal.GetProperty("features").EnumerateArray().ToArray();
+        Assert.Equal(4, features.Count(f => f.GetProperty("kind").GetString()=="Counterbore"));
+        var shaft = Assert.Single(features, f => f.GetProperty("kind").GetString()=="Shaft");
+        Assert.Equal("sensor",shaft.GetProperty("name").GetString());
+        Assert.Equal(6,shaft.GetProperty("x").GetDouble());
+        Assert.Equal(3,shaft.GetProperty("y").GetDouble());
+        Assert.Empty(removal.GetProperty("outsideStack").EnumerateArray());
+        Assert.DoesNotContain("EdgeTool",doc.RootElement.GetProperty("setups")[0].GetRawText());
+    }
+
+    [Fact]
+    public void MissingToolCannotSilentlyDropAnAuthoredChamfer()
+    {
+        var source = Job(true);
+        File.WriteAllText(source, File.ReadAllText(source).Replace("chamfer: EdgeTool",""));
+        var result = FirmamentCncCompiler.Compile(source);
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        var job = result.Job!;
+        Assert.False(job.Complete);
+        Assert.Contains(job.Setups.Single().Paths, path => path.Refusal?.Contains("ChamferMill") == true);
+    }
+
+    [Fact]
+    public void PartCanBeValidatedNextToJobWithoutBypassingItsLock()
+    {
+        var job = Job();
+        var dir = Path.GetDirectoryName(job)!;
+        var part = Path.Combine(dir, "counterbored-plate.firmament");
+        var other = Path.Combine(dir, "unrelated.firmament");
+        File.Copy(part, other);
+        Run(0, "lock", job);
+        var receipt = Path.Combine(dir, "firmament.lock.toml");
+        var hash = Hash(receipt);
+        File.AppendAllText(part, "\n// changed");
+        Run(0, "validate", part);
+        Run(1, "validate", part, "--locked");
+        Run(1, "validate", other);
+        foreach (var command in new[] { "validate", "lock" })
+        {
+            var blocked = Run(1, command, job);
+            var message = blocked.GetProperty("diagnostics")[0].GetProperty("message").GetString();
+            Assert.Contains("aetheris lock ", message);
+            Assert.Contains(job, message);
+            Assert.Contains("--update", message);
+        }
+        Assert.Equal(hash, Hash(receipt));
+        Run(0, "lock", job, "--update");
+        Run(0, "validate", job, "--locked");
+    }
+
+    [Fact]
+    public void HelpShowsTheCncWorkflow()
+    {
+        var help = new StringWriter();
+        Assert.Equal(0, CliRunner.Run(["--help"], help, new StringWriter()));
+        Assert.Contains("schema CNC", help.ToString());
+        Assert.Contains("aetheris build job.firmament --require-planned", help.ToString());
+        Assert.Contains("--post linuxcnc", help.ToString());
+    }
+
     private static string Hash(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
 
     [Fact, Trait("Category","Slow")]

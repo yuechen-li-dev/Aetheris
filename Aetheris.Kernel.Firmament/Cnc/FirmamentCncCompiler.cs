@@ -300,7 +300,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var binding = graph.InventoryBindings.FirstOrDefault(b => b.Name == target && b.SourceSpan.Source == graph.Root.Path);
         if (binding == null || binding.GeometryOnly || !graph.TryReference(binding.DefinitionIdentity, out var part) || part.Kind != "Part"
             || part.Module == null || part.Export == null || part.Export.Modifiers.Count != 0)
-            throw job.Error("target", "Use a typed Part include naming a concrete Firmament Compose export.");
+            throw job.Error("target", "Use a typed Part include naming a concrete Compose or drilled Box model.");
         var product = graph.ProjectSource(part.Module, part.Export, partContext: true);
         try { return ComposeRemoval.Inspect(product.Text, Path.GetDirectoryName(part.Path)!, blank, graph.Project?.Documents); }
         catch (InvalidDataException error)
@@ -467,7 +467,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             var tool = p.Link(key,assemblies);
             return tool.Cutter.Kind == kind ? tool.Name : throw p.Error(key,$"Select a {kind} assembly.");
         }
-        return cycle with { Reliefs = reliefs.ToArray(), Profile = new(support,profile,Tool("chamfer","ChamferMill"),
+        return cycle with { Reliefs = reliefs.ToArray(), Profile = new(support,profile,p.Has("chamfer") ? Tool("chamfer","ChamferMill") : null,
             Tool("boreDrill","Drill"),Tool("boreFinish","BoringTool"),Length(p,"boreAllowance")) };
     }
 

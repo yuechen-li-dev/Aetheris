@@ -2,7 +2,7 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 
 public sealed record ExitRelief(MillPoint Center, double Diameter, double Depth);
 public sealed record BondedPad(MillPoint Center, double Width, double Depth, double Height);
-public sealed record ProfileProcess(BondedPad Support, MillingPolicy Perimeter, string Chamfer,
+public sealed record ProfileProcess(BondedPad Support, MillingPolicy Perimeter, string? Chamfer,
     string BoreDrill, string BoreFinish, double BoreAllowance);
 
 /// <summary>Explicit tooling and backing reliefs. Centers in work XY.</summary>

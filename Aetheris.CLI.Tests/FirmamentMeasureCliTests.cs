@@ -13,6 +13,32 @@ public sealed class FirmamentMeasureCliTests
     private static string Fixture(string name) => Path.Combine(Root(), "fixtures/Regression/Assertions", name + ".firmament");
 
     [Fact]
+    public void AdapterHoleTemplatesRoundTripAndReportOneLocatedFailure()
+    {
+        var adapter = Path.Combine(Root(), "fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament");
+        var dir = Directory.CreateDirectory(Path.Combine(Root(), "artifacts/local/cnc-tests", Guid.NewGuid().ToString("N")));
+        var path = Path.Combine(dir.FullName, "part.firmament");
+        var output = new StringWriter();
+        var error = new StringWriter();
+        Assert.Equal(0, CliRunner.Run(["measure", adapter, "--json"], output, error));
+        using var measured = JsonDocument.Parse(output.ToString());
+        var holes = measured.RootElement.GetProperty("assertionTemplates").EnumerateArray()
+            .Select(e => e.GetString()!).Where(s => s.StartsWith("Assert.Near Hole ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(5, holes.Length);
+        Assert.Contains(holes, h => h.Contains("mounts_NW") && h.Contains("counterboreDiameter: 11mm") && h.Contains("counterboreDepth: 6.5mm"));
+        var source = File.ReadAllText(adapter);
+        source = source.Insert(source.LastIndexOf('}'), string.Join("\n", holes) + "\n");
+        File.WriteAllText(path, source);
+        Assert.True(CliRunner.Run(["validate", path], output, error) == 0, error.ToString());
+        File.WriteAllText(path, source.Replace("center: [6mm, 3mm]", "center: [-6mm, 3mm]"));
+        Assert.Equal(1, CliRunner.Run(["validate", path], output, error));
+        const string code = "firmament-v2-assert-hole-failed";
+        Assert.Equal(2, error.ToString().Split(code).Length);
+        Assert.Contains("sensor.Center", error.ToString());
+        Assert.Contains("measured [6, 3]", error.ToString());
+    }
+
+    [Fact]
     public void CompilerMeasurementsProvideCopyableAssertionsAndDiscloseTheirLevel()
     {
         var output = new StringWriter(); var error = new StringWriter();

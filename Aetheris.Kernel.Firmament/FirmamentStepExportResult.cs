@@ -48,6 +48,8 @@ public sealed record FirmamentStepExportResult(
     public IReadOnlyList<FirmamentV2.FirmamentGeometryAssertionResult> GeometryAssertions { get; init; } = [];
     // In-process display can use the exact body that was exported to STEP.
     // It is intentionally absent from CLI/JSON artifact serialization.
+    // CNC needs the same section ownership and stations the emitter used, including lowered Boxes.
+    [JsonIgnore] internal PrismaticProfileCompositionParseResult? RuntimeComposition { get; init; }
     [JsonIgnore] public BrepBody? RuntimeBody { get; init; }
     [JsonIgnore] internal Aetheris.Surfacing.SectionChainMaterializationResult? NativeSectionChain { get; init; }
     [JsonIgnore] public SemanticTopologyCorrespondence? RuntimeCorrespondence { get; init; }

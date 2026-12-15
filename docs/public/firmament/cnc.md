@@ -34,7 +34,9 @@ Open `review.html`. Choose **Rough bore** and **Finish bore** to see the two sta
 
 Choose **Profile** to see the final outside cut. The tool center follows a radius around each sharp rectangular corner. The cutter has to clear the whole trim strip, including the farthest blank corner, and reach below the part without touching the pad or the table. The planner schedules the profile after all pockets, shafts and seats. **Chamfer** follows the established outline. The 90° tool has a flat tip. Its displayed Z is the tip height, while the side of the taper forms the 1 mm break.
 
-The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, one circular upper island, isolated holes and at most one top outer chamfer. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
+CNC reads the normalized sections produced by the mechanical build. A `Box` with supported `Modify` holes can use the same workflow as a directly authored `Compose`. The [sensor adapter](../../../fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament) illustrates a patterned counterbore and an offset shaft hole. The same +Z stock, access and verification limits apply.
+
+The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, an optional circular upper island, isolated holes and at most one top outer chamfer. Omit the chamfer tool and its magazine entry for a part without that edge break. A job that needs the break must supply a mounted chamfer mill to complete the operation. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
 
 ## Assert manufacturing requirements
 
@@ -70,6 +72,8 @@ Use one nonempty block per job. `note` carries the author's reason into diagnost
 `validate --json` reports `firmamentV2Validation.manufacturing`. The build response and `job.json` expose `manufacturing` directly. `checks` gives each rule's source location, scope, explanation and verdict. `Proven` carries evidence, `Disproven` carries a counterexample, and `Unknown` has neither. Both unresolved outcomes fail a required check. A blocked plan retains a review without a program or receipt. `planReady` describes technical readiness, `manufacturing.satisfied` covers the authored assertions, and `canPost` requires both plus successful replay. With no assertions the list is empty and normal posting checks still apply.
 
 In `review.html`, open **Feed by feature** and expand a row to see the passes. The JSON `features` list groups timed passes by setup and removal owner, sorted by time. A null feature represents shared work such as facing. Each zero-based pass index links to the setup's process timing in execution order. `selectsTool` marks the pass that received the load. Shares use the whole job's feed time. Savings compare against the tool comparison's original plan for the same strategy. Missing timing stays unavailable. Input hashes identify the UTF-8 source text relative to the job, and the replay evidence identifies program bytes.
+
+A part with no dependencies of its own can be validated next to a job that lists it in the lock. Explicit `--locked` checks still require the matching root. After editing the part, review its changes and run `aetheris lock job.firmament --update` with the actual job path before posting again.
 
 ## Check the process plan
 
@@ -346,7 +350,7 @@ Use `Concept Struct` for the mounted assemblies, passes, cycles, supports and se
 | `BoringTool` | `diameter`, `fluteLength`, `length`, positive integer `flutes`. The model uses a cylindrical finish envelope. |
 | `ChamferMill` | `diameter`, `tipDiameter`, `pointAngle` of 90 degrees, `fluteLength`, `length`, positive integer `flutes` |
 | `BondedPad` | `center` in part XY, `width`, `depth`, `height`, `reliefs` as rows of [X, Y, diameter, depth] in mm |
-| `ProfiledPlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `support`, `boreDrill`, `boreFinish`, `boreAllowance`, `profile`, `chamfer` |
+| `ProfiledPlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `support`, `boreDrill`, `boreFinish`, `boreAllowance`, `profile`, optional `chamfer` |
 | `PlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `exitCenter`, `exitDiameter`, `exitDepth` |
 | `ToolAssembly` | `cutter`, positive integer `slot`, `stickout`, `holderDiameter` |
 | `MillingSetup` | `axis`, `origin`, `clearance`, `tools`, `roughing`, `finishing` |

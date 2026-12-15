@@ -5704,6 +5704,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  validate   Validate source through its engineering admission path.");
         stdout.WriteLine("  format     Prefer mixed-case vocabulary spellings; preserve layout and authored names.");
         stdout.WriteLine("  build      Compile Firmament to exact STEP AP242.");
+        stdout.WriteLine("  CNC        Use schema CNC with validate or build. Check a job with --require-planned or request a locked post with --post linuxcnc.");
         stdout.WriteLine("  mesh       Export a supported exact B-rep as STL or topology-preserving OBJ.");
         stdout.WriteLine("  view       Build/open a model in Cadmata.");
         stdout.WriteLine("  imported-features Discover proved imported-hole candidates and build named revision plans.");
@@ -5735,6 +5736,7 @@ Model CanonicalPanel {
         stdout.WriteLine();
         stdout.WriteLine("Examples:");
         stdout.WriteLine("  aetheris validate bracket.firmament");
+        stdout.WriteLine("  aetheris build job.firmament --require-planned --output artifacts/local/cnc/review");
         stdout.WriteLine("  aetheris build bracket.firmament");
         stdout.WriteLine("  aetheris view bracket.firmament");
         stdout.WriteLine("  aetheris analyze imported.step --json");

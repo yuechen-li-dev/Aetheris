@@ -439,7 +439,12 @@ public static partial class FirmamentBuildAndExport
             return Round(unbuilt);
         if (!built.IsSuccess) return built;
         var accounting = FirmamentFeatureAccounting.Verify(v2Parse, authoredSource, built.Value);
-        return accounting.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(accounting.Value, built.Diagnostics) : accounting;
+        if (!accounting.IsSuccess) return accounting;
+        // Keep the mechanical admission across all export routes, including profile
+        // finishes. The authored Box document still owns assertions and source spans.
+        var product = v2Parse.BoundComposition is { } composition
+            ? accounting.Value with { RuntimeComposition = composition } : accounting.Value;
+        return KernelResult<FirmamentStepExportResult>.Success(product, built.Diagnostics);
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportAdmittedSource(

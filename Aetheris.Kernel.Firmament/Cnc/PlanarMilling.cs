@@ -121,7 +121,7 @@ internal static class PlanarMilling
                 var original = Pattern(0);
                 var selected = name == "Rough" ? EngagementPlanner.Select(stock, area, original,
                     () => Pattern(Math.Min(radius / 2, policy.MaxStepOver * 0.8)),
-                    island ? setup.IslandClearing : null, Spiral) : original;
+                    island ? setup.IslandClearing : null, Spiral, island && setup.MeasureIslandContact) : original;
                 return selected with { Stock = stock.Advance(name, policy.WallAllowance, depths) };
 
                 (MillStage Stage,int Reductions) Spiral(ContactProbe? probe,HubReserve reserve)

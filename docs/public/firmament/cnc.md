@@ -36,6 +36,41 @@ Choose **Profile** to see the final outside cut. The tool center follows a radiu
 
 The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, one circular upper island, isolated holes and at most one top outer chamfer. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
 
+## Assert manufacturing requirements
+
+Append a check to the [profiled bearing mount](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament) after its job. Give the block the job's name. Omit checks you do not need.
+
+```firmament
+Static FeedBudget: Time = 90min
+Assert Manufacturing BearingMountProduction {
+    coverage: Complete
+    stockVerification: Verified
+    maximumFeedTime: FeedBudget
+    maximumToolSelections: 10
+    maximumSampledEngagement: 70deg
+    controllerReplay: Verified
+    note: "Keep the hub within the quoted batch budget."
+}
+```
+
+The original plan exceeds all three numerical limits. In the setup, enable the two island tool options and the pass order shown in the job. This brings programmed feed below 90 minutes with ten tool loads. To address the remaining engagement limit, set `islandClearing: "Adaptive"`. Follow [Check a LinuxCNC program](#check-a-linuxcnc-program) to lock the project and check the post. A review without a decoded program leaves `controllerReplay` unknown.
+
+| Check | Evidence |
+| --- | --- |
+| `coverage` | Every removal obligation is planned and the motion program is complete. |
+| `stockVerification` | CPU verification against STEP, including the sampling pitch and the bounds in `verification`. Inconclusive stock gives an unknown verdict. |
+| `maximumFeedTime` | Sum of programmed feed times across setups. Use a positive duration in `min`, `s` or `ms`. Rapid time, acceleration, tool changes and spindle transitions are excluded. |
+| `maximumToolSelections` | Actual tool selection events, including the first load in each setup. Use a positive integer. |
+| `maximumSampledEngagement` | Peak sampled contact at the **first island roughing depth only**. The probe samples the advancing semicircle at one degree intervals, at most two contact grid cells apart along the path. No island or insufficient samples cannot prove this requirement. The check gives no continuous bound or guarantee for other operations. |
+| `controllerReplay` | The exact LinuxCNC program must decode, match the plan and pass a second stock replay. |
+| `requireInspectionPlan: true` | Always unknown for now. PMI records the characteristics. The compiler cannot yet qualify a plan assigning inspection methods to them. |
+
+Use one nonempty block per job. `note` carries the author's reason into diagnostics. Checks run on the selected plan after existing tool comparison and pass scheduling. Changing a limit does not select a different plan. The compiler can attempt a post once plan checks pass. Only successful controller replay can complete a replay requirement.
+
+`validate --json` reports `firmamentV2Validation.manufacturing`. The build response and `job.json` expose `manufacturing` directly. `checks` gives each rule's source location, scope, explanation and verdict. `Proven` carries evidence, `Disproven` carries a counterexample, and `Unknown` has neither. Both unresolved outcomes fail a required check. A blocked plan retains a review without a program or receipt. `planReady` describes technical readiness, `manufacturing.satisfied` covers the authored assertions, and `canPost` requires both plus successful replay. With no assertions the list is empty and normal posting checks still apply.
+
+In `review.html`, open **Feed by feature** and expand a row to see the passes. The JSON `features` list groups timed passes by setup and removal owner, sorted by time. A null feature represents shared work such as facing. Each zero-based pass index links to the setup's process timing in execution order. `selectsTool` marks the pass that received the load. Shares use the whole job's feed time. Savings compare against the tool comparison's original plan for the same strategy. Missing timing stays unavailable. Input hashes identify the UTF-8 source text relative to the job, and the replay evidence identifies program bytes.
+
 ## Check the process plan
 
 Use `--require-planned` with `validate` or `build` to check a plan before posting. The [example shop](../../../fixtures/Canonical/CNC/shop.firmament) supplies synthetic machine limits and cutting data for testing. They have no shop qualification.

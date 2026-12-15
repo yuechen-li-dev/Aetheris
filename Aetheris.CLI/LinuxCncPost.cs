@@ -10,7 +10,7 @@ internal static class LinuxCncPost
 {
     internal static byte[] Emit(CncJob job)
     {
-        if (!job.PlanReady || job.Setups is not [{ Axis: "+Z" } setup])
+        if (!job.CanAttemptPost || job.Setups is not [{ Axis: "+Z" } setup])
             throw new InvalidDataException("Require one verified +Z process plan before posting.");
         var output = new StringBuilder();
         void Block(string text) => output.Append(text).Append('\n');

@@ -107,12 +107,33 @@ function showSetup(s){
     [p.name,p.tool,...[p.maxStepDown,p.maxStepOver,p.wallAllowance,p.floorAllowance].map(fmt)]));
   const timing=$('timing'), t=s.process?.timing, comparison=data.comparison;
   timing.replaceChildren();timing.hidden=false;
+  const manufacturing=data.manufacturing;
+  if(manufacturing?.checks.length){
+    add(timing,'h2','Manufacturing checks');
+    for(const c of manufacturing.checks){
+      const title=add(timing,'h3',c.rule.field+' · '+c.verdict.outcome);
+      title.title=c.rule.file+' · '+c.rule.line+':'+c.rule.column;
+      add(timing,'p',c.message);
+      add(timing,'p',c.scope);
+    }
+  }
   add(timing,'h2','Programmed feed time');
   if(!t)add(timing,'p','Complete the motion program and supply feed rates to measure time.');
   else {
     const minutes=n=>n.toFixed(2)+' min';
     add(timing,'p',minutes(t.feedMinutes)+' at commanded feed · '+fmt(t.feedMm)+' mm feed · '+fmt(t.rapidMm)+' mm rapid');
     add(timing,'p','Excludes rapid time, acceleration, spindle transitions and tool changes. Actual cycle time depends on the machine.');
+    const rows=manufacturing?.features.filter(r=>r.setup===s.name);
+    if(rows?.length){
+      add(timing,'h3','Feed by feature');
+      table(['Feature','Minutes','Job share','Saved min'],rows.map(r=>[
+        r.feature??'Shared work',r.feedMinutes.toFixed(2),r.sharePercent.toFixed(1)+'%',r.savedMinutes==null?'—':r.savedMinutes.toFixed(2)]),timing);
+      for(const row of rows){
+        const details=add(timing,'details');
+        add(details,'summary',(row.feature??'Shared work')+' · '+row.passes.length+' passes');
+        table(['Pass','Operation','Stage','Tool','Minutes'],row.passes.map(p=>[p.index+1,p.operation,p.stage,p.tool,p.feedMinutes.toFixed(2)]),details);
+      }
+    }
     if(data.schedule){
       const q=data.schedule, passes=s.process.passes;
       const slots=passes.filter((p,i)=>!i||p.slot!==passes[i-1].slot).map(p=>'T'+p.slot);

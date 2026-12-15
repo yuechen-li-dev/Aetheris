@@ -1,5 +1,7 @@
 # Checks and measurement
 
+For `schema CNC`, [Assert Manufacturing](../../firmament/cnc.md#assert-manufacturing-requirements) checks the selected job and reports per-feature feed time, proof and counterexamples.
+
 ## What `validate` and `build` check
 
 `validate` runs the full engineering compilation in memory and writes nothing. A

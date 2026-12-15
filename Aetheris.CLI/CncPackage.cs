@@ -12,7 +12,7 @@ internal static class CncPackage
     {
         if (new FileInfo(file).Length > 64*1024*1024)
             throw new InvalidDataException("LinuxCNC replay exceeds 64 MiB.");
-        return ControllerReplay.Check(job,File.ReadAllBytes(file));
+        return ControllerReplay.Review(job,File.ReadAllBytes(file),out _);
     }
 
     internal static void Review(CncJob job,string directory)
@@ -58,6 +58,7 @@ internal static class CncPackage
             var path = Path.Combine(staged,"program.ngc");
             File.WriteAllBytes(path,LinuxCncPost.Emit(job));
             var checkedJob = Replay(job,path);
+            if (!checkedJob.CanPost) return checkedJob;
             Review(checkedJob,staged);
             File.WriteAllText(Path.Combine(staged,"replay.json"),JsonSerializer.Serialize(new
             {

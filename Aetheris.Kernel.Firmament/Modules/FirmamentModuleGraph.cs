@@ -337,7 +337,8 @@ internal sealed partial class FirmamentModuleGraph
         var owner=modules.Values.First(m => m.Syntax.Statements.Any(d => ReferenceEquals(d,declaration)));
         return At(owner,declaration.Span);
     }
-    private string IdentityPath(string path) => Project is null ? Path.GetRelativePath(identityRoot,path).Replace('\\','/')
+    internal string ModuleText(string path) => modules[path].Text;
+    internal string IdentityPath(string path) => Project is null ? Path.GetRelativePath(identityRoot,path).Replace('\\','/')
         : identityRoot.Length == 0 ? path : Path.GetRelativePath(identityRoot,path).Replace('\\','/');
     private string? Locator(Module module,LiteralSyntax literal)
     {

@@ -30,6 +30,7 @@ public sealed record MillingSetup(string Name, string Axis, double[] Origin, dou
     public MillingPolicy? IslandRoughing { get; init; }
     public MillingPolicy? IslandFloor { get; init; }
     public bool MinimizeToolChanges { get; init; }
+    internal bool MeasureIslandContact { get; init; }
     public string? IslandClearing { get; init; }
     // Indices into the canonical coverage operation / stage sequence.
     public int[]? ScheduledPasses { get; init; }
@@ -45,7 +46,17 @@ public sealed record CncJob(string Name, string Target, string Stock, string Mat
     public bool PlanReady => Complete && Verification?.Verified == true && Setups.All(s => s.Process?.Ready == true);
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ControllerReplay? Controller { get; internal init; }
-    public bool CanPost => PlanReady && Controller?.Stock.Verified == true;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ReplayFailure { get; internal init; }
+    internal ManufacturingRule[] Rules { get; init; } = [];
+    internal ManufacturingInput[] Inputs { get; init; } = [];
+    public ManufacturingReport Manufacturing => ManufacturingReport.Evaluate(this);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasManufacturingAssertions => Rules.Length > 0;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanAttemptPost => PlanReady && (!HasManufacturingAssertions || Manufacturing.PlanSatisfied);
+    public bool CanPost => PlanReady && Controller?.Stock.Verified == true &&
+        (!HasManufacturingAssertions || Manufacturing.Satisfied);
 }
 public sealed record CncCompilation(CncJob? Job, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
 {
@@ -81,7 +92,12 @@ public static class FirmamentCncCompiler
             var binding = new FirmamentDomainBinding(projection.Text, path, "Job", new HashSet<string>());
             try
             {
-                return new(new CncBinding(graph, binding).Bind(), []);
+                var job = new CncBinding(graph, binding, projection).Bind();
+                // The frontend blanks the schema directive before projection. Identify the authored text.
+                var inputs = graph.Dependencies.Select(d => new ManufacturingInput(graph.IdentityPath(d.Path),
+                    d.IsRoot ? FirmamentDependencyLock.HashText(source) : d.Sha256.ToLowerInvariant()))
+                    .OrderBy(d => d.File, StringComparer.Ordinal).ToArray();
+                return new(job with { Inputs = inputs }, []);
             }
             catch (CncBinding.Rejection error)
             {
@@ -103,7 +119,7 @@ public static class FirmamentCncCompiler
         new(null, [new(code, "error", message) { SourceFile = path }]);
 }
 
-internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBinding binding)
+internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBinding binding, FirmamentModuleGraph.Projection projection)
 {
     internal sealed class Rejection(string code, string message, FirmamentV2SourceSpan span, bool original = false) : Exception(message)
     {
@@ -127,6 +143,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
         CheckBinding();
         binding.BindCommonRequirements(document.Statements);
         CheckBinding();
+        Entry? assertion = null;
         foreach (var statement in document.Statements)
         {
             if (statement is DeclarationSyntax common && binding.OwnsCommonDeclaration(common))
@@ -153,6 +170,12 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
             if (statement is not DeclarationSyntax { Name: { } name, Body: not null, HasParameterList: false,
                 Type.Arguments.Count: 0, Initializer: null, ResultType: null, Clauses.Count: 0, Occurrence: false, Target: null } d)
                 throw new Rejection("cnc-declaration", "Use a Job, shared data or a typed Concept Struct.", statement.Span);
+            if (d.Type.Name.Text == "Manufacturing" && d.Modifiers is [{ Name.Text: "Assert", Arguments.Count: 0 }] && d.Annotation == null)
+            {
+                if (assertion != null) throw new Rejection("cnc-assertion", "Combine the checks in one Assert Manufacturing block.", d.Span);
+                assertion = new(d, name.Text, "Manufacturing");
+                continue;
+            }
             var job = d.Type.Name.Text == "Job" && d.Modifiers.Count == 0 && d.Annotation == null;
             var kind = job ? "Job" : d.Type.Name.Text == "Struct" && d.Modifiers is [{ Name.Text: "Concept", Arguments.Count: 0 }]
                 && d.Annotation is ReferenceSyntax type ? type.Name.Text : null;
@@ -173,6 +196,8 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
         var jobs = Of("Job");
         if (jobs.Length != 1) throw new Rejection("cnc-job", "Declare exactly one Job.", document.Span);
         var root = jobs[0];
+        var rules = BindAssertions(assertion, root);
+        measureIslandContact = rules.Any(r => r.Field == "maximumSampledEngagement");
         var target = root.Identifier("target");
         var stock = root.Link("stock", entries);
         if (stock.Kind != "RectangularStock")
@@ -248,7 +273,10 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
             var setup = setups[i] with { Program = MotionProgram.Build(setups[i], coverage[i], report.Blank) };
             setups[i] = setup with { Process = ProcessPlan.Assess(setup, coverage[i], material) };
         }
-        return new(root.Name, target, stock.Name, material, setups, report, coverage);
+        return new(root.Name, target, stock.Name, material, setups, report, coverage)
+        {
+            Rules = rules
+        };
     }
 
     private Entry[] Of(string kind) => entries.Values.Where(e => e.Kind == kind).ToArray();
@@ -337,6 +365,7 @@ internal sealed class CncBinding(FirmamentModuleGraph graph, FirmamentDomainBind
         if ((1L + setup.IslandRoughingOptions.Length) * (1L + setup.IslandFloorOptions.Length) > 6)
             throw s.Error(null, "Limit island choices to six combinations including the original passes.");
         if (s.Has("machine")) setup = setup with { Machine = s.Link("machine",machines) };
+        setup = setup with { MeasureIslandContact = measureIslandContact };
         if (s.Has("islandClearing"))
         {
             string mode = Text(s,"islandClearing");

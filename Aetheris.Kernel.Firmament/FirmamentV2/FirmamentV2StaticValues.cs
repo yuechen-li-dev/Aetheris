@@ -182,7 +182,7 @@ public static partial class FirmamentV2Parser
             // An evaluated value substituted back as a literal keeps the authored span (for example "Sqrt(3)"), so a
             // literal's Int/Float spelling comes from its own text, not from the span it replaced.
             var numeral = e is LiteralSyntax { Kind: LiteralKind.Number } numberLiteral ? numberLiteral.Raw : text;
-            var inferred = unit switch { "mm" => FirmamentV2PrimitiveType.Length, "deg" => FirmamentV2PrimitiveType.Angle, "s" or "ms" => FirmamentV2PrimitiveType.Time,
+            var inferred = unit switch { "mm" => FirmamentV2PrimitiveType.Length, "deg" => FirmamentV2PrimitiveType.Angle, "s" or "ms" or "min" => FirmamentV2PrimitiveType.Time,
                 "" => e is LiteralSyntax { Kind: LiteralKind.Boolean } ? FirmamentV2PrimitiveType.Bool
                     : e is LiteralSyntax { Kind: LiteralKind.String } ? FirmamentV2PrimitiveType.String
                     : numeral.Contains('.') || numeral.Contains('e', StringComparison.OrdinalIgnoreCase) ? FirmamentV2PrimitiveType.Float : FirmamentV2PrimitiveType.Int, _ => (FirmamentV2PrimitiveType?)null };

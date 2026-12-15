@@ -2,7 +2,10 @@ using Aetheris.Kernel.Core.Judgment;
 
 namespace Aetheris.Kernel.Firmament.Cnc;
 
-public sealed record PassTime(string Operation, string Stage, string Tool, double FeedMm, double FeedMinutes, double RapidMm);
+public sealed record PassTime(string Operation, string Stage, string Tool, double FeedMm, double FeedMinutes, double RapidMm)
+{
+    public bool SelectsTool { get; init; }
+}
 
 /// <summary>Programmed feed only. Rapid distances and tool counts are separate until machine timing is known.</summary>
 public sealed record FeedEstimate(PassTime[] Passes)
@@ -15,9 +18,11 @@ public sealed record FeedEstimate(PassTime[] Passes)
     {
         var passes = new List<PassTime>();
         double length = 0, minutes = 0, rapid = 0;
+        bool selectsTool = false;
         foreach (var e in events)
         {
-            if (e.Mode == "Feed")
+            if (e.Kind == "ToolChange") selectsTool = true;
+            else if (e.Mode == "Feed")
             {
                 if (e.FeedMmPerMin is not double rate || !(rate > 0 && double.IsFinite(rate))) return null;
                 length += e.Length;
@@ -27,7 +32,8 @@ public sealed record FeedEstimate(PassTime[] Passes)
             else if (e.Mode == "Rapid") rapid += e.Length;
             else if (e.Kind == "End")
             {
-                passes.Add(new(e.Operation!,e.Stage!,e.Tool!,length,minutes,rapid));
+                passes.Add(new(e.Operation!,e.Stage!,e.Tool!,length,minutes,rapid) { SelectsTool = selectsTool });
+                selectsTool = false;
                 length = minutes = rapid = 0;
             }
         }
@@ -48,7 +54,7 @@ public static class ToolPlanning
 
     private static CncJob SelectTools(CncJob source)
     {
-        var baseline = source with { Verification = StockVerification.Verify(source), Controller = null };
+        var baseline = source with { Verification = StockVerification.Verify(source), Controller = null, ReplayFailure = null };
         if (!baseline.PlanReady || baseline.Setups is not [var setup] ||
             setup.ScheduledPasses != null || setup.IslandRoughing != null || setup.IslandFloor != null ||
             setup.Process?.Timing is not { FeedMinutes: > 0 } original ||

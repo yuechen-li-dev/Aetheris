@@ -5,6 +5,17 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 public sealed record ControllerReplay(string Dialect, string Frame, string Sha256, int Events,
     int ClockwiseArcs, int CounterclockwiseArcs, StockVerification Stock)
 {
+    /// <summary>Keep a rejected program as a refutation in the review, never as a successful receipt.</summary>
+    public static CncJob Review(CncJob job, byte[] bytes, out StockSurface? surface)
+    {
+        try { return Check(job, bytes, out surface); }
+        catch (InvalidDataException e)
+        {
+            surface = null;
+            return job with { Controller = null, ReplayFailure = e.Message };
+        }
+    }
+
     /// <summary>Read back controller bytes and re-sweep stock from decoded motion.
     /// Only feature/process attribution comes from the plan. Units are mm and radians.</summary>
     public static CncJob Check(CncJob job, byte[] bytes) => Check(job,bytes,out _);
@@ -59,7 +70,7 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
             stock.Passes.Where((p,i) => !Equal(p.Removed,original.Passes[i].Removed)).Any())
             throw new InvalidDataException("Decoded stock or individual pass removal differs from the verified job.");
         surface = samples;
-        return job with { Controller = new("LinuxCNC","G54",Convert.ToHexStringLower(SHA256.HashData(bytes)),
+        return job with { ReplayFailure = null, Controller = new("LinuxCNC","G54",Convert.ToHexStringLower(SHA256.HashData(bytes)),
             events.Length,parsed.Blocks.Count(b => b.Code=="G2"),parsed.Blocks.Count(b => b.Code=="G3"),stock) };
 
         static bool Same(WorkPose a,WorkPose b) => a.XY.Distance(b.XY) <= 1e-9 && Math.Abs(a.Z-b.Z) <= 1e-9;

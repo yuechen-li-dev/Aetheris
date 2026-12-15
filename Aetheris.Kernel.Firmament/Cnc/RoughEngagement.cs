@@ -14,6 +14,8 @@ public sealed record ClearingTrial(string Strategy, int PeakDegrees, int P95Degr
 public sealed record RoughEngagement(string Strategy, double Pitch, double BinLength, RoughMetrics Baseline,
     RoughMetrics Selected, EngagementLevel[] Levels, string? Rejection)
 {
+    public int? FirstDepthPeakDegrees { get; init; }
+    public double? ContactPitch { get; init; }
     public ClearingTrial[]? ClearingTrials { get; init; }
 }
 
@@ -27,7 +29,7 @@ internal static class EngagementPlanner
     }
 
     internal static MillStage Select(MillStock stock, MillArea area, MillStage original, Func<MillStage> alternative,
-        string? experiment, Func<ContactProbe?,HubReserve,(MillStage Stage,int Reductions)> spiral)
+        string? experiment, Func<ContactProbe?,HubReserve,(MillStage Stage,int Reductions)> spiral, bool measureContact)
     {
         var field = stock.Initial(original.Check.GridPitch);
         var baseline = Simulate(original, field.Fork());
@@ -63,59 +65,73 @@ internal static class EngagementPlanner
         var decision = new JudgmentEngine<RoughMetrics>().Evaluate(baseline.Metrics, candidates);
         var strategy = decision.Selection!.Value.Candidate.Name;
         ClearingTrial[]? trials = null;
-        if (experiment != null)
+        double? contactPitch = null;
+        int? peakDegrees = null;
+        if (experiment != null || measureContact)
         {
             double z = original.Depths[0], radius = original.Diameter/2;
             // A fixed stock pitch loses angular resolution on small cutters.
             // Aim for 30 cells per radius, at most twice the stock resolution.
             // Coverage, residual heights and air bins stay on the original grid.
             double pitch = Math.Clamp(radius/30,field.Pitch/2,field.Pitch);
-            var contact = pitch < field.Pitch ? stock.Initial(pitch) : field;
+            // Short returns may have consumed field. Probe a fresh start for the standard path.
+            var contact = experiment == null || pitch < field.Pitch ? stock.Initial(pitch) : field;
+            contactPitch = pitch;
             ContactProbe Probe() => new(contact.Fork(),radius,z);
-            var uniform = spiral(null,HubReserve.None);
-            var adaptive = spiral(Probe(),HubReserve.None);
-            options.Add("Contour",Simulate(uniform.Stage,field.Fork()));
-            options.Add("Adaptive",Simulate(adaptive.Stage,field.Fork()));
-            var comparison = new[] { "Raster",strategy,"Contour" }.Distinct()
-                .Select(name => Measure(name,options[name],0)).ToList();
-            var selected = Measure("Adaptive",options["Adaptive"],adaptive.Reductions);
-            // A large reserve can cost an extra lap with a small cutter.
-            // Try one narrower band only if the first did not earn its travel.
-            foreach (var reserve in new[] { HubReserve.Tapered, HubReserve.HalfTaper })
+            if (experiment == null)
             {
-                try
-                {
-                    var tapered = spiral(Probe(),reserve);
-                    var replay = Simulate(tapered.Stage,field.Fork());
-                    var trial = Measure(reserve.ToString(),replay,tapered.Reductions);
-                    var choice = new JudgmentEngine<ClearingTrial>().Evaluate(selected,[
-                        new("Direct",_ => true,_ => 0),
-                        new(trial.Strategy, prior => trial.PeakDegrees <= prior.PeakDegrees &&
-                            trial.Metrics.TravelLength < prior.Metrics.TravelLength &&
-                            trial.Metrics.FeedLength < prior.Metrics.FeedLength &&
-                            trial.Metrics.AirLength < prior.Metrics.AirLength &&
-                            baseline.Field.Matches(replay.Field),
-                            prior => prior.Metrics.AirLength - trial.Metrics.AirLength)
-                    ]);
-                    if (choice.Selection!.Value.Candidate.Name == trial.Strategy)
-                    {
-                        options["Adaptive"] = replay;
-                        comparison.Add(selected with { Strategy = "Direct" });
-                        selected = trial with { Strategy = "Adaptive" };
-                        break;
-                    }
-                    comparison.Add(trial);
-                }
-                catch (InvalidDataException error)
-                {
-                    rejection = $"{reserve} clearing unavailable. {error.Message}";
-                }
+                // Exceeding the sampling budget leaves the assertion unknown. Never change the selected path.
+                try { peakDegrees = Measure(strategy, options[strategy], 0).PeakDegrees; }
+                catch (InvalidDataException e) { rejection = e.Message; }
             }
-            comparison.Add(selected);
-            trials = comparison.ToArray();
-            if (!baseline.Field.Matches(options[experiment].Field))
-                throw new InvalidDataException("Clearing changed residual stock. Restore the original roughing plan.");
-            strategy = experiment;
+            else
+            {
+                var uniform = spiral(null,HubReserve.None);
+                var adaptive = spiral(Probe(),HubReserve.None);
+                options.Add("Contour",Simulate(uniform.Stage,field.Fork()));
+                options.Add("Adaptive",Simulate(adaptive.Stage,field.Fork()));
+                var comparison = new[] { "Raster",strategy,"Contour" }.Distinct()
+                    .Select(name => Measure(name,options[name],0)).ToList();
+                var selected = Measure("Adaptive",options["Adaptive"],adaptive.Reductions);
+                // A large reserve can cost an extra lap with a small cutter.
+                // Try one narrower band only if the first did not earn its travel.
+                foreach (var reserve in new[] { HubReserve.Tapered, HubReserve.HalfTaper })
+                {
+                    try
+                    {
+                        var tapered = spiral(Probe(),reserve);
+                        var replay = Simulate(tapered.Stage,field.Fork());
+                        var trial = Measure(reserve.ToString(),replay,tapered.Reductions);
+                        var choice = new JudgmentEngine<ClearingTrial>().Evaluate(selected,[
+                            new("Direct",_ => true,_ => 0),
+                            new(trial.Strategy, prior => trial.PeakDegrees <= prior.PeakDegrees &&
+                                trial.Metrics.TravelLength < prior.Metrics.TravelLength &&
+                                trial.Metrics.FeedLength < prior.Metrics.FeedLength &&
+                                trial.Metrics.AirLength < prior.Metrics.AirLength &&
+                                baseline.Field.Matches(replay.Field),
+                                prior => prior.Metrics.AirLength - trial.Metrics.AirLength)
+                        ]);
+                        if (choice.Selection!.Value.Candidate.Name == trial.Strategy)
+                        {
+                            options["Adaptive"] = replay;
+                            comparison.Add(selected with { Strategy = "Direct" });
+                            selected = trial with { Strategy = "Adaptive" };
+                            break;
+                        }
+                        comparison.Add(trial);
+                    }
+                    catch (InvalidDataException error)
+                    {
+                        rejection = $"{reserve} clearing unavailable. {error.Message}";
+                    }
+                }
+                comparison.Add(selected);
+                trials = comparison.ToArray();
+                if (!baseline.Field.Matches(options[experiment].Field))
+                    throw new InvalidDataException("Clearing changed residual stock. Restore the original roughing plan.");
+                strategy = experiment;
+                peakDegrees = trials.Single(t => t.Strategy == strategy).PeakDegrees;
+            }
 
             ClearingTrial Measure(string name, Replay replay, int reductions)
             {
@@ -134,7 +150,7 @@ internal static class EngagementPlanner
         var winner = options[strategy];
         stock.RoughStock = winner.Field;
         return winner.Stage with { Engagement = new(strategy, field.Pitch, BinLength,
-            baseline.Metrics, winner.Metrics, winner.Levels, rejection) { ClearingTrials = trials } };
+            baseline.Metrics, winner.Metrics, winner.Levels, rejection) { ClearingTrials = trials, FirstDepthPeakDegrees = peakDegrees, ContactPitch = contactPitch } };
     }
 
     // A shortened reversal changes only the inside of a chain. Both ends,

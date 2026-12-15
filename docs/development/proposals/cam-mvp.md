@@ -49,6 +49,8 @@ The first example tests the pipeline. It cannot substitute for the mount. The mo
 - [x] [M8c](../reports/2026-12/cam-tool-planning-m8.md#passing-work-between-tools) schedules whole passes with dependency, process and stock checks.
 - [ ] Model tool-change costs and machine cycle time.
 - [x] [M10](../reports/2026-12/cam-digital-stock-m10.md) plays verified +Z jobs in Helios with WebGPU and checks the final heightfield against controller replay.
+- [x] [M11a and M11b](../reports/2026-12/cam-manufacturing-m11.md) check job requirements and attribute programmed feed to features and shared work.
+- [ ] Assign inspection methods to PMI characteristics and check inspection coverage.
 - [ ] Explore local CIR indexing and volumetric playback on larger jobs.
 - [ ] Extend to constant-Z and scallop-controlled surfacing.
 - [ ] Add controller dialects, AP238 workingsteps and an interactive Helios CAM workspace.

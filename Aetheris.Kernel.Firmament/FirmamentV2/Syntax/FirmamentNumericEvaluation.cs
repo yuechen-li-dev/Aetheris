@@ -46,9 +46,15 @@ internal static partial class FirmamentNumericEvaluation
                     return double.IsFinite(result.Number);
                 case MemberSyntax m when FirmamentSyntaxValues.Reference(m) is { } name:
                     return variables is not null && variables.TryGetValue(name, out result);
-                case QuantitySyntax q when q.Unit.Text is "mm" or "deg" or "rad" or "s" or "ms":
+                case QuantitySyntax q when q.Unit.Text is "mm" or "deg" or "rad" or "s" or "ms" or "min":
                     if (!Evaluate(q.Value, depth + 1, out var quantity) || quantity.Unit.Length != 0) return false;
-                    result = new(q.Unit.Text == "ms" ? quantity.Number / 1000d : quantity.Number, q.Unit.Text == "ms" ? "s" : q.Unit.Text); return true;
+                    result = q.Unit.Text switch
+                    {
+                        "ms" => new(quantity.Number / 1000d, "s"),
+                        "min" => new(quantity.Number * 60d, "s"),
+                        _ => new(quantity.Number, q.Unit.Text)
+                    };
+                    return double.IsFinite(result.Number);
                 case UnarySyntax { Operator: UnaryOperator.Positive or UnaryOperator.Negative } u:
                     if (!Evaluate(u.Operand, depth + 1, out result)) return false;
                     if (u.Operator == UnaryOperator.Negative) result = result with { Number = -result.Number };

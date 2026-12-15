@@ -355,7 +355,7 @@ public static class FirmamentLanguageAnalysisService
         if (Types.Contains(token.Text)) return "type";
         if (index + 1 < tokens.Count && tokens[index + 1].Text == ":" &&
             FirmamentSemanticSchemas.All.Any(item => item.Fields.Any(field => field.Name == token.Text))) return "field";
-        if (token.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms") return "unit";
+        if (token.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "min") return "unit";
         if (Choices.Contains(token.Text)) return "value";
         if (token.Text == "face" && index + 1 < tokens.Count && tokens[index + 1].Text == "(") return "selector";
         return "identifier";

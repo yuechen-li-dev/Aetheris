@@ -5,7 +5,7 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
-public sealed class CncControllerTests
+public sealed partial class CncControllerTests
 {
     private static string Job(bool mount = false)
     {

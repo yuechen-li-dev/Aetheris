@@ -46,16 +46,18 @@ public static partial class Program
             }
             string? program = null;
             StockSurface? samples = null;
-            if (request.Target == "linuxcnc" && job.PlanReady)
+            if (request.Target == "linuxcnc" && job.CanAttemptPost)
             {
                 try
                 {
                     var bytes = LinuxCncPost.Emit(job);
-                    job = ControllerReplay.Check(job, bytes, out samples);
-                    program = Encoding.ASCII.GetString(bytes);
+                    job = ControllerReplay.Review(job, bytes, out samples);
+                    if (job.CanPost) program = Encoding.ASCII.GetString(bytes);
+                    else if (job.ReplayFailure != null) issues.Add(job.ReplayFailure);
                 }
                 catch (InvalidDataException error) { issues.Add(error.Message); }
             }
+            issues.AddRange(job.Manufacturing.Diagnostics().Select(d => d.Message).Except(issues));
             static string Hash(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
             var jobJson = JsonSerializer.Serialize(job, JsonOptions);
             string? receipt = job.CanPost ? JsonSerializer.Serialize(new

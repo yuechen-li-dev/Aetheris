@@ -15,7 +15,8 @@ internal static class CncCommand
             FirmamentDependencyLock.FileName)) : null;
         var result = FirmamentCncCompiler.Compile(source);
         var job = result.Job;
-        if (job != null && (verifyStock || build && job.Complete && job.Setups.Any(s => s.Travel != null)))
+        if (job != null && (verifyStock || job.Complete &&
+            (job.HasManufacturingAssertions || build && job.Setups.Any(s => s.Travel != null))))
             job = ToolPlanning.VerifyAndSelect(job);
         var verification = job?.Verification;
         string? directory = null;
@@ -31,7 +32,7 @@ internal static class CncCommand
                 else stderr.WriteLine(message);
                 return 1;
             }
-            if (!post || !job.PlanReady) CncPackage.Review(job,directory);
+            if (!post || !job.CanAttemptPost) CncPackage.Review(job,directory);
         }
         var pathRefusals = job?.Setups.SelectMany(s => s.Paths.Where(p => p.Refusal != null)
             .Select(p => new { setup = s.Name, feature = p.Feature, reason = p.Refusal })).ToArray() ?? [];
@@ -55,12 +56,14 @@ internal static class CncCommand
             : requirePlan && processErrors.Length > 0 ? processErrors
             : result.Diagnostics;
         var coverage = job?.Coverage;
-        if (success && (post || replayNc != null))
+        if (success && (post || replayNc != null) && job!.CanAttemptPost)
         {
             try
             {
                 job = post ? CncPackage.Publish(job!,source,directory!,rootBeforeBuild!,lockBeforeBuild!)
                     : CncPackage.Replay(job!,replayNc!);
+                if (!job.CanPost)
+                    throw new InvalidDataException(job.ReplayFailure ?? "Manufacturing checks prevented package publication.");
             }
             catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -69,16 +72,22 @@ internal static class CncCommand
                 diagnostics = new[] { new FirmamentV2ValidationDiagnostic("cnc-controller-replay","error",e.Message) };
             }
         }
+        var manufacturing = job?.Manufacturing;
+        if (manufacturing is { Satisfied: false })
+        {
+            success = false;
+            diagnostics = diagnostics.Concat(manufacturing.Diagnostics()).ToArray();
+        }
         var controller = job?.Controller;
         bool complete = job?.Complete == true, canPost = job?.CanPost == true;
         if (json)
         {
             var validation = new { source, status = success ? "valid" : incomplete ? "incomplete" : "invalid", domain = "CNC",
                 validationLevel = result.IsSuccess ? "Built" : "BuildRejected", parserRoute = "UnifiedCNC", diagnostics,
-                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller };
+                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, manufacturing };
             object response = build
                 ? new { command = "build", domain = "CNC", success, job = job?.Name,
-                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, diagnostics }
+                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, manufacturing, diagnostics }
                 : new { firmamentV2Validation = validation };
             stdout.WriteLine(JsonSerializer.Serialize(response, CliRunner.JsonOptions));
         }
@@ -108,7 +117,15 @@ internal static class CncCommand
                 stdout.WriteLine($"{p.Setup} · Process {(p.Ready ? "checked" : "blocked")} · {p.Passes.Length} passes · {p.ToolChanges} tool selections");
                 if (!requirePlan) foreach (var issue in p.Findings) stdout.WriteLine($"  {issue.Code} · {issue.Message}");
             }
-            foreach (var diagnostic in diagnostics) stderr.WriteLine($"{diagnostic.Code} · {diagnostic.Message}");
+            foreach (var feature in manufacturing!.Features)
+                stdout.WriteLine(FormattableString.Invariant($"  {feature.Setup} · {feature.Feature ?? "Shared work"} · {feature.FeedMinutes:0.##} min ({feature.SharePercent:0.#}%)"));
+            foreach (var check in manufacturing.Checks.Where(c => c.Verdict.Evidence != null))
+                stdout.WriteLine($"{check.Rule.Field} · Proven · {check.Message}");
+            foreach (var diagnostic in diagnostics)
+            {
+                string location = diagnostic.Line.HasValue ? $"{diagnostic.SourceFile}:{diagnostic.Line}:{diagnostic.Column} · " : "";
+                stderr.WriteLine($"{location}{diagnostic.Code} · {diagnostic.Message}");
+            }
             foreach (var item in pathRefusals) stderr.WriteLine($"{item.setup}/{item.feature}: milling path refused. {item.reason}");
             if (directory != null) stdout.WriteLine(directory);
         }

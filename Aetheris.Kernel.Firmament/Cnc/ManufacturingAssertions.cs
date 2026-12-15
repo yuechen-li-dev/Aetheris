@@ -36,6 +36,8 @@ internal sealed partial class CncBinding
             if (angle is < 0 or > 180) throw assertion.Error("maximumSampledEngagement", "Use 0deg through 180deg.");
             Add("maximumSampledEngagement", "deg", angle);
         }
+        if (assertion.Has("requireBoreCapability"))
+            Add("requireBoreCapability", assertion.Identifier("requireBoreCapability"));
         Flag("requireInspectionPlan", "Assigned");
         Flag("requireResolvedTolerances", "Resolved");
         void Flag(string field, string expected)

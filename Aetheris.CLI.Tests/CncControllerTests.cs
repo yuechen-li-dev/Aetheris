@@ -21,7 +21,11 @@ public sealed partial class CncControllerTests
         string file = mount ? "bearing-mount-production.firmament" : "plate-cycle.firmament";
         Copy("CNC",file);
         Copy("CNC","shop.firmament");
-        if (mount) Copy("PMI","showcase-bearing-mount.firmament");
+        if (mount)
+        {
+            Copy("PMI","showcase-bearing-mount.firmament");
+            Copy("CNC","bore-capabilities.firmament");
+        }
         else Copy("CNC","counterbored-plate.firmament");
         return Path.Combine(cnc,file);
     }

@@ -100,7 +100,7 @@ internal static class PlatePlanning
         var point = new MillPoint(h.X,h.Y);
         var cutter = tool.Cutter;
         bool seat = kind == "Counterbore";
-        double diameter = seat ? h.SeatDiameter!.Value : kind == "BoreRough" ? h.Diameter-2*cycle.Profile!.BoreAllowance : h.Diameter;
+        double diameter = h.CutDiameter(kind, cycle);
         if (Math.Abs(cutter.Diameter - diameter) > Tol)
             throw new InvalidDataException($"Select a {kind} cutter matching the required diameter of {diameter:0.###} mm.");
         var bottom = stock.Bottom-s.Origin[2];

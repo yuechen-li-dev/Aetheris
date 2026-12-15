@@ -52,6 +52,8 @@ public sealed record IslandContact(string Setup, string Feature, string Strategy
 public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs, double? FeedMinutes,
     int? ToolSelections, FeatureTime[] Features, IslandContact[] IslandContacts, ManufacturingCheck[] Checks)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BoreDecision? BoreCapability { get; init; }
     public bool PlanSatisfied => Checks.All(c => c.Rule.Field == "controllerReplay" || c.Verdict.Evidence != null);
     public bool Satisfied => Checks.All(c => c.Verdict.Evidence != null);
     public FirmamentV2ValidationDiagnostic[] Diagnostics() => Checks.Where(c => c.Verdict.Evidence == null)
@@ -73,11 +75,12 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
                 { Depths: [var z, ..], Engagement: { FirstDepthPeakDegrees: int peak, ContactPitch: double pitch } e })
                 contacts.Add(new(setup, path.Feature, e.Strategy, z, peak, pitch));
         }
+        var bore = job.BoreDecision?.Current(job) == true ? job.BoreDecision : null;
         var checks = new List<ManufacturingCheck>();
         foreach (var rule in job.Rules.Where(r => r.Field != "controllerReplay")) checks.Add(Check(rule));
         if (job.Rules.FirstOrDefault(r => r.Field == "controllerReplay") is { } replayRule)
             checks.Add(Check(replayRule));
-        return new(job.Name, job.Inputs, minutes, selections, features, contacts.ToArray(), checks.ToArray());
+        return new(job.Name, job.Inputs, minutes, selections, features, contacts.ToArray(), checks.ToArray()) { BoreCapability = bore };
 
         ManufacturingCheck Check(ManufacturingRule rule)
         {
@@ -87,6 +90,11 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
 
             switch (rule.Field)
             {
+                case "requireBoreCapability":
+                    const string size = "Declared diameter interval for the verified plan only";
+                    return bore != null && bore.Characteristic == rule.Expected
+                        ? new(rule,bore.Verdict,size,bore.Message)
+                        : Unknown(size,$"Verify the current plan to check {rule.Expected} against shop declarations.");
                 case "coverage":
                     const string coverage = "All removal obligations and complete motion programs";
                     if (job.Complete) return Test(coverage, true, new("Complete"), "All operations have complete motion.");

@@ -1,0 +1,64 @@
+// Synthetic process declarations for the bearing mount. All deviations are diametral.
+Concept BoreEnvelope {
+    operation: String
+    setup: MillingSetup
+    machine: MachineLimits
+    material: String
+    tool: ToolAssembly
+    source: String
+    revision: String
+    minDiameter: Length
+    maxDiameter: Length
+    minDepth: Length
+    maxDepth: Length
+    minAdjustment: Length
+    maxAdjustment: Length
+    lowerDeviation: Length
+    upperDeviation: Length
+}
+
+Static Preset22: BoringTool = Bore22 with { diameter: 22.011mm }
+Static PresetData: CuttingData = BoreData with { cutterDiameter: 22.011mm; feedMmPerMin: 70.0; entryMmPerMin: 60.0 }
+Concept Struct PresetTool: ToolAssembly {
+    cutter: Preset22
+    cuttingData: PresetData
+    slot: 9
+    stickout: 42mm
+    holderDiameter: 40mm
+}
+
+Concept Struct Fast: BoreEnvelope {
+    operation: "BoreFinish"
+    setup: Op10
+    machine: ReviewMill
+    material: "6061-T6 aluminum"
+    tool: BoreTool
+    source: "Synthetic bore study 1"
+    revision: "A"
+    minDiameter: 20mm
+    maxDiameter: 24mm
+    minDepth: 1mm
+    maxDepth: 30mm
+    minAdjustment: 0mm
+    maxAdjustment: 0.021mm
+    lowerDeviation: -0.008mm
+    upperDeviation: 0.008mm
+}
+
+Concept Struct Precision: BoreEnvelope {
+    operation: "BoreFinish"
+    setup: Op10
+    machine: ReviewMill
+    material: "6061-T6 aluminum"
+    tool: PresetTool
+    source: "Synthetic bore study 2"
+    revision: "A"
+    minDiameter: 20mm
+    maxDiameter: 24mm
+    minDepth: 1mm
+    maxDepth: 30mm
+    minAdjustment: 0mm
+    maxAdjustment: 0.021mm
+    lowerDeviation: -0.008mm
+    upperDeviation: 0.008mm
+}

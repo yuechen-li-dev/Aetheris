@@ -50,7 +50,10 @@ public sealed record ToolComparison(string Selected, FeedEstimate Baseline, Tool
 public static class ToolPlanning
 {
     public static CncJob VerifyAndSelect(CncJob source)
-        => PassScheduling.Optimize(SelectTools(source));
+        => source.Rules.FirstOrDefault(r => r.Field == "requireBoreCapability") is { } rule
+            ? BorePlanning.Select(source, rule.Expected, VerifyPlan) : VerifyPlan(source);
+
+    private static CncJob VerifyPlan(CncJob source) => PassScheduling.Optimize(SelectTools(source));
 
     private static CncJob SelectTools(CncJob source)
     {

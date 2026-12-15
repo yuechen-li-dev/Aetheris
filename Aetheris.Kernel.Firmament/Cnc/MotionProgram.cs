@@ -149,8 +149,7 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                 var xy = new MillPoint(hole.X,hole.Y);
                 bool seat = op.Kind == "Seat";
                 var cycle = setup.PlateCycle!;
-                var diameter = seat ? hole.SeatDiameter!.Value : stage.Kind == "BoreRough"
-                    ? hole.Diameter-2*cycle.Profile!.BoreAllowance : hole.Diameter;
+                var diameter = hole.CutDiameter(stage.Kind, cycle);
                 var tip = tool.Cutter.PointAngle is double angle ? diameter/2/Math.Tan(angle*Math.PI/360) : 0;
                 var target = seat ? hole.EntryZ-hole.SeatDepth!.Value : hole.EndZ-cycle.Breakthrough-tip;
                 if (last-first < 3) return [$"{error} · missing axial motion."];

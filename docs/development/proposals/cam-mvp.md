@@ -55,7 +55,7 @@ The first example tests the pipeline. It cannot substitute for the mount. The mo
 - [x] [M11e](../reports/2026-12/cam-tolerance-tables-m11e.md) selects editioned standard and custom tolerance tables from Firmament.
 - [x] [M11f and M11g](../reports/2026-12/cam-geometric-pmi-m11fg.md) carry tolerance policies through drawings, STEP, measurement and inspection and check nominal datum applicability.
 - [x] [M11 drawing follow-up](../reports/2026-12/boss-plate-drawings.md) checks the mount against the finished STEP boundary and generates two dimensioned sheets.
-- [ ] [M12](#m12-declared-process-capability-and-design-feedback) evaluates declared process capability, plans against tolerances and explains manufacturing risks.
+- [x] [M12](../reports/2026-12/cam-bore-capability-m12.md) checks a declared bore interval, selects a verified preset and explains rejected choices.
 - [ ] Explore local CIR indexing and volumetric playback on larger jobs.
 - [ ] Extend to constant-Z and scallop-controlled surfacing.
 - [ ] Add controller dialects, AP238 workingsteps and an interactive Helios CAM workspace.
@@ -64,11 +64,10 @@ Promote a backlog item only when a failed acceptance case needs it. Keep coverag
 
 ## M12. Declared process capability and design feedback
 
-**Planned.** The CNC checkpoint ends with the M11 drawing follow-up at
-`19831c11`. The [bearing mount job](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament)
-can account for the work and assign every inspection step. The unanswered
-question is whether the selected process can hold each requirement under
-the shop's declared conditions. Answer that before optimizing cycle time.
+**Implemented for one finish-bored shaft.** The [bearing mount example](../../public/firmament/cnc.md#compare-declared-bore-processes)
+uses an explicit diameter requirement. Its [replay report](../reports/2026-12/cam-bore-capability-m12.md)
+records the approved and rejected presets. The criteria below describe the
+scope of this checkpoint.
 
 ### M12a. Check a declared process against one bore
 

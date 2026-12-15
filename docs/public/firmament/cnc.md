@@ -51,6 +51,7 @@ Assert Manufacturing BearingMountProduction {
     maximumToolSelections: 10
     maximumSampledEngagement: 70deg
     controllerReplay: Verified
+    requireInspectionPlan: true
     note: "Keep the hub within the quoted batch budget."
 }
 ```
@@ -65,7 +66,7 @@ The original plan exceeds all three numerical limits. In the setup, enable the t
 | `maximumToolSelections` | Actual tool selection events, including the first load in each setup. Use a positive integer. |
 | `maximumSampledEngagement` | Peak sampled contact at the **first island roughing depth only**. The probe samples the advancing semicircle at one degree intervals, at most two contact grid cells apart along the path. No island or insufficient samples cannot prove this requirement. The check gives no continuous bound or guarantee for other operations. |
 | `controllerReplay` | The exact LinuxCNC program must decode, match the plan and pass a second stock replay. |
-| `requireInspectionPlan: true` | Always unknown for now. PMI records the characteristics. The compiler cannot yet qualify a plan assigning inspection methods to them. |
+| `requireInspectionPlan: true` | Every semantic PMI row resolves and has an explicit method and frequency. See [Assign inspection work](#assign-inspection-work). |
 
 Use one nonempty block per job. `note` carries the author's reason into diagnostics. Checks run on the selected plan after existing tool comparison and pass scheduling. Changing a limit does not select a different plan. The compiler can attempt a post once plan checks pass. Only successful controller replay can complete a replay requirement.
 
@@ -74,6 +75,34 @@ Use one nonempty block per job. `note` carries the author's reason into diagnost
 In `review.html`, open **Feed by feature** and expand a row to see the passes. The JSON `features` list groups timed passes by setup and removal owner, sorted by time. A null feature represents shared work such as facing. Each zero-based pass index links to the setup's process timing in execution order. `selectsTool` marks the pass that received the load. Shares use the whole job's feed time. Savings compare against the tool comparison's original plan for the same strategy. Missing timing stays unavailable. Input hashes identify the UTF-8 source text relative to the job, and the replay evidence identifies program bytes.
 
 A part with no dependencies of its own can be validated next to a job that lists it in the lock. Explicit `--locked` checks still require the matching root. After editing the part, review its changes and run `aetheris lock job.firmament --update` with the actual job path before posting again.
+
+## Assign inspection work
+
+Run `aetheris validate job.firmament --json` and look at `firmamentV2Validation.inspectionPlan.items`. The build response and `job.json` expose `inspectionPlan` at the top level. Each row has a suggested method. To assign work, name the **authored PMI records** in an `InspectionStep` and list the steps in the job. For example, the [bearing mount job](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament) calls for checking the bore on every part.
+
+```firmament
+Concept Struct CheckBore: InspectionStep {
+    method: "BoreGauge"
+    frequency: "EveryPart"
+    records: [BoreSize]
+}
+```
+
+Use `inspection: [CheckBore]` in a job with just this step. The mount also assigns the geometry, depth, profile and notes. Each record belongs to one step. Assigning `MountSize` covers the four shaft diameters, four counterbore diameters and four seat depths. A method must cover every component of the callout.
+
+| Method | Accepted work |
+| --- | --- |
+| `CMM` | Datum setup, geometric controls, hole sizes and dimensions |
+| `BoreGauge` | Hole diameters |
+| `DepthGauge` | Hole, pocket and counterbore depths |
+| `Optical` | Radii and chamfers |
+| `ManualReview` | Free-text notes |
+
+Choose `FirstArticle` or `EveryPart` for each step. These are example assignments. The shop must confirm the sampling policy and instrument capability. A suggestion alone never counts as an assignment.
+
+In **Inspection and shop notes**, expand a bundle to see target names, model faces, quantities and checks. Position rows carry signed basic coordinates in mm from the associated datum planes. This requires named vertical holes, a horizontal primary datum and two orthogonal X/Y reference planes. Multiple cylindrical patches on one bore represent one axis. The position tolerance, datum order and material modifiers remain on the control.
+
+With `requireInspectionPlan: true`, missing assignments in a submitted plan disprove coverage. No plan, no measurable PMI or unresolved geometry leaves the check unknown. Both outcomes block the post. The check covers only requirements present in semantic PMI. Review dimensions marked `needsLimitReview` against the drawing and general tolerances. Free text stays verbatim for review, including finish and material requirements. An assigned plan supplies no measurements, process capability evidence or CMM program.
 
 ## Check the process plan
 
@@ -158,7 +187,7 @@ Both controller commands require a matching dependency lock and a verified proce
 | File | Review use |
 | --- | --- |
 | `inputs/` | Copies of the root job, lock and imported sources at their original project-relative paths. Restore these under the same project layout before rebuilding. |
-| `job.json` and `review.html` | Coverage, operations, process settings, inspection notes, motion and stock evidence. |
+| `job.json` and `review.html` | Coverage, operations, process settings, inspection assignments, motion and stock evidence. |
 | `program.ngc` | LinuxCNC subset for software review. |
 | `replay.json` | Input and job hashes, controller file SHA-256, event and arc counts, and verification of decoded stock. |
 

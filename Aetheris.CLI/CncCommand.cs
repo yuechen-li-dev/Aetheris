@@ -84,10 +84,10 @@ internal static class CncCommand
         {
             var validation = new { source, status = success ? "valid" : incomplete ? "incomplete" : "invalid", domain = "CNC",
                 validationLevel = result.IsSuccess ? "Built" : "BuildRejected", parserRoute = "UnifiedCNC", diagnostics,
-                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, manufacturing };
+                planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, manufacturing, inspectionPlan = job?.InspectionPlan };
             object response = build
                 ? new { command = "build", domain = "CNC", success, job = job?.Name,
-                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, manufacturing, diagnostics }
+                    outputDirectory = directory, planned, pathRefusals, complete, canPost, coverage, replay, verification, process, comparison = job?.Comparison, schedule = job?.Schedule, planReady, controller, manufacturing, inspectionPlan = job?.InspectionPlan, diagnostics }
                 : new { firmamentV2Validation = validation };
             stdout.WriteLine(JsonSerializer.Serialize(response, CliRunner.JsonOptions));
         }
@@ -117,6 +117,8 @@ internal static class CncCommand
                 stdout.WriteLine($"{p.Setup} · Process {(p.Ready ? "checked" : "blocked")} · {p.Passes.Length} passes · {p.ToolChanges} tool selections");
                 if (!requirePlan) foreach (var issue in p.Findings) stdout.WriteLine($"  {issue.Code} · {issue.Message}");
             }
+            if (job?.InspectionPlan is { Items.Length: > 0 } plan)
+                stdout.WriteLine($"Inspection · {plan.Assigned}/{plan.Items.Length} assigned · {plan.LimitReviews} limits to review · {plan.NoteReviews} notes");
             foreach (var feature in manufacturing!.Features)
                 stdout.WriteLine(FormattableString.Invariant($"  {feature.Setup} · {feature.Feature ?? "Shared work"} · {feature.FeedMinutes:0.##} min ({feature.SharePercent:0.#}%)"));
             foreach (var check in manufacturing.Checks.Where(c => c.Verdict.Evidence != null))

@@ -17,49 +17,19 @@ public static partial class FirmamentDrawingCompiler
         var result = new List<BasicAxis>();
         foreach (var position in items.Where(i => controls.ContainsKey(i.EntityId)))
         {
-            if (position.DatumReferences is not [var primary, var second, var third]
-                || position.DatumReferenceFrames.Any(f => f.Labels.Count != 1 || f.Modifiers.Count != 0 || !f.PresentationSupported)
-                || Plane(primary) is not (2, _) || Plane(second) is not { } b || Plane(third) is not { } c
-                || (b.Axis, c.Axis) is not ((0, 1) or (1, 0))) continue;
-
-            var frame = b.Axis == 0 ? new BasicFrame(primary, second, third, b.Offset, c.Offset)
-                : new BasicFrame(primary, third, second, c.Offset, b.Offset);
-            var axes = new HashSet<(double X, double Y, double Diameter)>();
-            foreach (var entity in position.GeometricFaceEntityIds)
-            {
-                if (!faceMap.TryGetValue(entity, out var id) || body.GetFaceSurface(id).Cylinder is not { } cylinder
-                    || Math.Abs(cylinder.Axis.ToVector().X) > 1e-10 || Math.Abs(cylinder.Axis.ToVector().Y) > 1e-10)
-                {
-                    axes.Clear();
-                    break;
-                }
-                // A through bore can have several axial wall patches. Never turn these into a pattern.
-                axes.Add((cylinder.Origin.X, cylinder.Origin.Y, 2 * cylinder.Radius));
-            }
-            if (axes.Count == 0 || (position.Quantity is { } count && axes.Count != count)
-                || axes.DistinctBy(a => (a.X, a.Y)).Count() != axes.Count) continue;
-            foreach (var a in axes.OrderBy(a => a.Y).ThenBy(a => a.X))
-                result.Add(new(frame, $"H{result.Count + 1}", controls[position.EntityId], a.X, a.Y, a.Diameter));
+            if (position.DatumReferenceFrames.Any(f => f.Labels.Count != 1 || f.Modifiers.Count != 0 || !f.PresentationSupported)) continue;
+            var axes = Analysis.BasicAxisGeometry.Resolve(body, position.DatumReferences, position.GeometricFaceEntityIds,
+                position.Quantity, DatumFaces, entity => faceMap.TryGetValue(entity, out var id) ? id : null);
+            foreach (var a in axes)
+                result.Add(new(new(a.Primary, a.XDatum, a.YDatum, a.X0, a.Y0), $"H{result.Count + 1}",
+                    controls[position.EntityId], a.X, a.Y, a.Diameter));
         }
         return result;
 
-        (int Axis, double Offset)? Plane(string label)
+        IReadOnlyList<int>? DatumFaces(string label)
         {
             var matches = items.Where(i => i.Kind == "Datum" && i.Name == label).ToArray();
-            if (matches.Length != 1) return null;
-            (int Axis, double Offset)? support = null;
-            foreach (var entity in matches[0].GeometricFaceEntityIds)
-            {
-                if (!faceMap.TryGetValue(entity, out var id) || body.GetFaceSurface(id).Plane is not { } plane) return null;
-                var n = plane.Normal.ToVector();
-                double[] normal = [n.X, n.Y, n.Z];
-                double[] origin = [plane.Origin.X, plane.Origin.Y, plane.Origin.Z];
-                var axis = Array.FindIndex(normal, v => Math.Abs(v) > 1e-10);
-                if (axis < 0 || normal.Count(v => Math.Abs(v) > 1e-10) != 1
-                    || support is { } other && (axis != other.Axis || Math.Abs(origin[axis] - other.Offset) > 1e-9)) return null;
-                support = (axis, origin[axis]);
-            }
-            return support;
+            return matches.Length == 1 ? matches[0].GeometricFaceEntityIds : null;
         }
     }
 

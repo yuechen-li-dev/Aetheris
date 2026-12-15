@@ -50,6 +50,7 @@ public sealed record CncJob(string Name, string Target, string Stock, string Mat
     public string? ReplayFailure { get; internal init; }
     internal ManufacturingRule[] Rules { get; init; } = [];
     internal ManufacturingInput[] Inputs { get; init; } = [];
+    public InspectionPlan InspectionPlan { get; internal init; } = new([]);
     public ManufacturingReport Manufacturing => ManufacturingReport.Evaluate(this);
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasManufacturingAssertions => Rules.Length > 0;
@@ -262,6 +263,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         if (!setupNames.ToHashSet().SetEquals(Of("MillingSetup").Select(s => s.Name)))
             throw root.Error("setups", "List each declared MillingSetup exactly once.");
         var report = InspectTarget(root, target, blank);
+        var inspection = BindInspection(root, report.Inspection?.Characteristics ?? []);
         var inventory = MachiningInventory.Derive(report);
         var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
         if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Profile != null))
@@ -275,7 +277,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         }
         return new(root.Name, target, stock.Name, material, setups, report, coverage)
         {
-            Rules = rules
+            Rules = rules, InspectionPlan = inspection
         };
     }
 
@@ -293,7 +295,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
 
     private static bool IsInventory(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "Counterbore" or "BoringTool" or "ChamferMill";
     private static bool IsCatalogType(string kind) => IsInventory(kind) || kind is "MachineLimits" or "CuttingData";
-    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad";
+    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad" or "InspectionStep";
 
     private RemovalReport InspectTarget(Entry job, string target, Blank blank)
     {

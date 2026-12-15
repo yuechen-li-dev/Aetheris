@@ -116,8 +116,19 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
                         new(controller.Stock.Status, PitchMm: controller.Stock.Pitch, Sha256: controller.Sha256),
                         $"Decoded {controller.Events} events. Stock replay {controller.Stock.Status}.");
                 case "requireInspectionPlan":
-                    return Unknown("Assigned methods for inspection characteristics",
-                        "Inspection methods are unproven. PMI describes requirements only. Supply a separately reviewed inspection plan. CNC cannot qualify one yet.");
+                    const string inspection = "Method and frequency assignments for semantic PMI only. Physical acceptance requires independent review.";
+                    var plan = job.InspectionPlan;
+                    if (!plan.Items.Any(i => i.Note == null))
+                        return Unknown(inspection, "Add measurable semantic PMI to the target part before requiring an inspection plan.");
+                    if (plan.Assigned == 0)
+                        return Unknown(inspection, $"Assign InspectionStep records in Job.inspection, starting with {plan.Items[0].Record}.");
+                    if (plan.Items.FirstOrDefault(i => i.Assignment == null) is { } missing)
+                        return Test(inspection, false, new($"Unassigned PMI {missing.Name}", plan.Assigned),
+                            $"Add {missing.Record} to an InspectionStep with a method and frequency. {plan.Assigned}/{plan.Items.Length} assigned.");
+                    if (plan.Items.FirstOrDefault(i => i.Unresolved != null) is { } unresolved)
+                        return Unknown(inspection, $"{unresolved.Name} · {unresolved.Unresolved}");
+                    return Test(inspection, plan.Complete, new("Assigned PMI rows", plan.Assigned),
+                        $"All {plan.Assigned} rows assigned. Review {plan.LimitReviews} implicit limits and {plan.NoteReviews} notes separately.");
                 case "maximumToolSelections":
                     const string tools = "Tool selection events including the first load in each setup";
                     if (selections == null) return Unknown(tools, "Complete the motion program to count tool selections.");

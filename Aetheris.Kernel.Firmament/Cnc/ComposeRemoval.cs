@@ -36,7 +36,10 @@ public sealed record Obligation(string Name, string Kind, string[] Operations, d
 }
 public sealed record Deferred(string Name, string Kind, string? Target, double? Extent, string? Support = null);
 public sealed record InspectionRequirements(Step242SemanticPmiDatum[] Datums, Step242SemanticPmiDimension[] Dimensions,
-    Step242SemanticPmiHole[] Holes, Step242SemanticPmiGeometricTolerance[] Controls, Step242SemanticPmiNote[] Notes);
+    Step242SemanticPmiHole[] Holes, Step242SemanticPmiGeometricTolerance[] Controls, Step242SemanticPmiNote[] Notes)
+{
+    [JsonIgnore] internal InspectionItem[] Characteristics { get; init; } = [];
+}
 public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, double ComposeVolume,
     double StepVolume, double? StepErrorBound, string StepMethod, Obligation[] Features, Deferred[] OutsideStack)
 {
@@ -112,13 +115,17 @@ public static class ComposeRemoval
                 return new Deferred(r.Name, info?.PolicySource ?? r.Kind, info?.Profile, info?.Extent, info?.Support);
             }).ToArray();
         var pmi = build.Value.RuntimeStepPmi ?? build.Value.GeneratedSemanticPmi;
+        var inspection = new InspectionRequirements(pmi.OfType<Step242SemanticPmiDatum>().ToArray(),
+            pmi.OfType<Step242SemanticPmiDimension>().ToArray(), pmi.OfType<Step242SemanticPmiHole>().ToArray(),
+            pmi.OfType<Step242SemanticPmiGeometricTolerance>().ToArray(), pmi.OfType<Step242SemanticPmiNote>().ToArray());
         return new(build.Value.RuntimeAdmissionDocument?.ModelName ?? build.Value.DocumentName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
             mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
         {
             FinalBody = step.Value,
-            Inspection = new(pmi.OfType<Step242SemanticPmiDatum>().ToArray(), pmi.OfType<Step242SemanticPmiDimension>().ToArray(),
-                pmi.OfType<Step242SemanticPmiHole>().ToArray(), pmi.OfType<Step242SemanticPmiGeometricTolerance>().ToArray(),
-                pmi.OfType<Step242SemanticPmiNote>().ToArray())
+            Inspection = inspection with
+            {
+                Characteristics = InspectionPlan.Derive(inspection, build.Value.RuntimeAdmissionDocument?.BoundPmi, build.Value.RuntimeBody, features)
+            }
         };
     }
 

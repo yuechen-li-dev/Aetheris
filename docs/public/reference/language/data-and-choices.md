@@ -69,6 +69,10 @@ Model Plate {
 Rows are typed exactly like literal Records. Tolerances in Table cells and other
 collection elements are not supported and reject.
 
+A [shop tolerance policy](../../firmament/pmi.md#custom-policies) can publish
+a whole table through a Concept member declared as `RowType[]`. The binding
+checks the nominal Record type before choosing a range for each dimension.
+
 ## Scope
 
 Records, Statics and Tables belong to the scope that declares them. A local

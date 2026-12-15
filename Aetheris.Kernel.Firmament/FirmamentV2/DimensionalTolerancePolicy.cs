@@ -6,14 +6,23 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 public sealed record DimensionalRequirement(string Name, string Kind, double Nominal, double? Plus, double? Minus,
     string Source, string? Policy, string? Rule, int Quantity)
 {
+    public int? Edition { get; init; }
+    public bool EditionPinned { get; init; }
+    public ToleranceBand? Band { get; init; }
+    public string? Provenance => Policy == null || Source != "General" ? null :
+        Policy + (Edition is null ? "" : $"@{Edition}") + "." + Rule +
+        (Band is null ? "" : $" ({Band.Table} row {Band.Row})");
     public double? Minimum => Minus is { } m ? Assembly.WorstCaseStackup.Sum([Nominal, -m]) : null;
     public double? Maximum => Plus is { } p ? Assembly.WorstCaseStackup.Sum([Nominal, p]) : null;
 }
 
-// Policy values come from the ordinary typed Static Record graph. No default
-// allowances, inference from free text or propagation into construction arithmetic.
-internal sealed record DimensionalTolerancePolicy(string Name, IReadOnlyDictionary<string, double> Allowances)
+// Resolve the policy only for published PMI. Construction remains nominal.
+internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnlyDictionary<string, double> Allowances)
 {
+    private IReadOnlyDictionary<string, ToleranceBand[]> Bands { get; init; } = new Dictionary<string, ToleranceBand[]>();
+    private int? Edition { get; init; }
+    private bool EditionPinned { get; init; }
+
     internal static DimensionalTolerancePolicy? Bind(string source, FirmamentCompileTimeValues values, List<string> errors)
     {
         if (!source.Contains("GeneralTolerance", StringComparison.Ordinal)) return null;
@@ -22,29 +31,46 @@ internal sealed record DimensionalTolerancePolicy(string Name, IReadOnlyDictiona
             .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
             .Where(d => d.Type.Name.Text == "GeneralTolerance").ToArray();
         if (declarations.Length == 0) return null;
-        const string code = "firmament-v2-pmi-general-tolerance";
         if (declarations is not [{ Name: null, Body: not null } declaration])
         {
-            errors.Add($"{code}: Use one GeneralTolerance {{ policy: recordName }} inside Pmi.");
+            errors.Add($"{Code}: Use one GeneralTolerance {{ policy: recordName }} inside Pmi.");
             return null;
         }
         var fields = new FirmamentSyntaxFields(declaration, errors);
         var policy = fields.Take("policy");
+        var requested = fields.Take("edition");
         fields.Complete();
+        int? pin = null;
+        if (requested != null)
+        {
+            if (values.NominalExpression(requested) is not LiteralSyntax { Kind: LiteralKind.Number } n ||
+                !int.TryParse(n.Raw, out var id) || id <= 0)
+            {
+                errors.Add($"{Code}: Use a positive integer edition or omit edition for rolling selection.");
+                return null;
+            }
+            pin = id;
+        }
+        if (policy is MemberSyntax && FirmamentSyntaxValues.Reference(policy) is { } qualified &&
+            qualified.StartsWith(Module + ".", StringComparison.Ordinal))
+            return Standard(qualified, pin, errors);
+        if (policy is ReferenceSyntax r && values.TryTableStruct(r.Name.Text, out var instance))
+            return FromStruct(r.Name.Text, instance, values, pin, errors);
         if (policy is not ReferenceSyntax reference || !values.TryRecord(reference.Name.Text, out var record))
         {
-            errors.Add($"{code}: Select a named Static Record for policy.");
+            errors.Add($"{Code}: Select a named Static Record, a table policy Concept Struct or Standard.Tolerances.ISO2768m.");
             return null;
         }
+        if (pin.HasValue) errors.Add($"{Code}: A fixed Static Record has no edition. Remove the pin or use a versioned policy.");
         var allowances = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var key in record.Fields.Keys)
         {
             var path = record.Name + "." + key;
-            if (key is not ("linear" or "location" or "radius" or "chamfer"))
-                errors.Add($"{code}:{path}: Choose linear, location, radius or chamfer. Omit categories without a default.");
+            if (!CategoryName(key))
+                errors.Add($"{Code}:{path}: Choose linear, location, radius or chamfer. Omit categories without a default.");
             else if (!values.TryValue(path, out var field) || field.Type != FirmamentV2PrimitiveType.Length ||
                 field.Tolerance != null || field.Value.NumericValue is not double mm || !double.IsFinite(mm) || mm <= 0)
-                errors.Add($"{code}:{path}: Use a positive Length for the bilateral allowance.");
+                errors.Add($"{Code}:{path}: Use a positive Length for the bilateral allowance.");
             else allowances.Add(key, mm);
         }
         return new(record.Name, allowances);
@@ -60,16 +86,24 @@ internal sealed record DimensionalTolerancePolicy(string Name, IReadOnlyDictiona
         _ => null
     };
 
+    private (double Plus, double Minus, ToleranceBand? Band)? Resolve(string? rule, double nominal)
+    {
+        if (rule == null) return null;
+        if (Allowances.TryGetValue(rule, out var mm)) return (mm, mm, null);
+        var band = Bands.GetValueOrDefault(rule)?.FirstOrDefault(b => b.Covers(nominal));
+        return band == null ? null : (band.Plus, band.Minus, band);
+    }
+
     internal Step242SemanticPmi Apply(Step242SemanticPmi item,
         IReadOnlyDictionary<string, FirmamentV2BoundPmiRecord> records)
     {
         if (item is Step242SemanticPmiDimension { TolerancePlus: null, ToleranceMinus: null } d &&
             records.GetValueOrDefault(d.Name)?.Basic != true &&
-            Category(d.DimensionKind) is { } rule && Allowances.TryGetValue(rule, out var mm))
-            return d with { TolerancePlus = mm, ToleranceMinus = mm };
+            Resolve(Category(d.DimensionKind), d.Value) is { } limits)
+            return d with { TolerancePlus = limits.Plus, ToleranceMinus = limits.Minus };
         if (item is Step242SemanticPmiHole { TolerancePlus: null, ToleranceMinus: null } h &&
-            Allowances.TryGetValue("linear", out var diameter))
-            return h with { TolerancePlus = diameter, ToleranceMinus = diameter };
+            Resolve("linear", h.Diameter) is { } diameter)
+            return h with { TolerancePlus = diameter.Plus, ToleranceMinus = diameter.Minus };
         return item;
     }
 
@@ -92,11 +126,16 @@ internal sealed record DimensionalTolerancePolicy(string Name, IReadOnlyDictiona
             var record = records.GetValueOrDefault(name);
             var rule = Category(kind);
             var policy = block.GeneralTolerance;
-            bool inherited = record?.DimensionTolerance == null && rule != null && policy?.Allowances.ContainsKey(rule) == true;
+            var match = policy?.Resolve(rule, value);
             string source = record?.Basic == true ? "Basic" : plus == null || minus == null ? "Unresolved"
-                : inherited ? "General" : "Explicit";
-            rows.Add(new(name, kind, value, plus, minus, source, source == "General" ? policy!.Name : null,
-                source == "General" ? rule : null, quantity ?? 1));
+                : record?.DimensionTolerance == null && match.HasValue ? "General" : "Explicit";
+            var selected = source is "General" or "Unresolved" ? policy : null;
+            rows.Add(new(name, kind, value, plus, minus, source, selected?.Name,
+                selected == null ? null : rule, quantity ?? 1)
+            {
+                Edition = selected?.Edition, EditionPinned = selected?.EditionPinned == true,
+                Band = source == "General" ? match?.Band : null
+            });
         }
     }
 }

@@ -1,0 +1,52 @@
+// ISO 2768-1:1989 numerical subset in mm. Internal pocket radii use
+// the linear range. The edge table here is for chamfer heights only.
+Record Band { from: Length; through: Length; allowance: Length }
+Record OpenBand { over: Length; through: Length; allowance: Length }
+
+Static Table Fine: Band {
+    from:      [0.5mm, 3mm, 6mm, 30mm, 120mm, 400mm, 1000mm]
+    through:   [3mm, 6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm]
+    allowance: [0.05mm, 0.05mm, 0.1mm, 0.15mm, 0.2mm, 0.3mm, 0.5mm]
+}
+Static Table Medium: Band {
+    from:      [0.5mm, 3mm, 6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm]
+    through:   [3mm, 6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm, 4000mm]
+    allowance: [0.1mm, 0.1mm, 0.2mm, 0.3mm, 0.5mm, 0.8mm, 1.2mm, 2mm]
+}
+Static Table Coarse: Band {
+    from:      [0.5mm, 3mm, 6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm]
+    through:   [3mm, 6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm, 4000mm]
+    allowance: [0.2mm, 0.3mm, 0.5mm, 0.8mm, 1.2mm, 2mm, 3mm, 4mm]
+}
+Static Table VeryCoarse: OpenBand {
+    over:      [3mm, 6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm]
+    through:   [6mm, 30mm, 120mm, 400mm, 1000mm, 2000mm, 4000mm]
+    allowance: [0.5mm, 1mm, 1.5mm, 2.5mm, 4mm, 6mm, 8mm]
+}
+Static Table SmallBreak: Band {
+    from:      [0.5mm, 3mm, 6mm]
+    through:   [3mm, 6mm, 4000mm]
+    allowance: [0.2mm, 0.5mm, 1mm]
+}
+Static Table LargeBreak: Band {
+    from:      [0.5mm, 3mm, 6mm]
+    through:   [3mm, 6mm, 4000mm]
+    allowance: [0.4mm, 1mm, 2mm]
+}
+
+Concept Edges { edition: int; chamfer: Band[] }
+Concept General : Edges { linear: Band[]; location: Band[]; radius: Band[] }
+Concept OpenGeneral : Edges { linear: OpenBand[]; location: OpenBand[]; radius: OpenBand[] }
+
+Concept Struct ISO2768f: General {
+    edition: 1989; linear: Fine; location: Fine; radius: Fine; chamfer: SmallBreak
+}
+Concept Struct ISO2768m: General {
+    edition: 1989; linear: Medium; location: Medium; radius: Medium; chamfer: SmallBreak
+}
+Concept Struct ISO2768c: General {
+    edition: 1989; linear: Coarse; location: Coarse; radius: Coarse; chamfer: LargeBreak
+}
+Concept Struct ISO2768v: OpenGeneral {
+    edition: 1989; linear: VeryCoarse; location: VeryCoarse; radius: VeryCoarse; chamfer: LargeBreak
+}

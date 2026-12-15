@@ -52,6 +52,7 @@ The first example tests the pipeline. It cannot substitute for the mount. The mo
 - [x] [M11a and M11b](../reports/2026-12/cam-manufacturing-m11.md) check job requirements and attribute programmed feed to features and shared work.
 - [x] [M11c](../reports/2026-12/cam-inspection-m11c.md) derives inspection work from semantic PMI and checks method and frequency assignments.
 - [x] [M11d](../reports/2026-12/cam-tolerances-m11d.md) resolves shop allowances from Firmament and checks worst-case part dimensions.
+- [x] [M11e](../reports/2026-12/cam-tolerance-tables-m11e.md) selects editioned standard and custom tolerance tables from Firmament.
 - [ ] Explore local CIR indexing and volumetric playback on larger jobs.
 - [ ] Extend to constant-Z and scallop-controlled surfacing.
 - [ ] Add controller dialects, AP238 workingsteps and an interactive Helios CAM workspace.

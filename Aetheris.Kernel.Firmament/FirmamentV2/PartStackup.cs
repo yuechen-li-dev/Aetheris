@@ -50,10 +50,12 @@ internal sealed record PartStackup(string Name, IReadOnlyList<(string Record, in
             if (matches is not [var row] || row.Plus == null || row.Minus == null)
             {
                 var reason = matches is [var found] ? found.Source : "missing or ambiguous";
+                if (matches is [{ Source: "Unresolved", Policy: { } policy } gap])
+                    reason += FormattableString.Invariant($" under {policy} for {gap.Rule} at {gap.Nominal:G12} mm");
                 error($"firmament-v2-assert-stack-unresolved:{Name}: {id} is {reason}. Name a length PMI with explicit or general limits. Basic coordinates cannot serve as zero-width allowances.", Span);
                 return null;
             }
-            var origin = row.Policy != null ? $"{row.Policy}.{row.Rule}" : row.Source;
+            var origin = row.Provenance ?? row.Source;
             terms.Add(WorstCaseStackup.Orient(new(id, 1, row.Nominal, -row.Minus.Value, row.Plus.Value,
                 "mm", model, origin, null, null), sign));
         }

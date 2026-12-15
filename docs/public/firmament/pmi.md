@@ -149,6 +149,82 @@ The policy applies to published dimensions. It leaves model construction,
 geometric controls and kernel tolerances alone. It cannot interpret a standards
 note, set angular limits, infer missing dimensions or qualify a process.
 
+### Standard library and edition pinning
+
+A qualified policy name selects a shipped table. For example, choose the
+medium class inside the part's `Pmi` block.
+
+```firmament
+GeneralTolerance { policy: Standard.Tolerances.ISO2768m }
+```
+
+The default is rolling. It uses the newest edition packaged with the compiler.
+To reproduce a specific edition, pin it explicitly.
+
+```firmament
+GeneralTolerance { policy: Standard.Tolerances.ISO2768m; edition: 1989 }
+```
+
+An unavailable pin fails the build. An upgrade can change rolling limits.
+Check the resolved `edition`, `editionPinned`, `band` and `provenance` in
+`dimensionalRequirements` before accepting a revision. The band includes its
+one-based row, endpoints and deviations in mm. A STEP consumer gets numeric
+limits. Keep the source and report for the rule identity.
+
+The shipped [Firmament tables](../../../Aetheris.Kernel.Firmament/Standard/Tolerances.ISO2768.1989.firmament)
+cover the linear subset of [ISO 2768-1:1989](https://www.iso.org/standard/7748.html)
+for classes `ISO2768f`, `ISO2768m`, `ISO2768c` and `ISO2768v`. They use the linear
+table for sizes, distances, non-basic locations and internal pocket radii.
+Chamfer heights use the broken-edge table up to 4000 mm. The library supplies
+no angular or geometric tolerances. Selecting a table makes no claim about
+the part's eligibility for the standard.
+
+At 6 mm the medium class gives ±0.1 mm. At 6.5 mm it gives ±0.2 mm.
+An uncovered size stays `Unresolved`. Give it individual limits or change the
+policy. A stack that uses it fails, as does a CNC job that requires resolved
+tolerances.
+
+### Custom policies
+
+The [pocket plate](../../../fixtures/Canonical/PMI/tolerance-policy.firmament)
+uses a structural Concept to combine a size table and fixed allowances.
+Its `Shop` instance selects revision 3. This smaller example needs only
+the linear and radius categories.
+
+```firmament
+Record Band { from: Length; through: Length; plus: Length; minus: Length }
+Static Table Sizes: Band {
+    from:    [0.5mm, 6mm, 30mm]
+    through: [6mm, 30mm, 200mm]
+    plus:    [0.08mm, 0.14mm, 0.25mm]
+    minus:   [0.04mm, 0.12mm, 0.30mm]
+}
+Concept ShopPolicy { edition: int; linear: Band[]; radius: Length }
+Concept Struct Shop: ShopPolicy {
+    edition: 3
+    linear: Sizes
+    radius: 0.1mm
+}
+```
+
+Select `GeneralTolerance { policy: Shop }` to follow the current definition.
+Use `GeneralTolerance { policy: Shop; edition: 3 }` to reject a changed or
+missing revision. A custom edition checks the declared revision number.
+Keep the actual shop source under version control and increment the revision
+when its rules change. A fixed Static Record has no edition.
+
+- A category accepts a positive fixed Length or a named Static Table with
+  the declared Record row type. The Concept defines the exact members.
+- Every column must have type Length. For symmetric limits, replace `plus`
+  and `minus` with one `allowance` column. Write both deviations as positive
+  magnitudes or zero. At least one side must be positive.
+- The first lower bound is inclusive with `from`. Name that column `over`
+  to exclude the first lower bound. Each subsequent row begins just above
+  the preceding upper bound. All upper bounds are inclusive. Empty tables,
+  overlaps, gaps and reversed intervals reject.
+- The example makes 6 mm acceptable from 5.96 to 6.08 mm. Its 14 mm stock
+  can be as thin as 13.88 mm. The worst-case remaining floor is 7.80 mm.
+
 ## Annotating native faces
 
 The complete buildable example is

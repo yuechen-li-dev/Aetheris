@@ -97,7 +97,7 @@ function showCoverage(s){
         q.plus==null&&q.minus==null?'':' +'+(q.plus??0)+' / −'+Math.abs(q.minus??0);
       if(q.nominal!=null)add(req,'p',q.nominal+tol);
       const r=q.requirement;
-      if(r?.source==='General')add(req,'small',r.policy+'.'+r.rule+' · '+r.minimum+' to '+r.maximum+' mm');
+      if(r?.source==='General')add(req,'small',r.provenance+(r.edition==null?'':r.editionPinned?' · pinned':' · rolling')+' · '+r.minimum+' to '+r.maximum+' mm');
       if(q.zoneTolerance!=null)add(req,'p',[(q.zoneForm==='Cylindrical'?'Ø':'')+q.zoneTolerance,
         ...q.modifiers,...q.datumReferences].join(' | '));
       if(q.note)add(req,'p',q.note);

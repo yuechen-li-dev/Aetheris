@@ -168,9 +168,10 @@ The coherent flow is: Records, Static values, and Tables define finite data; `wi
 A language `Concept` names a compile-time requirement. Structural Concepts specify
 typed members and can compose other contracts. Predicate Concepts return Bool;
 record-shaped requirement bundles label several predicates and require every
-field to pass. `Concept Struct` is a non-materialized construction value that can
-provide a structural contract. These differ from Forge C# runtime concept
-descriptors, even though both carry engineering semantics.
+field to pass. A named [Instance](../reference/language/requirements.md#contract-instances)
+supplies the members of a structural contract. The older typed spelling
+`Concept Struct Name: Contract` remains valid. Forge runtime descriptors
+are separate from these compile-time declarations.
 
 Parameter types own structural and dimensional checking. Records own grouped data shape. Concepts own semantic conformance. `Require Name => BooleanExpression` owns specialization-specific admissibility. A failed `Require` stops specialization before geometry materialization and records the named check in specialization provenance.
 
@@ -191,7 +192,7 @@ bundle. See [PMI](pmi.md).
 
 ## DFM policy families
 
-An LLM-friendly DFM family has four ordinary pieces: a named policy `Concept`, a typed policy `Record`, one immutable `Static` default plus optional `with` variants, and a product `Template<Policy: ...>` that materializes one policy `Concept Struct`. The LLM normally changes only the Static data or selects a derived policy.
+Use a `Record` for the input data a product family accepts. Bind defaults with `Static` and derive alternatives with `with`. Inside the product Template, publish the values the manufacturing checks need as an `Instance` of the policy Concept. The examples below use the equivalent typed `Concept Struct` spelling.
 
 Canonical policy contracts are `CncManufacturingPolicy`, `FdmManufacturingPolicy`, `AdditiveManufacturingPolicy`, and `SheetMetalManufacturingPolicy`. The CNC and additive contracts are consumed by the existing DFM enforcement paths. CNC Pocket policy precedence is explicit: a Pocket-local `MinimumFloorThickness` wins, then the canonical CNC policy's floor value, then its wall value. FDM and sheet-metal policy structs are typed portable family data for their consuming domains.
 

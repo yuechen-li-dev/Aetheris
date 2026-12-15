@@ -122,7 +122,7 @@ internal sealed class FirmamentConcepts
                     if (include != null && !include(d)) continue;
                     var name = FirmamentSyntaxValues.Reference(d.Annotation);
                     if (name is null || !contracts.TryGetValue(name, out var contract))
-                        Add("contract-unresolved", "A Concept Struct conformance annotation must name a declared structural Concept; compose contracts in a named Concept first.", d.Annotation.Span);
+                        Add("contract-unresolved", "Use Instance name: Contract with a declared structural Concept. Use Static for Record data.", d.Annotation.Span);
                     else if (!ConceptIrResolver.ProvidesContract(source, d, contract, out var reasons))
                     {
                         bindingDiagnostics.AddRange(reasons);

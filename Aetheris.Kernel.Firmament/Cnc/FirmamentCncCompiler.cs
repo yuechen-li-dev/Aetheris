@@ -167,6 +167,9 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
                 if (common.Type.Name.Text == "Concept" && common.Name is { } contract &&
                     (IsBuiltIn(contract.Text) || contract.Text == "Job"))
                     throw new Rejection("cnc-contract", $"'{contract.Text}' is a built-in CNC type. Choose another contract name.", contract.Span);
+                if (common.Type.Name.Text == "Static" && common.Annotation is ReferenceSyntax typeName &&
+                    (concepts.HasContract(typeName.Name.Text) || IsBuiltIn(typeName.Name.Text) && !IsCatalogType(typeName.Name.Text)))
+                    throw new Rejection("cnc-instance-required", $"Use Instance {common.Name?.Text}: {typeName.Name.Text} {{ ... }} for a checked instance. Static binds a data value.", common.Span);
                 if (common.Type.Name.Text == "Static" && common.Name is { } id &&
                     binding.TryRecord(id.Text, out var record) && IsCatalogType(record.TypeName))
                 {
@@ -185,7 +188,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             }
             if (statement is not DeclarationSyntax { Name: { } name, Body: not null, HasParameterList: false,
                 Type.Arguments.Count: 0, Initializer: null, ResultType: null, Clauses.Count: 0, Occurrence: false, Target: null } d)
-                throw new Rejection("cnc-declaration", "Use a Job, shared data or a typed Concept Struct.", statement.Span);
+                throw new Rejection("cnc-declaration", "Use a Job, shared data or a typed Instance.", statement.Span);
             if (d.Type.Name.Text == "Manufacturing" && d.Modifiers is [{ Name.Text: "Assert", Arguments.Count: 0 }] && d.Annotation == null)
             {
                 if (assertion != null) throw new Rejection("cnc-assertion", "Combine the checks in one Assert Manufacturing block.", d.Span);
@@ -196,7 +199,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             var kind = job ? "Job" : d.Type.Name.Text == "Struct" && d.Modifiers is [{ Name.Text: "Concept", Arguments.Count: 0 }]
                 && d.Annotation is ReferenceSyntax type ? type.Name.Text : null;
             if (kind == null || !job && kind == "Job")
-                throw new Rejection("cnc-declaration", "Use Job Name or Concept Struct Name: Type.", d.Span);
+                throw new Rejection("cnc-declaration", "Use Job Name or Instance Name: Contract.", d.Span);
             Add(d,name,kind);
         }
         void Add(DeclarationSyntax declaration, IdentifierSyntax id, string kind)

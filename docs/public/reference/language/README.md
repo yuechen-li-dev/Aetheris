@@ -38,12 +38,13 @@ mutation and no general-purpose computation.
 | --- | --- |
 | `Model` | A standalone part and its construction. |
 | `Struct` | Named construction that a consuming artifact specializes or uses, such as an assembly part definition. |
-| `Concept Struct` | Construction data that never becomes material: points, guides, frames, semantic members. |
+| `Instance` | A named value checked against a [structural contract](requirements.md#contract-instances) or a domain type such as `ToolAssembly`. |
+| `Concept Struct` | An open layout or construction group. The typed spelling `Concept Struct Name: Contract` remains supported. |
 | `Concept` | A compile-time requirement: a structural contract, a Boolean predicate, or a labelled bundle of predicates. |
 | `Profile` | Named closed planar boundaries consumed by an extrusion or another feature. |
 | `Feature` | A reusable recipe returning one typed result. |
 | `Template` | Typed compile-time specialization of a product or bounded recipe. |
-| `Record` / `Static` | A data shape / an immutable compile-time value. A Record is not a body. |
+| `Record` / `Static` | A named data shape and an immutable compile-time binding. |
 | `Options` (or `Enum`), `match` | A finite choice type, and exhaustive selection of one value. |
 | `Set<T>` | Named entries of type `T`, available together for repetition. |
 | `Semantic` | A named engineering interface: published datums, axes, points or dimensions. |
@@ -63,7 +64,9 @@ These are notation sketches, not complete files:
 Construct name { field: value }
 Construct<Variant> name { field: value }
 Feature Recipe(parameter: Type = defaultValue) -> ResultType { ... }
-Struct instance = ProductFamily<parameter: value>
+Struct part = ProductFamily<parameter: value>
+Instance name: Contract { field: value }
+Instance variant = name with { field: newValue }
 ```
 
 Braces delimit bodies, brackets delimit lists, parentheses delimit calls, and

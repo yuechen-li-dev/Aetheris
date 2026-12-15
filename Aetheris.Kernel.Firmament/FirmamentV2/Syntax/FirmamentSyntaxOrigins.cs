@@ -45,7 +45,12 @@ internal sealed class FirmamentSyntaxOrigins(DocumentSyntax original, DocumentSy
                     Arguments(d.Parameters, identity + "/parameters");
                     foreach (var modifier in d.Modifiers.Where(m => m.Name.Text == "Template"))
                         Arguments(modifier.Arguments, identity + "/template");
-                    if (d.Initializer is not null) Expression(d.Initializer, identity + "/initializer");
+                    // Only explicitly overridden fields have a counterpart in
+                    // the expanded instance body. Inherited fields use the owner.
+                    if (d.Initializer is WithSyntax variant && d.Type.Name.Text == "Struct" &&
+                        d.Modifiers is [{ Name.Text: "Concept" }] && d.Body == null)
+                        Scope(variant.Body.Statements, identity);
+                    else if (d.Initializer is not null) Expression(d.Initializer, identity + "/initializer");
                 }
                 if (statement is ExpressionStatementSyntax e) Expression(e.Value, identity + "/expression");
                 if (statement is ReturnSyntax returned) Expression(returned.Value, identity + "/return");

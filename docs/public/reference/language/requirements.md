@@ -130,7 +130,7 @@ geometry, and are not a constraint solver.
 
 ## Structural contracts
 
-A structural `Concept` lists the typed members a construction must provide:
+A structural `Concept` lists the typed members its instances must provide.
 
 ```firmament
 Concept Bounded { Bounds: Box3 }
@@ -138,26 +138,59 @@ Concept Planar { TopPlane: Plane }
 Concept PlateContract : Bounded && Planar { }
 ```
 
-(These declarations are a fragment; a `Concept Struct` or Template uses them.)
+Use `type T satisfies PlateContract` to constrain a Template parameter.
+Use `Instance Design: PlateContract` to check one value. Composition with
+`&&` accepts identical shared members and rejects conflicting types, missing
+contracts and cycles. An instance publishes exactly the members of its
+contract. To publish more, compose a larger contract. Member names are
+case-sensitive. Concept names resolve within the part being compiled.
 
-Apply a contract with `type T satisfies PlateContract` or
-`Concept Struct Design: PlateContract`. Conformance checks the members and their
-types; a structural Concept is not a Boolean value. Composition with `&&` allows
-identical inherited members and rejects conflicting types, duplicate own
-members, missing contracts and cycles. A `Concept Struct` that claims a contract
-publishes exactly that contract's members; to publish more, compose a larger
-contract. There are no private members and no general inheritance.
+## Contract instances
 
-Member names belong to you: `Bounds` is never silently renamed to `bounds`.
-Concept names resolve within the part being compiled; there are no namespaces.
+Choose a `Record` when you own the shape of the data. Choose an `Instance`
+when a consumer specifies the members it needs. For example, the CNC shop
+stores cutting data in a Record and connects a cutter to that data in a
+`ToolAssembly` instance.
+
+The [mounting plate](../../../../fixtures/Canonical/Concepts/instance-variant.firmament)
+defines a contract for a box, a plane and mounting points. Inside the
+Template, the derived design replaces just the box.
+
+```firmament
+Instance Seed: MountingPlateContract {
+    Bounds: Box3 { size: [60mm, Height, Thickness] }
+    TopPlane: Bounds.Face(+Z)
+    MountPoints: Grid {
+        within: Bounds.Face(+Z).Inset(10mm)
+        columns: 1
+        rows: 1
+    }
+}
+Instance Design = Seed with {
+    Bounds: Box3 { size: [Width, Height, Thickness] }
+}
+```
+
+`Seed` keeps its 60 mm width. In `Design`, the inherited expressions for
+`TopPlane` and `MountPoints` use the new bounds. The compiler checks the
+result against the same contract, including instances that nobody uses.
+
+- Name a typed source in the same scope. Repeat its contract if useful,
+  as in `Instance Design: MountingPlateContract = Seed with { ... }`.
+- Replace whole fields by name. Unknown and duplicate names produce errors.
+  Chains may contain up to 64 declarations and must be acyclic.
+- For a named Template specialization, [derive another family member](reuse.md#derive-a-variant-with-with)
+  by overriding its Template arguments. This preserves its requirements.
+- `Concept Struct Name: Contract` remains valid, including as the source
+  of an instance variant. Bare `Struct` still defines reusable construction.
 
 ## Construction data: `Concept Struct`
 
-`Concept Struct` holds design geometry that never becomes material, such as
-layouts, guides and frames, or implements a structural contract. The `Concept`
-prefix here is historical; it does not apply a predicate. Inside a layout, write
-plain `Rect2`, `Circle2` and so on. Older spellings such as
-`Concept Circle2 circle { ... }` bind to the same shapes with the same fields.
+Use `Concept Struct layout on XY` for an open group of guides or a frame.
+It can publish the members the design needs without declaring a contract.
+Inside a layout, write plain `Rect2`, `Circle2` and other guide declarations.
+Older spellings such as `Concept Circle2 circle { ... }` bind to the same
+shapes with the same fields.
 
 ## Engineering interfaces: `Semantic`
 

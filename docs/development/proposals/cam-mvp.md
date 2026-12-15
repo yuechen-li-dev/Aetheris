@@ -54,8 +54,70 @@ The first example tests the pipeline. It cannot substitute for the mount. The mo
 - [x] [M11d](../reports/2026-12/cam-tolerances-m11d.md) resolves shop allowances from Firmament and checks worst-case part dimensions.
 - [x] [M11e](../reports/2026-12/cam-tolerance-tables-m11e.md) selects editioned standard and custom tolerance tables from Firmament.
 - [x] [M11f and M11g](../reports/2026-12/cam-geometric-pmi-m11fg.md) carry tolerance policies through drawings, STEP, measurement and inspection and check nominal datum applicability.
+- [x] [M11 drawing follow-up](../reports/2026-12/boss-plate-drawings.md) checks the mount against the finished STEP boundary and generates two dimensioned sheets.
+- [ ] [M12](#m12-declared-process-capability-and-design-feedback) evaluates declared process capability, plans against tolerances and explains manufacturing risks.
 - [ ] Explore local CIR indexing and volumetric playback on larger jobs.
 - [ ] Extend to constant-Z and scallop-controlled surfacing.
 - [ ] Add controller dialects, AP238 workingsteps and an interactive Helios CAM workspace.
 
 Promote a backlog item only when a failed acceptance case needs it. Keep coverage, clearance and process evidence as hard requirements independent of path ranking.
+
+## M12. Declared process capability and design feedback
+
+**Planned.** The CNC checkpoint ends with the M11 drawing follow-up at
+`19831c11`. The [bearing mount job](../../../fixtures/Canonical/CNC/bearing-mount-production.firmament)
+can account for the work and assign every inspection step. The unanswered
+question is whether the selected process can hold each requirement under
+the shop's declared conditions. Answer that before optimizing cycle time.
+
+### M12a. Check a declared process against one bore
+
+Start with the bearing bore and its 22.000–22.021 mm limits. Reuse Firmament
+Concepts and Concept Structs for the shop declaration. Identify the operation,
+machine, material, tool, setup, applicable size and depth range, supported
+target adjustment, and the source and revision of the capability evidence.
+Use a bounded output interval relative to the planned target for the first
+example. Compare both endpoints with the resolved part limits. Equal widths
+can still fail when the process is off center.
+
+| Synthetic output interval (mm) | Expected verdict for this candidate at this target |
+| --- | --- |
+| 22.003–22.019 | Proven against the declaration |
+| 21.992–22.008 | Disproven, lower end misses by 0.008 mm |
+| 21.998–22.024 | Disproven, too wide at any target |
+| Missing or out of scope | Unknown, say which input is missing or inapplicable |
+
+Report size, form, orientation, position and finish separately. A diameter
+interval cannot establish the bore's Ra 0.8 finish or perpendicularity.
+An assigned inspection step cannot establish process capability. Keep
+unstructured notes visible for review. Only a proven result satisfies a
+required assertion. Existing jobs opt in to the new requirement. A proven
+result describes agreement with the declared model, without claiming
+physical qualification or approving a machine setup.
+
+### M12b. Select a feasible operation
+
+Filter candidate operations using the existing safety, coverage, stock and
+process checks plus the required capability evidence. Use JudgmentEngine to
+rank the survivors. Allow an adjusted target only within declared process
+authority, with regenerated motion and fresh verification. Keep part geometry
+and tolerances unchanged. Demonstrate a faster failing candidate losing to a
+capable alternative. When none qualify, retain each reason and block a
+capability-required post.
+
+### M12c. Explain the design tradeoff
+
+Trace each finding from the PMI characteristic to the operation, applicable
+declaration, target, predicted interval and limiting margin. Distinguish a
+different target, another process, missing evidence and a design change
+requiring engineering review. Show the same evidence in the manufacturing
+report and job review. Replay the mount with one declaration removed and one
+deliberately inadequate process. Changing only the shop declaration must
+leave the CAD definition unchanged.
+
+### Separate follow-ups
+
+General geometric rules that create obligations on surfaces without published
+PMI need an applicability and exception model of their own. M11 checks named
+controls. M12 consumes those published requirements. Machine dynamics,
+cycle-time costing and 3D surfacing remain independent backlog work.

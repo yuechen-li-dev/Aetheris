@@ -1055,22 +1055,17 @@ public sealed class AssemblyM0Compiler
             var paths = FindPaths(from!.Value.StableIdentity, to!.Value.StableIdentity, relations, 2);
             if (paths.Count == 0) { Error(TolerancePathMissing, $"Assert ToleranceStackup '{assertion.Name}' has no dimensional path."); continue; }
             if (paths.Count > 1) { Error(TolerancePathAmbiguous, $"Assert ToleranceStackup '{assertion.Name}' has multiple valid dimensional paths."); continue; }
-            var contributions = paths[0].Select(step => new StackupContributionIr(step.edge.StableId, step.sign,
-                step.sign * step.edge.Nominal,
-                step.sign > 0 ? step.edge.LowerTolerance : -step.edge.UpperTolerance,
-                step.sign > 0 ? step.edge.UpperTolerance : -step.edge.LowerTolerance,
+            var contributions = paths[0].Select(step => WorstCaseStackup.Orient(new(step.edge.StableId, 1,
+                step.edge.Nominal, step.edge.LowerTolerance, step.edge.UpperTolerance,
                 step.edge.Unit, step.edge.OriginInstancePath, step.edge.Provenance, step.edge.MateStableId, step.edge.InterfaceStableId, step.edge.SourceProvenance,
-                step.edge.ExpandedContributors)).ToArray();
+                step.edge.ExpandedContributors), step.sign)).ToArray();
             if (contributions.Any(x => x.Unit != assertion.Unit))
             { Error("assembly-tolerance-unit-mismatch", $"Assert ToleranceStackup '{assertion.Name}' mixes units."); continue; }
-            var nominal = contributions.Sum(x => x.Nominal);
-            var min = nominal + contributions.Sum(x => x.LowerTolerance);
-            var max = nominal + contributions.Sum(x => x.UpperTolerance);
-            var passed = min >= assertion.RequiredMinimum;
-            if (!passed) Error(ToleranceAssertionFailure,
-                $"Assert ToleranceStackup '{assertion.Name}' failed: worst-case minimum {min:G6} {assertion.Unit} < required {assertion.RequiredMinimum:G6} {assertion.Unit}.");
-            result.Add(new(assertion.Name, from.Value.StableIdentity, to.Value.StableIdentity, nominal, min, max,
-                assertion.RequiredMinimum, assertion.Unit, passed, passed ? "passed" : "failed", contributions));
+            var stack = WorstCaseStackup.Evaluate(assertion.Name, from.Value.StableIdentity, to.Value.StableIdentity,
+                assertion.RequiredMinimum, assertion.Unit, contributions);
+            if (!stack.Passed) Error(ToleranceAssertionFailure,
+                $"Assert ToleranceStackup '{assertion.Name}' failed: worst-case minimum {stack.WorstCaseMinimum:G6} {assertion.Unit} < required {assertion.RequiredMinimum:G6} {assertion.Unit}.");
+            result.Add(stack);
         }
         return result;
     }

@@ -21,6 +21,7 @@ public sealed record InspectionItem(string Name, string Record, string Kind, str
     public double? Plus { get; init; }
     public double? Minus { get; init; }
     public bool Basic { get; init; }
+    public DimensionalRequirement? Requirement { get; init; }
     public double? ZoneTolerance { get; init; }
     public string? ZoneForm { get; init; }
     public IReadOnlyList<string> Modifiers { get; init; } = [];
@@ -40,7 +41,7 @@ public sealed record InspectionPlan(InspectionItem[] Items)
     public int NoteReviews => Items.Count(i => i.Note != null);
 
     internal static InspectionItem[] Derive(InspectionRequirements pmi, FirmamentV2BoundPmiBlock? block,
-        BrepBody? body, Obligation[] features)
+        BrepBody? body, Obligation[] features, IReadOnlyList<DimensionalRequirement> requirements)
     {
         var authored = block == null ? [] : block.Datums.Concat(block.Dimensions).Concat(block.Controls)
             .ToDictionary(p => p.Name, StringComparer.Ordinal);
@@ -124,6 +125,7 @@ public sealed record InspectionPlan(InspectionItem[] Items)
             rows.Add(row with
             {
                 Bundle = block?.Bundles.FirstOrDefault(b => b.Records.Contains(row.Record))?.Name,
+                Requirement = row.Nominal.HasValue ? requirements.FirstOrDefault(d => d.Name == row.Name) : null,
                 FeatureId = item.FeatureId, Origin = source?.From, Faces = item.GeometricFaceIds, Unresolved = issue,
                 Targets = row.Targets.Count > 0 ? row.Targets : source?.Targets ?? []
             });

@@ -79,6 +79,7 @@ public static partial class FirmamentBuildAndExport
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step-edge-finish", strategy,
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(admitted, solid, emissionStrategy: strategy, residualSurgery: true))
         {
+            RuntimeStepPmi = pmi,
             RuntimeBody = body,
             RuntimeBodySourceName = solid.Name,
             RuntimeAdmissionDocument = admitted,

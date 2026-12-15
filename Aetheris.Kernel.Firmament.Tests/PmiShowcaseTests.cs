@@ -17,6 +17,88 @@ public sealed class PmiShowcaseTests
 
     private static string Showcase() => File.ReadAllText(Fixture("fixtures/Canonical/PMI/showcase-bearing-mount.firmament"));
 
+    [Fact]
+    public void ShopLimitsResolveAtProjectionAndReachTheExportedPart()
+    {
+        var built = FirmamentBuildAndExport.CompileSource(Showcase());
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var product = built.Value;
+        var rows = product.DimensionalRequirements;
+        Assert.Equal(18, rows.Count(r => r.Source == "General"));
+        Assert.Equal(2, rows.Count(r => r.Source == "Explicit"));
+        Assert.Equal(22.021, rows.Single(d => d.Name == "BoreSize").Maximum);
+        Assert.Equal(6.7, rows.Single(d => d.Name == "MountSize").Maximum);
+        Assert.Equal("radius", rows.Single(d => d.Name == "PocketCorner").Rule);
+        Assert.Equal("chamfer", rows.Single(d => d.Name == "EdgeBreak").Rule);
+        var step = Step242SemanticPmiInspector.Inspect(product.StepText);
+        foreach (var row in rows)
+        {
+            var item = Assert.Single(step.Items, i => (i.AuthoredName ?? i.Name) == row.Name);
+            Assert.Equal(row.Plus, item.TolerancePlus);
+            Assert.Equal(row.Minus, item.ToleranceMinus);
+        }
+        var pocket = Assert.Single(product.ToleranceStackups, s => s.Name == "PocketFloor");
+        Assert.Equal(7.8, pocket.WorstCaseMinimum);
+        Assert.Equal(8.2, pocket.WorstCaseMaximum);
+        Assert.Equal(7.3, product.ToleranceStackups.Single(s => s.Name == "SeatFloor").WorstCaseMinimum);
+        Assert.All(pocket.Contributions, t => Assert.Equal("Prototype.linear", t.Provenance));
+    }
+
+    [Fact]
+    public void DerivedShopPolicyRetainsOverridesAcrossExpansion()
+    {
+        var source = Showcase().Replace("  Static boreDiameter:", """
+              Static Refined: ShopAllowances = Prototype with { linear: 0.05mm }
+              Static boreDiameter:
+            """).Replace("policy: Prototype", "policy: Refined");
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var stack = result.Value.ToleranceStackups.Single(s => s.Name == "PocketFloor");
+        Assert.Equal(7.9, stack.WorstCaseMinimum);
+        Assert.All(stack.Contributions, t => Assert.Equal("Refined.linear", t.Provenance));
+        Assert.Equal(0.2, result.Value.DimensionalRequirements.Single(d => d.Name == "LeftPocketFromB").Plus);
+        var loose = FirmamentBuildAndExport.CompileSource(source.Replace("linear: 0.05mm", "linear: 0.4mm"));
+        Assert.False(loose.IsSuccess);
+        Assert.Contains(loose.Diagnostics, d => d.Message.Contains("worst-case minimum 7.2"));
+    }
+
+    [Fact]
+    public void SignedChainUsesReversedAsymmetricLimitsAndSkipsBasicLocations()
+    {
+        var source = Showcase().Replace("target: [left.Depth, right.Depth]", "target: [left.Depth, right.Depth] tolerance: PlusMinus(0.3mm, 0.05mm)")
+            .Replace("origin: face(-X) to: left", "origin: face(-X) to: left basic: true")
+            .Replace("clearance >= 7.5mm", "clearance >= 7.6mm");
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var row = result.Value.DimensionalRequirements.Single(d => d.Name == "LeftPocketFromB");
+        Assert.Equal("Basic", row.Source);
+        Assert.Null(row.Minimum);
+        var stack = result.Value.ToleranceStackups.Single(s => s.Name == "PocketFloor");
+        Assert.Equal(7.6, stack.WorstCaseMinimum);
+        Assert.Equal(8.15, stack.WorstCaseMaximum);
+        Assert.Equal("Explicit", stack.Contributions[1].Provenance);
+        Assert.Equal(-0.3, stack.Contributions[1].LowerTolerance);
+        var bogus = FirmamentBuildAndExport.CompileSource(source.Replace("BlockThickness - PocketDepth", "LeftPocketFromB - PocketDepth"));
+        Assert.False(bogus.IsSuccess);
+        Assert.Contains(bogus.Diagnostics, d => d.Message.Contains("LeftPocketFromB is Basic"));
+    }
+
+    [Theory]
+    [InlineData("linear: 0.1mm", "linear: 0.3mm", "worst-case minimum 7.4")]
+    [InlineData("linear: 0.1mm", "linear: -0.1mm", "positive Length")]
+    [InlineData("policy: Prototype", "policy: Unknown", "Static Record")]
+    [InlineData("GeneralTolerance { policy: Prototype }", "", "is Unresolved")]
+    [InlineData("BlockThickness - PocketDepth", "BlockThickness + BlockThickness", "distinct PMI names")]
+    [InlineData("BlockThickness - PocketDepth", "BlockThickness - Missing", "missing or ambiguous")]
+    [InlineData("BlockThickness - PocketDepth", "BlockThickness * PocketDepth", "distinct PMI names")]
+    [InlineData("dimension: boreDiameter", "dimension: boreDiameter tolerance: PlusMinus(0.1mm)", "one tolerance source")]
+    public void BadLimitsAndChainsReject(string from, string to, string message)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(Showcase().Replace(from, to));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains(message, StringComparison.Ordinal));
+    }
+
     private const string Plate = """
         Model P {
           units: mm
@@ -178,8 +260,8 @@ public sealed class PmiShowcaseTests
         Assert.All(display, a => Assert.NotEmpty(a.Lines));
         Assert.Contains(display, a => a.Text.StartsWith("4X Ø6.6 ±0.1", StringComparison.Ordinal));
         Assert.Contains(display, a => a.Text == "Position Ø0.25 (M) | A | B | C");
-        Assert.Contains(display, a => a.Text == "2X 16 × 40");
-        Assert.Contains(display, a => a.Text == "1 × 45°");
+        Assert.Contains(display, a => a.Text == "2X 16 ±0.1 × 40 ±0.1");
+        Assert.Contains(display, a => a.Text == "1 ±0.15 × 45°");
     }
 
     [Fact]

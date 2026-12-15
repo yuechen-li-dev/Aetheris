@@ -727,6 +727,8 @@ public static class CliRunner
                 sweep = build.Value.Export.Sweep,
                 assertions = build.Value.Export.Assertions,
                 geometryAssertions = build.Value.Export.GeometryAssertions,
+                dimensionalRequirements = build.Value.Export.DimensionalRequirements,
+                toleranceStackups = build.Value.Export.ToleranceStackups,
                 features = build.Value.Export.Features,
                 engineeringFeatures = build.Value.Export.EngineeringFeatures,
                 materializedFeatures = build.Value.Export.MaterializedFeatures,

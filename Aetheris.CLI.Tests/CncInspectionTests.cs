@@ -8,6 +8,24 @@ public sealed partial class CncControllerTests
         text[..text.IndexOf("// Illustrative inspection", StringComparison.Ordinal)] +
         "Job BearingMountProduction {\n" + text[text.IndexOf("    target: Mount", StringComparison.Ordinal)..];
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LimitCoverageIsIndependentOfAssignment(bool complete)
+    {
+        var source = Job(true);
+        File.AppendAllText(source, "\nAssert Manufacturing BearingMountProduction { requireResolvedTolerances: true }");
+        var part = Path.Combine(Path.GetDirectoryName(source)!, "../PMI/showcase-bearing-mount.firmament");
+        if (!complete)
+            File.WriteAllText(part, File.ReadAllText(part).Replace("radius: Length;", "").Replace("radius: 0.1mm", ""));
+        var job = Assert.IsType<CncJob>(FirmamentCncCompiler.Compile(source).Job);
+        Assert.True(job.InspectionPlan.Complete);
+        Assert.Equal(2, job.Removal.ToleranceStackups.Count);
+        var check = Assert.Single(job.Manufacturing.Checks);
+        Assert.Equal(complete ? "Proven" : "Disproven", check.Verdict.Outcome);
+        if (!complete) Assert.Contains("PocketCorner", check.Message);
+    }
+
     [Fact]
     public void InspectionUsesNamedAxesAndCompoundCallouts()
     {
@@ -15,7 +33,7 @@ public sealed partial class CncControllerTests
         var plan = Assert.IsType<CncJob>(result.Job).InspectionPlan;
         Assert.True(plan.Complete);
         Assert.Equal(37, plan.Assigned);
-        Assert.Equal(18, plan.LimitReviews);
+        Assert.Equal(0, plan.LimitReviews);
         Assert.Equal(9, plan.NoteReviews);
         Assert.Equal(8, plan.Items.Select(i => i.Bundle).OfType<string>().Distinct().Count());
         InspectionItem Row(string name) => Assert.Single(plan.Items, i => i.Name == name);
@@ -40,7 +58,10 @@ public sealed partial class CncControllerTests
         Assert.Equal(pattern.Targets, depth.Targets);
         Assert.Equal("Mounting", depth.Bundle);
         Assert.Equal(Row("MountSize").Assignment, depth.Assignment);
-        Assert.True(depth.NeedsLimitReview);
+        Assert.False(depth.NeedsLimitReview);
+        Assert.Equal("Prototype", depth.Requirement?.Policy);
+        Assert.Equal(6.4, depth.Requirement?.Minimum);
+        Assert.Equal(6.6, depth.Requirement?.Maximum);
         Assert.Equal(8, Row("PocketCorner").Quantity);
         Assert.Contains("BORE Ra 0.8", Row("Finish").Note);
         Assert.Equal("ManualReview", Row("Finish").Assignment?.Method);

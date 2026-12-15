@@ -438,7 +438,7 @@ public static partial class FirmamentV2Parser
     private static FirmamentV2ParseResult CompleteAdmission(FirmamentV2ParseResult result, string originalSource)
     {
         if (result.IsSuccess && result.Document is { } document
-            && (document.VolumeAssertions?.Count ?? 0) + document.GeometryAssertions.Count == 0)
+            && (document.VolumeAssertions?.Count ?? 0) + document.GeometryAssertions.Count + document.Stackups.Count == 0)
         {
             var unbound = FirmamentAssertionSyntax.Declarations(originalSource)
                 .Concat(FirmamentAssertionSyntax.Declarations(result.DiagnosticSource ?? result.BoundSource ?? originalSource));
@@ -1841,8 +1841,14 @@ public static partial class FirmamentV2Parser
         if (threads is null)
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
         var assertions = FirmamentAssertionSyntax.Parse(source, diagnostics, compileTime);
-        var normalized = parsed.Document with { StaticAuthoring = staticAuthoring, VolumeAssertions = assertions.Volume, GeometryAssertions = assertions.Geometry, Threads = threads };
+        var normalized = parsed.Document with { StaticAuthoring = staticAuthoring, VolumeAssertions = assertions.Volume, GeometryAssertions = assertions.Geometry, Stackups = assertions.Stacks, Threads = threads };
         normalized = BindSemanticConstraintProjections(normalized, source, diagnostics);
+        if (DimensionalTolerancePolicy.Bind(source, compileTime, diagnostics) is { } policy)
+        {
+            if (normalized.BoundPmi == null)
+                diagnostics.Add("firmament-v2-pmi-general-tolerance: GeneralTolerance needs a bound Pmi block.");
+            else normalized = normalized with { BoundPmi = normalized.BoundPmi with { GeneralTolerance = policy } };
+        }
         if (diagnostics.Any(IsFatalDiagnosticCode))
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
         var symbolBinding = FirmamentV2CanonicalSymbolBinder.Bind(normalized, source);
@@ -2749,7 +2755,7 @@ public static partial class FirmamentV2Parser
         foreach (var pmiBlock in FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Where(d => d.Type.Name.Text == "Pmi" && d.Name is null))
             foreach (var statement in pmiBlock.Body?.Statements ?? [])
                 if (statement is FieldSyntax field) diagnostics.Add($"{PmiUnknownField}:{field.Name.Text}");
-                else if (statement is not DeclarationSyntax { Name: not null }) diagnostics.Add($"{PmiUnknownField}:statement");
+                else if (statement is not DeclarationSyntax { Name: not null } and not DeclarationSyntax { Type.Name.Text: "GeneralTolerance" }) diagnostics.Add($"{PmiUnknownField}:statement");
         var match = matches[0];
         var open = source.IndexOf('{', match.Index);
         var close = FindMatchingBrace(source, open);
@@ -2937,6 +2943,11 @@ public static partial class FirmamentV2Parser
     private static bool TryBindPmiRecord(FirmamentV2PmiRecord r, Dictionary<string,FirmamentV2SolidBinding> solids, IReadOnlyList<FirmamentV2ModifyBlock> modifyBlocks, IReadOnlyDictionary<string,FirmamentV2RecognizedRegion> regions, HashSet<string> aliases, HashSet<string> holeNames, IReadOnlyDictionary<string,FirmamentV2BoundLet> lets, IReadOnlyDictionary<string,FirmamentV2BoundLetRecord> records, HashSet<string> datums, List<string> diagnostics, out FirmamentV2BoundPmiRecord bound)
     {
         bound=null!;
+        if (Field(r, "dimension") != null && Field(r, "tolerance") != null)
+        {
+            diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: Select one tolerance source, dimension or tolerance.");
+            return false;
+        }
         FirmamentV2Tolerance? ProjectedTolerance()
         {
             if (Field(r, "dimension") is string d)

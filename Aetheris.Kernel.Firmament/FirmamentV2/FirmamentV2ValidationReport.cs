@@ -15,6 +15,8 @@ public sealed record FirmamentV2ValidationReport(
     IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics,
     FirmamentV2ValidationSummary Summary)
 {
+    public IReadOnlyList<DimensionalRequirement> DimensionalRequirements { get; init; } = [];
+    public IReadOnlyList<Assembly.ToleranceStackupResultIr> ToleranceStackups { get; init; } = [];
     public string ValidationLevel { get; init; } = "ParsedNotBuilt";
     public string? ParserRoute { get; init; }
     public string LanguageVersion { get; init; } = "V2";

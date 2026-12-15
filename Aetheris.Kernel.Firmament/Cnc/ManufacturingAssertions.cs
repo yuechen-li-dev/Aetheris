@@ -36,11 +36,14 @@ internal sealed partial class CncBinding
             if (angle is < 0 or > 180) throw assertion.Error("maximumSampledEngagement", "Use 0deg through 180deg.");
             Add("maximumSampledEngagement", "deg", angle);
         }
-        if (assertion.Has("requireInspectionPlan"))
+        Flag("requireInspectionPlan", "Assigned");
+        Flag("requireResolvedTolerances", "Resolved");
+        void Flag(string field, string expected)
         {
-            if (binding.Nominal(assertion.Field("requireInspectionPlan")) is not LiteralSyntax { Kind: LiteralKind.Boolean, Raw: "true" })
-                throw assertion.Error("requireInspectionPlan", "Use true to require an inspection plan or omit this check.");
-            Add("requireInspectionPlan", "Assigned");
+            if (!assertion.Has(field)) return;
+            if (binding.Nominal(assertion.Field(field)) is not LiteralSyntax { Kind: LiteralKind.Boolean, Raw: "true" })
+                throw assertion.Error(field, $"Use true to require {field} or omit this check.");
+            Add(field, expected);
         }
         assertion.Finish();
         if (rules.Count == 0) throw assertion.Error(null, "Specify at least one manufacturing check.");

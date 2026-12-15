@@ -9,6 +9,7 @@ public sealed record FirmamentV2Document(string ModelName, string Units, IReadOn
 {
     public IReadOnlyList<FirmamentV2DataSymbolBinding> DataBindings { get; init; } = [];
     public IReadOnlyList<FirmamentV2PathFeature> PathFeatures { get; init; } = [];
+    internal IReadOnlyList<PartStackup> Stackups { get; init; } = [];
     public IReadOnlyList<FirmamentGeometryAssertion> GeometryAssertions { get; init; } = [];
     public IReadOnlyList<FirmamentV2RemovalDecl> Removals { get; init; } = [];
     internal SelectorBundleAuthoring.Result? SelectorBindings { get; init; }
@@ -317,6 +318,7 @@ public sealed record FirmamentV2PmiRecord(FirmamentV2PmiKind Kind, string Name, 
 public sealed record FirmamentV2PmiField(string Name, string Source, FirmamentV2SourceSpan SourceSpan, FirmamentV2ValueExpression? ValueExpression = null);
 public sealed record FirmamentV2BoundPmiBlock(IReadOnlyList<FirmamentV2BoundPmiRecord> Datums, IReadOnlyList<FirmamentV2BoundPmiRecord> Dimensions, IReadOnlyList<FirmamentV2BoundPmiRecord> Controls, IReadOnlyList<string> Diagnostics)
 {
+    internal DimensionalTolerancePolicy? GeneralTolerance { get; init; }
     public IReadOnlyList<Drawing.DrawingPmiBundle> Bundles { get; init; } = [];
 }
 public sealed record FirmamentV2BoundPmiRecord(FirmamentV2PmiKind Kind, string Name, IReadOnlyList<string> Targets, FirmamentV2LiteralValue? DimensionValue, FirmamentV2Tolerance? DimensionTolerance, FirmamentV2LiteralValue? ControlTolerance, IReadOnlyList<string> DatumRefs, FirmamentV2SourceSpan SourceSpan, string? ProjectionSource = null, FirmamentV2HoleWallSelector? HoleWallTarget = null)

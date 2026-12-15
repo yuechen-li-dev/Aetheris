@@ -79,19 +79,75 @@ the built geometry, so it cannot disagree with the part:
 
 `Length` runs along X and `Width` along Y, as `Rect2` writes `size: [x, y]`. A list
 of the same parameter on several features (`[left.Depth, right.Depth]`) is one
-requirement with a quantity; the values must agree. A value with no stated
-tolerance falls under the part's general-tolerance note; `dimension:` a toleranced
-`Static` or `tolerance: PlusMinus(..)` attaches one.
+requirement with a quantity. The values must agree. Select an individual allowance
+with `dimension:` and a toleranced `Static`, or use `tolerance: PlusMinus(..)`.
+Omitting both lets the part's [general tolerance policy](#general-tolerances)
+supply an allowance. A free-text note alone leaves the limits unresolved.
 
 **`Location`** runs from an axis face (`origin: face(-X)`) to a hole axis or to the
 centre of a boss or pocket (`to: left`). `basic: true` makes it theoretically exact
 (drawn boxed) and admits no tolerance.
 
-**`Note`** records part-level text such as material, general tolerances and finish.
+**`Note`** records part-level text such as material, standards references and finish.
 They read back as annotations.
 
 Fillet radii, countersink callouts and locations between two features are not yet
 projected. A `Dimension` or `Location` that does not resolve to faces rejects.
+
+## General tolerances
+
+The [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+selects a shop policy in its `Pmi` block. The type and values are ordinary
+Firmament declarations. These example allowances have no standards qualification.
+
+```firmament
+Record ShopAllowances { linear: Length; location: Length; radius: Length; chamfer: Length }
+Static Prototype: ShopAllowances = ShopAllowances {
+    linear: 0.1mm
+    location: 0.2mm
+    radius: 0.1mm
+    chamfer: 0.15mm
+}
+```
+
+Add `GeneralTolerance { policy: Prototype }` once inside `Pmi`. The record may
+omit categories. Each supplied field must be a positive, untoleranced Length.
+Each value is a symmetric allowance on the published dimension.
+
+To try a different shop, derive a second value alongside the first and select
+`policy: Refined` in the same block.
+
+```firmament
+Static Refined: ShopAllowances = Prototype with { linear: 0.05mm }
+```
+
+This changes the bearing mount's worst-case pocket floor from 7.8 to 7.9 mm.
+The location, radius and chamfer allowances stay the same.
+
+| Record field | Applies to |
+| --- | --- |
+| `linear` | Length, width, height, depth, thickness, diameter, distance and the projected diameter and depth of a counterbore |
+| `location` | Non-basic projected locations |
+| `radius` | Projected radii |
+| `chamfer` | Projected chamfer distance |
+
+A basic location has no plus/minus limits. An individual allowance wins, including
+zero on either side. Specifying both `dimension` and `tolerance` on one record
+is an error. The shaft's limit does not carry over to the seat. For instance,
+the mount's 6.6 mm shaft keeps its individual allowance while the 6.5 mm seat
+depth gets 6.4 to 6.6 mm from `Prototype.linear`.
+
+Inspect `dimensionalRequirements` in the JSON from `build` or `measure`, or
+`firmamentV2Validation.dimensionalRequirements` after full validation. Each
+entry identifies its source as `Explicit`, `General`, `Basic` or `Unresolved`.
+STEP carries the individual numeric limits. The Firmament report retains the
+policy and field that supplied them. Use [stack-ups](../reference/language/checks.md#tolerance-stack-ups)
+to check a minimum or [CNC checks](cnc.md#assert-manufacturing-requirements)
+to require coverage.
+
+The policy applies to published dimensions. It leaves model construction,
+geometric controls and kernel tolerances alone. It cannot interpret a standards
+note, set angular limits, infer missing dimensions or qualify a process.
 
 ## Annotating native faces
 

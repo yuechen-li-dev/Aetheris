@@ -52,6 +52,7 @@ Assert Manufacturing BearingMountProduction {
     maximumSampledEngagement: 70deg
     controllerReplay: Verified
     requireInspectionPlan: true
+    requireResolvedTolerances: true
     note: "Keep the hub within the quoted batch budget."
 }
 ```
@@ -66,6 +67,7 @@ The original plan exceeds all three numerical limits. In the setup, enable the t
 | `maximumToolSelections` | Actual tool selection events, including the first load in each setup. Use a positive integer. |
 | `maximumSampledEngagement` | Peak sampled contact at the **first island roughing depth only**. The probe samples the advancing semicircle at one degree intervals, at most two contact grid cells apart along the path. No island or insufficient samples cannot prove this requirement. The check gives no continuous bound or guarantee for other operations. |
 | `controllerReplay` | The exact LinuxCNC program must decode, match the plan and pass a second stock replay. |
+| `requireResolvedTolerances: true` | Each published non-basic dimension has numeric limits. Missing limits disprove coverage. No eligible dimensions or unresolved attachments leave it unknown. See [general tolerances](pmi.md#general-tolerances). |
 | `requireInspectionPlan: true` | Every semantic PMI row resolves and has an explicit method and frequency. See [Assign inspection work](#assign-inspection-work). |
 
 Use one nonempty block per job. `note` carries the author's reason into diagnostics. Checks run on the selected plan after existing tool comparison and pass scheduling. Changing a limit does not select a different plan. The compiler can attempt a post once plan checks pass. Only successful controller replay can complete a replay requirement.
@@ -102,7 +104,7 @@ Choose `FirstArticle` or `EveryPart` for each step. These are example assignment
 
 In **Inspection and shop notes**, expand a bundle to see target names, model faces, quantities and checks. Position rows carry signed basic coordinates in mm from the associated datum planes. This requires named vertical holes, a horizontal primary datum and two orthogonal X/Y reference planes. Multiple cylindrical patches on one bore represent one axis. The position tolerance, datum order and material modifiers remain on the control.
 
-With `requireInspectionPlan: true`, missing assignments in a submitted plan disprove coverage. No plan, no measurable PMI or unresolved geometry leaves the check unknown. Both outcomes block the post. The check covers only requirements present in semantic PMI. Review dimensions marked `needsLimitReview` against the drawing and general tolerances. Free text stays verbatim for review, including finish and material requirements. An assigned plan supplies no measurements, process capability evidence or CMM program.
+With `requireInspectionPlan: true`, missing assignments in a submitted plan disprove coverage. No plan, no measurable PMI or unresolved geometry leaves the check unknown. Both outcomes block the post. The check covers only requirements present in semantic PMI. Use `requireResolvedTolerances` separately to require numeric limits. The job review shows the selected rule and the intervals of part-level stack-ups. In `job.json` see `removal.toleranceStackups`. Review dimensions marked `needsLimitReview` against the drawing and general tolerances. Free text stays verbatim for review, including finish and material requirements. An assigned plan supplies no measurements, process capability evidence or CMM program.
 
 ## Check the process plan
 

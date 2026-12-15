@@ -12,10 +12,18 @@ public static partial class FirmamentBuildAndExport
         var document = export.RuntimeAdmissionDocument ?? ParseSemanticSource(source, sourceDirectory).Document;
         var volume = document?.VolumeAssertions ?? [];
         var geometry = document?.GeometryAssertions ?? [];
-        if (volume.Count == 0 && geometry.Count == 0) return KernelResult<FirmamentStepExportResult>.Success(export);
         var diagnostics = new List<KernelDiagnostic>();
         void Error(string message, FirmamentV2SourceSpan span) => diagnostics.Add(new(KernelDiagnosticCode.ValidationFailed,
             KernelDiagnosticSeverity.Error, message, "FirmamentV2.Assert") { SourceSpan = new(span.Start, span.Length) });
+        if (document?.Stackups.Count > 0)
+        {
+            var dimensions = export.DimensionalRequirements;
+            var stacks = document.Stackups.Select(s => s.Evaluate(dimensions, document.ModelName, Error))
+                .OfType<Assembly.ToleranceStackupResultIr>().ToArray();
+            if (diagnostics.Count > 0) return KernelResult<FirmamentStepExportResult>.Failure(diagnostics);
+            export = export with { ToleranceStackups = stacks };
+        }
+        if (volume.Count == 0 && geometry.Count == 0) return KernelResult<FirmamentStepExportResult>.Success(export);
         FirmamentMeasurements measurements;
         try { measurements = new(export); }
         catch (InvalidOperationException error)

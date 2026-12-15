@@ -339,6 +339,7 @@ internal static class JunctionFilletRoute
         var export = input.Complete(step.Value);
         return KernelResult<FirmamentStepExportResult>.Success(export with
         {
+            RuntimeStepPmi = pmi,
             RuntimeBody = body,
             RuntimeCorrespondence = correspondence,
             RuntimeAdmissionDocument = export.RuntimeAdmissionDocument ?? parsed.Document,

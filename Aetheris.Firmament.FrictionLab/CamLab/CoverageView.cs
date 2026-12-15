@@ -74,6 +74,12 @@ function showCoverage(s){
     const list=add(root,'details');
     add(list,'summary','Inspection and shop notes · '+plan.assigned+'/'+plan.items.length+' assigned · '+plan.limitReviews+' limits to review');
     add(list,'p','Planning only. Confirm capability, sampling and acceptance limits with the shop. All lengths in mm.');
+    for(const t of report.toleranceStackups??[]){
+      const line=add(list,'p');
+      add(line,'b',t.name+' · '+t.worstCaseMinimum+' to '+t.worstCaseMaximum+' mm');
+      add(line,'small','Required minimum '+t.requiredMinimum+' mm · '+t.contributions.map(c=>
+        (c.sign<0?'− ':'+ ')+c.relationStableId+' ('+c.provenance+')').join(' '));
+    }
     const groups=new Map();
     for(const q of plan.items){
       const group=q.bundle??(q.note?'Shop notes':'Other requirements');
@@ -90,6 +96,8 @@ function showCoverage(s){
       const tol=q.needsLimitReview?' · review limits':q.basic?' · basic':
         q.plus==null&&q.minus==null?'':' +'+(q.plus??0)+' / −'+Math.abs(q.minus??0);
       if(q.nominal!=null)add(req,'p',q.nominal+tol);
+      const r=q.requirement;
+      if(r?.source==='General')add(req,'small',r.policy+'.'+r.rule+' · '+r.minimum+' to '+r.maximum+' mm');
       if(q.zoneTolerance!=null)add(req,'p',[(q.zoneForm==='Cylindrical'?'Ø':'')+q.zoneTolerance,
         ...q.modifiers,...q.datumReferences].join(' | '));
       if(q.note)add(req,'p',q.note);

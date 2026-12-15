@@ -161,6 +161,7 @@ internal sealed partial class FirmamentCompileTimeValues(string source)
             if (!visiting.Add(d.Name!.Text)) return; // The Record owner diagnoses derived-record cycles.
             var type = FirmamentSyntaxValues.Reference(d.Annotation);
             BlockSyntax? body = d.Body ?? (d.Initializer as ObjectSyntax)?.Body;
+            string? inherited = null;
             if (d.Initializer is WithSyntax w && FirmamentSyntaxValues.Reference(w.Target) is { } parent)
             {
                 var original = statics.FirstOrDefault(s => s.Name!.Text == parent);
@@ -168,12 +169,16 @@ internal sealed partial class FirmamentCompileTimeValues(string source)
                 {
                     Record(original, depth + 1);
                     type ??= recordTypeNames.GetValueOrDefault(parent) ?? FirmamentSyntaxValues.Reference(original.Annotation);
-                    foreach (var field in definitions.Where(p => p.Key.StartsWith(parent + ".", StringComparison.Ordinal)).ToArray())
-                        Add(d.Name.Text + field.Key[parent.Length..], field.Value);
+                    inherited = parent;
                 }
                 body = w.Body;
             }
             if (type is null || !records.TryGetValue(type, out var schema) || body is null) return;
+            // Later expansion passes can revisit a Static after its schema has been
+            // erased. Only copy parent fields when we can also bind the overrides.
+            if (inherited is not null)
+                foreach (var field in definitions.Where(p => p.Key.StartsWith(inherited + ".", StringComparison.Ordinal)).ToArray())
+                    Add(d.Name.Text + field.Key[inherited.Length..], field.Value);
             recordTypeNames[d.Name.Text] = type;
             foreach (var field in body.Statements.OfType<FieldSyntax>())
                 if (schema.Fields.TryGetValue(field.Name.Text, out var fieldType)

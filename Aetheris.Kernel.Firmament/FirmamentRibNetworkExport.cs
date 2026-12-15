@@ -123,6 +123,7 @@ public static partial class FirmamentBuildAndExport
         if (!exported.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(exported.Diagnostics);
         return KernelResult<FirmamentStepExportResult>.Success(new(exported.Value, document.ModelName, 0, "path-feature", "AnalyticPathFeature")
         {
+            RuntimeStepPmi = pmi,
             RuntimeBody = host,
             RuntimeBodySourceName = stock.Name,
             RuntimeCorrespondence = correspondence,

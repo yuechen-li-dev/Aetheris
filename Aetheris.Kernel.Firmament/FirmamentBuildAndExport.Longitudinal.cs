@@ -132,6 +132,7 @@ public static partial class FirmamentBuildAndExport
             .Concat((feature?.Operations ?? []).Where(o => o.SemanticFeatureId is null).Select(o => new FirmamentFeatureReceipt(bodyName, o.SemanticFeatureKind ?? o.Intent.ToString(), o.Name))).ToArray();
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, bodyName, 0, "profile-longitudinal-edge-finish", "profile-corner-host",
             Features: feature is null ? [] : CompositionHoleReports(feature, body, correspondence)) {
+            RuntimeStepPmi = semanticPmi,
             RuntimeBody = body, RuntimeBodySourceName = bodyName,
             RuntimeCorrespondence = correspondence,
             MaterializedFeatures = receipts,

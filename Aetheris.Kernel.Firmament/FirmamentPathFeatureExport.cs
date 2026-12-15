@@ -36,6 +36,7 @@ public static partial class FirmamentBuildAndExport
                 f.Host + "." + f.Feature.Name, Face: face, ParentStableId: f.Host,
                 Addressability: SemanticTopologyAddressability.DerivedStable))).ToArray();
         return KernelResult<FirmamentStepExportResult>.Success(new(exported.Value, document.ModelName, 0, "path-feature", "AnalyticPathFeature") {
+            RuntimeStepPmi = annotations,
             RuntimeBody = body, RuntimeBodySourceName = stock.Name,
             RuntimeCorrespondence = new(stock.Name, descendants, ["UnifiedAst", "ConceptGuide", "AnalyticPathFeature"],
                 document.PathFeatures.ToDictionary(f => f.Host + "." + f.Feature.Name, f => f.SourceSpan)),

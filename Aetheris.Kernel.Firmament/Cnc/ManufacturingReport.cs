@@ -115,6 +115,17 @@ public sealed record ManufacturingReport(string Job, ManufacturingInput[] Inputs
                     return Test(replay, controller.Stock.Verified,
                         new(controller.Stock.Status, PitchMm: controller.Stock.Pitch, Sha256: controller.Sha256),
                         $"Decoded {controller.Events} events. Stock replay {controller.Stock.Status}.");
+                case "requireResolvedTolerances":
+                    const string limits = "Published non-basic dimensional PMI, excluding geometric controls and notes";
+                    var sizes = job.InspectionPlan.Items.Where(i => i.Nominal.HasValue && !i.Basic).ToArray();
+                    if (sizes.Length == 0) return Unknown(limits, "Publish at least one non-basic dimension in Pmi.");
+                    if (sizes.FirstOrDefault(i => i.Unresolved != null) is { } detached)
+                        return Unknown(limits, $"{detached.Name} · {detached.Unresolved}");
+                    if (sizes.FirstOrDefault(i => i.Plus == null || i.Minus == null) is { } gapSize)
+                        return Test(limits, false, new($"Missing limits for {gapSize.Name}"),
+                            $"Assign explicit limits or a matching GeneralTolerance rule for {gapSize.Name} ({gapSize.Kind}).");
+                    return Test(limits, true, new("Dimension rows with limits", sizes.Length),
+                        $"All {sizes.Length} published non-basic dimensions have limits.");
                 case "requireInspectionPlan":
                     const string inspection = "Method and frequency assignments for semantic PMI only. Physical acceptance requires independent review.";
                     var plan = job.InspectionPlan;

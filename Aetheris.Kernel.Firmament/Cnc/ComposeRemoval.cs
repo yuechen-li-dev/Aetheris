@@ -46,6 +46,7 @@ public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, doub
     public double RemovalVolume => Bands.Sum(b => b.Volume);
     public double ResidualVolume => ComposeVolume - StepVolume;
     public double ShadowVolume => Bands.Sum(b => b.ShadowArea * (b.To - b.From));
+    public IReadOnlyList<Assembly.ToleranceStackupResultIr> ToleranceStackups { get; init; } = [];
     public InspectionRequirements? Inspection { get; init; }
     [JsonIgnore] internal Aetheris.Kernel.Core.Brep.BrepBody? FinalBody { get; init; }
 }
@@ -122,9 +123,10 @@ public static class ComposeRemoval
             mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
         {
             FinalBody = step.Value,
+            ToleranceStackups = build.Value.ToleranceStackups,
             Inspection = inspection with
             {
-                Characteristics = InspectionPlan.Derive(inspection, build.Value.RuntimeAdmissionDocument?.BoundPmi, build.Value.RuntimeBody, features)
+                Characteristics = InspectionPlan.Derive(inspection, build.Value.RuntimeAdmissionDocument?.BoundPmi, build.Value.RuntimeBody, features, build.Value.DimensionalRequirements)
             }
         };
     }

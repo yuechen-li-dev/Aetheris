@@ -326,6 +326,9 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Contains("Mounting", Assert.Single(sheet.Views).PmiBundles);
         var table = Assert.Single(sheet.Tables, t => t.Kind == DrawingTableKind.BasicLocations);
         Assert.Equal(new[] { "AXIS", "POS ID", "Ø NOM", "X FROM B", "Y FROM C" }, table.Columns);
+        var mountSizes = sheet.Tables.SelectMany(t => t.Rows).Where(row => row[1] == "MountSize");
+        Assert.Contains(mountSizes, row => row[2] == "C'BORE DIAMETER" && row[3] == "4X Ø11");
+        Assert.Contains(mountSizes, row => row[2] == "C'BORE DEPTH" && row[3] == "4X 6.5");
         var controls = pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows)
             .Where(row => row[2] == "POSITION").ToDictionary(row => row[1], row => row[0]);
         Assert.Equal(5, table.Rows.Count);

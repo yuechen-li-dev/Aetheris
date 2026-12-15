@@ -706,7 +706,11 @@ public static partial class FirmamentDrawingCompiler
         return null;
     }
 
-    private static string SizePrefix(Step242SemanticPmiInspectionItem item) => Visualization.PmiDrafting.SizePrefix(item);
+    // The schedule already names the depth in its control column. Keep the
+    // standalone marker's depth arrow out of tables (missing in common PDF fonts).
+    private static string SizePrefix(Step242SemanticPmiInspectionItem item) =>
+        string.Equals(item.DimensionKind, "counterbore depth", StringComparison.OrdinalIgnoreCase)
+            ? "" : Visualization.PmiDrafting.SizePrefix(item);
 
     /// <summary>One PMI schedule row: ID, characteristic, requirement in millimetres (angles in degrees), datums, source.</summary>
     private static IReadOnlyList<string> ScheduleRow(string id, Step242SemanticPmiInspectionItem item, double? nominalFromModel)

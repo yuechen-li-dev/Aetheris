@@ -286,11 +286,12 @@ using these policies. The drawing carries the same note. Use the JSON
 report to trace each requirement back to its rule.
 
 The automatic plate drawing planner can apply a resolved hole diameter
-limit to its hole schedule. Continue to specify stock and coordinate
-tolerances separately. For geometric controls and the bearing mount's
-counterbore callouts, use `drawing generate --reference-only` to review
-the PMI tables. Automatic production layout rejects controls it cannot
-place. Reference sheets are unsuitable for manufacture.
+limit to its hole schedule. Plain plates need separate stock and coordinate
+tolerances. For the [bearing mount](../drawings.md#dimension-a-plate-with-a-bored-boss),
+the planner reads the finished faces and associated dimensional and geometric
+requirements, including counterbore diameter and depth. Use
+`drawing generate --reference-only` to review the original PMI registers.
+Reference sheets are unsuitable for manufacture.
 
 ## Annotating native faces
 

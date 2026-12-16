@@ -447,6 +447,22 @@ hyperbola. Use `Remove<Cut>` on `Body.Flat` to restore the frustum.
 
 ## Holes
 
+For a spacer, start with a solid `Cylinder` and drill from `+Z`. The origin
+of the flat end is the axis. For example, this leaves a 7 mm radial wall.
+
+```firmament
+Model Spacer {
+  Units: mm
+  Cylinder Body { radius: 10mm height: 20mm }
+  Modify Body {
+    Hole<Shaft> Bore { on: +Z center: Point2(0mm, 0mm) diameter: 6mm end: ThroughAll }
+  }
+}
+```
+
+Keep the opening inside the cap. This form takes direct holes on the top
+of plain stock. Side drilling, hollow stock and combined rim finishes are excluded.
+
 On an Extrude or Compose in an oriented Profile frame, a simple `Hole<Shaft>`
 with `on: +Z` and `end: ThroughAll` cuts along the Profile's local extrusion
 axis. Center coordinates are in the Profile's own 2D frame. The host and hole
@@ -749,6 +765,20 @@ What you can select depends on the body:
 | A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
 | A `ConvexHull` or a supported body of plane, cylinder and cone faces | `target: AllEdges` with a fillet |
+
+### Rounding several corners of a Box
+
+Select parallel full-length edges by their original face pairs. For example,
+inside the same `Modify`, use the following to round both corners of the +X end.
+
+```firmament
+EdgeFinish Upper { Face: +X Target: SharedEdgePlusY Kind: Fillet Radius: 5mm }
+EdgeFinish Lower { Face: +X Target: SharedEdgeMinusY Kind: Fillet Radius: 5mm }
+```
+
+Each of the four corners can have its own radius or equal-distance chamfer.
+Keep at least 0.01 mm of straight side between adjacent finishes. Through holes
+and their recesses must clear the finished edges. Edit a corner to change it.
 
 ### Named Compose cap boundaries
 

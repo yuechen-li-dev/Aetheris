@@ -1005,6 +1005,10 @@ public static partial class FirmamentBuildAndExport
                     "FirmamentV2.LatticeFill")]);
             }
 
+            if (v2Parse.Document.Solids.Any(s => s.Cylinder is not null &&
+                (v2Parse.Document.ModifyBlocks ?? []).Any(m => m.TargetSolid == s.Name && m.SemanticHoles.Count > 0)))
+                return CombinedFailure("CylinderHoleUnsupported: Use a solid Cylinder with Radius and Height and drill directly from +Z.");
+
             var routed = DispatchV2Routes(v2Parse.Document,
                 ("DrilledBoxFinish", TryExportV2DrilledBoxFinish),
                 ("AirChamfer", TryExportV2AirChamferBody),
@@ -1924,9 +1928,13 @@ public static partial class FirmamentBuildAndExport
         var blocks = document.ModifyBlocks ?? [];
         var finishes = blocks.SelectMany(m => m.EdgeFinishes ?? []).ToArray();
         var declared = blocks.SelectMany(m => m.SemanticHoles).ToArray();
-        if (finishes.Length == 0 || declared.Length == 0) return null;
-        if (finishes.Length > 1)
-            return CombinedFailure($"CombinedFeatureThirdFamilyUnsupported: This Box with holes admits one EdgeFinish (actual={finishes.Length}).", sourceSpan: finishes[1].SourceSpan);
+        if (finishes.Length == 0) return null;
+        var first = Corner(finishes[0]);
+        var parallel = finishes.Length > 1 && first is not null && finishes.All(f => Parallel(first, Corner(f)))
+            && document.Solids.Count == 1 && document.Solids[0].Box is not null;
+        if (declared.Length == 0 && !parallel) return null;
+        if (finishes.Length > 1 && !parallel)
+            return CombinedFailure($"CombinedFeatureThirdFamilyUnsupported: Choose parallel Box edges or a single face rim.", sourceSpan: finishes[1].SourceSpan);
 
         var finish = finishes[0];
         var rim = finish.Target == "Boundary";
@@ -1961,7 +1969,10 @@ public static partial class FirmamentBuildAndExport
                     return CombinedFailure($"CombinedFeaturePlanChainInvalid: Move hole '{holes[i].Name}' inside the Box. Leave at least {PlanarFaceThroughHole.MinimumClearance} mm between its opening and the finished rim.", sourceSpan: declared[i].SourceSpan);
         }
 
-        var (stock, edgeVolume, issues) = pair is null
+        List<SemanticTopologyDescendant> replacements = [];
+        var (stock, edgeVolume, issues) = parallel
+            ? BuildParallelCorners(solid, box, finishes, first!, out replacements)
+            : pair is null
             ? BuildBoxRimStock(solid, box, finish)
             : BuildBoxSingleEdgeStock(document, solid, box, finish, pair);
         if (stock is null)
@@ -1973,8 +1984,8 @@ public static partial class FirmamentBuildAndExport
         var hostId = $"{(rim ? "box-rim" : "box-edge")}:{solid.Name}.{finish.Name}";
         var planId = $"{hostId}:holes:{string.Join(",", holes.Select(h => h.FeatureId))}";
         var emitted = AttachBoxThroughHoles(stock, planId, solid.Name, box.Size, holes,
-            rim ? BoxRimFinishFaces(finish.Name) : [BoxSingleEdgeReplacement(finish)], route,
-            allowConvexRoundedCorner: !rim && finish.Kind == "Fillet");
+            parallel ? replacements : rim ? BoxRimFinishFaces(finish.Name) : [BoxSingleEdgeReplacement(finish)], route,
+            allowConvexRoundedCorner: !rim && finishes.Any(f => f.Kind == "Fillet"));
         if (emitted.Body is null || emitted.Correspondence is null)
             return CombinedFailure("CombinedFeatureInteractionUnsupported: Move the hole away from the finished edge and other holes, or reduce the finish or recess size.",
                 emitted.Diagnostics, finish.SourceSpan);
@@ -1986,8 +1997,10 @@ public static partial class FirmamentBuildAndExport
             var length = Math.Abs(axis.X) > .5d ? size[0] : Math.Abs(axis.Y) > .5d ? size[1] : size[2];
             return BoxThroughHoleSection(h).RemovedVolume(length);
         });
-        return ExportDrilledStock(document, solid, box, finish, holes, emitted.Body, emitted.Correspondence,
-            new(rim ? "box-rim-through-holes" : "box-single-edge-through-holes", route, hostId, [route, "PlanarFaceThroughHole"],
+        var correspondence = first is null ? emitted.Correspondence : RemainingCorners(emitted.Correspondence, emitted.Body, box, first);
+        return ExportDrilledStock(document, solid, box, finishes, holes, emitted.Body, correspondence,
+            new(parallel ? "box-parallel-corners" : rim ? "box-rim-through-holes" : "box-single-edge-through-holes",
+                route, hostId, holes.Count == 0 ? [route] : [route, "PlanarFaceThroughHole"],
                 planId, "PlanarFaceThroughHole", "PrismaticSectionStack",
                 holeVolume, size[0] * size[1] * size[2] - edgeVolume - holeVolume));
     }
@@ -2004,10 +2017,11 @@ public static partial class FirmamentBuildAndExport
         string HoleRoute, string HoleConstruction, double HoleVolume, double FinalVolume);
 
     private static KernelResult<FirmamentStepExportResult> ExportDrilledStock(FirmamentV2Document document,
-        FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box, FirmamentV2EdgeFinishDecl finish,
+        FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box, FirmamentV2EdgeFinishDecl[] finishes,
         IReadOnlyList<AirHoleFeature> holes, BrepBody body, SemanticTopologyCorrespondence correspondence,
         DrilledStockHistory history)
     {
+        var finish = finishes[0];
         var preflight = BrepExportPreflight.Validate(body);
         if (!preflight.IsValid)
             return CombinedFailure("CombinedFeatureMaterializerDiverged: the finished boundary failed analytic export preflight.", preflight.Diagnostics.Select(d => d.Message), finish.SourceSpan);
@@ -2068,7 +2082,7 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeCorrespondence = correspondence,
             RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", holes.Select(h => h.Name).ToArray())
-                .Append(new FirmamentFeatureReceipt(solid.Name, "EdgeFinish", finish.Name)).ToArray()
+                .Concat(finishes.Select(f => new FirmamentFeatureReceipt(solid.Name, "EdgeFinish", f.Name))).ToArray()
         });
     }
 
@@ -2096,8 +2110,8 @@ public static partial class FirmamentBuildAndExport
         var spans = new Dictionary<string, FirmamentV2SourceSpan>(correspondence.SourceSpans ?? new Dictionary<string, FirmamentV2SourceSpan>(), StringComparer.Ordinal);
         // The authored document's own spans: a hole made by a Feature call or a pattern is attributed to that call.
         var document = FirmamentV2Parser.Parse(source).Document;
-        if (document?.Solid.Box is not null && FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
-                .FirstOrDefault(d => d.Type.Name.Text == "Box" && d.Name is not null) is { } box)
+        if (document?.Solid is { } stock && FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
+                .FirstOrDefault(d => d.Type.Name.Text is "Box" or "Cylinder" && d.Name?.Text == stock.Name) is { } box)
             spans[box.Name!.Text] = new(box.Span.Start, box.Span.Length);
         foreach (var block in document?.ModifyBlocks ?? [])
             foreach (var hole in block.SemanticHoles.Where(h => h.SourceSpan is not null))
@@ -2109,8 +2123,9 @@ public static partial class FirmamentBuildAndExport
             Descendants = correspondence.Descendants.Select(d => d.SourceStableId.StartsWith("hole:", StringComparison.Ordinal)
                 && System.Text.RegularExpressions.Regex.Replace(d.SourceStableId[5..], FirmamentV2Parser.PatternItemSeparator + @"(\d+)$", "[$1]") is var key && spans.ContainsKey(key)
                 ? d with { ParentStableId = key } : d).ToArray(),
-            ProvenanceChain = [.. correspondence.ProvenanceChain, BoxAsComposeProvenance],
+            ProvenanceChain = [.. correspondence.ProvenanceChain, document?.Solid.Cylinder is null ? BoxAsComposeProvenance : "CylinderAsCompose"],
         };
+        if (document?.Solid.Cylinder is not null) return annotated;
         // The Box's twelve edges between its named faces, as the Box route exposed them for single-edge finishes.
         var points = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var p) ? p : default).ToArray();
         double[] size = [points.Max(p => p.X) - points.Min(p => p.X), points.Max(p => p.Y) - points.Min(p => p.Y), points.Max(p => p.Z) - points.Min(p => p.Z)];
@@ -2346,7 +2361,11 @@ public static partial class FirmamentBuildAndExport
             new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
             new("SharedEdge(+X,+Z)", "LocalizedPlanarReplacement", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false),
             LocalizedEdgeFinish: new("Chamfer", "SharedEdge(+X,+Z)", "EqualDistance", finish.Distance, "LocalizedEdgeReplacement", "PlanarChamfer", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-chamfer", "localized-planar-single-edge-chamfer", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name) });
+        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-chamfer", "localized-planar-single-edge-chamfer", Air: report, ConceptIr: document.ConceptIr)
+        {
+            RuntimeBody = body, RuntimeCorrespondence = SingleCornerCorrespondence(body, solid, box, finish),
+            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name)
+        });
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedEdgeJunctionChamfer(
@@ -2797,7 +2816,11 @@ public static partial class FirmamentBuildAndExport
             new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
             LocalizedFillet: new("SharedEdge(+X,+Z)", "ConstantRadius", finish.Distance, "LocalizedTangentBlend", "QuarterCircle", "Linear", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false),
             LocalizedEdgeFinish: new("Fillet", "SharedEdge(+X,+Z)", "ConstantRadius", finish.Distance, "LocalizedEdgeReplacement", "CylindricalFillet", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-fillet", "localized-tangent-blend-single-edge-fillet", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name) });
+        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-fillet", "localized-tangent-blend-single-edge-fillet", Air: report, ConceptIr: document.ConceptIr)
+        {
+            RuntimeBody = body, RuntimeCorrespondence = SingleCornerCorrespondence(body, solid, box, finish),
+            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name)
+        });
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportV2CylinderRimFinish(

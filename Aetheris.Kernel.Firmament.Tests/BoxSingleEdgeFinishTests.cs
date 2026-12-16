@@ -89,7 +89,7 @@ public sealed class BoxSingleEdgeFinishTests
             Assert.Equal(Math.Sqrt(.5), normal.Dot(a), 9);
             Assert.Equal(Math.Sqrt(.5), normal.Dot(b), 9);
         }
-        Assert.Empty(SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence));
+        Assert.Equal(3, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence).Count);
     }
 
     [Theory]
@@ -143,6 +143,74 @@ public sealed class BoxSingleEdgeFinishTests
         var result = FirmamentBuildAndExport.CompileSource(source);
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, d => d.Message.Contains("Pilot") && d.Message.Contains("ThroughAll") && d.SourceSpan is not null);
+    }
+
+    [Theory]
+    [InlineData("X", "Y", 8)]
+    [InlineData("X", "Z", 40)]
+    [InlineData("Y", "Z", 50)]
+    public void ParallelCornersRetainIndependentRadiiAndSelections(string a, string b, double length)
+    {
+        var source = "";
+        int i = 0;
+        double removed = 0;
+        foreach (var sign in new[] { "+", "-" })
+        foreach (var side in new[] { "Plus", "Minus" })
+        {
+            i++;
+            source += "\n" + Finish(sign + a, "SharedEdge" + side + b, "Fillet", i.ToString()).Replace("Edge {", $"E{i} {{");
+            removed += i * i * (1 - Math.PI / 4) * length;
+            var result = Build(Model(source));
+            Assert.Equal(4 - i, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence!).Count);
+            if (i == 1) continue;
+            Assert.Equal(16000 - removed, result.Combined!.FinalAnalyticVolume, 7);
+            var faces = result.RuntimeCorrespondence!.Descendants.Where(d => d.Role == SemanticTopologyRole.EdgeFinishReplacementFace);
+            Assert.Equal(i, faces.Count());
+            foreach (var face in faces)
+                Assert.Equal(double.Parse(face.SourceStableId[^1..]), result.RuntimeBody!.GetFaceSurface(face.Face!.Value).Cylinder!.Value.Radius, 8);
+        }
+    }
+
+    [Fact]
+    public void KeyTagKeepsHoleAndRefusesClippingOrOverlappingCorners()
+    {
+        var source = Model("""
+            Hole<Shaft> Ring { On: face(+Z) Center: Point2(23mm, 0mm) Diameter: 5mm End: ThroughAll }
+            EdgeFinish Right { Face: +X Target: SharedEdgePlusY Kind: Fillet Radius: 5mm }
+            EdgeFinish Left { Face: -Y Target: SharedEdgePlusX Kind: Fillet Radius: 5mm }
+            """).Replace("50mm, 40mm, 8mm", "60mm, 25mm, 4mm");
+        var result = Build(source);
+        Assert.Equal(2, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence!).Count);
+        Assert.Single(FirmamentHoleMeasurement.MeasureAll(result));
+        Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("5mm }", "14mm }")).IsSuccess);
+        Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("-Y", "+Y")).IsSuccess);
+        Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("23mm, 0mm", "27.4mm, 9.9mm")).IsSuccess);
+    }
+
+    [Fact]
+    public void SpacerHasBoreAndRejectsBreakout()
+    {
+        var source = """
+            Model Spacer {
+              Units: mm
+              Cylinder Body { Radius: 10mm Height: 20mm }
+              Modify Body { Hole<Shaft> Pilot { On: +Z Center: Point2(0mm, 0mm) Diameter: 6mm End: ThroughAll } }
+            }
+            """;
+        var result = Build(source);
+        var imported = Step242Importer.ImportBody(result.StepText);
+        Assert.True(imported.IsSuccess);
+        Assert.Equal([3d, 10d], imported.Value.Geometry.Surfaces.Where(s => s.Value.Kind == SurfaceGeometryKind.Cylinder)
+            .Select(s => s.Value.Cylinder!.Value.Radius).Distinct().Order().ToArray());
+        Assert.True(BrepMassProperties.Evaluate(imported.Value).IsEnclosed);
+        Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("6mm", "21mm")).IsSuccess);
+        foreach (var offset in new[] { "7mm, 0mm", "5mm, 5mm", "8mm, 0mm" })
+        {
+            var refused = FirmamentBuildAndExport.CompileSource(source.Replace("0mm, 0mm", offset));
+            Assert.False(refused.IsSuccess);
+            Assert.Contains(refused.Diagnostics, d => d.Message.Contains("firmament-cylinder-hole-clearance"));
+        }
+        Build(source.Replace("0mm, 0mm", "6mm, 0mm"));
     }
 
     private static string Finish(string face, string target, string kind, string size) =>

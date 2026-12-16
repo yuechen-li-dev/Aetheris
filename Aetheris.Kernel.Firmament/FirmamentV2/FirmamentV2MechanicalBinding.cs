@@ -288,12 +288,34 @@ public static partial class FirmamentV2Parser
                 fields.Complete();
                 CaptureFieldDiagnostics(feature, diagnosticStart);
             }
-            if (holes.Count > 0 && solid.Box is null) diagnostics.Add(ModifyTargetNotSolid);
+            if (holes.Count > 0 && solid.Box is null)
+            {
+                if (solid.Cylinder is null) diagnostics.Add(ModifyTargetNotSolid);
+                else if (holes.Any(h => h.EntryFace.Axis != "+Z" || h.Placement is FirmamentV2ConstructionPlaneHolePlacement)
+                    || finishes.Count != 0 || perforations.Count != 0 || solid.Hollow is not null)
+                    diagnostics.Add("firmament-cylinder-hole-support: Drill from the flat +Z end of a solid Cylinder without edge finishes or perforations.");
+            }
             if (solid.ConstructionPolicy == FirmamentV2ConstructionPolicy.Hollow && !pathFeatures.Any(f => f.Host == solid.Name) &&
                 (solid.Cylinder is null || holes.Count > 0 || finishes.Count > 0 || perforations.Count != 1 ||
                  perforations.Any(p => p.SupportFace != "OuterWall" || p.Layout is not ("CylindricalGrid" or "CylindricalStaggered"))))
                 diagnostics.Add("firmament-v2-hollow-modify-unsupported");
             modifies.Add(new(solid.Name, [], holes, finishes, perforations));
+        }
+        foreach (var group in modifies.GroupBy(m => m.TargetSolid))
+        {
+            if (!solids.TryGetValue(group.Key, out var stock) || stock.Cylinder is not { } cylinder) continue;
+            var openings = new List<(FirmamentV2SemanticHoleDecl Hole, double Radius)>();
+            foreach (var hole in group.SelectMany(m => m.SemanticHoles))
+            {
+                const double gap = Materializer.PlanarFaceThroughHole.MinimumClearance;
+                var radius = (hole.CounterboreDiameter ?? hole.CountersinkDiameter ?? hole.ShaftDiameter) / 2;
+                if (double.Hypot(hole.Center.U, hole.Center.V) + radius > cylinder.Radius - gap + 1e-9)
+                    diagnostics.Add($"firmament-cylinder-hole-clearance: Move '{hole.Name}' toward the center or reduce the opening diameter. Leave at least {gap} mm inside the cylinder rim.");
+                foreach (var other in openings)
+                    if (double.Hypot(hole.Center.U - other.Hole.Center.U, hole.Center.V - other.Hole.Center.V) < other.Radius + radius + gap - 1e-9)
+                        diagnostics.Add($"firmament-cylinder-hole-spacing: Leave at least {gap} mm between the openings of '{other.Hole.Name}' and '{hole.Name}'.");
+                openings.Add((hole, radius));
+            }
         }
         if (modifies.Any(m => (m.EdgeFinishes ?? []).Any(f => f.SideDistance is not null))
             && (solids.Count != 1 || solids.Values.Single().Primitive is not FirmamentV2BoxRecord

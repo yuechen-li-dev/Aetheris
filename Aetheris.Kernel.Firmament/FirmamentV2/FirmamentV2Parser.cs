@@ -257,7 +257,7 @@ public static partial class FirmamentV2Parser
     private static readonly Regex PmiEntryHeaderRegex = new(@"\b(?<kind>[A-Za-z_][A-Za-z0-9_]*)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
     private static readonly Regex TargetRegex = new(@"\btarget\s*:\s*(?<target>[A-Za-z_][A-Za-z0-9_]*\.(?:face|region)\(""[#A-Za-z0-9_]+""\)|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\([^)]*\)|face\([^)]+\)|[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
     private static readonly Regex ImportedFaceTargetRegex = new("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.face\\(\\\"(?<entity>#[0-9]+)\\\"\\)$", RegexOptions.CultureInvariant);
-    /// <summary>A construction face as the compiler names it in inspection: face(bracket.Side("profile:…")), face(stock.Top).
+    /// <summary>A construction face as the compiler names it in inspection: face(bracket.Side("profile:â€¦")), face(stock.Top).
     /// The owner is checked here; which face it denotes is resolved from the built body's correspondence at export.</summary>
     internal static readonly Regex ConstructionFaceTargetRegex = new("^face\\((?<owner>[A-Za-z_][A-Za-z0-9_]*)\\.(?<port>[A-Za-z_][A-Za-z0-9_]*)(?:\\((?<arg>\"(?:[^\"\\\\]|\\\\.)*\")\\))?\\)$", RegexOptions.CultureInvariant);
     private static readonly Regex RecognizedRegionTargetRegex = new("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.region\\(\\\"(?<region>[A-Za-z_][A-Za-z0-9_]*)\\\"\\)$", RegexOptions.CultureInvariant);
@@ -1331,13 +1331,13 @@ public static partial class FirmamentV2Parser
         // Rebinding a derived record after rewriting the template loses the override.
         if (Regex.IsMatch(source, @"\bwith\s*\{[^}]*\btol\b", RegexOptions.CultureInvariant))
             return LowerBoundBoxHolesToCompose(source, hasToleranceOverride: true);
-        if (LowerBoxHolesToComposeAsWritten(source) is { } lowered) return lowered;
+        if (LowerPrimitiveHolesToComposeAsWritten(source) is { } lowered) return lowered;
         // Statics, Series, Mirrored and radial patterns, Functions and Feature calls expand to plain holes first; the
         // expanded text keeps the authored offsets where it can, and the Compose build expands it again unchanged.
         // A value the expansion keeps symbolic (a toleranced Static, `__firmamentValueN`) is not a number Compose reads.
         if (TryExpandCanonicalStaticAuthoring(source, out var expanded, out _) && expanded != source
             && !expanded.Contains("__firmamentValue", StringComparison.Ordinal)
-            && LowerBoxHolesToComposeAsWritten(expanded) is { } loweredExpansion) return loweredExpansion;
+            && LowerPrimitiveHolesToComposeAsWritten(expanded) is { } loweredExpansion) return loweredExpansion;
         return LowerBoundBoxHolesToCompose(source);
     }
 
@@ -1383,7 +1383,7 @@ public static partial class FirmamentV2Parser
         var standalone = compatibility || boundSpecialization || model.Body.Statements.Any(s => s is DeclarationSyntax { Type.Name.Text: "Expose" or "expose" })
             || source.Contains("Template", StringComparison.Ordinal) && Regex.IsMatch(source, @"\b(expose|Expose|Require)\b", RegexOptions.CultureInvariant);
         var solids = declarations.Where(d => compatibility ? Kind(d) == "Box" : IsPrimitiveDeclaration(d)).ToArray();
-        // In the compatibility spelling a variant (`solid wider: base with { … }`) is a solid of its own; the one the
+        // In the compatibility spelling a variant (`solid wider: base with { â€¦ }`) is a solid of its own; the one the
         // Modify blocks cut is the part.
         if (compatibility && solids.Length > 1
             && declarations.Where(d => Kind(d) == "Modify").Select(d => d.Name?.Text).Distinct().ToArray() is [{ } cutName])
@@ -1523,18 +1523,30 @@ public static partial class FirmamentV2Parser
             + string.Concat(finishes.Select(f => $"Modify {name0} {{ EdgeFinish<{f.Kind}> {f.Name} {{ target: {outline}.Outer; on: Top; {(f.Kind == "Chamfer" ? "distance" : "radius")}: {N(f.Distance)} }} }}\n"));
     }
 
-    private static string? LowerBoxHolesToComposeAsWritten(string source)
+    private static string? LowerPrimitiveHolesToComposeAsWritten(string source)
     {
         var document = FirmamentSyntaxParser.Parse(source).Document;
-        // The model with a body (a Template's, too: `Model P = Family<…>` only names a specialization of it).
+        // The model with a body (a Template's, too: `Model P = Family<â€¦>` only names a specialization of it).
         if (document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct" && d.Body is not null
                 && !d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray() is not [var model]) return null;
         var declarations = MechanicalDeclarations(model.Body?.Statements ?? []).ToArray();
         if (declarations.Any(d => d.Type.Name.Text is "Compose" or "Extrude" or "Assembly"
                 || d.Type.Name.Text == "Struct" && !d.Modifiers.Any(m => m.Name.Text == "Concept"))
-            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [var box]
-            // Features declared beside the model are callable from it.
-            || !IsComposableHoledBox(box, [.. declarations, .. document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Feature")])) return null;
+            || declarations.Where(IsPrimitiveDeclaration).ToArray() is not [var box]) return null;
+        // A right cylinder has the same bottom-anchored stock frame. Use the existing
+        // circular section and hole compiler, retaining the original hole spans.
+        if (box.Type.Name.Text == "Cylinder" && box.Name is not null && box.Type.Arguments.Count == 0
+            && box.Body?.Statements.Count == 2 && Field(box, "Radius") is { } radiusField && Field(box, "Height") is { } heightField)
+        {
+            var blocks = declarations.Where(d => d.Type.Name.Text == "Modify").ToArray();
+            if (blocks.Length == 0 || blocks.Any(d => d.Name?.Text != box.Name.Text || d.Body is null ||
+                d.Body.Statements.Any(s => s is not DeclarationSyntax { Type.Name.Text: "Hole" } h ||
+                    MechanicalFaceAxis(Field(h, "On"), box.Name.Text) != "+Z"))) return null;
+            string Read(ExpressionSyntax e) => source.Substring(e.Span.Start, e.Span.Length);
+            return ReplaceWithStock("__CylinderOutline", $"Circle2 {{ center: [0mm, 0mm]; radius: {Read(radiusField)} }}", Read(heightField));
+        }
+        // Features declared beside the model are callable from it.
+        if (!IsComposableHoledBox(box, [.. declarations, .. document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Feature")])) return null;
         var size = (SequenceSyntax)((FieldSyntax)box.Body!.Statements[0]).Value;
         string Item(int i) => source.Substring(size.Items[i].Value.Span.Start, size.Items[i].Value.Span.Length);
         // A hole whose opening reaches a side breaks out of the Box: that keeps the box-hole route, which builds and
@@ -1548,17 +1560,20 @@ public static partial class FirmamentV2Parser
                 if (radius > 0d && FirmamentSyntaxValues.Vector(Field("Center") is CallSyntax { Arguments.Count: 2 } point ? new SequenceSyntax(SequenceKind.List, point.Arguments, point.Span) : Field("Center"), "mm", out var center) && center.Length == 2
                     && (Math.Abs(center[0]) + radius >= width / 2d - 1e-9 || Math.Abs(center[1]) + radius >= depth / 2d - 1e-9)) return null;
             }
-        var name = box.Name!.Text;
-        var outline = name + BoxOutlineSuffix;
-        var text = $"Profile {outline} = Rect2 {{ center: [0mm, 0mm]; size: [{Item(0)}, {Item(1)}] }}\n"
-            + $"Compose {name} {{ Base {name} {{ profile: {outline}; from: 0mm; to: {Item(2)} }} }}";
-        // Every authored span keeps its offset: the Box is blanked in place (line breaks kept) and the construction goes in
-        // just before the model's closing brace, after everything the author wrote. A top-boundary finish stays as
-        // written: on the Compose it is the rim finish on the Box's outline.
-        var blank = new string(source.AsSpan(box.Span.Start, box.Span.Length).ToArray().Select(c => c is '\n' or '\r' ? c : ' ').ToArray());
-        var close = model.Span.Start + model.Span.Length - 1;
-        if (close <= box.Span.Start || source[close] != '}') return null;
-        return source[..box.Span.Start] + blank + source[(box.Span.Start + box.Span.Length)..close] + text + "\n" + source[close..];
+        return ReplaceWithStock(BoxOutlineSuffix, $"Rect2 {{ center: [0mm, 0mm]; size: [{Item(0)}, {Item(1)}] }}", Item(2));
+
+        string? ReplaceWithStock(string suffix, string profile, string height)
+        {
+            var name = box.Name!.Text;
+            var outline = name + suffix;
+            var text = $"Profile {outline} = {profile}\n"
+                + $"Compose {name} {{ Base {name} {{ profile: {outline}; from: 0mm; to: {height} }} }}";
+            // Keep authored offsets by blanking the primitive in place and appending its construction.
+            var blank = new string(source.AsSpan(box.Span.Start, box.Span.Length).ToArray().Select(c => c is '\n' or '\r' ? c : ' ').ToArray());
+            var close = model.Span.Start + model.Span.Length - 1;
+            if (close <= box.Span.Start || source[close] != '}') return null;
+            return source[..box.Span.Start] + blank + source[(box.Span.Start + box.Span.Length)..close] + text + "\n" + source[close..];
+        }
     }
 
     private static string ExtrudeAsCompose(string adapterSource, DeclarationSyntax extrude, int shift, string source)
@@ -1701,7 +1716,7 @@ public static partial class FirmamentV2Parser
             {
                 [resolved.Name] = new FirmamentV2SolidBinding(resolved.Name, "Profile", new FirmamentV2AdvancedMaterialRecord("Profile"))
             };
-            // PMI names the extruded body's faces through the Extrude: face(bracket.Side("profile:…")).
+            // PMI names the extruded body's faces through the Extrude: face(bracket.Side("profile:â€¦")).
             foreach (var extrude in declarations.Where(d => d.Type.Name.Text == "Extrude" && d.Name is not null))
                 profileSolids.TryAdd(extrude.Name!.Text, profileSolids[resolved.Name] with { Name = extrude.Name.Text });
             var (profilePmi, profilePmiBlock, profileBoundPmi) = ParsePmi(source, profileSolids, [], [], statics, [], diagnostics);

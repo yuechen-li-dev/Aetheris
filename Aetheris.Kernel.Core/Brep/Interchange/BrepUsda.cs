@@ -12,7 +12,11 @@ public sealed record BrepUsdaHeader(string FormatVersion, string KernelVersion, 
         : this(BrepColumnCodec.FormatVersion, kernelVersion, sourceName, new Dictionary<string, string>(StringComparer.Ordinal)) { }
 }
 
-public sealed record BrepUsdaDocument(BrepUsdaHeader Header, BrepColumns Columns, string ContentSha256);
+public sealed record BrepUsdaDocument(BrepUsdaHeader Header, BrepColumns Columns, string ContentSha256)
+{
+    /// <summary>The parsed layer, for scopes other than the B-rep.</summary>
+    public UsdaLayer? Layer { get; init; }
+}
 
 /// <summary>
 /// Writes and reads the Aetheris B-rep layer of a USDA file. Other USD tools see
@@ -61,7 +65,9 @@ public static class BrepUsda
             throw new InvalidDataException("usd-binary-unsupported: this is a binary USD (crate) file. Export it as USDA.");
         if (!text.StartsWith("#usda", StringComparison.Ordinal))
             throw new InvalidDataException("usd-brep-not-usda: the file does not start with '#usda'.");
-        var layer = UsdaParser.Parse(text);
+        // Build only Aetheris attribute values; display meshes are read past.
+        var layer = UsdaParser.Parse(text, name => name.StartsWith("aetheris:", StringComparison.Ordinal)
+            && !name.StartsWith("aetheris:display:", StringComparison.Ordinal));
         var aetheris = layer.Metadata.TryGetValue("customLayerData", out var data) && data is Dictionary<string, object?> custom
             && custom.TryGetValue("aetheris", out var a) && a is Dictionary<string, object?> dict ? dict : null;
         var version = aetheris?.GetValueOrDefault("formatVersion") as string
@@ -98,7 +104,7 @@ public static class BrepUsda
             .ToDictionary(x => x.Name["aetheris:".Length..], x => (string)x.Value!, StringComparer.Ordinal);
         var sourceName = strings.Remove("sourceName", out var source) ? source : "";
         var header = new BrepUsdaHeader(version, aetheris.GetValueOrDefault("kernelVersion") as string ?? "", sourceName, strings);
-        return new BrepUsdaDocument(header, columns, actual);
+        return new BrepUsdaDocument(header, columns, actual) { Layer = layer };
     }
 
     /// <summary>SHA-256 over columns in ordinal name order: name, type, count, then values.</summary>

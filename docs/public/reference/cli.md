@@ -11,6 +11,8 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `build <file> [--output path] [--json]` | Materialize and export exact STEP AP242 |
 | `inspect <firmament-or-step> [--json]` | Inspect source semantics or route STEP to analysis |
 | `inspect <file.firmament> --ir <feature,stack,brep\|all>` | Print the stages between source and STEP as text |
+| `build <file.firmament> --usd <part.usda> [--include-source]` | Also save the part as OpenUSD with its exact B-rep |
+| `build <part.usda> [--output <part.step>]` | Write the STEP of a saved part without recompiling it |
 | `aetheris-3dm inspect <file.3dm> [--json]` | Inventory Rhino/OpenNURBS metadata, units, BRep topology, and unsupported objects |
 | `aetheris-3dm recover <file.3dm> [--body N [--edge N\|--face N]] [--json]` | Measure provisional analytic/non-rational recovery candidates; see [3DM recovery evidence](3dm-recovery.md) |
 | `analyze <step> [--json]` | Reinspect topology, surfaces, bounds, manifold state, and PMI |
@@ -75,6 +77,47 @@ Parts built without a section stack, such as revolves and region compositions,
 say so and print only the B-rep. Combine levels with commas, for example
 `--ir stack,brep`. The text is for reading and diffing, and its layout can
 change. Use `--json` reports for automation and `aetheris analyze` for STEP files.
+
+## Save a part as OpenUSD
+
+`aetheris build part.firmament --usd part.usda` writes the usual STEP file and
+an OpenUSD layer of the same build. Any USD tool opens it as a part with a
+display mesh. Aetheris also stores, in the same file:
+
+- the exact B-rep: topology, analytic and spline geometry, trims and pcurves;
+- the selector and role of every face, loop and edge, as shown by
+  `inspect --ir brep`;
+- the semantic PMI and options its STEP export used, with the STEP file's
+  SHA-256;
+- with `--include-source`, the Firmament source and its lock file.
+
+`aetheris build part.usda --output part.step` writes that STEP from the stored
+B-rep. The text is identical to the original build's, and the command checks
+the hash. `aetheris inspect part.usda --ir brep` prints the stored body.
+
+For example, [inspection-block](../../../fixtures/Canonical/Integration/inspection-block.firmament)
+saves as a 23 KB layer with 7 faces and 31 semantic entries, and its STEP
+regenerates byte for byte.
+
+Rules and limits:
+
+- USDA (text) only. A binary `.usdc` file is refused with
+  `usd-binary-unsupported`.
+- A changed B-rep is refused with `usd-brep-content-mismatch`. A changed display
+  mesh does not affect the B-rep.
+- Files have their own format version. A newer kernel reads every file of the
+  same major version, and a kernel update does not invalidate a saved part.
+- Bodies imported from STEP with their import reports, bodies with certified
+  cylinder intersection curves, and STEP exports carrying imported PMI are
+  refused with `usd-brep-unsupported`.
+- `--usd` applies to parts built by the mechanical route. Sculpting, sheet metal,
+  section chains, molds, assemblies, drawings, analyses and CNC jobs are refused
+  with `usd-part-unsupported`, as are routes that keep no in-memory body, such
+  as piping systems.
+- When the build's STEP cannot be regenerated from the stored body, the file
+  says so in `aetheris:stepNotReproducible`, and `build part.usda` refuses with
+  `usd-step-not-reproducible`.
+- Without the source, a saved part cannot be edited or recompiled.
 
 ## Part mesh exports
 

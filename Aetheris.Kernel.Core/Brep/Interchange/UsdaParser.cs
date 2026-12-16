@@ -20,9 +20,11 @@ public sealed record UsdaNumber(string Text);
 /// </summary>
 public static class UsdaParser
 {
-    public static UsdaLayer Parse(string text)
+    /// <param name="keepValue">Which attribute values to build. Others are read past without
+    /// allocating, so a caller that needs a few attributes of a large layer stays fast.</param>
+    public static UsdaLayer Parse(string text, Func<string, bool>? keepValue = null)
     {
-        var p = new Cursor(Tokenize(text));
+        var p = new Cursor(text, keepValue);
         var metadata = p.Peek("(") ? Metadata(p) : new Dictionary<string, object?>(StringComparer.Ordinal);
         var prims = new List<UsdaPrim>();
         while (!p.AtEnd) prims.Add(Prim(p));
@@ -41,8 +43,9 @@ public static class UsdaParser
         var children = new List<UsdaPrim>();
         while (!p.Peek("}"))
         {
-            if (p.Next is { Kind: Kind.Ident, Text: "def" or "over" or "class" }) { children.Add(Prim(p)); continue; }
-            if (p.Next is { Kind: Kind.Ident, Text: "variantSet" or "reorder" }) { SkipStatement(p); continue; }
+            var word = p.Next.Kind == Kind.Ident ? p.TextOf(p.Next) : null;
+            if (word is "def" or "over" or "class") { children.Add(Prim(p)); continue; }
+            if (word is "variantSet" or "reorder") { SkipStatement(p); continue; }
             Property(p, attributes);
         }
         p.Expect("}");
@@ -52,14 +55,19 @@ public static class UsdaParser
     private static void Property(Cursor p, List<UsdaAttribute> attributes)
     {
         var words = new List<string>();
-        while (p.Next is { Kind: Kind.Ident, Text: "custom" or "uniform" or "varying" or "prepend" or "append" or "add" or "delete" }) words.Add(p.Ident());
+        while (p.Next.Kind == Kind.Ident && p.TextOf(p.Next) is "custom" or "uniform" or "varying" or "prepend" or "append" or "add" or "delete") words.Add(p.Ident());
         var type = p.Ident();
         if (type == "rel") { p.Ident(); SkipToPropertyEnd(p); return; }
         if (p.Peek("[")) { p.Expect("["); p.Expect("]"); type += "[]"; }
         var name = p.Ident();
         object? value = null;
         if (name.EndsWith(".connect", StringComparison.Ordinal) || name.EndsWith(".timeSamples", StringComparison.Ordinal)) { SkipToPropertyEnd(p); return; }
-        if (p.Peek("=")) { p.Expect("="); value = Value(p); }
+        if (p.Peek("="))
+        {
+            p.Expect("=");
+            if (p.Keep(name)) value = Value(p);
+            else SkipValue(p);
+        }
         if (p.Peek("(")) Metadata(p);
         attributes.Add(new UsdaAttribute(type, name, value));
     }
@@ -88,14 +96,13 @@ public static class UsdaParser
         switch (token.Kind)
         {
             case Kind.String: return p.String();
-            case Kind.Number: p.Advance(); return new UsdaNumber(token.Text);
-            case Kind.Ident: p.Advance(); return token.Text;
-            case Kind.Asset: case Kind.Path: p.Advance(); return token.Text;
+            case Kind.Number: p.Advance(); return new UsdaNumber(p.TextOf(token));
+            case Kind.Ident: case Kind.Asset: case Kind.Path: p.Advance(); return p.TextOf(token);
         }
         if (p.Peek("[")) return List(p, "[", "]");
         if (p.Peek("(")) return List(p, "(", ")");
         if (p.Peek("{")) return Dictionary(p);
-        throw p.Error($"unexpected '{token.Text}'");
+        throw p.Error($"unexpected '{(token.Kind == Kind.End ? "<end>" : p.TextOf(token))}'");
     }
 
     private static List<object?> List(Cursor p, string open, string close)
@@ -128,6 +135,12 @@ public static class UsdaParser
         return entries;
     }
 
+    private static void SkipValue(Cursor p)
+    {
+        if (p.Peek("[") || p.Peek("(") || p.Peek("{")) SkipBalanced(p);
+        else p.Advance();
+    }
+
     private static void SkipStatement(Cursor p)
     {
         while (!p.AtEnd && !p.Peek("{") && !p.Peek("}")) p.Advance();
@@ -151,85 +164,102 @@ public static class UsdaParser
         } while (depth > 0 && !p.AtEnd);
     }
 
-    private enum Kind { Ident, String, Number, Punct, Asset, Path }
+    private enum Kind { Ident, String, Number, Punct, Asset, Path, End }
 
-    private readonly record struct Token(Kind Kind, string Text, int Line);
+    // A token refers to its span of the text; Text is created only when a caller reads it.
+    private readonly record struct Token(Kind Kind, int Start, int Length, int Line, string? Value = null);
 
-    private static List<Token> Tokenize(string text)
+    private sealed class Cursor(string text, Func<string, bool>? keep)
     {
-        var tokens = new List<Token>();
-        var i = text.IndexOf('\n') is var first and >= 0 ? first + 1 : text.Length;   // the #usda header line
-        var line = 2;
-        while (i < text.Length)
+        private int position = text.IndexOf('\n') is var first and >= 0 ? first + 1 : text.Length;   // past the #usda header
+        private int line = 2;
+        private Token? next;
+
+        public Token Next => next ??= Lex();
+        public bool AtEnd => Next.Kind == Kind.End;
+        public bool Keep(string name) => keep is null || keep(name);
+        public bool Peek(string punct) => Next is { Kind: Kind.Punct } t && text[t.Start] == punct[0];
+        public void Advance() { _ = Next; next = null; }
+        public void Expect(string punct) { if (!Peek(punct)) throw Error($"expected '{punct}', found '{Describe(Next)}'"); Advance(); }
+        public string TextOf(Token t) => t.Value ?? text.Substring(t.Start, t.Length);
+
+        public string Ident()
         {
-            var c = text[i];
-            if (c == '\n') { line++; i++; continue; }
-            if (char.IsWhiteSpace(c)) { i++; continue; }
-            if (c == '#') { while (i < text.Length && text[i] != '\n') i++; continue; }
-            if (c is '"' or '\'')
-            {
-                var triple = i + 2 < text.Length && text[i + 1] == c && text[i + 2] == c;
-                var value = new StringBuilder();
-                i += triple ? 3 : 1;
-                while (true)
-                {
-                    if (i >= text.Length) throw new InvalidDataException($"usda-parse: unterminated string at line {line}.");
-                    if (triple ? i + 2 < text.Length && text[i] == c && text[i + 1] == c && text[i + 2] == c : text[i] == c) { i += triple ? 3 : 1; break; }
-                    if (text[i] == '\n') { if (!triple) throw new InvalidDataException($"usda-parse: newline in string at line {line}."); line++; }
-                    if (text[i] == '\\' && i + 1 < text.Length)
-                    {
-                        var e = text[i + 1];
-                        value.Append(e switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', _ => e });
-                        i += 2;
-                        continue;
-                    }
-                    value.Append(text[i++]);
-                }
-                tokens.Add(new Token(Kind.String, value.ToString(), line));
-                continue;
-            }
-            if (c == '@')
-            {
-                var end = text.IndexOf('@', i + 1);
-                if (end < 0) throw new InvalidDataException($"usda-parse: unterminated asset path at line {line}.");
-                tokens.Add(new Token(Kind.Asset, text[(i + 1)..end], line)); i = end + 1; continue;
-            }
-            if (c == '<')
-            {
-                var end = text.IndexOf('>', i + 1);
-                if (end < 0) throw new InvalidDataException($"usda-parse: unterminated path at line {line}.");
-                tokens.Add(new Token(Kind.Path, text[(i + 1)..end], line)); i = end + 1; continue;
-            }
-            if (char.IsDigit(c) || ((c is '-' or '+' or '.') && i + 1 < text.Length && (char.IsDigit(text[i + 1]) || text[i + 1] == '.')))
-            {
-                var start = i++;
-                while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] is '.' or '-' or '+')) i++;
-                tokens.Add(new Token(Kind.Number, text[start..i], line));
-                continue;
-            }
-            if (char.IsLetter(c) || c == '_')
-            {
-                var start = i++;
-                while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] is '_' or ':' or '.')) i++;
-                tokens.Add(new Token(Kind.Ident, text[start..i], line));
-                continue;
-            }
-            if ("()[]{}=,;:".Contains(c)) { tokens.Add(new Token(Kind.Punct, c.ToString(), line)); i++; continue; }
-            throw new InvalidDataException($"usda-parse: unexpected '{c}' at line {line}.");
+            if (Next.Kind != Kind.Ident) throw Error($"expected a name, found '{Describe(Next)}'");
+            var value = TextOf(Next); Advance(); return value;
         }
-        return tokens;
-    }
 
-    private sealed class Cursor(List<Token> tokens)
-    {
-        private int index;
-        public bool AtEnd => index >= tokens.Count;
-        public Token Next => AtEnd ? new Token(Kind.Punct, "<end>", tokens.Count == 0 ? 0 : tokens[^1].Line) : tokens[index];
-        public bool Peek(string punct) => !AtEnd && tokens[index] is { Kind: Kind.Punct } t && t.Text == punct;
-        public void Advance() => index++;
-        public void Expect(string punct) { if (!Peek(punct)) throw Error($"expected '{punct}', found '{Next.Text}'"); index++; }
-        public string Ident() => Next.Kind == Kind.Ident ? tokens[index++].Text : throw Error($"expected a name, found '{Next.Text}'");
-        public string String() => Next.Kind == Kind.String ? tokens[index++].Text : throw Error($"expected a string, found '{Next.Text}'");
+        public string String()
+        {
+            if (Next.Kind != Kind.String) throw Error($"expected a string, found '{Describe(Next)}'");
+            var value = Next.Value!; Advance(); return value;
+        }
+
         public InvalidDataException Error(string message) => new($"usda-parse: {message} at line {Next.Line}.");
+
+        private string Describe(Token t) => t.Kind == Kind.End ? "<end>" : TextOf(t);
+
+        private Token Lex()
+        {
+            while (position < text.Length)
+            {
+                var c = text[position];
+                if (c == '\n') { line++; position++; continue; }
+                if (char.IsWhiteSpace(c)) { position++; continue; }
+                if (c == '#') { while (position < text.Length && text[position] != '\n') position++; continue; }
+                var start = position;
+                if (c is '"' or '\'') return LexString(c);
+                if (c is '@' or '<')
+                {
+                    var close = c == '@' ? '@' : '>';
+                    var end = text.IndexOf(close, position + 1);
+                    if (end < 0) throw new InvalidDataException($"usda-parse: unterminated {(c == '@' ? "asset path" : "path")} at line {line}.");
+                    position = end + 1;
+                    return new Token(c == '@' ? Kind.Asset : Kind.Path, start + 1, end - start - 1, line);
+                }
+                if (char.IsDigit(c) || ((c is '-' or '+' or '.') && position + 1 < text.Length && (char.IsDigit(text[position + 1]) || text[position + 1] == '.')))
+                {
+                    position++;
+                    while (position < text.Length && (char.IsLetterOrDigit(text[position]) || text[position] is '.' or '-' or '+')) position++;
+                    return new Token(Kind.Number, start, position - start, line);
+                }
+                if (char.IsLetter(c) || c == '_')
+                {
+                    position++;
+                    while (position < text.Length && (char.IsLetterOrDigit(text[position]) || text[position] is '_' or ':' or '.')) position++;
+                    return new Token(Kind.Ident, start, position - start, line);
+                }
+                if ("()[]{}=,;:".Contains(c)) { position++; return new Token(Kind.Punct, start, 1, line); }
+                throw new InvalidDataException($"usda-parse: unexpected '{c}' at line {line}.");
+            }
+            return new Token(Kind.End, position, 0, line);
+        }
+
+        private Token LexString(char quote)
+        {
+            var start = position;
+            var startLine = line;
+            var triple = position + 2 < text.Length && text[position + 1] == quote && text[position + 2] == quote;
+            var value = new StringBuilder();
+            position += triple ? 3 : 1;
+            while (true)
+            {
+                if (position >= text.Length) throw new InvalidDataException($"usda-parse: unterminated string at line {startLine}.");
+                if (triple ? position + 2 < text.Length && text[position] == quote && text[position + 1] == quote && text[position + 2] == quote : text[position] == quote)
+                {
+                    position += triple ? 3 : 1;
+                    return new Token(Kind.String, start, position - start, startLine, value.ToString());
+                }
+                if (text[position] == '\n') { if (!triple) throw new InvalidDataException($"usda-parse: newline in string at line {line}."); line++; }
+                if (text[position] == '\\' && position + 1 < text.Length)
+                {
+                    var e = text[position + 1];
+                    value.Append(e switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', _ => e });
+                    position += 2;
+                    continue;
+                }
+                value.Append(text[position++]);
+            }
+        }
     }
 }

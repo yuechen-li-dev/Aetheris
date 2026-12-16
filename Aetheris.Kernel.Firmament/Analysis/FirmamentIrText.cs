@@ -66,6 +66,14 @@ public static class FirmamentIrText
         return KernelResult<string>.Success(text.ToString().TrimEnd() + "\n");
     }
 
+    /// <summary>The brep view of a body that did not come from a compile, such as one read from USD.</summary>
+    public static string RenderBrep(BrepBody body, SemanticTopologyCorrespondence? correspondence)
+    {
+        var text = new StringBuilder();
+        Brep(text, body, correspondence);
+        return text.ToString();
+    }
+
     private static void Feature(StringBuilder text, PrismaticProfileCompositionFeature feature)
     {
         text.Append($"feature {feature.Name} frame={feature.Frame} axis={feature.Axis} {{\n");

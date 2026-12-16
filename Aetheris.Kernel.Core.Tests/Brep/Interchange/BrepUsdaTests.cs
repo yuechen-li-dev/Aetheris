@@ -123,6 +123,30 @@ public sealed class BrepUsdaTests
         Assert.Equal("over", parsed.Prims[1].Specifier);
     }
 
+    [Fact]
+    public void StoredExportInputsReproduceNonDefaultOptions()
+    {
+        var body = Primitive("cylinder");
+        var options = new Step242ExportOptions
+        {
+            ProductName = "Bracket", ProductId = "BR-7", ProductDescription = "line one\nline \"two\"",
+            DistanceAccuracyMillimetres = 0.0001, EmitFullCircleTrimmedCurves = true, EmitQualifiedPcurves = false,
+            BrepExportPreflightMode = BrepExportPreflightMode.Disabled,
+            HeaderMetadata = Step242HeaderMetadata.Deterministic with { Author = "Shop", Organization = "Aetheris" }
+        };
+        foreach (IReadOnlyList<Step242SemanticPmi>? pmi in new[] { null, Array.Empty<Step242SemanticPmi>() })
+        {
+            var columns = BrepColumnCodec.Encode(body);
+            StepExportInputsCodec.Encode(columns, new StoredStepExport(pmi, options));
+            var document = BrepUsda.Read(BrepUsda.Write(columns, new BrepUsdaHeader("test", "cylinder")));
+            var inputs = StepExportInputsCodec.Decode(document.Columns)!;
+            Assert.Equal(pmi is null, inputs.SemanticPmi is null);
+            var direct = Step242Exporter.ExportBody(body, pmi, options);
+            Assert.True(direct.IsSuccess, string.Join("\n", direct.Diagnostics.Select(d => d.Message)));
+            Assert.Equal(direct.Value, inputs.Export(BrepColumnCodec.Decode(document.Columns)).Value);
+        }
+    }
+
     private static string Write(BrepBody body) => BrepUsda.Write(BrepColumnCodec.Encode(body), new BrepUsdaHeader("test", "part"));
 
     private static BrepBody Primitive(string kind) => (kind switch

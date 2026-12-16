@@ -24,6 +24,18 @@ public sealed record DisplayTessellationOptions(
     /// measured as closely as the same wall in quarters.</summary>
     public bool SegmentsPerQuarterTurn { get; init; }
 
+    // An edge shared by the cap and wall has one sample budget. Bound its sagitta to
+    // roughly 1/8 px on a 2000 px fitted view. Do not refine unrelated spline grids,
+    // analysis meshes or caller-specified tolerances along with the circular outlines.
+    internal double? FittedCircleError { get; init; }
+
+    internal static int FittedArcSegments(double radius, double sweep, double error)
+    {
+        // Stable for very shallow arcs. Cap the turning angle on small bores too.
+        var step = double.Min(double.Pi / 32, 4 * double.Asin(double.Sqrt(double.Min(1, error / (2 * radius)))));
+        return (int)double.Ceiling(double.Min(1024, double.Abs(sweep) / step) - 1e-10);
+    }
+
     internal (int Minimum, int Maximum) SegmentBounds(double angleSpan)
     {
         if (!SegmentsPerQuarterTurn) return (MinimumSegments, MaximumSegments);
@@ -52,7 +64,17 @@ public sealed record DisplayTessellationOptions(
         if (!(diagonal > 0d) || !double.IsFinite(diagonal)) return Default with { Presentation = true };
         // Detail follows size: the chord tolerance is a fraction of the part, so a large bore gets many columns and a
         // small hole few, while the angular limit keeps any arc from looking polygonal under smooth shading.
-        return Default with { Presentation = true, AngularToleranceRadians = double.Pi / 16d, ChordTolerance = double.Clamp(diagonal / 600d, .005d, .25d), MinimumSegments = 8, MaximumSegments = 1024 };
+        // Planar caps and cylindrical/conical bands consume the same edge samples.
+        // Keep the existing body-wide budget when a doubly curved or spline chart
+        // can impose its own boundary lattice. Refining one side can break closure.
+        var sharedBands = body.Geometry.Surfaces.All(s =>
+            s.Value.Plane is not null || s.Value.Cylinder is not null || s.Value.Cone is not null);
+        return Default with
+        {
+            Presentation = true, AngularToleranceRadians = double.Pi / 16d,
+            ChordTolerance = double.Clamp(diagonal / 600d, .005d, .25d),
+            FittedCircleError = sharedBands ? diagonal / 16000d : null, MinimumSegments = 8, MaximumSegments = 1024
+        };
     }
 
     /// <summary>One presentation mesh per authored assembly definition, shared by

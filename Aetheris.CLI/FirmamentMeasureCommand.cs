@@ -72,6 +72,7 @@ internal static class FirmamentMeasureCommand
             "Bounds are exact only for qualified rectangular stock or planar straight-edge bodies. SDF bounds are enclosing domains, not necessarily the tight bounds of Boolean results." };
         if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "measure", success = volume.Authoritative, geometryBuilt = true,
             status = "MeasuredNotAsserted", assertionsEvaluated = false, target = measurements.TargetBodyId, volume, bounds, topology, holes,
+            characteristicPlan = Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan.From(built.Value),
             dimensionalRequirements = built.Value.DimensionalRequirements,
             geometricRequirements = built.Value.GeometricRequirements,
             meshComparison = comparison, assertionTemplates = snippets, notes }, jsonOptions));

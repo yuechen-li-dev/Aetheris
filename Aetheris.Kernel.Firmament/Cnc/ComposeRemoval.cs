@@ -115,24 +115,17 @@ public static class ComposeRemoval
                 var info = build.Value.EngineeringFeatures?.FirstOrDefault(f => f.Host == r.Host && f.Name == r.Name);
                 return new Deferred(r.Name, info?.PolicySource ?? r.Kind, info?.Profile, info?.Extent, info?.Support);
             }).ToArray();
-        var pmi = build.Value.RuntimeStepPmi ?? build.Value.GeneratedSemanticPmi;
-        var inspection = new InspectionRequirements(pmi.OfType<Step242SemanticPmiDatum>().ToArray(),
-            pmi.OfType<Step242SemanticPmiDimension>().ToArray(), pmi.OfType<Step242SemanticPmiHole>().ToArray(),
-            pmi.OfType<Step242SemanticPmiGeometricTolerance>().ToArray(), pmi.OfType<Step242SemanticPmiNote>().ToArray());
         return new(build.Value.RuntimeAdmissionDocument?.ModelName ?? build.Value.DocumentName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
             mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
         {
             FinalBody = step.Value,
             ToleranceStackups = build.Value.ToleranceStackups,
-            Inspection = inspection with
-            {
-                Characteristics = InspectionPlan.Derive(inspection, build.Value.RuntimeAdmissionDocument?.BoundPmi, build.Value.RuntimeBody, features, build.Value.DimensionalRequirements)
-            }
+            Inspection = CharacteristicPlan.Requirements(build.Value, features)
         };
     }
 
     // Keep both cutting depths of a counterbore together even where its wider disk hides the shaft.
-    private static IEnumerable<Obligation> DescribeFeatures(PrismaticProfileCompositionFeature feature)
+    internal static IEnumerable<Obligation> DescribeFeatures(PrismaticProfileCompositionFeature feature)
     {
         foreach (var group in feature.Operations.GroupBy(o => (o.SemanticFeatureId, Fallback: o.SemanticFeatureId == null ? o.Name : null)))
         {

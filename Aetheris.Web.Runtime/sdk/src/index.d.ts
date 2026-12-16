@@ -85,6 +85,25 @@ export interface SelectionDescription { readonly edgeFinishReason?: string | nul
 export interface DisplayEdgePolyline { readonly edgeFinish?: SingleEdgeFinishSelection | null }
 export interface DisplayEdgePolyline { readonly edgeFinishReason?: string | null }
 export interface MeshRange { readonly support?: PlanarFaceSupport | null }
+/** Compiled part scope. Sites are local to a characteristic. Face numbers locate this build only. */
+export interface CharacteristicPlan {
+  readonly schema: 'aetheris/characteristics/1';
+  readonly items: readonly {
+    readonly item: {
+      readonly name: string; readonly record: string; readonly kind: string; readonly suggestedMethod: string;
+      readonly bundle: string | null; readonly featureId: string | null; readonly targets: readonly string[];
+      readonly faces: readonly number[]; readonly quantity: number; readonly nominal: number | null;
+      readonly plus: number | null; readonly minus: number | null; readonly basic: boolean;
+      readonly requirement: { readonly source: string; readonly provenance: string | null; readonly minimum: number | null; readonly maximum: number | null } | null;
+      readonly zoneForm: string | null; readonly zoneTolerance: number | null; readonly datumReferences: readonly string[];
+      readonly modifiers: readonly string[]; readonly note: string | null;
+    };
+    readonly source: 'Design' | 'Overlay' | 'STEP';
+    readonly sites: readonly { readonly target: string; readonly faces: readonly number[] }[];
+    readonly review: string | null;
+  }[];
+}
+export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
 export interface DisplayMesh { readonly importedAsset?: { readonly path: string; readonly sha256: string; readonly evidence: string; readonly qualification: { readonly status: string; readonly geometryStatus: string } | null } | null }
 export interface ChangeSet { readonly changedEntityIds: readonly string[]; readonly addedEntityIds: readonly string[]; readonly removedEntityIds: readonly string[]; readonly meshChanged: boolean; readonly diagnosticsChanged: boolean }
 export interface RebuildResult { readonly success: boolean; readonly revision: number; readonly diagnostics: readonly Diagnostic[]; readonly retainedPreviousGeometry: boolean; readonly changes?: ChangeSet }
@@ -104,7 +123,9 @@ export interface LanguageAnalysis { readonly document: string; readonly revision
 export interface OutlineSpan { readonly start: number; readonly length: number }
 export interface OutlineField { readonly name: string; readonly text: string; readonly shape: 'quantity' | 'number' | 'string' | 'boolean' | 'version' | 'entityreference' | 'reference' | 'member' | 'sequence' | 'call' | 'specialization' | 'object' | 'expression' | 'other'; readonly span: OutlineSpan; readonly valueSpan: OutlineSpan }
 /** One declaration. `id` is its name path (`MotorMount/Modify:Body/Pilot`): stable across edits that keep names, kinds and nesting. */
-export interface OutlineNode { readonly id: string; readonly kind: string; readonly variant: string | null; readonly modifiers: readonly string[]; readonly name: string | null; readonly occurrence: boolean; readonly parentId: string | null; readonly order: number; readonly span: OutlineSpan; readonly nameSpan: OutlineSpan | null; readonly schemaId: string | null; readonly parameters: readonly string[]; readonly fields: readonly OutlineField[]; readonly children: readonly string[]; /** A bare call placed in a body (`MountHole(center: …)`): `kind` is the callee, `fields` its arguments (positional ones named `#1`…). */ readonly placementControls?: { readonly translationMm: readonly number[]; readonly axis: string; readonly angleDegrees: number; readonly readOnlyReason?: string | null } | null; readonly call?: boolean; /** The initializer of a value declaration (`Static Thickness: Length = 8mm`), named `=`. */ readonly value?: OutlineField | null; /** The declared type annotation, as written. */ readonly annotation?: string | null; /** Declared parameters with types and defaults (Feature, Template). */ readonly signature?: readonly OutlineParameter[] }
+export interface TemplateInputBound { readonly value: number; readonly exclusive: boolean; readonly requirement: string }
+export interface TemplateInput { readonly insertPrefix?: string | null; readonly name: string; readonly type: 'Length' | 'Angle' | 'Int' | 'Float'; readonly unit: string; readonly value: number; readonly text: string; readonly valueSpan: OutlineSpan; readonly minimum?: TemplateInputBound | null; readonly maximum?: TemplateInputBound | null }
+export interface OutlineNode { readonly templateControls?: { readonly template: string; readonly inputs: readonly TemplateInput[] } | null; readonly id: string; readonly kind: string; readonly variant: string | null; readonly modifiers: readonly string[]; readonly name: string | null; readonly occurrence: boolean; readonly parentId: string | null; readonly order: number; readonly span: OutlineSpan; readonly nameSpan: OutlineSpan | null; readonly schemaId: string | null; readonly parameters: readonly string[]; readonly fields: readonly OutlineField[]; readonly children: readonly string[]; /** A bare call placed in a body (`MountHole(center: …)`): `kind` is the callee, `fields` its arguments (positional ones named `#1`…). */ readonly placementControls?: { readonly translationMm: readonly number[]; readonly axis: string; readonly angleDegrees: number; readonly readOnlyReason?: string | null } | null; readonly call?: boolean; /** The initializer of a value declaration (`Static Thickness: Length = 8mm`), named `=`. */ readonly value?: OutlineField | null; /** The declared type annotation, as written. */ readonly annotation?: string | null; /** Declared parameters with types and defaults (Feature, Template). */ readonly signature?: readonly OutlineParameter[] }
 export interface OutlineParameter { readonly name: string; readonly type: string; readonly default: string | null }
 /** A resolved name use from one declaration to another. `via` is `field:<Name>`, `clause:<Using|Over|On|From|Key>`, `target`, `body`, `argument:<Name|type>`, `annotation`, `result` or `initializer`; nested object fields append `.<Name>`. */
 export interface OutlineEdge { readonly from: string; readonly to: string; readonly kind: 'reference' | 'call' | 'specialization' | 'modifies' | 'asserts' | 'recognizes'; readonly via: string; readonly member: string | null; readonly span: OutlineSpan; readonly ambiguous: boolean; readonly toDocument: string | null }
@@ -181,7 +202,41 @@ export interface AetherisOptions {
   readonly worker?: boolean; readonly wasmUrl?: string | URL; readonly diagnostics?: (diagnostics: readonly Diagnostic[]) => void }
 export class AetherisError extends Error { readonly code: string; readonly details?: string }
 export interface StepAssemblyWorkspace { readonly root: string; readonly documents: Record<string, string>; readonly solidCount: number; readonly warnings: readonly string[] }
+export interface CapabilityStudy {
+  readings: { value: number; stream: string }[]; size: number; lower: number | null; upper: number | null;
+  target: number | null; correctBias: boolean;
+  policy: { minimumIndex: number; minimumCount: number; requireLower95: boolean };
+  ordered: boolean; independent: boolean; distributionReviewed: boolean; sampling: string;
+  measurementReview: string; reviewer: string; resolution: number | null;
+}
+export interface CapabilityIndices {
+  sigma: number; potential: number | null; lower: number | null; upper: number | null; critical: number | null;
+  lower95: number | null; belowPpm: number | null; abovePpm: number | null;
+}
+export interface ProcessChart {
+  name: string; start: number; points: number[]; center: number; lcl: number; ucl: number;
+  outside: number[]; runs: number[]; trends: number[];
+}
+export interface CapabilityResult {
+  count: number; mean: number; below: number; above: number; cpm: number | null; adjustedAd: number | null;
+  lagOne: number | null; within: CapabilityIndices; overall: CapabilityIndices; location: ProcessChart;
+  spread: ProcessChart; holds: string[]; decision: string;
+}
+export interface CrossedStudy {
+  parts: string[]; operators: string[]; trials: number; tolerance: number; keepInteraction: boolean;
+  readings: { part: string; operator: string; trial: number; value: number }[];
+}
+export interface GageAnovaRow { source: string; df: number; ss: number; ms: number | null; f: number | null; p: number | null }
+export interface CrossedResult {
+  full: GageAnovaRow[]; reduced: GageAnovaRow[] | null;
+  components: { source: string; rawVariance: number; variance: number; contribution: number | null;
+    sd: number; studyVariation: number; percentStudy: number | null; percentTolerance: number }[];
+  ndc: number | null; cells: { part: string; operator: string; mean: number; range: number }[];
+  meanRange: number; lowerRange: number; upperRange: number; warnings: string[];
+}
 export class Aetheris {
+  capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
+  crossedGage(study: CrossedStudy): Promise<CrossedResult>;
   buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc'; stockPreview?: boolean }): Promise<{
     /** Optional display data. Base64 little-endian runs of u32 count, f32 STEP height and f32 decoded stock height. */
     surface?: { width: number; height: number; runs: string } | null;

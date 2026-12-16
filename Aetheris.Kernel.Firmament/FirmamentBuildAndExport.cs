@@ -3041,10 +3041,12 @@ public static partial class FirmamentBuildAndExport
         }
 
         var semanticPmi = BuildV2SemanticPmi(document, [], solid.Name, body: import.Value);
+        IReadOnlyList<Step242SemanticPmiInspectionItem> retained = [];
         Step242PmiTransfer? importedPmi = null;
         if (!inlineStep.GeometryOnly && ImportedStepSemantics.HasAnnotations(stepText))
         {
             var original = Step242SemanticPmiInspector.Inspect(stepText);
+            retained = original.Items;
             var declared = (document.Pmi ?? []).Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
             if (original.Items.Any(item => declared.Contains(item.AuthoredName ?? item.Name)))
                 return KernelResult<FirmamentStepExportResult>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
@@ -3091,7 +3093,7 @@ public static partial class FirmamentBuildAndExport
                 DimensionInspection: document.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? [],
                 InlineStepMigration: InlineStepMigrationReportBuilder.Build(document, solid, emissionStrategy: inlineStep.CanonicalInput ? "canonical-reexport" : "strict-import-reexport", residualSurgery: false),
                 InlineStepReplacementAssist: InlineStepReplacementAssistReportBuilder.Build(document))
-                { RuntimeStepPmi = semanticPmi, RuntimeBody = import.Value, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = document },
+                { RuntimeStepPmi = semanticPmi, RetainedPmi = retained, RuntimeBody = import.Value, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = document },
             export.Diagnostics.Concat(ImportedNominalChecks(document, solid, import.Value)).Concat(inlineStep.GeometryOnly ? [new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning,
                 "firmament-inline-step-source-semantics-excluded: geometryOnly explicitly excludes source annotations; geometry remains unchanged.", "FirmamentV2.InlineStep")] : []).ToArray());
     }

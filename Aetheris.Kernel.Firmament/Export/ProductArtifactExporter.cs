@@ -117,7 +117,7 @@ public static class ProductArtifactExporter
                             if (!body.IsSuccess) throw new InvalidOperationException("mesh-import-failed: " + string.Join("; ", body.Diagnostics.Select(d => d.Message)));
                             // SurfaceMeshIR first (exact charts, polygon cells); where it does not cover a face, or its triangles
                             // are not a closed outward shell, the welded display mesh, which is accepted only when it is one.
-                            if (SurfaceMeshIrTessellator.TryBuild(body.Value, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var charted, out var failure)
+                            if (SurfaceMeshIrTessellator.TryBuild(body.Value, SurfaceMeshPolicy.ForMeshExport(body.Value), out var charted, out var failure)
                                 && SurfaceMeshIrValidator.TryValidate(charted, out failure)
                                 && SurfaceMeshIrTessellator.TryLowerToTriangleMesh(charted, out _, out var charts) && charts.IsWatertight)
                                 surfaceMesh = charted;

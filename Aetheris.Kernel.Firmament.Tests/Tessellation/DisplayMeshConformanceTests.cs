@@ -8,6 +8,57 @@ namespace Aetheris.Kernel.Firmament.Tests.Tessellation;
 [Trait("Suite", "Language")]
 public sealed class DisplayMeshConformanceTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(10)]
+    [InlineData(100)]
+    public void SpacerShowsContinuousRoundWallsAndKeepsBothSharpRims(int radius)
+    {
+        var source = $$"""
+            Model Spacer {
+              Units: mm
+              Cylinder Body { Radius: {{radius}}mm Height: {{2 * radius}}mm }
+              Modify Body { Hole<Shaft> Bore { On: +Z Center: Point2(0mm, 0mm) Diameter: {{radius}}mm End: ThroughAll } }
+            }
+            """;
+        var built = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
+        var imported = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess);
+        var body = imported.Value;
+        var options = DisplayTessellationOptions.ForViewport(body);
+        var mesh = BrepDisplayTessellator.Tessellate(body, options);
+        Assert.True(mesh.IsSuccess, string.Join("\n", mesh.Diagnostics));
+        Assert.Equal(0, OpenEdges(mesh.Value));
+        var all = mesh.Value.EdgePolylines;
+        var rims = DisplayEdgeVisibility.Visible(body, all).ToArray();
+        Assert.True(rims.Length < all.Count);
+        Assert.Equal(body.Topology.Edges.Count(), all.Count);
+        Assert.All(rims, edge => Assert.True(edge.Points.Count > 2));
+        var outlines = BrepDisplayTessellator.TryTessellateOutlines(body, options)!;
+        Assert.Equal(rims.Select(e => e.EdgeId), DisplayEdgeVisibility.Visible(body, outlines).Select(e => e.EdgeId));
+        foreach (var level in new[] { 0, 2 * radius })
+        foreach (var r in new[] { (double)radius, radius / 2d })
+        {
+            double Radial(Point3D p) => double.Hypot(p.X, p.Y);
+            var ring = rims.Where(e => double.Abs(e.Points[0].Z - level) < 1e-7 && double.Abs(Radial(e.Points[0]) - r) < 1e-7);
+            double length = 0;
+            foreach (var edge in ring)
+            {
+                var points = edge.Points;
+                for (int i = 0; i < points.Count - (edge.IsClosed ? 0 : 1); i++)
+                {
+                    var a = points[i];
+                    var b = points[(i + 1) % points.Count];
+                    Assert.InRange(double.Abs(a.Z - level), 0, 1e-7);
+                    Assert.InRange(double.Abs(Radial(a + (b - a) * .5) - r), 0, .00025 * radius);
+                    length += (b - a).Length;
+                }
+            }
+            Assert.InRange(length / (double.Tau * r), .9998, 1.00001);
+        }
+    }
+
     private static string Repo()
     {
         var d = new DirectoryInfo(AppContext.BaseDirectory);

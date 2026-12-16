@@ -345,7 +345,7 @@ public static class BrepSplitFaceMerge
 
     private static Vector3D Outward(Vector3D normal, FaceGeometryBinding binding) => binding.Orientation.IsAlignedWithSurface ? normal : normal * -1;
 
-    private static bool SameCylinder(Geometry.Surfaces.CylinderSurface a, Geometry.Surfaces.CylinderSurface b, double tol)
+    internal static bool SameCylinder(Geometry.Surfaces.CylinderSurface a, Geometry.Surfaces.CylinderSurface b, double tol)
     {
         var axis = a.Axis.ToVector(); var d = b.Origin - a.Origin;
         return double.Abs(a.Radius - b.Radius) <= tol && axis.Cross(b.Axis.ToVector()).Length < 1e-12 && (d - axis * d.Dot(axis)).Length <= tol;

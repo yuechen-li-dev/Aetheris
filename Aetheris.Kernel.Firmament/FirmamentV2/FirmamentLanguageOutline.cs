@@ -20,6 +20,8 @@ public sealed record FirmamentOutlineNode(string Id, string Kind, string? Varian
     public string? Annotation { get; init; }
     /// <summary>Declared parameters with their types and defaults, as written (Feature, Template).</summary>
     public IReadOnlyList<FirmamentOutlineParameter> Signature { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FirmamentTemplateControls? TemplateControls { get; init; }
     public FirmamentPlacementControls? PlacementControls { get; init; }
 }
 
@@ -59,7 +61,7 @@ public sealed record FirmamentLanguageOutline(string Version, string Document, s
 /// with a <c>#n</c> ordinal when kind and name both repeat. A nameless declaration is <c>Kind#n</c>.
 /// Ids therefore do not depend on source offsets, only on names, kinds and nesting.
 /// </remarks>
-public static class FirmamentLanguageOutlineService
+public static partial class FirmamentLanguageOutlineService
 {
     public const string Version = "firmament-outline/1";
 
@@ -100,7 +102,7 @@ public static class FirmamentLanguageOutlineService
         var edges = new List<FirmamentOutlineEdge>();
         var externals = new List<FirmamentOutlineExternal>();
         foreach (var entry in all) Resolve(entry, roots, source, edges, externals);
-        var nodes = all.Select(entry => Node(entry, source)).ToArray();
+        var nodes = all.Select(entry => Node(entry, source) with { TemplateControls = Controls(entry, roots, source) }).ToArray();
         var diagnostics = parse.Diagnostics.Select(d => new FirmamentOutlineDiagnostic(d.Severity, d.Code, d.Message,
             d.SourceSpan is { } s ? new FirmamentOutlineSpan(s.Start, s.Length) : null)).ToArray();
         return new(Version, document, revision, nodes, edges.Distinct().ToArray(), externals.Distinct().ToArray(), diagnostics);

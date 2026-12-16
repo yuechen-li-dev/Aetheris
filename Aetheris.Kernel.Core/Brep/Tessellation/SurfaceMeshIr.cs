@@ -151,8 +151,17 @@ public sealed record SurfaceMeshPolicy(
     int MaxBoundarySamples,
     SurfaceMeshDownstreamIntent DownstreamIntent = SurfaceMeshDownstreamIntent.Presentation)
 {
+    internal double? FittedCircleError { get; init; }
+
     public static SurfaceMeshPolicy FromDisplayOptions(DisplayTessellationOptions options) => new(
-        options.ChordTolerance, options.AngularToleranceRadians, 8, options.MaximumSegments, SurfaceMeshDownstreamIntent.Presentation);
+        options.ChordTolerance, options.AngularToleranceRadians, 8, options.MaximumSegments, SurfaceMeshDownstreamIntent.Presentation)
+        { FittedCircleError = options.FittedCircleError };
+
+    public static SurfaceMeshPolicy ForMeshExport(BrepBody body) =>
+        FromDisplayOptions(DisplayTessellationOptions.Default) with
+        {
+            FittedCircleError = DisplayTessellationOptions.ForViewport(body).FittedCircleError,
+        };
 }
 
 /// <summary>
@@ -724,7 +733,7 @@ public static partial class SurfaceMeshIrTessellator
                 closed = false; chordError = 0d; break;
             case CurveGeometryKind.Circle3 when curve.Circle3 is { } circle:
                 var span = interval.End - interval.Start;
-                var segments = int.Max(ResolveCircleSegments(circle.Radius, span, policy), forcedSegments ?? 1);
+                var segments = int.Max(CircularBoundarySegments(circle.Radius, span, policy), forcedSegments ?? 1);
                 sampled = Enumerable.Range(0, segments + 1).Select(i =>
                 {
                     var parameter = interval.Start + (span * i / segments);
@@ -840,7 +849,7 @@ public static partial class SurfaceMeshIrTessellator
                 var interval = binding.TrimInterval ?? new ParameterInterval(0d, 1d);
                 var count = curve.Kind switch
                 {
-                    CurveGeometryKind.Circle3 when curve.Circle3 is { } circle => ResolveCircleSegments(circle.Radius, interval.End - interval.Start, policy),
+                    CurveGeometryKind.Circle3 when curve.Circle3 is { } circle => CircularBoundarySegments(circle.Radius, interval.End - interval.Start, policy),
                     CurveGeometryKind.Hyperbola3 when curve.Hyperbola3 is { } hyperbola => SampleHyperbola(hyperbola, interval, policy).Count - 1,
                     CurveGeometryKind.Line3 => hasCircles ? 9 : 1,
                     CurveGeometryKind.BSpline3 when surface.SurfaceOfRevolution is { Directrix.BSpline3: not null } => 1,
@@ -883,6 +892,16 @@ public static partial class SurfaceMeshIrTessellator
                 minimumSegments[edge] = int.Max(minimumSegments.GetValueOrDefault(edge), segments);
             }
         }
+    }
+
+    // Plan opposite edges with the same density as their actual samples. Keep the
+    // separate interior lattice budget for spheres, tori and noncircular charts.
+    private static int CircularBoundarySegments(double radius, double span, SurfaceMeshPolicy policy)
+    {
+        var count = ResolveCircleSegments(radius, span, policy);
+        return policy.FittedCircleError is { } error
+            ? int.Max(count, int.Min(policy.MaxBoundarySamples, DisplayTessellationOptions.FittedArcSegments(radius, span, error)))
+            : count;
     }
 
     private static int ResolveCircleSegments(double radius, double span, SurfaceMeshPolicy policy)

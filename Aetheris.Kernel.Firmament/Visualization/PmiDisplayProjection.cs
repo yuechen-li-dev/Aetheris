@@ -471,22 +471,7 @@ public static class PmiDisplayProjection
         // The viewport's own tessellation, so target patches lie on the displayed faces.
         var tessellation = BrepDisplayTessellator.Tessellate(body, options ?? DisplayTessellationOptions.ForViewport(body));
         if (!tessellation.IsSuccess) throw new InvalidOperationException("pmi-display-target-unavailable");
-        var faces = body.Topology.Faces.ToDictionary(f => f.Id, f => f.LoopIds.SelectMany(id => body.Topology.GetLoop(id).CoedgeIds)
-            .Select(id => body.Topology.GetCoedge(id).EdgeId).ToArray());
-        var owners = faces.SelectMany(f => f.Value.Select(e => (Edge: e, Face: f.Key))).GroupBy(x => x.Edge).ToDictionary(g => g.Key, g => g.Select(x => x.Face).ToArray());
-        bool Smooth(Aetheris.Kernel.Core.Topology.EdgeId edge)
-        {
-            if (!owners.TryGetValue(edge, out var adjacent)) return false;
-            if (adjacent.Length == 2 && adjacent[0] == adjacent[1]) return true; // periodic seam
-            if (adjacent.Length != 2) return false;
-            var a = body.GetFaceSurface(adjacent[0]); var b = body.GetFaceSurface(adjacent[1]);
-            if (a.Plane is { } pa && b.Plane is { } pb)
-                return pa.Normal.ToVector().Cross(pb.Normal.ToVector()).Length < 1e-7 && Math.Abs((pb.Origin - pa.Origin).Dot(pa.Normal.ToVector())) < 1e-7;
-            if (a.Cylinder is { } ca && b.Cylinder is { } cb)
-                return CylinderKey(ca) == CylinderKey(cb);
-            return false;
-        }
-        return tessellation.Value.EdgePolylines.Where(e => !Smooth(e.EdgeId))
+        return DisplayEdgeVisibility.Visible(body, tessellation.Value.EdgePolylines, drawing: true)
             .Select(e => (e.IsClosed ? e.Points.Append(e.Points[0]) : e.Points).Select(P).ToArray()).ToArray();
     }
 

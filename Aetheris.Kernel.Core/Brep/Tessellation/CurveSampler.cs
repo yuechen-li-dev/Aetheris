@@ -238,6 +238,8 @@ internal static class CurveSampler
             chord = halfStep > 0d ? (int)double.Ceiling(absoluteDelta / (2d * halfStep)) : 0;
         }
 
+        if (options.FittedCircleError is { } error)
+            chord = int.Max(chord, DisplayTessellationOptions.FittedArcSegments(radius, absoluteDelta, error));
         var (minimum, maximum) = options.SegmentBounds(absoluteDelta);
         return System.Math.Clamp(System.Math.Max(minimum, System.Math.Max(angular, chord)), minimum, maximum);
     }

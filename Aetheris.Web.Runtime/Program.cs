@@ -56,6 +56,8 @@ public static partial class Program
                 "info" => Info(),
                 "prepareStepAssembly" => PrepareStepAssembly(request),
                 "buildCnc" => BuildCnc(request),
+                "crossedGage" => AnalyzeGage(request),
+                "capabilityStudy" => AnalyzeCapability(request),
                 "compile" => Compile(request),
                 "languageComplete" => LanguageComplete(request),
                 "languageAnalyze" => LanguageAnalyze(request),
@@ -359,7 +361,34 @@ public static partial class Program
         IReadOnlyDictionary<string, double[]>? PmiOffsets = null,
         string? Node = null, FirmamentSketchEditRequest? SketchEdit = null,
         string? FinishKind = null, int? EdgeId = null, string? Body = null, string? Target = null,
-        bool StockPreview = false);
+        bool StockPreview = false, Aetheris.Kernel.Firmament.Analysis.CrossedStudy? Study = null,
+        Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null);
+
+    private static object AnalyzeCapability(WebRequest request)
+    {
+        try
+        {
+            return Aetheris.Kernel.Firmament.Analysis.ProcessCapability.Analyze(request.Capability
+                ?? throw new ArgumentException("Provide a capability study."));
+        }
+        catch (ArgumentException ex)
+        {
+            throw new WebRuntimeException("capability-study", ex.Message);
+        }
+    }
+
+    private static object AnalyzeGage(WebRequest request)
+    {
+        try
+        {
+            return Aetheris.Kernel.Firmament.Analysis.CrossedGage.Analyze(request.Study
+                ?? throw new ArgumentException("Provide a crossed measurement study."));
+        }
+        catch (Exception ex) when (ex is ArgumentException or ArithmeticException)
+        {
+            throw new WebRuntimeException("crossed-gage", ex.Message);
+        }
+    }
 
     /// <summary>
     /// BUILD-PERF-M3 response bridge (request <c>bridge: 1</c>, sent by the SDK). Large numeric arrays
@@ -688,7 +717,8 @@ public static partial class Program
             var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay is "deferred" or "deferred-texture",
                 build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
                 build.Value.ExportedBodyCategory is "inline-step" or "inline-step-edge-finish" ? entityId : null, annotations,
-                parsed.Document?.Solids.SingleOrDefault()?.InlineStep, forceFieldTexture: fieldDisplay == "deferred-texture");
+                parsed.Document?.Solids.SingleOrDefault()?.InlineStep, forceFieldTexture: fieldDisplay == "deferred-texture",
+                characteristicPlan: Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan.From(build.Value));
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
             var holeMeasurements = Aetheris.Kernel.Firmament.Analysis.FirmamentHoleMeasurement.MeasureAll(build.Value)
@@ -937,7 +967,8 @@ internal static class WebMeshBuilder
         WebSourceRef? source = null, int buildRevision = 0, IReadOnlyDictionary<string, WebSourceRef?>? featureSources = null,
         FirmamentCirRetention? cir = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.ConceptDisplayWire>? concepts = null,
         string? importedBodyName = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation>? annotations = null,
-        FirmamentV2InlineStepRecord? importedAsset = null, bool forceFieldTexture = false)
+        FirmamentV2InlineStepRecord? importedAsset = null, bool forceFieldTexture = false,
+        Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan? characteristicPlan = null)
     {
         // Browser WASM has no blocking monitor wait. Use the existing synchronous
         // tessellator authority; the Worker transport supplies UI responsiveness.
@@ -954,7 +985,7 @@ internal static class WebMeshBuilder
             proxy = new(() =>
             {
                 var mesh = Build(name, definitionId, entityId, body, out var export, out _, false,
-                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset);
+                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset, characteristicPlan: characteristicPlan);
                 return new(mesh, export!);
             });
             BuildPerfTrace.Count("display.deferred-fields", 1);
@@ -1023,12 +1054,13 @@ internal static class WebMeshBuilder
                     panel = a.Panel is null ? null : new { positions = a.Panel.Positions, indices = a.Panel.Indices },
                 },
             }).ToArray(),
+            characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
                 evidence = importedAsset.CanonicalEvidence, qualification = body.ImportQualification },
             definitions = new[] { new { id = definitionId, identity = entityId, positions = positionArray, normals = normalArray, indices = indexArray, ranges,
                 cir, shader, deferredMesh = proxy is not null, geometryRevision = definitionId, displayPath = shader.Artifact is not null ? "cir" : "mesh", fallbackReason = shader.Reason,
                 concepts = concepts ?? [],
-                edges = display.EdgePolylines.Select(edge =>
+                edges = DisplayEdgeVisibility.Visible(body, display.EdgePolylines).Select(edge =>
                 {
                     Aetheris.Kernel.Firmament.Materializer.SemanticTopologyDescendant? semanticEdge = null;
                     if (sourceMap is not null && sourceMap.TryGetByBrepEdge(edge.EdgeId, out var mappedEdge)) semanticEdge = mappedEdge;

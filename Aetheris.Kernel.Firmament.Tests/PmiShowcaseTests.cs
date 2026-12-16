@@ -18,6 +18,35 @@ public sealed class PmiShowcaseTests
     private static string Showcase() => File.ReadAllText(Fixture("fixtures/Canonical/PMI/showcase-bearing-mount.firmament"));
 
     [Fact]
+    public void PartInspectionSplitsRepeatedFeaturesWithoutACncJob()
+    {
+        var product = FirmamentBuildAndExport.CompileSource(Showcase()).Value;
+        var plan = Cnc.CharacteristicPlan.From(product)!;
+        Assert.Equal(37, plan.Items.Length);
+        Assert.Equal(59, plan.Items.Sum(row => row.Sites.Length));
+        Assert.All(plan.Items, row => Assert.Null(row.Review));
+        var corners = plan.Items.Single(row => row.Item.Name == "PocketCorner").Sites;
+        Assert.Equal(8, corners.Select(s => s.Target).Distinct().Count());
+        Assert.Equal(8, corners.SelectMany(s => s.Faces).Distinct().Count());
+        var holes = plan.Items.Single(row => row.Item.Name == "MountSize").Sites;
+        var seats = plan.Items.Single(row => row.Item.Name == "MountSize.CounterboreDepth").Sites;
+        Assert.Equal(4, holes.Length);
+        foreach (var hole in holes)
+        {
+            var seat = seats.Single(s => s.Target == hole.Target);
+            var shaftWall = product.RuntimeBody!.GetFaceSurface(new(Assert.Single(hole.Faces))).Cylinder!.Value;
+            var seatWall = product.RuntimeBody.GetFaceSurface(new(Assert.Single(seat.Faces))).Cylinder!.Value;
+            Assert.Equal(shaftWall.Origin.X, seatWall.Origin.X);
+            Assert.Equal(shaftWall.Origin.Y, seatWall.Origin.Y);
+            Assert.Equal(3.3, shaftWall.Radius, 6);
+            Assert.Equal(5.5, seatWall.Radius, 6);
+            Assert.Equal(hole.Target is "mountB" or "mountC" ? 53d : -53d, shaftWall.Origin.X);
+        }
+        Assert.Single(Cnc.CharacteristicPlan.From(product with { RuntimeCorrespondence = null })!.Items,
+            r => r.Item.Name == "MountSize" && r.Sites.Length == 0 && r.Review != null);
+    }
+
+    [Fact]
     public void ShopLimitsResolveAtProjectionAndReachTheExportedPart()
     {
         var built = FirmamentBuildAndExport.CompileSource(Showcase());

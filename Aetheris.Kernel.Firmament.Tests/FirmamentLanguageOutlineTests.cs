@@ -6,6 +6,62 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Language")]
 public sealed class FirmamentLanguageOutlineTests
 {
+    [Fact]
+    public void TemplateControlsKeepLiteralSpansAndSpecializeConceptBounds()
+    {
+        const string source = """
+            Concept Positive(x: Length) => x > 0mm
+            Concept Limits(d: Length, bore: Length) {
+              size: Positive(bore) && bore <= 30mm
+              wall: bore <= d - 4mm
+            }
+            Template<D: Length, B: Length, H: Length> Model Spacer {
+              Units: mm
+              Require fit => Limits(D, B)
+              Require blanks => 8mm <= D && D <= 60mm
+              Require choice => B < 4mm || B > 5mm
+              Cylinder Stock { Radius: D / 2 Height: H }
+            }
+            Model Part = Spacer<B: 6mm, H: 10mm + 5mm, D: 20mm>
+            """;
+        var outline = FirmamentLanguageOutlineService.Outline(source, "part.firmament", "1");
+        Assert.Empty(outline.Diagnostics);
+        var controls = Assert.Single(outline.Nodes, n => n.Name == "Part").TemplateControls;
+        Assert.NotNull(controls);
+        Assert.Equal(["D", "B"], controls.Inputs.Select(i => i.Name));
+        var diameter = controls.Inputs[0];
+        Assert.Equal(10, diameter.Minimum!.Value);
+        Assert.Equal(60, diameter.Maximum!.Value);
+        var bore = controls.Inputs[1];
+        Assert.Equal("6mm", source.Substring(bore.ValueSpan.Start, bore.ValueSpan.Length));
+        Assert.True(bore.Minimum!.Exclusive);
+        Assert.Equal(0, bore.Minimum.Value);
+        Assert.Equal(new FirmamentInputBound(16, false, "fit.wall"), bore.Maximum);
+    }
+
+    [Fact]
+    public void TemplateDefaultsInsertOnlyIntoTheirOwnInstance()
+    {
+        const string source = """
+            Template<radius: Length = 8mm, count: Int = 4> Model Product {
+              Require limits => 2 <= count && count < 20
+            }
+            Model First = Product<>
+            Model Second = Product<count: 5>
+            """;
+        var nodes = FirmamentLanguageOutlineService.Outline(source, "defaults.firmament", "1").Nodes;
+        var first = nodes.Single(n => n.Name == "First").TemplateControls!.Inputs;
+        var second = nodes.Single(n => n.Name == "Second").TemplateControls!.Inputs;
+        Assert.Equal("radius: ", first[0].InsertPrefix);
+        Assert.Equal(", radius: ", second[0].InsertPrefix);
+        Assert.Equal('>', source[first[0].ValueSpan.Start]);
+        Assert.Equal(0, first[1].ValueSpan.Length);
+        Assert.Equal(4, first[1].Value);
+        Assert.Equal(5, second[1].Value);
+        Assert.True(second[1].Maximum!.Exclusive);
+        Assert.Null(second[1].InsertPrefix);
+    }
+
     private static string Fixture(string relative) =>
         File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(relative));
 

@@ -113,6 +113,20 @@ export class Aetheris {
     return this.transport instanceof WorkerTransport ? { ...info, capabilities: { ...info.capabilities, worker: true } } : info;
   }
   async capabilities() { return (await this.info()).capabilities; }
+  async capabilityStudy(capability) {
+    const result = await this.transport.request({ operation: 'capabilityStudy', capability });
+    // The binary bridge returns typed arrays above its size threshold. Preserve the
+    // public array contract for chart mapping and JSON snapshots at all run sizes.
+    for (const chart of [result.location, result.spread]) {
+      for (const field of ['points', 'outside', 'runs', 'trends']) {
+        if (ArrayBuffer.isView(chart[field])) chart[field] = Array.from(chart[field]);
+      }
+    }
+    return result;
+  }
+  crossedGage(study) {
+    return this.transport.request({ operation: 'crossedGage', study });
+  }
   buildCnc(projectRoot, projectDocuments, options = {}) {
     return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post, stockPreview: options.stockPreview });
   }

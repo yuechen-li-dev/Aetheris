@@ -99,7 +99,7 @@ public static class AssemblyDisplayMeshExporter
             var externalStep = artifact.Provenance.Any(p => p.Stage == "imported-step-definition");
             definitions.Add(definition(() => (planPrisms && !externalStep
                 && BrepDisplayTessellator.PlanPrism(body, DisplayTessellationOptions.ForAssembly(body)) is { } plan
-                ? PreparePrism(ids[identity], identity, plan)
+                ? PreparePrism(ids[identity], identity, body, plan)
                 : PrepareDefinition(ids[identity], identity, body, options, externalStep)) with
             { Cir = geometry.DefinitionCir.GetValueOrDefault(identity), Shader = CirShaderArtifactProvider.ResolveAggregate(geometry.DefinitionCir.GetValueOrDefault(identity)), GeometryRevision = artifact.StepSha256,
                 Concepts = Visualization.ConceptDisplayProjection.Project(geometry.DefinitionConcepts.GetValueOrDefault(identity) ?? []) }, identity));
@@ -117,7 +117,7 @@ public static class AssemblyDisplayMeshExporter
         return new("aetheris/assembly-display-mesh/1", compilation.Ir.Name, "mm", definitions, occurrences);
     }
 
-    private static AssemblyDisplayMeshDefinition PreparePrism(string id, string identity, PrismPlan plan)
+    private static AssemblyDisplayMeshDefinition PreparePrism(string id, string identity, Aetheris.Kernel.Core.Brep.BrepBody body, PrismPlan plan)
     {
         // The SDK completes the opposite cap and the strips before publishing the snapshot.
         var count = plan.Cap.TriangleIndices.Count / 3;
@@ -137,7 +137,7 @@ public static class AssemblyDisplayMeshExporter
             [], plan.Cap.TriangleIndices.ToArray(), "PrismBands", ranges)
         {
             Prism = new(plan.TopZ, plan.Columns),
-            Edges = plan.Edges.Select(e => new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
+            Edges = DisplayEdgeVisibility.Visible(body, plan.Edges).Select(e => new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
                 e.Points.Select(p => new[] { p.X, p.Y, p.Z }).ToArray(), e.IsClosed)).ToArray()
         };
     }
@@ -194,7 +194,7 @@ public static class AssemblyDisplayMeshExporter
                 throw new InvalidOperationException($"assembly-mesh-nonfinite:{identity}");
             return new(id, identity, positions.ToArray(), normals.ToArray(), indices.ToArray(),
                 tessellation.Value.MeshPipeline.ToString(), ranges) { Diagnostics = diagnostics,
-                    Edges = tessellation.Value.EdgePolylines.Select(e=>new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
+                    Edges = DisplayEdgeVisibility.Visible(body, tessellation.Value.EdgePolylines).Select(e=>new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
                         e.Points.Select(p=>new[]{p.X,p.Y,p.Z}).ToArray(),e.IsClosed)).ToArray() };
     }
 

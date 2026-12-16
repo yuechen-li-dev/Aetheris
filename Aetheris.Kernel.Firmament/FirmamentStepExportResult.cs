@@ -55,6 +55,7 @@ public sealed record FirmamentStepExportResult(
     // It is intentionally absent from CLI/JSON artifact serialization.
     // CNC needs the same section ownership and stations the emitter used, including lowered Boxes.
     [JsonIgnore] internal PrismaticProfileCompositionParseResult? RuntimeComposition { get; init; }
+    [JsonIgnore] internal IReadOnlyList<Aetheris.Kernel.Core.Step242.Step242SemanticPmiInspectionItem> RetainedPmi { get; init; } = [];
     [JsonIgnore] public BrepBody? RuntimeBody { get; init; }
     [JsonIgnore] internal Aetheris.Surfacing.SectionChainMaterializationResult? NativeSectionChain { get; init; }
     [JsonIgnore] public SemanticTopologyCorrespondence? RuntimeCorrespondence { get; init; }

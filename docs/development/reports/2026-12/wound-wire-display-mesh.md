@@ -41,4 +41,4 @@ Bodies the square search accepts keep their exact output.
 
 ## Lane
 
-`python3 scripts/test-lane.py affected --include-slow` : 20 projects, 0 failed, 872 s (`--jobs 2`). EditableV8 4/4 under the same concurrent load that failed it before.
+`python3 scripts/test-lane.py affected --include-slow`: 20 projects, 0 failed, 872 s (`--jobs 2`). EditableV8 4/4 under the same concurrent load that failed it before.

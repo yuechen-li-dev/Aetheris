@@ -81,6 +81,24 @@ public static class FirmamentUsdParts
         }
     }
 
+    /// <summary>Builds a part with <paramref name="build"/> while recording its STEP export, for hosts
+    /// (the web runtime) that compile from memory and save OpenUSD later. Null when the build
+    /// failed or its route keeps no in-memory body.</summary>
+    public static (KernelResult<FirmamentStepExportResult> Build, FirmamentUsdPartState? Usd) Capture(
+        Func<KernelResult<FirmamentStepExportResult>> build, string name, string source, string? lockText)
+    {
+        KernelResult<FirmamentStepExportResult> result;
+        IReadOnlyList<Step242ExportCall> calls;
+        using (var capture = Step242ExportCapture.Begin())
+        {
+            result = build();
+            calls = capture.Calls;
+        }
+        return (result, result.IsSuccess && result.Value?.RuntimeBody is { } body && result.Value.StepText is { } step
+            ? new FirmamentUsdPartState(body, result.Value.RuntimeCorrespondence, step, calls, name, source, lockText)
+            : null);
+    }
+
     internal static (string Text, FirmamentUsdSaveReport Report) Write(BrepBody body, SemanticTopologyCorrespondence? correspondence,
         string stepText, IReadOnlyList<Step242ExportCall> calls, string name, string source, string? lockText, bool includeSource, string usdPath)
     {
@@ -187,6 +205,30 @@ public static class FirmamentUsdParts
     private static KernelResult<T> Failure<T>(string message) => KernelResult<T>.Failure(
         [new Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic(Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,
             Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, message, "Firmament.Usd")]);
+}
+
+/// <summary>A built part kept so it can be saved as OpenUSD with its exact B-rep later.</summary>
+public sealed class FirmamentUsdPartState
+{
+    private readonly BrepBody _body;
+    private readonly SemanticTopologyCorrespondence? _correspondence;
+    private readonly string _stepText;
+    private readonly IReadOnlyList<Step242ExportCall> _calls;
+    private readonly string _source;
+    private readonly string? _lockText;
+
+    internal FirmamentUsdPartState(BrepBody body, SemanticTopologyCorrespondence? correspondence, string stepText,
+        IReadOnlyList<Step242ExportCall> calls, string name, string source, string? lockText)
+    {
+        (_body, _correspondence, _stepText, _calls, Name, _source, _lockText) = (body, correspondence, stepText, calls, name, source, lockText);
+    }
+
+    public string Name { get; }
+
+    /// <summary>The USDA text: display mesh plus the Aetheris B-rep layer. Throws
+    /// <see cref="InvalidDataException"/> (usd-brep-unsupported) for bodies the layer cannot hold.</summary>
+    public (string Text, FirmamentUsdSaveReport Report) Write(bool includeSource, string fileName) =>
+        FirmamentUsdParts.Write(_body, _correspondence, _stepText, _calls, Name, _source, _lockText, includeSource, fileName);
 }
 
 /// <summary>Semantic correspondence as columns prefixed "sem". Source spans point into

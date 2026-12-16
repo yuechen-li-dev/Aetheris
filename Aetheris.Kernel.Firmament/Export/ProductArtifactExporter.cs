@@ -45,7 +45,7 @@ public static class ProductArtifactExporter
     [
         new("step", "STEP AP242", "Exact geometry and supported semantic PMI", hasStep, hasStep ? null : "Scenes have no STEP product artifact."),
         new("glb", "glTF / GLB", "Binary glTF 2.0 · static authored pose", true),
-        new("usda", "OpenUSD / USDA", "Scene hierarchy and static authored pose", true),
+        new("usda", "OpenUSD / USDA", isPart ? "Display mesh plus the exact B-rep (Aetheris layer)" : "Scene hierarchy and static authored pose", true),
         new("stl", "STL", "Validated closed triangle mesh · millimetres", isPart, isPart ? null : "STL export currently requires a single part."),
         new("obj", "OBJ", "SurfaceMeshIR polygons · millimetres", isPart, isPart ? null : "OBJ export currently requires a single part."),
         new("pdf", "PDF drawing", "Dimensioned for supported part families, else reference views", isPart, isPart ? null : "Automatic drawings currently require a single part."),

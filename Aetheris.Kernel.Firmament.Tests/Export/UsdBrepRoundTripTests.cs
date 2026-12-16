@@ -39,4 +39,28 @@ public sealed class UsdBrepRoundTripTests
         Assert.Equal(BrepUsda.ContentSha256(columns), BrepUsda.ContentSha256(BrepColumnCodec.Encode(reloaded)));
         Assert.Equal(Step242Exporter.ExportBody(body).Value, Step242Exporter.ExportBody(reloaded).Value);
     }
+
+    /// <summary>The in-memory path the web runtime uses for USDA export: a source compiled
+    /// under capture saves a file whose stored body and inputs write the build's STEP again.</summary>
+    [Fact]
+    public void InMemoryBuildSavesUsdaThatWritesTheBuildsStep()
+    {
+        var path = Path.Combine(FirmamentCorpusHarness.RepoRoot(), "fixtures", "Canonical", "Integration/inspection-block.firmament");
+        var source = File.ReadAllText(path);
+        var (build, state) = Aetheris.Kernel.Firmament.Export.FirmamentUsdParts.Capture(
+            () => FirmamentBuildAndExport.CompileSource(source, Path.GetDirectoryName(path)), "inspection-block", source, null);
+        Assert.True(build.IsSuccess, string.Join("\n", build.Diagnostics.Select(d => d.Message)));
+        Assert.NotNull(state);
+
+        var (text, report) = state.Write(includeSource: false, "inspection-block.usda");
+        Assert.True(report.StepReproducible, report.StepNotReproducibleReason);
+        Assert.Contains("def Mesh \"Display\"", text);
+        Assert.DoesNotContain("aetheris:source:root", text);
+
+        var part = Aetheris.Kernel.Firmament.Export.FirmamentUsdParts.Read(text);
+        Assert.True(part.IsSuccess, string.Join("\n", part.Diagnostics.Select(d => d.Message)));
+        var step = part.Value.ExportStep();
+        Assert.True(step.IsSuccess, string.Join("\n", step.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(build.Value.StepText, step.Value);
+    }
 }

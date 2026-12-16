@@ -477,7 +477,7 @@ public sealed class PmiShowcaseTests
 
     [Theory]
     [InlineData("11", "6.5")]
-    [InlineData("11", "7")]
+    [InlineData("11", "6.75")] // Keep at least 7 mm of floor after both ±0.1 mm deviations.
     [InlineData("12", "6.5")]
     public void SharedCounterboreRow_PreservesIndependentMeasurements(string diameter, string depth)
     {
@@ -493,8 +493,8 @@ public sealed class PmiShowcaseTests
             var display = PmiDisplayProjection.FromStep(step, bundles: bundleMap);
             var seat = Assert.Single(display, a => a.Name == "MountSize.CounterboreDiameter");
             var floor = Assert.Single(display, a => a.Name == "MountSize.CounterboreDepth");
-            Assert.Equal($"4X Ø{diameter}", seat.Text);
-            Assert.Equal($"4X ↧{depth}", floor.Text);
+            Assert.Equal($"4X Ø{diameter} ±0.1", seat.Text);
+            Assert.Equal($"4X ↧{depth} ±0.1", floor.Text);
             Assert.Equal(Assert.Single(items, i => i.Name == floor.Name).Value, floor.Value);
             Assert.Equal(seat.Placement!.Key, floor.Placement!.Key);
             Assert.Equal(bundleMap is null ? null : "Mounting", floor.Bundle);

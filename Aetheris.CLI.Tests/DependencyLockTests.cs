@@ -20,8 +20,13 @@ public sealed class DependencyLockTests
         var stdout = new StringWriter(); var stderr = new StringWriter();
         int Run(params string[] args) { stdout.GetStringBuilder().Clear(); stderr.GetStringBuilder().Clear(); return CliRunner.Run(args,stdout,stderr); }
         Assert.Equal(1,Run("validate",source,"--locked","--json"));
-        Assert.Contains("firmament-lock-required",stdout.ToString());
-        Assert.Contains("Create it with aetheris lock " + source + ".",stdout.ToString());
+        using (var missing = JsonDocument.Parse(stdout.ToString()))
+        {
+            var diagnostic = Assert.Single(missing.RootElement.GetProperty("diagnostics").EnumerateArray(),
+                d => d.GetProperty("code").GetString() == "firmament-lock-required");
+            var pathArgument = source.Contains(' ') ? $"\"{source}\"" : source;
+            Assert.Contains($"Create it with aetheris lock {pathArgument}.", diagnostic.GetProperty("message").GetString());
+        }
         // A folder is not a root: name the candidates instead of a raw IO error.
         Assert.Equal(1,Run("lock",directory));
         Assert.Contains("not a folder",stderr.ToString());

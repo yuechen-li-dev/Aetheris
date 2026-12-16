@@ -224,7 +224,7 @@ internal static class CanonicalStaticAuthoring
         var booleanRequires = FirmamentConcepts.Requirements(FirmamentSyntaxParser.Parse(source).Document).ToArray();
         var staticDeclaration = Regex.IsMatch(source, @"\b(?:Record|Static|Template\s*(?:<|[A-Za-z_]\w*\s*\()|Pattern\s+\w+\s+Over)\b", RegexOptions.CultureInvariant)
             || symmetry.Mirrors.Count > 0 || symmetry.RadialPatterns.Count > 0 || linear.Patterns.Count > 0 || linear.Axes.Count > 0;
-        if (!staticDeclaration && booleanRequires.Length == 0 && !(canonicalRoot && Regex.IsMatch(source, @"\b(?:Require\s+[A-Za-z_]\w*\s*(?:=>|\{)|Pmi\s*\{[\s\S]*?\bFrom\s*:)", RegexOptions.CultureInvariant))) {
+        if (!staticDeclaration && !source.Contains("GeneralTolerance", StringComparison.Ordinal) && booleanRequires.Length == 0 && !(canonicalRoot && Regex.IsMatch(source, @"\b(?:Require\s+[A-Za-z_]\w*\s*(?:=>|\{)|Pmi\s*\{[\s\S]*?\bFrom\s*:)", RegexOptions.CultureInvariant))) {
             source = points.Math.Normalize(source);
             return diagnostics.Any(d => d.StartsWith(ConceptPointAuthoring.Prefix, StringComparison.Ordinal)) ? null : new(source, points.Curves.Count == 0 ? null : new([],[],[],[],[], EquationCurves: points.Curves));
         }
@@ -255,6 +255,10 @@ internal static class CanonicalStaticAuthoring
             changes.Add((record.SourceSpan.Start, record.SourceSpan.Length, string.Empty));
             names.Add(record.Name);
         }
+        var beforeTableStructs = diagnostics.Count;
+        foreach (var span in scalars.BindTableStructs(source, catalog, diagnostics))
+            changes.Add((span.Start, span.Length, string.Empty));
+        if (diagnostics.Count > beforeTableStructs) return null;
         var recordByName = recordTypes.ToDictionary(x => x.Name, StringComparer.Ordinal);
 
         foreach (Match nested in Regex.Matches(source, @"\bStatic\s+(?<name>[A-Za-z_]\w*)\s*:\s*Set\s*<\s*Set\s*<", RegexOptions.CultureInvariant))

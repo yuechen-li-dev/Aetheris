@@ -35,6 +35,85 @@ public sealed class FirmamentV2ConceptExpansionTests
         Assert.Single(parse.Document.Solids);
     }
 
+    [Fact]
+    public void SpatialExpressions_UseTypedInputsAndNestedCallsThroughoutTheConstruction()
+    {
+        var source = "Static Extra: Length = 10mm\nStatic Count: Int = 1\n" + Source("Struct")
+            .Replace("[80mm, 50mm, 25mm]", "[70mm + Extra, (30mm - 5mm) * 2, 50mm / 2]")
+            .Replace("TopPlane: Bounds.Face(+Z)", """
+                TopPlane: Plane {
+                    Origin: [Extra - 10mm, 0, 2 * Extra + 5mm]
+                    Normal: [0, 0, 2 - 1]
+                    Up: [0, Cos(0deg), 0]
+                }
+                """)
+            .Replace("Inset(10mm)", "Inset(Pow(2, 2) * 2.5mm)")
+            .Replace("Columns: 2", "Columns: Count + 1")
+            .Replace("Rows: 1", "Rows: 3 - Count");
+
+        var parse = FirmamentV2Parser.Parse(source);
+        Assert.True(parse.IsSuccess, string.Join(Environment.NewLine, parse.Diagnostics));
+        var members = Assert.Single(parse.Document!.ConceptIr!.Structs).Members;
+        Assert.Equal([80d, 50d, 25d], Assert.IsType<ConceptIrBox3Value>(members["Bounds"]).Size);
+        var plane = Assert.IsType<ConceptIrPlaneValue>(members["TopPlane"]);
+        Assert.Equal(new ConceptIrPoint3(0, 0, 25), plane.Origin);
+        Assert.Equal(new ConceptIrVector3(0, 0, 1), plane.Normal);
+        Assert.Equal(new ConceptIrVector3(0, 1, 0), plane.OrientationHint);
+        var grid = Assert.IsType<ConceptIrPointSetValue>(members["MountPoints"]);
+        Assert.Equal(4, grid.Points.Count);
+        Assert.Equal(new ConceptIrPoint3(-30, -15, 25), grid.Points[0].Point);
+        Assert.Equal(new ConceptIrPoint3(30, 15, 25), grid.Points[3].Point);
+        var build = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(build.IsSuccess, string.Join("\n", build.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(FirmamentBuildAndExport.CompileSource(Source("Struct")).Value.StepText, build.Value.StepText);
+    }
+
+    [Fact]
+    public void SpatialExpressions_ResolveForwardMembersAndRejectCycles()
+    {
+        var source = "Static Extra: Length = 5mm\n" + Source("Struct")
+            .Replace("Concept MountingFrame {", "Concept MountingFrame {\n    Extra: Length", StringComparison.Ordinal)
+            .Replace("80mm,", "70mm + Extra,")
+            .Replace("TopPlane: Bounds.Face", "Extra: 2 * 5mm\n    TopPlane: Bounds.Face")
+            .Replace("Expose {", "Expose {\n        Extra: BracketConcept.Extra");
+        var parse = FirmamentV2Parser.Parse(source);
+        Assert.True(parse.IsSuccess, string.Join(Environment.NewLine, parse.Diagnostics));
+        var members = Assert.Single(parse.Document!.ConceptIr!.Structs).Members;
+        Assert.Equal(80, Assert.IsType<ConceptIrBox3Value>(members["Bounds"]).Size[0]);
+        var cycle = FirmamentV2Parser.Parse(source.Replace("2 * 5mm", "Extra + 5mm"));
+        Assert.False(cycle.IsSuccess);
+        Assert.Contains(cycle.Diagnostics, d => d.Contains("firmament-concept-circular-dependency"));
+    }
+
+    [Fact]
+    public void SpatialExpressions_CannotSilentlyDropStaticTolerances()
+    {
+        var source = "Static Extra: Length = 10mm tol 0.1mm\n" + Source("Struct").Replace("80mm,", "70mm + Extra,");
+        var result = FirmamentV2Parser.Parse(source);
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Contains("static-scalar-consumer-unsupported"));
+    }
+
+    [Theory]
+    [InlineData("Columns: 2", "Columns: 4 / 2", "MountPoints.Columns")]
+    [InlineData("80mm", "80mm + 1deg", "Bounds.Size")]
+    [InlineData("80mm", "80mm / 0", "Bounds.Size")]
+    [InlineData("80mm", "80mm - 80mm", "Bounds.Size")]
+    [InlineData("80mm", "Missing + 2mm", "Bounds.Size")]
+    [InlineData("Inset(10mm)", "Inset(20mm + 10mm)", "MountPoints.Within.Inset")]
+    [InlineData("Columns: 2", "Columns: 1.5", "MountPoints.Columns")]
+    [InlineData("Rows: 1", "Rows: 1 - 1", "MountPoints.Rows")]
+    [InlineData("Rows: 1", "Rows: 512 + 1", "firmament-pattern-expansion-limit-exceeded")]
+    [InlineData("TopPlane: Bounds.Face(+Z)", "TopPlane: Plane { Origin: [0,0,0] Normal: [0,0,1] Up: [0,1mm,0] }", "TopPlane.Up")]
+    public void SpatialExpressions_RejectBadInputsBeforeMaterialization(string before, string after, string expected)
+    {
+        var source = Source("Struct").Replace(before, after);
+        var parse = FirmamentV2Parser.Parse(source);
+        Assert.False(parse.IsSuccess);
+        Assert.Contains(parse.Diagnostics, d => d.Contains(expected));
+        Assert.False(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
+    }
+
     [Theory]
     [InlineData("Struct")]
     [InlineData("Model")]

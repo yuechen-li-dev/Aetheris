@@ -438,7 +438,7 @@ public static partial class FirmamentV2Parser
     private static FirmamentV2ParseResult CompleteAdmission(FirmamentV2ParseResult result, string originalSource)
     {
         if (result.IsSuccess && result.Document is { } document
-            && (document.VolumeAssertions?.Count ?? 0) + document.GeometryAssertions.Count == 0)
+            && (document.VolumeAssertions?.Count ?? 0) + document.GeometryAssertions.Count + document.Stackups.Count == 0)
         {
             var unbound = FirmamentAssertionSyntax.Declarations(originalSource)
                 .Concat(FirmamentAssertionSyntax.Declarations(result.DiagnosticSource ?? result.BoundSource ?? originalSource));
@@ -1856,8 +1856,11 @@ public static partial class FirmamentV2Parser
         if (threads is null)
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
         var assertions = FirmamentAssertionSyntax.Parse(source, diagnostics, compileTime);
-        var normalized = parsed.Document with { StaticAuthoring = staticAuthoring, VolumeAssertions = assertions.Volume, GeometryAssertions = assertions.Geometry, Threads = threads };
+        var normalized = parsed.Document with { StaticAuthoring = staticAuthoring, VolumeAssertions = assertions.Volume, GeometryAssertions = assertions.Geometry, Stackups = assertions.Stacks, Threads = threads };
         normalized = BindSemanticConstraintProjections(normalized, source, diagnostics);
+        var policy = DimensionalTolerancePolicy.Bind(source, compileTime, diagnostics, out var geometry);
+        if (policy != null || geometry != null || normalized.BoundPmi?.Controls.Any(c => c.UsesGeneralTolerance) == true)
+            normalized = GeometricTolerancePolicy.Resolve(normalized, policy, geometry, diagnostics);
         if (diagnostics.Any(IsFatalDiagnosticCode))
             return FirmamentV2ParseResult.Failure(parsed.Diagnostics.Concat(diagnostics).Distinct(StringComparer.Ordinal).Order().ToArray(), FirmamentV2ParseDisposition.RecognizedInvalid);
         var symbolBinding = FirmamentV2CanonicalSymbolBinder.Bind(normalized, source);
@@ -2761,10 +2764,17 @@ public static partial class FirmamentV2Parser
         if (matches.Count > 1) diagnostics.Add(PmiDuplicateBlock);
         // The entry reader below matches record headers, so anything else in the block
         // (a field, an expression) would otherwise be dropped without a diagnostic.
-        foreach (var pmiBlock in FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Where(d => d.Type.Name.Text == "Pmi" && d.Name is null))
+        var pmiBlocks = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
+            .Where(d => d.Type.Name.Text == "Pmi" && d.Name is null).ToArray();
+        var defaults = pmiBlocks.SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .Where(d => d.Type.Name.Text == "GeneralTolerance")
+            .SelectMany(d => d.Body?.Statements.OfType<FieldSyntax>() ?? []).ToArray();
+        var generalGeometry = defaults.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "geometry"));
+        var generalSizes = defaults.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "policy"));
+        foreach (var pmiBlock in pmiBlocks)
             foreach (var statement in pmiBlock.Body?.Statements ?? [])
                 if (statement is FieldSyntax field) diagnostics.Add($"{PmiUnknownField}:{field.Name.Text}");
-                else if (statement is not DeclarationSyntax { Name: not null }) diagnostics.Add($"{PmiUnknownField}:statement");
+                else if (statement is not DeclarationSyntax { Name: not null } and not DeclarationSyntax { Type.Name.Text: "GeneralTolerance" }) diagnostics.Add($"{PmiUnknownField}:statement");
         var match = matches[0];
         var open = source.IndexOf('{', match.Index);
         var close = FindMatchingBrace(source, open);
@@ -2801,11 +2811,14 @@ public static partial class FirmamentV2Parser
             if (entryClose < 0) { diagnostics.Add(UnsupportedConstruct); continue; }
             var eb = body[(entryOpen + 1)..entryClose];
             var fields = ParsePmiFields(eb, open + 2 + entryOpen, diagnostics);
+            if (generalGeometry && !fields.ContainsKey("tolerance") &&
+                Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(kind.ToString()) != null)
+                fields.Add("tolerance", new("tolerance", "General", new(open + 1 + em.Index, em.Length)));
             ValidatePmiFieldSet(kindRaw, name, fields, diagnostics);
             var record = new FirmamentV2PmiRecord(kind, name, fields, new FirmamentV2SourceSpan(open + 1 + em.Index, entryClose - em.Index + 1));
             records.Add(record);
             var before = diagnostics.Count;
-            var admitted = TryBindPmiRecord(record, solids, modifyBlocks, regionByTarget, aliases, holeNames, letMap, recordMap, knownDatums, diagnostics, out var b);
+            var admitted = TryBindPmiRecord(record, solids, modifyBlocks, regionByTarget, aliases, holeNames, letMap, recordMap, knownDatums, diagnostics, generalSizes, out var b);
             // Bare record codes become located, readable diagnostics at this record; the bare code stays for callers that test it.
             foreach (var code in diagnostics.Skip(before).Where(c => !c.Contains(": ", StringComparison.Ordinal)).Distinct().ToArray())
                 if (PmiRecordMessage(code, kindRaw) is { } message) diagnostics.Add($"{code.Split(':')[0]}:{name}: {message}");
@@ -2949,16 +2962,21 @@ public static partial class FirmamentV2Parser
         foreach (var f in fields.Keys) if (!allowed.Contains(f)) diagnostics.Add(PmiUnknownField);
     }
 
-    private static bool TryBindPmiRecord(FirmamentV2PmiRecord r, Dictionary<string,FirmamentV2SolidBinding> solids, IReadOnlyList<FirmamentV2ModifyBlock> modifyBlocks, IReadOnlyDictionary<string,FirmamentV2RecognizedRegion> regions, HashSet<string> aliases, HashSet<string> holeNames, IReadOnlyDictionary<string,FirmamentV2BoundLet> lets, IReadOnlyDictionary<string,FirmamentV2BoundLetRecord> records, HashSet<string> datums, List<string> diagnostics, out FirmamentV2BoundPmiRecord bound)
+    private static bool TryBindPmiRecord(FirmamentV2PmiRecord r, Dictionary<string,FirmamentV2SolidBinding> solids, IReadOnlyList<FirmamentV2ModifyBlock> modifyBlocks, IReadOnlyDictionary<string,FirmamentV2RecognizedRegion> regions, HashSet<string> aliases, HashSet<string> holeNames, IReadOnlyDictionary<string,FirmamentV2BoundLet> lets, IReadOnlyDictionary<string,FirmamentV2BoundLetRecord> records, HashSet<string> datums, List<string> diagnostics, bool generalSizes, out FirmamentV2BoundPmiRecord bound)
     {
         bound=null!;
+        if (Field(r, "dimension") != null && Field(r, "tolerance") != null)
+        {
+            diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: Select one tolerance source, dimension or tolerance.");
+            return false;
+        }
         FirmamentV2Tolerance? ProjectedTolerance()
         {
             if (Field(r, "dimension") is string d)
             {
                 var b = ResolveBoundLet(d, lets, records);
-                if (b is null || b.Type != FirmamentV2PrimitiveType.Length || b.Tolerance is null)
-                { diagnostics.Add($"{PmiDimensionTypeMismatch}:{r.Name}: dimension must name a toleranced Length Static"); return null; }
+                if (b is null || b.Type != FirmamentV2PrimitiveType.Length || b.Tolerance is null && !generalSizes)
+                { diagnostics.Add($"{PmiDimensionTypeMismatch}:{r.Name}: dimension must name a toleranced Length Static or select a general size policy"); return null; }
                 return b.Tolerance;
             }
             return Field(r, "tolerance") is string t && TryParseToleranceLiteral(NormalizePmiLengthLiteral(t), diagnostics, out var tol) ? tol : null;
@@ -3054,10 +3072,11 @@ public static partial class FirmamentV2Parser
             if (Field(r,"tolerance") is string t && TryParseToleranceLiteral(NormalizePmiLengthLiteral(t), diagnostics, out var tol)) dimTol=tol;
             if (dim is null) { diagnostics.Add(PmiDiameterInvalid); return false; }
             if (r.Kind == FirmamentV2PmiKind.HoleDiameter && dim.NumericValue is <= 0) { diagnostics.Add(PmiDiameterInvalid); return false; }
-            if (dimTol is null && Field(r,"diameter") is null && Field(r,"value") is null) { diagnostics.Add(PmiDimensionMissingTolerance); return false; }
+            if (dimTol is null && !generalSizes && Field(r,"diameter") is null && Field(r,"value") is null) { diagnostics.Add(PmiDimensionMissingTolerance); return false; }
         }
         var geometricControl = Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(r.Kind.ToString());
-        if (geometricControl is not null || r.Kind == FirmamentV2PmiKind.Coplanar)
+        var general = geometricControl != null && Field(r, "tolerance") == "General";
+        if (!general && (geometricControl is not null || r.Kind == FirmamentV2PmiKind.Coplanar))
         { if (Field(r,"tolerance") is string t && TryParsePmiLength(NormalizePmiLengthLiteral(t), diagnostics, out var lit)) ctlTol=lit; else diagnostics.Add(PmiToleranceTypeMismatch); }
         if (geometricControl is not null || r.Kind == FirmamentV2PmiKind.Coplanar)
         {
@@ -3073,7 +3092,7 @@ public static partial class FirmamentV2Parser
         bound=new(r.Kind,r.Name,targets,dim,dimTol,ctlTol,datumRefs,r.SourceSpan,
             ProjectionSource: dimensionBinding?.Origins.Any(o => o.Binding == dimensionSource) == true ? dimensionSource
                 : dimensionBinding?.Origins.FirstOrDefault()?.Binding ?? dimensionSource, HoleWallTarget: wallTarget)
-            { DimensionOrigins = dimensionBinding?.Origins ?? [], Modifiers = PmiNames(Field(r, "modifiers"), diagnostics), ZoneForm = Field(r, "zone") };
+            { UsesGeneralTolerance = general, DimensionOrigins = dimensionBinding?.Origins ?? [], Modifiers = PmiNames(Field(r, "modifiers"), diagnostics), ZoneForm = Field(r, "zone") };
         if (bound.ZoneForm is { } zone && !Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.ZoneForms.ContainsKey(zone)) diagnostics.Add("firmament-v2-pmi-zone-form-invalid");
         if (bound.Modifiers.Any(m => !Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Modifiers.ContainsKey(m))
             || bound.Modifiers.Distinct().Count() != bound.Modifiers.Count

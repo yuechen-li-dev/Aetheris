@@ -15,6 +15,16 @@ internal static class DependencyLockCommand
         { CommandHelp.Write(args.Length == 0 ? stderr : stdout, usage, "Inspect local module dependencies; --update writes the optional lockfile with current content hashes.", "aetheris lock assembly.firmasm --update --json"); return args.Length == 0 ? 1 : 0; }
         var json = args.Contains("--json");
         if (args.Skip(1).Any(a => a is not ("--update" or "--json"))) { stderr.WriteLine(usage); return 1; }
+        if (Directory.Exists(args[0]))
+        {
+            // A lock belongs to one root document, so a folder is ambiguous.
+            var roots = Directory.EnumerateFiles(args[0]).Where(f => f.EndsWith(".firmament", StringComparison.Ordinal) || f.EndsWith(".firmasm", StringComparison.Ordinal))
+                .Select(Path.GetFileName).Order(StringComparer.Ordinal).ToArray();
+            stderr.WriteLine($"aetheris lock takes the root document, not a folder: '{args[0]}'.");
+            stderr.WriteLine(roots.Length == 0 ? "No .firmament or .firmasm files are in that folder."
+                : "Lock the document you build, for example: aetheris lock " + Quote(Path.Combine(args[0], roots[0]!)) + " --update. Candidates: " + string.Join(", ", roots) + ".");
+            return 1;
+        }
         var inspected = FirmamentDependencies.InspectFile(args[0], args.Contains("--update"));
         if (!inspected.IsSuccess)
         {
@@ -57,13 +67,16 @@ internal static class DependencyLockCommand
         }
         var message = d.Message;
         if (d.Code is "firmament-lock-update-required" or "firmament-lock-dependency-mismatch")
-        {
-            var argument = source.Any(char.IsWhiteSpace) ? $"\"{source}\"" : source;
-            message += $" After review, run aetheris lock {argument} --update.";
-        }
+            message += $" After review, run aetheris lock {Quote(source)} --update.";
+        else if (d.Code == "firmament-lock-required")
+            message += $". Create it with aetheris lock {Quote(source)}.";
+        else if (d.Code == "firmament-lock-root-mismatch")
+            message += " Build that root, or give this root a folder of its own.";
         return new FirmamentV2ValidationDiagnostic(d.Code,d.Severity.ToString().ToLowerInvariant(),message)
         { SourceFile = file, SourceSpan = span, Line = line, Column = column, Stage = "Dependency binding", IsOriginalSource = true, LocationNote = d.LocationNote };
     }).ToArray();
+
+    static string Quote(string path) => path.Any(char.IsWhiteSpace) ? $"\"{path}\"" : path;
 
     static void Write(IEnumerable<FirmamentV2ValidationDiagnostic> diagnostics, TextWriter writer)
     {

@@ -5,7 +5,7 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 
 /// <summary>Lexical identities for compile-time data. Identifier spans are lowered
 /// only after AST lookup, at the existing source boundary to domain adapters.</summary>
-internal sealed class FirmamentDataBinding
+internal sealed partial class FirmamentDataBinding
 {
     internal static string? NamespaceFor(DeclarationSyntax declaration) => declaration.Type.Name.Text is "Record" or "Enum" ? "type"
         : declaration.Type.Name.Text=="Static" || declaration.Type.Name.Text=="Table" && declaration.Modifiers.Any(m=>m.Name.Text=="Static") ? "value" : null;
@@ -67,6 +67,8 @@ internal sealed class FirmamentDataBinding
             }
         }
         Rewrite(syntax.Document.Statements);
+        if (!moduleContext && (source.Contains("Instance", StringComparison.Ordinal) || source.Contains("with", StringComparison.Ordinal)))
+            BindInstances(scopes, errors);
         Symbols = definitions.Values.OrderBy(s => s.Declaration.Span.Start).ToArray();
         Diagnostics = errors;
         edits.Sort((a, b) => a.Span.Start.CompareTo(b.Span.Start));

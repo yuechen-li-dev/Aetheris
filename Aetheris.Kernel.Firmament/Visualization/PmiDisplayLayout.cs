@@ -122,13 +122,16 @@ internal static class PmiDrafting
 
     public static string Number(double value) => Math.Round(value, 4).ToString("0.####", CultureInfo.InvariantCulture);
 
-    public static string Size(Aetheris.Kernel.Core.Step242.Step242SemanticPmiInspectionItem item)
+    public static string Size(Aetheris.Kernel.Core.Step242.Step242SemanticPmiInspectionItem item) =>
+        Size(item, true);
+
+    public static string Size(Aetheris.Kernel.Core.Step242.Step242SemanticPmiInspectionItem item, bool includePrefix)
     {
-        var quantity = item.Quantity is > 1 ? $"{item.Quantity}X " : "";
+        var quantity = includePrefix && item.Quantity is > 1 ? $"{item.Quantity}X " : "";
         // Angles read back in radians and are drawn in degrees.
         var angle = item.ValueUnit == "rad";
         string Value(double v) => angle ? Number(v * 180 / Math.PI) + "°" : Number(v);
-        var nominal = SizePrefix(item) + Value(item.Value!.Value);
+        var nominal = (includePrefix ? SizePrefix(item) : "") + Value(item.Value!.Value);
         var qualified = string.Concat(item.ValueQualifiers.Select(q => " " + q));
         var plus = item.TolerancePlus; var minus = item.ToleranceMinus;
         if (plus is null || minus is null) return quantity + nominal + qualified;

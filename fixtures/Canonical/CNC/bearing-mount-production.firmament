@@ -120,7 +120,37 @@ Concept Struct Op10: MillingSetup {
     plateCycle: Cycle
 }
 
+// Illustrative inspection assignments. Confirm limits, sampling and gauge capability with the shop.
+Concept Struct SurveyGeometry: InspectionStep {
+    method: "CMM"
+    frequency: "FirstArticle"
+    records: [A, B, C, MountingFace, BoreSquare, BoreLocation, MountSize, MountLocation, HubFace,
+        BlockLength, BlockWidth, BlockThickness, HubDiameter, HubHeight, PocketLength, PocketWidth,
+        LeftPocketFromB, RightPocketFromB, LeftPocketFromC, RightPocketFromC, HubFromB, HubFromC]
+}
+Concept Struct CheckBore: InspectionStep {
+    method: "BoreGauge"
+    frequency: "EveryPart"
+    records: [BoreSize]
+}
+Concept Struct CheckDepth: InspectionStep {
+    method: "DepthGauge"
+    frequency: "FirstArticle"
+    records: [PocketDepth]
+}
+Concept Struct CheckProfile: InspectionStep {
+    method: "Optical"
+    frequency: "FirstArticle"
+    records: [PocketCorner, EdgeBreak]
+}
+Concept Struct ReviewNotes: InspectionStep {
+    method: "ManualReview"
+    frequency: "FirstArticle"
+    records: [Material, StockForm, HubForm, MountForm, RecessForm, Centers, EdgeForm, GeneralTolerance, Finish]
+}
+
 Job BearingMountProduction {
+    inspection: [SurveyGeometry, CheckBore, CheckDepth, CheckProfile, ReviewNotes]
     target: Mount
     stock: Billet
     setups: [Op10]

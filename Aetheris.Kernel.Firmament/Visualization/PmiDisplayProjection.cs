@@ -267,7 +267,7 @@ public static class PmiDisplayProjection
             {
                 var cbDiameter = extras.FirstOrDefault(e => e.Name.EndsWith(".CounterboreDiameter", StringComparison.Ordinal));
                 var cbDepth = extras.FirstOrDefault(e => e.Name.EndsWith(".CounterboreDepth", StringComparison.Ordinal));
-                var text = (cbDiameter is null ? "" : "{CB}Ø" + PmiDrafting.Number(cbDiameter.Value!.Value)) + (cbDepth is null ? "" : " {DEPTH}" + PmiDrafting.Number(cbDepth.Value!.Value));
+                var text = (cbDiameter is null ? "" : "{CB}Ø" + PmiDrafting.Size(cbDiameter, false)) + (cbDepth is null ? "" : " {DEPTH}" + PmiDrafting.Size(cbDepth, false));
                 var owner = cbDiameter ?? cbDepth!;
                 blockList.Insert(1, (new Spec(owner, ordered[0].Targets, ordered[0].Feature), PmiDrafting.CalloutLine(text.Trim(), height)));
                 foreach (var other in extras.Where(e => e != owner)) attachedTo[other.EntityId] = owner.EntityId;
@@ -324,12 +324,12 @@ public static class PmiDisplayProjection
             var length = items.FirstOrDefault(i => i.DimensionKind == "length"); var width = items.FirstOrDefault(i => i.DimensionKind == "width");
             var lines = new List<(Step242SemanticPmiInspectionItem Item, string Text)>();
             if (length is not null && width is not null)
-            { lines.Add((length, $"{Prefix(length)}{PmiDrafting.Number(length.Value!.Value)} × {PmiDrafting.Number(width.Value!.Value)}")); attachedTo[width.EntityId] = length.EntityId; }
+            { lines.Add((length, $"{Prefix(length)}{PmiDrafting.Size(length, false)} × {PmiDrafting.Size(width, false)}")); attachedTo[width.EntityId] = length.EntityId; }
             foreach (var item in items.Where(i => i != length && i != width || length is null || width is null).OrderBy(i => i.DimensionKind switch
                 { "diameter" => 0, "length" or "width" => 1, "depth" => 2, "height" => 3, "radius" => 4, _ => 5 }))
             {
                 if (attachedTo.ContainsKey(item.EntityId) || lines.Any(l => l.Item == item)) continue;
-                var value = PmiDrafting.Number(item.Value!.Value);
+                var value = PmiDrafting.Size(item, false);
                 lines.Add((item, item.DimensionKind switch
                 {
                     "diameter" => $"{Prefix(item)}Ø{value}",

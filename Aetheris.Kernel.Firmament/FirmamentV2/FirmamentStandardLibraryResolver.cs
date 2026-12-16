@@ -42,7 +42,7 @@ public static class FirmamentStandardLibraryResolver
         new("Standard.Piping", "PumpSkid", "PumpSkidTemplate", "PumpSkidPolicy", "StandardPumpSkid"),
     ];
 
-    internal static bool IsModule(string module) => Exports.Any(e => e.Module == module);
+    internal static bool IsModule(string module) => module == DimensionalTolerancePolicy.Module || Exports.Any(e => e.Module == module);
     private static Export? FindExport(string module, string symbol) => Exports.FirstOrDefault(e => e.Module == module
         && (e.PublicName == symbol || e.RecordName == symbol || e.StaticName == symbol));
     internal static bool IsExport(string module, string symbol) => FindExport(module, symbol) is not null;
@@ -60,6 +60,7 @@ public static class FirmamentStandardLibraryResolver
         }
 
         var knownModules = Exports.Select(item => item.Module).ToHashSet(StringComparer.Ordinal);
+        knownModules.Add(DimensionalTolerancePolicy.Module);
         var imported = uses.Select(match => match.Groups["module"].Value).Distinct(StringComparer.Ordinal).ToArray();
         foreach (var module in imported.Where(module => !knownModules.Contains(module)))
             errors.Add($"{UnknownModule}:{module}: shipped Standard Library module could not be resolved");

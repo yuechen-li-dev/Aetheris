@@ -15,7 +15,19 @@ public sealed record MillingPolicy(string Name, string Tool, double MaxStepDown,
     double WallAllowance, double FloorAllowance);
 public sealed record WorkBand(double From, double To, double RemovalVolume);
 public sealed record WorkHole(string Name, double X, double Y, double EntryZ, double EndZ, double Diameter,
-    double? SeatDiameter, double? SeatDepth, string[] MatchingDrills);
+    double? SeatDiameter, double? SeatDepth, string[] MatchingDrills)
+{
+    // Only a capability-checked alternative can change the effective finish diameter.
+    // Rough drilling, PMI and the CAD definition retain the nominal size.
+    internal double? FinishTarget { get; init; }
+    internal double CutDiameter(string stage, PlateCycle cycle) => stage switch
+    {
+        "Counterbore" => SeatDiameter!.Value,
+        "BoreRough" => Diameter - 2 * cycle.Profile!.BoreAllowance,
+        "BoreFinish" => FinishTarget ?? Diameter,
+        _ => Diameter
+    };
+}
 public sealed record MillingSetup(string Name, string Axis, double[] Origin, double Clearance, double ClearanceZ,
     CncAssembly[] Tools, MillingPolicy Roughing, MillingPolicy Finishing, WorkBand[] Bands, WorkHole[] Holes)
 {
@@ -38,8 +50,9 @@ public sealed record MillingSetup(string Name, string Axis, double[] Origin, dou
 public sealed record CncJob(string Name, string Target, string Stock, string Material, MillingSetup[] Setups,
     RemovalReport Removal, SetupCoverage[] Coverage)
 {
-    public bool Complete => Coverage.Length > 0 && Coverage.All(c => c.Complete) &&
-        Setups.All(s => s.Program is { Ready: true });
+    public bool Complete => Coverage.Length > 0 && Coverage.Length == Setups.Length &&
+        Setups.All(s => s.Program is { Ready: true } program && program.Setup == s.Name &&
+            Coverage.Count(c => c.Setup == s.Name && c.Complete) == 1);
     public StockVerification? Verification { get; init; }
     public ToolComparison? Comparison { get; init; }
     public ScheduleComparison? Schedule { get; init; }
@@ -48,8 +61,11 @@ public sealed record CncJob(string Name, string Target, string Stock, string Mat
     public ControllerReplay? Controller { get; internal init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ReplayFailure { get; internal init; }
+    internal BoreCapability[] BoreCapabilities { get; init; } = [];
+    internal BoreDecision? BoreDecision { get; init; }
     internal ManufacturingRule[] Rules { get; init; } = [];
     internal ManufacturingInput[] Inputs { get; init; } = [];
+    public InspectionPlan InspectionPlan { get; internal init; } = new([]);
     public ManufacturingReport Manufacturing => ManufacturingReport.Evaluate(this);
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasManufacturingAssertions => Rules.Length > 0;
@@ -151,6 +167,9 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
                 if (common.Type.Name.Text == "Concept" && common.Name is { } contract &&
                     (IsBuiltIn(contract.Text) || contract.Text == "Job"))
                     throw new Rejection("cnc-contract", $"'{contract.Text}' is a built-in CNC type. Choose another contract name.", contract.Span);
+                if (common.Type.Name.Text == "Static" && common.Annotation is ReferenceSyntax typeName &&
+                    (concepts.HasContract(typeName.Name.Text) || IsBuiltIn(typeName.Name.Text) && !IsCatalogType(typeName.Name.Text)))
+                    throw new Rejection("cnc-instance-required", $"Use Instance {common.Name?.Text}: {typeName.Name.Text} {{ ... }} for a checked instance. Static binds a data value.", common.Span);
                 if (common.Type.Name.Text == "Static" && common.Name is { } id &&
                     binding.TryRecord(id.Text, out var record) && IsCatalogType(record.TypeName))
                 {
@@ -169,7 +188,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             }
             if (statement is not DeclarationSyntax { Name: { } name, Body: not null, HasParameterList: false,
                 Type.Arguments.Count: 0, Initializer: null, ResultType: null, Clauses.Count: 0, Occurrence: false, Target: null } d)
-                throw new Rejection("cnc-declaration", "Use a Job, shared data or a typed Concept Struct.", statement.Span);
+                throw new Rejection("cnc-declaration", "Use a Job, shared data or a typed Instance.", statement.Span);
             if (d.Type.Name.Text == "Manufacturing" && d.Modifiers is [{ Name.Text: "Assert", Arguments.Count: 0 }] && d.Annotation == null)
             {
                 if (assertion != null) throw new Rejection("cnc-assertion", "Combine the checks in one Assert Manufacturing block.", d.Span);
@@ -180,7 +199,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             var kind = job ? "Job" : d.Type.Name.Text == "Struct" && d.Modifiers is [{ Name.Text: "Concept", Arguments.Count: 0 }]
                 && d.Annotation is ReferenceSyntax type ? type.Name.Text : null;
             if (kind == null || !job && kind == "Job")
-                throw new Rejection("cnc-declaration", "Use Job Name or Concept Struct Name: Type.", d.Span);
+                throw new Rejection("cnc-declaration", "Use Job Name or Instance Name: Contract.", d.Span);
             Add(d,name,kind);
         }
         void Add(DeclarationSyntax declaration, IdentifierSyntax id, string kind)
@@ -254,7 +273,19 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         foreach (var item in entries.Values.Where(e => !IsBuiltIn(e.Kind) && e.Kind != "Job" &&
             (passTypes.Contains(e.Kind) || PassMembers.Keys.All(e.Has))))
             policies.Add(item.Name, Policy(item,concepts));
-        bool Ordinary(Entry e) => e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
+        var capabilityTypes = concepts.Contracts.Where(c => BoreMembers.Keys.All(c.Members.ContainsKey))
+            .Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        var capabilities = entries.Values.Where(e => capabilityTypes.Contains(e.Kind))
+            .ToDictionary(e => e.Name, e => BindCapability(e, concepts), StringComparer.Ordinal);
+        var approved = root.Has("boreCapabilities") ? root.Names("boreCapabilities") : [];
+        if (approved.Length > 6 || approved.Any(n => !capabilities.ContainsKey(n)))
+            throw root.Error("boreCapabilities", "Select up to six declared bore capability instances.");
+        if (approved.Length > 0 && !rules.Any(r => r.Field == "requireBoreCapability"))
+            throw root.Error("boreCapabilities", "Name the controlled diameter with requireBoreCapability in Assert Manufacturing.");
+        var selected = approved.Select(n => capabilities[n]).ToArray();
+        if (selected.Select(c => c.Tool).Distinct().Count() != selected.Length)
+            throw root.Error("boreCapabilities", "Choose one evidence revision per assembly.");
+        bool Ordinary(Entry e) => !capabilities.ContainsKey(e.Name) && e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
         concepts.ValidateClaims(d => d.Name != null && entries.TryGetValue(d.Name.Text,out var e) && Ordinary(e));
         CheckBinding();
 
@@ -262,6 +293,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         if (!setupNames.ToHashSet().SetEquals(Of("MillingSetup").Select(s => s.Name)))
             throw root.Error("setups", "List each declared MillingSetup exactly once.");
         var report = InspectTarget(root, target, blank);
+        var inspection = BindInspection(root, report.Inspection?.Characteristics ?? []);
         var inventory = MachiningInventory.Derive(report);
         var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
         if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Profile != null))
@@ -275,7 +307,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         }
         return new(root.Name, target, stock.Name, material, setups, report, coverage)
         {
-            Rules = rules
+            Rules = rules, InspectionPlan = inspection, BoreCapabilities = selected
         };
     }
 
@@ -293,7 +325,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
 
     private static bool IsInventory(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "Counterbore" or "BoringTool" or "ChamferMill";
     private static bool IsCatalogType(string kind) => IsInventory(kind) || kind is "MachineLimits" or "CuttingData";
-    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad";
+    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad" or "InspectionStep";
 
     private RemovalReport InspectTarget(Entry job, string target, Blank blank)
     {

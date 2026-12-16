@@ -162,13 +162,15 @@ public static partial class FirmamentBuildAndExport
             return CombinedFailure("BoxSingleEdgePreflightFailed: The finished Box failed analytic validation.", proof.Diagnostics.Select(d => d.Message), finish.SourceSpan);
         var support = ValidateV2PmiExportSupport(document);
         if (!support.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(support.Diagnostics);
-        var step = Step242Exporter.ExportBody(body, BuildV2SemanticPmi(document, [], solid.Name, body: body));
+        var pmi = BuildV2SemanticPmi(document, [], solid.Name, body: body);
+        var step = Step242Exporter.ExportBody(body, pmi);
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var imported = Step242Importer.ImportBody(step.Value);
         if (!imported.IsSuccess || !FirmamentManifoldChecker.IsManifold(imported.Value))
             return CombinedFailure("BoxSingleEdgeRoundtripFailed: STEP did not retain one closed solid.", imported.Diagnostics.Select(d => d.Message), finish.SourceSpan);
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, document.ModelName, 0, "box-single-edge-finish", BoxSingleEdgeRoute)
         {
+            RuntimeStepPmi = pmi,
             RuntimeBody = body,
             RuntimeCorrespondence = SingleCornerCorrespondence(body, solid, box, finish),
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name),

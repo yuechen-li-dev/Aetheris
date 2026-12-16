@@ -21,7 +21,11 @@ public sealed partial class CncControllerTests
         string file = mount ? "bearing-mount-production.firmament" : "plate-cycle.firmament";
         Copy("CNC",file);
         Copy("CNC","shop.firmament");
-        if (mount) Copy("PMI","showcase-bearing-mount.firmament");
+        if (mount)
+        {
+            Copy("PMI","showcase-bearing-mount.firmament");
+            Copy("CNC","bore-capabilities.firmament");
+        }
         else Copy("CNC","counterbored-plate.firmament");
         return Path.Combine(cnc,file);
     }
@@ -36,6 +40,54 @@ public sealed partial class CncControllerTests
         return doc.RootElement.Clone();
     }
 
+    [Fact]
+    public void StaticAssemblyExplainsTheContractSpelling()
+    {
+        var file = Job();
+        File.WriteAllText(file,File.ReadAllText(file).Replace("Concept Struct SeatTool: ToolAssembly {",
+            "Static SeatTool: ToolAssembly = ToolAssembly {"));
+        var issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
+        Assert.Equal("cnc-instance-required",issue.Code);
+        Assert.Contains("Instance SeatTool: ToolAssembly",issue.Message);
+    }
+
+    [Fact, Trait("Category","Slow")]
+    public void ToolVariantsKeepReferencesAndRecomputePassExpressions()
+    {
+        var file = Job();
+        var source = File.ReadAllText(file).Replace("Concept Struct Cycle: PlateCycle", """
+            Instance LongSeat = SeatTool with { stickout: 26mm }
+            Instance FinalSeat: ToolAssembly = LongSeat with { slot: 5 }
+            Instance Pass: MillPass {
+                tool: Rougher
+                maxStepDown: tool.cutter.diameter * 0.25
+                maxStepOver: tool.cutter.diameter * 0.3
+                wallAllowance: 0.1mm
+                floorAllowance: 0.1mm
+            }
+            Instance Custom = Pass with { tool: Finisher }
+            Instance Cycle: PlateCycle
+            """).Replace("counterbore: SeatTool","counterbore: FinalSeat")
+            .Replace("MountDrill, SeatTool]","MountDrill, FinalSeat]").Replace("roughing: Bulk","roughing: Custom");
+        File.WriteAllText(file,source);
+        Run(0,"lock",file);
+        var result = FirmamentCncCompiler.Compile(file);
+        Assert.True(result.IsSuccess,string.Join("\n",result.Diagnostics.Select(d => d.Message)));
+        var setup = Assert.Single(result.Job!.Setups);
+        var seat = Assert.Single(setup.Tools,t => t.Name == "FinalSeat");
+        Assert.Equal(26,seat.Stickout);
+        Assert.Equal("SeatData",seat.CuttingData!.Name);
+        Assert.Equal(1,setup.Roughing.MaxStepDown);
+        Assert.Equal(1.2,setup.Roughing.MaxStepOver,8);
+        var output = Path.Combine(Path.GetDirectoryName(file)!,"derived");
+        Run(0,"build",file,"--post","linuxcnc","--output",output);
+        Assert.Contains("T5 M6",File.ReadAllText(Path.Combine(output,"program.ngc")));
+        File.WriteAllText(file,source.Replace("26mm","26deg"));
+        var issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
+        Assert.Equal("cnc-measure",issue.Code);
+        Assert.Contains("26deg",source.Replace("26mm","26deg").Substring(issue.SourceSpan!.Start,issue.SourceSpan.Length));
+    }
+
     [Fact, Trait("Category","Slow")]
     public void PatternedBoxUsesTheEmittedStackAndNeedsNoChamferTool()
     {
@@ -46,7 +98,7 @@ public sealed partial class CncControllerTests
         File.Copy(Path.Combine(root.FullName,"fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament"),
             Path.Combine(dir,"adapter.firmament"));
         // Reuse the shop, bore and profile passes. Fit the stock and pad reliefs to the adapter.
-        var job = File.ReadAllText(source).ReplaceLineEndings("\n")
+        var job = WithoutMountInspection(File.ReadAllText(source)).ReplaceLineEndings("\n")
             .Replace("../PMI/showcase-bearing-mount","adapter").Replace(".BearingMount;",".SensorAdapter;")
             .Replace("width: 140mm","width: 122mm").Replace("depth: 100mm","depth: 70mm").Replace("top: 32mm","top: 14mm")
             .Replace("width: 120mm","width: 110mm").Replace("depth: 80mm","depth: 58mm")
@@ -59,6 +111,7 @@ public sealed partial class CncControllerTests
         Assert.True(posted.GetProperty("canPost").GetBoolean());
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
         var removal = doc.RootElement.GetProperty("removal");
+        Assert.False(posted.GetProperty("inspectionPlan").GetProperty("complete").GetBoolean());
         Assert.Equal("SensorAdapter", removal.GetProperty("model").GetString());
         var features = removal.GetProperty("features").EnumerateArray().ToArray();
         Assert.Equal(4, features.Count(f => f.GetProperty("kind").GetString()=="Counterbore"));

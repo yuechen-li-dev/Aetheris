@@ -58,10 +58,48 @@ limits or upgrades a reference drawing to a manufacturing definition.
 PDF, SVG and PPTX share the same sheet plan and measured column widths.
 When space permits, a dimensioned sheet includes an isometric orientation view.
 
+### Dimension a plate with a bored boss
+
+Generate the [bearing mount](../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+from Firmament or its exported AP242 file. The part supplies the linear limits,
+the datum frame and the geometric controls.
+
+```powershell
+aetheris drawing generate fixtures/Canonical/PMI/showcase-bearing-mount.firmament --out-dir artifacts/local/drawing/mount --json
+```
+
+Print the two A3 sheets at actual size. On sheet 1 the top and front views
+give the stock size, boss rise and datum faces. Read the hub and pocket
+centers from the finished edges. A hatched cut across the pocket gives the
+depth below the deck. On sheet 2 the H labels identify individual axes in
+the basic coordinate table. Apply the position control for each group.
+Read both mounting diameters and the seat depth on the enlarged axial cut.
+The boss outside diameter and the through bore are separate callouts.
+
+The source specifies a 45 degree break without an angular tolerance. The
+default sheets mark that angle nominal and flag the missing requirement.
+For a review with a proposed half-degree allowance, add
+`--angular-tolerance 0.5`. This drawing input applies only to the perimeter
+break. A plate-wide `--linear-tolerance` would conflict with the selected
+size and location requirements and is rejected. Check the relationship
+between each seat and its shaft before release. The position control is on
+the shaft and the example gives no separate seat alignment limit.
+
+The planner recognizes a rectangular plate with a full upper 45 degree
+chamfer, one round boss with a coaxial through bore, identical rounded
+rectangular pockets and one matching group of top counterbores. It needs
+the size, depth, location, datum and control associations shown in the
+example. It matches the faces of the finished solid, checks coverage and
+compares the dimensioned volume with the exact boundary integral. Missing
+numeric limits keep the sheets in review. With limits present, the compiler
+screens conservative clearance envelopes for floors, walls and neighboring
+features. It assumes ideal datum planes, straight axes and concentric seats.
+A review still needs engineering approval and process capability evidence.
+
 ### Compact reference sheets
 
 The [bearing mount](../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
-uses eight independent bundles and prints on two A3 landscape sheets.
+with `--reference-only` uses eight independent bundles and prints on two A3 landscape sheets.
 Sheet 1 places the form, pocket and elevation registers next to aligned
 orthographic views and an isometric. General notes sit beside the title block.
 Sheet 2 enlarges the top view and keeps the axis register with the position
@@ -98,6 +136,7 @@ both pockets and the hub. These ordinary dimensions carry no position control.
 ## What gets dimensioned automatically
 
 - Rectangular plate or box stock with holes normal to its top or bottom.
+- [Plates with a bored boss](#dimension-a-plate-with-a-bored-boss) in the supported semantic PMI family.
 - A square-cornered L section in XZ, extruded along Y, with the upright at
   minimum X and the foot at minimum Z. The front shows the two wall thicknesses
   and both leg lengths. The top gives the width. T holes are on the foot and
@@ -119,7 +158,7 @@ nominal-only result. Section tolerances and interference at the limits remain
 unqualified for detailed holes and drilled angles.
 
 Recognition requires a single closed solid, straight stock edges, separated
-openings and supported analytical walls. Fillets, chamfers, pockets, bosses,
+openings and supported analytical walls. Outside the bored boss family, fillets, chamfers, pockets, bosses,
 oblique holes, partial breakouts and unsupported PMI need authored dimensions.
 The CLI rejects incomplete plans by default. Helios can download explicitly
 marked reference sheets for unsupported families. Conflicting PMI, illegible

@@ -25,11 +25,12 @@ internal static class FirmamentAssertionSyntax
         FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements)
             .Where(IsAssertion).ToArray();
 
-    internal static (IReadOnlyList<FirmamentV2VolumeAssertion> Volume, IReadOnlyList<FirmamentGeometryAssertion> Geometry) Parse(
+    internal static (IReadOnlyList<FirmamentV2VolumeAssertion> Volume, IReadOnlyList<FirmamentGeometryAssertion> Geometry, IReadOnlyList<PartStackup> Stacks) Parse(
         string source, List<string> diagnostics, FirmamentCompileTimeValues compileTime)
     {
         var volume = new List<FirmamentV2VolumeAssertion>();
         var geometry = new List<FirmamentGeometryAssertion>();
+        var stacks = new List<PartStackup>();
         foreach (var declaration in Declarations(source))
         {
             var kind = declaration.Type.Name.Text;
@@ -40,10 +41,15 @@ internal static class FirmamentAssertionSyntax
                 diagnostics.Add($"firmament-v2-assert-near-kind-unsupported:{kind}:{target}: Assert.Near admits Volume, Bounds and Hole.");
                 continue;
             }
-            if (kind is not ("Volume" or "Bounds" or "Topology") && !(near && kind == "Hole"))
+            if (kind is not ("Volume" or "Bounds" or "Topology" or "ToleranceStackup") && !(near && kind == "Hole"))
             { diagnostics.Add($"{FirmamentV2Parser.AssertVolumeKindUnsupported}:{kind}:{target}"); continue; }
             if (declaration.Body is null || target.Length == 0)
             { diagnostics.Add($"{FirmamentV2Parser.AssertVolumeMalformed}:{target}"); continue; }
+            if (kind == "ToleranceStackup")
+            {
+                PartStackup.Bind(declaration, compileTime, stacks, diagnostics);
+                continue;
+            }
             // Hole expectations may track a design parameter independently of the feature.
             // Bind the same typed scalar expressions used to place the hole.
             var fields = new FirmamentSyntaxFields(declaration, diagnostics,
@@ -114,7 +120,7 @@ internal static class FirmamentAssertionSyntax
             }
             fields.Complete();
         }
-        return (volume, geometry);
+        return (volume, geometry, stacks);
     }
 
     private static string NearTolerance(string target) =>

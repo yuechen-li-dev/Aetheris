@@ -112,6 +112,7 @@ public static partial class FirmamentBuildAndExport
         {
             GeneratedSemanticPmi = [generatedHolePmi],
             DocumentName = document.ModelName,
+            RuntimeStepPmi = pmi,
             RuntimeBody = revised.Body,
             RuntimeBodySourceName = solid.Name,
             RuntimeAdmissionDocument = bound,

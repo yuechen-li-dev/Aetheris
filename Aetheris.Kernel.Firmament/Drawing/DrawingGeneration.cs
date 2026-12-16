@@ -127,6 +127,12 @@ public static partial class FirmamentDrawingCompiler
         var body = imported.Value;
         var faceMap = body.FaceOrientationReport?.Faces.Where(f => f.SourceEvidence.SourceEntityId.HasValue)
             .ToDictionary(f => f.SourceEvidence.SourceEntityId!.Value, f => f.FaceId) ?? [];
+        if (!options.ReferenceOnly && inspected.Items.Any(i => i.DimensionKind == "counterbore depth") &&
+            inspected.Items.Any(i => i.DimensionKind == "height") && inspected.Items.Any(i => i.DimensionKind == "radius"))
+        {
+            var plate = MountDefinition.Read(body, inspected.Items, faceMap);
+            return MountSheets(path, source, name, sourceKind, body, inspected.Items, plate, signoff, options, outputDirectory);
+        }
         if ((options.ReferenceOnly ? ValidateReferencePmi(inspected.Items, faceMap) : ValidateDrawingPmi(inspected.Items, faceMap)) is { } pmiError) return Failure(pmiError);
         var membership = DrawingPmiBundle.Resolve(options.Bundles, inspected.Items);
         DrawingCompileResult Finish(DrawingIr? nominal) => nominal is not null && membership.Count == 0

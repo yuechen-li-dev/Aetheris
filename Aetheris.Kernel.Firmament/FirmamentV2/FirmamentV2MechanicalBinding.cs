@@ -121,11 +121,7 @@ public static partial class FirmamentV2Parser
         var materialBodies = MechanicalDeclarations(model.Body.Statements).Where(d => IsPrimitiveDeclaration(d) || d.Type.Name.Text == "InlineStep").ToArray();
         if (RejectMultipleMaterialBodies(materialBodies, model.Name.Text, diagnostics) is { } rejectedBodies) return rejectedBodies;
         if (model.Annotation is not null)
-        {
-            if (syntax.Statements.Concat(model.Body.Statements).OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Static"))
-                return CanonicalFailure(diagnostics, "firmament-v2-static-scalar-consumer-unsupported: Concept-valued material construction requires its existing typed Template inputs.");
             return ParseConceptModelingDocument(source, diagnostics, templateInstantiations, compileTime);
-        }
         var outerStatements = syntax.Statements.Where(s => !ReferenceEquals(s, model)).ToArray();
         var staticValues = BindStaticValues(syntax, model, source, diagnostics, compileTime?.MaterialInputs(source), compileTime);
         model = staticValues.Model;

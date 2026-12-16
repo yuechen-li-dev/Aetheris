@@ -46,7 +46,10 @@ the build; it is never a successful build with a hidden `passed: false` result.
 
 Run `aetheris measure part.firmament --json` and look under `holes`. Copy the corresponding
 `Assert.Near Hole` from `assertionTemplates` into the model and check its expected
-values against your design. The suggested 0.001 mm tolerance is for regression
+values against your design. A template checks the support-local center, the diameter
+and any counterbore or countersink. A through hole's depth, entry and exit follow the
+stock and its placement, so a template leaves them out. Add them from `holes` when they
+are part of the design. The suggested 0.001 mm tolerance is for regression
 checks. Use a unique name, including a generated pattern member such as `mounts_Right`. For a complete
 example see [the checked mounting plate](../../../../fixtures/Regression/Assertions/named-holes.firmament).
 
@@ -135,6 +138,32 @@ field aliases remain accepted; new source uses camelCase.
 The target must name the uniquely identified exported product. Requesting an earlier
 body in a multi-body program does not measure the last body under the earlier name.
 ## Tolerance stack-ups
+
+In a Model, name the published PMI dimensions in a signed chain. The
+[bearing mount](../../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament)
+checks the remaining material beneath its pockets and counterbores.
+
+```firmament
+Assert ToleranceStackup PocketFloor {
+    chain: BlockThickness - PocketDepth
+    require: clearance >= 7.5mm
+}
+```
+
+The thinnest stock is 13.9 mm and the deepest pocket is 6.1 mm, giving
+a minimum floor of 7.8 mm. Subtracting an asymmetric interval swaps its
+upper and lower deviations. A repeated requirement such as two pocket
+depths contributes once per checked instance. Its quantity is not a multiplier.
+
+Use at least two distinct dimension names joined by `+` or `-`. Generated
+callout components such as `MountSize.CounterboreDepth` are valid names.
+Missing, basic, duplicate and untoleranced terms reject the assertion.
+Select [general tolerances](../../firmament/pmi.md#general-tolerances) or
+set individual limits. The author is responsible for the physical relation
+between terms. The compiler checks the stated arithmetic and minimum in mm.
+It does not infer alignment, GD&T effects or statistical independence.
+Successful builds and validation expose `toleranceStackups` with the interval,
+required minimum and signed contributions. `measure` skips assertions.
 
 Assembly `Assert ToleranceStackup` checks the worst-case minimum along a unique
 dimensional relation path:

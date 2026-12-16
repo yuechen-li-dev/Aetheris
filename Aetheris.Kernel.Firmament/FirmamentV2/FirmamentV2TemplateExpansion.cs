@@ -798,7 +798,8 @@ internal static class FirmamentV2TemplateExpansion
                 else if (keyType is not ("String" or "int") && !enums.ContainsKey(keyType)) diagnostics.Add(TableInvalidKey + ":" + name + ":" + keyType);
                 else if (columns[key].Distinct(StringComparer.Ordinal).Count() != columns[key].Length) diagnostics.Add(TableDuplicateKey + ":" + name + ":" + key);
             }
-            tables[name] = new(name, type, key, columns.ToImmutable(), declaration.Span);
+            if (!tables.TryAdd(name, new(name, type, key, columns.ToImmutable(), declaration.Span)))
+                diagnostics.Add(FirmamentV2Parser.DuplicateName + ":Table:" + name);
         }
         return tables;
     }

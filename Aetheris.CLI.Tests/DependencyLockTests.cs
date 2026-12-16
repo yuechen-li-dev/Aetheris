@@ -21,6 +21,12 @@ public sealed class DependencyLockTests
         int Run(params string[] args) { stdout.GetStringBuilder().Clear(); stderr.GetStringBuilder().Clear(); return CliRunner.Run(args,stdout,stderr); }
         Assert.Equal(1,Run("validate",source,"--locked","--json"));
         Assert.Contains("firmament-lock-required",stdout.ToString());
+        Assert.Contains("Create it with aetheris lock " + source + ".",stdout.ToString());
+        // A folder is not a root: name the candidates instead of a raw IO error.
+        Assert.Equal(1,Run("lock",directory));
+        Assert.Contains("not a folder",stderr.ToString());
+        Assert.Contains("Candidates: main.firmasm.",stderr.ToString());
+        Assert.DoesNotContain("denied",stderr.ToString());
         Assert.Equal(0,Run("lock",source,"--json"));
         var path = Path.Combine(directory,"firmament.lock.toml");
         var receipt = File.ReadAllText(path);

@@ -58,6 +58,12 @@ public static partial class FirmamentV2Parser
                 || d.Initializer is null || d.Body is not null || d.Modifiers.Count > 0 || d.Type.Arguments.Count > 0
                 || d.Parameters.Count > 0 || d.Clauses.Count > 0 || d.ResultType is not null || d.Occurrence)
             {
+                if (typeName != null && d.Name != null && new FirmamentConcepts(source).HasContract(typeName))
+                {
+                    Error("firmament-instance-required",
+                        $"'{typeName}' is a structural Concept. Use Instance {d.Name.Text}: {typeName} {{ ... }}. Use Static for Record or scalar values.", d.Span, d.Name.Text);
+                    continue;
+                }
                 Error("firmament-v2-static-scalar-declaration-invalid",
                     "Expected Static name: Length, Angle, Int, Float, Bool or String = compile-time expression, or an initializer with an inferable scalar type. Record and Set values use their documented declaration forms.", d.Span, d.Name?.Text);
                 continue;

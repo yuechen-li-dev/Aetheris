@@ -118,6 +118,31 @@ function showSetup(s){
       add(timing,'p',c.scope);
     }
   }
+  const bore=manufacturing?.boreCapability;
+  if(bore){
+    add(timing,'h2',bore.characteristic+' · Bore diameter');
+    if(bore.minimum!=null && bore.maximum!=null)
+      add(timing,'p',bore.operation+' · '+bore.minimum+'–'+bore.maximum+' mm · depth '+bore.depth+' mm');
+    for(const trial of bore.trials){
+      const d=trial.declaration, selected=bore.selected===d.name;
+      add(timing,'h3',d.name+' · '+d.tool+' · '+(selected?'Selected':trial.planFailure?'Plan blocked':trial.size.outcome));
+      add(timing,'p',d.source+' rev '+d.revision+' · '+d.machine+' · '+d.setup+' · '+d.operation+' · '+d.material);
+      if(trial.target!=null){
+        let line='Target Ø'+trial.target+' mm';
+        if(trial.lower!=null) line+=' → '+trial.lower+'–'+trial.upper+' mm · margin '+trial.margin+' mm';
+        if(trial.boreFeedMinutes!=null) line+=' · '+(60*trial.boreFeedMinutes).toFixed(2)+' s at feed';
+        add(timing,'p',line);
+      }
+      add(timing,'p',trial.message);
+      if(trial.planFailure) add(timing,'p',trial.planFailure);
+    }
+    add(timing,'h3','Outside the diameter check');
+    for(const row of bore.otherControls)
+      add(timing,'p',[row.aspect,...row.characteristics,row.verdict.outcome].join(' · '));
+    const notes=add(timing,'details');
+    add(notes,'summary','Review notes ('+bore.notes.length+')');
+    for(const note of bore.notes) add(notes,'p',note);
+  }
   add(timing,'h2','Programmed feed time');
   if(!t)add(timing,'p','Complete the motion program and supply feed rates to measure time.');
   else {

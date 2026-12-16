@@ -304,9 +304,22 @@ internal static class ConceptIrResolver
 
         var allInstances = instanceList.ToDictionary(i => i.Name, StringComparer.Ordinal);
         var boxBody = source[(boxOpen + 1)..boxClose];
-        var syntaxDeclarations = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).ToArray();
+        var document = FirmamentSyntaxParser.Parse(source).Document;
+        var syntaxDeclarations = FirmamentSyntaxTraversal.Declarations(document).ToArray();
         var materializedSyntax = syntaxDeclarations.FirstOrDefault(d => d.Body?.Span.Start == materializedOpen);
-        if (materializedSyntax?.Body is not null) FirmamentV2Parser.BindMechanicalScope(materializedSyntax.Body.Statements, diagnostics);
+        // Numeric Static inputs are already checked by the shared scalar binder.
+        // This path cannot preserve a tolerance on the materialized box.
+        foreach (var input in document.Statements.Concat(materializedSyntax?.Body?.Statements ?? [])
+                     .OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Static"))
+        {
+            if (input.Name is null || !scalars.TryValue(input.Name.Text, out var value) || value.Tolerance is not null ||
+                value.Type is not (FirmamentV2PrimitiveType.Int or FirmamentV2PrimitiveType.Float or
+                    FirmamentV2PrimitiveType.Length or FirmamentV2PrimitiveType.Angle))
+                diagnostics.Add($"firmament-v2-static-scalar-consumer-unsupported: Spatial construction requires a checked numeric Static without tolerance for '{input.Name?.Text}'.");
+        }
+        if (materializedSyntax?.Body is not null)
+            FirmamentV2Parser.BindMechanicalScope(materializedSyntax.Body.Statements
+                .Where(s => s is not DeclarationSyntax { Type.Name.Text: "Static" }).ToArray(), diagnostics);
         var boxSyntax = syntaxDeclarations.FirstOrDefault(d => d.Type.Name.Text == "Box" && d.Body?.Span.Start == boxOpen);
         if (boxSyntax is null) { diagnostics.Add(FirmamentV2Parser.CanonicalPrimitiveMalformed); return null; }
         var boxFields = new FirmamentSyntaxFields(boxSyntax, diagnostics);
@@ -757,8 +770,7 @@ internal static class ConceptIrResolver
             var value = field.Value;
             var declaredType = value is TypedValueSyntax typed ? body.Substring(typed.Type.Span.Start, typed.Type.Span.Length) : null;
             if (value is TypedValueSyntax assignment) value = assignment.Value;
-            var expression = body.Substring(value.Span.Start, value.Span.Length);
-            if (!result.TryAdd(field.Name.Text, new(field.Name.Text, declaredType, expression,
+            if (!result.TryAdd(field.Name.Text, new(field.Name.Text, declaredType, value,
                     new(bodyOffset + field.Span.Start, field.Span.Length)))) diagnostics.Add($"{DuplicateDeclaration}:{field.Name.Text}");
         }
         return result;
@@ -793,7 +805,7 @@ internal static class ConceptIrResolver
     }
 
     internal static bool ProvidesContract(string source, DeclarationSyntax declaration, ConceptIrDefinition contract,
-        out IReadOnlyList<string> reported)
+        FirmamentCompileTimeValues? scalars, out IReadOnlyList<string> reported)
     {
         reported = [];
         if (declaration.Body is null || declaration.Body.Statements.Any(s => s is not FieldSyntax))
@@ -802,7 +814,7 @@ internal static class ConceptIrResolver
         var selections = new List<ConceptIrStaticSelection>();
         var span = declaration.Body.ContentSpan;
         var members = ResolveMembers(declaration.Name!.Text, source.Substring(span.Start, span.Length), span.Start,
-            "", ParseEnums(source, diagnostics), selections, diagnostics);
+            "", ParseEnums(source, diagnostics), selections, diagnostics, scalars);
         ValidateConformance(declaration.Name.Text, [contract.Name], members, [contract], diagnostics);
         reported = diagnostics;
         return diagnostics.Count == 0;
@@ -826,7 +838,7 @@ internal static class ConceptIrResolver
         return new StaticMemberEvaluator(instanceName, materializedName, members, enums, selections, diagnostics, scalars).EvaluateAll();
     }
 
-    private sealed record ParsedConceptMember(string Name, string? DeclaredType, string Expression, FirmamentV2SourceSpan SourceSpan);
+    private sealed record ParsedConceptMember(string Name, string? DeclaredType, ExpressionSyntax Expression, FirmamentV2SourceSpan SourceSpan);
 
     private sealed class StaticMemberEvaluator(
         string instanceName,
@@ -838,6 +850,9 @@ internal static class ConceptIrResolver
     {
         private readonly Dictionary<string, ConceptIrValue> _resolved = new(StringComparer.Ordinal);
         private readonly List<string> _stack = [];
+        private readonly HashSet<string> _memberNames = members.Keys.ToHashSet(StringComparer.Ordinal);
+        private readonly Dictionary<string, FirmamentNumericEvaluation.Value> _numbers = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _failed = new(StringComparer.Ordinal);
 
         public IReadOnlyDictionary<string, ConceptIrValue> EvaluateAll()
         {
@@ -853,12 +868,17 @@ internal static class ConceptIrResolver
         private ConceptIrValue? EvaluateMember(string name)
         {
             if (_resolved.TryGetValue(name, out var existing)) return existing;
-            if (!members.TryGetValue(name, out var member)) return null;
+            if (_failed.Contains(name) || !members.TryGetValue(name, out var member)) return null;
             var cycleAt = _stack.IndexOf(name);
             if (cycleAt >= 0)
             {
                 diagnostics.Add(CircularDependency);
                 diagnostics.Add($"{CircularDependency}:{string.Join(" -> ", _stack.Skip(cycleAt).Append(name))}");
+                return null;
+            }
+            if (_stack.Count >= 128)
+            {
+                diagnostics.Add($"{InvalidSpatialDerivation}:{instanceName}.{name}:member dependency depth exceeds 128");
                 return null;
             }
             _stack.Add(name);
@@ -867,49 +887,74 @@ internal static class ConceptIrResolver
             if (value is not null && !MatchesDeclaredType(member.DeclaredType, value))
             {
                 diagnostics.Add($"{TypeMismatch}:{instanceName}.{name}:expected-{member.DeclaredType}:actual-{TypeOf(value)}");
-                return null;
+                value = null;
             }
-            if (value is not null) _resolved[name] = value;
+            if (value is null) _failed.Add(name);
+            else _resolved[name] = value;
             return value;
         }
 
-        private ConceptIrValue? EvaluateExpression(string expression, ParsedConceptMember target, bool reportFailure)
+        private ConceptIrValue? EvaluateExpression(ExpressionSyntax syntax, ParsedConceptMember target, bool reportFailure)
         {
-            expression = expression.Trim();
+            var expression = FirmamentSyntaxWriter.Expression(syntax);
             var provenance = $"{instanceName}.{target.Name}";
             if (expression.StartsWith(materializedName + ".", StringComparison.Ordinal)) { diagnostics.Add(MaterializedPhaseReference); return null; }
-            var syntax = FirmamentSyntaxParser.ParseExpression(expression).Expression;
             if (syntax is MatchSyntax match) return EvaluateMatch(match, target);
             if (syntax is ObjectSyntax spatial && FirmamentSyntaxValues.Reference(spatial.Type) is { } spatialType
                 && SpatialFields.TryGetValue(spatialType, out var schema))
             {
                 var before = diagnostics.Count;
                 var fields = FirmamentSyntaxFields.Object(spatial, target.Name, diagnostics);
-                foreach (var field in schema.Keys) fields.Take(field);
+                var inputs = schema.Keys.ToDictionary(k => k, fields.Take, StringComparer.Ordinal);
                 fields.Complete();
                 if (diagnostics.Count > before) return null;
-            }
 
-            var box = Regex.Match(expression, @"^Box3\s*\{(?<body>.*)\}$", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-            if (box.Success)
-            {
-                var sizeMatch = Regex.Match(box.Groups["body"].Value, @"\bSize\s*:\s*\[(?<values>[^\]]+)\]", RegexOptions.CultureInvariant);
-                var size = sizeMatch.Success ? sizeMatch.Groups["values"].Value.Split(',').Select(ParseLength).ToArray() : [];
-                if (size.Length == 3 && size.All(v => double.IsFinite(v) && v > 0))
-                    return new ConceptIrBox3Value(Id(provenance), new(-size[0] / 2d, -size[1] / 2d, 0), new(size[0] / 2d, size[1] / 2d, size[2]), provenance);
-                diagnostics.Add(InvalidSpatialDerivation); return null;
-            }
+                ConceptIrValue? Invalid(string field, string expected)
+                {
+                    diagnostics.Add($"{InvalidSpatialDerivation}: {provenance}.{field} requires {expected}.");
+                    return null;
+                }
 
-            var grid = Regex.Match(expression, @"^Grid\s*\{(?<body>.*)\}$", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-            if (grid.Success)
-            {
-                var gridBody = grid.Groups["body"].Value;
-                var within = Regex.Match(gridBody, @"\bWithin\s*:\s*(?<box>[A-Za-z_][A-Za-z0-9_]*)\.Face\((?<axis>[+-][XYZ])\)\.Inset\((?<inset>[^)]+)\)", RegexOptions.CultureInvariant);
-                var columns = IntField(gridBody, "Columns"); var rows = IntField(gridBody, "Rows");
-                var boxValue = within.Success ? EvaluateMember(within.Groups["box"].Value) : null;
-                if (!within.Success || columns < 1 || rows < 1 || boxValue is not ConceptIrBox3Value bounds) { diagnostics.Add(InvalidSpatialDerivation); return null; }
-                var inset = ParseLength(within.Groups["inset"].Value); var region = Region(bounds, within.Groups["axis"].Value, inset, provenance + ".Within");
-                if (region is null) { diagnostics.Add(InvalidSpatialDerivation); return null; }
+                if (spatialType == "Box3")
+                {
+                    if (!TryVector(inputs["Size"], "mm", out var size) || size.X <= 0 || size.Y <= 0 || size.Z <= 0)
+                        return Invalid("Size", "three positive finite lengths in mm");
+                    return new ConceptIrBox3Value(Id(provenance), new(-size.X / 2, -size.Y / 2, 0),
+                        new(size.X / 2, size.Y / 2, size.Z), provenance);
+                }
+                if (spatialType == "Plane")
+                {
+                    if (!TryVector(inputs["Origin"], "mm", out var origin, allowUnitless: true))
+                        return Invalid("Origin", "three finite coordinates in mm");
+                    if (!TryVector(inputs["Normal"], "", out var normal))
+                        return Invalid("Normal", "three finite unitless components");
+                    ConceptIrVector3? hint = null;
+                    if (inputs["Up"] is { } upField)
+                    {
+                        if (!TryVector(upField, "", out var up))
+                            return Invalid("Up", "three finite unitless components");
+                        hint = new(up.X, up.Y, up.Z);
+                    }
+                    return new ConceptIrPlaneValue(Id(provenance), new(origin.X, origin.Y, origin.Z),
+                        new(normal.X, normal.Y, normal.Z), provenance, hint);
+                }
+
+                if (!TryCount(inputs["Columns"], out var columns)) return Invalid("Columns", "a positive Int");
+                if (!TryCount(inputs["Rows"], out var rows)) return Invalid("Rows", "a positive Int");
+                if ((long)columns * rows > MaxStaticPatternExpansion)
+                {
+                    diagnostics.Add($"firmament-pattern-expansion-limit-exceeded:{(long)columns * rows}");
+                    return null;
+                }
+                if (inputs["Within"] is not CallSyntax
+                    {
+                        Target: MemberSyntax { Member.Text: "Inset", Target: var face },
+                        Arguments: [{ Name: null, Default: null, Value: var insetExpression }]
+                    } || !TryFace(face, out var bounds, out var direction))
+                    return Invalid("Within", "a box face with an inset, such as Bounds.Face(+Z).Inset(2mm)");
+                if (!TryNumber(insetExpression, out var inset, out _) || inset.Unit != "mm" ||
+                    Region(bounds, direction, inset.Number, provenance + ".Within") is not { } region)
+                    return Invalid("Within.Inset", "a nonnegative length that fits the selected face");
                 var points = new List<ConceptIrPoint3Value>();
                 for (var row = 0; row < rows; row++) for (var column = 0; column < columns; column++)
                 {
@@ -922,28 +967,29 @@ internal static class ConceptIrResolver
                 return new ConceptIrPointSetValue(Id(provenance), points, provenance);
             }
 
-            var face = Regex.Match(expression, @"^(?<box>[A-Za-z_][A-Za-z0-9_]*)\.Face\((?<axis>[+-][XYZ])\)$", RegexOptions.CultureInvariant);
-            if (face.Success && EvaluateMember(face.Groups["box"].Value) is ConceptIrBox3Value faceBox)
-                return new ConceptIrPlaneValue(Id(provenance), FaceCenter(faceBox, face.Groups["axis"].Value), Vector(face.Groups["axis"].Value), provenance);
-            var plane = Regex.Match(expression, @"^Plane\s*\{(?<body>.*)\}$", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-            if (plane.Success)
-            {
-                var planeBody = plane.Groups["body"].Value;
-                if (!TryVectorField(planeBody, "Origin", out var origin) || !TryVectorField(planeBody, "Normal", out var normal)) { diagnostics.Add(InvalidSpatialDerivation); return null; }
-                var hasUp = TryVectorField(planeBody, "Up", out var up);
-                return new ConceptIrPlaneValue(Id(provenance), new(origin.X, origin.Y, origin.Z), new(normal.X, normal.Y, normal.Z), provenance, hasUp ? new(up.X, up.Y, up.Z) : null);
-            }
-            var axis = Regex.Match(expression, @"^(?<box>[A-Za-z_][A-Za-z0-9_]*)\.Center\.Axis\((?<axis>[+-][XYZ])\)$", RegexOptions.CultureInvariant);
-            if (axis.Success && EvaluateMember(axis.Groups["box"].Value) is ConceptIrBox3Value axisBox)
-                return new ConceptIrAxisValue(Id(provenance), axisBox.Center, Vector(axis.Groups["axis"].Value), provenance);
+            if (TryFace(syntax, out var faceBox, out var faceAxis))
+                return new ConceptIrPlaneValue(Id(provenance), FaceCenter(faceBox, faceAxis), Vector(faceAxis), provenance);
+            if (syntax is CallSyntax
+                {
+                    Target: MemberSyntax { Member.Text: "Axis", Target: MemberSyntax { Member.Text: "Center", Target: ReferenceSyntax owner } },
+                    Arguments: [{ Name: null, Default: null, Value: var directionValue }]
+                } && Direction(directionValue) is { } axis && EvaluateMember(owner.Name.Text) is ConceptIrBox3Value axisBox)
+                return new ConceptIrAxisValue(Id(provenance), axisBox.Center, Vector(axis), provenance);
 
             if (members.ContainsKey(expression)) return EvaluateMember(expression);
             if (expression is "true" or "false") return new ConceptIrBoolValue(Id(provenance), expression == "true", provenance);
             if (expression.StartsWith('"') && expression.EndsWith('"') && expression.Length >= 2) return new ConceptIrStringValue(Id(provenance), expression[1..^1], provenance);
-            if (expression.EndsWith("mm", StringComparison.Ordinal) && double.TryParse(expression[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var length)) return new ConceptIrLengthValue(Id(provenance), length, "mm", provenance);
-            if (expression.EndsWith("deg", StringComparison.Ordinal) && double.TryParse(expression[..^3], NumberStyles.Float, CultureInfo.InvariantCulture, out var angle)) return new ConceptIrAngleValue(Id(provenance), angle, "deg", provenance);
-            if (long.TryParse(expression, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer)) return new ConceptIrIntValue(Id(provenance), integer, provenance);
-            if (double.TryParse(expression, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) return new ConceptIrFloatValue(Id(provenance), number, provenance);
+            // Preserve exact Int literals beyond the binary64 integer range.
+            if (long.TryParse(expression, NumberStyles.Integer, CultureInfo.InvariantCulture, out var literal))
+                return new ConceptIrIntValue(Id(provenance), literal, provenance);
+            if (TryNumber(syntax, out var number, out var integer))
+            {
+                if (number.Unit == "mm") return new ConceptIrLengthValue(Id(provenance), number.Number, "mm", provenance);
+                if (number.Unit == "deg") return new ConceptIrAngleValue(Id(provenance), number.Number, "deg", provenance);
+                if (number.Unit == "" && !integer) return new ConceptIrFloatValue(Id(provenance), number.Number, provenance);
+                if (integer && number.Number >= long.MinValue && number.Number < -(double)long.MinValue)
+                    return new ConceptIrIntValue(Id(provenance), (long)number.Number, provenance);
+            }
 
             if (target.DeclaredType is { } declared)
             {
@@ -960,28 +1006,81 @@ internal static class ConceptIrResolver
             return null;
         }
 
-        private bool TryVectorField(string body, string name, out (double X, double Y, double Z) vector)
+        private static string? Direction(ExpressionSyntax value)
+        {
+            var axis = value is UnarySyntax ? FirmamentSyntaxValues.Reference(value) : null;
+            return axis is "+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z" ? axis : null;
+        }
+
+        private bool TryFace(ExpressionSyntax expression, out ConceptIrBox3Value box, out string direction)
+        {
+            if (expression is CallSyntax
+                {
+                    Target: MemberSyntax { Member.Text: "Face", Target: ReferenceSyntax owner },
+                    Arguments: [{ Name: null, Default: null, Value: var axis }]
+                } && Direction(axis) is { } name && EvaluateMember(owner.Name.Text) is ConceptIrBox3Value bounds)
+            {
+                box = bounds;
+                direction = name;
+                return true;
+            }
+            box = null!;
+            direction = "";
+            return false;
+        }
+
+        // The same dimensional evaluator handles every scalar leaf. Resolve sibling
+        // members lazily so forward references and cycles follow the ordinary graph.
+        private bool TryNumber(ExpressionSyntax expression, out FirmamentNumericEvaluation.Value number, out bool integer)
+        {
+            var input = scalars.NominalExpression(expression, _memberNames);
+            foreach (var reference in FirmamentSyntaxTraversal.Expressions(input).OfType<ReferenceSyntax>())
+            {
+                var name = reference.Name.Text;
+                if (!_memberNames.Contains(name) || _numbers.ContainsKey(name)) continue;
+                switch (EvaluateMember(name))
+                {
+                    case ConceptIrLengthValue length: _numbers[name] = new(length.Value, length.Unit); break;
+                    case ConceptIrAngleValue angle: _numbers[name] = new(angle.Value, angle.Unit); break;
+                    case ConceptIrIntValue count: _numbers[name] = new(count.Value, ""); break;
+                    case ConceptIrFloatValue scale: _numbers[name] = new(scale.Value, ""); break;
+                }
+            }
+            integer = false;
+            if (!FirmamentNumericEvaluation.TryEvaluate(input, out number, _numbers) || !double.IsFinite(number.Number)) return false;
+            integer = number.Unit == "" && FirmamentChoiceBinding.Infer(expression, ReferenceType, _ => null) == "Int";
+            return true;
+        }
+
+        private string? ReferenceType(ExpressionSyntax expression)
+        {
+            if (expression is ReferenceSyntax r && _resolved.TryGetValue(r.Name.Text, out var member))
+                return TypeOf(member).ToString();
+            return FirmamentSyntaxValues.Reference(expression) is { } name && scalars.TryValue(name, out var scalar)
+                ? scalar.Type.ToString() : null;
+        }
+
+        private bool TryCount(ExpressionSyntax? expression, out int count)
+        {
+            count = 0;
+            if (expression == null || !TryNumber(expression, out var value, out var integer) ||
+                !integer || value.Number is < 1 or > int.MaxValue) return false;
+            count = (int)value.Number;
+            return true;
+        }
+
+        private bool TryVector(ExpressionSyntax? expression, string unit, out (double X, double Y, double Z) vector,
+            bool allowUnitless = false)
         {
             vector = default;
-            var match = Regex.Match(body, $@"\b{Regex.Escape(name)}\s*:\s*(?<values>\[[^\]]+\])", RegexOptions.CultureInvariant);
-            if (!match.Success)
+            if (expression is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: 3 } list) return false;
+            Span<double> values = stackalloc double[3];
+            for (var i = 0; i < values.Length; i++)
             {
-                return false;
-            }
-            var parsed = FirmamentSyntaxParser.ParseExpression(match.Groups["values"].Value);
-            if (parsed.Diagnostics.Count != 0 || parsed.Expression is not SequenceSyntax { Items.Count: 3 } sequence)
-            {
-                return false;
-            }
-            var values = new double[3];
-            for (int index = 0; index < values.Length; index++)
-            {
-                if (!FirmamentNumericEvaluation.TryEvaluate(scalars.NominalExpression(sequence.Items[index].Value), out var value)
-                    || !double.IsFinite(value.Number) || (value.Unit != "" && (name != "Origin" || value.Unit != "mm")))
-                {
-                    return false;
-                }
-                values[index] = value.Number;
+                var item = list.Items[i];
+                if (item.Name != null || item.Default != null || !TryNumber(item.Value, out var value, out _) ||
+                    value.Unit != unit && !(allowUnitless && value.Unit == "")) return false;
+                values[i] = value.Number;
             }
             vector = (values[0], values[1], values[2]);
             return true;
@@ -990,14 +1089,14 @@ internal static class ConceptIrResolver
         private ConceptIrValue? EvaluateMatch(MatchSyntax match, ParsedConceptMember target)
         {
             var inputs = members.ToDictionary(p => p.Key, p => new FirmamentCompileTimeValues.ChoiceInput(
-                p.Value.DeclaredType ?? "", FirmamentSyntaxParser.ParseExpression(p.Value.Expression).Expression!), StringComparer.Ordinal);
+                p.Value.DeclaredType ?? "", p.Value.Expression), StringComparer.Ordinal);
             var selectedArms = new Dictionary<string, string>(StringComparer.Ordinal);
             var before = scalars.Diagnostics.Count;
             var resolved = scalars.ResolveChoices(match, diagnostics, inputs, expected: target.DeclaredType, selected: selectedArms);
             scalars.LocateChoiceErrors(before, scalars.OriginalDeclaration("Struct", instanceName, "Concept"),
                 "Location identifies the original enclosing Concept Struct; match arms were bound before spatial evaluation.");
             if (scalars.Diagnostics.Skip(before).Any(d => d.Severity is "error" or "fatal")) return null;
-            var selected = EvaluateExpression(FirmamentSyntaxWriter.Expression(resolved), target, false);
+            var selected = EvaluateExpression(resolved, target, false);
             var scrutineeName = FirmamentSyntaxValues.Reference(match.Scrutinee) ?? FirmamentSyntaxWriter.Expression(match.Scrutinee);
             var selectedPattern = selectedArms.GetValueOrDefault(scrutineeName) ?? "";
             if (selected is null) { diagnostics.Add($"{SelectedBranchEvaluationFailure}:{instanceName}.{target.Name}:{selectedPattern}"); return null; }
@@ -1043,7 +1142,9 @@ internal static class ConceptIrResolver
     }
 
     private static bool Compatible(ConceptIrType type, ConceptIrValue value) =>
-        type.IsCollection ? type.Name == "Point3" && value is ConceptIrPointSetValue : string.Equals(type.Name, value.Kind.ToString(), StringComparison.Ordinal);
+        type.IsCollection ? type.Name == "Point3" && value is ConceptIrPointSetValue :
+        type.Name == "int" ? value.Kind == ConceptIrValueKind.Int :
+        string.Equals(type.Name, value.Kind.ToString(), StringComparison.Ordinal);
 
     private static bool TryMember<T>(IReadOnlyDictionary<string, ConceptIrStructInstance> instances, Match reference, out T? value, List<string> diagnostics) where T : ConceptIrValue
     {
@@ -1125,7 +1226,6 @@ internal static class ConceptIrResolver
         { diagnostic = frameDiagnostic ?? "HoleConstructionPlaneInvalid"; return false; }
         return true;
     }
-    private static int IntField(string body, string name) => int.TryParse(FieldValue(body, name), NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : -1;
     private static double ParseLength(string source) { source = source.Trim(); return source.EndsWith("mm", StringComparison.Ordinal) && double.TryParse(source[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var value) ? value : double.NaN; }
     private static double ParseLengthOrUnitless(string source)
     {

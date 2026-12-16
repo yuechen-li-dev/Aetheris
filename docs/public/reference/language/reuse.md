@@ -184,6 +184,7 @@ See [Templates](../../firmament/templates.md) for typed arguments and Tables.
 | Source | Names to override |
 | --- | --- |
 | Record value | Record fields |
+| [Contract instance](requirements.md#contract-instances) | Published fields. Inherited expressions run against the replacement fields. |
 | Named Feature recipe application | Recipe parameters. Omitted defaults and derived fields are evaluated again. |
 | Named literal hole, boss or pocket | Fields admitted by the feature kind |
 | Mirrored feature | Fields in the mirrored feature's frame |

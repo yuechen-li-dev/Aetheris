@@ -61,7 +61,8 @@ public static partial class FirmamentBuildAndExport
             return CombinedFailure("EdgeFinishFaceBoundaryPreflightFailed", preflight.Diagnostics.Select(d => d.Message), finish.SourceSpan);
         var support = ValidateV2PmiExportSupport(document);
         if (!support.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(support.Diagnostics);
-        var step = Step242Exporter.ExportBody(body, BuildV2SemanticPmi(document, [], solid.Name, body: body));
+        var pmi = BuildV2SemanticPmi(document, [], solid.Name, body: body);
+        var step = Step242Exporter.ExportBody(body, pmi);
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var imported = Step242Importer.ImportBody(step.Value);
         if (!imported.IsSuccess || !FirmamentManifoldChecker.IsManifold(imported.Value))
@@ -69,6 +70,7 @@ public static partial class FirmamentBuildAndExport
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, document.ModelName, 0,
             "box-face-boundary-finish", "BoxFaceBoundaryFinish")
         {
+            RuntimeStepPmi = pmi,
             RuntimeBody = body,
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name),
             EngineeringFeatures = [new(finish.Name, "EdgeFinish", $"edgefinish:{finish.Name}", solid.Name,

@@ -10,6 +10,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `frontend-shadow <file> [--json] [--ast] [--validate] [--benchmark]` | Developer-only original-source structural evidence and bounded production comparison |
 | `build <file> [--output path] [--json]` | Materialize and export exact STEP AP242 |
 | `inspect <firmament-or-step> [--json]` | Inspect source semantics or route STEP to analysis |
+| `inspect <file.firmament> --ir <feature,stack,brep\|all>` | Print the stages between source and STEP as text |
 | `aetheris-3dm inspect <file.3dm> [--json]` | Inventory Rhino/OpenNURBS metadata, units, BRep topology, and unsupported objects |
 | `aetheris-3dm recover <file.3dm> [--body N [--edge N\|--face N]] [--json]` | Measure provisional analytic/non-rational recovery candidates; see [3DM recovery evidence](3dm-recovery.md) |
 | `analyze <step> [--json]` | Reinspect topology, surfaces, bounds, manifold state, and PMI |
@@ -50,6 +51,30 @@ Run `aetheris <command> --help` for exact options. JSON is a public automation s
 Generic STEP analysis reports analytic placement and size information where it is present: planes include origin and normal; bounded cylinders and cones include axis, axial extent, and circular-boundary angular extent; spheres include center and radius; and circles include center, axis, radius, sweep, orientation, and their actual trimmed endpoints. Circular-edge bounds and section output are computed from those trims rather than from the supporting full circle. `analyze section` returns normalized closed loops with deterministic orientation and nesting metadata; `--out` is intended as compact geometry evidence, not a substitute for the JSON record.
 
 `analyze compare --shape` is for checking a reconstruction against an original. Faces are grouped by their analytic surface (plane normal and offset, cylinder axis and radius, cone apex and half-angle, sphere, torus), so a candidate that splits or merges faces differently still matches. The report lists each surface the candidate is missing and each one it adds, with the original's face ids and bounds. For example, a missing `cylinder r=10 axis=(0, 1, 0) through (30, 0, -25)` is a horizontal hole the candidate does not have. Material is compared by casting parallel Z rays through both tessellations on a grid (`--shape-resolution` cells along the longer side, default 400). The report gives each side's volume, the volume only the reference has and the volume only the candidate has, intersection over union, and the connected regions of difference with their bounds. These volumes are approximate to the display tessellation. Single-cell slivers along curved walls, where the two tessellations' chords disagree, are counted but not listed. Spline surfaces are compared by count only.
+
+## Read the stages between source and STEP
+
+`aetheris inspect part.firmament --ir all` prints three stages of a part as
+plain text. Use it to see what the compiler built from your source, to compare
+two versions of a part, or to find the selector for a face.
+
+- `feature`: the composition the compiler bound, including parts written as a
+  `Box` with `Modify` holes. Each operation shows its intent, profile, Z range
+  and feature identity.
+- `stack`: the section stack. Each slab lists its 2D regions and the holes
+  removed from them. The exact volume is computed at this stage.
+- `brep`: surfaces, curves, vertices, edges with trim ranges, and faces with
+  their loops. A comment after a face, loop or edge gives its selector and
+  role, for example `# face(Mount.Wall) (HoleWallFace)`.
+
+For [inspection-block](../../../fixtures/Canonical/Integration/inspection-block.firmament),
+the stack reports a volume of 28460.707993412 mm³ and the B-rep has 7 faces,
+15 edges and 10 vertices.
+
+Parts built without a section stack, such as revolves and region compositions,
+say so and print only the B-rep. Combine levels with commas, for example
+`--ir stack,brep`. The text is for reading and diffing, and its layout can
+change. Use `--json` reports for automation and `aetheris analyze` for STEP files.
 
 ## Part mesh exports
 

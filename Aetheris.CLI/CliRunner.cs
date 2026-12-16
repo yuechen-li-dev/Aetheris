@@ -150,7 +150,7 @@ public static class CliRunner
     private const string AnalyzeAssemblyUsage = "Usage: aetheris analyze assembly <file.step> [--json]";
     private const string SectionsUsage = "Usage: aetheris sections <artifact.step> --axis Z --levels <z,...> [--epsilon <mm>] --json";
     private const string VerifyUsage = "Usage: aetheris verify <file.firmament|file.step> [--expected-volume <value>] [--cad-assistant] [--cad-assistant-path <path>] [--timeout <seconds>] [--evidence-dir <path>] [--require-external] [--json]";
-    private const string InspectUsage = "Usage: aetheris inspect <file.firmament|file.firmasm|file.step> [--json] [assembly: --profile --repeat <1..16>]";
+    private const string InspectUsage = "Usage: aetheris inspect <file.firmament|file.firmasm|file.step> [--json | --ir feature,stack,brep|all] [assembly: --profile --repeat <1..16>]";
     private const string ViewUsage = "Usage: aetheris view <file.firmament|file.step> [--cadmata-path <path>] [--json]";
     private const string MatchUsage = "Usage: aetheris match <file.step> <concept.firmament> [--linear-tolerance <mm>] [--angular-tolerance <deg>] [--json]";
     private const string TraceUsage = "Usage: aetheris trace (--case <name>|--fixture <path>) [--out-dir <dir>] [--json]";
@@ -1758,6 +1758,7 @@ Model CanonicalPanel {
             return SceneCommand.Run(["inspect", .. args], stdout, stderr);
         if (File.Exists(input) && (Path.GetExtension(input).Equals(".firmasm", StringComparison.OrdinalIgnoreCase) || FirmamentLanguageAnalysisService.HasAssemblyRoot(File.ReadAllText(input), input)))
             return RunAsmInspect(args, stdout, stderr);
+        if (args.Length > 1 && args[1] == "--ir") return RunInspectIr(args, stdout, stderr);
         var json = args.Skip(1).SequenceEqual(["--json"]);
         if (!json && args.Length > 1) { stderr.WriteLine($"Unknown inspect option '{args[1]}'."); stderr.WriteLine(InspectUsage); return 1; }
         if (!File.Exists(input)) { stderr.WriteLine($"Inspect input was not found: {input}"); return 1; }
@@ -5856,6 +5857,32 @@ Model CanonicalPanel {
         stdout.WriteLine("  aetheris sheetmetal flatten testdata/step242/nist/CTC/nist_ctc_03_asme1_ap242-e2.stp --step artifacts/ctc03-flat.step --firmament artifacts/ctc03-recovered.firmament --svg artifacts/ctc03-flat.svg");
     }
 
+    private static int RunInspectIr(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        if (args.Length != 3 || !Aetheris.Kernel.Firmament.Analysis.FirmamentIrText.TryParseLevels(args[2], out var levels))
+        {
+            stderr.WriteLine("Name the stages to print: --ir feature, stack, brep, a comma list, or all.");
+            stderr.WriteLine(InspectUsage);
+            return 1;
+        }
+        var input = args[0];
+        if (!File.Exists(input)) { stderr.WriteLine($"Inspect input was not found: {input}"); return 1; }
+        if (!Path.GetExtension(input).Equals(".firmament", StringComparison.OrdinalIgnoreCase))
+        {
+            stderr.WriteLine("--ir expects a Firmament part (.firmament). For STEP topology, use aetheris analyze.");
+            return 1;
+        }
+        var fullPath = Path.GetFullPath(input);
+        var rendered = Aetheris.Kernel.Firmament.Analysis.FirmamentIrText.Render(File.ReadAllText(fullPath), Path.GetDirectoryName(fullPath), levels);
+        if (!rendered.IsSuccess)
+        {
+            foreach (var diagnostic in rendered.Diagnostics) stderr.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
+            return 1;
+        }
+        stdout.Write(rendered.Value);
+        return 0;
+    }
+
     private static void WriteInspectHelp(TextWriter stdout)
     {
         stdout.WriteLine("Inspect what Aetheris understands a model to mean.");
@@ -5863,6 +5890,8 @@ Model CanonicalPanel {
         stdout.WriteLine();
         stdout.WriteLine(InspectUsage);
         stdout.WriteLine("Example: aetheris inspect part.firmament --json");
+        stdout.WriteLine("Example: aetheris inspect part.firmament --ir brep");
+        stdout.WriteLine("--ir prints the stages between source and STEP as text: the bound composition (feature), its section stack (stack) and the exact B-rep with semantic names (brep).");
     }
 
     private static void WriteViewHelp(TextWriter stdout)

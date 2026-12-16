@@ -40,6 +40,20 @@ public readonly record struct TorusSurface
         _yAxis = Direction3D.Create(v);
     }
 
+    /// <summary>Restores a stored torus without re-deriving its frame.</summary>
+    internal static TorusSurface Restore(Point3D center, Direction3D axis, double majorRadius, double minorRadius, Direction3D xAxis, Direction3D yAxis)
+    {
+        StoredFrame.RequirePositive(majorRadius, minorRadius);
+        StoredFrame.RequireOrthonormal(axis, xAxis, yAxis);
+        return new TorusSurface(center, axis, majorRadius, minorRadius, xAxis, yAxis, restored: true);
+    }
+
+    private TorusSurface(Point3D center, Direction3D axis, double majorRadius, double minorRadius, Direction3D xAxis, Direction3D yAxis, bool restored)
+    {
+        _ = restored;
+        Center = center; Axis = axis; MajorRadius = majorRadius; MinorRadius = minorRadius; _xAxis = xAxis; _yAxis = yAxis;
+    }
+
     public Point3D Center { get; }
 
     public Direction3D Axis { get; }

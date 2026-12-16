@@ -41,6 +41,16 @@ public readonly record struct Direction3D
         return true;
     }
 
+    /// <summary>Restores stored unit components without renormalizing them, so a
+    /// saved direction reloads bit for bit. Refuses values that are not unit length.</summary>
+    internal static Direction3D FromStoredComponents(double x, double y, double z)
+    {
+        var lengthSquared = (x * x) + (y * y) + (z * z);
+        if (!double.IsFinite(lengthSquared) || System.Math.Abs(lengthSquared - 1d) > 1e-12)
+            throw new ArgumentOutOfRangeException(nameof(x), "A stored direction must be a finite unit vector.");
+        return new Direction3D(x, y, z);
+    }
+
     internal static Direction3D FromNonzeroDisplacement(Vector3D displacement)
     {
         if (!displacement.TryNormalizeNonzero(out var normalized))

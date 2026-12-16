@@ -50,6 +50,20 @@ public readonly record struct Ellipse3Curve
         _yAxis = yAxis;
     }
 
+    /// <summary>Restores a stored ellipse without re-deriving its frame.</summary>
+    internal static Ellipse3Curve Restore(Point3D center, Direction3D normal, double majorRadius, double minorRadius, Direction3D xAxis, Direction3D yAxis)
+    {
+        StoredFrame.RequirePositive(majorRadius, minorRadius);
+        StoredFrame.RequireOrthonormal(normal, xAxis, yAxis);
+        return new Ellipse3Curve(center, normal, majorRadius, minorRadius, xAxis, yAxis, restored: true);
+    }
+
+    private Ellipse3Curve(Point3D center, Direction3D normal, double majorRadius, double minorRadius, Direction3D xAxis, Direction3D yAxis, bool restored)
+    {
+        _ = restored;
+        Center = center; Normal = normal; MajorRadius = majorRadius; MinorRadius = minorRadius; _xAxis = xAxis; _yAxis = yAxis;
+    }
+
     public Point3D Center { get; }
 
     public Direction3D Normal { get; }

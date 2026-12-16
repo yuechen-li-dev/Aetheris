@@ -39,6 +39,20 @@ public readonly record struct Circle3Curve
         _yAxis = yAxis;
     }
 
+    /// <summary>Restores a stored circle without re-deriving its frame.</summary>
+    internal static Circle3Curve Restore(Point3D center, Direction3D normal, double radius, Direction3D xAxis, Direction3D yAxis)
+    {
+        StoredFrame.RequirePositive(radius);
+        StoredFrame.RequireOrthonormal(normal, xAxis, yAxis);
+        return new Circle3Curve(center, normal, radius, xAxis, yAxis, restored: true);
+    }
+
+    private Circle3Curve(Point3D center, Direction3D normal, double radius, Direction3D xAxis, Direction3D yAxis, bool restored)
+    {
+        _ = restored;
+        Center = center; Normal = normal; Radius = radius; _xAxis = xAxis; _yAxis = yAxis;
+    }
+
     public Point3D Center { get; }
 
     public Direction3D Normal { get; }

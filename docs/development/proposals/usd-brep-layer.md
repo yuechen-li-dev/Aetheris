@@ -38,7 +38,7 @@ One `.usda` file. Non-Aetheris tools see a normal `Xform` with a `Mesh`.
     upAxis = "Z"
     customLayerData = {
         dictionary aetheris = {
-            int formatVersion = 1
+            string formatVersion = "1.0"
             string kernelVersion = "2.1.0+3b6e951b"
         }
     }
@@ -126,17 +126,33 @@ is an error naming both hashes, never a silent different file.
 
 ## Provenance and cache
 
-`AetherisSource` is optional. It holds the root Firmament source, its lock file
-and module resources, and their hashes. With it, Aetheris can recompile or edit
+`AetherisSource` holds the root Firmament source, its lock file and module
+resources, and their hashes. **Save** (a Helios project) embeds it. **Export**
+omits it unless `--include-source` is given, because sharing the file would
+otherwise share the design source. With source, Aetheris can recompile or edit
 the part. Without it, the part opens read-only with full semantics, which is
 still more than an imported STEP file.
 
+### A stable format contract
+
+The B-rep layer has its own version, independent of kernel releases. The kernel
+changes often. The layer's meaning does not.
+
+- `formatVersion` is `major.minor`. Within a major version, changes are
+  additive only: new optional attributes, never a changed meaning or layout.
+  Every later kernel reads every file of a major version it supports.
+- A new major version is a deliberate break with a written migration. Readers
+  keep reading the previous major version for at least one release cycle.
+- `kernelVersion` is recorded for diagnosis. It never decides whether a file
+  is readable.
+
 Two uses with different trust rules:
 
-- **Cache.** `build part.firmament` may load `part.usda` when `sourceSha256`,
-  dependency hashes and `kernelVersion` all match the current ones. Anything
-  else rebuilds. Matching the kernel exactly keeps the rule simple. Relaxing it
-  needs evidence that output is stable across versions.
+- **Cache.** `build part.firmament` loads `part.usda` when `sourceSha256` and
+  the dependency hashes match. A kernel update does not invalidate it. The cost
+  is explicit: a newer kernel that would build a different body for the same
+  source keeps serving the stored one until the source changes. `--strict-kernel`
+  also requires `kernelVersion` to match and rebuilds otherwise.
 - **Interchange.** A file without source, or with stale source, is used only
   after `TopologyGraphValidator`, `BrepBindingValidator` and the content hash
   pass.
@@ -152,8 +168,9 @@ Two uses with different trust rules:
   values, not text.
 - Crate files are refused with `usd-binary-unsupported`, which says to export
   USDA.
-- Unknown `formatVersion` is refused. Newer minor fields are ignored only when
-  the version says they are optional.
+- An unsupported major version is refused with `usd-brep-version-unsupported`.
+  A newer minor version of a supported major is read, and attributes the reader
+  does not know are ignored, because a minor version only adds optional ones.
 
 ## Commands
 
@@ -186,10 +203,9 @@ occurrences), binary crate, a registered schema plugin, a curve kind for exact
 equation geometry, and proposing the layer to the Alliance for OpenUSD. That
 proposal should wait until acceptance 1 holds across the corpus.
 
-## Decisions needed
+## Decisions
 
-1. Embed Firmament source by default? Sharing the USD then shares the design
-   source. Proposal: embed on save (Helios project), omit on export unless
-   `--include-source`.
-2. Is exact kernel-version matching acceptable for the cache?
-3. One file (proposed) or a `.usda` plus a sidecar for the B-rep?
+1. Source: embedded on save, omitted on export unless `--include-source`.
+2. Versioning: a stable `formatVersion` contract; kernel version is
+   informational; `--strict-kernel` opts into exact matching.
+3. One file.

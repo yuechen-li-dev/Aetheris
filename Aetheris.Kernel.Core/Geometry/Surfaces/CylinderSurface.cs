@@ -39,6 +39,20 @@ public readonly record struct CylinderSurface
         _yAxis = yAxis;
     }
 
+    /// <summary>Restores a stored cylinder without re-deriving its frame.</summary>
+    internal static CylinderSurface Restore(Point3D origin, Direction3D axis, double radius, Direction3D xAxis, Direction3D yAxis)
+    {
+        StoredFrame.RequirePositive(radius);
+        StoredFrame.RequireOrthonormal(axis, xAxis, yAxis);
+        return new CylinderSurface(origin, axis, radius, xAxis, yAxis, restored: true);
+    }
+
+    private CylinderSurface(Point3D origin, Direction3D axis, double radius, Direction3D xAxis, Direction3D yAxis, bool restored)
+    {
+        _ = restored;
+        Origin = origin; Axis = axis; Radius = radius; _xAxis = xAxis; _yAxis = yAxis;
+    }
+
     public Point3D Origin { get; }
 
     public Direction3D Axis { get; }

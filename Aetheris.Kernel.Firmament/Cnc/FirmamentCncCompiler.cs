@@ -204,7 +204,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         }
         void Add(DeclarationSyntax declaration, IdentifierSyntax id, string kind)
         {
-            if (!entries.TryAdd(id.Text,new(declaration,id.Text,kind)))
+            if (!entries.TryAdd(id.Text,new(declaration,id.Text,kind,KindOf)))
                 throw new Rejection("cnc-duplicate", $"'{id.Text}' is declared twice. Give each item a unique name.", id.Span);
         }
         void CheckBinding()
@@ -310,6 +310,8 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             Rules = rules, InspectionPlan = inspection, BoreCapabilities = selected
         };
     }
+
+    private string? KindOf(string name) => entries.TryGetValue(name, out var e) ? e.Kind : null;
 
     private Entry[] Of(string kind) => entries.Values.Where(e => e.Kind == kind).ToArray();
 
@@ -525,7 +527,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
 
     private double Measure(Entry item, string field, string unit)
     {
-        return Number(item.Field(field),unit,item);
+        return Number(item.Field(field),unit,item,$"{item.Name}.{field}");
     }
 
     private double Mm(Entry item, string field) => Measure(item, field, "mm");
@@ -540,13 +542,22 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         return n > 0 && n <= int.MaxValue && Math.Truncate(n) == n ? (int)n : throw item.Error(field, "Use a positive integer.");
     }
 
-    private double Number(ExpressionSyntax e, string unit, Entry? owner = null)
+    private double Number(ExpressionSyntax e, string unit, Entry? owner = null, string? label = null)
     {
         var value = Evaluate(e,owner);
         if (value.Unit != unit)
-            throw new Rejection("cnc-measure", $"Expected a finite {(unit == "" ? "number" : unit + " quantity")}. Check units and member references.", e.Span);
+            throw new Rejection("cnc-measure", $"{(label is null ? "" : label + ": ")}Expected {Quantity(unit)}, found {Quantity(value.Unit)}. Check units and member references.", e.Span);
         return value.Number;
     }
+
+    private static string Quantity(string unit) => unit switch
+    {
+        "" => "a plain number",
+        "mm" => "a length in mm",
+        "deg" or "rad" => $"an angle ({unit})",
+        "s" or "ms" or "min" => $"a time ({unit})",
+        _ => $"a quantity in {unit}"
+    };
 
     // The shared binder owns data expressions. Follow domain object links only
     // for members left in the nominal AST, independent of declaration order.
@@ -588,7 +599,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
 
     private static Rejection Diagnostic(FirmamentV2ValidationDiagnostic d) => new(d.Code, d.Message, d.SourceSpan ?? new(0, 0));
 
-    private sealed class Entry(DeclarationSyntax declaration, string name, string kind)
+    private sealed class Entry(DeclarationSyntax declaration, string name, string kind, Func<string, string?>? kindOf = null)
     {
         public string Name => name;
         public string Kind => kind;
@@ -611,7 +622,17 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         public T Link<T>(string field, Dictionary<string, T> items)
         {
             var key = Identifier(field);
-            return items.TryGetValue(key, out var value) ? value : throw Error(field, $"Unknown or incompatible reference '{key}'.");
+            if (items.TryGetValue(key, out var value)) return value;
+            // Name what the field takes and what the reference is, so a Record
+            // passed where an instance belongs is distinguishable from a typo.
+            var expected = items.Keys.Select(k => kindOf?.Invoke(k)).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            var want = expected.Length == 0 ? "a matching declaration" : string.Join(" or ", expected);
+            var actual = kindOf?.Invoke(key);
+            var candidates = items.Keys.Order(StringComparer.Ordinal).Take(8).ToArray();
+            var available = candidates.Length == 0 ? "" : $" Available: {string.Join(", ", candidates)}{(items.Count > candidates.Length ? ", ..." : "")}.";
+            throw Error(field, actual is null
+                ? $"'{key}' is not declared as {want}.{available}"
+                : $"'{key}' is a {actual}; {field} needs {want}.{available}");
         }
         public ExpressionSyntax[] List(string field) =>
             Field(field) is SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list &&

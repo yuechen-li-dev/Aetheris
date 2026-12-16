@@ -77,6 +77,7 @@ public sealed record ForgeAnalysisInvocationResult(
     TimeSpan TemplateInvocationTime,
     TimeSpan AnalysisCompilationTime)
 {
-    public bool IsSuccess => AnalysisIr is not null && NativeResult?.IsSuccess == true && Abaqus is not null
+    public bool IsSuccess => AnalysisIr is not null && NativeResult?.IsSuccess == true
+        && (AnalysisIr.Mode != AnalysisMode.ProductionSolid || !AbaqusInpExporter.SupportsBoundaryConditions(AnalysisIr) || Abaqus is not null)
         && Diagnostics.All(item => item.Severity != ForgeDiagnosticSeverity.Error);
 }

@@ -11,6 +11,10 @@ Model InvalidCylindricalMap {
         GeometryMap: Cylindrical
         CylinderRadius: 100mm
         CylinderAngle: 90deg
+        Force Tip {
+            Region: PatchParameters.face(+X)
+            Vector: [0N, 0N, -1N]
+        }
         Fixed Root { Region: PatchParameters.face(-X) }
     }
 }

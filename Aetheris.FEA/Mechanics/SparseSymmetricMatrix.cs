@@ -1,15 +1,19 @@
+using Aetheris.Sparse;
+
 namespace Aetheris.FEA.Mechanics;
 
-/// <summary>Minimal deterministic compressed-row sparse matrix for conventional PCG.</summary>
+/// <summary>Mutable FEA assembly. Solve uses a fresh CSR snapshot after boundary conditions.</summary>
 public sealed class SparseSymmetricMatrix
 {
-    private readonly SortedDictionary<int, double>[] rows;
+    private readonly SparseBuilder builder;
+    private IReadOnlyList<SortedDictionary<int, double>> rows => builder.Rows;
+    public CsrMatrix ToCsr() => builder.Freeze();
 
     public SparseSymmetricMatrix(int size)
     {
         if (size < 1) throw new ArgumentOutOfRangeException(nameof(size));
         Size = size;
-        rows = Enumerable.Range(0, size).Select(_ => new SortedDictionary<int, double>()).ToArray();
+        builder = new(size, size);
     }
 
     public int Size { get; }
@@ -21,7 +25,7 @@ public sealed class SparseSymmetricMatrix
     {
         if (!double.IsFinite(value)) throw new ArithmeticException("Sparse assembly received a non-finite value.");
         if (double.Abs(value) < 1e-30) return;
-        rows[row][column] = rows[row].TryGetValue(column, out var current) ? current + value : value;
+        builder.Add(row, column, value);
     }
 
     public double[] Multiply(IReadOnlyList<double> vector)
@@ -90,71 +94,81 @@ public sealed class SparseSymmetricMatrix
 
 public static class PreconditionedConjugateGradient
 {
-    public static (double[] Solution, SolverConvergence Convergence) Solve(SparseSymmetricMatrix matrix, double[] rhs, double relativeTolerance = 1e-9, int? maximumIterations = null)
-        =>Solve(matrix,rhs,new JacobiPreconditioner(matrix),relativeTolerance,maximumIterations);
-
-    public static (double[] Solution, SolverConvergence Convergence) Solve(SparseSymmetricMatrix matrix,double[] rhs,ISpdPreconditioner preconditioner,double relativeTolerance=1e-9,int? maximumIterations=null)
+    public static (double[] Solution, SolverConvergence Convergence) Solve(SparseSymmetricMatrix matrix,
+        double[] rhs, double relativeTolerance = 1e-9, int? maximumIterations = null)
     {
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        var n = matrix.Size;
-        var max = maximumIterations ?? double.Max(100, 4 * n);
-        var x = new double[n];
-        var r = (double[])rhs.Clone();
-        var initial = Norm(r);
-        var history = new List<double> { initial };
-        if (initial == 0) return (x, new(true, 0, 0, 0, history, System.Diagnostics.Stopwatch.GetElapsedTime(started)));
-        var z = preconditioner.Apply(r);
-        var preconditionedHistory=new List<double>{double.Sqrt(double.Max(0,Dot(r,z)))};
-        var p = (double[])z.Clone();
-        var rz = Dot(r, z);
-        var converged = false;
-        var iteration = 0;
-        for (; iteration < max; iteration++)
-        {
-            var ap = matrix.Multiply(p);
-            var denominator = Dot(p, ap);
-            if (!double.IsFinite(denominator) || denominator <= 0) break;
-            var alpha = rz / denominator;
-            for (var i = 0; i < n; i++) { x[i] += alpha * p[i]; r[i] -= alpha * ap[i]; }
-            var residual = Norm(r);
-            history.Add(residual);
-            z=preconditioner.Apply(r);
-            preconditionedHistory.Add(double.Sqrt(double.Max(0,Dot(r,z))));
-            if (residual <= relativeTolerance * initial) { converged = true; iteration++; break; }
-            var nextRz = Dot(r, z);
-            var beta = nextRz / rz;
-            for (var i = 0; i < n; i++) p[i] = z[i] + beta * p[i];
-            rz = nextRz;
-        }
-        return (x, new(converged, iteration, initial, history[^1], history, System.Diagnostics.Stopwatch.GetElapsedTime(started),preconditionedHistory));
+        var csr = matrix.ToCsr();
+        return Run(csr, rhs, new Jacobi(csr).Apply, relativeTolerance, maximumIterations);
     }
 
-    private static double Dot(IReadOnlyList<double> a, IReadOnlyList<double> b) { var sum = 0d; for (var i = 0; i < a.Count; i++) sum += a[i] * b[i]; return sum; }
-    private static double Norm(IReadOnlyList<double> a) => double.Sqrt(Dot(a, a));
+    public static (double[] Solution, SolverConvergence Convergence) Solve(SparseSymmetricMatrix matrix,
+        double[] rhs, ISpdPreconditioner preconditioner, double relativeTolerance = 1e-9, int? maximumIterations = null)
+        => Run(matrix.ToCsr(), rhs, preconditioner.Apply, relativeTolerance, maximumIterations);
+
+    internal static (double[], SolverConvergence) Run(CsrMatrix matrix, double[] rhs,
+        LinearMap apply, double tolerance, int? limit)
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var x = new double[matrix.RowCount];
+        var history = new List<double>();
+        var preconditioned = new List<double>();
+        var result = new PcgSolver(x.Length).Solve(matrix.Multiply, rhs, x, apply, tolerance, limit, sample =>
+        {
+            history.Add(sample.Residual);
+            preconditioned.Add(sample.PreconditionedResidual);
+        }, restartOnDrift: false);
+        bool reachedTarget = result.Status is PcgStatus.Converged or PcgStatus.RecursiveToleranceOnly;
+        return (x, new SolverConvergence(reachedTarget, result.Iterations, result.InitialResidual,
+            history.Count == 0 ? result.FinalResidual : history[^1], history,
+            System.Diagnostics.Stopwatch.GetElapsedTime(started), preconditioned)
+        {
+            RecomputedResidual = result.Status is PcgStatus.Converged or PcgStatus.RecursiveToleranceOnly
+                or PcgStatus.IterationLimit ? result.FinalResidual : null
+        });
+    }
 }
 
 public interface ISpdPreconditioner
 {
     string Name { get; }
     double[] Apply(IReadOnlyList<double> residual);
-}
 
-public sealed class IdentityPreconditioner(int size):ISpdPreconditioner
-{
-    public string Name=>"Identity";
-    public double[] Apply(IReadOnlyList<double> residual){if(residual.Count!=size)throw new ArgumentException("Residual length does not match preconditioner.",nameof(residual));return residual.ToArray();}
-}
-
-public sealed class JacobiPreconditioner:ISpdPreconditioner
-{
-    private readonly double[] inverseDiagonal;
-    public JacobiPreconditioner(SparseSymmetricMatrix matrix)
+    // Preserve existing custom FEA preconditioners. Built-ins override the span path.
+    void Apply(ReadOnlySpan<double> residual, Span<double> result)
     {
-        inverseDiagonal=new double[matrix.Size];
-        for(var i=0;i<matrix.Size;i++){var diagonal=matrix[i,i];if(!double.IsFinite(diagonal)||diagonal<=0)throw new InvalidOperationException($"Jacobi requires a finite positive diagonal at row {i}; got {diagonal:R}.");inverseDiagonal[i]=1/diagonal;}
+        var applied = Apply(residual.ToArray());
+        if (applied.Length != result.Length) throw new ArgumentException("Preconditioner size mismatch.");
+        applied.CopyTo(result);
     }
-    public string Name=>"Jacobi";
-    public double[] Apply(IReadOnlyList<double> residual){var result=new double[inverseDiagonal.Length];for(var i=0;i<result.Length;i++)result[i]=residual[i]*inverseDiagonal[i];return result;}
+
+    internal static double[] Evaluate(ISpdPreconditioner map, IReadOnlyList<double> residual)
+    {
+        var output = new double[residual.Count];
+        map.Apply(residual as double[] ?? residual.ToArray(), output);
+        return output;
+    }
+}
+
+public sealed class IdentityPreconditioner(int size) : ISpdPreconditioner
+{
+    public string Name => "Identity";
+    public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);
+
+    public void Apply(ReadOnlySpan<double> residual, Span<double> result)
+    {
+        if (residual.Length != size || result.Length != size) throw new ArgumentException("Preconditioner size mismatch.");
+        residual.CopyTo(result);
+    }
+}
+
+public sealed class JacobiPreconditioner : ISpdPreconditioner
+{
+    private readonly Jacobi factor;
+    public JacobiPreconditioner(SparseSymmetricMatrix matrix) : this(matrix.ToCsr()) { }
+    internal JacobiPreconditioner(CsrMatrix matrix) => factor = new(matrix);
+    public string Name => "Jacobi";
+    public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);
+    public void Apply(ReadOnlySpan<double> residual, Span<double> result) => factor.Apply(residual, result);
 }
 
 public sealed class BlockJacobi3Preconditioner:ISpdPreconditioner
@@ -169,52 +183,35 @@ public sealed class BlockJacobi3Preconditioner:ISpdPreconditioner
         }
     }
     public string Name=>"BlockJacobi3";
-    public double[] Apply(IReadOnlyList<double> residual)
+    public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);
+    public void Apply(ReadOnlySpan<double> residual, Span<double> result)
     {
-        var result=new double[residual.Count];for(var block=0;block<lower.Length;block++)
+        if (residual.Length != 3 * lower.Length || result.Length != residual.Length)
+            throw new ArgumentException("Preconditioner size mismatch.");
+        for(var block=0;block<lower.Length;block++)
         {
             var i=3*block;var l=lower[block];var y0=residual[i]/l[0];var y1=(residual[i+1]-l[1]*y0)/l[3];var y2=(residual[i+2]-l[2]*y0-l[4]*y1)/l[5];result[i+2]=y2/l[5];result[i+1]=(y1-l[4]*result[i+2])/l[3];result[i]=(y0-l[1]*result[i+1]-l[2]*result[i+2])/l[0];
-        }return result;
+        }
     }
     private static double Root(double value,int block){if(!double.IsFinite(value)||value<=0)throw new InvalidOperationException($"3x3 block Jacobi encountered a nonpositive pivot in block {block}: {value:R}.");return double.Sqrt(value);}
 }
 
-public sealed class IncompleteCholeskyZeroPreconditioner:ISpdPreconditioner
+public sealed class IncompleteCholeskyZeroPreconditioner : ISpdPreconditioner
 {
-    private readonly SortedDictionary<int,double>[] lower;
-    private readonly List<(int Row,double Value)>[] columnEntries;
-    public IncompleteCholeskyZeroPreconditioner(SparseSymmetricMatrix matrix,double diagonalShift=0)
+    private readonly IncompleteCholeskyZero factor;
+    public IncompleteCholeskyZeroPreconditioner(SparseSymmetricMatrix matrix, double diagonalShift = 0)
+        : this(matrix.ToCsr(), diagonalShift) { }
+
+    internal IncompleteCholeskyZeroPreconditioner(CsrMatrix matrix, double diagonalShift)
     {
-        if(!double.IsFinite(diagonalShift)||diagonalShift<0)throw new ArgumentOutOfRangeException(nameof(diagonalShift));
-        lower=Enumerable.Range(0,matrix.Size).Select(_=>new SortedDictionary<int,double>()).ToArray();
-        for(var i=0;i<matrix.Size;i++)
-        {
-            foreach(var j in matrix.Rows[i].Keys.Where(j=>j<i))
-            {
-                var sum=matrix[i,j];
-                foreach(var left in lower[i].Where(item=>item.Key<j))if(lower[j].TryGetValue(left.Key,out var right))sum-=left.Value*right;
-                var pivot=lower[j].GetValueOrDefault(j);if(!double.IsFinite(pivot)||pivot<=0)throw new InvalidOperationException($"IC(0) encountered an invalid pivot at row {j}.");
-                lower[i][j]=sum/pivot;
-            }
-            var diagonal=matrix[i,i]+diagonalShift;
-            foreach(var value in lower[i].Values)diagonal-=value*value;
-            if(!double.IsFinite(diagonal)||diagonal<=0)throw new InvalidOperationException($"IC(0) encountered a nonpositive pivot at row {i}: {diagonal:R}.");
-            lower[i][i]=double.Sqrt(diagonal);
-        }
-        columnEntries=Enumerable.Range(0,matrix.Size).Select(_=>new List<(int,double)>()).ToArray();
-        for(var row=0;row<matrix.Size;row++)foreach(var item in lower[row])if(item.Key<row)columnEntries[item.Key].Add((row,item.Value));
-        DiagonalShift=diagonalShift;
+        DiagonalShift = diagonalShift;
+        factor = new(matrix, diagonalShift);
     }
-    public string Name=>"IC(0)";
+
+    public string Name => "IC(0)";
     public double DiagonalShift { get; }
-    public double[] Apply(IReadOnlyList<double> residual)
-    {
-        var y=new double[lower.Length];
-        for(var i=0;i<y.Length;i++){var value=residual[i];foreach(var item in lower[i]){if(item.Key>=i)break;value-=item.Value*y[item.Key];}y[i]=value/lower[i][i];}
-        var result=new double[lower.Length];
-        for(var i=result.Length-1;i>=0;i--){var value=y[i];foreach(var item in columnEntries[i])value-=item.Value*result[item.Row];result[i]=value/lower[i][i];}
-        return result;
-    }
+    public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);
+    public void Apply(ReadOnlySpan<double> residual, Span<double> result) => factor.Apply(residual, result);
 }
 
 public sealed record SymmetricDiagonalScaling(SparseSymmetricMatrix Matrix,double[] RightHandSide,double[] Scale,double MinimumScale,double MaximumScale)

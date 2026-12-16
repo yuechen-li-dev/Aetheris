@@ -76,6 +76,7 @@ cannot honour.
 
 - [PMI](firmament/pmi.md)
 - [Linear-elastic FEA](firmament/fea.md)
+- [Sparse linear algebra in C#](reference/sparse.md)
 - [Drawings: PDF, SVG and PowerPoint](drawings.md)
 - [Reading engineering drawings with Drawing Notes](drawing-notes.md)
 

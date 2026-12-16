@@ -1,0 +1,33 @@
+Model PinPlate {
+    units: mm
+    Box Plate { size: [100mm, 50mm, 10mm] }
+    Modify Plate {
+        Hole<Shaft> Pin {
+            On: +Z
+            Center: Point2(25mm, 0mm)
+            Diameter: 20mm
+            End: ThroughAll
+        }
+        Hole<Shaft> Relief {
+            On: +Z
+            Center: Point2(-15mm, 5mm)
+            Diameter: 10mm
+            End: ThroughAll
+        }
+    }
+    Analysis LinearElastic Pull {
+        Body: Plate
+        Material: Standard.Materials.Aluminum.6061_T6
+        Foundation Backing {
+            Region: Plate.face(-X)
+            Pressure: 10MPa
+            Compression: 0.01mm
+        }
+        Bearing PinLoad {
+            Region: Plate.Pin
+            Vector: [400N, 0N, 0N]
+        }
+        Lattice: [20, 10, 2]
+        Results: [Displacement, Stress, ReactionForce, StrainEnergy]
+    }
+}

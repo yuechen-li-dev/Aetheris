@@ -6,11 +6,11 @@ using Aetheris.Kernel.StandardLibrary.Materials;
 namespace Aetheris.FEA.Analysis;
 
 public enum AnalysisKind { LinearStaticElasticity }
-public enum AnalysisMode { ProductionSolid, ExperimentalShell }
+public enum AnalysisMode { ProductionSolid, ExperimentalShell, LayeredPlate }
 public enum ThinWallGeometryMapKind { Flat, Cylindrical }
 public enum AnalysisResultField { Displacement, Strain, Stress, ReactionForce, StrainEnergy }
-public enum BoundaryLoadKind { Traction, ResultantForce, Pressure }
-public enum LoadDistributionPolicy { TotalResultantOverSelectedArea, TractionPerUnitArea, PressureNormalToSurface }
+public enum BoundaryLoadKind { Traction, ResultantForce, Pressure, Bearing }
+public enum LoadDistributionPolicy { TotalResultantOverSelectedArea, TractionPerUnitArea, PressureNormalToSurface, CosineBearing }
 public enum AnalysisGeometrySourceKind { FirmamentNative, InlineStep, NativeSheetMetal }
 public enum DisplacementComponent { X, Y, Z }
 
@@ -51,7 +51,10 @@ public sealed record DisplacementConstraintIr(
     SemanticRegionBinding Region,
     IReadOnlySet<DisplacementComponent> Components,
     Vector3D ValueMeters,
-    AnalysisProvenance Provenance);
+    AnalysisProvenance Provenance)
+{
+    public double? FoundationPascalPerMeter { get; init; }
+}
 
 public sealed record BoundaryLoadIr(
     string Id,
@@ -76,12 +79,33 @@ public sealed record AnalysisBodyIr(
     string? ResourceHash,
     AnalysisProvenance Provenance)
 {
+    public IReadOnlyList<Geometry.ThroughOpening> Openings { get; init; } = [];
     public AnalysisGeometrySourceKind GeometrySource => Enum.Parse<AnalysisGeometrySourceKind>(SourceKind);
 }
 
 public sealed record AnalysisResultSemantics(AnalysisResultField Field,string Representation,string Unit,string Location,string Recovery);
 public static class AnalysisResultContracts
 {
+    public static AnalysisResultSemantics Describe(AnalysisResultField field,AnalysisMode mode)
+    {
+        var semantics=Describe(field);
+        if(mode==AnalysisMode.ProductionSolid) return semantics;
+        if(field==AnalysisResultField.Displacement)
+            return semantics with {Location=mode==AnalysisMode.LayeredPlate?"plate midsurface node":"mapped shell surface node",
+                Recovery=mode==AnalysisMode.LayeredPlate?"projected plate displacement, including hanging-node interpolation":"mapped displacement basis"};
+        if(mode==AnalysisMode.LayeredPlate && field==AnalysisResultField.StrainEnergy)
+            return semantics with {Recovery="base plate energy, checked against the element sum, excludes one-way warping"};
+        if(field is not (AnalysisResultField.Strain or AnalysisResultField.Stress)) return semantics;
+        if(mode==AnalysisMode.ExperimentalShell)
+            return semantics with {Location="occupied patch cell center at normalized thickness -1, 0 and +1",
+                Recovery="3D displacement gradient at lower surface, midplane and upper surface, tensor shear"};
+        return semantics with {
+            Location="occupied plate cell center at normalized thickness -1 and +1",
+            Recovery=field==AnalysisResultField.Stress
+                ?"free-surface plane stress estimate with moment-preserving warping; signed hoop stress at the opening is separate"
+                :"plane stress compliance of the recovered free-surface stress, tensor shear"};
+    }
+
     public static AnalysisResultSemantics Describe(AnalysisResultField field)=>field switch
     {
         AnalysisResultField.Displacement=>new(field,"Vector3","m","admitted lattice node","primary solved degrees of freedom; aggregated nodes are affine extensions"),
@@ -106,6 +130,9 @@ public sealed record ExperimentalShellSettings(
     double? CylinderRadiusMeters = null,
     double? CylinderAngleRadians = null);
 
+/// <summary>Grid directions run from the clamp toward the opposite edge and across the span.</summary>
+public sealed record LayeredPlateSettings(double ThicknessMeters,int Along,int Across,int Order,int RimSplits);
+
 public sealed record LinearElasticAnalysisIr(
     string Id,
     AnalysisKind Kind,
@@ -119,7 +146,8 @@ public sealed record LinearElasticAnalysisIr(
     AnalysisMode Mode = AnalysisMode.ProductionSolid,
     ExperimentalShellSettings? ExperimentalShell = null,
     MidsurfacePatchGraph? MidsurfacePatchGraph = null,
-    IReadOnlyList<BodyForceIr>? BodyForces = null);
+    IReadOnlyList<BodyForceIr>? BodyForces = null,
+    LayeredPlateSettings? LayeredPlate = null);
 
 public enum AnalysisDiagnosticSeverity { Info, Warning, Error }
 public sealed record AnalysisDiagnostic(string Code, AnalysisDiagnosticSeverity Severity, string Message, AnalysisProvenance? Provenance = null);
@@ -129,6 +157,7 @@ public static class AnalysisIrValidator
     public static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis)
     {
         var diagnostics = new List<AnalysisDiagnostic>();
+        ValidateSetup(analysis,diagnostics);
         if (analysis.Materials.Count == 0)
             diagnostics.Add(Error("fea-missing-material", "Linear elasticity requires one material assignment.", analysis.Provenance));
         if (analysis.Materials.Count > 1)
@@ -158,6 +187,10 @@ public static class AnalysisIrValidator
             if(analysis.Materials.Any(material=>material.DensityKilogramsPerCubicMeter is null or <=0))
                 diagnostics.Add(Error("fea-body-force-density-missing",$"Body force '{load.Id}' requires a finite positive material density.",load.Provenance));
         }
+        if(analysis.Mode==AnalysisMode.LayeredPlate)
+            LayeredPlateAdmission.Validate(analysis,diagnostics);
+        else if(analysis.LayeredPlate!=null)
+            diagnostics.Add(Error("layered-mode-required","Layered settings require Mode: LayeredPlate.",analysis.Provenance));
         if(analysis.Mode!=AnalysisMode.ExperimentalShell&&(analysis.BodyForces?.Count??0)>0)
             diagnostics.Add(Error("fea-body-force-mode-unsupported","BodyForce is currently qualified only for ExperimentalShell.",analysis.Provenance));
         if(analysis.Mode==AnalysisMode.ExperimentalShell)
@@ -181,6 +214,65 @@ public static class AnalysisIrValidator
                 diagnostics.Add(Error("thinwall-geometry-unsupported","ExperimentalShell X0 does not infer midsurfaces or thickness from imported STEP.",analysis.Body.Provenance));
         }
         return diagnostics;
+    }
+
+    private static void ValidateSetup(LinearElasticAnalysisIr a,List<AnalysisDiagnostic> diagnostics)
+    {
+        var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Name(string id,AnalysisProvenance source)
+        {
+            if(string.IsNullOrWhiteSpace(id) || !names.Add(id))
+                diagnostics.Add(Error("fea-duplicate-condition-id",
+                    $"Give each load and restraint a unique name. '{id}' is empty or already used.",source));
+        }
+        var support=new HashSet<(string,DisplacementComponent)>();
+        var directions=new HashSet<DisplacementComponent>();
+        string Face(SemanticRegionBinding r)=>r.ExactBrepFaceId ?? r.Path;
+        foreach(var c in a.Constraints)
+        {
+            Name(c.Id,c.Provenance);
+            if(c.FoundationPascalPerMeter is double stiffness && (a.Mode!=AnalysisMode.ProductionSolid ||
+                !double.IsFinite(stiffness) || stiffness<=0 || c.Components.Count!=3 || c.ValueMeters.Length!=0))
+                diagnostics.Add(Error("fea-foundation-invalid","Use ProductionSolid and positive reference pressure and compression for a bonded foundation.",c.Provenance));
+            if(!double.IsFinite(c.ValueMeters.Length))
+                diagnostics.Add(Error("fea-invalid-constraint","Specify finite prescribed displacements.",c.Provenance));
+            directions.UnionWith(c.Components);
+            var overlap=c.Components.Order().Where(d=>!support.Add((Face(c.Region),d))).ToArray();
+            if(overlap.Length>0)
+                diagnostics.Add(Error("fea-duplicate-restraint",
+                    $"{c.Region.Path} already restrains {string.Join(", ",overlap)}. Remove the repeated components from '{c.Id}'.",c.Provenance));
+        }
+        if(a.Constraints.Count>0 && directions.Count<3)
+            diagnostics.Add(Error("fea-rigid-body-mode",
+                $"The body can translate freely in {string.Join(", ",Enum.GetValues<DisplacementComponent>().Except(directions))}. Add restraints in those directions.",a.Provenance));
+
+        bool driven=a.Constraints.Any(c=>c.ValueMeters.Length>0);
+        foreach(var load in a.Loads)
+        {
+            Name(load.Id,load.Provenance);
+            var v=load.VectorSi;
+            if(load.Kind==BoundaryLoadKind.Bearing && (a.Mode!=AnalysisMode.ProductionSolid ||
+                load.Distribution!=LoadDistributionPolicy.CosineBearing || v.Z!=0 || !(v.Length>0) ||
+                !a.Body.Openings.Any(c=>c.HalfSpine.LengthSquared==0 && load.Region.Path==a.Body.Id+"."+c.Name)))
+                diagnostics.Add(Error("fea-bearing-invalid","Use a named round through shaft and a nonzero XY resultant in N with ProductionSolid.",load.Provenance));
+            bool pressure=load.Kind==BoundaryLoadKind.Pressure;
+            if(pressure ? load.PressurePascal==0 : v.LengthSquared==0) continue;
+            driven=true;
+            bool Fixed(DisplacementComponent d)=>a.Constraints.Any(c=>c.FoundationPascalPerMeter==null &&
+                Face(c.Region)==Face(load.Region) && c.Components.Contains(d));
+            if((Fixed(DisplacementComponent.X)||!pressure && v.X==0) &&
+               (Fixed(DisplacementComponent.Y)||!pressure && v.Y==0) &&
+               (Fixed(DisplacementComponent.Z)||!pressure && v.Z==0))
+                diagnostics.Add(Error("fea-load-on-restraint",
+                    $"'{load.Id}' acts entirely on restrained directions of {load.Region.Path}. Load a free face or change the restraints.",load.Provenance));
+        }
+        foreach(var body in a.BodyForces??[])
+        {
+            Name(body.Id,body.Provenance);
+            driven |= body.AccelerationMetersPerSecondSquared.LengthSquared>0;
+        }
+        if(!driven) diagnostics.Add(Error("fea-missing-load",
+            "Provide a nonzero force, traction, pressure or supported body load.",a.Provenance));
     }
 
     private static AnalysisDiagnostic Error(string code, string message, AnalysisProvenance provenance) =>

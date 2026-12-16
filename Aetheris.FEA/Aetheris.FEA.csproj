@@ -6,11 +6,13 @@
     <Description>Bounded linear-elastic analysis, semantic boundary conditions, and verification artifacts for Aetheris.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Aetheris.Sparse\Aetheris.Sparse.csproj" />
     <ProjectReference Include="..\Aetheris.Continuum\Aetheris.Continuum.csproj" />
     <ProjectReference Include="..\Aetheris.Kernel.Core\Aetheris.Kernel.Core.csproj" />
     <ProjectReference Include="..\Aetheris.Semantics\Aetheris.Semantics.csproj" />
     <ProjectReference Include="..\Aetheris.Kernel.Firmament\Aetheris.Kernel.Firmament.csproj" />
     <ProjectReference Include="..\Aetheris.Kernel.StandardLibrary\Aetheris.Kernel.StandardLibrary.csproj" />
     <ProjectReference Include="..\Aetheris.SheetMetal\Aetheris.SheetMetal.csproj" />
+    <InternalsVisibleTo Include="Aetheris.FEA.LayerProbe" />
   </ItemGroup>
 </Project>

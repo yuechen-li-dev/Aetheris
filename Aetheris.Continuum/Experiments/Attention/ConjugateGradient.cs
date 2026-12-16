@@ -1,3 +1,4 @@
+using Aetheris.Sparse;
 using System.Diagnostics;
 
 namespace Aetheris.Continuum.Experiments.Attention;
@@ -29,66 +30,41 @@ public static class ConjugateGradient
         if (rightHandSide.Length != system.UnknownCount) throw new ArgumentException("Right-hand side length mismatch.");
         if (preconditioner.Size != system.UnknownCount) throw new ArgumentException("Preconditioner size mismatch.");
 
-        var count = system.UnknownCount;
-        var x = new double[count];
-        var r = rightHandSide.ToArray();
-        var z = new double[count];
-        var p = new double[count];
-        var ap = new double[count];
-        var initial = Norm(r);
-        var history = new List<ResidualSample> { new(0, initial, initial == 0d ? 0d : 1d) };
-        if (initial == 0d)
-        {
-            return new LinearSolveResult(x, 0, 0, 0d, 0d, 0d, 0d, 0d, history);
-        }
-
         preconditioner.ResetMetrics();
-        long matrixTicks = 0;
-        long preconditionerTicks = 0;
-        var total = Stopwatch.StartNew();
-        var stamp = Stopwatch.GetTimestamp();
-        preconditioner.Apply(r, z);
-        preconditionerTicks += Stopwatch.GetTimestamp() - stamp;
-        z.CopyTo(p, 0);
-        var rz = Dot(r, z);
-        if (!(rz > 0d) || !double.IsFinite(rz)) throw new InvalidOperationException("Preconditioner violated the positive-definite CG contract.");
+        return Measure(system.Apply, rightHandSide, preconditioner.Apply, relativeTolerance,
+            maximumIterations ?? Math.Max(100, 4 * system.PointsPerAxis));
+    }
 
-        var limit = maximumIterations ?? Math.Max(100, 4 * system.PointsPerAxis);
-        var matvecs = 0;
-        var iterations = 0;
-        for (var iteration = 1; iteration <= limit; iteration++)
+    internal static LinearSolveResult Measure(LinearMap multiply, ReadOnlySpan<double> rhs,
+        LinearMap apply, double tolerance, int limit)
+    {
+        long matrixTicks = 0, preconditionerTicks = 0;
+        var x = new double[rhs.Length];
+        var solver = new PcgSolver(x.Length);
+        var history = new List<ResidualSample>();
+        double initial = Norm(rhs);
+        var started = Stopwatch.GetTimestamp();
+        var result = solver.Solve(Product, rhs, x, Precondition, tolerance, limit, sample =>
+            history.Add(new(sample.Iteration, sample.Residual, initial == 0 ? 0 : sample.Residual / initial)));
+        if (result.Status is not (PcgStatus.Converged or PcgStatus.IterationLimit))
+            throw new InvalidOperationException($"PCG failed at iteration {result.Iterations} ({result.Status}).");
+        return new(x, result.Iterations, result.MatrixProducts, result.FinalResidual, result.RelativeResidual,
+            Stopwatch.GetElapsedTime(started).TotalMilliseconds, TicksToMilliseconds(matrixTicks),
+            TicksToMilliseconds(preconditionerTicks), history);
+
+        void Product(ReadOnlySpan<double> input, Span<double> output)
         {
-            stamp = Stopwatch.GetTimestamp();
-            system.Apply(p, ap);
+            long stamp = Stopwatch.GetTimestamp();
+            multiply(input, output);
             matrixTicks += Stopwatch.GetTimestamp() - stamp;
-            matvecs++;
-            var denominator = Dot(p, ap);
-            if (!(denominator > 0d) || !double.IsFinite(denominator)) throw new InvalidOperationException("Poisson operator violated the SPD CG contract.");
-            var alpha = rz / denominator;
-            Axpy(alpha, p, x);
-            Axpy(-alpha, ap, r);
-            var residual = Norm(r);
-            var relative = residual / initial;
-            history.Add(new ResidualSample(iteration, residual, relative));
-            iterations = iteration;
-            if (relative <= relativeTolerance) break;
-
-            stamp = Stopwatch.GetTimestamp();
-            preconditioner.Apply(r, z);
-            preconditionerTicks += Stopwatch.GetTimestamp() - stamp;
-            var nextRz = Dot(r, z);
-            if (!(nextRz > 0d) || !double.IsFinite(nextRz)) throw new InvalidOperationException("Preconditioner violated the positive-definite CG contract.");
-            var beta = nextRz / rz;
-            for (var i = 0; i < count; i++) p[i] = z[i] + (beta * p[i]);
-            rz = nextRz;
         }
 
-        total.Stop();
-        var final = history[^1];
-        return new LinearSolveResult(
-            x, iterations, matvecs, final.AbsoluteResidual, final.RelativeResidual,
-            total.Elapsed.TotalMilliseconds,
-            TicksToMilliseconds(matrixTicks), TicksToMilliseconds(preconditionerTicks), history);
+        void Precondition(ReadOnlySpan<double> input, Span<double> output)
+        {
+            long stamp = Stopwatch.GetTimestamp();
+            apply(input, output);
+            preconditionerTicks += Stopwatch.GetTimestamp() - stamp;
+        }
     }
 
     internal static double Dot(ReadOnlySpan<double> left, ReadOnlySpan<double> right)
@@ -99,11 +75,6 @@ public static class ConjugateGradient
     }
 
     internal static double Norm(ReadOnlySpan<double> value) => Math.Sqrt(Dot(value, value));
-
-    private static void Axpy(double alpha, ReadOnlySpan<double> source, Span<double> destination)
-    {
-        for (var i = 0; i < source.Length; i++) destination[i] += alpha * source[i];
-    }
 
     private static double TicksToMilliseconds(long ticks) => 1000d * ticks / Stopwatch.Frequency;
 }

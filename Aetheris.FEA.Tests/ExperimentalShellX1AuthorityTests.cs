@@ -51,6 +51,10 @@ public sealed class ExperimentalShellX1AuthorityTests
         var native=Compile("Canonical","FEA","ExperimentalShell","native-flat-cantilever.firmament");var synthetic=Compile("Canonical","FEA","ExperimentalShell","flat-cantilever.firmament");
         var nativeResult=Aetheris.FEA.Mechanics.LinearElasticSolver.Solve(native,new(RelativeResidualTolerance:1e-8,MaximumIterations:10000));var syntheticResult=Aetheris.FEA.Mechanics.LinearElasticSolver.Solve(synthetic,new(RelativeResidualTolerance:1e-8,MaximumIterations:10000));
         Assert.True(nativeResult.IsSuccess,string.Join("; ",nativeResult.Diagnostics.Select(x=>x.Code+":"+x.Message)));Assert.True(syntheticResult.IsSuccess);
+        var first=nativeResult.CellFields.First();
+        var faces=nativeResult.CellFields.Where(v=>v.I==first.I && v.J==first.J).OrderBy(v=>v.K).ToArray();
+        Assert.Equal(3,faces.Length);
+        Assert.Equal(.002,(faces[2].Position-faces[0].Position).Length,12);
         Assert.InRange(Math.Abs(nativeResult.MaximumDisplacementMeters-syntheticResult.MaximumDisplacementMeters)/syntheticResult.MaximumDisplacementMeters,0,1e-7);
         Assert.InRange(Math.Abs(nativeResult.StrainEnergy!.AlgebraicJoule-syntheticResult.StrainEnergy!.AlgebraicJoule)/syntheticResult.StrainEnergy.AlgebraicJoule,0,1e-7);
     }
@@ -63,6 +67,17 @@ public sealed class ExperimentalShellX1AuthorityTests
         var partialEdge=CompileResult("Invalid","FEA","ExperimentalShell","native-sheetmetal-partial-edge-interface.firmament");Assert.Contains(partialEdge.Diagnostics,x=>x.Code=="thinwall-sheetmetal-interface-mismatch");
     }
 
+    [Fact]
+    public void PerforatedPanelIncludesStockAndExcludesBothHoles()
+    {
+        var a=Compile("Canonical","FEA","ExperimentalShell","native-u-channel.firmament");
+        var panel=a.MidsurfacePatchGraph!.Patches.Single(p=>p.Identity=="Base").ParameterDomain;
+        Assert.True(panel.Contains(new(.05,.03,0)), "Web between the bores disappeared");
+        Assert.True(panel.Contains(new(.025,.015,0)));
+        Assert.False(panel.Contains(new(.025,.030,0)));
+        Assert.False(panel.Contains(new(.075,.030,0)));
+    }
+
     [Trait("Category", "Slow")]
     [Fact]
     public void NativeTwoBendChannelRetainsOpeningsAndConformingInterfaces()
@@ -71,6 +86,8 @@ public sealed class ExperimentalShellX1AuthorityTests
         Assert.Equal(5,graph.Patches.Count);Assert.Equal(2,graph.BendPatchCount);Assert.Equal(2,graph.OpeningCount);Assert.Equal(4,graph.Interfaces.Count);
         var result=Aetheris.FEA.Mechanics.LinearElasticSolver.Solve(analysis,new(RelativeResidualTolerance:1e-8,MaximumIterations:10000));
         Assert.True(result.IsSuccess,string.Join("; ",result.Diagnostics.Select(x=>x.Code+":"+x.Message)));
+        // At this grid the four base cell centers all lie outside the bores.
+        Assert.Equal(12,result.CellFields.Count(c=>c.Section?.PatchId=="Base"));
         Assert.Equal(180,result.ExperimentalShell!.NativeSheetMetal!.SharedDisplacementDegreesOfFreedom);
         Assert.InRange(result.Equilibrium.ResidualNewton.Length,0,1e-5);
     }

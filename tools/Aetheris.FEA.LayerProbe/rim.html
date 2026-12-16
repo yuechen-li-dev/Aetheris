@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Rim stress · Aetheris</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f7f3;color:#162f39;font:15px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1260px;margin:auto;padding:28px 4vw 56px}
+header{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:2px solid #173c44;padding-bottom:12px;letter-spacing:.08em;font:600 13px ui-monospace,monospace}
+h1,h2{letter-spacing:-.045em;line-height:1.1}h1{font-size:clamp(30px,4vw,48px);margin:26px 0 12px}h2{font-size:22px;margin:0 0 10px}
+p{max-width:90ch;margin:8px 0 18px}button,select{font:inherit;color:inherit;background:white;border:1px solid #bfcfd0;padding:6px 11px;cursor:pointer}
+button:hover,select:hover{border-color:#0d6c66}button[aria-pressed=true]{background:#164951;border-color:#164951;color:white}
+nav{display:flex;flex-wrap:wrap;align-items:end;gap:14px 26px;margin:22px 0 18px}label,.label{font-size:13px;font-weight:600}select{font-size:15px;font-weight:400;display:block}
+#gaps{display:flex;flex-wrap:wrap;gap:3px}.label,select{margin-top:3px}.chart{display:grid;grid-template-columns:35% 65%;background:white;border-block:1px solid #c4d2d1}
+figure{margin:0;padding:19px 16px 14px;min-width:0}figure+figure{border-left:1px solid #dde3e0}
+svg{width:100%;display:block;overflow:visible}svg text{font:13px system-ui;fill:#39535e}
+.legend{display:flex;gap:20px;flex-wrap:wrap;font-size:14px;font-weight:650}.legend span::before{display:inline-block;content:'';width:17px;border-top:3px solid;vertical-align:middle;margin-right:6px}
+small{color:#425c64;font-size:13px}#readout{font-family:ui-monospace,monospace;font-size:13px;min-height:20px}
+#plot{cursor:crosshair;touch-action:pan-y}#result{font-size:18px;margin:18px 0 26px;padding-left:15px;border-left:3px solid #b35328}
+section{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}
+td,th{text-align:right;padding:8px 10px;border-bottom:1px solid #d4dedd}td:first-child,th:first-child{text-align:left}th{font-size:13px;font-weight:600}tr.active{background:#daeae7}
+tr button{background:none;border:none;text-decoration:underline;padding:0}#notes{margin-top:22px;color:#405c64}
+@media(max-width:850px){.chart{grid-template-columns:100%}figure+figure{border-left:0;border-top:1px solid #dde3e0}#sheet{max-width:380px;margin:auto}.legend{gap:10px}main{padding-inline:15px}}
+</style></head><body><main>
+<header><span>AETHERIS &nbsp; / &nbsp; MECHANICS LAB</span><span>LINEAR ELASTICITY &nbsp; · &nbsp; 2 mm STEEL</span></header>
+<h1>Stress around a circular opening</h1>
+<p>A 100 × 40 mm cantilever has a Ø20 mm hole. Move it toward the upper edge to narrow the ligament.
+The load stays at 1.6 N, distributed across the free end and pointing out of the page.</p>
+<nav><div><div class="label">Ligament (mm)</div><div id="gaps"></div></div>
+<label>Solid stress<select id="mode"><option>Top surface</option><option>Bending equivalent</option></select></label>
+<label>Grid shift (cells)<select id="phase"><option value="0">Aligned</option><option value="0.5">½ X, ½ Y</option><option value="0.25">¼ X, ⅜ Y</option></select></label>
+<label>Stress sampling<select id="window"><option>Pointwise</option><option>10° arc mean</option></select></label>
+<label>Rim region<select id="zoom"><option>Full circle</option><option>Near the ligament</option></select></label></nav>
+<div class="chart"><figure><h2 id="caption">Sheet</h2><svg viewBox="0 0 360 245" id="sheet"></svg>
+<small>Color shows the fitted solid’s rim stress. Orange indicates compression, blue indicates tension. The marker follows the graph.</small></figure>
+<figure><div class="legend"><span style="color:#152d52">Hex27 solid</span><span style="color:#bf5322">40 × 16 plate</span><span style="color:#007970">160 × 64 plate</span></div>
+<svg id="plot" viewBox="0 0 675 277" role="img" aria-label="Signed hoop stress in MPa against rim angle"></svg>
+<div id="readout"></div></figure></div>
+<p id="result"></p>
+<h2 id="peakLabel">Peak absolute hoop stress</h2>
+<section><table><thead><tr><th>Ligament</th><th>Hex27 · MPa</th><th>Gross factor</th><th>40 × 16 · MPa</th><th>Δ solid</th><th>160 × 64 · MPa</th><th>Δ solid</th><th>Tip Δ · fine</th></tr></thead>
+<tbody id="rows"></tbody></table></section>
+<p id="notes">The gross factor divides the peak by 3 MPa, the nominal bending stress of the intact section at the hole center.
+The solid uses 24 elements per sector and two elements through the upper half with bending symmetry.
+Its bending equivalent integrates stress through thickness. The homogeneous plate assumes a linear bending stress distribution.
+The difference between models is sensitive to mesh refinement. Use the report for the refinement checks.</p>
+</main><script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id);
+const gaps=[10,6,4,2,1,0.5], colors=['#152d52','#bf5322','#007970'];
+let gap=0.5,lo=0,hi=360,angle=90,series,cy,arc=false;
+const f=(v,n=2)=>v.toFixed(n),pct=(a,b)=>(a>=b?'+':'')+f(100*(a/b-1),2)+'%';
+const text=(x,y,t,anchor='middle')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+anchor+'">'+t+'</text>';
+function models(g){
+ const r=data[g], shift=$('phase').value;
+ return [r.hex24x2h,r['plate40-'+shift],r['plate160-'+shift]];
+}
+function trace(run,mode){
+ const p=run.traces[mode];
+ if(!arc)return p;
+ const z=[...p.slice(-20),...p,...p.slice(0,20)];
+ return p.map((v,i)=>{let a=0;for(let j=0;j<40;j++)a+=z[i+j];return a/40});
+}
+function peak(p){return Math.max(...p.map(Math.abs))}
+function choose(g){gap=g;render()}
+function marker(a){
+ let i=Math.max(0,Math.min(1439,Math.floor(a*4)));
+ angle=(i+(arc?0:.5))/4;
+ const rad=angle*Math.PI/180;
+ $('point').setAttribute('cx',180+32*Math.cos(rad));$('point').setAttribute('cy',cy-32*Math.sin(rad));
+ const x=52+603*(angle-lo)/(hi-lo);
+ $('cursor').setAttribute('x1',x);$('cursor').setAttribute('x2',x);
+ $('readout').innerHTML=f(angle,3)+'° &nbsp; '+series.map((p,j)=>'<b style="color:'+colors[j]+'">'+f(p[i])+' MPa</b>').join(' &nbsp; ');
+}
+function render(){
+ const mode=$('mode').selectedIndex, zoom=$('zoom').selectedIndex;
+ lo=zoom?55:0;hi=zoom?125:360;
+ $('gaps').innerHTML=gaps.map(g=>'<button aria-pressed="'+(g===gap)+'" onclick="choose('+g+')">'+g+'</button>').join('');
+ arc=$('window').selectedIndex===1;
+ const [ref,coarse,fine]=models(gap);
+ series=[trace(ref,mode),trace(coarse,0),trace(fine,0)];
+ const max=Math.max(...series.flat().map(Math.abs));
+ $('caption').textContent=gap+' mm ligament';
+ cy=117-3.2*(10-gap);
+ let shape='<rect x="20" y="53" width="320" height="128" fill="#e2ece9" stroke="#42656a"/><rect x="15" y="47" width="6" height="140" fill="#253e48"/>';
+ shape+=text(20,30,'Fixed','start')+text(340,30,'1.6 N','end');
+ for(let y=65;y<181;y+=26)shape+='<circle cx="340" cy="'+y+'" r="6" fill="white" stroke="#174849"/><circle cx="340" cy="'+y+'" r="2" fill="#174849"/>';
+ shape+='<circle cx="180" cy="'+cy+'" r="32" fill="white"/>';
+ for(let j=0;j<360;j++){
+   const r=j*Math.PI/180,v=series[0][4*j+2],a=.15+.85*Math.abs(v)/max;
+   const rgb=(v<0?[177,61,17]:[30,85,181]).map(q=>Math.round(255-a*(255-q)));
+   shape+='<circle cx="'+(180+33*Math.cos(r))+'" cy="'+(cy-33*Math.sin(r))+'" r="1.7" fill="rgb('+rgb.join(',')+')"/>';
+ }
+ shape+=text(228,cy+4,'0°')+text(180,32,'90°')+text(180,cy+51,'270°')+text(128,cy+4,'180°');
+ shape+='<circle id="point" r="4.5" fill="#192b39" stroke="white" stroke-width="1.5"/>'+text(180,221,'+X → free end     ·     +Y ↑ near edge');
+ $('sheet').innerHTML=shape;
+ const ymin=-Math.ceil(max/4)*4,ymax=4, X=a=>52+(a-lo)*603/(hi-lo), Y=v=>33+206*(ymax-v)/(ymax-ymin);
+ let svg=text(52,18,'Hoop stress (MPa)','start');
+ for(let v=ymin;v<=ymax;v+=4)svg+='<path d="M52 '+Y(v)+'H655" stroke="'+(v?'#dae1e2':'#8d9ca1')+'"/>'+text(42,Y(v)+4,v,'end');
+ for(let a=lo;a<=hi;a+=zoom?10:45)svg+=text(X(a),263,a+'°');
+ for(const j of [1,0,2]){
+  const path=series[j].map((v,i)=>{const a=(i+(arc?0:.5))/4;return a>=lo&&a<=hi?f(X(a))+','+f(Y(v)):''}).join(' ');
+  svg+='<polyline fill="none" stroke="'+colors[j]+'" stroke-width="'+(j===0?3.5:1.6)+'" points="'+path+'"/>';
+ }
+ $('plot').innerHTML=svg+'<line id="cursor" y1="30" y2="240" stroke="#162f39" stroke-dasharray="4,4"/>';
+ $('result').innerHTML='At <b>'+gap+' mm</b> the coarse plate differs from the solid peak by <b>'+pct(peak(series[1]),peak(series[0]))+'</b>. The fine plate differs by <b>'+pct(peak(series[2]),peak(series[0]))+'</b>. Its tip deflection differs by '+pct(fine.tip_um,ref.tip_um)+'.';
+ $('peakLabel').textContent=arc?'Peak absolute hoop stress · 10° arc mean':'Peak absolute hoop stress · pointwise';
+ $('rows').innerHTML=gaps.map(g=>{
+ const [s,c,t]=models(g);
+ const base=peak(trace(s,mode)),low=peak(trace(c,0)),high=peak(trace(t,0));
+ return '<tr class="'+(gap===g?'active':'')+'"><td><button onclick="choose('+g+')">'+g+' mm</button></td>'+[f(base),f(base/3)+'×',f(low),pct(low,base),f(high),pct(high,base),pct(t.tip_um,s.tip_um)].map(v=>'<td>'+v+'</td>').join('')+'</tr>';
+ }).join('');
+ marker(Math.min(hi-.125,Math.max(lo+.125,angle)));
+}
+$('plot').onpointermove=e=>{let r=$('plot').getBoundingClientRect();let x=(e.clientX-r.left)*675/r.width;marker(lo+(hi-lo)*Math.max(0,Math.min(1,(x-52)/603)))};
+for(let control of ['mode','phase','window','zoom'])$(control).onchange=render;
+render();
+</script></body></html>

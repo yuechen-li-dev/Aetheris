@@ -21,13 +21,35 @@ public sealed record BoundaryLoadEvidence(string LoadId,string RegionPath,string
 public sealed record BodyLoadEvidence(string LoadId,Vector3D AccelerationMetersPerSecondSquared,double DensityKilogramsPerCubicMeter,double IntegratedVolumeCubicMeters,Vector3D IntegratedResultantNewton,Vector3D IntegratedMomentNewtonMeters,int QuadraturePoints,string IntegrationPolicy);
 
 public readonly record struct MechanicsNode(int Id, Point3D Position);
-public readonly record struct SymmetricTensor(double XX, double YY, double ZZ, double XY, double YZ, double XZ);
-public sealed record CellFieldResult(int I, int J, int K, Point3D Position, SymmetricTensor Strain, SymmetricTensor StressPascal, double VonMisesPascal);
-public sealed record CellStrainResult(int I,int J,int K,Point3D Position,SymmetricTensor Strain);
-public sealed record CellStressResult(int I,int J,int K,Point3D Position,SymmetricTensor CauchyStressPascal,double VonMisesPascal);
+public readonly record struct SymmetricTensor(double XX, double YY, double ZZ, double XY, double YZ, double XZ)
+{
+    internal double VonMises()=>Math.Sqrt(.5*((XX-YY)*(XX-YY)+(YY-ZZ)*(YY-ZZ)+(ZZ-XX)*(ZZ-XX))+3*(XY*XY+YZ*YZ+XZ*XZ));
+}
+/// <summary>Section coordinate runs from -1 to +1 along the positive normal. Null for solid samples.</summary>
+public sealed record SectionLocation(string PatchId,double NormalizedThickness,Vector3D PositiveNormal,Vector3D FirstAxis)
+{
+    public Vector3D SecondAxis => PositiveNormal.Cross(FirstAxis);
+}
+public sealed record CellFieldResult(int I, int J, int K, Point3D Position, SymmetricTensor Strain, SymmetricTensor StressPascal, double VonMisesPascal)
+{
+    public SectionLocation? Section { get; init; }
+}
+public sealed record CellStrainResult(int I,int J,int K,Point3D Position,SymmetricTensor Strain)
+{
+    public SectionLocation? Section { get; init; }
+}
+public sealed record CellStressResult(int I,int J,int K,Point3D Position,SymmetricTensor CauchyStressPascal,double VonMisesPascal)
+{
+    public SectionLocation? Section { get; init; }
+}
 public sealed record NodalDisplacement(int NodeId, Point3D Position, Vector3D DisplacementMeters);
 public sealed record ReactionResult(string ConstraintId, Vector3D ForceNewton);
-public sealed record SolverConvergence(bool Converged, int Iterations, double InitialResidual, double FinalResidual, IReadOnlyList<double> ResidualHistory, TimeSpan Runtime,IReadOnlyList<double>? PreconditionedResidualHistory=null);
+public sealed record SolverConvergence(bool Converged, int Iterations, double InitialResidual, double FinalResidual, IReadOnlyList<double> ResidualHistory, TimeSpan Runtime,IReadOnlyList<double>? PreconditionedResidualHistory=null)
+{
+    /// <summary>Independent norm of b - A*x in solver coordinates. Converged and FinalResidual
+    /// retain the historical recursive criterion for comparison with prior FEA studies.</summary>
+    public double? RecomputedResidual { get; init; }
+}
 public sealed record MechanicsPerformance(
     TimeSpan DomainSetup,TimeSpan QuadratureSetup,TimeSpan Assembly,TimeSpan BoundaryAssembly,TimeSpan Solve,TimeSpan Recovery,
     long SparseBytes,long ResultBytes,
@@ -35,9 +57,14 @@ public sealed record MechanicsPerformance(
 public sealed record TinyCellDiagnostics(double MinimumActiveFraction,int BelowOnePercent,int BelowFivePercent,int BelowTenPercent,IReadOnlyList<double> ActiveFractions);
 public sealed record SparseSystemMetrics(int DegreesOfFreedom, int Nonzeros, double MaximumAsymmetry, bool Finite, bool DeterministicStructure, double AppliedLoadNewton, double IntegratedLoadResidualNewton,int CutCells=0,bool? IndependentSpdCheck=null,
     int RawDegreesOfFreedom=0,int ConstrainedDegreesOfFreedom=0,int AggregatedDegreesOfFreedom=0,double MinimumDiagonal=0,double MaximumDiagonal=0,double DiagonalRatio=0,double MinimumRowNorm=0,double MaximumRowNorm=0,double RowNormRatio=0);
-public sealed record EquilibriumResult(Vector3D AppliedForceNewton, Vector3D ReactionForceNewton, Vector3D ResidualNewton);
+public sealed record EquilibriumResult(Vector3D AppliedForceNewton, Vector3D ReactionForceNewton, Vector3D ResidualNewton)
+{
+    public MomentBalance? Moment { get; init; }
+}
+public sealed record MomentBalance(Point3D OriginMeters,Vector3D AppliedNewtonMeters,
+    Vector3D ReactionNewtonMeters,Vector3D ResidualNewtonMeters);
 public sealed record StrainEnergyConsistency(double AlgebraicJoule,double IntegratedContinuumJoule,double AbsoluteResidualJoule,double RelativeResidual);
-public sealed record ExactStressProbe(string Label,Point3D Position,SymmetricTensor StressPascal,double HoopStressPascal,double KirschReferencePascal,double AbsoluteErrorPascal,string ReferenceAssumptions);
+public sealed record ExactStressProbe(string Label,Point3D Position,SymmetricTensor StressPascal,double HoopStressPascal,double? KirschReferencePascal,double? AbsoluteErrorPascal,string ReferenceAssumptions);
 public enum ExperimentalPreconditionerKind { Identity, Jacobi, BlockJacobi3, IncompleteCholeskyZero }
 public sealed record ExperimentalLinearSolverEvidence(
     bool SymmetricDiagonalEquilibration,
@@ -95,7 +122,7 @@ public sealed record ExperimentalShellEvidence(
     NativeSheetMetalShellEvidence? NativeSheetMetal=null);
 
 public enum ImmersedBasisTreatmentKind { Ordinary, Aggregated }
-public enum BoundaryEnforcementKind { StrongNearestNode, SymmetricNitsche }
+public enum BoundaryEnforcementKind { StrongNearestNode, SymmetricNitsche, ElasticFoundation }
 public sealed record BasisSupportEvidence(int NodeId,Point3D Position,double PhysicalSupportMeasure,double NominalSupportMeasure,double NormalizedSupport,int ActiveIncidentCells);
 public sealed record BasisTreatmentEvidence(int SourceNodeId,ImmersedBasisTreatmentKind Treatment,double Utility,IReadOnlyDictionary<string,double> Features,IReadOnlyList<string> Rejections,CellIndex? RootCell,IReadOnlyDictionary<int,double> ExtensionWeights,IReadOnlyDictionary<string,double>? CandidateUtilities=null);
 public sealed record BoundaryEnforcementEvidence(string ConstraintId,string RegionPath,string? ExactBrepFaceId,BoundaryEnforcementKind Enforcement,double Utility,double MaximumNormalizedNodeOffset,double PenaltyScale,int SelectedNodes,IReadOnlyList<string> Rejections,double MaximumViolationMeters,double RmsViolationMeters,Vector3D ReactionNewton,IReadOnlyDictionary<string,double>? CandidateUtilities=null);
@@ -124,6 +151,9 @@ public sealed record LinearElasticAnalysisResult(
     ExperimentalShellEvidence? ExperimentalShell=null,
     IReadOnlyList<BodyLoadEvidence>? BodyLoads=null)
 {
+    internal IReadOnlyList<double?> ProbeValues { get; init; } = [];
+    internal IReadOnlyList<SymmetricTensor?> ProbeStresses { get; init; } = [];
+    public LayeredPlateEvidence? LayeredPlate { get; init; }
     public double MaximumDisplacementMeters => Displacements.Count == 0 ? 0 : Displacements.Max(item => item.DisplacementMeters.Length);
     public double MaximumVonMisesPascal => StressFields is { Count: >0 }?StressFields.Max(item=>item.VonMisesPascal):CellFields.Count == 0 ? 0 : CellFields.Max(item => item.VonMisesPascal);
 }

@@ -165,7 +165,7 @@ public static class CliRunner
     private const string ExperimentalAirChamferCorpusUsage = "Usage: aetheris experimental airchamfer-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticCorpusUsage = "Usage: aetheris experimental prismatic-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticMapUsage = "Usage: aetheris experimental prismatic-map --case <case> --rows <N> --cols <N> --json";
-    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
+    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
     private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only] | aetheris drawing <inspect|render|crop|notes> ...";
     private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
     private const string ExperimentalLoopChamferCorpusUsage = "Usage: aetheris experimental loop-chamfer-corpus --out-dir <dir> [--json]";
@@ -1453,25 +1453,78 @@ Model CanonicalPanel {
     private static int RunFea(string[] args, TextWriter stdout, TextWriter stderr)
     {
         if (args.Length == 0 || IsHelpFlag(args[0])) { CommandHelp.Write(stdout, FeaUsage, "Run the bounded engineering analysis declared by a Firmament source and save its reports.", "aetheris fea checked-part.firmament --out-dir artifacts/local/analysis --json"); return args.Length == 0 ? 1 : 0; }
+        var probes=new List<DisplacementProbe>();
+        var required=new HashSet<string>(StringComparer.Ordinal);
+        bool qualify=false,autoMode=false;
+        int refinements=2;
+        int InvalidStudy(string message)
+        {
+            if(args.Contains("--json")) stdout.WriteLine(JsonSerializer.Serialize(new { command="fea",success=false,
+                diagnostics=new[]{new {code="fea-study-options",severity="Error",message}}},JsonOptions));
+            else stderr.WriteLine(message);
+            return 1;
+        }
         var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--json") json = true;
             else if (args[index] == "--out-dir" && index + 1 < args.Length) outDir = Path.GetFullPath(args[++index]);
+            else if(args[index]=="--qualify") qualify=true;
+            else if(args[index]=="--auto-mode") autoMode=true;
+            else if(args[index]=="--require")
+            {
+                qualify=true;
+                if(++index>=args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--"))
+                    return InvalidStudy("Give --require a measurement name.");
+                required.Add(args[index]);
+            }
+            else if(args[index]=="--refinements")
+            {
+                qualify=true;
+                if(++index>=args.Length || !int.TryParse(args[index],out refinements) || refinements is <2 or >4)
+                    return InvalidStudy("Choose two to four refinements.");
+            }
+            else if(args[index]=="--probe-mm")
+            {
+                qualify=true;
+                var fields=++index<args.Length?args[index].Split(',',StringSplitOptions.TrimEntries):[];
+                bool Coordinate(string token,out double n)=>double.TryParse(token,System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,out n) && double.IsFinite(n);
+                if(fields.Length!=5 || fields[0].Length==0 || probes.Any(p=>string.Equals(p.Name,fields[0],StringComparison.OrdinalIgnoreCase)) ||
+                    !Coordinate(fields[1],out var x) || !Coordinate(fields[2],out var y) || !Coordinate(fields[3],out var z) ||
+                    !double.IsFinite(x*x+y*y+z*z) || fields[4].ToUpperInvariant() is not ("X" or "Y" or "Z"))
+                    return InvalidStudy("Use --probe-mm name,x,y,z,axis with a unique name, finite coordinates and X, Y or Z.");
+                probes.Add(new(fields[0],new(x*.001,y*.001,z*.001),Enum.Parse<Aetheris.FEA.Analysis.DisplacementComponent>(fields[4],true)));
+            }
             else if(args[index]=="--rotate"&&index+1<args.Length){var values=args[++index].Split(',').Select(value=>double.Parse(value,System.Globalization.CultureInfo.InvariantCulture)).ToArray();if(values.Length!=3){stderr.WriteLine(FeaUsage);return 1;}rotationDegrees=new(values[0],values[1],values[2]);}
             else if(args[index]=="--lattice"&&index+1<args.Length){var values=args[++index].Split(',').Select(value=>int.TryParse(value,out var parsed)?parsed:0).ToArray();if(values.Length!=3||values.Any(value=>value<1)){stderr.WriteLine("Lattice override requires three positive integers.");return 1;}latticeOverride=(values[0],values[1],values[2]);}
             else if(args[index]=="--experimental-preconditioner"&&index+1<args.Length){var value=args[++index];experimentalPreconditioner=value.ToLowerInvariant() switch{"identity"=>ExperimentalPreconditionerKind.Identity,"jacobi"=>ExperimentalPreconditionerKind.Jacobi,"block-jacobi"=>ExperimentalPreconditionerKind.BlockJacobi3,"ic0"=>ExperimentalPreconditionerKind.IncompleteCholeskyZero,_=>(ExperimentalPreconditionerKind?)null};if(experimentalPreconditioner is null){stderr.WriteLine("Experimental preconditioner must be identity, jacobi, block-jacobi, or ic0.");return 1;}}
             else if(args[index]=="--experimental-equilibration"&&index+1<args.Length){if(!bool.TryParse(args[++index],out var value)){stderr.WriteLine("Experimental equilibration must be true or false.");return 1;}experimentalEquilibration=value;}
             else { stderr.WriteLine(FeaUsage); return 1; }
         }
-        if (!File.Exists(input))
+        var bytes=File.Exists(input)?File.ReadAllBytes(input):null;
+        var hash=bytes==null?null:Convert.ToHexString(SHA256.HashData(bytes));
+        FeaPackage? package;
+        try { package=outDir==null?null:new FeaPackage(outDir,input,hash); }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            var message=$"Could not start the analysis package. {ex.Message} Use a new output directory.";
+            if(json) stdout.WriteLine(JsonSerializer.Serialize(new {command="fea",success=false,input,
+                diagnostics=new[]{new {code="fea-package-unavailable",severity="Error",message}}},JsonOptions));
+            else stderr.WriteLine(message);
+            return 1;
+        }
+        using var run=package;
+        if (bytes is null)
         {
             var message = $"Analysis source was not found: {input}";
             if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "fea", success = false, input, diagnostics = new[] { new { code = "firmament-analysis-source-missing", severity = "Error", message } } }, JsonOptions));
             else stderr.WriteLine(message);
             return 1;
         }
-        var compiled = FirmamentAnalysisCompiler.Compile(File.ReadAllText(input), input, Path.GetDirectoryName(input));
+        using var reader=new StreamReader(new MemoryStream(bytes));
+        var source=reader.ReadToEnd();
+        var compiled = FirmamentAnalysisCompiler.Compile(source, input, Path.GetDirectoryName(input));
         if (!compiled.IsSuccess || compiled.Analysis is null)
         {
             if (json)
@@ -1480,83 +1533,152 @@ Model CanonicalPanel {
                     command = "fea",
                     success = false,
                     input,
-                    diagnostics = FirmamentAnalysisCompiler.KernelDiagnostics(compiled).Select(d=>FirmamentBuildAdmissionValidation.Present(d,input,File.ReadAllText(input))).ToArray()
+                    diagnostics = FirmamentAnalysisCompiler.KernelDiagnostics(compiled).Select(d=>FirmamentBuildAdmissionValidation.Present(d,input,source)).ToArray()
                 }, JsonOptions));
             else
-                WriteFrontendDiagnostics(FirmamentAnalysisCompiler.KernelDiagnostics(compiled).Select(d=>FirmamentBuildAdmissionValidation.Present(d,input,File.ReadAllText(input))),stderr);
+                WriteFrontendDiagnostics(FirmamentAnalysisCompiler.KernelDiagnostics(compiled).Select(d=>FirmamentBuildAdmissionValidation.Present(d,input,source)),stderr);
+            return 1;
+        }
+        if(qualify && rotationDegrees!=null)
+            return InvalidStudy("Run the refinement study in the unrotated analysis frame.");
+        if(autoMode && (rotationDegrees!=null || latticeOverride!=null))
+            return InvalidStudy("Remove --rotate and --lattice for automatic strategy selection.");
+        if(latticeOverride!=null && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
+        {
+            const string message="This mode uses MasterGrid in the source. Remove --lattice.";
+            if(json) stdout.WriteLine(JsonSerializer.Serialize(new { command="fea", success=false, input,
+                diagnostics=new[] { new { code="layered-grid-conflict", severity="Error", message } } },JsonOptions));
+            else stderr.WriteLine(message);
             return 1;
         }
         if(latticeOverride is { } requestedLattice)compiled=compiled with{Analysis=compiled.Analysis with{Lattice=new Aetheris.Continuum.Lattice.LatticeSpec(compiled.Analysis.Body.ContinuumRegion.Bounds,requestedLattice.X,requestedLattice.Y,requestedLattice.Z)}};
+        AnalysisStrategy? strategy=null;
+        if(autoMode || qualify)
+        {
+            var selected=AnalysisStrategy.Select(compiled.Analysis,autoMode);
+            compiled=compiled with {Analysis=selected.Analysis};
+            strategy=selected.Decision;
+        }
         Transform3D? orientation=null;if(rotationDegrees is { } degrees){var b=compiled.Analysis.Body.ContinuumRegion.Bounds;var center=new Vector3D((b.Min.X+b.Max.X)/2,(b.Min.Y+b.Max.Y)/2,(b.Min.Z+b.Max.Z)/2);orientation=Transform3D.CreateTranslation(-center)*Transform3D.CreateRotationX(degrees.X*double.Pi/180)*Transform3D.CreateRotationY(degrees.Y*double.Pi/180)*Transform3D.CreateRotationZ(degrees.Z*double.Pi/180)*Transform3D.CreateTranslation(center);}
         // Generic imported BReps classify every intersecting site through exact kernel containment;
         // use the production default order while analytic domains retain the higher CLI verification order.
         var quadratureOrder=compiled.Analysis.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion?4:6;
         var isExperimentalShell=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ExperimentalShell;
-        var solveOptions=new MechanicsSolveOptions(CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell?1e-8:1e-9,MaximumIterations:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
-            RetryEmptyCutCells:compiled.Analysis.Body.ContinuumRegion is not Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion,ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);var result = LinearElasticSolver.Solve(compiled.Analysis,solveOptions);
+        var isLayered=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.LayeredPlate;
+        var solveOptions=new MechanicsSolveOptions(CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
+            RetryEmptyCutCells:compiled.Analysis.Body.ContinuumRegion is not Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion,ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
+        ConvergenceStudy? study=null;
+        LinearElasticAnalysisResult result;
+        if(qualify) (result,study)=ConvergenceStudy.Solve(compiled.Analysis,solveOptions,new(probes,refinements));
+        else result=LinearElasticSolver.Solve(compiled.Analysis,solveOptions);
         if (!result.IsSuccess)
         {
-            var errors = result.Diagnostics.Where(item => item.Severity == Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Error).ToArray();
+            var errors = result.Diagnostics;
             if (json)
                 stdout.WriteLine(JsonSerializer.Serialize(new
                 {
                     command = "fea",
                     success = false,
                     input,
-                    diagnostics = errors.Select(diagnostic => new { diagnostic.Code, severity = diagnostic.Severity.ToString(), diagnostic.Message }),result.System,result.Solver,experimentalShell=result.ExperimentalShell
+                    diagnostics = errors.Select(diagnostic => new { diagnostic.Code, severity = diagnostic.Severity.ToString(), diagnostic.Message }),result.Equilibrium,result.System,result.Solver,experimentalShell=result.ExperimentalShell
                 }, JsonOptions));
             else
                 foreach (var diagnostic in errors) stderr.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
             return 1;
         }
-        var experimental=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ExperimentalShell;
+        var experimental=isExperimentalShell||isLayered;
         string? abaqusText=null;string? abaqusHash=null;object? abaqusReport=null;var verificationValid=true;
-        if(!experimental)
+        var deckSupported=AbaqusInpExporter.SupportsBoundaryConditions(compiled.Analysis);
+        if(!experimental && deckSupported)
         {
             var abaqus=AbaqusInpExporter.Export(compiled.Analysis,orientation);var validation=AbaqusInpValidator.Validate(abaqus.Text);
             abaqusText=abaqus.Text;abaqusHash=abaqus.Sha256;verificationValid=validation.IsValid;
-            abaqusReport=new{abaqus.Sha256,abaqus.NodeCount,abaqus.ElementCount,validation.IsValid,validation.Diagnostics};
+            abaqusReport=new{abaqus.Sha256,abaqus.NodeCount,abaqus.ElementCount,validation.IsValid,diagnostics=abaqus.Diagnostics.Concat(validation.Diagnostics).ToArray()};
+        }
+        double? maxDisplacement=result.Displacements.Count>0 ? result.MaximumDisplacementMeters : null;
+        double? maxVonMises=result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
+        var unmet=required.Where(name=>study?.Quantities.Any(q=>q.Name==name && q.Status=="converged")!=true).ToArray();
+        var issues=result.Diagnostics.ToList();
+        if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
+            "Native solve only. The Abaqus exporter cannot represent distributed bearing pressure or elastic foundations."));
+        if(unmet.Length>0 || study!=null && !study.Quantities.Any(q=>q.Status=="converged"))
+        {
+            verificationValid=false;
+            var reason=unmet.Length>0?"Missing or unresolved quantities · "+string.Join(", ",unmet):"No converged quantity.";
+            issues.Add(new("fea-study-unresolved",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Error,reason+" "+study?.StopReason));
         }
         var report = new
         {
-            analysis = new { compiled.Analysis.Id, kind = compiled.Analysis.Kind.ToString(),mode=compiled.Analysis.Mode.ToString(),qualification=experimental?"Experimental - not production-qualified":"Production", body = compiled.Analysis.Body.Id, compiled.Analysis.Body.SourceKind,
+            command="fea",success=verificationValid,sourceSha256=hash,strategy,study,required,unmet,
+            responseStatus=study!=null ? !verificationValid?"unresolved":
+                study.Quantities.Any(q=>q.Status=="unresolved")?"partially-converged":"converged-for-requested-quantities":
+                result.Diagnostics.Any(d=>d.Code is "fea-moment-imbalance" or "fea-large-displacement")
+                ? "review-required" : "solved-unqualified",
+            diagnostics=issues.Select(d=>new{d.Code,d.Message,severity=d.Severity.ToString()}),
+            analysis = new { compiled.Analysis.Id, kind = compiled.Analysis.Kind.ToString(),mode=compiled.Analysis.Mode.ToString(),qualification=experimental?"Experimental - not production-qualified":"Linear static screening - accuracy requires refinement", body = compiled.Analysis.Body.Id, compiled.Analysis.Body.SourceKind,
                 geometryIdentity=compiled.Analysis.Body.ContinuumRegion.Id.Value,geometryHash=compiled.Analysis.Body.ResourceHash,brepBodyId=compiled.Analysis.Body.BrepBodyId,
                 material = compiled.Analysis.Materials.Select(item => new { item.Id, item.StableMaterialId, item.ConstitutiveClass, item.YoungsModulusPascal, item.PoissonRatio, item.DensityKilogramsPerCubicMeter, item.YieldStrengthPascal }),
-                constraints = compiled.Analysis.Constraints.Select(item => new { item.Id, region = item.Region.Path, components = item.Components }),
+                openings=compiled.Analysis.Body.Openings,
+                constraints = compiled.Analysis.Constraints.Select(item => new { item.Id, region = item.Region.Path, components = item.Components,item.FoundationPascalPerMeter }),
                 loads = compiled.Analysis.Loads.Select(item => new { item.Id, kind = item.Kind.ToString(), distribution=item.Distribution.ToString(), region = item.Region.Path, item.VectorSi, item.PressurePascal }),
                 bodyForces = (compiled.Analysis.BodyForces??[]).Select(item=>new{item.Id,item.AccelerationMetersPerSecondSquared}),
-                requestedResults=compiled.Analysis.RequestedFields.Order().Select(Aetheris.FEA.Analysis.AnalysisResultContracts.Describe),
-                lattice = new { compiled.Analysis.Lattice.CountX, compiled.Analysis.Lattice.CountY, compiled.Analysis.Lattice.CountZ },experimentalShell=compiled.Analysis.ExperimentalShell,
+                requestedResults=compiled.Analysis.RequestedFields.Order().Select(f=>Aetheris.FEA.Analysis.AnalysisResultContracts.Describe(f,compiled.Analysis.Mode)),
+                lattice = new { compiled.Analysis.Lattice.CountX, compiled.Analysis.Lattice.CountY, compiled.Analysis.Lattice.CountZ },experimentalShell=compiled.Analysis.ExperimentalShell,layeredPlate=compiled.Analysis.LayeredPlate,
                 midsurfacePatchGraph=compiled.Analysis.MidsurfacePatchGraph is null?null:new{analysisSource=compiled.Analysis.MidsurfacePatchGraph.AnalysisSource.ToString(),compiled.Analysis.MidsurfacePatchGraph.SheetMetalBody,compiled.Analysis.MidsurfacePatchGraph.ThicknessMeters,compiled.Analysis.MidsurfacePatchGraph.Material,patchCount=compiled.Analysis.MidsurfacePatchGraph.Patches.Count,compiled.Analysis.MidsurfacePatchGraph.PanelPatchCount,compiled.Analysis.MidsurfacePatchGraph.BendPatchCount,compiled.Analysis.MidsurfacePatchGraph.OpeningCount,interfaceCount=compiled.Analysis.MidsurfacePatchGraph.Interfaces.Count,patches=compiled.Analysis.MidsurfacePatchGraph.Patches.Select(x=>new{x.Identity,kind=x.Kind.ToString(),bounds=x.ParameterDomain.Bounds,x.OpeningCount,x.SourceAuthority}),interfaces=compiled.Analysis.MidsurfacePatchGraph.Interfaces.Select(x=>new{x.Identity,x.PatchA,edgeA=x.EdgeA.ToString(),x.PatchB,edgeB=x.EdgeB.ToString(),orientation=x.Orientation.ToString(),x.StartMeters,x.EndMeters,x.MaximumMismatchMeters,x.SemanticBendId})} },
-            solverSettings=new{solveOptions.CutCellQuadraturePerAxis,solveOptions.RelativeResidualTolerance,solveOptions.MaximumIterations,solveOptions.RetryEmptyCutCells,solveOptions.ExperimentalPreconditioner,solveOptions.ExperimentalSymmetricEquilibration},
+            solverSettings=new{cutCellQuadraturePerAxis=isLayered?(int?)null:solveOptions.CutCellQuadraturePerAxis,
+                solveOptions.RelativeResidualTolerance,solveOptions.MaximumIterations,retryEmptyCutCells=isLayered?(bool?)null:solveOptions.RetryEmptyCutCells,
+                plateIntegration=isLayered?"Moment-matched plate rule and full circular cut integration for warping":null,solveOptions.ExperimentalPreconditioner,solveOptions.ExperimentalSymmetricEquilibration},
             orientationDegrees=rotationDegrees,result.System, result.Solver, result.Equilibrium, result.TinyCells, result.Performance,boundaryLoads=result.BoundaryLoads,bodyLoads=result.BodyLoads,numericalLowering=result.NumericalLowering,strainEnergy=result.StrainEnergy,stressProbes=result.StressProbes,
-            experimentalShell=result.ExperimentalShell,
-            maximumDisplacementMeters = result.MaximumDisplacementMeters, maximumVonMisesPascal = result.MaximumVonMisesPascal,
+            experimentalShell=result.ExperimentalShell,layeredPlate=result.LayeredPlate,
+            maximumDisplacementMeters = maxDisplacement, maximumVonMisesPascal = maxVonMises,
             abaqus = abaqusReport
         };
-        if (outDir is not null)
+        if (package is not null && verificationValid)
         {
-            Directory.CreateDirectory(outDir);
-            File.WriteAllText(Path.Combine(outDir, "analysis-ir.json"), JsonSerializer.Serialize(report.analysis, JsonOptions));
-            File.WriteAllText(Path.Combine(outDir, "native-results.json"), JsonSerializer.Serialize(report, JsonOptions));
-            File.WriteAllText(Path.Combine(outDir, "sparse-system-metrics.json"), JsonSerializer.Serialize(result.System, JsonOptions));
-            File.WriteAllText(Path.Combine(outDir, "residual-history.json"), JsonSerializer.Serialize(result.Solver.ResidualHistory, JsonOptions));
-            File.WriteAllText(Path.Combine(outDir, "displacement-stress-summary.json"), JsonSerializer.Serialize(new { maximumDisplacementMeters = result.MaximumDisplacementMeters, maximumVonMisesPascal = result.MaximumVonMisesPascal, result.Equilibrium }, JsonOptions));
-            File.WriteAllText(Path.Combine(outDir,"boundary-quadrature.json"),JsonSerializer.Serialize(result.BoundaryLoads,JsonOptions));
-            File.WriteAllText(Path.Combine(outDir,"body-force-quadrature.json"),JsonSerializer.Serialize(result.BodyLoads,JsonOptions));
-            File.WriteAllText(Path.Combine(outDir,"numerical-lowering-strategy-map.json"),JsonSerializer.Serialize(result.NumericalLowering,JsonOptions));
+            package.Write("analysis-ir.json", JsonSerializer.Serialize(report.analysis, JsonOptions));
+            package.Write("native-results.json", JsonSerializer.Serialize(report, JsonOptions));
+            package.Write("sparse-system-metrics.json", JsonSerializer.Serialize(result.System, JsonOptions));
+            package.Write("residual-history.json", JsonSerializer.Serialize(result.Solver.ResidualHistory, JsonOptions));
+            package.Write("displacement-stress-summary.json", JsonSerializer.Serialize(new { maximumDisplacementMeters = maxDisplacement, maximumVonMisesPascal = maxVonMises, result.Equilibrium }, JsonOptions));
+            package.Write("boundary-quadrature.json",JsonSerializer.Serialize(result.BoundaryLoads,JsonOptions));
+            package.Write("body-force-quadrature.json",JsonSerializer.Serialize(result.BodyLoads,JsonOptions));
+            package.Write("numerical-lowering-strategy-map.json",JsonSerializer.Serialize(result.NumericalLowering,JsonOptions));
             if(experimental)
+                package.Write("section-fields.json",JsonSerializer.Serialize(new
+                    { result.Displacements,result.StrainFields,result.StressFields,result.Reactions },JsonOptions));
+            if(isLayered)
+                package.Write("layered-plate-evidence.json",JsonSerializer.Serialize(result.LayeredPlate,JsonOptions));
+            else if(isExperimentalShell)
             {
-                File.WriteAllText(Path.Combine(outDir,"experimental-shell-evidence.json"),JsonSerializer.Serialize(result.ExperimentalShell,JsonOptions));
-                if(compiled.Analysis.MidsurfacePatchGraph is not null)File.WriteAllText(Path.Combine(outDir,"midsurface-patch-graph.json"),JsonSerializer.Serialize(report.analysis.midsurfacePatchGraph,JsonOptions));
-                File.WriteAllText(Path.Combine(outDir,"parameter-domain-grid.svg"),ThinWallDebugArtifacts.ParameterDomainSvg(compiled.Analysis));
-                File.WriteAllText(Path.Combine(outDir,"mapped-deformed-cells.svg"),ThinWallDebugArtifacts.MappedAndDeformedSvg(compiled.Analysis,result));
+                package.Write("experimental-shell-evidence.json",JsonSerializer.Serialize(result.ExperimentalShell,JsonOptions));
+                if(compiled.Analysis.MidsurfacePatchGraph is not null)package.Write("midsurface-patch-graph.json",JsonSerializer.Serialize(report.analysis.midsurfacePatchGraph,JsonOptions));
+                package.Write("parameter-domain-grid.svg",ThinWallDebugArtifacts.ParameterDomainSvg(compiled.Analysis));
+                package.Write("mapped-deformed-cells.svg",ThinWallDebugArtifacts.MappedAndDeformedSvg(compiled.Analysis,result));
             }
-            else File.WriteAllText(Path.Combine(outDir, "verification.inp"), abaqusText!);
+            else if(deckSupported) package.Write("verification.inp", abaqusText!);
+            package.Complete(compiled.Analysis.Mode.ToString(),compiled.Analysis.Body.ResourceHash,
+                new {report.solverSettings,report.orientationDegrees,strategy,study?.Settings,required,report.analysis.lattice,report.analysis.layeredPlate,report.analysis.experimentalShell});
         }
-        stdout.WriteLine(json ? JsonSerializer.Serialize(report, JsonOptions) : experimental
-            ? $"{compiled.Analysis.Id}: ExperimentalShell converged in {result.Solver.Iterations} iterations; max |u|={result.MaximumDisplacementMeters:R} m; max von Mises={result.MaximumVonMisesPascal:R} Pa"
-            : $"{compiled.Analysis.Id}: converged in {result.Solver.Iterations} iterations; max |u|={result.MaximumDisplacementMeters:R} m; max von Mises={result.MaximumVonMisesPascal:R} Pa; Abaqus SHA-256={abaqusHash}");
+        if(json) stdout.WriteLine(JsonSerializer.Serialize(report, JsonOptions));
+        else
+        {
+            foreach(var diagnostic in issues) stderr.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
+            if(strategy!=null) stdout.WriteLine($"Mode {strategy.SelectedMode} (source {strategy.AuthoredMode})");
+            if(study!=null)
+            {
+                foreach(var q in study.Quantities)
+                    stdout.WriteLine($"{q.Name}  {q.Value:G7} {q.Unit}  {q.Status}  {q.Reason}");
+                stdout.WriteLine(study.StopReason);
+            }
+            var label=experimental?$"{compiled.Analysis.Mode} (experimental) ":"";
+            var summary=$"{compiled.Analysis.Id}: {label}converged in {result.Solver.Iterations} iterations";
+            if (maxDisplacement.HasValue) summary+=$"; max |u|={maxDisplacement:R} m";
+            if (maxVonMises.HasValue) summary+=$"; max von Mises={maxVonMises:R} Pa";
+            if (result.LayeredPlate?.PeakAbsoluteHoopPascal is { } peak) summary+=$"; max |rim hoop|={peak:R} Pa";
+            if (!experimental && deckSupported) summary+=$"; Abaqus SHA-256={abaqusHash}";
+            summary+=$"; {report.responseStatus}";
+            stdout.WriteLine(summary);
+        }
         return verificationValid ? 0 : 1;
     }
 
@@ -1781,6 +1903,24 @@ Model CanonicalPanel {
             return WriteFrontendRejection(frontend, source, fullPath, "inspect", json, stdout, stderr);
         }
         source = frontend.Source;
+        if (FirmamentAnalysisCompiler.IsAnalysisSource(source))
+        {
+            var binding=FirmamentAnalysisCompiler.Compile(source,fullPath,Path.GetDirectoryName(fullPath));
+            var ir=binding.Analysis;
+            var fields=ir?.RequestedFields.Order().Select(field=>Aetheris.FEA.Analysis.AnalysisResultContracts.Describe(field,ir.Mode));
+            if (json)
+                stdout.WriteLine(JsonSerializer.Serialize(new {command="inspect",success=binding.IsSuccess,input=fullPath,
+                    status=binding.IsSuccess?"bound-not-solved":"invalid",analysis=ir?.Id,body=ir?.Body.Id,mode=ir?.Mode.ToString(),
+                    layeredPlate=ir?.LayeredPlate,experimentalShell=ir?.ExperimentalShell,requestedResults=fields,
+                    diagnostics=binding.Diagnostics.Select(d=>new {d.Code,d.Message,severity=d.Severity.ToString()})},JsonOptions));
+            else if (binding.IsSuccess)
+            {
+                stdout.WriteLine($"{ir!.Id} ({ir.Mode}) on {ir.Body.Id} bound. Run aetheris fea to solve.");
+                foreach(var field in fields!) stdout.WriteLine($"{field.Field} ({field.Unit}) at {field.Location}");
+            }
+            else foreach(var d in binding.Diagnostics) stderr.WriteLine($"{d.Code}: {d.Message}");
+            return binding.IsSuccess?0:1;
+        }
         if (SheetMetalFirmament.LooksLikeSheetMetal(source))
             return RunSheetMetal(["inspect", fullPath, .. args.Skip(1)], stdout, stderr);
         if (MoldFirmament.LooksLikeMold(source))

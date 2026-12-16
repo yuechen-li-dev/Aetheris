@@ -1,0 +1,22 @@
+// Jung et al., 18th ICSMGE, p. 2769, Table 2. Unit force for linear compliance.
+// Poisson ratio is assumed. Compare at prescribed displacements using the measured tip.
+Model InstrumentedStrip {
+    units: mm
+    Box Strip { size: [255mm, 25mm, 6mm] }
+    Analysis LinearElastic Bend {
+        Mode: LayeredPlate
+        Body: Strip
+        Material AluminumBar {
+            YoungsModulus: 70.56GPa
+            PoissonRatio: 0.33
+        }
+        MasterGrid: [64, 8]
+        Order: 5
+        Fixed Root { Region: Strip.face(-X) }
+        Force Tip {
+            Region: Strip.face(+X)
+            Vector: [0N, 0N, -1N]
+        }
+        Results: [Displacement, Strain, Stress, ReactionForce, StrainEnergy]
+    }
+}

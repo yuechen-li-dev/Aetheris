@@ -161,26 +161,15 @@ public static class AttentionE1Pcg
 {
     public static E1SolveResult Solve(AttentionE1Problem problem, IE1Preconditioner preconditioner, double tolerance=1e-8, int? maximumIterations=null)
     {
-        var system=problem.System; var n=system.UnknownCount;
-        var x=new double[n]; var r=problem.RightHandSide.ToArray(); var z=new double[n]; var p=new double[n]; var ap=new double[n];
-        var initial=Norm(r); var history=new List<ResidualSample>{new(0,initial,1d)}; long mt=0,pt=0; var total=Stopwatch.StartNew();
-        var stamp=Stopwatch.GetTimestamp(); preconditioner.Apply(r,z); pt+=Stopwatch.GetTimestamp()-stamp; Array.Copy(z,p,n); var rz=Dot(r,z);
-        if (!(rz>0d)) throw new InvalidOperationException($"{preconditioner.Name} violated positive energy.");
-        var limit=maximumIterations ?? Math.Max(1000,16*system.PointsPerAxis); var iterations=0;
-        for(var it=1;it<=limit;it++)
-        {
-            stamp=Stopwatch.GetTimestamp(); system.Apply(p,ap); mt+=Stopwatch.GetTimestamp()-stamp;
-            var den=Dot(p,ap); if(!(den>0d)) throw new InvalidOperationException("K is not SPD.");
-            var alpha=rz/den; for(var q=0;q<n;q++){x[q]+=alpha*p[q];r[q]-=alpha*ap[q];}
-            var rel=Norm(r)/initial; history.Add(new(it,rel*initial,rel)); iterations=it; if(rel<=tolerance) break;
-            stamp=Stopwatch.GetTimestamp();preconditioner.Apply(r,z);pt+=Stopwatch.GetTimestamp()-stamp;
-            var next=Dot(r,z);if(!(next>0d))throw new InvalidOperationException($"{preconditioner.Name} violated positive energy.");
-            var beta=next/rz;for(var q=0;q<n;q++)p[q]=z[q]+beta*p[q];rz=next;
-        }
-        total.Stop(); var error=new double[n];for(var q=0;q<n;q++)error[q]=x[q]-problem.ExactSolution[q];
-        return new(x,iterations,history[^1].RelativeResidual,Norm(error)/Norm(problem.ExactSolution),total.Elapsed.TotalMilliseconds,
-            1000d*mt/Stopwatch.Frequency,1000d*pt/Stopwatch.Frequency,history);
+        var system = problem.System;
+        var solve = ConjugateGradient.Measure(system.Apply, problem.RightHandSide, preconditioner.Apply,
+            tolerance, maximumIterations ?? Math.Max(1000, 16 * system.PointsPerAxis));
+        var error = new double[system.UnknownCount];
+        for (int i = 0; i < error.Length; i++) error[i] = solve.Solution[i] - problem.ExactSolution[i];
+        return new(solve.Solution, solve.Iterations, solve.RelativeResidual, Norm(error) / Norm(problem.ExactSolution),
+            solve.TotalMilliseconds, solve.SparseMatvecMilliseconds, solve.PreconditionerMilliseconds, solve.ResidualHistory);
     }
-    internal static double Dot(ReadOnlySpan<double>a,ReadOnlySpan<double>b){double s=0;for(var i=0;i<a.Length;i++)s+=a[i]*b[i];return s;}
-    internal static double Norm(ReadOnlySpan<double>a)=>Math.Sqrt(Dot(a,a));
+
+    internal static double Dot(ReadOnlySpan<double> a, ReadOnlySpan<double> b) => ConjugateGradient.Dot(a, b);
+    internal static double Norm(ReadOnlySpan<double> a) => ConjugateGradient.Norm(a);
 }

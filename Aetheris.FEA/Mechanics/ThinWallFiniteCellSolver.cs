@@ -220,6 +220,26 @@ public static class ThinWallFiniteCellSolver
             foreach(var id in selected)foreach(var component in constraint.Components)
                 prescribed[3*id+(int)component]=representatives[id].R.IsVertex&&representatives[id].S.IsVertex&&representatives[id].T.IsVertex?Component(constraint.ValueMeters,component):0;
         }
+        var vertices=new Dictionary<int,Point3D>();
+        var rank=new SupportRank(representatives.Length);
+        foreach(var cell in plans)
+        {
+            int first=-1;
+            foreach(var basis in cell.Global)
+            {
+                var key=representatives[basis.Id];
+                if(!key.R.IsVertex || !key.S.IsVertex || !key.T.IsVertex) continue;
+                if(first<0) first=basis.Id;
+                rank.Connect(first,basis.Id);
+                if(vertices.ContainsKey(basis.Id)) continue;
+                var patch=patchContexts.Single(patch=>patch.Id==key.Patch);
+                double r=patch.Bounds.Min.X+key.R.Location*(patch.Bounds.Max.X-patch.Bounds.Min.X)/nx;
+                double s=patch.Bounds.Min.Y+key.S.Location*(patch.Bounds.Max.Y-patch.Bounds.Min.Y)/ny;
+                vertices.Add(basis.Id,patch.Evaluate(r,s,key.T.Location==0?-1:1).Position);
+            }
+        }
+        rank.Check(analysis,vertices.Select(v=>(v.Key,v.Value)),prescribed.Keys,[],diagnostics);
+        AnalysisChecks.CheckDrive(analysis,load,prescribed,diagnostics);
         var boundaryTime=Stopwatch.GetElapsedTime(boundaryStart);
         if(diagnostics.Any(x=>x.Severity==AnalysisDiagnosticSeverity.Error))return Failure(analysis,diagnostics);
 
@@ -228,18 +248,27 @@ public static class ThinWallFiniteCellSolver
         SymmetricDiagonalScaling? scaling=null;var solverMatrix=matrix;var solverLoad=load;var minScale=1d;var maxScale=1d;
         try{if(useScaling){scaling=SymmetricDiagonalScaling.Create(matrix,load);solverMatrix=scaling.Matrix;solverLoad=scaling.RightHandSide;minScale=scaling.MinimumScale;maxScale=scaling.MaximumScale;}}
         catch(InvalidOperationException ex){diagnostics.Add(new("thinwall-preconditioner-nonspd",AnalysisDiagnosticSeverity.Error,ex.Message,analysis.Provenance));return Failure(analysis,diagnostics);}
-        var preconditionerStart=Stopwatch.GetTimestamp();ISpdPreconditioner preconditioner;var diagonalShift=0d;var factorizationRetries=0;var selectionPolicy="Explicit";double? selectedUtility=null;IReadOnlyList<string> rejectedCandidates=[];
+        var preconditionerStart=Stopwatch.GetTimestamp();
+        // All shift candidates and the final solve share one immutable constrained operator.
+        var csr = solverMatrix.ToCsr();
+        ISpdPreconditioner preconditioner;var diagonalShift=0d;var factorizationRetries=0;var selectionPolicy="Explicit";double? selectedUtility=null;IReadOnlyList<string> rejectedCandidates=[];
         try
         {
-            if(preconditionerKind==ExperimentalPreconditionerKind.Identity)preconditioner=new IdentityPreconditioner(solverMatrix.Size);
-            else if(preconditionerKind==ExperimentalPreconditionerKind.Jacobi)preconditioner=new JacobiPreconditioner(solverMatrix);
+            if(options.ExperimentalPreconditioner==null && analysis.MidsurfacePatchGraph?.BendPatchCount>0 &&
+                ProfileCholesky.TryCreate(csr) is { } profile)
+            {
+                preconditioner=profile;
+                selectionPolicy="Bounded skyline factor for formed sheets with positive pivots";
+            }
+            else if(preconditionerKind==ExperimentalPreconditionerKind.Identity)preconditioner=new IdentityPreconditioner(solverMatrix.Size);
+            else if(preconditionerKind==ExperimentalPreconditionerKind.Jacobi)preconditioner=new JacobiPreconditioner(csr);
             else if(preconditionerKind==ExperimentalPreconditionerKind.BlockJacobi3)preconditioner=new BlockJacobi3Preconditioner(solverMatrix);
             else
             {
                 var maximumDiagonal=Enumerable.Range(0,solverMatrix.Size).Max(i=>solverMatrix[i,i]);var factors=new Dictionary<string,IncompleteCholeskyZeroPreconditioner?>(StringComparer.Ordinal);var failures=new Dictionary<string,string>(StringComparer.Ordinal);var shifts=new[]{0d,maximumDiagonal*1e-8,maximumDiagonal*1e-6,maximumDiagonal*1e-4,maximumDiagonal*1e-2,maximumDiagonal};
                 for(var index=0;index<shifts.Length;index++)
                 {
-                    var name=$"shift-{index}";try{factors[name]=new IncompleteCholeskyZeroPreconditioner(solverMatrix,shifts[index]);}
+                    var name=$"shift-{index}";try{factors[name]=new IncompleteCholeskyZeroPreconditioner(csr,shifts[index]);}
                     catch(InvalidOperationException ex){factors[name]=null;failures[name]=ex.Message;factorizationRetries++;}
                 }
                 var candidates=shifts.Select((shift,index)=>new JudgmentCandidate<IReadOnlyDictionary<string,IncompleteCholeskyZeroPreconditioner?>>($"shift-{index}",c=>c[$"shift-{index}"] is not null,_=>1d-index/(double)shifts.Length,_=>failures.GetValueOrDefault($"shift-{index}")??"IC(0) pivot admission failed.",index)).ToArray();
@@ -250,7 +279,8 @@ public static class ThinWallFiniteCellSolver
         }
         catch(InvalidOperationException ex){diagnostics.Add(new("thinwall-preconditioner-failed",AnalysisDiagnosticSeverity.Error,ex.Message,analysis.Provenance));return Failure(analysis,diagnostics);}
         var preconditionerTime=Stopwatch.GetElapsedTime(preconditionerStart);var solveStart=Stopwatch.GetTimestamp();
-        var (solverSolution,convergence)=PreconditionedConjugateGradient.Solve(solverMatrix,solverLoad,preconditioner,options.RelativeResidualTolerance,options.MaximumIterations);var solveTime=Stopwatch.GetElapsedTime(solveStart);
+        var (solverSolution,convergence)=PreconditionedConjugateGradient.Run(csr,solverLoad,preconditioner.Apply,options.RelativeResidualTolerance,options.MaximumIterations);var solveTime=Stopwatch.GetElapsedTime(solveStart);
+        options.ObserveSolve?.Invoke(csr, solverLoad, solverSolution);
         var solution=scaling is null?solverSolution:scaling.Recover(solverSolution);var physicalResidual=matrix.Multiply(solution);for(var i=0;i<physicalResidual.Length;i++)physicalResidual[i]-=load[i];var finalPhysicalResidual=Norm(physicalResidual);
         var stagnation=StagnationOnset(convergence.ResidualHistory);
         if(!convergence.Converged){diagnostics.Add(new(stagnation is null?"thinwall-linear-solve-failed":"thinwall-linear-solve-stagnated",AnalysisDiagnosticSeverity.Error,$"ExperimentalShell PCG with {preconditioner.Name} did not converge after {convergence.Iterations} iterations; solver residual {convergence.FinalResidual:R}, physical residual {finalPhysicalResidual:R}.",analysis.Provenance));return Failure(analysis,diagnostics,convergence);}
@@ -272,22 +302,25 @@ public static class ThinWallFiniteCellSolver
             if(det<=0||!double.IsFinite(det)){diagnostics.Add(new(det<0?"thinwall-map-inverted":"thinwall-map-singular",AnalysisDiagnosticSeverity.Error,"Thin-wall recovery encountered an invalid Jacobian.",analysis.Provenance));return Failure(analysis,diagnostics,convergence);}
             var point=new QuadraturePoint(0,0,t,mapped.Position,0,b.Cross(c)*(1/det),c.Cross(a)*(1/det),a.Cross(b)*(1/det),true,det);var bm=BMatrix(p,modes,point);var strain=new double[6];
             for(var row=0;row<6;row++)for(var n=0;n<modes.Count;n++)for(var component=0;component<3;component++)strain[row]+=bm[row,3*n+component]*cell.Global[n].Sign*solution[3*cell.Global[n].Id+component];
-            var stress=Multiply(constitutive,strain);var st=new SymmetricTensor(stress[0],stress[1],stress[2],stress[3],stress[4],stress[5]);var et=new SymmetricTensor(strain[0],strain[1],strain[2],strain[3],strain[4],strain[5]);
-            fields.Add(new(cell.I,cell.J,t<0?-1:t>0?1:0,mapped.Position,et,st,VonMises(st)));
+            var stress=Multiply(constitutive,strain);var st=new SymmetricTensor(stress[0],stress[1],stress[2],stress[3],stress[4],stress[5]);var et=new SymmetricTensor(strain[0],strain[1],strain[2],strain[3]/2,strain[4]/2,strain[5]/2);
+            fields.Add(new(cell.I,cell.J,t<0?-1:t>0?1:0,mapped.Position,et,st,VonMises(st))
+                { Section = new(cell.Patch.Id,t,c*(1/c.Length),a*(1/a.Length)) });
         }
         var rawResidual=rawMatrix.Multiply(solution);for(var i=0;i<rawResidual.Length;i++)rawResidual[i]-=rawLoad[i];var reactions=new List<ReactionResult>();
+        var owned=new HashSet<int>();
+        var torque=Vector3D.Zero;
         foreach(var constraint in analysis.Constraints)
         {
-            var ids=constrainedById.GetValueOrDefault(constraint.Id,[]);var reaction=Vector3D.Zero;
-            foreach(var id in ids.Where(id=>representatives[id].R.IsVertex&&representatives[id].S.IsVertex&&representatives[id].T.IsVertex))
-            {
-                if(constraint.Components.Contains(DisplacementComponent.X))reaction+=new Vector3D(rawResidual[3*id],0,0);
-                if(constraint.Components.Contains(DisplacementComponent.Y))reaction+=new Vector3D(0,rawResidual[3*id+1],0);
-                if(constraint.Components.Contains(DisplacementComponent.Z))reaction+=new Vector3D(0,0,rawResidual[3*id+2]);
-            }
+            var ids=constrainedById[constraint.Id].Where(vertices.ContainsKey);
+            var reaction=AnalysisChecks.Reaction(constraint,ids,rawResidual,owned,id=>vertices[id],ref torque);
             reactions.Add(new(constraint.Id,reaction));
         }
-        var reactionTotal=reactions.Aggregate(Vector3D.Zero,(sum,x)=>sum+x.ForceNewton);var equilibrium=new EquilibriumResult(applied,reactionTotal,applied+reactionTotal);
+        var reactionTotal=reactions.Aggregate(Vector3D.Zero,(sum,x)=>sum+x.ForceNewton);
+        var span=vertices.Values.Max(p=>(p-vertices.Values.First()).Length);
+        var equilibrium=AnalysisChecks.Balance(analysis,reactionTotal,torque,loadEvidence,bodyLoadEvidence,span,diagnostics,
+            settings.GeometryMap==ThinWallGeometryMapKind.Cylindrical || analysis.MidsurfacePatchGraph?.BendPatchCount>0);
+        AnalysisChecks.CheckRange(analysis,displacements.Max(n=>n.DisplacementMeters.Length),span,
+            fields.Select(f=>f.VonMisesPascal).DefaultIfEmpty().Max(),diagnostics);
         var energyValue=.5*Dot(solution,volumeMatrix.Multiply(solution));var integratedEnergy=0d;
         foreach(var cell in plans)foreach(var point in cell.Points)
         {
@@ -301,7 +334,9 @@ public static class ThinWallFiniteCellSolver
         var system=new SparseSystemMetrics(dofs,rawMatrix.Nonzeros,rawMatrix.MaximumAsymmetry(),rawMatrix.IsFinite(),true,applied.Length,0,cut.Length,null,dofs,prescribed.Count,0,conditioning.MinimumDiagonal,conditioning.MaximumDiagonal,conditioning.DiagonalRatio,conditioning.MinimumRowNorm,conditioning.MaximumRowNorm,conditioning.RowNormRatio);
         var integrationFingerprint=string.Join(";",plans.Select(cell=>$"{cell.Patch.Id},{cell.I},{cell.J},{cell.Classification},{cell.PhysicalFraction:R},{cell.Points.Count},{cell.Points.Count(point=>point.Physical)}"));
         var hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|",representatives)+$"|{nx}|{ny}|{p}|{qOrder}|{settings.FictitiousStiffnessFactor:R}|{settings.MaxSubdivisionDepth}|{settings.GeometryMap}|{integrationFingerprint}"))).ToLowerInvariant();
-        var solverEvidence=new ExperimentalLinearSolverEvidence(useScaling,minScale,maxScale,preconditioner.Name,diagonalShift,factorizationRetries,preconditionerTime,"RelativeResidualSatisfied",stagnation,convergence.InitialResidual,convergence.FinalResidual,finalPhysicalResidual,convergence.ResidualHistory,selectionPolicy,selectedUtility,rejectedCandidates,convergence.PreconditionedResidualHistory);
+        var stop = convergence.RecomputedResidual > options.RelativeResidualTolerance * convergence.InitialResidual
+            ? "RecursiveToleranceOnly" : "RelativeResidualSatisfied";
+        var solverEvidence=new ExperimentalLinearSolverEvidence(useScaling,minScale,maxScale,preconditioner.Name,diagonalShift,factorizationRetries,preconditionerTime,stop,stagnation,convergence.InitialResidual,convergence.FinalResidual,finalPhysicalResidual,convergence.ResidualHistory,selectionPolicy,selectedUtility,rejectedCandidates,convergence.PreconditionedResidualHistory);
         var nativeEvidence=analysis.MidsurfacePatchGraph is null?null:new NativeSheetMetalShellEvidence(
             analysis.MidsurfacePatchGraph.AnalysisSource.ToString(),analysis.MidsurfacePatchGraph.SheetMetalBody,analysis.MidsurfacePatchGraph.Material,analysis.MidsurfacePatchGraph.Patches.Count,
             analysis.MidsurfacePatchGraph.PanelPatchCount,analysis.MidsurfacePatchGraph.BendPatchCount,analysis.MidsurfacePatchGraph.OpeningCount,analysis.MidsurfacePatchGraph.Interfaces.Count,
@@ -311,8 +346,8 @@ public static class ThinWallFiniteCellSolver
             plans.Count(x=>x.Classification==ContinuumBoundsClassification.Inside),cut.Length,plans.Count(x=>x.Classification==ContinuumBoundsClassification.Outside),plans.Sum(x=>x.CutLeaves),cut.Length==0?1:cut.Min(x=>x.PhysicalFraction),minDet,maxDet,[-1,0,1],hash,solverEvidence,nativeEvidence);
         diagnostics.Add(new("thinwall-experimental",AnalysisDiagnosticSeverity.Warning,"ExperimentalShell is a research discretization and is not production-qualified FEA.",analysis.Provenance));
         var reportedDisplacements=analysis.RequestedFields.Contains(AnalysisResultField.Displacement)?displacements:[];var wantsStrain=analysis.RequestedFields.Contains(AnalysisResultField.Strain);var wantsStress=analysis.RequestedFields.Contains(AnalysisResultField.Stress);
-        var reportedFields=wantsStrain&&wantsStress?fields:[];var strainFields=wantsStrain?fields.Select(x=>new CellStrainResult(x.I,x.J,x.K,x.Position,x.Strain)).ToArray():[];var stressFields=wantsStress?fields.Select(x=>new CellStressResult(x.I,x.J,x.K,x.Position,x.StressPascal,x.VonMisesPascal)).ToArray():[];
-        return new(analysis.Id,true,convergence,reportedDisplacements,reportedFields,analysis.RequestedFields.Contains(AnalysisResultField.ReactionForce)?reactions:[],equilibrium,system,
+        var reportedFields=wantsStrain&&wantsStress?fields:[];var strainFields=wantsStrain?fields.Select(x=>new CellStrainResult(x.I,x.J,x.K,x.Position,x.Strain){Section=x.Section}).ToArray():[];var stressFields=wantsStress?fields.Select(x=>new CellStressResult(x.I,x.J,x.K,x.Position,x.StressPascal,x.VonMisesPascal){Section=x.Section}).ToArray():[];
+        return new(analysis.Id,!diagnostics.Any(d=>d.Severity==AnalysisDiagnosticSeverity.Error),convergence,reportedDisplacements,reportedFields,analysis.RequestedFields.Contains(AnalysisResultField.ReactionForce)?reactions:[],equilibrium,system,
             new(fractions.Length==0?0:fractions[0],fractions.Count(x=>x<.01),fractions.Count(x=>x<.05),fractions.Count(x=>x<.1),fractions),
             new(domainTime,TimeSpan.Zero,assemblyTime,boundaryTime,solveTime,recoveryTime,(long)rawMatrix.Nonzeros*(sizeof(double)+sizeof(int)),(long)(displacements.Count+fields.Count)*64),diagnostics,loadEvidence,null,energy,[],strainFields,stressFields,evidence,bodyLoadEvidence);
     }

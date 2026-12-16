@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hole rim · Adaptive plate study</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f4ef;color:#142e39;font:15px/1.45 system-ui,sans-serif}
+main{max-width:1170px;margin:auto;padding:26px}
+header,.row,.bar,nav{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+h1,h2,p{margin:0} h1{font-size:31px;letter-spacing:-1px;font-weight:650} h2{font-size:16px}
+small,.tag{color:#536773;font-size:13px} .tag{font:600 12px monospace;letter-spacing:1.3px;color:#007569}
+label,button,select{font:inherit} select,button{padding:7px 12px;border:1px solid #bdc8c9;border-radius:5px;color:inherit;background:#fff}
+select{margin-left:5px}button{cursor:pointer}button[aria-pressed=true]{color:white;background:#123b46;border-color:#123b46}
+nav{margin:20px 0;padding:12px 0;border-block:1px solid #c8d2d2}
+#steps{display:flex;gap:5px;flex-wrap:wrap}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:18px}
+strong{display:block;font-size:26px;letter-spacing:-.5px;font-weight:600;font-variant-numeric:tabular-nums}
+section{border:1px solid #d7dddb;background:white;border-radius:7px;padding:15px 18px;margin:0 0 14px}
+.pair{display:grid;grid-template-columns:1.85fr 1fr;gap:14px}
+canvas{width:100%;display:block;margin-top:7px}#mesh{aspect-ratio:2.5}#detail{aspect-ratio:1.29}#curve{aspect-ratio:4.42}
+.key{display:inline-block;width:18px;height:3px;vertical-align:middle;margin:0 5px 0 10px}
+#status{font-weight:600;color:#076a60}#readout{min-height:22px;font:14px monospace}
+#curve{cursor:crosshair;touch-action:pan-y}
+@media(max-width:850px){.pair{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}main{padding:14px}}
+</style>
+<main>
+<header><div><div class="tag">AETHERIS &nbsp; / &nbsp; LAYERED PLATE EXPERIMENT</div>
+<h1>Stress around a circular opening</h1></div>
+<div class="row"><label>Ligament<select id="gap"></select></label>
+<label>Grid shift<select id="phase"><option value="0">Aligned</option><option value="0.5">½, ½</option><option value="0.25">¼, ⅜</option></select></label></div></header>
+<nav><div class="row"><b>Mesh pass</b><div id="steps"></div></div><span id="status"></span></nav>
+<div class="stats" id="stats"></div>
+<div class="pair">
+<section><div class="bar"><h2>Active mesh</h2><small>100 × 40 × 2 mm &nbsp; · &nbsp; Ø20 mm</small></div>
+<canvas width="680" height="272" id="mesh" aria-label="Adaptive cells clipped to the plate"></canvas>
+<small>Clamped at left, 1.6 N out of plane at right. Darker cells are finer.</small></section>
+<section><div class="bar"><h2>Upper ligament</h2><small>12 mm window</small></div>
+<canvas width="340" height="264" id="detail" aria-label="Close-up of the ligament"></canvas>
+<small id="ligament"></small></section></div>
+<section><div class="bar"><h2>Top surface hoop stress · MPa</h2>
+<div><span class="key" style="background:#0e394a"></span>Fitted 3D
+<span class="key" style="background:#99a7ba"></span>Uniform 160 × 64
+<span class="key" style="background:#da582a"></span>Adaptive</div>
+<label><input id="zoom" type="checkbox" checked> Upper arc</label></div>
+<canvas id="curve" width="1070" height="242" aria-label="Signed hoop stress versus angle from positive X"></canvas>
+<div id="readout"></div>
+<small>Move along the curve to locate a sample on the mesh. Angles run counterclockwise from +X. The narrowest section is at 90°.</small>
+</section>
+<p id="note"></p>
+<small>Elapsed times include all adaptive passes up to the selected pass. Independent solver checks and file output are excluded. The audit runs after acceptance.</small>
+</main>
+<script>
+const data=__CASES__;
+const $=id=>document.getElementById(id);
+const num=x=>x.toLocaleString("en-US");
+let run, frame, sample, low, high;
+for(const v of [.5,1,2,4,6,10]) $("gap").add(new Option(v+" mm",v));
+function select(){
+  run=data[$("gap").value+"-"+$("phase").value];
+  $("steps").replaceChildren(...run.frames.map((f,i)=>{
+    const b=document.createElement("button");
+    b.textContent=f.label==="Audit"?"Audit":String(i);
+    b.onclick=()=>show(i);
+    return b;
+  }));
+  show(run.frames.length-2);
+}
+function show(i){
+  frame=run.frames[i];
+  sample=frame.y.reduce((best,y,k)=>Math.abs(y)>Math.abs(frame.y[best])?k:best,0);
+  [...$("steps").children].forEach((b,k)=>b.setAttribute("aria-pressed",k===i));
+  const c=frame.change;
+  $("status").textContent=({Refine:"Refine locally",Confirm:"Check the full rim",Accept:"Accepted",Audit:"Withheld check"})[frame.label]+
+    (c?"   ·   Profile change "+c.ProfilePct.toFixed(2)+"%":"   ·   Initial grid");
+  const stat=(title,x,sub)=>"<div><small>"+title+"</small><strong>"+x+"</strong><small>"+sub+"</small></div>";
+  $("stats").innerHTML=stat("Free unknowns",num(frame.dof),num(run.uniformDof)+" uniform")+
+    stat("Cumulative time",num(frame.ms)+" ms",num(run.uniformMs)+" ms uniform")+
+    stat("Peak magnitude",frame.peak_MPa.toFixed(3)+" MPa",run.reference.toFixed(3)+" MPa fitted 3D")+
+    stat("Rim profile difference",frame.profile_pct.toFixed(2)+"%","Relative L² vs fitted 3D");
+  $("ligament").textContent="Minimum gap "+run.gap+" mm at 90°";
+  $("note").textContent="Acceptance requires two successive passes within 2% for both peak measures, 3% for the signed profile and 3° for the 10° arc location. A full rim split confirms the first stable pass.";
+  draw();
+}
+function surface(id){
+  const el=$(id), w=el.clientWidth, h=el.clientHeight, d=window.devicePixelRatio||1;
+  el.width=Math.round(w*d); el.height=Math.round(h*d);
+  const ctx=el.getContext("2d"); ctx.scale(d,d);
+  return [ctx,w,h];
+}
+function mesh(id,zoom){
+  const [ctx,w,h]=surface(id), k=zoom?w/12:Math.min((w-4)/100,(h-4)/40);
+  const cy=10-run.gap, top=zoom?cy+10+Math.min(2.5,run.gap+.45):h/2/k;
+  const X=x=>w/2+k*x,Y=y=>(top-y)*k;
+  ctx.save();ctx.beginPath();ctx.rect(X(-50),Y(20),100*k,40*k);
+  ctx.moveTo(X(10),Y(cy));ctx.arc(X(0),Y(cy),10*k,0,Math.PI*2);ctx.clip("evenodd");
+  ctx.lineWidth=.55;
+  for(const [x,y,dx,dy] of frame.cells){
+    if(X(x+dx)<0||X(x)>w||Y(y)<0||Y(y+dy)>h)continue;
+    const level=Math.max(0,Math.round(Math.log2(2.5/dx)));
+    ctx.fillStyle="hsl(172,40%,"+(94-level*9)+"%)";
+    ctx.fillRect(X(x),Y(y+dy),dx*k,dy*k);
+    ctx.strokeStyle="rgba(15,74,83,.48)";
+    ctx.strokeRect(X(x),Y(y+dy),dx*k,dy*k);
+  }
+  ctx.restore();
+  if(zoom && w>245 && frame.change){
+    const c=frame.change;
+    const values=[["Peak magnitude",c.PeakPct,2,"%"],["10° arc mean",c.ArcPct,2,"%"],
+                  ["Signed profile",c.ProfilePct,3,"%"],["Arc location",c.Shift,3,"°"]];
+    ctx.font="600 11px system-ui";ctx.fillStyle="#536773";
+    ctx.fillText("CHANGE SINCE PASS "+(frame.i-1),w*.16,h*.58);
+    ctx.textAlign="right";ctx.fillText("LIMIT",w*.84,h*.58);
+    values.forEach(([name,v,limit,unit],i)=>{
+      const y=h*(.66+i*.09);
+      ctx.fillStyle="#213c46";ctx.font="13px system-ui";ctx.textAlign="left";ctx.fillText(name,w*.16,y);
+      ctx.textAlign="right";ctx.fillText(limit+unit,w*.84,y);
+      ctx.fillStyle=v>limit?"#c24416":"#007569";ctx.font="600 13px system-ui";ctx.fillText(v.toFixed(2)+unit,w*.69,y);
+    });
+  }
+  ctx.strokeStyle="#134254";ctx.beginPath();ctx.arc(X(0),Y(cy),10*k,0,Math.PI*2);ctx.stroke();
+  const a=(sample+.5)*Math.PI/720;
+  ctx.beginPath();ctx.arc(X(10*Math.cos(a)),Y(cy+10*Math.sin(a)),5,0,Math.PI*2);
+  ctx.fillStyle="#da582a";ctx.fill();ctx.strokeStyle="white";ctx.lineWidth=1.5;ctx.stroke();
+}
+function draw(){
+  mesh("mesh",false);mesh("detail",true);
+  const [ctx,w,h]=surface("curve");
+  const zoom=$("zoom").checked;
+  low=zoom?60:0; high=zoom?120:360;
+  const x=a=>45+(w-65)*(a-low)/(high-low);
+  const visible=[run.uniform,run.solid,...run.frames.map(f=>f.y)].flatMap(a=>a.slice(low*4,high*4));
+  const lo=Math.floor(Math.min(...visible)-.6),hi=Math.max(0,Math.ceil(Math.max(...visible)+.4));
+  const y=v=>12+(h-42)*(hi-v)/(hi-lo);
+  ctx.font="12px system-ui";ctx.fillStyle="#526873";ctx.strokeStyle="#e0e7e7";
+  for(let j=0;j<=4;j++){
+    const t=lo+(hi-lo)*j/4;
+    ctx.fillText(t.toFixed(1),2,y(t)+4);
+    ctx.beginPath();ctx.moveTo(45,y(t));ctx.lineTo(w-20,y(t));ctx.stroke();
+  }
+  ctx.textAlign="center";
+  for(let j=0;j<=6;j++){
+    let a=low+(high-low)*j/6;ctx.fillText(a+"°",x(a),h-8);
+  }
+  function line(values,color,width){
+    ctx.beginPath();ctx.lineWidth=width;ctx.strokeStyle=color;
+    for(let i=4*low;i<4*high;i++)ctx.lineTo(x((i+.5)/4),y(values[i]));
+    ctx.stroke();
+  }
+  line(run.uniform,"#99a7ba",1.7);line(run.solid,"#0e394a",2.8);line(frame.y,"#da582a",1.6);
+  const a=(sample+.5)/4;
+  if(a>=low&&a<=high){
+    ctx.strokeStyle="#da582a";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x(a),12);ctx.lineTo(x(a),y(lo));ctx.stroke();
+  }
+  $("readout").textContent=a.toFixed(3)+"°   ·   3D "+run.solid[sample].toFixed(3)+"   ·   Uniform "+run.uniform[sample].toFixed(3)+"   ·   Adaptive "+frame.y[sample].toFixed(3)+" MPa";
+}
+$("curve").onpointermove=e=>{
+  const w=$("curve").clientWidth;
+  sample=Math.min(high*4-1,Math.max(low*4,Math.floor(4*(low+(high-low)*(e.offsetX-45)/(w-65)))));
+  draw();
+};
+$("gap").onchange=$("phase").onchange=select;
+$("zoom").onchange=window.onresize=draw;
+select();
+</script>
+</html>

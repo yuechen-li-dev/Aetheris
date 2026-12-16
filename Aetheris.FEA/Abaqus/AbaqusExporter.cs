@@ -19,8 +19,12 @@ public sealed record AbaqusExportArtifact(string Text, string Sha256, int NodeCo
 public static class AbaqusInpExporter
 {
     private static readonly (int X,int Y,int Z)[] Offsets=[(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
+    public static bool SupportsBoundaryConditions(LinearElasticAnalysisIr analysis)=>
+        !analysis.Constraints.Any(c=>c.FoundationPascalPerMeter!=null) && !analysis.Loads.Any(l=>l.Kind==BoundaryLoadKind.Bearing);
+
     public static AbaqusExportArtifact Export(LinearElasticAnalysisIr analysis,Transform3D? orientation=null)
     {
+        if(!SupportsBoundaryConditions(analysis)) throw new NotSupportedException("Abaqus export cannot represent bearing pressure or elastic foundations.");
         IContinuumRegion region=analysis.Body.ContinuumRegion;if(orientation is { } transform)region=new TransformedContinuumRegion(region,transform);
         var lattice=orientation is null?analysis.Lattice:new LatticeSpec(region.Bounds,analysis.Lattice.CountX,analysis.Lattice.CountY,analysis.Lattice.CountZ);
         var grid=ContinuumGridClassifier.Classify(region,lattice,2);

@@ -159,7 +159,7 @@ public static class ThinWallAnalysisAuthority
     {
         var m=patch.SurfaceMap;var half=patch.ThicknessMeters/2;
         if(m.Kind==MidsurfacePatchKind.PlanarPanel)
-            return new(m.Origin+m.AxisR*r+m.AxisS*s,m.AxisR,m.AxisS,m.MaterialNormal*half);
+            return new(m.Origin+m.AxisR*r+m.AxisS*s+m.MaterialNormal*(half*t),m.AxisR,m.AxisS,m.MaterialNormal*half);
         var sign=m.AngleRadians.Sign();var theta=s/m.RadiusMeters;var radial=m.AxisS*double.Cos(theta)+m.AxisR.Cross(m.AxisS)*(sign*double.Sin(theta));
         // AxisS is the geometric start radial. MaterialNormal may be its negative;
         // rotating both by the same signed angular direction preserves material side.
@@ -174,18 +174,18 @@ public static class ThinWallAnalysisAuthority
         var p=region.Plane!;var u=Unit(p.UAxis);var v=Unit(p.VAxis);var n=Unit(p.Normal);var rSign=u.Cross(v).Dot(n)>=0?1d:-1d;
         var local=region.Boundary3D.Select(x=>(R:(x-p.Origin).Dot(u)*rSign*MillimetersToMeters,S:(x-p.Origin).Dot(v)*MillimetersToMeters)).ToArray();
         var bounds=new BoundingBox3D(new(local.Min(x=>x.R),local.Min(x=>x.S),-1),new(local.Max(x=>x.R),local.Max(x=>x.S),1));
-        var contours=new List<ResolvedProfile2D>();
-        if(region.ExactContour is not null)contours.Add(PlanarContourKernel.ToResolvedProfile(region.ExactContour,region.StableId));
+        var outline=region.ExactContour is null ? null : PlanarContourKernel.ToResolvedProfile(region.ExactContour,region.StableId);
+        var openings=new List<ResolvedProfile2D>();
         var features=part.Features.Where(x=>x.OwningRegionId==region.StableId).OrderBy(x=>x.StableId,StringComparer.Ordinal).ToArray();
         foreach(var feature in features)
         {
-            if(feature.ExactContour is not null)contours.Add(PlanarContourKernel.ToResolvedProfile(feature.ExactContour,feature.StableId));
+            if(feature.ExactContour is not null)openings.Add(PlanarContourKernel.ToResolvedProfile(feature.ExactContour,feature.StableId));
             else if(feature.Kind==SheetFeatureKind.CircularHole&&feature.Diameter is { } diameter)
-                contours.Add(CircleProfile(feature.StableId,((feature.Center-p.Origin).Dot(u),(feature.Center-p.Origin).Dot(v)),diameter/2));
+                openings.Add(CircleProfile(feature.StableId,((feature.Center-p.Origin).Dot(u),(feature.Center-p.Origin).Dot(v)),diameter/2));
         }
-        IContinuumRegion domain=contours.Count==0
-            ?new PolygonParameterRegion(new(region.StableId+":parameter"),bounds,region.Boundary3D.Select(x=>((x-p.Origin).Dot(u),(x-p.Origin).Dot(v))).ToArray(),[],MillimetersToMeters,rSign)
-            :new PolygonParameterRegion(new(region.StableId+":parameter"),bounds,null,contours,MillimetersToMeters,rSign);
+        // An opening must never stand in for an implicit polygonal stock outline.
+        var polygon=outline is null ? region.Boundary3D.Select(x=>((x-p.Origin).Dot(u),(x-p.Origin).Dot(v))).ToArray() : null;
+        var domain=new PolygonParameterRegion(new(region.StableId+":parameter"),bounds,polygon,outline,openings,MillimetersToMeters,rSign);
         return new(region.StableId,MidsurfacePatchKind.PlanarPanel,new(MidsurfacePatchKind.PlanarPanel,Scale(p.Origin),u*rSign,v,n),domain,thickness,material,features.Length,"SheetRegionIr.Plane + exact semantic contour/features");
     }
 
@@ -231,22 +231,32 @@ public static class ThinWallAnalysisAuthority
 internal sealed class PolygonParameterRegion : IContinuumRegion,IBoundsClassificationCapability
 {
     private readonly IReadOnlyList<(double X,double Y)>? polygonMillimeters;
-    private readonly IReadOnlyList<ResolvedProfile2D> profiles;
+    private readonly ResolvedProfile2D? outline;
+    private readonly IReadOnlyList<ResolvedProfile2D> openings;
     private readonly double scale;
     private readonly double rSign;
-    public PolygonParameterRegion(RegionId id,BoundingBox3D bounds,IReadOnlyList<(double X,double Y)>? polygonMillimeters,IReadOnlyList<ResolvedProfile2D> profiles,double scale,double rSign)
-    {Id=id;Bounds=bounds;this.polygonMillimeters=polygonMillimeters;this.profiles=profiles;this.scale=scale;this.rSign=rSign;}
+    public PolygonParameterRegion(RegionId id,BoundingBox3D bounds,IReadOnlyList<(double X,double Y)>? polygonMillimeters,ResolvedProfile2D? outline,IReadOnlyList<ResolvedProfile2D> openings,double scale,double rSign)
+    {Id=id;Bounds=bounds;this.polygonMillimeters=polygonMillimeters;this.outline=outline;this.openings=openings;this.scale=scale;this.rSign=rSign;}
     public RegionId Id { get; }
     public BoundingBox3D Bounds { get; }
     public ContinuumPointClassification Classify(Point3D point,double tolerance=1e-9)
     {
         if(point.X<Bounds.Min.X-tolerance||point.X>Bounds.Max.X+tolerance||point.Y<Bounds.Min.Y-tolerance||point.Y>Bounds.Max.Y+tolerance)return ContinuumPointClassification.Outside;
         var p=(point.X/scale*rSign,point.Y/scale);
-        if(profiles.Count>0)
+        foreach(var hole in openings)
         {
-            var outer=ProfileArrangementBuilder.PointInProfile(profiles[0],p);if(outer==ArrangementPointLocation.Outside)return ContinuumPointClassification.Outside;
-            if(profiles.Skip(1).Any(x=>ProfileArrangementBuilder.PointInProfile(x,p)!=ArrangementPointLocation.Outside))return ContinuumPointClassification.Outside;
-            return outer==ArrangementPointLocation.OnBoundary?ContinuumPointClassification.Boundary:ContinuumPointClassification.Inside;
+            var location=ProfileArrangementBuilder.PointInProfile(hole,p);
+            if(location==ArrangementPointLocation.Inside) return ContinuumPointClassification.Outside;
+            if(location==ArrangementPointLocation.OnBoundary) return ContinuumPointClassification.Boundary;
+        }
+        if(outline!=null)
+        {
+            return ProfileArrangementBuilder.PointInProfile(outline,p) switch
+            {
+                ArrangementPointLocation.Outside=>ContinuumPointClassification.Outside,
+                ArrangementPointLocation.OnBoundary=>ContinuumPointClassification.Boundary,
+                _=>ContinuumPointClassification.Inside
+            };
         }
         var inside=false;var poly=polygonMillimeters!;
         for(var i=0;i<poly.Count;i++)if(DistanceToSegment(p,poly[i],poly[(i+1)%poly.Count])<=tolerance/scale)return ContinuumPointClassification.Boundary;
@@ -266,7 +276,9 @@ internal sealed class PolygonParameterRegion : IContinuumRegion,IBoundsClassific
     }
     private bool MayMeetBoundary(BoundingBox3D box)
     {
-        if(profiles.Count==0){var polygon=polygonMillimeters!;return polygon.Zip(polygon.Skip(1).Append(polygon[0]),(a,b)=>(a,b)).Any(x=>Overlaps(box,x.a.X*scale*rSign,x.a.Y*scale,x.b.X*scale*rSign,x.b.Y*scale));}
+        if(polygonMillimeters is { } polygon && polygon.Zip(polygon.Skip(1).Append(polygon[0]),(a,b)=>(a,b))
+            .Any(x=>Overlaps(box,x.a.X*scale*rSign,x.a.Y*scale,x.b.X*scale*rSign,x.b.Y*scale))) return true;
+        var profiles=outline==null ? openings : openings.Prepend(outline);
         return profiles.SelectMany(x=>x.Loops).SelectMany(x=>x.Segments).Any(segment=>
         {
             var g=segment.Geometry;return g switch

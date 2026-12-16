@@ -4,6 +4,189 @@ using System.Text.Json;
 
 public sealed class FeaCliTests
 {
+    [Fact, Trait("Category","Slow")]
+    public void LoadedPlateQualifiesMotionButRefusesTheHoleStress()
+    {
+        var source=Path.Combine(FindRoot(),"fixtures","InvestorPitch","loaded-plate-native.firmament");
+        var output=new StringWriter();
+        int exit=CliRunner.Run(["fea",source,"--probe-mm","tip,120,20,4,X","--require","probe.tip",
+            "--require","hole-top","--json"],output,new StringWriter());
+        Assert.Equal(1,exit);
+        using var report=JsonDocument.Parse(output.ToString());
+        var json=report.RootElement;
+        Assert.Equal("hole-top",Assert.Single(json.GetProperty("unmet").EnumerateArray()).GetString());
+        var quantities=json.GetProperty("study").GetProperty("quantities").EnumerateArray()
+            .ToDictionary(q=>q.GetProperty("name").GetString()!);
+        Assert.Equal("converged",quantities["probe.tip"].GetProperty("status").GetString());
+        Assert.Equal("unresolved",quantities["hole-top"].GetProperty("status").GetString());
+        Assert.True(quantities["hole-top"].GetProperty("sensitivity").GetDouble()>.05);
+        var recovered=quantities["recovered.hole-top"];
+        Assert.InRange(recovered.GetProperty("value").GetDouble(),10e6,11.5e6);
+        Assert.True(recovered.GetProperty("sensitivity").GetDouble()<.02);
+        Assert.Equal("unresolved",recovered.GetProperty("status").GetString());
+        Assert.Equal("converged",quantities["yieldFactor.tip"].GetProperty("status").GetString());
+        Assert.Equal("unresolved",quantities["yieldFactor"].GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public void RequiredQuantityControlsExitAndManifestForTheSameSolve()
+    {
+        var folder=Directory.CreateTempSubdirectory("fea-study-").FullName;
+        var part=Path.Combine(folder,"tab.firmament");
+        var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","cantilever.firmament");
+        JsonDocument Run(string name,int expected)
+        {
+            var output=new StringWriter();
+            var exit=CliRunner.Run(["fea",part,"--auto-mode","--probe-mm","end,120,10,1,Z",
+                "--require",name,"--out-dir",folder,"--json"],output,new StringWriter());
+            Assert.Equal(expected,exit);
+            return JsonDocument.Parse(output.ToString());
+        }
+        try
+        {
+            File.WriteAllText(part,File.ReadAllText(source).Replace("[120mm, 20mm, 20mm]","[120mm, 20mm, 2mm]")
+                .Replace("0N, -100N, 0N","0N, 0N, -1N"));
+            using var pass=Run("probe.end",0);
+            var json=pass.RootElement;
+            Assert.Equal("partially-converged",json.GetProperty("responseStatus").GetString());
+            Assert.Equal("LayeredPlate",json.GetProperty("strategy").GetProperty("selectedMode").GetString());
+            Assert.Equal(4,json.GetProperty("study").GetProperty("runs").GetArrayLength());
+            var result=Path.Combine(folder,"native-results.json");
+            Assert.True(File.Exists(result));
+            using var fail=Run("yieldFactor",1);
+            Assert.False(fail.RootElement.GetProperty("success").GetBoolean());
+            Assert.Equal("yieldFactor",fail.RootElement.GetProperty("unmet")[0].GetString());
+            Assert.False(File.Exists(result));
+            using var missing=Run("unknown",1);
+            Assert.Equal("unknown",missing.RootElement.GetProperty("unmet")[0].GetString());
+        }
+        finally {Directory.Delete(folder,true);}
+    }
+
+    [Theory]
+    [InlineData("--refinements","1")]
+    [InlineData("--probe-mm","end,1,NaN,3,X")]
+    [InlineData("--probe-mm","end,1,2,3,Q")]
+    public void InvalidStudyOptionsReturnStructuredFailures(string option,string value)
+    {
+        var output=new StringWriter();
+        Assert.Equal(1,CliRunner.Run(["fea","example.firmament",option,value,"--json"],output,new StringWriter()));
+        using var json=JsonDocument.Parse(output.ToString());
+        Assert.Equal("fea-study-options",json.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void NewRunInvalidatesOnlyUnmodifiedOwnedFilesEvenIfBindingFails()
+    {
+        var root=FindRoot();
+        var fixtures=Path.Combine(root,"fixtures","Canonical","FEA");
+        var folder=Directory.CreateTempSubdirectory("fea-package-").FullName;
+        var input=Path.Combine(folder,"job.firmament");
+        var results=Path.Combine(folder,"native-results.json");
+        var deck=Path.Combine(folder,"verification.inp");
+        var manifest=Path.Combine(folder,"fea-run.json");
+        JsonDocument Run(string source,int expected=0)
+        {
+            File.WriteAllText(input,source);
+            var stdout=new StringWriter();
+            var stderr=new StringWriter();
+            var exit=CliRunner.Run(["fea",input,"--out-dir",folder,"--json"],stdout,stderr);
+            Assert.True(exit==expected,$"{exit} {stderr}");
+            return JsonDocument.Parse(stdout.ToString());
+        }
+        try
+        {
+            var beam=File.ReadAllText(Path.Combine(fixtures,"cantilever.firmament"));
+            var plate=File.ReadAllText(Path.Combine(fixtures,"layered-plate.firmament"))
+                .Replace("[40, 16]","[10, 4]").Replace("Depth: 4","Depth: 1");
+            using var first=Run(beam);
+            Assert.True(File.Exists(deck));
+            using var second=Run(plate);
+            Assert.False(File.Exists(deck));
+            Assert.True(File.Exists(results));
+            using var complete=JsonDocument.Parse(File.ReadAllBytes(manifest));
+            Assert.Equal("complete",complete.RootElement.GetProperty("status").GetString());
+            Assert.Equal(second.RootElement.GetProperty("sourceSha256").GetString(),complete.RootElement.GetProperty("sourceSha256").GetString());
+            Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(results))),
+                complete.RootElement.GetProperty("files").GetProperty("native-results.json").GetString());
+            using var invalid=Run(beam.Replace("-100N","0N"),1);
+            Assert.False(File.Exists(results));
+            Assert.False(File.Exists(Path.Combine(folder,"section-fields.json")));
+            using var failed=JsonDocument.Parse(File.ReadAllBytes(manifest));
+            Assert.Equal("failed",failed.RootElement.GetProperty("status").GetString());
+            Assert.Empty(failed.RootElement.GetProperty("files").EnumerateObject());
+            using var next=Run(beam);
+            File.WriteAllText(deck,"user edits");
+            using var refused=Run(plate,1);
+            Assert.Equal("fea-package-unavailable",refused.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
+            Assert.Equal("user edits",File.ReadAllText(deck));
+            Assert.Equal(plate,File.ReadAllText(input));
+        }
+        finally { Directory.Delete(folder,true); }
+    }
+
+    [Fact]
+    public void CurvedShellReportsUnresolvedMomentEvenWhenIterationConverges()
+    {
+        var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","ExperimentalShell","native-l-bracket.firmament");
+        var output=new StringWriter();
+        Assert.Equal(0,CliRunner.Run(["fea",source,"--json"],output,new StringWriter()));
+        using var report=JsonDocument.Parse(output.ToString());
+        var json=report.RootElement;
+        Assert.True(json.GetProperty("solver").GetProperty("converged").GetBoolean());
+        Assert.Equal("review-required",json.GetProperty("responseStatus").GetString());
+        Assert.Contains(json.GetProperty("diagnostics").EnumerateArray(),
+            d=>d.GetProperty("code").GetString()=="fea-moment-imbalance");
+    }
+
+    [Fact]
+    public void CutCellsAreReportedSeparatelyFromDeckValidation()
+    {
+        var source=Path.Combine(FindRoot(),"fixtures","InvestorPitch","loaded-plate-native.firmament");
+        var output=new StringWriter();
+        Assert.Equal(0,CliRunner.Run(["fea",source,"--json"],output,new StringWriter()));
+        using var report=JsonDocument.Parse(output.ToString());
+        Assert.Equal("solved-unqualified",report.RootElement.GetProperty("responseStatus").GetString());
+        var deck=report.RootElement.GetProperty("abaqus");
+        Assert.True(deck.GetProperty("isValid").GetBoolean());
+        Assert.Contains(deck.GetProperty("diagnostics").EnumerateArray(),d=>d.GetString()!.Contains("partial-cut-cells"));
+    }
+
+    [Fact]
+    public void LayeredPlateBindsWithoutSolvingAndExportsSectionAndRimResults()
+    {
+        var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","layered-plate.firmament");
+        var output=Path.Combine(Path.GetTempPath(),"aetheris-plate-"+Guid.NewGuid().ToString("N"));
+        JsonDocument Run(int expected,params string[] args)
+        {
+            var stdout=new StringWriter();
+            var stderr=new StringWriter();
+            Assert.Equal(expected,CliRunner.Run([..args,"--json"],stdout,stderr));
+            return JsonDocument.Parse(stdout.ToString());
+        }
+        try
+        {
+            using var inspect=Run(0,"inspect",source);
+            Assert.Equal("bound-not-solved",inspect.RootElement.GetProperty("status").GetString());
+            using var rejected=Run(1,"fea",source,"--lattice","4,4,1");
+            Assert.Equal("layered-grid-conflict",rejected.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
+            using var run=Run(0,"fea",source,"--out-dir",output);
+            var analysis=run.RootElement.GetProperty("analysis");
+            Assert.Equal("LayeredPlate",analysis.GetProperty("mode").GetString());
+            Assert.Equal(5,analysis.GetProperty("layeredPlate").GetProperty("order").GetInt32());
+            Assert.Contains("signed hoop",analysis.GetProperty("requestedResults")[2].GetProperty("recovery").GetString());
+            Assert.Equal(JsonValueKind.Null,run.RootElement.GetProperty("abaqus").ValueKind);
+            Assert.False(File.Exists(Path.Combine(output,"verification.inp")));
+            using var plate=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output,"layered-plate-evidence.json")));
+            Assert.Equal(1440,plate.RootElement.GetProperty("rim").GetArrayLength());
+            using var fields=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(output,"section-fields.json")));
+            var stress=fields.RootElement.GetProperty("stressFields");
+            Assert.Equal(2*plate.RootElement.GetProperty("sections").GetArrayLength(),stress.GetArrayLength());
+            Assert.Equal(-1,stress[0].GetProperty("section").GetProperty("normalizedThickness").GetDouble());
+        }
+        finally { if(Directory.Exists(output)) Directory.Delete(output,true); }
+    }
+
     [Fact]
     public void FeaCommand_RunsCanonicalRealPathAndWritesVerificationPackage()
     {

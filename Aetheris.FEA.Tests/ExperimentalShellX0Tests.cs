@@ -59,6 +59,43 @@ public sealed class ExperimentalShellX0Tests
     }
 
     [Fact]
+    public void PerforatedCantileverExposesTheSolvedSystemInWorkConjugateCoordinates()
+    {
+        var analysis = CompileFixture("Canonical", "FEA", "ExperimentalShell", "perforated-cantilever.firmament");
+        int calls = 0;
+        double work = 0, residualSquared = 0;
+        var options = new MechanicsSolveOptions(RelativeResidualTolerance: 1e-8, MaximumIterations: 10000)
+        {
+            ObserveSolve = (matrix, rhs, solution) =>
+            {
+                calls++;
+                var product = new double[rhs.Length];
+                matrix.Multiply(solution, product);
+                for (int i = 0; i < product.Length; i++)
+                {
+                    work += rhs[i] * solution[i];
+                    residualSquared += (product[i] - rhs[i]) * (product[i] - rhs[i]);
+                }
+            }
+        };
+        var result = LinearElasticSolver.Solve(analysis, options);
+        Assert.True(result.IsSuccess, Describe(result));
+        Assert.Equal(1, calls);
+        Assert.NotEmpty(result.CellFields);
+        Assert.All(result.CellFields,f=>
+        {
+            Assert.Equal(f.K,f.Section!.NormalizedThickness);
+            Assert.Equal(1,f.Section.PositiveNormal.Length,10);
+            Assert.Equal(1,f.Section.SecondAxis.Length,10);
+            Assert.Equal(f.StressPascal.XZ*1.3/200e9,f.Strain.XZ,12);
+        });
+        Assert.True(result.ExperimentalShell!.CutCells > 0);
+        Assert.InRange(result.Equilibrium.ResidualNewton.Length, 0, 1e-6);
+        Assert.InRange(Math.Abs(work / (2 * result.StrainEnergy!.AlgebraicJoule) - 1), 0, 1e-6);
+        Assert.Equal(Math.Sqrt(residualSquared), result.Solver.RecomputedResidual!.Value, 14);
+    }
+
+    [Fact]
     public void PerforatedPlateUsesCutSubcellsAndIsDeterministic()
     {
         var analysis=CompileFixture("Canonical","FEA","ExperimentalShell","cut-boundary-plate.firmament");

@@ -1,0 +1,101 @@
+using Aetheris.Continuum.Lattice;
+using Aetheris.FEA.Analysis;
+using Aetheris.Kernel.Core.Math;
+
+namespace Aetheris.FEA.Mechanics;
+
+public static partial class LinearElasticSolver
+{
+    static LoadIntegration? IntegrateBearing(LinearElasticAnalysisIr analysis,BoundaryLoadIr load,LatticeSpec grid,
+        IReadOnlyDictionary<(int,int,int),int> nodeId,IReadOnlyList<MechanicsNode> nodes,
+        IReadOnlySet<CellIndex> active,List<AnalysisDiagnostic> diagnostics)
+    {
+        var cut=analysis.Body.Openings.Single(o=>analysis.Body.Id+"."+o.Name==load.Region.Path);
+        var direction=load.VectorSi/load.VectorSi.Length;
+        var tangent=new Vector3D(-direction.Y,direction.X,0);
+        var nodal=new Dictionary<int,Vector3D>();
+        double radius=cut.Radius;
+        double height=grid.Bounds.Max.Z-grid.Bounds.Min.Z;
+        var cells=new HashSet<CellIndex>();
+        int steps=Math.Max(128,(int)Math.Ceiling(16*Math.PI*radius/Math.Min(grid.CellSize.X,grid.CellSize.Y)));
+        // The normal pressure is proportional to cos(theta) on the loaded half.
+        // Composite angular midpoints integrate cos² and sin*cos exactly over pi.
+        for(int i=0;i<steps;i++)
+        {
+            var (s,c)=Math.SinCos(Math.PI*((i+.5)/steps-.5));
+            var radial=direction*c+tangent*s;
+            var point=cut.Center+radial*radius;
+            var df=radial*(2*c*load.VectorSi.Length/(steps*grid.CountZ));
+            for(int k=0;k<grid.CountZ;k++)
+            {
+                var index=new CellIndex((int)((point.X-grid.Bounds.Min.X)/grid.CellSize.X),
+                    (int)((point.Y-grid.Bounds.Min.Y)/grid.CellSize.Y),k);
+                if(!active.Contains(index))
+                {
+                    diagnostics.Add(new("fea-bearing-grid",AnalysisDiagnosticSeverity.Error,
+                        $"Refine the lattice near {load.Region.Path}. A loaded arc crosses an unsampled cut cell.",load.Provenance));
+                    return null;
+                }
+                cells.Add(index);
+                var (x,y,_)=Natural(grid.CellBounds(index),point);
+                int n=0;
+                foreach(var key in CellNodeKeys(index))
+                {
+                    int id=nodeId[key];
+                    var (sx,sy,_)=NaturalSigns[n++];
+                    nodal[id]=nodal.GetValueOrDefault(id)+df*((1+sx*x)*(1+sy*y)/8);
+                }
+            }
+        }
+        var force=Vector3D.Zero;
+        var moment=Vector3D.Zero;
+        foreach(var (id,f) in nodal)
+        {
+            force+=f;
+            moment+=AnalysisChecks.Arm(nodes[id].Position).Cross(f);
+        }
+        double area=Math.PI*radius*height;
+        var torque=AnalysisChecks.Arm(cut.Center).Cross(load.VectorSi);
+        return new(nodal,force,area,new(load.Id,load.Region.Path,cut.Name,null,area,area,load.VectorSi,force,torque,moment,
+            (force-load.VectorSi).Length,(moment-torque).Length,cells.Count,steps*grid.CountZ,
+            "Radial cosine pressure on the loaded half of the through bore, uniform in Z. No pin contact solve."));
+    }
+
+    static void AddFoundation(SparseSymmetricMatrix matrix,MechanicsBoundaryQuadraturePlan plan,
+        IReadOnlyDictionary<(int,int,int),int> nodes,IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> mappings,double stiffness)
+    {
+        foreach(var fragment in plan.Fragments)
+        {
+            var local=new double[24,24];
+            foreach(var p in fragment.Points)
+            for(int i=0;i<8;i++)
+            for(int j=0;j<8;j++)
+            for(int axis=0;axis<3;axis++)
+                local[3*i+axis,3*j+axis]+=p.ShapeFunctions[i]*p.ShapeFunctions[j]*p.AreaWeight*stiffness;
+            AddTransformedMatrix(matrix,CellNodeKeys(fragment.Cell).Select(k=>nodes[k]).ToArray(),local,mappings);
+        }
+    }
+
+    static Vector3D FoundationReaction(MechanicsBoundaryQuadraturePlan plan,IReadOnlyDictionary<(int,int,int),int> nodes,
+        double[] u,double stiffness,ref Vector3D moment)
+    {
+        var total=Vector3D.Zero;
+        foreach(var fragment in plan.Fragments)
+        {
+            var ids=CellNodeKeys(fragment.Cell).Select(k=>3*nodes[k]).ToArray();
+            foreach(var p in fragment.Points)
+            {
+                var value=Vector3D.Zero;
+                for(int i=0;i<8;i++)
+                {
+                    int j=ids[i];
+                    value+=new Vector3D(u[j],u[j+1],u[j+2])*p.ShapeFunctions[i];
+                }
+                var df=value*(-stiffness*p.AreaWeight);
+                total+=df;
+                moment+=AnalysisChecks.Arm(p.Position).Cross(df);
+            }
+        }
+        return total;
+    }
+}

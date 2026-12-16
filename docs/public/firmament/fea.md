@@ -1,8 +1,8 @@
 # Linear-elastic FEA
 
-Preview 3's production FEA path is `Analysis LinearElastic` with the `LinearElasticIsotropic` material model. It supports a native body or bounded canonical `inlineSTEP`, catalog material lookup, `Fixed` component constraints, total-resultant `Force`, requested displacement/strain/stress/reaction results, and an explicit vector-lattice resolution.
+The default solid FEA path is `Analysis LinearElastic` with the `LinearElasticIsotropic` material model. It supports a native body or bounded canonical `inlineSTEP`, catalog material lookup, `Fixed` component constraints, total-resultant `Force`, requested displacement/strain/stress/reaction results, and an explicit vector-lattice resolution.
 
-Run the qualified aluminum cantilever:
+Run the aluminum cantilever example with
 
 ```powershell
 aetheris fea fixtures/Canonical/FEA/cantilever.firmament --out-dir artifacts/local/cantilever --json
@@ -36,11 +36,241 @@ Model CantileverWitness {
 
 The A36 witness [`material-resolved-cantilever.firmament`](../../../fixtures/Canonical/FEA/material-resolved-cantilever.firmament) is a 100 × 30 × 15 mm beam under a 500 N tip load. At `Lattice: [16, 2, 2]`, Preview 3 reports `25.0619 µm`; Euler–Bernoulli beam theory with the catalog's 200 GPa modulus predicts about `24.7 µm`. This is a narrow sanity comparison, not a general accuracy claim.
 
-Native selectors preserve the body identifier: the example uses `Beam.face(-X)` and `Beam.face(+X)`. Imported selectors use AP242 identity such as `body.face(#170)` after bounded inline import. [`inline-step-cantilever.firmament`](../../../fixtures/Canonical/FEA/inline-step-cantilever.firmament) is the qualified imported example. Arbitrary imported containment is not promised; affected bodies fail loudly with `firmament-analysis-inline-step-containment-unsupported`.
+Native selectors preserve the body identifier: the example uses `Beam.face(-X)` and `Beam.face(+X)`. Imported selectors use AP242 identity such as `body.face(#170)` after bounded inline import. [`inline-step-cantilever.firmament`](../../../fixtures/Canonical/FEA/inline-step-cantilever.firmament) is a supported imported example. Arbitrary imported containment is not promised; affected bodies fail loudly with `firmament-analysis-inline-step-containment-unsupported`.
 
-Native Box analysis also consumes one canonical face-local `Hole<Shaft>` with `On: +Z` or `On: -Z` and `End: ThroughAll`. The analysis compiler uses the parsed diameter and center, so the opening removes occupied material. It maps the Box-centered CAD coordinates into the existing native analysis `[0, Size]` coordinate frame. Multiple semantic holes, side holes, counterbores, blind holes, construction-plane placements, and mixed hole/edge-finish modifications require the exported STEP analysis route and fail with `firmament-analysis-native-feature-unsupported` in this native lane. The complete [investor plate witness](../../../fixtures/InvestorPitch/loaded-plate-native.firmament) exercises this path.
+## Perforated stock and distributed boundaries
+
+For a Box, use named `Hole<Shaft>` cuts with `On: +Z` or `On: -Z` and
+`End: ThroughAll`. For a rectangular XY Compose in mm, use a straight
+four-sided Base and through shafts or `Slot<Capsule>` cuts. The analysis
+origin is at the stock's minimum corner. Keep positive material between
+openings and around the outside. The solid solver accepts rotated slots.
+Use side faces for loads and restraints on slotted or multiply drilled stock.
+The broad faces would require integration around every trim. Blind cuts,
+side drilling, recesses and edge finishes remain outside this native path.
+
+The [pin plate](../../../fixtures/Canonical/FEA/pin-plate.firmament)
+has a 20 mm pin bore and a separate 10 mm relief. Its solid analysis uses
+
+```firmament
+Foundation Backing {
+    Region: Plate.face(-X)
+    Pressure: 10MPa
+    Compression: 0.01mm
+}
+Bearing PinLoad {
+    Region: Plate.Pin
+    Vector: [400N, 0N, 0N]
+}
+```
+
+`Bearing` takes the total in-plane force on a named round bore. The solver
+integrates radial pressure proportional to the cosine of the angle from
+the force direction on the loaded half, constant through the thickness.
+It prescribes this distribution without solving for pin clearance or friction.
+`Foundation` uses pressure divided by compression as bonded spring stiffness
+per area in all three directions. It carries tension and shear as well as
+compression. Both conditions require `ProductionSolid`. Native results
+remain available but Abaqus deck export is unavailable for these cases.
+
+Try a second example with a [slotted strap](../../../fixtures/Canonical/FEA/slotted-strap.firmament).
+
+```powershell
+aetheris fea fixtures/Canonical/FEA/pin-plate.firmament --json
+aetheris fea fixtures/Canonical/FEA/slotted-strap.firmament --json
+```
+
 
 `validate` binds an Analysis through its production AST owner and reports `BoundNotSolved`, not unqualified geometry/solver success. `build` recognizes the same Analysis source and runs the existing solver; its `--out` is an analysis artifact directory. `fea --out-dir` remains supported. Unknown settings, malformed geometry, unsupported native features and unresolved selections reject before solving. Solver convergence still requires execution. For a shared geometry and analysis demonstration, export the geometry file first and analyze that exact file with `inlineSTEP`; the report records the geometry hash. See [the reproducible investor demonstration](../../release/investor-demonstration.md).
+
+## How to check a result
+
+Use these results for preliminary linear-elastic comparisons. A successful
+solve does not establish mesh accuracy, material suitability or safety.
+Check the exit code, `responseStatus` and `diagnostics` together.
+
+- Give loads and restraints distinct names. Split a face restraint across
+  declarations only when each constrains different components. On adjoining
+  faces a shared constrained degree of freedom contributes to the first
+  matching support. Compare the **total** reaction when the corner split
+  is arbitrary.
+- Restrain all rigid translations and rotations. Provide a nonzero load on
+  free degrees of freedom. The solver checks for unloaded systems, reactions
+  against the applied force and moment, and duplicate conditions. A pure
+  couple can have zero resultant force and still do work.
+- Read `equilibrium.residualNewton` and `equilibrium.moment` together.
+  Moments use analysis axes and the origin listed in metres. On a curved
+  shell the vertex moment can be approximate. An unresolved moment check
+  produces `review-required`. Refine the bend before using support reactions.
+- A sampled von Mises value above catalog yield rejects the elastic result.
+  A missing yield property leaves this check unavailable. The 5% displacement
+  warning is a screening heuristic relative to a characteristic model span.
+  A local deformation can invalidate linear analysis below that threshold.
+- Refine the mesh and compare the same quantity at the same physical
+  location. A coarse solid grid can severely underestimate deflection
+  in thin bending. A stable displacement or energy can coexist with
+  a changing local stress. Track the location of the maximum too.
+- A centered circular hole under a single remote axial X load can have
+  a signed infinite-plate Kirsch comparison. Bending or other unsupported
+  loading leaves its reference and error null. Even under uniaxial loading,
+  finite width affects the answer.
+
+### Decide which quantities to use
+
+Run a refinement study on the [loaded plate](../../../fixtures/InvestorPitch/loaded-plate-native.firmament).
+This example measures X displacement at the center of the loaded end.
+
+```powershell
+$part = 'fixtures/InvestorPitch/loaded-plate-native.firmament'
+aetheris fea $part --probe-mm tip,120,20,4,X --require probe.tip --json
+aetheris fea $part --probe-mm tip,120,20,4,X --require probe.tip --require hole-top --json
+```
+
+The second command also requires the stress at the hole. Each missing or
+unresolved requirement makes the command exit nonzero. Inspect `unmet` and
+`study.quantities` even on failure. To survey the model, use `--qualify`
+alone. It can return success with `partially-converged` if at least one
+quantity passed. Use explicit requirements for automated decisions.
+
+The top-level solver, mesh, fields and deck describe the starting solve.
+Read the finest unshifted value from each decision in `study.quantities`.
+Each row gives units, status, reason, two successive relative changes,
+sensitivity to the alternate grid and a position when applicable. The
+per-grid methods and values are in `study.runs[].measurements`. The model
+frame is fixed. Rotated lattice studies are unsupported.
+
+| Quantity | What it measures |
+| --- | --- |
+| `probe.tip` | Signed displacement interpolated at the named point. Repeat `--probe-mm name,x,y,z,axis` with unique names and X, Y or Z. Enter millimetres in analysis coordinates. A native Box starts at the origin. Plate probes must lie on the midsurface. Shell point probes are unavailable. |
+| `normal.tip`, `vonMises.tip` | Solid stress from one adjacent element at the same point when Stress is requested. The first follows the specified axis. |
+| `meanTravel`, `tipZ` | Work-conjugate mean along a single uniform force or traction with zero supports and elastic energy available. Plate `tipZ` gives signed Z travel. |
+| `reaction.Root.X`, `supportMoment.Y` | Named reaction component and total support moment about the analysis origin with ReactionForce requested. |
+| `section.force.Z`, `section.moment.Y` | Free-body resultants transmitted across the middle plane of native block stock with a uniform end load and restraints on the opposite face. These follow directly from equilibrium. They cannot validate local stress. |
+| `hole-top`, `hole-right`, `rimUpper`, `rimPeak` | Solid mid-thickness hoop stress or plate top-surface hoop stress at the uppermost Y station and absolute peak over the sampled rim. |
+| `recovered.hole-top`, `recovered.hole-right` | Signed mid-thickness tangent stress from a separate fitted annular solve on one free circular bore. Request both Displacement and Stress. |
+| `rimPeak.<opening>` | Layered tangent stress magnitude on one named rim of slotted or multiply drilled stock. Local interaction and ligament resolution remain unqualified. |
+| `yieldFactor.tip`, `yieldFactor` | Catalog yield divided by local or largest sampled von Mises stress. The latter and `maxVonMises` stay unresolved because a cell maximum can move. Neither ratio covers fatigue, buckling or unmeasured locations. |
+
+For the [loaded plate](../../../fixtures/InvestorPitch/loaded-plate-native.firmament), try
+
+```powershell
+aetheris fea fixtures/InvestorPitch/loaded-plate-native.firmament --lattice 32,11,3 --require recovered.hole-top --json
+```
+
+Recovery transfers the 3D displacement field from the solid to an outer
+cylinder. It requires a free bore and free broad faces, with boundary
+conditions only on stock sides. Each run checks two local mesh densities
+(`recoveryChange`) and moves the transfer cylinder toward the wall
+(`transferChange`). The combined screen adds the last two global changes,
+alternate-grid sensitivity and both final local changes. This prevents
+several independent checks from each consuming the full tolerance. Raw
+`hole-top` and `hole-right` retain their own results and decisions.
+
+The screening limits are 2% for global quantities and 5% for local quantities.
+Both successive relative changes and the sensitivity comparison must pass.
+Each change uses the absolute difference divided by the magnitude on the
+finer unshifted grid. Near zero the denominator has a floor of 1e−12 m,
+1e−5 N, 1e−7 N m, 1e−3 Pa or 1e−14 for energy and ratios. Hole stress also
+requires at least two nominal rim cell widths across the smallest ligament.
+These choices screen numerical sensitivity within one formulation. They
+cannot establish an error bound or validate the physical model.
+
+`--refinements 2` is the default. Allow up to four for automatic retries when
+a testable quantity misses the limit. Perforated plates refine around the
+opening as well as in plane. When the leaf budget precludes another local
+split, the study tries in-plane refinement at the prior depth. Plate
+sensitivity shifts the interior grid by +0.37 and −0.29 cells. Solids and
+shells use one additional cell per active grid axis, which changes both
+spacing and alignment. Further grids are capped at 32,000 solid cells,
+4,096 plate master cells or 256 shell master cells per patch. Insufficient
+evidence, failed solves and unresolved equilibrium prevent qualification.
+
+`--auto-mode` permits a change from solid to experimental plate mechanics
+for an eligible transverse cantilever with thickness at most 10% of the
+smaller in-plane dimension. It uses a 20 × 8 initial span grid, order 5
+and two local splits. Plate rotations are clamped. Review `strategy` for
+the decision and the candidates. Declared plates and shells retain their
+kinematics. The selector never infers a shell map. Omit the flag to keep
+the original formulation. Automatic mode excludes lattice and rotation
+overrides.
+
+### Analysis packages
+
+Use a separate directory for each job you want to keep. When reusing a
+managed directory the CLI retires unchanged files from its previous run.
+Untracked or modified files with reserved names block reuse. Choose a fresh
+directory for results from older versions.
+
+A package is usable only after a successful command and a `complete`
+status in `fea-run.json`. The manifest records the run, input hash, resource
+identity where applicable, solver identity, settings and artifact hashes.
+A new managed run invalidates the prior publication before binding. Consumers
+should verify the run ID and hashes before relying on a directory, especially
+when a command fails before reaching the analysis pipeline.
+
+The optional Abaqus deck uses full elements and omits partially occupied
+cells. See `abaqus.diagnostics` for the approximation. Deck validation checks
+structure without running an independent solver or checking shape equivalence.
+
+## Experimental layered plate bending
+
+The [perforated plate](../../../fixtures/Canonical/FEA/layered-plate.firmament)
+uses `Mode: LayeredPlate` inside `Analysis LinearElastic`. Run it with
+
+```powershell
+$part = 'fixtures/Canonical/FEA/layered-plate.firmament'
+aetheris inspect $part --json
+aetheris fea $part --out-dir artifacts/local/plate --json
+```
+
+`inspect` and `validate` bind the source. `fea`, `build` and Forge's
+`Analyze()` run the native solver. Omitting the mode still selects
+`ProductionSolid`. The plate mode accepts a constant-thickness rectangular XY stock
+with Z shorter than both in-plane dimensions, up to 32 interior through
+openings (round or X/Y-aligned capsule), one isotropic elastic
+material and one full clamp on a ±X or ±Y face. Fix all three translations.
+The clamp also restrains rotations. Use one transverse Z force (N total)
+or uniform traction (Pa) on the opposite face. A load on the broad top face,
+gravity, material stacks, membrane loading, arbitrary transforms, formed
+panels and imported STEP are outside this mode. If two openings share a
+cut cell, increase MasterGrid or local subdivision to separate them.
+
+| Setting | Meaning |
+| --- | --- |
+| `MasterGrid: [40, 16]` | Default cells along the clamp-to-load direction and across it. Minimum two per axis, maximum 4096 base cells. Omit `Lattice` and `--lattice`. |
+| `MaxSubdivisionDepth: 3` | Default number of balanced local splits at rim stations, from 0 to 4. No opening means no splits. The solver limits the refined grid to 12,000 leaves. |
+| `Order: 5` | Highest odd Legendre mode for surface recovery. Choose 3, 5 or 7. |
+| `Thickness` | Inferred from the Box. If supplied it must agree with the Z size. |
+
+### Reading the results
+
+`analysis-ir.json` describes the location, recovery and unit of each requested
+field. `section-fields.json` contains requested values. Positions are in the
+native analysis frame, from zero to the Box size in metres. Tensor components
+are in analysis axes, with tensor shear. A section sample identifies its patch,
+positive normal, in-plane axes and normalized thickness. Use these and the
+physical position to locate samples. Integer cell addresses are mesh-local.
+
+| Quantity | Interpretation |
+| --- | --- |
+| Displacement | Plate midsurface values at material nodes. Mean tip displacement is the load-weighted edge average. |
+| Stress and strain | Free-surface estimates at material cell centers, bottom −1 and top +1. Strain uses plane-stress compliance. The surface von Mises maximum excludes rim probes. |
+| Reaction and energy | Clamp reaction and base plate energy. The enrichment leaves the base solution unchanged. |
+| `layered-plate-evidence.json` | Solver checks, bending moments per unit width and a separate signed tangent stress profile at 1,440 stations per opening when stress is requested. An unperforated plate has an empty rim and a null peak. |
+
+At the rim, `linearTopHoopPascal` multiplies P1. `higherOddHoopPascal`
+holds P3, P5 and optionally P7 in ascending order, truncated to the requested
+order. Evaluate at −1 and +1 for the two surfaces. The higher modes leave the
+bending moment unchanged. The fixture gives about 22.84 MPa peak absolute rim
+stress and 21.59 MPa maximum surface von Mises stress. These answer different
+questions.
+
+For comparison, `ExperimentalShell` samples the full displacement gradient
+at −1, 0 and +1. Its strain fields now consistently use half the engineering
+shear. Solid cell centers have no section coordinate. Both experimental modes
+use native results without an Abaqus verification deck. Converged sparse solves alone do not establish
+stress convergence. Compare successive refinements at the same physical stations
+before interpreting a local peak.
 
 ## Experimental thin-wall analysis of native Sheet Metal
 
@@ -71,4 +301,10 @@ BodyForce Gravity {
 }
 ```
 
-The default experimental solver uses symmetric diagonal equilibration and bounded shifted IC(0). These are solver policy, not ordinary authoring choices. CLI-only diagnostic overrides can compare `identity`, `jacobi`, `block-jacobi`, and `ic0`. Output remains labeled `Experimental - not production-qualified` and includes the midsurface patch graph, selected solver policy, residual trace, and deterministic SVG/JSON diagnostics.
+For a formed part, inspect the section samples on every load-carrying panel.
+Run at least two refinements and compare the displacement where the load acts.
+A coarse formed channel can be much too stiff even when force balance and
+the linear solve pass. Retain any moment warning when comparing with another
+solver.
+
+The default experimental solver uses symmetric diagonal equilibration. For formed shells with bends it first tries a bounded skyline Cholesky factor after reverse Cuthill–McKee ordering. Wider systems and rejected factors use shifted IC(0). A low iteration count does not settle moment balance or displacement convergence. CLI-only diagnostic overrides can compare `identity`, `jacobi`, `block-jacobi`, and `ic0`. Output remains labeled `Experimental - not production-qualified` and includes the midsurface patch graph, selected solver policy, residual trace, and deterministic SVG/JSON diagnostics.

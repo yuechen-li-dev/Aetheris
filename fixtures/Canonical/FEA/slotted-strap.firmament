@@ -1,0 +1,37 @@
+Model SlottedStrap {
+    units: mm
+    Concept Struct Layout on XY {
+        Rect2 Stock { center: [0mm, 0mm]; size: [120mm, 60mm] }
+    }
+    Profile Outline using Layout {
+        Loop Outer {
+            Stock.Bottom as South
+            |> Stock.Right as East
+            |> Stock.Top as North
+            |> Stock.Left as West
+            |> Close
+        }
+    }
+    Struct Strap { Compose Plate {
+        Base Blank { profile: Outline; from: 0mm; to: 8mm; role: Stock }
+        Slot<Capsule> Relief {
+            Center: Point2(0mm, 0mm)
+            Direction: Vector2(1, 0)
+            Length: 50mm
+            Width: 20mm
+            Extent: ThroughAll
+            Role: ThroughSlot
+        }
+    } }
+    Analysis LinearElastic Pull {
+        Body: Plate
+        Material: Standard.Materials.Aluminum.6061_T6
+        Fixed Clamp { Region: Plate.face(-X) }
+        Force PullEnd {
+            Region: Plate.face(+X)
+            Vector: [500N, 0N, 0N]
+        }
+        Lattice: [24, 12, 2]
+        Results: [Displacement, Stress, ReactionForce, StrainEnergy]
+    }
+}

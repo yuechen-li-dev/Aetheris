@@ -65,6 +65,7 @@ public static class FirmamentAnalysisCompiler
             ? FirmamentSyntaxValues.Reference(inlineCall.Arguments[0].Value):null;
         var bodyName=inlinePath is not null?"body":bodyExpression;var resourceName=(Scalar(block,"bodyResource")??string.Empty).TrimStart('$');
         IContinuumRegion? region=null;string sourceKind;string? resourceHash=null;string? brepBodyId=null;string bodyId;IReadOnlyDictionary<string,string> semanticFaceIds=new Dictionary<string,string>();var namedRegions=new Dictionary<string,SemanticValue>(StringComparer.Ordinal);MidsurfacePatchGraph? midsurfacePatchGraph=null;SheetMetalPartIr? sheetMetalPart=null;
+        var openings=new List<ThroughOpening>();
         var sourceParse=FirmamentV2Parser.Parse(stripped,sourceDirectory);var directInline=sourceParse.Document?.Solids.SingleOrDefault(item=>item.Name==bodyName)?.InlineStep;
         if(SheetMetalFirmament.LooksLikeSheetMetal(stripped))
         {
@@ -143,9 +144,27 @@ public static class FirmamentAnalysisCompiler
             }
             resourceHash=resource.ContentHash;brepBodyId=resource.Body.Topology.Bodies.Single().Id.Value.ToString(CultureInfo.InvariantCulture);
         }
+        else if(Aetheris.Kernel.Firmament.Materializer.PrismaticProfileCompositionParser.IsCompositionSource(stripped))
+        {
+            var units=declarations.Where(d=>d.Type.Name.Text=="Model")
+                .SelectMany(d=>d.Body?.Statements.OfType<FieldSyntax>()??[])
+                .Where(f=>FirmamentSyntaxFields.SameField(f.Name.Text,"Units"))
+                .Select(f=>FirmamentSyntaxValues.Reference(f.Value)).ToArray();
+            if(units is not ["mm"] || declarations.Any(d=>d.Type.Name.Text is "EdgeFinish" or "Pattern"))
+                return Done(null,[Error("fea-compose-unsupported","Use a millimetre Model with explicit through cuts and no edge finishes or patterns.",sourcePath)],started);
+            var refusal=StockBinding.Compose(stripped,bodyName,openings,out var stock);
+            if(refusal!=null || mode==AnalysisMode.ExperimentalShell)
+                return Done(null,[Error("fea-compose-unsupported",refusal??"Use ProductionSolid or LayeredPlate for Compose stock.",sourcePath)],started);
+            bodyId=bodyName; sourceKind="FirmamentNative";
+            var id=new RegionId(bodyName+":cir");
+            region=openings.Count==0 ? new AxisAlignedBoxRegion(id,stock)
+                : openings.Count==1 && openings[0].HalfSpine.LengthSquared==0
+                    ? new BlockWithCylindricalHoleRegion(id,stock,openings[0].Radius,openings[0].Center)
+                    : new PerforatedStock(id,stock,openings);
+        }
         else
         {
-            var parse=FirmamentV2Parser.Parse(stripped,sourceDirectory);
+            var parse=sourceParse;
             var parsedSolid=parse.Document?.Solids.SingleOrDefault(item=>item.Name==bodyName);
             var parsedBox=parsedSolid?.Box;
             if(parsedSolid is not null && (parsedSolid.ConstructionPolicy!=FirmamentV2ConstructionPolicy.Solid || parsedSolid.Hollow is not null))
@@ -172,25 +191,20 @@ public static class FirmamentAnalysisCompiler
             var semanticHoles = modifications.SelectMany(item => item.SemanticHoles).ToArray();
             if (semanticHoles.Length > 0)
             {
-                // Consume the parser's normalized engineering feature, not a textual radius
-                // search: canonical Hole<Shaft> expresses Diameter and otherwise vanished.
-                var hole = semanticHoles[0];
-                if (semanticHoles.Length != 1 || modifications.Any(item => item.Regions.Count > 0 || item.EdgeFinishes?.Count > 0)
-                    || hole.Variant != FirmamentV2SemanticHoleVariant.Shaft
-                    || hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
-                    || hole.EntryFace.Axis is not ("+Z" or "-Z")
-                    || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement)
-                    return Done(null, [Error("firmament-analysis-native-feature-unsupported",
-                        "Native analysis admits one face-local Z through-shaft hole in a Box. Analyze exported STEP for other feature combinations.", sourcePath)], started);
-                holeRadius = hole.ShaftDiameter * scale.Value / 2;
-                // Native analysis retains its established [0, size] coordinates. CAD's
-                // face-local coordinates are relative to the center of the Box face.
-                holeCenter = new(size[0] / 2 + hole.Center.U * scale.Value,
-                    size[1] / 2 + hole.Center.V * scale.Value, size[2] / 2);
-                if (!double.IsFinite(holeRadius.Value) || holeRadius <= 0
-                    || holeCenter.Value.X - holeRadius <= 0 || holeCenter.Value.X + holeRadius >= size[0]
-                    || holeCenter.Value.Y - holeRadius <= 0 || holeCenter.Value.Y + holeRadius >= size[1])
-                    return Done(null, [Error("firmament-analysis-native-hole-outside", "The analysis hole must remain strictly inside the Box's XY boundary.", sourcePath)], started);
+                if(modifications.Any(item=>item.Regions.Count>0 || item.EdgeFinishes?.Count>0 || item.Perforations?.Count>0) ||
+                    semanticHoles.Length>1 && mode==AnalysisMode.ExperimentalShell)
+                    return Done(null,[Error("firmament-analysis-native-feature-unsupported","Use ProductionSolid or LayeredPlate for multiple through shafts. Remove additional feature kinds.",sourcePath)],started);
+                foreach(var hole in semanticHoles)
+                {
+                    if(hole.Variant!=FirmamentV2SemanticHoleVariant.Shaft || hole.EndCondition.Kind!=FirmamentV2SemanticHoleEndKind.ThroughAll ||
+                        hole.EntryFace.Axis is not ("+Z" or "-Z") || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement)
+                        return Done(null,[Error("firmament-analysis-native-feature-unsupported","Use face-local Z through shafts or analyze the exported STEP.",sourcePath)],started);
+                    holeRadius=hole.ShaftDiameter*scale.Value/2;
+                    holeCenter=new(size[0]/2+hole.Center.U*scale.Value,size[1]/2+hole.Center.V*scale.Value,size[2]/2);
+                    openings.Add(new(hole.Name,holeCenter.Value,holeRadius.Value,Vector3D.Zero));
+                }
+                if(ThroughOpening.Check(bounds,openings) is { } problem)
+                    return Done(null,[Error("firmament-analysis-native-hole-outside",problem,sourcePath)],started);
             }
             else if(legacyModify.Length>0)
             {
@@ -203,7 +217,7 @@ public static class FirmamentAnalysisCompiler
                 diagnostics.AddRange(cutScope.CompleteTree().Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,analysisSpan)));
             }
             if(semanticHoles.Length==0 && modifications.Length>0)return Done(null,[Error("firmament-analysis-native-feature-unsupported","Native analysis cannot omit Modify features; analyze exported STEP for this feature combination.",sourcePath)],started);
-            region=holeRadius is null?new AxisAlignedBoxRegion(new RegionId(bodyName+":cir"),bounds):new BlockWithCylindricalHoleRegion(new RegionId(bodyName+":cir"),bounds,holeRadius.Value,holeCenter);
+            region=openings.Count>1?new PerforatedStock(new RegionId(bodyName+":cir"),bounds,openings):holeRadius is null?new AxisAlignedBoxRegion(new RegionId(bodyName+":cir"),bounds):new BlockWithCylindricalHoleRegion(new RegionId(bodyName+":cir"),bounds,holeRadius.Value,holeCenter);
             if(!parse.IsSuccess && !legacy)
                 return Done(null,parse.Diagnostics.Select(code=>Error(code,"Native V2 geometry must pass normal frontend admission; no analysis fallback is permitted.",sourcePath)).ToArray(),started);
             bodyId=bodyName;sourceKind="FirmamentNative";
@@ -258,7 +272,26 @@ public static class FirmamentAnalysisCompiler
             var normalized=NormalizeRegion(path,prov);if(normalized.Diagnostic is not null){diagnostics.Add(normalized.Diagnostic);continue;}
             constraints.Add(new(nested.Name,normalized.Region!,components,new(0,0,0),prov));
         }
+        foreach(var nested in NestedAll(block,"Foundation"))
+        {
+            var path=Scalar(nested.Body,"region")??"";
+            var pressure=Stress(Scalar(nested.Body,"pressure"));
+            var compression=Length(Scalar(nested.Body,"compression"));
+            var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Foundation "+nested.Name);
+            var normalized=NormalizeRegion(path,prov);
+            if(normalized.Diagnostic!=null){ diagnostics.Add(normalized.Diagnostic); continue; }
+            constraints.Add(new(nested.Name,normalized.Region!,Enum.GetValues<DisplacementComponent>().ToHashSet(),Vector3D.Zero,prov)
+                { FoundationPascalPerMeter=pressure>0 && compression>0?pressure/compression:double.NaN });
+        }
         var loads=new List<BoundaryLoadIr>();
+        foreach(var nested in NestedAll(block,"Bearing"))
+        {
+            var path=Scalar(nested.Body,"region")??"";
+            var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Bearing "+nested.Name);
+            var vector=Vector(Scalar(nested.Body,"vector"),true);
+            loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,path,Provenance:prov,SemanticStableId:path,ExactBindingKind:"ShaftWall"),
+                vector,0,prov,LoadDistributionPolicy.CosineBearing));
+        }
         foreach(var keyword in new[]{("Traction",BoundaryLoadKind.Traction),("Force",BoundaryLoadKind.ResultantForce),("Pressure",BoundaryLoadKind.Pressure)})foreach(var nested in NestedAll(block,keyword.Item1))
         {
             var path=Scalar(nested.Body,"region")??"";var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,keyword.Item1+" "+nested.Name);var vector=keyword.Item2==BoundaryLoadKind.Pressure?Vector3D.Zero:Vector(Scalar(nested.Body,"vector"),keyword.Item2==BoundaryLoadKind.ResultantForce);var pressure=keyword.Item2==BoundaryLoadKind.Pressure?Stress(Scalar(nested.Body,"value")):0;
@@ -275,6 +308,21 @@ public static class FirmamentAnalysisCompiler
         var latticeExpression=block.Take("Lattice");var latticeValues=Numbers(latticeExpression);
         if(latticeExpression is not null && latticeValues.Length!=3 ||latticeValues.Any(value=>!double.IsInteger(value)||value<1||value>int.MaxValue)){diagnostics.Add(Error("fea-invalid-lattice-dimensions","Lattice must contain exactly three positive integer dimensions.",sourcePath));return Done(null,diagnostics,started);}
         var lattice=latticeValues.Length==3?new LatticeSpec(region.Bounds,(int)latticeValues[0],(int)latticeValues[1],(int)latticeValues[2]):new LatticeSpec(region.Bounds,12,6,2);
+        LayeredPlateSettings? layered=null;
+        if(mode==AnalysisMode.LayeredPlate)
+        {
+            if(latticeExpression!=null)
+                diagnostics.Add(Error("layered-grid-conflict","Use MasterGrid: [along, across] for LayeredPlate and remove Lattice.",sourcePath));
+            var grid=block.Take("MasterGrid");
+            double[] values=grid==null?[40,16]:Numbers(grid);
+            if(values.Length!=2 || values.Any(v=>!double.IsInteger(v)||v<1||v>int.MaxValue))
+                return Done(null,[Error("layered-grid-invalid","MasterGrid needs two positive integer sizes along and across the span.",sourcePath)],started);
+            var thickness=Scalar(block,"thickness");
+            var h=thickness==null?region.Bounds.Max.Z-region.Bounds.Min.Z:Length(thickness);
+            layered=new(h,(int)values[0],(int)values[1],OptionalInteger(Scalar(block,"order"),5),
+                OptionalInteger(Scalar(block,"maxSubdivisionDepth"),3));
+            lattice=new LatticeSpec(region.Bounds,layered.Along,layered.Across,1);
+        }
         ExperimentalShellSettings? shellSettings=null;
         if(mode==AnalysisMode.ExperimentalShell)
         {
@@ -301,7 +349,7 @@ public static class FirmamentAnalysisCompiler
         }
         var requested=new HashSet<AnalysisResultField>();foreach(var item in (Scalar(block,"results")??"Displacement,Strain,Stress,ReactionForce").Trim('[',']').Split(',',StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries)){if(Enum.TryParse<AnalysisResultField>(item,true,out var field)&&Enum.IsDefined(field))requested.Add(field);else diagnostics.Add(Error("fea-invalid-result-request",$"Analysis result '{item}' is unsupported.",sourcePath));}
         if(requested.Count==0){diagnostics.Add(Error("fea-invalid-result-request","Analysis must request at least one supported result field.",sourcePath));return Done(null,diagnostics,started);}
-        var bodyProv=new AnalysisProvenance(sourcePath??"<memory>",declaration.Span.Start,declaration.Span.Length,"body "+bodyId,ExactBrepFaceId:brepBodyId);var ir=new LinearElasticAnalysisIr(declaration.Name!.Text,AnalysisKind.LinearStaticElasticity,new(bodyId,sourceKind,region,brepBodyId,resourceHash,bodyProv),[material],constraints,loads,requested,lattice,analysisSpan,mode,shellSettings,midsurfacePatchGraph,bodyForces);
+        var bodyProv=new AnalysisProvenance(sourcePath??"<memory>",declaration.Span.Start,declaration.Span.Length,"body "+bodyId,ExactBrepFaceId:brepBodyId);var ir=new LinearElasticAnalysisIr(declaration.Name!.Text,AnalysisKind.LinearStaticElasticity,new(bodyId,sourceKind,region,brepBodyId,resourceHash,bodyProv){Openings=openings},[material],constraints,loads,requested,lattice,analysisSpan,mode,shellSettings,midsurfacePatchGraph,bodyForces,layered);
         diagnostics.AddRange(block.CompleteTree().Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
             new(sourcePath??"<memory>",d.SourceSpan?.Start??0,d.SourceSpan?.Length??0,d.Target??"analysis binding"))));
         diagnostics.AddRange(AnalysisIrValidator.Validate(ir));return Done(ir,diagnostics,started);

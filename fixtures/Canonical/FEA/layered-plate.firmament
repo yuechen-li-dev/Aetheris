@@ -1,0 +1,31 @@
+Model PerforatedCantilever {
+    units: mm
+    Box Plate { size: [100mm, 40mm, 2mm] }
+    Modify Plate {
+        Hole<Shaft> Opening {
+            on: +Z
+            center: Point2(0mm, 9.5mm)
+            diameter: 20mm
+            end: ThroughAll
+        }
+    }
+
+    Analysis LinearElastic ThinPlateCantilever {
+        Mode: LayeredPlate
+        Body: Plate
+        Material: Standard.Materials.Steel.ASTM_A36
+        MasterGrid: [40, 16]
+        Order: 5
+        MaxSubdivisionDepth: 4
+
+        Fixed Root {
+            Region: Plate.face(-X)
+            Components: [X, Y, Z]
+        }
+        Force Tip {
+            Region: Plate.face(+X)
+            Vector: [0N, 0N, 1.6N]
+        }
+        Results: [Displacement, Strain, Stress, ReactionForce, StrainEnergy]
+    }
+}

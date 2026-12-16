@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Through the ligament · Aetheris</title>
+<style>__STYLES__</style>
+<main>
+<header><div><div class="tag">AETHERIS &nbsp; / &nbsp; PERFORATED PLATE</div><h1>Through the ligament</h1></div>
+<div class="controls">
+<label>Gap <select id="gap"><option value="0.5">0.5 mm</option><option value="10">10 mm</option></select></label>
+<label>Solid mesh <select id="mesh"></select></label>
+</div></header>
+<p id="subtitle"></p>
+<div id="stats"></div>
+<div id="legend"></div>
+<div class="pair">
+<section><h2>Hoop stress through half the thickness</h2><small>Vertical axis in mm from midplane · horizontal axis in MPa</small>
+<svg id="profile" viewBox="0 0 500 270"></svg>
+<small>Compression is negative. The lower half is antisymmetric. The two linear predictions can overlap.</small></section>
+<section><h2>Departure from linear bending</h2><small>Same depth · stress less the selected solid’s moment line, MPa</small>
+<svg id="difference" viewBox="0 0 500 270"></svg>
+<small>Dots mark one-sided brick values. The solid carries a different stress near the surface even when the integrated moment agrees.</small></section>
+</div>
+<section>
+<div class="bar"><h2>Surface stress around the upper arc · MPa</h2><label><input type="checkbox" id="raw"> Show raw two-level plate</label></div>
+<small>Fixed 32 × 3 solid reference · aligned grid · angles from +X</small>
+<svg id="arc" viewBox="0 0 1050 226"></svg>
+<small>Two local splits followed by a quadratic fit estimate the signed stress at each angle. Toggle the raw curve to check how much the fit changes it.</small>
+</section>
+<small>Solid mesh labels give angular elements per quadrant × layers in the upper half. The angle is fixed at the finest angular mesh’s upper hotspot. The 100 × 40 × 2 mm steel cantilever has a Ø20 mm opening and a 1.6 N transverse end load.</small>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const colors=["#1b3d50","#15866f","#d95628","#8357b2","#b0afbd"];
+const labels=["3D solid","3D moment line","Adaptive plate","Two levels + fit","Two levels, raw"];
+__CHART__
+function draw(){
+  const d=data[$("gap").value],r=d.frames[$("mesh").selectedIndex],B=r.equivalent;
+  $("subtitle").textContent="Upper rim at "+d.theta+"° · values at the same physical location";
+  $("legend").innerHTML=labels.map((l,i)=>'<span class="key" style="background:'+colors[i]+'"></span>'+l).join("");
+  function stat(name,value,unit){return '<div><small>'+name+'</small><strong>'+Math.abs(value).toFixed(3)+' '+unit+'</strong></div>'}
+  $("stats").innerHTML=stat("3D surface magnitude",r.surface,"MPa")+stat("3D moment equivalent",B,"MPa")+stat("Plate magnitude",d.plate,"MPa")+stat("Surface departure",r.surface-B,"MPa");
+  let solid=[];
+  for(let k=0;k<r.nz;k++){
+    const [a,b,c]=r.row.slice(3*k,3*k+3);
+    solid.push([0,Array.from({length:33},(_,j)=>{
+      const u=j/32;
+      return [a*(1-u)*(1-2*u)+4*b*u*(1-u)+c*u*(2*u-1),(k+u)/r.nz];
+    })]);
+  }
+  const lines=[[1,[[0,0],[B,1]]],[2,[[0,0],[d.plate,1]]],...solid];
+  chart("profile",-Math.ceil(Math.abs(B)*1.08),0,0,1,lines);
+  const dist=lines.map(([k,p])=>[k,p.map(([x,y])=>[x-y*B,y])]);
+  const scale=Math.ceil(20*Math.max(...dist.flatMap(([k,p])=>p.map(([x])=>Math.abs(x)))))/20+.05;
+  chart("difference",-scale,scale,0,1,dist);
+  const arc=[];
+  for(const k of ($("raw").checked?[4,1,2,0,3]:[1,2,0,3])){
+    const values=[d.solid,d.moment,d.adaptive,d.fit,d.raw][k];
+    arc.push([k,values.slice(280,440).map((y,i)=>[70+(i+.5)/4,y])]);
+  }
+  const vals=arc.flatMap(([k,p])=>p.map(([x,y])=>y));
+  chart("arc",70,110,Math.min(...vals)-.15,Math.max(...vals)+.15,arc);
+}
+for(const frame of data["0.5"].frames)$("mesh").add(new Option(frame.label.replace("x"," × ")));
+$("mesh").selectedIndex=5;
+$("mesh").onchange=$("gap").onchange=$("raw").onchange=draw;
+draw();
+</script>
+</html>

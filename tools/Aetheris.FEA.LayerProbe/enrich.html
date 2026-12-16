@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Section warping · Aetheris</title>
+<style>__STYLES__
+#stats strong{font-variant-numeric:tabular-nums}#subtitle{margin-top:6px}
+#summary{padding:10px 0;font-weight:600}label{white-space:nowrap}
+</style>
+<main>
+<header><div><div class="tag">AETHERIS &nbsp; / &nbsp; PERFORATED PLATE</div><h1>Through-thickness enrichment</h1></div>
+<div class="controls">
+<label>Gap <select id="gap"></select></label>
+<label>Grid <select id="phase"><option value="0">Aligned</option><option value="0.5">½, ½</option><option value="0.25">¼, ⅜</option></select></label>
+<label>Order <select id="order"><option>3</option><option selected>5</option><option>7</option></select></label>
+</div></header>
+<p id="subtitle"></p>
+<div id="stats"></div>
+<div id="legend"></div>
+<div class="pair">
+<section><h2>Stress across the upper half</h2><small>Height above midplane in mm · hoop stress in MPa</small>
+<svg id="profile" viewBox="0 0 500 270" aria-label="Through-thickness stress by method"></svg>
+<small>Compression is negative. The lower half has the opposite sign. Dots mark one-sided stresses at solid element boundaries.</small></section>
+<section><h2>Change in section shape</h2><small>Height in mm · departure from each model’s own bending line in MPa</small>
+<svg id="difference" viewBox="0 0 500 270" aria-label="Nonlinear component of stress"></svg>
+<small>Each curve here integrates to zero bending moment. The baseline is the straight line at zero.</small></section>
+</div>
+<section>
+<div class="bar"><h2>Surface stress along the rim · MPa</h2><label><input type="checkbox" id="whole"> Full circle</label></div>
+<small>Raw samples at 0.25° intervals, counterclockwise from +X</small>
+<svg id="arc" viewBox="0 0 1050 226" aria-label="Rim stress by angle"></svg>
+<div id="summary"></div>
+<small id="timing"></small>
+</section>
+<small>Four local splits on a 100 × 40 × 2 mm plate with a Ø20 mm hole. The reference uses 32 quadratic bricks per quadrant and three layers across half the thickness. These are numerical comparisons on a bending benchmark.</small>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const colors=["#1b3d50","#008975","#d95628"];
+const labels=["Fitted 3D","Enriched plate","Original plate"];
+__CHART__
+function draw(){
+  const d=data[$("gap").value+"-"+$("phase").value+"-"+$("order").value],r=d.row;
+  $("subtitle").textContent="Section at the 3D hotspot, "+r.theta.toFixed(3)+"°. Peak values below are taken over the full rim.";
+  $("legend").innerHTML=labels.map((l,i)=>'<span class="key" style="background:'+colors[i]+'"></span>'+l).join("");
+  function stat(name,x){return '<div><small>'+name+'</small><strong>'+x+'</strong></div>'}
+  const stress=v=>v.toFixed(3)+" MPa";
+  const pct=v=>Math.abs(v).toFixed(2)+"%";
+  $("stats").innerHTML=stat("3D peak magnitude",stress(r.solid_peak))+stat("Original peak",stress(r.base_peak))+
+    stat("Enriched peak",stress(r.peak))+stat("Absolute peak difference",pct(r.base_peak_pct)+" → "+pct(r.peak_pct));
+  const solid=[];
+  for(let k=0;k<3;k++){
+    const [a,b,c]=d.trace.slice(3*k,3*k+3);
+    solid.push([0,Array.from({length:33},(_,j)=>{
+      const u=j/32;
+      return [a*(1-u)*(1-2*u)+4*b*u*(1-u)+c*u*(2*u-1),(k+u)/3];
+    })]);
+  }
+  const enriched=Array.from({length:97},(_,j)=>{
+    const t=j/96;
+    const basis=[t*(5*t*t-3)/2,t*(63*t**4-70*t*t+15)/8,t*(429*t**6-693*t**4+315*t*t-35)/16];
+    return [r.at_base*t+d.coeff.reduce((v,c,i)=>v+c*basis[i],0),t];
+  });
+  const lines=[[2,[[0,0],[r.at_base,1]]],...solid,[1,enriched]];
+  chart("profile",-Math.ceil(Math.abs(r.at_base)*1.06),0,0,1,lines);
+  const dist=lines.map(([k,p])=>[k,p.map(([x,y])=>[x-y*(k===0?r.at_bending:r.at_base),y])]);
+  const scale=Math.ceil(20*Math.max(...dist.flatMap(([k,p])=>p.map(([x])=>Math.abs(x)))))/20+.05;
+  chart("difference",-scale,scale,0,1,dist);
+  const [lo,hi]=$("whole").checked?[0,360]:[70,110];
+  const arc=[2,0,1].map(k=>[k,[d.ref,d.enriched,d.base][k].slice(lo*4,hi*4).map((y,i)=>[lo+(i+.5)/4,y])]);
+  const vals=arc.flatMap(([k,p])=>p.map(([x,y])=>y));
+  chart("arc",lo,hi,Math.min(...vals)-.2,Math.max(...vals)+.2,arc);
+  $("summary").textContent="Full rim difference "+pct(r.base_profile_pct)+" → "+pct(r.profile_pct)+
+    "   ·   Through-thickness difference "+pct(r.section_before)+" → "+pct(r.section_after);
+  $("timing").textContent="Plate and correction "+Math.round(r.ms)+" ms, including "+Math.round(r.additional_ms)+
+    " ms for warping. Fitted 3D "+(r.solid_ms/1000).toFixed(1)+" s. Individual local runs, different solvers.";
+}
+for(const g of [.5,1,2,4,6,10])$("gap").add(new Option(g+" mm",g));
+$("order").onchange=$("phase").onchange=$("gap").onchange=$("whole").onchange=draw;
+draw();
+</script>
+</html>

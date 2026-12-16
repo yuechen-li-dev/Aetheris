@@ -33,6 +33,8 @@
   <Project Path="Aetheris.Fields/Aetheris.Fields.csproj" />
   <Project Path="Aetheris.Collaboration/Aetheris.Collaboration.csproj" />
   <Project Path="Aetheris.Collaboration.Tests/Aetheris.Collaboration.Tests.csproj" />
+  <Project Path="Aetheris.Sparse/Aetheris.Sparse.csproj" />
+  <Project Path="Aetheris.Sparse.Tests/Aetheris.Sparse.Tests.csproj" />
   <Project Path="Aetheris.FEA/Aetheris.FEA.csproj" />
   <Project Path="Aetheris.FEA.Tests/Aetheris.FEA.Tests.csproj" />
   <Project Path="Aetheris.Continuum.Tests/Aetheris.Continuum.Tests.csproj" />

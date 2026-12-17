@@ -55,6 +55,8 @@ public static partial class Program
             {
                 "info" => Info(),
                 "prepareStepAssembly" => PrepareStepAssembly(request),
+                "draftFea" => DraftFea(request),
+                "solveFea" => SolveFea(request),
                 "proposeCnc" => ProposeCnc(request),
                 "buildCnc" => BuildCnc(request),
                 "crossedGage" => AnalyzeGage(request),
@@ -124,7 +126,7 @@ public static partial class Program
             {
                 compile = true, solidModeling = true, assembly = true, displayMesh = true,
                 propertyInspection = true, parameterRebuild = true, stepExport = true, artifactExport = true,
-                sheetMetal = false, fea = false, externalStepImport = true, forgeSubprocess = false,
+                sheetMetal = false, fea = true, externalStepImport = true, forgeSubprocess = false,
                 cancellation = false, worker = false
             }
         };

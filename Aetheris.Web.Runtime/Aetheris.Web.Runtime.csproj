@@ -12,6 +12,7 @@
     <Description>Browser WebAssembly host for the public Aetheris CAD TypeScript SDK.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\Aetheris.FEA\Aetheris.FEA.csproj" />
     <ProjectReference Include="..\Aetheris.Geometry\Aetheris.Geometry.csproj" />
     <ProjectReference Include="..\Aetheris.Kernel.Firmament\Aetheris.Kernel.Firmament.csproj" />
     <!-- The JSON bridge serializes anonymous response shapes through reflection. -->

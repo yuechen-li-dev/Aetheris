@@ -234,7 +234,20 @@ export interface CrossedResult {
   ndc: number | null; cells: { part: string; operator: string; mean: number; range: number }[];
   meanRange: number; lowerRange: number; upperRange: number; warnings: string[];
 }
+export interface FeaResult {
+  analysis: string; body: string; mode: 'ProductionSolid' | 'LayeredPlate'; material: string;
+  size: [number,number,number]; grid: [number,number,number];
+  openings: { center: [number,number,number]; radius: number; spine: [number,number] }[];
+  supports: string[]; loads: string[]; applied: number[]; reaction: number[]; residualN: number;
+  iterations: number; messages: string[];
+  /** [x,y,z,ux,uy,uz] mm at nodes, measured from the lower corner of the analysis domain. */
+  displacement: [number,number,number,number,number,number][];
+  /** [x,y,z] mm and von Mises MPa at recovered stress sites. */
+  stress: [number,number,number,number][];
+}
 export class Aetheris {
+  draftFea(source: string): Promise<{ source: string; generated: boolean }>;
+  solveFea(source: string): Promise<FeaResult>;
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
   crossedGage(study: CrossedStudy): Promise<CrossedResult>;
   /** Review draft only. Bind part.firmament and shop.firmament and verify with buildCnc. */

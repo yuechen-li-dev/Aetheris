@@ -127,6 +127,12 @@ export class Aetheris {
   crossedGage(study) {
     return this.transport.request({ operation: 'crossedGage', study });
   }
+  draftFea(source) {
+    return this.transport.request({ operation: 'draftFea', source });
+  }
+  solveFea(source) {
+    return this.transport.request({ operation: 'solveFea', source });
+  }
   proposeCnc(source) {
     return this.transport.request({ operation: 'proposeCnc', source });
   }

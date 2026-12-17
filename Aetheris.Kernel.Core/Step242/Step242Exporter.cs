@@ -28,6 +28,14 @@ public static class Step242Exporter
     private static KernelResult<string> ExportBody(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
         out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options, bool captureFaceEntities)
     {
+        var result = ExportBodyCore(body, semanticPmi, out faceEntities, options, captureFaceEntities);
+        if (result.IsSuccess) Step242ExportCapture.Record(body, semanticPmi, options, result.Value);
+        return result;
+    }
+
+    private static KernelResult<string> ExportBodyCore(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
+        out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options, bool captureFaceEntities)
+    {
         faceEntities = null;
         options ??= new Step242ExportOptions();
         var declaredDatums = (semanticPmi ?? []).OfType<Step242SemanticPmiDatum>().Select(d => d.Label).ToHashSet(StringComparer.OrdinalIgnoreCase);

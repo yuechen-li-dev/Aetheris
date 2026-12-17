@@ -134,7 +134,7 @@ public static class CliRunner
         string? Classification = null,
         int? RigidRootCount = null);
     private const string TopLevelUsage = "Usage: aetheris <command> [options]";
-    private const string BuildUsage = "Usage: aetheris build <file.firmament|file.firmasm> [--output <path>] [--state <sculpt-state>] [--locked] [--json]";
+    private const string BuildUsage = "Usage: aetheris build <file.firmament|file.firmasm> [--output <path>] [--state <sculpt-state>] [--locked] [--usd <part.usda> [--include-source]] [--json]\n       aetheris build <part.usda> [--output <path.step>] [--json]";
     private const string MeshUsage = "Usage: aetheris mesh <file.firmament|file.firmfixture|file.firmasm|file.step> [--format stl|obj|glb|assembly-json|display-json] [--output <path>] [--step-output <path> (display-json only)] [--debug-ir <path>] [--json] (glb: MeshState sources, or STEP with its AP242 PMI as callouts)";
     private const string ValidateUsage = "Usage: aetheris validate <file.firmament|file.firmfixture> [--locked] [--forge-pack <path>] [--parse-only] [--explain] [--shadow [--ast]] [--json]";
     private const string InspectProfileUsage = "Usage: aetheris inspect-profile <file.firmament> [--json]";
@@ -150,7 +150,7 @@ public static class CliRunner
     private const string AnalyzeAssemblyUsage = "Usage: aetheris analyze assembly <file.step> [--json]";
     private const string SectionsUsage = "Usage: aetheris sections <artifact.step> --axis Z --levels <z,...> [--epsilon <mm>] --json";
     private const string VerifyUsage = "Usage: aetheris verify <file.firmament|file.step> [--expected-volume <value>] [--cad-assistant] [--cad-assistant-path <path>] [--timeout <seconds>] [--evidence-dir <path>] [--require-external] [--json]";
-    private const string InspectUsage = "Usage: aetheris inspect <file.firmament|file.firmasm|file.step> [--json] [assembly: --profile --repeat <1..16>]";
+    private const string InspectUsage = "Usage: aetheris inspect <file.firmament|file.firmasm|file.step> [--json | --ir feature,stack,brep|all] [assembly: --profile --repeat <1..16>]";
     private const string ViewUsage = "Usage: aetheris view <file.firmament|file.step> [--cadmata-path <path>] [--json]";
     private const string MatchUsage = "Usage: aetheris match <file.step> <concept.firmament> [--linear-tolerance <mm>] [--angular-tolerance <deg>] [--json]";
     private const string TraceUsage = "Usage: aetheris trace (--case <name>|--fixture <path>) [--out-dir <dir>] [--json]";
@@ -574,6 +574,8 @@ public static class CliRunner
         var requireComplete = false;
         var verifyStock = false;
         var requirePlan = false;
+        string? usdPath = null;
+        var includeSource = false;
 
         for (var i = 1; i < args.Length; i++)
         {
@@ -617,6 +619,16 @@ public static class CliRunner
                 case "--locked":
                     locked = true;
                     break;
+                case "--usd" when i + 1 < args.Length && !args[i + 1].StartsWith("-", StringComparison.Ordinal):
+                    usdPath = args[++i];
+                    break;
+                case "--usd":
+                    stderr.WriteLine("Build option --usd requires a .usda path.");
+                    stderr.WriteLine(BuildUsage);
+                    return 1;
+                case "--include-source":
+                    includeSource = true;
+                    break;
                 case "-h":
                 case "--help":
                     WriteBuildHelp(stdout);
@@ -628,6 +640,21 @@ public static class CliRunner
             }
         }
 
+        if (usdPath is null && includeSource)
+        {
+            stderr.WriteLine("Build option --include-source applies with --usd.");
+            return 1;
+        }
+        if (Path.GetExtension(sourcePath).Equals(".usda", StringComparison.OrdinalIgnoreCase))
+        {
+            if (usdPath is not null || selectedState is not null || post || requireComplete || verifyStock || requirePlan)
+            {
+                stderr.WriteLine("A .usda input accepts only --output and --json: it writes the stored part's STEP.");
+                return 1;
+            }
+            return RunBuildFromUsd(sourcePath, outPath, json, stdout, stderr);
+        }
+
         FirmamentCommandDomain? domain = null;
         if (File.Exists(sourcePath))
         {
@@ -637,6 +664,12 @@ public static class CliRunner
             if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, source, sourcePath, "build", json, stdout, stderr);
             source = frontend.Source;
             domain = FirmamentCommandRouting.Select(source, sourcePath, frontend.Schema);
+            if (usdPath is not null && domain is not (FirmamentCommandDomain.Mechanical or FirmamentCommandDomain.Plateau or FirmamentCommandDomain.Piping
+                or FirmamentCommandDomain.Structural or FirmamentCommandDomain.WireForm or FirmamentCommandDomain.Sweep))
+            {
+                stderr.WriteLine($"usd-part-unsupported: --usd saves parts built by the mechanical route; a {domain} source is built by its own route.");
+                return 1;
+            }
             if (selectedState is not null && domain != FirmamentCommandDomain.Sculpting)
             {
                 stderr.WriteLine("Build option --state applies to a sculpting source.");
@@ -677,7 +710,15 @@ public static class CliRunner
         if (domain == FirmamentCommandDomain.Sculpting)
             return RunSculptingBuild(sourcePath, outPath, selectedState, json, stdout, stderr);
 
-        var build = FirmamentBuildAndExport.Run(sourcePath, outPath);
+        Aetheris.Kernel.Firmament.Export.FirmamentUsdSaveReport? usd = null;
+        Aetheris.Kernel.Core.Results.KernelResult<FirmamentBuildAndExportResult> build;
+        if (usdPath is null) build = FirmamentBuildAndExport.Run(sourcePath, outPath);
+        else
+        {
+            var saved = Aetheris.Kernel.Firmament.Export.FirmamentUsdParts.Build(sourcePath, outPath, usdPath, includeSource);
+            build = saved.IsSuccess ? Aetheris.Kernel.Core.Results.KernelResult<FirmamentBuildAndExportResult>.Success(saved.Value.Build) : Aetheris.Kernel.Core.Results.KernelResult<FirmamentBuildAndExportResult>.Failure(saved.Diagnostics);
+            usd = saved.IsSuccess ? saved.Value.Usd : null;
+        }
         var diagnosticSource = File.ReadAllText(sourcePath);
         if (!build.IsSuccess)
         {
@@ -719,6 +760,7 @@ public static class CliRunner
                 air = build.Value.Export.Air,
                 plateau = build.Value.Export.Plateau,
                 roundedBox = build.Value.Export.RoundedBox,
+                usd,
                 hollow = build.Value.Export.Hollow,
                 lattice = build.Value.Export.Lattice,
                 combined = build.Value.Export.Combined,
@@ -762,6 +804,10 @@ public static class CliRunner
         {
             stdout.WriteLine($"Built {Path.GetFileName(build.Value.SourcePath)}");
             stdout.WriteLine($"STEP: {build.Value.OutputPath}");
+            if (usd is not null)
+                stdout.WriteLine($"USD: {usd.UsdPath} ({usd.Faces} faces, {usd.SemanticEntries} semantic entries, " +
+                    (usd.StepReproducible ? "STEP reproducible" : $"STEP not reproducible: {usd.StepNotReproducibleReason}") +
+                    (usd.SourceIncluded ? ", source included" : "") + ")");
             stdout.WriteLine($"Model: {build.Value.Export.DocumentName ?? build.Value.Export.ExportedFeatureId}");
             if (build.Value.Export.StandardPart is { } standardPart)
                 stdout.WriteLine($"Standard part: {standardPart.Family} via {standardPart.Template ?? "direct record"} ({standardPart.SemanticDescendants.Count} semantic descendants)");
@@ -1880,6 +1926,7 @@ Model CanonicalPanel {
             return SceneCommand.Run(["inspect", .. args], stdout, stderr);
         if (File.Exists(input) && (Path.GetExtension(input).Equals(".firmasm", StringComparison.OrdinalIgnoreCase) || FirmamentLanguageAnalysisService.HasAssemblyRoot(File.ReadAllText(input), input)))
             return RunAsmInspect(args, stdout, stderr);
+        if (args.Length > 1 && args[1] == "--ir") return RunInspectIr(args, stdout, stderr);
         var json = args.Skip(1).SequenceEqual(["--json"]);
         if (!json && args.Length > 1) { stderr.WriteLine($"Unknown inspect option '{args[1]}'."); stderr.WriteLine(InspectUsage); return 1; }
         if (!File.Exists(input)) { stderr.WriteLine($"Inspect input was not found: {input}"); return 1; }
@@ -5996,6 +6043,67 @@ Model CanonicalPanel {
         stdout.WriteLine("  aetheris sheetmetal flatten testdata/step242/nist/CTC/nist_ctc_03_asme1_ap242-e2.stp --step artifacts/ctc03-flat.step --firmament artifacts/ctc03-recovered.firmament --svg artifacts/ctc03-flat.svg");
     }
 
+    private static int RunBuildFromUsd(string usdPath, string? outPath, bool json, TextWriter stdout, TextWriter stderr)
+    {
+        if (!File.Exists(usdPath)) { stderr.WriteLine($"Build input was not found: {usdPath}"); return 1; }
+        var part = Aetheris.Kernel.Firmament.Export.FirmamentUsdParts.Read(File.ReadAllText(usdPath));
+        var step = part.IsSuccess ? part.Value.ExportStep() : Aetheris.Kernel.Core.Results.KernelResult<string>.Failure(part.Diagnostics);
+        if (!step.IsSuccess)
+        {
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = false, input = Path.GetFullPath(usdPath), diagnostics = step.Diagnostics.Select(d => d.Message) }, JsonOptions));
+            else foreach (var diagnostic in step.Diagnostics) stderr.WriteLine($"{usdPath}: {diagnostic.Message}");
+            return 1;
+        }
+        var output = Path.GetFullPath(outPath ?? Path.ChangeExtension(usdPath, ".step"));
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        File.WriteAllText(output, step.Value, new System.Text.UTF8Encoding(false));
+        if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "build", success = true, input = Path.GetFullPath(usdPath), output, stepSha256 = part.Value.StepSha256, contentSha256 = part.Value.ContentSha256, kernelVersion = part.Value.Header.KernelVersion }, JsonOptions));
+        else
+        {
+            stdout.WriteLine($"Wrote {output} from the stored B-rep of {Path.GetFileName(usdPath)}.");
+            stdout.WriteLine($"STEP SHA-256: {part.Value.StepSha256} (matches the original build)");
+        }
+        return 0;
+    }
+
+    private static int RunInspectIr(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        if (args.Length != 3 || !Aetheris.Kernel.Firmament.Analysis.FirmamentIrText.TryParseLevels(args[2], out var levels))
+        {
+            stderr.WriteLine("Name the stages to print: --ir feature, stack, brep, a comma list, or all.");
+            stderr.WriteLine(InspectUsage);
+            return 1;
+        }
+        var input = args[0];
+        if (!File.Exists(input)) { stderr.WriteLine($"Inspect input was not found: {input}"); return 1; }
+        if (Path.GetExtension(input).Equals(".usda", StringComparison.OrdinalIgnoreCase))
+        {
+            if (levels != Aetheris.Kernel.Firmament.Analysis.FirmamentIrLevel.Brep)
+            {
+                stderr.WriteLine("A .usda part stores its B-rep only: use --ir brep.");
+                return 1;
+            }
+            var part = Aetheris.Kernel.Firmament.Export.FirmamentUsdParts.Read(File.ReadAllText(input));
+            if (!part.IsSuccess) { foreach (var diagnostic in part.Diagnostics) stderr.WriteLine(diagnostic.Message); return 1; }
+            stdout.Write(Aetheris.Kernel.Firmament.Analysis.FirmamentIrText.RenderBrep(part.Value.Body, part.Value.Correspondence));
+            return 0;
+        }
+        if (!Path.GetExtension(input).Equals(".firmament", StringComparison.OrdinalIgnoreCase))
+        {
+            stderr.WriteLine("--ir expects a Firmament part (.firmament) or a saved part (.usda). For STEP topology, use aetheris analyze.");
+            return 1;
+        }
+        var fullPath = Path.GetFullPath(input);
+        var rendered = Aetheris.Kernel.Firmament.Analysis.FirmamentIrText.Render(File.ReadAllText(fullPath), Path.GetDirectoryName(fullPath), levels);
+        if (!rendered.IsSuccess)
+        {
+            foreach (var diagnostic in rendered.Diagnostics) stderr.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
+            return 1;
+        }
+        stdout.Write(rendered.Value);
+        return 0;
+    }
+
     private static void WriteInspectHelp(TextWriter stdout)
     {
         stdout.WriteLine("Inspect what Aetheris understands a model to mean.");
@@ -6003,6 +6111,8 @@ Model CanonicalPanel {
         stdout.WriteLine();
         stdout.WriteLine(InspectUsage);
         stdout.WriteLine("Example: aetheris inspect part.firmament --json");
+        stdout.WriteLine("Example: aetheris inspect part.firmament --ir brep");
+        stdout.WriteLine("--ir prints the stages between source and STEP as text: the bound composition (feature), its section stack (stack) and the exact B-rep with semantic names (brep).");
     }
 
     private static void WriteViewHelp(TextWriter stdout)

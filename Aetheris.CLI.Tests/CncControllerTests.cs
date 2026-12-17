@@ -148,6 +148,15 @@ public sealed partial class CncControllerTests
         var issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
         Assert.Equal("cnc-measure",issue.Code);
         Assert.Contains("26deg",source.Replace("26mm","26deg").Substring(issue.SourceSpan!.Start,issue.SourceSpan.Length));
+        Assert.Contains("stickout: Expected a length in mm, found an angle (deg).",issue.Message);
+        // A data Record in a tool slot names both kinds; a typo lists the instances it could mean.
+        File.WriteAllText(file,source.Replace("counterbore: FinalSeat","counterbore: SeatData"));
+        issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
+        Assert.Contains("'SeatData' is a CuttingData; counterbore needs ToolAssembly.",issue.Message);
+        Assert.Contains("FinalSeat",issue.Message);
+        File.WriteAllText(file,source.Replace("counterbore: FinalSeat","counterbore: FinalSeta"));
+        issue = Assert.Single(FirmamentCncCompiler.Compile(file).Diagnostics);
+        Assert.Contains("'FinalSeta' is not declared as ToolAssembly. Available:",issue.Message);
     }
 
     [Fact, Trait("Category","Slow")]

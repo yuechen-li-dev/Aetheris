@@ -44,6 +44,20 @@ public readonly record struct SphereSurface
         _yAxis = yAxis;
     }
 
+    /// <summary>Restores a stored sphere without re-deriving its frame.</summary>
+    internal static SphereSurface Restore(Point3D center, Direction3D axis, double radius, Direction3D xAxis, Direction3D yAxis)
+    {
+        StoredFrame.RequirePositive(radius);
+        StoredFrame.RequireOrthonormal(axis, xAxis, yAxis);
+        return new SphereSurface(center, axis, radius, xAxis, yAxis, restored: true);
+    }
+
+    private SphereSurface(Point3D center, Direction3D axis, double radius, Direction3D xAxis, Direction3D yAxis, bool restored)
+    {
+        _ = restored;
+        Center = center; Axis = axis; Radius = radius; _xAxis = xAxis; _yAxis = yAxis;
+    }
+
     public Point3D Center { get; }
 
     public Direction3D Axis { get; }

@@ -20,6 +20,19 @@ public readonly record struct Hyperbola3Curve
         Center = center; PlaneNormal = planeNormal; AxisU = u; AxisV = v; SemiAxisA = semiAxisA; SemiAxisB = semiAxisB; Branch = branch;
     }
 
+    /// <summary>Restores a stored hyperbola without re-deriving its frame.</summary>
+    internal static Hyperbola3Curve Restore(Point3D center, Direction3D planeNormal, Direction3D axisU, Direction3D axisV, double semiAxisA, double semiAxisB, HyperbolaBranch branch)
+    {
+        StoredFrame.RequirePositive(semiAxisA, semiAxisB);
+        StoredFrame.RequireOrthonormal(planeNormal, axisU, axisV);
+        return new Hyperbola3Curve(center, planeNormal, axisU, axisV, semiAxisA, semiAxisB, branch);
+    }
+
+    private Hyperbola3Curve(Point3D center, Direction3D planeNormal, Direction3D axisU, Direction3D axisV, double semiAxisA, double semiAxisB, HyperbolaBranch branch)
+    {
+        Center = center; PlaneNormal = planeNormal; AxisU = axisU; AxisV = axisV; SemiAxisA = semiAxisA; SemiAxisB = semiAxisB; Branch = branch;
+    }
+
     public Point3D Center { get; }
     public Direction3D PlaneNormal { get; }
     public Direction3D AxisU { get; }

@@ -428,6 +428,8 @@ public static partial class Program
         private CompiledScene? _pendingScene;
         private Lazy<AssemblyDisplayMeshDocument>? _exportDisplay;
         private Lazy<WebDisplayProxy>? _displayProxy;
+        private FirmamentUsdPartState? _usdPart;
+        private FirmamentUsdPartState? _pendingUsdPart;
 
         // A failed edit still shows the last good revision. Its pick proxy remains valid
         // even though that revision must no longer be exported.
@@ -456,6 +458,10 @@ public static partial class Program
             {
                 var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!.Value, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
                     formats, Path.GetTempPath());
+                // A part's USDA carries its exact B-rep in the Aetheris layer beside the display mesh.
+                // Bodies the layer cannot hold yet (imported, certified intersections) keep the mesh-only file.
+                if (_usdPart is { } usdPart && formats.Contains("usda"))
+                    files = files.Select(file => file.FileName.EndsWith(".usda", StringComparison.OrdinalIgnoreCase) ? BrepUsdaFile(usdPart, file) : file).ToArray();
                 var file = ProductArtifactExporter.Package(files);
                 return new { revision = Revision, files = new[] { new { file.FileName, file.MediaType, file.DrawingCoverage, base64 = Convert.ToBase64String(file.Bytes) } } };
             }
@@ -465,7 +471,12 @@ public static partial class Program
                 throw new WebRuntimeException(separator > 0 ? error.Message[..separator] : "export-failed", error.Message);
             }
         }
-        public void Dispose() { _measurementTargets = []; _pendingMeasurementTargets = []; _finishContext = null; _pendingFinishContext = null; _admissions.Clear(); _selectionAdmissions.Clear(); _assembly = null; _pendingAssembly = null; _scene = null; _pendingScene = null; _exportDisplay = null; _displayProxy = null; _compilationSession.Dispose(); _sceneSession.Dispose(); }
+        private static ProductExportFile BrepUsdaFile(FirmamentUsdPartState part, ProductExportFile meshOnly)
+        {
+            try { return meshOnly with { Bytes = Encoding.UTF8.GetBytes(part.Write(includeSource: false, meshOnly.FileName).Text) }; }
+            catch (InvalidDataException) { return meshOnly; }
+        }
+        public void Dispose() { _usdPart = null; _pendingUsdPart = null; _measurementTargets = []; _pendingMeasurementTargets = []; _finishContext = null; _pendingFinishContext = null; _admissions.Clear(); _selectionAdmissions.Clear(); _assembly = null; _pendingAssembly = null; _scene = null; _pendingScene = null; _exportDisplay = null; _displayProxy = null; _compilationSession.Dispose(); _sceneSession.Dispose(); }
         internal object SampleMotion(WebRequest request)
         {
             if (_assembly is null || request.Motion is null || request.TimeSeconds is null)
@@ -580,6 +591,7 @@ public static partial class Program
             _lastReuse = null;
             _pendingAssembly = null;
             _pendingScene = null;
+            _pendingUsdPart = null;
             _pendingMeasurementTargets = [];
             _pendingFinishContext = null;
             _dirty = true;
@@ -603,6 +615,7 @@ public static partial class Program
             _finishContext = _pendingFinishContext;
             _assembly = _pendingAssembly;
             _scene = _pendingScene;
+            _usdPart = _pendingUsdPart;
             _displayProxy = compiled.Proxy;
             _exportDisplay = compiled.ExportFactory ?? (compiled.Proxy is { } proxy
                 ? new Lazy<AssemblyDisplayMeshDocument>(() => proxy.Value.Export)
@@ -649,7 +662,11 @@ public static partial class Program
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var compilePhase = BuildPerfTrace.Phase("web.compile-and-export");
             var project = _projectDocuments is { Count: > 0 } ? new FirmamentProjectSnapshot(_sourceName, _projectDocuments) : null;
-            var build = FirmamentBuildAndExport.CompileSource(effective, Path.GetDirectoryName(_sourceName), project?.Documents);
+            // Recorded so the part can be saved as OpenUSD with its exact B-rep (see ExportArtifacts).
+            var (build, usdPart) = FirmamentUsdParts.Capture(
+                () => FirmamentBuildAndExport.CompileSource(effective, Path.GetDirectoryName(_sourceName), project?.Documents),
+                Name, effective, _projectDocuments?.FirstOrDefault(d => Path.GetFileName(d.Key) == Aetheris.Kernel.Firmament.Modules.FirmamentDependencyLock.FileName).Value);
+            _pendingUsdPart = usdPart;
             compilePhase.Dispose();
             var compileMs = watch.Elapsed.TotalMilliseconds;
             if (!build.IsSuccess || build.Value is null)

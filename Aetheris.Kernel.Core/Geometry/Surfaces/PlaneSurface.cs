@@ -32,6 +32,18 @@ public readonly record struct PlaneSurface
         _vAxis = normalizedV;
     }
 
+    /// <summary>Restores a stored plane without re-deriving its frame.</summary>
+    internal static PlaneSurface Restore(Point3D origin, Direction3D normal, Direction3D uAxis, Direction3D vAxis)
+    {
+        StoredFrame.RequireOrthonormal(normal, uAxis, vAxis);
+        return new PlaneSurface(origin, normal, uAxis, vAxis);
+    }
+
+    private PlaneSurface(Point3D origin, Direction3D normal, Direction3D uAxis, Direction3D vAxis)
+    {
+        Origin = origin; Normal = normal; _uAxis = uAxis; _vAxis = vAxis;
+    }
+
     public Point3D Origin { get; }
 
     public Direction3D Normal { get; }

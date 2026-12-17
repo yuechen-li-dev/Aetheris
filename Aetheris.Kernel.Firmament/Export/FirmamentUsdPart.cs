@@ -60,9 +60,9 @@ public static class FirmamentUsdParts
         }
         if (!build.IsSuccess) return KernelResult<(FirmamentBuildAndExportResult, FirmamentUsdSaveReport)>.Failure(build.Diagnostics);
         var export = build.Value.Export;
-        if (export.RuntimeBody is not { } body)
+        if (BodyOf(export.RuntimeBody, export.StepText, calls) is not { } body)
             return Failure<(FirmamentBuildAndExportResult, FirmamentUsdSaveReport)>(
-                "usd-part-unsupported: this part's route keeps no in-memory body, so only its STEP file can be written.");
+                "usd-part-unsupported: this part's route keeps no in-memory body and its STEP was not written from one, so only its STEP file can be written.");
 
         var source = File.ReadAllText(Path.GetFullPath(sourcePath), Encoding.UTF8);
         var lockPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(sourcePath))!, FirmamentDependencyLock.FileName);
@@ -94,10 +94,15 @@ public static class FirmamentUsdParts
             result = build();
             calls = capture.Calls;
         }
-        return (result, result.IsSuccess && result.Value?.RuntimeBody is { } body && result.Value.StepText is { } step
+        return (result, result.IsSuccess && result.Value?.StepText is { } step && BodyOf(result.Value.RuntimeBody, step, calls) is { } body
             ? new FirmamentUsdPartState(body, result.Value.RuntimeCorrespondence, step, calls, name, source, lockText)
             : null);
     }
+
+    /// <summary>The build's body, or, for routes that keep none (they write STEP and drop the
+    /// body), the body of the single export call that wrote the build's STEP.</summary>
+    private static BrepBody? BodyOf(BrepBody? runtimeBody, string stepText, IReadOnlyList<Step242ExportCall> calls) =>
+        runtimeBody ?? (calls.Where(c => c.Text == stepText).ToArray() is [var only] ? only.Body : null);
 
     internal static (string Text, FirmamentUsdSaveReport Report) Write(BrepBody body, SemanticTopologyCorrespondence? correspondence,
         string stepText, IReadOnlyList<Step242ExportCall> calls, string name, string source, string? lockText, bool includeSource, string usdPath)

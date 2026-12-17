@@ -41,18 +41,21 @@ public sealed class UsdBrepRoundTripTests
     }
 
     /// <summary>The in-memory path the web runtime uses for USDA export: a source compiled
-    /// under capture saves a file whose stored body and inputs write the build's STEP again.</summary>
-    [Fact]
-    public void InMemoryBuildSavesUsdaThatWritesTheBuildsStep()
+    /// under capture saves a file whose stored body and inputs write the build's STEP again.
+    /// The gear's route keeps no runtime body; the body its STEP was written from is saved.</summary>
+    [Theory]
+    [InlineData("Canonical/Integration/inspection-block.firmament")]
+    [InlineData("Regression/FrontendMigration/gear.firmament")]
+    public void InMemoryBuildSavesUsdaThatWritesTheBuildsStep(string fixture)
     {
-        var path = Path.Combine(FirmamentCorpusHarness.RepoRoot(), "fixtures", "Canonical", "Integration/inspection-block.firmament");
+        var path = Path.Combine(FirmamentCorpusHarness.RepoRoot(), "fixtures", fixture);
         var source = File.ReadAllText(path);
         var (build, state) = Aetheris.Kernel.Firmament.Export.FirmamentUsdParts.Capture(
-            () => FirmamentBuildAndExport.CompileSource(source, Path.GetDirectoryName(path)), "inspection-block", source, null);
+            () => FirmamentBuildAndExport.CompileSource(source, Path.GetDirectoryName(path)), Path.GetFileNameWithoutExtension(path), source, null);
         Assert.True(build.IsSuccess, string.Join("\n", build.Diagnostics.Select(d => d.Message)));
         Assert.NotNull(state);
 
-        var (text, report) = state.Write(includeSource: false, "inspection-block.usda");
+        var (text, report) = state.Write(includeSource: false, Path.GetFileNameWithoutExtension(path) + ".usda");
         Assert.True(report.StepReproducible, report.StepNotReproducibleReason);
         Assert.Contains("def Mesh \"Display\"", text);
         Assert.DoesNotContain("aetheris:source:root", text);

@@ -14,6 +14,8 @@ public static class Program
         {
             if (args.Length == 1 && args[0] == "info")
                 return Write(output, host.GetHostInfo(), ForgeProtocolJsonContext.Default.ForgeHostInfo);
+            if (args.Length == 1 && args[0] == "mcp")
+                return ForgeMcpServer.Run(input, output, Environment.CurrentDirectory);
             if (args.Length == 1 && args[0] == "list")
                 return Write(output, host.ListTemplates(), ForgeProtocolJsonContext.Default.ForgeTemplateListResponse);
             if (args.Length == 2 && args[0] == "describe")
@@ -38,7 +40,7 @@ public static class Program
                 return result.Success ? 0 : InvocationFailureExitCode(result);
             }
             return WriteError(output, "forge-host-command-invalid",
-                "Usage: forge-host info | list | describe <template-id> | invoke <template-id> [--request <json|->] --out <directory>", 2);
+                "Usage: forge-host info | list | mcp | describe <template-id> | invoke <template-id> [--request <json|->] --out <directory>", 2);
         }
         catch (JsonException exception)
         {

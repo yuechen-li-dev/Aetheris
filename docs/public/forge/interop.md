@@ -50,6 +50,30 @@ assert response["success"]
 
 `describe` is the authority for argument names, categories, units, required/default state, enum cases, nested Record fields, named constraints, output kind, and artifacts. The stable ID is the invocation identity; the human-readable generic signature is descriptive metadata. Protocol callers never send Firmament source or compiler AST nodes.
 
-For record-valued parameters, omitting the whole parameter selects its default record. Supplying a record currently requires every field; it does not merge a partial object with that default. For example, an explicit Paperclip `P` must include `WireDiameter`, both leg lengths, both bend radii, and `Material`. Nested `required: false` and `default` metadata currently describe the default record projection, not partial-object acceptance; a partial `P` fails with `firmament-template-record-missing-field`.
+For record-valued parameters, omitting the whole parameter selects its default record. A supplied record object may be partial when the parameter's default is a record of the same type: the fields it names replace those of the default and the rest keep their default values. For example, `{"P": {"wireDiameter": "1.2 mm"}}` builds the standard Paperclip with a 1.2 mm wire, the same part as the flat form `{"wireDiameter": "1.2 mm"}`. A record parameter with no default record still needs every field; a missing one fails with `firmament-template-record-missing-field`.
 
 The shared production request is [`request.json`](../../../samples/forge-interop-x1/request.json), and the tiny clients are under [`samples/forge-interop-x1`](../../../samples/forge-interop-x1). Protocol v1 is language-neutral. The shipped NativeAOT binary and release bundle are qualified only for `win-x64`; framework-dependent tests on other operating systems establish protocol logic, not release-binary qualification.
+
+## Use Forge from an AI agent (MCP)
+
+`forge-host mcp` runs Forge Host as a Model Context Protocol server over stdio. It offers three tools with the same binding, units and diagnostics as the process commands:
+
+| Tool | Arguments | Returns |
+| --- | --- | --- |
+| `forge_list` | none | the public templates |
+| `forge_describe` | `template` | parameters, units, defaults, allowed values, record fields, constraints and artifacts |
+| `forge_invoke` | `template`, `arguments`, optional `artifacts` and `outputDirectory` | the invocation result and the directory its artifacts were written to |
+
+An agent can describe a template and then invoke it with only the values it wants to change. A failed `Require` comes back as a tool error naming the constraint and the values that failed it, for example `InteropPart.LipFits:1mm > 2mm`, and writes no files. Without `outputDirectory`, artifacts go to `forge-out/<template>/<timestamp>` under the server's working directory.
+
+Register it with an MCP client by its executable path, for example in a client's JSON configuration:
+
+```json
+{
+  "mcpServers": {
+    "aetheris-forge": { "command": "C:/Aetheris-win-x64/forge-host/Aetheris.Forge.Host.exe", "args": ["mcp"] }
+  }
+}
+```
+
+Stdout carries only protocol messages. The server keeps no state between calls.

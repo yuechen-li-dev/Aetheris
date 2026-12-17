@@ -65,6 +65,26 @@ public sealed class ForgeProtocolV1Tests
     }
 
     [Fact]
+    public void PartialRecordArgumentOverridesOnlyItsFieldsOverTheDefaultRecord()
+    {
+        using var nested = TempDirectory.Create(); using var flat = TempDirectory.Create(); using var plain = TempDirectory.Create();
+        var host = new ForgeProtocolHost();
+        var partial = host.InvokeTemplate(Paperclip,
+            Request(new Dictionary<string, object?> { ["P"] = new Dictionary<string, object?> { ["wireDiameter"] = "1.2 mm" } }, ForgeArtifactKind.StepAp242),
+            nested.Path);
+        var flattened = host.InvokeTemplate(Paperclip,
+            Request(new Dictionary<string, object?> { ["wireDiameter"] = "1.2 mm" }, ForgeArtifactKind.StepAp242), flat.Path);
+
+        Assert.True(partial.Success, string.Join(Environment.NewLine, partial.Diagnostics.Select(item => item.Code + ": " + item.Message)));
+        Assert.True(flattened.Success, string.Join(Environment.NewLine, flattened.Diagnostics.Select(item => item.Code + ": " + item.Message)));
+        Assert.Equal(flattened.Identity.Specialization, partial.Identity.Specialization);
+        Assert.Equal(flattened.Artifacts.Single().Sha256, partial.Artifacts.Single().Sha256);
+
+        var standard = host.InvokeTemplate(Paperclip, Request(new Dictionary<string, object?>(), ForgeArtifactKind.StepAp242), plain.Path);
+        Assert.NotEqual(standard.Identity.Specialization, partial.Identity.Specialization);
+    }
+
+    [Fact]
     public void RealEnclosureInvocationProducesDeterministicStepFlatStepAndSvg()
     {
         using var first = TempDirectory.Create();

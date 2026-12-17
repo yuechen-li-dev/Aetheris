@@ -217,11 +217,7 @@ public sealed class ForgeProtocolHost
 
     private static ForgeTemplateParameterDescription DescribeParameter(RegisteredTemplate template, FirmamentTemplateParameterMetadata parameter)
     {
-        var defaults = parameter.DefaultExpression is not null
-            && template.StaticRecords.TryGetValue(parameter.DefaultExpression, out var defaultRecord)
-            && string.Equals(defaultRecord.TypeName, parameter.TypeName, StringComparison.Ordinal)
-                ? defaultRecord.Fields
-                : null;
+        var defaults = DefaultRecordFields(template, parameter);
         var fields = template.Records.TryGetValue(parameter.TypeName, out var record)
             ? record.Fields.Select(field => DescribeValue(template, field.Name, field.TypeName,
                 defaults is null || !defaults.ContainsKey(field.Name),
@@ -266,11 +262,8 @@ public sealed class ForgeProtocolHost
         if (projectedRecord && !TryGet(supplied, parameters[0].Name, out _))
         {
             if (supplied.Count == 0 && parameters[0].DefaultExpression is not null) return result;
-            IReadOnlyDictionary<string, string>? defaults = null;
-            if (parameters[0].DefaultExpression is { } defaultExpression
-                && template.StaticRecords.TryGetValue(defaultExpression, out var defaultRecord))
-                defaults = defaultRecord.Fields;
-            BindRecordFields(parameters[0].Name, parameters[0].TypeName, onlyRecord!, supplied, result, template, diagnostics, defaults);
+            BindRecordFields(parameters[0].Name, parameters[0].TypeName, onlyRecord!, supplied, result, template, diagnostics,
+                DefaultRecordFields(template, parameters[0]));
             return result;
         }
 
@@ -283,7 +276,8 @@ public sealed class ForgeProtocolHost
                 continue;
             }
             if (template.Records.TryGetValue(parameter.TypeName, out var record))
-                BindRecord(parameter.Name, parameter.TypeName, record, pair.Value, result, template, diagnostics);
+                BindRecord(parameter.Name, parameter.TypeName, record, pair.Value, result, template, diagnostics,
+                    DefaultRecordFields(template, parameter));
             else if (TryLiteral(parameter.TypeName, pair.Value, template, out var literal, out var message))
                 result[parameter.Name] = new(literal);
             else diagnostics.Add(Error("forge-host-argument-transport-type", message, parameter.Name));
@@ -293,7 +287,7 @@ public sealed class ForgeProtocolHost
 
     private static void BindRecord(string parameterName, string recordType, FirmamentTemplateRecordMetadata record,
         JsonElement value, IDictionary<string, FirmamentHostArgument> result, RegisteredTemplate template,
-        ICollection<ForgeProtocolDiagnostic> diagnostics)
+        ICollection<ForgeProtocolDiagnostic> diagnostics, IReadOnlyDictionary<string, string>? defaults)
     {
         if (value.ValueKind != JsonValueKind.Object)
         {
@@ -301,11 +295,19 @@ public sealed class ForgeProtocolHost
                 $"Parameter '{parameterName}' expects a JSON object for Firmament Record '{recordType}'.", parameterName));
             return;
         }
-        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        // A partial object overrides only the fields it names; the rest come from the parameter's default record.
         BindRecordFields(parameterName, recordType, record,
             value.EnumerateObject().ToDictionary(property => property.Name, property => property.Value, StringComparer.Ordinal),
-            result, template, diagnostics);
+            result, template, diagnostics, defaults);
     }
+
+    /// <summary>The fields of a parameter's default, when that default names a static record of its type.</summary>
+    private static IReadOnlyDictionary<string, string>? DefaultRecordFields(RegisteredTemplate template, FirmamentTemplateParameterMetadata parameter) =>
+        parameter.DefaultExpression is { } expression
+        && template.StaticRecords.TryGetValue(expression, out var defaultRecord)
+        && string.Equals(defaultRecord.TypeName, parameter.TypeName, StringComparison.Ordinal)
+            ? defaultRecord.Fields
+            : null;
 
     private static void BindRecordFields(string parameterName, string recordType, FirmamentTemplateRecordMetadata record,
         IEnumerable<KeyValuePair<string, JsonElement>> values, IDictionary<string, FirmamentHostArgument> result,

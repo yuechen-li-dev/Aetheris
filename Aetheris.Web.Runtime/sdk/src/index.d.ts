@@ -237,6 +237,11 @@ export interface CrossedResult {
 export class Aetheris {
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
   crossedGage(study: CrossedStudy): Promise<CrossedResult>;
+  /** Review draft only. Bind part.firmament and shop.firmament and verify with buildCnc. */
+  proposeCnc(source: string): Promise<{
+    source: string; model: string; exits: number; tools: string[];
+    blank: { width: number; depth: number; bottom: number; top: number };
+  }>;
   buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc'; stockPreview?: boolean }): Promise<{
     /** Optional display data. Base64 little-endian runs of u32 count, f32 STEP height and f32 decoded stock height. */
     surface?: { width: number; height: number; runs: string } | null;

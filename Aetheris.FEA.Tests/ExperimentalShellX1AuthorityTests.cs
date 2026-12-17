@@ -78,6 +78,24 @@ public sealed class ExperimentalShellX1AuthorityTests
         Assert.False(panel.Contains(new(.075,.030,0)));
     }
 
+    [Fact, Trait("Category","Slow")]
+    public void GradedChannelMovesTowardIndependentBrickTravelAtFixedDof()
+    {
+        var source=Compile("Canonical","FEA","ExperimentalShell","native-u-channel.firmament");
+        var a=source with { ExperimentalShell=source.ExperimentalShell! with
+            { MasterCellsR=4, MasterCellsS=4, PolynomialOrder=3 } };
+        var result=Aetheris.FEA.Mechanics.LinearElasticSolver.Solve(a,
+            new(RelativeResidualTolerance:1e-8,MaximumIterations:10000));
+        Assert.True(result.IsSuccess,string.Join("; ",result.Diagnostics));
+        // Independent C3D20R, four refinements. Uniform 4x4 was 14.74% low.
+        const double referenceMm=.0908670682;
+        double meanMm=2*1000*result.StrainEnergy!.AlgebraicJoule/10;
+        Assert.InRange(Math.Abs(meanMm/referenceMm-1),0,.08);
+        Assert.Equal(9516,result.System.DegreesOfFreedom);
+        Assert.Contains(result.Displacements,d=>Math.Abs(d.Position.Y-.06*.5*(1-Math.Cos(Math.PI/4)))<1e-12);
+        Assert.Contains(result.Diagnostics,d=>d.Code=="fea-moment-imbalance");
+    }
+
     [Trait("Category", "Slow")]
     [Fact]
     public void NativeTwoBendChannelRetainsOpeningsAndConformingInterfaces()

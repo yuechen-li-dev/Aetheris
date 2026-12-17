@@ -4,6 +4,8 @@ Machinists think in features: start from stock, raise a boss, mill a pocket,
 drill and counterbore, break the edges. Firmament lets you write a part the same
 way, and each feature keeps its name and meaning all the way into STEP.
 
+The [milling job](../firmament/cnc.md#mill-a-block-with-a-raised-pad) uses this same part. Compare the sharp outside corners of the locating pad with the R4 inside corners of the pocket. A rotating end mill can sweep around a sharp outside corner. Inside a pocket the cutter needs room to turn.
+
 ## The source
 
 [`03-machined-block.firmament`](../../../fixtures/Canonical/Learn/03-machined-block.firmament):
@@ -15,7 +17,7 @@ Model MachinedBlock {
 
   Profile stockOutline = Rect2 { center: [0mm, 0mm]; size: [70mm, 44mm] }
   Profile padOutline = Rect2 { center: [-16mm, 0mm]; size: [14mm, 14mm] }
-  Profile recessOutline = Rect2 { center: [10mm, 0mm]; size: [20mm, 16mm] }
+  Profile recessOutline = RoundedRect2 { center: [10mm, 0mm]; size: [20mm, 16mm]; radius: 4mm }
 
   Compose body {
     Base stock { profile: stockOutline; from: 0mm; to: 12mm; role: Stock }

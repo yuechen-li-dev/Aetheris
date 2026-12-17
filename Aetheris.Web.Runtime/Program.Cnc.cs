@@ -11,6 +11,17 @@ namespace Aetheris.Web.Runtime;
 
 public static partial class Program
 {
+    private static object ProposeCnc(WebRequest request)
+    {
+        if (request.Source is not { Length: > 0 and <= 8_000_000 } source)
+            throw new WebRuntimeException("cnc-input", "Provide a self-contained Mechanical part.");
+        try { return CncSetupProposal.Generate(source); }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
+        {
+            throw new WebRuntimeException("cnc-setup",error.Message);
+        }
+    }
+
     // One immutable input snapshot for the lock, verification, post and downloaded sources.
     private static object BuildCnc(WebRequest request)
     {

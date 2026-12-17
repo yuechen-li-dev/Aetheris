@@ -6,6 +6,7 @@ using Aetheris.FEA.Mechanics;
 using Aetheris.Continuum.Lattice;
 
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+if (args.Contains("--bore-trace")) { BoreTrace.Run(args); return; }
 if (args.Contains("--enrich")) { Perforated.EnrichStudy(args); return; }
 if (args.Contains("--samples")) { Perforated.SampleStudy(); return; }
 if (args.Contains("--section")) { Perforated.SectionStudy(args); return; }

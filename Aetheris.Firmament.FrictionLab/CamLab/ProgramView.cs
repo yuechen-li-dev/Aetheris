@@ -151,7 +151,7 @@ function showProgram(s){
       const m=events[i];
       if(m.kind==='End'&&m.stage==='Face')level=events[i-1].from.z;
       if(m.mode==='State')continue;
-      const axial=['Drill','Counterbore','BoreRough','BoreFinish'].includes(m.kind);
+      const axial=['Drill','Counterbore','Countersink','BoreRough','BoreFinish'].includes(m.kind);
       if(pad&&i<span.i&&!axial&&(m.stage==='Face'||m.mode==='Rapid'||m.stage==='Rough'))continue;
       const t=i<span.i||stopAt!=null?1:Math.min(1,rest/(m.length||1));
       const a=m.from.xy,b=m.to.xy;
@@ -166,12 +166,13 @@ function showProgram(s){
       c.lineWidth=blank.width/450;c.strokeStyle=i<span.i?'#6b8991':rapid?'#93bafa':'#74ebcd';
       c.setLineDash(rapid?[blank.width/90,blank.width/90]:[]);c.stroke();
       if(axial){
-        const r=tools.get(m.tool).cutter.diameter/2;
-        const angle=tools.get(m.tool).cutter.pointAngle;
+        const tool=tools.get(m.tool).cutter,angle=tool.pointAngle;
+        const seat=m.kind==='Counterbore'||m.kind==='Countersink';
+        const r=m.kind==='Countersink'?Math.min(tool.diameter/2,tool.tipDiameter/2+(m.from.z-z)*Math.tan(angle*Math.PI/360)):tool.diameter/2;
         cuts.push({x,y,z,r,tip:angle?r/Math.tan(angle*Math.PI/360):0});
-        c.fillStyle=m.kind==='Counterbore'?'#9fc5c9':'#142e38';
+        c.fillStyle=seat?'#9fc5c9':'#142e38';
         c.beginPath();c.arc(x,y,r,0,2*Math.PI);c.fill();
-        if(m.kind==='Counterbore'){
+        if(seat){
           const drill=cuts.find(p=>p.x===x&&p.y===y&&p.tip>0);
           if(drill){c.fillStyle='#142e38';c.beginPath();c.arc(x,y,drill.r,0,2*Math.PI);c.fill()}
         }

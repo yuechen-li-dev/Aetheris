@@ -35,7 +35,7 @@ public sealed record MillStage(string Kind, string Tool, double Diameter, double
 public sealed record MillingPath(string Feature, string Kind, double Top, double Floor, string? Refusal,
     MillStage[] Stages, string? TargetPath = null, double? RoughStockVolume = null, double? FinishVolume = null);
 
-/// <summary>Flat end mill review for isolated rounded pockets and a single circular island in open stock.
+/// <summary>Flat end mill review for isolated rounded pockets and one circular or rectangular island in open stock.
 /// The input is the normalized material difference. Never substitute a feature's bounding box for its boundary.</summary>
 internal static class PlanarMilling
 {
@@ -106,12 +106,22 @@ internal static class PlanarMilling
                 var offset = radius + policy.WallAllowance;
                 if (!island && offset >= area.Radius - Tol)
                     throw new InvalidDataException($"{tool.Name} offset {offset:0.###} mm collapses R{area.Radius:0.###}. Choose a smaller cutter or wall allowance.");
-                if (island && (Math.Abs(area.Center.X - area.StockCenter.X) + area.Radius + 2 * radius + policy.WallAllowance >= area.HalfX ||
-                               Math.Abs(area.Center.Y - area.StockCenter.Y) + area.Radius + 2 * radius + policy.WallAllowance >= area.HalfY))
+                if (island && (Math.Abs(area.Center.X - area.StockCenter.X) + area.ExtentX + 2 * radius + policy.WallAllowance >= area.HalfX ||
+                               Math.Abs(area.Center.Y - area.StockCenter.Y) + area.ExtentY + 2 * radius + policy.WallAllowance >= area.HalfY))
                     throw new InvalidDataException("The cutter cannot pass between the island and stock edge in this strategy. Use a smaller cutter.");
-                if (!ProfileDraftOffset.TryOffset([area.Loop], offset, out var shifted, out var error))
-                    throw new InvalidDataException($"Cutter offset failed. Use a smaller end mill. {error}");
-                var contour = Moves(shifted[0], setup.Origin);
+                MillMove[] contour;
+                if (area.Rectangle is { } box)
+                {
+                    if (setup.IslandClearing is "Adaptive" or "Contour")
+                        throw new InvalidDataException("Choose Raster for a rectangular island.");
+                    contour = PerimeterPlanning.Contour(box,offset);
+                }
+                else
+                {
+                    if (!ProfileDraftOffset.TryOffset([area.Loop], offset, out var shifted, out var error))
+                        throw new InvalidDataException($"Cutter offset failed. Use a smaller end mill. {error}");
+                    contour = Moves(shifted[0], setup.Origin);
+                }
                 var arc = contour.First(m => m.Center != null);
                 double pathRadius = arc.Start.Distance(arc.Center!.Value);
                 var rest = name == "Floor" ? stock.RoughStock : null;
@@ -141,7 +151,7 @@ internal static class PlanarMilling
                         if (island) spacing = IslandRaster(area, rasterRadius, policy.MaxStepOver, radius, chains, reserve > 0);
                         else spacing = PocketRaster(area, rasterRadius, policy.MaxStepOver, chains);
                     }
-                    chains.Add(reserve == 0 ? contour : StartNear(contour, chains[^1][^1].End, island));
+                    chains.Add(reserve == 0 || area.Rectangle != null ? contour : StartNear(contour, chains[^1][^1].End, island));
                     return Assemble(chains,spacing,rasterRadius);
                 }
 
@@ -248,16 +258,19 @@ internal static class PlanarMilling
         right -= dx;
         bottom += inset;
         top -= inset;
-        if (bottom >= a.Center.Y - r || top <= a.Center.Y + r ||
-            left >= a.Center.X - r || right <= a.Center.X + r)
+        // Split rows around the inflated rectangle. The final offset contour
+        // clears the small regions between the square raster and its corner rolls.
+        double rx = a.ExtentX-a.Radius+r, ry = a.ExtentY-a.Radius+r;
+        if (bottom >= a.Center.Y - ry || top <= a.Center.Y + ry ||
+            left >= a.Center.X - rx || right <= a.Center.X + rx)
             throw new InvalidDataException("Not enough room for the island raster. Use a smaller cutter.");
         var pitch = 0d;
         // End the lower strip on the left and the upper strip on the right.
         // This gives each split strip a short tangent-side link at cutting depth.
-        Strip(bottom, a.Center.Y - r, 0, endLeft: true);
-        Strip(a.Center.Y - r, a.Center.Y + r, -1);
-        Strip(top, a.Center.Y + r, 0);
-        Strip(a.Center.Y + r, a.Center.Y - r, 1);
+        Strip(bottom, a.Center.Y - ry, 0, endLeft: true);
+        Strip(a.Center.Y - ry, a.Center.Y + ry, -1);
+        Strip(top, a.Center.Y + ry, 0);
+        Strip(a.Center.Y + ry, a.Center.Y - ry, 1);
         return pitch;
 
         void Strip(double lo, double hi, int side, bool endLeft = false)
@@ -272,7 +285,7 @@ internal static class PlanarMilling
             {
                 double y = i == n ? hi : lo + i * dy;
                 double v = y - a.Center.Y;
-                var inner = a.Center.X + side * Math.Sqrt(Math.Max(0, r * r - v * v));
+                var inner = a.Center.X + side * (a.Rectangle != null ? rx : Math.Sqrt(Math.Max(0, r * r - v * v)));
                 // Opposing strips can meet three pitches apart after an empty
                 // out-and-back is removed. Extend the neighboring cutter caps
                 // enough to overlap even at the outermost edge of the blank.
@@ -285,7 +298,7 @@ internal static class PlanarMilling
                 if (i > skip)
                 {
                     var last = path[^1].End;
-                    if (side != 0 && returning)
+                    if (a.Rectangle == null && side != 0 && returning)
                     {
                         double Angle(double height) => Math.Asin(Math.Clamp((height - a.Center.Y) / r, -1, 1));
                         path.Add(new(last, p, a.Center, side * (Angle(y) - Angle(last.Y))));

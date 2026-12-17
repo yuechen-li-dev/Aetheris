@@ -55,7 +55,7 @@ th{color:#55727b;font-weight:500}td:first-child,th:first-child{text-align:left}
 <section id="motion" hidden>
 <div class="row"><h2>Compensated toolpaths</h2><div id="stages"></div><button id="zoom" aria-pressed="false">Inspect contact</button>
 <div id="scrub"><button id="play">Play</button><input id="progress" aria-label="Cut progress" type="range" min="0" max="1000" value="1000"><output id="percent"></output></div></div>
-<p>Pockets and hub only. See Setup replay for all passes, including drilling and the bore.</p>
+<p>Pockets and raised islands only. See Setup replay for all passes, including drilling and the bore.</p>
 <div id="charts"></div>
 <div class="legend" id="key"></div><p id="pathNote"></p>
 </section>
@@ -220,7 +220,7 @@ for(const [b,band] of report.bands.entries()){
     const node=shape('path',{d:region.path,fill:colors[region.kind]},group);
     const ops=region.boundaries.map(b=>b.operation);
     shape('title',{},node).textContent=(ops.join(', ')||'Full layer')+' · '+fmt(region.area)+' mm²';
-    paths.push({node,ops,b,r,volume:region.area*(band.to-band.from)});
+    paths.push({node,ops,b,r,volume:region.area*(band.to-band.from)+(region.conicalVolume??0)});
   }
   if(band.shadowPath)shape('path',{d:band.shadowPath,fill:colors.Shadow},group);
   const summary=add(card,'div');summary.className='row';
@@ -247,7 +247,7 @@ function select(feature,operation){
 }
 for(const f of report.features){
   const button=add($('list'),'button');add(button,'b',f.name);
-  add(button,'span',f.diameter!=null?'Ø'+f.diameter+(f.seatDiameter!=null?' / Ø'+f.seatDiameter+' × '+f.seatDepth:''):f.kind+' · '+fmt(f.to-f.from)+' mm');
+  add(button,'span',f.diameter!=null?'Ø'+f.diameter+(f.seatDiameter!=null?' / Ø'+f.seatDiameter+' × '+(f.sinkAngle!=null?fmt(f.sinkAngle)+'°':fmt(f.seatDepth)):''):f.kind+' · '+fmt(f.to-f.from)+' mm');
   buttons.push([button,f]);button.onclick=()=>select(button.getAttribute('aria-pressed')==='true'?null:f);
 }
 $('reset').onclick=()=>select(null);select(null);

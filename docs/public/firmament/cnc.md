@@ -2,6 +2,31 @@
 
 Use `schema CNC` to check a milling job against an existing Firmament part. You can inspect material at each height, find regions hidden from above and replay a setup from its first tool selection to final retract. Ordinary builds produce a review. Request a LinuxCNC program explicitly to check controller output.
 
+## Generate a review setup
+
+Start with the [offset tray](../../../fixtures/Canonical/CNC/offset-tray.firmament). It has no machining job. In Helios, open the part and choose **CAM → Generate setup**. The C# entry point is `CncSetupProposal.Generate(partSource)`. In the web SDK use `await cad.proposeCnc(partSource)`. Save the returned `source` as `review.firmament` beside the unchanged part as `part.firmament` and the [review shop](../../../fixtures/Canonical/CNC/shop.firmament) as `shop.firmament`. To check the draft outside Helios, run these commands in that folder.
+
+```sh
+aetheris lock review.firmament
+aetheris build review.firmament --require-planned --output review
+```
+
+The generator uses a single self-contained part and its normalized +Z Compose sections. Drilled Box models that lower to those sections work too. It holds the bottom plane fixed, adds 2 mm above the highest feature, and centers the blank on world XY with a 4 mm trim strip on the nearest sides. The base center must be within 1 mm of zero on both axes. G54 sits at the blank's top center. The bonded pad is inset 1 mm with separate exit reliefs for the drill points.
+
+The tray spans Z −4 to +4 mm. Its 72 × 44 × 10 mm blank ends at +6 mm. Its R3 pocket needs the Ø4 mill for roughing and finishing. The Ø6 rougher needs a corner radius greater than 3.2 mm with the standard allowance. A radius at or below 2.2 mm needs a custom tool or policy. Use isolated through holes, 90° countersinks, flat counterbores, rounded rectangular pockets and at most one circular or rectangular island. Reach, access, travel, coverage and replay still require verification.
+
+The generator assumes 6061-T6 aluminum and proposes synthetic tool sizes and cutting data. It does not infer availability, inspection strategy, bore capability or holding force from geometry. Review the assumptions before use. A successful geometric replay alone cannot establish that a specified fit will be achieved.
+
+## Mill a block with a raised pad
+
+The [Machined block job](../../../fixtures/Canonical/CNC/machined-block.firmament) uses the [features lesson](../../../fixtures/Canonical/Learn/03-machined-block.firmament). Its square pad keeps sharp outside corners. The end mill follows a quarter circle around each one. The relief pocket uses R4 inside corners so the Ø6 rougher has room for its wall allowance. The Ø4 finisher follows a 2 mm centerline radius.
+
+```sh
+aetheris build fixtures/Canonical/CNC/machined-block.firmament --require-planned --output artifacts/local/cnc/block
+```
+
+The job drills each core before its recessed entry. A flat tool cuts the counterbore. A 90° chamfer mill cuts the countersink and the outer rim. Its flat tip must be narrower than the shaft and its cutting diameter wider than the mouth. The tip travels below the cone into the drilled hole. The setup must leave room for that travel. The stock diagram shows the cylindrical core footprint in each band. Volume includes the integrated conical enlargement. Check the actual taper in the final stock replay.
+
 ## Replay a counterbored plate
 
 Build the [plate job](../../../fixtures/Canonical/CNC/plate-cycle.firmament) from the repository root. It imports the [plate geometry](../../../fixtures/Canonical/CNC/counterbored-plate.firmament) and [shop library](../../../fixtures/Canonical/CNC/shop.firmament).
@@ -36,7 +61,7 @@ Choose **Profile** to see the final outside cut. The tool center follows a radiu
 
 CNC reads the normalized sections produced by the mechanical build. A `Box` with supported `Modify` holes can use the same workflow as a directly authored `Compose`. The [sensor adapter](../../../fixtures/Regression/DrawingGeneration/counterbored-adapter.firmament) illustrates a patterned counterbore and an offset shaft hole. The same +Z stock, access and verification limits apply.
 
-The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, an optional circular upper island, isolated holes and at most one top outer chamfer. Omit the chamfer tool and its magazine entry for a part without that edge break. A job that needs the break must supply a mounted chamfer mill to complete the operation. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
+The job declares a `ProfiledPlateCycle` in the setup's `plateCycle` field. This cycle supports one rectangular outside profile, one optional circular or axis-aligned rectangular upper island, isolated holes and at most one top outer chamfer. Omit the chamfer tool and its magazine entry only if there is no edge break or countersink. For `ProfiledPlateCycle`, omit `drill` or `counterbore` to require exactly one mounted cutter of that kind matching each requested diameter. An explicitly named assembly takes precedence. Missing and ambiguous matches block the operation. Omit `reliefs` on a pad without exits. To use bore finishing, specify a primary drill and supply `boreDrill`, `boreFinish` and `boreAllowance` together. A job that needs the break must supply a mounted chamfer mill to complete the operation. It rejects multiple setups because stock transfer is unsupported. Tool reach checks keep holders above the highest retained surface. The review assumes the stated cutting envelopes and clear space beyond the blank.
 
 ## Assert manufacturing requirements
 
@@ -189,7 +214,7 @@ islandFloorOptions: [WideFloor]
 
 Each list names ordinary milling passes with mounted cutters and explicit cutting data. Either list can be omitted. Include the original choice on each axis when counting combinations. The limit is six plans per setup. Here the original and three alternatives reuse the same eight tools.
 
-Comparison starts only after the original single-setup job passes planning and stock verification. A roughing alternative must preserve both allowances. The optional floor pass clears the skin around the circular island while leaving the wall allowance. The original finisher cuts the wall and clears the remaining strip. The planner checks the remaining stock before accepting the shorter contour. Pocket tools stay unchanged.
+Comparison starts only after the original single-setup job passes planning and stock verification. A roughing alternative must preserve both allowances. The optional floor pass clears the skin around the island while leaving the wall allowance. The original finisher cuts the wall and clears the remaining strip. The planner checks the remaining stock before accepting the shorter contour. Pocket tools stay unchanged.
 
 Open **Programmed feed time** in the review to compare candidates and see why a pass was refused. The fastest verified improvement wins. An unchanged or slower plan keeps the original. The JSON fields are `comparison` and `setups[0].process.timing`. Programmed minutes sum feed distances divided by commanded rates, including entries and arcs. Rapid distance and tool selections appear separately. Acceleration, rapid time, tool changes and spindle transitions are outside this estimate.
 
@@ -441,7 +466,7 @@ To change only projection, write `Instance LongTool = BoreTool with { stickout: 
 | `BoringTool` | `diameter`, `fluteLength`, `length`, positive integer `flutes`. The model uses a cylindrical finish envelope. |
 | `ChamferMill` | `diameter`, `tipDiameter`, `pointAngle` of 90 degrees, `fluteLength`, `length`, positive integer `flutes` |
 | `BondedPad` | `center` in part XY, `width`, `depth`, `height`, `reliefs` as rows of [X, Y, diameter, depth] in mm |
-| `ProfiledPlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `support`, `boreDrill`, `boreFinish`, `boreAllowance`, `profile`, optional `chamfer` |
+| `ProfiledPlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `support`, `profile`, optional `chamfer`, optional group of `boreDrill`, `boreFinish`, `boreAllowance` |
 | `PlateCycle` | `facing`, `drill`, `counterbore`, `breakthrough`, `exitCenter`, `exitDiameter`, `exitDepth` |
 | `ToolAssembly` | `cutter`, positive integer `slot`, `stickout`, `holderDiameter` |
 | `MillingSetup` | `axis`, `origin`, `clearance`, `tools`, `roughing`, `finishing` |
@@ -519,8 +544,8 @@ Step-down and step-over must be positive and no larger than flute length and dia
 
 ## Review limits
 
-- The compiler admits constant XY sections with line and circular boundaries along world +Z. Unsupported orientations and varying sections such as countersinks reject.
-- Paths cover isolated axis-aligned rectangular pockets with four equal tangent corner radii and a single circular island in open rectangular stock. The outline must remain constant through the cut. The island strategy allows the cutter to overhang the blank.
+- The compiler admits constant XY sections with line and circular boundaries along world +Z. The profiled cycle also supports isolated top-entry 90° countersinks on through holes. Other varying sections and unsupported orientations reject.
+- Paths cover isolated axis-aligned rectangular pockets with four equal tangent corner radii and one circular or axis-aligned rectangular island in open rectangular stock. Rectangular islands use raster clearing. The outline must remain constant through the cut. The island strategy allows the cutter to overhang the blank.
 - Each individual path assumes its top is exposed. The dependency check traces that assumption through overlapping sections. The review checks flute length and holder height conservatively. It assumes a ramp-capable cutter, open space outside the blank and unobstructed setup clearance. It does not qualify fixtures, entry loads, surface finish, feeds or tool changes.
 - The basic plate cycle covers facing, drilling and counterboring from a flat top. The profiled cycle also permits exposed lower faces and a rough and finish bore. Every through cut needs clear space below the blank. Use **Inspection and shop notes** for bore tolerance and surface finish requirements. Complete coverage does not establish process capability.
 - A drill match compares diameter only. The shadow calculation checks vertical rays. Neither establishes cutter reach, holder clearance, workholding or machine feasibility.

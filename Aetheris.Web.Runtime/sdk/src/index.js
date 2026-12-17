@@ -127,6 +127,9 @@ export class Aetheris {
   crossedGage(study) {
     return this.transport.request({ operation: 'crossedGage', study });
   }
+  proposeCnc(source) {
+    return this.transport.request({ operation: 'proposeCnc', source });
+  }
   buildCnc(projectRoot, projectDocuments, options = {}) {
     return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post, stockPreview: options.stockPreview });
   }

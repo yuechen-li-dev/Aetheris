@@ -25,7 +25,7 @@ internal static class MillLinking
                 // contour through the just rastered strip. Check the entire disk.
                 if (area.Island && i > 0 && current is { } last &&
                     (last.Distance(start) <= 2 * radius || i == chains.Count - 1) &&
-                    MillSweep.LineDistance(new(last, start), area.Center) >= area.Radius + radius + allowance - 1e-7)
+                    area.IslandGap(new(last, start)) >= radius + allowance - 1e-7)
                     Add("StayDown", start, z);
                 else if (area.Island)
                 {
@@ -82,7 +82,7 @@ internal static class MillLinking
                     if (height == to && from == xy) return;
                     if (move is "Ramp" or "Lead" or "StayDown" or "SideFeed")
                     {
-                        var gap = area.Island ? MillSweep.LineDistance(new(from, xy), area.Center) - area.Radius :
+                        var gap = area.Island ? area.IslandGap(new(from, xy)) :
                             Math.Min(area.Clearance(from), area.Clearance(xy));
                         if (gap < radius + allowance - 1e-6)
                             throw new InvalidDataException("Entry crosses the protected wall. Reduce the cutter diameter or allowance.");

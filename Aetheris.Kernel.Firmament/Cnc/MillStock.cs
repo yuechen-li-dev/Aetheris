@@ -64,7 +64,10 @@ internal sealed class MillStock
             var (w,h) = (a.HalfX, a.HalfY);
             loops.Add([new SdfProfileLine((u-w,v-h),(u+w,v-h)), new SdfProfileLine((u+w,v-h),(u+w,v+h)),
                 new SdfProfileLine((u+w,v+h),(u-w,v+h)), new SdfProfileLine((u-w,v+h),(u-w,v-h))]);
-            loops.Add([new SdfProfileArc((x,y), a.Radius, 0, Math.Tau)]);
+            if (a.Rectangle is { } b)
+                loops.Add([new SdfProfileLine((b.X0,b.Y0),(b.X1,b.Y0)), new SdfProfileLine((b.X1,b.Y0),(b.X1,b.Y1)),
+                    new SdfProfileLine((b.X1,b.Y1),(b.X0,b.Y1)), new SdfProfileLine((b.X0,b.Y1),(b.X0,b.Y0))]);
+            else loops.Add([new SdfProfileArc((x,y), a.Radius, 0, Math.Tau)]);
         }
         else
         {

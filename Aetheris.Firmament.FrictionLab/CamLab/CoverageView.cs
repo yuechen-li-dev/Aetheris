@@ -36,7 +36,7 @@ function showCoverage(s){
   add(head,'div',(review.complete?'Complete':'Incomplete')+' · '+review.planned+' planned · '+review.blocked+' blocked · '+review.missing+' missing').className='counts'+(review.complete?' complete':'');
   const ops=review.operations, byId=new Map(ops.map(o=>[o.id,o]));
   const names={Island:'Clear around',Profile:'Profile',Shaft:'Hole',Seat:'Counterbore'};
-  const title=o=>o.kind==='Facing'?'Face '+o.id.split('/')[1]:(names[o.kind]??o.kind)+' · '+(o.feature??o.id);
+  const title=o=>o.kind==='Facing'?'Face '+o.id.split('/')[1]:(o.kind==='Seat'&&s.holes.some(h=>h.name===o.feature&&h.sinkAngle!=null)?'Countersink':names[o.kind]??o.kind)+' · '+(o.feature??o.id);
   const n=ops.filter(o=>o.pathIndex!=null).length;
   add(root,'p',n+' of '+ops.length+' operations have paths. '+fmt(review.pathVolume)+' of '+fmt(review.requiredVolume)+' mm³ represented. Groups show prerequisites. Cutting order still needs review.');
   const seq=add(root,'div');seq.className='sequence';

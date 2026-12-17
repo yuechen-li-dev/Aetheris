@@ -66,10 +66,19 @@ public sealed class RemovalLabTests
         Assert.Equal(65.5, report.RemovalVolume, 7);
     }
 
+    [Fact]
+    public void IsolatedCountersinkAccountsForTheConeSeparatelyFromTheCylindricalCore()
+    {
+        var report = Run("Regression/ComposeHoleFamilies/l-bracket-countersink.firmament",new(140,100,0,32));
+        var sink = Assert.Single(report.Features,f => f.Kind == "Countersink");
+        Assert.Equal(90d,sink.SinkAngle);
+        Assert.Equal(36*Math.PI,report.Bands.SelectMany(b => b.Regions).Sum(r => r.ConicalVolume),7);
+        Assert.Equal(report.Blank.Volume-report.StepVolume,report.RemovalVolume,5);
+    }
+
     [Theory]
     [InlineData(Mount, 120, 32, "enclose the section")]
     [InlineData(Mount, 140, 14, "enclose the Compose stack in Z")]
-    [InlineData("Regression/ComposeHoleFamilies/l-bracket-countersink.firmament", 140, 32, "Varying sections")]
     public void RefusesUnrepresentableCuts(string fixture, double width, double top, string reason)
     {
         var error = Assert.Throws<InvalidDataException>(() => Run(fixture, new(width, 100, 0, top)));

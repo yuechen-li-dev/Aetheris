@@ -1,5 +1,7 @@
 # F5 · Independent solid comparisons and an instrumented strip
 
+See the [formed-sheet and bore recovery follow-up](fea-recovery.md) for the revised grids, independent quadratic bore comparison and current results. The numbers below preserve the original baseline.
+
 16 December 2026, Windows Release CLI. **Keep formed sheets and recovered stresses experimental.** The comparisons exposed an occupancy error, confirmed a systematic displacement shortfall on the U-channel and found two bore cases where recovery increased the error. A published test gives one physical comparison. No local measurements were taken.
 
 ## Formed aluminum

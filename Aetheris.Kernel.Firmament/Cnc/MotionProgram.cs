@@ -126,7 +126,7 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                     if (!valid) return [$"{error} · invalid rapid at event {i}."];
                 }
                 else if (m.Mode != "Feed" || m.Kind is not ("Line" or "Arc" or "Ramp" or "Lead" or "StayDown"
-                    or "SideFeed" or "Outside" or "OpenCore" or "Approach" or "Drill" or "Counterbore" or "BoreRough" or "BoreFinish"))
+                    or "SideFeed" or "Outside" or "OpenCore" or "Approach" or "Drill" or "Counterbore" or "Countersink" or "BoreRough" or "BoreFinish"))
                     return [$"{error} · unexpected motion mode."];
                 if (m.Center is { } center)
                 {
@@ -152,6 +152,15 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                 var diameter = hole.CutDiameter(stage.Kind, cycle);
                 var tip = tool.Cutter.PointAngle is double angle ? diameter/2/Math.Tan(angle*Math.PI/360) : 0;
                 var target = seat ? hole.EntryZ-hole.SeatDepth!.Value : hole.EndZ-cycle.Breakthrough-tip;
+                if (seat && hole.SinkAngle is double angleDeg)
+                {
+                    var cutter = tool.Cutter;
+                    if (stage.Kind != "Countersink" || cutter.PointAngle != angleDeg ||
+                        cutter.TipDiameter is not double flat || flat >= hole.Diameter || cutter.Diameter <= diameter)
+                        return [$"{error} · the taper does not span the countersink."];
+                    target = hole.EntryZ-(diameter-flat)/(2*Math.Tan(angleDeg*Math.PI/360));
+                    diameter = cutter.Diameter;
+                }
                 if (last-first < 3) return [$"{error} · missing axial motion."];
                 var cut = events[last-2];
                 if (last-first > 4 || last-first == 4 && events[first].Kind != "Traverse" ||

@@ -84,11 +84,20 @@ internal sealed class MachiningInventory(RemovalReport report)
                         ("Exterior","Base") => "Profile",
                         ("Exterior","Boss") => "Island",
                         ("Pocket","Pocket") => "Pocket",
-                        ("Hole","Shaft" or "Counterbore") => "Shaft",
+                        ("Hole","Shaft" or "Counterbore" or "Countersink") => "Shaft",
                         _ => "Unresolved"
                     };
                     var item = Add($"{kind}/{f.Name}",kind,f.Name,f.To,f.From);
-                    if (kind == "Shaft" && f.SeatDepth is double seatDepth && f.Diameter is double diameter &&
+                    if (kind == "Shaft" && f.SinkAngle != null)
+                    {
+                        if (region.ConicalVolume > 0)
+                        {
+                            var seat = Add($"Seat/{f.Name}", "Seat", f.Name, f.To, f.To - f.SeatDepth);
+                            seat.Shares.Add(new(b,r,region.ConicalVolume));
+                            seat.Parents[item.Id] = "Drill the core before cutting the cone";
+                        }
+                    }
+                    else if (kind == "Shaft" && f.SeatDepth is double seatDepth && f.Diameter is double diameter &&
                         band.From >= f.To - seatDepth - 1e-8)
                     {
                         // The upper disk contains both the through core and the annular seat.
@@ -235,7 +244,7 @@ internal sealed class MachiningInventory(RemovalReport report)
         {
             "Facing" => ("The blank extends above the part.", "Plan facing or declare the actual pre-faced stock."),
             "Profile" => ("No outside profile path.", "Plan the outline and specify how the part stays supported through release."),
-            "Seat" => ("The counterbore shoulder has no path.", "Plan the annular recess after the shaft and check seat depth."),
+            "Seat" => ("The recessed entry has no path.", "Plan the annular recess after the shaft and check seat depth."),
             "Shaft" when setup.Holes.Any(h => h.Name == w.Feature && h.MatchingDrills.Length > 0) =>
                 ("A diameter match supplies no drilling motion.", "Plan drilling and check reach and exit clearance."),
             "Shaft" => ("No matching drill or bore path.", "Choose a suitable hole process and verify size, finish and exit clearance."),

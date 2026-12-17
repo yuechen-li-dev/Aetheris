@@ -55,6 +55,7 @@ public static partial class Program
             {
                 "info" => Info(),
                 "prepareStepAssembly" => PrepareStepAssembly(request),
+                "proposeCnc" => ProposeCnc(request),
                 "buildCnc" => BuildCnc(request),
                 "crossedGage" => AnalyzeGage(request),
                 "capabilityStudy" => AnalyzeCapability(request),

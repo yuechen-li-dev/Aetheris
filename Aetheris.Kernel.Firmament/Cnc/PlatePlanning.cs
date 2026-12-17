@@ -3,15 +3,27 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 public sealed record ExitRelief(MillPoint Center, double Diameter, double Depth);
 public sealed record BondedPad(MillPoint Center, double Width, double Depth, double Height);
 public sealed record ProfileProcess(BondedPad Support, MillingPolicy Perimeter, string? Chamfer,
-    string BoreDrill, string BoreFinish, double BoreAllowance);
+    string? BoreDrill, string? BoreFinish, double BoreAllowance);
 
 /// <summary>Explicit tooling and backing reliefs. Centers in work XY.</summary>
-public sealed record PlateCycle(MillingPolicy Facing, string Drill, string Counterbore, double Breakthrough,
+public sealed record PlateCycle(MillingPolicy Facing, string? Drill, string? Counterbore, double Breakthrough,
     ExitRelief[] Reliefs, ProfileProcess? Profile = null);
 
 internal static class PlatePlanning
 {
     private const double Tol = 1e-7;
+
+    // A named tool always wins. For an unbound role require one exact match, never the nearest size.
+    internal static string? Match(MillingSetup setup, string kind, double diameter)
+    {
+        var cycle = setup.PlateCycle;
+        if (cycle == null) return null;
+        var named = kind == "Drill" ? cycle.Drill : cycle.Counterbore;
+        if (named != null || cycle.Profile == null) return named;
+        var candidates = setup.Tools.Where(t => t.Cutter.Kind == kind &&
+            Math.Abs(t.Cutter.Diameter-diameter) <= Tol).Take(2).ToArray();
+        return candidates is [var tool] ? tool.Name : null;
+    }
 
     internal static MillingPath[] Plan(MillingSetup setup, RemovalReport report, SetupCoverage inventory)
     {
@@ -41,10 +53,19 @@ internal static class PlatePlanning
                 {
                     var h = setup.Holes.Single(h => h.Name == op.Feature);
                     MillStage Cut(string tool, string kind) => Axial(report,setup,cycle,Mounted(setup,tool),h,kind);
-                    if (op.Kind == "Seat") stages = [Cut(cycle.Counterbore,"Counterbore")];
-                    else if (cycle.Profile is { } process && h.SeatDepth == null && !h.MatchingDrills.Contains(cycle.Drill))
+                    MillStage Matched(string kind, double diameter) => Cut(Match(setup,kind,diameter)
+                        ?? throw new InvalidDataException($"Mount exactly one {diameter} mm {kind} for {h.Name}, or name the tool on the cycle."),kind);
+                    if (op.Kind == "Seat" && h.SinkAngle != null)
+                        stages = [Cut(cycle.Profile?.Chamfer ?? throw new InvalidDataException(
+                            "Mount a matching tapered chamfer mill in ProfiledPlateCycle for the countersink."),"Countersink")];
+                    else if (op.Kind == "Seat") stages = [Matched("Counterbore",h.SeatDiameter!.Value)];
+                    else if (cycle.Profile is { } process && cycle.Drill != null && h.SeatDepth == null && !h.MatchingDrills.Contains(cycle.Drill))
+                    {
+                        if (process.BoreDrill == null || process.BoreFinish == null)
+                            throw new InvalidDataException("Choose a matching drill or supply boreDrill, boreFinish and boreAllowance.");
                         stages = [Cut(process.BoreDrill,"BoreRough"),Cut(process.BoreFinish,"BoreFinish")];
-                    else stages = [Cut(cycle.Drill,"Drill")];
+                    }
+                    else stages = [Matched("Drill",h.Diameter)];
                 }
                 paths.Add(new(op.Feature ?? op.Id, op.Kind, top, floor, null, stages));
             }
@@ -99,9 +120,15 @@ internal static class PlatePlanning
         var stock = report.Blank;
         var point = new MillPoint(h.X,h.Y);
         var cutter = tool.Cutter;
-        bool seat = kind == "Counterbore";
+        bool seat = kind is "Counterbore" or "Countersink";
         double diameter = h.CutDiameter(kind, cycle);
-        if (Math.Abs(cutter.Diameter - diameter) > Tol)
+        if (kind == "Countersink")
+        {
+            if (cutter.Kind != "ChamferMill" || cutter.PointAngle != h.SinkAngle ||
+                cutter.TipDiameter >= h.Diameter-Tol || cutter.Diameter <= diameter+Tol)
+                throw new InvalidDataException($"Use a {h.SinkAngle} degree chamfer mill with tip below {h.Diameter} mm and diameter above {diameter} mm.");
+        }
+        else if (Math.Abs(cutter.Diameter - diameter) > Tol)
             throw new InvalidDataException($"Select a {kind} cutter matching the required diameter of {diameter:0.###} mm.");
         var bottom = stock.Bottom-s.Origin[2];
         var exposedTop = report.Bands.First(b => b.Regions.All(r => r.Kind != "Layer")).To - s.Origin[2];
@@ -111,6 +138,9 @@ internal static class PlatePlanning
         if (seat)
         {
             z = h.EntryZ - h.SeatDepth!.Value;
+            // The tip enters the drilled core below the small end of the cone.
+            if (kind == "Countersink")
+                z -= (h.Diameter-cutter.TipDiameter!.Value)/(2*Math.Tan(h.SinkAngle!.Value*Math.PI/360));
             if (z <= h.EndZ+Tol) throw new InvalidDataException("Reduce the seat depth to leave a shoulder.");
         }
         else

@@ -55,12 +55,14 @@ def native(cli):
             "--lattice","32,11,3","--probe-mm","tip,120,20,4,X","--require","recovered.hole-top")
 
 
-def fitted():
+def fitted(field_dir=None):
     from readiness_reference import lug
     keys = ("level","dof","volume_mm3","residual_N","energy_J","top_MPa","right_MPa")
     for diameter in (8,12,16):
         for n in (2,3,4):
-            yield dict(diameter=diameter, **dict(zip(keys, lug(n,diameter/2,both=True), strict=True)))
+            field = field_dir/f'field-{diameter}-{n}.npz' if field_dir else None
+            values = lug(n, diameter/2, both=True, field=field)
+            yield dict(diameter=diameter, **dict(zip(keys, values, strict=True)))
 
 
 def references(filename, key, group, levels):

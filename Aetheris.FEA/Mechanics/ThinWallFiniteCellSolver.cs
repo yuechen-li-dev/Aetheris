@@ -86,12 +86,26 @@ public static class ThinWallFiniteCellSolver
         var representatives=uniqueKeys.Select(unions.Find).Select(x=>x.Root).Distinct().OrderBy(x=>x.Patch,StringComparer.Ordinal).ThenBy(x=>AxisSort(x.T)).ThenBy(x=>AxisSort(x.S)).ThenBy(x=>AxisSort(x.R)).ToArray();
         var globalId=representatives.Select((key,index)=>(key,index)).ToDictionary(x=>x.key,x=>x.index);var basisMap=uniqueKeys.ToDictionary(x=>x,x=>{var found=unions.Find(x);return new GlobalBasis(globalId[found.Root],found.Sign);});
 
+        // Clamp terminations at bend interfaces create short displacement
+        // gradients. Symmetric cosine spacing keeps even reversed edges conforming.
+        bool graded=analysis.MidsurfacePatchGraph?.BendPatchCount>0;
+        double Knot(double lo,double hi,int index,int count)
+        {
+            if(index==0) return lo;
+            if(index==count) return hi;
+            double t=(double)index/count;
+            if(graded && count>2) t=.5*(1-Math.Cos(Math.PI*t));
+            return lo+(hi-lo)*t;
+        }
+        double R(PatchContext patch,int i)=>Knot(patch.Bounds.Min.X,patch.Bounds.Max.X,i,nx);
+        double S(PatchContext patch,int j)=>Knot(patch.Bounds.Min.Y,patch.Bounds.Max.Y,j,ny);
+
         var domainStart=Stopwatch.GetTimestamp();var plans=new List<CellPlan>();var minDet=double.PositiveInfinity;var maxDet=double.NegativeInfinity;
         foreach(var patch in patchContexts)for(var j=0;j<ny;j++)for(var i=0;i<nx;i++)
         {
             var patchBounds=patch.Bounds;var classifier=patch.Classifier;var geometry=patch;
-            var dr=(patchBounds.Max.X-patchBounds.Min.X)/nx;var ds=(patchBounds.Max.Y-patchBounds.Min.Y)/ny;
-            var r0=patchBounds.Min.X+i*dr;var r1=r0+dr;var s0=patchBounds.Min.Y+j*ds;var s1=s0+ds;
+            double r0=R(patch,i), r1=R(patch,i+1), s0=S(patch,j), s1=S(patch,j+1);
+            double dr=r1-r0, ds=s1-s0;
             var classification=classifier.ClassifyBounds(new(new(r0,s0,patchBounds.Min.Z),new(r1,s1,patchBounds.Max.Z)));
             var points=new List<QuadraturePoint>();var physicalVolume=0d;var totalVolume=0d;var cutLeaves=0;
             try{IntegrateRectangle(r0,r1,s0,s1,0,classification==ContinuumBoundsClassification.Cut?null:classification==ContinuumBoundsClassification.Inside,points,ref physicalVolume,ref totalVolume,ref cutLeaves);}
@@ -233,8 +247,7 @@ public static class ThinWallFiniteCellSolver
                 rank.Connect(first,basis.Id);
                 if(vertices.ContainsKey(basis.Id)) continue;
                 var patch=patchContexts.Single(patch=>patch.Id==key.Patch);
-                double r=patch.Bounds.Min.X+key.R.Location*(patch.Bounds.Max.X-patch.Bounds.Min.X)/nx;
-                double s=patch.Bounds.Min.Y+key.S.Location*(patch.Bounds.Max.Y-patch.Bounds.Min.Y)/ny;
+                double r=R(patch,key.R.Location), s=S(patch,key.S.Location);
                 vertices.Add(basis.Id,patch.Evaluate(r,s,key.T.Location==0?-1:1).Position);
             }
         }
@@ -290,15 +303,16 @@ public static class ThinWallFiniteCellSolver
         var emittedNodes=new HashSet<int>();
         foreach(var key in uniqueKeys.Where(x=>x.R.IsVertex&&x.S.IsVertex&&x.T.IsVertex))
         {
-            var global=basisMap[key];if(!emittedNodes.Add(global.Id))continue;var patch=patchContexts.Single(x=>x.Id==key.Patch);var dr=(patch.Bounds.Max.X-patch.Bounds.Min.X)/nx;var ds=(patch.Bounds.Max.Y-patch.Bounds.Min.Y)/ny;
-            var r=patch.Bounds.Min.X+key.R.Location*dr;var s=patch.Bounds.Min.Y+key.S.Location*ds;var t=key.T.Location==0?-1d:1d;var position=patch.Evaluate(r,s,t).Position;
+            var global=basisMap[key];if(!emittedNodes.Add(global.Id))continue;var patch=patchContexts.Single(x=>x.Id==key.Patch);
+            double r=R(patch,key.R.Location), s=S(patch,key.S.Location);
+            var t=key.T.Location==0?-1d:1d;var position=patch.Evaluate(r,s,t).Position;
             displacements.Add(new(global.Id,position,new(solution[3*global.Id]*global.Sign,solution[3*global.Id+1]*global.Sign,solution[3*global.Id+2]*global.Sign)));
         }
         var fields=new List<CellFieldResult>();
         foreach(var cell in plans.Where(x=>x.PhysicalFraction>0))foreach(var t in new[]{-1d,0d,1d})
         {
             var r=(cell.R0+cell.R1)/2;var s=(cell.S0+cell.S1)/2;if(cell.Patch.Region.Classify(new(r,s,(cell.Patch.Bounds.Min.Z+cell.Patch.Bounds.Max.Z)/2))==ContinuumPointClassification.Outside)continue;
-            var dr=(cell.Patch.Bounds.Max.X-cell.Patch.Bounds.Min.X)/nx;var ds=(cell.Patch.Bounds.Max.Y-cell.Patch.Bounds.Min.Y)/ny;var mapped=cell.Patch.Evaluate(r,s,t);var a=mapped.DerivativeR*(dr/2);var b=mapped.DerivativeS*(ds/2);var c=mapped.DerivativeT;var det=a.Dot(b.Cross(c));
+            var dr=cell.R1-cell.R0;var ds=cell.S1-cell.S0;var mapped=cell.Patch.Evaluate(r,s,t);var a=mapped.DerivativeR*(dr/2);var b=mapped.DerivativeS*(ds/2);var c=mapped.DerivativeT;var det=a.Dot(b.Cross(c));
             if(det<=0||!double.IsFinite(det)){diagnostics.Add(new(det<0?"thinwall-map-inverted":"thinwall-map-singular",AnalysisDiagnosticSeverity.Error,"Thin-wall recovery encountered an invalid Jacobian.",analysis.Provenance));return Failure(analysis,diagnostics,convergence);}
             var point=new QuadraturePoint(0,0,t,mapped.Position,0,b.Cross(c)*(1/det),c.Cross(a)*(1/det),a.Cross(b)*(1/det),true,det);var bm=BMatrix(p,modes,point);var strain=new double[6];
             for(var row=0;row<6;row++)for(var n=0;n<modes.Count;n++)for(var component=0;component<3;component++)strain[row]+=bm[row,3*n+component]*cell.Global[n].Sign*solution[3*cell.Global[n].Id+component];
@@ -332,7 +346,7 @@ public static class ThinWallFiniteCellSolver
         var energy=new StrainEnergyConsistency(energyValue,integratedEnergy,energyAbsolute,energyRelative);var recoveryTime=Stopwatch.GetElapsedTime(recoveryStart);
         var conditioning=rawMatrix.ConditioningProxy();var cut=plans.Where(x=>x.Classification==ContinuumBoundsClassification.Cut).ToArray();var fractions=plans.Select(x=>x.PhysicalFraction).Order().ToArray();
         var system=new SparseSystemMetrics(dofs,rawMatrix.Nonzeros,rawMatrix.MaximumAsymmetry(),rawMatrix.IsFinite(),true,applied.Length,0,cut.Length,null,dofs,prescribed.Count,0,conditioning.MinimumDiagonal,conditioning.MaximumDiagonal,conditioning.DiagonalRatio,conditioning.MinimumRowNorm,conditioning.MaximumRowNorm,conditioning.RowNormRatio);
-        var integrationFingerprint=string.Join(";",plans.Select(cell=>$"{cell.Patch.Id},{cell.I},{cell.J},{cell.Classification},{cell.PhysicalFraction:R},{cell.Points.Count},{cell.Points.Count(point=>point.Physical)}"));
+        var integrationFingerprint=string.Join(";",plans.Select(cell=>$"{cell.Patch.Id},{cell.I},{cell.J},{cell.R0:R},{cell.S0:R},{cell.Classification},{cell.PhysicalFraction:R},{cell.Points.Count},{cell.Points.Count(point=>point.Physical)}"));
         var hash=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|",representatives)+$"|{nx}|{ny}|{p}|{qOrder}|{settings.FictitiousStiffnessFactor:R}|{settings.MaxSubdivisionDepth}|{settings.GeometryMap}|{integrationFingerprint}"))).ToLowerInvariant();
         var stop = convergence.RecomputedResidual > options.RelativeResidualTolerance * convergence.InitialResidual
             ? "RecursiveToleranceOnly" : "RelativeResidualSatisfied";

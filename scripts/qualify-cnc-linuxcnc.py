@@ -23,6 +23,11 @@ TOLERANCE = 0.000050001
 
 def expected(setup):
     """Expand the motion stream into the actions visible in the standalone trace."""
+    # The nonrandom interpreter selects a T number but CHANGE_TOOL reports
+    # its one-based index in tools.tbl. The table below preserves setup order.
+    index_by_tool = {tool["slot"]: i for i, tool in enumerate(setup["tools"], 1)}
+    if len(index_by_tool) != len(setup["tools"]):
+        raise ValueError("Duplicate tool number in setup")
     previous = (0, 0)
     for i, event in enumerate(setup["program"]["events"], 1):
         kind, point = event["kind"], event["to"]
@@ -33,7 +38,7 @@ def expected(setup):
         if kind == "ToolChange":
             slot = event["slot"]
             yield i, "SELECT_TOOL", (slot,)
-            yield i, "CHANGE_TOOL", (slot,)
+            yield i, "CHANGE_TOOL", (index_by_tool[slot],)
             yield i, "USE_TOOL_LENGTH_OFFSET", (0, 0, 20 + slot, 0, 0, 0, 0, 0, 0)
             yield i, "STRAIGHT_TRAVERSE", (*previous, z, 0, 0, 0)
             yield i, "STRAIGHT_TRAVERSE", (*xy, z, 0, 0, 0)

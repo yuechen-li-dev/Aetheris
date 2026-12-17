@@ -266,12 +266,19 @@ internal sealed class PolygonParameterRegion : IContinuumRegion,IBoundsClassific
     public ContinuumBoundsClassification ClassifyBounds(BoundingBox3D bounds,double tolerance=1e-9)
     {
         if(bounds.Max.X<Bounds.Min.X||bounds.Min.X>Bounds.Max.X||bounds.Max.Y<Bounds.Min.Y||bounds.Min.Y>Bounds.Max.Y)return ContinuumBoundsClassification.Outside;
-        var points=new[]{new Point3D(bounds.Min.X,bounds.Min.Y,0),new(bounds.Max.X,bounds.Min.Y,0),new(bounds.Max.X,bounds.Max.Y,0),new(bounds.Min.X,bounds.Max.Y,0),new((bounds.Min.X+bounds.Max.X)/2,(bounds.Min.Y+bounds.Max.Y)/2,0)};
-        var states=points.Select(x=>Classify(x,tolerance)).ToArray();
-        // Boundary-free rectangles are the common panel case. Profile-bearing cells
-        // remain conservatively cut near the exact line/arc boxes.
-        if(states.All(x=>x==ContinuumPointClassification.Inside)&&!MayMeetBoundary(bounds))return ContinuumBoundsClassification.Inside;
-        if(states.All(x=>x==ContinuumPointClassification.Outside)&&!MayMeetBoundary(bounds))return ContinuumBoundsClassification.Outside;
+        // Touching a contour on a tile edge does not cut its open interior.
+        // Once boundary boxes are excluded the center classifies the whole tile.
+        if(bounds.Min.X>=Bounds.Min.X && bounds.Max.X<=Bounds.Max.X &&
+           bounds.Min.Y>=Bounds.Min.Y && bounds.Max.Y<=Bounds.Max.Y && !MayMeetBoundary(bounds))
+        {
+            var center=new Point3D((bounds.Min.X+bounds.Max.X)/2,(bounds.Min.Y+bounds.Max.Y)/2,0);
+            return Classify(center,0) switch
+            {
+                ContinuumPointClassification.Inside=>ContinuumBoundsClassification.Inside,
+                ContinuumPointClassification.Outside=>ContinuumBoundsClassification.Outside,
+                _=>ContinuumBoundsClassification.Cut
+            };
+        }
         return ContinuumBoundsClassification.Cut;
     }
     private bool MayMeetBoundary(BoundingBox3D box)
@@ -290,6 +297,6 @@ internal sealed class PolygonParameterRegion : IContinuumRegion,IBoundsClassific
             };
         });
     }
-    private static bool Overlaps(BoundingBox3D b,double x0,double y0,double x1,double y1)=>double.Max(x0,x1)>=b.Min.X&&double.Min(x0,x1)<=b.Max.X&&double.Max(y0,y1)>=b.Min.Y&&double.Min(y0,y1)<=b.Max.Y;
+    private static bool Overlaps(BoundingBox3D b,double x0,double y0,double x1,double y1)=>double.Max(x0,x1)>b.Min.X&&double.Min(x0,x1)<b.Max.X&&double.Max(y0,y1)>b.Min.Y&&double.Min(y0,y1)<b.Max.Y;
     private static double DistanceToSegment((double X,double Y) p,(double X,double Y) a,(double X,double Y) b){var dx=b.X-a.X;var dy=b.Y-a.Y;var d=dx*dx+dy*dy;if(d==0)return double.Sqrt((p.X-a.X)*(p.X-a.X)+(p.Y-a.Y)*(p.Y-a.Y));var t=double.Clamp(((p.X-a.X)*dx+(p.Y-a.Y)*dy)/d,0,1);var x=a.X+t*dx;var y=a.Y+t*dy;return double.Sqrt((p.X-x)*(p.X-x)+(p.Y-y)*(p.Y-y));}
 }

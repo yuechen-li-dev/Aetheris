@@ -9,7 +9,7 @@ from skfem import MeshHex, Basis, FacetBasis, ElementVector, ElementHex1, Linear
 from skfem.models.elasticity import linear_elasticity, lame_parameters
 
 
-def lug(n, radius=6., *, both=False):
+def lug(n, radius=6., *, both=False, field=None):
     # Quarter by symmetry about y=0 and z=0 only. Full length in X retains clamp effects.
     # The rectangle corners are mesh vertices. Radial grading resolves the first material layer.
     angle = np.arctan(20/60)
@@ -54,6 +54,8 @@ def lug(n, radius=6., *, both=False):
         raise ValueError("Probe is off target")
     stress = []
     vectors = u[basis.nodal_dofs]
+    if field is not None:
+        np.savez(field, points=mesh.p[:,ids], displacement=vectors[:,ids], theta=theta)
     for k in [-1, 1]:
         near = [ids[i+k, 0, 0], ids[i, 1, 0], ids[i, 0, 1]]
         dx = mesh.p[:, near] - mesh.p[:, [b]]

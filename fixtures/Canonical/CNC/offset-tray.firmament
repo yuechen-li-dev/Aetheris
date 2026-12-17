@@ -1,0 +1,15 @@
+Model OffsetTray {
+    units: mm
+    Static span: Length = 64mm
+    Profile outline = Rect2 { center: [0mm, 0mm]; size: [span, 36mm] }
+    Profile recess = RoundedRect2 { center: [-8mm, 2mm]; size: [24mm, 18mm]; radius: 3mm }
+    Compose tray {
+        Base plate { profile: outline; from: -4mm; to: 4mm; role: Stock }
+        Pocket well { on: Top; profile: recess; depth: 3mm; minimumFloorThickness: 2mm }
+        Hole<Shaft> pilot { on: +Z; center: [span/2 - 10mm, 10mm]; diameter: 4mm; end: ThroughAll }
+        Hole<Counterbore> bolt {
+            on: +Z; center: [18mm, -7mm]; diameter: 6mm
+            counterboreDiameter: 10mm; counterboreDepth: 3mm; end: ThroughAll
+        }
+    }
+}

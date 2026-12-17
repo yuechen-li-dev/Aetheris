@@ -7,7 +7,7 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 internal static class PerimeterPlanning
 {
     private const double Tol = 1e-7;
-    private readonly record struct Box(double X0, double Y0, double X1, double Y1);
+    internal readonly record struct Box(double X0, double Y0, double X1, double Y1);
 
     internal static MillingPath Plan(MillingSetup setup, RemovalReport report, SetupCoverage inventory,
         MachiningOperation op, PlateCycle cycle)
@@ -25,7 +25,7 @@ internal static class PerimeterPlanning
             floor = profile.EndZ!.Value;
             if (Math.Abs(floor - (report.Blank.Bottom-setup.Origin[2])) > Tol)
                 throw new InvalidDataException("Place the finished base directly on the support.");
-            var boxes = profile.Shares.Select(s => Read(report.Bands[s.Band].Regions[s.Region],setup,report.Blank)).ToArray();
+            var boxes = profile.Shares.Select(s => Read(report.Bands[s.Band].Regions[s.Region],setup.Origin,report.Blank)).ToArray();
             var box = boxes[0];
             if (boxes.Any(b => b != box))
                 throw new InvalidDataException("Keep the rectangular profile constant through its height.");
@@ -83,8 +83,8 @@ internal static class PerimeterPlanning
             {
                 var share = upper.Shares[0];
                 var island = MillArea.Read(report.Bands[share.Band].Regions[share.Region],true,report.Blank,setup.Origin);
-                double gap = Math.Min(Math.Min(island.Center.X-box.X0,box.X1-island.Center.X),
-                    Math.Min(island.Center.Y-box.Y0,box.Y1-island.Center.Y))-island.Radius;
+                double gap = Math.Min(Math.Min(island.Center.X-box.X0,box.X1-island.Center.X)-island.ExtentX,
+                    Math.Min(island.Center.Y-box.Y0,box.Y1-island.Center.Y)-island.ExtentY);
                 if (gap+offset <= radius+Tol)
                     throw new InvalidDataException("The perimeter tool overlaps a raised island. Increase clearance.");
             }
@@ -110,11 +110,21 @@ internal static class PerimeterPlanning
         }
     }
 
-    private static Box Read(Removal region, MillingSetup s, Blank blank)
+    internal static Box Read(Removal region, double[] origin, Blank blank)
     {
         const string error = "Select an isolated axis-aligned rectangular base with stock on all four sides.";
         if (region.Region.Holes.Count != 1) throw new InvalidDataException(error);
-        var segments = region.Region.Holes[0].Loops.Single().Segments;
+        var (x0,y0,x1,y1) = Footprint(region.Region.Holes[0]);
+        if (x0 <= -blank.Width/2 || x1 >= blank.Width/2 || y0 <= -blank.Depth/2 || y1 >= blank.Depth/2 ||
+            Math.Abs(blank.Width*blank.Depth - (x1-x0)*(y1-y0) - region.Area) > 1e-6)
+            throw new InvalidDataException(error);
+        return new(x0-origin[0],y0-origin[1],x1-origin[0],y1-origin[1]);
+    }
+
+    internal static Box Footprint(ResolvedProfile2D profile)
+    {
+        const string error = "Use a single axis-aligned rectangular base for the bonded plate setup.";
+        var segments = profile.Loops.Single().Segments;
         var lines = segments.Select(l => l.Geometry).OfType<LineArcLineSegment2D>().ToArray();
         if (lines.Length != 4 || segments.Count != 4 ||
             lines.Any(l => Math.Min(Math.Abs(l.Start.X-l.End.X),Math.Abs(l.Start.Y-l.End.Y)) > Tol))
@@ -123,13 +133,10 @@ internal static class PerimeterPlanning
         var x1 = lines.Max(l => l.Start.X);
         var y0 = lines.Min(l => l.Start.Y);
         var y1 = lines.Max(l => l.Start.Y);
-        if (x0 <= -blank.Width/2 || x1 >= blank.Width/2 || y0 <= -blank.Depth/2 || y1 >= blank.Depth/2 ||
-            Math.Abs(blank.Width*blank.Depth - (x1-x0)*(y1-y0) - region.Area) > 1e-6)
-            throw new InvalidDataException(error);
-        return new(x0-s.Origin[0],y0-s.Origin[1],x1-s.Origin[0],y1-s.Origin[1]);
+        return new(x0,y0,x1,y1);
     }
 
-    private static MillMove[] Contour(Box b, double r)
+    internal static MillMove[] Contour(Box b, double r)
     {
         var mid = new MillPoint((b.X0+b.X1)/2,b.Y0-r);
         var moves = new List<MillMove>();

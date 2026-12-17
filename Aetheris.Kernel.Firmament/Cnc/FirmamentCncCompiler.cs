@@ -17,12 +17,13 @@ public sealed record WorkBand(double From, double To, double RemovalVolume);
 public sealed record WorkHole(string Name, double X, double Y, double EntryZ, double EndZ, double Diameter,
     double? SeatDiameter, double? SeatDepth, string[] MatchingDrills)
 {
+    public double? SinkAngle { get; init; }
     // Only a capability-checked alternative can change the effective finish diameter.
     // Rough drilling, PMI and the CAD definition retain the nominal size.
     internal double? FinishTarget { get; init; }
     internal double CutDiameter(string stage, PlateCycle cycle) => stage switch
     {
-        "Counterbore" => SeatDiameter!.Value,
+        "Counterbore" or "Countersink" => SeatDiameter!.Value,
         "BoreRough" => Diameter - 2 * cycle.Profile!.BoreAllowance,
         "BoreFinish" => FinishTarget ?? Diameter,
         _ => Diameter
@@ -385,7 +386,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var holes = report.Features.Where(f => f.Diameter.HasValue).Select(f =>
             new WorkHole(f.Name, f.X!.Value - xyz[0], f.Y!.Value - xyz[1], f.To - xyz[2], f.From - xyz[2],
                 f.Diameter!.Value, f.SeatDiameter, f.SeatDepth, tools.Where(a => a.Cutter.Kind == "Drill"
-                    && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray())).ToArray();
+                    && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray()) { SinkAngle = f.SinkAngle }).ToArray();
         MillingPolicy[] Options(string field) => !s.Has(field) ? [] : s.Names(field).Select(n =>
             policies.TryGetValue(n, out var pass) && tools.Any(t => t.Name == pass.Tool) ? pass :
                 throw s.Error(field, $"Select a milling policy with a mounted tool for '{n}'.")).ToArray();
@@ -433,11 +434,11 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             var face = p.Link("facing", policies);
             if (face.WallAllowance != 0 || face.FloorAllowance != 0)
                 throw p.Error("facing", "Face to final size using a zero-allowance policy.");
-            var drill = p.Link("drill", assemblies);
-            var seat = p.Link("counterbore", assemblies);
-            if (drill.Cutter.Kind != "Drill") throw p.Error("drill", "Select a drill assembly.");
-            if (seat.Cutter.Kind != "Counterbore") throw p.Error("counterbore", "Select a flat-bottom counterbore assembly.");
-            var cycle = new PlateCycle(face, drill.Name, seat.Name, Length(p,"breakthrough"), []);
+            var drill = p.Kind == "PlateCycle" || p.Has("drill") ? p.Link("drill", assemblies) : null;
+            var seat = p.Kind == "PlateCycle" || p.Has("counterbore") ? p.Link("counterbore", assemblies) : null;
+            if (drill is { Cutter.Kind: not "Drill" }) throw p.Error("drill", "Select a drill assembly.");
+            if (seat is { Cutter.Kind: not "Counterbore" }) throw p.Error("counterbore", "Select a flat-bottom counterbore assembly.");
+            var cycle = new PlateCycle(face, drill?.Name, seat?.Name, Length(p,"breakthrough"), []);
             if (p.Kind == "PlateCycle")
             {
                 var center = p.List("exitCenter");
@@ -477,7 +478,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         MillPoint XY(ExpressionSyntax x, ExpressionSyntax y) => new(Number(x,"mm")-origin[0],Number(y,"mm")-origin[1]);
         var support = new BondedPad(XY(center[0],center[1]),Length(pad,"width"),Length(pad,"depth"),Length(pad,"height"));
         var reliefs = new List<ExitRelief>();
-        foreach (var row in pad.List("reliefs"))
+        foreach (var row in pad.Has("reliefs") ? pad.List("reliefs") : [])
         {
             if (row is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: 4 } list ||
                 list.Items.Any(i => i.Name != null || i.Default != null))
@@ -499,8 +500,14 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             var tool = p.Link(key,assemblies);
             return tool.Cutter.Kind == kind ? tool.Name : throw p.Error(key,$"Select a {kind} assembly.");
         }
+        bool boring = p.Has("boreDrill");
+        if (boring && cycle.Drill == null)
+            throw p.Error("drill", "Name the primary drill explicitly when using bore finishing.");
+        if (boring != p.Has("boreFinish") || boring != p.Has("boreAllowance"))
+            throw p.Error(null,"Supply boreDrill, boreFinish and boreAllowance together or omit all three for drilled sizes.");
         return cycle with { Reliefs = reliefs.ToArray(), Profile = new(support,profile,p.Has("chamfer") ? Tool("chamfer","ChamferMill") : null,
-            Tool("boreDrill","Drill"),Tool("boreFinish","BoringTool"),Length(p,"boreAllowance")) };
+            boring ? Tool("boreDrill","Drill") : null,boring ? Tool("boreFinish","BoringTool") : null,
+            boring ? Length(p,"boreAllowance") : 0) };
     }
 
     private string Text(Entry item, string field)

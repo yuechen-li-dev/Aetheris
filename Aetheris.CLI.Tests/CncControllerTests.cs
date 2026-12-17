@@ -7,7 +7,7 @@ namespace Aetheris.CLI.Tests;
 
 public sealed partial class CncControllerTests
 {
-    private static string Job(bool mount = false)
+    private static string Job(bool mount = false, bool block = false)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(root.FullName,"Aetheris.slnx"))) root = root.Parent!;
@@ -18,10 +18,11 @@ public sealed partial class CncControllerTests
             var dest = Directory.CreateDirectory(Path.Combine(folder,section)).FullName;
             File.Copy(Path.Combine(root.FullName,"fixtures","Canonical",section,name),Path.Combine(dest,name));
         }
-        string file = mount ? "bearing-mount-production.firmament" : "plate-cycle.firmament";
+        string file = block ? "machined-block.firmament" : mount ? "bearing-mount-production.firmament" : "plate-cycle.firmament";
         Copy("CNC",file);
         Copy("CNC","shop.firmament");
-        if (mount)
+        if (block) Copy("Learn","03-machined-block.firmament");
+        else if (mount)
         {
             Copy("PMI","showcase-bearing-mount.firmament");
             Copy("CNC","bore-capabilities.firmament");
@@ -38,6 +39,67 @@ public sealed partial class CncControllerTests
         Assert.True(exit == expected,errors + output.ToString());
         using var doc = JsonDocument.Parse(output.ToString());
         return doc.RootElement.Clone();
+    }
+
+    [Theory]
+    [InlineData(14,14,4)]
+    [InlineData(16,10,5)]
+    public void RectangularPadAndCountersinkSurviveControllerReplay(int width,int depth,int radius)
+    {
+        var source = Job(block:true);
+        var dir = Path.GetDirectoryName(source)!;
+        var part = Path.Combine(dir,"../Learn/03-machined-block.firmament");
+        File.WriteAllText(part,File.ReadAllText(part).Replace("[14mm, 14mm]",$"[{width}mm, {depth}mm]")
+            .Replace("radius: 4mm",$"radius: {radius}mm"));
+        Run(0,"lock",source);
+        var output = Path.Combine(dir,"review");
+        var posted = Run(0,"build",source,"--post","linuxcnc","--output",output);
+        Assert.True(posted.GetProperty("canPost").GetBoolean());
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
+        var job = doc.RootElement;
+        Assert.True(job.GetProperty("controller").GetProperty("stock").GetProperty("verified").GetBoolean());
+        var ops = job.GetProperty("coverage")[0].GetProperty("operations").EnumerateArray()
+            .ToDictionary(x=>x.GetProperty("id").GetString()!);
+        Assert.Equal(10,ops.Count);
+        Assert.Equal((78*52-width*depth)*6d,ops["Island/pad"].GetProperty("volume").GetDouble(),6);
+        Assert.Equal((320-(4-Math.PI)*radius*radius)*4,ops["Pocket/recess"].GetProperty("volume").GetDouble(),6);
+        Assert.Equal(36*Math.PI,ops["Seat/mountSouth"].GetProperty("volume").GetDouble(),6);
+        Assert.Contains(ops["Seat/mountSouth"].GetProperty("requires").EnumerateArray(),p =>
+            p.GetProperty("id").GetString()=="Shaft/mountSouth");
+        Assert.Equal(78*52*20-job.GetProperty("removal").GetProperty("stepVolume").GetDouble(),
+            ops.Values.Sum(o=>o.GetProperty("volume").GetDouble()),5);
+    }
+
+    [Fact]
+    public void SharpInsideCornersBlockPostingAndExplainTheRemedy()
+    {
+        var source = Job(block:true);
+        var dir = Path.GetDirectoryName(source)!;
+        var part = Path.Combine(dir,"../Learn/03-machined-block.firmament");
+        File.WriteAllText(part,File.ReadAllText(part).Replace("RoundedRect2","Rect2").Replace("; radius: 4mm",""));
+        Run(0,"lock",source);
+        var output = Path.Combine(dir,"review");
+        var result = Run(1,"build",source,"--post","linuxcnc","--output",output);
+        Assert.False(result.GetProperty("canPost").GetBoolean());
+        var refusal = Assert.Single(result.GetProperty("pathRefusals").EnumerateArray());
+        Assert.Equal("recess",refusal.GetProperty("feature").GetString());
+        Assert.Contains("RoundedRect2",refusal.GetProperty("reason").GetString());
+        Assert.False(File.Exists(Path.Combine(output,"program.ngc")));
+    }
+
+    [Theory]
+    [InlineData("radius: 4mm","radius: 3mm","smaller cutter")]
+    [InlineData("90deg","82deg","chamfer mill")]
+    [InlineData("countersinkDiameter: 12mm","countersinkDiameter: 14mm","chamfer mill")]
+    public void IncompatibleBlockToolsRefuseTheAffectedCut(string original,string change,string reason)
+    {
+        var source = Job(block:true);
+        var part = Path.Combine(Path.GetDirectoryName(source)!,"../Learn/03-machined-block.firmament");
+        File.WriteAllText(part,File.ReadAllText(part).Replace(original,change));
+        var result = FirmamentCncCompiler.Compile(source);
+        Assert.True(result.IsSuccess,string.Join("\n",result.Diagnostics.Select(d=>d.Message)));
+        Assert.False(result.Job!.Complete);
+        Assert.Contains(result.Job.Setups.Single().Paths,p=>p.Refusal?.Contains(reason)==true);
     }
 
     [Fact]

@@ -4,7 +4,7 @@ using Aetheris.Kernel.Core.Math;
 namespace Aetheris.Kernel.Firmament.Cnc;
 
 /// <summary>Scan the reimported final B-rep independently of the CAM regions and feature names.
-/// +Z height fields admit vertical sides, a flat underside and planar roof patches.</summary>
+/// +Z height fields admit vertical sides, a flat underside and planar or countersunk roof patches.</summary>
 internal static class StepStockTarget
 {
     internal static double[] Read(RemovalReport report, int nx, int ny, double pitch)
@@ -24,11 +24,17 @@ internal static class StepStockTarget
                 !body.Bindings.TryGetFaceBinding(face.Id,out var binding))
                 throw new InvalidDataException("Missing support on a final STEP face.");
             if (surface.Cylinder is { } cyl && Math.Abs(cyl.Axis.ToVector().Z) > 1-eps) continue;
-            if (surface.Plane is not { } plane)
+            var plane = surface.Plane.GetValueOrDefault();
+            var cone = surface.Cone.GetValueOrDefault();
+            if (surface.Plane == null && (surface.Cone == null || cone.Axis.ToVector().Z < 1-eps || binding.Orientation.IsAlignedWithSurface ||
+                !report.Features.Any(f => f.SinkAngle is double angle &&
+                    Math.Abs(angle*Math.PI/360-cone.SemiAngleRadians)<eps &&
+                    Math.Abs(f.X!.Value-cone.Apex.X)<eps && Math.Abs(f.Y!.Value-cone.Apex.Y)<eps &&
+                    Math.Abs(f.To-f.SeatDiameter!.Value/(2*Math.Tan(cone.SemiAngleRadians))-cone.Apex.Z)<eps)))
                 throw new InvalidDataException($"STEP face {face.Id.Value} requires a nonplanar height evaluator.");
-            var n = plane.Normal.ToVector();
+            var n = surface.Plane?.Normal.ToVector() ?? new Vector3D(0,0,1);
             if (Math.Abs(n.Z) < eps) continue;
-            if ((n.Z > 0) != binding.Orientation.IsAlignedWithSurface)
+            if (surface.Plane != null && (n.Z > 0) != binding.Orientation.IsAlignedWithSurface)
             {
                 if (Math.Abs(plane.Origin.Z-blank.Bottom) > eps || Math.Abs(n.Z) < 1-eps)
                     throw new InvalidDataException("The underside must coincide with the blank bottom.");
@@ -77,7 +83,9 @@ internal static class StepStockTarget
                     for (int i=Column(row[k]);i<limit;i++)
                     {
                         double x = (i+0.5)*pitch-blank.Width/2;
-                        double z = plane.Origin.Z-((x-plane.Origin.X)*n.X+(y-plane.Origin.Y)*n.Y)/n.Z;
+                        double z = surface.Cone != null
+                            ? cone.Apex.Z + double.Hypot(x-cone.Apex.X,y-cone.Apex.Y)/Math.Tan(cone.SemiAngleRadians)
+                            : plane.Origin.Z-((x-plane.Origin.X)*n.X+(y-plane.Origin.Y)*n.Y)/n.Z;
                         if (!double.IsFinite(z) || z < blank.Bottom-eps || z > blank.Top+eps)
                             throw new InvalidDataException("STEP height lies outside the blank.");
                         heights[j*nx+i] = Math.Max(heights[j*nx+i],z);

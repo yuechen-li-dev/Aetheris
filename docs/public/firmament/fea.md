@@ -159,7 +159,8 @@ aetheris fea fixtures/InvestorPitch/loaded-plate-native.firmament --lattice 32,1
 
 Recovery transfers the 3D displacement field from the solid to an outer
 cylinder. It requires a free bore and free broad faces, with boundary
-conditions only on stock sides. Each run checks two local mesh densities
+conditions only on stock sides. Each run checks two local meshes of
+12 × 72 × 4 and 18 × 108 × 6 radial, angular and axial cells
 (`recoveryChange`) and moves the transfer cylinder toward the wall
 (`transferChange`). The combined screen adds the last two global changes,
 alternate-grid sensitivity and both final local changes. This prevents
@@ -301,7 +302,10 @@ BodyForce Gravity {
 }
 ```
 
-For a formed part, inspect the section samples on every load-carrying panel.
+On formed shells with bends, patch axes with more than two cells use
+symmetric cosine spacing. This concentrates cells near patch edges and
+leaves wider cells in the middle. Inspect section samples on every
+load-carrying panel, especially around openings in the middle of a patch.
 Run at least two refinements and compare the displacement where the load acts.
 A coarse formed channel can be much too stiff even when force balance and
 the linear solve pass. Retain any moment warning when comparing with another

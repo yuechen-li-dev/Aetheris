@@ -4,7 +4,7 @@ Model MachinedBlock {
 
   Profile stockOutline = Rect2 { center: [0mm, 0mm]; size: [70mm, 44mm] }
   Profile padOutline = Rect2 { center: [-16mm, 0mm]; size: [14mm, 14mm] }
-  Profile recessOutline = Rect2 { center: [10mm, 0mm]; size: [20mm, 16mm] }
+  Profile recessOutline = RoundedRect2 { center: [10mm, 0mm]; size: [20mm, 16mm]; radius: 4mm }
 
   Compose body {
     Base stock { profile: stockOutline; from: 0mm; to: 12mm; role: Stock }

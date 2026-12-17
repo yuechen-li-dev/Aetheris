@@ -1,0 +1,112 @@
+schema CNC
+
+include Block: Part = Firmament("../Learn/03-machined-block").MachinedBlock;
+include "shop";
+
+Static Billet: RectangularStock = RectangularStock {
+    material: "6061-T6 aluminum"
+    width: 78mm
+    depth: 52mm
+    bottom: 0mm
+    top: 20mm
+}
+
+// The part stays bonded to the raised pad when the outside cut passes Z zero.
+// Relief rows are [part X, part Y, diameter, depth below the contact plane].
+Concept Struct Nest: BondedPad {
+    center: [0mm, 0mm]
+    width: 66mm
+    depth: 40mm
+    height: 16mm
+    reliefs: [
+        [-16mm, 0mm, 9mm, 5mm],
+        [26mm, 13mm, 9mm, 5mm],
+        [26mm, -13mm, 9mm, 5mm]
+    ]
+}
+
+Static Shaft6: Drill = Drill { diameter: 6mm; fluteLength: 32mm; length: 75mm; pointAngle: 118deg }
+Static ShaftData: CuttingData = DrillData with { cutterDiameter: 6mm }
+Concept Struct ShaftTool: ToolAssembly { cutter: Shaft6; cuttingData: ShaftData; slot: 3; stickout: 40mm; holderDiameter: 24mm }
+Static Seat11: Counterbore = Counterbore { diameter: 11mm; fluteLength: 15mm; length: 60mm; flutes: 3 }
+Static EM12: FlatEndMill = FlatEndMill { diameter: 12mm; fluteLength: 22mm; length: 75mm; flutes: 3 }
+Static Bevel: ChamferMill = ChamferMill {
+    diameter: 14mm
+    tipDiameter: 2mm
+    pointAngle: 90deg
+    fluteLength: 6mm
+    length: 55mm
+    flutes: 2
+}
+Static ProfileData: CuttingData = RoughData with {
+    cutterDiameter: 12mm
+    rpm: 4000
+}
+Static EdgeData: CuttingData = FinishData with {
+    cutterDiameter: 14mm
+    rpm: 4500
+}
+
+Concept Struct SeatTool: ToolAssembly { cutter: Seat11; cuttingData: SeatData; slot: 6; stickout: 30mm; holderDiameter: 24mm }
+Concept Struct ProfileTool: ToolAssembly { cutter: EM12; cuttingData: ProfileData; slot: 7; stickout: 36mm; holderDiameter: 32mm }
+Concept Struct EdgeTool: ToolAssembly { cutter: Bevel; cuttingData: EdgeData; slot: 8; stickout: 24mm; holderDiameter: 20mm }
+
+Static ProfileSettings: PassSpec = Finishing with {
+    axial: 0.25
+    radial: 0.5
+}
+Concept Struct Perimeter: MillPass {
+    tool: ProfileTool
+    maxStepDown: tool.cutter.diameter * ProfileSettings.axial
+    maxStepOver: tool.cutter.diameter * ProfileSettings.radial
+    wallAllowance: ProfileSettings.wallAllowance
+    floorAllowance: ProfileSettings.floorAllowance
+}
+// Optional passes for open islands only. The shop keeps its radial ratios,
+// original axial limit and wall stock. A smaller tool still finishes the wall.
+Concept Struct WideRough: MillPass {
+    tool: ProfileTool
+    maxStepDown: tool.cutter.diameter * ProfileSettings.axial
+    maxStepOver: tool.cutter.diameter * Roughing.radial
+    wallAllowance: Roughing.wallAllowance
+    floorAllowance: Roughing.floorAllowance
+}
+Concept Struct WideFloor: MillPass {
+    tool: ProfileTool
+    maxStepDown: tool.cutter.diameter * ProfileSettings.axial
+    maxStepOver: tool.cutter.diameter * Finishing.radial
+    wallAllowance: Roughing.wallAllowance
+    floorAllowance: Finishing.floorAllowance
+}
+Concept Struct Cycle: ProfiledPlateCycle {
+    facing: Perimeter
+    drill: ShaftTool
+    counterbore: SeatTool
+    breakthrough: 0.3mm
+    support: Nest
+    profile: Perimeter
+    chamfer: EdgeTool
+}
+Concept Struct Op10: MillingSetup {
+    axis: +Z
+    machine: ReviewMill
+    origin: [0mm, 0mm, Billet.top]
+    clearance: 5mm
+    // Illustrative tool-tip travel in work coordinates.
+    travelMin: [-90mm, -70mm, -50mm]
+    travelMax: [90mm, 70mm, 30mm]
+    tools: [Rougher, Finisher, ShaftTool, SeatTool, ProfileTool, EdgeTool]
+    roughing: Bulk
+    finishing: Finish
+    // Uncomment to compare with the original passes during verification.
+    // islandRoughingOptions: [WideRough]
+    // islandFloorOptions: [WideFloor]
+    // passOrder: "MinimizeToolChanges"
+    plateCycle: Cycle
+}
+
+Job BlockProduction {
+    target: Block
+    stock: Billet
+    setups: [Op10]
+}

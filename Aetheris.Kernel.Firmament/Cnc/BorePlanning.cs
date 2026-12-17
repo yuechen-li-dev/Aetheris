@@ -44,7 +44,7 @@ internal static class BorePlanning
         if (row is not { Kind: "Hole diameter", Quantity: 1, Basic: false, Unresolved: null,
                 Requirement: { Minimum: double min, Maximum: double max } limit } || feature == null)
             return Unknown("Choose a single hole diameter with resolved upper and lower limits.");
-        if (source.Setups is not [{ PlateCycle: { Profile: { } profile } cycle } setup] || operation == null ||
+        if (source.Setups is not [{ PlateCycle: { Profile: { } profile, Drill: not null } cycle } setup] || operation == null ||
             setup.Holes.Where(h => h.SeatDepth == null && !h.MatchingDrills.Contains(cycle.Drill)).ToArray()
                 is not [var hole] || hole.Name != feature || hole.Diameter != limit.Nominal)
             return Unknown("Select the one shaft finished by BoreFinish in a profiled plate setup.");

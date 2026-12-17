@@ -123,9 +123,8 @@ public sealed record ProcessPlan(string Setup, ProcessPass[] Passes, ProcessFind
             "Rough" => (setup.Roughing.Tool,"FlatEndMill"),
             "Wall" or "Floor" => (setup.Finishing.Tool,"FlatEndMill"),
             "Profile" => (cycle?.Profile?.Perimeter.Tool,"FlatEndMill"),
-            "Chamfer" => (cycle?.Profile?.Chamfer,"ChamferMill"),
-            "Drill" => (cycle?.Drill,"Drill"),
-            "Counterbore" => (cycle?.Counterbore,"Counterbore"),
+            "Chamfer" or "Countersink" => (cycle?.Profile?.Chamfer,"ChamferMill"),
+            "Drill" or "Counterbore" => (PlatePlanning.Match(setup,stage.Kind,stage.Diameter),stage.Kind),
             "BoreRough" => (cycle?.Profile?.BoreDrill,"Drill"),
             "BoreFinish" => (cycle?.Profile?.BoreFinish,"BoringTool"),
             _ => (null,"supported tool")

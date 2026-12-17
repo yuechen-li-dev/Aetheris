@@ -18,6 +18,8 @@ public sealed record Boundary(string Operation, string Kind, string? FeatureId);
 public sealed record Removal(string Kind, Boundary[] Boundaries, [property: JsonIgnore] PrismaticSectionRegion Region)
 {
     public double Area => PrismaticSectionStackCompiler.Area(Region);
+    // Slabs carry the cylindrical core. Integrate any isolated conical enlargement separately.
+    public double ConicalVolume { get; init; }
     public string Path => ComposeRemoval.PathData(Region);
 }
 
@@ -26,13 +28,14 @@ public sealed record Band(double From, double To, Removal[] Regions,
 {
     public string ShadowPath => string.Join(" ", Shadow.Select(ComposeRemoval.PathData));
     public double ShadowArea => Shadow.Sum(Area);
-    public double Volume => Regions.Sum(r => r.Area) * (To - From);
+    public double Volume => Regions.Sum(r => r.Area * (To - From) + r.ConicalVolume);
 }
 
 public sealed record Obligation(string Name, string Kind, string[] Operations, double From, double To,
     double? X = null, double? Y = null, double? Diameter = null, double? SeatDiameter = null, double? SeatDepth = null)
 {
     public string? Profile { get; init; }
+    public double? SinkAngle { get; init; }
 }
 public sealed record Deferred(string Name, string Kind, string? Target, double? Extent, string? Support = null);
 public sealed record InspectionRequirements(Step242SemanticPmiDatum[] Datums, Step242SemanticPmiDimension[] Dimensions,
@@ -56,21 +59,26 @@ public static class ComposeRemoval
 {
     public static RemovalReport Inspect(string source, string directory, Blank blank,
         IReadOnlyDictionary<string, string>? resources = null)
+        => InspectCore(source, directory, _ => blank, resources);
+
+    internal static RemovalReport InspectCore(string source, string directory,
+        Func<PrismaticSectionStackConstruction, Blank> stockFor, IReadOnlyDictionary<string,string>? resources)
     {
-        if (!(blank.Width > 0 && blank.Depth > 0 && blank.Top > blank.Bottom && double.IsFinite(blank.Volume)))
-            throw new InvalidDataException("Specify finite positive blank dimensions and top above bottom.");
         var build = FirmamentBuildAndExport.CompileSource(source, directory, resources);
         if (!build.IsSuccess) throw new InvalidDataException(string.Join(" | ", build.Diagnostics.Select(d => d.Message)));
         if (build.Value.RuntimeComposition is not { } bound)
             throw new InvalidDataException("CNC needs a bound section stack. Use a Mechanical Compose or a Box with supported Modify holes.");
         var stack = Normalize(bound, out var diagnostics);
         if (stack is null || diagnostics.Count > 0) throw new InvalidDataException(string.Join(" | ", diagnostics));
+        var blank = stockFor(stack);
+        if (!(blank.Width > 0 && blank.Depth > 0 && blank.Top > blank.Bottom && double.IsFinite(blank.Volume)))
+            throw new InvalidDataException("Specify finite positive blank dimensions and top above bottom.");
         var feature = stack.Feature;
         if (feature.Frame != "XY" || feature.Axis != "+Z" || feature.Placement is not
             { AnchorX: 0, AnchorY: 0, AnchorZ: 0, Axis: "+Z", ReferenceDirection: "+X", ProfileConstructionPlane: null })
             throw new InvalidDataException("Expected untransformed world XY sections along +Z.");
         if (stack.Slabs.Any(s => s.UpperRegionSet != null) || stack.VariableOuterIntervals?.Count > 0 ||
-            feature.CountersinkHoles?.Count > 0 || feature.Roof != null)
+            feature.Roof != null)
             throw new InvalidDataException("Varying sections require a continuous removal model.");
         if (stack.Slabs.Any(s => s.From < blank.Bottom || s.To > blank.Top))
             throw new InvalidDataException("Blank does not enclose the Compose stack in Z.");
@@ -98,7 +106,23 @@ public static class ComposeRemoval
                 Checked(ProfileArrangementBuilder.Intersection("XY", [visible, remove], $"open@{from:R}"));
             if (!Close(visible.Sum(Area) + shadow.Sum(Area), remove.Sum(Area)))
                 throw new InvalidDataException($"Visibility areas fail to balance at Z={from:R}.");
-            bands.Add(new(from, to, remove.Select(r => Describe(r, operations)).ToArray(), shadow));
+            var regions = remove.Select(r => Describe(r, operations)).ToArray();
+            foreach (var sink in feature.CountersinkHoles ?? [])
+            {
+                double lo = Math.Max(from,sink.ConeFrom), hi = Math.Min(to,sink.To);
+                if (hi <= lo) continue;
+                int index = Array.FindIndex(regions, r => r.Kind == "Hole" &&
+                    r.Boundaries is [var boundary] && boundary.FeatureId == sink.StableId);
+                double core = Math.PI * sink.Diameter * sink.Diameter / 4;
+                if (index < 0 || !Close(regions[index].Area,core))
+                    throw new InvalidDataException($"Keep the countersink on {sink.Name} isolated through its full depth.");
+                double a = sink.RadiusAt(lo), b = sink.RadiusAt(hi);
+                regions[index] = regions[index] with
+                {
+                    ConicalVolume = (hi-lo) * (Math.PI * (a*a+a*b+b*b)/3 - core)
+                };
+            }
+            bands.Add(new(from, to, regions, shadow));
         }
         if (!Close(bands.Sum(b => b.Volume) + stack.AnalyticVolume, blank.Volume))
             throw new InvalidDataException("Removal and retained section volumes do not balance.");
@@ -131,7 +155,10 @@ public static class ComposeRemoval
         {
             var op = group.First();
             var names = group.Select(o => o.Name).ToArray();
-            if (feature.CounterboreHoles?.FirstOrDefault(h => h.StableId == op.SemanticFeatureId) is { } seat)
+            if (feature.CountersinkHoles?.FirstOrDefault(h => h.StableId == op.SemanticFeatureId) is { } sink)
+                yield return new(sink.Name, "Countersink", names, sink.From, sink.To, sink.CenterX, sink.CenterY,
+                    sink.Diameter, sink.CountersinkDiameter, sink.ConeDepth) { SinkAngle = sink.AngleDegrees };
+            else if (feature.CounterboreHoles?.FirstOrDefault(h => h.StableId == op.SemanticFeatureId) is { } seat)
                 yield return new(seat.Name, "Counterbore", names, seat.From, seat.To, seat.CenterX, seat.CenterY,
                     seat.Diameter, seat.CounterboreDiameter, seat.CounterboreDepth);
             else if (feature.ShaftHoles?.FirstOrDefault(h => h.StableId == op.SemanticFeatureId) is { } shaft)

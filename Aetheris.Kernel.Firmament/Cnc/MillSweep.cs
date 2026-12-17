@@ -3,19 +3,52 @@ using Aetheris.Continuum.Cir;
 
 namespace Aetheris.Kernel.Firmament.Cnc;
 
-/// <summary>Geometric witnesses for a rounded rectangle or a disk inside open rectangular stock.
+/// <summary>Geometric witnesses for a rounded rectangle or a disk or rectangular island inside open rectangular stock.
 /// Half extents describe the pocket, or the blank for an exterior cut.</summary>
 internal sealed record MillArea(LineArcProfileLoop2D Loop, MillPoint Center, double HalfX, double HalfY,
     double Radius, MillPoint StockCenter)
 {
     internal bool Island => Loop.IsHole;
+    internal PerimeterPlanning.Box? Rectangle { get; init; }
+    internal double ExtentX => Rectangle is { } b ? (b.X1-b.X0)/2 : Radius;
+    internal double ExtentY => Rectangle is { } b ? (b.Y1-b.Y0)/2 : Radius;
+
+    // Distance between a segment and a closed rectangle. Check slab intersection
+    // before endpoint and vertex distances, including for diagonal stay-down links.
+    internal double IslandGap(MillMove move)
+    {
+        if (Rectangle is not { } b) return MillSweep.LineDistance(move,Center)-Radius;
+        double lo=0, hi=1;
+        bool Clip(double a,double d,double min,double max)
+        {
+            if (d==0) return a>=min && a<=max;
+            double t=(min-a)/d, u=(max-a)/d;
+            lo=Math.Max(lo, Math.Min(t,u));
+            hi=Math.Min(hi, Math.Max(t,u));
+            return lo<=hi;
+        }
+        if (Clip(move.Start.X,move.End.X-move.Start.X,b.X0,b.X1) &&
+            Clip(move.Start.Y,move.End.Y-move.Start.Y,b.Y0,b.Y1)) return 0;
+        double gap=Math.Min(Clearance(move.Start),Clearance(move.End));
+        foreach (var x in new[]{b.X0,b.X1})
+        foreach (var y in new[]{b.Y0,b.Y1})
+            gap=Math.Min(gap,MillSweep.LineDistance(move,new(x,y)));
+        return gap;
+    }
+
     internal double ClearedArea(double allowance) => Island
-        ? 4 * HalfX * HalfY - Math.PI * Math.Pow(Radius + allowance, 2)
+        ? 4 * HalfX * HalfY - (Rectangle == null ? Math.PI * Math.Pow(Radius + allowance, 2)
+            : 4*ExtentX*ExtentY + 4*(ExtentX+ExtentY)*allowance + Math.PI*allowance*allowance)
         : 4 * (HalfX - allowance) * (HalfY - allowance) - (4 - Math.PI) * Math.Pow(Radius - allowance, 2);
 
     // Positive on the side that may be removed.
     internal double Clearance(MillPoint p)
     {
+        if (Rectangle != null)
+        {
+            double dx=Math.Abs(p.X-Center.X)-ExtentX, dy=Math.Abs(p.Y-Center.Y)-ExtentY;
+            return double.Hypot(Math.Max(0,dx),Math.Max(0,dy))+Math.Min(0,Math.Max(dx,dy));
+        }
         if (Island) return Center.Distance(p) - Radius;
         var x = Math.Abs(p.X - Center.X) - HalfX + Radius;
         var y = Math.Abs(p.Y - Center.Y) - HalfY + Radius;
@@ -25,8 +58,8 @@ internal sealed record MillArea(LineArcProfileLoop2D Loop, MillPoint Center, dou
     internal static MillArea Read(Removal region, bool island, Blank blank, double[] origin)
     {
         InvalidDataException Unsupported() => new(island
-            ? "Use a single circular island with open rectangular stock around it."
-            : "Use an axis-aligned rounded rectangle with four tangent, equal-radius corners and no islands.");
+            ? "Use a single circular or axis-aligned rectangular island with open rectangular stock around it."
+            : "A round end mill leaves a radius in each pocket corner. Use RoundedRect2 with four equal, tangent corners larger than the cutter radius plus wall allowance and no islands.");
         var shape = region.Region;
         if (shape.Holes.Count != (island ? 1 : 0)) throw Unsupported();
         var source = island ? shape.Holes[0] : shape.Outer;
@@ -35,6 +68,12 @@ internal sealed record MillArea(LineArcProfileLoop2D Loop, MillPoint Center, dou
             curves = [new LineArcCircularArc2D(circle.Center, circle.Radius, 0, Math.Tau)];
         var arcs = curves.OfType<LineArcCircularArc2D>().ToArray();
         var lines = curves.OfType<LineArcLineSegment2D>().ToArray();
+        if (island && lines.Length == 4 && curves.Length == 4)
+        {
+            var b = PerimeterPlanning.Read(region,origin,blank);
+            return new(new(curves,true),new((b.X0+b.X1)/2,(b.Y0+b.Y1)/2),blank.Width/2,blank.Depth/2,
+                0,new(-origin[0],-origin[1])) { Rectangle = b };
+        }
         if (arcs.Length == 0 || lines.Length + arcs.Length != curves.Length) throw Unsupported();
         var r = arcs[0].Radius;
         var minX = arcs.Min(a => a.Center.X);
@@ -79,12 +118,22 @@ internal static class MillSweep
             if (m.Center is { } c)
             {
                 var r = c.Distance(m.Start);
+                if (area.Rectangle is { } box)
+                {
+                    // A corner roll must lie entirely in the outward quadrant.
+                    double sx=Math.Sign(c.X-area.Center.X), sy=Math.Sign(c.Y-area.Center.Y);
+                    bool Outside(MillPoint p) => sx*(p.X-c.X)>=-1e-7 && sy*(p.Y-c.Y)>=-1e-7;
+                    if ((c.X!=box.X0 && c.X!=box.X1) || (c.Y!=box.Y0 && c.Y!=box.Y1) ||
+                        !Outside(m.Start) || !Outside(m.End) || Math.Abs(m.Sweep)>Math.PI/2+1e-7)
+                        throw new InvalidDataException("Invalid rectangular island corner roll.");
+                    return r;
+                }
                 if (area.Island) return ArcDistance(m,area.Center) - area.Radius;
                 var dx = Math.Abs(c.X - area.Center.X) - (area.HalfX - area.Radius);
                 var dy = Math.Abs(c.Y - area.Center.Y) - (area.HalfY - area.Radius);
                 return area.Radius - r - double.Hypot(dx, dy);
             }
-            return area.Island ? LineDistance(m, area.Center) - area.Radius :
+            return area.Island ? area.IslandGap(m) :
                 Math.Min(area.Clearance(m.Start), area.Clearance(m.End));
         }
         var clearance = moves.Min(Closest) - radius;

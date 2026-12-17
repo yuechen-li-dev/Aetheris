@@ -40,4 +40,3 @@ def replay(x, y, published):
 if __name__ == '__main__':
     for case in [(1, 0, 3.767721), (0, 1, 3.767721), (1, 1, 5.779636), (1, -1, 5.779636)]:
         replay(*case)
-

@@ -121,4 +121,3 @@ Stress is sampled at the upper surface 20 mm from the clamp on the centerline, w
 Plate grid suffixes show interior shifts in cell units. Hex27 grids count subdivisions across the width
 and through thickness. The plate eliminates clamp and unsupported DOFs before solving.</p></html>""")
 (out/"comparison.html").write_text("\n".join(parts),encoding="utf8")
-

@@ -21,4 +21,3 @@ The first two rows isolate the combined policy change. Both alternative runs sel
 In the default browser run the downloaded ZIP contained the active project inputs and a controller hash matching the program. The final 780 × 520 WebGPU heightfield agreed with CPU replay at 0.001 mm. The original sharp pocket failed posting with a diagnostic for the recess and no program file. Radius smaller than roughing needs, a mismatched taper angle and an undersized taper also block coverage.
 
 The comparison covers software behavior and sampled stock. Workholding, actual machine limits, tool qualification, inspection and physical parts remain outside the test.
-

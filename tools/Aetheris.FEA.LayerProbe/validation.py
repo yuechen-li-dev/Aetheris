@@ -207,4 +207,3 @@ if __name__ == "__main__":
         if args.bench.resolve()==(OUT/"bench-comparison.csv").resolve():
             raise ValueError("Use a separate file for measurements")
         save("bench-comparison.csv",results)
-

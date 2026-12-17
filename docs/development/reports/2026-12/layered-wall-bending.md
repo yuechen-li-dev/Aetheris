@@ -60,4 +60,3 @@ python "$p/view.py"
 ```
 
 Use `--checks` for analytical controls alone. Run `dotnet run -c Release --project tools/Aetheris.Continuum.AttentionE1` separately to reproduce the scalar graph comparison. The two focused suites passed 10 non-slow shell tests and 12 Attention E1 tests. The full run writes `full.csv` and the viewer generates `comparison.html`. This is a fixture-specific experiment. It covers rectangular panels and harmonic strips. General laminate input, curved elements, cut openings, junctions, contact, local stresses and strength remain unqualified. Next test a through-hole under bending with several grid offsets, then a finite radius bend against independent refined solid references. Compare displacement, reaction moment, energy and layer stresses away from singularities at matched accuracy.
-

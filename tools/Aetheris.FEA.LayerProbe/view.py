@@ -57,4 +57,3 @@ el('span').onchange=el('aspect').onchange=draw;draw();
 </script></html>"""
 (folder / "comparison.html").write_text(page.replace("DATA_HERE", json.dumps(trials))
     .replace("STRIPS_HERE", json.dumps(strip)),encoding="utf8")
-

@@ -100,4 +100,3 @@ for g in gaps:
             visible[str(g)][name] = dict(r, traces=[[round(v,5) for v in curve] for curve in profiles[g,name]])
 template = Path(__file__).with_name('rim.html').read_text(encoding='utf8')
 (out/'comparison.html').write_text(template.replace('/*DATA*/',json.dumps(visible,separators=(',',':'))),encoding='utf8')
-

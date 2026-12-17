@@ -137,4 +137,3 @@ The marking rule targets this known circular rim. It cannot discover an
 unmonitored hotspot elsewhere. The next useful test is to separate remaining
 plate error from 3D resolution by comparing section moments and surface
 stresses on the same refined ligament with through-thickness solid refinement.
-

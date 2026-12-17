@@ -111,4 +111,3 @@ beside `plate.csv`, `cut.csv` and `solid.csv`. Append `plate`, `cut` or `solid` 
 the runner for a partial replay. Use a full replay for comparisons. The real
 fixture passed CLI validation, the analytical controls passed and all 51
 Aetheris.FEA.Tests passed in Release.
-

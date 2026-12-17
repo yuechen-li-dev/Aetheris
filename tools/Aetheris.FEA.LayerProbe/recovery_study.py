@@ -88,4 +88,3 @@ if __name__ == "__main__":
                 abs(r["previous_MPa"]-r["quadratic_MPa"]) for r in rows):
             raise ValueError("Missing stations or aggregate absolute stress error did not improve")
         v.save("recovery.csv", rows)
-

@@ -75,4 +75,3 @@ python -B "$p/test_validation.py"
 ```
 
 The checker verifies loads, materials, stations and native replay agreement. It saves sheet, raw and recovered comparisons plus the displacement substitutions in `recovery.csv`. It flags unstable quadratic references, an aggregate regression against the former ring and any converged recovery that misses either comparator by over 5%.
-

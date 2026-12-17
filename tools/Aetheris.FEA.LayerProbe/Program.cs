@@ -114,4 +114,3 @@ foreach (var ratio in new[]{10,50,100,200})
 if (failures>0) throw new Exception($"{failures} benchmark solves failed; see CSV.");
 
 internal record Sample(bool Success, int Dof, int Iterations, double Residual, double W, double Pcg, int Cuts=0, int Leaves=0);
-

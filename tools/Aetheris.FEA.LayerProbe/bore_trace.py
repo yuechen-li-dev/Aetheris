@@ -103,4 +103,3 @@ if __name__ == "__main__":
                 if diameter==12:
                     for nr,nt,nz in [(20,72,4),(12,144,4),(12,72,8)]:
                         writer.writerow(trace(diameter,name,field,nr,nt,nz))
-

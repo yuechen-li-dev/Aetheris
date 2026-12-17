@@ -193,4 +193,3 @@ mesh to inspect through-thickness profiles. The lower chart keeps the 32 × 3
 control fixed for comparing raw and fitted curves. The same folder contains
 `quadrature.csv`, `recovery.csv`, `withheld.csv`, `through.csv`,
 `traces.csv` and `matched.csv`. Rerun all commands after changing the fixture.
-

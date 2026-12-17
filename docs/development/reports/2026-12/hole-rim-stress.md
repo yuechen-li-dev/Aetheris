@@ -117,4 +117,3 @@ before comparison. Partial runs can leave captures from earlier builds.
 This experiment uses a single isotropic layer, transverse loading and a flat,
 smooth, circular through-hole. It does not qualify fatigue, yielding, anisotropic
 laminates, an opening that touches the edge, or general shell geometries.
-

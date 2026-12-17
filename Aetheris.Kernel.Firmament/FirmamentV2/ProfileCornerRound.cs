@@ -13,8 +13,10 @@ internal static class ProfileCornerRound
 
     internal sealed record Result(LineArcProfileCurve2D? Previous, LineArcCircularArc2D Arc, LineArcProfileCurve2D? Next);
 
+    /// <param name="endConsumption">When positive, a tangent point within this distance of the far end of either
+    /// neighbour (line or arc) consumes that neighbour: the round takes its place and its entry is null.</param>
     internal static Result? TryRound(LineArcProfileCurve2D previous, LineArcProfileCurve2D next, double radius, out string? failure,
-        bool allowLineConsumption = false)
+        bool allowLineConsumption = false, double endConsumption = 0)
     {
         failure = null;
         if (!(radius > 0) || !double.IsFinite(radius)) { failure = "radius must be a positive length"; return null; }
@@ -39,9 +41,13 @@ internal static class ProfileCornerRound
         // An exact endpoint hit can erase a straight trace span. Overshoot
         // remains invalid, and callers that need both edges keep the strict rule.
         var consumesPrevious = allowLineConsumption && previous is LineArcLineSegment2D
-            && Distance(a, Start(previous)) <= Tolerance;
+            && Distance(a, Start(previous)) <= Tolerance
+            || endConsumption > 0 && Distance(a, Start(previous)) <= endConsumption;
         var consumesNext = allowLineConsumption && next is LineArcLineSegment2D
-            && Distance(b, End(next)) <= Tolerance;
+            && Distance(b, End(next)) <= Tolerance
+            || endConsumption > 0 && Distance(b, End(next)) <= endConsumption;
+        if (consumesPrevious) trimmedPrevious = null;
+        if (consumesNext) trimmedNext = null;
         if (trimmedPrevious is null && !consumesPrevious || trimmedNext is null && !consumesNext)
         { failure = "the radius is too large: a tangent point falls outside a neighbouring stage"; return null; }
 

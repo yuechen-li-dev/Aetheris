@@ -67,6 +67,11 @@ internal static partial class BoundaryComposePlanner
                 return AxialTraceFailure($"Trace '{spans[i].Name}' does not meet the next face.");
             for (var j = i + 1; j < section.Length; j++)
             {
+                // Neighbours that are tangent at their shared vertex touch only there. Intersecting tangent
+                // carriers numerically is ill-conditioned (the contact splits by about sqrt(eps * R)), so
+                // decide it from the carriers instead.
+                var adjacent = j == i + 1 || i == 0 && j == section.Length - 1;
+                if (adjacent && TangentCarriers(section[i], section[j])) continue;
                 var hit = ProfileArrangementBuilder.IntersectBounded(section[i], section[j]);
                 if (hit.HasBoundedOverlap || hit.Intersections.Any(contact =>
                     !(j == i + 1 && Near(contact.Point, vertices[j])
@@ -81,6 +86,34 @@ internal static partial class BoundaryComposePlanner
 
         static bool Near((double X, double Y) a, (double X, double Y) b) =>
             double.Hypot(a.X - b.X, a.Y - b.Y) <= LinearTolerance;
+    }
+
+    /// <summary>Whether two section curves lie on carriers that touch at exactly one point: tangent circles
+    /// (distinct centres) or a line tangent to a circle. Two lines never qualify.</summary>
+    internal static bool TangentCarriers(LineArcProfileCurve2D a, LineArcProfileCurve2D b)
+    {
+        switch (a, b)
+        {
+            case (LineArcCircularArc2D p, LineArcCircularArc2D q):
+            {
+                var d = double.Hypot(q.Center.X - p.Center.X, q.Center.Y - p.Center.Y);
+                return d > LinearTolerance && (double.Abs(d - (p.Radius + q.Radius)) <= LinearTolerance
+                    || double.Abs(d - double.Abs(p.Radius - q.Radius)) <= LinearTolerance);
+            }
+            case (LineArcLineSegment2D line, LineArcCircularArc2D arc): return LineTangent(line, arc);
+            case (LineArcCircularArc2D arc, LineArcLineSegment2D line): return LineTangent(line, arc);
+            default: return false;
+        }
+
+        static bool LineTangent(LineArcLineSegment2D line, LineArcCircularArc2D arc)
+        {
+            var dx = line.End.X - line.Start.X;
+            var dy = line.End.Y - line.Start.Y;
+            var length = double.Hypot(dx, dy);
+            if (length <= LinearTolerance) return false;
+            var distance = double.Abs((arc.Center.X - line.Start.X) * dy - (arc.Center.Y - line.Start.Y) * dx) / length;
+            return double.Abs(distance - arc.Radius) <= LinearTolerance;
+        }
     }
 
     internal static KernelResult<BoundaryComposePlan> AxialTraceFailure(string message) => Fail("axial-trace-invalid", message);

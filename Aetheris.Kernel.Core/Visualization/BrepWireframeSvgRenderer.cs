@@ -117,7 +117,8 @@ public static class BrepWireframeSvgRenderer
                 || !body.Geometry.TryGetSurface(faceBinding.SurfaceGeometryId, out var surface) || surface is null) continue;
             var raw = TrimLoops(body, face).ToArray();
             if (raw.Length == 0 || raw.All(loop => loop.Count < 3)) continue;
-            var chart = TrimChart.Of(raw, SurfacePeriodicity.Of(surface));
+            var chart = TrimChart.Of(raw, SurfacePeriodicity.Of(surface),
+                surface.Kind == SurfaceGeometryKind.Sphere ? faceBinding.Orientation.IsAlignedWithSurface : null);
             if (chart is null) continue;
             var loops = chart.Loops;
             var (u0, u1, v0, v1) = (chart.U0, chart.U1, chart.V0, chart.V1);
@@ -205,8 +206,12 @@ public static class BrepWireframeSvgRenderer
         public double U1 { get; init; }
         public double V0 { get; init; }
         public double V1 { get; init; }
+        /// <summary>For a sphere face bounded only by rings round the axis: +1 when it covers the pole at
+        /// v = π/2, −1 for the pole at −π/2, 0 otherwise.</summary>
+        public int PoleSide { get; init; }
 
-        public static TrimChart? Of(IReadOnlyList<IReadOnlyList<SurfaceParameterPoint>> raw, SurfacePeriodicity periodicity)
+        public static TrimChart? Of(IReadOnlyList<IReadOnlyList<SurfaceParameterPoint>> raw, SurfacePeriodicity periodicity,
+            bool? sphereAligned = null)
         {
             var all = raw.SelectMany(loop => loop).ToArray();
             static double Mean(IEnumerable<double> values, double period)
@@ -229,17 +234,35 @@ public static class BrepWireframeSvgRenderer
             if (wrapU && wrapV) return null; // a whole torus: nothing to trim against in either direction
             var loops = raw.Select(loop => (IReadOnlyList<SurfaceParameterPoint>)loop.Select(p => new SurfaceParameterPoint(Window(p.U, cu, periodicity.UPeriod), Window(p.V, cv, periodicity.VPeriod))).ToArray()).ToArray();
             var flat = loops.SelectMany(loop => loop).ToArray();
+            // A sphere face whose only rings go round the axis has no edge at the pole it covers, so its loops
+            // do not bound v on that side. (u, v) is right-handed with the outward normal, and a face lies to the
+            // left of its boundary along its own normal: a ring walked towards +u bounds the face towards +v when
+            // the face is aligned with the sphere, towards −v when opposed.
+            var poleSide = 0;
+            if (sphereAligned is { } aligned && wrapU && periodicity.UPeriod is { } uPeriod)
+            {
+                var turns = raw.Select(loop =>
+                {
+                    var x = 0d;
+                    for (var i = 1; i < loop.Count; i++) x += Wrap(loop[i].U - loop[i - 1].U, uPeriod);
+                    return x + Wrap(loop[0].U - loop[^1].U, uPeriod);
+                }).Where(turn => double.Abs(turn) > uPeriod / 2).ToArray();
+                if (turns.Length % 2 == 1) poleSide = double.Sign(turns.Sum()) * (aligned ? 1 : -1);
+            }
             return new TrimChart
             {
                 Loops = loops, UPeriod = periodicity.UPeriod, VPeriod = periodicity.VPeriod, WrapU = wrapU, WrapV = wrapV,
                 U0 = wrapU ? cu - periodicity.UPeriod!.Value / 2 : flat.Min(p => p.U), U1 = wrapU ? cu + periodicity.UPeriod!.Value / 2 : flat.Max(p => p.U),
-                V0 = wrapV ? cv - periodicity.VPeriod!.Value / 2 : flat.Min(p => p.V), V1 = wrapV ? cv + periodicity.VPeriod!.Value / 2 : flat.Max(p => p.V),
+                V0 = wrapV ? cv - periodicity.VPeriod!.Value / 2 : poleSide < 0 ? -double.Pi / 2 : flat.Min(p => p.V),
+                V1 = wrapV ? cv + periodicity.VPeriod!.Value / 2 : poleSide > 0 ? double.Pi / 2 : flat.Max(p => p.V),
+                PoleSide = poleSide,
             };
         }
 
         public bool Inside(SurfaceParameterPoint point)
         {
-            if (WrapU) return Band(point.U, point.V, p => p.U, p => p.V, UPeriod!.Value);
+            // Parity along +v counts a lone ring as inside below it; a face covering the +v pole is the other side.
+            if (WrapU) return Band(point.U, point.V, p => p.U, p => p.V, UPeriod!.Value) != (PoleSide > 0);
             if (WrapV) return Band(point.V, point.U, p => p.V, p => p.U, VPeriod!.Value);
             return InsideTrim(point, Loops);
         }

@@ -77,6 +77,56 @@ public sealed class WireframeCliTests
         }
     }
 
+    /// <summary>A sphere face bounded only by its rim covers a pole that no edge marks. Its isolines run from the
+    /// rim to that pole, on the side the face covers: up for a dome, down for a bowl, inside for a pocket.</summary>
+    [Theory]
+    [InlineData("hemisphere", 0d, 1)]
+    [InlineData("bowl", 10d, -1)]
+    public void SphereCapIsolinesReachTheCoveredPole(string fixture, double rimZ, int side)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "aetheris-wireframe-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var source = fixture == "bowl"
+                ? WriteBowl(directory)
+                : Path.Combine(Root(), "fixtures/Canonical/BoundaryCompose", fixture + ".firmament");
+            var step = Path.Combine(directory, "part.step");
+            Assert.Equal(0, CliRunner.Run(["build", source, "--out", step], new StringWriter(), new StringWriter()));
+            var body = Step242Importer.ImportBody(File.ReadAllText(step)).Value;
+            var geometry = Aetheris.Kernel.Core.Visualization.BrepWireframeSvgRenderer.SampleGeometry(body, new(Aetheris.Kernel.Core.Visualization.WireframeView.Front, 8, 32));
+            Assert.Equal(body.Topology.Faces.Count(), geometry.Evidence.FacesWithTrimmedIsolines);
+            var sphereFace = Assert.Single(body.Topology.Faces, face => body.TryGetFaceSurfaceGeometry(face.Id, out var s) && s?.Sphere is not null);
+            var sphere = body.TryGetFaceSurfaceGeometry(sphereFace.Id, out var support) ? support!.Sphere!.Value : default;
+            var cap = geometry.Isolines.Where(line => line.FaceId == sphereFace.Id.Value).SelectMany(line => line.Points).ToArray();
+            Assert.NotEmpty(cap);
+            Assert.All(cap, p => Assert.True(side * (p.Z - rimZ) >= -1e-9, $"isoline point {p} is on the uncovered side of the rim"));
+            Assert.True(cap.Max(p => side * (p.Z - rimZ)) > 0.9 * sphere.Radius, "isolines stop short of the covered pole");
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+
+        static string WriteBowl(string directory)
+        {
+            var path = Path.Combine(directory, "bowl.firmament");
+            File.WriteAllText(path, """
+                Model Bowl {
+                  units: mm
+                  Concept Struct Layout {
+                    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+                    Sphere Ball { center: [0mm, 0mm, 10mm]; radius: 10mm }
+                    Cylinder Post { axis: Z; from: 10mm; to: 20mm; radius: 10mm }
+                    Plane Join { origin: [0mm, 0mm, 10mm]; normal: [0, 0, 1] }
+                  }
+                  Compose Body { region: AnyOf(Below(Layout.Ball, Layout.Join), Layout.Post) }
+                }
+                """);
+            return path;
+        }
+    }
+
     private static string Root()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);

@@ -40,6 +40,8 @@ public static partial class FirmamentV2Parser
     public const string RawBackendIdReferenceForbidden = "firmament-raw-backend-id-reference-forbidden";
     public const string DfmConceptUnitMismatch = "firmament-v2-dfm-concept-unit-mismatch";
     public const string DfmMinimumToolRadiusViolation = "firmament-v2-dfm-minimum-tool-radius-violation";
+    public const string DfmFeatureBelowProcessResolution = "firmament-v2-dfm-feature-below-process-resolution";
+    public const string DfmConcaveRadiusBelowToolRadius = "firmament-v2-dfm-concave-radius-below-tool-radius";
     public const string Phase3EdgeFinishSyntaxInvalid = "firmament-v2-phase3-edge-finish-syntax-invalid";
     public const string FillRegionInvalid = "firmament-v2-fill-region-invalid";
     public const string FillUnknownRegion = "firmament-v2-fill-unknown-region";

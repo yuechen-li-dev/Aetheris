@@ -13,7 +13,7 @@ internal static class FirmamentManufacturingPolicyResolver
         IReadOnlyDictionary<string, ConceptIrValue> Members,
         string Source);
 
-    public static IReadOnlyList<Policy> Resolve(FirmamentV2Document document, string process)
+    public static IReadOnlyList<Policy> Resolve(FirmamentV2Document document, string process, string? source = null)
     {
         var contract = process.ToUpperInvariant() switch
         {
@@ -29,6 +29,14 @@ internal static class FirmamentManufacturingPolicyResolver
             .Select(instance => new Policy(instance.Name, process, instance.Members, $"Concept Struct {instance.Name}: {contract}"))
             .ToArray();
         if (canonical.Length > 0) return canonical;
+        if (source is { } authored)
+        {
+            var published = ConceptIrResolver.TopLevelDataInstances(authored)
+                .Where(instance => instance.Contract == contract)
+                .Select(instance => new Policy(instance.Name, process, instance.Members, $"Concept Struct {instance.Name}: {contract}"))
+                .ToArray();
+            if (published.Length > 0) return published;
+        }
 
         return (document.Templates ?? [])
             .Where(template => string.Equals(template.Process, process, StringComparison.OrdinalIgnoreCase))

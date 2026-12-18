@@ -804,6 +804,29 @@ internal static class ConceptIrResolver
         return concepts.Contracts;
     }
 
+    /// <summary>
+    /// Top-level <c>Concept Struct Name: Contract</c> instances whose members are plain fields: how a Model
+    /// document publishes data such as a manufacturing policy, which its geometry never reads.
+    /// </summary>
+    internal static IReadOnlyList<(string Name, string Contract, IReadOnlyDictionary<string, ConceptIrValue> Members)> TopLevelDataInstances(string source)
+    {
+        var syntax = FirmamentSyntaxParser.Parse(source).Document;
+        var found = new List<(string, string, IReadOnlyDictionary<string, ConceptIrValue>)>();
+        foreach (var declaration in syntax.Statements.OfType<DeclarationSyntax>())
+        {
+            if (declaration.Type.Name.Text != "Struct" || !declaration.Modifiers.Any(m => m.Name.Text == "Concept")
+                || declaration.Name is null || declaration.Body is null || declaration.Annotation is not ReferenceSyntax contract
+                || declaration.Body.Statements.Any(s => s is not FieldSyntax)) continue;
+            var diagnostics = new List<string>();
+            var span = declaration.Body.ContentSpan;
+            var scalars = new FirmamentCompileTimeValues(source);
+            var members = ResolveMembers(declaration.Name.Text, source.Substring(span.Start, span.Length), span.Start,
+                "", ParseEnums(source, diagnostics), [], diagnostics, scalars);
+            found.Add((declaration.Name.Text, contract.Name.Text, members));
+        }
+        return found;
+    }
+
     internal static bool ProvidesContract(string source, DeclarationSyntax declaration, ConceptIrDefinition contract,
         FirmamentCompileTimeValues? scalars, out IReadOnlyList<string> reported)
     {

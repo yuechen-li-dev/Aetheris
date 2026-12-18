@@ -202,6 +202,31 @@ Copy-ready, CLI-validated ports of the historical policy examples are:
 - [`fdm-dfm-policy.firmament`](../../../fixtures/Canonical/Templates/fdm-dfm-policy.firmament)
 - [`sheet-metal-dfm-policy.firmament`](../../../fixtures/Canonical/Templates/sheet-metal-dfm-policy.firmament)
 
+### Checks on the built part
+
+Two policy members are checked on the finished body, after every feature and finish has been applied. A policy that does not declare a member is not checked against it.
+
+- `MinimumFeatureSize: Length` (any policy contract): every face must be at least this wide, measured as twice its area over its perimeter (a strip's width, a disk's radius), and every edge at least this long. A violation fails the build with `firmament-v2-dfm-feature-below-process-resolution`, naming the face or the faces an edge joins.
+- `MinimumToolRadius: Length` (`CncManufacturingPolicy`): besides holes, every concave cylinder, sphere and torus face (a bore, a pocket's inside round, a concave fillet) must have a radius at least this large. A torus is judged by its tube radius. A violation fails with `firmament-v2-dfm-concave-radius-below-tool-radius`.
+
+A `Model` document publishes a policy as a top-level `Concept Struct` that claims the contract:
+
+```firmament
+Concept CncManufacturingPolicy {
+    MinimumToolRadius: Length
+    MinimumFeatureSize: Length
+}
+
+Concept Struct Shop: CncManufacturingPolicy {
+    MinimumToolRadius: 0.5mm
+    MinimumFeatureSize: 0.05mm
+}
+
+Model Part { ... }
+```
+
+These checks matter near a finish's limits. A round traced close to the largest radius its faces allow is exact and smooth, but it can leave a sliver of the original face only microns wide. That is correct geometry, but CAM toolpaths, meshing and inspection probes cannot use it. Without a policy the sliver builds, which suits geometry studies and kernel benchmarks. With a policy it is rejected, which is what a part needs. When a finish would leave such a sliver, model the intended shape directly: for example, trace a hemisphere instead of a sphere cap rounded almost away.
+
 Persisted lowercase `template<CNC>`, `template<FDM>`, `template<Additive>`, and `template<SheetMetal>` sources remain compatibility inputs. When a canonical typed policy is present it is authoritative; new source should not emit the lowercase form.
 
 ## Termination and composition

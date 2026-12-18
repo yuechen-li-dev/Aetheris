@@ -90,7 +90,8 @@ public static partial class FirmamentBuildAndExport
         if (library is null)
             return KernelResult<FirmamentBuildAndExportResult>.Failure(LibraryDiagnostics(libraryDiagnostics));
         sourceText = library.Source;
-        var exportResult = ExportSource(sourceText, Path.GetDirectoryName(fullSourcePath), allowV1Compatibility: true, frontend.Schema, authoredSource: authoredSource);
+        var exportResult = EnforceBuiltBodyDfm(sourceText, Path.GetDirectoryName(fullSourcePath),
+            ExportSource(sourceText, Path.GetDirectoryName(fullSourcePath), allowV1Compatibility: true, frontend.Schema, authoredSource: authoredSource));
         if (!exportResult.IsSuccess)
         {
             return KernelResult<FirmamentBuildAndExportResult>.Failure(exportResult.Diagnostics);
@@ -186,7 +187,8 @@ public static partial class FirmamentBuildAndExport
         // In-memory compilation is the canonical V2 boundary used by Forge,
         // assemblies, and drawings. Historical V1 execution is intentionally
         // available only to the explicitly versioned file compatibility route.
-        var export = ExportSource(normalized, sourceDirectory, allowV1Compatibility: false, frontend.Schema, resources, sourceText);
+        var export = EnforceBuiltBodyDfm(normalized, sourceDirectory,
+            ExportSource(normalized, sourceDirectory, allowV1Compatibility: false, frontend.Schema, resources, sourceText));
         if (!export.IsSuccess) return export;
         var pmiParity = VerifyV2PmiExportParity(normalized, sourceDirectory, export.Value, resources);
         if (!pmiParity.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(pmiParity.Diagnostics);

@@ -139,7 +139,7 @@ internal static class StepLoopOrientation
     }
 
     /// <summary>Points along an edge from its start vertex to its end vertex.</summary>
-    private static List<Point3D>? Sample(BrepBody body, EdgeId edgeId)
+    internal static List<Point3D>? Sample(BrepBody body, EdgeId edgeId)
     {
         var edge = body.Topology.GetEdge(edgeId);
         if (!body.TryGetVertexPoint(edge.StartVertexId, out var start) || !body.TryGetVertexPoint(edge.EndVertexId, out var end)) return null;

@@ -49,8 +49,6 @@ public static class ResolvedProfileRevolveEmitter
         if (!Direction3D.TryCreate(sourceDirection, out var sourceAxis)) diagnostics.Add($"firmament-revolve-axis-zero-direction:{revolve.Name}");
         var sweepMagnitude = Math.Abs(revolve.SweepRadians);
         var isFull = Math.Abs(sweepMagnitude - 2d * Math.PI) <= Tol;
-        if (revolve.Profile.Loops.Count != 1 && (!allowPartialInnerLoops || isFull))
-            diagnostics.Add($"firmament-revolve-inner-loops-not-supported:{revolve.Name}");
         if (!double.IsFinite(sweepMagnitude) || sweepMagnitude <= Tol) diagnostics.Add($"firmament-revolve-zero-angle:{revolve.Name}");
         if (sweepMagnitude > 2d * Math.PI + Tol) diagnostics.Add($"firmament-revolve-angle-out-of-range:{revolve.Name}");
         if (diagnostics.Count != 0) return new(null, null, diagnostics.Distinct(StringComparer.Ordinal).ToArray());
@@ -64,6 +62,12 @@ public static class ResolvedProfileRevolveEmitter
             return new(null, null, [$"firmament-revolve-axis-not-in-profile-plane:{revolve.Name}"]);
         localDx /= localLength; localDy /= localLength;
 
+        if (revolve.Profile.Loops.Count > 1 && (!allowPartialInnerLoops || isFull))
+        {
+            if (!TryNestedSection(revolve.Profile, Radius, out var nested) || revolve.SweepRadians < 0)
+                return new(null, null, [$"firmament-revolve-inner-loops-not-supported:{revolve.Name}"]);
+            revolve = revolve with { Profile = nested };
+        }
         var firstNonAxis = revolve.Profile.Loops[0].Segments
             .SelectMany(segment => Endpoints(segment.Geometry))
             .FirstOrDefault(point => Math.Abs(Radius(point)) > Tol);
@@ -83,6 +87,8 @@ public static class ResolvedProfileRevolveEmitter
             sourceOrigin, axisDirection, radialDirection, revolve.SweepRadians, isFull, signature, roles,
             ["revolve-profile-authoritative", "revolve-axis-explicit", isFull ? "revolve-periodic-seam" : "revolve-semantic-radial-caps"]);
 
+        if (revolve.Profile.Loops.Count > 1)
+            return EmitGeneral(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, sweepMagnitude);
         if (isFull && TryEmitSphere(revolve, plan, localAxisOrigin, localDx, localDy, out var sphere)) return sphere;
         if (isFull && TryEmitAxisClosedStack(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var stack)) return stack;
         if (isFull && TryEmitAxisClosedMeridian(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, out var axisClosed)) return axisClosed;
@@ -90,6 +96,54 @@ public static class ResolvedProfileRevolveEmitter
         return EmitGeneral(revolve, plan, localAxisOrigin, localDx, localDy, sideSign, sweepMagnitude);
 
         double Radius((double X, double Y) point) => localDx * (point.Y - localAxisOrigin.Y) - localDy * (point.X - localAxisOrigin.X);
+    }
+
+    // Prove strict containment before admitting a second loop. Keep the outer
+    // walk CCW and the cavity clockwise in the positive (radius, height) frame.
+    private static bool TryNestedSection(ResolvedProfile2D profile, Func<(double X, double Y), double> radius,
+        out ResolvedProfile2D nested)
+    {
+        nested = profile;
+        if (profile.Loops.Count != 2) return false;
+        var outer = profile.Loops.Single(l => l.IsOuter);
+        var inner = profile.Loops.Single(l => !l.IsOuter);
+        if (outer.Segments is [{ Geometry: LineArcFullCircle2D a }] && inner.Segments is [{ Geometry: LineArcFullCircle2D b }])
+        {
+            if (a.Center != b.Center || a.Radius <= b.Radius + Tol || b.Radius <= Tol
+                || radius(a.Center) >= -a.Radius - Tol) return false;
+            static ResolvedProfileLoop2D Split(ResolvedProfileLoop2D loop, LineArcFullCircle2D circle, double sweep)
+            {
+                var source = loop.Segments[0];
+                return loop with { Segments = [
+                    source with { Geometry = new LineArcCircularArc2D(circle.Center, circle.Radius, 0, sweep) },
+                    source with { Name = source.Name + ".Return", Geometry = new LineArcCircularArc2D(circle.Center, circle.Radius, sweep, sweep) }
+                ] };
+            }
+            nested = profile with { Loops = [Split(outer, a, Math.PI), Split(inner, b, -Math.PI)] };
+            return true;
+        }
+        if (profile.Loops.SelectMany(l => l.Segments).Any(s => s.Geometry is not LineArcLineSegment2D)) return false;
+        var walls = outer.Segments.Select(s => (LineArcLineSegment2D)s.Geometry).ToArray();
+        var well = inner.Segments.Select(s => (LineArcLineSegment2D)s.Geometry).ToArray();
+        if (walls.Any(w => radius(w.Start) >= -Tol)) return false;
+        foreach (var edge in walls)
+        {
+            var dx = edge.End.X - edge.Start.X;
+            var dy = edge.End.Y - edge.Start.Y;
+            double Distance((double X, double Y) p) =>
+                (dx * (p.Y - edge.Start.Y) - dy * (p.X - edge.Start.X)) / double.Hypot(dx, dy);
+            if (walls.Any(w => Distance(w.Start) < -Tol) || well.Any(w => Distance(w.Start) <= Tol)) return false;
+        }
+        var (area, uncertainty) = ResolvedProfile2DValidator.LoopArea(well);
+        if (Math.Abs(area) <= uncertainty) return false;
+        if (area > 0)
+            inner = inner with { Segments = inner.Segments.Reverse().Select(s =>
+            {
+                var line = (LineArcLineSegment2D)s.Geometry;
+                return s with { Geometry = new LineArcLineSegment2D(line.End, line.Start) };
+            }).ToArray() };
+        nested = profile with { Loops = [outer, inner] };
+        return true;
     }
 
     private static bool TryEmitCubicTip(ResolvedRevolve revolve, RevolveBRepPlan plan,
@@ -149,10 +203,10 @@ public static class ResolvedProfileRevolveEmitter
         result = default!;
         var sections = revolve.Profile.Loops[0].Segments.ToArray();
         var hasArcs = sections.Any(segment => segment.Geometry is LineArcCircularArc2D);
-        if ((!hasArcs && sections.Length != 3)
-            || sections.Any(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D))
-            || sections.Count(segment => segment.Geometry is LineArcLineSegment2D line
-                && Math.Abs(Local(line.Start).X) <= Tol && Math.Abs(Local(line.End).X) <= Tol) != 1) return false;
+        var closures = sections.Count(segment => segment.Geometry is LineArcLineSegment2D line
+            && Math.Abs(Local(line.Start).X) <= Tol && Math.Abs(Local(line.End).X) <= Tol);
+        if (closures is not (1 or 2)
+            || sections.Any(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D))) return false;
 
         var meridian = sections.Select<ResolvedProfileSegment2D, PlanarSpan>(segment => segment.Geometry switch
         {
@@ -160,8 +214,10 @@ public static class ResolvedProfileRevolveEmitter
             LineArcCircularArc2D arc => ProjectArc(arc),
             _ => throw new InvalidOperationException("Expected a line or circular arc in the meridian."),
         }).ToArray();
-        // A pointed cone has one radial cap, one sloping wall, and one axis closure.
-        if (!hasArcs && meridian.OfType<PlanarLine>().Count(line => Math.Abs(line.Start.Y - line.End.Y) <= Tol) != 1)
+        // Flat-ended polygon stacks stay with the monotone stack planner.
+        if (!hasArcs && closures == 1 && !meridian.OfType<PlanarLine>().Any(line =>
+            (Math.Abs(line.Start.X) <= Tol) != (Math.Abs(line.End.X) <= Tol)
+            && Math.Abs(line.Start.Y - line.End.Y) > Tol))
             return false;
         var reversed = LineArcInset.SignedArea(meridian) < 0;
         var emitted = BrepRevolvedShell.Build(meridian,
@@ -344,8 +400,15 @@ public static class ResolvedProfileRevolveEmitter
             var s0 = new SurfaceGeometryId(surfaceId++); geometry.AddSurface(s0, SurfaceGeometry.FromPlane(new PlaneSurface(plan.AxisOrigin, startNormal, plan.AxisDirection))); bindings.AddFaceBinding(new(startFace, s0));
             var s1 = new SurfaceGeometryId(surfaceId); geometry.AddSurface(s1, SurfaceGeometry.FromPlane(new PlaneSurface(plan.AxisOrigin, endNormal, plan.AxisDirection))); bindings.AddFaceBinding(new(endFace, s1));
         }
-        var shell = builder.AddShell(faces); builder.AddBody([shell]);
-        var body = new BrepBody(builder.Model, geometry, bindings, vertexPoints);
+        BrepBodyShellRepresentation? shells = null;
+        if (plan.IsFull && ranges.Count == 2)
+        {
+            var split = ranges[1].Start;
+            shells = new(builder.AddShell(faces[..split]), [builder.AddShell(faces[split..])]) { InnerFacesPointIntoVoid = true };
+            builder.AddBody(shells.OrderedShellIds);
+        }
+        else builder.AddBody([builder.AddShell(faces)]);
+        var body = new BrepBody(builder.Model, geometry, bindings, vertexPoints, shellRepresentation: shells);
         var validation = BrepBindingValidator.Validate(body, requireAllEdgeAndFaceBindings: true);
         return validation.IsSuccess
             ? new(body, plan, plan.Diagnostics.Concat(["revolve-brep-plan-consumed"]).ToArray(), semanticFaces)
@@ -406,6 +469,9 @@ public static class ResolvedProfileRevolveEmitter
             // counterclockwise loop in (radius, axial). The profile's side
             // relative to the axis determines that winding.
             if (surface.Kind == SurfaceGeometryKind.SurfaceOfRevolution) return sideSign < 0;
+            // A single section can contain an inward-facing arc as well, for
+            // example the return along the inside of a bent wall.
+            if (curve is LineArcCircularArc2D arc) return -sideSign * arc.SweepAngleRadians > 0;
             if (curve is not LineArcLineSegment2D line) return true;
             var dr = Radius(line.End) - Radius(line.Start); var da = Axial(line.End) - Axial(line.Start);
             var desired = plan.RadialDirection.ToVector() * da - plan.AxisDirection.ToVector() * dr;
@@ -471,7 +537,9 @@ public static class ResolvedProfileRevolveEmitter
         var start2 = (arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians));
         var mid2 = (arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians + Math.Sign(arc.SweepAngleRadians) * Math.PI / 2d), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians + Math.Sign(arc.SweepAngleRadians) * Math.PI / 2d));
         var center = world(arc.Center, rotation); var start = world(start2, rotation); var mid = world(mid2, rotation);
-        var normal = Direction3D.Create((start - center).Cross(mid - center) * Math.Sign(arc.SweepAngleRadians));
+        // The signed quarter-turn already selects the arc's direction. The
+        // parameter interval below is positive for either sense of traversal.
+        var normal = Direction3D.Create((start - center).Cross(mid - center));
         var circle = new Circle3Curve(center, normal, arc.Radius, Direction3D.Create(start - center));
         return (CurveGeometry.FromCircle(circle), new(0d, Math.Abs(arc.SweepAngleRadians)));
     }

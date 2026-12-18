@@ -1,0 +1,23 @@
+Model GrownPocket {
+  units: mm
+  Static growth: Length = 3mm
+  Static sourceRound: Length = 2mm
+  Static height: Length = 10mm
+  Concept Struct Layout on XY {
+    Rect2 Blank { center: [0mm, 0mm]; size: [40mm, 30mm] }
+    Rect2 Cut { center: [0mm, 0mm]; size: [20mm, 14mm] }
+  }
+  Profile Stock using Layout { Loop Outer { Blank |> TraceLoop |> Outset(growth) } }
+  Profile Opening using Layout { Loop Outer { Cut |> TraceLoop |> Inset(growth) } }
+  Compose Body {
+    Base Plate { profile: Stock; from: -growth; to: height + growth }
+    Pocket Well { on: Top; profile: Opening; depth: 6mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Skin {
+      target: ConvexEdges
+      radius: growth
+      unsafe: Spindle(sourceRound)
+    }
+  }
+}

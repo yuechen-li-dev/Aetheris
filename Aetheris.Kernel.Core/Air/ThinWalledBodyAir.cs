@@ -10,7 +10,7 @@ public sealed record HollowBodyFeature(
     HollowConstructionWitness Witness,
     string Provenance);
 
-/// <summary>Primitive-owned proof that its inner boundary can be derived exactly.</summary>
+/// <summary>Primitive-owned derivation of the inner boundary, including whether its representation is exact.</summary>
 public sealed record HollowConstructionWitness(
     string Kind,
     bool Exact,

@@ -1,0 +1,20 @@
+Template<growth: Length> Model GrownRing {
+  units: mm
+  Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Require Open => growth < 3mm
+  Concept Struct Layout on XZ {
+    Path Section {
+      start: Point2(3mm - growth, -4mm)
+      heading: -90deg
+      Arc LowerRim { radius: growth; turn: 126.86989764584402deg }
+      Arc Globe { radius: 5mm + growth; turn: 106.26020470831196deg }
+      Arc UpperRim { radius: growth; turn: 126.86989764584402deg }
+      Close Bore
+    }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Section |> TraceLoop }
+  }
+  Revolve Body { profile: Meridian; about: Z; angle: full }
+}
+Model Result = GrownRing<growth: 1mm>

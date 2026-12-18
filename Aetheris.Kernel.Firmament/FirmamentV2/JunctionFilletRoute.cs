@@ -32,6 +32,8 @@ internal static class JunctionFilletRoute
 
     internal abstract record Finish(string Name, double Radius, FirmamentV2SourceSpan Span)
     {
+        internal sealed record Convex(string Name, double Radius, FirmamentV2SourceSpan Span, double? SourceRound = null)
+            : Finish(Name, Radius, Span);
         internal sealed record Between(string Name, double Radius, FirmamentV2SourceSpan Span, Operand Left, Operand Right)
             : Finish(Name, Radius, Span);
         internal sealed record Boundary(string Name, double Radius, FirmamentV2SourceSpan Span, string Face, string? WallProfile)
@@ -58,7 +60,10 @@ internal static class JunctionFilletRoute
         var capFinishes = composeFinishes.Where(d => Kind(d) == "Fillet" && Cap(d) is not null
             && (FirmamentSyntaxValues.Reference(Field(d, "Target")) == "Boundary" || WallProfile(d) is not null)).ToHashSet();
         var mouthFinishes = composeFinishes.Where(d => Kind(d) == "Chamfer" && FaceMember(d)?.Member.Text == "Mouth").ToHashSet();
-        var finishes = authoredFinishes.Where(d => Field(d, "Where") is not null || capFinishes.Contains(d) || mouthFinishes.Contains(d)).ToArray();
+        var convexFinishes = composeFinishes.Where(d => Kind(d) == "Fillet"
+            && FirmamentSyntaxValues.Reference(Field(d, "Target")) == "ConvexEdges").ToHashSet();
+        var finishes = authoredFinishes.Where(d => Field(d, "Where") is not null || capFinishes.Contains(d)
+            || mouthFinishes.Contains(d) || convexFinishes.Contains(d)).ToArray();
         if (finishes.Length == 0) return null;
         var found = new List<Finish>();
         var mouthChamfers = new List<MouthChamfer>();
@@ -86,12 +91,13 @@ internal static class JunctionFilletRoute
                 else mouthChamfers.Add(new(name, owner, distance, finish.Span));
                 continue;
             }
-            string[] allowed = cap is null ? ["Where", "Radius", "Kind"] : ["On", "Target", "Radius", "Kind"];
+            var convex = convexFinishes.Contains(finish);
+            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe"] : cap is null ? ["Where", "Radius", "Kind"] : ["On", "Target", "Radius", "Kind"];
             var extra = fields.Select(f => f.Name.Text).FirstOrDefault(f => !allowed.Any(n => FirmamentSyntaxFields.SameField(f, n)));
-            var duplicate = cap is null ? null : allowed.FirstOrDefault(n => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, n)) > 1);
+            var duplicate = cap is null && !convex ? null : allowed.FirstOrDefault(n => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, n)) > 1);
             if (kind != "Fillet")
                 errors.Add(($"{Code}-kind:{name}: 'where' selects edges for EdgeFinish<Fillet> only; '{name}' is {(kind is null ? "missing its kind" : $"a {kind}")}.", finish.Span));
-            else if (where is null && cap is null)
+            else if (where is null && cap is null && !convex)
                 errors.Add(($"{Code}-where-invalid:{name}: 'where' takes a junction: write where: A meets B, where A and B are Compose operations by name or 'role Name' for every operation with that role.", finish.Span));
             else if (extra is not null)
                 errors.Add(($"{Code}-field-unknown:{name}: '{extra}' cannot be used with this fillet selector.", finish.Span));
@@ -99,6 +105,17 @@ internal static class JunctionFilletRoute
                 errors.Add(($"{Code}-field-duplicate:{name}: '{duplicate}' must be given once.", finish.Span));
             else if (!TryLength(Field(finish, "Radius"), out var radius) || !(radius > 0))
                 errors.Add(($"{Code}-radius-invalid:{name}: a junction fillet needs a positive radius.", finish.Span));
+            else if (convex && Field(finish, "Unsafe") is { } mode)
+            {
+                if (mode is CallSyntax { Target: ReferenceSyntax { Name.Text: "Spindle" },
+                        Arguments: [{ Name: null, Default: null, Value: var sourceRound }] }
+                    && TryLength(sourceRound, out var r) && r > 0 && r < radius && finishes.Length == 1)
+                    found.Add(new Finish.Convex(name, radius, finish.Span, r));
+                else
+                    errors.Add(($"{Code}-spindle-invalid:{name}: use unsafe: Spindle(sourceRound) on a single ConvexEdges finish with 0 < sourceRound < radius.", finish.Span));
+            }
+            else if (convex)
+                found.Add(new Finish.Convex(name, radius, finish.Span));
             else if (cap is not null)
                 found.Add(new Finish.Boundary(name, radius, finish.Span, cap, WallProfile(finish)));
             else
@@ -186,6 +203,8 @@ internal static class JunctionFilletRoute
             || !feature.PlanarCapAdditions.Any(addition => AtClippedAddition(between, addition))).ToArray();
         if (rounds.Length > 0 && DraftedSectionStack.HasVaryingSections(feature))
         {
+            if (rounds.OfType<Finish.Convex>().FirstOrDefault() is { } convex)
+                return Refuse(convex, "ConvexEdges requires a constant-section Compose.");
             if (request.Finishes.OfType<Finish.Boundary>().FirstOrDefault() is { } boundary)
                 return Refuse(boundary, "a named cap boundary currently requires a constant-section Compose.");
             if (input.Origins is null)
@@ -233,6 +252,7 @@ internal static class JunctionFilletRoute
                 sides.Add((finish, left!, right!));
             }
             var boundaries = rounds.OfType<Finish.Boundary>().ToArray();
+            var convexRounds = rounds.OfType<Finish.Convex>().ToArray();
             var capEdges = new Dictionary<Finish.Boundary, HashSet<EdgeId>>();
             if (boundaries.Length > 0)
             {
@@ -277,6 +297,8 @@ internal static class JunctionFilletRoute
                     radius ??= finish.Radius;
                     claimed[finish]++;
                 }
+                if (!edge.Concave)
+                    foreach (var finish in convexRounds) Claim(finish);
                 foreach (var (finish, left, right) in sides)
                 {
                     var (aL, aR, bL, bR) = (In(left, edge.InsideA, edge.SurfaceA), In(right, edge.InsideA, edge.SurfaceA), In(left, edge.InsideB, edge.SurfaceB), In(right, edge.InsideB, edge.SurfaceB));
@@ -287,7 +309,7 @@ internal static class JunctionFilletRoute
                 foreach (var (finish, edges) in capEdges)
                     if (edges.Contains(edge.Edge)) Claim(finish);
                 return radius;
-            });
+            }, convexRounds.FirstOrDefault()?.SourceRound);
             if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish with a different radius");
             // Edges are offered before anything is built, so a finish that claimed none is reported as such even when
             // the construction refuses later; a refusal before any edge was offered is reported as itself.
@@ -296,6 +318,8 @@ internal static class JunctionFilletRoute
                 return Refuse(empty, $"no edge of the body lies where these operations meet ({touching[empty].Left} edges touch {Describe(empty.Left)}'s faces, {touching[empty].Right} touch {Describe(empty.Right)}'s)");
             if (capEdges.Keys.FirstOrDefault(finish => claimed[finish] == 0) is { } emptyCap)
                 return Refuse(emptyCap, "the selected cap has no sharp boundary edges.");
+            if (convexRounds.FirstOrDefault(finish => claimed[finish] == 0) is { } emptyRound)
+                return Refuse(emptyRound, "the body has no sharp convex edges.");
             if (!rounded.IsSuccess) return Refuse(rounds[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: rounds);
             // Faces the construction left split on one surface go back together before export.
             body = BrepSplitFaceMerge.Merge(rounded.Value);
@@ -539,6 +563,7 @@ internal static class JunctionFilletRoute
     {
         Finish.Between junction => $"where {Describe(junction.Left)} meets {Describe(junction.Right)}",
         Finish.Boundary boundary => boundary.Face,
+        Finish.Convex => "ConvexEdges",
         _ => throw new InvalidOperationException("Missing fillet selector.")
     };
 

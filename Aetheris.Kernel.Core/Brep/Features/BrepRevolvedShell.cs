@@ -150,9 +150,28 @@ public static class BrepRevolvedShell
             faces.Add(face);
             spanFaces[i] = face;
         }
-        var shell = builder.AddShell(faces);
-        builder.AddBody([shell]);
-        var body = new BrepBody(builder.Model, geometry, bindings, vertexPoints);
+        BrepBodyShellRepresentation? shells = null;
+        // A run down the axis sweeps no area. Two disjoint runs separate the
+        // exterior from a sealed cavity in a single CCW meridian.
+        var closures = Enumerable.Range(0, loop.Count).Where(i => !spanFaces.ContainsKey(i))
+            .OrderBy(i => points[i].Y).ToArray();
+        if (closures.Length == 2)
+        {
+            var low = closures[0];
+            var high = closures[1];
+            double EndZ(int i) => points[(i + 1) % points.Length].Y;
+            if (EndZ(low) >= points[low].Y - Tol || EndZ(high) >= points[high].Y - Tol
+                || points[low].Y >= EndZ(high) - Tol)
+                return Failure("revolve-shell-invalid-closures", "A sealed cavity requires two separated descending axis intervals.");
+            FaceId[] Run(int start, int end) => Enumerable.Range(1, (end - start + loop.Count) % loop.Count - 1)
+                .Select(offset => spanFaces[(start + offset) % loop.Count]).ToArray();
+            shells = new(builder.AddShell(Run(low, high)), [builder.AddShell(Run(high, low))]) { InnerFacesPointIntoVoid = true };
+            builder.AddBody(shells.OrderedShellIds);
+        }
+        else if (closures.Length > 2)
+            return Failure("revolve-shell-invalid-closures", "At most one sealed axial cavity is supported.");
+        else builder.AddBody([builder.AddShell(faces)]);
+        var body = new BrepBody(builder.Model, geometry, bindings, vertexPoints, shellRepresentation: shells);
         var preflight = BrepExportPreflight.Validate(body);
         if (!preflight.IsValid)
             return Failure("revolve-shell-preflight", string.Join("; ", preflight.Diagnostics.Where(d => d.Severity == BrepExportPreflightSeverity.Error).Take(6).Select(d => d.Code + ": " + d.Message)));

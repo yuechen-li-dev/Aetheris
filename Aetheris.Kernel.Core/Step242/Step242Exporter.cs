@@ -190,7 +190,8 @@ public static class Step242Exporter
                 var reportedVolume = body.FaceOrientationReport?.Shells.FirstOrDefault(shell => shell.ShellId == innerShellId
                     && shell.Qualification == FaceOrientationQualification.DerivedQualified)?.SignedVolumeAfterGlobalProjection;
                 var reverseVoid = reportedVolume is { } signedVolume ? signedVolume < 0d
-                    : BrepBoundaryVolume.TryVolume(body, innerShell.FaceIds, out var volume, out var error, out _) && volume < -100d * error;
+                    : shellRepresentation.InnerFacesPointIntoVoid
+                      || BrepBoundaryVolume.TryVolume(body, innerShell.FaceIds, out var volume, out var error, out _) && volume < -100d * error;
                 var innerClosedShellId = BuildClosedShell(writer, body, model, innerShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics, reverseVoid);
                 if (innerClosedShellId is null)
                 {

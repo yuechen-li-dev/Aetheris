@@ -246,9 +246,24 @@ internal static class ClosedBoundary2Authoring
             [4, 4], [0d, 1d], "UNSPECIFIED", false, false, "UNSPECIFIED");
         var axis = new Vector3D(0, 0, 1);
         RuledBoundaryLoft.Differential Sample(double t) => new(spine.Evaluate(t), spine.EvaluateTangent(t), spine.EvaluateSecondDerivative(t));
-        var right = RuledBoundaryLoft.Fit(Sample, axis, width / 2d);
-        var left = RuledBoundaryLoft.Fit(Sample, axis, -width / 2d);
-        if (right is null || left is null)
+        var side = body.Reference("Side", "Centered");
+        if (side is not ("Centered" or "Left" or "Right"))
+            return Invalid(name, "offset-band-side: use Left, Right or Centered", diagnostics);
+        // Positive offsets follow tangent cross +Z. For a one-sided band keep
+        // the exact source cubic split at the same parameters as the fitted
+        // rail, so tessellation samples both sides of a thin strip together.
+        var reach = side == "Centered" ? width / 2d : width;
+        var firstRail = RuledBoundaryLoft.Fit(Sample, axis, side == "Left" ? -reach : reach);
+        if (firstRail is null)
+            return Invalid(name, "offset-band-fold-or-fit", diagnostics);
+        var right = side == "Left" ? firstRail.Stock : firstRail.Offset;
+        var left = side switch
+        {
+            "Left" => firstRail.Offset,
+            "Right" => firstRail.Stock,
+            _ => RuledBoundaryLoft.Fit(Sample, axis, -reach)?.Offset
+        };
+        if (left is null)
             return Invalid(name, "offset-band-fold-or-fit", diagnostics);
 
         var text = new StringBuilder();
@@ -258,12 +273,12 @@ internal static class ClosedBoundary2Authoring
         var segments = new Dictionary<string, (string Start, string End)>(StringComparer.Ordinal);
         var area = 0d;
         var perimeter = 0d;
-        var rightIds = AddSide("Right", right.Offset);
-        var leftIds = AddSide("Left", left.Offset.Reverse().ToArray());
-        AddEnd("End", rightIds[^1], leftIds[0], right.Offset[^1], left.Offset[^1]);
-        AddEnd("Start", leftIds[^1], rightIds[0], left.Offset[0], right.Offset[0]);
-        var rightCount = (right.Offset.Length - 1) / 3;
-        var leftCount = (left.Offset.Length - 1) / 3;
+        var rightIds = AddSide("Right", right);
+        var leftIds = AddSide("Left", left.Reverse().ToArray());
+        AddEnd("End", rightIds[^1], leftIds[0], right[^1], left[^1]);
+        AddEnd("Start", leftIds[^1], rightIds[0], left[0], right[0]);
+        var rightCount = (right.Length - 1) / 3;
+        var leftCount = (left.Length - 1) / 3;
         var trace = generatedEdges.Take(rightCount).Append(aliases["End"])
             .Concat(generatedEdges.Skip(rightCount).Take(leftCount)).Append(aliases["Start"]);
         // Independent segment declarations keep a richly fitted band from

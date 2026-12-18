@@ -1,0 +1,8 @@
+Model HollowBox {
+  units: mm
+  Concept Struct Layout {
+    Box Stock { min: [0mm, 0mm, 0mm]; max: [10mm, 8mm, 6mm] }
+    Box Void { min: [1mm, 1mm, 1mm]; max: [9mm, 7mm, 5mm] }
+  }
+  Compose Body { region: Except(Layout.Stock, Layout.Void) }
+}

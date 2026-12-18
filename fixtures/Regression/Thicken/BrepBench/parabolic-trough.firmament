@@ -1,0 +1,18 @@
+// Elevate the quadratic (-4,2), (0,-2), (4,2) to a cubic without changing the curve.
+Template<thickness: Length, width: Length> Model ParabolicTrough {
+  units: mm
+  Require Regular => thickness > 0mm && thickness < 4mm && width > 0mm
+  Concept Struct Layout on XZ {
+    OffsetBand2 Section {
+      from: [-4mm, 2mm]
+      control1: [-4mm / 3, -2mm / 3]
+      control2: [4mm / 3, -2mm / 3]
+      to: [4mm, 2mm]
+      side: Left
+      width: thickness
+    }
+  }
+  Profile Wall using Layout { Loop Outer { Section |> TraceLoop } }
+  Extrude Body { profile: Wall; from: -width; to: 0mm }
+}
+Model Result = ParabolicTrough<thickness: 1mm, width: 10mm>

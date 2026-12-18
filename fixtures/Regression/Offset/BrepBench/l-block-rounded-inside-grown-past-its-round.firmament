@@ -1,0 +1,17 @@
+Model GrownPlate {
+  units: mm
+  Static growth: Length = 5mm
+  Static sourceRound: Length = 4mm
+  Concept Struct Layout on XY {
+    Polygon2 Plan { points: [[0mm, 0mm], [20mm, 0mm], [20mm, 5mm], [5mm, 5mm], [5mm, 15mm], [0mm, 15mm]] }
+  }
+  Profile Section using Layout { Loop Outer { Plan |> TraceLoop |> Outset(growth) } }
+  Compose Body { Base Stock { profile: Section; from: -growth; to: 8mm + growth } }
+  Modify Body {
+    EdgeFinish<Fillet> Skin {
+      target: ConvexEdges
+      radius: growth
+      unsafe: Spindle(sourceRound)
+    }
+  }
+}

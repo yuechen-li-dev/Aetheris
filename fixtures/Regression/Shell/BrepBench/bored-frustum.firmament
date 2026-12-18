@@ -1,0 +1,20 @@
+Template<u: Length> Model BoredFrustum {
+  units: mm
+  Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Polygon2 Section { points: [[u, 0mm], [6 * u, 0mm], [3 * u, 4 * u], [u, 4 * u]] }
+    Path Ring {
+      start: Point2(2 * u, u)
+      heading: 0deg
+      Line Bottom { length: 2 * u }
+      Line Taper { to: Point2(2 * u, 11 * u / 3) }
+      Close Bore
+    }
+  }
+  Profile Wall using Layout {
+    Loop Outer { Section |> TraceLoop }
+    Loop Inner { Ring |> TraceLoop }
+  }
+  Revolve Body { profile: Wall; about: Z; angle: full }
+}
+Model Cup = BoredFrustum<u: 1mm>

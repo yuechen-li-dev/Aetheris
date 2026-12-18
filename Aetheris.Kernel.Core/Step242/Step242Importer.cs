@@ -242,6 +242,7 @@ public static class Step242Importer
 
         shellFaceEntityIds.Add(outerShellFacesResult.Value);
 
+        var reversedVoidFaces = new HashSet<int>();
         if (isBrepWithVoids)
         {
             var voidShellRefsResult = Step242SubsetDecoder.ReadReferenceList(brepEntity, 2, "BREP_WITH_VOIDS void shells");
@@ -264,6 +265,10 @@ public static class Step242Importer
                 }
 
                 shellFaceEntityIds.Add(voidShellFacesResult.Value);
+                var shell = document.TryGetEntity(voidShellRef.TargetId).Value;
+                if (shell.Name.Equals("ORIENTED_CLOSED_SHELL", StringComparison.OrdinalIgnoreCase)
+                    && shell.Arguments.LastOrDefault() is Step242BooleanValue { Value: false })
+                    reversedVoidFaces.UnionWith(voidShellFacesResult.Value);
             }
         }
 
@@ -397,7 +402,8 @@ public static class Step242Importer
                     return KernelResult<BrepBody>.Failure(boundOrientationResult.Diagnostics);
                 }
 
-                var boundAgreesWithLoop = boundOrientationResult.Value;
+                // ORIENTED_CLOSED_SHELL(.F.) reverses both the face and its boundary walk.
+                var boundAgreesWithLoop = boundOrientationResult.Value != reversedVoidFaces.Contains(faceEntity.Id);
                 var isDeclaredOuter = string.Equals(boundEntity.Name, "FACE_OUTER_BOUND", StringComparison.OrdinalIgnoreCase);
 
                 var loopEntityResult = document.TryGetEntity(loopRefResult.Value.TargetId);
@@ -750,7 +756,8 @@ public static class Step242Importer
                 faceSameSenseResult.Value,
                 faceEntity.Id,
                 surfaceResult.Value.ReferenceId)));
-            var loopOrientation = DeriveSupportAlignedBoundaries(classifyResult.Value, surfaceGeometry, faceSameSenseResult.Value);
+            var loopOrientation = DeriveSupportAlignedBoundaries(classifyResult.Value, surfaceGeometry,
+                faceSameSenseResult.Value != reversedVoidFaces.Contains(faceEntity.Id));
             supportAlignedBoundary[faceId] = loopOrientation.FaceAligned;
             foreach (var pair in loopOrientation.Loops) supportAlignedLoopBoundary[pair.Key] = pair.Value;
         }

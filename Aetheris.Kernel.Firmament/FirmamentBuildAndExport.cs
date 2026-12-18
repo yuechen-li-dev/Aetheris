@@ -2564,11 +2564,14 @@ public static partial class FirmamentBuildAndExport
         // unmodified Hollow here would silently lose the authored openings.
         if ((document.ModifyBlocks ?? []).Any(block => (block.Perforations?.Count ?? 0) > 0)) return null;
         var solid = document.Solid;
-        if (solid.Hollow is null || solid.Hollow.Openings.Count != 1 || solid.Hollow.Openings[0] != "Top")
+        if (solid.Hollow is null || (solid.Primitive is FirmamentV2EllipsoidRecord
+                ? solid.Hollow.Openings.Count != 0 : solid.Hollow.Openings is not ["Top"]))
             return HollowFailure("UnsupportedOpening");
 
         KernelResult<ThinWalledBodyRealization> realization = solid.Primitive switch
         {
+            FirmamentV2EllipsoidRecord spheroid => ThinWalledBodyBRepPlanner.CreateSpheroid(
+                spheroid.Radii[0], spheroid.Radii[2], solid.Hollow.WallThickness),
             FirmamentV2RoundedBoxRecord rounded when rounded.Size.Count == 3 => HollowPrimitives.RoundedBox(rounded.Size[0], rounded.Size[1], rounded.Size[2], rounded.CornerRadius, solid.Hollow.WallThickness),
             FirmamentV2FrustumRecord frustum => ThinWalledBodyBRepPlanner.CreateFrustum(frustum.BottomRadius, frustum.TopRadius, frustum.Height, solid.Hollow.WallThickness),
             FirmamentV2CylinderRecord cylinder => ThinWalledBodyBRepPlanner.CreateCylinder(cylinder.Radius, cylinder.Height, solid.Hollow.WallThickness, solid.Hollow.BottomBlendRadius),
@@ -2595,6 +2598,7 @@ public static partial class FirmamentBuildAndExport
         var r = realization.Value;
         var volume = solid.Primitive switch
         {
+            FirmamentV2EllipsoidRecord spheroid => SpheroidHollowVolume(spheroid.Radii[0], spheroid.Radii[2], r.Feature.WallThickness),
             FirmamentV2RoundedBoxRecord rounded => RoundedHollowVolume(rounded, r.Feature.WallThickness),
             FirmamentV2FrustumRecord frustum => FrustumHollowVolume(frustum, r.Feature.WallThickness),
             FirmamentV2CylinderRecord cylinder => CylinderHollowVolume(cylinder, r.Feature.WallThickness, solid.Hollow.BottomBlendRadius),
@@ -2605,6 +2609,22 @@ public static partial class FirmamentBuildAndExport
             body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), surfaces.Count(x => x == SurfaceGeometryKind.Plane), surfaces.Count(x => x == SurfaceGeometryKind.Cylinder), surfaces.Count(x => x == SurfaceGeometryKind.Cone), r.Plan.RimFaces.Count,
             volume, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimportedManifold);
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, solid.Name, 0, "air-hollow", "thin-walled-body", Hollow: report));
+    }
+
+    private static string SpheroidHollowVolume(double a, double c, double t)
+    {
+        // Steiner's inner parallel volume, valid below the first curvature singularity.
+        // Integral of 1/sqrt(x² + (y²-x²)u²) from 0 to 1, including the spherical limit.
+        static double Integral(double x, double y)
+        {
+            if (x == y) return 1 / x;
+            var delta = double.Sqrt(double.Abs(y - x) * (y + x));
+            return (y > x ? double.Asinh(delta / x) : double.Atan2(delta, y)) / delta;
+        }
+        var area = double.Tau * a * (a + c * c * Integral(c, a));
+        var mean = double.Tau * (c + a * a * Integral(a, c));
+        var volume = t * (area - t * (mean - 4 * double.Pi * t / 3));
+        return FormattableString.Invariant($"analytic={volume:R}");
     }
 
     private static string RoundedHollowVolume(FirmamentV2RoundedBoxRecord rounded, double t)

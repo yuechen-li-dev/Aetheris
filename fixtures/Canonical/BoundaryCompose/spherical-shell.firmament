@@ -1,0 +1,15 @@
+Template<cut: Length, radius: Length = 5mm, wall: Length = 1mm>
+Model SphericalShell {
+  units: mm
+  Require WallFits => wall > 0mm && radius > wall
+  Require CutOnBall => cut > -radius && radius > cut
+
+  Concept Struct Layout {
+    Sphere Outside { center: [0mm, 0mm, 0mm]; radius: radius }
+    Sphere Cavity { center: [0mm, 0mm, 0mm]; radius: radius - wall }
+    Plane Mouth { origin: [0mm, 0mm, cut]; normal: [0, 0, 1] }
+  }
+  Compose Body { region: Below(Except(Layout.Outside, Layout.Cavity), Layout.Mouth) }
+}
+
+Model OpenCap = SphericalShell<cut: 3mm>

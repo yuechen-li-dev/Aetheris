@@ -12,6 +12,34 @@ namespace Aetheris.Kernel.Firmament.Tests;
 public sealed class BoundaryComposeTests
 {
     [Theory]
+    [InlineData("3", 2, false, 212.581102893)]
+    [InlineData("3.9999", 2, false, 240.852609342)]
+    [InlineData("4.5", 1, true, 251.720111369)]
+    [InlineData("0", 2, false, 127.758101246)]
+    public void ClippingTheSameHollowBallResolvesTheOpeningBeforeMeshing(
+        string cut, int rimCount, bool sealedCavity, double expectedVolume)
+    {
+        var source = Source("spherical-shell").Replace("cut: 3mm", $"cut: {cut}mm", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(sealedCavity, built.Value.StepText.Contains("BREP_WITH_VOIDS(", StringComparison.Ordinal));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var body = imported.Value;
+        Assert.Single(body.Topology.Bodies);
+        Assert.Equal(sealedCavity ? 2 : 1, body.Topology.Shells.Count());
+        var disk = Assert.Single(body.Topology.Faces, f => body.GetFaceSurface(f.Id).Plane is not null);
+        Assert.Equal(rimCount, body.GetLoopIds(disk.Id).Count);
+        Assert.Equal(2, body.Topology.Faces.Count(f => body.GetFaceSurface(f.Id).Sphere is not null));
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+            { ChordTolerance = 0.002, AngularToleranceRadians = Math.PI / 90, MaximumSegments = 1024 });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
+        Assert.Equal(!sealedCavity, report.IsConnected);
+        Assert.InRange(report.SignedVolume, expectedVolume * 0.999, expectedVolume * 1.001);
+    }
+
+    [Theory]
     [InlineData("sphere-lens", 2, 108.90854532444617)]
     [InlineData("spheres-union", 2, 938.2890058721515)]
     [InlineData("sphere-pocket", 7, 3738.2006122008506)]
@@ -52,6 +80,7 @@ public sealed class BoundaryComposeTests
     [InlineData("spherical-pocket-shortcut", "at: [0mm, 0mm]", "at: [6mm, 0mm]", "pocket-breakout")]
     [InlineData("spherical-pocket-shortcut", "Stock.Top", "Stock.Bottom", "pocket-support")]
     [InlineData("hemisphere", "orientation: Reverse", "", "cap-faces-invalid")]
+    [InlineData("spherical-shell", "cut: 3mm", "cut: 4mm", "spherical-void-tangent")]
     [InlineData("offset-hole-sphere", "5mm, 0mm, 0mm", "7mm, 0mm, 0mm", "bore-support-unsupported")]
     [InlineData("napkin-ring", "radius: 3mm", "radius: 3mm; from: -4.5mm; to: 4.5mm", "bore-support-unsupported")]
     [InlineData("steinmetz-common", "axis: YAxis; radius: 5mm", "axis: YAxis; radius: 4mm", "crossed-support-unsupported")]

@@ -1,0 +1,19 @@
+Template<major: Length, tube: Length, thickness: Length> Model InnerTorusWall {
+  units: mm
+  Require Fits => major > tube + thickness && tube > 0mm && thickness > 0mm
+  Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Center { position: [major, 0mm] }
+    Point2 Top { position: [major, tube] }
+    Point2 Bottom { position: [major, -tube] }
+    Point2 High { position: [major, tube + thickness] }
+    Point2 Low { position: [major, -tube - thickness] }
+    Arc2 Outside { center: Center; from: High; to: Low }
+    Line2 Heel { from: Low; to: Bottom }
+    Arc2 Sheet { center: Center; from: Top; to: Bottom }
+    Line2 Crown { from: Top; to: High }
+  }
+  Profile Wall using Layout { Loop Outer { Outside |> Heel |> Reverse Sheet |> Crown |> Close } }
+  Revolve Body { profile: Wall; about: Z; angle: full }
+}
+Model Result = InnerTorusWall<major: 6mm, tube: 2mm, thickness: 1mm>

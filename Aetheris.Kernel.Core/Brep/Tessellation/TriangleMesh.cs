@@ -8,7 +8,12 @@ public sealed record TriangleMesh(
     IReadOnlyList<Vector3D> Normals,
     IReadOnlyList<int> TriangleIndices,
     IReadOnlySet<(int A, int B)> HardEdges,
-    string DeterministicHash);
+    string DeterministicHash)
+{
+    // Exclusive index offsets in outer-then-void order. Vertex welding for STL
+    // preserves triangle order, so the same partition is checked after rounding.
+    internal IReadOnlyList<int>? ShellIndexEnds { get; init; }
+}
 
 public sealed record TriangleMeshTopologyReport(
     bool IsWatertight,
@@ -62,16 +67,36 @@ public static class TriangleMeshValidator
         var nonmanifold = edges.Count(pair => pair.Value.Count != 2);
         var conflicts = edges.Count(pair => pair.Value.Count == 2 && pair.Value.Balance != 0);
         var connected = components == 1;
-        var volume = SignedVolume(mesh);
+        var volume = SignedVolume(mesh, 0, mesh.TriangleIndices.Count);
+        var shellLayoutValid = mesh.ShellIndexEnds is { } ends ? CheckShells(ends) : connected;
         var consistent = cracks == 0 && nonmanifold == 0 && conflicts == 0;
         var splitFans = consistent && duplicate == 0 && zero == 0 ? CountSplitVertexFans(mesh) : 0;
-        var validVolume = consistent && splitFans == 0 && connected && duplicate == 0 && zero == 0 && double.IsFinite(volume);
+        var validVolume = consistent && splitFans == 0 && shellLayoutValid && duplicate == 0 && zero == 0 && double.IsFinite(volume);
         var outward = validVolume && volume > 0d;
         report = new TriangleMeshTopologyReport(outward, connected, outward, cracks, nonmanifold, duplicate, zero,
             mesh.TriangleIndices.Count / 3, mesh.Positions.Count, volume)
         { OrientationConflictEdgeCount = conflicts, NonManifoldVertexCount = splitFans, IsConsistentlyOriented = consistent, HasValidSignedVolume = validVolume };
         failure = report.IsWatertight ? null : $"Triangle mesh topology failed: cracks={cracks}, nonmanifold={nonmanifold}, nonmanifoldVertices={splitFans}, orientationConflicts={conflicts}, duplicates={duplicate}, zeroArea={zero}, connected={connected}, signedVolumeValid={validVolume}, signedVolume={volume:R}.";
         return report.IsWatertight;
+
+        bool CheckShells(IReadOnlyList<int> ends)
+        {
+            if (ends.Count != components || ends.Count == 0 || ends[^1] != mesh.TriangleIndices.Count) return false;
+            var roots = new HashSet<int>();
+            var start = 0;
+            foreach (var end in ends)
+            {
+                if (end <= start || end > mesh.TriangleIndices.Count || end % 3 != 0) return false;
+                var root = Root(mesh.TriangleIndices[start]);
+                if (!roots.Add(root)) return false;
+                for (var i = start; i < end; i += 3)
+                    if (Root(mesh.TriangleIndices[i]) != root) return false;
+                var signed = SignedVolume(mesh, start, end);
+                if (!double.IsFinite(signed) || (start == 0 ? signed <= 0 : signed >= 0)) return false;
+                start = end;
+            }
+            return true;
+        }
 
         void AddEdge(int x, int y)
         {
@@ -145,14 +170,14 @@ public static class TriangleMeshValidator
         return count;
     }
 
-    private static double SignedVolume(TriangleMesh mesh)
+    private static double SignedVolume(TriangleMesh mesh, int start, int end)
     {
-        if (mesh.Positions.Count == 0) return 0;
+        if (start == end) return 0;
         // A nearby anchor avoids cancellation for closed parts far from world
         // zero. This is numerical conditioning, not a closure/orientation proof.
-        var origin = mesh.Positions[0];
+        var origin = mesh.Positions[mesh.TriangleIndices[start]];
         var volume = 0d; var compensation = 0d;
-        for (var i = 0; i < mesh.TriangleIndices.Count; i += 3)
+        for (var i = start; i < end; i += 3)
         {
             var a = mesh.Positions[mesh.TriangleIndices[i]]; var b = mesh.Positions[mesh.TriangleIndices[i + 1]]; var c = mesh.Positions[mesh.TriangleIndices[i + 2]];
             var term = (a - origin).Dot((b - origin).Cross(c - origin)) / 6d;

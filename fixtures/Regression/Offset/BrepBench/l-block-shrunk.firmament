@@ -1,0 +1,9 @@
+Template<shrink: Length> Model ErodedPlate {
+  units: mm
+  Concept Struct Layout on XY {
+    Polygon2 Plan { points: [[0mm, 0mm], [20mm, 0mm], [20mm, 5mm], [5mm, 5mm], [5mm, 15mm], [0mm, 15mm]] }
+  }
+  Profile Section using Layout { Loop Outer { Plan |> TraceLoop |> Inset(shrink, Round) } }
+  Extrude Body { profile: Section; from: shrink; to: 8mm - shrink }
+}
+Model Result = ErodedPlate<shrink: 1mm>

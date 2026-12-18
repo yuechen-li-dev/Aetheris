@@ -21,7 +21,9 @@ public static partial class SurfaceMeshIrTessellator
         SurfaceOfRevolutionSurface surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
         List<SurfaceMeshVertex> vertices, ref int nextId)
     {
-        if (surface.Directrix.BSpline3 is not { Degree: 3, ControlPoints.Count: 4 } cubic
+        if (surface.Directrix.BSpline3 is not { Degree: 3, ClosedCurve: false } cubic
+            || cubic.KnotMultiplicities[0] != 4 || cubic.KnotMultiplicities[^1] != 4
+            || cubic.KnotMultiplicities.Skip(1).SkipLast(1).Any(m => m > 3)
             || body.GetLoopIds(face) is not [var loop]
             || (surface.DirectrixTrim is { } trim && (trim.Start != cubic.DomainStart || trim.End != cubic.DomainEnd))) return null;
         var axis = surface.AxisDirection.ToVector();
@@ -31,12 +33,14 @@ public static partial class SurfaceMeshIrTessellator
         if ((pole - surface.AxisOrigin).Cross(axis).Length > Epsilon || double.Abs(along) <= Epsilon
             || double.Abs(radialVector.Dot(axis)) > Epsilon || !radialVector.TryNormalize(out var radial)) return null;
         var meridianNormal = axis.Cross(radial);
+        var previous = 0d;
         foreach (var control in cubic.ControlPoints.Skip(1))
         {
             var offset = control - pole;
             var fraction = offset.Dot(axis) / along;
             if (double.Abs(offset.Dot(meridianNormal)) > Epsilon || offset.Dot(radial) <= Epsilon
-                || fraction < -Epsilon || fraction > 1d + Epsilon) return null;
+                || fraction < previous - Epsilon || fraction > 1d + Epsilon) return null;
+            previous = fraction;
         }
 
         var evaluator = new RevolvedCubicTipEvaluator(surface, cubic, radial, pole, along);
@@ -266,14 +270,16 @@ public static partial class SurfaceMeshIrTessellator
         if (curves.Any(plan => plan.CurveKind != CurveGeometryKind.Circle3 || plan.IsClosed)) return null;
         var axis = torus.Axis.ToVector();
         var tolerance = 1e-8d * torus.MinorRadius;
-        var equators = curves.Where(plan => plan.Samples.All(sample =>
+        // The parallel opposite the pole can be a trimmed latitude, including
+        // the circle tangent to a planar cap on the inner side of a spindle.
+        var parallels = curves.Where(plan => plan.Samples.All(sample =>
         {
-            var vector = sample.Position - torus.Center;
-            return double.Abs(vector.Dot(axis)) < tolerance && double.Abs(vector.Length - torus.MajorRadius - torus.MinorRadius) < tolerance;
+            var delta = sample.Position - plan.Samples[0].Position;
+            return double.Abs(delta.Dot(axis)) < tolerance;
         })).ToArray();
-        if (equators is not [var equator]) return null;
-        var rim = equator.Samples.ToArray();
-        var sides = curves.Where(plan => plan.EdgeId != equator.EdgeId).ToArray();
+        if (parallels is not [var parallel]) return null;
+        var rim = parallel.Samples.ToArray();
+        var sides = curves.Where(plan => plan.EdgeId != parallel.EdgeId).ToArray();
         if (Rows(sides[0], rim[0].Id) is null) Array.Reverse(sides);
         if (Rows(sides[0], rim[0].Id) is not { } left || Rows(sides[1], rim[^1].Id) is not { } right
             || left.Length != right.Length || left[^1].Id != right[^1].Id
@@ -287,6 +293,7 @@ public static partial class SurfaceMeshIrTessellator
             return double.Atan2(z, (vector - axis * z).Length - torus.MajorRadius);
         }).ToArray();
         vs[^1] = collapsed;
+        if (Enumerable.Range(0, rim.Length).Any(i => (torus.Evaluate(us[i].U, vs[0]) - rim[i].Position).Length > tolerance)) return null;
         if (Enumerable.Range(0, vs.Length).Any(row => (torus.Evaluate(us[0].U, vs[row]) - left[row].Position).Length > tolerance
             || (torus.Evaluate(us[^1].U, vs[row]) - right[row].Position).Length > tolerance)) return null;
         var grid = new int[vs.Length, rim.Length];
@@ -303,7 +310,7 @@ public static partial class SurfaceMeshIrTessellator
                 vertices.Add(new(grid[row, column], torus.Evaluate(us[column].U, vs[row]), us[column].U, vs[row]));
             }
         }
-        var aligned = (us[^1].U - us[0].U) * collapsed > 0d;
+        var aligned = (us[^1].U - us[0].U) * (collapsed - vs[0]) > 0d;
         return new(face, new(SurfaceMeshSupportKind.Torus, Torus: torus), [loop], BuildOrientedGrid(grid, aligned == sameSense),
             sameSense, ChartId: "SpindleSector");
 
@@ -387,7 +394,13 @@ public static partial class SurfaceMeshIrTessellator
         if (body.GetLoopIds(face) is not [var loop]) return null;
         var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
         var latitude = SphericalBandLatitudeOffset(body, uses, sphere);
-        if (latitude < 0 || !TryGetFourSidedBoundary(body, face, plans, out var band, latitude)) return null;
+        if (latitude < 0) return null;
+        // A complete band has two closed parallels and walks the same
+        // meridian twice. Keep its shared samples at both ends of the grid.
+        var periodic = plans[uses[latitude].EdgeId].IsClosed && plans[uses[latitude + 2].EdgeId].IsClosed
+            && uses[1 - latitude].EdgeId == uses[3 - latitude].EdgeId
+            && uses[1 - latitude].IsReversed != uses[3 - latitude].IsReversed;
+        if (!TryGetFourSidedBoundary(body, face, plans, out var band, latitude, allowClosed: periodic)) return null;
         if (ProjectSphereLatitude(sphere, band.Top[0].Position) is not { } start
             || ProjectSphereLatitude(sphere, band.Top[^1].Position) is not { } other
             || ProjectSphereLatitude(sphere, band.Bottom[0].Position) is not { } end)
@@ -408,7 +421,7 @@ public static partial class SurfaceMeshIrTessellator
         }
         var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: sphere);
         var patch = BuildFourSidedPatch(face, sameSense, support, [loop], band,
-            point => ProjectSphereLatitude(sphere, point), sphere.Evaluate, vertices, ref nextId, hasPeriodicUSeam: false);
+            point => ProjectSphereLatitude(sphere, point), sphere.Evaluate, vertices, ref nextId, hasPeriodicUSeam: periodic);
         return patch is null ? null : patch with { ChartId = SphericalBandChart };
     }
 

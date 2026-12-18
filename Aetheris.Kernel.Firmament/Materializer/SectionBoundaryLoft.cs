@@ -13,6 +13,65 @@ internal static class SectionBoundaryLoft
     private static readonly Direction3D ZAxis = Direction3D.Create(new(0, 0, 1));
     private const double Tolerance = BoundaryComposePlanner.LinearTolerance;
 
+    internal static BoundaryComposePlan? HollowRectangle(string name, double from, double to,
+        (double X, double Y) rear, (double X, double Y) front, double thickness, out string? error)
+    {
+        var height = to - from;
+        if (!double.IsFinite(height) || height <= Tolerance || !double.IsFinite(thickness) || thickness <= Tolerance)
+        {
+            error = "Use increasing elevations and a positive normal thickness.";
+            return null;
+        }
+        // Moving the plane x - slope*z = c by its normal distance moves
+        // the intercept by thickness * |(1, 0, -slope)|. Y slopes independently.
+        var dx = thickness * double.Hypot(1, (front.X - rear.X) / height);
+        var dy = thickness * double.Hypot(1, (front.Y - rear.Y) / height);
+        if (!(double.Min(rear.X, front.X) > dx + Tolerance && double.Min(rear.Y, front.Y) > dy + Tolerance))
+        {
+            error = "The normal wall thickness closes the rectangular bore.";
+            return null;
+        }
+        var faces = new List<BoundaryComposeFace>();
+        var outside = Walls("Outside", 0, 0, false);
+        var inside = Walls("Inside", dx, dy, true);
+        faces.Add(PlanarFace(name + ".Bottom", name, outside.Bottom[0].Start, Direction3D.Create(new(0, 0, -1)), XAxis,
+            Reverse(outside.Bottom)) with { SecondTrim = Reverse(inside.Bottom) });
+        faces.Add(PlanarFace(name + ".Top", name, outside.Top[0].Start, ZAxis, XAxis,
+            Forward(outside.Top)) with { SecondTrim = Forward(inside.Top) });
+        error = null;
+        return new(name, faces);
+
+        static BoundaryUse[] Reverse(BoundaryEdge[] edges) => edges.Reverse().Select(edge => edge.Backward).ToArray();
+        static BoundaryUse[] Forward(BoundaryEdge[] edges) => edges.Select(edge => edge.Forward).ToArray();
+        (BoundaryEdge[] Bottom, BoundaryEdge[] Top) Walls(string role, double insetX, double insetY, bool reverse)
+        {
+            Point3D[] Corners((double X, double Y) half, double z)
+            {
+                var x = half.X - insetX;
+                var y = half.Y - insetY;
+                Point3D[] ring = [new(-x, -y, z), new(x, -y, z), new(x, y, z), new(-x, y, z)];
+                if (reverse) Array.Reverse(ring);
+                return ring;
+            }
+            var a = Corners(rear, from);
+            var b = Corners(front, to);
+            var rails = a.Zip(b, Line).ToArray();
+            var lower = new BoundaryEdge[4];
+            var upper = new BoundaryEdge[4];
+            for (var i = 0; i < 4; i++)
+            {
+                var next = (i + 1) % 4;
+                lower[i] = Line(a[i], a[next]);
+                upper[i] = Line(b[i], b[next]);
+                var along = a[next] - a[i];
+                faces.Add(PlanarFace(name + "." + role + (i + 1), name, a[i],
+                    Direction3D.Create(along.Cross(b[i] - a[i])), Direction3D.Create(along),
+                    [lower[i].Forward, rails[next].Forward, upper[i].Backward, rails[i].Backward]));
+            }
+            return (lower, upper);
+        }
+    }
+
     internal static BoundaryComposePlan? Twist(string name, double from, double to,
         double rearHalfX, double rearHalfY, double frontHalfX, double frontHalfY,
         double radians, out string? error)

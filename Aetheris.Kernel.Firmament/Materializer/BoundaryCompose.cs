@@ -58,15 +58,38 @@ internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryCo
     public IReadOnlyList<(string Kind, string Name)>? PathFinishes { get; init; }
     public BoundaryMeridianPlan? Meridian { get; init; }
     public BoundaryRoundBoxBore? RoundBoxBore { get; init; }
-    public bool SphericalVoid { get; init; }
+    public (string Guide, BoundaryBox Box, double Shift)? ParallelBox { get; init; }
+    public (string Guide, BSpline3Curve Meridian, BoundaryBox? Box, double Shift)? ParallelSpheroid { get; init; }
+    public int VoidFaceCount { get; init; }
     public (string Name, BoundaryComposePlan Stock)? PlaneCut { get; init; }
 }
 
 internal sealed record BoundaryRoundBoxBore(string Stock, string Bore, BoundaryBox Core, double Radius,
-    BoundaryTorus Lip, BoundaryPlane Floor);
+    BoundaryTorus Lip, BoundaryPlane? Floor);
 
 internal static partial class BoundaryComposePlanner
 {
+    internal static KernelResult<BoundaryComposePlan> PlanSpheroidOffset(string name, string guide,
+        double a, double c, double shift, BoundaryBox? box)
+    {
+        // Material growth shrinks a void. Restrict the parallel to regular offsets
+        // and the cavity to supports strictly inside the box before and after.
+        var inward = box.HasValue ? shift : -shift;
+        var small = double.Min(a, c);
+        if (small <= LinearTolerance || inward >= small * small / double.Max(a, c) - LinearTolerance)
+            return Fail("offset-singular", "An inward spheroid offset must stay below its least radius of curvature.");
+        if (box is { } stock)
+        {
+            var clearance = LinearTolerance + 2 * double.Max(0, -shift);
+            if (double.Min(-stock.Min.X, stock.Max.X) <= a + clearance || double.Min(-stock.Min.Y, stock.Max.Y) <= a + clearance
+                || double.Min(-stock.Min.Z, stock.Max.Z) <= c + clearance)
+                return Fail("offset-breakout", "The shifted spheroidal cavity must remain strictly inside the stock.");
+        }
+        if (MeridianHollow.SpheroidInset(a, c, inward) is not { } curve)
+            return Fail("offset-fit", "The spheroidal meridian exceeded its polynomial fit budget.");
+        return KernelResult<BoundaryComposePlan>.Success(new(name, []) { ParallelSpheroid = (guide, curve, box, shift) });
+    }
+
     internal const double LinearTolerance = 1e-7;
     private static readonly Direction3D Up = Direction3D.Create(new Vector3D(0, 0, 1));
     private static readonly Direction3D XAxis = Direction3D.Create(new Vector3D(1, 0, 0));
@@ -191,6 +214,18 @@ internal static partial class BoundaryComposePlanner
         return KernelResult<BoundaryComposePlan>.Success(new(name, patches));
     }
 
+    internal static KernelResult<BoundaryComposePlan> PlanBoxVoid(string name,
+        string stock, BoundaryBox outer, string cavity, BoundaryBox inner)
+    {
+        if (!BoundaryBox.IsValid(outer.Min, inner.Min) || !BoundaryBox.IsValid(inner.Max, outer.Max))
+            return Fail("box-void-containment", "The void box must be strictly inside the stock box.");
+        var faces = BoxPerimeters(outer).Select(s => PlanarBoxFace(s.Side, stock + "." + s.Side, s.Perimeter)).ToList();
+        var walls = BoxPerimeters(inner).Select(s => PlanarBoxFace("Inner" + s.Side, cavity + "." + s.Side,
+            s.Perimeter.Reverse().ToArray())).ToArray();
+        faces.AddRange(walls);
+        return KernelResult<BoundaryComposePlan>.Success(new(name, faces) { VoidFaceCount = walls.Length });
+    }
+
     private static IEnumerable<(string Side, Point3D[] Perimeter)> BoxPerimeters(BoundaryBox box)
     {
         var (min, max) = box;
@@ -235,15 +270,36 @@ internal static class BoundaryComposeMaterializer
 {
     internal static KernelResult<(BrepBody Body, SemanticTopologyCorrespondence Correspondence)> Build(BoundaryComposePlan plan)
     {
+        if (plan.ParallelBox is { } block)
+        {
+            var built = ConvexStockPrimitives.ParallelBox(block.Box.Min, block.Box.Max, block.Shift);
+            if (!built.IsSuccess) return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Failure(built.Diagnostics);
+            var mapped = built.Value.Topology.Faces.Select(f => new SemanticTopologyDescendant(block.Guide, "Face",
+                SemanticTopologyRole.Unknown, block.Guide, Face: f.Id, ParentStableId: plan.Name)).ToArray();
+            return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((built.Value,
+                new(plan.Name, mapped, ["BoundaryCompose", "BoxNormalOffset"])));
+        }
+        if (plan.ParallelSpheroid is { } parallel)
+        {
+            var built = parallel.Box is { } stock
+                ? ConvexStockPrimitives.ParallelBox(stock.Min, stock.Max, parallel.Shift, parallel.Meridian)
+                : KernelResult<BrepBody>.Success(EllipsoidPrimitive.CreateParallel(parallel.Meridian));
+            if (!built.IsSuccess) return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Failure(built.Diagnostics);
+            var mapped = built.Value.Topology.Faces.Where(f => built.Value.GetFaceSurface(f.Id).SurfaceOfRevolution.HasValue)
+                .Select(f => new SemanticTopologyDescendant(parallel.Guide, "Face", SemanticTopologyRole.Unknown,
+                    parallel.Guide, Face: f.Id, ParentStableId: plan.Name)).ToArray();
+            return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((built.Value,
+                new(plan.Name, mapped, ["BoundaryCompose", "SpheroidNormalOffset"])));
+        }
         if (plan.RoundBoxBore is { } roundBox)
         {
             var lip = roundBox.Lip;
             var built = ConvexStockPrimitives.CreateRoundBoxWithToroidalBore(roundBox.Core.Min, roundBox.Core.Max,
                 roundBox.Radius, new TorusSurface(lip.Center, lip.Axis, lip.MajorRadius, lip.MinorRadius,
-                    Direction3D.Create(new(1, 0, 0))), roundBox.Floor.Origin.Z);
+                    Direction3D.Create(new(1, 0, 0))), roundBox.Floor?.Origin.Z);
             if (!built.IsSuccess) return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Failure(built.Diagnostics);
             var roundedBody = built.Value;
-            var mouth = roundedBody.Topology.Faces.Single(face => roundedBody.GetFaceSurface(face.Id).Torus is not null);
+            var mouth = roundedBody.Topology.Faces.Single(face => roundedBody.GetFaceSurface(face.Id).Torus?.Center == lip.Center);
             var top = roundedBody.Topology.Faces.Where(face => roundedBody.GetFaceSurface(face.Id).Plane is { } plane && plane.Normal.Z > 0d)
                 .MaxBy(face => roundedBody.GetFaceSurface(face.Id).Plane!.Value.Origin.Z)!;
             var correspondence = new SemanticTopologyCorrespondence(plan.Name,
@@ -309,11 +365,12 @@ internal static class BoundaryComposeMaterializer
                 Face: face, ParentStableId: plan.Name));
         }
         BrepBodyShellRepresentation? shellRepresentation = null;
-        if (plan.SphericalVoid)
+        if (plan.VoidFaceCount > 0)
         {
-            var outer = topology.AddShell([faces[0]]);
-            var inner = topology.AddShell([faces[1]]);
-            shellRepresentation = new(outer, [inner]);
+            var split = faces.Count - plan.VoidFaceCount;
+            var outer = topology.AddShell(faces[..split]);
+            var inner = topology.AddShell(faces[split..]);
+            shellRepresentation = new(outer, [inner]) { InnerFacesPointIntoVoid = true };
             topology.AddBody(shellRepresentation.OrderedShellIds);
         }
         else topology.AddBody([topology.AddShell(faces)]);

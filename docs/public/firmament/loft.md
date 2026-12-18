@@ -82,6 +82,19 @@ The guide determines the frames and correspondence. It rejects explicit
 frames, twist, and seam gaps. The sections must clear the guide axis, and
 the thickness must leave room for the bore.
 
+## Rectangular duct between elevations
+
+[Hopper](../../../fixtures/Regression/Shell/BrepBench/hopper-open-at-both-ends.firmament)
+uses `Loft<Hollow>` with `rearProfile`, `frontProfile`, `from`, `to` and
+`thickness`. Both profiles must be centered, axis-aligned rectangles or
+squares in XY. Both ends stay open, with a flat rim at each elevation.
+
+The thickness is measured normal to each planar wall. A wall leaning by
+`s` units per unit of rise moves inward by `thickness * sqrt(1 + s²)`
+in the horizontal section. Width and depth can taper independently.
+The elevations must increase and the bore must remain open at both ends.
+This form rejects twist, a guide and an explicit seam gap.
+
 ## Rotation along the span
 
 `twist: AlongSpan(180deg)` rotates every section by a linearly changing

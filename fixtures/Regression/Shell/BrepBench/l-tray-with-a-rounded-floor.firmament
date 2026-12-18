@@ -1,0 +1,19 @@
+Model LTray {
+  units: mm
+  Static wall: Length = 2mm
+  Static heel: Length = 4mm
+  Concept Struct Layout on XY {
+    Polygon2 Blank { points: [[0mm, 0mm], [60mm, 0mm], [60mm, 20mm],
+      [20mm, 20mm], [20mm, 40mm], [0mm, 40mm]] }
+  }
+  Profile Outside using Layout { Loop Outer { Blank |> TraceLoop |> Round(5mm) } }
+  Compose<Hollow> Body {
+    wallThickness: wall
+    openings: [Top]
+    Base Stock { profile: Outside; from: 0mm; to: 20mm }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> FloorRound { on: face(Body.Floor); target: Boundary; radius: heel - wall }
+    EdgeFinish<Fillet> HeelRound { on: face(Stock.Bottom); target: Boundary; radius: heel }
+  }
+}

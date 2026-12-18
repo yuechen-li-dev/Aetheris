@@ -1,0 +1,8 @@
+Template<length: Length, width: Length, height: Length, shift: Length> Model ParallelBox {
+  units: mm
+  Require Remains => length + 2 * shift > 0mm && width + 2 * shift > 0mm && height + 2 * shift > 0mm
+  Concept Struct Layout {
+    Box Stock { min: [0mm, 0mm, 0mm]; max: [length, width, height] }
+  }
+  Compose Body { region: Offset(Layout.Stock, shift) }
+}

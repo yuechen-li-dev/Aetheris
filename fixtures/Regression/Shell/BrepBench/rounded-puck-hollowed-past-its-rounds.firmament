@@ -1,0 +1,24 @@
+Model RoundedPuck {
+  units: mm
+  Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Path Section {
+      start: Point2(0mm, 0mm)
+      heading: 0deg
+      Line Base { length: 4mm }
+      Arc Heel { radius: 2mm; turn: 90deg }
+      Line Outside { length: 6mm }
+      Arc Shoulder { radius: 2mm; turn: 90deg }
+      Line Top { length: 4mm }
+      Line Lid { to: Point2(0mm, 7mm) }
+      Line Ceiling { to: Point2(3mm, 7mm) }
+      Line Inside { to: Point2(3mm, 3mm) }
+      Line Floor { to: Point2(0mm, 3mm) }
+      Close Back
+    }
+  }
+  Profile Wall using Layout {
+    Loop Outer { Section |> TraceLoop }
+  }
+  Revolve Body { profile: Wall; about: Z; angle: full }
+}

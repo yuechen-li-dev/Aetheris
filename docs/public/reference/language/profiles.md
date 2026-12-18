@@ -165,6 +165,12 @@ works on full circles and closed chains of lines and circular arcs. An inset
 that collapses a span or makes the loop cross itself is rejected. Circular
 arcs in a chain must meet their neighboring spans tangentially.
 
+`Outset(distance)` shifts the same supports outward and intersects the
+shifted spans at sharp corners. Both distances are positive. For a round
+inward offset use `Inset(distance, Round)`. This inserts radius-distance
+arcs at reentrant corners and names the resulting segments `Inset0`,
+`Inset1` and so on. See the [eroded L profile](../../../../fixtures/Regression/Offset/BrepBench/l-block-shrunk.firmament).
+
 `Round(radius)` on a closed line and arc chain rounds every sharp junction
 with that radius and keeps existing tangent joins. Each corner arc is named
 `{previousEdge}Round`. Whole-loop rounding rejects radii that consume or

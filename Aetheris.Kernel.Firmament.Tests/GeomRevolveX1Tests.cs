@@ -79,6 +79,65 @@ public sealed class GeomRevolveX1Tests
     }
 
     [Fact]
+    public void ClockwiseReturnInASingleLoopKeepsTheInnerHalfOfBothTori()
+    {
+        var body = RoundTripWall(FirmamentCorpusHarness.ReadFixtureText(
+            "fixtures/Regression/Thicken/BrepBench/torus-inner-half.firmament"));
+        Assert.Equal(4, body.Topology.Faces.Count());
+        var tori = body.Topology.Faces.Where(face => body.GetFaceSurface(face.Id).Torus.HasValue).ToArray();
+        Assert.Equal(2, tori.Length);
+        foreach (var face in tori)
+        {
+            var torus = body.GetFaceSurface(face.Id).Torus!.Value;
+            Assert.True(body.Bindings.TryGetFaceBinding(face.Id, out var binding));
+            Assert.Equal(torus.MinorRadius == 3d, binding.Orientation.IsAlignedWithSurface);
+        }
+        CheckWallMesh(body, 30 * Math.PI * Math.PI - 76 * Math.PI / 3);
+    }
+
+    [Theory]
+    [InlineData("Left", -1)]
+    [InlineData("Right", 1)]
+    [InlineData("Centered", 0)]
+    public void OffsetBandFollowsTheDirectedNormal(string side, int sign)
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Thicken/BrepBench/parabolic-trough.firmament");
+        var body = RoundTripWall(source.Replace("side: Left", $"side: {side}", StringComparison.Ordinal));
+        // The tangent turns through pi/2. The two one-sided strips differ by
+        // the integral of curvature, while the centered strip has no correction.
+        var length = 4 * (Math.Sqrt(2) + Math.Asinh(1));
+        CheckWallMesh(body, 10 * (length + sign * Math.PI / 4));
+    }
+
+    [Fact]
+    public void OffsetBandRejectsUnknownSides()
+    {
+        var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Thicken/BrepBench/parabolic-trough.firmament");
+        var result = FirmamentBuildAndExport.CompileForMeasurement(source.Replace("side: Left", "side: Above", StringComparison.Ordinal));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains("offset-band-side", StringComparison.Ordinal));
+    }
+
+    private static BrepBody RoundTripWall(string source)
+    {
+        var result = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics));
+        var imported = Step242Importer.ImportBody(result.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics));
+        Assert.Single(imported.Value.Topology.Shells);
+        return imported.Value;
+    }
+
+    private static void CheckWallMesh(BrepBody body, double expectedVolume)
+    {
+        var policy = new SurfaceMeshPolicy(0.002d, double.Pi / 90d, 8, 1024);
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var mesh), mesh.ToString());
+        Assert.True(mesh.IsWatertight && mesh.IsOutwardOriented && mesh.IsConnected, mesh.ToString());
+        Assert.InRange(Math.Abs(mesh.SignedVolume - expectedVolume) / expectedVolume, 0d, 0.001d);
+    }
+
+    [Fact]
     public void HyperboloidRetainsItsBoundedHyperbolicMeridianThroughStep()
     {
         var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Geometry/BrepBench/hyperboloid-of-two-sheets.firmament");

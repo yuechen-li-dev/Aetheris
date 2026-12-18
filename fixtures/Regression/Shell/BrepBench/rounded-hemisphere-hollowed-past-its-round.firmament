@@ -1,0 +1,21 @@
+Model RoundedDome {
+  units: mm
+  Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Path Section {
+      start: Point2(0mm, 3mm)
+      heading: 0deg
+      Arc Cavity { radius: 3mm; turn: -48.18968510422141deg }
+      Line Floor { to: Point2(0mm, 2mm) }
+      Line Bottom { to: Point2(0mm, 0mm) }
+      Line Base { length: Sqrt(15) * 1mm; turn: 90deg }
+      Arc Heel { radius: 1mm; turn: 104.47751218592992deg }
+      Arc Dome { radius: 5mm; turn: 75.52248781407008deg }
+      Close Back
+    }
+  }
+  Profile Wall using Layout {
+    Loop Outer { Section |> TraceLoop }
+  }
+  Revolve Body { profile: Wall; about: Z; angle: full }
+}

@@ -203,6 +203,8 @@ public static partial class FirmamentV2Parser
         var planes = new Dictionary<string, BoundaryPlane>(StringComparer.Ordinal);
         var axes = new Dictionary<string, (Point3D Origin, Direction3D Direction)>(StringComparer.Ordinal);
         var cylinders = new Dictionary<string, BoundaryCylinder>(StringComparer.Ordinal);
+        var ovalGuides = new Dictionary<string, BoundaryOvalPrism>(StringComparer.Ordinal);
+        var spheroids = new Dictionary<string, (double Equator, double Pole)>(StringComparer.Ordinal);
         var screws = new Dictionary<string, BoundaryScrewTube>(StringComparer.Ordinal);
         var cones = new Dictionary<string, BoundaryCone>(StringComparer.Ordinal);
         var frustums = new Dictionary<string, BoundaryFrustum>(StringComparer.Ordinal);
@@ -286,6 +288,20 @@ public static partial class FirmamentV2Parser
                         else if (isPlane) planes.Add(key, new(anchor, direction));
                         else axes.Add(key, (anchor, direction));
                         break;
+                    case "Ellipsoid":
+                        if (fields.Vector("Radii", "mm", out var axesLengths) && axesLengths is [var equator, var secondAxis, var pole]
+                            && equator == secondAxis && equator > 0 && pole > 0 && double.IsFinite(equator + pole))
+                            spheroids.Add(key, (equator, pole));
+                        else Error("offset-spheroid", "Use three positive radii with equal X and Y radii for a spheroid about Z.", guide.Span);
+                        break;
+                    case "EllipticCylinder":
+                        var basePoint = Point(fields, "Origin");
+                        var length = fields.Number("Height", "mm");
+                        if (basePoint is { } foot && fields.Vector("Radii", "mm", out var radii)
+                            && radii is [var ovalX, var ovalY] && ovalX > 0 && ovalY > 0 && length > 0)
+                            ovalGuides.Add(key, new(foot, ovalX, ovalY, length));
+                        else Error("elliptic-cylinder-invalid", "Give a base origin, two positive radii and a positive height along Z.", guide.Span);
+                        break;
                     case "Cylinder":
                     case "Cone":
                         var axis = fields.Reference("Axis");
@@ -366,7 +382,7 @@ public static partial class FirmamentV2Parser
                         else Error("intersection-invalid", "Use intersection: [supportA, supportB] to derive the shared trim.", guide.Span);
                         break;
                     default:
-                        Error("guide-unsupported", "Boundary Compose admits Sphere, Box, Plane, Axis, Cylinder, Cone, Frustum, Torus, Paraboloid, Hyperboloid, Coil, Circle3 and CurveSet3 guides.", guide.Span);
+                        Error("guide-unsupported", "Boundary Compose admits Sphere, Ellipsoid, Box, Plane, Axis, Cylinder, EllipticCylinder, Cone, Frustum, Torus, Paraboloid, Hyperboloid, Coil, Circle3 and CurveSet3 guides.", guide.Span);
                         break;
                 }
                 fields.Complete();
@@ -465,12 +481,15 @@ public static partial class FirmamentV2Parser
             var top = boreFields.Reference("On");
             var lip = boreFields.Reference("Lip");
             var floor = boreFields.Reference("Floor");
+            var to = boreFields.Reference("To");
             boreFields.Complete();
+            BoundaryPlane? plane = floor is not null && planes.TryGetValue(floor, out var support) ? support : null;
             if (core is null || !boxes.TryGetValue(core, out var box) || !(radius > 0d) || !double.IsFinite(radius)
                 || top != stockName.Text + ".Top" || lip is null || !tori.TryGetValue(lip, out var torus)
-                || floor is null || !planes.TryGetValue(floor, out var plane) || plane.Normal.ToVector() != new Vector3D(0, 0, 1))
+                || !(to is null && plane?.Normal.ToVector() == new Vector3D(0, 0, 1)
+                    || floor is null && to == stockName.Text + ".Bottom"))
             {
-                Error("round-box-bore-support", "Give RoundBox a Box core and positive radius. Select its Top and give the bore a Torus lip and an upward Plane floor.", bore.Span);
+                Error("round-box-bore-support", "Select the RoundBox top and give the bore a Torus lip and either an upward Plane floor or the stock Bottom as its destination.", bore.Span);
                 return Failure();
             }
             var plan = new BoundaryComposePlan(compose.Name!.Text, [])
@@ -639,6 +658,38 @@ public static partial class FirmamentV2Parser
                 Error("junction-round-unsupported", "The junction must identify the sphere and finite post in the same axial AnyOf region.", roundSpan);
                 return Failure();
             }
+            if (unsafeMode is null && modifies.Length == 0 && selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "Offset" },
+                    Arguments: [{ Name: null, Default: null, Value: var sourceRegion }, { Name: null, Default: null, Value: var shift }] })
+            {
+                if (!FirmamentSyntaxValues.TryMeasure(compileTime?.NominalExpression(shift) ?? shift, "mm", out var distance)
+                    || !double.IsFinite(distance) || Math.Abs(distance) <= BoundaryComposePlanner.LinearTolerance)
+                {
+                    Error("offset-distance", "Offset requires a finite nonzero signed length.", shift.Span);
+                    return Failure();
+                }
+                if (FirmamentSyntaxValues.Reference(sourceRegion) is { } boxGuide && boxes.TryGetValue(boxGuide, out var plainBox))
+                    return FinishRegion(() => KernelResult<BoundaryComposePlan>.Success(new(compose.Name!.Text, [])
+                        { ParallelBox = (boxGuide, plainBox, distance) }));
+                if (FirmamentSyntaxValues.Reference(sourceRegion) is { } oval && ovalGuides.TryGetValue(oval, out var prism))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanOvalOffset(compose.Name!.Text, oval, prism, null, distance));
+                if (FirmamentSyntaxValues.Reference(sourceRegion) is { } ellipsoid && spheroids.TryGetValue(ellipsoid, out var radii))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanSpheroidOffset(compose.Name!.Text, ellipsoid,
+                        radii.Equator, radii.Pole, distance, null));
+                if (sourceRegion is CallSyntax { Target: ReferenceSyntax { Name.Text: "Except" }, Arguments: [var block, var voidGuide] }
+                    && PositionalReference(block) is { } boxKey && boxes.TryGetValue(boxKey, out var boxStock)
+                    && PositionalReference(voidGuide) is { } voidKey && spheroids.TryGetValue(voidKey, out var cavityRadii))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanSpheroidOffset(compose.Name!.Text, voidKey,
+                        cavityRadii.Equator, cavityRadii.Pole, distance, boxStock));
+                if (sourceRegion is CallSyntax { Target: ReferenceSyntax { Name.Text: "Below" }, Arguments: [var blank, var capPlane] }
+                    && PositionalReference(blank) is { } shaft && cylinders.TryGetValue(shaft, out var stockCylinder)
+                    && PositionalReference(capPlane) is { } clipName && planes.TryGetValue(clipName, out var cutPlane)
+                    && stockCylinder.IsFinite && stockCylinder.Axis.Z == 1d)
+                    return FinishRegion(() => BoundaryComposePlanner.PlanOvalOffset(compose.Name!.Text, shaft,
+                        new(stockCylinder.Origin + stockCylinder.Axis.ToVector() * stockCylinder.From, stockCylinder.Radius,
+                            stockCylinder.Radius, stockCylinder.To - stockCylinder.From), cutPlane, distance));
+                Error("offset-guide", "Use a box, an EllipticCylinder, a plane-clipped finite Z cylinder, a spheroid or a box with a spheroidal cavity.", sourceRegion.Span);
+                return Failure();
+            }
             if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
                 && BindToroidalBore(compose.Name!.Text, selection, boxes, tori) is { } toroidalBore)
                 return Finish(toroidalBore, selection.Span, selection.Span);
@@ -668,6 +719,11 @@ public static partial class FirmamentV2Parser
                 {
                     region = nested;
                     section = side.Name.Text == "Above" ? plane : plane with { Normal = Direction3D.Create(-plane.Normal.ToVector()) };
+                    if (nested is { Target: ReferenceSyntax { Name.Text: "Except" }, Arguments: [var stockArg, var voidArg] }
+                        && PositionalReference(stockArg) is { } outerKey && spheres.TryGetValue(outerKey, out var outside)
+                        && PositionalReference(voidArg) is { } innerKey && spheres.TryGetValue(innerKey, out var inside))
+                        return FinishRegion(() => BoundaryComposePlanner.PlanClippedSphericalVoid(compose.Name!.Text,
+                            outerKey, outside, innerKey, inside, planeName, section.Value));
                 }
                 if (region.Target is ReferenceSyntax { Name.Text: "AnyOf" or "AllOf" } operation)
                 {
@@ -745,6 +801,8 @@ public static partial class FirmamentV2Parser
             }
             if (function.Name.Text == "Except")
             {
+                if (boxes.TryGetValue(first, out var outerBox) && boxes.TryGetValue(second, out var voidBox))
+                    return FinishRegion(() => BoundaryComposePlanner.PlanBoxVoid(compose.Name!.Text, first, outerBox, second, voidBox));
                 if (cylinders.TryGetValue(first, out var stock) && spheres.TryGetValue(second, out var cutter))
                     return FinishRegion(() => BoundaryComposePlanner.PlanKnifeEdgeDish(compose.Name!.Text, first, stock, second, cutter));
                 if (spheres.TryGetValue(first, out var sphereStock) && spheres.TryGetValue(second, out var voidSphere))
@@ -756,7 +814,7 @@ public static partial class FirmamentV2Parser
                     Error("pinched-opt-in-required", "Use unsafe: Pinched to opt into a pinched boundary for a benchmark.", selection.Span);
                     return Failure();
                 }
-                Error("region-support-unsupported", "Except supports a contained spherical void or a finite cylinder with a spherical dish cutter.", selection.Span);
+                Error("region-support-unsupported", "Except supports nested boxes, nested spheres or a finite cylinder with a spherical dish cutter.", selection.Span);
                 return Failure();
             }
             if (function.Name.Text == "AnyOf")

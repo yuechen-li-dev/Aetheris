@@ -20,7 +20,11 @@ public sealed record SurfaceMeshDocument(
     IReadOnlyList<SurfacePatch> Patches,
     IReadOnlyList<SharedEdgeSamplePlan> SharedBoundaries,
     SurfaceMeshMetrics Metrics,
-    IReadOnlyList<ForeignTrimResolution>? ForeignTrimResolutions = null);
+    IReadOnlyList<ForeignTrimResolution>? ForeignTrimResolutions = null)
+{
+    // Only a solid with declared voids may lower to disconnected boundary components.
+    internal IReadOnlyList<IReadOnlyList<FaceId>>? ShellFaces { get; init; }
+}
 
 public sealed record SurfaceMeshVertex(int Id, Point3D Position, double? U = null, double? V = null);
 
@@ -310,7 +314,17 @@ public static partial class SurfaceMeshIrTessellator
         var normalPatch = new int[vertices.Length];
         var patchNumber = 0;
         var indices = new List<int>();
-        foreach (var patch in document.Patches.OrderBy(p => p.FaceId.Value))
+        var ordered = document.Patches.OrderBy(p => p.FaceId.Value);
+        int[]? shellEnds = null;
+        Dictionary<FaceId, int>? shellByFace = null;
+        if (document.ShellFaces is { } shells)
+        {
+            shellEnds = new int[shells.Count];
+            shellByFace = shells.SelectMany((faces, i) => faces.Select(face => (face, i)))
+                .ToDictionary(pair => pair.face, pair => pair.i);
+            ordered = document.Patches.OrderBy(p => shellByFace[p.FaceId]).ThenBy(p => p.FaceId.Value);
+        }
+        foreach (var patch in ordered)
         {
             patchNumber++;
             var exactNormal = ResolvePatchNormal(patch);
@@ -354,6 +368,8 @@ public static partial class SurfaceMeshIrTessellator
                 }
             }
 
+            if (shellEnds is not null) shellEnds[shellByFace![patch.FaceId]] = indices.Count;
+
             void SetNormal(int index)
             {
                 if (normalPatch[index] == patchNumber) return;
@@ -365,12 +381,12 @@ public static partial class SurfaceMeshIrTessellator
         // per-face patches, so avoid constructing a second export hash and crease set.
         if (validationOnly)
         {
-            mesh = new TriangleMesh(positions, normals, indices, new HashSet<(int, int)>(), "");
+            mesh = new TriangleMesh(positions, normals, indices, new HashSet<(int, int)>(), "") { ShellIndexEnds = shellEnds };
             return TriangleMeshValidator.TryValidateClosed(mesh, out report, out _);
         }
         var hard = BuildHardEdges(document, indexById);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("|", positions.Select(p => $"{p.X:R},{p.Y:R},{p.Z:R}") ) + ";" + string.Join(',', indices)))).ToLowerInvariant();
-        mesh = new TriangleMesh(positions, normals, indices, hard, hash);
+        mesh = new TriangleMesh(positions, normals, indices, hard, hash) { ShellIndexEnds = shellEnds };
         return TriangleMeshValidator.TryValidateClosed(mesh, out report, out _);
     }
 
@@ -663,7 +679,12 @@ public static partial class SurfaceMeshIrTessellator
         }).ToList();
         var triangleCount = patches.Sum(CountLoweredTriangles);
         document = new SurfaceMeshDocument(vertices, patches, sharedPlans,
-            ComputeMetrics(vertices, patches, sharedPlans, triangleCount), foreignTrimResolutions);
+            ComputeMetrics(vertices, patches, sharedPlans, triangleCount), foreignTrimResolutions)
+        {
+            ShellFaces = body.ShellRepresentation is { InnerShellIds.Count: > 0 } shells
+                ? shells.OrderedShellIds.Select(id => body.Topology.GetShell(id).FaceIds).ToArray()
+                : null
+        };
         return true;
     }
 

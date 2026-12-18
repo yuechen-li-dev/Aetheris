@@ -37,6 +37,23 @@ public sealed class TriangleMeshIntegrityTests
     }
 
     [Fact]
+    public void DisconnectedBoundariesRequireOneConnectedInwardComponentPerDeclaredVoid()
+    {
+        var outer = Tetrahedron();
+        var inner = outer.Positions.Select(p => new Point3D(0.2 + p.X / 4, 0.2 + p.Y / 4, 0.2 + p.Z / 4));
+        var cavity = outer.TriangleIndices.Reverse().Select(i => i + 4);
+        var mesh = outer with { Positions = [.. outer.Positions, .. inner], TriangleIndices = [.. outer.TriangleIndices, .. cavity] };
+        Assert.False(TriangleMeshValidator.TryValidateClosed(mesh, out _, out _));
+        mesh = mesh with { ShellIndexEnds = [12, 24] };
+        Assert.True(TriangleMeshValidator.TryValidateClosed(mesh, out var report, out var failure), failure);
+        Assert.False(report.IsConnected);
+        Assert.Equal(8d / 6 * (1 - 1d / 64), report.SignedVolume, 12);
+        Assert.False(TriangleMeshValidator.TryValidateClosed(mesh with { ShellIndexEnds = [9, 24] }, out _, out _));
+        var outward = mesh with { TriangleIndices = [.. outer.TriangleIndices, .. cavity.Reverse()] };
+        Assert.False(TriangleMeshValidator.TryValidateClosed(outward, out _, out _));
+    }
+
+    [Fact]
     public void TwoClosedFansAtOneVertexAreNotWatertight()
     {
         var mesh = new TriangleMesh(

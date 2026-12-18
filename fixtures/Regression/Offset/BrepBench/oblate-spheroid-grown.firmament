@@ -1,0 +1,8 @@
+Template<a: Length, c: Length, growth: Length> Model GrownSpheroid {
+  units: mm
+  Concept Struct Layout {
+    Ellipsoid Stock { radii: [a, a, c] }
+  }
+  Compose Body { region: Offset(Layout.Stock, growth) }
+}
+Model Oblate = GrownSpheroid<a: 6mm, c: 3mm, growth: 1mm>

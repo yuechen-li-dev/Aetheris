@@ -1,5 +1,7 @@
 using Aetheris.Kernel.Core.Diagnostics;
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Planar;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Results;
 
 namespace Aetheris.Kernel.Core.Brep.Features;
@@ -14,6 +16,56 @@ namespace Aetheris.Kernel.Core.Brep.Features;
 public static class MeridianHollow
 {
     private const double Tol = 1e-7;
+
+    // Pole to equator in XZ. The inward offset of an ellipse is generally not an
+    // ellipse. Its tangent is the original tangent scaled by (1 - t * curvature).
+    internal static BSpline3Curve? SpheroidInset(double a, double c, double t)
+    {
+        const double end = double.Pi / 2;
+        var tolerance = double.Min(Tol, double.Abs(t) * 1e-5);
+        var controls = new List<Point3D>();
+        var knots = new List<double> { 0 };
+        var first = At(0);
+        controls.Add(first.Point);
+        if (!Fit(0, end, first, At(end), 0)) return null;
+        var multiplicities = Enumerable.Repeat(3, knots.Count).ToArray();
+        multiplicities[0] = multiplicities[^1] = 4;
+        return new(3, controls, multiplicities, knots, "UNSPECIFIED", false, false, "UNSPECIFIED");
+
+        (Point3D Point, Vector3D Tangent, double Speed) At(double angle)
+        {
+            var (sin, cos) = angle == end ? (1d, 0d) : double.SinCos(angle);
+            var speed = double.Hypot(a * cos, c * sin);
+            var scale = 1 - t * a * c / (speed * speed * speed);
+            return (new((a - t * c / speed) * sin, 0, (c - t * a / speed) * cos),
+                new(a * cos * scale, 0, -c * sin * scale), speed);
+        }
+
+        bool Fit(double lo, double hi, (Point3D Point, Vector3D Tangent, double Speed) left,
+            (Point3D Point, Vector3D Tangent, double Speed) right, int depth)
+        {
+            if (depth > 16 || knots.Count > 512) return false;
+            var h = hi - lo;
+            var p = left.Point + left.Tangent * (h / 3);
+            var q = right.Point - right.Tangent * (h / 3);
+            // Cubic Hermite error <= h^4 max|D^4| / 384. For g = speed²,
+            // |g'|, |g''|, |g'''| <= |a²-c²| times 1, 2, 4 respectively.
+            // Bound three derivatives of (1 - t*a*c*g^(-3/2)) on this interval.
+            var v = double.Min(left.Speed, right.Speed);
+            var b = double.Abs(a * a - c * c) / (v * v);
+            var k = double.Abs(t) * a * c / (v * v * v);
+            var fourth = double.Max(a, c) * (1 + k * b * (19.5 + b * (33.75 + 13.125 * b)));
+            if (h * h * h * h * fourth / 384 > tolerance || p.X > q.X || p.Z < q.Z)
+            {
+                var mid = (lo + hi) / 2;
+                var middle = At(mid);
+                return Fit(lo, mid, left, middle, depth + 1) && Fit(mid, hi, middle, right, depth + 1);
+            }
+            controls.AddRange([p, q, right.Point]);
+            knots.Add(hi);
+            return true;
+        }
+    }
 
     /// <summary>
     /// <paramref name="exterior"/> is a closed meridian (x = radius ≥ 0, y = axial position) with one span on the axis,

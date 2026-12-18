@@ -100,7 +100,27 @@ The safe domain is `0 < |Angle| <= full`. A negative angle reverses direction. Z
 
 ## Limits
 
-Revolve materializes a standalone base solid from one validated outer line/arc loop. A one-sided line/arc Profile may produce exact plane, cylinder, cone, sphere, or torus carriers. Full revolutions use periodic seams; partial revolutions have stable `Start` and `End` closure faces. Segment descendants use `RevolvedSpan:<segment>` identity in the construction plan.
+Revolve materializes a standalone base solid from a validated section. A one-sided line/arc Profile may produce exact plane, cylinder, cone, sphere, or torus carriers. Full revolutions use periodic seams. Partial revolutions have stable `Start` and `End` closure faces. Segment descendants use `RevolvedSpan:<segment>` identity in the construction plan.
+
+A single closed section can trace two concentric arcs in opposite directions.
+For example, the [inner half of a toroidal wall](../../../fixtures/Regression/Thicken/BrepBench/torus-inner-half.firmament)
+traces the outer arc, crosses one end, then returns along the inner arc
+with `Reverse`. The direction determines which half of each circle sweeps
+the wall and which surface faces the cavity.
+
+For a pointed [open cone](../../../fixtures/Regression/Shell/BrepBench/cone-open-base.firmament),
+trace both slopes and close the section along the axis between their tips.
+For a [sealed cavity](../../../fixtures/Regression/Shell/BrepBench/rounded-puck-hollowed-past-its-rounds.firmament),
+two separated straight runs on the axis divide the exterior from the inner
+wall. The axis runs produce no faces. A full turn exports one solid with a void.
+
+A positive turn also accepts one off-axis inner loop for two concentric
+circles or a polygon strictly inside a convex polygon. Keep the section on
+the positive radius side (+X for a +Z axis on XZ). The
+[half pipe](../../../fixtures/Regression/Shell/BrepBench/half-torus-open-ends.firmament)
+has an annular face at each end. A full turn of the
+[bored frustum](../../../fixtures/Regression/Shell/BrepBench/bored-frustum.firmament)
+encloses a separate ring-shaped void.
 
 Profiles that cross the axis are rejected. A semicircle closed by its diameter produces an exact sphere. A full turn also admits a flat-ended, piecewise-linear solid meridian: exactly one straight axis closure, two radial cap segments, and a strictly axially monotone outer chain with positive radii. Its axis closure creates no material face; the radial segments become planar disk caps, and the outer segments become exact cylinders or cones. The [solid fastener meridian](../../../fixtures/Regression/CodeNativeAssembly/solid-fastener-revolve.firmament) is a complete example. Negative full turns produce the same solid.
 
@@ -124,7 +144,7 @@ to the rim. Close the profile with an axis segment and a radial base.
 The [cubic dome](../../../fixtures/Regression/Spline/BrepBench/revolved-cubic-dome.firmament)
 exports an exact STEP surface of revolution and a planar cap.
 
-Axis-touching partial turns, other pointed piecewise-linear meridians, radial shoulders in piecewise-linear meridians, nonmonotone outer chains in piecewise-linear meridians, and Profile inner loops remain unsupported. Unsupported cubic Bézier meridians report `firmament-revolve-profile-curve-materialization-not-supported`. Add/Remove composition of Revolve products, multi-turn revolve, skew-axis projection, sheet/surface revolve, Thread, helix and arbitrary Boolean operations are not supported.
+Axis-touching partial turns and other nested profiles remain unsupported. Flat-ended polygon stacks with one axis closure reject radial shoulders and nonmonotone outer chains. Unsupported cubic Bézier meridians report `firmament-revolve-profile-curve-materialization-not-supported`. Add/Remove composition of Revolve products, multi-turn revolve, skew-axis projection, sheet/surface revolve, Thread, helix and arbitrary Boolean operations are not supported.
 
 For a part naturally described by cylindrical and conical masses, prefer [primitive Compose](../reference/language/solids-and-features.md#coaxial-primitive-compose) and a named edge finish. Revolve is available when an authored meridian is the clearest design description; it is not a requirement for making a shaft or fastener.
 

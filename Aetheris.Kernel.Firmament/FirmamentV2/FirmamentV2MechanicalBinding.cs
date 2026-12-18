@@ -421,12 +421,20 @@ public static partial class FirmamentV2Parser
         var d = f.Declaration;
         if (d.Type.Arguments.Count != 1 || FirmamentSyntaxValues.Reference(d.Type.Arguments[0].Value) != "Hollow")
         { diagnostics.Add(UnknownConstructionPolicy); return null; }
-        if (d.Type.Name.Text is not ("RoundedBox" or "Cylinder" or "Frustum"))
+        if (d.Type.Name.Text is not ("RoundedBox" or "Cylinder" or "Frustum" or "Ellipsoid"))
         { diagnostics.Add(PrimitiveDoesNotSatisfyHollowConstructible); return null; }
         var wallExpression = f.Take("WallThickness");
         if (wallExpression is null) diagnostics.Add(WallThicknessRequired);
         var wall = FirmamentSyntaxValues.TryMeasure(wallExpression, "mm", out var w) ? w : double.NaN;
         if (!(wall > 0)) diagnostics.Add(WallThicknessMustBePositive);
+        if (primitive is FirmamentV2EllipsoidRecord ellipsoid)
+        {
+            if (ellipsoid.UpperHalf || ellipsoid.Radii[0] != ellipsoid.Radii[1])
+                diagnostics.Add("firmament-hollow-spheroid-required: Use a full ellipsoid with equal X and Y radii.");
+            if (f.Take("Openings") is { } opening && opening is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: 0 })
+                diagnostics.Add("firmament-hollow-spheroid-closed: Omit openings for a sealed wall.");
+            return new(wall, [], d.Span, 0);
+        }
         var openings = f.Take("Openings") as SequenceSyntax;
         var items = openings?.Items.Select(a => FirmamentSyntaxValues.Reference(a.Value)).ToArray() ?? [];
         if (items.Length != 1 || items[0] != "Top") diagnostics.Add(items.Length > 1 ? MultipleOpeningsNotSupported : UnsupportedOpening);

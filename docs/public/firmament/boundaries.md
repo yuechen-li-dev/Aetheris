@@ -101,12 +101,21 @@ uses this law. Rectangles and smaller corner extents use the default curved corn
 
 Use a smooth boundary as the footprint of a [G2 planar plateau](plateaus.md) to blend a raised region into a planar base.
 
-`OffsetBand2` fits the two sides of a planar cubic offset band and closes them
-with straight ends. Give the four Bézier points as `from`, `control1`,
-`control2`, and `to`, and specify the full `width` centered on the cubic.
-Trace the outline with `TraceLoop`. The compiler fits the offsets as cubic
-spans and applies ordinary profile validation before extrusion. See the
-[bent square bar](../../../fixtures/Regression/Spline/BrepBench/square-on-planar-cubic.firmament).
+`OffsetBand2` builds a strip along a planar cubic Bézier and closes its
+ends along the curve normals. Give the four points as `from`, `control1`,
+`control2` and `to`, then specify the full positive `width`.
+
+- With `side: Centered` (the default), each boundary is half the width from
+  the cubic. See the [bent square bar](../../../fixtures/Regression/Spline/BrepBench/square-on-planar-cubic.firmament).
+- With `side: Left` or `side: Right`, one boundary follows the original
+  cubic. The other lies a full width to the indicated side as you walk from
+  `from` to `to` in the profile plane. Reversing the cubic swaps the sides.
+  The [parabolic trough](../../../fixtures/Regression/Thicken/BrepBench/parabolic-trough.firmament)
+  uses `Left` to grow toward the focus.
+
+Trace the outline with `TraceLoop`. The compiler fits displaced curves as
+cubic spans, rejects folds detected during fitting and applies ordinary
+profile validation before extrusion.
 
 `Polygon2 outline { points: [[0mm, 0mm], [30mm, 0mm], [20mm, 20mm], [0mm, 15mm]] }`
 is the inline explicit form. Both `Point2(x, y)` and `[x, y]` entries use Length

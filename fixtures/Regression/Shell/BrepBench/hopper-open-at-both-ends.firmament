@@ -1,0 +1,12 @@
+Model Hopper {
+  units: mm
+  Profile Foot = Square2 { center: [0mm, 0mm]; size: 40mm }
+  Profile Head = Rect2 { center: [0mm, 0mm]; size: [30mm, 10mm] }
+  Loft<Hollow> Body {
+    rearProfile: Foot
+    frontProfile: Head
+    from: 0mm
+    to: 30mm
+    thickness: 2mm
+  }
+}

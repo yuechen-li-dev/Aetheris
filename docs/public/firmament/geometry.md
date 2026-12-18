@@ -353,7 +353,7 @@ Use `region` on `Compose` to derive the shared trim and decide which wall and
 cap regions form the body. `AllOf(A, B)` retains the volume shared by both
 guides. `AnyOf(A, B)` retains the volume covered by either or both guides.
 `Except(Stock, Tool)` retains stock outside the cutter for a supported
-spherical dish, enclosed spherical void, or undercut counterbore.
+spherical dish, enclosed spherical or box void, or undercut counterbore.
 
 ```firmament
 Compose Body { region: AnyOf(Layout.Main, Layout.Branch) }
@@ -377,10 +377,23 @@ cut through all centers when the section has a single perimeter, as in the
 side equals their radius. The [Reuleaux tetrahedron](../../../fixtures/Regression/Boolean/BrepBench/reuleaux-tetrahedron.firmament)
 keeps four spherical faces and six exact circular edges.
 
+For a [sealed rectangular body](../../../fixtures/Regression/Shell/BrepBench/box-hollowed.firmament),
+use `Except(Stock, Cavity)` with two axis-aligned Concept boxes. The inner box
+must clear all six stock faces. Touching or crossing a wall is rejected.
+
 `Except(Outside, Inside)` accepts two Concept spheres when the inner sphere
 clears the outer one everywhere. Their centers can differ. Put multiple
 disconnected parts in an Assembly, as in the
 [nested shells](../../../fixtures/Regression/Boolean/BrepBench/nested-shells.firmament).
+
+To cut a [spherical shell](../../../fixtures/Canonical/BoundaryCompose/spherical-shell.firmament)
+at a plane, use `Below(Except(Outside, Cavity), Mouth)` or `Above(...)`.
+The plane must cut the outer sphere. Where it crosses the cavity, the rim
+is an annulus. If the cavity is wholly on the retained side, the disk stays
+closed and STEP preserves the enclosed void. If the cavity is wholly on the
+discarded side, only the solid cap remains. A plane tangent to the cavity
+is rejected. STL checks each declared boundary separately for closure and
+requires inward winding on the cavity.
 
 The [undercut counterbore](../../../fixtures/Regression/Boolean/BrepBench/countersink-undercutting-a-counterbore.firmament)
 uses `Except(Disc, AnyOf(Counterbore, Shaft, Mouth))`. Its Concept guides are a
@@ -466,10 +479,49 @@ The overlapping halves, torus through a slab, inscribed cylinder, grazing
 union, and nearly intersecting cylinder examples export as STEP solids and
 support native STL. Mesh faces reuse the same samples along shared trims.
 
+### Offset a Concept region
+
+`Offset(region, distance)` derives a parallel boundary from Concept guides
+inside `Compose`. A positive length grows the material and a negative length
+shrinks it. The compiler constructs the result directly. It rejects zero
+distance and unsupported combinations of guides.
+
+```firmament
+Model Expanded {
+  units: mm
+  Concept Struct Layout {
+    Box Stock { min: [0mm, 0mm, 0mm]; max: [10mm, 8mm, 6mm] }
+  }
+  Compose Body { region: Offset(Layout.Stock, 1mm) }
+}
+```
+
+- A [box](../../../fixtures/Regression/Offset/BrepBench/parallel-box.firmament)
+  grows with cylindrical edges and spherical corners. Shrinkage moves its
+  planes inward and must leave three positive dimensions.
+- An [elliptic cylinder](../../../fixtures/Regression/Offset/BrepBench/parallel-oval.firmament)
+  uses `origin` at the base, `radii: [a, b]` along X and Y, and `height` along
+  positive Z. Growth rounds both rims. Shrinkage trims the inward parallel
+  where its branches meet beyond the first cusp. The cusp itself is rejected.
+- For a [plane-cut cylinder](../../../fixtures/Regression/Offset/BrepBench/grown-cut-cylinder.firmament)
+  use `Offset(Below(Layout.Stock, Layout.End), growth)`. The cylinder must
+  have a finite span along positive Z. The upward plane must cut the whole
+  cylinder above the base. Only positive growth is supported.
+- An [origin-centered spheroid](../../../fixtures/Regression/Offset/BrepBench/oblate-spheroid-grown.firmament)
+  uses `Ellipsoid` with `radii: [a, a, c]`. In a
+  [box with a cavity](../../../fixtures/Regression/Offset/BrepBench/parallel-cavity.firmament),
+  `Offset(Except(Layout.Stock, Layout.Void), shift)` moves the spheroid
+  opposite to the box. The cavity must stay strictly inside the box.
+  Inward spheroid offsets must stay below the least radius of curvature.
+
+Curved parallels can use non-rational spline fits checked against the
+normal displacement. These constructions do not accept arbitrary solid
+or imported face selections.
+
 ### Compose a round box with a toroidal bore
 
 `RoundBox` and `Bore<Toroidal>` in one `Compose` describe a rounded
-exterior with a blind recess. The
+exterior with a blind recess or a through opening. The
 [blind bored block template](../../../fixtures/Regression/Offset/BrepBench/blind-bored-block-grown.firmament)
 builds the final boundary directly from its guides.
 
@@ -477,8 +529,11 @@ builds the final boundary directly from its guides.
   The radius extends the box on each side, with planes over the core faces,
   cylindrical edges and spherical corners.
 - `Bore<Toroidal>` selects `Stock.Top` through `on`. The `lip` is an
-  upward Torus whose upper ring sits on that top flat. The `floor` is an
-  upward Plane strictly below the lip and above the bottom of the stock.
+  upward Torus whose upper ring sits on that top flat. Choose either a
+  `floor` on an upward Plane strictly below the lip and above the bottom
+  of the stock, or [`to: Stock.Bottom`](../../../fixtures/Regression/Offset/BrepBench/grown-plate.firmament)
+  for a matching lip at the opposite end. If the two openings close,
+  each retains its own pole.
 - The mouth follows the inner upper branch of the torus until the floor,
   a toroidal pole, or the vertical tangent. A surviving vertical wall is
   cylindrical. A pole terminates the face at a vertex.

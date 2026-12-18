@@ -1,0 +1,8 @@
+Template<shift: Length, a: Length = 5mm, b: Length = 3mm, height: Length = 10mm> Model ParallelOval {
+  units: mm
+  Require Remains => b + shift > 0mm && a + shift > 0mm && height + 2 * shift > 0mm
+  Concept Struct Layout {
+    EllipticCylinder Stock { origin: [0mm, 0mm, 0mm]; radii: [a, b]; height: height }
+  }
+  Compose Body { region: Offset(Layout.Stock, shift) }
+}

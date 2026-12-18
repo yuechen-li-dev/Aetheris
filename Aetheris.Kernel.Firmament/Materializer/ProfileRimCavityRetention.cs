@@ -41,7 +41,7 @@ internal static class ProfileRimCavityRetention
             if (Math.Sqrt(Math.Pow(holes[i].CenterX - holes[j].CenterX, 2) + Math.Pow(holes[i].CenterY - holes[j].CenterY, 2)) <= holes[i].Radius + holes[j].Radius + Tol)
                 return Fail($"ProfileRimFinishCavitiesOverlap:{holes[i].Name}:{holes[j].Name}");
         // Named holes are checked above so their diagnostics locate the Hole; this covers the rest.
-        if (FootprintDiagnostic(stack, profile, stock[0].From, stock[0].To, amount) is { } footprint) return Fail(footprint);
+        if (FootprintDiagnostic(stack, profile, stock[0].From, stock[0].To, amount, target.Side) is { } footprint) return Fail(footprint);
         profile = profile with { LocalStartDepth = stock[0].From, LocalEndDepth = stock[0].To, ConstructionPlane = frame };
         ProfileBoundaryChamferPlanResult finished;
         if (fillet)
@@ -90,19 +90,19 @@ internal static class ProfileRimCavityRetention
 
     /// <summary>Every section inside the stock keeps the stock outline with its cavities clear of
     /// the rim corridor, and material above the stock stands clear inside it.</summary>
-    private static string? FootprintDiagnostic(PrismaticSectionStackConstruction stack, ResolvedProfile2D profile, double low, double high, double amount)
+    private static string? FootprintDiagnostic(PrismaticSectionStackConstruction stack, ResolvedProfile2D profile, double low, double high, double amount, ProfileBoundaryChamferSide side)
     {
         var outline = profile.Loops[0].Segments.Select(s => s.Geometry).ToArray();
         var polygon = outline.SelectMany(c => Samples(c) ?? []).ToArray();
         var stockArea = Math.Abs(PrismaticSectionStackCompiler.ProfileArea(profile));
-        string? Clear(ResolvedProfile2D footprint, string what)
+        string? Clear(ResolvedProfile2D footprint, string what, double corridor)
         {
             foreach (var curve in footprint.Loops.SelectMany(l => l.Segments).Select(s => s.Geometry))
             {
                 if (Samples(curve) is not { } points) return $"ProfileRimFinishFootprintCurveUnsupported:{what}";
                 foreach (var (x, y) in points)
                 {
-                    var margin = outline.Min(c => Distance(c, x, y)) - amount;
+                    var margin = outline.Min(c => Distance(c, x, y)) - corridor;
                     if (!Inside(polygon, x, y) || !double.IsFinite(margin) || margin <= Tol)
                         return $"ProfileRimFinishCavityInterference:{what}: Footprint must stay inside the rim corridor by a positive margin; remaining={margin:R}mm.";
                 }
@@ -116,9 +116,11 @@ internal static class ProfileRimCavityRetention
             {
                 if (slab.MaterialRegions.Count != 1 || Math.Abs(Math.Abs(PrismaticSectionStackCompiler.ProfileArea(slab.Region.Outer)) - stockArea) > 1e-6 * Math.Max(1, stockArea))
                     return "ProfileRimFinishHistoryUnsupported: an operation reshapes the stock outline.";
-                foreach (var hole in slab.Region.Holes) if (Clear(hole, hole.Name) is { } d) return d;
+                // A blind pocket ending before the round only needs to clear the stock wall.
+                var gap = side == ProfileBoundaryChamferSide.Bottom ? slab.From - low : high - slab.To;
+                foreach (var hole in slab.Region.Holes) if (Clear(hole, hole.Name, gap >= amount ? 0 : amount) is { } d) return d;
             }
-            else foreach (var region in slab.MaterialRegions) if (Clear(region.Outer, region.Outer.Name) is { } d) return d;
+            else foreach (var region in slab.MaterialRegions) if (Clear(region.Outer, region.Outer.Name, amount) is { } d) return d;
         }
         return null;
     }

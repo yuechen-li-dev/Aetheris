@@ -15,10 +15,48 @@ internal static partial class BoundaryComposePlanner
             return Fail("spherical-void-containment", "The void sphere must be strictly inside the stock sphere.");
 
         return KernelResult<BoundaryComposePlan>.Success(new(name,
-            [Whole(outerName, outer, false), Whole(innerName, inner, true)]) { SphericalVoid = true });
+            [Whole(outerName, outer, false), Whole(innerName, inner, true)]) { VoidFaceCount = 1 });
 
         static BoundaryComposeFace Whole(string guide, BoundarySphere sphere, bool reverse) => new(guide, guide,
             SurfaceGeometry.FromSphere(new SphereSurface(sphere.Center, Up, sphere.Radius, XAxis)), [], ReverseSurface: reverse);
+    }
+
+    internal static KernelResult<BoundaryComposePlan> PlanClippedSphericalVoid(string name,
+        string outerName, BoundarySphere outer, string innerName, BoundarySphere inner,
+        string planeName, BoundaryPlane plane)
+    {
+        var hollow = PlanSphericalVoid(name, outerName, outer, innerName, inner);
+        if (!hollow.IsSuccess) return hollow;
+
+        // The plane normal points into the retained half-space for both Above and Below.
+        var normal = plane.Normal.ToVector();
+        var outerOffset = (plane.Origin - outer.Center).Dot(normal);
+        var innerOffset = (plane.Origin - inner.Center).Dot(normal);
+        if (double.Abs(outerOffset) >= outer.Radius - LinearTolerance)
+            return Fail("intersection-invalid", "The clipping plane must cut the outer sphere in a circle.");
+        if (double.Abs(double.Abs(innerOffset) - inner.Radius) <= LinearTolerance)
+            return Fail("spherical-void-tangent", "The clipping plane must clear the inner pole or cut a positive-radius opening.");
+
+        var reference = TransverseReference(plane.Normal);
+        BoundaryEdge Rim(string guide, BoundarySphere sphere, double offset) =>
+            BoundaryEdge.Circle(guide + ".Rim", new(sphere.Center + normal * offset,
+                plane.Normal, CircleRadius(sphere.Radius, offset), reference));
+        BoundaryComposeFace Wall(string guide, BoundarySphere sphere, BoundaryEdge rim, bool reverse) =>
+            SphericalFace(new(guide, guide, rim.Name, BoundaryKeep.Above, planeName, reverse), sphere, rim, true);
+
+        var outerRim = Rim(outerName, outer, outerOffset);
+        var wall = Wall(outerName, outer, outerRim, false);
+        var lid = new BoundaryComposeFace(planeName, planeName,
+            SurfaceGeometry.FromPlane(new PlaneSurface(plane.Origin, plane.Normal, reference)),
+            [], [outerRim.Backward], ReverseSurface: true);
+        if (innerOffset < -inner.Radius)
+            return KernelResult<BoundaryComposePlan>.Success(new(name, [wall, lid, hollow.Value.Faces[1]]) { VoidFaceCount = 1 });
+        if (innerOffset > inner.Radius)
+            return KernelResult<BoundaryComposePlan>.Success(new(name, [wall, lid]));
+
+        var innerRim = Rim(innerName, inner, innerOffset);
+        return KernelResult<BoundaryComposePlan>.Success(new(name,
+            [wall, lid with { SecondTrim = [innerRim.Forward] }, Wall(innerName, inner, innerRim, true)]));
     }
 
     internal static KernelResult<BoundaryComposePlan> PlanSphereCluster(string name,

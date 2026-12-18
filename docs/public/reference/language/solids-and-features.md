@@ -32,6 +32,31 @@ vertices. Other counts reject.
 and recovered as an ellipsoid on reimport. It is symmetric; an egg shape needs a
 different construction.
 
+Use [`Ellipsoid<Hollow>`](../../../../fixtures/Regression/Shell/BrepBench/spheroid-wall.firmament)
+for a sealed spheroid with constant wall thickness measured along the surface normal.
+
+```firmament
+Model Vessel {
+  units: mm
+  Ellipsoid<Hollow> Body {
+    radii: [6mm, 6mm, 3mm]
+    wallThickness: 1mm
+  }
+}
+```
+
+The first two radii must be equal. Swapping the equatorial and polar radii
+to `[3mm, 3mm, 6mm]` makes the prolate version. The wall must be positive
+and strictly thinner than the minimum radius of curvature, the smaller
+radius squared divided by the larger. Both examples reach that limit at
+1.5 mm. Openings, `UpperHalf` and offsets reaching a cusp are rejected.
+
+The outside keeps the exact ellipsoid. The cavity uses a non-rational
+cubic spline fitted to the inward offset of the elliptical meridian and
+revolved about Z. The fit targets at most 0.0000001 mm positional error,
+with a tighter target for thin walls. The compiler rejects a fit exceeding
+its subdivision budget and reports the fitted boundary as approximate.
+
 ## Modify
 
 `Modify name { ... }` applies features to an existing body: holes, edge finishes,
@@ -327,7 +352,19 @@ Model EnclosureLid {
 - `openings` lists the end caps the cavity runs out through: `[Top]`, `[Bottom]`
   or `[Top, Bottom]` for a tube. Cut other openings with `Modify` features.
 
-For bodies of revolution, see
+For a [tray with a rounded floor](../../../../fixtures/Regression/Shell/BrepBench/l-tray-with-a-rounded-floor.firmament),
+give `Compose<Hollow> Body` a single `Base Stock` and `openings: [Top]`.
+Use two `EdgeFinish<Fillet>` declarations in the same `Modify Body` block.
+Select `face(Stock.Bottom)` for the outside and `face(Body.Floor)` for the
+derived floor, both with `target: Boundary`. Subtract the wall thickness
+from the outside radius to keep the two rounds concentric.
+
+The paired rounds require complete tangent loops of lines and circular
+arcs, with a positive inner radius. The outside round must leave a
+positive radius at every convex corner. An open bottom has no floor
+to select. Unmatched rounds still have to clear the opposite wall.
+
+For a sealed spheroid, see [Ellipsoid](#primitives). For open bodies of revolution, see
 [`Revolve<Hollow>`](../../firmament/revolve.md#hollow-revolutions).
 
 #### Interior ribs and standoffs
@@ -782,9 +819,50 @@ and their recesses must clear the finished edges. Edit a corner to change it.
 
 ### Named Compose cap boundaries
 
+To round all exposed convex edges of a constant-section Compose together,
+use `Modify Body { EdgeFinish<Fillet> Skin { target: ConvexEdges; radius: 1mm } }`.
+This includes vertical convex corners and cap edges. Reentrant creases
+stay sharp. The [expanded L block](../../../../fixtures/Regression/Offset/BrepBench/l-block-grown.firmament)
+uses the same distance for the profile outset, the cap displacement and the fillet.
+
+#### Growth past an inside round
+
+For a plate grown farther than its original inside corner radius, the wall
+intersection is sharp but part of the original round survives at the cap.
+The [L plate](../../../../fixtures/Regression/Offset/BrepBench/l-block-rounded-inside-grown-past-its-round.firmament),
+[blind pocket](../../../../fixtures/Regression/Offset/BrepBench/pocketed-block-grown-past-its-corners.firmament)
+and [through window](../../../../fixtures/Regression/Offset/BrepBench/windowed-plate-grown-past-its-corners.firmament)
+use the shifted, sharp wall profiles and opt into this construction on the finish.
+
+```firmament
+Modify Body {
+  EdgeFinish<Fillet> Skin {
+    target: ConvexEdges
+    radius: 5mm
+    unsafe: Spindle(4mm)
+  }
+}
+```
+
+The argument to `Spindle` is the radius of the original inside corner.
+The finish radius is the growth distance. The two cylindrical rounds
+meet along an ellipse until the remaining corner radius reaches zero.
+From that point to the cap, the boundary includes a trimmed toroidal
+sector ending at a pole. This singular point is why the construction
+requires an explicit `unsafe` opt-in.
+
+Use one `ConvexEdges` finish on a constant-section Compose with perpendicular
+planar walls. All reentrant mitres take the same source radius. It must be
+positive and strictly smaller than the growth distance. The walls must
+remain distinct after the profile shift. This operation rejects a body
+without a qualifying mitre.
+
+#### Selecting one cap
+
 In a constant-section Compose, resolve the edge selection from an exposed
-planar cap. For example, use `on: face(Recess.Floor)` for a Pocket floor or
-`on: face(Platform.Bottom)` for the underside of an Add:
+planar cap. Use `on: face(Recess.Floor)` for a Pocket floor,
+`on: face(Body.Floor)` for the [floor of an open tray](#hollow-bodies)
+or `on: face(Platform.Bottom)` for the underside of an Add.
 
 ```firmament
 EdgeFinish<Fillet> FloorRound {

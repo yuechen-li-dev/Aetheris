@@ -51,6 +51,9 @@ public static class UniformRounding
     /// face. Edges of different radii must not meet. Radii that do not fit are refused with the largest that do.
     /// </summary>
     public static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf)
+        => RoundSelectedEdges(body, radiusOf, null);
+
+    internal static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf, double? sourceRound)
     {
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(radiusOf);
@@ -62,13 +65,14 @@ public static class UniformRounding
             chosen.Add(r); return r * scale;
         }
         // Each chosen radius is checked against the construction tolerance as it is chosen.
-        LocalRounding.Outcome Attempt(double k) { scale = k; chosen.Clear(); return LocalRounding.Round(body, k, LocalRounding.Pass.Selected, trusted: false, Select); }
+        LocalRounding.Outcome Attempt(double k) { scale = k; chosen.Clear(); return LocalRounding.Round(body, k, LocalRounding.Pass.Selected, trusted: false, Select, sourceRound); }
         var outcome = Attempt(1);
         if (chosen.Any(r => !double.IsFinite(r) || r <= 0)) return Failure("uniform-rounding-radius-invalid", "radius must be finite and positive");
         if (outcome.Body is not null)
             return chosen.Count > 0 ? KernelResult<BrepBody>.Success(outcome.Body) : Failure("uniform-rounding-selection-empty", "no edge of the body matches the selection");
         var refusal = outcome.Refusal!;
-        if (refusal.Code != TooLargeCode) return Failure(refusal.Code, refusal.Message);
+        // Scaling the round below the source radius would change the corner topology.
+        if (sourceRound.HasValue || refusal.Code != TooLargeCode) return Failure(refusal.Code, refusal.Message);
         var radii = chosen.ToArray();
         var (lo, hi) = (0d, 1d);
         for (var i = 0; i < 30; i++) { var mid = 0.5 * (lo + hi); if (Attempt(mid).Body is not null) lo = mid; else hi = mid; }

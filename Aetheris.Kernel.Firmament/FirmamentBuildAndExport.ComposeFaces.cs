@@ -8,7 +8,7 @@ public static partial class FirmamentBuildAndExport
 {
     /// <summary>
     /// PMI targets that name a Compose operation's planar cap: <c>face(op.Top)</c> for Base and
-    /// Boss, <c>face(op.Bottom)</c> for Base and <c>face(op.Floor)</c> for Pocket. A cap is the
+    /// Boss, <c>face(op.Bottom)</c> for Base and <c>face(op.Floor)</c> for Pocket or a hollow body. A cap is the
     /// planar face at the operation's level whose normal points out of the material. When more
     /// than one face sits at that level, only faces bounded by the operation's own profile walls
     /// are kept. A target that does not resolve to exactly one face maps to no faces, so the
@@ -26,6 +26,8 @@ public static partial class FirmamentBuildAndExport
         }
         foreach (var boss in feature.Bosses ?? []) caps.Add(($"face({boss.Name}.Top)", boss.ProfileReference, boss.To, true));
         foreach (var pocket in feature.Pockets ?? []) caps.Add(($"face({pocket.Name}.Floor)", pocket.ProfileReference, pocket.Floor, !pocket.OpensDownward));
+        if (HollowFloor(feature) is { } floor)
+            caps.Add(($"face({feature.Name}.Floor)", floor.Profile, floor.Level, true));
         foreach (var offset in feature.MaterialOffsets ?? [])
             caps.Add(offset.Intent == PrismaticProfileIntent.Add ? ($"face({offset.Name}.Top)", offset.ProfileReference, offset.To, true)
                 : ($"face({offset.Name}.Floor)", offset.ProfileReference, offset.From, true));
@@ -64,6 +66,18 @@ public static partial class FirmamentBuildAndExport
         return result;
     }
 
+    // The same cap before and after normalization, without exposing generated cavity names.
+    private static (string Profile, double Level)? HollowFloor(PrismaticProfileCompositionFeature feature)
+    {
+        if (feature.Hollow is { OpenTop: true, OpenBottom: false } hollow
+            && feature.Operations is [{ Intent: PrismaticProfileIntent.Base } stock])
+            return (stock.ProfileReference, stock.From + hollow.WallThickness);
+        if (feature.Operations is [{ Intent: PrismaticProfileIntent.Base } outer, { SemanticRole: "HollowCavity", SemanticFeatureKind: "Hollow" } cavity]
+            && cavity.From > outer.From && cavity.To == outer.To)
+            return (cavity.ProfileReference, cavity.From);
+        return null;
+    }
+
     /// <summary>The composition's build direction and the point its levels are measured from.</summary>
     private static (Aetheris.Kernel.Core.Math.Point3D Origin, Aetheris.Kernel.Core.Math.Vector3D Axis) ComposeAxis(PrismaticProfileCompositionFeature feature) =>
         feature.Placement.TryResolveConstructionPlane(out var frame, out _) && frame is not null
@@ -94,6 +108,7 @@ public static partial class FirmamentBuildAndExport
             .Concat((feature.Bosses ?? []).SelectMany(b => new[] { $"face({b.Name}.Top)", $"op:{b.Name}",
                 $"param:{b.Name}.Height", $"param:{b.Name}.Diameter", $"param:{b.Name}.Length", $"param:{b.Name}.Width", $"param:{b.Name}.Radius" }))
             .Concat((feature.MaterialOffsets ?? []).Select(o => o.Intent == PrismaticProfileIntent.Add ? $"face({o.Name}.Top)" : $"face({o.Name}.Floor)"))
+            .Concat(HollowFloor(feature) is null ? [] : new[] { $"face({feature.Name}.Floor)" })
             .Concat(feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Add && o.SemanticFeatureId is null).SelectMany(o => new[] { $"face({o.Name}.Top)", $"face({o.Name}.Bottom)" }))
             .Concat(feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Remove && o.SemanticFeatureId is null)
                 .SelectMany(o => new[] { $"face({o.Name}.Floor)", $"face({o.Name}.Top)" }))

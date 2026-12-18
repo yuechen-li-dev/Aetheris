@@ -1,0 +1,10 @@
+Model OutsideTray {
+  units: mm
+  Profile Outside = RoundedRect2 { center: [5mm, 4mm]; size: [12mm, 10mm]; radius: 1mm }
+  Profile Inside = Rect2 { center: [5mm, 4mm]; size: [10mm, 8mm] }
+  Compose Body {
+    Base Stock { profile: Outside; from: -1mm; to: 6mm }
+    Pocket Cavity { on: Top; profile: Inside; depth: 6mm }
+  }
+  Modify Body { EdgeFinish<Fillet> Round { face: -Z; target: Boundary; radius: 1mm } }
+}

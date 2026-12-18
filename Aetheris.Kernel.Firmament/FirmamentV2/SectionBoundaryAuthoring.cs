@@ -9,6 +9,8 @@ internal static class SectionBoundaryAuthoring
     internal static bool IsSectionBoundary(DeclarationSyntax declaration) =>
         declaration.Type.Name.Text == "Panel" && Policy(declaration) == "Twisted"
         || declaration.Type.Name.Text == "Loft" && (Policy(declaration) is "Guided" or "Convex"
+            || Policy(declaration) == "Hollow" && declaration.Body?.Statements.OfType<FieldSyntax>().Any(field =>
+                FirmamentSyntaxFields.SameField(field.Name.Text, "From") || FirmamentSyntaxFields.SameField(field.Name.Text, "To")) == true
             || declaration.Body?.Statements.OfType<FieldSyntax>().Any(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Twist")
                 && field.Value is CallSyntax { Target: ReferenceSyntax { Name.Text: "AlongSpan" } }) == true);
 
@@ -28,6 +30,7 @@ internal static class SectionBoundaryAuthoring
         Policy(declaration) switch
         {
             "Convex" => ProfilesAndElevations,
+            "Hollow" => [.. ProfilesAndElevations, new("Thickness", "Length", true, "Wall thickness normal to each planar side.")],
             "Guided" => [
                 new("Rails", "Curve3[]", true, "Four exact corner rails in SW, SE, NE, NW order."),
                 new("FrontPoint", "Point3", false, "A terminal point shared by all four rails."),
@@ -107,6 +110,14 @@ internal static class SectionBoundaryAuthoring
             }
             var guided = SectionBoundaryLoft.Guided(body.Name.Text, rails, apex, out var guidedError);
             return Complete(guided, guidedError);
+        }
+        if (policy == "Hollow")
+        {
+            if (Rectangle(fields.Word("RearProfile")) is not { } bottom || Rectangle(fields.Word("FrontProfile")) is not { } top)
+                return Fail("An open rectangular loft needs two centered, axis-aligned rectangular profiles in XY.");
+            var tube = SectionBoundaryLoft.HollowRectangle(body.Name.Text, fields.Number("From", "mm"), fields.Number("To", "mm"),
+                bottom, top, fields.Number("Thickness", "mm"), out var wallError);
+            return Complete(tube, wallError);
         }
         if (policy == "Convex")
         {

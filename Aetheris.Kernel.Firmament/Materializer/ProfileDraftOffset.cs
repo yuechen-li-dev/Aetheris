@@ -202,7 +202,7 @@ public static class ProfileDraftOffset
     /// The offset loops must stay simple and apart: a narrow slot or a hole near the edge closes before its
     /// own curves do. Checked on a fine polyline of every curve (32 chords per arc), across all loops.
     /// </summary>
-    private static bool Collides(IReadOnlyList<LineArcProfileLoop2D> loops, out string? error)
+    internal static bool Collides(IReadOnlyList<LineArcProfileLoop2D> loops, out string? error)
     {
         error = null;
         var chains = loops.Select(Polyline).ToArray();

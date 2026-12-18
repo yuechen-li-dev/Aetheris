@@ -1,0 +1,10 @@
+Template<growth: Length, tilt: Angle = 45deg, radius: Length = 3mm> Model GrownCutCylinder {
+  units: mm
+  Require Fits => growth > 0mm && radius > 0mm && tilt > 0deg && tilt < 90deg
+  Concept Struct Layout {
+    Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Cylinder Stock { axis: Z; radius: radius; from: -10mm; to: 10mm }
+    Plane End { origin: [0mm, 0mm, 0mm]; normal: [-Sin(tilt), 0, Cos(tilt)] }
+  }
+  Compose Body { region: Offset(Below(Layout.Stock, Layout.End), growth) }
+}

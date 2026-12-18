@@ -1,0 +1,13 @@
+Template<growth: Length, bore: Length = 3mm, halfWidth: Length = 10mm, height: Length = 4mm> Model GrownPlate {
+  units: mm
+  Require Fits => halfWidth > bore && bore > 0mm && height > 0mm && growth > 0mm
+  Concept Struct Layout {
+    Box Core { min: [-halfWidth, -halfWidth, 0mm]; max: [halfWidth, halfWidth, height] }
+    Axis Entry { origin: [0mm, 0mm, height]; direction: [0, 0, 1] }
+    Torus Lip { axis: Entry; majorRadius: bore; minorRadius: growth }
+  }
+  Compose Body {
+    RoundBox Stock { core: Layout.Core; radius: growth }
+    Bore<Toroidal> Opening { on: Stock.Top; lip: Layout.Lip; to: Stock.Bottom }
+  }
+}

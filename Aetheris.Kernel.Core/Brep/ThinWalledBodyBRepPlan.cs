@@ -14,8 +14,8 @@ using Aetheris.Kernel.Core.Geometry.Planar;
 namespace Aetheris.Kernel.Core.Brep;
 
 /// <summary>
-/// Single topology authority for an admitted open thin-walled vessel.  The body is a closed
-/// manifold boundary around material; the top is an opening into its cavity, closed by a rim.
+/// Single topology authority for a thin-walled body. An open vessel joins its walls
+/// at a rim. A sealed vessel has a separate inner shell.
 /// It is intentionally built from paired supports, never inferred from occupancy subtraction.
 /// </summary>
 public sealed record ThinWalledBodyBRepPlan(
@@ -45,6 +45,31 @@ public static class ThinWalledBodyBRepPlanner
     private static readonly Direction3D PlusY = Direction3D.Create(new Vector3D(0, 1, 0));
     private static readonly Direction3D PlusZ = Direction3D.Create(new Vector3D(0, 0, 1));
     private static readonly Direction3D MinusZ = Direction3D.Create(new Vector3D(0, 0, -1));
+
+    public static KernelResult<ThinWalledBodyRealization> CreateSpheroid(double equatorialRadius, double polarRadius, double wallThickness)
+    {
+        var a = equatorialRadius;
+        var c = polarRadius;
+        if (!FinitePositive(a, c, wallThickness) || double.Min(a, c) <= 1e-7 || double.Max(a, c) > 1e100)
+            return Failure("SpheroidDimensionsInvalid");
+        var leastRadius = double.Min(a, c) * (double.Min(a, c) / double.Max(a, c));
+        if (wallThickness >= leastRadius - Tol)
+            return Failure("SpheroidOffsetSingular: wallThickness must be below the minimum radius of curvature.");
+        var meridian = MeridianHollow.SpheroidInset(a, c, wallThickness);
+        if (meridian is null) return Failure("SpheroidOffsetFitLimit: unable to resolve a regular offset within the spline budget.");
+        var built = EllipsoidPrimitive.CreateWithCavity(a, c, meridian.Value);
+        if (!built.IsSuccess) return KernelResult<ThinWalledBodyRealization>.Failure(built.Diagnostics);
+        var witness = new HollowConstructionWitness("SpheroidNormalOffset", false,
+            "Revolve the cubic Hermite fit of the inward normal offset of the elliptical meridian.",
+            ["OuterEllipsoid -> InnerRevolution"], ["0 < thickness < min(a,c)^2/max(a,c)"]);
+        var feature = new HollowBodyFeature("Ellipsoid", new Dictionary<string, double> { ["EquatorialRadius"] = a, ["PolarRadius"] = c },
+            wallThickness, [], "ConstantNormalThickness", witness, "Firmament Primitive<Hollow>");
+        var construction = new ThinWalledBodyConstruction(feature,
+            Enumerable.Range(0, 8).Select(i => $"OuterOctant({i})").ToArray(), ["InnerNorth", "InnerSouth"], [], [],
+            [new("Wall", "Ellipsoid", "SurfaceOfRevolution", wallThickness, "inward normal", Exact: false)]);
+        var plan = MakePlan("Ellipsoid", construction, 8, 2, 0, 0, FormattableString.Invariant($"{a:R}|{c:R}|{wallThickness:R}"));
+        return KernelResult<ThinWalledBodyRealization>.Success(new(feature, construction, plan, built.Value));
+    }
 
     public static KernelResult<ThinWalledBodyRealization> CreateFrustum(double bottomRadius, double topRadius, double height, double wallThickness)
     {
@@ -126,7 +151,8 @@ public static class ThinWalledBodyBRepPlanner
     {
         var outerFaces = construction.OuterBoundaryRoles; var innerFaces = construction.InnerBoundaryRoles; var rimFaces = construction.RimRoles; var closedFaces = construction.ClosedRegionRoles;
         var source = $"ThinWalledBody|{primitive}|{parameters}|{string.Join(';', outerFaces)}|{string.Join(';', innerFaces)}|{string.Join(';', rimFaces)}";
-        return new(primitive, outerFaces, innerFaces, rimFaces, closedFaces, ["Opening(Top)"], construction.ThicknessWitnesses, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))).ToLowerInvariant());
+        return new(primitive, outerFaces, innerFaces, rimFaces, closedFaces, construction.Feature.Openings.Select(o => $"Opening({o})").ToArray(),
+            construction.ThicknessWitnesses, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(source))).ToLowerInvariant());
     }
 
     private static bool FinitePositive(params double[] values) => values.All(v => double.IsFinite(v) && v > Tol);

@@ -1036,6 +1036,21 @@ public static class ProfileAuthoringParser
         {
             switch (stage.Kind)
             {
+                case PipelineStageKind.RoundInset:
+                    var context = $"{profile.Name}.{loopName}";
+                    var moved = ProfileInset2D.InsetLoop(segments.Select(s => s.Geometry).ToArray(), stage.Length!.Value,
+                        true, context, diagnostics);
+                    if (moved is null) return [];
+                    if (ProfileDraftOffset.Collides([new(moved, false)], out var collision))
+                    {
+                        diagnostics.Add($"firmament-pipeline-inset-invalid:{context}:{collision}");
+                        return [];
+                    }
+                    // Reflex corners add spans and consumed arcs remove them. Give the new
+                    // contour its own identities instead of reusing unrelated segment names.
+                    segments = moved.Select((curve, i) => PipelineSegment(profile, loopName, $"Inset{i}", curve,
+                        $"concept:{profile.Frame ?? "XY"}.Inset:{context}", "Inset", false, i, expression.Span.Start + stage.Offset)).ToArray();
+                    break;
                 case PipelineStageKind.Inset:
                     var loop = new LineArcProfileLoop2D(segments.Select(segment => segment.Geometry).ToArray(), false);
                     if (!ProfileDraftOffset.TryOffset([loop], stage.Length!.Value, out var inset, out var why))
@@ -1513,14 +1528,16 @@ public static class ProfileAuthoringParser
             // Round(r) between two stages fillets their junction; `Round(r) as Name` names the arc.
             var roundAlias = value is AliasSyntax { Value: CallSyntax } aliased ? aliased.Name.Text : null;
             if ((value is AliasSyntax { Value: CallSyntax } wrapped ? wrapped.Value : value) is CallSyntax
-                { Target: ReferenceSyntax { Name.Text: "Round" or "Inset" } operation } call)
+                { Target: ReferenceSyntax { Name.Text: "Round" or "Inset" or "Outset" } operation } call)
             {
                 double? measured = null;
-                if (call.Arguments is [{ Name: null, Value: var argument }]
+                var roundInset = operation.Name.Text == "Inset" && call.Arguments is [_, { Name: null, Value: ReferenceSyntax { Name.Text: "Round" } }];
+                if ((roundInset || call.Arguments.Count == 1) && call.Arguments[0] is { Name: null, Value: var argument }
                     && FirmamentSyntaxValues.TryMeasure(scalars?.NominalExpression(argument) ?? argument, "mm", out var length) && length > 0)
-                    measured = length;
+                    measured = operation.Name.Text == "Outset" ? -length : length;
                 var kind = operation.Name.Text == "Round" ? PipelineStageKind.Round : PipelineStageKind.Inset;
-                if (measured is null || kind == PipelineStageKind.Inset && roundAlias is not null) kind = PipelineStageKind.Invalid;
+                if (roundInset) kind = PipelineStageKind.RoundInset;
+                if (measured is null || kind != PipelineStageKind.Round && roundAlias is not null) kind = PipelineStageKind.Invalid;
                 stages.Add(new(kind, operation.Name.Text, roundAlias, false, offset, Length: measured));
                 return;
             }
@@ -1801,7 +1818,7 @@ public static class ProfileAuthoringParser
     private sealed record PathStep(string Kind, string Name, string Body, int Index);
     private sealed record BoundPathStep(string Name, string Kind, string GuideName, string EndpointName, IReadOnlyList<LineArcProfileCurve2D> Curves, (double X, double Y) Start, (double X, double Y) End, double Heading, string? SourceReference = null, bool WasReversed = false, int? PipelineIndex = null, string? SourceRange = null);
     private sealed record BoundPath(string Name, (double X, double Y) Start, double InitialHeading, List<BoundPathStep> Steps);
-    private enum PipelineStageKind { Trace, Close, TraceLoop, Round, Inset, Invalid }
+    private enum PipelineStageKind { Trace, Close, TraceLoop, Round, Inset, RoundInset, Invalid }
     private sealed record PipelineStage(PipelineStageKind Kind, string? Reference, string? Alias, bool Reverse, int Offset, string? From = null, string? To = null, double? Length = null);
 
 }

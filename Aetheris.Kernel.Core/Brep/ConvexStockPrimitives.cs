@@ -135,7 +135,21 @@ public static partial class ConvexStockPrimitives
         return Sweep(faces, eroded.ToArray(), radius);
     }
 
-    private static KernelResult<BrepBody> Sweep(List<StockFace> faces, Point3D[] inner, double radius, ToroidalBore? bore = null)
+    internal static KernelResult<BrepBody> ParallelBox(Point3D min, Point3D max, double growth, BSpline3Curve? meridian = null)
+    {
+        var inset = double.Max(-growth, 0);
+        var size = max - min - new Vector3D(2 * inset, 2 * inset, 2 * inset);
+        if (!double.IsFinite(growth) || !Positive(size.X) || !Positive(size.Y) || !Positive(size.Z))
+            return Failure("ParallelBoxInvalid: the shifted box must have positive finite extents.");
+        var center = min + (max - min) * 0.5;
+        var points = BoxPoints(size.X, size.Y, size.Z).Select(p => center + (p - Point3D.Origin)).ToArray();
+        var faces = Hull(points, 1e-12 * size.Length);
+        return faces.Count == 6 ? Sweep(faces, points, double.Max(growth, 0), cavity: meridian)
+            : Failure("ParallelBoxInvalid: the shifted core must have six faces.");
+    }
+
+    private static KernelResult<BrepBody> Sweep(List<StockFace> faces, Point3D[] inner, double radius, ToroidalBore? bore = null,
+        BSpline3Curve? cavity = null)
     {
         var builder = new TopologyBuilder();
         var geometry = new BrepGeometryStore();
@@ -207,7 +221,7 @@ public static partial class ConvexStockPrimitives
             if (area.Dot(outward) < 0) uses = uses.Reverse().Select(u => new Use(u.Edge, !u.Reverse)).ToArray();
             var loop = Loop(uses);
             if (innerRim is not { } rim) { SurfaceFace(surface, [loop]); return; }
-            var hole = Loop([new(rim, true)]);
+            var hole = Loop([new(rim, outward.Z > 0)]);
             var face = SurfaceFace(surface, [loop, hole]);
             bindings.AddFaceBoundaryRoleBinding(new(face, loop, FaceBoundaryRole.Outer));
             bindings.AddFaceBoundaryRoleBinding(new(face, hole, FaceBoundaryRole.Inner));
@@ -220,12 +234,21 @@ public static partial class ConvexStockPrimitives
             return Curve(id, id, CurveGeometry.FromCircle(circle), double.Tau);
         }
         EdgeId? mouth = bore is { } opening ? Rim(opening.Lip, opening.Lip.Center.Z + opening.Lip.MinorRadius, opening.Lip.MajorRadius) : null;
+        TorusSurface? exit = null;
+        EdgeId? bottomMouth = null;
+        if (bore is { Floor: null, Lip: var lip })
+        {
+            var bottom = inner.Min(p => p.Z) - radius;
+            exit = new TorusSurface(new(lip.Center.X, lip.Center.Y, bottom + lip.MinorRadius), lip.Axis,
+                lip.MajorRadius, lip.MinorRadius, lip.XAxis);
+            bottomMouth = Rim(lip, bottom, lip.MajorRadius);
+        }
         for (var f = 0; f < faces.Count; f++)
         {
             var face = faces[f]; var n = Direction3D.Create(face.Normal); var x = Direction3D.Create(inner[face.Vertices[1]] - inner[face.Vertices[0]]);
             Face(face.Vertices.Select((v, i) => Line(v, face.Vertices[(i + 1) % face.Vertices.Length], f)).ToArray(),
                 SurfaceGeometry.FromPlane(new(inner[face.Vertices[0]] + face.Normal * radius, n, x)), face.Normal,
-                face.Normal.Z > 0.5d ? mouth : null);
+                face.Normal.Z > 0.5d ? mouth : face.Normal.Z < -0.5d ? bottomMouth : null);
         }
         if (radius > 0)
         {
@@ -250,10 +273,10 @@ public static partial class ConvexStockPrimitives
                     SurfaceGeometry.FromSphere(new(inner[v], axis, radius, Direction3D.Create(x))), normal);
             }
         }
-        if (bore is { } cut && mouth is { } outer)
+        EdgeId? Collar(ToroidalBore cut, EdgeId outer, bool lower)
         {
             var collar = SurfaceGeometry.FromTorus(cut.Lip);
-            var outerLoop = Loop([new(outer, false)]);
+            var outerLoop = Loop([new(outer, lower)]);
             if (cut.EndRadius == 0d)
             {
                 var pole = builder.AddVertex();
@@ -265,24 +288,43 @@ public static partial class ConvexStockPrimitives
                 bindings.AddFaceBoundaryRoleBinding(new(face, collapsed, FaceBoundaryRole.Inner));
                 bindings.AddVertexLoopParameterBinding(new(collapsed, face, bindings.GetFaceBinding(face).SurfaceGeometryId, pole, new SurfaceParameterPoint(0d,
                     double.Atan2(cut.EndStation - cut.Lip.Center.Z, -cut.Lip.MajorRadius))));
+                return null;
             }
-            else
-            {
-                var innerRim = Rim(cut.Lip, cut.EndStation, cut.EndRadius);
-                SurfaceFace(collar, [outerLoop, Loop([new(innerRim, true)])]);
-                if (cut.EndStation > cut.Floor)
-                {
-                    var floorRim = Rim(cut.Lip, cut.Floor, cut.EndRadius);
-                    var wall = SurfaceGeometry.FromCylinder(new CylinderSurface(cut.Lip.Center, cut.Lip.Axis, cut.EndRadius, cut.Lip.XAxis));
-                    SurfaceFace(wall, [Loop([new(innerRim, false)]), Loop([new(floorRim, true)])], aligned: false);
-                    innerRim = floorRim;
-                }
-                SurfaceFace(SurfaceGeometry.FromPlane(new(new(cut.Lip.Center.X, cut.Lip.Center.Y, cut.Floor), cut.Lip.Axis, cut.Lip.XAxis)),
-                    [Loop([new(innerRim, false)])]);
-            }
+            var rim = Rim(cut.Lip, cut.EndStation, cut.EndRadius);
+            SurfaceFace(collar, [outerLoop, Loop([new(rim, !lower)])]);
+            return rim;
         }
-        builder.AddBody([builder.AddShell(resultFaces)]);
-        var body = new BrepBody(builder.Model, geometry, bindings, positions);
+        if (bore is { } cut && mouth is { } outer)
+        {
+            var upper = Collar(cut, outer, false);
+            EdgeId? lower = null;
+            if (exit is { } underside && bottomMouth is { } openingBelow)
+            {
+                // Reflect the trim across the stock midplane. After closure each lip ends at its own pole.
+                var station = underside.Center.Z - (cut.EndStation - cut.Lip.Center.Z);
+                lower = Collar(cut with { Lip = underside, EndStation = station }, openingBelow, true);
+            }
+            else if (upper.HasValue && cut.Floor is { } floor && cut.EndStation > floor)
+                lower = Rim(cut.Lip, floor, cut.EndRadius);
+            if (upper is { } start && lower is { } end)
+            {
+                var wall = SurfaceGeometry.FromCylinder(new CylinderSurface(cut.Lip.Center, cut.Lip.Axis, cut.EndRadius, cut.Lip.XAxis));
+                SurfaceFace(wall, [Loop([new(start, false)]), Loop([new(end, true)])], aligned: false);
+            }
+            if (cut.Floor is { } z && (lower ?? upper) is { } floorEdge)
+                SurfaceFace(SurfaceGeometry.FromPlane(new(new(cut.Lip.Center.X, cut.Lip.Center.Y, z), cut.Lip.Axis, cut.Lip.XAxis)),
+                    [Loop([new(floorEdge, false)])]);
+        }
+        var outerShell = builder.AddShell(resultFaces);
+        BrepBodyShellRepresentation? shells = null;
+        if (cavity is { } meridian)
+        {
+            var writer = new EllipsoidPrimitive.ShellWriter(builder, geometry, bindings, positions);
+            shells = new(outerShell, [writer.Parallel(meridian, true)]) { InnerFacesPointIntoVoid = true };
+            builder.AddBody(shells.OrderedShellIds);
+        }
+        else builder.AddBody([outerShell]);
+        var body = new BrepBody(builder.Model, geometry, bindings, positions, shellRepresentation: shells);
         var validation = BrepBindingValidator.Validate(body, requireAllEdgeAndFaceBindings: true);
         return validation.IsSuccess ? KernelResult<BrepBody>.Success(body) : KernelResult<BrepBody>.Failure(validation.Diagnostics);
     }

@@ -806,7 +806,12 @@ public static class ProfileArrangementBuilder
     }
     private static int RayArc((double X, double Y) p, LineArcCircularArc2D arc)
     {
-        var dy = p.Y - arc.Center.Y; if (Math.Abs(dy) >= arc.Radius - Tol) return 0; var dx = Math.Sqrt(Math.Max(0d, arc.Radius * arc.Radius - dy * dy)); var count = 0;
+        // The endpoint nudge above is smaller than Tol. A near-tangent ray
+        // can still cross just one branch of a trimmed arc.
+        var ordinate = Math.Abs(p.Y - arc.Center.Y);
+        if (ordinate >= arc.Radius) return 0;
+        var dx = Math.Sqrt((arc.Radius - ordinate) * (arc.Radius + ordinate));
+        var count = 0;
         for (var side = -1; side <= 1; side += 2)
         {
             var x = arc.Center.X + side * dx;

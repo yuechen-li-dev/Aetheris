@@ -1,0 +1,8 @@
+Template<shift: Length, a: Length = 6mm, c: Length = 3mm> Model ParallelCavity {
+  units: mm
+  Concept Struct Layout {
+    Box Stock { min: [-10mm, -10mm, -10mm]; max: [10mm, 10mm, 10mm] }
+    Ellipsoid Void { radii: [a, a, c] }
+  }
+  Compose Body { region: Offset(Except(Layout.Stock, Layout.Void), shift) }
+}

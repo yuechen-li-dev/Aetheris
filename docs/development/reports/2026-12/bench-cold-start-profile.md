@@ -29,10 +29,10 @@ Aetheris (all four bench sources produce byte-identical STEP):
   so a cold process no longer parses them. The static `Regex.Match(input, pattern)` calls (about 419) still
   parse on first use. A bigger `Regex.CacheSize` made no difference warm, so it is not changed.
 
-brep-bench runner (`kernels/aetheris/brep-bench-aetheris.csproj`, local branch):
-
-- `IlcDehydrate=false`: no rehydration at start.
-- `PositionIndependentExecutable=false`: 144 bytes of relocations instead of 26 MB. The binary goes from 46 MB to 54 MB.
+brep-bench runner: `IlcDehydrate=false` and `PositionIndependentExecutable=false` (144 bytes of relocations
+instead of 26 MB). **Correction:** upstream has had both since 9 December (bmander/brep-bench #334), and the
+board's 3.1 ms start-up already includes them. The local runner profiled here was older. On the board, only the
+Aetheris changes above are new.
 
 ## Evidence
 
@@ -59,5 +59,8 @@ Lane: `affected --include-slow`, 13 projects, 0 failed (Firmament.Tests 4530/453
 
 ## Verdict
 
-Success: a cold bench case runs 2.5–3.7× faster in the container, with the same STEP. Most of the gap to the Rust kernels
-was NativeAOT start-up configuration, not the Firmament front end.
+Meaningful progression. The start-up switches account for most of the table's 2.5–3.7×, and they were already live
+on the board. The new part is the kernel changes, compared with start-up held the same ("Pin, no dehydration"
+against "Kernel changes, no dehydration"): box 62M → 52M instructions, cylinder 71M → 42M, cylinder-rim
+45M → 43M, box − through cylinder 79M → 66M. The rest of the gap to the Rust kernels is the 20M-instruction start
+and first-use costs in Main, not the Firmament parse.

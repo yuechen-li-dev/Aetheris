@@ -170,26 +170,13 @@ internal static class FirmamentPrimitiveExecutor
                 lower.Diagnostics.Select(d => new NativeGeometryCirMirrorDiagnostics(d.Message, null, d.Source)).ToArray());
         }
 
-        var analysis = CirNativeAnalysisService.AnalyzeNode(lower.Value.Root, denseResolution: 28);
-        if (!analysis.Success || analysis.Bounds is null || analysis.Volume is null)
-        {
-            var diagnostics = analysis.Diagnostics
-                .Select(d => new NativeGeometryCirMirrorDiagnostics(d.Message, d.OpIndex, d.FeatureId))
-                .ToList();
-            if (!analysis.Success && diagnostics.Count == 0)
-            {
-                diagnostics.Add(new NativeGeometryCirMirrorDiagnostics("CIR mirror analysis failed.", null, null));
-            }
-
-            return new NativeGeometryCirMirrorState(CirMirrorStatus.Failed, null, diagnostics);
-        }
-
-        var summary = new NativeGeometryCirMirrorSummary(
-            analysis.Bounds.Min,
-            analysis.Bounds.Max,
-            analysis.Volume.EstimatedVolume,
-            analysis.Volume.Approximate,
-            analysis.Volume.Resolution);
+        // A dense estimate always succeeds and its bounds are the field's own, so the mirror is available as soon
+        // as it lowers; the sampled volume waits for a reader.
+        const int resolution = 28;
+        var root = lower.Value.Root;
+        var bounds = root.Bounds;
+        var summary = new NativeGeometryCirMirrorSummary(bounds.Min, bounds.Max,
+            () => CirNativeAnalysisService.AnalyzeNode(root, denseResolution: resolution).Volume!.EstimatedVolume, true, resolution);
 
         return new NativeGeometryCirMirrorState(CirMirrorStatus.Available, summary, []) { RuntimeRoot = lower.Value.Root };
     }

@@ -14,7 +14,7 @@ public sealed record WirePointRouteAir(string Name, double DiameterMm, string Ma
 /// <summary>Deterministic fillet lowering to the existing exact WireForm sweep authority.</summary>
 public static class WireRouteAuthoring
 {
-    private static readonly Regex Declaration = new(@"\bWireRoute\s+(?<name>[A-Za-z_]\w*)\s*\{", RegexOptions.CultureInvariant);
+    private static readonly Regex Declaration = WireRoutePatterns.Declaration();
     public static bool IsSource(string source) => Declaration.IsMatch(source);
 
     public static KernelResult<WireFormFeatureAir> Parse(string source)

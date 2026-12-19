@@ -916,7 +916,7 @@ public static partial class FirmamentBuildAndExport
             {
                 RuntimeStepPmi = semanticPmi,
                 RuntimeStepFaceEntities = faceEntities,
-                Cir = FirmamentCirRetention.FromDrilledStock(completedBody, step.Value),
+                CirReport = new(() => FirmamentCirRetention.FromDrilledStock(completedBody, step.Value)),
                 RuntimeComposeFaceOrigins = faceOrigins,
                 RuntimeComposeBaseSides = stack.Feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base)
                     .ToDictionary(o => o.Name, o => (IReadOnlyList<FaceId>)sidesByOperation[o.Name].ToArray(), StringComparer.Ordinal),
@@ -953,8 +953,8 @@ public static partial class FirmamentBuildAndExport
                 DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? []) {
                 RuntimeStepPmi = profilePmi,
                 RuntimeBody = emitted.Body, RuntimeCorrespondence = profileCorrespondence, RuntimeBodySourceName = extrusionName,
-                Cir = FirmamentCirRetention.FromDrilledStock(emitted.Body, step.Value)
-                    ?? FirmamentCirRetention.FromExtrusion(emitted, parsed.Profile, step.Value) });
+                CirReport = new(() => FirmamentCirRetention.FromDrilledStock(emitted.Body, step.Value)
+                    ?? FirmamentCirRetention.FromExtrusion(emitted, parsed.Profile, step.Value)) });
         }
         if (v2Parse.IsSuccess && v2Parse.Document is not null)
         {
@@ -1073,6 +1073,8 @@ public static partial class FirmamentBuildAndExport
                 return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
             }
 
+            var (cirRoot, cirStep, cirPrimitive) = (execution.Value.NativeGeometryState.CirMirror.RuntimeRoot, step.Value,
+                execution.Value.ExecutedPrimitives.Count == 1 && execution.Value.ExecutedBooleans.Count == 0);
             var primitiveExport = new FirmamentStepExportResult(
                     step.Value,
                     executedPrimitive.FeatureId,
@@ -1086,8 +1088,7 @@ public static partial class FirmamentBuildAndExport
                 RuntimeBody = executedPrimitive.Body,
                 RuntimeBodySourceName = executedPrimitive.FeatureId,
                 MaterializedFeatures = (v2Parse.Document.ModifyBlocks ?? []).SelectMany(m => (m.EdgeFinishes ?? []).Where(f => f.Target == "AllEdges").Select(f => new FirmamentFeatureReceipt(m.TargetSolid, "EdgeFinish", f.Name))).ToArray(),
-                Cir = FirmamentCirRetention.FromRoot(execution.Value.NativeGeometryState.CirMirror.RuntimeRoot, step.Value,
-                    exportedPrimitive: execution.Value.ExecutedPrimitives.Count == 1 && execution.Value.ExecutedBooleans.Count == 0)
+                CirReport = new(() => FirmamentCirRetention.FromRoot(cirRoot, cirStep, exportedPrimitive: cirPrimitive))
             };
             if (executedPrimitive.Kind == FirmamentLoweredPrimitiveKind.Box
                 && executedPrimitive.BoxConstructionTopology is { } boxTopology
@@ -3383,7 +3384,7 @@ public static partial class FirmamentBuildAndExport
             body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), true, true, hash);
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, featureId, 0,
             "perforation", "circular-through", Perforation: report) { RuntimeBody = body, RuntimeCorrespondence = correspondence,
-                Cir = FirmamentCirRetention.FromDrilledStock(body, step.Value), MaterializedFeatures = FirmamentFeatureAccounting.Receipts(target, "Perforation", feature.Name) });
+                CirReport = new(() => FirmamentCirRetention.FromDrilledStock(body, step.Value)), MaterializedFeatures = FirmamentFeatureAccounting.Receipts(target, "Perforation", feature.Name) });
     }
 
     private static (FirmamentV2SolidBinding Stock, FirmamentV2BoxRecord Box)? BoxHoleStock(FirmamentV2Document document)
@@ -3514,7 +3515,7 @@ public static partial class FirmamentBuildAndExport
                 RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
                 RuntimeBody = runtimeCorrespondence is null ? null : body,
                 RuntimeCorrespondence = runtimeCorrespondence,
-                Cir = runtimeCorrespondence is null ? null : FirmamentCirRetention.FromDrilledStock(body, step.Value),
+                CirReport = runtimeCorrespondence is null ? null : new(() => FirmamentCirRetention.FromDrilledStock(body, step.Value)),
                 MaterializedFeatures = FirmamentFeatureAccounting.Receipts(targetSolid.Name, "Hole", semanticHoles.Select(h => h.Name).ToArray())
             });
     }
@@ -3543,7 +3544,7 @@ public static partial class FirmamentBuildAndExport
         return message is null ? null : new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message, "FirmamentV2.PmiExport");
     }
 
-    private static readonly Regex ImportedFaceSelector = new("^[A-Za-z_][A-Za-z0-9_]*\\.face\\(\"#[0-9]+\"\\)$", RegexOptions.CultureInvariant);
+    private static readonly Regex ImportedFaceSelector = FirmamentBuildAndExportPatterns.ImportedFaceSelector();
 
     private static Step242SemanticPmiNote[] PartNotes(FirmamentV2Document document, string body) =>
         (document.BoundPmi?.Controls ?? []).Where(note => note.Kind == FirmamentV2PmiKind.Note && note.Text is not null)

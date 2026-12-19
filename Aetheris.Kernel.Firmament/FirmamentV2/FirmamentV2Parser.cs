@@ -232,53 +232,53 @@ public static partial class FirmamentV2Parser
     public const string SemanticProposalEndUnsupported = "firmament-inline-step-semantic-proposal-end-unsupported";
 
     private static readonly HashSet<string> ReservedWords = new(StringComparer.Ordinal) { "let", "model", "units", "solid", "modify", "region", "cut", "template", "concept", "pmi", "recognize", "replace", "with", "manufacturing", "process", "feature", "true", "false", "int", "float", "length", "angle", "string", "bool", "tol" };
-    private static readonly Regex LetRegex = new(@"\blet\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<type>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<literal>[^\r\n{}]+)", RegexOptions.CultureInvariant);
-    private static readonly Regex LetRecordHeaderRegex = new(@"^\s*let\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant | RegexOptions.Multiline);
-    private static readonly Regex LetRecordFieldRegex = new(@"^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<type>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<literal>.+?)\s*$", RegexOptions.CultureInvariant);
-    private static readonly Regex DottedReferenceRegex = new(@"^(?<record>[A-Za-z_][A-Za-z0-9_]*)\.(?<field>[A-Za-z_][A-Za-z0-9_]*)$", RegexOptions.CultureInvariant);
-    private static readonly Regex SizeRegex = new(@"\bsize\s*:\s*\[(?<values>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-    private static readonly Regex FieldRegex = new(@"(?<field>@[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_\.]*)\s*:", RegexOptions.CultureInvariant);
-    private static readonly Regex FaceSelectorRegex = new(@"^face\((?<axis>[+-][XYZ])\)(?<sub>\.[A-Za-z_][A-Za-z0-9_]*)?$", RegexOptions.CultureInvariant);
-    private static readonly Regex CenterRegex = new(@"\bcenter\s*:\s*\[(?<values>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-    private static readonly Regex RecognizeHeaderRegex = new(@"\brecognize\s+(?<body>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex RecognitionRegionHeaderRegex = new(@"\bregion\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex KindRegex = new("\\bkind\\s*:\\s*(?<kind>\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*(?:\\s*<\\s*[A-Za-z_][A-Za-z0-9_]*\\s*>)?)", RegexOptions.CultureInvariant);
-    private static readonly Regex FacesRegex = new(@"\bfaces\s*:\s*\[(?<faces>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-    private static readonly Regex ConfidenceRegex = new(@"\bconfidence\s*:\s*(?<confidence>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex EvidenceHeaderRegex = new(@"\bevidence\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ProposalHeaderRegex = new(@"\bproposes\s+(?<kind>[A-Za-z_][A-Za-z0-9_]*(?:\s*<\s*[A-Za-z_][A-Za-z0-9_]*\s*>)?)\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)?\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex SurfaceFamilyRegex = new(@"\bsurfaceFamily\s*:\s*(?<value>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex AxisRegex = new(@"\baxis\s*:\s*(?<value>[+-][XYZ])", RegexOptions.CultureInvariant);
-    private static readonly Regex BooleanThroughRegex = new(@"\bthrough\s*:\s*(?<value>true|false)", RegexOptions.CultureInvariant);
-    private static readonly Regex EndConditionRegex = new(@"\bend\s*:\s*(?<value>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex ReplaceHeaderRegex = new("\\breplace\\s+(?<target>[A-Za-z_][A-Za-z0-9_]*\\.region\\(\"[A-Za-z_][A-Za-z0-9_]*\"\\))\\s+with\\s+(?<kind>[A-Za-z_][A-Za-z0-9_]*(?:\\s*<\\s*[A-Za-z_][A-Za-z0-9_]*\\s*>)?)\\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\\s*\\{", RegexOptions.CultureInvariant);
-    private static readonly Regex OnRegex = new("\\bon\\s*:\\s*(?<target>[A-Za-z_][A-Za-z0-9_]*\\.face\\(\"#[0-9]+\"\\)|face\\([^)]+\\)|[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex HostSizeRegex = new(@"\bhostSize\s*:\s*\[(?<values>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    private static readonly Regex LetRegex = FirmamentV2ParserPatterns.LetRegex();
+    private static readonly Regex LetRecordHeaderRegex = FirmamentV2ParserPatterns.LetRecordHeaderRegex();
+    private static readonly Regex LetRecordFieldRegex = FirmamentV2ParserPatterns.LetRecordFieldRegex();
+    private static readonly Regex DottedReferenceRegex = FirmamentV2ParserPatterns.DottedReferenceRegex();
+    private static readonly Regex SizeRegex = FirmamentV2ParserPatterns.SizeRegex();
+    private static readonly Regex FieldRegex = FirmamentV2ParserPatterns.FieldRegex();
+    private static readonly Regex FaceSelectorRegex = FirmamentV2ParserPatterns.FaceSelectorRegex();
+    private static readonly Regex CenterRegex = FirmamentV2ParserPatterns.CenterRegex();
+    private static readonly Regex RecognizeHeaderRegex = FirmamentV2ParserPatterns.RecognizeHeaderRegex();
+    private static readonly Regex RecognitionRegionHeaderRegex = FirmamentV2ParserPatterns.RecognitionRegionHeaderRegex();
+    private static readonly Regex KindRegex = FirmamentV2ParserPatterns.KindRegex();
+    private static readonly Regex FacesRegex = FirmamentV2ParserPatterns.FacesRegex();
+    private static readonly Regex ConfidenceRegex = FirmamentV2ParserPatterns.ConfidenceRegex();
+    private static readonly Regex EvidenceHeaderRegex = FirmamentV2ParserPatterns.EvidenceHeaderRegex();
+    private static readonly Regex ProposalHeaderRegex = FirmamentV2ParserPatterns.ProposalHeaderRegex();
+    private static readonly Regex SurfaceFamilyRegex = FirmamentV2ParserPatterns.SurfaceFamilyRegex();
+    private static readonly Regex AxisRegex = FirmamentV2ParserPatterns.AxisRegex();
+    private static readonly Regex BooleanThroughRegex = FirmamentV2ParserPatterns.BooleanThroughRegex();
+    private static readonly Regex EndConditionRegex = FirmamentV2ParserPatterns.EndConditionRegex();
+    private static readonly Regex ReplaceHeaderRegex = FirmamentV2ParserPatterns.ReplaceHeaderRegex();
+    private static readonly Regex OnRegex = FirmamentV2ParserPatterns.OnRegex();
+    private static readonly Regex HostSizeRegex = FirmamentV2ParserPatterns.HostSizeRegex();
     // Pmi is canonical; lowercase pmi remains a bounded compatibility spelling.
-    private static readonly Regex PmiHeaderRegex = new(@"\b(?:Pmi|pmi)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex PmiEntryHeaderRegex = new(@"\b(?<kind>[A-Za-z_][A-Za-z0-9_]*)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex TargetRegex = new(@"\btarget\s*:\s*(?<target>[A-Za-z_][A-Za-z0-9_]*\.(?:face|region)\(""[#A-Za-z0-9_]+""\)|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\([^)]*\)|face\([^)]+\)|[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex ImportedFaceTargetRegex = new("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.face\\(\\\"(?<entity>#[0-9]+)\\\"\\)$", RegexOptions.CultureInvariant);
+    private static readonly Regex PmiHeaderRegex = FirmamentV2ParserPatterns.PmiHeaderRegex();
+    private static readonly Regex PmiEntryHeaderRegex = FirmamentV2ParserPatterns.PmiEntryHeaderRegex();
+    private static readonly Regex TargetRegex = FirmamentV2ParserPatterns.TargetRegex();
+    private static readonly Regex ImportedFaceTargetRegex = FirmamentV2ParserPatterns.ImportedFaceTargetRegex();
     /// <summary>A construction face as the compiler names it in inspection: face(bracket.Side("profile:â€¦")), face(stock.Top).
     /// The owner is checked here; which face it denotes is resolved from the built body's correspondence at export.</summary>
-    internal static readonly Regex ConstructionFaceTargetRegex = new("^face\\((?<owner>[A-Za-z_][A-Za-z0-9_]*)\\.(?<port>[A-Za-z_][A-Za-z0-9_]*)(?:\\((?<arg>\"(?:[^\"\\\\]|\\\\.)*\")\\))?\\)$", RegexOptions.CultureInvariant);
-    private static readonly Regex RecognizedRegionTargetRegex = new("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.region\\(\\\"(?<region>[A-Za-z_][A-Za-z0-9_]*)\\\"\\)$", RegexOptions.CultureInvariant);
-    private static readonly Regex ValueRegex = new(@"\b(?:value|diameter)\s*:\s*(?<value>[^\s}]+)", RegexOptions.CultureInvariant);
-    private static readonly Regex ManufacturingConceptHeaderRegex = new(@"\bmanufacturing\s+(?<family>[A-Za-z_][A-Za-z0-9_]*)\s*<\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*)\s*>\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex FeatureConceptHeaderRegex = new(@"\bfeature\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<family>[A-Za-z_][A-Za-z0-9_]*)\s*<\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*)\s*>\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ConceptFieldLineRegex = new(@"^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<value>.+?)\s*$", RegexOptions.CultureInvariant);
-    private static readonly Regex TargetExpressionRegex = new(@"^[A-Za-z_][A-Za-z0-9_]*\.(?:region|face)\(""[^""]+""\)$", RegexOptions.CultureInvariant);
-    private static readonly Regex TemplateHeaderRegex = new(@"\btemplate\s*<\s*(?<process>[A-Za-z_][A-Za-z0-9_]*)\s*>\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ConceptRegex = new(@"\bconcept\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<value>[-+0-9.eE]+)\s*(?<unit>[A-Za-z_][A-Za-z0-9_]*)?", RegexOptions.CultureInvariant);
-    private static readonly Regex PathRegex = new("\\bpath\\s*:\\s*\"(?<path>[^\"]+)\"", RegexOptions.CultureInvariant);
-    private static readonly Regex FillRegionHeaderRegex = new(@"\bregion\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex FillHeaderRegex = new(@"\bfill\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex CanonicalModelRegex = new(@"^\s*Model\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex CanonicalInlineStepHeaderRegex = new(@"\bInlineStep\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
+    internal static readonly Regex ConstructionFaceTargetRegex = FirmamentV2ParserPatterns.ConstructionFaceTargetRegex();
+    private static readonly Regex RecognizedRegionTargetRegex = FirmamentV2ParserPatterns.RecognizedRegionTargetRegex();
+    private static readonly Regex ValueRegex = FirmamentV2ParserPatterns.ValueRegex();
+    private static readonly Regex ManufacturingConceptHeaderRegex = FirmamentV2ParserPatterns.ManufacturingConceptHeaderRegex();
+    private static readonly Regex FeatureConceptHeaderRegex = FirmamentV2ParserPatterns.FeatureConceptHeaderRegex();
+    private static readonly Regex ConceptFieldLineRegex = FirmamentV2ParserPatterns.ConceptFieldLineRegex();
+    private static readonly Regex TargetExpressionRegex = FirmamentV2ParserPatterns.TargetExpressionRegex();
+    private static readonly Regex TemplateHeaderRegex = FirmamentV2ParserPatterns.TemplateHeaderRegex();
+    private static readonly Regex ConceptRegex = FirmamentV2ParserPatterns.ConceptRegex();
+    private static readonly Regex PathRegex = FirmamentV2ParserPatterns.PathRegex();
+    private static readonly Regex FillRegionHeaderRegex = FirmamentV2ParserPatterns.FillRegionHeaderRegex();
+    private static readonly Regex FillHeaderRegex = FirmamentV2ParserPatterns.FillHeaderRegex();
+    private static readonly Regex CanonicalModelRegex = FirmamentV2ParserPatterns.CanonicalModelRegex();
+    private static readonly Regex CanonicalInlineStepHeaderRegex = FirmamentV2ParserPatterns.CanonicalInlineStepHeaderRegex();
     // Match the declaration-shaped header first; variant admission belongs in the
     // binder so a misspelled family can never disappear from a Modify block.
-    private static readonly Regex CanonicalPerforationHeaderRegex = new(@"\bPerforation\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex CanonicalThreadHeaderRegex = new(@"\bThread\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
+    private static readonly Regex CanonicalPerforationHeaderRegex = FirmamentV2ParserPatterns.CanonicalPerforationHeaderRegex();
+    private static readonly Regex CanonicalThreadHeaderRegex = FirmamentV2ParserPatterns.CanonicalThreadHeaderRegex();
 
     public static FirmamentV2ParseResult Parse(string sourceText) => Parse(sourceText, null, null);
 

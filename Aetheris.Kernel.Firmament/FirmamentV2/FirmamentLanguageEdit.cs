@@ -65,7 +65,7 @@ public sealed class FirmamentLanguageEditException(string code, string message) 
 /// </summary>
 public static partial class FirmamentLanguageEditService
 {
-    private static readonly Regex Identifier = new("^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant);
+    private static readonly Regex Identifier = FirmamentLanguageEditPatterns.Identifier();
 
     public static FirmamentLanguageEdit Apply(string source, string document, string revision,
         IReadOnlyList<FirmamentLanguageEditOperation> operations)
@@ -740,7 +740,7 @@ public static partial class FirmamentLanguageEditService
         return hits.Count == 1 ? hits[0] : null;
     }
 
-    private static readonly Regex DottedChain = new(@"^[A-Za-z_][A-Za-z0-9_]*(\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*", RegexOptions.CultureInvariant);
+    private static readonly Regex DottedChain = FirmamentLanguageEditPatterns.DottedChain();
 
     /// <summary>Whether a use that resolved to a descendant of <paramref name="id"/> got there
     /// through <paramref name="id"/> itself: its chain has one head for the declaration, one part

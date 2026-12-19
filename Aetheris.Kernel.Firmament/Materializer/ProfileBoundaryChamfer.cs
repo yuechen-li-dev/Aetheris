@@ -53,11 +53,11 @@ public sealed record ProfileStraightEdgeFilletPlanResult(
 
 public static class ProfileBoundaryChamferSourceBinder
 {
-    private static readonly Regex Target = new(@"\bTarget\s*:\s*(?<value>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){0,2})", RegexOptions.CultureInvariant);
-    private static readonly Regex Kind = new(@"\bKind\s*:\s*(?<value>\w+)\b", RegexOptions.CultureInvariant);
-    private static readonly Regex Radius = new(@"\bRadius\s*:\s*(?<value>[-+.\deE]+)mm\b", RegexOptions.CultureInvariant);
-    private static readonly Regex EndClearance = new(@"\bEndClearance\s*:\s*(?<value>[-+.\deE]+)mm\b", RegexOptions.CultureInvariant);
-    private static readonly Regex ReflexJunction = new(@"\bReflexJunction\s*:\s*(?<value>\w+)\b", RegexOptions.CultureInvariant);
+    private static readonly Regex Target = ProfileBoundaryChamferPatterns.Target();
+    private static readonly Regex Kind = ProfileBoundaryChamferPatterns.Kind();
+    private static readonly Regex Radius = ProfileBoundaryChamferPatterns.Radius();
+    private static readonly Regex EndClearance = ProfileBoundaryChamferPatterns.EndClearance();
+    private static readonly Regex ReflexJunction = ProfileBoundaryChamferPatterns.ReflexJunction();
 
     public static bool HasSemanticProfileBoundaryFinish(string source) =>
         FinishDeclarations(source).Any(d => SupportWord(d) is "Top" or "Bottom");

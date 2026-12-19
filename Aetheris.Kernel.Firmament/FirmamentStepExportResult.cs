@@ -70,7 +70,16 @@ public sealed record FirmamentStepExportResult(
     [JsonIgnore] internal IReadOnlyList<Aetheris.Kernel.Firmament.FirmamentV2.ConceptIrStructInstance> ConceptDisplayValues { get; init; } = [];
     // The authored source, for the 2D construction guides (Concept Struct layouts) shown with the Concepts.
     [JsonIgnore] internal string? ConceptDisplaySource { get; init; }
-    public FirmamentCirRetention? Cir { get; init; }
+    /// <summary>The display field (CIR) for Helios, when the body qualifies. Built on first read: a measurement or
+    /// export never reads it, and building it lowers a shader and hashes the STEP text.</summary>
+    public FirmamentCirRetention? Cir
+    {
+        get => cirAssigned ? cir : CirReport?.Value;
+        init { cir = value; cirAssigned = true; }
+    }
+    private readonly FirmamentCirRetention? cir;
+    private readonly bool cirAssigned;
+    [System.Text.Json.Serialization.JsonIgnore] internal Lazy<FirmamentCirRetention?>? CirReport { get; init; }
     public FirmamentMakerMarkReport? MakerMark { get; init; }
     public ProfileEdgeFinishEvidence? EdgeFinishPlanning { get; init; }
     public RibPlanningReport? RibPlanning { get; init; }

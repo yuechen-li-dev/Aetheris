@@ -208,8 +208,8 @@ internal static class ConceptIrResolver
     public const string SelectedBranchEvaluationFailure = "firmament-static-match-selected-branch-evaluation-failure";
     public const string InvalidEnumName = "firmament-static-enum-invalid-pascal-case";
 
-    private static readonly Regex ConceptStructHeader = new(@"\bConcept\s+Struct\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*))?\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex MaterializedHeader = new(@"\b(?<kind>Struct|Model)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*))?\s*(?<units>mm\s*)?\{", RegexOptions.CultureInvariant);
+    private static readonly Regex ConceptStructHeader = ConceptIrPatterns.ConceptStructHeader();
+    private static readonly Regex MaterializedHeader = ConceptIrPatterns.MaterializedHeader();
 
     public static ConceptPhase3Resolution? Resolve(string source, List<string> diagnostics) => Resolve(source, diagnostics, null);
 

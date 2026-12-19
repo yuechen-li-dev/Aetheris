@@ -78,12 +78,30 @@ public sealed record NativeGeometryCirMirrorDiagnostics(
     int? OpIndex,
     string? FeatureId);
 
-public sealed record NativeGeometryCirMirrorSummary(
-    Point3D Min,
-    Point3D Max,
-    double EstimatedVolume,
-    bool VolumeApproximate,
-    int? DenseResolution);
+public sealed record NativeGeometryCirMirrorSummary
+{
+    private readonly Lazy<double> estimatedVolume;
+
+    public NativeGeometryCirMirrorSummary(Point3D min, Point3D max, double estimatedVolume, bool volumeApproximate, int? denseResolution)
+        : this(min, max, () => estimatedVolume, volumeApproximate, denseResolution) { }
+
+    /// <summary>A mirror whose sampled volume is estimated on first read: no build reads it, and sampling the
+    /// field on a dense grid is most of a primitive's compile time.</summary>
+    public NativeGeometryCirMirrorSummary(Point3D min, Point3D max, Func<double> estimateVolume, bool volumeApproximate, int? denseResolution)
+    {
+        Min = min;
+        Max = max;
+        estimatedVolume = new Lazy<double>(estimateVolume);
+        VolumeApproximate = volumeApproximate;
+        DenseResolution = denseResolution;
+    }
+
+    public Point3D Min { get; init; }
+    public Point3D Max { get; init; }
+    public double EstimatedVolume => estimatedVolume.Value;
+    public bool VolumeApproximate { get; init; }
+    public int? DenseResolution { get; init; }
+}
 
 public sealed record NativeGeometryCirMirrorState(
     CirMirrorStatus Status,

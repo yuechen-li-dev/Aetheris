@@ -18,11 +18,11 @@ internal static class StaticGeometryExpansion
 {
     private const string RecordName = "LobeSpec";
     private static readonly string[] Required = ["Key", "Path", "InnerCenter", "OuterCenter", "Radius", "InnerStart", "InnerEnd", "OuterStart", "OuterEnd", "Sweep", "Role"];
-    private static readonly Regex RecordHeader = new(@"\bRecord\s+LobeSpec\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ArrayHeader = new(@"\bLet\s+Lobes\s*:\s*LobeSpec\[\]\s*=\s*\[", RegexOptions.CultureInvariant);
-    private static readonly Regex TemplateHeader = new(@"\bTemplate\s+RoundedLobe\s*<\s*Spec\s*:\s*LobeSpec\s*>", RegexOptions.CultureInvariant);
-    private static readonly Regex ExpandHeader = new(@"\bExpand\s+Lobes\s+With\s+RoundedLobe\b", RegexOptions.CultureInvariant);
-    private static readonly Regex Point = new(@"^\[\s*(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\s*\]$", RegexOptions.CultureInvariant);
+    private static readonly Regex RecordHeader = StaticGeometryExpansionPatterns.RecordHeader();
+    private static readonly Regex ArrayHeader = StaticGeometryExpansionPatterns.ArrayHeader();
+    private static readonly Regex TemplateHeader = StaticGeometryExpansionPatterns.TemplateHeader();
+    private static readonly Regex ExpandHeader = StaticGeometryExpansionPatterns.ExpandHeader();
+    private static readonly Regex Point = StaticGeometryExpansionPatterns.Point();
 
     public static (string Source, StaticGeometryExpansionEvidence? Evidence, IReadOnlyList<string> Diagnostics) Expand(string source)
     {

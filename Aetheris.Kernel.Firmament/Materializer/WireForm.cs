@@ -114,8 +114,8 @@ public sealed record WireFormBuildResult(WireFormFeatureAir Feature, BrepBody Bo
 public static class WireFormAuthoring
 {
     public const string FrameTransportPolicy = "The authored local Up/Right bend-plane axis is rotated with the tangent through each bend (rotation-minimal rigid transport about the bend normal); Straight preserves the frame.";
-    private static readonly Regex Declaration = new(@"\bWireForm\s+(?<name>[A-Za-z_]\w*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex Operation = new(@"\b(?<kind>Straight|Bend|Helix|AxisCoil|SurfaceCoil|Coil|Knot)\s+(?<name>[A-Za-z_]\w*)\s*\{", RegexOptions.CultureInvariant);
+    private static readonly Regex Declaration = WireFormPatterns.Declaration();
+    private static readonly Regex Operation = WireFormPatterns.Operation();
 
     public static IReadOnlyList<FirmamentAuthoringField> HelixFields => WireCoilAuthoring.AxisFields;
 

@@ -2,6 +2,8 @@
 
 The default solid FEA path is `Analysis LinearElastic` with the `LinearElasticIsotropic` material model. It supports a native body or bounded canonical `inlineSTEP`, catalog material lookup, `Fixed` component constraints, total-resultant `Force`, requested displacement/strain/stress/reaction results, and an explicit vector-lattice resolution.
 
+The solver factors the constrained system directly (sparse Cholesky, minimum-degree ordering) and falls back to Jacobi-preconditioned CG when the factor would be too large or the system is not positive definite; `SolverConvergence.Method` records which ran.
+
 Helios can run the solid and layered examples locally. From Design choose **FEA**, select the study and choose **Run analysis**. The web SDK exposes `draftFea(source)` for an editable copy and `solveFea(source)` for a single-grid solve. It returns separate nodal motion in mm and recovered stress in MPa. Use the CLI for qualification, STEP and shell studies.
 
 Run the aluminum cantilever example with
@@ -313,4 +315,4 @@ A coarse formed channel can be much too stiff even when force balance and
 the linear solve pass. Retain any moment warning when comparing with another
 solver.
 
-The default experimental solver uses symmetric diagonal equilibration. For formed shells with bends it first tries a bounded skyline Cholesky factor after reverse Cuthill–McKee ordering. Wider systems and rejected factors use shifted IC(0). A low iteration count does not settle moment balance or displacement convergence. CLI-only diagnostic overrides can compare `identity`, `jacobi`, `block-jacobi`, and `ic0`. Output remains labeled `Experimental - not production-qualified` and includes the midsurface patch graph, selected solver policy, residual trace, and deterministic SVG/JSON diagnostics.
+The default experimental solver uses symmetric diagonal equilibration. For formed shells with bends it first tries a bounded skyline Cholesky factor after reverse Cuthill–McKee ordering. Other shells use a sparse Cholesky factor with a minimum-degree ordering. Either factor serves as the PCG preconditioner, so PCG converges in one or two iterations and still recomputes the residual. Systems whose factor would exceed 20 million entries, and matrices with a nonpositive pivot, use shifted IC(0). A low iteration count does not settle moment balance or displacement convergence. CLI-only diagnostic overrides can compare `identity`, `jacobi`, `block-jacobi`, and `ic0`. Output remains labeled `Experimental - not production-qualified` and includes the midsurface patch graph, selected solver policy, residual trace, and deterministic SVG/JSON diagnostics.

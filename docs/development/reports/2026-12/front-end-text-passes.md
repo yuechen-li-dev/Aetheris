@@ -83,3 +83,34 @@ syntax tree, one binder at a time, starting with the ones every case hits.
 
 Meaningful progression. The redundant re-reading of identical text is gone (−11% front end). The remaining front-end
 cost is mostly binder logic, not parsing. The single-parse fold is an architecture change with about a 4% bench ceiling.
+
+## Addendum: binder-level reuse
+
+Measured on the same 30 cases (instructions, cold native runner). Every case runs these binders, each 2–8 times per
+compile:
+
+| Binder | Median per case |
+|---|---|
+| Canonical static authoring | 2.5M |
+| Template expansion | 2.0M |
+| Schema selection | 1.0M |
+| Spelling normalization | 0.65M |
+
+They mostly walk the syntax tree already: their cost is LINQ and allocation over it, not regex scans of text.
+
+The question was whether the repeats are the same work. A trace of the per-compilation memo says no: every repeat
+receives a different text.
+
+- Schema selection runs on the authored text and then on its normalized form. In edit cases it runs again on each
+  lowered variant (`ParseNativeRemoval`).
+- Canonical static expansion runs once per compile. Its second appearance in the profile is the parser's own expansion,
+  with separate compile-time state.
+
+Memoizing schema selection by its normalized text, the one genuine duplicate, saved 1.1% of the front end (0.1% of a
+case). It was not kept, and neither was the canonical-static memo, which never hit.
+
+So the front end does not redo identical work after the lexer memo. It runs a chain of lowerings, each producing new
+text that the next binder reads again. The remaining gain is structural: lower over one tree instead of rewriting text,
+so each binder consumes the previous binder's tree rather than re-deriving one. By the measurements above that is worth
+at most the front end's re-parsing (about 2–2.6M) plus whatever the binders save by not rebuilding scopes and catalogs.
+That is roughly 5–10% of a cold case, and an RFC-sized change.

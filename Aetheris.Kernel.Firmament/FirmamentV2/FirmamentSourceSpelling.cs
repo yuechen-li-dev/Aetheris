@@ -74,7 +74,10 @@ public static class FirmamentSourceSpelling
         var memo = compilation.Value?.NormalizedSources;
         if (memo is null) return Rewrite(source, preferred: false);
         if (memo.TryGetValue(source, out var normalized)) return normalized;
-        return memo.GetOrAdd(source, Rewrite(source, preferred: false));
+        normalized = memo.GetOrAdd(source, Rewrite(source, preferred: false));
+        // Normalizing is idempotent, so the result is its own normal form: passes that normalize again get it free.
+        memo.TryAdd(normalized, normalized);
+        return normalized;
     }
     public static string Prefer(string source) => Rewrite(source, preferred: true);
 

@@ -369,7 +369,12 @@ public static class FirmamentLanguageAnalysisService
         return new("error", diagnostic, message, presented.SourceSpan?.Start ?? 0, presented.SourceSpan?.Length ?? 0);
     }
 
-    internal static List<Lexeme> Lex(string source, bool lossless = false)
+    /// <summary>The lexemes of <paramref name="source"/>. Within a compilation each text is lexed once: a compile asks
+    /// for the same text's tokens from many passes. Each caller gets its own list over the shared, immutable lexemes.</summary>
+    internal static List<Lexeme> Lex(string source, bool lossless = false) =>
+        [.. FirmamentSourceSpelling.Memoize(lossless ? "lex-lossless" : "lex", source, null, () => LexUncached(source, lossless).ToArray())];
+
+    private static List<Lexeme> LexUncached(string source, bool lossless)
     {
         var result = new List<Lexeme>();
         for (var at = 0; at < source.Length;)

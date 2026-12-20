@@ -222,7 +222,7 @@ public sealed class LinearElasticM5Tests
     {
         var original=FirmamentAnalysisCompiler.Compile(DirectSource).Analysis!;var source=original with{Lattice=new LatticeSpec(original.Body.ContinuumRegion.Bounds,16,8,2)};var bounds=source.Body.ContinuumRegion.Bounds;var center=new Vector3D((bounds.Min.X+bounds.Max.X)/2,(bounds.Min.Y+bounds.Max.Y)/2,(bounds.Min.Z+bounds.Max.Z)/2);
         var rotation=Transform3D.CreateTranslation(-center)*Transform3D.CreateRotationX(15*double.Pi/180)*Transform3D.CreateRotationY(20*double.Pi/180)*Transform3D.CreateRotationZ(45*double.Pi/180)*Transform3D.CreateTranslation(center);
-        var result=LinearElasticSolver.Solve(source,new(CutCellQuadraturePerAxis:6,RelativeResidualTolerance:1e-9,DomainTransform:rotation,PreserveNominalCellVolumeUnderTransform:true));
+        var result=LinearElasticSolver.Solve(source,new(CutCellQuadraturePerAxis:6,RelativeResidualTolerance:1e-9,DomainTransform:rotation,PreserveNominalCellVolumeUnderTransform:true,ExperimentalPreconditioner:ExperimentalPreconditionerKind.Jacobi));
         Assert.True(result.IsSuccess,string.Join("; ",result.Diagnostics.Select(d=>d.Code+":"+d.Message)));Assert.True(result.TinyCells.MinimumActiveFraction<1e-4);
         Assert.True(result.System.AggregatedDegreesOfFreedom>1000);Assert.True(result.System.DegreesOfFreedom<result.System.RawDegreesOfFreedom);Assert.InRange(result.System.DiagonalRatio,1,100);
         Assert.InRange(result.MaximumDisplacementMeters,8e-6,3e-5);Assert.InRange(result.MaximumVonMisesPascal,10e6,100e6);Assert.InRange(result.Equilibrium.ResidualNewton.Length,0,1e-5);

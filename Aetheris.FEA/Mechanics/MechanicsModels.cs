@@ -49,6 +49,9 @@ public sealed record SolverConvergence(bool Converged, int Iterations, double In
     /// <summary>Independent norm of b - A*x in solver coordinates. Converged and FinalResidual
     /// retain the historical recursive criterion for comparison with prior FEA studies.</summary>
     public double? RecomputedResidual { get; init; }
+    /// <summary>The preconditioner PCG ran with. "Sparse Cholesky (minimum degree)" is an exact factor: PCG then only
+    /// verifies the residual, in one or two iterations.</summary>
+    public string? Method { get; init; }
 }
 public sealed record MechanicsPerformance(
     TimeSpan DomainSetup,TimeSpan QuadratureSetup,TimeSpan Assembly,TimeSpan BoundaryAssembly,TimeSpan Solve,TimeSpan Recovery,
@@ -65,7 +68,7 @@ public sealed record MomentBalance(Point3D OriginMeters,Vector3D AppliedNewtonMe
     Vector3D ReactionNewtonMeters,Vector3D ResidualNewtonMeters);
 public sealed record StrainEnergyConsistency(double AlgebraicJoule,double IntegratedContinuumJoule,double AbsoluteResidualJoule,double RelativeResidual);
 public sealed record ExactStressProbe(string Label,Point3D Position,SymmetricTensor StressPascal,double HoopStressPascal,double? KirschReferencePascal,double? AbsoluteErrorPascal,string ReferenceAssumptions);
-public enum ExperimentalPreconditionerKind { Identity, Jacobi, BlockJacobi3, IncompleteCholeskyZero }
+public enum ExperimentalPreconditionerKind { Identity, Jacobi, BlockJacobi3, IncompleteCholeskyZero, SparseCholesky }
 public sealed record ExperimentalLinearSolverEvidence(
     bool SymmetricDiagonalEquilibration,
     double MinimumScale,

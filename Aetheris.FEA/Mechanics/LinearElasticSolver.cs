@@ -195,8 +195,13 @@ public static partial class LinearElasticSolver
         matrix.ApplyDirichlet(prescribed, load);
         bool? spd=dofs<=600?matrix.IsPositiveDefiniteByDenseCholesky():null;
         var csr = matrix.ToCsr();
+        // Default: an exact sparse factor, with PCG verifying the residual. Jacobi PCG when the factor is refused
+        // (too large or not positive definite) or Jacobi is asked for.
+        var direct = options.ExperimentalPreconditioner is null or ExperimentalPreconditionerKind.SparseCholesky
+            ? SparseCholeskyPreconditioner.TryCreate(csr, out _) : null;
         var (solution, convergence) = PreconditionedConjugateGradient.Run(csr, load,
-            new Aetheris.Sparse.Jacobi(csr).Apply, options.RelativeResidualTolerance, options.MaximumIterations);
+            direct is not null ? direct.Apply : new Aetheris.Sparse.Jacobi(csr).Apply, options.RelativeResidualTolerance, options.MaximumIterations);
+        convergence = convergence with { Method = direct?.Name ?? "Jacobi" };
         options.ObserveSolve?.Invoke(csr, load, solution);
         if (!convergence.Converged)
         {

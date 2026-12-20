@@ -273,6 +273,12 @@ public static class ThinWallFiniteCellSolver
                 preconditioner=profile;
                 selectionPolicy="Bounded skyline factor for formed sheets with positive pivots";
             }
+            else if(options.ExperimentalPreconditioner is null or ExperimentalPreconditionerKind.SparseCholesky &&
+                SparseCholeskyPreconditioner.TryCreate(csr,out _) is { } direct)
+            {
+                preconditioner=direct;
+                selectionPolicy="Sparse Cholesky factor (minimum degree); PCG verifies the residual";
+            }
             else if(preconditionerKind==ExperimentalPreconditionerKind.Identity)preconditioner=new IdentityPreconditioner(solverMatrix.Size);
             else if(preconditionerKind==ExperimentalPreconditionerKind.Jacobi)preconditioner=new JacobiPreconditioner(csr);
             else if(preconditionerKind==ExperimentalPreconditionerKind.BlockJacobi3)preconditioner=new BlockJacobi3Preconditioner(solverMatrix);
@@ -292,7 +298,7 @@ public static class ThinWallFiniteCellSolver
         }
         catch(InvalidOperationException ex){diagnostics.Add(new("thinwall-preconditioner-failed",AnalysisDiagnosticSeverity.Error,ex.Message,analysis.Provenance));return Failure(analysis,diagnostics);}
         var preconditionerTime=Stopwatch.GetElapsedTime(preconditionerStart);var solveStart=Stopwatch.GetTimestamp();
-        var (solverSolution,convergence)=PreconditionedConjugateGradient.Run(csr,solverLoad,preconditioner.Apply,options.RelativeResidualTolerance,options.MaximumIterations);var solveTime=Stopwatch.GetElapsedTime(solveStart);
+        var (solverSolution,convergence)=PreconditionedConjugateGradient.Run(csr,solverLoad,preconditioner.Apply,options.RelativeResidualTolerance,options.MaximumIterations);convergence=convergence with{Method=preconditioner.Name};var solveTime=Stopwatch.GetElapsedTime(solveStart);
         options.ObserveSolve?.Invoke(csr, solverLoad, solverSolution);
         var solution=scaling is null?solverSolution:scaling.Recover(solverSolution);var physicalResidual=matrix.Multiply(solution);for(var i=0;i<physicalResidual.Length;i++)physicalResidual[i]-=load[i];var finalPhysicalResidual=Norm(physicalResidual);
         var stagnation=StagnationOnset(convergence.ResidualHistory);

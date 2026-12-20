@@ -5,20 +5,20 @@ namespace Aetheris.Sparse;
 /// <summary>Mutable additive assembly. Freeze after imposing boundary conditions.</summary>
 public sealed class SparseBuilder
 {
-    private readonly SortedDictionary<int, double>[] rows;
+    private readonly SparseRow[] rows;
 
     public SparseBuilder(int rowCount, int columnCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rowCount);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(columnCount);
         ColumnCount = columnCount;
-        rows = new SortedDictionary<int, double>[rowCount];
+        rows = new SparseRow[rowCount];
         for (int i = 0; i < rows.Length; i++) rows[i] = new();
     }
 
     public int RowCount => rows.Length;
     public int ColumnCount { get; }
-    public IReadOnlyList<SortedDictionary<int, double>> Rows => rows;
+    public IReadOnlyList<SparseRow> Rows => rows;
 
     // Accumulate in submission order. Cancellation keeps the structural entry for IC(0).
     public void Add(int row, int column, double value)
@@ -26,9 +26,9 @@ public sealed class SparseBuilder
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)row, (uint)RowCount, nameof(row));
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)column, (uint)ColumnCount, nameof(column));
         var entries = rows[row];
-        if (entries.TryGetValue(column, out var previous)) value += previous;
-        if (!double.IsFinite(value)) throw new ArithmeticException("Non-finite sparse coefficient.");
-        entries[column] = value;
+        double sum = entries.TryGetValue(column, out var previous) ? value + previous : value;
+        if (!double.IsFinite(sum)) throw new ArithmeticException("Non-finite sparse coefficient.");
+        entries[column] = sum;
     }
 
     public CsrMatrix Freeze() => CsrMatrix.Pack(rows, ColumnCount);
@@ -79,23 +79,25 @@ public sealed class CsrMatrix
         return new(columnCount, rowOffsets.ToArray(), columnIndices.ToArray(), values.ToArray());
     }
 
-    internal static CsrMatrix Pack(SortedDictionary<int, double>[] rows, int columnCount)
+    internal static CsrMatrix Pack(SparseRow[] rows, int columnCount)
     {
         var offsets = new int[rows.Length + 1];
         for (int i = 0; i < rows.Length; i++) offsets[i + 1] = checked(offsets[i] + rows[i].Count);
         var indices = new int[offsets[^1]];
         var values = new double[indices.Length];
-        int k = 0;
-        foreach (var row in rows)
+        for (int i = 0; i < rows.Length; i++)
         {
+            var columns = rows[i].Columns;
+            var entries = rows[i].ValueSpan;
             int previous = -1;
-            foreach (var (column, value) in row)
+            for (int k = 0; k < columns.Length; k++)
             {
-                if (column <= previous || column >= columnCount || !double.IsFinite(value))
+                if (columns[k] <= previous || columns[k] >= columnCount || !double.IsFinite(entries[k]))
                     throw new ArgumentException("Invalid sparse row entry.");
-                indices[k] = previous = column;
-                values[k++] = value;
+                previous = columns[k];
             }
+            columns.CopyTo(indices.AsSpan(offsets[i]));
+            entries.CopyTo(values.AsSpan(offsets[i]));
         }
         return new(columnCount, offsets, indices, values);
     }

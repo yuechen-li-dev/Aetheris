@@ -6,7 +6,7 @@ namespace Aetheris.FEA.Mechanics;
 public sealed class SparseSymmetricMatrix
 {
     private readonly SparseBuilder builder;
-    private IReadOnlyList<SortedDictionary<int, double>> rows => builder.Rows;
+    private IReadOnlyList<SparseRow> rows => builder.Rows;
     public CsrMatrix ToCsr() => builder.Freeze();
 
     public SparseSymmetricMatrix(int size)
@@ -18,8 +18,8 @@ public sealed class SparseSymmetricMatrix
 
     public int Size { get; }
     public int Nonzeros => rows.Sum(row => row.Count);
-    public IReadOnlyList<SortedDictionary<int, double>> Rows => rows;
-    public double this[int row, int column] => rows[row].TryGetValue(column, out var value) ? value : 0;
+    public IReadOnlyList<SparseRow> Rows => rows;
+    public double this[int row, int column] => rows[row][column];
 
     public void Add(int row, int column, double value)
     {
@@ -194,6 +194,44 @@ public sealed class BlockJacobi3Preconditioner:ISpdPreconditioner
         }
     }
     private static double Root(double value,int block){if(!double.IsFinite(value)||value<=0)throw new InvalidOperationException($"3x3 block Jacobi encountered a nonpositive pivot in block {block}: {value:R}.");return double.Sqrt(value);}
+}
+
+/// <summary>
+/// An exact sparse Cholesky factor used as the PCG preconditioner, so the solve is direct and PCG verifies the residual.
+/// Built only when the symbolic factor fits the entry limit and every pivot is positive; otherwise the caller keeps its
+/// iterative preconditioner.
+/// </summary>
+public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
+{
+    /// <summary>About 240 MB of factor (an int index and a double per entry).</summary>
+    public const int DefaultFactorEntryLimit = 20_000_000;
+    private readonly SparseCholesky factor;
+
+    private SparseCholeskyPreconditioner(SparseCholesky factor) => this.factor = factor;
+
+    public string Name => "Sparse Cholesky (minimum degree)";
+    public int FactorNonzeros => factor.FactorNonzeros;
+
+    public static SparseCholeskyPreconditioner? TryCreate(CsrMatrix matrix, out string? refusal, int factorEntryLimit = DefaultFactorEntryLimit)
+    {
+        var analysis = SparseCholesky.Analyze(matrix);
+        if (analysis.FactorNonzeros > factorEntryLimit)
+        {
+            refusal = $"The Cholesky factor would hold {analysis.FactorNonzeros} entries, above the limit of {factorEntryLimit}.";
+            return null;
+        }
+        try { analysis.Refactor(matrix); }
+        catch (InvalidOperationException exception)
+        {
+            refusal = exception.Message;
+            return null;
+        }
+        refusal = null;
+        return new(analysis);
+    }
+
+    public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);
+    public void Apply(ReadOnlySpan<double> residual, Span<double> result) => factor.Solve(residual, result);
 }
 
 public sealed class IncompleteCholeskyZeroPreconditioner : ISpdPreconditioner

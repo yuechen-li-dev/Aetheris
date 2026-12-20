@@ -78,13 +78,17 @@ var cs = new CSparse.Double.SparseMatrix(n, n, a.Values.ToArray(), a.ColumnIndic
 var math = SparseMatrix.OfIndexed(n, n, triples);
 var input = new DenseVector(rhs);
 var output = new DenseVector(y);
-SparseCholesky Factor() => SparseCholesky.Create(cs, CSparse.ColumnOrdering.MinimumDegreeAtPlusA);
+CSparse.Double.Factorization.SparseCholesky Factor() => CSparse.Double.Factorization.SparseCholesky.Create(cs, CSparse.ColumnOrdering.MinimumDegreeAtPlusA);
 var cholesky = Factor();
 Console.WriteLine($"Poisson {width}x{width}, n={n}, nnz={a.Nonzeros}, relative target={tolerance:G}");
 Console.WriteLine("operation,median_ms,bytes_per_call,steps,relative_residual");
 Measure("freeze", () => GC.KeepAlive(builder.Freeze()));
 Measure("IC0 setup", () => GC.KeepAlive(new IncompleteCholeskyZero(a)));
 Measure("CSparse Cholesky setup", () => GC.KeepAlive(Factor()));
+Measure("Aetheris Cholesky analyze (minimum degree)", () => GC.KeepAlive(Aetheris.Sparse.SparseCholesky.Analyze(a)));
+var own = Aetheris.Sparse.SparseCholesky.Analyze(a);
+Measure("Aetheris Cholesky refactor", () => own.Refactor(a));
+Console.WriteLine($"factor nonzeros: Aetheris {own.FactorNonzeros}, CSparse {cholesky.NonZerosCount}, natural order {Aetheris.Sparse.SparseCholesky.Analyze(a, SparseOrdering.Natural).FactorNonzeros}");
 void Product(string name, Action action, int batch = 128)
 {
     Measure(name, action, batch);
@@ -108,6 +112,7 @@ Solve("old FEA Jacobi PCG", () =>
 Solve("Jacobi PCG", () => solver.Solve(multiply, rhs, x, jacobi, tolerance).Iterations);
 Solve("IC0 PCG", () => solver.Solve(multiply, rhs, x, ic, tolerance).Iterations);
 Solve("CSparse factored solve", () => { cholesky.Solve(rhs, x); return 0; });
+Solve("Aetheris factored solve", () => { own.Solve(rhs, x); return 0; });
 
 void Solve(string name, Func<int> action)
 {

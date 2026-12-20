@@ -2,6 +2,10 @@
 
 The default solid FEA path is `Analysis LinearElastic` with the `LinearElasticIsotropic` material model. It supports a native body or bounded canonical `inlineSTEP`, catalog material lookup, `Fixed` component constraints, total-resultant `Force`, requested displacement/strain/stress/reaction results, and an explicit vector-lattice resolution.
 
+Each lattice cell is a trilinear hexahedron enhanced with nine internal incompatible modes, condensed out of the global system. A plain trilinear cell cannot bend without spurious shear, so it reports deflections far below the true value on slender parts; the enhanced cell follows beam theory to a few percent with one or two cells through the depth. On a cut cell the modes are corrected over its occupied part, so constant strain is still reproduced exactly. `MechanicsSolveOptions.IncompatibleModes = false` restores the plain cell for comparison.
+
+Stress is recovered by a weighted least-squares fit over the cells around each node, using the quadrature points of every cell at least a fifth full. Slivers of cut cells are left out because their strain is poorly determined. Values between nodes are trilinear. `RecoveredPeakStress` and `maxVonMises` report the largest von Mises value of this field over material points: nodes inside the body, cut-cell quadrature points and points located on the surface. Because the field is continuous, the peak's value and position depend on the solution rather than on where cell centres fall, and a refinement study can judge it. Under refinement the recovered peak approaches a stress concentration from below. On a finite plate with a central hole at four cells per hole radius it reads about 9% low, and about 4% low at six. A peak that keeps rising under refinement marks a singularity, such as a sharp re-entrant corner or the edge of a fully clamped face.
+
 The solver factors the constrained system directly (sparse Cholesky, minimum-degree ordering) and falls back to Jacobi-preconditioned CG when the factor would be too large or the system is not positive definite; `SolverConvergence.Method` records which ran.
 
 Helios can run the solid and layered examples locally. From Design choose **FEA**, select the study and choose **Run analysis**. The web SDK exposes `draftFea(source)` for an editable copy and `solveFea(source)` for a single-grid solve. It returns separate nodal motion in mm and recovered stress in MPa. Use the CLI for qualification, STEP and shell studies.
@@ -106,14 +110,15 @@ Check the exit code, `responseStatus` and `diagnostics` together.
   Moments use analysis axes and the origin listed in metres. On a curved
   shell the vertex moment can be approximate. An unresolved moment check
   produces `review-required`. Refine the bend before using support reactions.
-- A sampled von Mises value above catalog yield rejects the elastic result.
+- A recovered von Mises value above catalog yield rejects the elastic result.
   A missing yield property leaves this check unavailable. The 5% displacement
   warning is a screening heuristic relative to a characteristic model span.
   A local deformation can invalidate linear analysis below that threshold.
 - Refine the mesh and compare the same quantity at the same physical
-  location. A coarse solid grid can severely underestimate deflection
-  in thin bending. A stable displacement or energy can coexist with
-  a changing local stress. Track the location of the maximum too.
+  location. A stable displacement or energy can coexist with a changing
+  local stress. Track the location of the maximum too. A stress peak at
+  the edge of a fully clamped face or at a sharp inner corner grows without
+  bound under refinement; read stress a short distance away instead.
 - A centered circular hole under a single remote axial X load can have
   a signed infinite-plate Kirsch comparison. Bending or other unsupported
   loading leaves its reference and error null. Even under uniaxial loading,
@@ -146,14 +151,15 @@ frame is fixed. Rotated lattice studies are unsupported.
 | Quantity | What it measures |
 | --- | --- |
 | `probe.tip` | Signed displacement interpolated at the named point. Repeat `--probe-mm name,x,y,z,axis` with unique names and X, Y or Z. Enter millimetres in analysis coordinates. A native Box starts at the origin. Plate probes must lie on the midsurface. Shell point probes are unavailable. |
-| `normal.tip`, `vonMises.tip` | Solid stress from one adjacent element at the same point when Stress is requested. The first follows the specified axis. |
+| `normal.tip`, `vonMises.tip` | Solid stress from the recovered field at the same point when Stress is requested. The first follows the specified axis. |
 | `meanTravel`, `tipZ` | Work-conjugate mean along a single uniform force or traction with zero supports and elastic energy available. Plate `tipZ` gives signed Z travel. |
 | `reaction.Root.X`, `supportMoment.Y` | Named reaction component and total support moment about the analysis origin with ReactionForce requested. |
 | `section.force.Z`, `section.moment.Y` | Free-body resultants transmitted across the middle plane of native block stock with a uniform end load and restraints on the opposite face. These follow directly from equilibrium. They cannot validate local stress. |
 | `hole-top`, `hole-right`, `rimUpper`, `rimPeak` | Solid mid-thickness hoop stress or plate top-surface hoop stress at the uppermost Y station and absolute peak over the sampled rim. |
 | `recovered.hole-top`, `recovered.hole-right` | Signed mid-thickness tangent stress from a separate fitted annular solve on one free circular bore. Request both Displacement and Stress. |
 | `rimPeak.<opening>` | Layered tangent stress magnitude on one named rim of slotted or multiply drilled stock. Local interaction and ligament resolution remain unqualified. |
-| `yieldFactor.tip`, `yieldFactor` | Catalog yield divided by local or largest sampled von Mises stress. The latter and `maxVonMises` stay unresolved because a cell maximum can move. Neither ratio covers fatigue, buckling or unmeasured locations. |
+| `maxVonMises` | Largest recovered von Mises stress over material points, with its position. Converges like any other quantity unless the peak sits on a singularity. Layered and shell modes still report a sampled cell maximum, which stays unresolved because it can move between cell centres. |
+| `yieldFactor.tip`, `yieldFactor` | Catalog yield divided by local or largest von Mises stress. Neither ratio covers fatigue or buckling. |
 
 For the [loaded plate](../../../fixtures/InvestorPitch/loaded-plate-native.firmament), try
 

@@ -39,20 +39,23 @@ internal static class ImmersedNumericalLowering
         }
         var cellVolume=CellVolume(lattice.CellBounds(new CellIndex(0,0,0)));
         var supports=new BasisSupportEvidence[nodes.Count];
+        var keyOf=new (int I,int J,int K)[nodes.Count];
+        foreach(var pair in nodeId)keyOf[pair.Value]=pair.Key;
         for(var id=0;id<nodes.Count;id++)
         {
-            var key=nodeId.Single(pair=>pair.Value==id).Key;
+            var key=keyOf[id];
             var possible=(key.I==0||key.I==lattice.CountX?1:2)*(key.J==0||key.J==lattice.CountY?1:2)*(key.K==0||key.K==lattice.CountZ?1:2);
             var nominal=possible*cellVolume/27d;
             supports[id]=new(id,nodes[id].Position,physical[id],nominal,nominal==0?0:physical[id]/nominal,incidents[id]);
         }
         var rootCells=active.Where(item=>item.Plan.IntegratedVolume/CellVolume(item.Cell.Bounds)>=.5).Select(item=>item.Cell).OrderBy(c=>c.Index.K).ThenBy(c=>c.Index.J).ThenBy(c=>c.Index.I).ToArray();
+        var rootByIndex=rootCells.ToDictionary(cell=>cell.Index);
         var rootNodeIds=rootCells.SelectMany(cell=>CellKeys(cell.Index,nodeOffsets)).Where(nodeId.ContainsKey).Select(key=>nodeId[key]).ToHashSet();
         var engine=new JudgmentEngine<BasisContext>();var extensions=new Dictionary<int,NodeExtension>();var treatments=new List<BasisTreatmentEvidence>(nodes.Count);var calls=0;
         foreach(var evidence in supports)
         {
-            var sourceKey=nodeId.Single(pair=>pair.Value==evidence.NodeId).Key;
-            var root=FindRoot(sourceKey,rootCells);
+            var sourceKey=keyOf[evidence.NodeId];
+            var root=FindRoot(sourceKey,rootByIndex);
             var context=new BasisContext(evidence,root is not null,rootNodeIds.Contains(evidence.NodeId));
             var candidates=new[]
             {
@@ -86,7 +89,7 @@ internal static class ImmersedNumericalLowering
             }
             mappings[extension.SourceNodeId]=combined.Select(pair=>(pair.Key,pair.Value)).ToArray();
         }
-        return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>s.NormalizedSupport<FixedControlThreshold&&!rootNodeIds.Contains(s.NodeId)&&FindRoot(nodeId.Single(p=>p.Value==s.NodeId).Key,rootCells) is not null));
+        return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>s.NormalizedSupport<FixedControlThreshold&&!rootNodeIds.Contains(s.NodeId)&&FindRoot(keyOf[s.NodeId],rootByIndex) is not null));
     }
 
     internal static string Hash(BasisLoweringPlan basis,IReadOnlyList<BoundaryEnforcementEvidence> boundaries)
@@ -98,11 +101,21 @@ internal static class ImmersedNumericalLowering
     }
 
     private sealed record BasisContext(BasisSupportEvidence Evidence,bool HasRoot,bool HasFullCellSupport);
-    private static ContinuumCell? FindRoot((int I,int J,int K) source,IReadOnlyList<ContinuumCell> roots)
+    /// <summary>
+    /// The nearest root cell within Cartesian support distance three of a node, ties broken by K, J, then I. Only cells
+    /// whose index lies within four of the node in every axis can be that close, so the search is a fixed neighbourhood.
+    /// </summary>
+    private static ContinuumCell? FindRoot((int I,int J,int K) source,IReadOnlyDictionary<CellIndex,ContinuumCell> roots)
     {
-        foreach(var cell in roots.OrderBy(cell=>Distance(source,cell.Index)).ThenBy(cell=>cell.Index.K).ThenBy(cell=>cell.Index.J).ThenBy(cell=>cell.Index.I))
-            if(Distance(source,cell.Index)<=3)return cell;
-        return null;
+        ContinuumCell? best=null;var bestKey=(D:int.MaxValue,K:0,J:0,I:0);
+        for(var k=source.K-4;k<=source.K+3;k++)for(var j=source.J-4;j<=source.J+3;j++)for(var i=source.I-4;i<=source.I+3;i++)
+        {
+            if(!roots.TryGetValue(new CellIndex(i,j,k),out var cell))continue;
+            var d=Distance(source,cell.Index);if(d>3)continue;
+            var key=(D:d,K:k,J:j,I:i);
+            if(key.CompareTo(bestKey)<0){best=cell;bestKey=key;}
+        }
+        return best;
     }
     private static int Distance((int I,int J,int K) node,CellIndex cell)
     {

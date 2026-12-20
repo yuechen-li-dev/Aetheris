@@ -38,6 +38,9 @@ public sealed record CellStrainResult(int I,int J,int K,Point3D Position,Symmetr
 {
     public SectionLocation? Section { get; init; }
 }
+/// <summary>Largest von Mises stress of the patch-recovered nodal field, over the body's material points.</summary>
+public sealed record RecoveredStressPeak(Point3D Position,SymmetricTensor StressPascal,double VonMisesPascal);
+
 public sealed record CellStressResult(int I,int J,int K,Point3D Position,SymmetricTensor CauchyStressPascal,double VonMisesPascal)
 {
     public SectionLocation? Section { get; init; }
@@ -154,9 +157,11 @@ public sealed record LinearElasticAnalysisResult(
     ExperimentalShellEvidence? ExperimentalShell=null,
     IReadOnlyList<BodyLoadEvidence>? BodyLoads=null)
 {
+    /// <summary>Peak of the patch-recovered stress field; null when stress was not requested or the formulation has none.</summary>
+    public RecoveredStressPeak? RecoveredPeakStress { get; init; }
     internal IReadOnlyList<double?> ProbeValues { get; init; } = [];
     internal IReadOnlyList<SymmetricTensor?> ProbeStresses { get; init; } = [];
     public LayeredPlateEvidence? LayeredPlate { get; init; }
     public double MaximumDisplacementMeters => Displacements.Count == 0 ? 0 : Displacements.Max(item => item.DisplacementMeters.Length);
-    public double MaximumVonMisesPascal => StressFields is { Count: >0 }?StressFields.Max(item=>item.VonMisesPascal):CellFields.Count == 0 ? 0 : CellFields.Max(item => item.VonMisesPascal);
+    public double MaximumVonMisesPascal => RecoveredPeakStress is { } peak ? peak.VonMisesPascal : StressFields is { Count: >0 }?StressFields.Max(item=>item.VonMisesPascal):CellFields.Count == 0 ? 0 : CellFields.Max(item => item.VonMisesPascal);
 }

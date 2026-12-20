@@ -17,7 +17,8 @@ public sealed record MechanicsSolveOptions(
     bool PreserveNominalCellVolumeUnderTransform = false,
     bool RetryEmptyCutCells = true,
     ExperimentalPreconditionerKind? ExperimentalPreconditioner = null,
-    bool? ExperimentalSymmetricEquilibration = null)
+    bool? ExperimentalSymmetricEquilibration = null,
+    bool IncompatibleModes = true)
 {
     internal IReadOnlyList<DisplacementProbe> Probes { get; init; } = [];
     internal bool ShiftPlateGrid { get; init; }
@@ -34,7 +35,7 @@ public static partial class LinearElasticSolver
     [
         (0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)
     ];
-    private static readonly (double Xi, double Eta, double Zeta)[] NaturalSigns =
+    internal static readonly (double Xi, double Eta, double Zeta)[] NaturalSigns =
     [
         (-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)
     ];
@@ -97,10 +98,11 @@ public static partial class LinearElasticSolver
         var load = new double[dofs];
         var assemblyStart = Stopwatch.GetTimestamp();
         var constitutive = Constitutive(material.YoungsModulusPascal, material.PoissonRatio);
+        var strains = new ElementStrains(constitutive);
         foreach (var item in active)
         {
             var ids = CellNodeKeys(item.Cell.Index).Select(key => nodeId[key]).ToArray();
-            var local = CellStiffness(item.Cell.Bounds, item.Plan, constitutive);
+            var local = CellStiffness(item.Cell.Bounds, item.Plan, constitutive, options.IncompatibleModes ? strains : null, item.Cell.Index);
             AddTransformedMatrix(matrix,ids,local,basisPlan.NodeMappings);
         }
         var assemblyTime = Stopwatch.GetElapsedTime(assemblyStart);
@@ -212,9 +214,11 @@ public static partial class LinearElasticSolver
         var recoveryStart = Stopwatch.GetTimestamp();
         var expandedSolution=ExpandSolution(solution,nodes.Length,basisPlan.NodeMappings);
         var displacements = nodes.Select(node => new NodalDisplacement(node.Id, node.Position, new Vector3D(expandedSolution[3*node.Id], expandedSolution[(3*node.Id)+1], expandedSolution[(3*node.Id)+2]))).ToArray();
-        var fields = RecoverFields(active, nodeId, expandedSolution, constitutive);
-        var stressProbes=CreateValidationStressProbes(analysis,options.DomainTransform,active,nodeId,expandedSolution,constitutive,loadEvidence);
-        var algebraicEnergy=.5*Dot(solution,volumeMatrix.Multiply(solution));var integratedEnergy=IntegratedStrainEnergy(active,nodeId,expandedSolution,constitutive);var energyResidual=double.Abs(algebraicEnergy-integratedEnergy);
+        var fields = RecoverFields(active, nodeId, expandedSolution, constitutive, strains);
+        var recovered = PatchRecovery.Recover(active, nodeId, expandedSolution, constitutive, strains, lattice);
+        var recoveredPeak = recovered.Peak(region, active);
+        var stressProbes=CreateValidationStressProbes(analysis,options.DomainTransform,active,nodeId,expandedSolution,constitutive,loadEvidence,strains);
+        var algebraicEnergy=.5*Dot(solution,volumeMatrix.Multiply(solution));var integratedEnergy=IntegratedStrainEnergy(active,nodeId,expandedSolution,constitutive,strains);var energyResidual=double.Abs(algebraicEnergy-integratedEnergy);
         var energy=new StrainEnergyConsistency(algebraicEnergy,integratedEnergy,energyResidual,integratedEnergy==0?0:energyResidual/double.Abs(integratedEnergy));
         var residual = rawMatrix.Multiply(solution);
         for (var i = 0; i < residual.Length; i++) residual[i] -= rawLoad[i];
@@ -238,7 +242,7 @@ public static partial class LinearElasticSolver
         double span=(region.Bounds.Max-region.Bounds.Min).Length;
         var equilibrium=AnalysisChecks.Balance(analysis,reaction,torque,loadEvidence,[],span,diagnostics);
         AnalysisChecks.CheckRange(analysis,displacements.Max(n=>n.DisplacementMeters.Length),span,
-            fields.Max(f=>f.VonMisesPascal),diagnostics);
+            recoveredPeak?.VonMisesPascal??fields.Max(f=>f.VonMisesPascal),diagnostics);
         var recoveryTime = Stopwatch.GetElapsedTime(recoveryStart);
         var fractions = active.Select(item => item.Plan.IntegratedVolume / CellVolume(item.Cell.Bounds)).Order().ToArray();
         var tiny = new TinyCellDiagnostics(fractions[0], fractions.Count(x => x < .01), fractions.Count(x => x < .05), fractions.Count(x => x < .10), fractions);
@@ -259,6 +263,7 @@ public static partial class LinearElasticSolver
         return new(analysis.Id, !diagnostics.Any(d=>d.Severity==AnalysisDiagnosticSeverity.Error), convergence, reportedDisplacements, reportedFields, reportedReactions, equilibrium, system, tiny,
             new(domainTime,quadratureTime,assemblyTime,boundaryTime,convergence.Runtime,recoveryTime,sparseBytes,resultBytes,semanticFaceTime,boundaryPlanTime,loadAssemblyTime,constraintTime),diagnostics,loadEvidence,lowering,energy,reportedStressProbes,strainFields,stressFields)
             {
+                RecoveredPeakStress=wantsStress?recoveredPeak:null,
                 ProbeValues=options.Probes.Select(Probe).ToArray(),
                 ProbeStresses=wantsStress?options.Probes.Select(ProbeStress).ToArray():[]
             };
@@ -266,7 +271,7 @@ public static partial class LinearElasticSolver
         SymmetricTensor? ProbeStress(DisplacementProbe probe)
         {
             if(!region.Contains(probe.PositionMeters,1e-12)) return null;
-            return StressAt(probe.PositionMeters,active,nodeId,expandedSolution,constitutive);
+            return recovered.At(probe.PositionMeters,active)??StressAt(probe.PositionMeters,active,nodeId,expandedSolution,constitutive,strains);
         }
 
         double? Probe(DisplacementProbe probe)
@@ -335,7 +340,7 @@ public static partial class LinearElasticSolver
     private static double Component(Vector3D vector,int component)=>component switch{0=>vector.X,1=>vector.Y,_=>vector.Z};
     private static double Dot(IReadOnlyList<double> left,IReadOnlyList<double> right){var value=0d;for(var i=0;i<left.Count;i++)value+=left[i]*right[i];return value;}
 
-    private static double IntegratedStrainEnergy(IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<double> solution,double[,] d)
+    private static double IntegratedStrainEnergy(IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<double> solution,double[,] d,ElementStrains strains)
     {
         var total=0d;
         foreach(var item in active)
@@ -343,14 +348,14 @@ public static partial class LinearElasticSolver
             var ids=CellNodeKeys(item.Cell.Index).Select(key=>nodeId[key]).ToArray();
             foreach(var point in item.Plan.Points)
             {
-                var b=BMatrix(item.Cell.Bounds,point.Xi,point.Eta,point.Zeta);var strain=new double[6];for(var i=0;i<6;i++)for(var j=0;j<24;j++)strain[i]+=b[i,j]*solution[3*ids[j/3]+j%3];var stress=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];
+                var strain=strains.Strain(item.Cell.Index,item.Cell.Bounds,point.Xi,point.Eta,point.Zeta,Local(ids,solution));var stress=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];
                 total+=.5*strain.Select((value,index)=>value*stress[index]).Sum()*point.Weight;
             }
         }
         return total;
     }
 
-    private static IReadOnlyList<ExactStressProbe> CreateValidationStressProbes(LinearElasticAnalysisIr analysis,Transform3D? transform,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<double> solution,double[,] d,IReadOnlyList<BoundaryLoadEvidence> loads)
+    private static IReadOnlyList<ExactStressProbe> CreateValidationStressProbes(LinearElasticAnalysisIr analysis,Transform3D? transform,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<double> solution,double[,] d,IReadOnlyList<BoundaryLoadEvidence> loads,ElementStrains strains)
     {
         if(analysis.Body.ContinuumRegion is not BlockWithCylindricalHoleRegion hole||loads.Count==0)return [];
         var map=transform??Transform3D.Identity;var center=hole.HoleCenter;var body=analysis.Body.Id;
@@ -367,7 +372,7 @@ public static partial class LinearElasticSolver
         var probes=new List<ExactStressProbe>();
         foreach(var definition in definitions)
         {
-            var position=map.Apply(definition.Item2);var tangent=map.Apply(definition.Item3);tangent.TryNormalize(out tangent);var stress=StressAt(position,active,nodeId,solution,d);if(stress is null)continue;var s=stress.Value;
+            var position=map.Apply(definition.Item2);var tangent=map.Apply(definition.Item3);tangent.TryNormalize(out tangent);var stress=StressAt(position,active,nodeId,solution,d,strains);if(stress is null)continue;var s=stress.Value;
             var hoop=s.XX*tangent.X*tangent.X+s.YY*tangent.Y*tangent.Y+s.ZZ*tangent.Z*tangent.Z+2*s.XY*tangent.X*tangent.Y+2*s.YZ*tangent.Y*tangent.Z+2*s.XZ*tangent.X*tangent.Z;
             probes.Add(new(definition.Item1,position,s,hoop,definition.Item4,definition.Item4 is double reference?Math.Abs(hoop-reference):null,
                 comparable?"Infinite plate under remote uniaxial X stress. Finite-width comparison only.":"Kirsch reference unavailable for this setup."));
@@ -375,13 +380,28 @@ public static partial class LinearElasticSolver
         return probes;
     }
 
-    private static SymmetricTensor? StressAt(Point3D point,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<double> solution,double[,] d)
+    private static SymmetricTensor? StressAt(Point3D point,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<double> solution,double[,] d,ElementStrains strains)
     {
         const double tolerance=1e-12;var item=active.Where(x=>point.X>=x.Cell.Bounds.Min.X-tolerance&&point.X<=x.Cell.Bounds.Max.X+tolerance&&point.Y>=x.Cell.Bounds.Min.Y-tolerance&&point.Y<=x.Cell.Bounds.Max.Y+tolerance&&point.Z>=x.Cell.Bounds.Min.Z-tolerance&&point.Z<=x.Cell.Bounds.Max.Z+tolerance).OrderBy(x=>x.Cell.Index.K).ThenBy(x=>x.Cell.Index.J).ThenBy(x=>x.Cell.Index.I).Cast<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)?>().FirstOrDefault();
-        if(item is null)return null;var cell=item.Value.Cell;var natural=Natural(cell.Bounds,point);var b=BMatrix(cell.Bounds,natural.X,natural.Y,natural.Z);var ids=CellNodeKeys(cell.Index).Select(key=>nodeId[key]).ToArray();var strain=new double[6];for(var i=0;i<6;i++)for(var j=0;j<24;j++)strain[i]+=b[i,j]*solution[3*ids[j/3]+j%3];var stress=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];return new(stress[0],stress[1],stress[2],stress[3],stress[4],stress[5]);
+        if(item is null)return null;var cell=item.Value.Cell;var natural=Natural(cell.Bounds,point);var ids=CellNodeKeys(cell.Index).Select(key=>nodeId[key]).ToArray();var strain=strains.Strain(cell.Index,cell.Bounds,natural.X,natural.Y,natural.Z,Local(ids,solution));var stress=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];return new(stress[0],stress[1],stress[2],stress[3],stress[4],stress[5]);
     }
 
-    private static double[,] CellStiffness(BoundingBox3D bounds, MechanicsQuadraturePlan plan, double[,] d)
+    private static double[] Local(int[] ids, IReadOnlyList<double> solution)
+    {
+        var local = new double[24];
+        for (var i = 0; i < 24; i++) local[i] = solution[3 * ids[i / 3] + i % 3];
+        return local;
+    }
+
+    /// <summary>
+    /// Trilinear cell stiffness, enhanced with Wilson's nine incompatible modes (1-xi^2, 1-eta^2, 1-zeta^2 per
+    /// displacement component) when <paramref name="strains"/> is given. A brick of linear shape functions cannot bend
+    /// without spurious shear and locks; the modes add the missing quadratic displacement inside the cell and are
+    /// condensed out, so the global system is unchanged. Taylor's correction subtracts each mode's mean gradient over
+    /// the integrated region, so constant strain is still reproduced on cut cells. A cell whose occupied points cannot
+    /// support the modes keeps the plain trilinear stiffness.
+    /// </summary>
+    internal static double[,] CellStiffness(BoundingBox3D bounds, MechanicsQuadraturePlan plan, double[,] d, ElementStrains? strains = null, CellIndex index = default)
     {
         var k = new double[24,24];
         foreach (var point in plan.Points)
@@ -389,16 +409,284 @@ public static partial class LinearElasticSolver
             var b = BMatrix(bounds, point.Xi, point.Eta, point.Zeta);
             AccumulateElasticity(k,b,d,point.Weight);
         }
+        if (strains is null || plan.Points.Count == 0) return k;
+
+        double totalWeight = 0;
+        var mean = new double[6, 9];
+        foreach (var point in plan.Points)
+        {
+            var a = ModeMatrix(bounds, point.Xi, point.Eta, point.Zeta);
+            for (int r = 0; r < 6; r++) for (int c = 0; c < 9; c++) mean[r, c] += a[r, c] * point.Weight;
+            totalWeight += point.Weight;
+        }
+        for (int r = 0; r < 6; r++) for (int c = 0; c < 9; c++) mean[r, c] /= totalWeight;
+        var kaa = new double[9, 9];
+        var kau = new double[9, 24];
+        foreach (var point in plan.Points)
+        {
+            var a = ModeMatrix(bounds, point.Xi, point.Eta, point.Zeta);
+            for (int r = 0; r < 6; r++) for (int c = 0; c < 9; c++) a[r, c] -= mean[r, c];
+            var b = BMatrix(bounds, point.Xi, point.Eta, point.Zeta);
+            var da = new double[6, 9];
+            for (int r = 0; r < 6; r++) for (int c = 0; c < 9; c++) { double sum = 0; for (int m = 0; m < 6; m++) sum += d[r, m] * a[m, c]; da[r, c] = sum; }
+            for (int i = 0; i < 9; i++)
+            {
+                for (int j = 0; j < 9; j++) { double sum = 0; for (int r = 0; r < 6; r++) sum += a[r, i] * da[r, j]; kaa[i, j] += sum * point.Weight; }
+                for (int j = 0; j < 24; j++) { double sum = 0; for (int r = 0; r < 6; r++) sum += da[r, i] * b[r, j]; kau[i, j] += sum * point.Weight; }
+            }
+        }
+        // Cholesky of Kaa; a cut cell too thin to carry a mode gives a vanishing pivot and keeps the plain element.
+        var l = new double[9, 9];
+        double scale = 0;
+        for (int i = 0; i < 9; i++) scale = Math.Max(scale, kaa[i, i]);
+        for (int i = 0; i < 9; i++)
+        {
+            for (int j = 0; j <= i; j++)
+            {
+                double sum = kaa[i, j];
+                for (int m = 0; m < j; m++) sum -= l[i, m] * l[j, m];
+                if (i == j)
+                {
+                    if (!(sum > scale * 1e-10)) return k;
+                    l[i, i] = Math.Sqrt(sum);
+                }
+                else l[i, j] = sum / l[j, j];
+            }
+        }
+        var condense = new double[9, 24];      // Kaa^-1 Kau, so the modes' amplitudes are -condense * u
+        var column = new double[9];
+        for (int j = 0; j < 24; j++)
+        {
+            for (int i = 0; i < 9; i++) { double sum = kau[i, j]; for (int m = 0; m < i; m++) sum -= l[i, m] * column[m]; column[i] = sum / l[i, i]; }
+            for (int i = 8; i >= 0; i--) { double sum = column[i]; for (int m = i + 1; m < 9; m++) sum -= l[m, i] * column[m]; column[i] = sum / l[i, i]; }
+            for (int i = 0; i < 9; i++) condense[i, j] = column[i];
+        }
+        for (int i = 0; i < 24; i++) for (int j = 0; j < 24; j++)
+        {
+            double sum = 0;
+            for (int m = 0; m < 9; m++) sum += kau[m, i] * condense[m, j];
+            k[i, j] -= sum;
+        }
+        for (int i = 0; i < 24; i++) for (int j = 0; j < i; j++) k[i, j] = k[j, i] = .5 * (k[i, j] + k[j, i]);
+        strains.Add(index, mean, condense);
         return k;
+    }
+
+    /// <summary>Strain of the nine incompatible modes at a natural point: gradients of 1-xi^2, 1-eta^2, 1-zeta^2.</summary>
+    private static double[,] ModeMatrix(BoundingBox3D bounds, double xi, double eta, double zeta)
+    {
+        var a = new double[6, 9];
+        var sx = 2 / (bounds.Max.X - bounds.Min.X); var sy = 2 / (bounds.Max.Y - bounds.Min.Y); var sz = 2 / (bounds.Max.Z - bounds.Min.Z);
+        var gradients = new[] { (-2 * xi * sx, 0d, 0d), (0d, -2 * eta * sy, 0d), (0d, 0d, -2 * zeta * sz) };
+        for (int m = 0; m < 3; m++)
+        {
+            var (dx, dy, dz) = gradients[m];
+            int c = 3 * m;
+            a[0, c] = dx; a[1, c + 1] = dy; a[2, c + 2] = dz;
+            a[3, c] = dy; a[3, c + 1] = dx;
+            a[4, c + 1] = dz; a[4, c + 2] = dy;
+            a[5, c] = dz; a[5, c + 2] = dx;
+        }
+        return a;
+    }
+
+    /// <summary>
+    /// Nodal stress recovered by weighted linear least squares over the cells around each node (superconvergent patch
+    /// recovery, adapted to cut cells). Every quadrature point of a neighbouring cell contributes its stress, weighted by
+    /// its integration weight, so a cut cell is represented by its occupied part. Cells less than a fifth full are left
+    /// out: a sliver's strain is poorly determined, and its neighbours carry the field there. A node with no sampled
+    /// neighbour widens its patch to the next ring, and a direction the patch does not span carries no gradient. Values
+    /// between nodes are trilinear, so the field is continuous, and a peak read from it is a property of the field
+    /// rather than of where the cell centres happen to fall.
+    /// </summary>
+    private sealed class PatchRecovery
+    {
+        private const double MinimumSampleFraction=.2;
+        private const int SurfaceSubdivisions=4;
+        private readonly Dictionary<(int I,int J,int K),double[]> nodal=[];
+
+        public static PatchRecovery Recover(IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,double[] solution,double[,] d,ElementStrains strains,LatticeSpec lattice)
+        {
+            var result=new PatchRecovery();
+            var samples=new Dictionary<CellIndex,(Point3D Position,double Weight,double[] Stress)[]>(active.Count);
+            foreach(var (cell,plan) in active)
+            {
+                if(!(plan.IntegratedVolume>=MinimumSampleFraction*CellVolume(cell.Bounds)))continue;
+                var local=Local(CellNodeKeys(cell.Index).Select(key=>nodeId[key]).ToArray(),solution);
+                var cellSamples=new (Point3D,double,double[])[plan.Points.Count];
+                for(int p=0;p<plan.Points.Count;p++)
+                {
+                    var point=plan.Points[p];
+                    var strain=strains.Strain(cell.Index,cell.Bounds,point.Xi,point.Eta,point.Zeta,local);
+                    var stress=new double[6];for(int i=0;i<6;i++)for(int j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];
+                    cellSamples[p]=(point.Position,point.Weight,stress);
+                }
+                samples[cell.Index]=cellSamples;
+            }
+            var h=double.Cbrt(CellVolume(active[0].Cell.Bounds));
+            var patch=new List<(Point3D Position,double Weight,double[] Stress)>(512);
+            foreach(var key in nodeId.Keys)
+            {
+                for(int ring=1;ring<=2&&patch.Count==0;ring++)
+                    for(int k=key.K-ring;k<key.K+ring;k++)for(int j=key.J-ring;j<key.J+ring;j++)for(int i=key.I-ring;i<key.I+ring;i++)
+                        if(samples.TryGetValue(new(i,j,k),out var cellSamples))patch.AddRange(cellSamples);
+                if(patch.Count>0)result.nodal[key]=Fit(patch,NodePosition(lattice,key),h);
+                patch.Clear();
+            }
+            return result;
+        }
+
+        private static double[] Fit(List<(Point3D Position,double Weight,double[] Stress)> patch,Point3D origin,double h)
+        {
+            var m=new double[4,4];var r=new double[4,6];double total=0;
+            Span<double> phi=stackalloc double[4];
+            foreach(var (c,w,s) in patch)
+            {
+                phi[0]=1;phi[1]=(c.X-origin.X)/h;phi[2]=(c.Y-origin.Y)/h;phi[3]=(c.Z-origin.Z)/h;
+                for(int a=0;a<4;a++){for(int b=0;b<4;b++)m[a,b]+=w*phi[a]*phi[b];for(int q=0;q<6;q++)r[a,q]+=w*phi[a]*s[q];}
+                total+=w;
+            }
+            // A small ridge on the gradient terms: a direction the patch does not span gets no gradient.
+            for(int a=1;a<4;a++)m[a,a]+=1e-6*total;
+            for(int col=0;col<4;col++)
+            {
+                int pivot=col;for(int row=col+1;row<4;row++)if(Math.Abs(m[row,col])>Math.Abs(m[pivot,col]))pivot=row;
+                if(pivot!=col){for(int q=0;q<4;q++)(m[col,q],m[pivot,q])=(m[pivot,q],m[col,q]);for(int q=0;q<6;q++)(r[col,q],r[pivot,q])=(r[pivot,q],r[col,q]);}
+                for(int row=col+1;row<4;row++){var f=m[row,col]/m[col,col];if(f==0)continue;for(int q=col;q<4;q++)m[row,q]-=f*m[col,q];for(int q=0;q<6;q++)r[row,q]-=f*r[col,q];}
+            }
+            var solved=new double[4,6];
+            for(int row=3;row>=0;row--)for(int q=0;q<6;q++){var sum=r[row,q];for(int c=row+1;c<4;c++)sum-=m[row,c]*solved[c,q];solved[row,q]=sum/m[row,row];}
+            return [solved[0,0],solved[0,1],solved[0,2],solved[0,3],solved[0,4],solved[0,5]];
+        }
+
+        private SymmetricTensor? Interpolate(ContinuumCell cell,Point3D point)
+        {
+            var (x,y,z)=Natural(cell.Bounds,point);var s=new double[6];int n=0;
+            foreach(var key in CellNodeKeys(cell.Index))
+            {
+                var (sx,sy,sz)=NaturalSigns[n++];
+                if(!nodal.TryGetValue(key,out var value))return null;
+                var shape=(1+sx*x)*(1+sy*y)*(1+sz*z)/8;
+                for(int q=0;q<6;q++)s[q]+=shape*value[q];
+            }
+            return new SymmetricTensor(s[0],s[1],s[2],s[3],s[4],s[5]);
+        }
+
+        /// <summary>Recovered stress at a point inside an active cell, or null outside them.</summary>
+        public SymmetricTensor? At(Point3D point,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active)
+        {
+            const double tolerance=1e-12;
+            foreach(var (cell,_) in active)
+            {
+                var b=cell.Bounds;
+                if(point.X<b.Min.X-tolerance||point.X>b.Max.X+tolerance||point.Y<b.Min.Y-tolerance||point.Y>b.Max.Y+tolerance||point.Z<b.Min.Z-tolerance||point.Z>b.Max.Z+tolerance)continue;
+                return Interpolate(cell,point);
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Points on the body's surface inside a cut cell, in natural coordinates: wherever classification changes
+        /// between neighbouring points of an n+1 grid over the cell, the crossing is bisected to the surface. A free
+        /// surface is where stress concentrates, and interior samples only approach it.
+        /// </summary>
+        internal static List<(double Xi,double Eta,double Zeta)> SurfacePoints(IContinuumRegion region,BoundingBox3D bounds,int n)
+        {
+            var m=n+1;var inside=new bool[m*m*m];
+            double At(int i)=>-1+2d*i/n;
+            for(int k=0;k<m;k++)for(int j=0;j<m;j++)for(int i=0;i<m;i++)
+                inside[(k*m+j)*m+i]=region.Classify(ToPhysical(bounds,At(i),At(j),At(k)))!=ContinuumPointClassification.Outside;
+            var result=new List<(double,double,double)>();
+            for(int k=0;k<m;k++)for(int j=0;j<m;j++)for(int i=0;i<m;i++)
+            {
+                var here=inside[(k*m+j)*m+i];
+                for(int axis=0;axis<3;axis++)
+                {
+                    int i2=i+(axis==0?1:0),j2=j+(axis==1?1:0),k2=k+(axis==2?1:0);
+                    if(i2>=m||j2>=m||k2>=m||inside[(k2*m+j2)*m+i2]==here)continue;
+                    (double X,double Y,double Z) a=(At(i),At(j),At(k)),b=(At(i2),At(j2),At(k2));
+                    if(!here)(a,b)=(b,a);
+                    for(int step=0;step<20;step++)
+                    {
+                        var c=((a.X+b.X)/2,(a.Y+b.Y)/2,(a.Z+b.Z)/2);
+                        if(region.Classify(ToPhysical(bounds,c.Item1,c.Item2,c.Item3))!=ContinuumPointClassification.Outside)a=c;else b=c;
+                    }
+                    result.Add(a);
+                }
+            }
+            return result;
+        }
+
+        /// <summary>
+        /// Largest recovered von Mises stress over material points: nodes inside the body, the occupied quadrature points
+        /// of cut cells, and points located on the surface inside cut cells.
+        /// </summary>
+        public RecoveredStressPeak? Peak(IContinuumRegion region,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active)
+        {
+            RecoveredStressPeak? best=null;
+            void Offer(Point3D position,SymmetricTensor? stress)
+            {
+                if(stress is not { } s)return;var vm=s.VonMises();
+                if(best is null||vm>best.VonMisesPascal)best=new(position,s,vm);
+            }
+            foreach(var (cell,plan) in active)
+            {
+                int n=0;
+                foreach(var key in CellNodeKeys(cell.Index))
+                {
+                    var (sx,sy,sz)=NaturalSigns[n++];
+                    var corner=ToPhysical(cell.Bounds,sx,sy,sz);
+                    if(cell.Classification==CellClassification.Inside||region.Classify(corner)!=ContinuumPointClassification.Outside)
+                        Offer(corner,nodal.TryGetValue(key,out var v)?new SymmetricTensor(v[0],v[1],v[2],v[3],v[4],v[5]):null);
+                }
+                if(cell.Classification==CellClassification.Inside)continue;
+                foreach(var point in plan.Points)Offer(point.Position,Interpolate(cell,point.Position));
+                foreach(var (xi,eta,zeta) in SurfacePoints(region,cell.Bounds,SurfaceSubdivisions))
+                {
+                    var surface=ToPhysical(cell.Bounds,xi,eta,zeta);
+                    Offer(surface,Interpolate(cell,surface));
+                }
+            }
+            return best;
+        }
+    }
+
+    /// <summary>Strain at a point of a cell, including the condensed incompatible modes where the cell has them.</summary>
+    internal sealed class ElementStrains(double[,] constitutive)
+    {
+        private readonly Dictionary<CellIndex, (double[,] Mean, double[,] Condense)> cells = [];
+        public double[,] Constitutive { get; } = constitutive;
+
+        public void Add(CellIndex index, double[,] mean, double[,] condense) => cells[index] = (mean, condense);
+
+        public double[] Strain(CellIndex index, BoundingBox3D bounds, double xi, double eta, double zeta, double[] local)
+        {
+            var b = BMatrix(bounds, xi, eta, zeta);
+            var strain = new double[6];
+            for (int i = 0; i < 6; i++) for (int j = 0; j < 24; j++) strain[i] += b[i, j] * local[j];
+            if (!cells.TryGetValue(index, out var modes)) return strain;
+            var amplitude = new double[9];
+            for (int m = 0; m < 9; m++) { double sum = 0; for (int j = 0; j < 24; j++) sum += modes.Condense[m, j] * local[j]; amplitude[m] = -sum; }
+            var a = ModeMatrix(bounds, xi, eta, zeta);
+            for (int i = 0; i < 6; i++) for (int m = 0; m < 9; m++) strain[i] += (a[i, m] - modes.Mean[i, m]) * amplitude[m];
+            return strain;
+        }
     }
 
     static void AccumulateElasticity(double[,] k,double[,] b,double[,] d,double weight)
     {
+        Span<double> db=stackalloc double[6*24];
+        for(var a=0;a<6;a++) for(var j=0;j<24;j++)
+        {
+            var sum=0d;
+            for(var c=0;c<6;c++) sum+=d[a,c]*b[c,j];
+            db[a*24+j]=sum*weight;
+        }
         for(var i=0;i<24;i++) for(var j=0;j<24;j++)
         {
             var sum=0d;
-            for(var a=0;a<6;a++) for(var c=0;c<6;c++) sum += b[a,i]*d[a,c]*b[c,j];
-            k[i,j]+=sum*weight;
+            for(var a=0;a<6;a++) sum+=b[a,i]*db[a*24+j];
+            k[i,j]+=sum;
         }
     }
 
@@ -422,7 +710,7 @@ public static partial class LinearElasticSolver
         return b;
     }
 
-    private static double[,] Constitutive(double e,double nu)
+    internal static double[,] Constitutive(double e,double nu)
     {
         var d=new double[6,6]; var factor=e/((1+nu)*(1-2*nu));
         var a=(1-nu)*factor; var b=nu*factor; var g=e/(2*(1+nu));
@@ -586,14 +874,13 @@ public static partial class LinearElasticSolver
         return result;
     }
 
-    private static IReadOnlyList<CellFieldResult> RecoverFields(IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,double[] solution,double[,] d)
+    private static IReadOnlyList<CellFieldResult> RecoverFields(IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,IReadOnlyDictionary<(int I,int J,int K),int> nodeId,double[] solution,double[,] d,ElementStrains strains)
     {
         var result=new List<CellFieldResult>(active.Count);
         foreach(var item in active)
         {
             var ids=CellNodeKeys(item.Cell.Index).Select(key=>nodeId[key]).ToArray(); var local=new double[24]; for(var i=0;i<24;i++)local[i]=solution[(3*ids[i/3])+(i%3)];
-            var b=BMatrix(item.Cell.Bounds,0,0,0); var strain=new double[6]; var stress=new double[6];
-            for(var i=0;i<6;i++)for(var j=0;j<24;j++)strain[i]+=b[i,j]*local[j];
+            var strain=strains.Strain(item.Cell.Index,item.Cell.Bounds,0,0,0,local); var stress=new double[6];
             for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];
             var sigma=new SymmetricTensor(stress[0],stress[1],stress[2],stress[3],stress[4],stress[5]);
             result.Add(new(item.Cell.Index.I,item.Cell.Index.J,item.Cell.Index.K,Center(item.Cell.Bounds),new(strain[0],strain[1],strain[2],strain[3]/2,strain[4]/2,strain[5]/2),sigma,sigma.VonMises()));

@@ -14,5 +14,6 @@
     <ProjectReference Include="..\Aetheris.Kernel.StandardLibrary\Aetheris.Kernel.StandardLibrary.csproj" />
     <ProjectReference Include="..\Aetheris.SheetMetal\Aetheris.SheetMetal.csproj" />
     <InternalsVisibleTo Include="Aetheris.FEA.LayerProbe" />
+    <InternalsVisibleTo Include="Aetheris.FEA.Tests" />
   </ItemGroup>
 </Project>

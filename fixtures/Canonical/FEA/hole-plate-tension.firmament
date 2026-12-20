@@ -1,0 +1,34 @@
+Model HolePlate {
+    units: mm
+    Box Plate { size: [200mm, 100mm, 10mm] }
+    Modify Plate {
+        Hole<Shaft> Center {
+            On: +Z
+            Center: Point2(0mm, 0mm)
+            Diameter: 20mm
+            End: ThroughAll
+        }
+    }
+    Analysis LinearElastic Tension {
+        Body: Plate
+        Material: Standard.Materials.Steel.ASTM_A36
+        Fixed RollerX {
+            Region: Plate.face(-X)
+            Components: [X]
+        }
+        Fixed RollerY {
+            Region: Plate.face(-Y)
+            Components: [Y]
+        }
+        Fixed RollerZ {
+            Region: Plate.face(-Z)
+            Components: [Z]
+        }
+        Force Pull {
+            Region: Plate.face(+X)
+            Vector: [10000N, 0N, 0N]
+        }
+        Lattice: [40, 20, 2]
+        Results: [Displacement, Stress, ReactionForce, StrainEnergy]
+    }
+}

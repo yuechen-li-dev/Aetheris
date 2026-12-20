@@ -1,0 +1,117 @@
+using Aetheris.FEA.Firmament;
+using Aetheris.FEA.Mechanics;
+using Aetheris.Kernel.Core.Math;
+
+namespace Aetheris.FEA.Tests;
+
+public sealed class SolidElementAccuracyTests
+{
+    private const string SlenderCantilever = """
+        model SlenderBeam {
+            units mm
+            solid beam: Box { size: [500, 10, 10] }
+            analysis LinearElastic TipLoad {
+                body: beam
+                material Steel { youngsModulus: 200GPa
+                    poissonRatio: 0.3
+                    density: 7850kg/m3 }
+                fixed Root { region: beam.face(-X)
+                    components: [X, Y, Z] }
+                force Tip { region: beam.face(+X)
+                    vector: [0N, -1N, 0N] }
+                results: [Displacement, Stress, ReactionForce]
+                lattice: [25, 2, 2]
+            }
+        }
+        """;
+
+    // Poisson ratio zero: a clamped bar in tension then carries exactly uniform stress.
+    private const string UniformBar = """
+        model UniformBar {
+            units mm
+            solid bar: Box { size: [100, 20, 10] }
+            analysis LinearElastic Pull {
+                body: bar
+                material Plain { youngsModulus: 70GPa
+                    poissonRatio: 0
+                    density: 2700kg/m3 }
+                fixed Root { region: bar.face(-X)
+                    components: [X, Y, Z] }
+                force End { region: bar.face(+X)
+                    vector: [1000N, 0N, 0N] }
+                results: [Displacement, Stress, ReactionForce]
+                lattice: [10, 4, 2]
+            }
+        }
+        """;
+
+    [Fact]
+    public void IncompatibleModes_RemoveBendingLockingOfTheTrilinearCell()
+    {
+        var analysis = FirmamentAnalysisCompiler.Compile(SlenderCantilever).Analysis!;
+        // Euler–Bernoulli tip deflection P L^3 / (3 E I); shear adds under 0.1 percent at L/h = 50.
+        var inertia = 0.01 * double.Pow(0.01, 3) / 12;
+        var reference = 1 * double.Pow(0.5, 3) / (3 * 200e9 * inertia);
+
+        var enhanced = LinearElasticSolver.Solve(analysis);
+        Assert.True(enhanced.IsSuccess, string.Join("; ", enhanced.Diagnostics.Select(d => d.Code + ":" + d.Message)));
+        Assert.InRange(enhanced.MaximumDisplacementMeters / reference, 0.9, 1.02);
+
+        // The same cells without the enhancement lock: they bend at a fraction of the true deflection.
+        var plain = LinearElasticSolver.Solve(analysis, new(IncompatibleModes: false));
+        Assert.True(plain.IsSuccess);
+        Assert.InRange(plain.MaximumDisplacementMeters / reference, 0, 0.5);
+    }
+
+    [Fact]
+    public void ConstantStrain_ActivatesNoIncompatibleModeOnACutCell()
+    {
+        // A cell occupied only on one side of an oblique plane, as a cut cell is. The modes' mean gradient over the
+        // occupied part is subtracted, so a linear displacement field must leave their amplitudes at zero and the
+        // enhanced strain must equal the applied one at every occupied point.
+        var bounds = new BoundingBox3D(new Point3D(0, 0, 0), new Point3D(.004, .002, .003));
+        var points = new List<MechanicsQuadraturePoint>();
+        const int n = 6;
+        var volume = (bounds.Max.X - bounds.Min.X) * (bounds.Max.Y - bounds.Min.Y) * (bounds.Max.Z - bounds.Min.Z);
+        for (int k = 0; k < n; k++) for (int j = 0; j < n; j++) for (int i = 0; i < n; i++)
+        {
+            double xi = -1 + 2d * (i + .5) / n, eta = -1 + 2d * (j + .5) / n, zeta = -1 + 2d * (k + .5) / n;
+            if (xi + .7 * eta - .4 * zeta > .3) continue;
+            var position = new Point3D(bounds.Min.X + (xi + 1) * .002, bounds.Min.Y + (eta + 1) * .001, bounds.Min.Z + (zeta + 1) * .0015);
+            points.Add(new(position, volume / (n * n * n), xi, eta, zeta));
+        }
+        var plan = new MechanicsQuadraturePlan("test-wedge", points, points.Count * volume / (n * n * n), false);
+        var d = LinearElasticSolver.Constitutive(200e9, .3);
+        var strains = new LinearElasticSolver.ElementStrains(d);
+        LinearElasticSolver.CellStiffness(bounds, plan, d, strains, new(0, 0, 0));
+
+        // u = G x with a general (non-symmetric) gradient: constant strain plus a rigid rotation.
+        double[,] gradient = { { 1e-3, 2e-4, -3e-4 }, { -1e-4, -5e-4, 4e-4 }, { 2.5e-4, 1e-4, 7e-4 } };
+        var local = new double[24];
+        for (int node = 0; node < 8; node++)
+        {
+            var (sx, sy, sz) = LinearElasticSolver.NaturalSigns[node];
+            double[] x = [(sx + 1) * .002, (sy + 1) * .001, (sz + 1) * .0015];
+            for (int a = 0; a < 3; a++) local[3 * node + a] = gradient[a, 0] * x[0] + gradient[a, 1] * x[1] + gradient[a, 2] * x[2];
+        }
+        double[] expected = [gradient[0, 0], gradient[1, 1], gradient[2, 2], gradient[0, 1] + gradient[1, 0], gradient[1, 2] + gradient[2, 1], gradient[0, 2] + gradient[2, 0]];
+        foreach (var point in points)
+        {
+            var strain = strains.Strain(new(0, 0, 0), bounds, point.Xi, point.Eta, point.Zeta, local);
+            for (int c = 0; c < 6; c++) Assert.InRange(double.Abs(strain[c] - expected[c]), 0, 1e-12);
+        }
+    }
+
+    [Fact]
+    public void UniformStress_IsReproducedByTheRecoveredPeak()
+    {
+        var analysis = FirmamentAnalysisCompiler.Compile(UniformBar).Analysis!;
+        var result = LinearElasticSolver.Solve(analysis, new(RelativeResidualTolerance: 1e-12));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Code + ":" + d.Message)));
+
+        const double nominal = 1000 / (0.02 * 0.01);
+        var peak = Assert.IsType<RecoveredStressPeak>(result.RecoveredPeakStress);
+        Assert.InRange(double.Abs(peak.VonMisesPascal / nominal - 1), 0, 1e-6);
+        Assert.All(result.StressFields!, field => Assert.InRange(double.Abs(field.VonMisesPascal / nominal - 1), 0, 1e-6));
+    }
+}

@@ -140,12 +140,27 @@ internal static class EngineeringMeasurements
             output.Add(new("rimUpper","Pa",station.TopHoopPascal,"Signed top tangent stress at the uppermost sampled Y station.",
                 Top(station),resolution,true));
         }
-        var peakStress=r.StressFields?.MaxBy(s=>s.VonMisesPascal);
-        const string moving="The maximum can move between cell centers. Check a fixed physical stress station.";
-        output.Add(new("maxVonMises","Pa",peakStress?.VonMisesPascal,"Sampled cell maximum.",peakStress?.Position,moving,true));
-        double? factor=yieldStrength>0 && peakStress?.VonMisesPascal>0?yieldStrength/peakStress.VonMisesPascal:null;
-        output.Add(new("yieldFactor","1",factor,"Catalog yield divided by sampled von Mises maximum. Static ductile yield only. Excludes fatigue, buckling and unsampled peaks.",
-            peakStress?.Position,factor==null?"Requires catalog yield and nonzero sampled stress.":moving,true));
+        double? peakValue;Point3D? peakPosition;string peakMethod,factorMethod;string? peakLimitation;
+        if(r.RecoveredPeakStress is { } fieldPeak)
+        {
+            // A continuous recovered field has a definite maximum; refinement decides whether it converges.
+            // A maximum that keeps rising under refinement is the signature of a singularity (sharp re-entrant
+            // corner, point or edge support), and the study reports it as unresolved.
+            (peakValue,peakPosition,peakLimitation)=(fieldPeak.VonMisesPascal,fieldPeak.Position,null);
+            peakMethod="Maximum of the patch-recovered stress field over material points.";
+            factorMethod="Catalog yield divided by the recovered von Mises maximum. Static ductile yield only. Excludes fatigue and buckling.";
+        }
+        else
+        {
+            var sampled=r.StressFields?.MaxBy(s=>s.VonMisesPascal);
+            (peakValue,peakPosition,peakLimitation)=(sampled?.VonMisesPascal,sampled?.Position,"The maximum can move between cell centers. Check a fixed physical stress station.");
+            peakMethod="Sampled cell maximum.";
+            factorMethod="Catalog yield divided by sampled von Mises maximum. Static ductile yield only. Excludes fatigue, buckling and unsampled peaks.";
+        }
+        output.Add(new("maxVonMises","Pa",peakValue,peakMethod,peakPosition,peakLimitation,true));
+        double? factor=yieldStrength>0 && peakValue>0?yieldStrength/peakValue:null;
+        output.Add(new("yieldFactor","1",factor,factorMethod,
+            peakPosition,factor==null?"Requires catalog yield and nonzero sampled stress.":peakLimitation,true));
         return output;
     }
 }

@@ -811,6 +811,9 @@ public static class AssemblyWorldQuery
     public static IReadOnlyList<AssemblyMateResidualIr> ValidateResiduals(AssemblyIr ir, IReadOnlySet<string> materializedInstanceIds, double positionToleranceMm = 1e-8, double angularToleranceRadians = 1e-8)
     {
         var result = new List<AssemblyMateResidualIr>();
+        // A joint compiled away from its zero state (a closure-derived coordinate) displaces its
+        // child port along the joint's own motion; the mate is measured after that motion.
+        var displaced = (ir.Joints ?? []).Where(j => j.DefaultState != 0).ToDictionary(j => j.MateStableId, StringComparer.Ordinal);
         foreach (var constraint in ir.PlacementConstraints.OrderBy(item => item.StableId, StringComparer.Ordinal))
         {
             var owners = ir.Instances.Where(instance => Flatten(instance.SemanticRoot).Any(value => value.StableIdentity == constraint.FirstSemanticValueId || value.StableIdentity == constraint.SecondSemanticValueId)).ToArray();
@@ -822,10 +825,23 @@ public static class AssemblyWorldQuery
                 var m=AssemblyM0Compiler.SeatMatrix(seatFrame,seating).ToRowMajor();
                 first=new ExactDatumFrameBinding(m[12],m[13],m[14],m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10],seatFrame.FrameStableId+":seat");
             }
+            if (displaced.TryGetValue(constraint.MateStableId, out var moved))
+            {
+                if (first is ExactDatumFrameBinding a && constraint.FirstSemanticValueId == moved.ParentFrameSemanticId) first = Moved(a, moved);
+                else if (second is ExactDatumFrameBinding b && constraint.SecondSemanticValueId == moved.ParentFrameSemanticId) second = Moved(b, moved);
+            }
             var (position, angle) = Residual(constraint.Kind, first, second, constraint.OffsetMm, constraint.Seating is null ? constraint.Orientation : DatumOrientationRelation.SameDirection);
             result.Add(new(constraint.StableId, constraint.Kind, position, angle, position <= positionToleranceMm && angle <= angularToleranceRadians, "world exact semantic binding over materialized BRep instance"));
         }
         return result;
+    }
+
+    private static ExactDatumFrameBinding Moved(ExactDatumFrameBinding port, AssemblyJointIr joint)
+    {
+        var frame = Transform3D.FromRowMajor([port.XAxisX, port.XAxisY, port.XAxisZ, 0, port.YAxisX, port.YAxisY, port.YAxisZ, 0,
+            port.ZAxisX, port.ZAxisY, port.ZAxisZ, 0, port.OriginX, port.OriginY, port.OriginZ, 1]);
+        var m = (AssemblyKinematics.Motion(joint.Family, joint.DefaultState) * frame).ToRowMajor();
+        return new ExactDatumFrameBinding(m[12], m[13], m[14], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], port.FrameStableId + ":moved");
     }
 
     private static (double Position, double Angle) Residual(PlacementConstraintKind kind, SemanticBinding first, SemanticBinding second, double offset, DatumOrientationRelation orientation)

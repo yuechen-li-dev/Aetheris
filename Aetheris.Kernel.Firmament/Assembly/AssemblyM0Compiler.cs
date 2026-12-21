@@ -93,11 +93,29 @@ public sealed class AssemblyM0Compiler
             constraints, placements, relations, stackups, fits, diagnostics, assemblyDefinitions, panelMateEvidence, datums, datumSolutions, source.SourceDependencies, joints, source.Patterns, ConceptPoints: source.ConceptPoints, Annotations: source.Annotations) { InventoryBindings = source.ModuleGraph?.InventoryBindings.ToArray() ?? [], FrameDependencies = frameDependencies };
         ir = ir with { AxisSeats = AssemblyDatumAuthoring.ValidateAxisSeats(source, ir, diagnostics) };
         var motionStart = diagnostics.Count;
+        var closures = AssemblyClosureAuthoring.Bind(source, ir, diagnostics);
+        if (closures.Count > 0)
+        {
+            ir = ir with { Closures = closures };
+            // The compiled engineering configuration is the closed pose at every crank's default.
+            var closed = AssemblyKinematics.Evaluate(ir, new Dictionary<string, double>());
+            if (closed.IsSuccess)
+            {
+                // Derived joints carry their closed coordinates, so the IR's joint states and its poses agree.
+                var derived = closures.SelectMany(c => c.DerivedJoints).ToHashSet(StringComparer.Ordinal);
+                ir = ir with
+                {
+                    Instances = closed.Instances,
+                    Joints = ir.Joints?.Select(j => derived.Contains(j.Name) ? j with { DefaultState = closed.State[j.Name] } : j).ToArray(),
+                };
+            }
+        }
         var motions = AssemblyMotionAuthoring.Bind(source, ir, diagnostics);
         if (source.MapMotionDiagnostic is { } map)
         {
             for (var i = motionStart; i < diagnostics.Count; i++) diagnostics[i] = map(diagnostics[i]);
             SemanticSourceSpan? MapSpan(SemanticSourceSpan? span) => span is null ? null : map(new("motion-origin", "") { SourceSpan = span }).SourceSpan;
+            ir = ir with { Closures = ir.Closures.Select(c => c with { SourceSpan = MapSpan(c.SourceSpan) }).ToArray() };
             motions = motions.Select(m => m with { SourceSpan = MapSpan(m.SourceSpan), Tracks = m.Tracks.Select(t => t with
                 { SourceSpan = MapSpan(t.SourceSpan), Curve = t.Curve with { Keys = t.Curve.Keys.Select(k => k with { SourceSpan = MapSpan(k.SourceSpan) }).ToArray() } }).ToArray() }).ToArray();
         }

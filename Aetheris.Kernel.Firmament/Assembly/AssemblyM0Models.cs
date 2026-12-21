@@ -282,6 +282,8 @@ public sealed record AssemblyIr(
     AssemblyAnnotations? Annotations = null)
 {
     public IReadOnlyList<AssemblyMotionIr> Motions { get; init; } = [];
+    /// <summary>Kinematic loops closed by derived coordinates; see <see cref="AssemblyClosureIr"/>.</summary>
+    public IReadOnlyList<AssemblyClosureIr> Closures { get; init; } = [];
     // The same exact frame-relation data drives pose evaluation, but authored
     // Placement is not exported or counted as a physical mechanical joint.
     public IReadOnlyList<AssemblyJointIr> FrameDependencies { get; init; } = [];

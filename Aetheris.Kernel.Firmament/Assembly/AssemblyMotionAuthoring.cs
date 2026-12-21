@@ -12,9 +12,9 @@ internal static class AssemblyMotionAuthoring
     {
         var allowed = document.Statements.OfType<DeclarationSyntax>().SelectMany(d => d.Type.Name.Text == "Assembly" && d.Modifiers.Count == 0
             ? new[] { d }.Concat(d.Body?.Statements.OfType<DeclarationSyntax>() ?? []) : [d]).ToArray();
-        var result = FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Type.Name.Text is "Motion" or "Keyframes").ToArray();
+        var result = FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Type.Name.Text is "Motion" or "Keyframes" or "Closure").ToArray();
         foreach (var d in result.Where(d => !allowed.Contains(d)))
-            diagnostics.Add(Error("scope-unsupported", "Motion and Keyframes belong to the root Assembly or its module, not a reusable definition or construction scope.", file, d.Span));
+            diagnostics.Add(Error("scope-unsupported", "Motion, Keyframes and Closure belong to the root Assembly or its module, not a reusable definition or construction scope.", file, d.Span));
         var chars = source.ToCharArray();
         foreach (var d in result) Array.Fill(chars, ' ', d.Span.Start, d.Span.Length);
         source = new(chars); return result;
@@ -22,7 +22,9 @@ internal static class AssemblyMotionAuthoring
 
     internal static IReadOnlyList<AssemblyMotionIr> Bind(AssemblySource source, AssemblyIr assembly, List<AssemblyDiagnostic> diagnostics)
     {
-        if (source.MotionSyntax.Count == 0) return [];
+        if (!source.MotionSyntax.Any(d => d.Type.Name.Text is "Motion" or "Keyframes")) return [];
+        var derived = assembly.Closures.SelectMany(c => c.DerivedJoints.Select(j => (Joint: j, Closure: c.Name)))
+            .GroupBy(p => p.Joint, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Closure, StringComparer.Ordinal);
         var coordinates = (assembly.Joints ?? []).SelectMany(j => AssemblyMotion.CoordinateNames(assembly.Name, j,
             j.Family == MechanicalInterfaceFamily.Prismatic ? AssemblyMotionDimension.Length : AssemblyMotionDimension.Angle).Select(name => (Name: name, Joint: j)));
         foreach (var group in coordinates.GroupBy(c => c.Name).Where(g => g.Select(c => c.Joint.MateStableId).Distinct().Count() > 1))
@@ -64,6 +66,11 @@ internal static class AssemblyMotionAuthoring
                     j.Family == MechanicalInterfaceFamily.Prismatic ? AssemblyMotionDimension.Length : AssemblyMotionDimension.Angle).Contains(target, StringComparer.Ordinal));
                 if (joint is null || joint.DegreesOfFreedom != 1)
                 { item.Error("target-invalid", $"Track '{track.Name?.Text}' target '{target}' must name one realized Revolute angle or Prismatic translation."); item.Complete(); continue; }
+                if (derived.TryGetValue(joint.Name, out var closure))
+                {
+                    diagnostics.Add(new("assembly-closure-derived-write", $"Track '{track.Name?.Text}' writes '{target}', which Closure '{closure}' derives; drive its crank instead.") { SourceSpan = item.Span });
+                    item.Complete(); continue;
+                }
                 var dimension = joint.Family == MechanicalInterfaceFamily.Revolute ? AssemblyMotionDimension.Angle : AssemblyMotionDimension.Length;
                 var values = item.Fields.Reference("Values");
                 var input = item.Fields.Take("Input");
@@ -91,8 +98,12 @@ internal static class AssemblyMotionAuthoring
                     {
                         var doc = new DocumentSyntax(source.SourceIdentity, [new ExpressionStatementSyntax(input, input.Span)], [], input.Span);
                         var references = FirmamentSyntaxTraversal.Expressions(doc).Select(FirmamentSyntaxValues.Reference).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                        dependencies.AddRange((assembly.Joints ?? []).Where(j => AssemblyMotion.CoordinateNames(assembly.Name, j,
-                            j.Family == MechanicalInterfaceFamily.Prismatic ? AssemblyMotionDimension.Length : AssemblyMotionDimension.Angle).Any(references.Contains)).Select(j => j.MateStableId));
+                        var readJoints = (assembly.Joints ?? []).Where(j => AssemblyMotion.CoordinateNames(assembly.Name, j,
+                            j.Family == MechanicalInterfaceFamily.Prismatic ? AssemblyMotionDimension.Length : AssemblyMotionDimension.Angle).Any(references.Contains)).ToArray();
+                        // A Track input is evaluated before closures are solved, so a derived coordinate has no value yet.
+                        foreach (var derivedJoint in readJoints.Where(j => derived.ContainsKey(j.Name)))
+                            diagnostics.Add(new("assembly-closure-derived-read", $"Track '{track.Name?.Text}' input reads '{derivedJoint.Name}', which Closure '{derived[derivedJoint.Name]}' derives; read the crank instead.") { SourceSpan = item.Span });
+                        dependencies.AddRange(readJoints.Select(j => j.MateStableId));
                     }
                 }
                 tracks.Add(new((track.Name?.Text ?? "<unnamed>"), joint.MateStableId, joint.Name, curve, input, dependencies, item.Span));

@@ -25,7 +25,9 @@ public static class AssemblyMotion
             return new([], [new("assembly-motion-invalid-query", $"Motion '{motion}' requires an admitted clip and finite time in seconds.")], new Dictionary<string, double>());
         var time = clip.Repeat == AssemblyMotionRepeat.Loop && !(preserveEndpoint && seconds == clip.DurationSeconds)
             ? Wrap(seconds, clip.DurationSeconds) : Math.Clamp(seconds, 0, clip.DurationSeconds);
-        var state = (assembly.Joints ?? []).Where(j => j.DegreesOfFreedom == 1).ToDictionary(j => j.Name, j => j.DefaultState, StringComparer.Ordinal);
+        // Coordinates a closure derives are solved by the pose evaluator, never written here.
+        var derived = assembly.Closures.SelectMany(c => c.DerivedJoints).ToHashSet(StringComparer.Ordinal);
+        var state = (assembly.Joints ?? []).Where(j => j.DegreesOfFreedom == 1 && !derived.Contains(j.Name)).ToDictionary(j => j.Name, j => j.DefaultState, StringComparer.Ordinal);
         var variables = Variables(assembly, state);
         var joints = (assembly.Joints ?? []).ToDictionary(j => j.MateStableId, StringComparer.Ordinal);
         var writers = clip.Tracks.Select(t => t.MateStableId).ToHashSet(StringComparer.Ordinal);

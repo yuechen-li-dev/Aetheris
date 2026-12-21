@@ -144,9 +144,59 @@ The complete executable witness is
 Inspect or sample it with `aetheris asm inspect` and
 `aetheris asm motion <file> --clip Cycle --time 1.25 --json`.
 
-These tracks prescribe admitted rigid joints. They do not yet admit SliderCrank
-closure, deform a WireForm spring, export an open Interface contract from a
-Subassembly, or create Motion-scoped Patterns. The editable V8 still uses its
+### Slider-crank closure
+
+A `Closure` ties a crank, a connecting rod and a slider into one loop, so the
+crank angle alone poses the mechanism. The rod angle and the slider travel are
+derived: the compiler solves them from geometry at every pose.
+
+```firmament
+Closure Loop: SliderCrank {
+  crank: Crank
+  rod: RodOnPin
+  slider: PistonInBore
+  wristPin: Engine.Rod.SmallEnd.Frame
+}
+```
+
+`crank` and `rod` name Revolute joints, `slider` names a Prismatic joint, and
+`wristPin` names a DatumFrame on the rod's occurrence. The rod must pivot on
+the crank's moving side, the bore must be carried by the crank's fixed side,
+and neither the rod nor the slider may carry the crank or the bore
+(`assembly-closure-topology-invalid`).
+The compiler measures the crank radius, rod length and bore offset from the
+authored frames at the zero pose and admits the loop only when:
+
+- the crank and rod axes are parallel;
+- the bore runs perpendicular to the crank axis;
+- the crankpin, wrist pin and bore lie in one plane normal to the crank axis;
+- the rod reaches the bore at every crank angle: `L > r + |offset|` with `r > 0`.
+
+Each rule that fails rejects with a diagnostic naming the measured values
+(`assembly-closure-axes-not-parallel`, `-bore-not-perpendicular`,
+`-out-of-plane`, `-does-not-close`). The loop keeps the branch nearest the
+slider's authored position. The rod coordinate winds against the crank
+rather than wrapping, so it stays continuous through every revolution.
+
+The compiled engineering configuration is the closed pose at the crank's
+default angle: the derived joints carry their solved coordinates, and their
+mates are checked after that motion. Every pose re-checks the loop and rejects
+with `assembly-closure-residual` if the wrist pin leaves the slider pin by more
+than 1e-9 mm. Writing a derived coordinate, whether through evaluation state or
+a Track `target`, rejects with `assembly-closure-derived-write`. A Track `input`
+that reads one rejects with `assembly-closure-derived-read`, because inputs are
+evaluated before the loop is solved. Drive the crank instead. A joint derived
+by two closures, or a crank that another closure derives, rejects with
+`assembly-closure-conflict`.
+
+The witness is
+[`slider-crank-closure.firmament`](../../../../fixtures/Canonical/AssemblyInterfaces/slider-crank-closure.firmament);
+sample it with `aetheris asm motion <file> --clip Turn --time 0.25 --json`.
+Closures are admitted on the root Assembly only. They are not yet admitted inside
+a reusable Subassembly, and SliderCrank is the only kind.
+
+Tracks and closures do not deform a WireForm spring, export an open Interface
+contract from a Subassembly, or create Motion-scoped Patterns. The editable V8 still uses its
 existing qualified mechanism adapter for those relationships. A static STEP
 export is the compiled engineering configuration; sampling a clip does not
 silently replace it with a different posed artifact.

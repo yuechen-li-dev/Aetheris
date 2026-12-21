@@ -135,7 +135,9 @@ remain the qualification reference.
 
 The compiler now retains articulated Subassembly graphs and admits typed Motion
 clips through its ordinary Assembly path. See [syntax](../reference/language/assemblies-and-motion.md#shared-datums-and-articulated-motion).
-The V8 has **not** switched to those clips yet: its SliderCrank closure, external
-relation roles and axial spring baking still need compiler admission. Its
+The V8 has **not** switched to those clips yet. The compiler now admits a
+root-level [SliderCrank closure](../reference/language/assemblies-and-motion.md#slider-crank-closure),
+but not one inside the reusable `CylinderUnit` Subassembly the V8 instantiates.
+External relation roles and axial spring baking also still need compiler admission. Its
 `CylinderRest` records and existing native/browser motion adapter remain active.
 Do not infer full declarative V8 motion from the general rigid-joint witness.

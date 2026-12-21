@@ -35,7 +35,7 @@ public static partial class FirmamentBuildAndExport
                     Face: c.Id, FirmamentSelector: $"face({bodyName}.{c.Port})", Addressability: SemanticTopologyAddressability.DerivedStable)).ToArray()
             : [];
         return correspondence with { BodyStableId = bodyName, Descendants = correspondence.Descendants.Where(d =>
-            d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.TopBoundary or SemanticTopologyRole.BottomBoundary
+            d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.HoleWallFace or SemanticTopologyRole.TopBoundary or SemanticTopologyRole.BottomBoundary
             || d.Role == SemanticTopologyRole.VerticalExtrusionEdge && d.StableId.EndsWith(":vertical-start", StringComparison.Ordinal) && corners.ContainsKey(d.SourceStableId))
             .Select(d => d.Role == SemanticTopologyRole.VerticalExtrusionEdge
                 ? d with { Role = corners[d.SourceStableId] == ProfileJunctionKind.ReflexProfileJunction ? SemanticTopologyRole.ReflexLongitudinalEdge : SemanticTopologyRole.ConvexLongitudinalEdge,

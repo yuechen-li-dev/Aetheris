@@ -80,6 +80,10 @@ public sealed record ExactBrepBodyBinding(BrepBody Body, string BodyStableId)
 public sealed record ExactBrepFaceBinding(BrepBody Body, FaceId Face, string RegionStableId)
     : SemanticBinding("ExactBrepFace", RegionStableId);
 
+/// <summary>A face Region a definition publishes before its body exists. The body's own binding replaces it.</summary>
+public sealed record DeclaredRegionBinding(string RegionName, string RegionStableId)
+    : SemanticBinding("DeclaredRegion", RegionStableId);
+
 public sealed record ExactBrepRegionBinding(BrepBody Body, IReadOnlyList<FaceId> Faces, string RegionStableId)
     : SemanticBinding("ExactBrepRegion", RegionStableId);
 

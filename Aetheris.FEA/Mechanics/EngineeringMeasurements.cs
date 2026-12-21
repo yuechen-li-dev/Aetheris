@@ -74,7 +74,7 @@ internal static class EngineeringMeasurements
         if(Wants(AnalysisResultField.ReactionForce))
         {
             foreach(var support in r.Reactions)
-                Components("reaction."+support.ConstraintId,"N",support.ForceNewton,a.Constraints.Any(c=>c.Id==support.ConstraintId && c.FoundationPascalPerMeter!=null)
+                Components("reaction."+support.ConstraintId,"N",support.ForceNewton,a.Constraints.Any(c=>(c.Condition??c.Id)==support.ConstraintId && c.FoundationPascalPerMeter!=null)
                         ?"Integrated elastic foundation reaction.":"Constrained residual. Shared components belong to the first support.");
             if(r.Equilibrium.Moment is { } torque)
                 Components("supportMoment","N m",torque.ReactionNewtonMeters,"Total support moment about the analysis origin.",torque.OriginMeters);

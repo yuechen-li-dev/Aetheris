@@ -168,7 +168,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
                 using (BuildPerfTrace.Phase("assembly.cache-hit-clone")) body = entry.Metadata.Body.Clone();
                 diagnostics.AddRange(entry.Diagnostics);
                 Evidence.Add(new(identity, true, "unchanged-definition-inputs"));
-                return CopyMetadata(entry.Metadata) with { Body = body, InputKey = entry.ContentKey };
+                return AssemblyRegionPorts.Rebind(CopyMetadata(entry.Metadata) with { Body = body, InputKey = entry.ContentKey });
             }
         }
         var diagnosticStart = diagnostics.Count;
@@ -207,7 +207,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         }
         // The private body is never exposed; hits return clones of it.
         MaterializedAssemblyDefinition metadata;
-        using (BuildPerfTrace.Phase("assembly.cache-store-clone")) metadata = CopyMetadata(result) with { Body = result.Body.Clone() };
+        using (BuildPerfTrace.Phase("assembly.cache-store-clone")) metadata = AssemblyRegionPorts.Rebind(CopyMetadata(result) with { Body = result.Body.Clone() });
         if (!entries.ContainsKey(identity))
         {
             while (entries.Count >= capacity) entries.Remove(insertionOrder.Dequeue());
@@ -321,7 +321,8 @@ internal sealed class AssemblyDefinitionCache(int capacity)
     }
 
     internal static bool CanCopy(SemanticValue value) => value.Bindings.All(b => b is
-        ExactAxisBinding or ExactPlaneBinding or ExactPointBinding or ExactDatumFrameBinding or TolerancedDimensionBinding)
+        ExactAxisBinding or ExactPlaneBinding or ExactPointBinding or ExactDatumFrameBinding or TolerancedDimensionBinding
+            or DeclaredRegionBinding or ExactBrepRegionBinding)
         && value.ExposedMembers.Values.All(CanCopy);
 
     internal static SemanticValue Copy(SemanticValue value) => new(value.StableIdentity, value.Type,

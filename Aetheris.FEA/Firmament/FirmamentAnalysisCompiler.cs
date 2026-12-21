@@ -1,3 +1,4 @@
+using Aetheris.Continuum.Boundaries;
 using System.Globalization;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Scope = Aetheris.Kernel.Firmament.FirmamentV2.Syntax.FirmamentSyntaxScope;
@@ -252,24 +253,43 @@ public static class FirmamentAnalysisCompiler
             material=new LinearElasticMaterialIr(resolved.Identity.DisplayName,structural.YoungsModulus.SiValue,structural.PoissonsRatio.SiValue,structural.Density.SiValue,bodyId,materialProv,$"{resolved.Identity.CatalogId}:{resolved.Identity.StableId}",resolved.ConstitutiveClass,structural.YieldStrength.SiValue,resolved);
         }
         // A Region or Datum name stands for the selector it was given, so naming a face cannot change a result.
-        (string? Path,string? Name,AnalysisDiagnostic? Diagnostic) NamedSelector(string text,AnalysisProvenance provenance)
+        (IReadOnlyList<string> Paths,string? Name,AnalysisDiagnostic? Diagnostic) NamedSelectors(string text,AnalysisProvenance provenance)
         {
-            (string?,string?,AnalysisDiagnostic?) Reject(string code,string message)=>(null,null,new(code,AnalysisDiagnosticSeverity.Error,message,provenance));
+            (IReadOnlyList<string>,string?,AnalysisDiagnostic?) Reject(string code,string message)=>([],null,new(code,AnalysisDiagnosticSeverity.Error,message,provenance));
             if(Regex.Match(text,@"^[Dd]atum\(\s*(?<name>[A-Za-z_]\w*)\s*\)$") is {Success:true} datum)
-                return partRegions.Datums.TryGetValue(datum.Groups["name"].Value,out var target)?(bodyId+"."+target,text,null)
+                return partRegions.Datums.TryGetValue(datum.Groups["name"].Value,out var target)?([bodyId+"."+target],text,null)
                     :Reject("fea-region-datum-unknown",$"'{text}' does not name a Pmi Datum of this part with one face or feature as its target.");
-            if(partRegions.Regions.SingleOrDefault(r=>r.Name==text) is not {} region)
+            var named=partRegions.Regions.Where(r=>r.Name==text).ToArray();
+            if(named.Length>1)named=named.Where(r=>r.Body==bodyId).ToArray();
+            if(named.Length>1)return Reject("fea-region-ambiguous",$"'{text}' is a Region of {string.Join(" and ",named.Select(r=>r.Owner))}. Give them different names.");
+            if(named is not [var region])
                 return Regex.IsMatch(text,@"^[A-Za-z_]\w*$")?Reject("fea-region-unknown",$"'{text}' is not a Region of this part"+(partRegions.Regions.Count==0?".":$". It declares {string.Join(", ",partRegions.Regions.Select(r=>r.Name))}."))
-                    :(text,null,null);
+                    :([text],null,null);
             if(region.Body!=bodyId)return Reject("fea-region-body-mismatch",$"Region '{text}' names faces of '{region.Body}', but the Analysis body is '{bodyId}'.");
-            if(region.Selectors.Count>1)return Reject("fea-region-multiple-faces",$"Region '{text}' has {region.Selectors.Count} faces. A condition takes one face or feature; name each in its own Region.");
-            return(region.Selectors[0],text,null);
+            return(region.Selectors,text,null);
         }
-        (SemanticRegionBinding? Region,AnalysisDiagnostic? Diagnostic) NormalizeRegion(string text,AnalysisProvenance provenance)
+        // One entry per face. A condition on several faces becomes one condition per face, so every solver and exporter sees
+        // the single-face form it already knows. Two selectors for the same face count once.
+        IReadOnlyList<(SemanticRegionBinding Region,string Id,string? Condition)> Faces(string condition,string text,AnalysisProvenance provenance)
         {
-            var named=NamedSelector(text,provenance);if(named.Diagnostic is not null)return(null,named.Diagnostic);
-            var normalized=NormalizeSelector(named.Path!,provenance);
-            return normalized.Region is null||named.Name is null?normalized:(normalized.Region with{RegionName=named.Name},null);
+            var named=NamedSelectors(text,provenance);if(named.Diagnostic is not null){diagnostics.Add(named.Diagnostic);return[];}
+            var faces=new List<SemanticRegionBinding>();
+            foreach(var path in named.Paths)
+            {
+                var normalized=NormalizeSelector(path,provenance);
+                if(normalized.Region is null){diagnostics.Add(normalized.Diagnostic!);return[];}
+                if(faces.All(f=>(f.ExactBrepFaceId??f.Path)!=(normalized.Region.ExactBrepFaceId??normalized.Region.Path)))
+                    faces.Add(named.Name is null?normalized.Region:normalized.Region with{RegionName=named.Name});
+            }
+            return faces.Count==1?[(faces[0],condition,null)]
+                :faces.Select(f=>(f,$"{condition}[{f.Path[(f.Path.IndexOf('.')+1)..]}]",(string?)condition)).ToArray();
+        }
+        // A Force is a total, so each face takes the share its exact area has of the whole. Traction and Pressure are per area already.
+        IReadOnlyList<double>? AreaShares(IReadOnlyList<SemanticRegionBinding> faces)
+        {
+            if(faces.Count==1)return[1];
+            var areas=faces.Select(f=>region is IPlanarBoundaryDomainCapability planar&&planar.TryResolvePlanarBoundary(f.Path,f.ExactBrepFaceId,out var domain)?domain.ExactArea:0).ToArray();
+            return areas.All(area=>area>0)?areas.Select(area=>area/areas.Sum()).ToArray():null;
         }
         (SemanticRegionBinding? Region,AnalysisDiagnostic? Diagnostic) NormalizeSelector(string path,AnalysisProvenance provenance)
         {
@@ -294,8 +314,7 @@ public static class FirmamentAnalysisCompiler
             var path=Scalar(nested.Body,"region")??"";var componentText=Scalar(nested.Body,"components");var components=Components(componentText,diagnostics,sourcePath);
             if(componentText is null)components=[DisplacementComponent.X,DisplacementComponent.Y,DisplacementComponent.Z];
             else if(components.Count==0)diagnostics.Add(Error("fea-displacement-component-empty","Fixed components must name at least one of X, Y or Z; omit the field for all three.",sourcePath));var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,"fixed "+nested.Name);
-            var normalized=NormalizeRegion(path,prov);if(normalized.Diagnostic is not null){diagnostics.Add(normalized.Diagnostic);continue;}
-            constraints.Add(new(nested.Name,normalized.Region!,components,new(0,0,0),prov));
+            foreach(var face in Faces(nested.Name,path,prov))constraints.Add(new(face.Id,face.Region,components,new(0,0,0),prov){Condition=face.Condition});
         }
         foreach(var nested in NestedAll(block,"Foundation"))
         {
@@ -303,10 +322,8 @@ public static class FirmamentAnalysisCompiler
             var pressure=Stress(Scalar(nested.Body,"pressure"));
             var compression=Length(Scalar(nested.Body,"compression"));
             var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Foundation "+nested.Name);
-            var normalized=NormalizeRegion(path,prov);
-            if(normalized.Diagnostic!=null){ diagnostics.Add(normalized.Diagnostic); continue; }
-            constraints.Add(new(nested.Name,normalized.Region!,Enum.GetValues<DisplacementComponent>().ToHashSet(),Vector3D.Zero,prov)
-                { FoundationPascalPerMeter=pressure>0 && compression>0?pressure/compression:double.NaN });
+            foreach(var face in Faces(nested.Name,path,prov))constraints.Add(new(face.Id,face.Region,Enum.GetValues<DisplacementComponent>().ToHashSet(),Vector3D.Zero,prov)
+                { FoundationPascalPerMeter=pressure>0 && compression>0?pressure/compression:double.NaN, Condition=face.Condition });
         }
         var loads=new List<BoundaryLoadIr>();
         foreach(var nested in NestedAll(block,"Bearing"))
@@ -314,16 +331,20 @@ public static class FirmamentAnalysisCompiler
             var path=Scalar(nested.Body,"region")??"";
             var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Bearing "+nested.Name);
             var vector=Vector(Scalar(nested.Body,"vector"),true);
-            var named=NamedSelector(path,prov);if(named.Diagnostic is not null){diagnostics.Add(named.Diagnostic);continue;}
-            loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,named.Path!,Provenance:prov,SemanticStableId:named.Path,ExactBindingKind:"ShaftWall"){RegionName=named.Name},
+            var named=NamedSelectors(path,prov);if(named.Diagnostic is not null){diagnostics.Add(named.Diagnostic);continue;}
+            if(named.Paths is not [var bore]){diagnostics.Add(new("fea-region-multiple-faces",AnalysisDiagnosticSeverity.Error,$"Region '{path}' has {named.Paths.Count} faces. A Bearing presses on the wall of one shaft; give each its own.",prov));continue;}
+            loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,bore,Provenance:prov,SemanticStableId:bore,ExactBindingKind:"ShaftWall"){RegionName=named.Name},
                 vector,0,prov,LoadDistributionPolicy.CosineBearing));
         }
         foreach(var keyword in new[]{("Traction",BoundaryLoadKind.Traction),("Force",BoundaryLoadKind.ResultantForce),("Pressure",BoundaryLoadKind.Pressure)})foreach(var nested in NestedAll(block,keyword.Item1))
         {
             var path=Scalar(nested.Body,"region")??"";var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,keyword.Item1+" "+nested.Name);var vector=keyword.Item2==BoundaryLoadKind.Pressure?Vector3D.Zero:Vector(Scalar(nested.Body,"vector"),keyword.Item2==BoundaryLoadKind.ResultantForce);var pressure=keyword.Item2==BoundaryLoadKind.Pressure?Stress(Scalar(nested.Body,"value")):0;
-            var normalized=NormalizeRegion(path,prov);if(normalized.Diagnostic is not null){diagnostics.Add(normalized.Diagnostic);continue;}
+            var faces=Faces(nested.Name,path,prov);if(faces.Count==0)continue;
+            var shares=keyword.Item2==BoundaryLoadKind.ResultantForce?AreaShares(faces.Select(f=>f.Region).ToArray()):Enumerable.Repeat(1d,faces.Count).ToArray();
+            if(shares is null){diagnostics.Add(new("fea-boundary-region-unresolved",AnalysisDiagnosticSeverity.Error,$"Force '{nested.Name}' is split by area, and Region '{path}' has a face that is not planar.",prov));continue;}
             var distribution=keyword.Item2 switch{BoundaryLoadKind.ResultantForce=>LoadDistributionPolicy.TotalResultantOverSelectedArea,BoundaryLoadKind.Traction=>LoadDistributionPolicy.TractionPerUnitArea,_=>LoadDistributionPolicy.PressureNormalToSurface};
-            loads.Add(new(nested.Name,keyword.Item2,normalized.Region!,vector,pressure,prov,distribution));
+            for(var i=0;i<faces.Count;i++)
+                loads.Add(new(faces[i].Id,keyword.Item2,faces[i].Region,shares[i]==1?vector:vector*shares[i],pressure,prov,distribution){Condition=faces[i].Condition});
         }
         var bodyForces=new List<BodyForceIr>();
         foreach(var nested in NestedAll(block,"BodyForce"))

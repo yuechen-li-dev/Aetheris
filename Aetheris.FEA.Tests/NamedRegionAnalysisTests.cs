@@ -62,7 +62,6 @@ public sealed class NamedRegionAnalysisTests
     [Theory]
     [InlineData("", "Clamp", "fea-region-unknown")]
     [InlineData("Region Clamp { faces: [Plate.face(-X)] }", "Clmp", "fea-region-unknown")]
-    [InlineData("Region Ends { faces: [Plate.face(-X), Plate.face(+Y)] }", "Ends", "fea-region-multiple-faces")]
     [InlineData("", "Datum(Q)", "fea-region-datum-unknown")]
     [InlineData("Region Clamp { faces: [Plat.face(-X)] }", "Clamp", "firmament-region-body-unknown")]
     public void AConditionThatCannotUseItsRegion_RejectsAtTheCondition(string regions, string root, string code)
@@ -71,6 +70,44 @@ public sealed class NamedRegionAnalysisTests
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, d => d.Code == code && d.Provenance is { Length: > 0 });
     }
+
+    private static FirmamentAnalysisCompilation Conditions(string body) => FirmamentAnalysisCompiler.Compile($$"""
+        Model Block {
+            units: mm
+            Box Plate { size: [100mm, 30mm, 10mm] }
+            Region Sides { faces: [Plate.face(+Y), Plate.face(-Y)] }
+            Region Corner { faces: [Plate.face(+X), Plate.face(+Z)] }
+            Region Base { faces: [Plate.face(-X), Plate.face(-Z), Plate.face(-X)] }
+            Analysis LinearElastic L { body: Plate; material: Standard.Materials.Steel.ASTM_A36; {{body}} lattice: [10, 3, 2] }
+        }
+        """, "block.firmament");
+
+    [Fact]
+    public void AConditionOnSeveralFaces_IsTheSameAsOnePerFace()
+    {
+        // +X is 300 mm2 and +Z is 3000 mm2, so the 1100 N total goes 100 to 1000.
+        var one = Conditions("Fixed Base { region: Base } Force Push { region: Corner; vector: [0N, 0N, -1100N] } Pressure Squeeze { region: Sides; value: 2MPa }");
+        var each = Conditions("Fixed A { region: Plate.face(-X) } Fixed B { region: Plate.face(-Z) } Force P { region: Plate.face(+X); vector: [0N, 0N, -100N] } Force Q { region: Plate.face(+Z); vector: [0N, 0N, -1000N] } "
+            + "Pressure S { region: Plate.face(+Y); value: 2MPa } Pressure T { region: Plate.face(-Y); value: 2MPa }");
+        Assert.True(one.IsSuccess, string.Join("\n", one.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        Assert.Equal([-100, -1000], one.Analysis!.Loads.Where(l => l.Condition == "Push").Select(l => double.Round(l.VectorSi.Z, 9)));
+        Assert.Equal(["Base[face(-X)]", "Base[face(-Z)]"], one.Analysis.Constraints.Select(c => c.Id));
+        var a = LinearElasticSolver.Solve(one.Analysis); var b = LinearElasticSolver.Solve(each.Analysis!);
+        Assert.True(a.IsSuccess, string.Join("\n", a.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        double scale = b.Displacements.Max(d => d.DisplacementMeters.Length);
+        Assert.All(a.Displacements.Zip(b.Displacements), p => Assert.True((p.First.DisplacementMeters - p.Second.DisplacementMeters).Length < 1e-9 * scale));
+        // One reaction for the one authored condition, carrying the whole load.
+        var reaction = Assert.Single(a.Reactions);
+        Assert.Equal("Base", reaction.ConstraintId);
+        Assert.Equal(1100, reaction.ForceNewton.Z, 5);
+    }
+
+    [Theory]
+    [InlineData("Fixed Base { region: Base } Fixed Base { region: Plate.face(+Y) } Force F { region: Plate.face(+X); vector: [0N, 1N, 0N] }", "fea-duplicate-condition-id")]
+    [InlineData("Fixed Base { region: Base } Fixed Other { region: Plate.face(-Z) } Force F { region: Plate.face(+X); vector: [0N, 1N, 0N] }", "fea-duplicate-restraint")]
+    [InlineData("Fixed Base { region: Base } Bearing F { region: Corner; vector: [1N, 0N, 0N] }", "fea-region-multiple-faces")]
+    public void SeveralFaces_KeepTheOrdinaryChecks(string body, string code) =>
+        Assert.Contains(Conditions(body).Diagnostics, d => d.Code == code);
 
     [Fact]
     public void DeclaredImportedBody_SelectsStepFacesLikeTheInlineForm()

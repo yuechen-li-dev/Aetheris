@@ -683,7 +683,7 @@ public static partial class FirmamentV2Parser
             diagnostics.AddRange(revolveDiagnostics);
             if (revolve is null || diagnostics.Any(IsFatalDiagnosticCode))
                 return FirmamentV2ParseResult.Failure(diagnostics.Append("firmament-v2-parse-failed").ToArray()) with { ParserRoute = "UnifiedRevolve", OwnsUnifiedAdmission = true };
-            return FirmamentV2ParseResult.Success(new(modelSyntax?.Name?.Text ?? revolve.Name, "mm", []), diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+            return FirmamentV2ParseResult.Success(new(modelSyntax?.Name?.Text ?? revolve.Name, "mm", []) { NamedRegions = namedRegions?.Regions ?? [] }, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
                 with { ParserRoute = "UnifiedRevolve", OwnsUnifiedAdmission = true, BoundSchema = FirmamentFrontendSchema.Mechanical, BoundRevolve = revolve, BoundSource = source };
         }
         if (modelSyntax is not null && (hasMechanicalMaterial || !dedicatedMaterialDomain))

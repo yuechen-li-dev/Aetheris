@@ -58,6 +58,9 @@ public sealed record DisplacementConstraintIr(
     AnalysisProvenance Provenance)
 {
     public double? FoundationPascalPerMeter { get; init; }
+
+    /// <summary>The authored name, when a Region of several faces made one constraint per face. Its reaction is reported once under this name.</summary>
+    public string? Condition { get; init; }
 }
 
 public sealed record BoundaryLoadIr(
@@ -67,7 +70,11 @@ public sealed record BoundaryLoadIr(
     Vector3D VectorSi,
     double PressurePascal,
     AnalysisProvenance Provenance,
-    LoadDistributionPolicy Distribution = LoadDistributionPolicy.TotalResultantOverSelectedArea);
+    LoadDistributionPolicy Distribution = LoadDistributionPolicy.TotalResultantOverSelectedArea)
+{
+    /// <summary>The authored name, when a Region of several faces made one load per face. A Force's vector is this face's share by area.</summary>
+    public string? Condition { get; init; }
+}
 
 /// <summary>A uniform acceleration applied to the physical material volume.</summary>
 public sealed record BodyForceIr(
@@ -229,12 +236,19 @@ public static class AnalysisIrValidator
                 diagnostics.Add(Error("fea-duplicate-condition-id",
                     $"Give each load and restraint a unique name. '{id}' is empty or already used.",source));
         }
+        // The faces of one authored condition share its name.
+        var groups=new HashSet<(string,int)>();
+        void Condition(string id,string? condition,AnalysisProvenance source)
+        {
+            if(condition==null) Name(id,source);
+            else if(groups.Add((condition,source.Start))) Name(condition,source);
+        }
         var support=new HashSet<(string,DisplacementComponent)>();
         var directions=new HashSet<DisplacementComponent>();
         string Face(SemanticRegionBinding r)=>r.ExactBrepFaceId ?? r.Path;
         foreach(var c in a.Constraints)
         {
-            Name(c.Id,c.Provenance);
+            Condition(c.Id,c.Condition,c.Provenance);
             if(c.FoundationPascalPerMeter is double stiffness && (a.Mode!=AnalysisMode.ProductionSolid ||
                 !double.IsFinite(stiffness) || stiffness<=0 || c.Components.Count!=3 || c.ValueMeters.Length!=0))
                 diagnostics.Add(Error("fea-foundation-invalid","Use ProductionSolid and positive reference pressure and compression for a bonded foundation.",c.Provenance));
@@ -253,7 +267,7 @@ public static class AnalysisIrValidator
         bool driven=a.Constraints.Any(c=>c.ValueMeters.Length>0);
         foreach(var load in a.Loads)
         {
-            Name(load.Id,load.Provenance);
+            Condition(load.Id,load.Condition,load.Provenance);
             var v=load.VectorSi;
             if(load.Kind==BoundaryLoadKind.Bearing && (a.Mode!=AnalysisMode.ProductionSolid ||
                 load.Distribution!=LoadDistributionPolicy.CosineBearing || v.Z!=0 || !(v.Length>0) ||

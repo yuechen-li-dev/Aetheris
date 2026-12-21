@@ -39,6 +39,23 @@ public sealed class NamedRegionTests
         Assert.Equal(direct.Document!.Pmi!.Single().Target, named.Document!.Pmi!.Single().Target);
     }
 
+    [Fact]
+    public void SiblingPartsMayReuseAName_ButASharedPmiMustSayWhich()
+    {
+        const string parts = """
+            Model Two {
+                units: mm
+                Struct A { Box First { size: [10mm,10mm,10mm] } Region Bottom { faces: [First.face(-Z)] } }
+                Struct B { Box Second { size: [10mm,10mm,10mm] } Region Bottom { faces: [Second.face(-Z)] } }
+                PMI
+            }
+            """;
+        string[] Codes(string pmi) => FirmamentV2Parser.Parse(parts.Replace("PMI", pmi)).SyntaxDiagnostics
+            .Select(d => d.Code).Where(c => c.StartsWith("firmament-region-", StringComparison.Ordinal)).ToArray();
+        Assert.Empty(Codes(""));
+        Assert.Equal(["firmament-region-ambiguous"], Codes("Pmi { Datum D { target: Bottom } }"));
+    }
+
     [Theory]
     [InlineData("Region R { faces: [Plat.face(-X)] }", "body-unknown")]
     [InlineData("Region R { feature: Plate.Bore }", "feature-unknown")]

@@ -947,11 +947,11 @@ public static partial class FirmamentBuildAndExport
                 if (!support.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(support.Diagnostics);
                 profilePmi = BuildV2SemanticPmi(profileDocument, [], profileDocument.Solids[0].Name, correspondence: profileCorrespondence, body: emitted.Body).ToArray();
             }
-            var step = Step242Exporter.ExportBody(emitted.Body, profilePmi); if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+            var step = Step242Exporter.ExportBodyWithFaceEntities(emitted.Body, profilePmi, out var profileFaceEntities); if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
             return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, parsed.Profile.Name, 0, "profile-extrude", "line-arc-profile",
                 DatumInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.DatumPlane).Select(p => new FirmamentPmiInspectionDatum(p.Name, "planar", p.Target)).ToArray() ?? [],
                 DimensionInspection: v2Parse.Document?.Pmi?.Where(p => p.Kind == FirmamentV2PmiKind.HoleDiameter).Select(p => new FirmamentPmiInspectionDimension("Diameter", p.Target, null, p.Value ?? 0d, "explicit-v2-record-pmi", p.Name)).ToArray() ?? []) {
-                RuntimeStepPmi = profilePmi,
+                RuntimeStepPmi = profilePmi, RuntimeStepFaceEntities = profileFaceEntities,
                 RuntimeBody = emitted.Body, RuntimeCorrespondence = profileCorrespondence, RuntimeBodySourceName = extrusionName,
                 CirReport = new(() => FirmamentCirRetention.FromDrilledStock(emitted.Body, step.Value)
                     ?? FirmamentCirRetention.FromExtrusion(emitted, parsed.Profile, step.Value)) });

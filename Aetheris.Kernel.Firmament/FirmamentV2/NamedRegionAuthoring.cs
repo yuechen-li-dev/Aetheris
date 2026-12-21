@@ -6,8 +6,8 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// <c>Plate.face(-X)</c>, or <c>Plate.Pin</c> for the faces of a feature.</summary>
 public sealed record FirmamentNamedRegion(string Owner, string Name, string Body, IReadOnlyList<string> Selectors, FirmamentV2SourceSpan? SourceSpan)
 {
-    /// <summary>The selector inside its body: <c>face(-X)</c> or <c>Pin</c>, which is how Pmi names a target.</summary>
-    internal string Local(int index) => Selectors[index][(Body.Length + 1)..];
+    /// <summary>How Pmi names the target: <c>face(-X)</c>, <c>Pin</c>, or <c>face(Body.Side("profile:..."))</c>.</summary>
+    internal string Local(int index) => Selectors[index].StartsWith(Body + ".Side(", StringComparison.Ordinal) ? $"face({Selectors[index]})" : Selectors[index][(Body.Length + 1)..];
 }
 
 /// <summary>
@@ -48,33 +48,43 @@ public static class NamedRegionAuthoring
             diagnostics.Add(new(Prefix + code, "error", message) { SourceSpan = location, IsOriginalSource = location is not null, Stage = "Region binding" });
         }
 
-        foreach (var root in syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Model" or "Struct"
-            && d.Body is not null && d.Modifiers.All(m => m.Name.Text is not ("Concept" or "Template"))))
+        foreach (var root in syntax.Statements.OfType<DeclarationSyntax>().Where(IsPart))
+            BindPart(root, new Dictionary<string, FirmamentNamedRegion>(StringComparer.Ordinal));
+
+        // Each Model or Struct owns its Regions, so sibling parts can reuse a name. A nested Struct also sees the names around
+        // it, and a Region or Pmi record sees the bodies of the Structs inside its part. Returns every Region of the subtree.
+        IReadOnlyList<FirmamentNamedRegion> BindPart(DeclarationSyntax part, IReadOnlyDictionary<string, FirmamentNamedRegion> outer)
         {
-            var scopes = Scopes(root).ToArray();
-            var members = scopes.SelectMany(s => s.Body!.Statements.OfType<DeclarationSyntax>()).ToArray();
+            var own = part.Body!.Statements.OfType<DeclarationSyntax>().ToArray();
+            var members = Subtree(part).ToArray();
             var bodies = members.Where(d => d.Name is not null && IsBody(d)).ToLookup(d => d.Name!.Text, StringComparer.Ordinal);
             var declared = new Dictionary<string, DeclarationSyntax>(StringComparer.Ordinal);
-            var bound = new Dictionary<string, FirmamentNamedRegion?>(StringComparer.Ordinal);
-            foreach (var region in members.Where(IsRegion))
+            foreach (var region in own.Where(IsRegion))
             {
                 edits.Add((region.Span, new string(source.AsSpan(region.Span.Start, region.Span.Length).ToArray().Select(c => c is '\r' or '\n' ? c : ' ').ToArray())));
                 if (region.Name is null || region.Body is null || region.Type.Arguments.Count > 0 || region.Clauses.Count > 0 || region.Parameters.Count > 0
                     || region.Initializer is not null || region.Annotation is not null || region.Modifiers.Count > 0)
                     Error("declaration", "Write Region Name { faces: [Body.face(-X)] } or Region Name { feature: Body.Hole }.", region.Span);
-                else if (members.Any(d => d != region && d.Name?.Text == region.Name.Text && (IsRegion(d) || IsBody(d))) || !declared.TryAdd(region.Name.Text, region))
-                {
-                    if (!diagnostics.Any(d => d.Code == Prefix + "duplicate" && d.Message.Contains($"'{region.Name.Text}'", StringComparison.Ordinal)))
-                        Error("duplicate", $"'{region.Name.Text}' names more than one Region or body in this part.", region.Span);
-                }
+                else if (own.Any(d => IsBody(d) && d.Name?.Text == region.Name.Text) || !declared.TryAdd(region.Name.Text, region))
+                    Error("duplicate", $"'{region.Name.Text}' names more than one Region or body in this part.", region.Span);
             }
+            var bound = new Dictionary<string, FirmamentNamedRegion?>(StringComparer.Ordinal);
             var active = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var name in declared.Keys) if (Named(name) is { } region) regions.Add(region);
+            var visible = new Dictionary<string, FirmamentNamedRegion>(outer, StringComparer.Ordinal);
+            foreach (var name in declared.Keys)
+                if (Named(name) is { } region) visible[name] = region;
+                else visible.Remove(name);
+            var result = declared.Keys.Select(name => bound[name]).OfType<FirmamentNamedRegion>().ToList();
+            regions.AddRange(result);
+            var nested = own.Where(d => d.Type.Name.Text == "Struct" && IsPart(d)).SelectMany(d => BindPart(d, visible)).ToArray();
+            result.AddRange(nested);
+            BindTargets();
+            return result;
 
             FirmamentNamedRegion? Named(string name)
             {
+                if (!declared.TryGetValue(name, out var region)) return outer.GetValueOrDefault(name);
                 if (bound.TryGetValue(name, out var known)) return known;
-                var region = declared[name];
                 if (!active.Add(name)) { Error("cycle", $"Region '{name}' contains itself through another Region.", region.Span); return null; }
                 var value = Bound(region);
                 active.Remove(name);
@@ -112,7 +122,7 @@ public static class NamedRegionAuthoring
                     if (items.Length == 0) { Error("empty", $"Region '{name}' names no faces.", field.Value.Span); return null; }
                     foreach (var item in items)
                     {
-                        if (item is ReferenceSyntax other && declared.ContainsKey(other.Name.Text))
+                        if (item is ReferenceSyntax other && (declared.ContainsKey(other.Name.Text) || outer.ContainsKey(other.Name.Text)))
                         {
                             if (Named(other.Name.Text) is not { } included) return null;
                             selectors.AddRange(included.Selectors);
@@ -120,11 +130,11 @@ public static class NamedRegionAuthoring
                         else if (Face(source, item) is { } face)
                         {
                             if (!KnownBody(face.Body, item)) return null;
-                            selectors.Add($"{face.Body}.face({face.Side})");
+                            selectors.Add($"{face.Body}.{face.Side}");
                         }
                         else
                         {
-                            Error("face", $"Region '{name}' takes faces such as Body.face(-X), Body.face(#170) on an imported body, or another Region.", item.Span);
+                            Error("face", $"Region '{name}' takes faces such as Body.face(-X), Body.Side(\"profile:Outline.Outer.South\"), Body.face(#170) on an imported body, or another Region.", item.Span);
                             return null;
                         }
                     }
@@ -132,7 +142,7 @@ public static class NamedRegionAuthoring
                 var distinct = selectors.Distinct(StringComparer.Ordinal).ToArray();
                 var owners = distinct.Select(s => s[..s.IndexOf('.')]).Distinct(StringComparer.Ordinal).ToArray();
                 if (owners.Length > 1) { Error("body-mixed", $"Region '{name}' names faces of more than one body: {string.Join(", ", owners)}.", region.Span); return null; }
-                return new(root.Name?.Text ?? "", name, owners[0], distinct, Original(region.Span));
+                return new(part.Name?.Text ?? "", name, owners[0], distinct, Original(region.Span));
             }
 
             bool KnownBody(string body, ExpressionSyntax at)
@@ -146,26 +156,36 @@ public static class NamedRegionAuthoring
                 .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
                 .Where(d => d.Type.Name.Text is "Hole" or "hole" or "Slot" or "Pocket").Select(d => d.Name?.Text).OfType<string>();
 
-            foreach (var record in members.Where(d => d.Type.Name.Text is "Pmi" or "pmi").SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []))
+            void BindTargets()
             {
-                var isDatum = record.Type.Name.Text is "Datum" or "datum";
-                foreach (var field in record.Body?.Statements.OfType<FieldSyntax>() ?? [])
-                {
-                    if (!new[] { "Target", "TargetA", "TargetB" }.Any(n => FirmamentSyntaxFields.SameField(field.Name.Text, n))) continue;
-                    var target = FaceText(source, field.Value) ?? FirmamentSyntaxValues.Reference(field.Value);
-                    if (field.Value is ReferenceSyntax reference && declared.ContainsKey(reference.Name.Text))
+                foreach (var record in own.Where(d => d.Type.Name.Text is "Pmi" or "pmi").SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []))
+                    foreach (var field in record.Body?.Statements.OfType<FieldSyntax>() ?? [])
                     {
-                        if (Named(reference.Name.Text) is not { } region) continue;
-                        if (region.Selectors.Count > 1)
+                        if (!new[] { "Target", "TargetA", "TargetB" }.Any(n => FirmamentSyntaxFields.SameField(field.Name.Text, n))) continue;
+                        var target = FaceText(source, field.Value) ?? FirmamentSyntaxValues.Reference(field.Value);
+                        if (field.Value is ReferenceSyntax reference)
                         {
-                            Error("target-multiple", $"{record.Type.Name.Text} '{record.Name?.Text}' needs one face or feature; Region '{region.Name}' has {region.Selectors.Count}.", field.Value.Span);
-                            continue;
+                            var name = reference.Name.Text;
+                            var matches = declared.ContainsKey(name) || visible.ContainsKey(name) ? [visible.GetValueOrDefault(name)] : nested.Where(r => r.Name == name).ToArray();
+                            if (matches is [null]) continue;   // already reported at its declaration
+                            if (matches.Length > 1)
+                            {
+                                Error("ambiguous", $"'{name}' is a Region of {string.Join(" and ", matches.Select(r => r!.Owner))}. Give them different names, or place the Pmi inside the part it describes.", field.Value.Span);
+                                continue;
+                            }
+                            if (matches is [{ } region])
+                            {
+                                if (region.Selectors.Count > 1)
+                                {
+                                    Error("target-multiple", $"{record.Type.Name.Text} '{record.Name?.Text}' needs one face or feature; Region '{region.Name}' has {region.Selectors.Count}.", field.Value.Span);
+                                    continue;
+                                }
+                                target = region.Local(0);
+                                edits.Add((field.Value.Span, target));
+                            }
                         }
-                        target = region.Local(0);
-                        edits.Add((field.Value.Span, target));
+                        if (record.Type.Name.Text is "Datum" or "datum" && record.Name is not null && target is not null) datums.TryAdd(record.Name.Text, target);
                     }
-                    if (isDatum && record.Name is not null && target is not null) datums.TryAdd(record.Name.Text, target);
-                }
             }
         }
         foreach (var edit in edits.OrderByDescending(edit => edit.Span.Start))
@@ -173,20 +193,23 @@ public static class NamedRegionAuthoring
         return new(source, regions, datums, diagnostics);
     }
 
-    private static IEnumerable<DeclarationSyntax> Scopes(DeclarationSyntax root)
-    {
-        yield return root;
-        foreach (var nested in root.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Struct" && d.Body is not null
-            && d.Modifiers.All(m => m.Name.Text is not ("Concept" or "Template"))))
-            foreach (var scope in Scopes(nested)) yield return scope;
-    }
+    private static bool IsPart(DeclarationSyntax d) => d.Type.Name.Text is "Model" or "Struct" && d.Body is not null && d.Modifiers.All(m => m.Name.Text is not ("Concept" or "Template"));
+
+    private static IEnumerable<DeclarationSyntax> Subtree(DeclarationSyntax part) => part.Body!.Statements.OfType<DeclarationSyntax>()
+        .SelectMany(d => d.Type.Name.Text == "Struct" && IsPart(d) ? Subtree(d).Prepend(d) : [d]);
 
     private static bool IsRegion(DeclarationSyntax d) => d.Type.Name.Text == "Region";
-    private static bool IsBody(DeclarationSyntax d) => d.Type.Name.Text is "Compose" or "Extrude" or "InlineStep" or "solid" || FirmamentV2Parser.IsPrimitiveDeclaration(d);
+    private static bool IsBody(DeclarationSyntax d) => d.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "InlineStep" or "solid" || FirmamentV2Parser.IsPrimitiveDeclaration(d);
 
-    private static (string Body, string Side)? Face(string source, ExpressionSyntax expression) =>
-        expression is CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax body, Member.Text: "face" or "Face" }, Arguments: [{ Name: null } argument] }
-            && Side(source, argument) is { } side ? (body.Name.Text, side) : null;
+    /// <summary>The body and the selector inside it: <c>face(-X)</c>, or <c>Side("profile:...")</c>.</summary>
+    private static (string Body, string Side)? Face(string source, ExpressionSyntax expression) => expression switch
+    {
+        CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax body, Member.Text: "face" or "Face" }, Arguments: [{ Name: null } argument] }
+            when Side(source, argument) is { } side => (body.Name.Text, $"face({side})"),
+        CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax body, Member.Text: "Side" }, Arguments: [{ Name: null, Value: LiteralSyntax { Kind: LiteralKind.String } profile }] }
+            => (body.Name.Text, $"Side({profile.Raw})"),
+        _ => null,
+    };
 
     private static string? FaceText(string source, ExpressionSyntax expression) =>
         expression is CallSyntax { Target: ReferenceSyntax { Name.Text: "face" or "Face" }, Arguments: [{ Name: null } argument] } && Side(source, argument) is { } side ? $"face({side})" : null;

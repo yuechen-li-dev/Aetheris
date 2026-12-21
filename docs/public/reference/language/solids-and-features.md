@@ -671,9 +671,14 @@ Pmi { Datum A { target: Clamp } }
 ```
 
 - Use exactly one of `faces` or `feature`. `faces` takes `Body.face(±X)` and the
-  other axes, `Body.face(#170)` on an imported body, and other Regions. `feature`
+  other axes, `Body.face(#170)` on an imported body, the wall one profile segment
+  made, `Body.Side("profile:Outline.Outer.Right")`, and other Regions. `feature`
   takes a Hole, Slot or Pocket: the faces it made.
-- All faces of one Region belong to one body.
+- The wall of a circle in a Profile is its curve: for `Circle2 H` in `Loop Eye` of
+  `Profile Q` it is `Body.Side("profile:Q.Eye.H_Curve")`. Revolved walls have no name
+  yet.
+- All faces of one Region belong to one body. Two parts may each use the same Region
+  name.
 - A Region never changes the geometry or the exported file.
 - A PMI `target` accepts a Region with one face or feature. It means the same as
   writing that face there.
@@ -682,8 +687,8 @@ Pmi { Datum A { target: Clamp } }
   reported by whatever uses the Region, not by the declaration.
 
 The [pin plate with named regions](../../../../fixtures/Canonical/FEA/pin-plate-regions.firmament)
-uses them in an [analysis](../../firmament/fea.md#name-the-faces). Regions cannot yet be
-exposed to an Assembly.
+uses them in an [analysis](../../firmament/fea.md#name-the-faces). A part can also
+[expose them to an Assembly](assemblies-and-motion.md#exposed-regions).
 
 ## Selection values
 

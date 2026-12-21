@@ -22,6 +22,34 @@ occurrence and `to: World` is the assembly root. See
 Parts publish ports with `Semantic` blocks, usually inside `expose`. A port is a
 reference such as a `DatumFrame`, `Axis` or `Dimension`, never extra material.
 
+### Exposed regions
+
+A part publishes a [named Region](solids-and-features.md#named-regions) with `Region Name;`
+inside `expose`. It can stand beside `Semantic` blocks, in a Template, a Struct in its own
+file, or a Pattern entry. A Subassembly passes a part's Region on under a name of its own:
+
+```firmament
+Template<H: Length> Struct Post {
+    Box Body { size: [8mm, 8mm, H] }
+    Region TopFace { faces: [Body.face(+Z)] }
+    expose {
+        Region TopFace;
+        Semantic Bottom { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+// Inside a Subassembly that places a part named Post:
+expose { Region Pad = Post.TopFace; }
+```
+
+- The port is the exact set of faces on the built body, so it moves with each occurrence.
+- A custom `Interface` role accepts it with `requires BoundaryRegionCapable`. It is not a
+  frame, so it cannot place a part.
+- Exposing a Region does not change the exported geometry.
+- Exposing a name the part does not declare rejects. So does a Region with a face the
+  built body does not have; the message lists the walls it does have.
+
+### Typed families
+
 A typed interface family states what two ports must satisfy. Declare a reusable
 contract once and apply it with a named `Mate`:
 

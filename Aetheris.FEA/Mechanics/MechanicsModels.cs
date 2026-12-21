@@ -62,7 +62,14 @@ public sealed record CellStressResult(int I,int J,int K,Point3D Position,Symmetr
     public SectionLocation? Section { get; init; }
 }
 public sealed record NodalDisplacement(int NodeId, Point3D Position, Vector3D DisplacementMeters);
-public sealed record ReactionResult(string ConstraintId, Vector3D ForceNewton);
+public sealed record ReactionResult(string ConstraintId, Vector3D ForceNewton)
+{
+    /// <summary>One reaction per authored condition: the faces of a several-face Region add up under its name.</summary>
+    internal static List<ReactionResult> ByCondition(LinearElasticAnalysisIr analysis, IReadOnlyList<ReactionResult> reactions) =>
+        reactions.Zip(analysis.Constraints, (reaction, constraint) => (Name: constraint.Condition ?? constraint.Id, reaction.ForceNewton))
+            .GroupBy(r => r.Name, StringComparer.Ordinal)
+            .Select(g => new ReactionResult(g.Key, g.Skip(1).Aggregate(g.First().ForceNewton, (sum, r) => sum + r.ForceNewton))).ToList();
+}
 public sealed record SolverConvergence(bool Converged, int Iterations, double InitialResidual, double FinalResidual, IReadOnlyList<double> ResidualHistory, TimeSpan Runtime,IReadOnlyList<double>? PreconditionedResidualHistory=null)
 {
     /// <summary>Independent norm of b - A*x in solver coordinates. Converged and FinalResidual

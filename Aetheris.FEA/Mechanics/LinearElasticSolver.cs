@@ -261,6 +261,7 @@ public static partial class LinearElasticSolver
             var error=plan is null?(0d,0d):BoundaryViolation(plan,nodeId,expandedSolution,constraint.ValueMeters);
             boundaryEvidence.Add(new(constraint.Id,constraint.Region.Path,plan?.ExactBrepFaceId,choice.Kind,choice.Utility,choice.MaximumNormalizedOffset,choice.PenaltyScale,choice.SelectedNodes,choice.Rejections,error.Item1,error.Item2,vector,choice.CandidateUtilities));
         }
+        reactions=ReactionResult.ByCondition(analysis,reactions);
         var reaction = reactions.Aggregate(Vector3D.Zero, (sum, value) => sum + value.ForceNewton);
         double span=(region.Bounds.Max-region.Bounds.Min).Length;
         var equilibrium=AnalysisChecks.Balance(analysis,reaction,torque,loadEvidence,[],span,diagnostics);

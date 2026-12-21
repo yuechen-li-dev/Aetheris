@@ -75,7 +75,8 @@ internal static partial class AssemblyDefinitionMaterializer
                 var provenance = new[] { new SemanticProvenance("Firmament-definition", reference.Path, reference.Definition,
                     reference.DeclarationOrigin) };
                 result = new(identity, "module:" + reference.Definition, imported.Value,
-                    graph.Ports(reference, identity, diagnostics), new("", identity, "module:" + reference.Definition,
+                    AssemblyRegionPorts.Bind(graph.Ports(reference, identity, diagnostics), reference.Definition, source, compiled.Value, imported.Value, identity, diagnostics,
+                        Path.GetDirectoryName(reference.Path), graph.Project?.Documents), new("", identity, "module:" + reference.Definition,
                         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compiled.Value.StepText))), Metrics(imported.Value), provenance),
                     compiled.Value.StepText, compiled.Value.Cir);
             }

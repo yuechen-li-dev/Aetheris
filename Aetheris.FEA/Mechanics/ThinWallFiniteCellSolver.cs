@@ -335,6 +335,7 @@ public static class ThinWallFiniteCellSolver
             var reaction=AnalysisChecks.Reaction(constraint,ids,rawResidual,owned,id=>vertices[id],ref torque);
             reactions.Add(new(constraint.Id,reaction));
         }
+        reactions=ReactionResult.ByCondition(analysis,reactions);
         var reactionTotal=reactions.Aggregate(Vector3D.Zero,(sum,x)=>sum+x.ForceNewton);
         var span=vertices.Values.Max(p=>(p-vertices.Values.First()).Length);
         var equilibrium=AnalysisChecks.Balance(analysis,reactionTotal,torque,loadEvidence,bodyLoadEvidence,span,diagnostics,

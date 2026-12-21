@@ -275,7 +275,7 @@ internal static partial class AssemblyDefinitionMaterializer
               + application
               + "}" + Environment.NewLine;
         IReadOnlyList<SemanticValue> publishedPorts = [];
-        if (System.Text.RegularExpressions.Regex.IsMatch(module,@"\bExpose\s*\{\s*Semantic\s+[A-Za-z_]\w*\s*\{"))
+        if (System.Text.RegularExpressions.Regex.IsMatch(module, @"\bExpose\s*\{" + AssemblyPublishedPorts.PartPublicationPattern))
         {
             var expansion = FirmamentTemplateSourceCompiler.Expand(module,out var expansionDiagnostics);
             if (expansion is null || expansionDiagnostics.Count > 0)
@@ -309,6 +309,7 @@ internal static partial class AssemblyDefinitionMaterializer
                 diagnostics.Add(new("assembly-definition-reimport-failed", $"Definition '{definitionIdentity}' AP242 reimport failed: {diagnostic.Message}"));
             return null;
         }
+        publishedPorts = AssemblyRegionPorts.Bind(publishedPorts, "__AssemblyPart", module, build.Value, import.Value, definitionIdentity, diagnostics);
         var specialization = build.Value.ConceptIr?.TemplateInstantiations?.LastOrDefault()?.SpecializationIdentity
             ?? "ordinary:" + definitionIdentity;
         var provenance = new List<SemanticProvenance>
@@ -801,6 +802,8 @@ public static class AssemblyWorldQuery
         }
         if (value.TryBinding<ExactBrepBodyBinding>(out var body))
             return new ExactBrepBodyBinding(FirmasmAssemblyExecutor.TransformBody(body.Body, transform), body.BodyStableId + ":world:" + instance.StableId);
+        if (value.TryBinding<ExactBrepRegionBinding>(out var region))
+            return region with { Body = FirmasmAssemblyExecutor.TransformBody(region.Body, transform), RegionStableId = region.RegionStableId + ":world:" + instance.StableId };
         throw new InvalidOperationException($"Semantic value '{semanticValueId}' has no world-queryable exact binding.");
     }
 

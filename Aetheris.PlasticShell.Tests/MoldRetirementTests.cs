@@ -55,6 +55,17 @@ public sealed class MoldRetirementTests
         }
     }
 
+    [Fact]
+    public void AMoldedExtrude_WritesItsMoldNotesToStep()
+    {
+        var result = MoldFirmament.CompileFile(Fixture("gated-plate"));
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
+        var pmi = Step242SemanticPmiInspector.Inspect(result.PartStep!);
+        Assert.Single(pmi.Items, item => item.Name.StartsWith("mold:", StringComparison.Ordinal));
+        Assert.Single(Assert.Single(pmi.Items, item => item.Name.StartsWith("gate:", StringComparison.Ordinal)).GeometricFaceEntityIds);
+        Assert.Equal(2, pmi.Items.Count(item => item.Name.StartsWith("ejector-pin:", StringComparison.Ordinal)));
+    }
+
     [Theory]
     [InlineData("drafted-round-cup", "radius: 30mm", "radius: 1mm", MoldDiagnosticCodes.PartBuildFailed, "hollow-wall-offset-collapse")]
     [InlineData("drafted-round-cup", "MinimumDraft: 3deg;", "MinimumDraft: 8deg;", MoldDiagnosticCodes.DraftInsufficient, "8")]

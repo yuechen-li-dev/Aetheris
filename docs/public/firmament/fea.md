@@ -100,8 +100,17 @@ Analysis LinearElastic Pull {
 
 The [named pin plate](../../../fixtures/Canonical/FEA/pin-plate-regions.firmament)
 gives exactly the same results as the first one. The JSON report adds the name as
-`regionName` beside each condition's `region`. A condition takes one face or feature:
-a Region with several faces is rejected, so give each condition its own Region.
+`regionName` beside each condition's `region`.
+
+A `Fixed`, `Foundation`, `Force`, `Traction` or `Pressure` also accepts a Region with
+several flat faces:
+
+- A `Force` vector is the total. Each face takes a share in proportion to its area.
+  `Traction` and `Pressure` act on every face at the stated value.
+- The reaction is one total for the condition. In the JSON report each face is listed
+  separately, as `Clamp[face(-X)]`, with the declared name as `condition`.
+- A `Bearing` takes one shaft.
+
 On an imported part, declare the body with `InlineStep Source { path: "..." }`
 and name its faces as `Source.face(#170)`.
 

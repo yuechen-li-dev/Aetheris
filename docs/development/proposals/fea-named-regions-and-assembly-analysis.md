@@ -187,7 +187,7 @@ are clearance contacts, and their idealizations bridge a gap (see the solver sec
 the compiled configuration. At the compiled configuration, a `Seated` contact whose bodies a moving joint relates
 is reported, not rejected. Any other contact that fails is rejected.
 
-**Set form (draft, for review).** `a` and `b` accept lists. The compiler pairs every member of `a` with every member of
+**Set form.** `a` and `b` accept lists. The compiler pairs every member of `a` with every member of
 `b` that it touches, and `count` is required:
 
 ```firmament
@@ -265,7 +265,7 @@ contact, in the contact's own frame.
   idealization, or the job rejects with `fea-contact-idealization-missing`. There is no default bonding.
 - **Every result states its idealizations**, so "Bonded" is never a hidden assumption in a stiffness claim.
 
-**Materials (proposed, for review).** A body's structural material resolves in this order:
+**Materials.** A body's structural material resolves in this order:
 1. the Analysis's `materials:` override, a catalog path or an inline `material` block;
 2. the occurrence's `Material` selection, through a new optional `structural:` field on the existing declaration:
    `Material Steel { identity: "steel"; appearance: PolishedSteel; structural: Standard.Materials.Steel.ASTM_A36 }`;
@@ -313,7 +313,7 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 
 **Status (2026-12-21):**
 - **Spikes 1 to 4 passed**, and their findings are written into the sections above.
-- **Spike 5** is a proposed decision, under "Materials" in section B.
+- **Spike 5** is the decision under "Materials" in section B.
 - **Spike 6** (Spring as a connector) is dropped from this round.
 - Evidence: `docs/development/reports/2026-12/fea-contact-spikes.md`.
 
@@ -368,17 +368,12 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 2. `region: Datum(A)` is accepted as shorthand for the Region the Datum targets.
 3. `Interface<Contact>` is the form for contacts that place nothing, beside `Interface<Fixed>` and the others.
 4. The first release is linear only. Every result that uses `Sliding` says that it carries tension.
+5. Numbered contact families use the set form of `Interface<Contact>`, with its required `count`.
+6. Structural materials resolve in the order under "Materials", through `structural:` on the existing `Material`.
+7. The volume-rule fix lands before native Regions. Done: `fea-cut-plane-precision.md`.
 
 ## Open, from the spikes
 
-For review:
-1. The set form of `Interface<Contact>`, with its required `count`.
-2. The material order, and `structural:` on the existing `Material` declaration.
-
-Engineering:
-- **The `FittedCutRule` precision fix** (more bisections, plus interior relabelling). It removes the remaining planar
-  coupling error but moves every FEA number. Recommended before any assembly FEA ships, as its own commit with a
-  before-and-after table and a measured cost on imported STEP.
 - `Pin` was proven on Z-axis cylinders. Any other axis needs quadrature panels that follow the lattice crossings of a
   tilted cylinder.
 - The structural catalog has four materials.

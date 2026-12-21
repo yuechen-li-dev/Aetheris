@@ -163,7 +163,7 @@ public sealed class PinCouplingSpikeTests(ITestOutputHelper output)
         var fitted = Error(0, 1 * Mm); Error(0, 0.5 * Mm);
         var gaps = new[] { 0.1, 0.2, 0.4 }.Select(g => Error(g * Mm, 1 * Mm)).ToArray();
         Error(0.4 * Mm, 0.5 * Mm);
-        Assert.InRange(fitted, 0, 2e-3);
+        Assert.InRange(fitted, 0, 5e-5);
         Assert.InRange(gaps[2] / gaps[1], 1.5, 2.5);
         Assert.InRange(gaps[2], 0, 0.1);
     }

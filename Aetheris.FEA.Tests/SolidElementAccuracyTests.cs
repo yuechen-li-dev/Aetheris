@@ -2,6 +2,7 @@ using Aetheris.FEA.Firmament;
 using Aetheris.FEA.Mechanics;
 using Aetheris.Continuum.Cir;
 using Aetheris.Continuum.Lattice;
+using Aetheris.Continuum.Regions.Analytic;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.FEA.Tests;
@@ -152,6 +153,41 @@ public sealed class SolidElementAccuracyTests
         Assert.Equal(27, rule.Count);
         Assert.InRange(double.Abs(volume / 8e-9 - .5), 0, 1e-6);
         Assert.InRange(double.Abs(rule.Sum(p => p.Weight) / 8e-9 - .5), 0, 1e-6);
+    }
+
+    /// <summary>The cut need not land on a bisection point, and body faces may lie on the cell's own faces, which is the
+    /// usual case: the default lattice fits the body's bounds. A sliver under a quarter of a cell against such a face
+    /// used to vanish, and any cut between such faces fell back to a staircase.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FittedCutRule_PlacesAFlatCutAnywhereInTheCell(bool facesOnCell)
+    {
+        const double h = .002;
+        var bounds = new BoundingBox3D(new Point3D(0, 0, 0), new Point3D(h, h, h));
+        foreach (var fraction in new[] { .013, .1, .237, .25, .3712, .5, .6181, .75, .9, .987 })
+        {
+            var box = facesOnCell ? new BoundingBox3D(new Point3D(0, 0, 0), new Point3D(fraction * h, h, h))
+                : new BoundingBox3D(new Point3D(-1, -1, -1), new Point3D(fraction * h, 1, 1));
+            var (_, volume) = LinearElasticSolver.FittedCutRule.Create(new AxisAlignedBoxRegion(new("cut"), box), bounds);
+            Assert.InRange(double.Abs(volume / (h * h * h) - fraction), 0, 5e-6);
+        }
+    }
+
+    [Fact]
+    public void FittedCutRule_IntegratesACurvedCutBetweenFacesOnTheCell()
+    {
+        // A plate one cell thick with a 5 mm hole crossing the cell, as every holed plate on a fitted lattice has.
+        const double h = .002, radius = .005; var worst = 0d;
+        for (var i = 0; i < 4; i++) for (var j = 0; j < 4; j++)
+        {
+            var bounds = new BoundingBox3D(new Point3D(i * h, j * h, 0), new Point3D((i + 1) * h, (j + 1) * h, h));
+            var region = new BlockWithCylindricalHoleRegion(new("plate"), new(new(-.02, -.02, 0), new(.02, .02, h)), radius, new Point3D(0, 0, 0));
+            double exact = 0; const int n = 20000;
+            for (var k = 0; k < n; k++) { var x = (i + (k + .5) / n) * h; var y = x < radius ? double.Sqrt(radius * radius - x * x) : 0; exact += Math.Clamp((j + 1) * h - y, 0, h) / h / n; }
+            worst = double.Max(worst, double.Abs(LinearElasticSolver.FittedCutRule.Create(region, bounds).Volume / (h * h * h) - exact));
+        }
+        Assert.InRange(worst, 0, 5e-4);
     }
 
     private sealed class ObliqueTestRegion(Point3D origin, Vector3D normal) : IContinuumRegion

@@ -18,12 +18,8 @@ public sealed class ContactCouplingSpikeTests(ITestOutputHelper output)
     private static Spike.Surface Rectangle(double x, double sign) =>
         new([new(x, 0, 0), new(x, 0.02, 0), new(x, 0.02, 0.02), new(x, 0, 0.02)], new(sign, 0, 0));
 
-    /// <summary>Uniaxial tension with ν = 0 is exactly linear: u = σx/E, σxx = σ everywhere. The bound is the
-    /// production cut-cell volume rule's, not the coupling's: the fitted rule places a cut plane from seven
-    /// bisections (about 1e-3 of a cell) and falls back to a depth-4 staircase where a body face lies on the
-    /// cell's own boundary. With both corrected in an experiment (40 bisections; boundary points relabelled
-    /// from just inside the cell), these witnesses reached 2.0e-8 (split bar), 2.6e-8 (oblique) and 5.7e-8
-    /// (sliding) of travel: the coupling itself is consistent.</summary>
+    /// <summary>Uniaxial tension with ν = 0 is exactly linear: u = σx/E, σxx = σ everywhere. The
+    /// coupling and the cut-cell volume rule are both consistent, so only their placement tolerances remain.</summary>
     private void AssertUniaxial(Spike.Result result, IReadOnlyList<(int Body, Point3D Point)> samples, string label, double displacement, double stress)
     {
         var tip = Sigma * 0.1 / E; var worstU = 0d; var worstS = 0d;
@@ -51,7 +47,7 @@ public sealed class ContactCouplingSpikeTests(ITestOutputHelper output)
 
     /// <summary>Lattices are fitted to every face but the contact, and do not match across it: the only cut
     /// cells are the ones the contact cuts, so any error is the coupling's own. (A lattice overhanging every face
-    /// adds the fitted cut rule's known first-order error at box edges, about 4e-4 here for one body alone.)</summary>
+    /// adds the fitted cut rule's first-order error at box edges, about 4e-4 here for one body alone.)</summary>
     [Fact]
     public void SplitBar_NonMatchingCutLattices_BondedReproducesTheExactField()
     {
@@ -66,7 +62,7 @@ public sealed class ContactCouplingSpikeTests(ITestOutputHelper output)
             [new("Cut", 0, 1, Rectangle(0.037, 1), Spike.Bonded)],
             [new("Clamp", 0, Rectangle(0, -1), Spike.Bonded)],
             [new(1, Rectangle(0.1, 1), new(Sigma, 0, 0))]);
-        AssertUniaxial(result, Grid(a, _ => true).Select(p => (0, p)).Concat(Grid(b, _ => true).Select(p => (1, p))).ToArray(), "split bar", 5e-4, 3e-2);
+        AssertUniaxial(result, Grid(a, _ => true).Select(p => (0, p)).Concat(Grid(b, _ => true).Select(p => (1, p))).ToArray(), "split bar", 1e-6, 2e-5);
         // The contact carries the section load exactly; the clamp balances it.
         var (force, _, area) = result.ContactForce["Cut"];
         output.WriteLine($"contact force {force}, area {area:E6}, clamp {result.SupportReaction["Clamp"]}");
@@ -91,7 +87,7 @@ public sealed class ContactCouplingSpikeTests(ITestOutputHelper output)
             [new("Cut", 0, 1, Spike.PlaneInBox(Bar, origin, normal), Spike.Bonded)],
             [new("Clamp", 0, Rectangle(0, -1), Spike.Bonded)],
             [new(1, Rectangle(0.1, 1), new(Sigma, 0, 0))]);
-        AssertUniaxial(result, Grid(Bar, InA).Select(p => (0, p)).Concat(Grid(Bar, InB).Select(p => (1, p))).ToArray(), "oblique cut", 2e-5, 1e-3);
+        AssertUniaxial(result, Grid(Bar, InA).Select(p => (0, p)).Concat(Grid(Bar, InB).Select(p => (1, p))).ToArray(), "oblique cut", 1e-6, 2e-5);
         var (force, _, area) = result.ContactForce["Cut"];
         output.WriteLine($"contact force {force}, area {area:E6} (section / n.x = {4e-4 / normal.X:E6}), skipped pieces {result.SkippedSurfacePieces[0]}");
         Assert.InRange((force - new Vector3D(Sigma * 4e-4, 0, 0)).Length, 0, 1e-6 * Sigma * 4e-4);
@@ -125,7 +121,7 @@ public sealed class ContactCouplingSpikeTests(ITestOutputHelper output)
         var (force, _, _) = result.ContactForce["Seat"];
         output.WriteLine($"sliding compression: worst {worst:E2} of top travel; seat force {force}; lateral supports {result.SupportReaction["SideX"]} {result.SupportReaction["SideY"]}");
         Assert.True(result.Converged);
-        Assert.InRange(worst, 0, 1e-3);   // the volume rule's bound; 5.7e-8 with it corrected (see AssertUniaxial)
+        Assert.InRange(worst, 0, 2e-6);
         Assert.InRange((force - new Vector3D(0, 0, -Sigma * 9e-4)).Length, 0, 1e-6 * Sigma * 9e-4);
         // ν = 0 compression has no lateral motion: the supports that stop the free block sliding carry nothing.
         Assert.InRange(result.SupportReaction["SideX"].Length + result.SupportReaction["SideY"].Length, 0, 1e-6 * Sigma * 9e-4);

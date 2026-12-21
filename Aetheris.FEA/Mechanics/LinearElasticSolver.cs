@@ -359,8 +359,8 @@ public static partial class LinearElasticSolver
     /// <list type="bullet">
     /// <item>A box whose 27 lattice points agree is wholly inside or outside; Simpson's rule is exact there for every triquadratic.</item>
     /// <item>A mixed box whose surface crossings (bisected along its lattice edges) are coplanar, with every lattice label on the
-    /// matching side, is clipped by that plane and integrated with Gauss rules along the plane's dominant axis. This is
-    /// second order in box size, so a curved or planar surface needs few levels.</item>
+    /// matching side, is clipped by that plane and integrated with Gauss rules along the plane's dominant axis, up to
+    /// a quadratic surface through the same crossings when they are not flat. A curved or planar surface needs few levels.</item>
     /// <item>Any other mixed box (an edge, corner or thin wall) splits, and at the finest depth contributes its occupied lattice points.</item>
     /// </list>
     /// The fitted weight of Gauss node i is the integral of its Lagrange polynomial over the occupied region.
@@ -369,8 +369,17 @@ public static partial class LinearElasticSolver
     {
         public const int Depth = 4;
         private const int MinimumSplitDepth = 1;
+        /// <summary>Bisections of a surface crossing before the flatness test: enough to accept or refuse a plane.</summary>
         private const int CrossingBisections = 7;
+        /// <summary>Bisections of an accepted flat crossing. The plane is then placed to about 1e-6 of a cell, near the
+        /// regions' own 1e-9 m boundary band; the seven above would leave a volume error of about 1e-3.</summary>
+        private const int FlatCrossingBisections = 17;
+        /// <summary>How far inside its cell a boundary point is relabelled, as a fraction of the half edge and in metres.
+        /// It must clear the regions' boundary band.</summary>
+        private const double InteriorNudge = 1e-5, MinimumInteriorNudgeMeters = 4e-9;
         private const double PlanarTolerance = .02;
+        /// <summary>A quadratic correction larger than this many plane misfits where the surface crosses the box is an extrapolation, not a fit.</summary>
+        private const double BendLimit = 3;
         private static readonly double G = double.Sqrt(.6);
         private static readonly double[] Nodes = [-G, 0, G];
         private static readonly double[] Simpson = [1d / 3, 4d / 3, 1d / 3];
@@ -410,7 +419,12 @@ public static partial class LinearElasticSolver
             double Coordinate(int i) => -1 + 2d * i / span;
             bool At(double xi, double eta, double zeta) => region.Classify(ToPhysical(bounds, xi, eta, zeta)) != ContinuumPointClassification.Outside;
             // Lattice labels: +1 inside, -1 outside, 0 on the boundary. A surface that only touches a box at its
-            // lattice points does not make it mixed.
+            // lattice points does not make it mixed. A boundary point on the cell's own boundary is relabelled from just
+            // inside the cell: a body face lying on a cell face bounds the cell, it does not cut it, and leaving it 0
+            // would put the face's points on the wrong side of any plane that does.
+            double nudgeX = Nudge(bounds.Max.X - bounds.Min.X), nudgeY = Nudge(bounds.Max.Y - bounds.Min.Y), nudgeZ = Nudge(bounds.Max.Z - bounds.Min.Z);
+            static double Nudge(double edge) => double.Max(InteriorNudge, 2 * MinimumInteriorNudgeMeters / edge);
+            double Inward(int i, double nudge) => i == 0 ? -1 + nudge : i == span ? 1 - nudge : Coordinate(i);
             var cache = new Dictionary<int, sbyte>();
             sbyte Label(int i, int j, int k)
             {
@@ -420,7 +434,13 @@ public static partial class LinearElasticSolver
                     {
                         ContinuumPointClassification.Inside => (sbyte)1,
                         ContinuumPointClassification.Outside => (sbyte)-1,
-                        _ => (sbyte)0,
+                        _ => i % span != 0 && j % span != 0 && k % span != 0 ? (sbyte)0
+                            : region.Classify(ToPhysical(bounds, Inward(i, nudgeX), Inward(j, nudgeY), Inward(k, nudgeZ))) switch
+                            {
+                                ContinuumPointClassification.Inside => (sbyte)1,
+                                ContinuumPointClassification.Outside => (sbyte)-1,
+                                _ => (sbyte)0,
+                            },
                     };
                 return known;
             }
@@ -433,10 +453,24 @@ public static partial class LinearElasticSolver
                     for (int b = 0; b < 3; b++) { var lb = Lagrange(b, eta) * lc;
                         for (int a = 0; a < 3; a++) weights[(c * 3 + b) * 3 + a] += Lagrange(a, xi) * lb; } }
             }
+            ((double X, double Y, double Z) Inside, (double X, double Y, double Z) Outside) Bisect(
+                ((double X, double Y, double Z) Inside, (double X, double Y, double Z) Outside) bracket, int steps)
+            {
+                for (int step = 0; step < steps; step++)
+                {
+                    var mid = Middle(bracket);
+                    if (At(mid.X, mid.Y, mid.Z)) bracket.Inside = mid; else bracket.Outside = mid;
+                }
+                return bracket;
+            }
+            static (double X, double Y, double Z) Middle(((double X, double Y, double Z) Inside, (double X, double Y, double Z) Outside) b) =>
+                ((b.Inside.X + b.Outside.X) / 2, (b.Inside.Y + b.Outside.Y) / 2, (b.Inside.Z + b.Outside.Z) / 2);
+            var coarse = new Dictionary<int, ((double X, double Y, double Z) Inside, (double X, double Y, double Z) Outside)>();
+            var fine = new Dictionary<int, (double X, double Y, double Z)>();
             bool TryPlanar(int i0, int j0, int k0, int size, sbyte[] labels)
             {
                 int half = size / 2;
-                var crossings = new List<(double X, double Y, double Z)>();
+                var brackets = new List<(int Key, ((double X, double Y, double Z) Inside, (double X, double Y, double Z) Outside) Bracket)>();
                 for (int c = 0; c < 3; c++) for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++)
                     for (int axis = 0; axis < 3; axis++)
                     {
@@ -448,26 +482,27 @@ public static partial class LinearElasticSolver
                         (double X, double Y, double Z) inside = (Coordinate(i0 + a * half), Coordinate(j0 + b * half), Coordinate(k0 + c * half));
                         (double X, double Y, double Z) outside = (Coordinate(i0 + a2 * half), Coordinate(j0 + b2 * half), Coordinate(k0 + c2 * half));
                         if (!p) (inside, outside) = (outside, inside);
-                        for (int step = 0; step < CrossingBisections; step++)
-                        {
-                            var mid = ((inside.X + outside.X) / 2, (inside.Y + outside.Y) / 2, (inside.Z + outside.Z) / 2);
-                            if (At(mid.Item1, mid.Item2, mid.Item3)) inside = mid; else outside = mid;
-                        }
-                        crossings.Add(((inside.X + outside.X) / 2, (inside.Y + outside.Y) / 2, (inside.Z + outside.Z) / 2));
+                        // Neighbouring boxes of one size share edges; each crossing is found once.
+                        int edge = ((((k0 + c * half) * (span + 1) + j0 + b * half) * (span + 1) + i0 + a * half) * 3 + axis) * (span + 1) + half;
+                        if (!coarse.TryGetValue(edge, out var bracket)) coarse[edge] = bracket = Bisect((inside, outside), CrossingBisections);
+                        brackets.Add((edge, bracket));
                     }
+                var crossings = brackets.Select(item => Middle(item.Bracket)).ToList();
                 for (int c = 0; c < 3; c++) for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++)
                     if (labels[(c * 3 + b) * 3 + a] == 0) crossings.Add((Coordinate(i0 + a * half), Coordinate(j0 + b * half), Coordinate(k0 + c * half)));
                 if (crossings.Count < 3) return false;
-                double cx = crossings.Average(p => p.X), cy = crossings.Average(p => p.Y), cz = crossings.Average(p => p.Z);
-                var m = new double[3, 3];
-                foreach (var (x, y, z) in crossings)
-                {
-                    double[] d = [x - cx, y - cy, z - cz];
-                    for (int r = 0; r < 3; r++) for (int q = 0; q < 3; q++) m[r, q] += d[r] * d[q];
-                }
-                var normal = SmallestEigenvector(m);
                 double extent = 2d * size / span, tolerance = PlanarTolerance * extent;
-                if (crossings.Any(p => Math.Abs(normal[0] * (p.X - cx) + normal[1] * (p.Y - cy) + normal[2] * (p.Z - cz)) > tolerance)) return false;
+                var (cx, cy, cz, normal, misfit) = FitPlane(crossings);
+                if (misfit > tolerance) return false;
+                // Accepted as nearly flat: place the crossings precisely.
+                for (int b = 0; b < brackets.Count; b++)
+                {
+                    if (!fine.TryGetValue(brackets[b].Key, out var middle))
+                        fine[brackets[b].Key] = middle = Middle(Bisect(brackets[b].Bracket, FlatCrossingBisections - CrossingBisections));
+                    crossings[b] = middle;
+                }
+                (cx, cy, cz, normal, misfit) = FitPlane(crossings);
+                if (misfit > tolerance) return false;
                 // Orient the normal outward from the material, and require every lattice label to agree with the plane.
                 double Side(double x, double y, double z) => normal[0] * (x - cx) + normal[1] * (y - cy) + normal[2] * (z - cz);
                 double insideSum = 0;
@@ -492,6 +527,18 @@ public static partial class LinearElasticSolver
                 double cu = -normal[u] / normal[main], cv = -normal[v] / normal[main];
                 double c0 = center[main] - cu * center[u] - cv * center[v];
                 bool below = normal[main] > 0;
+                // A chord always errs to one side of an arc, so a curved surface is followed to second order: the same
+                // crossings, as a height over the transverse face, correct the plane by a quadratic.
+                double uc = (lo[u] + hi[u]) / 2, vc = (lo[v] + hi[v]) / 2, reach = extent / 2;
+                double[] At3((double X, double Y, double Z) p) => [p.X, p.Y, p.Z];
+                var bend = misfit <= 1e-5 * extent ? null : FitBend(crossings.Select(At3).Select(p =>
+                    ((p[u] - uc) / reach, (p[v] - vc) / reach, p[main] - (c0 + cu * p[u] + cv * p[v]))).ToList());
+                double Bend(double pu, double pv)
+                {
+                    if (bend is null) return 0;
+                    double a = (pu - uc) / reach, b = (pv - vc) / reach;
+                    return bend[0] + bend[1] * a + bend[2] * b + bend[3] * a * a + bend[4] * a * b + bend[5] * b * b;
+                }
                 var square = new List<(double U, double V)> { (lo[u], lo[v]), (hi[u], lo[v]), (hi[u], hi[v]), (lo[u], hi[v]) };
                 // Half-planes in (u,v): cut > lo[main] and cut < hi[main].
                 var aboveLow = Clip(square, c0 - lo[main], cu, cv);
@@ -501,7 +548,7 @@ public static partial class LinearElasticSolver
                 void Column(double pu, double pv, double area, bool clipped)
                 {
                     double a0 = lo[main], a1 = hi[main];
-                    if (clipped) { var cut = c0 + cu * pu + cv * pv; if (below) a1 = cut; else a0 = cut; }
+                    if (clipped) { var cut = Math.Clamp(c0 + cu * pu + cv * pv + Bend(pu, pv), a0, a1); if (below) a1 = cut; else a0 = cut; }
                     double hw = (a1 - a0) / 2;
                     if (!(hw > 0)) return;
                     point[u] = pu; point[v] = pv;
@@ -511,6 +558,8 @@ public static partial class LinearElasticSolver
                         Accumulate(point[0], point[1], point[2], area * hw);
                     }
                 }
+                // Trust the quadratic only if it stays near the plane wherever the surface crosses the box.
+                if (partial.Any(p => Math.Abs(Bend(p.U, p.V)) > BendLimit * misfit / Math.Abs(normal[main]))) bend = null;
                 Polygon(full, 4, (pu, pv, w) => Column(pu, pv, w, false));
                 Polygon(partial, 5, (pu, pv, w) => Column(pu, pv, w, true));
                 return true;
@@ -551,6 +600,43 @@ public static partial class LinearElasticSolver
             for (int c = 0; c < 3; c++) for (int b = 0; b < 3; b++) for (int a = 0; a < 3; a++)
                 rule.Add(new(ToPhysical(bounds, Nodes[a], Nodes[b], Nodes[c]), weights[(c * 3 + b) * 3 + a] * scale, Nodes[a], Nodes[b], Nodes[c]));
             return (rule, volume * scale);
+        }
+
+        /// <summary>Least-squares plane through points: centroid, unit normal, and the largest distance of any point from it.</summary>
+        private static (double X, double Y, double Z, double[] Normal, double Misfit) FitPlane(List<(double X, double Y, double Z)> points)
+        {
+            double cx = points.Average(p => p.X), cy = points.Average(p => p.Y), cz = points.Average(p => p.Z);
+            var m = new double[3, 3];
+            foreach (var (x, y, z) in points)
+            {
+                double[] d = [x - cx, y - cy, z - cz];
+                for (int r = 0; r < 3; r++) for (int q = 0; q < 3; q++) m[r, q] += d[r] * d[q];
+            }
+            var normal = SmallestEigenvector(m);
+            return (cx, cy, cz, normal, points.Max(p => Math.Abs(normal[0] * (p.X - cx) + normal[1] * (p.Y - cy) + normal[2] * (p.Z - cz))));
+        }
+
+        /// <summary>Least-squares quadratic (1, a, b, a², ab, b²) through height samples over [-1, 1]², or null for too few samples.
+        /// A small ridge leaves undetermined directions flat.</summary>
+        private static double[]? FitBend(List<(double A, double B, double Height)> samples)
+        {
+            if (samples.Count < 6) return null;
+            var m = new double[6, 7];
+            foreach (var (a, b, height) in samples)
+            {
+                double[] row = [1, a, b, a * a, a * b, b * b];
+                for (int r = 0; r < 6; r++) { for (int q = 0; q < 6; q++) m[r, q] += row[r] * row[q]; m[r, 6] += row[r] * height; }
+            }
+            for (int r = 0; r < 6; r++) m[r, r] += 1e-7 * samples.Count;
+            // The matrix is positive definite, so elimination needs no pivoting.
+            for (int c = 0; c < 6; c++) for (int r = c + 1; r < 6; r++)
+            {
+                double f = m[r, c] / m[c, c];
+                for (int q = c; q < 7; q++) m[r, q] -= f * m[c, q];
+            }
+            var x = new double[6];
+            for (int r = 5; r >= 0; r--) { x[r] = m[r, 6]; for (int q = r + 1; q < 6; q++) x[r] -= m[r, q] * x[q]; x[r] /= m[r, r]; }
+            return x;
         }
 
         /// <summary>Sutherland–Hodgman: the part of a convex polygon where a + b u + c v >= 0.</summary>

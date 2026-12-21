@@ -43,7 +43,7 @@ With both changes every coupling witness was exact (2e-8 for the split bar, 2.6e
 in stress). This was not landed, because it shifts every FEA number and the extra bisections cost classification time on
 imported STEP.
 
-Production finding, recorded here and not fixed:
+Production finding, fixed later in `fea-cut-plane-precision.md`, which also brings these witnesses to 1e-7 or better:
 - `FittedCutRule` places a cut plane to about 1e-3 of a cell, because of the 7 bisections. That is a 3.0e-3 volume
   error on an axis-aligned planar cut.
 - A cell whose body face lies on its own boundary gets Boundary labels. `TryPlanar` refuses it and the rule falls back

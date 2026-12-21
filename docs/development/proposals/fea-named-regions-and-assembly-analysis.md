@@ -79,6 +79,9 @@ Model PinPlate {
   (`analysis-region-empty`).
 - `region:` in `Fixed`, `Force`, `Pressure`, `Bearing` and `Foundation` accepts a Region name.
   `Datum A { target: Clamp }` accepts one too, so PMI and FEA share the same faces.
+- **A Region is a port.** It carries the existing `BoundaryRegionCapable` (today's FEA regions are already
+  produced with it), so an Interface role can require one. It is exposed and aliased through Subassemblies
+  like any other `Semantic`. That is what lets section B name surfaces.
 
 ### Imported parts
 
@@ -116,97 +119,195 @@ loads, region stress maxima. A report then reads "reaction at `Clamp`: 400.0 N",
 
 ## B. Assembly analysis
 
-An analysis of an Assembly takes the compiled configuration (or a sampled Motion pose). Each Part
-occurrence with a solid is a body. Mates become connections only when declared.
+### Principle: the product states contacts, the analysis states idealizations
+
+An earlier draft put `Connect Seat: Bonded { mate: SeatPin }` inside the Analysis. That draft was not
+coherent with the Interface system, for three reasons:
+
+- It duplicated the Interface's job of saying what a relationship means.
+- Mates bind frames, axes and dimensions, never faces, so a `Pin` would have had to guess its journal
+  surfaces.
+- Most real contacts have no part-to-part Mate. In the V8, the head and the sleeve both seat on the Concept
+  axis `Layout.Bore`, and nothing relates them to each other.
+
+The revised split:
+
+- **What touches what, and how, is a fact about the product.** It is declared once on Interfaces as a
+  **contact**, checked by the compiler, and visible to every consumer: FEA, interference and contact
+  lint, drawings.
+- **How a contact is idealized is an analysis assumption.** It is declared per Analysis by contact kind.
+
+The word *contact* is the physical relation. *Joint* already means a kinematic degree of freedom
+(`AssemblyJointIr`), so it is not reused.
+
+### Declaring contacts
+
+On a placing typed family, a `contact:` field names the two surfaces. They are Region ports, from A.
 
 ```firmament
-Assembly Hinge {
-    <Assembly Hinge>
-        <Part Base = Parts.base></Part>
-        <Part Arm  = Parts.arm></Part>
-        <Part Pin  = Parts.pin></Part>
-    </Assembly>
-    anchor: Hinge.Base.Mount;
-    Mate SeatPin: PressFit { Shaft: Hinge.Pin.Shank; Bore: Hinge.Base.PinBore }
-    Interface<Revolute> Swing { a: Hinge.Pin.Axis.Frame; b: Hinge.Arm.Eye.Frame; }
+Interface<Revolute> Swing {
+    a: Hinge.Pin.Axis.Frame
+    b: Hinge.Arm.Eye.Frame
+    contact: Journal { a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore }
 }
-
-Analysis LinearElastic HingeLoad on Hinge {
-    configuration: Compiled                          // or: pose: Open at 0.5s  (a Motion clip sample)
-    bodies: [Hinge.Base, Hinge.Arm, Hinge.Pin]       // default: every Part occurrence with a solid
-    materials: { Hinge.Pin: Standard.Materials.Steel.4140 }   // overrides only; default: each Part's material
-
-    Connect Seat:  Bonded { mate: SeatPin }          // tie the touching faces
-    Connect Swivel: Pin   { mate: Swing }            // rigid but for rotation about the joint axis
-
-    Fixed Ground { region: Hinge.Base.Mount; components: [X, Y, Z] }
-    Force Lift   { region: Hinge.Arm.Tip; vector: [0N, -200N, 0N] }
-    results: [Displacement, Stress, ReactionForce, ConnectionForce]
-    spacing: 2mm                                     // one target spacing; each body gets its own lattice
+Interface<Fixed> Seat {
+    a: Hinge.Base.Top.Frame
+    b: Hinge.Bracket.Foot.Frame
+    contact: Seated { a: Hinge.Base.Top; b: Hinge.Bracket.Underside }
 }
 ```
 
-### Connections
+A contact between parts that something else places, like the V8's Concept-seated head on its sleeve, uses a
+non-placing typed family:
 
-| `Connect` kind | Admitted on | Meaning |
+```firmament
+Interface<Contact> HeadOnSleeve { a: Unit.Head.Underside; b: Unit.Sleeve.Top; kind: Seated }
+```
+
+The specialist clause form gets the same thing for contracts like `JournalBoreSeat`:
+`Contact Journal Moving.Bore Fixed.Journal;`.
+
+| Kind | Surfaces | Checked at the compiled configuration |
 | --- | --- | --- |
-| `Bonded` | a Fixed seat or fit mate whose faces touch | Displacement continuity across the shared faces. |
-| `Pin` | Revolute | The ring faces move rigidly together except rotation about the axis. |
-| `Slider` | Prismatic | The same, except translation along the axis. |
-| `Fastener` (later) | a fastener pattern mate | A connector per fastener with axial and shear stiffness from size and grade, and an optional preload. |
-| `Contact` | any | Rejected: `fea-contact-unsupported`. Separation and friction are nonlinear and out of scope. |
+| `Seated` | face on face | Normals opposed, gap ≤ tolerance, overlap area > 0 (reported). |
+| `Pressed` | cylinder in cylinder | Coaxial, shaft radius ≥ bore radius (interference, consistent with a `Fit` if one is declared). |
+| `Journal` | cylinder in cylinder | Coaxial, shaft radius < bore radius (running clearance). |
+| `Guide` | parallel planes or cylinder | Parallel, gap ≤ the guide clearance. |
+| `Fused` | any touching faces | Touching. For welds, adhesive and one-piece parts modelled as two. |
 
-**No implicit bonding.** Every pair of analysed bodies whose surfaces touch within the import tolerance must
-be covered by a `Connect` or by `Separate { bodies: [A, B] }`. Otherwise the job rejects with
-`fea-assembly-touching-undeclared`, naming the pair, the touching area and the mate if one exists. An
-engineer who wants every Fixed seat bonded says so once: `connect: { Fixed: Bonded }`. Silently bonding
-everything is the most common way assembly FEA lies (a bolted flange that behaves like one casting).
+Failures reject with `assembly-contact-not-touching` or `assembly-contact-kind-mismatch`, naming the measured
+gap, area, radii or angle. A contact whose family disagrees with its kinematics also rejects: `Journal` on a
+`Fixed` mate, or `Seated` on a `Revolute`.
 
-**Mechanisms are caught, not solved.** A Pin left free by every support makes the system singular. The
-existing `fea-rigid-body-mode` check reports it, naming the free joint rather than a node.
+**Undeclared contacts are found, not assumed.** A geometric pass finds every pair of occurrence faces that
+touch at the compiled configuration. `aetheris asm check --contacts` lists the undeclared ones, as a lint
+that's useful well beyond FEA (it is how an unintended interference shows up). An Analysis requires every
+touching pair among its bodies to be declared.
 
-**Region paths are Part A's exposed Regions.** `Hinge.Arm.Tip` is the `Tip` Region the arm part exposes, so a
-part's analysis and its assembly analysis use the same names.
+### Analysing
 
-**Results** are per body, plus `ConnectionForce` for each `Connect`: the force and moment carried through
-that interface, in the connection's frame. This is what pin and bolt sizing actually needs. Force and moment
-balance is checked per body as well as globally.
+The Analysis sits inside the `Assembly`, as a part's Analysis sits inside its `Model`.
 
-**Poses.** `pose: Clip at t` analyses the statically loaded configuration at that sample. Springs
-deformed at that pose are not analysable bodies (their geometry is the compiled coil); listing one
-rejects with `fea-assembly-deformed-body`.
+```firmament
+Assembly Hinge {
+    ...
+    Analysis LinearElastic Lift {
+        configuration: Compiled                    // or: pose: Open at 0.5s, a Motion clip sample
+        bodies: [Hinge.Base, Hinge.Arm, Hinge.Pin, Hinge.Bracket]   // default: every Part occurrence with a solid
+        materials: { Hinge.Pin: Standard.Materials.Steel.4140 }     // overrides only; default: each Part's own
+        idealize: { Seated: Bonded; Pressed: Bonded; Journal: Pin; Fused: Bonded }
+        override: { Seat: Sliding }                // per-contact exceptions, by Mate name
+
+        Fixed Ground { region: Hinge.Base.Mount; components: [X, Y, Z] }
+        Hold Actuator { joint: Swing }             // lock a joint at its pose; report the holding moment
+        Force Load { region: Hinge.Arm.Tip; vector: [0N, -200N, 0N] }
+        results: [Displacement, Stress, ReactionForce, ContactForce, HoldingLoad]
+        spacing: 2mm
+    }
+}
+```
+
+**Idealizations are linear.** Each one says which displacement components stay continuous across the
+contact, in the contact's own frame.
+
+| Idealization | Continuous | Admitted for | Use |
+| --- | --- | --- | --- |
+| `Bonded` | all three | every kind | A pressed, fused or heavily clamped joint. |
+| `Sliding` | normal | `Seated`, `Guide` | A frictionless bilateral seat: it carries compression and also (wrongly) tension. |
+| `Pin` | radial and axial | `Journal` | Turns freely about the axis, no separation. |
+| `Slider` | normal only, on a guide | `Guide` | Translates freely along the guide. |
+| `Separate` | none | every kind | Excluded from load paths. |
+| `Unilateral` | normal, compression only | — | Rejected: `fea-contact-nonlinear-unsupported`. |
+
+- **The map must be total.** Every declared contact among the bodies resolves to an admitted
+  idealization, or the job rejects with `fea-contact-idealization-missing`. There is no default bonding.
+- **Every result states its idealizations**, so "Bonded" is never a hidden assumption in a stiffness claim.
+
+**Body subsets.** A contact between an analysed body and an excluded one must say what the excluded side
+is: `boundary: { Hinge.Frame: Rigid }` (a support on that contact surface) or `Separate`. Otherwise the job
+rejects with `fea-contact-boundary-undeclared`.
+
+**Mechanisms.** A `Pin` or `Slider` can leave the assembly free to move. The existing `fea-rigid-body-mode`
+check reports it, naming the joint. `Hold` fixes a joint's coordinate at the analysed pose (a static
+actuator) and reports the holding moment or force: the number you size an actuator from.
+
+**Results** are per body and per contact:
+- `ContactForce` is the force and moment carried through each contact, in its frame (axial, radial,
+  tangential), for pin, bolt and weld sizing.
+- `HoldingLoad` is reported per `Hold`.
+- Force and moment balance is checked per body as well as globally.
+
+**Poses.** `pose: Clip at t` analyses the static configuration at that sample. Contacts are re-checked at
+the pose. A Spring-deformed occurrence is not an analysable body; listing one rejects with
+`fea-assembly-deformed-body`.
 
 ### How it maps to the solver
 
-- Each body keeps its own cut-cell lattice, sized from `spacing`.
-- `Bonded` is a two-sided symmetric Nitsche coupling across the shared faces between non-matching lattices.
-  It is the same quadrature and penalty machinery as today's Nitsche supports, with the body on the other
-  side in place of a prescribed value.
-- `Pin` and `Slider` are multipoint constraints from each ring face to a shared joint frame with the free
-  component released.
-- The bodies are solved as one global system (Cholesky as today).
+- **Per-body lattices.** Each body keeps its own cut-cell lattice, sized from `spacing`, with existing
+  adaptive refinement per body.
+- **One coupling for every idealization.** All of them are a two-sided symmetric Nitsche coupling over the
+  contact surface, restricted to the continuous components. Quadrature points on the shared B-rep surface
+  evaluate both bodies' bases. It is the same penalty and trace-cell machinery as today's Nitsche
+  supports, with the other body in place of a prescribed value. `Bonded`, `Sliding`, `Pin` and `Slider` are
+  the same operator with different component projectors.
+- **One global solve,** as today.
 
-## Witnesses and milestones
+## Spikes before implementation
 
-1. **A1. Native `Region`.** `faces:`, `feature:`, `expose`, consumption in every condition and in `Datum`.
-   Witness: the pin plate with Regions gives bit-identical results to its selector form.
-2. **A2. Imported Regions.** `Planar` / `Cylindrical` / `FaceSet`, evidence checks, `fea regions`.
-   Witness: CTC-01 with a renumbered copy, which must reject naming the moved face.
-3. **B1. Two bonded bodies.** Witness: a bar split in two and `Bonded` across the cut must reproduce the
-   monolithic bar's displacement and reactions within the single-body tolerances. This is an equivalence
-   test with no hand-solution doubt.
-4. **B2. `Pin` and `Slider`, and `ConnectionForce`.** Witness: a hinge whose pin reaction matches statics
-   exactly, and a free mechanism rejected by name.
-5. **B3. Motion poses and `Fastener`.**
-6. **Gap 3.** Three to five measured load–deflection parts with documented fixture compliance.
+Each spike settles a design question with evidence. Nothing in the syntax should be frozen until they pass.
+
+1. **Component-released two-sided Nitsche on cut cells.** This is the main numerical risk. Prototype it
+   in `Aetheris.FEA` behind a test flag, with these witnesses:
+   - **Split bar, `Bonded`:** matches the monolithic bar's displacement and reactions to solver tolerance.
+   - **Oblique bonded cut, rotated like the patch test:** uniform stress passes through the interface
+     exactly. This is Nitsche consistency with slivers on both sides.
+   - **Stacked blocks, `Sliding`:** compression equals the monolithic result; a shear load reports a rigid
+     mode.
+   - **Hinge, `Pin`:** the pin force matches statics exactly, and the moment about the axis is zero to
+     tolerance.
+
+   If component release is unstable in cut cells, the idealization table shrinks to `Bonded` and
+   `Separate` for the first release.
+2. **Contact census.** Write the touching-face finder and run it on the V8 (193 occurrences), the bearing
+   module and the hinge. Record pair counts, area accuracy and runtime. If the V8 has hundreds of
+   undeclared pairs, "declare every contact" needs bulk forms before it is livable: contacts on Pattern
+   entries and Subassembly definitions, and a `contact:` default on a reusable contract.
+3. **Region as a port.** Expose a Region from a Part, alias it through a Subassembly and a Pattern entry,
+   and bind it to a role that requires `BoundaryRegionCapable`. Check that Template specialization keeps
+   one region identity per definition.
+4. **Contact-force recovery.** On the spike-1 cases, show that integrated interface traction converges
+   faster than local stress (as integrated quantities should), and that per-body force balance closes to
+   the existing balance tolerance.
+5. **Part materials.** Settle the `material:` field on a Model as a catalog reference (today the CNC models
+   use a free string), and how Inventory and Template parts carry it.
+6. **Spring as a connector (idea, not required).** The `Spring` relation already knows wire diameter,
+   pitch, height and coil radius, so `k = G d⁴ / (8 D³ n)` gives a linear axial connector. Preload needs a
+   free height, which the coil does not publish yet. If it did, valve spring loads at a Motion pose would
+   become FEA loads with no hand entry.
+
+## Milestones (after the spikes)
+
+1. **A1. Native `Region` and Region ports.** Witness: the pin plate with Regions gives bit-identical
+   results to its selector form.
+2. **A2. Imported Regions.** Witness: CTC-01 with a renumbered copy, which must reject naming the moved
+   face.
+3. **B1. Contacts.** `contact:`, `Interface<Contact>`, compile checks and `asm check --contacts`. No FEA
+   yet: this is product data and lint.
+4. **B2. Two bodies.** `Bonded` and `Separate`, `ContactForce`, body subsets. Witness: spike 1's split bar
+   and oblique cut.
+5. **B3. Released idealizations and mechanisms.** `Sliding`, `Pin`, `Slider`, `Hold`, `HoldingLoad`.
+   Witness: hinge statics and a free mechanism rejected by name.
+6. **B4. Motion poses.**
+7. **Gap 3.** Three to five measured load–deflection parts with documented fixture compliance, including
+   one two-part bonded and one pinned assembly.
 
 ## Questions for review
 
-1. Should assembly analyses be `Analysis ... on Hinge` at module level (as written), or a block inside the
-   `Assembly`?
-2. Should `region: Datum(A)` be accepted as sugar? Engineers say "fix it on datum A". As written, a Datum
-   targets a Region and FEA names the Region.
-3. Should explicit `Connect` per touching pair be the default, with `connect: { Fixed: Bonded }` as the
-   opt-in policy? Or should Fixed-seat bonding be the default, with a listed report?
-4. Is `Contact` deferred acceptably for the first assembly release? Linear only means a clamped joint
-   that would open under load reads stiffer than it is.
+1. Should Analysis go inside the `Assembly` (as written, mirroring Model), or at module level beside Motion?
+2. Should `region: Datum(A)` be accepted as shorthand? As written, a Datum targets a Region and FEA names
+   the Region.
+3. Is the typed `Interface<Contact>` family right for contacts that place nothing, or should those stay in
+   the specialist clause form only?
+4. Is a first release with only linear idealizations acceptable? `Sliding` carries tension it shouldn't, so
+   a clamped joint that would open under load reads stiffer than it is. The report must say so on every
+   result that uses it.

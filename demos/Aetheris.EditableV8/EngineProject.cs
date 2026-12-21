@@ -70,30 +70,27 @@ public sealed record EngineProject(string EntryPath, IReadOnlyDictionary<string,
             var configurations = new List<string>();
             foreach (var cylinder in cylinders) {
                 var bankSin = double.Sin(cylinder.BankRadians); var bankCos = double.Cos(cylinder.BankRadians);
-                var rod = bindings.Single(b => b.Name == "Rod" + cylinder.Number);
-                var piston = bindings.Single(b => b.Name == "Piston" + cylinder.Number);
                 var intake = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, spec.IntakeOpeningDegrees, spec.ValveDurationDegrees, spec.ValveLift);
                 var exhaust = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, spec.ExhaustOpeningDegrees, spec.ValveDurationDegrees, spec.ValveLift);
+                // Rods and pistons are posed by each cylinder's SliderCrank closure; only valve state is rest data.
                 var values = new Dictionary<string,string> {
-                    ["rodX"] = N(rod.Rest[12] * bankCos - rod.Rest[13] * bankSin) + "mm",
-                    ["rodY"] = N(rod.Rest[12] * bankSin + rod.Rest[13] * bankCos) + "mm",
-                    ["rodSin"] = N(-rod.Rest[1] * bankCos - rod.Rest[0] * bankSin),
-                    ["rodCos"] = N(rod.Rest[0] * bankCos - rod.Rest[1] * bankSin),
-                    ["pistonY"] = N(piston.Rest[12] * bankSin + piston.Rest[13] * bankCos - 32.5) + "mm",
                     ["intakeLift"] = N(intake) + "mm", ["exhaustLift"] = N(exhaust) + "mm",
                     ["intakePitch"] = N((36 - intake) / 6) + "mm", ["exhaustPitch"] = N((36 - exhaust) / 6) + "mm"
                 };
                 rest.AppendLine($"Static restC{cylinder.Number}: CylinderRest = standardRest with {{ " + string.Join("; ", values.Select(v => v.Key + ": " + v.Value)) + " }");
-                configurations.Add($"  C{cylinder.Number} => standardCylinder with {{ bankSin: {N(bankSin)}; bankCos: {N(bankCos)}; z: {N(cylinder.Z + shift)}mm; rest: restC{cylinder.Number}; journal: EditableV8.Crankshaft.Pin{(cylinder.Number + 1) / 2} }}");
+                configurations.Add($"  C{cylinder.Number} => standardCylinder with {{ bankSin: {N(bankSin)}; bankCos: {N(bankCos)}; z: {N(cylinder.Z + shift)}mm; rest: restC{cylinder.Number}; journal: EditableV8.Crankshaft.Pin{(cylinder.Number + 1) / 2}; rodPivot: EditableV8.Crankshaft.Pin{(cylinder.Number + 1) / 2}{(cylinder.Number % 2 == 1 ? "B" : "A")} }}");
             }
             rest.AppendLine("Static cylinderConfigs: Set<CylinderConfig> {\n" + string.Join("\n", configurations) + "\n}"); documents[cylinders.Count == 4 ? "bank-rest-configurations.firmament" : "rest-configurations.firmament"] = rest.ToString();
         }
         var paths = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var group in bindings.GroupBy(b => stageWitness ? stage : Group(b))) {
             if (!stageWitness && group.First().Cylinder > 0) {
+                // The rod turns on the crankshaft, so it belongs to the cylinder's Pattern entry, not its CylinderUnit.
                 foreach (var binding in group)
-                    paths[binding.Name] = rootName + ".Cylinders.C" + binding.Cylinder + ".Cylinder."
-                        + binding.Name[..^binding.Cylinder.ToString(CultureInfo.InvariantCulture).Length];
+                {
+                    var local = binding.Name[..^binding.Cylinder.ToString(CultureInfo.InvariantCulture).Length];
+                    paths[binding.Name] = rootName + ".Cylinders.C" + binding.Cylinder + (local == "Rod" ? "." : ".Cylinder.") + local;
+                }
                 continue;
             }
             foreach (var binding in group) paths[binding.Name] = rootName + "." + Export(group.Key) + "." + binding.Name;

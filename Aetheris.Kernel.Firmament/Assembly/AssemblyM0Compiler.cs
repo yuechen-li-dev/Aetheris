@@ -55,6 +55,10 @@ public sealed class AssemblyM0Compiler
             .Concat(retainedJoints).ToArray();
         var channels = BindPublicJointChannels(source.ExposedMates, joints, source.Root.Name, diagnostics);
         joints = joints.Select(j => j with { PublicNames = j.PublicNames.Concat(channels.Where(c => c.Value == j.MateStableId).Select(c => c.Key)).Distinct(StringComparer.Ordinal).ToArray() }).ToArray();
+        // A Pattern entry's joint is named by its occurrence path, as a nested Subassembly's realized Mate is; the
+        // private expansion name stays resolvable so the entry's own references (a Closure's fields) still bind.
+        joints = joints.Select(j => source.PatternNames.TryGetValue(j.Name, out var path)
+            ? j with { Name = path, PublicNames = [path, .. j.PublicNames] } : j).ToArray();
         var frameDependencies = BindFrameDependencies(mates, interfaces, instances, constraints).Concat(retainedFrames).ToArray();
         diagnostics.AddRange(AssemblyKinematics.ValidateGraph(instances, joints.Concat(frameDependencies).ToArray()));
         placementWatch.Stop();

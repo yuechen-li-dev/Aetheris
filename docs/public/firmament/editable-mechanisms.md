@@ -1,30 +1,38 @@
 # Editable mechanisms and assembly display meshes
 
 The editable V8 is an authored Firmament project: reusable Parts, one typed
-Cylinder Subassembly, a keyed assembly Pattern, and a static Scene. C# supplies
-engineering dimensions and a small scalar rest configuration for each cylinder
-from the existing analytical mechanism. The browser consumes compiler artifacts
-and the bounded slider-crank evaluator.
+Cylinder Subassembly, a keyed assembly Pattern, and a static Scene. The crankshaft
+turns on a Revolute joint, and each cylinder's SliderCrank closure derives its rod
+angle and piston travel, so the compiled configuration and every sampled pose come
+from the compiler. C# supplies engineering dimensions and each cylinder's valve
+rest state. The browser consumes compiler artifacts and the bounded slider-crank
+evaluator.
 
 ## Read and edit the project
 
 Start at [engine.firmasm](../../../fixtures/Canonical/EditableV8/engine.firmasm).
 One Inventory entry imports [CylinderUnit](../../../fixtures/Canonical/EditableV8/assemblies/cylinder.firmament).
-The engine's `Pattern Cylinders over cylinderConfigs` creates eight keyed units
-and their installation/rod-journal relationships. The four-cylinder witness uses
+The engine's `Pattern Cylinders over cylinderConfigs` creates eight keyed units.
+Each entry installs its unit and owns its connecting rod, the rod's Revolute joint on
+its crankpin pivot and the `Closure Loop: SliderCrank` that ties the rod to the unit's
+exposed piston slide. `Motion Cycle` turns the crank two revolutions; sample it with
+`aetheris asm motion engine.firmasm --clip Cycle --time 0.25 --json`. The four-cylinder witness uses
 the same definition with a smaller configuration Set.
 
 - `parts/` owns engineering geometry and publishes mounting/bore/dimensional ports.
   The parameterized spring shares identical pitches and distinguishes the actually
   compressed geometry.
 - `assemblies/cylinder.firmament` owns local Concept axes, Fixed stack interfaces,
-  seating Mates and local pin/spring fits. The parent installs the complete unit
-  through `Mount` and checks its published `RodBore` against the crankshaft's real
-  published pin. There are no copied virtual journal-diameter datums.
+  seating Mates and spring fits. Its piston crown slides on `Interface<Prismatic>
+  PistonSlide` in the sleeve's bore, exposed as `Mate Slide`; the skirt, lugs and
+  wrist pin are placed on the crown and ride with it. The parent installs the
+  complete unit through `Mount`, and checks the rod's bores against the
+  crankshaft's real published pin and the unit's published wrist pin. There are no
+  copied virtual journal-diameter datums.
 - `design.firmament` owns checked dimension Records. `cylinder-config.firmament`
   defines the rest-state input contract. `rest-configurations.firmament` contains
-  keyed immutable `with` derivations: bank orientation, station, rod/piston state,
-  valve lift, spring pitch and actual journal endpoint.
+  keyed immutable `with` derivations: bank orientation, station, valve lift, spring
+  pitch, the actual journal endpoint and the rod pivot on that crankpin.
 - Crankshaft, crankcase and cam banks use scalar layout expressions. The project
   contains no per-Part matrix or pose tables.
 
@@ -135,9 +143,11 @@ remain the qualification reference.
 
 The compiler now retains articulated Subassembly graphs and admits typed Motion
 clips through its ordinary Assembly path. See [syntax](../reference/language/assemblies-and-motion.md#shared-datums-and-articulated-motion).
-The V8 has **not** switched to those clips yet. The compiler now admits a
-root-level [SliderCrank closure](../reference/language/assemblies-and-motion.md#slider-crank-closure),
-but not one inside the reusable `CylinderUnit` Subassembly the V8 instantiates.
-External relation roles and axial spring baking also still need compiler admission. Its
-`CylinderRest` records and existing native/browser motion adapter remain active.
+The crank, rods and pistons are on the compiler: one Revolute crank, a
+[SliderCrank closure](../reference/language/assemblies-and-motion.md#slider-crank-closure)
+per cylinder, and `Motion Cycle`. Over 0–720° in 1° steps their sampled poses match the
+analytical adapter within 1e-9 mm. Cams and valves are still placed from `CylinderRest`
+valve lift and spring pitch, and the browser still plays the native/browser motion
+adapter; moving them onto Motion clips and Keyframes, and the adapter onto compiler
+samples, is the next step. Axial spring baking still needs compiler admission.
 Do not infer full declarative V8 motion from the general rigid-joint witness.

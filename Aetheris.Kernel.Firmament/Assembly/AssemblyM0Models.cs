@@ -135,6 +135,8 @@ public sealed record AssemblySource(
     AssemblyAnnotations? Annotations = null)
 {
     internal IReadOnlyList<DeclarationSyntax> MotionSyntax { get; init; } = [];
+    /// <summary>Pattern-entry private declaration names mapped to their occurrence-qualified public paths.</summary>
+    internal IReadOnlyDictionary<string, string> PatternNames { get; init; } = new Dictionary<string, string>();
     internal IReadOnlyDictionary<string, AssemblyExposedMateSource> ExposedMates { get; init; } = new Dictionary<string, AssemblyExposedMateSource>();
     internal Func<AssemblyDiagnostic, AssemblyDiagnostic>? MapMotionDiagnostic { get; init; }
     internal Aetheris.Kernel.Firmament.Modules.FirmamentModuleGraph? ModuleGraph { get; init; }

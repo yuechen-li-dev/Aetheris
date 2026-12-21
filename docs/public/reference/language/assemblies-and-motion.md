@@ -172,6 +172,11 @@ authored frames at the zero pose and admits the loop only when:
 - the crankpin, wrist pin and bore lie in one plane normal to the crank axis;
 - the rod reaches the bore at every crank angle: `L > r + |offset|` with `r > 0`.
 
+Put the slider's zero where the authored branch is unambiguous. The loop keeps the
+closure nearest that zero, so a bore datum at the crank axis would pick the
+inverted (piston below the crank) branch for a piston at top dead centre; a datum on
+the sleeve or deck does not.
+
 Each rule that fails rejects with a diagnostic naming the measured values
 (`assembly-closure-axes-not-parallel`, `-bore-not-perpendicular`,
 `-out-of-plane`, `-does-not-close`). The loop keeps the branch nearest the
@@ -192,8 +197,29 @@ by two closures, or a crank that another closure derives, rejects with
 The witness is
 [`slider-crank-closure.firmament`](../../../../fixtures/Canonical/AssemblyInterfaces/slider-crank-closure.firmament);
 sample it with `aetheris asm motion <file> --clip Turn --time 0.25 --json`.
-Closures are admitted on the root Assembly only. They are not yet admitted inside
-a reusable Subassembly, and SliderCrank is the only kind.
+
+A Closure can also be declared in a [Pattern](../../firmament/assembly-authoring-foundation.md)
+entry, together with the rod, piston and joints it ties. Each entry then owns one loop on a
+shared crank, named by the entry's path:
+
+```firmament
+Pattern Cylinders over cylinders {
+  bank => {
+    <Part Rod = RodPart<L:145mm>></Part>
+    <Part Piston = PistonPart<H:4mm>></Part>
+    Interface<Revolute> RodOnPin { a: bank.pin.Frame; b: Rod.BigEnd.Frame; }
+    Interface<Prismatic> Slide { a: bank.bore.Frame; b: Piston.Pin.Frame; }
+    Closure Loop: SliderCrank { crank: Crank; rod: RodOnPin; slider: Slide; wristPin: Rod.SmallEnd.Frame }
+  }
+}
+```
+
+`Twin.Cylinders.A.Loop` derives `Twin.Cylinders.A.RodOnPin.angle` and
+`Twin.Cylinders.A.Slide.translation`. The slider can also be a reusable Subassembly's
+exposed channel, `slider: Cylinder.Slide`. See
+[`slider-crank-vtwin.firmament`](../../../../fixtures/Canonical/AssemblyInterfaces/slider-crank-vtwin.firmament).
+A Closure cannot be declared inside a reusable Subassembly definition, and SliderCrank
+is the only kind.
 
 Tracks and closures do not deform a WireForm spring, export an open Interface
 contract from a Subassembly, or create Motion-scoped Patterns. The editable V8 still uses its

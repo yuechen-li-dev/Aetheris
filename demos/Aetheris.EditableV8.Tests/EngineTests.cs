@@ -68,6 +68,57 @@ public sealed class EngineTests
 
     [Trait("Category", "Slow")]
     [Fact]
+    public void ClosuresPoseEveryRodAndPistonAsTheAnalyticalAdapterDoes()
+    {
+        var engine = new EngineAuthor(new()); var source = engine.Engine(8);
+        // Rods and pistons carry no rest data: the compiler derives them from the crank angle.
+        Assert.DoesNotContain("pistonY", source.Documents["cylinder-config.firmament"], StringComparison.Ordinal);
+        Assert.DoesNotContain("rodX", source.Documents["rest-configurations.firmament"], StringComparison.Ordinal);
+        var result = new AssemblyM1Pipeline().CompileProject(source.Snapshot);
+        Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        var ir = result.Ir!;
+        Assert.Equal(8, ir.Closures.Count);
+        Assert.All(ir.Closures, closure => Assert.Equal("Crank", closure.CrankJoint));
+        Assert.Equal(["EditableV8.Cylinders.C1.RodOnPin", "EditableV8.Cylinders.C1.Cylinder.PistonSlide"], ir.Closures
+            .Where(c => c.Name == "EditableV8.Cylinders.C1.Loop").SelectMany(c => c.DerivedJoints));
+        var solved = EngineMotion.BindAssembly(engine.Motion(), result);
+
+        // The compiled configuration is the closed pose, and it is where the original implementation placed every part.
+        var reference = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "geometry-reference.expected.json")));
+        var compiled = ir.Instances.ToDictionary(i => i.Path.ToString(), StringComparer.Ordinal);
+        var paths = solved.Bindings.ToDictionary(b => b.Name, b => b.SourcePath!, StringComparer.Ordinal);
+        var checkedReference = 0;
+        foreach (var binding in reference.RootElement.GetProperty("bindings").EnumerateArray())
+        {
+            var rest = binding.GetProperty("rest").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+            var matrix = compiled[paths[binding.GetProperty("name").GetString()!]].ResolvedTransform!.Matrix;
+            Assert.All(rest.Zip(matrix), p => Assert.InRange(double.Abs(p.First - p.Second), 0, 1e-9));
+            checkedReference++;
+        }
+        Assert.Equal(171, checkedReference);
+
+        // Two turns of the engine's own clip, every degree: the crank, each rod and each piston stack match the
+        // analytical adapter the browser demo still uses. Cams and valves are not on clips yet.
+        var moving = solved.Bindings.Where(b => b.Kind is "Crank" or "Rod" or "Piston").ToArray();
+        Assert.Equal(8 * 6, moving.Count(b => b.Kind is "Rod" or "Piston"));
+        double worst = 0;
+        for (var degree = 0; degree <= 720; degree++)
+        {
+            var pose = AssemblyMotion.Evaluate(ir, "Cycle", degree / 360d, preserveEndpoint: true);
+            Assert.True(pose.IsSuccess, $"{degree}: " + string.Join("\n", pose.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+            var posed = pose.Instances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
+            foreach (var binding in moving)
+            {
+                var expected = EngineMotion.Evaluate(solved, binding, degree);
+                var actual = posed[binding.OccurrenceId!].ResolvedTransform!.Matrix;
+                worst = double.Max(worst, expected.Zip(actual).Max(p => double.Abs(p.First - p.Second)));
+            }
+        }
+        Assert.InRange(worst, 0, 1e-9);
+    }
+
+    [Trait("Category", "Slow")]
+    [Fact]
     public void ValveStackStageCompilesBothSpringOccurrences()
     {
         var stage = new EngineAuthor(new()).StageA(withValves: true);

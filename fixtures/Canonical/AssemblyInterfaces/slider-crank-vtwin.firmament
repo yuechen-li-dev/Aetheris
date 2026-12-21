@@ -1,0 +1,72 @@
+// A 90° V-twin: one crank drives two cylinders declared once in a Pattern. Each entry owns its rod, its
+// piston, the two joints between them and the Closure that ties them to the shared crank. Crank radius 44 mm,
+// rod 145 mm; bore A runs along +Y, bore B along +X, each in the plane of its own rod.
+Template<Z0: Length> Struct CasePart {
+  Circle2 C { center: [0mm,-80mm]; radius: 10mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: Z0; to: Z0 + 10mm }
+  expose {
+    Semantic Main { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic BoreA { DatumFrame Frame = [0,200,-10] x [1,0,0] y [0,0,-1] z [0,1,0]; }
+    Semantic BoreB { DatumFrame Frame = [200,0,10] x [0,-1,0] y [0,0,-1] z [1,0,0]; }
+  }
+}
+Template<R: Length> Struct CrankPart {
+  Circle2 C { center: [0mm,0mm]; radius: 6mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: -30mm; to: -24mm }
+  expose {
+    Semantic Main { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic PinA { DatumFrame Frame = [0,44,-10] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic PinB { DatumFrame Frame = [0,44,10] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Template<L: Length> Struct RodPart {
+  Circle2 C { center: [0mm,0mm]; radius: 4mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: -2mm; to: 2mm }
+  expose {
+    Semantic BigEnd { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic SmallEnd { DatumFrame Frame = [0,145,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Template<H: Length> Struct PistonPart {
+  Circle2 C { center: [0mm,0mm]; radius: 3mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: 0mm; to: H }
+  expose {
+    Semantic Pin { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Record Bank { bore: ProfilePath; pin: ProfilePath }
+Static cylinders: Set<Bank> {
+  A => Bank { bore: Twin.Case.BoreA; pin: Twin.Crankshaft.PinA }
+  B => Bank { bore: Twin.Case.BoreB; pin: Twin.Crankshaft.PinB }
+}
+Assembly Twin {
+  <Assembly Twin>
+    <Part Case = CasePart<Z0:-50mm>></Part>
+    <Part Crankshaft = CrankPart<R:44mm>></Part>
+    Pattern Cylinders over cylinders {
+      bank => {
+        <Part Rod = RodPart<L:145mm>></Part>
+        <Part Piston = PistonPart<H:4mm>></Part>
+        Interface<Revolute> RodOnPin { a: bank.pin.Frame; b: Rod.BigEnd.Frame; }
+        Interface<Prismatic> Slide { a: bank.bore.Frame; b: Piston.Pin.Frame; }
+        Closure Loop: SliderCrank { crank: Crank; rod: RodOnPin; slider: Slide; wristPin: Rod.SmallEnd.Frame }
+      }
+    }
+  </Assembly>
+  anchor: Twin.Case.Main;
+  Interface<Revolute> Crank { a: Twin.Case.Main.Frame; b: Twin.Crankshaft.Main.Frame; }
+}
+Motion Turn {
+  duration: 2s
+  repeat: Loop
+  Track Shaft {
+    target: Twin.Crank.angle
+    interpolation: Linear
+    Keyframe Start { at: 0s; value: 0deg }
+    Keyframe Finish { at: 2s; value: 720deg }
+  }
+}

@@ -12,6 +12,8 @@ namespace Aetheris.Kernel.Firmament.Assembly;
 /// <param name="WristOccurrenceId">The rod occurrence that owns the wrist pin.</param>
 /// <param name="WristLocal">The wrist pin centre in that occurrence's local coordinates, millimetres.</param>
 /// <param name="Branch">+1 or -1: which of the two closures along the bore the mechanism keeps.</param>
+/// <param name="BankDegrees">The bore's direction in the crank frame at the zero pose, from +Y toward +X, as SliderCrank's bank.</param>
+/// <param name="CrankpinPhaseDegrees">The crank throw's direction at the crank's zero, from +Y toward +X, as SliderCrank's phase.</param>
 public sealed record AssemblyClosureIr(string Name, string Kind, string CrankJoint, string RodJoint, string SliderJoint,
     string WristOccurrenceId, double[] WristLocal, int Branch,
     double CrankRadiusMm, double RodLengthMm, double BoreOffsetMm, double BankDegrees, double CrankpinPhaseDegrees,
@@ -35,7 +37,9 @@ internal static class AssemblyClosureAuthoring
         foreach (var declaration in declarations)
         {
             var span = new SemanticSourceSpan(source.SourceIdentity, declaration.Span.Start, declaration.Span.Length);
-            var name = declaration.Name?.Text ?? "<unnamed>";
+            var declared = declaration.Name?.Text ?? "<unnamed>";
+            // A Closure inside a Pattern entry is reported by its occurrence path, not its private expansion name.
+            var name = source.PatternNames.GetValueOrDefault(declared, declared);
             void Error(string code, string message) => diagnostics.Add(new("assembly-closure-" + code, $"Closure '{name}': {message}") { SourceSpan = span });
             var kind = declaration.Annotation is ReferenceSyntax reference ? reference.Name.Text : null;
             if (declaration.Name is null || declaration.Body is null || kind is null || declaration.Modifiers.Count > 0 || declaration.Clauses.Count > 0
@@ -134,8 +138,10 @@ internal static class AssemblyClosureAuthoring
             if (crankRadius <= Tolerance)
             { Error("does-not-close", "the crankpin lies on the crank axis; the crank radius must be positive."); continue; }
 
+            // Both angles follow SliderCrank: measured in the crank frame from +Y toward +X.
+            var throwVector = Perp(pinFrame.Origin - crankFrame.Origin, axis);
             var bank = Degrees(Math.Atan2(bore.Dot(crankFrame.X), bore.Dot(crankFrame.Y)));
-            var phase = Degrees(Math.Atan2(Perp(pinFrame.Origin - crankFrame.Origin, axis).Dot(crankFrame.Y), Perp(pinFrame.Origin - crankFrame.Origin, axis).Dot(crankFrame.X)));
+            var phase = Degrees(Math.Atan2(throwVector.Dot(crankFrame.X), throwVector.Dot(crankFrame.Y)));
             var wristLocal = new[] { wristFrame.OriginX, wristFrame.OriginY, wristFrame.OriginZ };
             // The branch kept is the one nearest the slider's authored position.
             var roots = AssemblyKinematics.SliderRoots(pinFrame.Origin, rodLength, boreFrame.Origin, bore, axis);
@@ -153,16 +159,17 @@ internal static class AssemblyClosureAuthoring
             diagnostics.Add(new("assembly-closure-conflict", $"Closure '{closure.Name}' takes crank '{closure.CrankJoint}', which another closure derives; a crank must be an independent coordinate.") { SourceSpan = closure.SourceSpan });
         if (diagnostics.Any(d => d.Severity == AssemblyDiagnosticSeverity.Error)) return result;
 
-        // Checked, not assumed: a full turn of every crank closes within tolerance.
+        // Checked, not assumed: a full turn of every crank closes within tolerance. Each pose solves and
+        // checks every closure, so one sweep per crank covers all the loops it drives.
         var closed = assembly with { Closures = result };
-        foreach (var closure in result)
+        foreach (var group in result.GroupBy(c => c.CrankJoint, StringComparer.Ordinal))
         {
-            var crankDefault = (assembly.Joints ?? []).First(j => j.Name == closure.CrankJoint).DefaultState;
+            var crankDefault = (assembly.Joints ?? []).First(j => j.Name == group.Key).DefaultState;
             for (var step = 0; step < CompileSamples; step++)
             {
-                var pose = AssemblyKinematics.Evaluate(closed, new Dictionary<string, double> { [closure.CrankJoint] = crankDefault + step * 360d / CompileSamples });
+                var pose = AssemblyKinematics.Evaluate(closed, new Dictionary<string, double> { [group.Key] = crankDefault + step * 360d / CompileSamples });
                 if (pose.IsSuccess) continue;
-                diagnostics.AddRange(pose.Diagnostics.Select(d => d with { SourceSpan = d.SourceSpan ?? closure.SourceSpan }));
+                diagnostics.AddRange(pose.Diagnostics.Select(d => d with { SourceSpan = d.SourceSpan ?? group.First().SourceSpan }));
                 break;
             }
         }

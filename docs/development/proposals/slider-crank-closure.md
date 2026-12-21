@@ -98,7 +98,10 @@ at runtime and reports a diagnostic, never a silently wrong pose.
 
 ## Milestones
 
-1. Closure admission, derived coordinates and diagnostics, with the witness.
-2. V8 rods and pistons on closures.
+1. Closure admission, derived coordinates and diagnostics, with the witness. Done
+   (`reports/2026-12/slider-crank-closure-m1.md`).
+2. V8 rods and pistons on closures. Done (`reports/2026-12/slider-crank-closure-m2.md`):
+   acceptance 3 met; acceptance 4 met for rods and pistons, while the C# adapter still
+   poses cams and valves and drives the browser until milestone 3.
 3. V8 cams and valves on Motion and Keyframes.
 4. Spring deformation (separate proposal).

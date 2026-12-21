@@ -107,8 +107,11 @@ provenance; geometry definitions remain shared.
 Limits: 1024 keys per pattern, 4096 expanded keys per source, unique pattern names,
 no nested assembly patterns or dynamic collections. Group-node identity placement
 is compiler-owned. A mapping can also contain a bounded declaration block: one or more Part/Assembly
-occurrences with local Concept Struct, Interface and Mate declarations. Each key
-owns a distinct declaration scope and occurrence paths. Other statements reject;
+occurrences with local Concept Struct, Interface, Mate and Closure declarations. Each key
+owns a distinct declaration scope and occurrence paths. A typed joint such as
+`Interface<Revolute> RodOnPin { a: ...; b: ... }` is realized in its entry like a root one.
+An entry's joints and closures are named by the entry's occurrence path, for example
+`Engine.Cylinders.C1.RodOnPin`. Other statements reject;
 nested Patterns and dynamic collections remain unsupported.
 
 ```firmament

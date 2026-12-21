@@ -109,6 +109,48 @@ public sealed class AssemblyClosureTests
         Assert.Contains(compiled.Diagnostics, d => d.Code == "assembly-closure-derived-read");
     }
 
+    [Fact]
+    public void PatternEntries_EachOwnTheirJointsAndClosure()
+    {
+        var compiled = new AssemblyM0Pipeline().CompileFile(FirmamentCorpusHarness.ResolveFixtureFullPath(TwinFixture));
+        Assert.True(compiled.IsSuccess, Evidence(compiled.Diagnostics));
+        var ir = compiled.Ir!;
+        // A typed joint declared in a Pattern entry is realized there and named by the entry's occurrence path.
+        var rod = Assert.Single(ir.Joints!, j => j.Name == "Twin.Cylinders.B.RodOnPin");
+        Assert.Equal(MechanicalInterfaceFamily.Revolute, rod.Family);
+        Assert.Equal(MechanicalInterfaceFamily.Prismatic, Assert.Single(ir.Joints!, j => j.Name == "Twin.Cylinders.B.Slide").Family);
+        Assert.Collection(ir.Closures.OrderBy(c => c.Name, StringComparer.Ordinal),
+            a => Assert.Equal(("Twin.Cylinders.A.Loop", "Crank", "Twin.Cylinders.A.RodOnPin", 0d, 0d), (a.Name, a.CrankJoint, a.RodJoint, Math.Round(a.BankDegrees, 9), Math.Round(a.CrankpinPhaseDegrees, 9))),
+            b => Assert.Equal(("Twin.Cylinders.B.Loop", "Crank", "Twin.Cylinders.B.RodOnPin", 90d, 0d), (b.Name, b.CrankJoint, b.RodJoint, Math.Round(b.BankDegrees, 9), Math.Round(b.CrankpinPhaseDegrees, 9))));
+        var write = AssemblyKinematics.Evaluate(ir, new Dictionary<string, double> { ["Twin.Cylinders.B.Slide"] = 3 });
+        Assert.Contains(write.Diagnostics, d => d.Code == "assembly-closure-derived-write");
+    }
+
+    [Fact]
+    public void PatternEntries_OneCrankDrivesBothBanksEveryDegree()
+    {
+        var compiled = new AssemblyM0Pipeline().CompileFile(FirmamentCorpusHarness.ResolveFixtureFullPath(TwinFixture));
+        Assert.True(compiled.IsSuccess, Evidence(compiled.Diagnostics));
+        var mechanism = new SliderCrank(R, L);
+        for (var degree = 0; degree <= 720; degree++)
+        {
+            var pose = AssemblyMotion.Evaluate(compiled.Ir!, "Turn", degree / 360d, preserveEndpoint: true);
+            Assert.True(pose.IsSuccess, $"{degree}°: {Evidence(pose.Diagnostics)}");
+            foreach (var (entry, bank, z) in new[] { ("A", 0d, -10d), ("B", Math.PI / 2, 10d) })
+            {
+                var expected = mechanism.Evaluate(-degree * Math.PI / 180, bank);
+                var wrist = World(pose.Instances, $"Twin.Cylinders.{entry}.Rod", new(0, L, 0));
+                Assert.True((wrist - new Point3D(expected.WristPin.X, expected.WristPin.Y, z)).Length <= 1e-9, $"{degree}° {entry}: wrist pin");
+                Assert.True((wrist - Origin(pose.Instances, $"Twin.Cylinders.{entry}.Piston")).Length <= 1e-9, $"{degree}° {entry}: piston pin");
+                Assert.True(Math.Abs(pose.State[$"Twin.Cylinders.{entry}.Slide"] - (expected.PistonPositionMm - 200)) <= 1e-9, $"{degree}° {entry}: travel");
+                var pin = World(pose.Instances, $"Twin.Cylinders.{entry}.Rod", new(0, 0, 0));
+                Assert.True((pin - new Point3D(expected.CrankPin.X, expected.CrankPin.Y, z)).Length <= 1e-9, $"{degree}° {entry}: crank pin");
+            }
+        }
+    }
+
+    private const string TwinFixture = "fixtures/Canonical/AssemblyInterfaces/slider-crank-vtwin.firmament";
+
     private static string Path() => FirmamentCorpusHarness.ResolveFixtureFullPath(Fixture);
 
     private static AssemblyCompilationResult Compile(string text)

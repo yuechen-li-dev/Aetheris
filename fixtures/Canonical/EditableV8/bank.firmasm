@@ -10,6 +10,9 @@ Inventory Record Units {
   camRight: Subassembly = Firmament("assemblies/cam-right").CamRight
   camLeft: Subassembly = Firmament("assemblies/cam-left").CamLeft
 }
+Inventory Record Parts {
+  connectingRod: Part = Firmament("parts/ConnectingRod").ConnectingRod
+}
 
 Concept Struct EngineLayout {
   Axis Shaft { origin: [0mm,0mm,d.cylinderSpacing / 2]; direction: [0,0,1]; reference: [1,0,0]; }
@@ -22,20 +25,26 @@ Assembly EditableV8 {
     Pattern Cylinders over cylinderConfigs {
       config => {
         <Assembly Cylinder = Units.cylinder<config: config>></Assembly>
+        <Part Rod = Parts.connectingRod></Part>
         Concept Struct Installation {
           Axis Mount { origin: [0mm,0mm,config.z]; direction: [0,0,1]; reference: [config.bankCos,-config.bankSin,0]; }
         }
         Interface<Fixed> CylinderSeat { datum: Installation.Mount; members: [Cylinder.Mount]; }
         Mate Install: CylinderSeat { member: Cylinder.Mount; at: 0mm; clocking: 0deg; }
-        Mate RodJournal: JournalFit { Journal: config.journal; Bore: Cylinder.RodBore; }
+        Mate RodJournal: JournalFit { Journal: config.journal; Bore: Rod.BigEnd; }
+        Mate WristFit: PinBoreFit { Pin: Cylinder.Wrist; Bore: Rod.SmallEnd; }
+        // The rod turns on its crankpin; the closure derives that angle and the piston's travel from the crank.
+        Interface<Revolute> RodOnPin { a: config.rodPivot.Frame; b: Rod.BigEnd.Frame; }
+        Closure Loop: SliderCrank { crank: Crank; rod: RodOnPin; slider: Cylinder.Slide; wristPin: Rod.SmallEnd.Frame }
       }
     }
     <Assembly Crankshaft = Units.crankshaft></Assembly>
     <Assembly Crankcase = Units.crankcase></Assembly>
     <Assembly CamRight = Units.camRight></Assembly>
   </Assembly>
-  Interface<Fixed> ShaftLayout { datum: EngineLayout.Shaft; members: [EditableV8.Crankshaft.Mount, EditableV8.Crankcase.Mount]; }
-  Mate InstallCrankshaft: ShaftLayout { member: EditableV8.Crankshaft.Mount; at: 0mm; clocking: 0deg; }
+  Interface<Fixed> ShaftLayout { datum: EngineLayout.Shaft; members: [EditableV8.Crankcase.Mount]; }
+  // The crankshaft turns in the crankcase; its angle is the bank's only motion state.
+  Interface<Revolute> Crank { a: EditableV8.Crankcase.Mount.Frame; b: EditableV8.Crankshaft.Mount.Frame; }
   Mate InstallCrankcase: ShaftLayout { member: EditableV8.Crankcase.Mount; at: 0mm; clocking: 0deg; }
   Interface<Fixed> RightCamLayout { datum: EngineLayout.RightCam; members: [EditableV8.CamRight.Mount]; }
   Mate InstallRightCam: RightCamLayout { member: EditableV8.CamRight.Mount; at: 0mm; clocking: 0deg; }

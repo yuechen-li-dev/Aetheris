@@ -69,9 +69,17 @@ Subassembly Crankshaft {
   </Assembly>
   expose {
     Semantic Pin1 = Crankpin1.Mount;
+    Semantic Pin1A = Crankpin1.RodA;
+    Semantic Pin1B = Crankpin1.RodB;
     Semantic Pin2 = Crankpin2.Mount;
+    Semantic Pin2A = Crankpin2.RodA;
+    Semantic Pin2B = Crankpin2.RodB;
     Semantic Pin3 = Crankpin3.Mount;
+    Semantic Pin3A = Crankpin3.RodA;
+    Semantic Pin3B = Crankpin3.RodB;
     Semantic Pin4 = Crankpin4.Mount;
+    Semantic Pin4A = Crankpin4.RodA;
+    Semantic Pin4B = Crankpin4.RodB;
   }
   anchor: Crankshaft;
 }

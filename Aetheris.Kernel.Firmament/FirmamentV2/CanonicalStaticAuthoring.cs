@@ -95,7 +95,7 @@ internal static class CanonicalStaticAuthoring
             { diagnostics.Add(Prefix + "assembly-pattern-body-invalid:" + name); continue; }
             var mappedStatements = (mapping.Value is StatementBlockSyntax block ? block.Body.Statements : [mapping.Value]).Concat(header.Body.Statements.Skip(1)).ToArray();
             if (mappedStatements.Any(s => s is not DeclarationSyntax d || !(d.Occurrence && d.Type.Name.Text is "Part" or "Assembly"
-                    || !d.Occurrence && (d.Type.Name.Text is "Interface" or "Mate" or "Closure" || d.Type.Name.Text == "Struct" && d.Modifiers.Any(m => m.Name.Text == "Concept"))))
+                    || !d.Occurrence && (d.Type.Name.Text is "Interface" or "Mate" or "Closure" or "Spring" || d.Type.Name.Text == "Struct" && d.Modifiers.Any(m => m.Name.Text == "Concept"))))
                 || header.Parameters.Count > 0 || header.Modifiers.Count > 0 || header.Initializer is not null || header.Annotation is not null || header.ResultType is not null
                 || header.Type.Span.Length > header.Type.Name.Span.Length || header.Occurrence || header.HasParameterList)
             { diagnostics.Add(Prefix + "assembly-pattern-body-invalid:" + name); continue; }
@@ -134,7 +134,7 @@ internal static class CanonicalStaticAuthoring
                     bound = bound.Select(scope.Statement).ToArray();
                     // Closures hoist with the joints they tie: each entry's loop is a root declaration over its own realized Mates.
                     var realized = new List<StatementSyntax>();
-                    foreach (var declaration in bound.OfType<DeclarationSyntax>().Where(d => !d.Occurrence && d.Type.Name.Text is "Struct" or "Interface" or "Closure"))
+                    foreach (var declaration in bound.OfType<DeclarationSyntax>().Where(d => !d.Occurrence && d.Type.Name.Text is "Struct" or "Interface" or "Closure" or "Spring"))
                     {
                         // A typed joint (Interface<Revolute> X { A: ...; B: ... }) is a contract and a Mate in one. The
                         // contract hoists; the Mate stays in the entry, where the assembly body realizes it.
@@ -149,7 +149,7 @@ internal static class CanonicalStaticAuthoring
                             + string.Concat(endpoints.Select(f => $"{(f.Name.Text.Length == 1 ? f.Name.Text.ToUpperInvariant() : "State")}: {FirmamentSyntaxWriter.Expression(f.Value)}; ")) + "}").Document;
                         realized.AddRange(mate.Statements);
                     }
-                    bound = bound.Where(d => d is not DeclarationSyntax { Occurrence: false, Type.Name.Text: "Struct" or "Interface" or "Closure" }).Concat(realized).ToArray();
+                    bound = bound.Where(d => d is not DeclarationSyntax { Occurrence: false, Type.Name.Text: "Struct" or "Interface" or "Closure" or "Spring" }).Concat(realized).ToArray();
                 }
                 var mappedText = FirmamentSyntaxWriter.Statements(bound, source);
                 var mappedSyntax = new DocumentSyntax("expanded-pattern", bound, [], header.Span);

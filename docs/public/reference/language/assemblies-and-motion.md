@@ -236,9 +236,35 @@ exposed channel, `slider: Cylinder.Slide`. See
 A Closure cannot be declared inside a reusable Subassembly definition, and SliderCrank
 is the only kind.
 
-Tracks and closures do not deform a WireForm spring, export an open Interface
-contract from a Subassembly, or create Motion-scoped Patterns. The editable V8 still uses its
-existing qualified mechanism adapter for those relationships. A static STEP
+### Axial springs
+
+A `Spring` keeps a WireForm coil seated on its own winding origin and compresses it
+under a retainer that moves:
+
+```firmament
+Spring Coil: Axial { winding: Press.Spring.Winding; retainer: Press.Plunger.Face }
+```
+
+`winding` names a coil's published `Winding` (its `Frame`, `Height`, `Pitch` and
+`WireDiameter`); `retainer` names an exact DatumFrame, or a Semantic with a `Frame`, on
+the face of another occurrence that the coil's free end bears on. At the compiled
+configuration the face must sit square to the winding axis, on it, and exactly the coil's
+height plus half its wire from the winding origin; otherwise the Spring rejects with
+`assembly-spring-misaligned` or `assembly-spring-unseated`, naming the measured gap.
+Author the coil at that height, for example a Template whose `Helix` takes `height:`.
+
+At any other pose the coil's height is the retainer's distance less half a wire, and its
+scale is that over the compiled height. `aetheris asm motion --json` reports each one under
+`deformations` as a scale and a non-rigid display matrix about the winding origin; the
+occurrence's own placement never changes, and a STEP export stays the compiled
+configuration's real coil. A pose that would press the coil below solid height (turns ×
+wire diameter) rejects with `assembly-spring-coil-bind`. There is no force, stress,
+contact or dynamics model, and a retainer that moves away is not detected as losing
+contact. A Spring belongs where a Closure does: the root Assembly or a Pattern entry.
+See [`axial-spring.firmament`](../../../../fixtures/Canonical/AssemblyInterfaces/axial-spring.firmament).
+
+Tracks and closures do not export an open Interface contract from a Subassembly, or
+create Motion-scoped Patterns. A static STEP
 export is the compiled engineering configuration; sampling a clip does not
 silently replace it with a different posed artifact.
 

@@ -13,5 +13,7 @@ Struct SpringRetainer {
       Axis Axis = [0,0,0] -> [0,0,1];
       DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1];
     }
+    // The underside the valve spring bears on.
+    Semantic Seat { DatumFrame Frame = [0mm,0mm,0mm - halfThickness] x [1,0,0] y [0,1,0] z [0,0,1]; }
   }
 }

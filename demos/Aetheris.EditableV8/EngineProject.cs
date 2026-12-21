@@ -47,7 +47,7 @@ public sealed record EngineProject(string EntryPath, IReadOnlyDictionary<string,
         var dimensions = new Dictionary<string, double>(StringComparer.Ordinal) {
             ["crankRadius"] = spec.CrankRadius, ["cylinderSpacing"] = spec.CylinderSpacing, ["crankcaseFloor"] = spec.CrankcaseFloor, ["camHeight"] = spec.DeckHeight + 80,
             ["deckHeight"] = spec.DeckHeight, ["sleeveSeatHeight"] = spec.DeckHeight - (spec.Stroke + 29) / 2,
-            ["rodLength"] = spec.RodLength, ["valveLift"] = spec.ValveLift, ["rodHeight"] = spec.RodLength + 48, ["rodCenter"] = spec.RodLength / 2,
+            ["rodLength"] = spec.RodLength, ["valveLift"] = spec.ValveLift, ["springFreeHeight"] = spec.SpringFreeHeight, ["rodHeight"] = spec.RodLength + 48, ["rodCenter"] = spec.RodLength / 2,
             ["pistonRadius"] = spec.Bore / 2 - .3, ["skirtInnerRadius"] = spec.Bore / 2 - 4.3,
             ["sleeveOuterRadius"] = spec.Bore / 2 + 6, ["boreRadius"] = spec.Bore / 2,
             ["sleeveMin"] = -(spec.Stroke + 29) / 2, ["sleeveMax"] = (spec.Stroke + 29) / 2,
@@ -72,10 +72,10 @@ public sealed record EngineProject(string EntryPath, IReadOnlyDictionary<string,
                 var bankSin = double.Sin(cylinder.BankRadians); var bankCos = double.Cos(cylinder.BankRadians);
                 var intake = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, spec.IntakeOpeningDegrees, spec.ValveDurationDegrees, spec.ValveLift);
                 var exhaust = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, spec.ExhaustOpeningDegrees, spec.ValveDurationDegrees, spec.ValveLift);
-                // Rods and pistons are posed by each cylinder's SliderCrank closure; only valve state is rest data.
+                // Rods and pistons are posed by each cylinder's SliderCrank closure and springs fit their valve's lift;
+                // only each valve's rest lift is rest data.
                 var values = new Dictionary<string,string> {
-                    ["intakeLift"] = N(intake) + "mm", ["exhaustLift"] = N(exhaust) + "mm",
-                    ["intakePitch"] = N((36 - intake) / 6) + "mm", ["exhaustPitch"] = N((36 - exhaust) / 6) + "mm"
+                    ["intakeLift"] = N(intake) + "mm", ["exhaustLift"] = N(exhaust) + "mm"
                 };
                 rest.AppendLine($"Static restC{cylinder.Number}: CylinderRest = standardRest with {{ " + string.Join("; ", values.Select(v => v.Key + ": " + v.Value)) + " }");
                 configurations.Add($"  C{cylinder.Number} => standardCylinder with {{ bankSin: {N(bankSin)}; bankCos: {N(bankCos)}; z: {N(cylinder.Z + shift)}mm; rest: restC{cylinder.Number}; journal: EditableV8.Crankshaft.Pin{(cylinder.Number + 1) / 2}; rodPivot: EditableV8.Crankshaft.Pin{(cylinder.Number + 1) / 2}{(cylinder.Number % 2 == 1 ? "B" : "A")} }}");

@@ -46,7 +46,7 @@ Subassembly CylinderUnit {
     <Part IntakeRetainer = Parts.springRetainer>
       Placement { from: Origin; to: CylinderUnit.IntakeValve.Mount.Frame; translateLocal: [0mm,0mm,52.5mm]; }
     </Part>
-    <Part IntakeSpring = Parts.valveSpring<pitch: config.rest.intakePitch>></Part>
+    <Part IntakeSpring = Parts.valveSpring<height: d.springFreeHeight - config.rest.intakeLift>></Part>
     <Part ExhaustValve = Parts.exhaustValve></Part>
     <Part ExhaustStem = Parts.valveStem>
       Placement { from: Origin; to: CylinderUnit.ExhaustValve.Mount.Frame; translateLocal: [0mm,0mm,32mm]; }
@@ -54,7 +54,7 @@ Subassembly CylinderUnit {
     <Part ExhaustRetainer = Parts.springRetainer>
       Placement { from: Origin; to: CylinderUnit.ExhaustValve.Mount.Frame; translateLocal: [0mm,0mm,52.5mm]; }
     </Part>
-    <Part ExhaustSpring = Parts.valveSpring<pitch: config.rest.exhaustPitch>></Part>
+    <Part ExhaustSpring = Parts.valveSpring<height: d.springFreeHeight - config.rest.exhaustLift>></Part>
     Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
   </Assembly>
   Interface<Fixed> BoreStack { datum: Layout.Bore; members: [CylinderUnit.Cylinder.Mount, CylinderUnit.Head.Mount]; }
@@ -72,5 +72,7 @@ Subassembly CylinderUnit {
   Interface<Prismatic> IntakeLift { a: CylinderUnit.Head.IntakeGuide.Frame; b: CylinderUnit.IntakeValve.Guide.Frame; state: config.rest.intakeLift; }
   Interface<Prismatic> ExhaustLift { a: CylinderUnit.Head.ExhaustGuide.Frame; b: CylinderUnit.ExhaustValve.Guide.Frame; state: config.rest.exhaustLift; }
   anchor: CylinderUnit;
-  expose { Semantic Wrist = WristPin.Mount; Mate Slide = PistonSlide; Mate Intake = IntakeLift; Mate Exhaust = ExhaustLift; }
+  expose { Semantic Wrist = WristPin.Mount; Mate Slide = PistonSlide; Mate Intake = IntakeLift; Mate Exhaust = ExhaustLift;
+    Semantic IntakeCoil = IntakeSpring.Winding; Semantic IntakeCap = IntakeRetainer.Seat;
+    Semantic ExhaustCoil = ExhaustSpring.Winding; Semantic ExhaustCap = ExhaustRetainer.Seat; }
 }

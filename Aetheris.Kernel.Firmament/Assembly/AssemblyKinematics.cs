@@ -112,12 +112,16 @@ public static class AssemblyKinematics
                         diagnostics.Add(new("assembly-closure-residual", $"Closure '{closure.Name}' leaves the wrist pin {residual:G6} mm from the slider's pin at {closure.CrankJoint} = {snapshot[closure.CrankJoint]:G9}."));
                 }
         }
+        var deformations = new List<AssemblyDeformationIr>();
+        if (world is not null && diagnostics.Count == 0)
+            foreach (var spring in assembly.Springs)
+                if (AssemblySpringAuthoring.Deform(spring, world, diagnostics) is { } deformation) deformations.Add(deformation);
         var readOnly = new System.Collections.ObjectModel.ReadOnlyDictionary<string, double>(snapshot);
         if (world is null || diagnostics.Count > 0) return new([], diagnostics, readOnly);
         return new(assembly.Instances.Select(instance => instance with
         {
             ResolvedTransform = world.GetValueOrDefault(instance.StableId)
-        }).ToArray(), diagnostics, readOnly);
+        }).ToArray(), diagnostics, readOnly) { Deformations = deformations };
     }
 
     /// <summary>World transforms of every occurrence for complete joint state; null with diagnostics when the tree cannot be posed.</summary>
@@ -259,4 +263,6 @@ public sealed record AssemblyPoseResult(IReadOnlyList<AssemblyInstanceIr> Instan
     IReadOnlyDictionary<string, double> State)
 {
     public bool IsSuccess => Diagnostics.Count == 0;
+    /// <summary>Springs compressed or extended at this pose: non-rigid display matrices, never placement.</summary>
+    public IReadOnlyList<AssemblyDeformationIr> Deformations { get; init; } = [];
 }

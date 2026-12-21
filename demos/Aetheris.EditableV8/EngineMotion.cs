@@ -50,51 +50,17 @@ public static class EngineMotion
     /// <summary>The engine's compiled clip: two crank turns over two seconds.</summary>
     public const string Clip = "Cycle";
 
-    /// <summary>Every bound occurrence's world matrix at a crank angle. The compiler poses every rigid part from the
-    /// engine's own Motion clip; only the valve springs' compression, a deformation the compiler does not yet model,
-    /// is applied here.</summary>
+    /// <summary>Every bound occurrence's world matrix at a crank angle, from the engine's own compiled Motion clip:
+    /// rigid poses for every part, and each valve spring compressed by its Spring relation.</summary>
     public static IReadOnlyDictionary<string, double[]> Sample(EngineMotionManifest manifest, AssemblyIr assembly, double degrees)
     {
+        if (!double.IsFinite(degrees)) throw new ArgumentException("engine-motion-invalid-angle");
         var pose = AssemblyMotion.Evaluate(assembly, Clip, degrees / 360d, preserveEndpoint: true);
         if (!pose.IsSuccess) throw new InvalidOperationException("engine-motion-compiler-pose:" + string.Join(";", pose.Diagnostics.Select(d => d.Code)));
         var posed = pose.Instances.ToDictionary(i => i.StableId, i => i.ResolvedTransform!.Matrix, StringComparer.Ordinal);
+        foreach (var deformation in pose.Deformations) posed[deformation.OccurrenceId] = deformation.Matrix;
         return manifest.Bindings.ToDictionary(b => b.OccurrenceId ?? throw new InvalidOperationException("engine-motion-unbound:" + b.Name),
-            b => b.Kind.EndsWith("Spring", StringComparison.Ordinal) ? Evaluate(manifest, b, degrees) : posed[b.OccurrenceId!].ToArray(), StringComparer.Ordinal);
-    }
-
-    /// <summary>A valve spring compressed to its valve's lift, or a fixed part at rest. Rigid motion belongs to the
-    /// compiler: use <see cref="Sample"/>.</summary>
-    public static double[] Evaluate(EngineMotionManifest manifest, EngineBinding binding, double degrees)
-    {
-        if (!double.IsFinite(degrees) || binding.Rest.Length != 16 || binding.Rest.Any(v => !double.IsFinite(v)))
-            throw new ArgumentException("engine-motion-invalid-transform-or-angle");
-        if (binding.Kind is "Crank" or "Cam" or "Rod" or "Piston" or "Intake" or "Exhaust")
-            throw new ArgumentException("engine-motion-compiler-owned:" + binding.Kind);
-        if (binding.Kind is not ("Fixed" or "IntakeSpring" or "ExhaustSpring"))
-            throw new ArgumentException("engine-motion-unknown-kind:" + binding.Kind);
-        var transform = binding.Rest.ToArray();
-        if (binding.Kind == "Fixed") return transform;
-        var cylinder = manifest.Cylinders.Single(c => c.Number == binding.Cylinder);
-        var intake = binding.Kind.StartsWith("Intake", StringComparison.Ordinal);
-        var opening = intake ? manifest.Spec.IntakeOpeningDegrees : manifest.Spec.ExhaustOpeningDegrees;
-        var lift = PrescribedMotion.ValveLift(degrees - cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
-        var initial = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
-        // Compress along the solved winding axis, about its actual seating origin.
-        // The coil's source-local Z axis need not coincide with its winding axis.
-        var datum = binding.SpringAxis ?? throw new InvalidOperationException("engine-spring-axis-missing:" + binding.Name);
-        var rest = Transform3D.FromRowMajor(binding.Rest);
-        var origin = rest.Apply(new Point3D(datum.LocalOrigin[0], datum.LocalOrigin[1], datum.LocalOrigin[2]));
-        var direction = rest.Apply(new Vector3D(datum.LocalDirection[0], datum.LocalDirection[1], datum.LocalDirection[2]));
-        direction /= direction.Length;
-        var scale = (manifest.Spec.SpringFreeHeight - lift) / (manifest.Spec.SpringFreeHeight - initial);
-        for (var i = 0; i < 16; i += 4)
-        {
-            var vector = new Vector3D(transform[i], transform[i + 1], transform[i + 2]);
-            var relative = i == 12 ? vector - new Vector3D(origin.X, origin.Y, origin.Z) : vector;
-            vector += direction * ((scale - 1) * relative.Dot(direction));
-            transform[i] = vector.X; transform[i + 1] = vector.Y; transform[i + 2] = vector.Z;
-        }
-        return transform;
+            b => posed[b.OccurrenceId!].ToArray(), StringComparer.Ordinal);
     }
 
     public static object ValidateSpringAlignment(EngineMotionManifest manifest, AssemblyIr assembly)

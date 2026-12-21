@@ -586,7 +586,7 @@ public static class WireFormReportFactory
         [coil.AxisOrigin.X, coil.AxisOrigin.Y, coil.AxisOrigin.Z],
         [coil.Axis.X, coil.Axis.Y, coil.Axis.Z],
         [coil.StartRadial.X, coil.StartRadial.Y, coil.StartRadial.Z],
-        2 * coil.RadiusMm - wireDiameterMm);
+        2 * coil.RadiusMm - wireDiameterMm, coil.HeightMm, coil.PitchMm, wireDiameterMm);
 
     public static FirmamentWireFormReport Create(WireFormBuildResult built, string stepSha256, bool reimportedManifold)
     {

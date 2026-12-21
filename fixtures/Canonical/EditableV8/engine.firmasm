@@ -46,6 +46,9 @@ Assembly EditableV8 {
         // The rod turns on its crankpin; the closure derives that angle and the piston's travel from the crank.
         Interface<Revolute> RodOnPin { a: config.rodPivot.Frame; b: Rod.BigEnd.Frame; }
         Closure Loop: SliderCrank { crank: Crank; rod: RodOnPin; slider: Cylinder.Slide; wristPin: Rod.SmallEnd.Frame }
+        // Each valve spring stays seated on the head and compresses under its retainer as the valve lifts.
+        Spring IntakeCoil: Axial { winding: Cylinder.IntakeCoil; retainer: Cylinder.IntakeCap }
+        Spring ExhaustCoil: Axial { winding: Cylinder.ExhaustCoil; retainer: Cylinder.ExhaustCap }
       }
     }
     <Assembly Crankshaft = Units.crankshaft></Assembly>

@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Topology;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Mechanisms;
 using Aetheris.Kernel.Firmament.Assembly;
 
@@ -25,20 +26,6 @@ public sealed class EngineTests
         var repeat = new EngineAuthor(new()); Assert.Equal(source.Documents.OrderBy(p => p.Key), repeat.Engine(8).Documents.OrderBy(p => p.Key));
         Assert.Equal(JsonSerializer.Serialize(a), JsonSerializer.Serialize(repeat.Motion()));
         EngineMotion.Validate(a); EngineMotion.Validate(b);
-        foreach (var motion in new[] { a, b }) foreach (var binding in motion.Bindings)
-        {
-            // Rigid motion belongs to the compiler; the adapter keeps fixed parts and spring compression only.
-            if (binding.Kind is not ("Fixed" or "IntakeSpring" or "ExhaustSpring"))
-            {
-                Assert.Contains("engine-motion-compiler-owned", Assert.Throws<ArgumentException>(() => EngineMotion.Evaluate(motion, binding, 0)).Message);
-                continue;
-            }
-            if (binding.SpringAxis is null && binding.Kind != "Fixed") continue; // spring axes bind from the compiled assembly
-            var atZero = EngineMotion.Evaluate(motion, binding, 0);
-            var atCycle = EngineMotion.Evaluate(motion, binding, 720);
-            Assert.All(atZero.Zip(binding.Rest), p => Assert.InRange(double.Abs(p.First - p.Second), 0, 1e-10));
-            Assert.All(atZero.Zip(atCycle), p => Assert.InRange(double.Abs(p.First - p.Second), 0, 1e-10));
-        }
     }
 
     [Trait("Category", "Slow")]
@@ -66,17 +53,14 @@ public sealed class EngineTests
         EngineMotion.ValidateSpringAlignment(solved, result.Ir!);
         Assert.Equal(55, solved.Bindings.Single(b => b.Name == "MainJournal1").Rest[14] - engine.Bindings.Single(b => b.Name == "MainJournal1").Rest[14], 8);
         Assert.All(solved.Bindings, b => Assert.Equal("assembly-instance:" + b.SourcePath, b.OccurrenceId));
+        var start = EngineMotion.Sample(solved, result.Ir!, 0); var end = EngineMotion.Sample(solved, result.Ir!, 720);
         foreach (var binding in solved.Bindings.Where(b => b.SpringAxis != null))
-        {
-            var atZero = EngineMotion.Evaluate(solved, binding, 0);
-            var atCycle = EngineMotion.Evaluate(solved, binding, 720);
-            Assert.All(atZero.Zip(atCycle), p => Assert.InRange(double.Abs(p.First - p.Second), 0, 1e-10));
-        }
+            Assert.All(start[binding.OccurrenceId!].Zip(end[binding.OccurrenceId!]), p => Assert.InRange(double.Abs(p.First - p.Second), 0, 1e-10));
     }
 
     [Trait("Category", "Slow")]
     [Fact]
-    public void CompilerPosesEveryRigidPartAsTheAnalyticalAdapterDoes()
+    public void CompilerPosesEveryPartAsTheAnalyticalLawsDo()
     {
         var engine = new EngineAuthor(new()); var source = engine.Engine(8);
         // Rods and pistons carry no rest data: the compiler derives them from the crank angle.
@@ -105,9 +89,11 @@ public sealed class EngineTests
         }
         Assert.Equal(171, checkedReference);
 
-        // Two turns of the engine's own clip, every degree: the crank, both camshafts, each rod, piston stack and
-        // valve train match the analytical law. Springs deform rather than move rigidly; they stay with the adapter.
-        var moving = solved.Bindings.Where(b => b.Kind is "Crank" or "Cam" or "Rod" or "Piston" or "Intake" or "Exhaust").ToArray();
+        // Two turns of the engine's own clip, every degree: the crank, both camshafts, each rod, piston stack,
+        // valve train and compressed valve spring match the analytical law.
+        Assert.Equal(16, ir.Springs.Count);
+        var moving = solved.Bindings.Where(b => b.Kind is "Crank" or "Cam" or "Rod" or "Piston" or "Intake" or "Exhaust" or "IntakeSpring" or "ExhaustSpring").ToArray();
+        Assert.Equal(16, moving.Count(b => b.Kind.EndsWith("Spring", StringComparison.Ordinal)));
         Assert.Equal(8 * 6, moving.Count(b => b.Kind is "Rod" or "Piston"));
         Assert.Equal(8 * 6, moving.Count(b => b.Kind is "Intake" or "Exhaust"));
         Assert.Equal(2 + 16, moving.Count(b => b.Kind == "Cam"));
@@ -187,8 +173,26 @@ public sealed class EngineTests
             displacement = pose.PistonPositionMm - mechanism.Evaluate(0, cylinder.BankRadians, cylinder.CrankpinRadians).PistonPositionMm;
         else
         {
-            var opening = binding.Kind == "Intake" ? manifest.Spec.IntakeOpeningDegrees : manifest.Spec.ExhaustOpeningDegrees;
+            var opening = binding.Kind.StartsWith("Intake", StringComparison.Ordinal) ? manifest.Spec.IntakeOpeningDegrees : manifest.Spec.ExhaustOpeningDegrees;
             double Lift(double at) => PrescribedMotion.ValveLift(at - cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
+            if (binding.Kind.EndsWith("Spring", StringComparison.Ordinal))
+            {
+                // The coil stays on its seat and compresses along its winding axis to the free height less the lift.
+                var datum = binding.SpringAxis!;
+                var rest = Transform3D.FromRowMajor(binding.Rest);
+                var origin = rest.Apply(new Point3D(datum.LocalOrigin[0], datum.LocalOrigin[1], datum.LocalOrigin[2]));
+                var direction = rest.Apply(new Vector3D(datum.LocalDirection[0], datum.LocalDirection[1], datum.LocalDirection[2]));
+                direction /= direction.Length;
+                var scale = (manifest.Spec.SpringFreeHeight - Lift(degrees)) / (manifest.Spec.SpringFreeHeight - Lift(0));
+                for (var i = 0; i < 16; i += 4)
+                {
+                    var vector = new Vector3D(transform[i], transform[i + 1], transform[i + 2]);
+                    var relative = i == 12 ? vector - new Vector3D(origin.X, origin.Y, origin.Z) : vector;
+                    vector += direction * ((scale - 1) * relative.Dot(direction));
+                    transform[i] = vector.X; transform[i + 1] = vector.Y; transform[i + 2] = vector.Z;
+                }
+                return transform;
+            }
             displacement = -(Lift(degrees) - Lift(0));
         }
         transform[12] += double.Sin(cylinder.BankRadians) * displacement;

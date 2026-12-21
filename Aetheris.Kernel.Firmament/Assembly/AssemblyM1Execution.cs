@@ -357,7 +357,14 @@ internal static partial class AssemblyDefinitionMaterializer
                 new(id + ":frame", new("DatumFrame"), [new DatumFrameCapability()],
                     [new ExactDatumFrameBinding(o[0], o[1], o[2], x[0], x[1], x[2], y.X, y.Y, y.Z, z[0], z[1], z[2], id + ":frame")], exposedName: "Frame"),
                 new(id + ":clear-diameter", new("Length"), [new DimensionalCapability()],
-                    [new TolerancedDimensionBinding(datum.ClearDiameterMm, 0, 0, "mm", id + ":clear-diameter")], exposedName: "ClearDiameter")
+                    [new TolerancedDimensionBinding(datum.ClearDiameterMm, 0, 0, "mm", id + ":clear-diameter")], exposedName: "ClearDiameter"),
+                // The coil's own measures, so relations derive compression from geometry rather than a side table.
+                new(id + ":height", new("Length"), [new DimensionalCapability()],
+                    [new TolerancedDimensionBinding(datum.HeightMm, 0, 0, "mm", id + ":height")], exposedName: "Height"),
+                new(id + ":pitch", new("Length"), [new DimensionalCapability()],
+                    [new TolerancedDimensionBinding(datum.PitchMm, 0, 0, "mm", id + ":pitch")], exposedName: "Pitch"),
+                new(id + ":wire-diameter", new("Length"), [new DimensionalCapability()],
+                    [new TolerancedDimensionBinding(datum.WireDiameterMm, 0, 0, "mm", id + ":wire-diameter")], exposedName: "WireDiameter")
             ];
             yield return new(id, new("Semantic"), [new AxisCapability(), new DatumFrameCapability(), new DimensionalCapability()],
                 exposedMembers: members, provenance: provenance, authoredSourceSpan: span, exposedName: operation.Name);

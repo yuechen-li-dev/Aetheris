@@ -213,8 +213,9 @@ public sealed record FirmamentWireOperationReport(
     FirmamentWireAxisDatum? AxisDatum = null);
 
 /// <summary>The actual winding axis, independent of the wire start tangent and part origin.</summary>
+/// <param name="HeightMm">The coil's centreline height along its axis (turns × pitch).</param>
 public sealed record FirmamentWireAxisDatum(IReadOnlyList<double> Origin, IReadOnlyList<double> Direction,
-    IReadOnlyList<double> Radial, double ClearDiameterMm);
+    IReadOnlyList<double> Radial, double ClearDiameterMm, double HeightMm = 0, double PitchMm = 0, double WireDiameterMm = 0);
 
 public sealed record FirmamentWireTerminalReport(
     string Name, IReadOnlyList<double> Position, IReadOnlyList<double> Tangent, IReadOnlyList<double> Up, double DiameterMm);

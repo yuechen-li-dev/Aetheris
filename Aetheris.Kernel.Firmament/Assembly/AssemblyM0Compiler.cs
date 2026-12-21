@@ -118,12 +118,17 @@ public sealed class AssemblyM0Compiler
                 };
             }
         }
+        ir = ir with { Springs = AssemblySpringAuthoring.Bind(source, ir, diagnostics) };
         var motions = AssemblyMotionAuthoring.Bind(source, ir, diagnostics);
         if (source.MapMotionDiagnostic is { } map)
         {
             for (var i = motionStart; i < diagnostics.Count; i++) diagnostics[i] = map(diagnostics[i]);
             SemanticSourceSpan? MapSpan(SemanticSourceSpan? span) => span is null ? null : map(new("motion-origin", "") { SourceSpan = span }).SourceSpan;
-            ir = ir with { Closures = ir.Closures.Select(c => c with { SourceSpan = MapSpan(c.SourceSpan) }).ToArray() };
+            ir = ir with
+            {
+                Closures = ir.Closures.Select(c => c with { SourceSpan = MapSpan(c.SourceSpan) }).ToArray(),
+                Springs = ir.Springs.Select(s => s with { SourceSpan = MapSpan(s.SourceSpan) }).ToArray(),
+            };
             motions = motions.Select(m => m with { SourceSpan = MapSpan(m.SourceSpan), Tracks = m.Tracks.Select(t => t with
                 { SourceSpan = MapSpan(t.SourceSpan), Curve = t.Curve with { Keys = t.Curve.Keys.Select(k => k with { SourceSpan = MapSpan(k.SourceSpan) }).ToArray() } }).ToArray() }).ToArray();
         }

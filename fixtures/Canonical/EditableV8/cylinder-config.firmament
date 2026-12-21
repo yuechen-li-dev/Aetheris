@@ -2,8 +2,6 @@
 Record CylinderRest {
   intakeLift: Length
   exhaustLift: Length
-  intakePitch: Length
-  exhaustPitch: Length
 }
 Record CylinderConfig {
   bankSin: Float
@@ -16,8 +14,6 @@ Record CylinderConfig {
 Static standardRest: CylinderRest = CylinderRest {
   intakeLift: 0mm
   exhaustLift: 0mm
-  intakePitch: 6mm
-  exhaustPitch: 6mm
 }
 Static standardCylinder: CylinderConfig = CylinderConfig {
   bankSin: 0

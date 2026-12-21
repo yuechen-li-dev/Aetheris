@@ -5,10 +5,11 @@ Cylinder Subassembly, a keyed assembly Pattern, and a static Scene. The cranksha
 turns on a Revolute joint, and each cylinder's SliderCrank closure derives its rod
 angle and piston travel, so the compiled configuration and every sampled pose come
 from the compiler. Both camshafts turn on Revolute joints and every valve slides
-in its head guide, driven by `Motion Cycle` from the crank angle. C# supplies
-engineering dimensions and each cylinder's valve rest state, and compresses the
-valve springs. The browser plays a JavaScript evaluator that is checked against
-the compiler's samples.
+in its head guide, driven by `Motion Cycle` from the crank angle, and each valve
+spring compresses under its retainer through an axial Spring relation. C# supplies
+engineering dimensions and each cylinder's valve rest lift; it computes no poses.
+The browser plays a JavaScript evaluator that is checked against the compiler's
+samples.
 
 ## Read and edit the project
 
@@ -22,8 +23,8 @@ exposed piston slide. `Motion Cycle` turns the crank two revolutions; sample it 
 the same definition with a smaller configuration Set.
 
 - `parts/` owns engineering geometry and publishes mounting/bore/dimensional ports.
-  The parameterized spring shares identical pitches and distinguishes the actually
-  compressed geometry.
+  The parameterized spring takes its coil height, so springs at the same lift share
+  one definition and a compressed coil is real geometry.
 - `assemblies/cylinder.firmament` owns local Concept axes, Fixed stack interfaces,
   seating Mates and spring fits. Its piston crown slides on `Interface<Prismatic>
   PistonSlide` in the sleeve's bore, exposed as `Mate Slide`; the skirt, lugs and
@@ -33,8 +34,8 @@ the same definition with a smaller configuration Set.
   copied virtual journal-diameter datums.
 - `design.firmament` owns checked dimension Records. `cylinder-config.firmament`
   defines the rest-state input contract. `rest-configurations.firmament` contains
-  keyed immutable `with` derivations: bank orientation, station, valve lift, spring
-  pitch, the actual journal endpoint and the rod pivot on that crankpin.
+  keyed immutable `with` derivations: bank orientation, station, valve lift, the
+  actual journal endpoint and the rod pivot on that crankpin.
 - Crankshaft, crankcase and cam banks use scalar layout expressions. The project
   contains no per-Part matrix or pose tables.
 
@@ -83,11 +84,13 @@ The spring's seating member is its real `Winding` endpoint. Firmament publishes
 `Winding.Axis`, `Winding.Frame` and `Winding.ClearDiameter` directly from WireForm
 AIR. Its starting tangent is not its coil axis. `<variant>.spring-validation.json`
 sweeps all 16 springs for coaxiality and fixed-seat drift at 1 degree intervals.
-Display deformation follows that compiler-derived axis, including a tilted axis.
+Each spring's `Winding` also publishes its height, pitch and wire diameter, and the
+retainer publishes the `Seat` its underside presents, so each cylinder's two
+[axial Springs](../reference/language/assemblies-and-motion.md#axial-springs) compress
+the coils under their retainers from geometry.
 
-These relationships qualify a rest configuration. They do not implement general
-dynamic mates. The motion manifest binds the resulting compiler occurrence IDs
-and solved transforms, and the existing prescribed mechanism drives motion.
+The motion manifest binds compiler occurrence IDs and solved transforms for the
+viewer; the compiled Motion clip drives every pose.
 
 `AssemblyDisplayMeshExporter.Export(AssemblyM1CompilationResult, DisplayTessellationOptions?)` emits `aetheris/assembly-display-mesh/1`: millimetre local meshes with positions, outward normals and triangle indices, shared definition IDs, and individually identified occurrences with world transforms and parent IDs. Matrices use the existing row-vector convention, with translation at indices 12–14. Three.js can consume the array directly because its column-major representation expresses the equivalent column-vector transform. Failed definitions, missing faces, invalid indices and unresolved transforms fail instead of being omitted.
 
@@ -158,13 +161,16 @@ Every rigid part moves on the compiler:
   crank angle less that cylinder's firing angle. The lift curves' Cosine keys at
   opening, peak and closing reproduce a sin² pulse exactly.
 
-`Motion Cycle` drives all of them; `EngineMotion.Sample` reads every rigid pose from
-it. Over 0–720° in 1° steps those poses match the analytical slider-crank, cam and
-valve laws within 1e-9 mm. Each valve joint's `state` is its rest lift, so the static
-model shows open valves where the baked spring geometry is compressed.
+- each valve spring through a `Spring IntakeCoil: Axial` (and `ExhaustCoil`) relation
+  in its cylinder's Pattern entry: the coil stays on its head seat and compresses
+  under its retainer.
 
-Two things remain outside the compiler. Valve springs compress by scaling along
-their winding axis; that is a deformation, which the compiler does not model, so
-`EngineMotion` still applies it and spring pitch is still rest data. The browser
-plays its JavaScript copy of the motion laws; the browser parity check compares it
-with the compiler's samples, not with a C# adapter.
+`Motion Cycle` drives all of them; `EngineMotion.Sample` reads every pose and spring
+deformation from it. Over 0–720° in 1° steps those poses match the analytical
+slider-crank, cam, valve and spring laws within 1e-9 mm. Each valve joint's `state` is
+its rest lift, and each spring Template takes its coil height as the free height less
+that lift, so the static model shows open valves over compressed coils. A valve's rest
+lift is the only motion state left in `CylinderRest`.
+
+The browser plays its JavaScript copy of the motion laws; the browser parity check
+compares it with the compiler's samples, not with a C# adapter.

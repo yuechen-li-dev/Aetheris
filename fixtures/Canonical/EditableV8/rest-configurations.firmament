@@ -1,12 +1,12 @@
 // Indexed scalar rest data; no Part transforms.
-Static restC1: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm; intakePitch: 6mm; exhaustPitch: 6mm }
-Static restC2: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm; intakePitch: 6mm; exhaustPitch: 6mm }
-Static restC3: CylinderRest = standardRest with { intakeLift: 9mm; exhaustLift: 0mm; intakePitch: 4.5mm; exhaustPitch: 6mm }
-Static restC4: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm; intakePitch: 6mm; exhaustPitch: 6mm }
-Static restC5: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm; intakePitch: 6mm; exhaustPitch: 6mm }
-Static restC6: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm; intakePitch: 6mm; exhaustPitch: 6mm }
-Static restC7: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm; intakePitch: 6mm; exhaustPitch: 6mm }
-Static restC8: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 9mm; intakePitch: 6mm; exhaustPitch: 4.5mm }
+Static restC1: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm }
+Static restC2: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm }
+Static restC3: CylinderRest = standardRest with { intakeLift: 9mm; exhaustLift: 0mm }
+Static restC4: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm }
+Static restC5: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm }
+Static restC6: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm }
+Static restC7: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 0mm }
+Static restC8: CylinderRest = standardRest with { intakeLift: 0mm; exhaustLift: 9mm }
 Static cylinderConfigs: Set<CylinderConfig> {
   C1 => standardCylinder with { bankSin: 0.70710678118654757; bankCos: 0.70710678118654757; z: 63mm; journal: EditableV8.Crankshaft.Pin1; rest: restC1; rodPivot: EditableV8.Crankshaft.Pin1B }
   C2 => standardCylinder with { bankSin: -0.70710678118654757; bankCos: 0.70710678118654757; z: 47mm; journal: EditableV8.Crankshaft.Pin1; rest: restC2; rodPivot: EditableV8.Crankshaft.Pin1A }

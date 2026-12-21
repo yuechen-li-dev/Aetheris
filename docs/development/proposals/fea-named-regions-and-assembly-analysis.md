@@ -158,7 +158,10 @@ Interface<Fixed> Seat {
 ```
 
 A contact between parts that something else places, like the V8's Concept-seated head on its sleeve, uses a
-non-placing typed family:
+non-placing typed family. The census (spike 2) shows this is the **main** form, not the exception:
+- Placement is a tree: each part is placed against its subassembly root or a Concept axis.
+- Contact is a graph: most contacts are between siblings that nothing relates.
+- In the V8 only 70 of 182 contacts coincide with a Mate, joint or placement.
 
 ```firmament
 Interface<Contact> HeadOnSleeve { a: Unit.Head.Underside; b: Unit.Sleeve.Top; kind: Seated }
@@ -171,9 +174,16 @@ The specialist clause form gets the same thing for contracts like `JournalBoreSe
 | --- | --- | --- |
 | `Seated` | face on face | Normals opposed, gap ≤ tolerance, overlap area > 0 (reported). |
 | `Pressed` | cylinder in cylinder | Coaxial, shaft radius ≥ bore radius (interference, consistent with a `Fit` if one is declared). |
-| `Journal` | cylinder in cylinder | Coaxial, shaft radius < bore radius (running clearance). |
-| `Guide` | parallel planes or cylinder | Parallel, gap ≤ the guide clearance. |
+| `Journal` | cylinder in cylinder | Coaxial; radial clearance equals the declared `Fit`'s, or a stated `clearance:`. |
+| `Guide` | parallel planes or cylinder | Parallel; gap equals the declared or stated clearance. |
 | `Fused` | any touching faces | Touching. For welds, adhesive and one-piece parts modelled as two. |
+
+Every cylindrical pair in the V8 is a 0.2–0.4 mm clearance fit; none touches exactly. So `Journal` and `Guide`
+are clearance contacts, and their idealizations bridge a gap (see the solver section).
+
+**Contacts across moving joints are checked at the analysed pose.** In the V8, two valves are off their seats at
+the compiled configuration. At the compiled configuration, a `Seated` contact whose bodies a moving joint relates
+is reported, not rejected. Any other contact that fails is rejected.
 
 Failures reject with `assembly-contact-not-touching` or `assembly-contact-kind-mismatch`, naming the measured
 gap, area, radii or angle. A contact whose family disagrees with its kinematics also rejects: `Journal` on a
@@ -183,6 +193,15 @@ gap, area, radii or angle. A contact whose family disagrees with its kinematics 
 touch at the compiled configuration. `aetheris asm check --contacts` lists the undeclared ones, as a lint
 that's useful well beyond FEA (it is how an unintended interference shows up). An Analysis requires every
 touching pair among its bodies to be declared.
+
+Declaring them must be cheap:
+- **Contacts are admitted in Pattern entries.** 64 of the V8's 112 undeclared contacts are 8 Pattern-scoped
+  declarations.
+- **An indexed form is needed for numbered families.** Crank webs, main supports and cam lobes are 48 contacts in
+  12 families.
+- **`asm check --contacts --emit`** writes grouped, ready-to-paste `Interface<Contact>` declarations.
+- **The lint states what it could not analyse.** Face pairs on free-form surfaces (cam lobes, coils: 1142 in the
+  V8) are counted as not analysed, never silently passed.
 
 ### Analysing
 
@@ -250,11 +269,19 @@ the pose. A Spring-deformed occurrence is not an analysable body; listing one re
   evaluate both bodies' bases. It is the same penalty and trace-cell machinery as today's Nitsche
   supports, with the other body in place of a prescribed value. `Bonded`, `Sliding`, `Pin` and `Slider` are
   the same operator with different component projectors.
+- **Clearance contacts.** `Pin` and `Slider` on a `Journal` or `Guide` couple two coaxial surfaces 0.2–0.4 mm
+  apart. Quadrature points on one surface are mapped radially to the other. This is not covered by spike 1,
+  which coupled coincident surfaces only.
 - **One global solve,** as today.
 
 ## Spikes before implementation
 
 Each spike settles a design question with evidence. Nothing in the syntax should be frozen until they pass.
+
+**Status (2026-12-21):**
+- **Spike 1 passed**, except the `Pin` witness, which needs curved-surface quadrature.
+- **Spike 2 is done**, and its findings are written into section B above.
+- Evidence: `docs/development/reports/2026-12/fea-contact-spikes.md`.
 
 1. **Component-released two-sided Nitsche on cut cells.** This is the main numerical risk. Prototype it
    in `Aetheris.FEA` behind a test flag, with these witnesses:
@@ -301,13 +328,16 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 7. **Gap 3.** Three to five measured load–deflection parts with documented fixture compliance, including
    one two-part bonded and one pinned assembly.
 
-## Questions for review
+## Review decisions (2026-12-21)
 
-1. Should Analysis go inside the `Assembly` (as written, mirroring Model), or at module level beside Motion?
-2. Should `region: Datum(A)` be accepted as shorthand? As written, a Datum targets a Region and FEA names
-   the Region.
-3. Is the typed `Interface<Contact>` family right for contacts that place nothing, or should those stay in
-   the specialist clause form only?
-4. Is a first release with only linear idealizations acceptable? `Sliding` carries tension it shouldn't, so
-   a clamped joint that would open under load reads stiffer than it is. The report must say so on every
-   result that uses it.
+1. Analysis goes inside the `Assembly`, for now.
+2. `region: Datum(A)` is accepted as shorthand for the Region the Datum targets.
+3. `Interface<Contact>` is the form for contacts that place nothing, beside `Interface<Fixed>` and the others.
+4. The first release is linear only. Every result that uses `Sliding` says that it carries tension.
+
+## Open, from the spikes
+
+- The indexed bulk form for numbered contact families: its syntax is not designed yet.
+- The clearance-bridging coupling for `Pin` and `Slider`, and its witness, a hinge whose pin has running clearance.
+- Whether to land the `FittedCutRule` precision fix (more bisections, plus interior relabelling). It removes the
+  remaining coupling error but moves every FEA number.

@@ -10,9 +10,11 @@ public static partial class LinearElasticSolver
     /// SPIKE, not product (docs/development/proposals/fea-named-regions-and-assembly-analysis.md, spike 1).
     /// Several bodies, each on its own cut-cell lattice, coupled across planar contact surfaces by a symmetric
     /// two-sided Nitsche term restricted to a projector P of continuous components: Bonded is P = I, Sliding is
-    /// P = n nᵀ. Volume stiffness, fitted cut-cell quadrature and aggregation are the production solver's own;
+    /// P = n nᵀ, Pin is P = I - t tᵀ on a cylinder (t circumferential). Volume stiffness, fitted cut-cell quadrature and aggregation are the production solver's own;
     /// only the surface terms are new. Surfaces are convex planar polygons split along both lattices' cell planes
     /// and integrated with collapsed Gauss exact to degree 8, so every Nitsche integrand is exact piecewise.
+    /// Cylindrical contacts may have running clearance: both bodies are evaluated at the same mid-gap point by
+    /// extending each cut cell's own basis across half the gap, so a rigid motion of the pair has no jump.
     /// </summary>
     internal static class ContactSpike
     {
@@ -24,12 +26,30 @@ public static partial class LinearElasticSolver
         /// support or traction, it is the body's outward normal.</summary>
         internal sealed record Surface(IReadOnlyList<Point3D> Vertices, Vector3D Normal);
 
-        internal sealed record Coupling(string Name, int A, int B, Surface Surface, Func<Vector3D, double[,]> Projector);
+        /// <summary>A Z-axis cylindrical contact: shaft (body A) of <paramref name="ShaftRadius"/> in a bore (body B) of
+        /// <paramref name="BoreRadius"/>, over [Z0, Z1] and [Theta0, Theta1].</summary>
+        internal sealed record CylinderSurface(Point3D Center, double ShaftRadius, double BoreRadius, double Z0, double Z1,
+            double Theta0 = 0, double Theta1 = 2 * double.Pi, GapBridge Bridge = GapBridge.MidGap);
+
+        /// <summary>MidGap evaluates both bodies at one shared point. Radial evaluates each on its own surface; it is
+        /// kept only to show what it gets wrong (it resists rigid tilt of the pair in proportion to the gap).</summary>
+        internal enum GapBridge { MidGap, Radial }
+
+        internal sealed record Coupling(string Name, int A, int B, Surface? Surface, Func<Vector3D, double[,]> Projector, CylinderSurface? Cylinder = null);
+
+        private readonly record struct ContactPoint(Point3D Point, Point3D InA, Point3D InB, double Weight, Vector3D Normal, ContinuumCell A, ContinuumCell B);
         internal sealed record Support(string Name, int Body, Surface Surface, Func<Vector3D, double[,]> Projector);
         internal sealed record Traction(int Body, Surface Surface, Vector3D TractionPascal);
 
         internal static double[,] Bonded(Vector3D _) => new double[,] { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
         internal static double[,] Sliding(Vector3D n) => Outer(n, n);
+        /// <summary>Radial and axial continuity on a cylinder; the circumferential component is released.</summary>
+        internal static Func<Vector3D, double[,]> Pin(Vector3D axis) => n =>
+        {
+            var t = axis.Cross(n); var p = Outer(t, t);
+            for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) p[r, c] = (r == c ? 1 : 0) - p[r, c];
+            return p;
+        };
         internal static Func<Vector3D, double[,]> Component(Vector3D axis) => _ => Outer(axis, axis);
 
         private sealed class Discrete
@@ -57,7 +77,10 @@ public static partial class LinearElasticSolver
             internal required IReadOnlyList<Func<Point3D, double[]>> Stress;
             internal required IReadOnlyDictionary<string, (Vector3D Force, Func<Point3D, Vector3D> MomentAbout, double Area)> ContactForce;
             internal required IReadOnlyDictionary<string, Vector3D> SupportReaction;
+            internal required IReadOnlyDictionary<string, Func<Point3D, Vector3D>> SupportMoment;
             internal required IReadOnlyList<int> SkippedSurfacePieces;
+            /// <summary>uᵀKu for a field given per body, evaluated at that body's independent nodes. Exact for linear fields.</summary>
+            internal required Func<IReadOnlyList<Func<Point3D, Vector3D>>, double> Energy;
             internal required int Dofs;
         }
 
@@ -91,11 +114,10 @@ public static partial class LinearElasticSolver
                 var a = discrete[coupling.A]; var b = discrete[coupling.B];
                 var penalty = Gamma * double.Max(a.Body.YoungsModulusPascal, b.Body.YoungsModulusPascal) / double.Min(a.MinimumEdge, b.MinimumEdge);
                 var count = 0;
-                foreach (var (point, weight, cellA, cellB) in TwoSidedPoints(coupling.Surface, a, b, () => count++))
+                foreach (var (_, inA, inB, weight, n, cellA, cellB) in ContactPoints(coupling, a, b, () => count++))
                 {
-                    var n = coupling.Surface.Normal;
-                    var (na, ta, idsA) = Trace(a, cellA, point, n);
-                    var (nb, tb, idsB) = Trace(b, cellB, point, n);
+                    var (na, ta, idsA) = Trace(a, cellA, inA, n);
+                    var (nb, tb, idsB) = Trace(b, cellB, inB, n);
                     var p = coupling.Projector(n);
                     // Rows: 48 local dofs, A's 24 then B's 24. Jump J and average flux F are 3 x 48.
                     var jump = new double[3, 48]; var flux = new double[3, 48];
@@ -206,28 +228,29 @@ public static partial class LinearElasticSolver
                 var a = discrete[coupling.A]; var b = discrete[coupling.B];
                 var penalty = Gamma * double.Max(a.Body.YoungsModulusPascal, b.Body.YoungsModulusPascal) / double.Min(a.MinimumEdge, b.MinimumEdge);
                 var samples = new List<(Point3D Point, Vector3D Force)>();
-                foreach (var (point, weight, cellA, cellB) in TwoSidedPoints(coupling.Surface, a, b, () => { }))
+                foreach (var (point, inA, inB, weight, n, cellA, cellB) in ContactPoints(coupling, a, b, () => { }))
                 {
-                    var n = coupling.Surface.Normal;
-                    var average = (TractionAt(coupling.A, cellA, point, n) + TractionAt(coupling.B, cellB, point, n)) * 0.5;
-                    var flux = average - (Value(coupling.A, cellA, point) - Value(coupling.B, cellB, point)) * penalty;
+                    var average = (TractionAt(coupling.A, cellA, inA, n) + TractionAt(coupling.B, cellB, inB, n)) * 0.5;
+                    var flux = average - (Value(coupling.A, cellA, inA) - Value(coupling.B, cellB, inB)) * penalty;
                     samples.Add((point, Apply(coupling.Projector(n), flux) * weight));
                 }
-                var area = TwoSidedPoints(coupling.Surface, a, b, () => { }).Sum(item => item.Weight);
+                var area = ContactPoints(coupling, a, b, () => { }).Sum(item => item.Weight);
                 var total = samples.Aggregate(Vector3D.Zero, (sum, item) => sum + item.Force);
                 contact[coupling.Name] = (total, origin => samples.Aggregate(Vector3D.Zero, (sum, item) => sum + (item.Point - origin).Cross(item.Force)), area);
             }
             var reactions = new Dictionary<string, Vector3D>(StringComparer.Ordinal);
+            var reactionMoments = new Dictionary<string, Func<Point3D, Vector3D>>(StringComparer.Ordinal);
             foreach (var support in supports)
             {
                 var body = discrete[support.Body]; var penalty = Gamma * body.Body.YoungsModulusPascal / body.MinimumEdge;
-                var total = Vector3D.Zero;
+                var samples = new List<(Point3D Point, Vector3D Force)>();
                 foreach (var (point, weight, cell) in OneSidedPoints(support.Surface, body))
                 {
                     var p = support.Projector(support.Surface.Normal);
-                    total += Apply(p, TractionAt(support.Body, cell, point, support.Surface.Normal) - Value(support.Body, cell, point) * penalty) * weight;
+                    samples.Add((point, Apply(p, TractionAt(support.Body, cell, point, support.Surface.Normal) - Value(support.Body, cell, point) * penalty) * weight));
                 }
-                reactions[support.Name] = total;
+                reactions[support.Name] = samples.Aggregate(Vector3D.Zero, (sum, item) => sum + item.Force);
+                reactionMoments[support.Name] = origin => samples.Aggregate(Vector3D.Zero, (sum, item) => sum + (item.Point - origin).Cross(item.Force));
             }
 
             return new Result
@@ -240,6 +263,19 @@ public static partial class LinearElasticSolver
                 Stress = discrete.Select((_, index) => (Func<Point3D, double[]>)(point => Locate(discrete[index], point) is { } cell ? StressAt(index, cell, point) : throw new ArgumentException("point outside body"))).ToArray(),
                 ContactForce = contact,
                 SupportReaction = reactions,
+                SupportMoment = reactionMoments,
+                Energy = fields =>
+                {
+                    var u = new double[dofs];
+                    for (var index = 0; index < discrete.Count; index++)
+                        for (var node = 0; node < discrete[index].Nodes.Length; node++)
+                        {
+                            if (!discrete[index].Basis.IsRetained(node)) continue;
+                            var effective = discrete[index].Map(node).Single().Node; var value = fields[index](discrete[index].Nodes[node].Position);
+                            (u[3 * effective], u[3 * effective + 1], u[3 * effective + 2]) = (value.X, value.Y, value.Z);
+                        }
+                    return matrix.Multiply(u).Zip(u, (x, y) => x * y).Sum();
+                },
                 SkippedSurfacePieces = skipped,
             };
         }
@@ -295,6 +331,54 @@ public static partial class LinearElasticSolver
                     if (Locate(a, centroid - surface.Normal * nudge) is not { } cellA || Locate(b, centroid + surface.Normal * nudge) is not { } cellB) { skipped(); continue; }
                     foreach (var (point, weight) in Integrate(piece)) yield return (point, weight, cellA, cellB);
                 }
+        }
+
+        private static IEnumerable<ContactPoint> ContactPoints(Coupling coupling, Discrete a, Discrete b, Action skipped) =>
+            coupling.Cylinder is { } cylinder ? CylinderPoints(cylinder, a, b, skipped)
+                : TwoSidedPoints(coupling.Surface!, a, b, skipped).Select(p => new ContactPoint(p.Point, p.Point, p.Point, p.Weight, coupling.Surface!.Normal, p.A, p.B));
+
+        /// <summary>Panels end wherever either body's own surface crosses one of its cell planes, so every panel lies in
+        /// one cell pair; 5 x 5 Gauss per panel, at most 10 degrees wide.</summary>
+        private static IEnumerable<ContactPoint> CylinderPoints(CylinderSurface c, Discrete a, Discrete b, Action skipped)
+        {
+            var thetas = new List<double> { c.Theta0, c.Theta1 }; var zs = new List<double> { c.Z0, c.Z1 };
+            foreach (var (lattice, radius) in new[] { (a.Body.Lattice, c.ShaftRadius), (b.Body.Lattice, c.BoreRadius) })
+            {
+                for (var k = 0; k <= lattice.CountZ; k++) zs.Add(lattice.Bounds.Min.Z + k * lattice.CellSize.Z);
+                for (var i = 0; i <= lattice.CountX; i++)
+                    if ((lattice.Bounds.Min.X + i * lattice.CellSize.X - c.Center.X) / radius is >= -1 and <= 1 and var cos) { thetas.Add(double.Acos(cos)); thetas.Add(-double.Acos(cos)); }
+                for (var j = 0; j <= lattice.CountY; j++)
+                    if ((lattice.Bounds.Min.Y + j * lattice.CellSize.Y - c.Center.Y) / radius is >= -1 and <= 1 and var sin) { thetas.Add(double.Asin(sin)); thetas.Add(double.Pi - double.Asin(sin)); }
+            }
+            var t = Breaks(thetas.Select(x => x < c.Theta0 - 1e-12 ? x + 2 * double.Pi : x), c.Theta0, c.Theta1, double.Pi / 18, 1e-10);
+            var z = Breaks(zs, c.Z0, c.Z1, double.PositiveInfinity, 1e-12);
+            var mid = (c.ShaftRadius + c.BoreRadius) / 2; var nudge = 1e-7 * double.Min(a.MinimumEdge, b.MinimumEdge);
+            Point3D At(double theta, double height, double radius) => new(c.Center.X + radius * double.Cos(theta), c.Center.Y + radius * double.Sin(theta), height);
+            for (var i = 0; i + 1 < t.Count; i++) for (var k = 0; k + 1 < z.Count; k++)
+            {
+                double tm = (t[i] + t[i + 1]) / 2, th = (t[i + 1] - t[i]) / 2, zm = (z[k] + z[k + 1]) / 2, zh = (z[k + 1] - z[k]) / 2;
+                if (Locate(a, At(tm, zm, c.ShaftRadius - nudge)) is not { } cellA || Locate(b, At(tm, zm, c.BoreRadius + nudge)) is not { } cellB) { skipped(); continue; }
+                foreach (var (gt, wt) in Gauss5) foreach (var (gz, wz) in Gauss5)
+                {
+                    double theta = tm + th * gt, height = zm + zh * gz;
+                    var point = At(theta, height, mid);
+                    var (inA, inB) = c.Bridge == GapBridge.MidGap ? (point, point) : (At(theta, height, c.ShaftRadius), At(theta, height, c.BoreRadius));
+                    yield return new(point, inA, inB, wt * wz * th * zh * mid, new(double.Cos(theta), double.Sin(theta), 0), cellA, cellB);
+                }
+            }
+        }
+
+        private static List<double> Breaks(IEnumerable<double> values, double low, double high, double widest, double tolerance)
+        {
+            var result = new List<double> { low };
+            foreach (var value in values.Where(v => v > low && v < high).Append(high).Order())
+            {
+                var from = result[^1];
+                if (value - from <= tolerance) continue;
+                var parts = double.IsInfinity(widest) ? 1 : (int)double.Ceiling((value - from) / widest);
+                for (var i = 1; i <= parts; i++) result.Add(i == parts ? value : from + (value - from) * i / parts);
+            }
+            return result;
         }
 
         private static (double[] Shape, Vector3D[] Traction, int[] Ids) Trace(Discrete body, ContinuumCell cell, Point3D point, Vector3D normal)

@@ -60,7 +60,7 @@ Model PinPlate {
 
     Analysis LinearElastic Pull {
         body: Plate
-        material: Standard.Materials.Steel.A36
+        material: Standard.Materials.Steel.ASTM_A36
         Fixed Root { region: Clamp; components: [X, Y, Z] }
         Bearing PinLoad { region: PinBore; vector: [400N, 0N, 0N] }
         results: [Displacement, Stress, ReactionForce]
@@ -79,6 +79,8 @@ Model PinPlate {
   (`analysis-region-empty`).
 - `region:` in `Fixed`, `Force`, `Pressure`, `Bearing` and `Foundation` accepts a Region name.
   `Datum A { target: Clamp }` accepts one too, so PMI and FEA share the same faces.
+- **A Region port is published in two steps.** Its name and `BoundaryRegionCapable` exist at parse, because
+  Subassembly aliases are resolved then; its faces are bound once the body exists.
 - **A Region is a port.** It carries the existing `BoundaryRegionCapable` (today's FEA regions are already
   produced with it), so an Interface role can require one. It is exposed and aliased through Subassemblies
   like any other `Semantic`. That is what lets section B name surfaces.
@@ -185,6 +187,28 @@ are clearance contacts, and their idealizations bridge a gap (see the solver sec
 the compiled configuration. At the compiled configuration, a `Seated` contact whose bodies a moving joint relates
 is reported, not rejected. Any other contact that fails is rejected.
 
+**Set form (draft, for review).** `a` and `b` accept lists. The compiler pairs every member of `a` with every member of
+`b` that it touches, and `count` is required:
+
+```firmament
+Interface<Contact> ShaftWebs {
+    a: [CrankWeb1A.Cheeks, CrankWeb1B.Cheeks, CrankWeb2A.Cheeks /* ... */]
+    b: [MainJournal1.Ends, Crankpin1.Ends, MainJournal2.Ends /* ... */, Flywheel.Face]
+    kind: Fused
+    count: 17
+}
+```
+
+- A different number of touching pairs rejects with `assembly-contact-count-mismatch` and lists the pairs, so a moved
+  part can neither drop a contact nor add one silently.
+- Every listed member must take part in at least one pair.
+- Each pair becomes its own contact with a stable name built from both paths, so `override` can address one.
+- For the V8, five set declarations cover the 48 (shaft webs, crankcase rails, main bearings, and one per camshaft), and
+  eight Pattern-scoped ones cover the other 64.
+
+**A contact is not a Mate.** Every Mate counts as a placement driver, even when its Interface places nothing, so
+`Interface<Contact>` gets its own record in the assembly IR.
+
 Failures reject with `assembly-contact-not-touching` or `assembly-contact-kind-mismatch`, naming the measured
 gap, area, radii or angle. A contact whose family disagrees with its kinematics also rejects: `Journal` on a
 `Fixed` mate, or `Seated` on a `Revolute`.
@@ -197,8 +221,7 @@ touching pair among its bodies to be declared.
 Declaring them must be cheap:
 - **Contacts are admitted in Pattern entries.** 64 of the V8's 112 undeclared contacts are 8 Pattern-scoped
   declarations.
-- **An indexed form is needed for numbered families.** Crank webs, main supports and cam lobes are 48 contacts in
-  12 families.
+- **A set form covers numbered families** (crank webs, main supports, cam lobes: 48 contacts in 12 families). See below.
 - **`asm check --contacts --emit`** writes grouped, ready-to-paste `Interface<Contact>` declarations.
 - **The lint states what it could not analyse.** Face pairs on free-form surfaces (cam lobes, coils: 1142 in the
   V8) are counted as not analysed, never silently passed.
@@ -213,7 +236,7 @@ Assembly Hinge {
     Analysis LinearElastic Lift {
         configuration: Compiled                    // or: pose: Open at 0.5s, a Motion clip sample
         bodies: [Hinge.Base, Hinge.Arm, Hinge.Pin, Hinge.Bracket]   // default: every Part occurrence with a solid
-        materials: { Hinge.Pin: Standard.Materials.Steel.4140 }     // overrides only; default: each Part's own
+        materials: { Hinge.Pin: Standard.Materials.StainlessSteel.304_Annealed }  // overrides only; default: each Part's own
         idealize: { Seated: Bonded; Pressed: Bonded; Journal: Pin; Fused: Bonded }
         override: { Seat: Sliding }                // per-contact exceptions, by Mate name
 
@@ -233,7 +256,7 @@ contact, in the contact's own frame.
 | --- | --- | --- | --- |
 | `Bonded` | all three | every kind | A pressed, fused or heavily clamped joint. |
 | `Sliding` | normal | `Seated`, `Guide` | A frictionless bilateral seat: it carries compression and also (wrongly) tension. |
-| `Pin` | radial and axial | `Journal` | Turns freely about the axis, no separation. |
+| `Pin` | radial and axial | `Journal` | Turns freely about the axis. Holds both ways, so it also pulls: use its force, not the bearing stress at the bore. |
 | `Slider` | normal only, on a guide | `Guide` | Translates freely along the guide. |
 | `Separate` | none | every kind | Excluded from load paths. |
 | `Unilateral` | normal, compression only | — | Rejected: `fea-contact-nonlinear-unsupported`. |
@@ -241,6 +264,15 @@ contact, in the contact's own frame.
 - **The map must be total.** Every declared contact among the bodies resolves to an admitted
   idealization, or the job rejects with `fea-contact-idealization-missing`. There is no default bonding.
 - **Every result states its idealizations**, so "Bonded" is never a hidden assumption in a stiffness claim.
+
+**Materials (proposed, for review).** A body's structural material resolves in this order:
+1. the Analysis's `materials:` override, a catalog path or an inline `material` block;
+2. the occurrence's `Material` selection, through a new optional `structural:` field on the existing declaration:
+   `Material Steel { identity: "steel"; appearance: PolishedSteel; structural: Standard.Materials.Steel.ASTM_A36 }`;
+3. the part definition's own `material:`, when it is a catalog path.
+
+Otherwise the job rejects with `fea-body-material-missing`, naming the body. Free text stays legal for CAD and is never
+guessed into properties: `Steel` alone does not mean A36.
 
 **Body subsets.** A contact between an analysed body and an excluded one must say what the excluded side
 is: `boundary: { Hinge.Frame: Rigid }` (a support on that contact surface) or `Separate`. Otherwise the job
@@ -270,8 +302,9 @@ the pose. A Spring-deformed occurrence is not an analysable body; listing one re
   supports, with the other body in place of a prescribed value. `Bonded`, `Sliding`, `Pin` and `Slider` are
   the same operator with different component projectors.
 - **Clearance contacts.** `Pin` and `Slider` on a `Journal` or `Guide` couple two coaxial surfaces 0.2–0.4 mm
-  apart. Quadrature points on one surface are mapped radially to the other. This is not covered by spike 1,
-  which coupled coincident surfaces only.
+  apart. Both bodies are evaluated at the same mid-gap point, each extending its own cells over half the gap, so
+  a rigid motion of the pair costs nothing. The gap adds a displacement error near the joint of about half of
+  gap/radius that refinement does not remove; the result states it.
 - **One global solve,** as today.
 
 ## Spikes before implementation
@@ -279,8 +312,9 @@ the pose. A Spring-deformed occurrence is not an analysable body; listing one re
 Each spike settles a design question with evidence. Nothing in the syntax should be frozen until they pass.
 
 **Status (2026-12-21):**
-- **Spike 1 passed**, except the `Pin` witness, which needs curved-surface quadrature.
-- **Spike 2 is done**, and its findings are written into section B above.
+- **Spikes 1 to 4 passed**, and their findings are written into the sections above.
+- **Spike 5** is a proposed decision, under "Materials" in section B.
+- **Spike 6** (Spring as a connector) is dropped from this round.
 - Evidence: `docs/development/reports/2026-12/fea-contact-spikes.md`.
 
 1. **Component-released two-sided Nitsche on cut cells.** This is the main numerical risk. Prototype it
@@ -337,7 +371,14 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 
 ## Open, from the spikes
 
-- The indexed bulk form for numbered contact families: its syntax is not designed yet.
-- The clearance-bridging coupling for `Pin` and `Slider`, and its witness, a hinge whose pin has running clearance.
-- Whether to land the `FittedCutRule` precision fix (more bisections, plus interior relabelling). It removes the
-  remaining coupling error but moves every FEA number.
+For review:
+1. The set form of `Interface<Contact>`, with its required `count`.
+2. The material order, and `structural:` on the existing `Material` declaration.
+
+Engineering:
+- **The `FittedCutRule` precision fix** (more bisections, plus interior relabelling). It removes the remaining planar
+  coupling error but moves every FEA number. Recommended before any assembly FEA ships, as its own commit with a
+  before-and-after table and a measured cost on imported STEP.
+- `Pin` was proven on Z-axis cylinders. Any other axis needs quadrature panels that follow the lattice crossings of a
+  tilted cylinder.
+- The structural catalog has four materials.

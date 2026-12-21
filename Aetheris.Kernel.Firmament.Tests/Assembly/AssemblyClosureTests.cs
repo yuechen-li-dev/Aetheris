@@ -80,6 +80,7 @@ public sealed class AssemblyClosureTests
     [InlineData("Pin { DatumFrame Frame = [0,44,0] x [1,0,0] y [0,1,0] z [0,0,1]",
         "Pin { DatumFrame Frame = [0,44,0] x [0,1,0] y [0,0,1] z [1,0,0]", "assembly-closure-axes-not-parallel")]
     [InlineData("target: Engine.Crank.angle", "target: Engine.PistonInBore.translation", "assembly-closure-derived-write")]
+    [InlineData("b: Engine.Piston.Pin.Frame; }", "b: Engine.Piston.Pin.Frame; state: -40mm; }", "assembly-closure-derived-write")]
     public void Admission_RejectsWithNamedDiagnostic(string find, string replace, string code)
     {
         var text = File.ReadAllText(Path());

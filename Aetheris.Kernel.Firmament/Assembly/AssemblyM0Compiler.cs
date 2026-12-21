@@ -57,6 +57,7 @@ public sealed class AssemblyM0Compiler
         joints = joints.Select(j => j with { PublicNames = j.PublicNames.Concat(channels.Where(c => c.Value == j.MateStableId).Select(c => c.Key)).Distinct(StringComparer.Ordinal).ToArray() }).ToArray();
         // A Pattern entry's joint is named by its occurrence path, as a nested Subassembly's realized Mate is; the
         // private expansion name stays resolvable so the entry's own references (a Closure's fields) still bind.
+        joints = ApplyStates(source.Mates, joints, diagnostics);
         joints = joints.Select(j => source.PatternNames.TryGetValue(j.Name, out var path)
             ? j with { Name = path, PublicNames = [path, .. j.PublicNames] } : j).ToArray();
         var frameDependencies = BindFrameDependencies(mates, interfaces, instances, constraints).Concat(retainedFrames).ToArray();
@@ -98,12 +99,15 @@ public sealed class AssemblyM0Compiler
         ir = ir with { AxisSeats = AssemblyDatumAuthoring.ValidateAxisSeats(source, ir, diagnostics) };
         var motionStart = diagnostics.Count;
         var closures = AssemblyClosureAuthoring.Bind(source, ir, diagnostics);
-        if (closures.Count > 0)
+        if (closures.Count > 0) ir = ir with { Closures = closures };
+        // Pose only a well-formed graph: two drivers on one occurrence are reported by graph validation, not posed.
+        if (!diagnostics.Any(d => d.Severity == AssemblyDiagnosticSeverity.Error)
+            && (closures.Count > 0 || (ir.Joints ?? []).Any(j => j.DefaultState != 0)))
         {
-            ir = ir with { Closures = closures };
-            // The compiled engineering configuration is the closed pose at every crank's default.
+            // The compiled engineering configuration is every joint at its authored state, with each closure closed.
             var closed = AssemblyKinematics.Evaluate(ir, new Dictionary<string, double>());
-            if (closed.IsSuccess)
+            if (!closed.IsSuccess) { if (closures.Count == 0) diagnostics.AddRange(closed.Diagnostics); } // closure Bind already reported its own
+            else
             {
                 // Derived joints carry their closed coordinates, so the IR's joint states and its poses agree.
                 var derived = closures.SelectMany(c => c.DerivedJoints).ToHashSet(StringComparer.Ordinal);
@@ -125,7 +129,7 @@ public sealed class AssemblyM0Compiler
         }
         ir = ir with { Motions = motions };
         ir = AssemblyAppearanceAuthoring.Bind(ir, source.AppearanceCatalog, diagnostics);
-        return new(ir, diagnostics, perf);
+        return new(ir, ReadableNames(diagnostics, source.PatternNames), perf);
 
         static string SemanticPath(AssemblyInstanceIr instance, SemanticValue value)
         {
@@ -691,6 +695,37 @@ public sealed class AssemblyM0Compiler
                 new((frame.Seating is null ? FrameMatrix(aFrame,frame.Orientation) : parentIsSeat ? SeatMatrix(aFrame,frame.Seating) : FrameMatrix(aFrame,DatumOrientationRelation.SameDirection)).ToRowMajor()),
                 new((frame.Seating is not null && frame.SeatFrameSemanticId==childSemanticId ? SeatMatrix(bFrame,frame.Seating) : FrameMatrix(bFrame, DatumOrientationRelation.SameDirection)).ToRowMajor()),
                 family == MechanicalInterfaceFamily.Fixed ? 0 : 1) { PublicNames = [mate.Name] });
+        }
+        return result;
+    }
+
+    /// <summary>Diagnostics name a Pattern entry's declarations by their occurrence path, never their private expansion name.</summary>
+    private static List<AssemblyDiagnostic> ReadableNames(List<AssemblyDiagnostic> diagnostics, IReadOnlyDictionary<string, string> names)
+    {
+        if (names.Count == 0) return diagnostics;
+        return diagnostics.Select(d => d.Message.Contains("__Pattern_", StringComparison.Ordinal)
+            ? d with { Message = System.Text.RegularExpressions.Regex.Replace(d.Message, @"__Pattern_[0-9A-F]{20}_\w+", m => names.GetValueOrDefault(m.Value, m.Value)) }
+            : d).ToList();
+    }
+
+    /// <summary>A joint's authored <c>state:</c> is its coordinate in the compiled configuration; its zero is still
+    /// the authored frame coincidence that every motion is measured from.</summary>
+    private static AssemblyJointIr[] ApplyStates(IReadOnlyList<MateSource> mates, IReadOnlyList<AssemblyJointIr> joints, List<AssemblyDiagnostic> diagnostics)
+    {
+        var states = mates.Where(m => m.State is not null).GroupBy(m => m.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var result = joints.ToArray();
+        foreach (var (name, mate) in states)
+        {
+            var index = Array.FindIndex(result, j => j.Name == name && j.PublicNames.Contains(name, StringComparer.Ordinal));
+            var expected = index < 0 ? null : result[index].Family switch
+            {
+                MechanicalInterfaceFamily.Revolute => "deg", MechanicalInterfaceFamily.Prismatic => "mm", _ => null
+            };
+            if (expected is null)
+            { diagnostics.Add(new("assembly-joint-state-invalid", $"Mate '{name}' declares state, which only a Revolute or Prismatic joint has.") { SourceSpan = mate.SourceSpan }); continue; }
+            if (mate.State!.Value.Unit != expected)
+            { diagnostics.Add(new("assembly-joint-state-invalid", $"Mate '{name}' state requires {(expected == "deg" ? "an Angle" : "a Length")}.") { SourceSpan = mate.SourceSpan }); continue; }
+            result[index] = result[index] with { DefaultState = mate.State.Value.Number };
         }
         return result;
     }

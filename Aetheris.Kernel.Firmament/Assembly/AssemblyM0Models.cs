@@ -113,7 +113,11 @@ public sealed record AssemblyExposedRelationSource(
     string Name, string PublicFrom, string PublicTo, AssemblyPath InternalFrom, AssemblyPath InternalTo);
 
 public sealed record MateRoleAssignment(string Role, AssemblyPath Participant);
-public sealed record MateSource(string Name, string InterfaceName, IReadOnlyList<MateRoleAssignment> Roles, SemanticSourceSpan? SourceSpan = null);
+public sealed record MateSource(string Name, string InterfaceName, IReadOnlyList<MateRoleAssignment> Roles, SemanticSourceSpan? SourceSpan = null)
+{
+    /// <summary>The joint coordinate of the compiled configuration (<c>state:</c>), as authored: a number and its unit.</summary>
+    public (double Number, string Unit)? State { get; init; }
+}
 public sealed record DimensionalRelationSource(string Name, AssemblyPath From, AssemblyPath To, double Nominal, double LowerTolerance, double UpperTolerance, string Unit, string Provenance);
 public sealed record ToleranceStackupAssertSource(string Name, AssemblyPath From, AssemblyPath To, double RequiredMinimum, string Unit, SemanticSourceSpan? SourceSpan = null)
 {

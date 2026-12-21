@@ -40,32 +40,37 @@ Subassembly CylinderUnit {
     <Part Cylinder = Parts.cylinderSleeve></Part>
     <Part Head = Parts.cylinderHead></Part>
     <Part IntakeValve = Parts.intakeValve></Part>
-    <Part IntakeStem = Parts.valveStem></Part>
-    <Part IntakeRetainer = Parts.springRetainer></Part>
+    <Part IntakeStem = Parts.valveStem>
+      Placement { from: Origin; to: CylinderUnit.IntakeValve.Mount.Frame; translateLocal: [0mm,0mm,32mm]; }
+    </Part>
+    <Part IntakeRetainer = Parts.springRetainer>
+      Placement { from: Origin; to: CylinderUnit.IntakeValve.Mount.Frame; translateLocal: [0mm,0mm,52.5mm]; }
+    </Part>
     <Part IntakeSpring = Parts.valveSpring<pitch: config.rest.intakePitch>></Part>
     <Part ExhaustValve = Parts.exhaustValve></Part>
-    <Part ExhaustStem = Parts.valveStem></Part>
-    <Part ExhaustRetainer = Parts.springRetainer></Part>
+    <Part ExhaustStem = Parts.valveStem>
+      Placement { from: Origin; to: CylinderUnit.ExhaustValve.Mount.Frame; translateLocal: [0mm,0mm,32mm]; }
+    </Part>
+    <Part ExhaustRetainer = Parts.springRetainer>
+      Placement { from: Origin; to: CylinderUnit.ExhaustValve.Mount.Frame; translateLocal: [0mm,0mm,52.5mm]; }
+    </Part>
     <Part ExhaustSpring = Parts.valveSpring<pitch: config.rest.exhaustPitch>></Part>
     Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
   </Assembly>
   Interface<Fixed> BoreStack { datum: Layout.Bore; members: [CylinderUnit.Cylinder.Mount, CylinderUnit.Head.Mount]; }
   Mate SeatCylinder: BoreStack { member: CylinderUnit.Cylinder.Mount; at: d.sleeveSeatHeight; clocking: 0deg; }
   Mate SeatHead: BoreStack { member: CylinderUnit.Head.Mount; at: d.deckHeight + 13mm; clocking: 0deg; }
-  Interface<Fixed> IntakeStack { datum: Layout.Intake; members: [CylinderUnit.IntakeValve.Mount, CylinderUnit.IntakeStem.Mount, CylinderUnit.IntakeRetainer.Mount, CylinderUnit.IntakeSpring.Winding]; }
-  Mate SeatIntakeValve: IntakeStack { member: CylinderUnit.IntakeValve.Mount; at: d.deckHeight + 6mm - config.rest.intakeLift; clocking: 0deg; }
-  Mate SeatIntakeStem: IntakeStack { member: CylinderUnit.IntakeStem.Mount; at: d.deckHeight + 38mm - config.rest.intakeLift; clocking: 0deg; }
-  Mate SeatIntakeRetainer: IntakeStack { member: CylinderUnit.IntakeRetainer.Mount; at: d.deckHeight + 58.5mm - config.rest.intakeLift; clocking: 0deg; }
+  Interface<Fixed> IntakeStack { datum: Layout.Intake; members: [CylinderUnit.IntakeSpring.Winding]; }
   Mate SeatIntakeSpring: IntakeStack { member: CylinderUnit.IntakeSpring.Winding; at: d.deckHeight + 20mm; clocking: 0deg; }
-  Interface<Fixed> ExhaustStack { datum: Layout.Exhaust; members: [CylinderUnit.ExhaustValve.Mount, CylinderUnit.ExhaustStem.Mount, CylinderUnit.ExhaustRetainer.Mount, CylinderUnit.ExhaustSpring.Winding]; }
-  Mate SeatExhaustValve: ExhaustStack { member: CylinderUnit.ExhaustValve.Mount; at: d.deckHeight + 6mm - config.rest.exhaustLift; clocking: 0deg; }
-  Mate SeatExhaustStem: ExhaustStack { member: CylinderUnit.ExhaustStem.Mount; at: d.deckHeight + 38mm - config.rest.exhaustLift; clocking: 0deg; }
-  Mate SeatExhaustRetainer: ExhaustStack { member: CylinderUnit.ExhaustRetainer.Mount; at: d.deckHeight + 58.5mm - config.rest.exhaustLift; clocking: 0deg; }
+  Interface<Fixed> ExhaustStack { datum: Layout.Exhaust; members: [CylinderUnit.ExhaustSpring.Winding]; }
   Mate SeatExhaustSpring: ExhaustStack { member: CylinderUnit.ExhaustSpring.Winding; at: d.deckHeight + 20mm; clocking: 0deg; }
   Mate IntakeSpringFit: SpringStemFit { Spring: CylinderUnit.IntakeSpring.Winding; Stem: CylinderUnit.IntakeStem.Mount; }
   Mate ExhaustSpringFit: SpringStemFit { Spring: CylinderUnit.ExhaustSpring.Winding; Stem: CylinderUnit.ExhaustStem.Mount; }
   // The piston slides in the sleeve's bore; its pin carries the skirt, lugs and wrist pin.
   Interface<Prismatic> PistonSlide { a: CylinderUnit.Cylinder.Mount.Frame; b: CylinderUnit.Piston.Pin.Frame; }
+  // Each valve slides in its head guide; state is its lift in the compiled configuration.
+  Interface<Prismatic> IntakeLift { a: CylinderUnit.Head.IntakeGuide.Frame; b: CylinderUnit.IntakeValve.Guide.Frame; state: config.rest.intakeLift; }
+  Interface<Prismatic> ExhaustLift { a: CylinderUnit.Head.ExhaustGuide.Frame; b: CylinderUnit.ExhaustValve.Guide.Frame; state: config.rest.exhaustLift; }
   anchor: CylinderUnit;
-  expose { Semantic Wrist = WristPin.Mount; Mate Slide = PistonSlide; }
+  expose { Semantic Wrist = WristPin.Mount; Mate Slide = PistonSlide; Mate Intake = IntakeLift; Mate Exhaust = ExhaustLift; }
 }

@@ -4,7 +4,9 @@ include "../construction";
 Struct CylinderHead {
   Struct Stock = TwoBoreStock<w: d.headWidth, h: 70mm, c: 0mm, zmin: -5mm, zmax: 5mm, holeY0: -20mm, holeD0: 8.4mm, holeY1: 20mm, holeD1: 8.4mm>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic IntakeGuide { DatumFrame Frame = [0mm,20mm,-7mm] x [1,0,0] y [0,-1,0] z [0,0,-1]; }
+    Semantic ExhaustGuide { DatumFrame Frame = [0mm,-20mm,-7mm] x [1,0,0] y [0,-1,0] z [0,0,-1]; } }
 
 
 }

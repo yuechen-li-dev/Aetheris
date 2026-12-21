@@ -128,6 +128,12 @@ public static class AssemblyKinematics
             .ToDictionary(instance => instance.StableId, instance => instance.ResolvedTransform!, StringComparer.Ordinal);
         var world = new Dictionary<string, AssemblyTransform>(StringComparer.Ordinal);
         var instances = assembly.Instances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
+        // Two pose drivers on one occurrence leave it undefined; graph validation names them.
+        if (joints.GroupBy(j => j.ChildOccurrenceId, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } doubled)
+        {
+            diagnostics.Add(new("assembly-kinematic-duplicate-child", $"Occurrence '{doubled.Key}' has multiple pose drivers: {string.Join(", ", doubled.Select(j => j.Name))}."));
+            return null;
+        }
         var drivers = joints.ToDictionary(j => j.ChildOccurrenceId, StringComparer.Ordinal);
         var visiting = new HashSet<string>(StringComparer.Ordinal);
         var failed = new HashSet<string>(StringComparer.Ordinal);

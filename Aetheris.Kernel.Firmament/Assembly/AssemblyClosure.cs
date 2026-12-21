@@ -32,6 +32,8 @@ internal static class AssemblyClosureAuthoring
     {
         var declarations = source.MotionSyntax.Where(d => d.Type.Name.Text == "Closure").ToArray();
         if (declarations.Length == 0) return [];
+        // A closure solves over a valid joint graph; graph errors are already reported.
+        if (diagnostics.Any(d => d.Severity == AssemblyDiagnosticSeverity.Error)) return [];
         var joints = (assembly.Joints ?? []).Where(j => j.DegreesOfFreedom == 1).ToArray();
         var result = new List<AssemblyClosureIr>();
         foreach (var declaration in declarations)
@@ -152,6 +154,10 @@ internal static class AssemblyClosureAuthoring
                 crankRadius, rodLength, offset, bank, phase, span));
         }
 
+        // A derived coordinate is solved, never authored: a state on it would be silently overwritten.
+        foreach (var closure in result)
+            foreach (var joint in (assembly.Joints ?? []).Where(j => closure.DerivedJoints.Contains(j.Name) && j.DefaultState != 0))
+                diagnostics.Add(new("assembly-closure-derived-write", $"Mate '{joint.Name}' declares state {joint.DefaultState:G9}, but Closure '{closure.Name}' derives it; drive its crank instead.") { SourceSpan = closure.SourceSpan });
         foreach (var group in result.SelectMany(c => c.DerivedJoints.Select(j => (Joint: j, Closure: c))).GroupBy(p => p.Joint).Where(g => g.Count() > 1))
             diagnostics.Add(new("assembly-closure-conflict", $"Mate '{group.Key}' is derived by more than one closure: {string.Join(", ", group.Select(p => p.Closure.Name))}.") { SourceSpan = group.First().Closure.SourceSpan });
         var derived = result.SelectMany(c => c.DerivedJoints).ToHashSet(StringComparer.Ordinal);

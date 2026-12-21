@@ -47,76 +47,59 @@ public static class EngineMotion
         };
     }
 
+    /// <summary>The engine's compiled clip: two crank turns over two seconds.</summary>
+    public const string Clip = "Cycle";
+
+    /// <summary>Every bound occurrence's world matrix at a crank angle. The compiler poses every rigid part from the
+    /// engine's own Motion clip; only the valve springs' compression, a deformation the compiler does not yet model,
+    /// is applied here.</summary>
+    public static IReadOnlyDictionary<string, double[]> Sample(EngineMotionManifest manifest, AssemblyIr assembly, double degrees)
+    {
+        var pose = AssemblyMotion.Evaluate(assembly, Clip, degrees / 360d, preserveEndpoint: true);
+        if (!pose.IsSuccess) throw new InvalidOperationException("engine-motion-compiler-pose:" + string.Join(";", pose.Diagnostics.Select(d => d.Code)));
+        var posed = pose.Instances.ToDictionary(i => i.StableId, i => i.ResolvedTransform!.Matrix, StringComparer.Ordinal);
+        return manifest.Bindings.ToDictionary(b => b.OccurrenceId ?? throw new InvalidOperationException("engine-motion-unbound:" + b.Name),
+            b => b.Kind.EndsWith("Spring", StringComparison.Ordinal) ? Evaluate(manifest, b, degrees) : posed[b.OccurrenceId!].ToArray(), StringComparer.Ordinal);
+    }
+
+    /// <summary>A valve spring compressed to its valve's lift, or a fixed part at rest. Rigid motion belongs to the
+    /// compiler: use <see cref="Sample"/>.</summary>
     public static double[] Evaluate(EngineMotionManifest manifest, EngineBinding binding, double degrees)
     {
         if (!double.IsFinite(degrees) || binding.Rest.Length != 16 || binding.Rest.Any(v => !double.IsFinite(v)))
             throw new ArgumentException("engine-motion-invalid-transform-or-angle");
-        if (binding.Kind is not ("Crank" or "Cam" or "Fixed" or "Rod" or "Piston" or "Intake" or "Exhaust" or "IntakeSpring" or "ExhaustSpring"))
+        if (binding.Kind is "Crank" or "Cam" or "Rod" or "Piston" or "Intake" or "Exhaust")
+            throw new ArgumentException("engine-motion-compiler-owned:" + binding.Kind);
+        if (binding.Kind is not ("Fixed" or "IntakeSpring" or "ExhaustSpring"))
             throw new ArgumentException("engine-motion-unknown-kind:" + binding.Kind);
         var transform = binding.Rest.ToArray();
-        var angle = degrees * double.Pi / 180;
-        if (binding.Kind is "Crank" or "Cam")
-        {
-            var turn = binding.Kind == "Cam" ? PrescribedMotion.AngularRatio(angle, manifest.CamRatio) : angle;
-            var s = double.Sin(turn); var c = double.Cos(turn);
-            for (var i = 0; i < 12; i += 4)
-            {
-                transform[i] = c * binding.Rest[i] + s * binding.Rest[i + 1];
-                transform[i + 1] = -s * binding.Rest[i] + c * binding.Rest[i + 1];
-            }
-            if (binding.Kind == "Crank")
-            {
-                transform[12] = c * binding.Rest[12] + s * binding.Rest[13];
-                transform[13] = -s * binding.Rest[12] + c * binding.Rest[13];
-            }
-            return transform;
-        }
         if (binding.Kind == "Fixed") return transform;
         var cylinder = manifest.Cylinders.Single(c => c.Number == binding.Cylinder);
-        var mechanism = new SliderCrank(manifest.Spec.CrankRadius, manifest.Spec.RodLength);
-        var pose = mechanism.Evaluate(angle, cylinder.BankRadians, cylinder.CrankpinRadians);
-        if (binding.Kind == "Rod")
+        var intake = binding.Kind.StartsWith("Intake", StringComparison.Ordinal);
+        var opening = intake ? manifest.Spec.IntakeOpeningDegrees : manifest.Spec.ExhaustOpeningDegrees;
+        var lift = PrescribedMotion.ValveLift(degrees - cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
+        var initial = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
+        // Compress along the solved winding axis, about its actual seating origin.
+        // The coil's source-local Z axis need not coincide with its winding axis.
+        var datum = binding.SpringAxis ?? throw new InvalidOperationException("engine-spring-axis-missing:" + binding.Name);
+        var rest = Transform3D.FromRowMajor(binding.Rest);
+        var origin = rest.Apply(new Point3D(datum.LocalOrigin[0], datum.LocalOrigin[1], datum.LocalOrigin[2]));
+        var direction = rest.Apply(new Vector3D(datum.LocalDirection[0], datum.LocalDirection[1], datum.LocalDirection[2]));
+        direction /= direction.Length;
+        var scale = (manifest.Spec.SpringFreeHeight - lift) / (manifest.Spec.SpringFreeHeight - initial);
+        for (var i = 0; i < 16; i += 4)
         {
-            var s = double.Sin(pose.RodAngleRadians); var c = double.Cos(pose.RodAngleRadians);
-            return [c,-s,0,0, s,c,0,0, 0,0,1,0, pose.CrankPin.X,pose.CrankPin.Y,cylinder.Z,1];
+            var vector = new Vector3D(transform[i], transform[i + 1], transform[i + 2]);
+            var relative = i == 12 ? vector - new Vector3D(origin.X, origin.Y, origin.Z) : vector;
+            vector += direction * ((scale - 1) * relative.Dot(direction));
+            transform[i] = vector.X; transform[i + 1] = vector.Y; transform[i + 2] = vector.Z;
         }
-        double displacement;
-        if (binding.Kind == "Piston")
-            displacement = pose.PistonPositionMm - mechanism.Evaluate(0, cylinder.BankRadians, cylinder.CrankpinRadians).PistonPositionMm;
-        else
-        {
-            var intake = binding.Kind.StartsWith("Intake", StringComparison.Ordinal);
-            var opening = intake ? manifest.Spec.IntakeOpeningDegrees : manifest.Spec.ExhaustOpeningDegrees;
-            var lift = PrescribedMotion.ValveLift(degrees - cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
-            var initial = PrescribedMotion.ValveLift(-cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
-            displacement = -(lift - initial);
-            if (binding.Kind.EndsWith("Spring", StringComparison.Ordinal))
-            {
-                // Compress along the solved winding axis, about its actual seating origin.
-                // The coil's source-local Z axis need not coincide with its winding axis.
-                var datum = binding.SpringAxis ?? throw new InvalidOperationException("engine-spring-axis-missing:" + binding.Name);
-                var rest = Transform3D.FromRowMajor(binding.Rest);
-                var origin = rest.Apply(new Point3D(datum.LocalOrigin[0], datum.LocalOrigin[1], datum.LocalOrigin[2]));
-                var direction = rest.Apply(new Vector3D(datum.LocalDirection[0], datum.LocalDirection[1], datum.LocalDirection[2]));
-                direction /= direction.Length;
-                var scale = (manifest.Spec.SpringFreeHeight - lift) / (manifest.Spec.SpringFreeHeight - initial);
-                for (var i = 0; i < 16; i += 4)
-                {
-                    var vector = new Vector3D(transform[i], transform[i + 1], transform[i + 2]);
-                    var relative = i == 12 ? vector - new Vector3D(origin.X, origin.Y, origin.Z) : vector;
-                    vector += direction * ((scale - 1) * relative.Dot(direction));
-                    transform[i] = vector.X; transform[i + 1] = vector.Y; transform[i + 2] = vector.Z;
-                }
-                return transform;
-            }
-        }
-        transform[12] += double.Sin(cylinder.BankRadians) * displacement;
-        transform[13] += double.Cos(cylinder.BankRadians) * displacement;
         return transform;
     }
 
-    public static object ValidateSpringAlignment(EngineMotionManifest manifest)
+    public static object ValidateSpringAlignment(EngineMotionManifest manifest, AssemblyIr assembly)
     {
+        var samples = Enumerable.Range(0, 721).Select(degree => Sample(manifest, assembly, degree)).ToArray();
         double distance = 0, angle = 0, seatDrift = 0; var count = 0;
         static Vector3D Apply(double[] m, double[] v, bool point) => new(
             v[0]*m[0]+v[1]*m[4]+v[2]*m[8]+(point?m[12]:0),
@@ -129,7 +112,7 @@ public static class EngineMotion
             var seat = Apply(spring.Rest, datum.LocalOrigin, true);
             for (var degree = 0; degree <= 720; degree++)
             {
-                var springMatrix = Evaluate(manifest, spring, degree); var stemMatrix = Evaluate(manifest, stem, degree);
+                var springMatrix = samples[degree][spring.OccurrenceId!]; var stemMatrix = samples[degree][stem.OccurrenceId!];
                 var origin = Apply(springMatrix, datum.LocalOrigin, true);
                 var a = Apply(springMatrix, datum.LocalDirection, false); a /= a.Length;
                 var b = Apply(stemMatrix, [0,0,1], false); b /= b.Length;

@@ -47,7 +47,7 @@ public sealed record EngineProject(string EntryPath, IReadOnlyDictionary<string,
         var dimensions = new Dictionary<string, double>(StringComparer.Ordinal) {
             ["crankRadius"] = spec.CrankRadius, ["cylinderSpacing"] = spec.CylinderSpacing, ["crankcaseFloor"] = spec.CrankcaseFloor, ["camHeight"] = spec.DeckHeight + 80,
             ["deckHeight"] = spec.DeckHeight, ["sleeveSeatHeight"] = spec.DeckHeight - (spec.Stroke + 29) / 2,
-            ["rodLength"] = spec.RodLength, ["rodHeight"] = spec.RodLength + 48, ["rodCenter"] = spec.RodLength / 2,
+            ["rodLength"] = spec.RodLength, ["valveLift"] = spec.ValveLift, ["rodHeight"] = spec.RodLength + 48, ["rodCenter"] = spec.RodLength / 2,
             ["pistonRadius"] = spec.Bore / 2 - .3, ["skirtInnerRadius"] = spec.Bore / 2 - 4.3,
             ["sleeveOuterRadius"] = spec.Bore / 2 + 6, ["boreRadius"] = spec.Bore / 2,
             ["sleeveMin"] = -(spec.Stroke + 29) / 2, ["sleeveMax"] = (spec.Stroke + 29) / 2,

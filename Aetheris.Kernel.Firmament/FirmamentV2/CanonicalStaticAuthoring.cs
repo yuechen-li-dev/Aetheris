@@ -139,14 +139,14 @@ internal static class CanonicalStaticAuthoring
                         // A typed joint (Interface<Revolute> X { A: ...; B: ... }) is a contract and a Mate in one. The
                         // contract hoists; the Mate stays in the entry, where the assembly body realizes it.
                         var endpoints = declaration.Type.Name.Text == "Interface" && declaration.Type.Arguments.Count > 0 && declaration.Body is { } contract
-                            ? contract.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text is "A" or "B" or "a" or "b").ToArray() : [];
+                            ? contract.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text is "A" or "B" or "a" or "b" or "State" or "state").ToArray() : [];
                         if (endpoints.Length == 0) { hoisted.Add(FirmamentSyntaxWriter.Statement(declaration)); continue; }
                         hoisted.Add(FirmamentSyntaxWriter.Statement(declaration with
                         {
                             Body = declaration.Body! with { Statements = declaration.Body.Statements.Except(endpoints).ToArray() }
                         }));
                         var mate = FirmamentSyntaxParser.Parse($"Mate {declaration.Name!.Text}: {declaration.Name.Text} {{ "
-                            + string.Concat(endpoints.Select(f => $"{f.Name.Text.ToUpperInvariant()}: {FirmamentSyntaxWriter.Expression(f.Value)}; ")) + "}").Document;
+                            + string.Concat(endpoints.Select(f => $"{(f.Name.Text.Length == 1 ? f.Name.Text.ToUpperInvariant() : "State")}: {FirmamentSyntaxWriter.Expression(f.Value)}; ")) + "}").Document;
                         realized.AddRange(mate.Statements);
                     }
                     bound = bound.Where(d => d is not DeclarationSyntax { Occurrence: false, Type.Name.Text: "Struct" or "Interface" or "Closure" }).Concat(realized).ToArray();

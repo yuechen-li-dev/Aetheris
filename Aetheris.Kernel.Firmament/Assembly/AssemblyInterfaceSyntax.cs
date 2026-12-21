@@ -180,7 +180,9 @@ internal static class AssemblyInterfaceSyntax
         {
             var admitted = statement is RoleRequirementSyntax or InterfaceRelationSyntax or InterfaceFitSyntax or InterfaceMotionSyntax or InterfacePolicySyntax
                 || statement is DeclarationSyntax { Type.Name.Text: "Require" }
-                || statement is FieldSyntax field && (field.Name.Text is "A" or "B" || Fields.Any(name => FirmamentSyntaxFields.SameField(field.Name.Text, name)));
+                || statement is FieldSyntax field && (field.Name.Text is "A" or "B" || Fields.Any(name => FirmamentSyntaxFields.SameField(field.Name.Text, name))
+                    // state belongs to a realized joint: one that names its two endpoints.
+                    || FirmamentSyntaxFields.SameField(field.Name.Text, "State") && contract.Body.Statements.OfType<FieldSyntax>().Any(f => f.Name.Text is "A" or "B"));
             if (!admitted) diagnostics.Add(Diagnostic("assembly-interface-statement-unknown", $"Unknown statement or field in Interface '{contract.Name?.Text}'.", file, statement.Span));
             if (statement is InterfaceMotionSyntax motion && (motion.Kind.Text is not ("rotation" or "translation")
                 || motion.Axis.Text is not ("along-axis" or "about-axis")))
@@ -208,10 +210,20 @@ internal static class AssemblyInterfaceSyntax
                 && span.Start >= declaration.Span.Start && span.Start < declaration.Span.Start + declaration.Span.Length))
                 diagnostics.Add(Diagnostic(error.Code, error.Message, file, error.SourceSpan!));
             var roles = new List<MateRoleAssignment>();
+            (double Number, string Unit)? state = null;
             foreach (var statement in statements)
             {
                 if (statement is FieldSyntax field)
                 {
+                    // A joint's coordinate in the compiled configuration, in degrees or millimetres.
+                    if (FirmamentSyntaxFields.SameField(field.Name.Text, "State"))
+                    {
+                        if (state is not null) diagnostics.Add(Diagnostic("assembly-joint-state-invalid", "A joint declares state at most once.", file, field.Span));
+                        else if (FirmamentNumericEvaluation.TryEvaluate(field.Value, out var value) && double.IsFinite(value.Number) && value.Unit is "deg" or "mm")
+                            state = (value.Number, value.Unit);
+                        else diagnostics.Add(Diagnostic("assembly-joint-state-invalid", "Joint state requires one finite Angle (deg) or Length (mm).", file, field.Span));
+                        continue;
+                    }
                     if (typed && field.Name.Text is not ("A" or "B")) continue;
                     var path = Path(field.Value);
                     if (path is null) diagnostics.Add(Diagnostic("assembly-mate-endpoint-invalid", $"Role '{field.Name.Text}' requires a semantic occurrence path.", file, field.Span));
@@ -223,7 +235,7 @@ internal static class AssemblyInterfaceSyntax
                 diagnostics.Add(Diagnostic("assembly-mate-role-duplicate", $"Role '{duplicate.Key}' is assigned more than once.", file, declaration.Span));
             var name = declaration.Name.Text;
             result.Add(new(name, typed ? name : ((ReferenceSyntax)declaration.Annotation!).Name.Text, roles,
-                new(file + "#assembly-body", declaration.Span.Start, declaration.Span.Length)));
+                new(file + "#assembly-body", declaration.Span.Start, declaration.Span.Length)) { State = state });
         }
         return result;
     }

@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Topology;
+using Aetheris.Kernel.Core.Mechanisms;
 using Aetheris.Kernel.Firmament.Assembly;
 
 namespace Aetheris.EditableV8.Tests;
@@ -24,8 +25,15 @@ public sealed class EngineTests
         var repeat = new EngineAuthor(new()); Assert.Equal(source.Documents.OrderBy(p => p.Key), repeat.Engine(8).Documents.OrderBy(p => p.Key));
         Assert.Equal(JsonSerializer.Serialize(a), JsonSerializer.Serialize(repeat.Motion()));
         EngineMotion.Validate(a); EngineMotion.Validate(b);
-        foreach (var motion in new[] { a, b }) foreach (var binding in motion.Bindings.Where(b => !b.Kind.EndsWith("Spring", StringComparison.Ordinal)))
+        foreach (var motion in new[] { a, b }) foreach (var binding in motion.Bindings)
         {
+            // Rigid motion belongs to the compiler; the adapter keeps fixed parts and spring compression only.
+            if (binding.Kind is not ("Fixed" or "IntakeSpring" or "ExhaustSpring"))
+            {
+                Assert.Contains("engine-motion-compiler-owned", Assert.Throws<ArgumentException>(() => EngineMotion.Evaluate(motion, binding, 0)).Message);
+                continue;
+            }
+            if (binding.SpringAxis is null && binding.Kind != "Fixed") continue; // spring axes bind from the compiled assembly
             var atZero = EngineMotion.Evaluate(motion, binding, 0);
             var atCycle = EngineMotion.Evaluate(motion, binding, 720);
             Assert.All(atZero.Zip(binding.Rest), p => Assert.InRange(double.Abs(p.First - p.Second), 0, 1e-10));
@@ -55,7 +63,7 @@ public sealed class EngineTests
         Assert.Equal(21, export.Definitions.Count);
         var solved = EngineMotion.BindAssembly(engine.Motion(), result);
         AssertValveRetainerFit(result);
-        EngineMotion.ValidateSpringAlignment(solved);
+        EngineMotion.ValidateSpringAlignment(solved, result.Ir!);
         Assert.Equal(55, solved.Bindings.Single(b => b.Name == "MainJournal1").Rest[14] - engine.Bindings.Single(b => b.Name == "MainJournal1").Rest[14], 8);
         Assert.All(solved.Bindings, b => Assert.Equal("assembly-instance:" + b.SourcePath, b.OccurrenceId));
         foreach (var binding in solved.Bindings.Where(b => b.SpringAxis != null))
@@ -68,7 +76,7 @@ public sealed class EngineTests
 
     [Trait("Category", "Slow")]
     [Fact]
-    public void ClosuresPoseEveryRodAndPistonAsTheAnalyticalAdapterDoes()
+    public void CompilerPosesEveryRigidPartAsTheAnalyticalAdapterDoes()
     {
         var engine = new EngineAuthor(new()); var source = engine.Engine(8);
         // Rods and pistons carry no rest data: the compiler derives them from the crank angle.
@@ -97,20 +105,20 @@ public sealed class EngineTests
         }
         Assert.Equal(171, checkedReference);
 
-        // Two turns of the engine's own clip, every degree: the crank, each rod and each piston stack match the
-        // analytical adapter the browser demo still uses. Cams and valves are not on clips yet.
-        var moving = solved.Bindings.Where(b => b.Kind is "Crank" or "Rod" or "Piston").ToArray();
+        // Two turns of the engine's own clip, every degree: the crank, both camshafts, each rod, piston stack and
+        // valve train match the analytical law. Springs deform rather than move rigidly; they stay with the adapter.
+        var moving = solved.Bindings.Where(b => b.Kind is "Crank" or "Cam" or "Rod" or "Piston" or "Intake" or "Exhaust").ToArray();
         Assert.Equal(8 * 6, moving.Count(b => b.Kind is "Rod" or "Piston"));
+        Assert.Equal(8 * 6, moving.Count(b => b.Kind is "Intake" or "Exhaust"));
+        Assert.Equal(2 + 16, moving.Count(b => b.Kind == "Cam"));
         double worst = 0;
         for (var degree = 0; degree <= 720; degree++)
         {
-            var pose = AssemblyMotion.Evaluate(ir, "Cycle", degree / 360d, preserveEndpoint: true);
-            Assert.True(pose.IsSuccess, $"{degree}: " + string.Join("\n", pose.Diagnostics.Select(d => d.Code + ": " + d.Message)));
-            var posed = pose.Instances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
+            var posed = EngineMotion.Sample(solved, ir, degree);
             foreach (var binding in moving)
             {
-                var expected = EngineMotion.Evaluate(solved, binding, degree);
-                var actual = posed[binding.OccurrenceId!].ResolvedTransform!.Matrix;
+                var expected = AnalyticalPose(solved, binding, degree);
+                var actual = posed[binding.OccurrenceId!];
                 worst = double.Max(worst, expected.Zip(actual).Max(p => double.Abs(p.First - p.Second)));
             }
         }
@@ -141,6 +149,51 @@ public sealed class EngineTests
         unsafeDesign.Engine(8);
         var failure = Assert.Throws<InvalidOperationException>(() => EngineMotion.Validate(unsafeDesign.Motion()));
         Assert.Contains("engine-sweep-failed", failure.Message);
+    }
+
+    /// <summary>The analytical law each rigid part follows, independent of the compiler: the crank and cams turn
+    /// clockwise about +Z (cams at half speed), rods and pistons follow SliderCrank, and valve trains drop by their
+    /// sin² lift from the cylinder's firing angle. Translations are measured from the compiled rest pose.</summary>
+    private static double[] AnalyticalPose(EngineMotionManifest manifest, EngineBinding binding, double degrees)
+    {
+        var transform = binding.Rest.ToArray();
+        var angle = degrees * double.Pi / 180;
+        if (binding.Kind is "Crank" or "Cam")
+        {
+            var turn = binding.Kind == "Cam" ? angle * manifest.CamRatio : angle;
+            var s = double.Sin(turn); var c = double.Cos(turn);
+            for (var i = 0; i < 12; i += 4)
+            {
+                transform[i] = c * binding.Rest[i] + s * binding.Rest[i + 1];
+                transform[i + 1] = -s * binding.Rest[i] + c * binding.Rest[i + 1];
+            }
+            if (binding.Kind == "Crank")
+            {
+                transform[12] = c * binding.Rest[12] + s * binding.Rest[13];
+                transform[13] = -s * binding.Rest[12] + c * binding.Rest[13];
+            }
+            return transform;
+        }
+        var cylinder = manifest.Cylinders.Single(c => c.Number == binding.Cylinder);
+        var mechanism = new SliderCrank(manifest.Spec.CrankRadius, manifest.Spec.RodLength);
+        var pose = mechanism.Evaluate(angle, cylinder.BankRadians, cylinder.CrankpinRadians);
+        if (binding.Kind == "Rod")
+        {
+            var s = double.Sin(pose.RodAngleRadians); var c = double.Cos(pose.RodAngleRadians);
+            return [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, pose.CrankPin.X, pose.CrankPin.Y, cylinder.Z, 1];
+        }
+        double displacement;
+        if (binding.Kind == "Piston")
+            displacement = pose.PistonPositionMm - mechanism.Evaluate(0, cylinder.BankRadians, cylinder.CrankpinRadians).PistonPositionMm;
+        else
+        {
+            var opening = binding.Kind == "Intake" ? manifest.Spec.IntakeOpeningDegrees : manifest.Spec.ExhaustOpeningDegrees;
+            double Lift(double at) => PrescribedMotion.ValveLift(at - cylinder.IgnitionDegrees, opening, manifest.Spec.ValveDurationDegrees, manifest.Spec.ValveLift, manifest.CycleDegrees);
+            displacement = -(Lift(degrees) - Lift(0));
+        }
+        transform[12] += double.Sin(cylinder.BankRadians) * displacement;
+        transform[13] += double.Cos(cylinder.BankRadians) * displacement;
+        return transform;
     }
 
     private static void AssertValveRetainerFit(AssemblyM1CompilationResult result)

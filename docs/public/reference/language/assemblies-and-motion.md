@@ -45,6 +45,21 @@ Or apply it inline, as in lesson 6:
 - A Mate is applied at compile time. It is not a runtime call.
 - Unknown clauses, duplicate assignments and unresolved roles reject.
 
+A `Revolute` or `Prismatic` joint can declare `state:`, its coordinate in the
+compiled configuration, in degrees or millimetres:
+
+```firmament
+Interface<Prismatic> IntakeLift { a: Unit.Head.IntakeGuide.Frame; b: Unit.IntakeValve.Guide.Frame; state: config.rest.intakeLift; }
+```
+
+The two frames still coincide at zero, and every motion is measured from there; the
+static model (STEP export, `asm inspect`) shows the joint at its state. A Track
+writes the coordinate directly, so a clip's pose at a crank angle does not depend on
+the state. `state` also works on a `Mate` that applies a typed family, and in Pattern
+entries and reusable Subassemblies. A wrong unit, `state` on a `Fixed` joint or on a
+contract with no endpoints, a duplicated `state`, or `state` on a coordinate a Closure
+derives all reject.
+
 Older source uses custom `Interface` blocks with `Role ... requires ...` and
 `Lower ...` clauses. They still compile, but new relationships should use the
 typed families, and `Interface<Custom>` only when explicit low-level relations

@@ -7,6 +7,7 @@ Record EngineDimensions {
   deckHeight: Length
   sleeveSeatHeight: Length
   rodLength: Length
+  valveLift: Length
   rodHeight: Length
   rodCenter: Length
   pistonRadius: Length
@@ -34,6 +35,7 @@ Static d: EngineDimensions = EngineDimensions {
   deckHeight: 232mm
   sleeveSeatHeight: 173.5mm
   rodLength: 145mm
+  valveLift: 9mm
   rodHeight: 193mm
   rodCenter: 72.5mm
   pistonRadius: 44.700000000000003mm

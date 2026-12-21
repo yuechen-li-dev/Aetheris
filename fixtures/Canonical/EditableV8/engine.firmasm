@@ -57,13 +57,41 @@ Assembly EditableV8 {
   // The crankshaft turns in the crankcase; its angle is the engine's only motion state.
   Interface<Revolute> Crank { a: EditableV8.Crankcase.Mount.Frame; b: EditableV8.Crankshaft.Mount.Frame; }
   Mate InstallCrankcase: ShaftLayout { member: EditableV8.Crankcase.Mount; at: 0mm; clocking: 0deg; }
-  Interface<Fixed> RightCamLayout { datum: EngineLayout.RightCam; members: [EditableV8.CamRight.Mount]; }
-  Mate InstallRightCam: RightCamLayout { member: EditableV8.CamRight.Mount; at: 0mm; clocking: 0deg; }
-  Interface<Fixed> LeftCamLayout { datum: EngineLayout.LeftCam; members: [EditableV8.CamLeft.Mount]; }
-  Mate InstallLeftCam: LeftCamLayout { member: EditableV8.CamLeft.Mount; at: 0mm; clocking: 0deg; }
+  // Each camshaft turns on its bank's cam datum at half crank speed.
+  Interface<Revolute> RightCamLayout { datum: EngineLayout.RightCam; members: [EditableV8.CamRight.Mount]; }
+  Mate RightCam: RightCamLayout { member: EditableV8.CamRight.Mount; at: 0mm; clocking: 0deg; }
+  Interface<Revolute> LeftCamLayout { datum: EngineLayout.LeftCam; members: [EditableV8.CamLeft.Mount]; }
+  Mate LeftCam: LeftCamLayout { member: EditableV8.CamLeft.Mount; at: 0mm; clocking: 0deg; }
   anchor: EditableV8;
 }
-// Two crank turns, clockwise about +Z as the engine runs; the closures derive every rod and piston.
+// Valve lift over the 720° cycle, from the cylinder's own firing angle: sin² pulses of 180°. Cosine keys at opening,
+// peak and closing reproduce L·sin²(πt/T) exactly.
+Keyframes<Angle,Length> IntakeLift {
+  period: 720deg
+  interpolation: Cosine
+  Keyframe Rest { at: 0deg; value: 0mm }
+  Keyframe Open { at: 360deg; value: 0mm }
+  Keyframe Peak { at: 450deg; value: d.valveLift }
+  Keyframe Close { at: 540deg; value: 0mm }
+  Keyframe End { at: 720deg; value: 0mm }
+}
+Keyframes<Angle,Length> ExhaustLift {
+  period: 720deg
+  interpolation: Cosine
+  Keyframe Rest { at: 0deg; value: 0mm }
+  Keyframe Open { at: 180deg; value: 0mm }
+  Keyframe Peak { at: 270deg; value: d.valveLift }
+  Keyframe Close { at: 360deg; value: 0mm }
+  Keyframe End { at: 720deg; value: 0mm }
+}
+// The camshafts turn at half crank speed over the clip's two crank turns.
+Keyframes<Angle,Angle> HalfSpeed {
+  interpolation: Linear
+  Keyframe Start { at: -720deg; value: -360deg }
+  Keyframe Finish { at: 0deg; value: 0deg }
+}
+// Two crank turns, clockwise about +Z as the engine runs. The closures derive every rod and piston; the valves
+// follow their lift curves from the crank angle less each cylinder's firing angle.
 Motion Cycle {
   duration: 2s
   repeat: Loop
@@ -73,4 +101,22 @@ Motion Cycle {
     Keyframe Start { at: 0s; value: 0deg }
     Keyframe Finish { at: 2s; value: -720deg }
   }
+  Track RightCamTurn { target: EditableV8.RightCam.angle; values: HalfSpeed; input: EditableV8.Crank.angle }
+  Track LeftCamTurn { target: EditableV8.LeftCam.angle; values: HalfSpeed; input: EditableV8.Crank.angle }
+  Track C1Intake { target: EditableV8.Cylinders.C1.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 0deg }
+  Track C1Exhaust { target: EditableV8.Cylinders.C1.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 0deg }
+  Track C2Intake { target: EditableV8.Cylinders.C2.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 630deg }
+  Track C2Exhaust { target: EditableV8.Cylinders.C2.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 630deg }
+  Track C3Intake { target: EditableV8.Cylinders.C3.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 270deg }
+  Track C3Exhaust { target: EditableV8.Cylinders.C3.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 270deg }
+  Track C4Intake { target: EditableV8.Cylinders.C4.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 540deg }
+  Track C4Exhaust { target: EditableV8.Cylinders.C4.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 540deg }
+  Track C5Intake { target: EditableV8.Cylinders.C5.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 90deg }
+  Track C5Exhaust { target: EditableV8.Cylinders.C5.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 90deg }
+  Track C6Intake { target: EditableV8.Cylinders.C6.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 360deg }
+  Track C6Exhaust { target: EditableV8.Cylinders.C6.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 360deg }
+  Track C7Intake { target: EditableV8.Cylinders.C7.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 180deg }
+  Track C7Exhaust { target: EditableV8.Cylinders.C7.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 180deg }
+  Track C8Intake { target: EditableV8.Cylinders.C8.Cylinder.Intake.translation; values: IntakeLift; input: -EditableV8.Crank.angle - 450deg }
+  Track C8Exhaust { target: EditableV8.Cylinders.C8.Cylinder.Exhaust.translation; values: ExhaustLift; input: -EditableV8.Crank.angle - 450deg }
 }

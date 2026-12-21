@@ -103,5 +103,7 @@ at runtime and reports a diagnostic, never a silently wrong pose.
 2. V8 rods and pistons on closures. Done (`reports/2026-12/slider-crank-closure-m2.md`):
    acceptance 3 met; acceptance 4 met for rods and pistons, while the C# adapter still
    poses cams and valves and drives the browser until milestone 3.
-3. V8 cams and valves on Motion and Keyframes.
+3. V8 cams and valves on Motion and Keyframes. Done (`reports/2026-12/slider-crank-closure-m3.md`):
+   acceptance 4 met; C# computes no rigid poses. The browser keeps its JavaScript
+   evaluator, now qualified against compiler samples, and C# still compresses springs.
 4. Spring deformation (separate proposal).

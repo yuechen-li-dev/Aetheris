@@ -4,9 +4,11 @@ The editable V8 is an authored Firmament project: reusable Parts, one typed
 Cylinder Subassembly, a keyed assembly Pattern, and a static Scene. The crankshaft
 turns on a Revolute joint, and each cylinder's SliderCrank closure derives its rod
 angle and piston travel, so the compiled configuration and every sampled pose come
-from the compiler. C# supplies engineering dimensions and each cylinder's valve
-rest state. The browser consumes compiler artifacts and the bounded slider-crank
-evaluator.
+from the compiler. Both camshafts turn on Revolute joints and every valve slides
+in its head guide, driven by `Motion Cycle` from the crank angle. C# supplies
+engineering dimensions and each cylinder's valve rest state, and compresses the
+valve springs. The browser plays a JavaScript evaluator that is checked against
+the compiler's samples.
 
 ## Read and edit the project
 
@@ -123,7 +125,9 @@ keep the same hierarchy and occurrence IDs. Old flat IDs are not retained as a
 second identity scheme.
 
 The Scene is a static rest-pose projection. Its placement does not add mechanical
-joints or carry the demo's runtime motion evaluator. For static interchange:
+joints or carry the engine's motion. Sample the engine itself with
+`aetheris asm motion fixtures/Canonical/EditableV8/engine.firmasm --clip Cycle --time 0.25 --json`.
+For static interchange:
 
 ```powershell
 dotnet Aetheris.CLI/bin/Release/net10.0/aetheris.dll validate fixtures/Canonical/EditableV8/engine.firmasm --json
@@ -143,11 +147,24 @@ remain the qualification reference.
 
 The compiler now retains articulated Subassembly graphs and admits typed Motion
 clips through its ordinary Assembly path. See [syntax](../reference/language/assemblies-and-motion.md#shared-datums-and-articulated-motion).
-The crank, rods and pistons are on the compiler: one Revolute crank, a
-[SliderCrank closure](../reference/language/assemblies-and-motion.md#slider-crank-closure)
-per cylinder, and `Motion Cycle`. Over 0–720° in 1° steps their sampled poses match the
-analytical adapter within 1e-9 mm. Cams and valves are still placed from `CylinderRest`
-valve lift and spring pitch, and the browser still plays the native/browser motion
-adapter; moving them onto Motion clips and Keyframes, and the adapter onto compiler
-samples, is the next step. Axial spring baking still needs compiler admission.
-Do not infer full declarative V8 motion from the general rigid-joint witness.
+Every rigid part moves on the compiler:
+
+- the crankshaft on `Interface<Revolute> Crank`, and each rod and piston through its
+  cylinder's [SliderCrank closure](../reference/language/assemblies-and-motion.md#slider-crank-closure);
+- each camshaft on a datum Revolute at its bank's cam datum, driven by the `HalfSpeed`
+  Keyframes from the crank angle;
+- each valve on `Interface<Prismatic>` in its head guide, with its stem and retainer
+  riding on it, driven by the shared `IntakeLift` and `ExhaustLift` Keyframes from the
+  crank angle less that cylinder's firing angle. The lift curves' Cosine keys at
+  opening, peak and closing reproduce a sin² pulse exactly.
+
+`Motion Cycle` drives all of them; `EngineMotion.Sample` reads every rigid pose from
+it. Over 0–720° in 1° steps those poses match the analytical slider-crank, cam and
+valve laws within 1e-9 mm. Each valve joint's `state` is its rest lift, so the static
+model shows open valves where the baked spring geometry is compressed.
+
+Two things remain outside the compiler. Valve springs compress by scaling along
+their winding axis; that is a deformation, which the compiler does not model, so
+`EngineMotion` still applies it and spring pitch is still rest data. The browser
+plays its JavaScript copy of the motion laws; the browser parity check compares it
+with the compiler's samples, not with a C# adapter.

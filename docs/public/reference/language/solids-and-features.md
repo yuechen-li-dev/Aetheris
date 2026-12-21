@@ -658,6 +658,33 @@ LF line endings. Paths use absolute `M`, `L`, circular `A`, and `Z`, with one
 closed outline per path. The outlines must be disjoint and clear the face's
 edges and the solid's other boundaries through the entire engraving depth.
 
+## Named regions
+
+A `Region` names faces of a part, so analyses and PMI can say what a face is for
+instead of which face it is. Declare it in the owning Model or Struct.
+
+```firmament
+Region Clamp { faces: [Plate.face(-X)] }
+Region Ends { faces: [Clamp, Plate.face(+X)] }
+Region PinBore { feature: Plate.Pin }
+Pmi { Datum A { target: Clamp } }
+```
+
+- Use exactly one of `faces` or `feature`. `faces` takes `Body.face(±X)` and the
+  other axes, `Body.face(#170)` on an imported body, and other Regions. `feature`
+  takes a Hole, Slot or Pocket: the faces it made.
+- All faces of one Region belong to one body.
+- A Region never changes the geometry or the exported file.
+- A PMI `target` accepts a Region with one face or feature. It means the same as
+  writing that face there.
+- An unknown body or feature, a repeated name, an empty list and a Region that
+  contains itself are rejected. A face on a side the body does not have is
+  reported by whatever uses the Region, not by the declaration.
+
+The [pin plate with named regions](../../../../fixtures/Canonical/FEA/pin-plate-regions.firmament)
+uses them in an [analysis](../../firmament/fea.md#name-the-faces). Regions cannot yet be
+exposed to an Assembly.
+
 ## Selection values
 
 Use `Selection name = expression` in the owning Model or Struct to name a

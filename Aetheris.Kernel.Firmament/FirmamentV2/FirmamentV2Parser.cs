@@ -572,6 +572,11 @@ public static partial class FirmamentV2Parser
                     OwnsUnifiedAdmission = compileTime.Diagnostics.Any(d => d.Severity is "error" or "fatal") };
         }
         source = featureExpansion.Source;
+        var namedRegions = NamedRegionAuthoring.Bind(source, authoredSourceText);
+        if (namedRegions is { Diagnostics.Count: > 0 })
+            return FirmamentV2ParseResult.Failure(namedRegions.Diagnostics.Select(d => d.Code).ToArray())
+                with { SyntaxDiagnostics = namedRegions.Diagnostics, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedMechanical" };
+        source = namedRegions?.Source ?? source;
         var selectors = SelectorBundleAuthoring.Bind(source, authoredSourceText, compileTime, featureExpansion.Invocations);
         if (selectors is { Diagnostics.Count: > 0 })
             return FirmamentV2ParseResult.Failure(selectors.Diagnostics.Select(d => d.Code).ToArray())
@@ -690,6 +695,7 @@ public static partial class FirmamentV2Parser
                 with { DiagnosticSource = source };
             if (!parsed.IsSuccess) parsed = FirmamentInputProvenance.LocateFootprintErrors(parsed, featureExpansion);
             if (parsed.Document is null) return parsed with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true };
+            if (namedRegions is not null) parsed = parsed with { Document = parsed.Document with { NamedRegions = namedRegions.Regions } };
             if (selectors is not null)
             {
                 if (parsed.BoundComposition?.Feature is not { } selectedBody)

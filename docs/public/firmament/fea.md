@@ -83,6 +83,28 @@ per area in all three directions. It carries tension and shear as well as
 compression. Both conditions require `ProductionSolid`. Native results
 remain available but Abaqus deck export is unavailable for these cases.
 
+### Name the faces
+
+A condition's `Region` also accepts a [named region](../reference/language/solids-and-features.md#named-regions)
+of the part, or `Datum(A)` for the face a PMI datum targets.
+
+```firmament
+Region Clamp { faces: [Plate.face(-X)] }
+Region PinBore { feature: Plate.Pin }
+Analysis LinearElastic Pull {
+    ...
+    Foundation Backing { region: Clamp; pressure: 10MPa; compression: 0.01mm }
+    Bearing PinLoad { region: PinBore; vector: [400N, 0N, 0N] }
+}
+```
+
+The [named pin plate](../../../fixtures/Canonical/FEA/pin-plate-regions.firmament)
+gives exactly the same results as the first one. The JSON report adds the name as
+`regionName` beside each condition's `region`. A condition takes one face or feature:
+a Region with several faces is rejected, so give each condition its own Region.
+On an imported part, declare the body with `InlineStep Source { path: "..." }`
+and name its faces as `Source.face(#170)`.
+
 Try a second example with a [slotted strap](../../../fixtures/Canonical/FEA/slotted-strap.firmament).
 
 ```powershell

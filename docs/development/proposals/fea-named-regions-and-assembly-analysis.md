@@ -349,7 +349,9 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 ## Milestones (after the spikes)
 
 1. **A1. Native `Region` and Region ports.** Witness: the pin plate with Regions gives bit-identical
-   results to its selector form.
+   results to its selector form. *First half done* (`fea-named-regions-a1.md`): Regions in Models and Structs, analysis
+   conditions, `Datum(A)` and PMI targets. Remaining: `expose` and assembly ports, several faces in one condition, profile
+   sides, and region names on every reported quantity.
 2. **A2. Imported Regions.** Witness: CTC-01 with a renumbered copy, which must reject naming the moved
    face.
 3. **B1. Contacts.** `contact:`, `Interface<Contact>`, compile checks and `asm check --contacts`. No FEA

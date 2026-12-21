@@ -13,6 +13,8 @@ public sealed record FirmamentV2Document(string ModelName, string Units, IReadOn
     public IReadOnlyList<FirmamentGeometryAssertion> GeometryAssertions { get; init; } = [];
     public IReadOnlyList<FirmamentV2RemovalDecl> Removals { get; init; } = [];
     internal SelectorBundleAuthoring.Result? SelectorBindings { get; init; }
+    /// <summary>Faces the part names with <c>Region</c>. They are selectors; nothing here is bound to a body yet.</summary>
+    public IReadOnlyList<FirmamentNamedRegion> NamedRegions { get; init; } = [];
     public FirmamentV2SolidBinding Solid => Solids[^1];
     public FirmamentV2SideHoleIntent? SideHoleIntent => ModifyBlocks?.SelectMany(m => m.Regions.Select(r =>
     {

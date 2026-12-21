@@ -54,7 +54,11 @@ public static class FirmamentAnalysisCompiler
         var open=0;
         var analysisSpan=new AnalysisProvenance(sourcePath??"<memory>",declaration.Span.Start,declaration.Span.Length,"Analysis LinearElastic "+declaration.Name?.Text);
         var chars=source.ToCharArray();for(var i=declaration.Span.Start;i<declaration.Span.Start+declaration.Span.Length;i++)if(chars[i] is not ('\r' or '\n'))chars[i]=' ';
-        var stripped=new string(chars);
+        var partRegions=NamedRegionAuthoring.Resolve(new string(chars),new string(chars));
+        if(partRegions.Diagnostics.Count>0)
+            return Done(null,partRegions.Diagnostics.Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
+                d.SourceSpan is {} span?new(sourcePath??"<memory>",binding.OriginalSpan(span)?.Start??span.Start,span.Length,"Region"):analysisSpan)).ToArray(),started);
+        var stripped=partRegions.Source;
         var modeText=Scalar(block,"mode")??nameof(AnalysisMode.ProductionSolid);
         if((!Enum.TryParse<AnalysisMode>(modeText,true,out var mode)||!Enum.IsDefined(mode))){diagnostics.Add(Error("fea-analysis-mode-invalid",$"Analysis mode '{modeText}' is unsupported.",sourcePath));return Done(null,diagnostics,started);}
         var bodyExpression=Scalar(block,"body")??string.Empty;
@@ -96,10 +100,11 @@ public static class FirmamentAnalysisCompiler
                 var imported=Step242Importer.ImportBody(File.ReadAllText(directInline!.NormalizedPath));
                 if(!imported.IsSuccess||imported.Value is null){diagnostics.Add(Error("firmament-analysis-inline-step-import-failed",string.Join("; ",imported.Diagnostics.Select(item=>item.Message)),sourcePath));return Done(null,diagnostics,started);}
                 resource=new(bodyId,directInline.ContentHash,imported.Value);
+                var faceMap=new Dictionary<string,FaceId>(StringComparer.Ordinal);
+                foreach(var pair in directInline.TopologyMap.FaceEntityToFaceId){var token=pair.Value.StartsWith("face-",StringComparison.Ordinal)?pair.Value[5..]:pair.Value;if(int.TryParse(token,out var id))faceMap[pair.Key]=new(id);}
+                semanticFaceIds=faceMap.ToDictionary(pair=>pair.Key,pair=>pair.Value.Value.ToString(CultureInfo.InvariantCulture),StringComparer.Ordinal);
                 if(sourceParse.Document!.RecognizedRegions?.Count>0)
                 {
-                    var faceMap=new Dictionary<string,FaceId>(StringComparer.Ordinal);
-                    foreach(var pair in directInline.TopologyMap.FaceEntityToFaceId){var token=pair.Value.StartsWith("face-",StringComparison.Ordinal)?pair.Value[5..]:pair.Value;if(int.TryParse(token,out var id))faceMap[pair.Key]=new(id);}
                     var semanticRoot=FirmamentSemanticValues.FromRecognizedRegions(sourceParse.Document,resource.Body,faceMap,directInline.ContentHash,new(sourcePath??"<memory>",0,stripped.Length)).Single(value=>value.Type.Name=="ImportedBody");
                     foreach(var member in semanticRoot.ExposedMembers)namedRegions[bodyId+"."+member.Key]=member.Value;
                 }
@@ -246,7 +251,27 @@ public static class FirmamentAnalysisCompiler
             if(structural is null){diagnostics.Add(new("fea-material-missing-structural-properties",AnalysisDiagnosticSeverity.Error,$"Material '{materialReference}' does not provide density, Young's modulus, Poisson ratio, yield strength, and ultimate tensile strength for its reference condition.",materialProv));return Done(null,diagnostics,started);}
             material=new LinearElasticMaterialIr(resolved.Identity.DisplayName,structural.YoungsModulus.SiValue,structural.PoissonsRatio.SiValue,structural.Density.SiValue,bodyId,materialProv,$"{resolved.Identity.CatalogId}:{resolved.Identity.StableId}",resolved.ConstitutiveClass,structural.YieldStrength.SiValue,resolved);
         }
-        (SemanticRegionBinding? Region,AnalysisDiagnostic? Diagnostic) NormalizeRegion(string path,AnalysisProvenance provenance)
+        // A Region or Datum name stands for the selector it was given, so naming a face cannot change a result.
+        (string? Path,string? Name,AnalysisDiagnostic? Diagnostic) NamedSelector(string text,AnalysisProvenance provenance)
+        {
+            (string?,string?,AnalysisDiagnostic?) Reject(string code,string message)=>(null,null,new(code,AnalysisDiagnosticSeverity.Error,message,provenance));
+            if(Regex.Match(text,@"^[Dd]atum\(\s*(?<name>[A-Za-z_]\w*)\s*\)$") is {Success:true} datum)
+                return partRegions.Datums.TryGetValue(datum.Groups["name"].Value,out var target)?(bodyId+"."+target,text,null)
+                    :Reject("fea-region-datum-unknown",$"'{text}' does not name a Pmi Datum of this part with one face or feature as its target.");
+            if(partRegions.Regions.SingleOrDefault(r=>r.Name==text) is not {} region)
+                return Regex.IsMatch(text,@"^[A-Za-z_]\w*$")?Reject("fea-region-unknown",$"'{text}' is not a Region of this part"+(partRegions.Regions.Count==0?".":$". It declares {string.Join(", ",partRegions.Regions.Select(r=>r.Name))}."))
+                    :(text,null,null);
+            if(region.Body!=bodyId)return Reject("fea-region-body-mismatch",$"Region '{text}' names faces of '{region.Body}', but the Analysis body is '{bodyId}'.");
+            if(region.Selectors.Count>1)return Reject("fea-region-multiple-faces",$"Region '{text}' has {region.Selectors.Count} faces. A condition takes one face or feature; name each in its own Region.");
+            return(region.Selectors[0],text,null);
+        }
+        (SemanticRegionBinding? Region,AnalysisDiagnostic? Diagnostic) NormalizeRegion(string text,AnalysisProvenance provenance)
+        {
+            var named=NamedSelector(text,provenance);if(named.Diagnostic is not null)return(null,named.Diagnostic);
+            var normalized=NormalizeSelector(named.Path!,provenance);
+            return normalized.Region is null||named.Name is null?normalized:(normalized.Region with{RegionName=named.Name},null);
+        }
+        (SemanticRegionBinding? Region,AnalysisDiagnostic? Diagnostic) NormalizeSelector(string path,AnalysisProvenance provenance)
         {
             if(midsurfacePatchGraph is not null)
             {
@@ -289,7 +314,8 @@ public static class FirmamentAnalysisCompiler
             var path=Scalar(nested.Body,"region")??"";
             var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Bearing "+nested.Name);
             var vector=Vector(Scalar(nested.Body,"vector"),true);
-            loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,path,Provenance:prov,SemanticStableId:path,ExactBindingKind:"ShaftWall"),
+            var named=NamedSelector(path,prov);if(named.Diagnostic is not null){diagnostics.Add(named.Diagnostic);continue;}
+            loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,named.Path!,Provenance:prov,SemanticStableId:named.Path,ExactBindingKind:"ShaftWall"){RegionName=named.Name},
                 vector,0,prov,LoadDistributionPolicy.CosineBearing));
         }
         foreach(var keyword in new[]{("Traction",BoundaryLoadKind.Traction),("Force",BoundaryLoadKind.ResultantForce),("Pressure",BoundaryLoadKind.Pressure)})foreach(var nested in NestedAll(block,keyword.Item1))

@@ -32,7 +32,11 @@ public sealed record SemanticRegionBinding(
     AnalysisProvenance? Provenance = null,
     string? SemanticStableId = null,
     IReadOnlyList<string>? CapabilityEvidence = null,
-    string? ExactBindingKind = null);
+    string? ExactBindingKind = null)
+{
+    /// <summary>The name the condition used (a Region, or Datum(A)), when it did not name the faces directly.</summary>
+    public string? RegionName { get; init; }
+}
 
 public sealed record LinearElasticMaterialIr(
     string Id,

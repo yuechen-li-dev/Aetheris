@@ -201,4 +201,7 @@ public static class RevoluteInterfaceSemanticDeclaration { }
 [FirmamentField("B", "B", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "Child occurrence's source-addressable DatumFrame-capable semantic port.")]
 public static class PrismaticInterfaceSemanticDeclaration { }
 
-
+[FirmamentConstruct("NamedRegion", "Region", Context = "Model or Struct", Entry = "Region clamp { faces: [body.face(-X)] }", Description = "Names faces of the part for analyses and Pmi targets. It never changes geometry. Use exactly one of faces or feature.")]
+[FirmamentField("Faces", "Faces", FirmamentSchemaValueKind.String, Description = "Faces such as body.face(-X), body.face(#170) on an imported body, or other Regions.")]
+[FirmamentField("Feature", "Feature", FirmamentSchemaValueKind.String, Description = "A Hole, Slot or Pocket, as body.name: the faces it made.")]
+public static class NamedRegionSemanticDeclaration { }

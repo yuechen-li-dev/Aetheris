@@ -7,8 +7,17 @@ namespace Aetheris.FEA.Mechanics;
 
 public readonly record struct MechanicsQuadraturePoint(Point3D Position, double Weight, double Xi, double Eta, double Zeta);
 
-/// <summary>Solver integration evidence; intentionally distinct from Continuum GeometrySamplePlan.</summary>
-public sealed record MechanicsQuadraturePlan(string Rule, IReadOnlyList<MechanicsQuadraturePoint> Points, double IntegratedVolume, bool FullCellFastPath);
+/// <summary>
+/// Solver integration evidence; intentionally distinct from Continuum GeometrySamplePlan. <see cref="Points"/> is the
+/// integration rule. On a cut cell it is moment-fitted, so a point may lie outside the body and a weight may be
+/// negative. <see cref="MaterialPoints"/> are occupied sample points with positive weights, for reading the field
+/// inside the body; on a full cell they are the integration points.
+/// </summary>
+public sealed record MechanicsQuadraturePlan(string Rule, IReadOnlyList<MechanicsQuadraturePoint> Points, double IntegratedVolume, bool FullCellFastPath)
+{
+    private readonly IReadOnlyList<MechanicsQuadraturePoint>? materialPoints;
+    public IReadOnlyList<MechanicsQuadraturePoint> MaterialPoints { get => materialPoints ?? Points; init => materialPoints = value; }
+}
 
 public readonly record struct MechanicsBoundaryQuadraturePoint(Point3D Position,double AreaWeight,Vector3D OutwardNormal,IReadOnlyList<double> ShapeFunctions);
 public sealed record MechanicsBoundaryFragment(CellIndex Cell,IReadOnlyList<Point3D> Polygon,IReadOnlyList<MechanicsBoundaryQuadraturePoint> Points,double Area,string OwnershipKey);
@@ -38,6 +47,13 @@ public sealed record CellStrainResult(int I,int J,int K,Point3D Position,Symmetr
 {
     public SectionLocation? Section { get; init; }
 }
+/// <summary>
+/// Error evidence for one integration leaf: <see cref="Indicator"/> is the energy norm of recovered minus element stress
+/// over the leaf (Zienkiewicz–Zhu), <see cref="Energy"/> the energy norm of the element stress, and
+/// <see cref="PeakVonMisesPascal"/> the largest recovered von Mises stress at its material points.
+/// </summary>
+public sealed record LeafErrorEvidence(Aetheris.Continuum.Lattice.CellIndex Leaf,BoundingBox3D Bounds,int Level,double Indicator,double Energy,double PeakVonMisesPascal);
+
 /// <summary>Largest von Mises stress of the patch-recovered nodal field, over the body's material points.</summary>
 public sealed record RecoveredStressPeak(Point3D Position,SymmetricTensor StressPascal,double VonMisesPascal);
 
@@ -127,7 +143,7 @@ public sealed record ExperimentalShellEvidence(
     ExperimentalLinearSolverEvidence? Solver=null,
     NativeSheetMetalShellEvidence? NativeSheetMetal=null);
 
-public enum ImmersedBasisTreatmentKind { Ordinary, Aggregated }
+public enum ImmersedBasisTreatmentKind { Ordinary, Aggregated, Hanging }
 public enum BoundaryEnforcementKind { StrongNearestNode, SymmetricNitsche, ElasticFoundation }
 public sealed record BasisSupportEvidence(int NodeId,Point3D Position,double PhysicalSupportMeasure,double NominalSupportMeasure,double NormalizedSupport,int ActiveIncidentCells);
 public sealed record BasisTreatmentEvidence(int SourceNodeId,ImmersedBasisTreatmentKind Treatment,double Utility,IReadOnlyDictionary<string,double> Features,IReadOnlyList<string> Rejections,CellIndex? RootCell,IReadOnlyDictionary<int,double> ExtensionWeights,IReadOnlyDictionary<string,double>? CandidateUtilities=null);
@@ -159,6 +175,8 @@ public sealed record LinearElasticAnalysisResult(
 {
     /// <summary>Peak of the patch-recovered stress field; null when stress was not requested or the formulation has none.</summary>
     public RecoveredStressPeak? RecoveredPeakStress { get; init; }
+    /// <summary>Per-leaf error evidence of the solid solve, for adaptive refinement; empty for other formulations.</summary>
+    public IReadOnlyList<LeafErrorEvidence> Leaves { get; init; } = [];
     internal IReadOnlyList<double?> ProbeValues { get; init; } = [];
     internal IReadOnlyList<SymmetricTensor?> ProbeStresses { get; init; } = [];
     public LayeredPlateEvidence? LayeredPlate { get; init; }

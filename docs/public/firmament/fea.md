@@ -4,7 +4,9 @@ The default solid FEA path is `Analysis LinearElastic` with the `LinearElasticIs
 
 Each lattice cell is a trilinear hexahedron enhanced with nine internal incompatible modes, condensed out of the global system. A plain trilinear cell cannot bend without spurious shear, so it reports deflections far below the true value on slender parts; the enhanced cell follows beam theory to a few percent with one or two cells through the depth. On a cut cell the modes are corrected over its occupied part, so constant strain is still reproduced exactly. `MechanicsSolveOptions.IncompatibleModes = false` restores the plain cell for comparison.
 
-Stress is recovered by a weighted least-squares fit over the cells around each node, using the quadrature points of every cell at least a fifth full. Slivers of cut cells are left out because their strain is poorly determined. Values between nodes are trilinear. `RecoveredPeakStress` and `maxVonMises` report the largest von Mises value of this field over material points: nodes inside the body, cut-cell quadrature points and points located on the surface. Because the field is continuous, the peak's value and position depend on the solution rather than on where cell centres fall, and a refinement study can judge it. Under refinement the recovered peak approaches a stress concentration from below. On a finite plate with a central hole at four cells per hole radius it reads about 9% low, and about 4% low at six. A peak that keeps rising under refinement marks a singularity, such as a sharp re-entrant corner or the edge of a fully clamped face.
+A cell the surface cuts is integrated with a 27-point rule fitted to the moments of its occupied part, so every stiffness term of the cell is integrated as it is over the true region rather than over a staircase of sub-cells. The moments come from bisection toward the surface: where the surface crosses a small box as one plane, the box is clipped by that plane exactly, and edges, corners and thin walls bisect further. A body at any orientation to the lattice therefore carries uniform stress exactly up to small errors along its edges; a bar rotated off all three axes stays within 0.1% of the exact displacement field. Classification of an imported STEP body is the costly step, about 1,700 point queries per cut cell, and runs in parallel across cells. `CutCellQuadraturePerAxis` sets the density of the occupied sample points used to read stress inside cut cells, not the stiffness integration.
+
+Stress is recovered by a weighted least-squares fit over the cells around each node, using the quadrature points of every cell at least a fifth full. Slivers of cut cells are left out because their strain is poorly determined. Values between nodes are trilinear. `RecoveredPeakStress` and `maxVonMises` report the largest von Mises value of this field over material points: nodes inside the body, cut-cell quadrature points and points located on the surface. Because the field is continuous, the peak's value and position depend on the solution rather than on where cell centres fall, and a refinement study can judge it. Under refinement the recovered peak approaches a stress concentration from below. On a finite plate with a central hole ([`hole-plate-tension.firmament`](../../../fixtures/Canonical/FEA/hole-plate-tension.firmament)) a uniform lattice with four cells per hole radius reads about 11% low, and about 7% low at six; [adaptive refinement](#refine-where-the-stress-concentrates) reaches 3% with a tenth of the unknowns. A peak that keeps rising under refinement marks a singularity, such as a sharp re-entrant corner or the edge of a fully clamped face.
 
 The solver factors the constrained system directly (sparse Cholesky, minimum-degree ordering) and falls back to Jacobi-preconditioned CG when the factor would be too large or the system is not positive definite; `SolverConvergence.Method` records which ran.
 
@@ -204,6 +206,31 @@ the decision and the candidates. Declared plates and shells retain their
 kinematics. The selector never infers a shell map. Omit the flag to keep
 the original formulation. Automatic mode excludes lattice and rotation
 overrides.
+
+### Refine where the stress concentrates
+
+`--adapt` replaces the single solve with an adaptive study. After each solve every occupied cell is judged, and the higher utility wins:
+
+- **Refine at the peak.** A cell touching the peak recovered stress is split first, since the peak is the quantity being resolved.
+- **Refine.** Scores the cell's share of the largest error indicator (the energy norm of recovered minus element stress) and, squared, its share of the peak stress, less a small cost per level.
+- **Keep.** Scores a fixed threshold.
+
+Splitting is refused at the maximum level and once the degree-of-freedom budget is spent; cells are offered in order of value. Split cells are halved in each axis, neighbouring occupied cells differ by at most one level, and a node on the face or edge of a larger neighbour follows that neighbour's field, so the mesh stays conforming.
+
+```powershell
+aetheris fea fixtures/Canonical/FEA/hole-plate-tension.firmament --adapt
+aetheris fea part.firmament --adapt --adapt-levels 5 --adapt-budget 400000 --json
+```
+
+Each cycle prints its unknowns, cells, deepest level, peak, strain energy, global error estimate and the number of cells refined; `adaptive.cycles` carries the same rows with the leading decisions. The study is `converged` when the peak and strain energy change less than 2% and 0.5% in a cycle that followed refining the peak's own cells; a peak that stops moving only because nothing near it was refined does not count. It stops `unresolved` at the cycle limit (8), at the maximum level (`--adapt-levels`, default 4, at most 6) or at the budget (`--adapt-budget`, default 250,000). When the peak keeps growing by a similar factor each cycle while the energy has settled, the stop reason names the likely cause: a stress singularity, such as the edge of a fully clamped face or a sharp re-entrant corner, where no mesh gives a finite answer.
+
+| Fixture | Uniform lattice | Adaptive |
+| --- | --- | --- |
+| Plate with a central hole | 29.2 MPa at 109,000 unknowns | 30.4 MPa at 9,500 unknowns, converged |
+| Pin-loaded plate | 4.26 MPa at 63,000 unknowns, still rising | 4.40 MPa at 6,100 unknowns, converged |
+| Clamped cantilever | rising | rising into the clamped edge, unresolved |
+
+Adaptive refinement applies to the solid lattice and does not combine with `--qualify`. It writes no Abaqus deck, because the exporter describes the unrefined lattice. A STEP body refines more slowly than an analytic one, because each new cut cell is classified against the imported surfaces.
 
 ### Analysis packages
 

@@ -9,7 +9,12 @@ namespace Aetheris.FEA.Mechanics;
 internal sealed record NodeExtension(int SourceNodeId,CellIndex RootCell,IReadOnlyDictionary<int,double> Weights);
 internal sealed record BasisLoweringPlan(
     IReadOnlyList<BasisSupportEvidence> Supports,IReadOnlyList<BasisTreatmentEvidence> Treatments,IReadOnlyDictionary<int,NodeExtension> Extensions,
-    IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> NodeMappings,int EffectiveNodeCount,int JudgmentCalls,int FixedThresholdCount);
+    IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> NodeMappings,int EffectiveNodeCount,int JudgmentCalls,int FixedThresholdCount)
+{
+    /// <summary>Raw nodes that follow a larger leaf's field.</summary>
+    public IReadOnlySet<int> Hanging { get; init; } = new HashSet<int>();
+    public bool IsRetained(int node) => !Extensions.ContainsKey(node) && !Hanging.Contains(node);
+}
 
 internal static class ImmersedNumericalLowering
 {
@@ -21,15 +26,22 @@ internal static class ImmersedNumericalLowering
     internal const double AggregateIntercept=.03;
     internal const double FixedControlThreshold=.02;
 
+    /// <summary>
+    /// Decide which nodes are independent unknowns. A hanging node follows the larger leaf it lies on. A node whose
+    /// physical support is too small for a stable unknown is aggregated onto the nearest well-supported root cell,
+    /// whose trilinear field it then follows. Every other node is retained.
+    /// </summary>
     internal static BasisLoweringPlan PlanBasis(
-        LatticeSpec lattice,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,
-        IReadOnlyDictionary<(int I,int J,int K),int> nodeId,IReadOnlyList<MechanicsNode> nodes,
-        IReadOnlyList<(int X,int Y,int Z)> nodeOffsets,IReadOnlyList<(double Xi,double Eta,double Zeta)> naturalSigns)
+        IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,
+        NodeTable nodeId,IReadOnlyList<MechanicsNode> nodes,
+        IReadOnlyList<(double Xi,double Eta,double Zeta)> naturalSigns,
+        IReadOnlyDictionary<int,(int[] Parents,double[] Weights)> hanging)
     {
+        var mesh=nodeId.Mesh;
         var physical=new double[nodes.Count];var incidents=new int[nodes.Count];
         foreach(var item in active)
         {
-            var ids=CellKeys(item.Cell.Index,nodeOffsets).Select(key=>nodeId[key]).ToArray();
+            var ids=nodeId.CellKeys(item.Cell.Index).Select(key=>nodeId[key]).ToArray();
             foreach(var point in item.Plan.Points)
             {
                 var shape=Shape(point.Xi,point.Eta,point.Zeta,naturalSigns);
@@ -37,6 +49,7 @@ internal static class ImmersedNumericalLowering
             }
             foreach(var id in ids)incidents[id]++;
         }
+        var lattice=mesh.Fine;
         var cellVolume=CellVolume(lattice.CellBounds(new CellIndex(0,0,0)));
         var supports=new BasisSupportEvidence[nodes.Count];
         var keyOf=new (int I,int J,int K)[nodes.Count];
@@ -44,18 +57,36 @@ internal static class ImmersedNumericalLowering
         for(var id=0;id<nodes.Count;id++)
         {
             var key=keyOf[id];
-            var possible=(key.I==0||key.I==lattice.CountX?1:2)*(key.J==0||key.J==lattice.CountY?1:2)*(key.K==0||key.K==lattice.CountZ?1:2);
-            var nominal=possible*cellVolume/27d;
+            double nominal;
+            if(!mesh.IsRefined)
+            {
+                var possible=(key.I==0||key.I==lattice.CountX?1:2)*(key.J==0||key.J==lattice.CountY?1:2)*(key.K==0||key.K==lattice.CountZ?1:2);
+                nominal=possible*cellVolume/27d;
+            }
+            else nominal=NominalSupport(mesh,key);
             supports[id]=new(id,nodes[id].Position,physical[id],nominal,nominal==0?0:physical[id]/nominal,incidents[id]);
         }
-        var rootCells=active.Where(item=>item.Plan.IntegratedVolume/CellVolume(item.Cell.Bounds)>=.5).Select(item=>item.Cell).OrderBy(c=>c.Index.K).ThenBy(c=>c.Index.J).ThenBy(c=>c.Index.I).ToArray();
-        var rootByIndex=rootCells.ToDictionary(cell=>cell.Index);
-        var rootNodeIds=rootCells.SelectMany(cell=>CellKeys(cell.Index,nodeOffsets)).Where(nodeId.ContainsKey).Select(key=>nodeId[key]).ToHashSet();
+        // A root must support every node it keeps: at least half full, and no corner left with less than the
+        // aggregation threshold of support. A half-full cell whose material lies away from a corner would otherwise
+        // keep that corner as an independent but nearly unsupported unknown. A root also has no hanging corner, so
+        // every root corner is a retained unknown and an aggregated node's map ends there.
+        var rootCells=active.Where(item=>item.Plan.IntegratedVolume/CellVolume(item.Cell.Bounds)>=.5
+                &&nodeId.CellKeys(item.Cell.Index).All(key=>!hanging.ContainsKey(nodeId[key])&&supports[nodeId[key]].NormalizedSupport>=FixedControlThreshold))
+            .Select(item=>item.Cell).OrderBy(c=>c.Index.K).ThenBy(c=>c.Index.J).ThenBy(c=>c.Index.I).ToArray();
+        var roots=new RootIndex(mesh,rootCells);
+        var rootNodeIds=rootCells.SelectMany(cell=>nodeId.CellKeys(cell.Index)).Where(nodeId.ContainsKey).Select(key=>nodeId[key]).ToHashSet();
         var engine=new JudgmentEngine<BasisContext>();var extensions=new Dictionary<int,NodeExtension>();var treatments=new List<BasisTreatmentEvidence>(nodes.Count);var calls=0;
         foreach(var evidence in supports)
         {
+            if(hanging.TryGetValue(evidence.NodeId,out var constraint))
+            {
+                var parents=new SortedDictionary<int,double>();
+                for(int n=0;n<constraint.Parents.Length;n++)if(double.Abs(constraint.Weights[n])>1e-14)parents[constraint.Parents[n]]=parents.GetValueOrDefault(constraint.Parents[n])+constraint.Weights[n];
+                treatments.Add(new(evidence.NodeId,ImmersedBasisTreatmentKind.Hanging,0,new SortedDictionary<string,double>{{"normalizedSupport",evidence.NormalizedSupport}},[],null,parents,new SortedDictionary<string,double>()));
+                continue;
+            }
             var sourceKey=keyOf[evidence.NodeId];
-            var root=FindRoot(sourceKey,rootByIndex);
+            var root=roots.Find(sourceKey);
             var context=new BasisContext(evidence,root is not null,rootNodeIds.Contains(evidence.NodeId));
             var candidates=new[]
             {
@@ -68,7 +99,7 @@ internal static class ImmersedNumericalLowering
             if(kind==ImmersedBasisTreatmentKind.Aggregated&&root is not null)
             {
                 var rootCell=root.Value;rootIndex=rootCell.Index;var natural=Natural(rootCell.Bounds,nodes[evidence.NodeId].Position);var shape=Shape(natural.X,natural.Y,natural.Z,naturalSigns);
-                var map=new SortedDictionary<int,double>();var rootIds=CellKeys(rootCell.Index,nodeOffsets).Select(key=>nodeId[key]).ToArray();
+                var map=new SortedDictionary<int,double>();var rootIds=nodeId.CellKeys(rootCell.Index).Select(key=>nodeId[key]).ToArray();
                 for(var n=0;n<8;n++)if(double.Abs(shape[n])>1e-14)map[rootIds[n]]=shape[n];
                 weights=map;extensions[evidence.NodeId]=new(evidence.NodeId,rootCell.Index,map);
             }
@@ -76,20 +107,83 @@ internal static class ImmersedNumericalLowering
             var utilities=new SortedDictionary<string,double>{{"Ordinary",context.HasFullCellSupport?2:Clamp01(evidence.NormalizedSupport)}};if(context.HasRoot&&!context.HasFullCellSupport)utilities["Aggregated"]=AggregateIntercept-AggregationSetupCost;
             treatments.Add(new(evidence.NodeId,kind,selected.Score,new SortedDictionary<string,double>{{"normalizedSupport",evidence.NormalizedSupport},{"conditioningRisk",1-Clamp01(evidence.NormalizedSupport)},{"estimatedSetupCost",kind==ImmersedBasisTreatmentKind.Aggregated?AggregationSetupCost:0}},rejected,rootIndex,weights,utilities));
         }
-        var retained=Enumerable.Range(0,nodes.Count).Where(id=>!extensions.ContainsKey(id)).ToArray();var effective=retained.Select((raw,index)=>(raw,index)).ToDictionary(x=>x.raw,x=>x.index);
+        var retained=Enumerable.Range(0,nodes.Count).Where(id=>!extensions.ContainsKey(id)&&!hanging.ContainsKey(id)).ToArray();var effective=retained.Select((raw,index)=>(raw,index)).ToDictionary(x=>x.raw,x=>x.index);
+        // Raw node -> effective unknowns. A hanging node follows its parents, which may hang from a coarser leaf or be
+        // aggregated; an aggregated node follows its root's corners, which are retained. Chains therefore end.
         var mappings=new Dictionary<int,IReadOnlyList<(int,double)>>();
-        foreach(var id in retained)mappings[id]=[(effective[id],1d)];
-        foreach(var extension in extensions.Values)
+        IReadOnlyList<(int,double)> Resolve(int id,int depth)
         {
-            var combined=new SortedDictionary<int,double>();
-            foreach(var pair in extension.Weights)
+            if(mappings.TryGetValue(id,out var known))return known;
+            if(depth>64)throw new InvalidOperationException($"Basis constraint chain through node {id} does not terminate.");
+            IReadOnlyDictionary<int,double>? sources=extensions.TryGetValue(id,out var extension)?extension.Weights:null;
+            if(sources is null&&hanging.TryGetValue(id,out var h)){var d=new Dictionary<int,double>();for(int n=0;n<h.Parents.Length;n++)d[h.Parents[n]]=d.GetValueOrDefault(h.Parents[n])+h.Weights[n];sources=d;}
+            IReadOnlyList<(int,double)> value;
+            if(sources is null)value=[(effective[id],1d)];
+            else
             {
-                // Roots are full-cell nodes and therefore retained by admission.
-                var target=effective[pair.Key];combined[target]=combined.GetValueOrDefault(target)+pair.Value;
+                var combined=new SortedDictionary<int,double>();
+                foreach(var pair in sources)foreach(var (target,weight) in Resolve(pair.Key,depth+1))combined[target]=combined.GetValueOrDefault(target)+pair.Value*weight;
+                value=combined.Where(pair=>double.Abs(pair.Value)>1e-15).Select(pair=>(pair.Key,pair.Value)).ToArray();
             }
-            mappings[extension.SourceNodeId]=combined.Select(pair=>(pair.Key,pair.Value)).ToArray();
+            mappings[id]=value;
+            return value;
         }
-        return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>s.NormalizedSupport<FixedControlThreshold&&!rootNodeIds.Contains(s.NodeId)&&FindRoot(keyOf[s.NodeId],rootByIndex) is not null));
+        for(var id=0;id<nodes.Count;id++)Resolve(id,0);
+        return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>!hanging.ContainsKey(s.NodeId)&&s.NormalizedSupport<FixedControlThreshold&&!rootNodeIds.Contains(s.NodeId)&&roots.Find(keyOf[s.NodeId]) is not null)){Hanging=hanging.Keys.ToHashSet()};
+    }
+
+    /// <summary>Full-occupancy support of a node over the leaves it is a corner of: each contributes its volume / 27.</summary>
+    private static double NominalSupport(LeafMesh mesh,(int I,int J,int K) key)
+    {
+        var seen=new HashSet<CellIndex>();double total=0;
+        for(int dz=-1;dz<=0;dz++)for(int dy=-1;dy<=0;dy++)for(int dx=-1;dx<=0;dx++)
+        {
+            int i=key.I+dx,j=key.J+dy,k=key.K+dz;var f=mesh.Fine;
+            if(i<0||j<0||k<0||i>=f.CountX||j>=f.CountY||k>=f.CountZ)continue;
+            var leaf=mesh.Locate(new Point3D(f.Bounds.Min.X+(i+.5)*f.CellSize.X,f.Bounds.Min.Y+(j+.5)*f.CellSize.Y,f.Bounds.Min.Z+(k+.5)*f.CellSize.Z));
+            if(leaf is not { } found||!seen.Add(found))continue;
+            var s=mesh.SizeOf(found);
+            if((key.I-found.I)%s!=0||(key.J-found.J)%s!=0||(key.K-found.K)%s!=0)continue;
+            total+=CellVolume(mesh.BoundsOf(found))/27d;
+        }
+        return total;
+    }
+
+    /// <summary>
+    /// Root cells bucketed by analysis-lattice cell. The nearest root within Cartesian support distance three of a node
+    /// (measured in that root's own size), ties broken by K, J, then I. Only roots within four analysis cells of the node
+    /// can be that close, so the search is a fixed neighbourhood.
+    /// </summary>
+    private sealed class RootIndex
+    {
+        private readonly LeafMesh mesh;
+        private readonly Dictionary<CellIndex,List<ContinuumCell>> buckets=[];
+        public RootIndex(LeafMesh mesh,IReadOnlyList<ContinuumCell> roots)
+        {
+            this.mesh=mesh;
+            foreach(var root in roots)
+            {
+                var key=new CellIndex(root.Index.I/mesh.Scale,root.Index.J/mesh.Scale,root.Index.K/mesh.Scale);
+                if(!buckets.TryGetValue(key,out var list))buckets[key]=list=[];
+                list.Add(root);
+            }
+        }
+        public ContinuumCell? Find((int I,int J,int K) source)
+        {
+            ContinuumCell? best=null;var bestKey=(D:double.MaxValue,K:0,J:0,I:0);
+            int si=source.I/mesh.Scale,sj=source.J/mesh.Scale,sk=source.K/mesh.Scale;
+            for(var k=sk-4;k<=sk+3;k++)for(var j=sj-4;j<=sj+3;j++)for(var i=si-4;i<=si+3;i++)
+            {
+                if(!buckets.TryGetValue(new CellIndex(i,j,k),out var list))continue;
+                foreach(var cell in list)
+                {
+                    var d=Distance(source,cell.Index,mesh.SizeOf(cell.Index));if(d>3)continue;
+                    var key=(D:d,K:cell.Index.K,J:cell.Index.J,I:cell.Index.I);
+                    if(key.CompareTo(bestKey)<0){best=cell;bestKey=key;}
+                }
+            }
+            return best;
+        }
     }
 
     internal static string Hash(BasisLoweringPlan basis,IReadOnlyList<BoundaryEnforcementEvidence> boundaries)
@@ -101,27 +195,12 @@ internal static class ImmersedNumericalLowering
     }
 
     private sealed record BasisContext(BasisSupportEvidence Evidence,bool HasRoot,bool HasFullCellSupport);
-    /// <summary>
-    /// The nearest root cell within Cartesian support distance three of a node, ties broken by K, J, then I. Only cells
-    /// whose index lies within four of the node in every axis can be that close, so the search is a fixed neighbourhood.
-    /// </summary>
-    private static ContinuumCell? FindRoot((int I,int J,int K) source,IReadOnlyDictionary<CellIndex,ContinuumCell> roots)
+    /// <summary>Cartesian gap from a node to a cell, in units of the cell's edge.</summary>
+    private static double Distance((int I,int J,int K) node,CellIndex cell,int size)
     {
-        ContinuumCell? best=null;var bestKey=(D:int.MaxValue,K:0,J:0,I:0);
-        for(var k=source.K-4;k<=source.K+3;k++)for(var j=source.J-4;j<=source.J+3;j++)for(var i=source.I-4;i<=source.I+3;i++)
-        {
-            if(!roots.TryGetValue(new CellIndex(i,j,k),out var cell))continue;
-            var d=Distance(source,cell.Index);if(d>3)continue;
-            var key=(D:d,K:k,J:j,I:i);
-            if(key.CompareTo(bestKey)<0){best=cell;bestKey=key;}
-        }
-        return best;
-    }
-    private static int Distance((int I,int J,int K) node,CellIndex cell)
-    {
-        var di=node.I<cell.I?cell.I-node.I:node.I>cell.I+1?node.I-(cell.I+1):0;
-        var dj=node.J<cell.J?cell.J-node.J:node.J>cell.J+1?node.J-(cell.J+1):0;
-        var dk=node.K<cell.K?cell.K-node.K:node.K>cell.K+1?node.K-(cell.K+1):0;return di+dj+dk;
+        var di=node.I<cell.I?cell.I-node.I:node.I>cell.I+size?node.I-(cell.I+size):0;
+        var dj=node.J<cell.J?cell.J-node.J:node.J>cell.J+size?node.J-(cell.J+size):0;
+        var dk=node.K<cell.K?cell.K-node.K:node.K>cell.K+size?node.K-(cell.K+size):0;return (double)(di+dj+dk)/size;
     }
     private static (double X,double Y,double Z) Natural(BoundingBox3D b,Point3D p)=>(2*(p.X-b.Min.X)/(b.Max.X-b.Min.X)-1,2*(p.Y-b.Min.Y)/(b.Max.Y-b.Min.Y)-1,2*(p.Z-b.Min.Z)/(b.Max.Z-b.Min.Z)-1);
     internal static double[] Shape(double xi,double eta,double zeta,IReadOnlyList<(double Xi,double Eta,double Zeta)> signs)

@@ -165,7 +165,7 @@ public static class CliRunner
     private const string ExperimentalAirChamferCorpusUsage = "Usage: aetheris experimental airchamfer-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticCorpusUsage = "Usage: aetheris experimental prismatic-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticMapUsage = "Usage: aetheris experimental prismatic-map --case <case> --rows <N> --cols <N> --json";
-    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
+    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
     private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only] | aetheris drawing <inspect|render|crop|notes> ...";
     private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
     private const string ExperimentalLoopChamferCorpusUsage = "Usage: aetheris experimental loop-chamfer-corpus --out-dir <dir> [--json]";
@@ -1501,8 +1501,8 @@ Model CanonicalPanel {
         if (args.Length == 0 || IsHelpFlag(args[0])) { CommandHelp.Write(stdout, FeaUsage, "Run the bounded engineering analysis declared by a Firmament source and save its reports.", "aetheris fea checked-part.firmament --out-dir artifacts/local/analysis --json"); return args.Length == 0 ? 1 : 0; }
         var probes=new List<DisplacementProbe>();
         var required=new HashSet<string>(StringComparer.Ordinal);
-        bool qualify=false,autoMode=false;
-        int refinements=2;
+        bool qualify=false,autoMode=false,adapt=false;
+        int refinements=2,adaptLevels=4,adaptBudget=250_000;
         int InvalidStudy(string message)
         {
             if(args.Contains("--json")) stdout.WriteLine(JsonSerializer.Serialize(new { command="fea",success=false,
@@ -1517,6 +1517,19 @@ Model CanonicalPanel {
             else if (args[index] == "--out-dir" && index + 1 < args.Length) outDir = Path.GetFullPath(args[++index]);
             else if(args[index]=="--qualify") qualify=true;
             else if(args[index]=="--auto-mode") autoMode=true;
+            else if(args[index]=="--adapt") adapt=true;
+            else if(args[index]=="--adapt-levels")
+            {
+                adapt=true;
+                if(++index>=args.Length || !int.TryParse(args[index],out adaptLevels) || adaptLevels is <1 or >6)
+                    return InvalidStudy("Choose one to six adaptive refinement levels.");
+            }
+            else if(args[index]=="--adapt-budget")
+            {
+                adapt=true;
+                if(++index>=args.Length || !int.TryParse(args[index],out adaptBudget) || adaptBudget<1000)
+                    return InvalidStudy("Give --adapt-budget a degree-of-freedom count of at least 1000.");
+            }
             else if(args[index]=="--require")
             {
                 qualify=true;
@@ -1587,6 +1600,10 @@ Model CanonicalPanel {
         }
         if(qualify && rotationDegrees!=null)
             return InvalidStudy("Run the refinement study in the unrotated analysis frame.");
+        if(qualify && adapt)
+            return InvalidStudy("Choose --qualify or --adapt. The adaptive study already judges its own convergence.");
+        if(adapt && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
+            return InvalidStudy("Adaptive refinement applies to the solid lattice. Remove --adapt for this mode.");
         if(autoMode && (rotationDegrees!=null || latticeOverride!=null))
             return InvalidStudy("Remove --rotate and --lattice for automatic strategy selection.");
         if(latticeOverride!=null && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
@@ -1614,8 +1631,10 @@ Model CanonicalPanel {
         var solveOptions=new MechanicsSolveOptions(CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
             RetryEmptyCutCells:compiled.Analysis.Body.ContinuumRegion is not Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion,ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
         ConvergenceStudy? study=null;
+        AdaptiveStudy? adaptive=null;
         LinearElasticAnalysisResult result;
         if(qualify) (result,study)=ConvergenceStudy.Solve(compiled.Analysis,solveOptions,new(probes,refinements));
+        else if(adapt){adaptive=AdaptiveRefinement.Run(compiled.Analysis,solveOptions,new(MaximumLevel:adaptLevels,DegreeOfFreedomBudget:adaptBudget));result=adaptive.Final;}
         else result=LinearElasticSolver.Solve(compiled.Analysis,solveOptions);
         if (!result.IsSuccess)
         {
@@ -1634,7 +1653,8 @@ Model CanonicalPanel {
         }
         var experimental=isExperimentalShell||isLayered;
         string? abaqusText=null;string? abaqusHash=null;object? abaqusReport=null;var verificationValid=true;
-        var deckSupported=AbaqusInpExporter.SupportsBoundaryConditions(compiled.Analysis);
+        // The deck describes the unrefined lattice; under --adapt it would not be the mesh that was solved.
+        var deckSupported=adaptive is null&&AbaqusInpExporter.SupportsBoundaryConditions(compiled.Analysis);
         if(!experimental && deckSupported)
         {
             var abaqus=AbaqusInpExporter.Export(compiled.Analysis,orientation);var validation=AbaqusInpValidator.Validate(abaqus.Text);
@@ -1645,7 +1665,9 @@ Model CanonicalPanel {
         double? maxVonMises=result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
         var unmet=required.Where(name=>study?.Quantities.Any(q=>q.Name==name && q.Status=="converged")!=true).ToArray();
         var issues=result.Diagnostics.ToList();
-        if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
+        if(adaptive is not null) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
+            "Native solve only. The Abaqus exporter writes the unrefined lattice, not the adaptive mesh."));
+        else if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
             "Native solve only. The Abaqus exporter cannot represent distributed bearing pressure or elastic foundations."));
         if(unmet.Length>0 || study!=null && !study.Quantities.Any(q=>q.Status=="converged"))
         {
@@ -1656,7 +1678,9 @@ Model CanonicalPanel {
         var report = new
         {
             command="fea",success=verificationValid,sourceSha256=hash,strategy,study,required,unmet,
-            responseStatus=study!=null ? !verificationValid?"unresolved":
+            adaptive=adaptive is null?null:new{adaptive.Status,adaptive.StopReason,adaptive.LastPeakChange,adaptive.LastEnergyChange,
+                refinementBoxes=adaptive.Refinement.Count,cycles=adaptive.Cycles},
+            responseStatus=adaptive!=null ? adaptive.Status : study!=null ? !verificationValid?"unresolved":
                 study.Quantities.Any(q=>q.Status=="unresolved")?"partially-converged":"converged-for-requested-quantities":
                 result.Diagnostics.Any(d=>d.Code is "fea-moment-imbalance" or "fea-large-displacement")
                 ? "review-required" : "solved-unqualified",
@@ -1710,6 +1734,15 @@ Model CanonicalPanel {
         {
             foreach(var diagnostic in issues) stderr.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
             if(strategy!=null) stdout.WriteLine($"Mode {strategy.SelectedMode} (source {strategy.AuthoredMode})");
+            if(adaptive!=null)
+            {
+                stdout.WriteLine("cycle  dof      leaves  depth  peak von Mises      strain energy  error est.  refined");
+                foreach(var c in adaptive.Cycles)
+                    stdout.WriteLine($"{c.Cycle,5}  {c.DegreesOfFreedom,7}  {c.Leaves,6}  {c.DeepestLevel,5}  {c.PeakVonMisesPascal/1e6,10:F3} MPa  {c.StrainEnergyJoule,13:E4} J  {c.RelativeErrorEstimate,9:P1}  {c.Refined,7}");
+                if(adaptive.Cycles.Count>0&&adaptive.Cycles[^1].PeakPosition is { } at)
+                    stdout.WriteLine($"Peak at ({at.X*1000:F2}, {at.Y*1000:F2}, {at.Z*1000:F2}) mm. {adaptive.Status}: {adaptive.StopReason}");
+                else stdout.WriteLine($"{adaptive.Status}: {adaptive.StopReason}");
+            }
             if(study!=null)
             {
                 foreach(var q in study.Quantities)

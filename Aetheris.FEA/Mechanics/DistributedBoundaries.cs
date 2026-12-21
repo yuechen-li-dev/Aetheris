@@ -6,10 +6,11 @@ namespace Aetheris.FEA.Mechanics;
 
 public static partial class LinearElasticSolver
 {
-    static LoadIntegration? IntegrateBearing(LinearElasticAnalysisIr analysis,BoundaryLoadIr load,LatticeSpec grid,
-        IReadOnlyDictionary<(int,int,int),int> nodeId,IReadOnlyList<MechanicsNode> nodes,
+    static LoadIntegration? IntegrateBearing(LinearElasticAnalysisIr analysis,BoundaryLoadIr load,
+        NodeTable nodeId,IReadOnlyList<MechanicsNode> nodes,
         IReadOnlySet<CellIndex> active,List<AnalysisDiagnostic> diagnostics)
     {
+        var mesh=nodeId.Mesh;var grid=mesh.Fine;
         var cut=analysis.Body.Openings.Single(o=>analysis.Body.Id+"."+o.Name==load.Region.Path);
         var direction=load.VectorSi/load.VectorSi.Length;
         var tangent=new Vector3D(-direction.Y,direction.X,0);
@@ -26,24 +27,30 @@ public static partial class LinearElasticSolver
             var radial=direction*c+tangent*s;
             var point=cut.Center+radial*radius;
             var df=radial*(2*c*load.VectorSi.Length/(steps*grid.CountZ));
+            // One sample per finest Z layer, at its mid-height: exact for the trilinear field through the layer.
             for(int k=0;k<grid.CountZ;k++)
             {
-                var index=new CellIndex((int)((point.X-grid.Bounds.Min.X)/grid.CellSize.X),
-                    (int)((point.Y-grid.Bounds.Min.Y)/grid.CellSize.Y),k);
-                if(!active.Contains(index))
+                var layer=new Point3D(point.X,point.Y,grid.Bounds.Min.Z+(k+.5)*grid.CellSize.Z);
+                var found=mesh.IsRefined?mesh.Locate(layer):new CellIndex((int)((point.X-grid.Bounds.Min.X)/grid.CellSize.X),(int)((point.Y-grid.Bounds.Min.Y)/grid.CellSize.Y),k);
+                // A point exactly on the bore can fall in a leaf that only touches the material; step into the material.
+                if(mesh.IsRefined&&(found is not { } first||!active.Contains(first)))
+                    found=mesh.Locate(layer+radial*(1e-6*Math.Min(grid.CellSize.X,grid.CellSize.Y)));
+                if(found is not { } index||!active.Contains(index))
                 {
                     diagnostics.Add(new("fea-bearing-grid",AnalysisDiagnosticSeverity.Error,
                         $"Refine the lattice near {load.Region.Path}. A loaded arc crosses an unsampled cut cell.",load.Provenance));
                     return null;
                 }
                 cells.Add(index);
-                var (x,y,_)=Natural(grid.CellBounds(index),point);
+                var leafBounds=mesh.IsRefined?mesh.BoundsOf(index):grid.CellBounds(index);
+                var (x,y,z)=Natural(leafBounds,layer);
+                if(!mesh.IsRefined)z=0;
                 int n=0;
-                foreach(var key in CellNodeKeys(index))
+                foreach(var key in nodeId.CellKeys(index))
                 {
                     int id=nodeId[key];
-                    var (sx,sy,_)=NaturalSigns[n++];
-                    nodal[id]=nodal.GetValueOrDefault(id)+df*((1+sx*x)*(1+sy*y)/8);
+                    var (sx,sy,sz)=NaturalSigns[n++];
+                    nodal[id]=nodal.GetValueOrDefault(id)+df*((1+sx*x)*(1+sy*y)*(1+sz*z)/8);
                 }
             }
         }
@@ -62,7 +69,7 @@ public static partial class LinearElasticSolver
     }
 
     static void AddFoundation(SparseSymmetricMatrix matrix,MechanicsBoundaryQuadraturePlan plan,
-        IReadOnlyDictionary<(int,int,int),int> nodes,IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> mappings,double stiffness)
+        NodeTable nodes,IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> mappings,double stiffness)
     {
         foreach(var fragment in plan.Fragments)
         {
@@ -72,17 +79,17 @@ public static partial class LinearElasticSolver
             for(int j=0;j<8;j++)
             for(int axis=0;axis<3;axis++)
                 local[3*i+axis,3*j+axis]+=p.ShapeFunctions[i]*p.ShapeFunctions[j]*p.AreaWeight*stiffness;
-            AddTransformedMatrix(matrix,CellNodeKeys(fragment.Cell).Select(k=>nodes[k]).ToArray(),local,mappings);
+            AddTransformedMatrix(matrix,nodes.CellKeys(fragment.Cell).Select(k=>nodes[k]).ToArray(),local,mappings);
         }
     }
 
-    static Vector3D FoundationReaction(MechanicsBoundaryQuadraturePlan plan,IReadOnlyDictionary<(int,int,int),int> nodes,
+    static Vector3D FoundationReaction(MechanicsBoundaryQuadraturePlan plan,NodeTable nodes,
         double[] u,double stiffness,ref Vector3D moment)
     {
         var total=Vector3D.Zero;
         foreach(var fragment in plan.Fragments)
         {
-            var ids=CellNodeKeys(fragment.Cell).Select(k=>3*nodes[k]).ToArray();
+            var ids=nodes.CellKeys(fragment.Cell).Select(k=>3*nodes[k]).ToArray();
             foreach(var p in fragment.Points)
             {
                 var value=Vector3D.Zero;

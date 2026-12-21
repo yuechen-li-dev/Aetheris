@@ -224,7 +224,11 @@ public sealed class LinearElasticM5Tests
         var rotation=Transform3D.CreateTranslation(-center)*Transform3D.CreateRotationX(15*double.Pi/180)*Transform3D.CreateRotationY(20*double.Pi/180)*Transform3D.CreateRotationZ(45*double.Pi/180)*Transform3D.CreateTranslation(center);
         var result=LinearElasticSolver.Solve(source,new(CutCellQuadraturePerAxis:6,RelativeResidualTolerance:1e-9,DomainTransform:rotation,PreserveNominalCellVolumeUnderTransform:true,ExperimentalPreconditioner:ExperimentalPreconditionerKind.Jacobi));
         Assert.True(result.IsSuccess,string.Join("; ",result.Diagnostics.Select(d=>d.Code+":"+d.Message)));Assert.True(result.TinyCells.MinimumActiveFraction<1e-4);
-        Assert.True(result.System.AggregatedDegreesOfFreedom>1000);Assert.True(result.System.DegreesOfFreedom<result.System.RawDegreesOfFreedom);Assert.InRange(result.System.DiagonalRatio,1,100);
+        Assert.True(result.System.AggregatedDegreesOfFreedom>1000);Assert.True(result.System.DegreesOfFreedom<result.System.RawDegreesOfFreedom);
+        // The clamp is enforced by symmetric Nitsche with penalty 100 E/h, which lifts the clamped nodes' diagonals by
+        // about that factor; the volume part of the system stays within a ratio of about 100.
+        Assert.Equal(BoundaryEnforcementKind.SymmetricNitsche,Assert.Single(result.NumericalLowering!.BoundaryEnforcements).Enforcement);
+        Assert.InRange(result.System.DiagonalRatio,1,100*100);
         Assert.InRange(result.MaximumDisplacementMeters,8e-6,3e-5);Assert.InRange(result.MaximumVonMisesPascal,10e6,100e6);Assert.InRange(result.Equilibrium.ResidualNewton.Length,0,1e-5);
         Assert.InRange(result.StrainEnergy!.RelativeResidual,0,1e-12);
         Assert.InRange(result.Solver.Iterations,1,700);Assert.Equal(result.NumericalLowering!.FixedThresholdAggregationCount,result.NumericalLowering.BasisTreatments.Count(t=>t.Treatment==ImmersedBasisTreatmentKind.Aggregated));

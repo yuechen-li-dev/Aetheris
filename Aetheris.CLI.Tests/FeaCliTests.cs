@@ -67,10 +67,41 @@ public sealed class FeaCliTests
     [InlineData("--refinements","1")]
     [InlineData("--probe-mm","end,1,NaN,3,X")]
     [InlineData("--probe-mm","end,1,2,3,Q")]
+    [InlineData("--adapt-levels","7")]
+    [InlineData("--adapt-budget","10")]
     public void InvalidStudyOptionsReturnStructuredFailures(string option,string value)
     {
         var output=new StringWriter();
         Assert.Equal(1,CliRunner.Run(["fea","example.firmament",option,value,"--json"],output,new StringWriter()));
+        using var json=JsonDocument.Parse(output.ToString());
+        Assert.Equal("fea-study-options",json.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void AdaptiveStudyReportsCyclesAndVerdictWithoutAnUnrefinedDeck()
+    {
+        var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","pin-plate.firmament");
+        var output=new StringWriter();
+        Assert.Equal(0,CliRunner.Run(["fea",source,"--adapt","--json"],output,new StringWriter()));
+        using var report=JsonDocument.Parse(output.ToString());
+        var json=report.RootElement;
+        var adaptive=json.GetProperty("adaptive");
+        Assert.Equal("converged",adaptive.GetProperty("status").GetString());
+        Assert.Equal("converged",json.GetProperty("responseStatus").GetString());
+        var cycles=adaptive.GetProperty("cycles").EnumerateArray().ToArray();
+        Assert.True(cycles.Length>=3);
+        Assert.True(cycles[^1].GetProperty("degreesOfFreedom").GetInt32()>cycles[0].GetProperty("degreesOfFreedom").GetInt32());
+        Assert.InRange(json.GetProperty("maximumVonMisesPascal").GetDouble(),4.2e6,4.6e6);
+        Assert.Contains(json.GetProperty("diagnostics").EnumerateArray(),d=>d.GetProperty("code").GetString()=="fea-deck-unavailable");
+        Assert.Equal(JsonValueKind.Null,json.GetProperty("abaqus").ValueKind);
+    }
+
+    [Fact]
+    public void AdaptiveStudyRefusesQualificationAtTheSameTime()
+    {
+        var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","pin-plate.firmament");
+        var output=new StringWriter();
+        Assert.Equal(1,CliRunner.Run(["fea",source,"--adapt","--qualify","--json"],output,new StringWriter()));
         using var json=JsonDocument.Parse(output.ToString());
         Assert.Equal("fea-study-options",json.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
     }

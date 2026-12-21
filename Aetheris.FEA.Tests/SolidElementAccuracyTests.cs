@@ -1,5 +1,7 @@
 using Aetheris.FEA.Firmament;
 using Aetheris.FEA.Mechanics;
+using Aetheris.Continuum.Cir;
+using Aetheris.Continuum.Lattice;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.FEA.Tests;
@@ -113,5 +115,53 @@ public sealed class SolidElementAccuracyTests
         var peak = Assert.IsType<RecoveredStressPeak>(result.RecoveredPeakStress);
         Assert.InRange(double.Abs(peak.VonMisesPascal / nominal - 1), 0, 1e-6);
         Assert.All(result.StressFields!, field => Assert.InRange(double.Abs(field.VonMisesPascal / nominal - 1), 0, 1e-6));
+    }
+
+    [Fact]
+    public void RotatedBar_ReproducesTheLinearFieldOnCutCells()
+    {
+        // The bar crosses the lattice obliquely in all three axes, so every face is cut. With Poisson ratio zero the
+        // exact field is u = eps ((x - x0) . t) t; the discrete solution must reproduce it up to the surface moments.
+        var source = FirmamentAnalysisCompiler.Compile(UniformBar).Analysis!;
+        var analysis = source with { Lattice = new LatticeSpec(source.Body.ContinuumRegion.Bounds, 20, 8, 4) };
+        var center = new Vector3D(.05, .01, .005);
+        var rotation = Transform3D.CreateTranslation(-center) * Transform3D.CreateRotationZ(23 * double.Pi / 180) *
+            Transform3D.CreateRotationY(11 * double.Pi / 180) * Transform3D.CreateTranslation(center);
+        var result = LinearElasticSolver.Solve(analysis, new(RelativeResidualTolerance: 1e-12, DomainTransform: rotation));
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Code + ":" + d.Message)));
+        Assert.True(result.System.CutCells > 0);
+        // Slivers elsewhere in the body must not push the clamp off Nitsche onto nearest nodes.
+        Assert.Equal(BoundaryEnforcementKind.SymmetricNitsche, Assert.Single(result.NumericalLowering!.BoundaryEnforcements).Enforcement);
+
+        var axis = rotation.Apply(new Vector3D(1, 0, 0)); axis.TryNormalize(out axis);
+        var root = rotation.Apply(new Point3D(0, .01, .005));
+        const double strain = 5e6 / 70e9;
+        IContinuumRegion region = new TransformedContinuumRegion(analysis.Body.ContinuumRegion, rotation);
+        var worst = result.Displacements.Where(n => region.Contains(n.Position))
+            .Max(n => (n.DisplacementMeters - axis * (strain * (n.Position - root).Dot(axis))).Length);
+        Assert.InRange(worst / (strain * .1), 0, 2e-3);
+    }
+
+    [Fact]
+    public void FittedCutRule_IntegratesTheOccupiedVolumeOfAnObliqueCut()
+    {
+        // A plane through the cell centre with normal (1,1,1) leaves exactly half the cell occupied.
+        var bounds = new BoundingBox3D(new Point3D(0, 0, 0), new Point3D(.002, .002, .002));
+        var region = new ObliqueTestRegion(new Point3D(.001, .001, .001), new Vector3D(1, 1, 1));
+        var (rule, volume) = LinearElasticSolver.FittedCutRule.Create(region, bounds);
+        Assert.Equal(27, rule.Count);
+        Assert.InRange(double.Abs(volume / 8e-9 - .5), 0, 1e-6);
+        Assert.InRange(double.Abs(rule.Sum(p => p.Weight) / 8e-9 - .5), 0, 1e-6);
+    }
+
+    private sealed class ObliqueTestRegion(Point3D origin, Vector3D normal) : IContinuumRegion
+    {
+        public RegionId Id => new("oblique-test");
+        public BoundingBox3D Bounds => new(new Point3D(-1, -1, -1), new Point3D(1, 1, 1));
+        public ContinuumPointClassification Classify(Point3D point, double tolerance = 1e-9)
+        {
+            var side = (point - origin).Dot(normal);
+            return side < -tolerance ? ContinuumPointClassification.Inside : side > tolerance ? ContinuumPointClassification.Outside : ContinuumPointClassification.Boundary;
+        }
     }
 }

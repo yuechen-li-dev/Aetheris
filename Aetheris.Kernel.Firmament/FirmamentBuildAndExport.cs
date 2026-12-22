@@ -1709,7 +1709,7 @@ public static partial class FirmamentBuildAndExport
         // Additional operations must use the section-stack boundary planner above;
         // its box bridge cannot retain cavities or changes at other height levels.
         if (stack.Feature.Operations.Count != 1 || (stack.Feature.ConstructionPlaneBlindDrills?.Count ?? 0) > 0)
-            return Fail("ComposedBoundaryRebuildUnsupported: This boundary selector uses a single-stock prism rebuild. Use an EdgeFinish on Top/Bottom through the section-stack planner to retain Compose operations and holes.");
+            return Fail("ComposedBoundaryRebuildUnsupported: This selector rebuilds a single stock prism, and the Compose has other operations. Name the cap whose rim to finish: on: face(Operation.Top); target: Boundary.");
         var composedCurves = stack.Slabs.MaxBy(s => s.To)!.Region.Outer.Loops.Single().Segments.Select(segment => segment.Geometry).ToArray();
         if (!IsAdmittedPrimitiveBoundary(composedCurves))
             return Fail($"{EdgeFinishProfileComposeBoundaryUnsupported}:host={stack.Feature.Name}:construction=Compose:face=+Z:target=Boundary: EdgeFinish on a Profile-based body is supported on four-sided boundaries; this boundary has curved or extra segments. Use Box stock for a rounded or chamfered rim, or shape the corners in the Profile itself.");

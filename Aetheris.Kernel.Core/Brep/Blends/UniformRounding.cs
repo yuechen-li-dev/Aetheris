@@ -53,7 +53,10 @@ public static class UniformRounding
     public static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf)
         => RoundSelectedEdges(body, radiusOf, null);
 
-    internal static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf, double? sourceRound)
+    /// <remarks><paramref name="flat"/> names the edges to chamfer instead: a rolling ball touches the faces of a square
+    /// edge one radius from it, so the 45 degree chamfer of that setback has the same boundary, and the clearance
+    /// proved for the ball covers it.</remarks>
+    internal static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf, double? sourceRound, Func<EdgeId, bool>? flat = null)
     {
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(radiusOf);
@@ -65,7 +68,7 @@ public static class UniformRounding
             chosen.Add(r); return r * scale;
         }
         // Each chosen radius is checked against the construction tolerance as it is chosen.
-        LocalRounding.Outcome Attempt(double k) { scale = k; chosen.Clear(); return LocalRounding.Round(body, k, LocalRounding.Pass.Selected, trusted: false, Select, sourceRound); }
+        LocalRounding.Outcome Attempt(double k) { scale = k; chosen.Clear(); return LocalRounding.Round(body, k, LocalRounding.Pass.Selected, trusted: false, Select, sourceRound, flat); }
         var outcome = Attempt(1);
         if (chosen.Any(r => !double.IsFinite(r) || r <= 0)) return Failure("uniform-rounding-radius-invalid", "radius must be finite and positive");
         if (outcome.Body is not null)

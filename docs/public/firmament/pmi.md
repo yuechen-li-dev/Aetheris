@@ -293,6 +293,16 @@ requirements, including counterbore diameter and depth. Use
 `drawing generate --reference-only` to review the original PMI registers.
 Reference sheets are unsuitable for manufacture.
 
+## Controls must fit their faces
+
+A build refuses a control that contradicts the faces it names, with `pmi-geometric-tolerance-inapplicable`:
+
+- `zone: Cylindrical` or `zone: Spherical` on flat faces. Target a hole or shaft, or remove the zone.
+- `Cylindricity` on anything but a cylinder.
+- `Flatness` on a cylinder.
+
+Other combinations are written as authored, so check that they express your intent.
+
 ## Annotating native faces
 
 The complete buildable example is

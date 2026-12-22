@@ -8,7 +8,7 @@ internal static class SelectorBundleAuthoring
     internal enum Shape { Hole, Entry, Exit, Wall }
     internal sealed record Hole(string Identity, string Name);
     internal sealed record Selection(Shape Shape, IReadOnlyList<Hole> Holes);
-    internal sealed record Fillet(string Host, string Name, Hole Hole, Shape Rim, double Radius, FirmamentV2SourceSpan? Span);
+    internal sealed record Fillet(string Host, string Name, Hole Hole, Shape Rim, double Radius, FirmamentV2SourceSpan? Span, bool Chamfer = false);
     internal sealed record Wall(string Name, Hole Hole, FirmamentV2SourceSpan? Span);
     internal sealed record Result(string Source, IReadOnlyList<Fillet> RimFillets, IReadOnlyList<Wall> Walls,
         IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics);
@@ -168,23 +168,24 @@ internal static class SelectorBundleAuthoring
                 var target = fields.FirstOrDefault(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Target"));
                 if (target is null) continue;
                 var isFillet = owner.Type.Name.Text == "Modify" && consumer.Type.Name.Text == "EdgeFinish"
-                    && consumer.Type.Arguments is [{ Value: ReferenceSyntax { Name.Text: "Fillet" } }];
+                    && consumer.Type.Arguments is [{ Value: ReferenceSyntax { Name.Text: "Fillet" or "Chamfer" } }];
+                var isChamfer = isFillet && consumer.Type.Arguments[0].Value is ReferenceSyntax { Name.Text: "Chamfer" };
                 var value = UsesSelection(target.Value) ? BindValue(target.Value, target.Span)
                     : isFillet ? NamedShaftRim(root, owner, target.Value) : null;
                 if (value is null) continue;
                 if (isFillet)
                 {
-                    var radius = fields.Where(field => FirmamentSyntaxFields.SameField(field.Name.Text, "Radius")).ToArray();
+                    var radius = fields.Where(field => FirmamentSyntaxFields.SameField(field.Name.Text, isChamfer ? "Distance" : "Radius")).ToArray();
                     if (value.Shape is not (Shape.Entry or Shape.Exit) || value.Holes is not [var hole] || owner.Name is null
                         || consumer.Name is null || fields.Length != 2 || consumer.Body!.Statements.Count != 2 || radius.Length != 1
                         || !FirmamentSyntaxValues.TryMeasure(scalars.NominalExpression(radius[0].Value), "mm", out var distance)
                         || !double.IsFinite(distance) || distance <= 0
                         || fillets.Any(f => f.Name == consumer.Name.Text || f.Hole == hole && f.Rim == value.Shape))
                     {
-                        Error("fillet", "Give each finish a unique name, a distinct hole entry or exit loop, and a positive radius.", target.Value.Span);
+                        Error("fillet", $"Give each finish a unique name, a distinct hole entry or exit loop, and a positive {(isChamfer ? "distance" : "radius")}.", target.Value.Span);
                         continue;
                     }
-                    fillets.Add(new(owner.Name.Text, consumer.Name.Text, hole, value.Shape, distance, origins.Find(target.Value.Span)));
+                    fillets.Add(new(owner.Name.Text, consumer.Name.Text, hole, value.Shape, distance, origins.Find(target.Value.Span), isChamfer));
                     removed.Add(consumer.Span);
                 }
                 else if (owner.Type.Name.Text == "Pmi" && consumer.Type.Name.Text == "HoleDiameter" && consumer.Name is not null)

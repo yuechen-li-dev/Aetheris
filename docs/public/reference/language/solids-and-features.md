@@ -831,7 +831,10 @@ What you can select depends on the body:
 | An unmodified Box | `face: +X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` with `target: Boundary`: that face's rim |
 | An unmodified Cylinder | `face: +Z` with `target: Boundary`: its top rim |
 | An extruded Profile | `target: section.Outer` or `Boundary` with `on: Top` or `on: Bottom`: the whole rim |
-| A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
+| One operation of a Compose body | `on: face(Boss.Top)` with `target: Boundary`: the rim of that cap, for a fillet or a chamfer |
+| A circular Profile in a Compose body | `target: ring.Outer` with `on: Top`, or `on: Bottom` on a Base: the same rim, named by its profile |
+| Any other Profile in a Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
+| A `Hole<Shaft>` in a Compose body | `target: Bore.Entry` or `target: Bore.Exit`: the rim of that opening, for a fillet or a chamfer |
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
 | A `ConvexHull` or a supported body of plane, cylinder and cone faces | `target: AllEdges` with a fillet |
 
@@ -903,6 +906,25 @@ EdgeFinish<Fillet> FloorRound {
   radius: 5mm
 }
 ```
+
+`on: Recess.Floor` means the same as `on: face(Recess.Floor)`.
+
+A chamfer takes the same selection with `distance` instead of `radius`. It
+works on any rim of straight and circular edges where the cap stands square to
+the walls, and in the same `Modify` as fillets that do not touch it. The
+[bearing pedestal](../../../../fixtures/Regression/Chamfer/round-boss-rim.firmament)
+chamfers a boss rim and rounds its foot:
+
+```firmament
+Modify Body {
+  EdgeFinish<Fillet> foot { where: plate meets hub; radius: 4mm }
+  EdgeFinish<Chamfer> rim { target: ring.Outer; on: Top; distance: 1mm }
+}
+```
+
+A chamfer needs the same clearance as a fillet of that size. A hole close to
+the rim can therefore refuse a chamfer that would only just miss it. The error
+gives the largest size that is accepted.
 
 The cap must resolve to one face. `Boundary` selects its outer loop. A
 compatible pocket floor round uses cylinders at straight walls and tori at
@@ -988,8 +1010,9 @@ The details that trip people up:
   `target: Boundary`. `distance` sets the radial setback on the cap.
   `sideDistance` sets the axial setback on the wall and defaults to `distance`.
 - **Round shaft-hole rims.** In an undrafted Compose, use `target: Bore.Entry`
-  or `target: Bore.Exit` in an `EdgeFinish<Fillet>` on a named `Hole<Shaft>`.
-  Multiple distinct rims can be rounded together.
+  or `target: Bore.Exit` in an `EdgeFinish<Fillet>` or `EdgeFinish<Chamfer>` on a
+  named `Hole<Shaft>`. Several distinct rims can be finished together, but not
+  in the same Compose as other edge finishes.
   [Both hole rims](../../../../fixtures/Regression/Edit/BrepBench/hole-both-rim-rounds-deleted.firmament)
 - **Whole-stock chamfer.** `EdgeFinish<Chamfer> { target: AllEdges; distance: 2mm;
   corner: Flat }` cuts an extra planar face across each corner. `corner: Miter`

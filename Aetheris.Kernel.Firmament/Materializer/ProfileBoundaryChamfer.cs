@@ -73,6 +73,9 @@ public static class ProfileBoundaryChamferSourceBinder
     private static string SupportWord(DeclarationSyntax d) => Word(d, "On") is { Length: > 0 } on ? on : Word(d, "Face");
     private static string FinishKind(DeclarationSyntax d) => Word(d, "Kind") is { Length: > 0 } kind ? kind
         : d.Type.Arguments.Count == 1 ? FirmamentSyntaxValues.Reference(d.Type.Arguments[0].Value) ?? "" : "";
+    /// <summary>The horizontal cap a finish names with <c>on: Top</c> or <c>face: +Z</c>, or null.</summary>
+    internal static string? CapSide(DeclarationSyntax finish) => SupportWord(finish) switch
+    { "Top" or "+Z" => "Top", "Bottom" or "-Z" => "Bottom", _ => null };
     private static bool IsCapWord(string value) => value is "Top" or "Bottom" or "+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z";
 
     internal static IEnumerable<DeclarationSyntax> FinishDeclarations(string source)
@@ -132,7 +135,7 @@ public static class ProfileBoundaryChamferSourceBinder
         if (!radiusMatch.Success || !double.TryParse(radiusMatch.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out radius) || !double.IsFinite(radius) || radius <= 0d) { diagnostic = "ProfileBoundaryFilletRadiusMustBePositive"; return false; }
         var targetMatch = fields.Read("Target", Target);
         if (!fields.ReadSide(profile, out var side, out diagnostic)) return false;
-        if (!targetMatch.Success) { diagnostic = "ProfileBoundaryFilletDeclarationInvalid"; return false; }
+        if (!targetMatch.Success) { diagnostic = "ProfileBoundaryFilletDeclarationInvalid: Name the rim: target: section.Outer with on: Top or on: Bottom, and one radius."; return false; }
         var rawTarget = targetMatch.Groups["value"].Value;
         string requestedProfile; string requestedLoop; IReadOnlyList<string> requestedSegments;
         ProfileBoundaryChamferChainKind chainKind; string provenance;
@@ -211,13 +214,13 @@ public static class ProfileBoundaryChamferSourceBinder
         if (!fields.ReadSide(profile, out var side, out diagnostic)) return false;
         var kind = fields.Read("Kind", Kind);
         var hasAmount = fields.ReadDistance(out distance);
-        if (!targetMatch.Success || !kind.Success) { diagnostic = "ProfileBoundaryChamferDeclarationInvalid"; return false; }
+        if (!targetMatch.Success || !kind.Success) { diagnostic = "ProfileBoundaryChamferDeclarationInvalid: Name the rim: target: section.Outer with on: Top or on: Bottom, and one distance."; return false; }
         if (string.Equals(kind.Groups["value"].Value, "Fillet", StringComparison.Ordinal))
         {
             diagnostic = fields.Read("Radius", Radius).Success ? "ProfileBoundaryFilletNotMaterialized" : "ProfileBoundaryFilletRadiusRequired";
             return false;
         }
-        if (!hasAmount) { diagnostic = "ProfileBoundaryChamferDeclarationInvalid"; return false; }
+        if (!hasAmount) { diagnostic = "ProfileBoundaryChamferDeclarationInvalid: Name the rim: target: section.Outer with on: Top or on: Bottom, and one distance."; return false; }
         if (!string.Equals(kind.Groups["value"].Value, "Chamfer", StringComparison.Ordinal)) { diagnostic = "ProfileBoundaryChamferKindUnsupported"; return false; }
         if (!double.IsFinite(distance) || distance <= 0d) { diagnostic = "ProfileBoundaryChamferDistanceMustBePositive"; return false; }
 
@@ -364,6 +367,7 @@ public static class ProfileBoundaryChamferPlanner
     public static ProfileBoundaryChamferPlanResult TryPlan(ResolvedProfile2D profile, ProfileBoundaryChamferTarget target, double distance)
     {
         ProfileBoundaryChamferPlanResult Fail(string code) => new(false, null, null, target, [code]);
+        (profile, target) = ProfileCircleArcs.Split(profile, target);
         var loop = profile.Loops.SingleOrDefault(x => x.Name == target.LoopId);
         if (loop is null) return Fail("ProfileBoundaryChamferLoopUnknown");
         if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop && ProfileSmoothRim.Supports(loop))
@@ -1061,6 +1065,7 @@ public static class ProfileFilletShellPlanner
             var m1 = ProfileStraightEdgeFilletPlanner.TryPlan(profile, target, radius, clearance);
             return new(m1.Succeeded, m1.Body, m1.Correspondence, null, m1.Plan, m1.Diagnostics);
         }
+        (profile, target) = ProfileCircleArcs.Split(profile, target);
         var loop = profile.Loops.SingleOrDefault(x => x.Name == target.LoopId);
         if (loop is null) return Fail("ProfileBoundaryFilletLoopUnknown");
         if (target.ChainKind == ProfileBoundaryChamferChainKind.ClosedLoop && ProfileSmoothRim.Supports(loop))

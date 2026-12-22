@@ -48,6 +48,8 @@ public static class Step242Exporter
                 return Failure($"pmi-geometric-tolerance-invalid: '{control.Name}': {problem}", "Step242.Pmi");
             if (control.GeometricFaceIds.Count == 0 || control.GeometricFaceIds.Any(id => !body.Topology.Faces.Any(face => face.Id.Value == id)))
                 return Failure($"pmi-geometric-target-unresolved: '{control.Name}' requires proved face associations.", "Step242.Pmi");
+            if (Step242GeometricToleranceKinds.Inapplicable(control, body) is { } mismatch)
+                return Failure($"pmi-geometric-tolerance-inapplicable: '{control.Name}': {mismatch}", "Step242.Pmi");
         }
         // A projected dimension must stay attached to the geometry it measures.
         foreach (var dimension in (semanticPmi ?? []).OfType<Step242SemanticPmiDimension>().Where(d => d.StandardKind is not null || d.FeatureId.StartsWith("compose:", StringComparison.Ordinal)))
@@ -225,7 +227,12 @@ public static class Step242Exporter
         var lengthUnitId = writer.AddRawEntity("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
         var planeAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
         var solidAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-        var uncertaintyContext = string.Empty;
+        var contextRecords = new List<string>
+        {
+            "GEOMETRIC_REPRESENTATION_CONTEXT(3)",
+            $"GLOBAL_UNIT_ASSIGNED_CONTEXT(({lengthUnitId},{planeAngleUnitId},{solidAngleUnitId}))",
+            "REPRESENTATION_CONTEXT('3','3D')"
+        };
         // A body with tolerant edges must not claim more precision than its worst measured gap.
         var tolerantFloor = body.Bindings.PcurveBindings
             .Where(b => b.Qualification?.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod, StringComparison.Ordinal) == true)
@@ -238,9 +245,9 @@ public static class Step242Exporter
             var uncertainty = writer.AddEntity("UNCERTAINTY_MEASURE_WITH_UNIT",
                 "LENGTH_MEASURE(" + accuracy.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")",
                 lengthUnitId, "'distance_accuracy_value'", "'Declared accuracy of retained source geometry'");
-            uncertaintyContext = $"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({uncertainty}))";
+            contextRecords.Add($"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({uncertainty}))");
         }
-        var repContextId = writer.AddRawEntity($"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT(({lengthUnitId},{planeAngleUnitId},{solidAngleUnitId})){uncertaintyContext}REPRESENTATION_CONTEXT('3','3D'))");
+        var repContextId = writer.AddComplexEntity([.. contextRecords]);
         var shapeRepresentationId = writer.AddEntity("SHAPE_REPRESENTATION", Step242TextWriter.String(options.ProductName), Step242TextWriter.List(brepId), Step242TextWriter.Ref(repContextId));
         writer.AddEntity("SHAPE_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(shapeId), Step242TextWriter.Ref(shapeRepresentationId));
         IReadOnlyList<KernelDiagnostic> importedPmiDiagnostics = [];

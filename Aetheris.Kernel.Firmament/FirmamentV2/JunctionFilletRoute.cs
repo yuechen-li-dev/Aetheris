@@ -20,12 +20,14 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// it lies on (a cap inside the profile, or a side on its outline within its heights), and an edge is selected when
 /// one face belongs to A and not B and the other to B and not A. Faces both operations share, such as a pad's wall
 /// flush with the plate's, select nothing. A named cap with <c>target: Boundary</c> selects its outer
-/// loop instead. The selected edges are rounded with <see cref="UniformRounding.RoundSelectedEdges"/>.
+/// loop instead, for a fillet or a chamfer; <c>target: ring.Outer; on: Top</c> means the same when ring is a circle.
+/// The selected edges are finished with <see cref="UniformRounding.RoundSelectedEdges"/>.
 /// A named pocket mouth selects its own inner loop for a chamfer on the same Compose body.
 /// </summary>
 internal static class JunctionFilletRoute
 {
     internal const string Code = "firmament-junction-fillet";
+    internal const string RimChamferCode = "firmament-rim-chamfer";
     internal const string MouthCode = "firmament-pocket-mouth-chamfer";
 
     internal sealed record Operand(string Name, bool Role);
@@ -36,8 +38,8 @@ internal static class JunctionFilletRoute
             : Finish(Name, Radius, Span);
         internal sealed record Between(string Name, double Radius, FirmamentV2SourceSpan Span, Operand Left, Operand Right)
             : Finish(Name, Radius, Span);
-        internal sealed record Boundary(string Name, double Radius, FirmamentV2SourceSpan Span, string Face, string? WallProfile)
-            : Finish(Name, Radius, Span);
+        internal sealed record Boundary(string Name, double Radius, FirmamentV2SourceSpan Span, string Face, string? WallProfile,
+            bool Chamfer = false) : Finish(Name, Radius, Span);
     }
 
     internal sealed record MouthChamfer(string Name, string Pocket, double Distance, FirmamentV2SourceSpan Span);
@@ -57,7 +59,11 @@ internal static class JunctionFilletRoute
                 && declarations.Any(compose => compose.Type.Name.Text == "Compose" && compose.Name?.Text == d.Name?.Text))
             .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
             .Where(d => d.Type.Name.Text == "EdgeFinish").ToArray();
-        var capFinishes = composeFinishes.Where(d => Kind(d) == "Fillet" && Cap(d) is not null
+        // Operations with a profile: `on: hub.Top` is their cap, as `on: face(hub.Top)` is.
+        var profiled = declarations.Where(d => d.Type.Name.Text == "Compose").SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .Where(d => d.Name is not null && Field(d, "Profile") is not null).Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
+        var rimCaps = CircularRimCaps(declarations, composeFinishes);
+        var capFinishes = composeFinishes.Where(d => rimCaps.ContainsKey(d) || Kind(d) is "Fillet" or "Chamfer" && Cap(d) is not null
             && (FirmamentSyntaxValues.Reference(Field(d, "Target")) == "Boundary" || WallProfile(d) is not null)).ToHashSet();
         var mouthFinishes = composeFinishes.Where(d => Kind(d) == "Chamfer" && FaceMember(d)?.Member.Text == "Mouth").ToHashSet();
         var convexFinishes = composeFinishes.Where(d => Kind(d) == "Fillet"
@@ -74,7 +80,9 @@ internal static class JunctionFilletRoute
             var name = finish.Name?.Text ?? "EdgeFinish";
             var kind = Kind(finish);
             var where = Field(finish, "Where") as JunctionSyntax;
-            var cap = capFinishes.Contains(finish) ? Cap(finish) : null;
+            var cap = rimCaps.TryGetValue(finish, out var rim) ? rim.Face : capFinishes.Contains(finish) ? Cap(finish) : null;
+            var capChamfer = cap is not null && kind == "Chamfer";
+            var size = capChamfer ? "Distance" : "Radius";
             var fields = finish.Body?.Statements.OfType<FieldSyntax>().ToArray() ?? [];
             if (mouthFinishes.Contains(finish))
             {
@@ -92,10 +100,10 @@ internal static class JunctionFilletRoute
                 continue;
             }
             var convex = convexFinishes.Contains(finish);
-            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe"] : cap is null ? ["Where", "Radius", "Kind"] : ["On", "Target", "Radius", "Kind"];
+            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe"] : cap is null ? ["Where", "Radius", "Kind"] : ["On", "Face", "Target", size, "Kind"];
             var extra = fields.Select(f => f.Name.Text).FirstOrDefault(f => !allowed.Any(n => FirmamentSyntaxFields.SameField(f, n)));
             var duplicate = cap is null && !convex ? null : allowed.FirstOrDefault(n => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, n)) > 1);
-            if (kind != "Fillet")
+            if (kind != "Fillet" && !capChamfer)
                 errors.Add(($"{Code}-kind:{name}: 'where' selects edges for EdgeFinish<Fillet> only; '{name}' is {(kind is null ? "missing its kind" : $"a {kind}")}.", finish.Span));
             else if (where is null && cap is null && !convex)
                 errors.Add(($"{Code}-where-invalid:{name}: 'where' takes a junction: write where: A meets B, where A and B are Compose operations by name or 'role Name' for every operation with that role.", finish.Span));
@@ -103,8 +111,9 @@ internal static class JunctionFilletRoute
                 errors.Add(($"{Code}-field-unknown:{name}: '{extra}' cannot be used with this fillet selector.", finish.Span));
             else if (duplicate is not null)
                 errors.Add(($"{Code}-field-duplicate:{name}: '{duplicate}' must be given once.", finish.Span));
-            else if (!TryLength(Field(finish, "Radius"), out var radius) || !(radius > 0))
-                errors.Add(($"{Code}-radius-invalid:{name}: a junction fillet needs a positive radius.", finish.Span));
+            else if (!TryLength(Field(finish, size), out var radius) || !(radius > 0))
+                errors.Add((capChamfer ? $"{RimChamferCode}-distance-invalid:{name}: a rim chamfer needs one positive distance."
+                    : $"{Code}-radius-invalid:{name}: a junction fillet needs a positive radius.", finish.Span));
             else if (convex && Field(finish, "Unsafe") is { } mode)
             {
                 if (mode is CallSyntax { Target: ReferenceSyntax { Name.Text: "Spindle" },
@@ -117,7 +126,7 @@ internal static class JunctionFilletRoute
             else if (convex)
                 found.Add(new Finish.Convex(name, radius, finish.Span));
             else if (cap is not null)
-                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, WallProfile(finish)));
+                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, rim.Profile ?? WallProfile(finish), capChamfer));
             else
                 found.Add(new Finish.Between(name, radius, finish.Span, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role)));
         }
@@ -152,20 +161,57 @@ internal static class JunctionFilletRoute
             return FirmamentSyntaxValues.TryMeasure(values.NominalExpression(expression), "mm", out length);
         }
 
-        static string? Kind(DeclarationSyntax declaration)
-            => (declaration.Type.Arguments.Count == 1 ? FirmamentSyntaxValues.Reference(declaration.Type.Arguments[0].Value) : null)
-                ?? FirmamentSyntaxValues.Reference(Field(declaration, "Kind"));
-
         static MemberSyntax? FaceMember(DeclarationSyntax declaration) => Field(declaration, "On") is CallSyntax
             { Target: ReferenceSyntax { Name.Text: "face" }, Arguments: [{ Name: null, Value: MemberSyntax member }] }
             ? member : null;
 
-        static string? Cap(DeclarationSyntax declaration) => FaceMember(declaration) is { Member.Text: "Floor" or "Top" or "Bottom" } member
+        string? Cap(DeclarationSyntax declaration) => (FaceMember(declaration) ?? (Field(declaration, "On") is MemberSyntax
+                { Target: ReferenceSyntax { Name.Text: var operation } } direct && profiled.Contains(operation) ? direct : null)) is { Member.Text: "Floor" or "Top" or "Bottom" } member
             && FirmamentSyntaxValues.Reference(member) is { } name ? $"face({name})" : null;
-
-        static string? WallProfile(DeclarationSyntax declaration) => Field(declaration, "Target") is MemberSyntax { Member.Text: "Outer" } member
-            ? FirmamentSyntaxValues.Reference(member.Target) : null;
     }
+
+    /// <summary>The finishes that name a circular profile's own rim (<c>target: ring.Outer; on: Top</c>, or a Base's
+    /// <c>face: +Z; target: Boundary</c>), with the cap of the one Compose operation that profile bounds.</summary>
+    private static Dictionary<DeclarationSyntax, (string Face, string? Profile)> CircularRimCaps(
+        IReadOnlyList<DeclarationSyntax> declarations, IReadOnlyList<DeclarationSyntax> finishes)
+    {
+        var found = new Dictionary<DeclarationSyntax, (string, string?)>();
+        var circles = declarations.Where(d => d.Type.Name.Text == "Profile" && d.Name is not null
+                && d.Initializer is ObjectSyntax { Type: ReferenceSyntax { Name.Text: "Circle2" } }).Select(d => d.Name!.Text).ToHashSet(StringComparer.Ordinal);
+        if (circles.Count == 0) return found;
+        var composes = declarations.Where(d => d.Type.Name.Text == "Compose" && d.Body is not null).ToArray();
+        foreach (var finish in finishes.Where(d => Kind(d) is "Fillet" or "Chamfer"))
+        {
+            var fields = finish.Body?.Statements.OfType<FieldSyntax>().Select(f => f.Name.Text).ToArray() ?? [];
+            string[] known = ["On", "Face", "Target", "Radius", "Distance", "Kind"];
+            if (fields.Any(f => !known.Any(k => FirmamentSyntaxFields.SameField(f, k)))) continue;
+            var side = ProfileBoundaryChamferSourceBinder.CapSide(finish);
+            var compose = composes.Where(c => declarations.Any(m => m.Type.Name.Text == "Modify" && m.Name?.Text == c.Name?.Text
+                && m.Body?.Statements.Contains(finish) == true)).ToArray();
+            if (side is null || compose is not [var host]) continue;
+            var operations = host.Body!.Statements.OfType<DeclarationSyntax>()
+                .Where(d => d.Name is not null && FirmamentSyntaxValues.Reference(Field(d, "Profile")) is not null).ToArray();
+            var wall = WallProfile(finish);
+            var owners = wall is not null ? operations.Where(d => FirmamentSyntaxValues.Reference(Field(d, "Profile")) == wall).ToArray()
+                : FirmamentSyntaxValues.Reference(Field(finish, "Target")) == "Boundary" ? operations.Where(d => d.Type.Name.Text == "Base").ToArray() : [];
+            if (owners is not [{ Type.Name.Text: "Base" or "Boss" } owner]) continue;
+            var profile = FirmamentSyntaxValues.Reference(Field(owner, "Profile"))!;
+            // A boss has no bottom rim of its own: that is where it meets the body below.
+            if (!circles.Contains(profile) || owner.Type.Name.Text == "Boss" && side == "Bottom") continue;
+            found.Add(finish, ($"face({owner.Name!.Text}.{side})", profile));
+        }
+        // A boss rounded at its rim and at its root is one construction, whose arcs may meet.
+        foreach (var finish in found.Keys.ToArray())
+            if (finishes.Any(other => !found.ContainsKey(other) && WallProfile(other) == found[finish].Item2)) found.Remove(finish);
+        return found;
+    }
+
+    private static string? Kind(DeclarationSyntax declaration)
+        => (declaration.Type.Arguments.Count == 1 ? FirmamentSyntaxValues.Reference(declaration.Type.Arguments[0].Value) : null)
+            ?? FirmamentSyntaxValues.Reference(Field(declaration, "Kind"));
+
+    private static string? WallProfile(DeclarationSyntax declaration) => Field(declaration, "Target") is MemberSyntax { Member.Text: "Outer" } member
+        ? FirmamentSyntaxValues.Reference(member.Target) : null;
 
     internal sealed record BodyInput(
         BrepBody Body, string FeatureId, BrepBody? NamedBody, SemanticTopologyCorrespondence? Correspondence,
@@ -286,14 +332,17 @@ internal static class JunctionFilletRoute
             var touching = sides.ToDictionary(s => s.Finish, _ => (Left: 0, Right: 0));
             var offered = 0;
             Finish? conflict = null;
+            var chamfered = capEdges.Where(pair => pair.Key.Chamfer).SelectMany(pair => pair.Value).ToHashSet();
             var rounded = UniformRounding.RoundSelectedEdges(body, edge =>
             {
                 static bool In(IReadOnlyList<Prism> side, Point3D p, SurfaceGeometry s) => side.Any(prism => prism.Holds(p, s));
                 double? radius = null;
+                Finish? first = null;
                 offered++;
                 void Claim(Finish finish)
                 {
-                    if (radius is not null && radius != finish.Radius) conflict = finish;
+                    first ??= finish;
+                    if (first.Radius != finish.Radius || IsChamfer(first) != IsChamfer(finish)) conflict = finish;
                     radius ??= finish.Radius;
                     claimed[finish]++;
                 }
@@ -309,8 +358,8 @@ internal static class JunctionFilletRoute
                 foreach (var (finish, edges) in capEdges)
                     if (edges.Contains(edge.Edge)) Claim(finish);
                 return radius;
-            }, convexRounds.FirstOrDefault()?.SourceRound);
-            if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish with a different radius");
+            }, convexRounds.FirstOrDefault()?.SourceRound, chamfered.Contains);
+            if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish of a different size or kind");
             // Edges are offered before anything is built, so a finish that claimed none is reported as such even when
             // the construction refuses later; a refusal before any edge was offered is reported as itself.
             if (offered == 0 && !rounded.IsSuccess) return Refuse(rounds[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: rounds);
@@ -550,8 +599,16 @@ internal static class JunctionFilletRoute
 
     private static KernelResult<FirmamentStepExportResult> Refuse(Finish finish, string reason, IReadOnlyList<Finish>? all = null) =>
         KernelResult<FirmamentStepExportResult>.Failure([Error(all is { Count: > 1 }
-            ? $"{Code}:{string.Join(",", all.Select(f => f.Name))}: {reason}"
-            : $"{Code}:{finish.Name}: {Selector(finish)}: {reason}", finish.Span)]);
+            ? $"{CodeOf(finish)}:{string.Join(",", all.Select(f => f.Name))}: {reason}"
+            : $"{CodeOf(finish)}:{finish.Name}: {Selector(finish)}: {(IsChamfer(finish) ? AsChamfer(reason) : reason)}", finish.Span)]);
+
+    private static string CodeOf(Finish finish) => IsChamfer(finish) ? RimChamferCode : Code;
+
+    private static bool IsChamfer(Finish finish) => finish is Finish.Boundary { Chamfer: true };
+
+    // The rolling ball proves the chamfer, so its refusals speak of a radius and a rounding.
+    private static string AsChamfer(string reason) => reason.Replace("radius ", "distance ", StringComparison.Ordinal)
+        .Replace("the rounding ", "the chamfer ", StringComparison.Ordinal).Replace("the ball ", "the chamfer ", StringComparison.Ordinal);
 
     private static KernelResult<FirmamentStepExportResult> Refuse(MouthChamfer finish, string reason) =>
         KernelResult<FirmamentStepExportResult>.Failure([Error($"{MouthCode}:{finish.Name}: face({finish.Pocket}.Mouth): {reason}", finish.Span)]);

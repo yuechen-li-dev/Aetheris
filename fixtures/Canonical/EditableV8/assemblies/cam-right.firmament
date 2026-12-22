@@ -39,4 +39,14 @@ Subassembly CamRight {
     Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
   </Assembly>
   anchor: CamRight;
+  Interface<Contact> ExhaustLobes {
+    a: CamRight.CamshaftRight.Shank
+    b: [CamRight.TimingLobe1Ex.Bore, CamRight.TimingLobe3Ex.Bore, CamRight.TimingLobe5Ex.Bore, CamRight.TimingLobe7Ex.Bore]
+    kind: Journal; clearance: 0.2mm; count: 4
+  }
+  Interface<Contact> IntakeLobes {
+    a: CamRight.CamshaftRight.Shank
+    b: [CamRight.TimingLobe1In.Bore, CamRight.TimingLobe3In.Bore, CamRight.TimingLobe5In.Bore, CamRight.TimingLobe7In.Bore]
+    kind: Journal; clearance: 0.2mm; count: 4
+  }
 }

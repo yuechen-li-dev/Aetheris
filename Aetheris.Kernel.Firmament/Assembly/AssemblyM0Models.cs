@@ -104,6 +104,7 @@ public sealed record AssemblyDefinitionSource(
     IReadOnlyList<AssemblyFrameTransformSource>? FrameTransforms = null)
 {
     internal IReadOnlyList<InterfaceDefinition>? LocalInterfaces { get; init; }
+    internal IReadOnlyList<AssemblyContactSource> Contacts { get; init; } = [];
     internal IReadOnlyDictionary<string, AssemblyExposedMateSource> ExposedMates { get; init; } = new Dictionary<string, AssemblyExposedMateSource>();
 }
 
@@ -138,6 +139,7 @@ public sealed record AssemblySource(
     AssemblyAppearanceCatalog? AppearanceCatalog = null,
     AssemblyAnnotations? Annotations = null)
 {
+    internal IReadOnlyList<AssemblyContactSource> Contacts { get; init; } = [];
     internal IReadOnlyList<DeclarationSyntax> MotionSyntax { get; init; } = [];
     /// <summary>Pattern-entry private declaration names mapped to their occurrence-qualified public paths.</summary>
     internal IReadOnlyDictionary<string, string> PatternNames { get; init; } = new Dictionary<string, string>();
@@ -255,6 +257,7 @@ public sealed record AssemblyDefinitionIr(
     IReadOnlyList<AssemblyJointIr>? LocalFrameDependencies = null)
 {
     public IReadOnlyDictionary<string, string> PublicJointChannels { get; init; } = new Dictionary<string, string>();
+    internal IReadOnlyList<AssemblyContactSource> LocalContacts { get; init; } = [];
 }
 
 public sealed record AssemblyPerformanceIr(double ParseMilliseconds, double BindMilliseconds, double MateValidationMilliseconds, double PlacementMilliseconds, double DimensionalGraphMilliseconds, double ToleranceAnalysisMilliseconds, double DefinitionMaterializationMilliseconds = 0, double GeometryExecutionMilliseconds = 0, double RouteBindingMilliseconds = 0);
@@ -291,6 +294,9 @@ public sealed record AssemblyIr(
     /// <summary>Kinematic loops closed by derived coordinates; see <see cref="AssemblyClosureIr"/>.</summary>
     public IReadOnlyList<AssemblyClosureIr> Closures { get; init; } = [];
     public IReadOnlyList<AssemblySpringIr> Springs { get; init; } = [];
+    /// <summary>Declared contacts, measured on the placed bodies. Empty until geometry exists. A contact places nothing.</summary>
+    public IReadOnlyList<AssemblyContactIr> Contacts { get; init; } = [];
+    internal IReadOnlyList<AssemblyContactSource> ContactSources { get; init; } = [];
     // The same exact frame-relation data drives pose evaluation, but authored
     // Placement is not exported or counted as a physical mechanical joint.
     public IReadOnlyList<AssemblyJointIr> FrameDependencies { get; init; } = [];

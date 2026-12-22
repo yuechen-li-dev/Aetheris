@@ -258,6 +258,10 @@ public static partial class BrepDisplayTessellator
         return surface.Kind;
     }
 
+    /// <summary>One face, with no elapsed-time budget, for measurements that must not depend on machine load.</summary>
+    internal static KernelResult<DisplayFaceMeshPatch> TessellateSingleFace(BrepBody body, FaceId faceId, DisplayTessellationOptions options) =>
+        TessellateFace(body, faceId, options);
+
     private static KernelResult<DisplayFaceMeshPatch> TessellateFace(BrepBody body, FaceId faceId, DisplayTessellationOptions options, DisplayTessellationExecutionBudget? executionBudget = null)
     {
         if (!body.TryGetFaceSurfaceGeometry(faceId, out var surface) || surface is null)

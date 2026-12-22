@@ -2,9 +2,11 @@ include "../design";
 include "../construction";
 
 Struct PistonCrown {
+  Region Underside { faces: [Body.face(-Z)] }
+  Region Side { faces: [Body.Side("profile:Section.Outer.Outside_Curve")] }
   Struct Stock = DiscStock<r: d.pistonRadius, zmin: -7.5mm, zmax: 7.5mm>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  expose { Region Underside; Region Side; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
     Semantic Pin { DatumFrame Frame = [0mm,0mm,-32.5mm] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 

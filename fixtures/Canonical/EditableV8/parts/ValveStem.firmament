@@ -2,9 +2,11 @@ include "../construction";
 include "valve-hardware-dimensions";
 
 Struct ValveStem {
+  Region Tip { faces: [Body.face(-Z)] }
+  Region Shank { faces: [Body.Side("profile:Section.Outer.Outside_Curve")] }
   Struct Stock = DiscStock<r: valveStemDiameter / 2, zmin: -30mm, zmax: 30mm>
 
-  expose {
+  expose { Region Tip; Region Shank;
     Semantic Mount {
       Axis Axis = [0,0,0] -> [0,0,1];
       DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1];

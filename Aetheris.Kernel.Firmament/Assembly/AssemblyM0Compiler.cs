@@ -96,6 +96,7 @@ public sealed class AssemblyM0Compiler
         var ir = new AssemblyIr("aetheris/assembly-ir/m0", $"assembly:{source.Name}", source.Name,
             instances.Single(x => x.ParentStableId is null).StableId, instances, source.Interfaces, mates,
             constraints, placements, relations, stackups, fits, diagnostics, assemblyDefinitions, panelMateEvidence, datums, datumSolutions, source.SourceDependencies, joints, source.Patterns, ConceptPoints: source.ConceptPoints, Annotations: source.Annotations) { InventoryBindings = source.ModuleGraph?.InventoryBindings.ToArray() ?? [], FrameDependencies = frameDependencies };
+        ir = ir with { ContactSources = AssemblyContactAuthoring.Check(source, instances, mates, interfaces, fits, diagnostics) };
         ir = ir with { AxisSeats = AssemblyDatumAuthoring.ValidateAxisSeats(source, ir, diagnostics) };
         var motionStart = diagnostics.Count;
         var closures = AssemblyClosureAuthoring.Bind(source, ir, diagnostics);

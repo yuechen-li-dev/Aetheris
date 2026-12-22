@@ -88,6 +88,78 @@ entries and reusable Subassemblies. A wrong unit, `state` on a `Fixed` joint or 
 contract with no endpoints, a duplicated `state`, or `state` on a coordinate a Closure
 derives all reject.
 
+### Contacts
+
+A joint says how parts are placed and move. A contact says which surfaces meet, and how.
+It places nothing. Name the surfaces with [exposed Regions](#exposed-regions).
+
+```firmament
+// On the joint that holds the two parts:
+Interface<Revolute> Swing {
+    a: Hinge.Pin.Pivot.Frame
+    b: Hinge.Arm.Hub.Frame
+    contact: Journal { a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore; clearance: 0.2mm }
+}
+// Between parts that nothing joins directly:
+Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; kind: Seated }
+```
+
+| Kind | Surfaces | Accepted when |
+| --- | --- | --- |
+| `Seated` | plane on plane, or cylinder in cylinder of equal radius | they touch |
+| `Fused` | the same | they touch, and no joint lets the parts move against each other |
+| `Pressed` | cylinder in cylinder | they touch or interfere, and no joint lets the parts move against each other |
+| `Journal` | cylinder in cylinder | the gap equals `clearance` |
+| `Guide` | plane on plane, or cylinder in cylinder | the gap equals `clearance` |
+
+- `clearance` is the gap between the two surfaces, so it is half the difference in
+  diameter. `Journal` and `Guide` need it, unless the contact is on a `Mate` whose
+  Interface has a `Fit`; the gap then comes from the nominal diameters.
+- `contact:` goes on a typed joint or a `Mate`, with one Region on each side. `Fixed` takes
+  `Seated`, `Pressed` or `Fused`; `Revolute` takes `Journal`; `Prismatic` takes `Guide`;
+  `Axial` takes `Journal` or `Guide`.
+- The faces must overlap. A contact between flat faces that are apart, tilted, or side by
+  side rejects, and the message gives the measured distance or angle.
+- A `Seated` contact across a moving joint may be open in the compiled configuration, like
+  a lifted valve. It is reported as open, not rejected.
+- `Pressed` reports how far the surfaces overlap. It does not judge whether that fit is
+  sensible.
+- Other surfaces, such as cones and free-form faces, cannot be checked and reject.
+
+For a numbered family, list the Regions and state how many pairs touch:
+
+```firmament
+Interface<Contact> RodBearings {
+    a: [Engine.Crank.Pin1, Engine.Crank.Pin2]
+    b: [Engine.Rod1.BigEnd, Engine.Rod2.BigEnd, Engine.Rod3.BigEnd, Engine.Rod4.BigEnd]
+    kind: Journal; clearance: 0.2mm; count: 4
+}
+```
+
+Every member of `a` is tried against every member of `b`, and each pair that fits becomes
+one contact. A different `count` rejects, and so does a member that is in no pair, so a part that
+moves cannot drop a contact unnoticed.
+
+Contacts also work inside a Subassembly, where each occurrence gets its own, and in a
+Pattern entry.
+
+#### Find what is undeclared
+
+```powershell
+aetheris asm check fixtures/Canonical/AssemblyInterfaces/hinge-contacts.firmament --contacts
+aetheris asm check fixtures/Canonical/EditableV8/engine.firmasm --contacts --json
+```
+
+`asm check --contacts` measures the declared contacts, then lists every other pair of parts
+that touches or comes within 0.5 mm. Change the distance with `--clearance`. Undeclared
+pairs are findings, not errors, and the exit code stays 0. Pairs that involve surfaces it cannot
+measure are counted under "Not analysed".
+
+`--emit` prints the missing declarations instead: the Regions for each part, the aliases for
+each Subassembly, and the contacts, grouped by where they belong. Check each kind before you
+paste it. Geometry cannot tell a seat from a weld, so touching flat faces are always
+proposed as `Seated`.
+
 Older source uses custom `Interface` blocks with `Role ... requires ...` and
 `Lower ...` clauses. They still compile, but new relationships should use the
 typed families, and `Interface<Custom>` only when explicit low-level relations

@@ -2,9 +2,11 @@ include "../design";
 include "../construction";
 
 Struct PistonLug {
+  Region Bore { feature: Body.Pin0 }
+  Region Root { faces: [Body.face(+Y)] }
   Struct Stock = OneBoreStock<w: 24mm, h: 37mm, c: 6.5mm, zmin: -3mm, zmax: 3mm, holeY0: 0mm, holeD0: 16.4mm>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Region Bore; Region Root; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 
 }

@@ -355,7 +355,8 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 2. **A2. Imported Regions.** Witness: CTC-01 with a renumbered copy, which must reject naming the moved
    face.
 3. **B1. Contacts.** `contact:`, `Interface<Contact>`, compile checks and `asm check --contacts`. No FEA
-   yet: this is product data and lint.
+   yet: this is product data and lint. *Done* (`assembly-contacts-b1.md`), except the `Contact Journal ...` clause in a
+   contract with `Role`s: a `Semantic` port cannot hold a Region. A Mate of such a contract takes `contact:` instead.
 4. **B2. Two bodies.** `Bonded` and `Separate`, `ContactForce`, body subsets. Witness: spike 1's split bar
    and oblique cut.
 5. **B3. Released idealizations and mechanisms.** `Sliding`, `Pin`, `Slider`, `Hold`, `HoldingLoad`.

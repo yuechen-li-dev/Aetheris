@@ -29,6 +29,7 @@ public sealed record AssemblyExecutedGeometry(
     IReadOnlyDictionary<string, BrepBody> DefinitionBodies,
     IReadOnlyDictionary<string, BrepBody> InstanceBodies)
 {
+    internal IReadOnlyDictionary<string, IReadOnlyDictionary<int, PartFaceName>> DefinitionFaceNames { get; init; } = new Dictionary<string, IReadOnlyDictionary<int, PartFaceName>>();
     public IReadOnlyDictionary<string, FirmamentCirRetention> DefinitionCir { get; init; } = new Dictionary<string, FirmamentCirRetention>();
     public IReadOnlyDictionary<string, IReadOnlyList<ConceptIrStructInstance>> DefinitionConcepts { get; init; } = new Dictionary<string, IReadOnlyList<ConceptIrStructInstance>>();
 }
@@ -76,6 +77,7 @@ internal sealed record MaterializedAssemblyDefinition(
     string? DeclarationScope = null)
 {
     public IReadOnlyList<ConceptIrStructInstance> Concepts { get; init; } = [];
+    public IReadOnlyDictionary<int, PartFaceName>? FaceNames { get; init; }
 }
 
 /// <summary>
@@ -326,7 +328,7 @@ internal static partial class AssemblyDefinitionMaterializer
         var stableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)))[..16];
         var artifact = new AssemblyDefinitionArtifactIr(stableId, definitionIdentity, specialization, hash, Metrics(import.Value), provenance);
         return new(definitionIdentity, specialization, import.Value, semantics, artifact, build.Value.StepText, build.Value.Cir)
-        { Concepts = build.Value.ConceptDisplayValues };
+        { Concepts = build.Value.ConceptDisplayValues, FaceNames = AssemblyRegionPorts.Names("__AssemblyPart", module, build.Value, import.Value) };
     }
 
     private static IEnumerable<SemanticValue> WindingSemantics(FirmamentWireFormReport? wire,
@@ -444,6 +446,14 @@ public sealed class AssemblyM1Pipeline
     private readonly AssemblyDefinitionCache? cache;
     public AssemblyM1Pipeline() { }
     internal AssemblyM1Pipeline(AssemblyDefinitionCache cache) => this.cache = cache;
+    /// <summary>Compiles, and also records how an author would name each part's faces, for <see cref="AssemblyContactDraft"/>.</summary>
+    public AssemblyM1CompilationResult CompileForDraft(string path)
+    {
+        AssemblyRegionPorts.CollectNames = true;
+        try { return CompileFile(path); }
+        finally { AssemblyRegionPorts.CollectNames = false; }
+    }
+
     public AssemblyM1CompilationResult CompileFile(string path, AssemblyPartMaterializer? domainMaterializer = null)
     {
         var parsed = new AssemblyM0Parser { PortCache = cache?.PublishedPorts }.ParseFile(path);
@@ -516,6 +526,8 @@ public sealed class AssemblyM1Pipeline
         var geometryWatch = Stopwatch.StartNew();
         AssemblyExecutedGeometry? geometry; AssemblyIr validatedIr;
         using (BuildPerfTrace.Phase("assembly.execute")) geometry = Execute(compiled.Ir, definitions, diagnostics, out validatedIr, cache);
+        if (geometry is not null)
+            using (BuildPerfTrace.Phase("assembly.contacts")) validatedIr = validatedIr with { Contacts = AssemblyContactAuthoring.Measure(validatedIr, geometry, diagnostics) };
         geometryWatch.Stop();
         var performance = compiled.Performance is null ? null : compiled.Performance with
         {
@@ -686,6 +698,7 @@ public sealed class AssemblyM1Pipeline
         var artifact = new AssemblyGeometryArtifactIr("aetheris/assembly-geometry/m1", definitionsIr, instanceArtifacts, residuals, hash, datumSeats);
         return new(artifact, definitions.ToDictionary(pair => pair.Key, pair => pair.Value.Body, StringComparer.Ordinal), instances)
         {
+            DefinitionFaceNames = definitions.Where(p => p.Value.FaceNames is not null).ToDictionary(p => p.Key, p => p.Value.FaceNames!, StringComparer.Ordinal),
             DefinitionConcepts = definitions.Where(p => p.Value.Concepts.Count > 0).ToDictionary(p => p.Key, p => p.Value.Concepts, StringComparer.Ordinal),
             DefinitionCir = definitions.Where(p => p.Value.Cir is not null)
                 .ToDictionary(p => p.Key, p => p.Value.Cir! with { DefinitionId = p.Value.Artifact.StableId }, StringComparer.Ordinal)

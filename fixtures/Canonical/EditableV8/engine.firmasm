@@ -40,6 +40,7 @@ Assembly EditableV8 {
           Axis Mount { origin: [0mm,0mm,config.z]; direction: [0,0,1]; reference: [config.bankCos,-config.bankSin,0]; }
         }
         Interface<Fixed> CylinderSeat { datum: Installation.Mount; members: [Cylinder.Mount]; }
+        Interface<Contact> SmallEnd { a: Cylinder.WristPinShank; b: Rod.SmallEndBore; kind: Journal; clearance: 0.2mm }
         Mate Install: CylinderSeat { member: Cylinder.Mount; at: 0mm; clocking: 0deg; }
         Mate RodJournal: JournalFit { Journal: config.journal; Bore: Rod.BigEnd; }
         Mate WristFit: PinBoreFit { Pin: Cylinder.Wrist; Bore: Rod.SmallEnd; }
@@ -66,6 +67,16 @@ Assembly EditableV8 {
   Interface<Revolute> LeftCamLayout { datum: EngineLayout.LeftCam; members: [EditableV8.CamLeft.Mount]; }
   Mate LeftCam: LeftCamLayout { member: EditableV8.CamLeft.Mount; at: 0mm; clocking: 0deg; }
   anchor: EditableV8;
+  Interface<Contact> MainBearings {
+    a: [EditableV8.Crankcase.MainSupport1Bore, EditableV8.Crankcase.MainSupport2Bore, EditableV8.Crankcase.MainSupport3Bore, EditableV8.Crankcase.MainSupport4Bore, EditableV8.Crankcase.MainSupport5Bore]
+    b: [EditableV8.Crankshaft.MainJournal1Journal, EditableV8.Crankshaft.MainJournal2Journal, EditableV8.Crankshaft.MainJournal3Journal, EditableV8.Crankshaft.MainJournal4Journal, EditableV8.Crankshaft.MainJournal5Journal]
+    kind: Journal; clearance: 0.4mm; count: 5
+  }
+  Interface<Contact> RodBearings {
+    a: [EditableV8.Crankshaft.Crankpin1Journal, EditableV8.Crankshaft.Crankpin2Journal, EditableV8.Crankshaft.Crankpin3Journal, EditableV8.Crankshaft.Crankpin4Journal]
+    b: [EditableV8.Cylinders.C1.Rod.BigEndBore, EditableV8.Cylinders.C2.Rod.BigEndBore, EditableV8.Cylinders.C3.Rod.BigEndBore, EditableV8.Cylinders.C4.Rod.BigEndBore, EditableV8.Cylinders.C5.Rod.BigEndBore, EditableV8.Cylinders.C6.Rod.BigEndBore, EditableV8.Cylinders.C7.Rod.BigEndBore, EditableV8.Cylinders.C8.Rod.BigEndBore]
+    kind: Journal; clearance: 0.2mm; count: 8
+  }
 }
 // Valve lift over the 720° cycle, from the cylinder's own firing angle: sin² pulses of 180°. Cosine keys at opening,
 // peak and closing reproduce L·sin²(πt/T) exactly.

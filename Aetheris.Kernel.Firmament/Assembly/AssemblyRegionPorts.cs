@@ -47,6 +47,35 @@ internal static class AssemblyRegionPorts
         }).ToArray();
     }
 
+    /// <summary>Set while drafting contacts: also record how an author would name each face. Flow-local, like the scope switch.</summary>
+    internal static bool CollectNames { get => Collect.Value; set => Collect.Value = value; }
+    private static readonly AsyncLocal<bool> Collect = new();
+
+    /// <summary>The selector for every face that has one: a feature first, then a side of the body, then a profile wall.</summary>
+    internal static IReadOnlyDictionary<int, PartFaceName>? Names(string owner, string source, FirmamentStepExportResult build, BrepBody imported)
+    {
+        if (!CollectNames) return null;
+        var result = new Dictionary<int, PartFaceName>();
+        var bodies = NamedRegionAuthoring.Bodies(FirmamentTemplateSourceCompiler.Expand(source, out _)?.ExpandedSource ?? source, owner);
+        if (build.RuntimeStepFaceEntities is { } entities && build.RuntimeCorrespondence is { } correspondence)
+        {
+            var byEntity = imported.Bindings.FaceBindings.Where(b => b.SourceStepEntityId is not null).ToDictionary(b => b.SourceStepEntityId!.Value, b => b.FaceId.Value);
+            foreach (var d in correspondence.Descendants.Where(d => d.Face is not null).OrderBy(d => IsSide(d)))
+            {
+                if (!entities.TryGetValue(d.Face!.Value, out var entity) || !byEntity.TryGetValue(entity, out var id)) continue;
+                var feature = System.Text.RegularExpressions.Regex.Match(d.SourceStableId, @"^(?:hole|slot|pocket|cut):(?<path>(?<body>[A-Za-z_]\w*)\.[A-Za-z_]\w*)$");
+                if (feature.Success && bodies.Contains(feature.Groups["body"].Value)) result.TryAdd(id, new(feature.Groups["body"].Value, feature.Groups["path"].Value, true));
+                else if (IsSide(d) && bodies is [var only] && !d.SourceStableId.Contains("__", StringComparison.Ordinal))
+                    result.TryAdd(id, new(only, $"{only}.Side(\"{d.SourceStableId}\")", false));
+            }
+        }
+        if (bodies is [var body])
+            foreach (var (side, port) in new[] { ("+Z", "top_face"), ("-Z", "bottom_face"), ("+X", "plus_x_face"), ("-X", "minus_x_face"), ("+Y", "plus_y_face"), ("-Y", "minus_y_face") })
+                foreach (var face in FirmamentSelectorResolver.ResolveSupportPlaneFaces(imported, port))
+                    if (!result.TryGetValue(face.Value, out var known) || !known.IsFeature) result[face.Value] = new(body, $"{body}.face({side})", false);
+        return result;
+    }
+
     /// <summary>A copied definition owns a new body with the same FaceIds; its Regions must point at that body.</summary>
     internal static MaterializedAssemblyDefinition Rebind(MaterializedAssemblyDefinition definition) =>
         !definition.Semantics.Any(s => s.Bindings.Any(b => b is ExactBrepRegionBinding)) ? definition : definition with

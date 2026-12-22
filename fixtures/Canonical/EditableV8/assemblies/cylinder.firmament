@@ -72,7 +72,25 @@ Subassembly CylinderUnit {
   Interface<Prismatic> IntakeLift { a: CylinderUnit.Head.IntakeGuide.Frame; b: CylinderUnit.IntakeValve.Guide.Frame; state: config.rest.intakeLift; }
   Interface<Prismatic> ExhaustLift { a: CylinderUnit.Head.ExhaustGuide.Frame; b: CylinderUnit.ExhaustValve.Guide.Frame; state: config.rest.exhaustLift; }
   anchor: CylinderUnit;
-  expose { Semantic Wrist = WristPin.Mount; Mate Slide = PistonSlide; Mate Intake = IntakeLift; Mate Exhaust = ExhaustLift;
+  expose {
+    Region WristPinShank = WristPin.Shank;
+    Semantic Wrist = WristPin.Mount; Mate Slide = PistonSlide; Mate Intake = IntakeLift; Mate Exhaust = ExhaustLift;
     Semantic IntakeCoil = IntakeSpring.Winding; Semantic IntakeCap = IntakeRetainer.Seat;
     Semantic ExhaustCoil = ExhaustSpring.Winding; Semantic ExhaustCap = ExhaustRetainer.Seat; }
+  Interface<Contact> CrownInBore { a: CylinderUnit.Cylinder.Bore; b: CylinderUnit.Piston.Side; kind: Guide; clearance: 0.3mm }
+  Interface<Contact> SkirtInBore { a: CylinderUnit.Cylinder.Bore; b: CylinderUnit.PistonSkirt.Side; kind: Guide; clearance: 0.3mm }
+  Interface<Contact> ExhaustRetainerOnStem { a: CylinderUnit.ExhaustRetainer.Bore; b: CylinderUnit.ExhaustStem.Shank; kind: Journal; clearance: 0.2mm }
+  Interface<Contact> ExhaustStemToValve { a: CylinderUnit.ExhaustStem.Tip; b: CylinderUnit.ExhaustValve.Seat; kind: Fused }
+  Interface<Contact> ExhaustGuiding { a: CylinderUnit.ExhaustStem.Shank; b: CylinderUnit.Head.ExhaustGuideBore; kind: Guide; clearance: 0.2mm }
+  Interface<Contact> ExhaustSeat { a: CylinderUnit.ExhaustValve.Seat; b: CylinderUnit.Head.Deck; kind: Seated }
+  Interface<Contact> IntakeGuiding { a: CylinderUnit.Head.IntakeGuideBore; b: CylinderUnit.IntakeStem.Shank; kind: Guide; clearance: 0.2mm }
+  Interface<Contact> IntakeSeat { a: CylinderUnit.Head.Deck; b: CylinderUnit.IntakeValve.Seat; kind: Seated }
+  Interface<Contact> IntakeRetainerOnStem { a: CylinderUnit.IntakeRetainer.Bore; b: CylinderUnit.IntakeStem.Shank; kind: Journal; clearance: 0.2mm }
+  Interface<Contact> IntakeStemToValve { a: CylinderUnit.IntakeStem.Tip; b: CylinderUnit.IntakeValve.Seat; kind: Fused }
+  Interface<Contact> LugAToCrown { a: CylinderUnit.Piston.Underside; b: CylinderUnit.PistonLugA.Root; kind: Fused }
+  Interface<Contact> LugBToCrown { a: CylinderUnit.Piston.Underside; b: CylinderUnit.PistonLugB.Root; kind: Fused }
+  Interface<Contact> SkirtToCrown { a: CylinderUnit.Piston.Underside; b: CylinderUnit.PistonSkirt.Rim; kind: Fused }
+  Interface<Contact> WristPinInLugA { a: CylinderUnit.PistonLugA.Bore; b: CylinderUnit.WristPin.Shank; kind: Journal; clearance: 0.2mm }
+  Interface<Contact> WristPinInLugB { a: CylinderUnit.PistonLugB.Bore; b: CylinderUnit.WristPin.Shank; kind: Journal; clearance: 0.2mm }
+
 }

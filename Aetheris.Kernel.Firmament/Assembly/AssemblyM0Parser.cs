@@ -143,6 +143,8 @@ public sealed class AssemblyM0Parser
         var concreteSyntax = FirmamentSyntaxParser.Parse(source).Document;
         var motionSyntax = AssemblyMotionAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, diagnostics);
         var motionOrigins = new FirmamentSyntaxOrigins(syntax.Document, concreteSyntax);
+        var contacts = AssemblyContactAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, expandedPatterns.PrivateNames,
+            span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
         IReadOnlyList<ToleranceStackupAssertSource> Stackups(string ownerName)
         {
             var owner = concreteSyntax.Statements.OfType<DeclarationSyntax>()
@@ -219,7 +221,8 @@ public sealed class AssemblyM0Parser
         }
         var templateRanges = new List<(int Start, int Length)>();
         var assemblydefinitionsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.assembly-definitions");
-        var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph);
+        var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph)
+            .Select(d => contacts.TryGetValue(d.Name, out var own) ? d with { Contacts = own } : d).ToArray();
         assemblydefinitionsPhase.Dispose();
         // Template-produced Assembly bodies are declarations, not exported roots.
         // Blank them without changing offsets, then locate the single root Assembly.
@@ -252,7 +255,7 @@ public sealed class AssemblyM0Parser
         tree = AssemblyDatumAuthoring.Bind(body, tree, layout, interfaces, diagnostics, out var datumFrames, Ports);
         datumbindPhase.Dispose();
         frames = frames.Concat(datumFrames).ToArray();
-        var result = new AssemblySource(assemblyHeader.Groups["name"].Value, tree, interfaces, mates, anchor, relations, asserts, sourceIdentity, definitionSource, assemblyDefinitions, SourceDependencies: portDependencies, FrameTransforms: frames, Patterns: expandedPatterns.Document?.Patterns, ConceptPoints: expandedPatterns.Document?.ConceptPoints, AppearanceCatalog: appearanceCatalog, Annotations: annotations) { ModuleGraph = graph, MotionSyntax = motionSyntax, MapMotionDiagnostic = MapMotion, ExposedMates = exposedMates, PatternNames = expandedPatterns.PrivateNames };
+        var result = new AssemblySource(assemblyHeader.Groups["name"].Value, tree, interfaces, mates, anchor, relations, asserts, sourceIdentity, definitionSource, assemblyDefinitions, SourceDependencies: portDependencies, FrameTransforms: frames, Patterns: expandedPatterns.Document?.Patterns, ConceptPoints: expandedPatterns.Document?.ConceptPoints, AppearanceCatalog: appearanceCatalog, Annotations: annotations) { ModuleGraph = graph, MotionSyntax = motionSyntax, MapMotionDiagnostic = MapMotion, ExposedMates = exposedMates, PatternNames = expandedPatterns.PrivateNames, Contacts = contacts.GetValueOrDefault(assemblyHeader.Groups["name"].Value) ?? [] };
         return Done(result);
 
         ParseResult Done(AssemblySource? value) { watch.Stop(); return new(value,
@@ -303,7 +306,7 @@ public sealed class AssemblyM0Parser
             if (!Enum.TryParse<MechanicalInterfaceFamily>(familyName, out var family) || !Enum.IsDefined(family)
                 || explicitFamily && (declaration.Type.Arguments.Count != 1 || declaration.Type.Arguments[0] is not { Name: null, Default: null, Value: ReferenceSyntax }))
             { diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-interface-family-invalid",
-                $"Invalid Interface family header '{source.Substring(declaration.Type.Span.Start, declaration.Type.Span.Length)}'; expected Custom, Fixed, Axial, Revolute, Prismatic or Gear.", sourceIdentity, declaration.Type.Span)); continue; }
+                $"Invalid Interface family header '{source.Substring(declaration.Type.Span.Start, declaration.Type.Span.Length)}'; expected Custom, Fixed, Axial, Revolute, Prismatic, Gear or Contact.", sourceIdentity, declaration.Type.Span)); continue; }
             foreach (var error in syntax.Diagnostics.Where(d => d.Severity is "error" or "fatal"
                 && d.SourceSpan is { } location && location.Start >= declaration.Span.Start && location.Start < declaration.Span.Start + declaration.Span.Length))
                 diagnostics.Add(new(error.Code, error.Message) { SourceSpan = new(sourceIdentity, error.SourceSpan!.Start, error.SourceSpan.Length) });
@@ -569,7 +572,7 @@ public sealed class AssemblyM0Parser
         };
         var specializedRoot = Replace(definition.LocalRoot) with { IsEncapsulatedDefinition = false };
         var localSource = new AssemblySource(definition.Name, specializedRoot, definition.LocalInterfaces ?? interfaces, definition.LocalMates ?? [], definition.LocalAnchor ?? new([definition.Name]),
-            definition.LocalDimensionalRelations ?? [], definition.LocalStackupAsserts ?? [], sourceIdentity, FrameTransforms: definition.FrameTransforms);
+            definition.LocalDimensionalRelations ?? [], definition.LocalStackupAsserts ?? [], sourceIdentity, FrameTransforms: definition.FrameTransforms) { Contacts = definition.Contacts };
         var watch = Stopwatch.StartNew();
         var local = new AssemblyM0Compiler().Compile(localSource);
         watch.Stop();
@@ -611,7 +614,7 @@ public sealed class AssemblyM0Parser
             [.. definition.Provenance, new("assembly-template-specialization", definition.Name, specializationIdentity, SemanticSourceSpan.Generated(sourceIdentity))],
             local.Ir.Instances, local.Ir.Mates, local.Ir.Placements, local.Ir.DimensionalRelations, local.Ir.ToleranceStackups,
             publicSemantics, publicRelations, watch.Elapsed.TotalMilliseconds,
-            local.Ir.PlacementConstraints, local.Ir.Datums, local.Ir.DatumMateSolutions, local.Ir.FitResults, local.Ir.AxisSeats, local.Ir.Joints, local.Ir.FrameDependencies) { PublicJointChannels = publicChannels };
+            local.Ir.PlacementConstraints, local.Ir.Datums, local.Ir.DatumMateSolutions, local.Ir.FitResults, local.Ir.AxisSeats, local.Ir.Joints, local.Ir.FrameDependencies) { PublicJointChannels = publicChannels, LocalContacts = local.Ir.ContactSources };
         specializedRoot = specializedRoot with { ExposedSemantics = publicSemantics, IsEncapsulatedDefinition = true, SolvedAssemblyDefinition = definitionIr, DefinitionIdentity = specializationIdentity };
         specializationCache[specializationIdentity] = specializedRoot;
         return RenameOccurrence(specializedRoot, occurrenceName);
@@ -748,7 +751,7 @@ public sealed class AssemblyM0Parser
                             var definition = new AssemblyDefinitionSource(specializedIdentity, "__Unit", "__Unit", unit.Root,
                                 imported.Identity, [new("inventory-module", imported.Path, imported.Definition, imported.Origin)],
                                 unit.Anchor, unit.Mates, unit.DimensionalRelations, unit.StackupAsserts, FrameTransforms: unit.FrameTransforms)
-                                { LocalInterfaces = unit.Interfaces, ExposedMates = unit.ExposedMates };
+                                { LocalInterfaces = unit.Interfaces, ExposedMates = unit.ExposedMates, Contacts = unit.Contacts };
                             instantiated = InstantiateAssemblyDefinition(node.Name, specializedIdentity, [definition], unit.Interfaces,
                                 specializationCache ?? new Dictionary<string, AssemblyMemberSource>(StringComparer.Ordinal), imported.Path, diagnostics);
                         }

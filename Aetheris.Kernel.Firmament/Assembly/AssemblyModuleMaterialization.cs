@@ -78,7 +78,8 @@ internal static partial class AssemblyDefinitionMaterializer
                     AssemblyRegionPorts.Bind(graph.Ports(reference, identity, diagnostics), reference.Definition, source, compiled.Value, imported.Value, identity, diagnostics,
                         Path.GetDirectoryName(reference.Path), graph.Project?.Documents), new("", identity, "module:" + reference.Definition,
                         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compiled.Value.StepText))), Metrics(imported.Value), provenance),
-                    compiled.Value.StepText, compiled.Value.Cir);
+                    compiled.Value.StepText, compiled.Value.Cir)
+                { FaceNames = AssemblyRegionPorts.Names(reference.Definition, source, compiled.Value, imported.Value) };
             }
             if (result is null) return null;
             var stableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16];

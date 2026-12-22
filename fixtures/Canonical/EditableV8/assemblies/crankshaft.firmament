@@ -68,6 +68,16 @@ Subassembly Crankshaft {
     Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
   </Assembly>
   expose {
+    Region Crankpin1Journal = Crankpin1.Journal;
+    Region Crankpin2Journal = Crankpin2.Journal;
+    Region Crankpin3Journal = Crankpin3.Journal;
+    Region Crankpin4Journal = Crankpin4.Journal;
+    Region MainJournal1Journal = MainJournal1.Journal;
+    Region MainJournal2Journal = MainJournal2.Journal;
+    Region MainJournal3Journal = MainJournal3.Journal;
+    Region MainJournal4Journal = MainJournal4.Journal;
+    Region MainJournal5Journal = MainJournal5.Journal;
+
     Semantic Pin1 = Crankpin1.Mount;
     Semantic Pin1A = Crankpin1.RodA;
     Semantic Pin1B = Crankpin1.RodB;
@@ -82,4 +92,25 @@ Subassembly Crankshaft {
     Semantic Pin4B = Crankpin4.RodB;
   }
   anchor: Crankshaft;
+  Interface<Contact> FrontWebsToPins {
+    a: [Crankshaft.CrankWeb1A.TopFace, Crankshaft.CrankWeb2A.TopFace, Crankshaft.CrankWeb3A.TopFace, Crankshaft.CrankWeb4A.TopFace]
+    b: [Crankshaft.Crankpin1.BottomFace, Crankshaft.Crankpin2.BottomFace, Crankshaft.Crankpin3.BottomFace, Crankshaft.Crankpin4.BottomFace]
+    kind: Fused; count: 4
+  }
+  Interface<Contact> FrontWebsToJournals {
+    a: [Crankshaft.CrankWeb1A.BottomFace, Crankshaft.CrankWeb2A.BottomFace, Crankshaft.CrankWeb3A.BottomFace, Crankshaft.CrankWeb4A.BottomFace]
+    b: [Crankshaft.MainJournal1.TopFace, Crankshaft.MainJournal2.TopFace, Crankshaft.MainJournal3.TopFace, Crankshaft.MainJournal4.TopFace]
+    kind: Fused; count: 4
+  }
+  Interface<Contact> RearWebsToPins {
+    a: [Crankshaft.CrankWeb1B.BottomFace, Crankshaft.CrankWeb2B.BottomFace, Crankshaft.CrankWeb3B.BottomFace, Crankshaft.CrankWeb4B.BottomFace]
+    b: [Crankshaft.Crankpin1.TopFace, Crankshaft.Crankpin2.TopFace, Crankshaft.Crankpin3.TopFace, Crankshaft.Crankpin4.TopFace]
+    kind: Fused; count: 4
+  }
+  Interface<Contact> RearWebsToJournals {
+    a: [Crankshaft.CrankWeb1B.TopFace, Crankshaft.CrankWeb2B.TopFace, Crankshaft.CrankWeb3B.TopFace, Crankshaft.CrankWeb4B.TopFace]
+    b: [Crankshaft.MainJournal2.BottomFace, Crankshaft.MainJournal3.BottomFace, Crankshaft.MainJournal4.BottomFace, Crankshaft.MainJournal5.BottomFace]
+    kind: Fused; count: 4
+  }
+  Interface<Contact> FlywheelSeat { a: Crankshaft.Flywheel.Hub; b: Crankshaft.MainJournal1.BottomFace; kind: Seated }
 }

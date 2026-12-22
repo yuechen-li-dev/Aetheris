@@ -2,9 +2,10 @@ include "../design";
 include "../construction";
 
 Struct TimingLobe {
+  Region Bore { faces: [Body.Side("profile:Section.Inner.Bore")] }
   Struct Stock = AnnulusStock<rout: 12mm, rin: 8.2mm, zmin: -4mm, zmax: 4mm>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Region Bore; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 
 }

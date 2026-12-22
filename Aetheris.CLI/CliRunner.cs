@@ -4685,6 +4685,8 @@ Model CanonicalPanel {
             return AssemblyUsdCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "motion", StringComparison.Ordinal))
             return AssemblyMotionCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
+        if (string.Equals(args[0], "check", StringComparison.Ordinal))
+            return AssemblyCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "export-glb", StringComparison.Ordinal))
             return AssemblyGlbCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
 
@@ -4875,8 +4877,9 @@ Model CanonicalPanel {
             stdout.WriteLine("Mates:");
             foreach (var mate in ir.Mates.Concat((ir.AssemblyDefinitions ?? []).SelectMany(definition => definition.LocalMates)).DistinctBy(mate => mate.StableId))
             {
-                var definition = ir.Interfaces.Single(item => item.StableId == mate.InterfaceStableId);
-                stdout.WriteLine($"- {mate.Name}: Interface<{definition.Family}> {mate.InterfaceStableId} ({string.Join(", ", mate.Roles.Select(x => x.Role + "=" + x.ParticipantPath))}); status={mate.ValidationStatus}");
+                // An imported Subassembly's local Mate can use an Interface that only its own module declares.
+                var definition = ir.Interfaces.SingleOrDefault(item => item.StableId == mate.InterfaceStableId);
+                stdout.WriteLine($"- {mate.Name}: Interface<{definition?.Family.ToString() ?? "module"}> {mate.InterfaceStableId} ({string.Join(", ", mate.Roles.Select(x => x.Role + "=" + x.ParticipantPath))}); status={mate.ValidationStatus}");
                 foreach (var constraint in ir.PlacementConstraints.Concat((ir.AssemblyDefinitions ?? [])
                              .SelectMany(item => item.LocalPlacementConstraints ?? []))
                              .Where(constraint => constraint.MateStableId == mate.StableId))
@@ -4892,6 +4895,9 @@ Model CanonicalPanel {
             }
             foreach (var joint in ir.Joints ?? [])
                 stdout.WriteLine($"    Joint {joint.Name}: {joint.Family}; parent={joint.ParentOccurrenceId}; child={joint.ChildOccurrenceId}; DOF={joint.DegreesOfFreedom}; default={joint.DefaultState:G6}{(joint.Family == MechanicalInterfaceFamily.Revolute ? "deg" : joint.Family == MechanicalInterfaceFamily.Prismatic ? "mm" : "")}");
+            if (ir.Contacts.Count > 0) stdout.WriteLine("Contacts:");
+            foreach (var contact in ir.Contacts)
+                stdout.WriteLine($"- {contact.Name}: {contact.Kind}, {contact.Status.ToString().ToLowerInvariant()}; {contact.APort} | {contact.BPort}; gap={contact.GapMm?.ToString("G6") ?? "open"}mm area={contact.AreaMm2:G6}mm2");
             var definitions = ir.AssemblyDefinitions ?? [];
             if (definitions.Count > 0)
             {
@@ -6479,6 +6485,7 @@ Model CanonicalPanel {
         stdout.WriteLine($"   or: {AsmExportAp242Usage[7..]}");
         stdout.WriteLine($"   or: {AssemblyUsdCommand.Usage}");
         stdout.WriteLine($"   or: {AssemblyMotionCommand.Usage}");
+        stdout.WriteLine($"   or: {AssemblyCheckCommand.Usage}");
         stdout.WriteLine($"   or: {AssemblyGlbCommand.Usage}");
         stdout.WriteLine($"   or: {Presentation3DCommand.Usage}");
         stdout.WriteLine();

@@ -2,9 +2,10 @@ include "../design";
 include "../construction";
 
 Struct CylinderSleeve {
+  Region Bore { faces: [Body.Side("profile:Section.Inner.Bore")] }
   Struct Stock = AnnulusStock<rout: d.sleeveOuterRadius, rin: d.boreRadius, zmin: d.sleeveMin, zmax: d.sleeveMax>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Region Bore; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 
 }

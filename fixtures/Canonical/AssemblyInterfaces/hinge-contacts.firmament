@@ -1,0 +1,61 @@
+// A hinge states which surfaces meet and how. A contact places nothing: the joints do that.
+Template<H: Length> Struct Bracket {
+    Box Body { size: [40mm, 30mm, H] }
+    Modify Body {
+        Hole<Shaft> Seat { on: +Z; center: Point2(0mm, 0mm); diameter: 10mm; end: ThroughAll }
+    }
+    Region Top { faces: [Body.face(+Z)] }
+    Region SeatBore { feature: Body.Seat }
+    expose {
+        Region Top;
+        Region SeatBore;
+        Semantic Base { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Face { DatumFrame Frame = [0mm,0mm,H] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<L: Length> Struct Pin {
+    Circle2 Outline { center: [0mm, 0mm]; radius: 5mm }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: L }
+    Region Shank { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose {
+        Region Shank;
+        Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Pivot { DatumFrame Frame = [0mm,0mm,12mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<Bore: Length> Struct Arm {
+    Box Body { size: [60mm, 20mm, 8mm] }
+    Modify Body {
+        Hole<Shaft> Eye { on: +Z; center: Point2(0mm, 0mm); diameter: Bore; end: ThroughAll }
+    }
+    Region EyeBore { feature: Body.Eye }
+    Region Underside { faces: [Body.face(-Z)] }
+    expose {
+        Region EyeBore;
+        Region Underside;
+        Semantic Hub { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Assembly Hinge {
+    <Assembly Hinge>
+        <Part Bracket = Bracket<H:12mm>> Placement { from: Base.Frame; to: World; } </Part>
+        <Part Pin = Pin<L:24mm>></Part>
+        <Part Arm = Arm<Bore:10.4mm>></Part>
+    </Assembly>
+    anchor: Hinge;
+    // Pressed into the bracket, line to line.
+    Interface<Fixed> PressFit {
+        a: Hinge.Bracket.Base.Frame
+        b: Hinge.Pin.Foot.Frame
+        contact: Pressed { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore }
+    }
+    // The arm turns on the pin with 0.2 mm all round.
+    Interface<Revolute> Swing {
+        a: Hinge.Pin.Pivot.Frame
+        b: Hinge.Arm.Hub.Frame
+        contact: Journal { a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore; clearance: 0.2mm }
+    }
+    // Nothing places the arm on the bracket directly, but it rests there.
+    Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; kind: Seated }
+}

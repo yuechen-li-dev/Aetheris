@@ -15,6 +15,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `build <part.usda> [--output <part.step>]` | Write the STEP of a saved part without recompiling it |
 | `aetheris-3dm inspect <file.3dm> [--json]` | Inventory Rhino/OpenNURBS metadata, units, BRep topology, and unsupported objects |
 | `aetheris-3dm recover <file.3dm> [--body N [--edge N\|--face N]] [--json]` | Measure provisional analytic/non-rational recovery candidates; see [3DM recovery evidence](3dm-recovery.md) |
+| `aetheris-partdown export <file.part> --shapekit <command>` | Export a Partdown part and its face names with a ShapeKit command you supply; see [Partdown parts](partdown.md) |
 | `analyze <step> [--json]` | Reinspect topology, surfaces, bounds, manifold state, and PMI |
 | `analyze section <step> ((--xy\|--xz\|--yz) --offset value\|--origin x,y,z --normal x,y,z) [--out section.svg] [--json]` | Extract trim-aware analytic section loops in a principal or arbitrary plane and optionally render deterministic SVG evidence |
 | `analyze compound <step> [--json]` | Inspect each disconnected rigid root and report exact or estimated volumes in mm³ |

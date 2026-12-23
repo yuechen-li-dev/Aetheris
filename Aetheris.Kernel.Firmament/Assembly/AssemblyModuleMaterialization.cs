@@ -49,10 +49,12 @@ internal static partial class AssemblyDefinitionMaterializer
                     return null;
                 }
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-                result = new(identity, "imported-step:" + hash[..16], imported.Value, [],
+                result = new(identity, "imported-step:" + hash[..16], imported.Value, reference.DeclaredPorts,
                     new("", identity, "imported-step:" + hash[..16], hash, Metrics(imported.Value),
                         [new SemanticProvenance("imported-step-definition", reference.Path, hash, reference.Origin)]), reference.ImportedBody is null ? text : null)
                     { CarriesSourcePmi = !reference.GeometryOnly && reference.ImportedBody is null };
+                // The importer is deterministic, so the FaceIds the declaration measured are this body's.
+                result = AssemblyRegionPorts.Rebind(result);
             }
             else if ( reference.Export is null || reference.Export.Modifiers.Any(m => m.Name.Text == "Template"))
                 result = TryMaterialize(localIdentity, projection?.Text, reference.Path, diagnostics, graph.Project, cache is null ? null : cache.ImportCanonical);

@@ -1,0 +1,37 @@
+// A bearing pedestal written in Partdown and built by ShapeKit, with a typed contract. Firmament owns the assembly.
+// parts/pedestal.step and .faces.json come from: aetheris-partdown export parts/pedestal.part
+Concept BearingHousing { Seat: Plane; Bore: Cylinder; Face: Plane; Mount: DatumFrame }
+
+Declare Pedestal: BearingHousing {
+    from: Step("parts/pedestal")
+    Param bore_d: Length = 30mm
+    Seat: Datum("A")
+    Bore: Face("bore.wall")
+    Face: Face("boss.top")
+    Mount: DatumFrame { axis: Bore; at: Face }
+    Require BoreSize => Bore.Diameter == bore_d
+}
+
+Template<D: Length> Struct Shaft {
+    Circle2 Outline { center: [0mm, 0mm]; radius: D / 2 }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: 90mm }
+    Region Journal { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose {
+        Region Journal;
+        Semantic Shoulder { DatumFrame Frame = [0mm,0mm,65mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+Assembly Drive {
+    <Assembly Drive>
+        <Part Housing = Pedestal> Placement { from: Origin; to: World; } </Part>
+        <Part Shaft = Shaft<D:29.96mm>></Part>
+    </Assembly>
+    anchor: Drive;
+    Interface<Revolute> Bearing {
+        a: Drive.Housing.Mount.Frame
+        b: Drive.Shaft.Shoulder.Frame
+        contact: Journal { a: Drive.Housing.Bore; b: Drive.Shaft.Journal; clearance: 0.02mm }
+    }
+}

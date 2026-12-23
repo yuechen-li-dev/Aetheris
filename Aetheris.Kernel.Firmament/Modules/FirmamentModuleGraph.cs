@@ -38,6 +38,7 @@ internal sealed partial class FirmamentModuleGraph
     {
         internal BrepBody? ImportedBody { get; init; }
         internal bool GeometryOnly { get; init; }
+        internal IReadOnlyList<SemanticValue> DeclaredPorts { get; init; } = [];
         internal SemanticSourceSpan DeclarationOrigin { get; init; } = Export is null ? Origin : new(Path,Export.Span.Start,Export.Span.Length);
     }
     internal sealed record Edit(FirmamentV2SourceSpan Span, string Text);
@@ -112,7 +113,7 @@ internal sealed partial class FirmamentModuleGraph
         return graph;
     }
     internal static bool HasImports(string source) => FirmamentLanguageAnalysisService.Lex(source)
-        .Any(t => t.Shape == "identifier" && (t.Text.Equals("Inventory", StringComparison.OrdinalIgnoreCase) || t.Text is "Include" or "include"));
+        .Any(t => t.Shape == "identifier" && (t.Text.Equals("Inventory", StringComparison.OrdinalIgnoreCase) || t.Text is "Include" or "include" or "Declare"));
     internal bool TryReference(string identity, out Reference reference) => references.TryGetValue(Base(identity), out reference!);
     private static string Base(string identity) => identity.Contains('<') ? identity[..identity.IndexOf('<')].Trim() : identity.Trim();
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -256,8 +257,10 @@ internal sealed partial class FirmamentModuleGraph
             }
             module.Edits.Add(new(inventory.Span, Blank(module.Text, inventory.Span)));
         }
+        foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(FirmamentPartDeclaration.IsDeclaration))
+            BindDeclaredPart(module, declaration, statements, scope);
         BindInlineSteps(module, statements, scope);
-        foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(d => !IsInventory(d)))
+        foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(d => !IsInventory(d) && !FirmamentPartDeclaration.IsDeclaration(d)))
         {
             if (declaration.Initializer is { } initializer)
             {
@@ -331,6 +334,38 @@ internal sealed partial class FirmamentModuleGraph
             var bodyScope=new Scope(scope); bodyScope.Values.Add(mapping.Key.Text);
             Bind(module,mapping.Value is StatementBlockSyntax block ? block.Body.Statements : [mapping.Value],bodyScope);
         }
+    }
+    private void BindDeclaredPart(Module module, DeclarationSyntax declaration, IReadOnlyList<StatementSyntax> statements, Scope scope)
+    {
+        var name = declaration.Name!.Text;
+        var origin = At(module, declaration.Name.Span);
+        module.Edits.Add(new(declaration.Span, Blank(module.Text, declaration.Span)));
+        if (FirmamentPartDeclaration.Source(declaration, out var geometryOnly) is not { } source)
+        { Error("firmament-declare-source-invalid", $"Declare {name} needs one from: Step(\"locator\").", origin); return; }
+        if (Locator(module, source) is not { } locator || Resolve(module, locator, "Step", origin) is not { } path) return;
+        var step = Asset(path);
+        StepFaceNames? names = null;
+        var namesPath = path[..path.LastIndexOf('.')] + StepFaceNames.Extension;
+        var namesText = Project is not null ? Project.TryResolve(namesPath, out var found) ? found : null : File.Exists(namesPath) ? File.ReadAllText(namesPath) : null;
+        if (namesText is not null)
+        {
+            try { names = StepFaceNames.Parse(namesText); }
+            catch (FormatException error) { Error("firmament-declare-names-invalid", $"'{IdentityPath(namesPath)}' is not a face-names file: {error.Message}.", origin); return; }
+            // Entity numbers mean nothing in any other file, so a stale names file is never read.
+            if (!names.StepSha256.Equals(FirmamentDependencyLock.HashText(step.Replace("\r", "", StringComparison.Ordinal)), StringComparison.OrdinalIgnoreCase))
+            { Error("firmament-declare-names-stale", $"'{IdentityPath(namesPath)}' was written for another version of '{IdentityPath(path)}'. Export both again.", origin); return; }
+        }
+        var body = Step242Importer.ImportBody(step);
+        if (!body.IsSuccess)
+        { Diagnostics.AddRange(body.Diagnostics.Select(d => new AssemblyDiagnostic("assembly-definition-reimport-failed", d.Message) { SourceSpan = origin })); return; }
+        var identity = "__Module_" + Hash(IdentityPath(path) + "\0declared-part\0" + name + (geometryOnly ? "\0geometryOnly" : ""))[..20];
+        var contract = FirmamentPartDeclaration.Bind(declaration, statements, identity, step, body.Value, names, IdentityPath(path),
+            (code, message, span) => Error(code, message, At(module, span)));
+        if (contract is null) return;
+        var reference = new Reference(identity, "Part", path, null, null, name, origin) { GeometryOnly = geometryOnly, DeclaredPorts = contract.Ports };
+        references.TryAdd(identity, reference);
+        InventoryBindings.Add(new(name, "Part", path, "", identity, origin) { GeometryOnly = geometryOnly });
+        if (!scope.Direct.TryAdd(name, reference)) Error("firmament-inventory-duplicate-name", $"'{name}' is declared twice.", origin);
     }
     private SemanticSourceSpan DeclarationOrigin(DeclarationSyntax declaration)
     {
@@ -503,7 +538,8 @@ internal sealed partial class FirmamentModuleGraph
     internal IReadOnlyList<SemanticValue> Ports(Reference reference, string use, List<AssemblyDiagnostic> diagnostics,
         DerivedValueCache<PublishedPortBinding>? cache = null)
     {
-        if (reference.Module is null || reference.Kind != "Part") return [];
+        if (reference.Module is null) return reference.DeclaredPorts;
+        if (reference.Kind != "Part") return [];
         var projection = ProjectSource(reference.Module, reference.Export, partContext: true);
         var identity = PartIdentity(reference, use);
         return reference.Export is null || reference.Export.Modifiers.Any(m => m.Name.Text == "Template")

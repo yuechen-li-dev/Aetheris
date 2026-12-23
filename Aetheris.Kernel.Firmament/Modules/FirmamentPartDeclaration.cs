@@ -1,0 +1,281 @@
+using System.Globalization;
+using System.Text.Json;
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Geometry.Surfaces;
+using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
+using Aetheris.Kernel.Firmament.Assembly;
+using Aetheris.Kernel.Firmament.FirmamentV2;
+using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Semantics;
+
+namespace Aetheris.Kernel.Firmament.Modules;
+
+/// <summary>The face names and parameter values another CAD tool gave for one exact STEP file, read from
+/// <c>part.faces.json</c> beside <c>part.step</c>. Aetheris does not know or care which tool wrote it.</summary>
+internal sealed record StepFaceNames(string StepSha256, IReadOnlyDictionary<string, IReadOnlyList<int>> Faces,
+    IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> Parameters)
+{
+    internal const string Schema = "aetheris/step-face-names/v1";
+    internal const string Extension = ".faces.json";
+
+    internal static StepFaceNames Parse(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            var root = document.RootElement;
+            if (root.GetProperty("schema").GetString() != Schema) throw new FormatException($"expected schema '{Schema}'");
+            var faces = root.GetProperty("faces").EnumerateObject().ToDictionary(p => p.Name,
+                p => (IReadOnlyList<int>)p.Value.EnumerateArray().Select(v => v.GetInt32()).ToArray(), StringComparer.Ordinal);
+            var parameters = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
+            if (root.TryGetProperty("parameters", out var declared))
+                foreach (var p in declared.EnumerateObject())
+                    parameters[p.Name] = new(p.Value.GetProperty("value").GetDouble(), p.Value.GetProperty("unit").GetString() ?? "");
+            return new(root.GetProperty("stepSha256").GetString() ?? throw new FormatException("stepSha256 is missing"), faces, parameters);
+        }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        { throw new FormatException(error.Message, error); }
+    }
+}
+
+/// <summary>
+/// <c>Declare Pedestal: BearingHousing { from: Step("parts/pedestal") … }</c>: a typed surface over a part some other tool
+/// built. Every member is resolved to faces of the actual body and measured there, so a member is what the part is, not
+/// what its source says.
+/// </summary>
+[FirmamentConstruct("DeclaredPart", "Declare", Context = "Document",
+    Entry = "Declare Housing: BearingHousing { from: Step(\"parts/housing\") Bore: Face(\"bore.wall\") }",
+    Description = "Typed ports and requirements over a STEP part, checked against its built geometry.")]
+internal static class FirmamentPartDeclaration
+{
+    internal sealed record Contract(IReadOnlyList<SemanticValue> Ports);
+    private sealed record Measured(string Kind, IReadOnlyList<FaceId> Faces, PlaneSurface? Plane, CylinderSurface? Cylinder, bool Outward);
+
+    internal static bool IsDeclaration(DeclarationSyntax d) => d.Type.Name.Text == "Declare" && d.Name is not null && d.Body is not null;
+
+    /// <summary>The STEP locator of the declaration's <c>from:</c>, or null when it is not one.</summary>
+    internal static LiteralSyntax? Source(DeclarationSyntax declaration, out bool geometryOnly)
+    {
+        geometryOnly = false;
+        if (declaration.Body!.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text == "from").ToArray() is not [{ Value: CallSyntax { Target: ReferenceSyntax { Name.Text: "Step" } } call }]
+            || call.Arguments.Count is < 1 or > 2 || call.Arguments[0] is not { Name: null, Value: LiteralSyntax { Kind: LiteralKind.String } locator }) return null;
+        if (call.Arguments.Count == 2)
+        {
+            var flag = FirmamentSyntaxWriter.Expression(call.Arguments[1].Value);
+            if (call.Arguments[1].Name?.Text != "geometryOnly" || flag is not ("true" or "false")) return null;
+            geometryOnly = flag == "true";
+        }
+        return locator;
+    }
+
+    internal static Contract? Bind(DeclarationSyntax declaration, IReadOnlyList<StatementSyntax> scope, string identity, string step,
+        BrepBody body, StepFaceNames? names, string path, Action<string, string, FirmamentV2.FirmamentV2SourceSpan> error)
+    {
+        var part = declaration.Name!.Text;
+        var failed = false;
+        void Fail(string code, string message, StatementSyntax at) { failed = true; error(code, $"{part}: {message}", at.Span); }
+
+        var byEntity = body.Bindings.FaceBindings.Where(b => b.SourceStepEntityId is not null).ToLookup(b => b.SourceStepEntityId!.Value, b => b.FaceId);
+        var annotations = new Lazy<IReadOnlyList<Step242SemanticPmiInspectionItem>>(() => Step242SemanticPmiInspector.Inspect(step).Items);
+        var values = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
+        var members = new Dictionary<string, Measured>(StringComparer.Ordinal);
+        var frames = new Dictionary<string, SemanticValue>(StringComparer.Ordinal);
+        var spans = new Dictionary<string, StatementSyntax>(StringComparer.Ordinal);
+
+        foreach (var parameter in declaration.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Param"))
+        {
+            var name = parameter.Name?.Text ?? "";
+            if (!FirmamentNumericEvaluation.TryEvaluate(parameter.Initializer, out var expected))
+                Fail("firmament-declare-param-invalid", $"Param {name} needs a value with its unit, such as Param {name}: Length = 30mm.", parameter);
+            else if (names is null || !names.Parameters.TryGetValue(name, out var actual))
+                Fail("firmament-declare-param-unknown", $"the names file of '{path}' records no parameter '{name}'." + Known(names?.Parameters.Keys), parameter);
+            else if (actual.Unit != expected.Unit || double.Abs(actual.Number - expected.Number) > 1e-9)
+                Fail("firmament-declare-param-stale", $"'{path}' was built with {name} = {Show(actual)}, not {Show(expected)}. Rebuild it with the new value.", parameter);
+            else values[name] = expected;
+        }
+
+        foreach (var field in declaration.Body.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text != "from"))
+        {
+            if (!spans.TryAdd(field.Name.Text, field)) { Fail("firmament-declare-member-repeated", $"member '{field.Name.Text}' is repeated.", field); continue; }
+            if (field.Value is ObjectSyntax { Type: ReferenceSyntax { Name.Text: "DatumFrame" } }) continue;
+            if (field.Value is not CallSyntax { Target: ReferenceSyntax { Name.Text: "Face" or "Datum" or "Tolerance" } selector, Arguments: [{ Name: null, Value: LiteralSyntax { Kind: LiteralKind.String } quoted }] })
+            { Fail("firmament-declare-member-invalid", $"member '{field.Name.Text}' must be Face(\"name\"), Datum(\"A\"), Tolerance(\"name\") or DatumFrame {{ axis: … at: … }}.", field); continue; }
+            var name = FirmamentSyntaxValues.Reference(quoted)!;
+            var entities = Entities(selector.Name.Text, name, field);
+            if (entities is null) continue;
+            var faces = entities.SelectMany(e => byEntity[e]).Distinct().OrderBy(f => f.Value).ToArray();
+            if (entities.Count == 0 || entities.Any(e => byEntity[e].Count() != 1))
+            { Fail("firmament-declare-face-missing", $"'{name}' does not name faces of this body.", field); continue; }
+            var measured = Measure(body, faces);
+            if (measured is null) Fail("firmament-declare-face-unsupported", $"'{name}' is not one plane or one cylinder.", field);
+            else members[field.Name.Text] = measured;
+        }
+
+        foreach (var field in declaration.Body.Statements.OfType<FieldSyntax>().Where(f => f.Value is ObjectSyntax { Type: ReferenceSyntax { Name.Text: "DatumFrame" } }))
+        {
+            string? Of(string key) => ((ObjectSyntax)field.Value).Body.Statements.OfType<FieldSyntax>().SingleOrDefault(f => f.Name.Text == key)?.Value is ReferenceSyntax r ? r.Name.Text : null;
+            if (Of("axis") is not { } axisName || Of("at") is not { } planeName)
+            { Fail("firmament-declare-frame-invalid", $"'{field.Name.Text}' needs axis: a cylinder member and at: a plane member.", field); continue; }
+            if (!members.TryGetValue(axisName, out var hole) || !members.TryGetValue(planeName, out var seat))
+            { if (!failed) Fail("firmament-declare-frame-invalid", $"'{field.Name.Text}' uses '{axisName}' and '{planeName}', which must both be members.", field); continue; }
+            if (hole.Cylinder is not { } cylinder || seat.Plane is not { } plane)
+            { Fail("firmament-declare-frame-invalid", $"'{field.Name.Text}' needs a cylinder for axis: ('{axisName}' is a {hole.Kind}) and a plane for at: ('{planeName}' is a {seat.Kind}).", field); continue; }
+            if (Frame(cylinder, plane, seat.Outward, identity, field.Name.Text) is { } frame) frames[field.Name.Text] = frame;
+            else Fail("firmament-declare-frame-invalid", $"the axis of '{axisName}' is not square to '{planeName}'.", field);
+        }
+
+        if (declaration.Annotation is ReferenceSyntax contract)
+        {
+            var concept = scope.OfType<DeclarationSyntax>().SingleOrDefault(d => d.Type.Name.Text == "Concept" && d.Name?.Text == contract.Name.Text && d.Body is not null);
+            if (concept is null) Fail("firmament-declare-contract-unknown", $"Concept '{contract.Name.Text}' is not declared beside it.", declaration);
+            else
+            {
+                var required = concept.Body!.Statements.OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, f => (f.Value as ReferenceSyntax)?.Name.Text, StringComparer.Ordinal);
+                foreach (var (name, type) in required)
+                {
+                    var actual = members.TryGetValue(name, out var m) ? m.Kind : frames.ContainsKey(name) ? "DatumFrame" : null;
+                    if (type is not ("Plane" or "Cylinder" or "DatumFrame"))
+                        Fail("firmament-declare-contract-type", $"{contract.Name.Text}.{name} must be a Plane, Cylinder or DatumFrame.", declaration);
+                    else if (actual is null)
+                    { if (!spans.ContainsKey(name)) Fail("firmament-declare-contract-member-missing", $"{contract.Name.Text} requires {name}: {type}.", declaration); }
+                    else if (actual != type)
+                        Fail("firmament-declare-contract-mismatch", $"{contract.Name.Text} requires {name} to be a {type}, but on this body it is a {actual}.", spans[name]);
+                }
+                foreach (var extra in spans.Where(s => !required.ContainsKey(s.Key)))
+                    Fail("firmament-declare-contract-member-extra", $"{contract.Name.Text} has no member '{extra.Key}'.", extra.Value);
+            }
+        }
+
+        if (!failed)
+            foreach (var requirement in declaration.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Require"))
+                Check(requirement);
+        foreach (var unknown in declaration.Body.Statements.Where(s => s is not FieldSyntax && s is not DeclarationSyntax { Type.Name.Text: "Param" or "Require" }))
+            Fail("firmament-declare-member-invalid", "a Declare block holds from:, Param, members and Require.", unknown);
+        if (failed) return null;
+
+        return new(members.Select(m => Port(m.Key, m.Value)).Concat(frames.Values).ToArray());
+
+        IReadOnlyList<int>? Entities(string selector, string name, StatementSyntax at)
+        {
+            if (selector is "Datum" or "Tolerance")
+            {
+                var found = annotations.Value.Where(i => selector == "Datum" ? i.Kind == "Datum" && i.Name == name : i.Kind != "Datum" && (i.AuthoredName ?? i.Name) == name).ToArray();
+                if (found.Length == 1) return found[0].GeometricFaceEntityIds;
+                Fail("firmament-declare-annotation-missing", $"'{path}' has {(found.Length == 0 ? "no" : "more than one")} {selector.ToLowerInvariant()} '{name}'.", at);
+                return null;
+            }
+            if (name.StartsWith('#') && int.TryParse(name.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var entity)) return [entity];
+            if (names is null)
+            { Fail("firmament-declare-names-missing", $"'{path}' has no names file, so Face(\"{name}\") cannot be resolved. Use Datum, Tolerance or a STEP entity such as Face(\"#526\").", at); return null; }
+            if (names.Faces.TryGetValue(name, out var faces)) return faces;
+            Fail("firmament-declare-name-unknown", $"the names file of '{path}' has no face '{name}'." + Known(names.Faces.Keys, name.Split('.')[0] + "."), at);
+            return null;
+        }
+
+        void Check(DeclarationSyntax requirement)
+        {
+            var name = requirement.Name?.Text ?? "Require";
+            FirmamentNumericEvaluation.Value Member(MemberSyntax m) =>
+                m is { Target: ReferenceSyntax owner, Member.Text: "Diameter" } && members.TryGetValue(owner.Name.Text, out var measured) && measured.Cylinder is { } c
+                    ? new(2 * c.Radius, "mm") : new(double.NaN, "");
+            var comparisons = new List<BinarySyntax>();
+            bool Collect(ExpressionSyntax? e) => e switch
+            {
+                BinarySyntax { Operator: BinaryOperator.And } and => Collect(and.Left) && Collect(and.Right),
+                BinarySyntax { Operator: BinaryOperator.Equal or BinaryOperator.Less or BinaryOperator.LessEqual or BinaryOperator.Greater or BinaryOperator.GreaterEqual } c => Add(c),
+                _ => false
+            };
+            bool Add(BinarySyntax c) { comparisons.Add(c); return true; }
+            if (!Collect(requirement.Initializer))
+            { Fail("firmament-declare-require-invalid", $"Require {name} must compare lengths, such as Bore.Diameter == bore_d.", requirement); return; }
+            foreach (var c in comparisons)
+            {
+                if (!FirmamentNumericEvaluation.TryEvaluate(c.Left, out var left, values, resolveMember: Member)
+                    || !FirmamentNumericEvaluation.TryEvaluate(c.Right, out var right, values, resolveMember: Member) || left.Unit != right.Unit)
+                { Fail("firmament-declare-require-invalid", $"Require {name}: '{FirmamentSyntaxWriter.Expression(c)}' does not compare two values of one unit. Use a Param, a literal or a cylinder's Diameter.", requirement); return; }
+                // A STEP reader's own noise is far below this; a real change of size is far above it.
+                const double same = 1e-6;
+                var difference = left.Number - right.Number;
+                var holds = c.Operator switch
+                {
+                    BinaryOperator.Equal => double.Abs(difference) <= same,
+                    BinaryOperator.Less => difference < -same, BinaryOperator.LessEqual => difference <= same,
+                    BinaryOperator.Greater => difference > same, _ => difference >= -same
+                };
+                if (!holds)
+                    Fail("firmament-declare-require-failed", $"Require {name} does not hold: {FirmamentSyntaxWriter.Expression(c)} is {Show(left)} against {Show(right)}.", requirement);
+            }
+        }
+
+        SemanticValue Port(string name, Measured m)
+        {
+            var id = $"definition:{identity}:{name}";
+            var capabilities = new List<ISemanticCapability> { new BoundaryRegionCapability(), new ExactGeometryCapability(), new AnalysisRegionCapability() };
+            var bindings = new List<SemanticBinding> { new ExactBrepRegionBinding(body, m.Faces, id) };
+            var exposed = new List<SemanticValue>();
+            if (m.Plane is { } plane)
+            {
+                var n = m.Outward ? plane.Normal.ToVector() : -plane.Normal.ToVector();
+                var binding = new ExactPlaneBinding(plane.Origin.X, plane.Origin.Y, plane.Origin.Z, n.X, n.Y, n.Z, id + ":Plane");
+                capabilities.Add(new PlaneCapability()); bindings.Add(binding);
+                exposed.Add(new(binding.PlaneStableId, new("Plane"), [new PlaneCapability()], [binding], exposedName: "Plane"));
+            }
+            if (m.Cylinder is { } c)
+            {
+                var axis = new ExactAxisBinding(c.Origin.X, c.Origin.Y, c.Origin.Z, c.Axis.X, c.Axis.Y, c.Axis.Z, id + ":Axis");
+                var diameter = new TolerancedDimensionBinding(2 * c.Radius, 0, 0, "mm", id + ":Diameter");
+                capabilities.Add(new AxisCapability()); capabilities.Add(new DimensionalCapability()); bindings.Add(axis); bindings.Add(diameter);
+                exposed.Add(new(axis.AxisStableId, new("Axis"), [new AxisCapability()], [axis], exposedName: "Axis"));
+                exposed.Add(new(diameter.DimensionStableId, new("Length"), [new DimensionalCapability()], [diameter], exposedName: "Diameter"));
+            }
+            return new(id, new("Region"), capabilities, bindings, exposed, [new("definition-port-publication", identity, name, SemanticSourceSpan.Generated(path))], exposedName: name);
+        }
+    }
+
+    private static Measured? Measure(BrepBody body, IReadOnlyList<FaceId> faces)
+    {
+        PlaneSurface? plane = null; CylinderSurface? cylinder = null; var outward = true;
+        foreach (var face in faces)
+        {
+            if (!body.TryGetFaceSurface(face, out var surface) || surface is null) return null;
+            if (surface.Plane is { } p && cylinder is null)
+            {
+                var aligned = body.Bindings.GetFaceBinding(face).Orientation.IsAlignedWithSurface;
+                if (plane is null) { plane = p; outward = aligned; continue; }
+                var same = plane.Value.Normal.ToVector().Dot(p.Normal.ToVector());
+                if (double.Abs(double.Abs(same) - 1) > 1e-9 || double.Abs((p.Origin - plane.Value.Origin).Dot(plane.Value.Normal.ToVector())) > 1e-6
+                    || (same > 0) != (aligned == outward)) return null;
+            }
+            else if (surface.Cylinder is { } c && plane is null)
+            {
+                if (cylinder is null) { cylinder = c; continue; }
+                var first = cylinder.Value; var axis = first.Axis.ToVector(); var offset = c.Origin - first.Origin;
+                if (double.Abs(first.Radius - c.Radius) > 1e-6 || double.Abs(double.Abs(axis.Dot(c.Axis.ToVector())) - 1) > 1e-9
+                    || (offset - axis * offset.Dot(axis)).Length > 1e-6) return null;
+            }
+            else return null;
+        }
+        return plane is not null ? new("Plane", faces, plane, null, outward) : cylinder is not null ? new("Cylinder", faces, null, cylinder, true) : null;
+    }
+
+    // Origin where the axis meets the plane, Z out of the material, X along the part's own X where that lies in the plane.
+    private static SemanticValue? Frame(CylinderSurface cylinder, PlaneSurface plane, bool outward, string identity, string name)
+    {
+        var z = outward ? plane.Normal.ToVector() : -plane.Normal.ToVector();
+        var axis = cylinder.Axis.ToVector();
+        if (double.Abs(double.Abs(axis.Dot(z)) - 1) > 1e-6) return null;
+        var origin = cylinder.Origin + axis * ((plane.Origin - cylinder.Origin).Dot(z) / axis.Dot(z));
+        var reference = double.Abs(z.X) < 0.9 ? new Core.Math.Vector3D(1, 0, 0) : new Core.Math.Vector3D(0, 1, 0);
+        var x = reference - z * reference.Dot(z); x /= x.Length;
+        var y = z.Cross(x);
+        var binding = new ExactDatumFrameBinding(origin.X, origin.Y, origin.Z, x.X, x.Y, x.Z, y.X, y.Y, y.Z, z.X, z.Y, z.Z, $"definition:{identity}:{name}:Frame");
+        return new($"definition:{identity}:{name}", new("Semantic"), [new DatumFrameCapability()], [binding],
+            [new(binding.FrameStableId, new("AssemblyDatumFrame"), [new DatumFrameCapability()], [binding], exposedName: "Frame")],
+            [new("definition-port-publication", identity, name, SemanticSourceSpan.Generated(identity))], exposedName: name);
+    }
+
+    private static string Show(FirmamentNumericEvaluation.Value v) => v.Number.ToString("0.######", CultureInfo.InvariantCulture) + v.Unit;
+    private static string Known(IEnumerable<string>? names, string near = "\0") => names?.OrderBy(n => !n.StartsWith(near, StringComparison.Ordinal)).ThenBy(n => n, StringComparer.Ordinal).ToArray() is { Length: > 0 } known
+        ? $" It has {string.Join(", ", known.Take(12))}{(known.Length > 12 ? $" and {known.Length - 12} more" : "")}." : "";
+}

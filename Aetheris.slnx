@@ -1,5 +1,8 @@
 <Solution>
   <Project Path="Aetheris.Materials.Sqlite/Aetheris.Materials.Sqlite.csproj" />
+  <Project Path="Aetheris.Partdown/Aetheris.Partdown.csproj" />
+  <Project Path="Aetheris.Partdown.Tests/Aetheris.Partdown.Tests.csproj" />
+  <Project Path="Aetheris.Partdown.CLI/Aetheris.Partdown.CLI.csproj" />
   <Project Path="Aetheris.ThreeDm.CLI/Aetheris.ThreeDm.CLI.csproj" />
   <Project Path="Aetheris.Cloth3D/Aetheris.Cloth3D.csproj" />
   <Project Path="test-support/Aetheris.StepLegacyCorpus/Aetheris.StepLegacyCorpus.csproj" />

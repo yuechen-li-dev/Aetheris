@@ -73,17 +73,44 @@ public sealed class FirmamentImportedResourceTests
     }
 
     [Fact]
-    public void AnnotatedStepRequiresExplicitGeometryOnlyAdmission()
+    public void AnnotatedStepKeepsItsAnnotationsUnlessGeometryOnly()
     {
         var annotated = Step242Exporter.ExportBody(BrepPrimitives.CreateBox(4,6,8).Value,
             [new Step242SemanticPmiDatum("Body","plane","A","+Z")]).Value;
         var source = "include bearing: Part = Step(\"vendor/bearing\"); " + Tree;
         AssemblyM1CompilationResult Build(string text) => new AssemblyM1Pipeline().CompileProject(new("main.firmasm",[new("main.firmasm",text),new("vendor/bearing.step",annotated)]));
-        var refused = Build(source); Assert.False(refused.IsSuccess);
-        Assert.Contains(refused.Diagnostics,d => d.Code == "firmament-step-source-pmi-unsupported");
+        var carried = Build(source); Accepted(carried);
+        var step = AssemblyIrAp242Exporter.Export(carried); Assert.True(step.IsSuccess);
+        // Two occurrences share one product, so the datum is written once.
+        Assert.Equal("A", Assert.Single(Step242SemanticPmiInspector.Inspect(step.Value).Items).Name);
         var admitted = Build(source.Replace("Step(\"vendor/bearing\")","Step(\"vendor/bearing\", geometryOnly: true)")); Accepted(admitted);
         Assert.True(Assert.Single(admitted.Ir!.InventoryBindings).GeometryOnly);
         Assert.Empty(Step242SemanticPmiInspector.Inspect(AssemblyIrAp242Exporter.Export(admitted).Value).Items);
+    }
+
+    [Fact]
+    public void GraphicalOnlyAnnotationsAreRefusedByTheirPart()
+    {
+        var graphical = Part.Insert(Part.LastIndexOf("ENDSEC;", StringComparison.Ordinal), "#99999=ANNOTATION_OCCURRENCE('',(),$);\n");
+        Assert.NotEqual(Part, graphical);
+        var result = new AssemblyM1Pipeline().CompileProject(new("main.firmasm",
+            [new("main.firmasm", "include bearing: Part = Step(\"vendor/bearing\"); " + Tree), new("vendor/bearing.step", graphical)]));
+        Assert.Contains(result.Diagnostics, d => d.Code == "firmament-step-source-pmi-unsupported" && d.Message.Contains("vendor/bearing") && d.Message.Contains("geometryOnly"));
+    }
+
+    [Fact]
+    public void AssemblyExportKeepsEntityLikeTextInNotes()
+    {
+        var annotated = Step242Exporter.ExportBody(BrepPrimitives.CreateBox(4, 6, 8).Value, [new Step242SemanticPmiNote("Tap", "Body", "TAP #10-32, 2 PLACES")]).Value;
+        var pad = Step242Exporter.ExportBody(BrepPrimitives.CreateBox(1, 1, 1).Value).Value;
+        var result = new AssemblyM1Pipeline().CompileProject(new("main.firmasm", [new("main.firmasm",
+            "include bearing: Part = Step(\"tap\"); include pad: Part = Step(\"pad\"); " + Tree.Replace("<Part B = bearing>", "<Part B = pad>")),
+            new("tap.step", annotated), new("pad.step", pad)])); Accepted(result);
+        Assert.Contains("TAP #10-32, 2 PLACES", AssemblyIrAp242Exporter.Export(result).Value);
+        // Whichever definition is written second is renumbered.
+        var reversed = Step242AssemblyExporter.Export(new("Pair", "root", [new("a", "SIZE #4", BrepPrimitives.CreateBox(1, 1, 1).Value), new("b", "SIZE #6", BrepPrimitives.CreateBox(2, 2, 2).Value)], [
+            new("root", "Root", null, null, [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]), new("x", "X", "root", "a", [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]), new("y", "Y", "root", "b", [1,0,0,0, 0,1,0,0, 0,0,1,0, 9,0,0,1])]));
+        Assert.Contains("'SIZE #6'", reversed.Value);
     }
 
     [Fact]

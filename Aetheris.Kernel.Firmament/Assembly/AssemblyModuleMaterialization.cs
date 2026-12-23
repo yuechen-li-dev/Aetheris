@@ -35,11 +35,6 @@ internal static partial class AssemblyDefinitionMaterializer
             if (reference.Module is null)
             {
                 var text = graph.Asset(reference.Path);
-                if (!reference.GeometryOnly && ImportedStepSemantics.HasAnnotations(text))
-                {
-                    diagnostics.Add(new("firmament-step-source-pmi-unsupported", "Imported part PMI is not promoted into an assembly. Use geometryOnly: true explicitly, or re-export the annotated part separately.") { SourceSpan = reference.Origin });
-                    return null;
-                }
                 var imported = reference.ImportedBody is { } retained
                     ? Aetheris.Kernel.Core.Results.KernelResult<Aetheris.Kernel.Core.Brep.BrepBody>.Success(retained.Clone()) : Step242Importer.ImportBody(text);
                 if (!imported.IsSuccess)
@@ -47,10 +42,17 @@ internal static partial class AssemblyDefinitionMaterializer
                     diagnostics.AddRange(imported.Diagnostics.Select(d => new AssemblyDiagnostic("assembly-definition-reimport-failed", d.Message) { SourceSpan = reference.Origin }));
                     return null;
                 }
+                if (!reference.GeometryOnly && reference.ImportedBody is null && DefinitionPmi.Read(text, imported.Value) is { IsSuccess: false } unreadable)
+                {
+                    diagnostics.AddRange(unreadable.Diagnostics.Select(d => new AssemblyDiagnostic("firmament-step-source-pmi-unsupported",
+                        $"The annotations of '{reference.Path}' cannot be carried into the assembly: {d.Message} Use geometryOnly: true to leave them out.") { SourceSpan = reference.Origin }));
+                    return null;
+                }
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
                 result = new(identity, "imported-step:" + hash[..16], imported.Value, [],
                     new("", identity, "imported-step:" + hash[..16], hash, Metrics(imported.Value),
-                        [new SemanticProvenance("imported-step-definition", reference.Path, hash, reference.Origin)]), reference.ImportedBody is null ? text : null);
+                        [new SemanticProvenance("imported-step-definition", reference.Path, hash, reference.Origin)]), reference.ImportedBody is null ? text : null)
+                    { CarriesSourcePmi = !reference.GeometryOnly && reference.ImportedBody is null };
             }
             else if ( reference.Export is null || reference.Export.Modifiers.Any(m => m.Name.Text == "Template"))
                 result = TryMaterialize(localIdentity, projection?.Text, reference.Path, diagnostics, graph.Project, cache is null ? null : cache.ImportCanonical);

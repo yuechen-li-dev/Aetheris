@@ -29,6 +29,8 @@ public sealed record AssemblyExecutedGeometry(
     IReadOnlyDictionary<string, BrepBody> DefinitionBodies,
     IReadOnlyDictionary<string, BrepBody> InstanceBodies)
 {
+    /// <summary>The STEP text of each foreign part whose annotations go with it into the assembly.</summary>
+    internal IReadOnlyDictionary<string, string> DefinitionPmiSources { get; init; } = new Dictionary<string, string>();
     internal IReadOnlyDictionary<string, IReadOnlyDictionary<int, PartFaceName>> DefinitionFaceNames { get; init; } = new Dictionary<string, IReadOnlyDictionary<int, PartFaceName>>();
     public IReadOnlyDictionary<string, FirmamentCirRetention> DefinitionCir { get; init; } = new Dictionary<string, FirmamentCirRetention>();
     public IReadOnlyDictionary<string, IReadOnlyList<ConceptIrStructInstance>> DefinitionConcepts { get; init; } = new Dictionary<string, IReadOnlyList<ConceptIrStructInstance>>();
@@ -78,6 +80,8 @@ internal sealed record MaterializedAssemblyDefinition(
 {
     public IReadOnlyList<ConceptIrStructInstance> Concepts { get; init; } = [];
     public IReadOnlyDictionary<int, PartFaceName>? FaceNames { get; init; }
+    /// <summary>A foreign STEP part whose own annotations go with it. A Firmament part's PMI stays with its own document.</summary>
+    public bool CarriesSourcePmi { get; init; }
 }
 
 /// <summary>
@@ -698,6 +702,8 @@ public sealed class AssemblyM1Pipeline
         var artifact = new AssemblyGeometryArtifactIr("aetheris/assembly-geometry/m1", definitionsIr, instanceArtifacts, residuals, hash, datumSeats);
         return new(artifact, definitions.ToDictionary(pair => pair.Key, pair => pair.Value.Body, StringComparer.Ordinal), instances)
         {
+            DefinitionPmiSources = definitions.Where(p => p.Value is { CanonicalStep: not null, CarriesSourcePmi: true })
+                .ToDictionary(p => p.Key, p => p.Value.CanonicalStep!, StringComparer.Ordinal),
             DefinitionFaceNames = definitions.Where(p => p.Value.FaceNames is not null).ToDictionary(p => p.Key, p => p.Value.FaceNames!, StringComparer.Ordinal),
             DefinitionConcepts = definitions.Where(p => p.Value.Concepts.Count > 0).ToDictionary(p => p.Key, p => p.Value.Concepts, StringComparer.Ordinal),
             DefinitionCir = definitions.Where(p => p.Value.Cir is not null)

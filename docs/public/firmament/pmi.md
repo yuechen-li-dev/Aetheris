@@ -523,9 +523,22 @@ be qualified. A physical boundary contradiction or unsupported normalization
 rejects export, including when `geometryOnly: true` is requested.
 
 `geometryOnly: true` explicitly excludes source PMI and reports that exclusion;
-it never modifies the original STEP file. Imported assembly-wide PMI and
-automatic promotion of part annotations into assembly requirements remain
-outside this single-part transfer path.
+it never modifies the original STEP file.
+
+### Imported part annotations in an assembly
+
+An assembly export keeps the datums, dimensions, tolerances and notes of a
+`Step(...)` part from another CAD system. They are written once, on the part's
+shared product, and every occurrence refers to that product. A datum belongs to
+its part: two parts may each have a datum A. They do not become assembly
+requirements. The PMI of a part written in Firmament stays with that part's own
+export and is [not inherited](#assembly-release-records-and-design-notes).
+
+`Step("vendor/housing", geometryOnly: true)` leaves a part's annotations out. A
+STEP part whose annotations cannot be carried whole, such as one with only
+graphical annotations, is refused with `firmament-step-source-pmi-unsupported`.
+A STEP file imported as an `Assembly` still requires `geometryOnly: true` when
+it contains annotations.
 
 ## Drawing balloons
 

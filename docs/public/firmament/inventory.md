@@ -44,13 +44,12 @@ fallback that normalizes ambiguous multiplicity to a flat assembly. Missing or
 ambiguous exports and kind mismatches reject. A Part still requires one body;
 there is no implicit first-body selection.
 
-An unchanged STEP Part consumed by `InlineStep` can retain
-[semantic PMI](pmi.md#imported-semantic-pmi-and-units). Raw STEP components
-materialized in an Assembly still require explicit
-`Step("vendor/gearbox", geometryOnly: true)` when the source contains PMI;
-part annotations are not promoted into assembly requirements. That exclusion
-is retained in the binding receipt; the original file is untouched. It does not
-relax geometry admission.
+A STEP Part keeps its [semantic PMI](pmi.md#imported-part-annotations-in-an-assembly),
+in an Assembly as well as through `InlineStep`. Use
+`Step("vendor/gearbox", geometryOnly: true)` to leave it out. An
+`Assembly = Step(...)` still requires `geometryOnly: true` when the source
+contains PMI. That exclusion is retained in the binding receipt; the original
+file is untouched. It does not relax geometry admission.
 
 The normal spelling omits the extension. `Firmament("parts/bracket")` resolves
 `.firmament` or `.firmasm`; `Step("vendor/bearing")` resolves `.step` or `.stp`.

@@ -699,6 +699,8 @@ public static class PrismaticSectionStackEmitter
                 foreach (var index in byEdge) descendants[index] = descendants[index] with { IsTopologyAlias = true };
             descendants.Add(descendant);
         }
+        // Where a boss follows the edge of the section below it, one edge is the top of one and the bottom of the other.
+        var ownedEdges = new HashSet<EdgeId>();
         var sidesBySource = sideFaces.ToLookup(side => side.Source, StringComparer.Ordinal);
         var topLevels = stack.Feature.Operations.GroupBy(x => x.ProfileReference, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Max(y => y.To), StringComparer.Ordinal);
         var bottomLevels = stack.Feature.Operations.GroupBy(x => x.ProfileReference, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Min(y => y.From), StringComparer.Ordinal);
@@ -714,8 +716,8 @@ public static class PrismaticSectionStackEmitter
                 if (!horizontal) continue;
                 var z = points[edge.StartVertexId].Z;
                 var profile = side.Source.StartsWith("profile:", StringComparison.Ordinal) ? side.Source["profile:".Length..].Split('.')[0] : string.Empty;
-                if (Math.Abs(z - side.To) <= Tol && topLevels.TryGetValue(profile, out var topLevel) && Math.Abs(z - topLevel) <= Tol) descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:edge:{edge.Id.Value}:top", "Edge", SemanticTopologyRole.TopBoundary, side.Source, Edge: edge.Id, ParentStableId: side.Construction));
-                if (Math.Abs(z - side.From) <= Tol && bottomLevels.TryGetValue(profile, out var bottomLevel) && Math.Abs(z - bottomLevel) <= Tol) descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:edge:{edge.Id.Value}:bottom", "Edge", SemanticTopologyRole.BottomBoundary, side.Source, Edge: edge.Id, ParentStableId: side.Construction));
+                if (Math.Abs(z - side.To) <= Tol && topLevels.TryGetValue(profile, out var topLevel) && Math.Abs(z - topLevel) <= Tol) descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:edge:{edge.Id.Value}:top", "Edge", SemanticTopologyRole.TopBoundary, side.Source, Edge: edge.Id, ParentStableId: side.Construction, IsTopologyAlias: !ownedEdges.Add(edge.Id)));
+                if (Math.Abs(z - side.From) <= Tol && bottomLevels.TryGetValue(profile, out var bottomLevel) && Math.Abs(z - bottomLevel) <= Tol) descendants.Add(new($"plan:{stack.Feature.Name}:{side.Construction}:edge:{edge.Id.Value}:bottom", "Edge", SemanticTopologyRole.BottomBoundary, side.Source, Edge: edge.Id, ParentStableId: side.Construction, IsTopologyAlias: !ownedEdges.Add(edge.Id)));
             }
             var selector = sidesBySource[side.Source].Count() == 1 && geometry.GetSurface(bindings.GetFaceBinding(face).SurfaceGeometryId).Plane is not null
                 ? $"face({stack.Feature.Name}.Side({System.Text.Json.JsonSerializer.Serialize(side.Source, FirmamentJsonContext.Default.String)}))" : null;

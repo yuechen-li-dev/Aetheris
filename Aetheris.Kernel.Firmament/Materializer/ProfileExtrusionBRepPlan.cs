@@ -282,7 +282,7 @@ public static class ProfileExtrusionBRepPlanner
                 var roundWall = surface.Kind is SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone;
                 descendants.Add(new(prefix + ":side", "Face", isHole && roundWall ? SemanticTopologyRole.HoleWallFace : SemanticTopologyRole.ExtrusionSideFace, segmentSource, Face: sideFace.Id, ParentStableId: segmentSource));
                 if (isHole && roundWall)
-                    descendants.Add(new($"material:{sourceProfile.Name}:{loopSource}:cylindrical-wall:{sideFace.Id.Value}", "Face", SemanticTopologyRole.HoleWallFace, loopSource, Face: sideFace.Id, ParentStableId: loopSource));
+                    descendants.Add(new($"material:{sourceProfile.Name}:{loopSource}:cylindrical-wall:{sideFace.Id.Value}", "Face", SemanticTopologyRole.HoleWallFace, loopSource, Face: sideFace.Id, ParentStableId: loopSource, IsTopologyAlias: true));
             }
         }
         if (sourceProfile is not null)

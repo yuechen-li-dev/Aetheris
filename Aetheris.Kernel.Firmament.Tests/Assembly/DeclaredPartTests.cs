@@ -94,7 +94,6 @@ public sealed class DeclaredPartTests
     public void AFilletThatRunsThroughTheScrewSeatsIsRefused()
     {
         // A 9 mm round on the base: a valid solid, but the four M5 heads no longer enter through the flat deck.
-        string Data(string name) => File.ReadAllText(Path.Combine(Root(), "Aetheris.Partdown.Tests", "data", name)).Replace("\r", "");
         var (step, names) = (Data("pedestal-fillet9.step"), Data("pedestal-fillet9.faces.json"));
         var message = Refused(Build(step: step, names: names), "firmament-declare-require-failed").Message;
         Assert.Contains("HeadsSeat", message); Assert.Contains("4 of 4", message); Assert.Contains("(-40, -20,", message);
@@ -141,4 +140,69 @@ public sealed class DeclaredPartTests
         Assert.Contains(faces, f => f.SequenceEqual([533, 561, 582, 603]));
         Assert.Contains(faces, f => f.SequenceEqual([582]));
     }
+
+    private static string Data(string name) => File.ReadAllText(Path.Combine(Root(), "Aetheris.Partdown.Tests", "data", name)).Replace("\r", "");
+    private static readonly string Family = Read("pedestal-family.firmasm");
+    private static string Member(int bore) => $"parts/pedestal.variants/bore_d={bore},boss_d={bore + 14},bolt_x={bore + 50},width={bore + 70}";
+    private static Dictionary<string, string> FamilyFiles(string? source = null)
+    {
+        var files = new Dictionary<string, string> { ["family.firmasm"] = source ?? Family, ["parts/pedestal.part"] = Part };
+        foreach (var name in new[] { 24, 30, 34 }.Select(Member)) foreach (var kind in new[] { ".step", ".faces.json" }) files[name + kind] = Read(name + kind);
+        return files;
+    }
+    private static AssemblyM1CompilationResult BuildFamily(Dictionary<string, string> files) => new AssemblyM1Pipeline().CompileProject(new("family.firmasm", files));
+
+    [Fact]
+    public void EachSizeOfAFamilyIsAPartOfItsOwn()
+    {
+        var step = Accepted(BuildFamily(FamilyFiles()));
+        Assert.Equal(9, Step242SemanticPmiInspector.Inspect(step).Items.Count); // each member keeps its own three
+        Accepted(BuildFamily(FamilyFiles("Static small: Length = 20mm\n" + Family.Replace("bore: 24mm", "bore: small + 4mm"))));
+        Assert.Contains("gap of 2.02 mm", Refused(BuildFamily(FamilyFiles(Family.Replace("33.96mm", "29.96mm"))), "assembly-contact-clearance-mismatch").Message);
+    }
+
+    [Fact]
+    public void AMissingMemberIsAskedForWithItsValuesAndFaces()
+    {
+        var files = FamilyFiles();
+        files.Remove(Member(34) + ".step");
+        var project = new FirmamentProjectSnapshot("family.firmasm", files);
+        var request = Assert.Single(Modules.DeclaredPartFamilies.Inspect(project).Requested);
+        Assert.Equal((Member(34) + ".step", "parts/pedestal", "Pedestal<bore: 34mm, wall: 7mm>"), (request.StepFile, request.Source, request.Name));
+        Assert.Equal([34d, 48d, 84d, 104d], request.Parameters.Values);
+        Assert.Contains("bolts.counterbore_wall", request.Faces);
+        Assert.Equal("Pedestal<bore: 34mm>", Family.Substring(Refused(BuildFamily(files), "firmament-declare-variant-missing").SourceSpan!.Start, 20));
+
+        files = FamilyFiles();
+        files["parts/pedestal.part"] += " ";
+        Assert.Equal(3, Modules.DeclaredPartFamilies.Inspect(new FirmamentProjectSnapshot("family.firmasm", files)).Requested.Count);
+    }
+
+    [Fact]
+    public void ARequirementOnParametersIsRefusedBeforeAnythingIsBuilt()
+    {
+        var project = new FirmamentProjectSnapshot("family.firmasm", FamilyFiles(Family.Replace("bore: 34mm", "bore: 34mm, wall: 5mm")));
+        var (requested, diagnostics) = Modules.DeclaredPartFamilies.Inspect(project);
+        Assert.Empty(requested);
+        Assert.StartsWith("Pedestal<bore: 34mm, wall: 5mm>: Require Wall does not hold", Assert.Single(diagnostics).Message);
+    }
+
+    [Fact]
+    public void OneSizeOfAFamilyCanBeAWrongPart()
+    {
+        // At 36 mm the foot round of the boss reaches the bolt heads. The solid is valid.
+        var files = FamilyFiles(Family.Replace("boss_d + 36mm", "60mm").Replace("width: Length = bolt_x + 20mm", "bolt_y: Length = 30mm").Replace("bore: 34mm", "bore: 36mm").Replace("33.96", "35.96"));
+        foreach (var kind in new[] { ".step", ".faces.json" }) files["parts/pedestal.variants/bore_d=36,boss_d=50,bolt_x=60,bolt_y=30" + kind] = Data("pedestal-tight36" + kind);
+        var message = Assert.Single(Modules.DeclaredPartFamilies.Inspect(new FirmamentProjectSnapshot("family.firmasm", files)).Diagnostics, d => d.Code == "firmament-declare-require-failed").Message;
+        Assert.StartsWith("Pedestal<bore: 36mm, wall: 7mm>: Require HeadsSeat does not hold: 4 of 4", message);
+    }
+
+    [Theory]
+    [InlineData("<bore: 34deg>", "takes bore: Length")]
+    [InlineData("<dia: 34mm>", "takes bore: Length, wall: Length")]
+    [InlineData("<bore: 34mm, bore: 34mm>", "given twice")]
+    [InlineData("", "needs bore: Length")]
+    [InlineData("<bore: unknown>", "must be a number known here")]
+    public void AFamilyChecksItsArguments(string arguments, string message) =>
+        Assert.Contains(message, Refused(BuildFamily(FamilyFiles(Family.Replace("Pedestal<bore: 34mm>", "Pedestal" + arguments))), "firmament-declare-template-argument").Message);
 }

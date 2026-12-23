@@ -1,0 +1,113 @@
+{
+  "schema": "aetheris/step-face-names/v1",
+  "stepSha256": "1fd20cb24e7f84082e83545000fdd1d6e979d137032ed95cd93c7de37e5662a7",
+  "source": "partdown",
+  "sourceFile": "pedestal.part",
+  "sourceSha256": "ba4542b8cd552abf335854a0e8711c1bb48c427a3dfedd2be625c24c9836269f",
+  "parameters": {
+    "width": {
+      "value": 104,
+      "unit": "mm"
+    },
+    "depth": {
+      "value": 60,
+      "unit": "mm"
+    },
+    "thick": {
+      "value": 12,
+      "unit": "mm"
+    },
+    "bore_d": {
+      "value": 34,
+      "unit": "mm"
+    },
+    "boss_d": {
+      "value": 48,
+      "unit": "mm"
+    },
+    "rise": {
+      "value": 28,
+      "unit": "mm"
+    },
+    "bolt_x": {
+      "value": 84,
+      "unit": "mm"
+    },
+    "bolt_y": {
+      "value": 40,
+      "unit": "mm"
+    }
+  },
+  "faces": {
+    "base.back": [
+      474
+    ],
+    "base.bottom": [
+      521
+    ],
+    "base.end": [
+      430
+    ],
+    "base.front": [
+      446
+    ],
+    "base.left": [
+      488
+    ],
+    "base.right": [
+      460
+    ],
+    "base.sides": [
+      446,
+      453,
+      460,
+      467,
+      474,
+      481,
+      488,
+      495
+    ],
+    "base.start": [
+      521
+    ],
+    "base.top": [
+      430
+    ],
+    "bolts.counterbore_floor": [
+      542,
+      556,
+      577,
+      598
+    ],
+    "bolts.counterbore_wall": [
+      549,
+      570,
+      591,
+      612
+    ],
+    "bolts.wall": [
+      535,
+      563,
+      584,
+      605
+    ],
+    "bore.wall": [
+      528
+    ],
+    "boss.end": [
+      394
+    ],
+    "boss.sides": [
+      386
+    ],
+    "boss.top": [
+      394
+    ],
+    "foot": [
+      439
+    ],
+    "rim": [
+      403
+    ]
+  }
+}

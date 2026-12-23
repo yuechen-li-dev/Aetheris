@@ -47,6 +47,8 @@ Record shadows its enclosing name while retaining a distinct nominal type;
 sibling-private data is invisible. Defaults resolve in the definition scope and
 explicit arguments in the caller scope. The geometry operations remain unchanged.
 
+A part built by another CAD tool can be a [family](declared-parts.md#families) too.
+
 Use a [Feature recipe](../reference/language/reuse.md#feature-a-typed-recipe)
 when a record Pattern produces one hole or slot per element. The
 [four-hole Pattern](../../../fixtures/Canonical/Patterns/four-hole-pattern.firmament)

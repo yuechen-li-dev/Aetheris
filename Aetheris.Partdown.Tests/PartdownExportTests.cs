@@ -68,6 +68,43 @@ public sealed class PartdownExportTests
     }
 
     [Fact]
+    public void AProjectsMissingFamilyMembersAreBuiltOnce()
+    {
+        var folder = Directory.CreateTempSubdirectory("aetheris-family-");
+        try
+        {
+            var project = Path.Combine(folder.FullName, "drive.firmasm");
+            Directory.CreateDirectory(Path.Combine(folder.FullName, "parts"));
+            File.WriteAllText(Path.Combine(folder.FullName, "parts", "pedestal.part"), Data("pedestal.part"));
+            void Project(string argument) => File.WriteAllText(project, $$"""
+                Template<bore: Length> Declare Pedestal {
+                    from: Step("parts/pedestal")
+                    Param bore_d: Length = bore
+                    Third: Face("bolts[2].wall")
+                    Require Size => Third.Diameter == 5.5mm
+                }
+                Assembly A { <Assembly A> <Part One = Pedestal<bore: {{argument}}>></Part> <Part Two = Pedestal<bore: {{argument}}>></Part> </Assembly> anchor: A; }
+                """);
+            var built = 0;
+            string Count(string text) { built++; return Recorded(text); }
+            var output = new StringWriter(); var error = new StringWriter();
+
+            Project("30mm");
+            Assert.True(PartdownFamilies.Build(project, Count, output, error), error.ToString());
+            Assert.Equal(2, built); // the member and its names, once for both occurrences
+            Assert.True(File.Exists(Path.Combine(folder.FullName, "parts", "pedestal.variants", "bore_d=30.step")));
+            Assert.True(PartdownFamilies.Build(project, Count, output, error));
+            Assert.Equal(2, built);
+
+            Project("40mm");
+            Assert.False(PartdownFamilies.Build(project, Count, output, error));
+            Assert.Contains("Pedestal<bore: 40mm>: bore_d = 40 is outside the part's range 20..36.", error.ToString());
+            Assert.Equal(2, built);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void AnAssemblyOrAnotherVersionIsRefused()
     {
         Assert.Throws<PartdownException>(() => new PartdownSource("partdown 2\nassembly \"A\" { }"));

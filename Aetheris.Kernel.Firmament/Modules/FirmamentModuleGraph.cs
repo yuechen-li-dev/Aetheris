@@ -57,6 +57,8 @@ internal sealed partial class FirmamentModuleGraph
         internal readonly Dictionary<string, Dictionary<string, Reference>> Inventories = new(StringComparer.Ordinal);
         internal readonly HashSet<string> Values = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Reference> Direct = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, PartFamily> Families = new(StringComparer.Ordinal);
+        internal PartFamily? ResolveFamily(string name) => Families.GetValueOrDefault(name) ?? (Values.Contains(name) ? null : parent?.ResolveFamily(name));
         internal Reference? ResolveDirect(string name) => Direct.GetValueOrDefault(name) ?? (Values.Contains(name) ? null : parent?.ResolveDirect(name));
         internal Dictionary<string, Reference>? Resolve(string name) => Inventories.GetValueOrDefault(name)
             ?? (Values.Contains(name) ? null : parent?.Resolve(name));
@@ -258,7 +260,8 @@ internal sealed partial class FirmamentModuleGraph
             module.Edits.Add(new(inventory.Span, Blank(module.Text, inventory.Span)));
         }
         foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(FirmamentPartDeclaration.IsDeclaration))
-            BindDeclaredPart(module, declaration, statements, scope);
+            if (FirmamentPartDeclaration.IsGeneric(declaration)) DeclareFamily(module, declaration, statements, scope);
+            else BindDeclaredPart(module, declaration, statements, scope);
         BindInlineSteps(module, statements, scope);
         foreach (var declaration in statements.OfType<DeclarationSyntax>().Where(d => !IsInventory(d) && !FirmamentPartDeclaration.IsDeclaration(d)))
         {
@@ -287,6 +290,12 @@ internal sealed partial class FirmamentModuleGraph
                     }
                 }
                 var target = initializer is SpecializationSyntax specialization ? specialization.Target : initializer;
+                if (target is ReferenceSyntax { Name.Text: var familyName } && scope.ResolveFamily(familyName) is { } family)
+                {
+                    if (!declaration.Occurrence || declaration.Type.Name.Text != "Part")
+                        Error("firmament-inventory-use-unsupported", $"Use {familyName} as a Part occurrence: <Part Name = {familyName}<…>>.", At(module, target.Span));
+                    else if (Specialize(module, family, initializer) is { } built) module.Edits.Add(new(initializer.Span, built.Identity));
+                }
                 Reference? reference = target is ReferenceSyntax direct ? scope.ResolveDirect(direct.Name.Text) : null;
                 if (target is MemberSyntax { Target: ReferenceSyntax owner } member)
                 {
@@ -340,9 +349,45 @@ internal sealed partial class FirmamentModuleGraph
         var name = declaration.Name!.Text;
         var origin = At(module, declaration.Name.Span);
         module.Edits.Add(new(declaration.Span, Blank(module.Text, declaration.Span)));
+        if (BindDeclaredPart(module, declaration, statements, origin, null, NoValues) is { } reference && !scope.Direct.TryAdd(name, reference))
+            Error("firmament-inventory-duplicate-name", $"'{name}' is declared twice.", origin);
+    }
+    /// <summary>Binds one built part. With <paramref name="variant"/> it is a member of a family, whose STEP file lies in the
+    /// family's own folder and is named by its parameters.</summary>
+    private Reference? BindDeclaredPart(Module module, DeclarationSyntax declaration, IReadOnlyList<StatementSyntax> statements,
+        SemanticSourceSpan origin, string? variant, IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> arguments)
+    {
+        var name = declaration.Name!.Text;
         if (FirmamentPartDeclaration.Source(declaration, out var geometryOnly) is not { } source)
-        { Error("firmament-declare-source-invalid", $"Declare {name} needs one from: Step(\"locator\").", origin); return; }
-        if (Locator(module, source) is not { } locator || Resolve(module, locator, "Step", origin) is not { } path) return;
+        { Error("firmament-declare-source-invalid", $"Declare {name} needs one from: Step(\"locator\").", origin); return null; }
+        if (Locator(module, source) is not { } locator) return null;
+        // A requirement of a family is written once and fails at the occurrence that asked for the member.
+        void Report(string code, string message, FirmamentV2SourceSpan span) =>
+            Error(code, variant is null || !message.StartsWith(name, StringComparison.Ordinal) ? message : variant + message[name.Length..], variant is null ? At(module, span) : origin);
+        if (FirmamentPartDeclaration.Parameters(declaration, arguments, Report) is not { } parameters) return null;
+        DeclaredPartVariant? request = null;
+        if (variant is not null)
+        {
+            var known = new Dictionary<string, FirmamentNumericEvaluation.Value>(arguments, StringComparer.Ordinal);
+            foreach (var (key, value) in parameters) known[key] = value;
+            if (!FirmamentPartDeclaration.AdmitsParameters(declaration, known, Report)) return null;
+            if (parameters.Count == 0)
+            { Error("firmament-declare-template-invalid", $"{name} is a family, so it needs a Param that uses its arguments.", origin); return null; }
+            if (System.IO.Path.HasExtension(locator)) { Error("firmament-declare-template-invalid", $"Name the family without an extension: Step(\"{locator[..locator.LastIndexOf('.')]}\").", origin); return null; }
+            var file = string.Join(",", parameters.Select(p => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{p.Key}={p.Value.Number:R}")));
+            var member = locator + VariantFolder + file + ".step";
+            request = new(name, variant, locator, member, parameters.ToDictionary(p => p.Key, p => p.Value.Number, StringComparer.Ordinal), FirmamentPartDeclaration.FaceNames(declaration));
+            if (ResolvePath(module, member, origin) is not { } expected) return null;
+            if (Project is null ? !File.Exists(expected) : !Project.TryResolve(expected, out _))
+            {
+                RequestedVariants.Add(request);
+                Error("firmament-declare-variant-missing", $"{variant} is not built yet. Export '{IdentityPath(expected)}' from its source, for example with aetheris-partdown build.", origin);
+                return null;
+            }
+            locator = member;
+        }
+        void Stale(string code, string message) { if (request is not null) RequestedVariants.Add(request); Error(code, message, origin); }
+        if (Resolve(module, locator, "Step", origin) is not { } path) return null;
         var step = Asset(path);
         StepFaceNames? names = null;
         var namesPath = path[..path.LastIndexOf('.')] + StepFaceNames.Extension;
@@ -351,27 +396,29 @@ internal sealed partial class FirmamentModuleGraph
         if (namesText is not null)
         {
             try { names = StepFaceNames.Parse(namesText); }
-            catch (FormatException error) { Error("firmament-declare-names-invalid", $"'{IdentityPath(namesPath)}' is not a face-names file: {error.Message}.", origin); return; }
+            catch (FormatException error) { Error("firmament-declare-names-invalid", $"'{IdentityPath(namesPath)}' is not a face-names file: {error.Message}.", origin); return null; }
             // Entity numbers mean nothing in any other file, so a stale names file is never read.
             if (!names.StepSha256.Equals(FirmamentDependencyLock.HashText(step.Replace("\r", "", StringComparison.Ordinal)), StringComparison.OrdinalIgnoreCase))
-            { Error("firmament-declare-names-stale", $"'{IdentityPath(namesPath)}' was written for another version of '{IdentityPath(path)}'. Export both again.", origin); return; }
+            { Stale("firmament-declare-names-stale", $"'{IdentityPath(namesPath)}' was written for another version of '{IdentityPath(path)}'. Export both again."); return null; }
             // The part's own source may travel with the project. When it does, the STEP file has to be built from it.
-            var sourcePath = names.SourceFile is null ? null : path[..(path.LastIndexOfAny(['/', '\\']) + 1)] + names.SourceFile;
+            // A family's source lies beside its folder of variants.
+            var folder = path[..(path.LastIndexOfAny(['/', '\\']) + 1)];
+            if (request is not null) folder = folder[..(folder.LastIndexOfAny(['/', '\\'], folder.Length - 2) + 1)];
+            var sourcePath = names.SourceFile is null ? null : folder + names.SourceFile;
             if (sourcePath is not null && names.SourceSha256 is not null && Beside(sourcePath) is { } sourceText
                 && !names.SourceSha256.Equals(FirmamentDependencyLock.HashText(sourceText.Replace("\r", "", StringComparison.Ordinal)), StringComparison.OrdinalIgnoreCase))
-            { Error("firmament-declare-source-changed", $"'{IdentityPath(sourcePath)}' has changed since '{IdentityPath(path)}' was exported from it. Export it again.", origin); return; }
+            { Stale("firmament-declare-source-changed", $"'{IdentityPath(sourcePath)}' has changed since '{IdentityPath(path)}' was exported from it. Export it again."); return null; }
         }
         var body = Step242Importer.ImportBody(step);
         if (!body.IsSuccess)
-        { Diagnostics.AddRange(body.Diagnostics.Select(d => new AssemblyDiagnostic("assembly-definition-reimport-failed", d.Message) { SourceSpan = origin })); return; }
-        var identity = "__Module_" + Hash(IdentityPath(path) + "\0declared-part\0" + name + (geometryOnly ? "\0geometryOnly" : ""))[..20];
-        var contract = FirmamentPartDeclaration.Bind(declaration, statements, identity, step, body.Value, names, IdentityPath(path),
-            (code, message, span) => Error(code, message, At(module, span)));
-        if (contract is null) return;
-        var reference = new Reference(identity, "Part", path, null, null, name, origin) { GeometryOnly = geometryOnly, DeclaredPorts = contract.Ports };
+        { Diagnostics.AddRange(body.Diagnostics.Select(d => new AssemblyDiagnostic("assembly-definition-reimport-failed", d.Message) { SourceSpan = origin })); return null; }
+        var identity = "__Module_" + Hash(IdentityPath(path) + "\0declared-part\0" + (variant ?? name) + (geometryOnly ? "\0geometryOnly" : ""))[..20];
+        var contract = FirmamentPartDeclaration.Bind(declaration, statements, identity, step, body.Value, names, IdentityPath(path), arguments, parameters, Report);
+        if (contract is null) return null;
+        var reference = new Reference(identity, "Part", path, null, null, variant ?? name, origin) { GeometryOnly = geometryOnly, DeclaredPorts = contract.Ports };
         references.TryAdd(identity, reference);
-        InventoryBindings.Add(new(name, "Part", path, "", identity, origin) { GeometryOnly = geometryOnly });
-        if (!scope.Direct.TryAdd(name, reference)) Error("firmament-inventory-duplicate-name", $"'{name}' is declared twice.", origin);
+        InventoryBindings.Add(new(variant ?? name, "Part", path, "", identity, origin) { GeometryOnly = geometryOnly });
+        return reference;
     }
     private SemanticSourceSpan DeclarationOrigin(DeclarationSyntax declaration)
     {
@@ -394,7 +441,7 @@ internal sealed partial class FirmamentModuleGraph
         .Concat(module.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => !IsInventory(d))).Distinct<DeclarationSyntax>(ReferenceEqualityComparer.Instance);
     private void Error(string code, string message, SemanticSourceSpan? span) => Diagnostics.Add(new(code, message) { SourceSpan = span });
 
-    private string? Resolve(Module owner, string locator, string adapter, SemanticSourceSpan origin, bool include = false)
+    private string? ResolvePath(Module owner, string locator, SemanticSourceSpan origin, bool include = false)
     {
         if (Project is null && owner.Path.StartsWith('<'))
         { Error("firmament-module-context-required", "Resource binding requires a source file identity or a project snapshot.", origin); return null; }
@@ -407,6 +454,11 @@ internal sealed partial class FirmamentModuleGraph
             if (Project is null && !path.StartsWith(Path.TrimEndingDirectorySeparator(allowedRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException();
         }
         catch (ArgumentException) { Error("assembly-include-outside-root", $"Resource '{locator}' escapes the project root or has an invalid path.", origin); return null; }
+        return path;
+    }
+    private string? Resolve(Module owner, string locator, string adapter, SemanticSourceSpan origin, bool include = false)
+    {
+        if (ResolvePath(owner, locator, origin, include) is not { } path) return null;
         var extensions = adapter == "Step" ? new[] { ".step", ".stp" } : new[] { ".firmament", ".firmasm" };
         var extension = Path.GetExtension(path);
         // Preserve the historical snapshot Include spelling when its document-relative target is absent.

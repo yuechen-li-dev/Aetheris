@@ -45,7 +45,8 @@ internal sealed record StepFaceNames(string StepSha256, IReadOnlyDictionary<stri
 /// <summary>
 /// <c>Declare Pedestal: BearingHousing { from: Step("parts/pedestal") … }</c>: a typed surface over a part some other tool
 /// built. Every member is resolved to faces of the actual body and measured there, so a member is what the part is, not
-/// what its source says.
+/// what its source says. <c>Template&lt;bore: Length&gt; Declare …</c> is a family: each set of arguments is a variant with a
+/// STEP file of its own, and every variant is checked.
 /// </summary>
 [FirmamentConstruct("DeclaredPart", "Declare", Context = "Document",
     Entry = "Declare Housing: BearingHousing { from: Step(\"parts/housing\") Bore: Face(\"bore.wall\") }",
@@ -54,6 +55,63 @@ internal static class FirmamentPartDeclaration
 {
     internal sealed record Contract(IReadOnlyList<SemanticValue> Ports);
     private sealed record Measured(string Kind, IReadOnlyList<FaceId> Faces, PlaneSurface? Plane, CylinderSurface? Cylinder, bool Outward);
+
+    internal static bool IsGeneric(DeclarationSyntax d) => d.Modifiers.Any(m => m.Name.Text == "Template");
+
+    /// <summary>The names a <c>Face("…")</c> member asks the part's own tool for.</summary>
+    internal static IReadOnlyList<string> FaceNames(DeclarationSyntax declaration) => declaration.Body!.Statements.OfType<FieldSyntax>()
+        .Select(f => f.Value is CallSyntax { Target: ReferenceSyntax { Name.Text: "Face" }, Arguments: [{ Name: null, Value: LiteralSyntax { Kind: LiteralKind.String } name }] } ? FirmamentSyntaxValues.Reference(name) : null)
+        .OfType<string>().Where(n => !n.StartsWith('#')).Distinct(StringComparer.Ordinal).ToArray();
+
+    /// <summary>The value of each <c>Param</c>, in order. A later one may use an earlier one and the family's arguments.</summary>
+    internal static Dictionary<string, FirmamentNumericEvaluation.Value>? Parameters(DeclarationSyntax declaration,
+        IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> arguments, Action<string, string, FirmamentV2SourceSpan> error)
+    {
+        var known = new Dictionary<string, FirmamentNumericEvaluation.Value>(arguments, StringComparer.Ordinal);
+        var result = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
+        var valid = true;
+        foreach (var parameter in declaration.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Param"))
+        {
+            var name = parameter.Name?.Text ?? "";
+            if (!FirmamentNumericEvaluation.TryEvaluate(parameter.Initializer, out var value, known))
+            { valid = false; error("firmament-declare-param-invalid", $"{declaration.Name!.Text}: Param {name} needs a value with its unit, such as Param {name}: Length = 30mm.", parameter.Span); }
+            // Arithmetic such as 0.1mm + 0.2mm must not name a different file than 0.3mm.
+            else known[name] = result[name] = value with { Number = double.Round(value.Number, 9) + 0d };
+        }
+        return valid ? result : null;
+    }
+
+    /// <summary>Checks the requirements that speak only of parameters, so that a wrong family member is refused before anyone builds it.</summary>
+    internal static bool AdmitsParameters(DeclarationSyntax declaration, IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> values,
+        Action<string, string, FirmamentV2SourceSpan> error)
+    {
+        var admitted = true;
+        void Walk(DeclarationSyntax requirement, ExpressionSyntax? expression)
+        {
+            if (expression is BinarySyntax { Operator: BinaryOperator.And } and) { Walk(requirement, and.Left); Walk(requirement, and.Right); }
+            else if (expression is BinarySyntax c && FirmamentNumericEvaluation.TryEvaluate(c.Left, out var left, values)
+                && FirmamentNumericEvaluation.TryEvaluate(c.Right, out var right, values) && left.Unit == right.Unit && Holds(c.Operator, left.Number - right.Number) == false)
+            {
+                admitted = false;
+                error("firmament-declare-require-failed", $"{declaration.Name!.Text}: {Unmet(requirement, c, left, right)}", requirement.Span);
+            }
+        }
+        foreach (var requirement in declaration.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Require")) Walk(requirement, requirement.Initializer);
+        return admitted;
+    }
+    private static string Unmet(DeclarationSyntax requirement, BinarySyntax c, FirmamentNumericEvaluation.Value left, FirmamentNumericEvaluation.Value right) =>
+        $"Require {requirement.Name?.Text ?? "Require"} does not hold: {FirmamentSyntaxWriter.Expression(c)} is {Show(left)} against {Show(right)}.";
+    // A STEP reader's own noise is far below this; a real change of size is far above it.
+    private static bool? Holds(BinaryOperator comparison, double difference)
+    {
+        const double same = 1e-6;
+        return comparison switch
+        {
+            BinaryOperator.Equal => double.Abs(difference) <= same,
+            BinaryOperator.Less => difference < -same, BinaryOperator.LessEqual => difference <= same,
+            BinaryOperator.Greater => difference > same, BinaryOperator.GreaterEqual => difference >= -same, _ => null
+        };
+    }
 
     internal static bool IsDeclaration(DeclarationSyntax d) => d.Type.Name.Text == "Declare" && d.Name is not null && d.Body is not null;
 
@@ -73,7 +131,8 @@ internal static class FirmamentPartDeclaration
     }
 
     internal static Contract? Bind(DeclarationSyntax declaration, IReadOnlyList<StatementSyntax> scope, string identity, string step,
-        BrepBody body, StepFaceNames? names, string path, Action<string, string, FirmamentV2.FirmamentV2SourceSpan> error)
+        BrepBody body, StepFaceNames? names, string path, IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> arguments,
+        IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> parameters, Action<string, string, FirmamentV2.FirmamentV2SourceSpan> error)
     {
         var part = declaration.Name!.Text;
         var failed = false;
@@ -81,7 +140,7 @@ internal static class FirmamentPartDeclaration
 
         var byEntity = body.Bindings.FaceBindings.Where(b => b.SourceStepEntityId is not null).ToLookup(b => b.SourceStepEntityId!.Value, b => b.FaceId);
         var annotations = new Lazy<IReadOnlyList<Step242SemanticPmiInspectionItem>>(() => Step242SemanticPmiInspector.Inspect(step).Items);
-        var values = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
+        var values = new Dictionary<string, FirmamentNumericEvaluation.Value>(arguments, StringComparer.Ordinal);
         var members = new Dictionary<string, Measured>(StringComparer.Ordinal);
         var frames = new Dictionary<string, SemanticValue>(StringComparer.Ordinal);
         var spans = new Dictionary<string, StatementSyntax>(StringComparer.Ordinal);
@@ -89,9 +148,8 @@ internal static class FirmamentPartDeclaration
         foreach (var parameter in declaration.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Param"))
         {
             var name = parameter.Name?.Text ?? "";
-            if (!FirmamentNumericEvaluation.TryEvaluate(parameter.Initializer, out var expected))
-                Fail("firmament-declare-param-invalid", $"Param {name} needs a value with its unit, such as Param {name}: Length = 30mm.", parameter);
-            else if (names is null || !names.Parameters.TryGetValue(name, out var actual))
+            var expected = parameters[name];
+            if (names is null || !names.Parameters.TryGetValue(name, out var actual))
                 Fail("firmament-declare-param-unknown", $"the names file of '{path}' records no parameter '{name}'." + Known(names?.Parameters.Keys), parameter);
             else if (actual.Unit != expected.Unit || double.Abs(actual.Number - expected.Number) > 1e-9)
                 Fail("firmament-declare-param-stale", $"'{path}' was built with {name} = {Show(actual)}, not {Show(expected)}. Rebuild it with the new value.", parameter);
@@ -201,17 +259,8 @@ internal static class FirmamentPartDeclaration
                 if (!FirmamentNumericEvaluation.TryEvaluate(c.Left, out var left, values, resolveMember: Member)
                     || !FirmamentNumericEvaluation.TryEvaluate(c.Right, out var right, values, resolveMember: Member) || left.Unit != right.Unit)
                 { Fail("firmament-declare-require-invalid", $"Require {name}: '{FirmamentSyntaxWriter.Expression(c)}' does not compare two values of one unit. Use a Param, a literal or a cylinder's Diameter.", requirement); return; }
-                // A STEP reader's own noise is far below this; a real change of size is far above it.
-                const double same = 1e-6;
-                var difference = left.Number - right.Number;
-                var holds = c.Operator switch
-                {
-                    BinaryOperator.Equal => double.Abs(difference) <= same,
-                    BinaryOperator.Less => difference < -same, BinaryOperator.LessEqual => difference <= same,
-                    BinaryOperator.Greater => difference > same, _ => difference >= -same
-                };
-                if (!holds)
-                    Fail("firmament-declare-require-failed", $"Require {name} does not hold: {FirmamentSyntaxWriter.Expression(c)} is {Show(left)} against {Show(right)}.", requirement);
+                if (Holds(c.Operator, left.Number - right.Number) == false)
+                    Fail("firmament-declare-require-failed", Unmet(requirement, c, left, right), requirement);
             }
         }
 
@@ -328,7 +377,7 @@ internal static class FirmamentPartDeclaration
             [new("definition-port-publication", identity, name, SemanticSourceSpan.Generated(identity))], exposedName: name);
     }
 
-    private static string Show(FirmamentNumericEvaluation.Value v) => v.Number.ToString("0.######", CultureInfo.InvariantCulture) + v.Unit;
+    internal static string Show(FirmamentNumericEvaluation.Value v) => v.Number.ToString("0.######", CultureInfo.InvariantCulture) + v.Unit;
     private static string Known(IEnumerable<string>? names, string near = "\0") => names?.OrderBy(n => !n.StartsWith(near, StringComparison.Ordinal)).ThenBy(n => n, StringComparer.Ordinal).ToArray() is { Length: > 0 } known
         ? $" It has {string.Join(", ", known.Take(12))}{(known.Length > 12 ? $" and {known.Length - 12} more" : "")}." : "";
 }

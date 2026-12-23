@@ -1,0 +1,58 @@
+// One Partdown part as a family. Firmament owns the sizes, their relation and the contract. ShapeKit builds each member.
+// The members in parts/pedestal.variants come from: aetheris-partdown build pedestal-family.firmasm
+Concept BearingHousing { Bore: Cylinder; Face: Plane; Deck: Plane; Heads: Cylinder[]; Mount: DatumFrame }
+
+Template<bore: Length, wall: Length = 7mm>
+Declare Pedestal: BearingHousing {
+    from: Step("parts/pedestal")
+    Param bore_d: Length = bore
+    Param boss_d: Length = bore + 2 * wall
+    Param bolt_x: Length = boss_d + 36mm
+    Param width: Length = bolt_x + 20mm
+    Bore: Face("bore.wall")
+    Face: Face("boss.top")
+    Deck: Face("base.top")
+    Heads: Face("bolts.counterbore_wall")
+    Mount: DatumFrame { axis: Bore; at: Face }
+    Require Wall => boss_d - bore_d >= 12mm
+    Require BoreSize => Bore.Diameter == bore
+    Require HeadsSeat => Heads.Diameter == 10mm && Opens(Heads, Deck)
+}
+
+Template<D: Length> Struct Shaft {
+    Circle2 Outline { center: [0mm, 0mm]; radius: D / 2 }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: 90mm }
+    Region Journal { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose {
+        Region Journal;
+        Semantic Shoulder { DatumFrame Frame = [0mm,0mm,65mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+Assembly Family {
+    <Assembly Family>
+        <Part SmallHousing = Pedestal<bore: 24mm>> Placement { from: Origin; to: World; } </Part>
+        <Part SmallShaft = Shaft<D: 23.96mm>></Part>
+        <Part MediumHousing = Pedestal<bore: 30mm>> Placement { from: Origin; to: World; translateLocal: [130mm, 0mm, 0mm]; } </Part>
+        <Part MediumShaft = Shaft<D: 29.96mm>></Part>
+        <Part LargeHousing = Pedestal<bore: 34mm>> Placement { from: Origin; to: World; translateLocal: [270mm, 0mm, 0mm]; } </Part>
+        <Part LargeShaft = Shaft<D: 33.96mm>></Part>
+    </Assembly>
+    anchor: Family;
+    Interface<Revolute> SmallBearing {
+        a: Family.SmallHousing.Mount.Frame
+        b: Family.SmallShaft.Shoulder.Frame
+        contact: Journal { a: Family.SmallHousing.Bore; b: Family.SmallShaft.Journal; clearance: 0.02mm }
+    }
+    Interface<Revolute> MediumBearing {
+        a: Family.MediumHousing.Mount.Frame
+        b: Family.MediumShaft.Shoulder.Frame
+        contact: Journal { a: Family.MediumHousing.Bore; b: Family.MediumShaft.Journal; clearance: 0.02mm }
+    }
+    Interface<Revolute> LargeBearing {
+        a: Family.LargeHousing.Mount.Frame
+        b: Family.LargeShaft.Shoulder.Frame
+        contact: Journal { a: Family.LargeHousing.Bore; b: Family.LargeShaft.Journal; clearance: 0.02mm }
+    }
+}

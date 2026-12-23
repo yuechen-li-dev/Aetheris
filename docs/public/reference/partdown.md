@@ -17,6 +17,18 @@ This writes `parts/pedestal.step` and `parts/pedestal.faces.json`.
 | `--set bore_d=32` | builds with another parameter value, within the part's own range. The `.part` file is not changed |
 | `--face 'bolts[2].wall'` | names one more face. Fails if the part has no such face |
 
+## Families
+
+```sh
+dotnet run --project Aetheris.Partdown.CLI -- build pedestal-family.firmasm --shapekit ./shapekit
+```
+
+This builds the sizes that the project's [part families](../firmament/declared-parts.md#families)
+use and that are missing or older than their source. Firmament then checks them.
+Files of sizes no longer used are not removed.
+
+## What it does
+
 - The part is exported twice, once as it is and once from a private copy with a
   throwaway tolerance on each name. ShapeKit puts each tolerance on its face in
   the STEP file, so ShapeKit itself decides what a name means. The names are used
@@ -44,4 +56,5 @@ faces you need to it and place the part. **Add** takes a plain STEP part too.
 - Helios cannot build the part. After a change it shows that the STEP file is out of
   date, and the project does not build. Export the part again and **Add** the two new
   files. They replace the old ones.
+- **Add** puts the files of a family's sizes into its `.variants` folder.
 - AI Author can edit the `.part` file. It cannot export it.

@@ -6,11 +6,20 @@ const string Usage = """
 
     Exports a Partdown part as STEP and writes PART.faces.json beside it, so a Firmament
     Declare block can use the part's own face names and parameters.
+    aetheris-partdown build PROJECT.firmasm --shapekit COMMAND
+
+    Exports the members of the project's part families that are missing or out of date.
+
     --shapekit  the ShapeKit command to run. This tool does not contain one.
     --set       build with another parameter value. The .part file is not changed.
     --face      also name this face, such as 'bolts[2].wall'. Fails if it is not there.
     """;
 
+if (args is ["build", var project, "--shapekit", var shapekit])
+{
+    try { return PartdownFamilies.Build(project, PartdownExport.ShapeKit(shapekit), Console.Out, Console.Error) ? 0 : 1; }
+    catch (Exception error) when (error is PartdownException or IOException) { Console.Error.WriteLine(error.Message); return 1; }
+}
 if (args is not ["export", var input, ..]) { Console.Error.WriteLine(Usage); return 2; }
 string? command = null, output = null;
 var values = new Dictionary<string, double>(StringComparer.Ordinal);

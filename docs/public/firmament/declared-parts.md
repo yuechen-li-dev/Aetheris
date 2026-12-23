@@ -58,6 +58,39 @@ mounts a shaft in it.
 - A declaration belongs to the `.firmasm` that uses it. An `include` does not
   bring one in.
 
+## Families
+
+`Template` makes a declaration a family. Its parameters are `Length`, `Angle`,
+`Int` or `Float`, and may have defaults.
+
+```firmament
+Template<bore: Length, wall: Length = 7mm>
+Declare Pedestal: BearingHousing {
+    from: Step("parts/pedestal")
+    Param bore_d: Length = bore
+    Param boss_d: Length = bore + 2 * wall
+    Bore: Face("bore.wall")
+    Require Wall => boss_d - bore_d >= 12mm
+    Require BoreSize => Bore.Diameter == bore
+}
+```
+
+Name the size where the part is used: `<Part Housing = Pedestal<bore: 24mm>>`. The
+[pedestal family](../../../fixtures/Canonical/DeclaredParts/pedestal-family.firmasm)
+places three sizes, each with its shaft.
+
+- Each size is a STEP file of its own, with its names file, in a folder beside the
+  source: `parts/pedestal.variants/bore_d=24,boss_d=38.step`. The `Param` values
+  name it, in mm and degrees.
+- Aetheris does not build it. A size with no file is refused with the file it needs.
+  For Partdown, [`aetheris-partdown build`](../reference/partdown.md) builds them.
+- `Param` values may use the family's parameters and earlier `Param` values.
+- A `Require` that uses only parameters is checked before the file is asked for.
+- Every size is checked on its own body. That one size passes says nothing about
+  another: a fillet can reach a hole at 36 mm and not at 30 mm.
+- An argument is a literal, a `Static` of the same document, or arithmetic on them.
+  A family cannot yet be used with a parameter of a surrounding Template.
+
 ## Names file
 
 A tool that knows its own face names can write them beside the STEP file.

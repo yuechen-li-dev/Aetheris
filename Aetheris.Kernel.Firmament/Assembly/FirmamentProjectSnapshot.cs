@@ -22,7 +22,7 @@ public sealed class FirmamentProjectSnapshot
             var key = NormalizePath(path);
             if (!key.EndsWith(".firmasm", StringComparison.OrdinalIgnoreCase) &&
                 !key.EndsWith(".firmament", StringComparison.OrdinalIgnoreCase) &&
-                !IsStepAsset(key) && !IsLockAsset(key) && !IsFaceNamesAsset(key))
+                !IsStepAsset(key) && !IsLockAsset(key) && !IsFaceNamesAsset(key) && !IsForeignSource(key))
                 throw new ArgumentException($"Unsupported project document kind: '{key}'.", nameof(documents));
             if (!normalized.TryAdd(key, source ?? throw new ArgumentException($"Null source for '{key}'.", nameof(documents))))
                 throw new ArgumentException($"Duplicate normalized project path: '{key}'.", nameof(documents));
@@ -56,5 +56,7 @@ public sealed class FirmamentProjectSnapshot
     public static bool IsLockAsset(string path) => Path.GetFileName(path).Equals("firmament.lock.toml", StringComparison.Ordinal);
     /// <summary>The face names another CAD tool wrote beside a STEP file.</summary>
     public static bool IsFaceNamesAsset(string path) => path.EndsWith(Modules.StepFaceNames.Extension, StringComparison.OrdinalIgnoreCase);
-    public IEnumerable<KeyValuePair<string, string>> SourceDocuments => documents.Where(d => !IsStepAsset(d.Key) && !IsLockAsset(d.Key) && !IsFaceNamesAsset(d.Key));
+    /// <summary>A Partdown part. Aetheris never compiles one; it is carried so that a changed source shows its STEP file is out of date.</summary>
+    public static bool IsForeignSource(string path) => path.EndsWith(".part", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".part.txt", StringComparison.OrdinalIgnoreCase);
+    public IEnumerable<KeyValuePair<string, string>> SourceDocuments => documents.Where(d => !IsStepAsset(d.Key) && !IsLockAsset(d.Key) && !IsFaceNamesAsset(d.Key) && !IsForeignSource(d.Key));
 }

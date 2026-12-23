@@ -33,7 +33,8 @@ output ??= Path.Combine(Path.GetDirectoryName(Path.GetFullPath(input))!, Path.Ge
 if (!output.EndsWith(".step", StringComparison.OrdinalIgnoreCase)) { Console.Error.WriteLine("--out must end in .step."); return 2; }
 try
 {
-    var result = PartdownExport.Run(new PartdownSource(File.ReadAllText(input)).With(values), PartdownExport.ShapeKit(command), faces);
+    var beside = Path.GetDirectoryName(Path.GetFullPath(output)) == Path.GetDirectoryName(Path.GetFullPath(input));
+    var result = PartdownExport.Run(new PartdownSource(File.ReadAllText(input)).With(values), PartdownExport.ShapeKit(command), faces, beside ? Path.GetFileName(input) : null);
     var names = output[..^".step".Length] + ".faces.json";
     File.WriteAllText(output, result.Step);
     File.WriteAllText(names, result.FaceNames);

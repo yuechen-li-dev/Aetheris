@@ -51,8 +51,8 @@ use pinned PDF.js browser assets; PDF drawing output remains managed.
 
 Forge Host Protocol v1 and the VS Code extension are independently versioned.
 Cloth3D and Humanoid packages remain experimental. STEP geometry and explicitly
-authored semantic PMI retain their engineering authority; assembly export does
-not implicitly promote part PMI into assembly PMI.
+authored semantic PMI retain their engineering authority. Assembly export keeps
+each part's PMI on that part and does not promote it into assembly PMI.
 
 Release assets include an inventory and SHA-256 checksums. See the
 [bundle guide](../release-bundle.md) for layout and use.

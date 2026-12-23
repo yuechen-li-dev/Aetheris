@@ -346,7 +346,8 @@ internal sealed partial class FirmamentModuleGraph
         var step = Asset(path);
         StepFaceNames? names = null;
         var namesPath = path[..path.LastIndexOf('.')] + StepFaceNames.Extension;
-        var namesText = Project is not null ? Project.TryResolve(namesPath, out var found) ? found : null : File.Exists(namesPath) ? File.ReadAllText(namesPath) : null;
+        string? Beside(string file) => Project is not null ? Project.TryResolve(file, out var found) ? found : null : File.Exists(file) ? File.ReadAllText(file) : null;
+        var namesText = Beside(namesPath);
         if (namesText is not null)
         {
             try { names = StepFaceNames.Parse(namesText); }
@@ -354,6 +355,11 @@ internal sealed partial class FirmamentModuleGraph
             // Entity numbers mean nothing in any other file, so a stale names file is never read.
             if (!names.StepSha256.Equals(FirmamentDependencyLock.HashText(step.Replace("\r", "", StringComparison.Ordinal)), StringComparison.OrdinalIgnoreCase))
             { Error("firmament-declare-names-stale", $"'{IdentityPath(namesPath)}' was written for another version of '{IdentityPath(path)}'. Export both again.", origin); return; }
+            // The part's own source may travel with the project. When it does, the STEP file has to be built from it.
+            var sourcePath = names.SourceFile is null ? null : path[..(path.LastIndexOfAny(['/', '\\']) + 1)] + names.SourceFile;
+            if (sourcePath is not null && names.SourceSha256 is not null && Beside(sourcePath) is { } sourceText
+                && !names.SourceSha256.Equals(FirmamentDependencyLock.HashText(sourceText.Replace("\r", "", StringComparison.Ordinal)), StringComparison.OrdinalIgnoreCase))
+            { Error("firmament-declare-source-changed", $"'{IdentityPath(sourcePath)}' has changed since '{IdentityPath(path)}' was exported from it. Export it again.", origin); return; }
         }
         var body = Step242Importer.ImportBody(step);
         if (!body.IsSuccess)

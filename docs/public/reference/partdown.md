@@ -23,7 +23,25 @@ This writes `parts/pedestal.step` and `parts/pedestal.faces.json`.
   only if both exports hold the same solid.
 - It names the faces that the published language gives each feature, such as
   `boss.top` and `bore.wall`. Names that this part does not have are left out.
+- Change the `.part` file and the project refuses its old STEP file until you export
+  again. This works when both files are in one folder.
 - It takes a `part`, not an `assembly`. Declare the parts one by one and let
   Firmament place them.
 - Parameters set by a formula or in another unit are not listed and cannot be set.
 - It works with `partdown 2`. It does not compile Partdown.
+
+## In Helios
+
+Open `pedestal.part`, `pedestal.step` and `pedestal.faces.json` together, or use
+**Add** in the project files to bring them into the project you have open. Helios
+writes a `Declare` with the part's parameters into the `.firmasm` root. Add the
+faces you need to it and place the part. **Add** takes a plain STEP part too.
+
+- The Claude edition edits the `.part` file: highlighting, completion of names and
+  faces, checks, and a list of its parameters. The checks cover brackets,
+  parameters outside their range, repeated and unknown names, and faces a feature
+  does not have. ShapeKit has the last word on the rest.
+- Helios cannot build the part. After a change it shows that the STEP file is out of
+  date, and the project does not build. Export the part again and **Add** the two new
+  files. They replace the old ones.
+- AI Author can edit the `.part` file. It cannot export it.

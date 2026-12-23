@@ -1,6 +1,6 @@
 // A bearing pedestal written in Partdown and built by ShapeKit, with a typed contract. Firmament owns the assembly.
 // parts/pedestal.step and .faces.json come from: aetheris-partdown export parts/pedestal.part
-Concept BearingHousing { Seat: Plane; Bore: Cylinder; Face: Plane; Mount: DatumFrame }
+Concept BearingHousing { Seat: Plane; Bore: Cylinder; Face: Plane; Deck: Plane; Heads: Cylinder[]; Mount: DatumFrame }
 
 Declare Pedestal: BearingHousing {
     from: Step("parts/pedestal")
@@ -8,8 +8,11 @@ Declare Pedestal: BearingHousing {
     Seat: Datum("A")
     Bore: Face("bore.wall")
     Face: Face("boss.top")
+    Deck: Face("base.top")
+    Heads: Face("bolts.counterbore_wall")
     Mount: DatumFrame { axis: Bore; at: Face }
     Require BoreSize => Bore.Diameter == bore_d
+    Require HeadsSeat => Heads.Diameter == 10mm && Opens(Heads, Deck)
 }
 
 Template<D: Length> Struct Shaft {

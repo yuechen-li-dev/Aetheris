@@ -32,6 +32,8 @@ public sealed partial class PartdownSource
     };
 
     public string Text { get; }
+    /// <summary>The file's own text, whatever values it is built with.</summary>
+    public string FileText { get; private init; }
     public IReadOnlyList<PartdownParameter> Parameters { get; }
     /// <summary>Every face name the features may have. ShapeKit decides which exist.</summary>
     public IReadOnlyList<string> CandidateFaces { get; }
@@ -42,7 +44,7 @@ public sealed partial class PartdownSource
             throw new PartdownException("Expected a 'partdown 2' file.");
         if (!Regex.IsMatch(text, @"^[ \t]*part[ \t]+""", RegexOptions.Multiline))
             throw new PartdownException("Expected a part. An assembly's joints belong to Firmament: declare its parts one by one.");
-        Text = text;
+        Text = FileText = text;
         static double? Bound(Group g) => g.Success ? double.Parse(g.Value, CultureInfo.InvariantCulture) : null;
         Parameters = Param().Matches(text).Where(m => double.TryParse(m.Groups["value"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
             .Select(m => new PartdownParameter(m.Groups["name"].Value, m.Groups["kind"].Value, m.Groups["value"].Value,
@@ -62,8 +64,8 @@ public sealed partial class PartdownSource
             if (value < parameter.Minimum || value > parameter.Maximum)
                 throw new PartdownException(FormattableString.Invariant($"{name} = {value} is outside the part's range {parameter.Minimum}..{parameter.Maximum}."));
         }
-        return new(Param().Replace(Text, m => values.TryGetValue(m.Groups["name"].Value, out var value)
-            ? m.Groups["head"].Value + value.ToString("R", CultureInfo.InvariantCulture) + m.Value[(m.Groups["head"].Length + m.Groups["value"].Length)..] : m.Value));
+        return new PartdownSource(Param().Replace(Text, m => values.TryGetValue(m.Groups["name"].Value, out var value)
+            ? m.Groups["head"].Value + value.ToString("R", CultureInfo.InvariantCulture) + m.Value[(m.Groups["head"].Length + m.Groups["value"].Length)..] : m.Value)) { FileText = FileText };
     }
 
     internal const string ProbePrefix = "zz_aetheris_";

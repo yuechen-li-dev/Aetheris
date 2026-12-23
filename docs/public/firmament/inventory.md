@@ -44,7 +44,7 @@ fallback that normalizes ambiguous multiplicity to a flat assembly. Missing or
 ambiguous exports and kind mismatches reject. A Part still requires one body;
 there is no implicit first-body selection.
 
-A STEP Part keeps its [semantic PMI](pmi.md#imported-part-annotations-in-an-assembly),
+A STEP Part keeps its [semantic PMI](pmi.md#part-annotations-in-an-assembly),
 in an Assembly as well as through `InlineStep`. Use
 `Step("vendor/gearbox", geometryOnly: true)` to leave it out. An
 `Assembly = Step(...)` still requires `geometryOnly: true` when the source

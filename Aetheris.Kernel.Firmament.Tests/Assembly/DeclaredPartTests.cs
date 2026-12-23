@@ -14,9 +14,9 @@ public sealed class DeclaredPartTests
         while (!File.Exists(Path.Combine(at!.FullName, "Aetheris.slnx"))) at = at.Parent;
         return at.FullName;
     }
-    private static readonly string Drive = Read("pedestal-drive.firmasm"), Step = Read("parts/pedestal.step"), Names = Read("parts/pedestal.faces.json");
-    private static AssemblyM1CompilationResult Build(string? source = null, string? step = null, string? names = null) => new AssemblyM1Pipeline().CompileProject(
-        new("drive.firmasm", new Dictionary<string, string> { ["drive.firmasm"] = source ?? Drive, ["parts/pedestal.step"] = step ?? Step, ["parts/pedestal.faces.json"] = names ?? Names }));
+    private static readonly string Drive = Read("pedestal-drive.firmasm"), Step = Read("parts/pedestal.step"), Names = Read("parts/pedestal.faces.json"), Part = Read("parts/pedestal.part");
+    private static AssemblyM1CompilationResult Build(string? source = null, string? step = null, string? names = null, string? part = null) => new AssemblyM1Pipeline().CompileProject(
+        new("drive.firmasm", new Dictionary<string, string> { ["parts/pedestal.part"] = part ?? Part, ["drive.firmasm"] = source ?? Drive, ["parts/pedestal.step"] = step ?? Step, ["parts/pedestal.faces.json"] = names ?? Names }));
     private static string Accepted(AssemblyM1CompilationResult result)
     {
         Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Code + ": " + d.Message)));
@@ -56,6 +56,14 @@ public sealed class DeclaredPartTests
         Assert.Contains("built with bore_d = 30mm, not 32mm", Refused(Build(Drive.Replace("bore_d: Length = 30mm", "bore_d: Length = 32mm")), "firmament-declare-param-stale").Message);
 
     [Fact]
+    public void AChangedSourceMeansTheStepFileIsStale()
+    {
+        Accepted(Build(part: Part.Replace("\n", "\r\n")));
+        Assert.Contains("'parts/pedestal.part' has changed", Refused(Build(part: Part.Replace("bore_d: length = 30", "bore_d: length = 32")), "firmament-declare-source-changed").Message);
+        Refused(Build(names: Names.Replace("\"pedestal.part\"", "\"../pedestal.part\"")), "firmament-declare-names-invalid");
+    }
+
+    [Fact]
     public void ARequirementIsMeasuredOnTheBody()
     {
         var message = Refused(Build(Drive.Replace("Bore.Diameter == bore_d", "Bore.Diameter == bore_d + 1mm")), "firmament-declare-require-failed").Message;
@@ -63,7 +71,7 @@ public sealed class DeclaredPartTests
     }
 
     [Theory]
-    [InlineData("Bore: Face(\"bore.wall\")", "Bore: Face(\"rim\")", "firmament-declare-face-unsupported", "not one plane or one cylinder")]
+    [InlineData("Bore: Face(\"bore.wall\")", "Bore: Face(\"rim\")", "firmament-declare-face-unsupported", "not one plane, one cylinder")]
     [InlineData("Bore: Face(\"bore.wall\")", "Bore: Face(\"bore.wal\")", "firmament-declare-name-unknown", "bore.wall")]
     [InlineData("Seat: Datum(\"A\")", "Seat: Datum(\"B\")", "firmament-declare-annotation-missing", "no datum 'B'")]
     [InlineData("Seat: Datum(\"A\")", "", "firmament-declare-contract-member-missing", "requires Seat: Plane")]
@@ -73,12 +81,32 @@ public sealed class DeclaredPartTests
     [InlineData(": BearingHousing {", ": Housing {", "firmament-declare-contract-unknown", "Housing")]
     [InlineData("bore_d: Length = 30mm", "bored: Length = 30mm", "firmament-declare-param-unknown", "bore_d")]
     [InlineData("=> Bore.Diameter == bore_d", "=> Seat.Diameter == bore_d", "firmament-declare-require-invalid", "BoreSize")]
+    [InlineData("Heads: Cylinder[]", "Heads: Cylinder", "firmament-declare-contract-mismatch", "it is a Cylinder[]")]
+    [InlineData("Opens(Heads, Deck)", "Opens(Deck, Heads)", "firmament-declare-require-invalid", "a cylinder member and a plane member")]
     [InlineData("from: Step(\"parts/pedestal\")", "", "firmament-declare-source-invalid", "from: Step")]
     public void ABrokenContractIsRefusedByName(string before, string after, string code, string text)
     {
         Assert.Contains(before, Drive);
         Assert.Contains(text, Refused(Build(Drive.Replace(before, after)), code).Message);
     }
+
+    [Fact]
+    public void AFilletThatRunsThroughTheScrewSeatsIsRefused()
+    {
+        // A 9 mm round on the base: a valid solid, but the four M5 heads no longer enter through the flat deck.
+        string Data(string name) => File.ReadAllText(Path.Combine(Root(), "Aetheris.Partdown.Tests", "data", name)).Replace("\r", "");
+        var (step, names) = (Data("pedestal-fillet9.step"), Data("pedestal-fillet9.faces.json"));
+        var message = Refused(Build(step: step, names: names), "firmament-declare-require-failed").Message;
+        Assert.Contains("HeadsSeat", message); Assert.Contains("4 of 4", message); Assert.Contains("(-40, -20,", message);
+        // Without that requirement it is an ordinary part, and its foot round, cut by the big fillet, keeps its side.
+        var solid = Accepted(Build(Drive.Replace(" && Opens(Heads, Deck)", ""), step, names));
+        Assert.Contains(solid.Split('\n'), line => line.Contains("=ADVANCED_FACE(") && line.TrimEnd().EndsWith(".F.);")
+            && solid.Contains("\n#" + line.Split(',')[^2].TrimStart('#') + "=TOROIDAL_SURFACE("));
+    }
+
+    [Fact]
+    public void HolesOpenOnlyInTheFaceTheirRimIsOn() =>
+        Assert.Contains("does not open there", Refused(Build(Drive.Replace("Opens(Heads, Deck)", "Opens(Heads, Face)")), "firmament-declare-require-failed").Message);
 
     [Fact]
     public void NamesNeverApplyToAnotherFile()
@@ -92,7 +120,9 @@ public sealed class DeclaredPartTests
     public void WithoutANamesFileDatumsTolerancesAndEntitiesStillWork()
     {
         var source = Drive.Replace("    Param bore_d: Length = 30mm\n", "").Replace("== bore_d", "== 30mm")
-            .Replace("Face(\"bore.wall\")", "Tolerance(\"bore_square\")").Replace("Face(\"boss.top\")", "Face(\"#392\")");
+            .Replace("Face(\"bore.wall\")", "Tolerance(\"bore_square\")").Replace("Face(\"boss.top\")", "Face(\"#392\")")
+            .Replace("Deck: Plane; Heads: Cylinder[]; ", "").Replace("    Deck: Face(\"base.top\")\n    Heads: Face(\"bolts.counterbore_wall\")\n", "")
+            .Replace("    Require HeadsSeat => Heads.Diameter == 10mm && Opens(Heads, Deck)\n", "");
         AssemblyM1CompilationResult Plain(string text) => new AssemblyM1Pipeline().CompileProject(new("drive.firmasm", [new("drive.firmasm", text), new("parts/pedestal.step", Step)]));
         Assert.Equal(Accepted(Build()).Length, Accepted(Plain(source)).Length);
         Refused(Plain(source.Replace("Tolerance(\"bore_square\")", "Face(\"bore.wall\")")), "firmament-declare-names-missing");

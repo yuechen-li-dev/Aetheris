@@ -2824,6 +2824,11 @@ public static class Step242Importer
             infos.Add(new CylindricalLoopInfo(loop, projected, area, ComputePolygonCentroid(projected)));
         }
 
+        // Two boundaries that each go once round the axis, in opposite directions, bound a band between them, whatever
+        // their shape (a round whose edge another round has cut). Neither lies inside the other, so there is no outer to find.
+        if (loops.All(loop => !loop.IsDeclaredOuter) && IsMajorBand(loops, torus))
+            return KernelResult<IReadOnlyList<LoopBuildData>>.Success(loops.OrderBy(loop => loop.LoopId.Value).ToArray());
+
         if (infos.Count == 0)
         {
             if (degenerateAnalyses.Count > 0 && degenerateAnalyses.All(d => IsToroidalFullMajorRevolutionConstantMinor(d.Analysis)))
@@ -2943,9 +2948,9 @@ public static class Step242Importer
         var outer = surface.Kind == SurfaceGeometryKind.Plane && loops.Count > 1 && loops.All(loop => projections[loop.LoopId] is { Count: >= 3 })
             ? loops.MaxBy(loop => double.Abs(ComputeSignedArea(projections[loop.LoopId]!)))!
             : loops.SingleOrDefault(loop => loop.IsDeclaredOuter) ?? loops[0];
-        // Likewise two circles running round a torus bound two bands, the short way round the tube and the long way.
-        if (surface.Kind == SurfaceGeometryKind.Torus && loops.All(loop => projections[loop.LoopId] is { } p
-                && TryDeriveFullPeriodTraversalAlignment(p, SurfacePeriodicity.Of(surface), out _)))
+        // Likewise two loops running round a torus bound two bands, the short way round the tube and the long way.
+        if (surface.Kind == SurfaceGeometryKind.Torus && (IsMajorBand(loops, surface.Torus!.Value) || loops.All(loop => projections[loop.LoopId] is { } p
+                && TryDeriveFullPeriodTraversalAlignment(p, SurfacePeriodicity.Of(surface), out _))))
             return (sourceSameSense, loops.ToDictionary(loop => loop.LoopId, _ => sourceSameSense));
         var resolved = new Dictionary<LoopId, bool>();
         foreach (var loop in loops)
@@ -4003,6 +4008,18 @@ public static class Step242Importer
         if (uv.Count > 0 && SegmentLengthSquared(uv[0], uv[^1]) > ContainmentEps * ContainmentEps)
             uv.Add(uv[0]);
         return uv;
+    }
+
+    private static bool IsMajorBand(IReadOnlyList<LoopBuildData> loops, TorusSurface torus) => loops.Count == 2
+        && MajorWinding(loops[0].Samples, torus) is var winding && int.Abs(winding) == 1 && MajorWinding(loops[1].Samples, torus) == -winding;
+
+    /// <summary>How many times a closed loop goes round the torus axis.</summary>
+    private static int MajorWinding(IReadOnlyList<Point3D> samples, TorusSurface torus)
+    {
+        double Angle(Point3D point) { var offset = point - torus.Center; return double.Atan2(offset.Dot(torus.YAxis.ToVector()), offset.Dot(torus.XAxis.ToVector())); }
+        var turned = 0d;
+        for (var i = 0; i < samples.Count; i++) turned += double.Ieee754Remainder(Angle(samples[(i + 1) % samples.Count]) - Angle(samples[i]), double.Tau);
+        return (int)double.Round(turned / double.Tau);
     }
 
     private static List<UvPoint> ProjectLoopToTorus(IReadOnlyList<Point3D> samples, TorusSurface torus)

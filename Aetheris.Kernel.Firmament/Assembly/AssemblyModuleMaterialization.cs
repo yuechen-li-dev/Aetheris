@@ -52,7 +52,7 @@ internal static partial class AssemblyDefinitionMaterializer
                 result = new(identity, "imported-step:" + hash[..16], imported.Value, reference.DeclaredPorts,
                     new("", identity, "imported-step:" + hash[..16], hash, Metrics(imported.Value),
                         [new SemanticProvenance("imported-step-definition", reference.Path, hash, reference.Origin)]), reference.ImportedBody is null ? text : null)
-                    { CarriesSourcePmi = !reference.GeometryOnly && reference.ImportedBody is null };
+                    { GeometryOnly = reference.GeometryOnly };
                 // The importer is deterministic, so the FaceIds the declaration measured are this body's.
                 result = AssemblyRegionPorts.Rebind(result);
             }

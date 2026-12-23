@@ -525,14 +525,29 @@ rejects export, including when `geometryOnly: true` is requested.
 `geometryOnly: true` explicitly excludes source PMI and reports that exclusion;
 it never modifies the original STEP file.
 
-### Imported part annotations in an assembly
+### Part annotations in an assembly
 
-An assembly export keeps the datums, dimensions, tolerances and notes of a
-`Step(...)` part from another CAD system. They are written once, on the part's
-shared product, and every occurrence refers to that product. A datum belongs to
-its part: two parts may each have a datum A. They do not become assembly
-requirements. The PMI of a part written in Firmament stays with that part's own
-export and is [not inherited](#assembly-release-records-and-design-notes).
+An assembly export keeps the datums, dimensions, tolerances and notes of its
+parts, both parts written in Firmament and `Step(...)` parts from other CAD
+systems. They are written once, on the part's shared product, and every
+occurrence refers to that product. A datum belongs to its part: two parts may
+each have a datum A. Part annotations do not become assembly requirements.
+
+The assembly has the last word. A `Note` in the root assembly's `Pmi` replaces a
+part's annotation when it targets that part's occurrence and has the annotation's
+name:
+
+```firmament
+// The plate's own size "bore" stays on every other plate.
+Pmi { Note bore { Target: Machine.Left; Text: "REAM 8 AT ASSEMBLY"; } }
+```
+
+- The export reports each replacement as `assembly-pmi-overrides-part`.
+- Only the targeted occurrence changes. It is written as a product of its own
+  when other occurrences keep the annotation. Inside a reusable Subassembly that
+  has other uses, replace it on all of them.
+- A note cannot replace a datum, or an annotation that another one depends on.
+  The export is refused with `assembly-pmi-override-unsupported`.
 
 `Step("vendor/housing", geometryOnly: true)` leaves a part's annotations out. A
 STEP part whose annotations cannot be carried whole, such as one with only
@@ -655,12 +670,10 @@ Pattern-generated geometry may coexist with PMI, but the native lane does not ye
 ## Assembly release records and design notes
 
 PMI is owned by the document that declares it. A Part's `Pmi` describes that
-Part; assembling it does not copy, promote or reinterpret those requirements as
-assembly requirements. An assembly exported without its own `Pmi` or `Provenance` declaration has no
-assembly-owned PMI, even when its component sources contain PMI. This is
-intentional. Declare assembly requirements explicitly in the root `.firmasm`
-file, using the admitted assembly PMI forms below. The standalone Part export
-retains its own supported PMI. Mates determine placement; they do not infer
+Part, and [goes with it](#part-annotations-in-an-assembly) into an assembly
+without becoming an assembly requirement. Declare assembly requirements
+explicitly in the root `.firmasm` file, using the forms below; they win over a
+part's annotation of the same name. Mates determine placement; they do not infer
 manufacturing requirements or propagate tolerances.
 
 The assembly lane supports root-owned product annotations and a selected typed

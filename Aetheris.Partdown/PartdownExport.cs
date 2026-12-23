@@ -14,8 +14,9 @@ public sealed record PartdownExportResult(string Step, string FaceNames, IReadOn
 
 public static class PartdownExport
 {
-    /// <summary>Exports the part twice, once as it is and once with name probes, and writes which STEP faces each name means.</summary>
-    public static PartdownExportResult Run(PartdownSource source, PartdownBuilder build, IReadOnlyList<string>? extraNames = null)
+    /// <summary>Exports the part twice, once as it is and once with name probes, and writes which STEP faces each name means.
+    /// <paramref name="sourceFile"/> is the part's file name when it lies beside the STEP file.</summary>
+    public static PartdownExportResult Run(PartdownSource source, PartdownBuilder build, IReadOnlyList<string>? extraNames = null, string? sourceFile = null)
     {
         var step = build(source.Text).Replace("\r", "", StringComparison.Ordinal);
         var wanted = (extraNames ?? []).ToHashSet(StringComparer.Ordinal);
@@ -24,7 +25,7 @@ public static class PartdownExport
         var faces = Read(step, probe, names);
         if (wanted.Where(n => !faces.ContainsKey(n)).ToArray() is { Length: > 0 } missing)
             throw new PartdownException($"ShapeKit found no face for {string.Join(", ", missing)}.");
-        return new(step, Write(source, step, faces), faces.Keys.ToArray(), names.Where(n => !faces.ContainsKey(n)).ToArray());
+        return new(step, Write(source, step, faces, sourceFile), faces.Keys.ToArray(), names.Where(n => !faces.ContainsKey(n)).ToArray());
     }
 
     /// <summary>
@@ -69,7 +70,7 @@ public static class PartdownExport
         return result;
     }
 
-    private static string Write(PartdownSource source, string step, SortedDictionary<string, IReadOnlyList<int>> faces)
+    private static string Write(PartdownSource source, string step, SortedDictionary<string, IReadOnlyList<int>> faces, string? sourceFile)
     {
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new() { Indented = true, NewLine = "\n" }))
@@ -78,7 +79,8 @@ public static class PartdownExport
             json.WriteString("schema", "aetheris/step-face-names/v1");
             json.WriteString("stepSha256", Hash(step));
             json.WriteString("source", "partdown");
-            json.WriteString("sourceSha256", Hash(source.Text.Replace("\r", "", StringComparison.Ordinal)));
+            if (sourceFile is not null) json.WriteString("sourceFile", sourceFile);
+            json.WriteString("sourceSha256", Hash(source.FileText.Replace("\r", "", StringComparison.Ordinal)));
             json.WriteStartObject("parameters");
             foreach (var p in source.Parameters)
             {

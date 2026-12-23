@@ -56,6 +56,18 @@ public sealed class PartdownExportTests
     }
 
     [Fact]
+    public void TheNamesFileRecordsTheFileItCameFromWhateverValuesWereSet()
+    {
+        var built = PartdownExport.Run(Pedestal.With(new Dictionary<string, double> { ["bore_d"] = 32 }), Recorded, sourceFile: "pedestal.part");
+        var root = JsonDocument.Parse(built.FaceNames).RootElement;
+        var own = JsonDocument.Parse(PartdownExport.Run(Pedestal, Recorded).FaceNames).RootElement;
+        Assert.Equal("pedestal.part", root.GetProperty("sourceFile").GetString());
+        Assert.Equal(own.GetProperty("sourceSha256").GetString(), root.GetProperty("sourceSha256").GetString());
+        Assert.Equal(32, root.GetProperty("parameters").GetProperty("bore_d").GetProperty("value").GetDouble());
+        Assert.False(own.TryGetProperty("sourceFile", out _));
+    }
+
+    [Fact]
     public void AnAssemblyOrAnotherVersionIsRefused()
     {
         Assert.Throws<PartdownException>(() => new PartdownSource("partdown 2\nassembly \"A\" { }"));

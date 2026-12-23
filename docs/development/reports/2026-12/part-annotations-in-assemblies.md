@@ -21,6 +21,13 @@ A STEP part whose annotations cannot be carried whole is refused at compile time
 
 ## Limits
 
-- A part written in Firmament still leaves its PMI out, as decided in `2026-10/code-native-assembly-primitives-and-revolve.md` (PMI ownership decision). The route here works for those parts too: with it switched on, `explicit-gdt.firmament` kept all its annotations. Changing that rule is a separate decision.
 - `Assembly = Step(...)` still requires `geometryOnly: true` on an annotated file. That now includes assemblies exported by Aetheris that contain annotated STEP parts.
 - Part annotations are not checked against each other across parts.
+
+## Decision reversed: Firmament parts keep their PMI too
+
+The same day the user decided that a Firmament part's PMI goes with it into an assembly, and that the assembly's own PMI wins on a conflict. This replaces the PMI ownership decision in `2026-10/code-native-assembly-primitives-and-revolve.md`. What still holds from it: part PMI is not an assembly requirement.
+
+A conflict is an assembly `Note` with the name of an annotation on the part it targets. `Step242PmiTransfer.Without` removes that record with everything that only describes it, and refuses when another record depends on it. If other occurrences keep the annotation, the targeted one gets its own product, which repeats the geometry.
+
+Aetheris wrote a toleranced size's face link after its own property record, and OCCT then did not find the size. The link is now written first: OCCT reads 15 of 15 sizes in `showcase-bearing-mount.firmament`, where it had read none of the test plate's.

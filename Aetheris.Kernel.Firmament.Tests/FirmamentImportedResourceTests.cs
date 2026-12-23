@@ -88,6 +88,48 @@ public sealed class FirmamentImportedResourceTests
         Assert.Empty(Step242SemanticPmiInspector.Inspect(AssemblyIrAp242Exporter.Export(admitted).Value).Items);
     }
 
+    private const string Plate = "Static bore: Length = 8mm tol +0.05mm -0.05mm; Model Plate { units: mm Box Body { size: [60mm, 40mm, 8mm] } Modify Body { Hole<Shaft> Mount { on: +Z center: Point2(0mm, 0mm) diameter: bore end: ThroughAll } } "
+        + "Pmi { Datum A { target: face(-Z) } Position Place { target: face(Mount.Wall) tolerance: 0.1mm zone: Cylindrical datumRefs: [A] } } }";
+    private static AssemblyM1CompilationResult Plates(string pmi = "") => new AssemblyM1Pipeline().CompileProject(new("main.firmasm",
+        [new("main.firmasm", "include bearing: Part = Firmament(\"plate\").Plate; " + Tree.Replace("Anchor: Machine;", "Anchor: Machine; " + pmi)), new("plate.firmament", Plate)]));
+    private static string[] Annotations(string step) => Step242SemanticPmiInspector.Inspect(step).Items.Select(i => $"{i.Kind} {i.AuthoredName ?? i.Name} {i.Value}").Order(StringComparer.Ordinal).ToArray();
+
+    [Fact]
+    public void AuthoredPartAnnotationsReachTheAssembly()
+    {
+        var assembly = Plates(); Accepted(assembly);
+        var alone = Annotations(FirmamentBuildAndExport.CompileSource(Plate).Value.StepText);
+        Assert.Equal(["Datum A ", "Diameter bore 8", "Position Place 0.1"], alone);
+        Assert.Equal(alone, Annotations(AssemblyIrAp242Exporter.Export(assembly).Value));
+    }
+
+    [Theory]
+    [InlineData("bore", "Diameter bore 8")]
+    [InlineData("Place", "Position Place 0.1")]
+    public void AnAssemblyNoteReplacesThePartAnnotationOfItsNameOnItsTargetOnly(string name, string replaced)
+    {
+        var one = Plates($"Pmi {{ Note {name} {{ Target: Machine.A; Text: \"AT ASSEMBLY\"; }} }}"); Accepted(one);
+        var exported = AssemblyIrAp242Exporter.Export(one); Assert.True(exported.IsSuccess);
+        Assert.Contains(exported.Diagnostics, d => d.Message.StartsWith("assembly-pmi-overrides-part") && d.Message.Contains($"'{name}'") && d.Message.Contains("'Machine.A'"));
+        // Machine.B keeps its own, so the plate is now two products and only one of them has it.
+        var found = Annotations(exported.Value);
+        Assert.Single(found, replaced);
+        Assert.Equal(2, found.Count(f => f == "Datum A "));
+        Assert.Single(found, $"Annotation {name} ");
+
+        var every = Plates($"Pmi {{ Note {name} {{ Target: Machine.A; Text: \"X\"; }} }}".Replace("Machine.A", "Machine")); Accepted(every);
+        Assert.Contains(replaced, Annotations(AssemblyIrAp242Exporter.Export(every).Value)); // a note on the assembly is not on the part
+    }
+
+    [Fact]
+    public void AnAssemblyNoteCannotReplaceADatum()
+    {
+        var result = Plates("Pmi { Note A { Target: Machine.A; Text: \"X\"; } }"); Accepted(result);
+        var refused = AssemblyIrAp242Exporter.Export(result);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains("datum A", Assert.Single(refused.Diagnostics).Message);
+    }
+
     [Fact]
     public void GraphicalOnlyAnnotationsAreRefusedByTheirPart()
     {

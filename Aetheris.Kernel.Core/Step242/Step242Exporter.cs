@@ -603,13 +603,16 @@ public static class Step242Exporter
         foreach (var item in semanticPmi)
         {
             string? boundAspect = item is Step242SemanticPmiDatum d ? datumAspects[d.Label] : null;
+            // OpenCASCADE looks for a size's faces only up to the first record that is not one, so a size is bound to its
+            // faces before anything else describes it.
+            void Bind(string aspect) => EmitGeometricItemAssociations(writer, shapeId, shapeRepresentationId, advancedFaceIds, edgeCurveIds, item, aspect);
             switch (item)
             {
                 case Step242SemanticPmiDatum:
                     break;
                 case Step242SemanticPmiHole hole:
-                    boundAspect = EmitHoleSemanticPmi(writer, shapeId, repContextId, lengthUnitId, hole);
-                    break;
+                    EmitHoleSemanticPmi(writer, shapeId, repContextId, lengthUnitId, hole, Bind);
+                    continue;
                 case Step242SemanticPmiDimension dimension:
                     if (dimension.LocationFaces is { } ends)
                     {
@@ -623,8 +626,8 @@ public static class Step242Exporter
                         }
                         dimension = dimension with { Location = (End(ends.From, "origin"), End(ends.To, "target")) };
                     }
-                    boundAspect = EmitDimensionSemanticPmi(writer, shapeId, repContextId, lengthUnitId, dimension);
-                    break;
+                    EmitDimensionSemanticPmi(writer, shapeId, repContextId, lengthUnitId, dimension, Bind);
+                    continue;
                 case Step242SemanticPmiNote note:
                     EmitNoteSemanticPmi(writer.AddEntity, Step242TextWriter.Ref(shapeId), note);
                     break;
@@ -674,12 +677,12 @@ public static class Step242Exporter
         }
     }
 
-    private static string EmitHoleSemanticPmi(
+    private static void EmitHoleSemanticPmi(
         Step242TextWriter writer,
         string shapeId,
         string repContextId,
         string lengthUnitId,
-        Step242SemanticPmiHole hole)
+        Step242SemanticPmiHole hole, Action<string> bind)
     {
         var featureShapeAspectId = writer.AddEntity(
             "SHAPE_ASPECT",
@@ -687,6 +690,7 @@ public static class Step242Exporter
             Step242TextWriter.String($"semantic cylindrical sheet feature target={hole.FeatureId}"),
             Step242TextWriter.Ref(shapeId),
             Step242TextWriter.BooleanLogical(true));
+        bind(featureShapeAspectId);
         var propertyDefinitionId = writer.AddEntity(
             "PROPERTY_DEFINITION",
             Step242TextWriter.String($"diameter:{hole.FeatureId}"),
@@ -714,7 +718,6 @@ public static class Step242Exporter
             var depthPropertyDefinitionId = writer.AddEntity("PROPERTY_DEFINITION", Step242TextWriter.String($"depth:{hole.FeatureId}"), Step242TextWriter.String("semantic PMI depth"), Step242TextWriter.Ref(featureShapeAspectId));
             writer.AddEntity("PROPERTY_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(depthPropertyDefinitionId), Step242TextWriter.Ref(depthRepId));
         }
-        return featureShapeAspectId;
     }
 
     private static string EmitDatumSemanticPmi(Step242TextWriter writer, string shapeId, Step242SemanticPmiDatum datum, out string featureAspect)
@@ -747,14 +750,15 @@ public static class Step242Exporter
         return datumId;
     }
 
-    private static string EmitDimensionSemanticPmi(
+    private static void EmitDimensionSemanticPmi(
         Step242TextWriter writer,
         string shapeId,
         string repContextId,
         string lengthUnitId,
-        Step242SemanticPmiDimension dimension)
+        Step242SemanticPmiDimension dimension, Action<string> bind)
     {
         var aspectId = writer.AddEntity("SHAPE_ASPECT", Step242TextWriter.String($"firmament-feature:{dimension.FeatureId}"), Step242TextWriter.String($"semantic {dimension.DimensionKind} dimension target={dimension.FeatureId}"), Step242TextWriter.Ref(shapeId), Step242TextWriter.BooleanLogical(true));
+        bind(aspectId);
         var propertyId = writer.AddEntity("PROPERTY_DEFINITION", Step242TextWriter.String($"dimension:{dimension.Name}:{dimension.FeatureId}"), Step242TextWriter.String($"semantic PMI {(dimension.Reference ? "reference " : "")}{dimension.DimensionKind} dimension"), Step242TextWriter.Ref(aspectId));
         var valueId = writer.AddEntity("MEASURE_REPRESENTATION_ITEM", Step242TextWriter.String(dimension.DimensionKind.ToLowerInvariant()), Step242TextWriter.PmiNumber(dimension.Value), Step242TextWriter.Ref(lengthUnitId));
         var representationId = writer.AddEntity("SHAPE_DIMENSION_REPRESENTATION", Step242TextWriter.String($"dimension:{dimension.Name}"), Step242TextWriter.List(valueId), Step242TextWriter.Ref(repContextId));
@@ -763,7 +767,6 @@ public static class Step242Exporter
         if (dimension.StandardKind is { } standard && standard != "unresolved")
             EmitStandardSize(writer, aspectId, repContextId, lengthUnitId, standard, dimension.Value, dimension.TolerancePlus, dimension.ToleranceMinus, dimension.Location, dimension.Reference);
         EmitQuantitySemanticPmi(writer, aspectId, dimension.FeatureId, dimension.Quantity);
-        return aspectId;
     }
 
     /// <summary>

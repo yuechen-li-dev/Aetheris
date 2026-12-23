@@ -14,7 +14,7 @@ namespace Aetheris.Kernel.Firmament.Modules;
 /// <summary>The face names and parameter values another CAD tool gave for one exact STEP file, read from
 /// <c>part.faces.json</c> beside <c>part.step</c>. Aetheris does not know or care which tool wrote it.</summary>
 internal sealed record StepFaceNames(string StepSha256, IReadOnlyDictionary<string, IReadOnlyList<int>> Faces,
-    IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> Parameters)
+    IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> Parameters, string? SourceFile, string? SourceSha256)
 {
     internal const string Schema = "aetheris/step-face-names/v1";
     internal const string Extension = ".faces.json";
@@ -32,7 +32,10 @@ internal sealed record StepFaceNames(string StepSha256, IReadOnlyDictionary<stri
             if (root.TryGetProperty("parameters", out var declared))
                 foreach (var p in declared.EnumerateObject())
                     parameters[p.Name] = new(p.Value.GetProperty("value").GetDouble(), p.Value.GetProperty("unit").GetString() ?? "");
-            return new(root.GetProperty("stepSha256").GetString() ?? throw new FormatException("stepSha256 is missing"), faces, parameters);
+            string? Text(string name) => root.TryGetProperty(name, out var value) ? value.GetString() : null;
+            var sourceFile = Text("sourceFile");
+            if (sourceFile is not null && (sourceFile.AsSpan().IndexOfAny('/', '\\', ':') >= 0 || sourceFile is "" or "." or "..")) throw new FormatException("sourceFile must be the name of a file beside it");
+            return new(root.GetProperty("stepSha256").GetString() ?? throw new FormatException("stepSha256 is missing"), faces, parameters, sourceFile, Text("sourceSha256"));
         }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
         { throw new FormatException(error.Message, error); }
@@ -108,7 +111,7 @@ internal static class FirmamentPartDeclaration
             if (entities.Count == 0 || entities.Any(e => byEntity[e].Count() != 1))
             { Fail("firmament-declare-face-missing", $"'{name}' does not name faces of this body.", field); continue; }
             var measured = Measure(body, faces);
-            if (measured is null) Fail("firmament-declare-face-unsupported", $"'{name}' is not one plane or one cylinder.", field);
+            if (measured is null) Fail("firmament-declare-face-unsupported", $"'{name}' is not one plane, one cylinder or a set of equal cylinders.", field);
             else members[field.Name.Text] = measured;
         }
 
@@ -119,7 +122,7 @@ internal static class FirmamentPartDeclaration
             { Fail("firmament-declare-frame-invalid", $"'{field.Name.Text}' needs axis: a cylinder member and at: a plane member.", field); continue; }
             if (!members.TryGetValue(axisName, out var hole) || !members.TryGetValue(planeName, out var seat))
             { if (!failed) Fail("firmament-declare-frame-invalid", $"'{field.Name.Text}' uses '{axisName}' and '{planeName}', which must both be members.", field); continue; }
-            if (hole.Cylinder is not { } cylinder || seat.Plane is not { } plane)
+            if (hole.Kind != "Cylinder" || hole.Cylinder is not { } cylinder || seat.Plane is not { } plane)
             { Fail("firmament-declare-frame-invalid", $"'{field.Name.Text}' needs a cylinder for axis: ('{axisName}' is a {hole.Kind}) and a plane for at: ('{planeName}' is a {seat.Kind}).", field); continue; }
             if (Frame(cylinder, plane, seat.Outward, identity, field.Name.Text) is { } frame) frames[field.Name.Text] = frame;
             else Fail("firmament-declare-frame-invalid", $"the axis of '{axisName}' is not square to '{planeName}'.", field);
@@ -131,12 +134,12 @@ internal static class FirmamentPartDeclaration
             if (concept is null) Fail("firmament-declare-contract-unknown", $"Concept '{contract.Name.Text}' is not declared beside it.", declaration);
             else
             {
-                var required = concept.Body!.Statements.OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, f => (f.Value as ReferenceSyntax)?.Name.Text, StringComparer.Ordinal);
+                var required = concept.Body!.Statements.OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, f => FirmamentSyntaxWriter.Expression(f.Value), StringComparer.Ordinal);
                 foreach (var (name, type) in required)
                 {
                     var actual = members.TryGetValue(name, out var m) ? m.Kind : frames.ContainsKey(name) ? "DatumFrame" : null;
-                    if (type is not ("Plane" or "Cylinder" or "DatumFrame"))
-                        Fail("firmament-declare-contract-type", $"{contract.Name.Text}.{name} must be a Plane, Cylinder or DatumFrame.", declaration);
+                    if (type is not ("Plane" or "Cylinder" or "Cylinder[]" or "DatumFrame"))
+                        Fail("firmament-declare-contract-type", $"{contract.Name.Text}.{name} must be a Plane, Cylinder, Cylinder[] or DatumFrame.", declaration);
                     else if (actual is null)
                     { if (!spans.ContainsKey(name)) Fail("firmament-declare-contract-member-missing", $"{contract.Name.Text} requires {name}: {type}.", declaration); }
                     else if (actual != type)
@@ -183,12 +186,16 @@ internal static class FirmamentPartDeclaration
             bool Collect(ExpressionSyntax? e) => e switch
             {
                 BinarySyntax { Operator: BinaryOperator.And } and => Collect(and.Left) && Collect(and.Right),
+                CallSyntax { Target: ReferenceSyntax { Name.Text: "Opens" }, Arguments: [{ Name: null, Value: ReferenceSyntax }, { Name: null, Value: ReferenceSyntax }] } call => Opening(call),
                 BinarySyntax { Operator: BinaryOperator.Equal or BinaryOperator.Less or BinaryOperator.LessEqual or BinaryOperator.Greater or BinaryOperator.GreaterEqual } c => Add(c),
                 _ => false
             };
             bool Add(BinarySyntax c) { comparisons.Add(c); return true; }
+            var openings = new List<CallSyntax>();
+            bool Opening(CallSyntax c) { openings.Add(c); return true; }
             if (!Collect(requirement.Initializer))
-            { Fail("firmament-declare-require-invalid", $"Require {name} must compare lengths, such as Bore.Diameter == bore_d.", requirement); return; }
+            { Fail("firmament-declare-require-invalid", $"Require {name} must compare lengths, such as Bore.Diameter == bore_d, or say where holes open, such as Opens(Heads, Deck).", requirement); return; }
+            foreach (var opening in openings) CheckOpening(name, ((ReferenceSyntax)opening.Arguments[0].Value).Name.Text, ((ReferenceSyntax)opening.Arguments[1].Value).Name.Text, requirement);
             foreach (var c in comparisons)
             {
                 if (!FirmamentNumericEvaluation.TryEvaluate(c.Left, out var left, values, resolveMember: Member)
@@ -208,6 +215,28 @@ internal static class FirmamentPartDeclaration
             }
         }
 
+        // A hole opens in a face when the edge they share is a whole circle. Anything that cuts into the rim, such as a
+        // fillet or a pocket, leaves an arc or no shared edge at all.
+        void CheckOpening(string require, string holes, string face, StatementSyntax at)
+        {
+            if (!members.TryGetValue(holes, out var hole) || hole.Cylinder is null || !members.TryGetValue(face, out var plane) || plane.Plane is null)
+            { Fail("firmament-declare-require-invalid", $"Require {require}: Opens({holes}, {face}) needs a cylinder member and a plane member.", at); return; }
+            var deck = plane.Faces.SelectMany(EdgesOf).ToHashSet();
+            var cut = new List<string>();
+            foreach (var one in Coaxial(body, hole.Faces))
+            {
+                var rim = one.SelectMany(EdgesOf).Where(deck.Contains).Distinct().Where(e => body.TryGetEdgeCurveGeometry(e, out var curve) && curve?.Circle3 is not null)
+                    .Sum(e => body.Bindings.GetEdgeBinding(e).TrimInterval is { } arc ? double.Abs(arc.End - arc.Start) : 0);
+                if (double.Abs(rim - double.Tau) <= 1e-6) continue;
+                body.TryGetFaceSurface(one[0], out var surface);
+                var o = surface!.Cylinder!.Value.Origin;
+                cut.Add(string.Create(CultureInfo.InvariantCulture, $"({o.X:0.###}, {o.Y:0.###}, {o.Z:0.###}) {(rim < 1e-6 ? "does not open there" : $"opens there for {rim / double.Tau:P0} of its rim")}"));
+            }
+            if (cut.Count > 0)
+                Fail("firmament-declare-require-failed", $"Require {require} does not hold: {cut.Count} of {Coaxial(body, hole.Faces).Count} in '{holes}' do not open cleanly in '{face}'. The hole at {string.Join("; at ", cut)}.", at);
+        }
+        IEnumerable<EdgeId> EdgesOf(FaceId face) => body.Topology.GetFace(face).LoopIds.SelectMany(l => body.Topology.GetLoop(l).CoedgeIds).Select(c => body.Topology.GetCoedge(c).EdgeId);
+
         SemanticValue Port(string name, Measured m)
         {
             var id = $"definition:{identity}:{name}";
@@ -221,7 +250,7 @@ internal static class FirmamentPartDeclaration
                 capabilities.Add(new PlaneCapability()); bindings.Add(binding);
                 exposed.Add(new(binding.PlaneStableId, new("Plane"), [new PlaneCapability()], [binding], exposedName: "Plane"));
             }
-            if (m.Cylinder is { } c)
+            if (m.Kind == "Cylinder" && m.Cylinder is { } c)
             {
                 var axis = new ExactAxisBinding(c.Origin.X, c.Origin.Y, c.Origin.Z, c.Axis.X, c.Axis.Y, c.Axis.Z, id + ":Axis");
                 var diameter = new TolerancedDimensionBinding(2 * c.Radius, 0, 0, "mm", id + ":Diameter");
@@ -236,6 +265,12 @@ internal static class FirmamentPartDeclaration
     private static Measured? Measure(BrepBody body, IReadOnlyList<FaceId> faces)
     {
         PlaneSurface? plane = null; CylinderSurface? cylinder = null; var outward = true;
+        if (Coaxial(body, faces) is { Count: > 1 } several)
+        {
+            body.TryGetFaceSurface(several[0][0], out var first);
+            return several.All(g => body.TryGetFaceSurface(g[0], out var s) && double.Abs(s!.Cylinder!.Value.Radius - first!.Cylinder!.Value.Radius) <= 1e-6)
+                ? new("Cylinder[]", faces, null, first!.Cylinder, true) : null;
+        }
         foreach (var face in faces)
         {
             if (!body.TryGetFaceSurface(face, out var surface) || surface is null) return null;
@@ -257,6 +292,24 @@ internal static class FirmamentPartDeclaration
             else return null;
         }
         return plane is not null ? new("Plane", faces, plane, null, outward) : cylinder is not null ? new("Cylinder", faces, null, cylinder, true) : null;
+    }
+
+    /// <summary>Cylinder faces grouped by the cylinder they lie on; empty when any face is something else.</summary>
+    private static List<List<FaceId>> Coaxial(BrepBody body, IReadOnlyList<FaceId> faces)
+    {
+        var groups = new List<List<FaceId>>();
+        foreach (var face in faces)
+        {
+            if (!body.TryGetFaceSurface(face, out var surface) || surface?.Cylinder is not { } c) return [];
+            var group = groups.FirstOrDefault(g =>
+            {
+                body.TryGetFaceSurface(g[0], out var known);
+                var k = known!.Cylinder!.Value; var axis = k.Axis.ToVector(); var offset = c.Origin - k.Origin;
+                return double.Abs(k.Radius - c.Radius) <= 1e-6 && double.Abs(double.Abs(axis.Dot(c.Axis.ToVector())) - 1) <= 1e-9 && (offset - axis * offset.Dot(axis)).Length <= 1e-6;
+            });
+            if (group is null) groups.Add([face]); else group.Add(face);
+        }
+        return groups;
     }
 
     // Origin where the axis meets the plane, Z out of the material, X along the part's own X where that lies in the plane.

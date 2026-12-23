@@ -201,20 +201,12 @@ public static class AssemblyIrAp242Exporter
                 notes.Add(new(ir.RootInstanceStableId, new($"{release.Name}.{field.Key}", ir.Name, field.Value)));
         var request = new Step242AssemblyExportModel(ir.Name, ir.RootInstanceStableId, definitions, occurrences,
             AssemblyPmiAuthoring.Header(ir.Annotations?.Release, ir.Name), notes);
-        var annotated = compilation.Geometry.DefinitionPmiSources;
         return KernelResult<Func<KernelResult<string>>>.Success(() =>
         {
-            var withPmi = new List<Step242AssemblyDefinition>(definitions.Length);
-            foreach (var definition in definitions)
-            {
-                if (definition.Body is not { } body || !annotated.TryGetValue(definition.Name, out var source)) { withPmi.Add(definition); continue; }
-                var pmi = DefinitionPmi.Read(source, body);
-                if (!pmi.IsSuccess)
-                    return KernelResult<string>.Failure(pmi.Diagnostics.Select(d => d with
-                        { Message = $"The annotations of part '{definition.Name}' cannot be carried into the assembly: {d.Message}" }).ToArray());
-                withPmi.Add(definition with { Pmi = pmi.Value });
-            }
-            return Step242AssemblyExporter.Export(request with { Definitions = withPmi });
+            var annotated = DefinitionPmi.Apply(request, compilation.Geometry.DefinitionPmiSources, ir);
+            if (!annotated.IsSuccess) return KernelResult<string>.Failure(annotated.Diagnostics);
+            var written = Step242AssemblyExporter.Export(annotated.Value);
+            return written.IsSuccess ? KernelResult<string>.Success(written.Value, annotated.Diagnostics.Concat(written.Diagnostics).ToArray()) : written;
         });
     }
 

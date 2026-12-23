@@ -166,13 +166,14 @@ public sealed class CodeNativeAssemblyRehearsalTests
     }
 
     [Fact]
-    public void AssemblyExportsOnlyItsOwnExplicitPmiAndKeepsPartGeometry()
+    public void AssemblyKeepsItsPartsPmiBesideItsOwn()
     {
         var baseline = Compile("assembly.firmasm");
         var original = AssemblyIrAp242Exporter.Export(baseline);
-        var noInheritedPmi = Step242SemanticPmiInspector.Inspect(original.Value);
-        Assert.True(noInheritedPmi.Success);
-        Assert.Empty(noInheritedPmi.Items); // Bracket declares Datum A and shaftSize in its Part.
+        var inherited = Step242SemanticPmiInspector.Inspect(original.Value);
+        Assert.True(inherited.Success);
+        Assert.Contains(inherited.Items, i => i.Kind == "Datum" && i.Name == "A"); // declared in the bracket's Part
+        Assert.Equal(1, inherited.DatumCount);
         var source = File.ReadAllText(PathOf("assembly.firmasm")).Replace("anchor: MountedBracket.Bracket;",
             "Pmi { Note Seating { Target: MountedBracket.Fastener; Text: \"Nominal countersunk seat; threadless demonstrator.\"; } }\n    anchor: MountedBracket.Bracket;", StringComparison.Ordinal);
         var explicitPmi = new AssemblyM1Pipeline().Compile(source, PathOf("assembly.firmasm"));
@@ -182,11 +183,9 @@ public sealed class CodeNativeAssemblyRehearsalTests
         Assert.True(exported.IsSuccess, string.Join("\n", exported.Diagnostics));
         var inspection = Step242SemanticPmiInspector.Inspect(exported.Value);
         Assert.True(inspection.Success, string.Join("\n", inspection.Diagnostics));
-        var note = Assert.Single(inspection.Items);
-        Assert.Equal("Seating", note.Name);
+        Assert.Equal(inherited.Items.Count + 1, inspection.Items.Count);
+        var note = Assert.Single(inspection.Items, i => i.Name == "Seating");
         Assert.Equal("MountedBracket.Fastener", note.Target);
-        Assert.Equal(0, inspection.DatumCount);
-        Assert.Equal(0, inspection.DimensionCount);
     }
 
     [Theory]

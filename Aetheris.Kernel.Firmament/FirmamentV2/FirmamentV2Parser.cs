@@ -259,6 +259,7 @@ public static partial class FirmamentV2Parser
     private static readonly Regex PmiEntryHeaderRegex = FirmamentV2ParserPatterns.PmiEntryHeaderRegex();
     private static readonly Regex TargetRegex = FirmamentV2ParserPatterns.TargetRegex();
     private static readonly Regex ImportedFaceTargetRegex = FirmamentV2ParserPatterns.ImportedFaceTargetRegex();
+    private static readonly Regex ImportedEdgeTargetRegex = FirmamentV2ParserPatterns.ImportedEdgeTargetRegex();
     /// <summary>A construction face as the compiler names it in inspection: face(bracket.Side("profile:â€¦")), face(stock.Top).
     /// The owner is checked here; which face it denotes is resolved from the built body's correspondence at export.</summary>
     internal static readonly Regex ConstructionFaceTargetRegex = FirmamentV2ParserPatterns.ConstructionFaceTargetRegex();
@@ -1614,6 +1615,8 @@ public static partial class FirmamentV2Parser
         // Typed Static values are bound once by the mechanical model binder. PMI `dimension:`
         // references them here exactly as it does on primitive stock.
         statics ??= [];
+        // Local source transport writes each Static as its nominal value; the hole sizes are read from what was authored.
+        var authoredHoles = source;
         source = MechanicalConstructionSource(source, model, diagnostics);
         if (diagnostics.Any(IsFatalDiagnosticCode)) return CanonicalFailure(diagnostics, CanonicalDocumentMalformed);
         // Re-index the existing AST after local source transport; semantic binding
@@ -1677,7 +1680,7 @@ public static partial class FirmamentV2Parser
                 source, compositionSolids, [], [], statics, [], diagnostics, (feature.ShaftHoles ?? []).Select(hole => hole.Name).Concat((feature.CounterboreHoles ?? []).Select(hole => hole.Name)).Concat((feature.CountersinkHoles ?? []).Select(hole => hole.Name))
                     .Concat((feature.ConstructionPlaneBlindDrills ?? []).Select(drill => drill.Name)),
                 FirmamentBuildAndExport.ComposeOperationCapTargets(feature).Concat(Regex.Matches(body, @"\bEdgeFinish(?:<\w+>)?\s+(?<name>[A-Za-z_]\w*)\s*\{")
-                    .SelectMany(m => new[] { $"param:{m.Groups["name"].Value}.Distance", $"param:{m.Groups["name"].Value}.Radius", $"face-owner:{m.Groups["name"].Value}" })));
+                    .SelectMany(m => new[] { $"param:{m.Groups["name"].Value}.Distance", $"param:{m.Groups["name"].Value}.Radius", $"face-owner:{m.Groups["name"].Value}" })), authoredHoles);
             // Geometry capability belongs to the source-bound edge-finish planner;
             // a curved Profile is not a syntax error. Normal validation builds it.
             if (diagnostics.Any(IsFatalDiagnosticCode)) return CanonicalFailure(diagnostics, CanonicalDocumentMalformed);
@@ -2756,7 +2759,7 @@ public static partial class FirmamentV2Parser
         return imported.Success && string.Equals(imported.Groups["body"].Value, solid.Name, StringComparison.Ordinal) && solid.InlineStep is not null && solid.InlineStep.TopologyMap.TryResolveFaceEntity(imported.Groups["entity"].Value, out _);
     }
 
-    private static (IReadOnlyList<FirmamentV2PmiDecl> Legacy, FirmamentV2PmiBlock? Block, FirmamentV2BoundPmiBlock? Bound) ParsePmi(
+    private static (IReadOnlyList<FirmamentV2PmiDecl> Legacy, FirmamentV2PmiBlock? Block, FirmamentV2BoundPmiBlock? Bound) ParseAuthoredPmi(
         string source,
         Dictionary<string, FirmamentV2SolidBinding> solids,
         IReadOnlyList<FirmamentV2ModifyBlock> modifyBlocks,
@@ -2917,6 +2920,7 @@ public static partial class FirmamentV2Parser
         "TargetA" => "targetA",
         "TargetB" => "targetB",
         "Between" => "between",
+        "Edge" => "edge",
         "Dimension" => "dimension",
         "Value" => "value",
         "Diameter" => "diameter",
@@ -2953,6 +2957,14 @@ public static partial class FirmamentV2Parser
             string[] size = fields.ContainsKey("dimension") ? ["dimension"] : ["value", "tolerance"];
             foreach (var f in size.Where(f => !fields.ContainsKey(f))) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Distance requires {f}");
             foreach (var f in fields.Keys.Where(f => f is not ("between" or "value" or "tolerance" or "dimension"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
+            return;
+        }
+        if (kind == "Reference")
+        {
+            foreach (var f in fields.Keys.Where(f => f is "value" or "tolerance" or "dimension"))
+                diagnostics.Add($"{PmiUnknownField}:{name}.{f}: a Reference shows what the model measures and takes no {f}. To require a size, use Distance or HoleDiameter");
+            foreach (var f in fields.Keys.Where(f => f is not ("between" or "target" or "edge" or "value" or "tolerance" or "dimension"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
+            if (fields.Keys.Count(f => f is "between" or "target" or "edge") != 1) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Reference takes one of between: [face, face], target: a cylindrical face, or edge:");
             return;
         }
         if (kind == "Note")
@@ -3015,6 +3027,29 @@ public static partial class FirmamentV2Parser
             if (basic == true && projected is not null) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a basic dimension has no tolerance");
             if (diagnostics.Any(d => d.Contains($":{r.Name}:", StringComparison.Ordinal))) return false;
             bound = new(r.Kind, r.Name, [to], null, projected, null, [], r.SourceSpan) { From = from.Trim(), Basic = basic == true };
+            return true;
+        }
+        if (r.Kind == FirmamentV2PmiKind.Reference)
+        {
+            var form = Field(r, "between") is not null ? "between" : Field(r, "target") is not null ? "target" : "edge";
+            var written = (Field(r, form) ?? "").Trim();
+            var named = written.StartsWith('[') ? TopLevelItems(written) : written.Length > 0 ? [written] : [];
+            var importedEdge = form == "edge" && named.Count == 1 ? ImportedEdgeTargetRegex.Match(named[0]) : null;
+            if (importedEdge is { Success: true })
+            {
+                if (!solids.TryGetValue(importedEdge.Groups["body"].Value, out var owner) || owner.InlineStep is null)
+                    diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{named[0]}' is not an edge of an imported body of this part");
+            }
+            else
+            {
+                var count = form == "target" ? named.Count >= 1 : named.Count == 2;
+                if (!count || named.Distinct(StringComparer.Ordinal).Count() != named.Count)
+                    diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: " + (form == "edge" ? "edge is an imported edge such as part.edge(\"#21\"), or the two faces that meet in it"
+                        : form == "between" ? "between lists two distinct faces" : "target is a cylindrical face, or a list of the faces of one cylinder"));
+                foreach (var face in named) ValidateTarget(face, r.Kind, solids, regions, aliases, holeNames, diagnostics);
+            }
+            if (diagnostics.Any(d => d.StartsWith("firmament-v2-pmi-", StringComparison.Ordinal) || d.StartsWith("firmament-inline-step-", StringComparison.Ordinal))) return false;
+            bound = new(r.Kind, r.Name, named, null, null, null, [], r.SourceSpan) { ReferenceForm = form };
             return true;
         }
         if (r.Kind == FirmamentV2PmiKind.Note)

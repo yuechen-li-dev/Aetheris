@@ -1,0 +1,19 @@
+// Reference dimensions: what the model measures, shown in parentheses. They state no number and require nothing.
+// The hole's size is a requirement because the value that drives it has a tolerance; no Pmi record repeats it.
+Model ReferencePlate {
+    units: mm
+    Static dowel: Length = 6mm tol +0.012mm -0mm
+    Profile outline = Rect2 { center: [0mm, 0mm]; size: [80mm, 40mm] }
+    Compose part {
+        Base stock { profile: outline; from: 0mm; to: 10mm }
+        Hole<Shaft> left { on: +Z; center: [-25mm, 0mm]; diameter: dowel; end: ThroughAll }
+        Hole<Shaft> right { on: +Z; center: [25mm, 0mm]; diameter: dowel; end: ThroughAll }
+        Hole<Shaft> clearance { on: +Z; center: [0mm, 0mm]; diameter: 12mm; end: ThroughAll }
+    }
+    Modify part { EdgeFinish<Chamfer> Rim { target: outline.Outer; on: Top; distance: 1mm } }
+    Pmi {
+        Reference Width { between: [face(-X), face(+X)] }
+        Reference Clearance { target: face(clearance.Wall) }
+        Reference BottomEdge { edge: [face(-Z), face(-X)] }
+    }
+}

@@ -116,7 +116,7 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
     internal Step242SemanticPmi Apply(Step242SemanticPmi item,
         IReadOnlyDictionary<string, FirmamentV2BoundPmiRecord> records)
     {
-        if (item is Step242SemanticPmiDimension { TolerancePlus: null, ToleranceMinus: null } d &&
+        if (item is Step242SemanticPmiDimension { TolerancePlus: null, ToleranceMinus: null, Reference: false } d &&
             records.GetValueOrDefault(d.Name)?.Basic != true &&
             Resolve(Category(d.DimensionKind), d.Value) is { } limits)
             return d with { TolerancePlus = limits.Plus, ToleranceMinus = limits.Minus };
@@ -133,7 +133,7 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
         var rows = new List<DimensionalRequirement>();
         foreach (var item in items)
         {
-            if (item is Step242SemanticPmiDimension d)
+            if (item is Step242SemanticPmiDimension { Reference: false } d)
                 Add(d.Name, d.DimensionKind, d.Value, d.TolerancePlus, d.ToleranceMinus, d.Quantity);
             if (item is Step242SemanticPmiHole { Name: { } name } h)
                 Add(name, "diameter", h.Diameter, h.TolerancePlus, h.ToleranceMinus, h.Quantity);

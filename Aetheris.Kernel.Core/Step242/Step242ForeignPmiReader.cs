@@ -159,7 +159,9 @@ internal sealed class Step242ForeignPmiReader
                     .SelectMany(q => Refs(q.Arguments.FirstOrDefault())).Select(id => entities.GetValueOrDefault(id)).OfType<Step242ParsedEntity>().ToArray();
                 var name = targets.Select(id => entities.GetValueOrDefault(id)?.Arguments.FirstOrDefault()).OfType<Step242StringValue>().Select(s => s.Value).FirstOrDefault(s => s.Length > 0) ?? $"dimension-{entity.Id}";
                 result.Add(Item(entity.Id, "Dimension", name, targets.FirstOrDefault(), measured) with
-                { DimensionKind = dimensionKind, ValueUnit = entity.Name is "ANGULAR_SIZE" or "ANGULAR_LOCATION" ? "rad" : "mm", GeometricFaceEntityIds = targets.SelectMany(Faces).Distinct().Order().ToArray(),
+                { DimensionKind = dimensionKind, Reference = measureIds.Select(id => entities.GetValueOrDefault(id)).Any(m => m?.Name == "DESCRIPTIVE_REPRESENTATION_ITEM"
+                        && Str(m.Arguments.ElementAtOrDefault(0)) == "dimensional note" && Str(m.Arguments.ElementAtOrDefault(1)) == "auxiliary"),
+                    ValueUnit = entity.Name is "ANGULAR_SIZE" or "ANGULAR_LOCATION" ? "rad" : "mm", GeometricFaceEntityIds = targets.SelectMany(Faces).Distinct().Order().ToArray(),
                     GeometricItemEntityIds = targets.SelectMany(GeometryItems).Distinct().Order().ToArray(), TolerancePlus = upper, ToleranceMinus = lower.HasValue ? -lower.Value : null,
                     // A value format (NR2 1.3) states decimals for the file's own unit; values are written converted, so
                     // it does not apply. A type qualifier says what the value is (a maximum, an average) and is kept.
@@ -175,7 +177,10 @@ internal sealed class Step242ForeignPmiReader
         => new(id, kind, name, target.HasValue ? $"shape-aspect:#{target}" : "", value, null, null, null, [], null)
         { GeometricFaceEntityIds = target.HasValue ? Faces(target.Value) : [], GeometricItemEntityIds = target.HasValue ? GeometryItems(target.Value) : [] };
     private IReadOnlyList<int> Faces(int aspect)
-        => GeometryItems(aspect).SelectMany(geometry => entities.GetValueOrDefault(geometry)?.Name == "ADVANCED_FACE"
+        => FacesOf(GeometryItems(aspect));
+    /// <summary>The faces among these items, and those beside its edges.</summary>
+    internal IReadOnlyList<int> FacesOf(IEnumerable<int> items)
+        => items.SelectMany(geometry => entities.GetValueOrDefault(geometry)?.Name == "ADVANCED_FACE"
             ? [geometry] : edgeFaces.GetValueOrDefault(geometry) ?? []).Distinct().Order().ToArray();
     private IReadOnlyList<int> GeometryItems(int aspect)
     {

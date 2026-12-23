@@ -420,12 +420,12 @@ public sealed class PmiShowcaseTests
             + "HoleDiameter S { target: [a, b] value: 5mm tolerance: PlusMinus(0.1mm) }\n"
             + "Position L { target: [a, b] tolerance: 0.2mm zone: Cylindrical datumRefs: [A, B, C] modifiers: [MaximumMaterial] }").StepText;
         var items = Step242SemanticPmiInspector.Inspect(step).Items;
-        var size = Assert.Single(items, i => i.Kind == "Diameter");
+        var size = Assert.Single(items, i => i.AuthoredName == "S");
         var position = Assert.Single(items, i => i.Kind == "Position");
         Assert.Equal(2, size.Quantity); Assert.Equal(2, position.Quantity);
         Assert.Equal(size.GeometricFaceEntityIds.Order(), position.GeometricFaceEntityIds.Order());
         var display = PmiDisplayProjection.FromStep(step);
-        Assert.StartsWith("2X Ø5 ±0.1", Assert.Single(display, a => a.Kind == "Diameter").Text);
+        Assert.StartsWith("2X Ø5 ±0.1", Assert.Single(display, a => a.StepFaceEntities.SequenceEqual(size.GeometricFaceEntityIds) && a.Kind == "Diameter").Text);
     }
 
     [Theory]

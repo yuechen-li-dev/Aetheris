@@ -16,7 +16,7 @@ public sealed record CharacteristicPlan(Characteristic[] Items)
     {
         var pmi = part.RuntimeStepPmi ?? part.GeneratedSemanticPmi;
         var scope = new InspectionRequirements(pmi.OfType<Step242SemanticPmiDatum>().ToArray(),
-            pmi.OfType<Step242SemanticPmiDimension>().ToArray(), pmi.OfType<Step242SemanticPmiHole>().ToArray(),
+            pmi.OfType<Step242SemanticPmiDimension>().Where(d => !d.Reference).ToArray(), pmi.OfType<Step242SemanticPmiHole>().ToArray(),
             pmi.OfType<Step242SemanticPmiGeometricTolerance>().ToArray(), pmi.OfType<Step242SemanticPmiNote>().ToArray());
         return scope with { Characteristics = InspectionPlan.Derive(scope, part.RuntimeAdmissionDocument?.BoundPmi,
             part.RuntimeBody, features, part.DimensionalRequirements) };
@@ -50,7 +50,7 @@ public sealed record CharacteristicPlan(Characteristic[] Items)
         {
             var faces = body.Topology.Faces.ToLookup(f =>
                 body.Bindings.TryGetFaceBinding(f.Id, out var b) ? b.SourceStepEntityId : null, f => f.Id.Value);
-            foreach (var p in imported)
+            foreach (var p in imported.Where(p => !p.Reference))
             {
                 var name = p.AuthoredName ?? p.Name;
                 var ids = p.GeometricFaceEntityIds.SelectMany(id => faces[id]).Distinct().Order().ToArray();

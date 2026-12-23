@@ -57,7 +57,7 @@ public sealed class FirmamentCompileTimeValueBindingTests
     }
 
     [Fact]
-    public void NoPmiMeansNoAutomaticAnnotationAndToleranceChangesDoNotAffectGeometry()
+    public void WithoutPmiAHolePublishesItsTolerancedSizeAndToleranceChangesDoNotAffectGeometry()
     {
         var source = Source;
         var start = source.IndexOf("    Pmi {", StringComparison.Ordinal);
@@ -67,8 +67,10 @@ public sealed class FirmamentCompileTimeValueBindingTests
         var after = FirmamentBuildAndExport.CompileSource(source.Replace("+0.10mm -0.05mm", "+0.20mm -0.15mm"), null);
         Assert.True(before.IsSuccess);
         Assert.True(after.IsSuccess);
-        Assert.Equal(before.Value.StepText, after.Value.StepText);
-        Assert.Equal(0, Step242SemanticPmiInspector.Inspect(after.Value.StepText).DimensionCount);
+        static string Geometry(string step) => step[..step.IndexOf("=SHAPE_ASPECT(", StringComparison.Ordinal)];
+        Assert.Equal(Geometry(before.Value.StepText), Geometry(after.Value.StepText));
+        var size = Assert.Single(Step242SemanticPmiInspector.Inspect(after.Value.StepText).Items);
+        Assert.Equal((8d, 0.20, 0.15), (size.Value, size.TolerancePlus, size.ToleranceMinus));
     }
 
     [Theory]

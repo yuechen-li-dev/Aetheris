@@ -5,6 +5,7 @@ using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
 using Aetheris.Kernel.Firmament.Materializer;
 
 namespace Aetheris.Kernel.Firmament.Visualization;
@@ -62,6 +63,7 @@ public static class PmiDisplayProjection
         var patches = tessellation.Value.FacePatches.ToDictionary(p => p.FaceId.Value);
         var sourceFaces = body.Bindings.FaceBindings.Where(b => b.SourceStepEntityId.HasValue)
             .ToDictionary(b => b.SourceStepEntityId!.Value, b => b.FaceId.Value);
+        var sourceEdges = body.Bindings.EdgeBindings.Where(b => b.SourceStepEntityId.HasValue).GroupBy(b => b.SourceStepEntityId!.Value).ToDictionary(g => g.Key, g => (EdgeId?)g.First().EdgeId);
         var points = patches.Values.SelectMany(p => p.Positions).ToArray();
         if (points.Length == 0) throw new InvalidOperationException("pmi-display-target-unavailable: No displayable faces are available for callouts.");
         var minX = points.Min(p => p.X); var maxX = points.Max(p => p.X);
@@ -141,6 +143,15 @@ public static class PmiDisplayProjection
             // model's nominal, in parentheses: a reference value, not a requirement the file made.
             if (item.Kind == "Dimension" && item.Value is null && ModelNominal(item, surfaces) is { } nominal)
             { item = item with { Value = nominal }; fromModel.Add(item.EntityId); }
+            if (item.Reference) fromModel.Add(item.EntityId);
+            // The length of an edge runs between its ends.
+            if (item.DimensionKind is "edge length" or "curve length" && item.GeometricItemEntityIds.Select(id => sourceEdges.GetValueOrDefault(id)).OfType<EdgeId?>().ToArray() is [{ } measured]
+                && body.TryGetEdgeCurveGeometry(measured, out var measuredCurve) && measuredCurve?.Line3 is { } measuredLine
+                && body.Topology.TryGetEdge(measured, out var ends) && body.TryGetVertexPoint(ends!.StartVertexId, out var startPoint) && body.TryGetVertexPoint(ends.EndVertexId, out var endPoint))
+            {
+                between.Add((item, measuredLine.Direction.ToVector(), [startPoint], [endPoint]));
+                continue;
+            }
             if (item.Kind != "Datum" && item.Value is null) throw new InvalidOperationException($"pmi-display-value-unresolved: '{item.Name}' has no semantic magnitude.");
             // A distance between two parallel faces is drawn between them, whatever their orientation.
             if (item.Kind == "Dimension" && item.DimensionKind is "distance" or "linear distance" && surfaces.All(s => s.Plane is not null))

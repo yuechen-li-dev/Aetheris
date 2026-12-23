@@ -91,6 +91,35 @@ centre of a boss or pocket (`to: left`). `basic: true` makes it theoretically ex
 **`Note`** records part-level text such as material, standards references and finish.
 They read back as annotations.
 
+**`Reference`** shows a size in parentheses, `(80)`. It is information, not a
+requirement: the compiler measures it, so it takes no value and no tolerance, needs
+no datum, and never gets a [general tolerance](#general-tolerances). Name what it
+measures in one of three ways:
+
+```firmament
+Reference Width { between: [face(-X), face(+X)] }
+Reference Clearance { target: face(clearance.Wall) }
+Reference BottomEdge { edge: [face(-Z), face(-X)] }
+```
+
+- `between` two parallel planar faces is their distance.
+- `target` is the diameter of a cylindrical face, or of a list of the faces of one cylinder.
+- `edge` is the length of a straight edge, the diameter of a complete circle or the
+  radius of an arc. Write the two faces that meet in the edge, or an imported edge
+  such as `part.edge("#21")`. Two faces that meet in several edges are refused.
+
+To make a `between` or `target` reference a requirement, replace it with a `Distance`
+or `HoleDiameter` on the same faces and give it a tolerance. An edge has no such
+form, because a part is held to its faces. AP242 carries a reference as an
+`auxiliary` dimension, and imported ones are read the same way. Inspection plans and
+manufacturing drawings leave references out; reference sheets list them. See
+[`reference-dimensions.firmament`](../../../fixtures/Canonical/PMI/reference-dimensions.firmament).
+
+In Helios, click an edge and choose **Reference (80.000)**, or label it in the
+**Label** tab. An edge that runs square between two faces is written as `between`,
+and a hole's rim as `target`. When one of the faces becomes a datum, the record says
+so and offers a tolerance. It stays a reference until you enter one.
+
 Fillet radii, countersink callouts and locations between two features are not yet
 projected. A `Dimension` or `Location` that does not resolve to faces rejects.
 

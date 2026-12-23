@@ -4,6 +4,8 @@ public abstract record Step242SemanticPmi(string FeatureId)
 {
     /// <summary>Optional one-based BRep face ids resolved from the semantic target before STEP emission.</summary>
     public IReadOnlyList<int> GeometricFaceIds { get; init; } = [];
+    /// <summary>BRep edges the record measures, when it is about edges rather than the faces beside them.</summary>
+    public IReadOnlyList<int> GeometricEdgeIds { get; init; } = [];
 }
 
 public sealed record Step242SemanticPmiHole(
@@ -30,6 +32,10 @@ public sealed record Step242SemanticPmiDimension(
     /// <summary>AP242 size or location name ("diameter", "length", "radius", "depth", "linear distance");
     /// when set, the standard DIMENSIONAL_SIZE/LOCATION form is written alongside the native record.</summary>
     public string? StandardKind { get; init; }
+    /// <summary>A reference (auxiliary) dimension: information about the model, not a requirement on the part.</summary>
+    public bool Reference { get; init; }
+    /// <summary>Why the target could not be measured; export refuses the record with it.</summary>
+    public string? Unresolved { get; init; }
     /// <summary>For a location, the two shape-aspect references it runs between (exporter-owned).</summary>
     public (string From, string To)? Location { get; init; }
     /// <summary>For a location, the faces at each end; <see cref="Step242SemanticPmi.GeometricFaceIds"/> holds both.</summary>

@@ -84,6 +84,17 @@ export interface SelectionDescription { readonly edgeFinish?: SingleEdgeFinishSe
 export interface SelectionDescription { readonly edgeFinishReason?: string | null }
 export interface DisplayEdgePolyline { readonly edgeFinish?: SingleEdgeFinishSelection | null }
 export interface DisplayEdgePolyline { readonly edgeFinishReason?: string | null }
+/** The PMI `Reference` an edge can be labeled with. `between` and `target` name faces, which a toleranced `Distance` or
+ * `HoleDiameter` can hold later; `edge` names only the edge, and `reason` says why. Without a `form`, `reason` says why not. */
+export interface EdgeReference {
+  readonly form: 'between' | 'target' | 'edge' | null;
+  readonly measure: 'distance' | 'diameter' | 'radius' | 'edge length' | null;
+  readonly valueMm: number | null;
+  readonly selectors: readonly string[];
+  readonly reason: string | null;
+}
+export interface SelectionDescription { readonly reference?: EdgeReference | null }
+export interface DisplayEdgePolyline { readonly reference?: EdgeReference | null }
 export interface MeshRange { readonly support?: PlanarFaceSupport | null }
 /** Compiled part scope. Sites are local to a characteristic. Face numbers locate this build only. */
 export interface CharacteristicPlan {

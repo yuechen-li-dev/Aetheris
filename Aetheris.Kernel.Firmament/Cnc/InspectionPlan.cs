@@ -45,6 +45,7 @@ public sealed record InspectionPlan(InspectionItem[] Items)
         BrepBody? body, Obligation[] features, IReadOnlyList<DimensionalRequirement> requirements)
     {
         var authored = block == null ? [] : block.Datums.Concat(block.Dimensions).Concat(block.Controls)
+            .Where(p => p.Kind != FirmamentV2PmiKind.Reference) // information, with nothing to inspect
             .ToDictionary(p => p.Name, StringComparer.Ordinal);
         var rows = new List<InspectionItem>();
         foreach (var d in pmi.Datums)

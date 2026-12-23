@@ -111,7 +111,7 @@ public sealed class FirmamentCompileTimeChoiceTests
     }
 
     [Fact]
-    public void SelectingAToleranceDoesNotCreatePmiWithoutAProjection()
+    public void ASelectedToleranceIsPublishedByItsHoleWithoutAProjection()
     {
         var source = File.ReadAllText(Path.Combine(Root, "pmi-selected-record.firmament"));
         var syntax = Aetheris.Kernel.Firmament.FirmamentV2.Syntax.FirmamentSyntaxParser.Parse(source).Document;
@@ -120,7 +120,8 @@ public sealed class FirmamentCompileTimeChoiceTests
         var baseline = FirmamentBuildAndExport.CompileSource(source);
         var built = FirmamentBuildAndExport.CompileSource(withoutPmi);
         Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics));
-        Assert.Empty(Step242SemanticPmiInspector.Inspect(built.Value!.StepText).Items);
+        static (double?, double?, double?) Size(FirmamentStepExportResult part) => Assert.Single(Step242SemanticPmiInspector.Inspect(part.StepText).Items, i => i.Kind == "Diameter") is var i ? (i.Value, i.TolerancePlus, i.ToleranceMinus) : default;
+        Assert.Equal(Size(baseline.Value!), Size(built.Value!));
         Assert.Equal(Aetheris.Kernel.Core.Brep.Verification.BrepMassProperties.Evaluate(baseline.Value!.RuntimeBody!).SignedVolume,
             Aetheris.Kernel.Core.Brep.Verification.BrepMassProperties.Evaluate(built.Value.RuntimeBody!).SignedVolume, 9);
     }

@@ -1025,6 +1025,7 @@ internal static class WebMeshBuilder
         var positions = new List<double>(); var normals = new List<double>(); var indices = new List<int>(); var ranges = new List<object>();
         var sourceMap = correspondence is null ? null : new Aetheris.Kernel.Firmament.Materializer.GeometrySourceMap(correspondence);
         var edgeFinishes = correspondence is null ? null : Aetheris.Kernel.Firmament.Materializer.SingleEdgeFinishSelection.Index(correspondence);
+        var edgeReferences = new EdgeReferences(body, importedBodyName, sourceMap);
         var edgeFinishReason = correspondence is null ? null : Aetheris.Kernel.Firmament.Materializer.SingleEdgeFinishSelection.UnavailableReason(correspondence);
         foreach (var face in display.FacePatches.OrderBy(face => face.FaceId.Value))
         {
@@ -1093,6 +1094,7 @@ internal static class WebMeshBuilder
                         sourceAddressability = imported is not null ? "ImportedStable" : semanticEdge?.Addressability.ToString() ?? "RuntimeOnly",
                         selector = imported is not null ? $"{importedBodyName}.edge(\"#{imported}\")" : semanticEdge?.FirmamentSelector,
                         edgeFinish = edgeFinishes?.GetValueOrDefault(edge.EdgeId),
+                        reference = edgeReferences.Describe(edge.EdgeId),
                         edgeFinishReason = edgeFinishes?.ContainsKey(edge.EdgeId) == true ? null : edgeFinishReason,
                         selectorReason = imported is not null ? null : semanticEdge is null ? "Display BRep edge has no construction-owned source correspondence."
                             : semanticEdge.FirmamentSelector is null ? "Construction identity is known, but Firmament has no qualified source selector for this edge." : null,

@@ -274,7 +274,7 @@ public static partial class FirmamentBuildAndExport
         // counterbore diameter and depth.
         var counterbores = Regex.Matches(source, @"\bHole<Counterbore>\s+(?<name>[A-Za-z_]\w*)").Select(m => m.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
         var calloutExtras = 2 * (document.BoundPmi?.Dimensions ?? []).Count(b => b.Callout && b.Targets.Any(counterbores.Contains));
-        var expectedDiameters = pmi.Count(record => record.Kind is FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location or FirmamentV2PmiKind.Distance)
+        var expectedDiameters = pmi.Count(record => record.Kind is FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location or FirmamentV2PmiKind.Distance or FirmamentV2PmiKind.Reference)
             + calloutExtras + export.GeneratedSemanticPmi.OfType<Step242SemanticPmiHole>().Count();
         var expectedControls = pmi.Count(record => Step242GeometricToleranceKinds.Find(record.Kind.ToString()) is not null)
             + export.GeneratedSemanticPmi.OfType<Step242SemanticPmiGeometricTolerance>().Count();
@@ -430,7 +430,8 @@ public static partial class FirmamentBuildAndExport
         canonicalParseWatch.Stop();
         // A standalone specialization has numeric operands. Its inspection dimensions still belong to
         // the authored record, including any tolerance override and its association with the hole.
-        if (authoredBox?.BoundPmi is { } pmi && v2Parse.Document is { Pmi: not { Count: > 0 } } geometry)
+        // Sizes that the authored holes state through a toleranced value exist only there too.
+        if (authoredBox?.BoundPmi is { } pmi && v2Parse.Document is { } geometry && (geometry.Pmi?.Count ?? 0) < (authoredBox.Pmi?.Count ?? 0))
             v2Parse = v2Parse with { Document = geometry with { Pmi = authoredBox.Pmi, BoundPmi = pmi, PmiBlock = authoredBox.PmiBlock } };
         admission = v2Parse;
         // Fillet every edge on a body no dedicated route takes: the source fails only because of the finish (without
@@ -3524,7 +3525,7 @@ public static partial class FirmamentBuildAndExport
     {
         var importedDistance = kind == FirmamentV2PmiKind.Distance && bound is { Targets.Count: 2 }
             && bound.Targets.All(t => ImportedFaceSelector.IsMatch(t) || t.StartsWith("face(", StringComparison.Ordinal));
-        var message = kind is not (FirmamentV2PmiKind.DatumPlane or FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Note or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location)
+        var message = kind is not (FirmamentV2PmiKind.DatumPlane or FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Note or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location or FirmamentV2PmiKind.Reference)
             && !importedDistance && Step242GeometricToleranceKinds.Find(kind.ToString()) is null
             ? $"firmament-v2-pmi-export-deferred: AP242 export for PMI record '{name}' ({kind.ToString().ToLowerInvariant()}) is deferred; use Datum, HoleDiameter or an admitted geometric control."
             : kind == FirmamentV2PmiKind.HoleDiameter && bound?.DatumRefs.Count > 0
@@ -3663,6 +3664,8 @@ public static partial class FirmamentBuildAndExport
                     LocationFaces = pair is { Thickness: false } ? (a, b) : null
                 });
             }
+            else if (pmi.Kind == FirmamentV2PmiKind.Reference && body is not null && boundPmiByName.TryGetValue(pmi.Name, out var reference))
+                result.Add(MeasureReference(targetSolid, reference, body, TargetFaces));
             else if (pmi.Kind == FirmamentV2PmiKind.Note && boundPmiByName.TryGetValue(pmi.Name, out var note) && note.Text is { } text)
             {
                 result.Add(new Step242SemanticPmiNote(pmi.Name, targetSolid, text));
@@ -3697,7 +3700,7 @@ public static partial class FirmamentBuildAndExport
             .Where(d => d.Face.HasValue && (d.SourceStableId == featureId || d.ParentStableId == featureId)
                 && d.Role is not (SemanticTopologyRole.HoleCounterboreWallFace or SemanticTopologyRole.HoleCountersinkWallFace or SemanticTopologyRole.HoleCounterboreShoulderFace or SemanticTopologyRole.HoleDrillPointFace))
             .Select(d => d.Face!.Value.Value).ToArray();
-        var holeSets = boundPmiByName.Values.Where(b => b.Targets.Count > 1 && b.Kind != FirmamentV2PmiKind.Distance)
+        var holeSets = boundPmiByName.Values.Where(b => b.Targets.Count > 1 && b.Kind is not (FirmamentV2PmiKind.Distance or FirmamentV2PmiKind.Reference))
             .ToDictionary(b => b.Name, b =>
             {
                 var ids = b.Targets.Select(t => holeByName.TryGetValue(t, out var h) ? h.FeatureId : explicitFeatureIds?.GetValueOrDefault(t)).ToArray();
@@ -3784,7 +3787,7 @@ public static partial class FirmamentBuildAndExport
                 return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                     $"firmament-v2-imported-pmi-target-unresolved: '{item.FeatureId}' requires a proved imported face association.", "FirmamentV2.Pmi")]);
             }
-            if (item is Step242SemanticPmiNote) continue; // a part-level note has no face
+            if (item is Step242SemanticPmiNote or Step242SemanticPmiDimension { Reference: true }) continue; // no face; or measured, and refused by export when it cannot be
             if (item is Step242SemanticPmiDimension { DimensionKind: "distance" } distance)
             {
                 if (distance.StandardKind != "unresolved") continue;

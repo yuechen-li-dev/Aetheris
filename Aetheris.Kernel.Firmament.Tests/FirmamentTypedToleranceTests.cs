@@ -41,7 +41,7 @@ public sealed class FirmamentTypedToleranceTests
     }
 
     [Fact]
-    public void ChangingToleranceDoesNotChangeNominalBrepOrCreateImplicitPmi()
+    public void ChangingToleranceChangesThePublishedHoleSizeAndNotTheNominalBrep()
     {
         var withoutPmi = Source[..Source.IndexOf("    Pmi", StringComparison.Ordinal)] + "}";
         var changed = withoutPmi.Replace("tol 0.1mm", "tol 0.2mm").Replace("tol +0.10mm -0.05mm", "tol +0.20mm -0.15mm");
@@ -49,14 +49,19 @@ public sealed class FirmamentTypedToleranceTests
         var after = FirmamentBuildAndExport.CompileSource(changed, null);
         Assert.True(before.IsSuccess, string.Join("\n", before.Diagnostics.Select(d => d.Message)));
         Assert.True(after.IsSuccess, string.Join("\n", after.Diagnostics.Select(d => d.Message)));
-        Assert.Equal(before.Value.StepText, after.Value.StepText);
-        Assert.Equal(0, Step242SemanticPmiInspector.Inspect(after.Value.StepText).DimensionCount);
+        // PMI follows the geometry in the file.
+        static string Geometry(string step) => step.IndexOf("=SHAPE_ASPECT(", StringComparison.Ordinal) is > 0 and var pmi ? step[..step.LastIndexOf('#', pmi)] : step[..step.LastIndexOf("ENDSEC;", StringComparison.Ordinal)];
+        Assert.Equal(Geometry(before.Value.StepText), Geometry(after.Value.StepText));
+        // The hole is the only consumer that publishes: the plate's toleranced width stays unpublished without Pmi.
+        var size = Assert.Single(Step242SemanticPmiInspector.Inspect(after.Value.StepText).Items);
+        Assert.Equal(("drillDiameter", 8d, 0.20, 0.15), (size.AuthoredName, size.Value, size.TolerancePlus, size.ToleranceMinus));
         var literals = string.Join('\n', withoutPmi.Split('\n').Where(line => !line.TrimStart().StartsWith("Static ", StringComparison.Ordinal)))
             .Replace("[plateWidth,", "[40mm,", StringComparison.Ordinal)
             .Replace("diameter: drillDiameter", "diameter: 8mm", StringComparison.Ordinal);
         var direct = FirmamentBuildAndExport.CompileSource(literals, null);
         Assert.True(direct.IsSuccess, string.Join("\n", direct.Diagnostics.Select(d => d.Message)));
-        Assert.Equal(before.Value.StepText, direct.Value.StepText);
+        Assert.Equal(Geometry(before.Value.StepText), Geometry(direct.Value.StepText));
+        Assert.Equal(0, Step242SemanticPmiInspector.Inspect(direct.Value.StepText).DimensionCount);
     }
 
     [Theory]

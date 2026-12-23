@@ -33,7 +33,9 @@ Subassembly CylinderUnit {
 
 This is a definition fragment. Its consuming project supplies `CylinderConfig`
 and instantiates `Units.cylinder<config: config>` through an Assembly occurrence;
-see [Inventory](inventory.md). The existing one-parameter legacy Assembly Template
+see [Inventory](inventory.md). In the document that declares it, use it by name:
+`<Assembly Left = CylinderUnit<config: config>>`. Units may contain other units, but
+a unit cannot place itself. The existing one-parameter legacy Assembly Template
 form remains compatible. This pass does not broaden it into a new generic syntax.
 
 Product Template names have lexical scope. A Model-local definition shadows a

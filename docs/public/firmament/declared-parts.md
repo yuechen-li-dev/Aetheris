@@ -89,7 +89,26 @@ places three sizes, each with its shaft.
 - Every size is checked on its own body. That one size passes says nothing about
   another: a fillet can reach a hole at 36 mm and not at 30 mm.
 - An argument is a literal, a `Static` of the same document, or arithmetic on them.
-  A family cannot yet be used with a parameter of a surrounding Template.
+  Inside a Template Subassembly it may use that Template's parameters.
+
+A generic unit can so pick its own parts:
+
+```firmament
+Template<bore: Length, play: Length = 0.04mm>
+Subassembly DriveUnit {
+    <Assembly DriveUnit>
+        <Part Housing = Pedestal<bore: bore>> Placement { from: Origin; to: World; } </Part>
+        <Part Shaft = Shaft<D: bore - play>></Part>
+    </Assembly>
+    anchor: DriveUnit;
+    // mates and contacts
+}
+```
+
+`<Assembly Small = DriveUnit<bore: 24mm>>` places one. See
+[drive units](../../../fixtures/Canonical/DeclaredParts/drive-units.firmasm). The
+arguments are checked when the unit is used, so a wrong size is refused with the
+size in the message, at the part's line inside the unit.
 
 ## Names file
 

@@ -12,8 +12,10 @@ public static class PartdownFamilies
     public static bool Build(string project, PartdownBuilder build, TextWriter output, TextWriter error)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(project))!;
-        var (requested, _) = DeclaredPartFamilies.Inspect(project);
         var failed = false;
+        var built = new HashSet<string>(StringComparer.Ordinal);
+        // Parts inside a Template are asked for once the parts outside it exist.
+        while (!failed && DeclaredPartFamilies.Inspect(project).Requested.Where(v => built.Add(v.StepFile)).ToArray() is { Length: > 0 } requested)
         foreach (var variant in requested)
         {
             var family = Path.Combine(folder, variant.Source);
@@ -35,7 +37,7 @@ public static class PartdownFamilies
         // A member that could not be built has already said why.
         foreach (var diagnostic in diagnostics.Where(d => !(failed && left.Count > 0 && d.Code == "firmament-declare-variant-missing")))
         { error.WriteLine($"{diagnostic.Code}: {diagnostic.Message}"); failed = true; }
-        if (!failed) output.WriteLine(requested.Count == 0 ? "Every member is up to date." : $"{requested.Count} built. Every declaration holds.");
+        if (!failed) output.WriteLine(built.Count == 0 ? "Every member is up to date." : $"{built.Count} built. Every declaration holds.");
         return !failed;
     }
 }

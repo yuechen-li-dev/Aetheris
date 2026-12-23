@@ -205,4 +205,87 @@ public sealed class DeclaredPartTests
     [InlineData("<bore: unknown>", "must be a number known here")]
     public void AFamilyChecksItsArguments(string arguments, string message) =>
         Assert.Contains(message, Refused(BuildFamily(FamilyFiles(Family.Replace("Pedestal<bore: 34mm>", "Pedestal" + arguments))), "firmament-declare-template-argument").Message);
+
+    private static readonly string Units = Read("drive-units.firmasm");
+    private const string Pair = """
+        Template<small: Length, step: Length>
+        Subassembly Pair {
+            <Assembly Pair>
+                <Assembly First = DriveUnit<bore: small>> Placement { from: Origin; to: World; } </Assembly>
+                <Assembly Second = DriveUnit<bore: small + step>> Placement { from: Origin; to: World; translateLocal: [130mm, 0mm, 0mm]; } </Assembly>
+            </Assembly>
+            anchor: Pair;
+        }
+        Assembly Line {
+            <Assembly Line>
+                <Assembly Front = Pair<small: 24mm, step: 6mm>> Placement { from: Origin; to: World; } </Assembly>
+                <Assembly Back = Pair<small: 30mm, step: 4mm>> Placement { from: Origin; to: World; translateLocal: [0mm, 100mm, 0mm]; } </Assembly>
+            </Assembly>
+            anchor: Line;
+        }
+        """;
+    private static string PairOfUnits => Units[..Units.IndexOf("Assembly Drives {", StringComparison.Ordinal)] + Pair;
+
+    [Fact]
+    public void AGenericUnitPicksItsOwnParts()
+    {
+        var unit = BuildFamily(FamilyFiles(Units));
+        var flat = BuildFamily(FamilyFiles());
+        Assert.Equal(9, Step242SemanticPmiInspector.Inspect(Accepted(unit)).Items.Count);
+        static string[] Placed(AssemblyM1CompilationResult built) => built.Geometry!.Artifact.Instances.Select(i => $"{i.Metrics.Faces}: {string.Join(" ", i.Metrics.Minimum.Concat(i.Metrics.Maximum).Select(v => double.Round(v, 6) + 0d))}").Order().ToArray();
+        Assert.Equal(Placed(flat), Placed(unit));
+        Assert.Equal(3, unit.Ir!.Contacts.Count);
+        // The shaft follows the bore, so a wrong play is wrong at every size.
+        Assert.Equal(3, BuildFamily(FamilyFiles(Units.Replace("bore - play", "bore - 1mm"))).Diagnostics.Count(d => d.Code == "assembly-contact-clearance-mismatch"));
+    }
+
+    [Fact]
+    public void UnitsNestAndShareTheMembersTheyHaveInCommon()
+    {
+        var built = BuildFamily(FamilyFiles(PairOfUnits));
+        Accepted(built);
+        var housings = built.Ir!.Instances.Where(i => i.Path.Segments[^1] == "Housing").ToArray();
+        Assert.Equal((4, 3), (housings.Length, housings.Select(h => h.DefinitionIdentity).Distinct().Count())); // 24, 30, 30, 34
+    }
+
+    [Fact]
+    public void AUnitFromAnotherFileBringsItsFamilyWithIt()
+    {
+        var files = FamilyFiles("Inventory Record Units { drive: Subassembly = Firmament(\"units\").DriveUnit }\nAssembly Use { <Assembly Use> <Assembly One = Units.drive<bore: 30mm>> Placement { from: Origin; to: World; } </Assembly> </Assembly> anchor: Use; }");
+        files["units.firmasm"] = Units;
+        Accepted(BuildFamily(files));
+        files.Remove(Member(30) + ".step");
+        Assert.Equal(Member(30) + ".step", Assert.Single(Modules.DeclaredPartFamilies.Inspect(new FirmamentProjectSnapshot("family.firmasm", files)).Requested).StepFile);
+    }
+
+    [Fact]
+    public void AUnitsPartIsRefusedByNameAndNothingElseIsReported()
+    {
+        var files = FamilyFiles(Units.Replace("DriveUnit<bore: 34mm>", "DriveUnit<bore: 38mm>"));
+        var refused = Assert.Single(BuildFamily(files).Diagnostics);
+        Assert.Equal("firmament-declare-variant-missing", refused.Code);
+        Assert.StartsWith("Pedestal<bore: 38mm, wall: 7mm>", refused.Message);
+        Assert.Equal("Pedestal<bore: bore>", files["family.firmasm"].Substring(refused.SourceSpan!.Start, 20));
+    }
+
+    [Fact]
+    public void AUnitThatPlacesItselfIsRefusedAndAsksForNothing()
+    {
+        var project = new FirmamentProjectSnapshot("family.firmasm", FamilyFiles(PairOfUnits.Replace("DriveUnit<bore: small + step>", "Pair<small: small + step, step: step>")));
+        var (requested, diagnostics) = Modules.DeclaredPartFamilies.Inspect(project);
+        Assert.Empty(requested);
+        Assert.Contains(diagnostics, d => d.Code == "firmament-template-recursion" && d.Message.Contains("'Pair' places itself"));
+    }
+
+    [Fact]
+    public void TheLockCoversPartsThatATemplateBringsIn()
+    {
+        var files = FamilyFiles(Units);
+        var manifest = Modules.FirmamentDependencies.InspectProject(new("family.firmasm", files)).Manifest!;
+        Assert.Equal(new[] { 24, 30, 34 }.Select(b => Member(b) + ".step"), manifest.Dependencies.Select(d => d.Path).Order(StringComparer.Ordinal));
+        files[Modules.FirmamentDependencyLock.FileName] = manifest.ToToml();
+        Accepted(BuildFamily(files));
+        files[Modules.FirmamentDependencyLock.FileName] = manifest.ToToml().Replace(manifest.Dependencies[0].Sha256, new string('0', 64));
+        Assert.Contains(BuildFamily(files).Diagnostics, d => d.Code == "firmament-lock-dependency-mismatch");
+    }
 }

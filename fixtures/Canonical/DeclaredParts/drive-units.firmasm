@@ -1,0 +1,53 @@
+// A generic drive unit. One argument picks a housing that ShapeKit built and a shaft that Firmament builds.
+Concept BearingHousing { Bore: Cylinder; Face: Plane; Deck: Plane; Heads: Cylinder[]; Mount: DatumFrame }
+
+Template<bore: Length, wall: Length = 7mm>
+Declare Pedestal: BearingHousing {
+    from: Step("parts/pedestal")
+    Param bore_d: Length = bore
+    Param boss_d: Length = bore + 2 * wall
+    Param bolt_x: Length = boss_d + 36mm
+    Param width: Length = bolt_x + 20mm
+    Bore: Face("bore.wall")
+    Face: Face("boss.top")
+    Deck: Face("base.top")
+    Heads: Face("bolts.counterbore_wall")
+    Mount: DatumFrame { axis: Bore; at: Face }
+    Require Wall => boss_d - bore_d >= 12mm
+    Require BoreSize => Bore.Diameter == bore
+    Require HeadsSeat => Heads.Diameter == 10mm && Opens(Heads, Deck)
+}
+
+Template<D: Length> Struct Shaft {
+    Circle2 Outline { center: [0mm, 0mm]; radius: D / 2 }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: 90mm }
+    Region Journal { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose {
+        Region Journal;
+        Semantic Shoulder { DatumFrame Frame = [0mm,0mm,65mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+Template<bore: Length, play: Length = 0.04mm>
+Subassembly DriveUnit {
+    <Assembly DriveUnit>
+        <Part Housing = Pedestal<bore: bore>> Placement { from: Origin; to: World; } </Part>
+        <Part Shaft = Shaft<D: bore - play>></Part>
+    </Assembly>
+    anchor: DriveUnit;
+    Interface<Revolute> Bearing {
+        a: DriveUnit.Housing.Mount.Frame
+        b: DriveUnit.Shaft.Shoulder.Frame
+        contact: Journal { a: DriveUnit.Housing.Bore; b: DriveUnit.Shaft.Journal; clearance: play / 2 }
+    }
+}
+
+Assembly Drives {
+    <Assembly Drives>
+        <Assembly Small = DriveUnit<bore: 24mm>> Placement { from: Origin; to: World; } </Assembly>
+        <Assembly Medium = DriveUnit<bore: 30mm>> Placement { from: Origin; to: World; translateLocal: [130mm, 0mm, 0mm]; } </Assembly>
+        <Assembly Large = DriveUnit<bore: 34mm>> Placement { from: Origin; to: World; translateLocal: [270mm, 0mm, 0mm]; } </Assembly>
+    </Assembly>
+    anchor: Drives;
+}

@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Firmament.FirmamentV2;
 using System.Security.Cryptography;
 using System.Text;
 using Aetheris.Kernel.Core.Step242;
@@ -14,6 +15,8 @@ internal static partial class AssemblyDefinitionMaterializer
         AssemblyDefinitionCache? cache = null)
     {
         var projection = reference.Module is null ? null : graph.ProjectSource(reference.Module, reference.Export, partContext: true);
+        // A part's own document gets the same spellings as the document that uses it, such as expose for Expose.
+        if (projection is not null) projection = projection with { Text = FirmamentSourceSpelling.Normalize(projection.Text) };
         if (graph.Project is not null && reference.Module is { } module)
         {
             if (reference.Export is not null)

@@ -58,6 +58,8 @@ internal sealed partial class FirmamentModuleGraph
         internal readonly HashSet<string> Values = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Reference> Direct = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, PartFamily> Families = new(StringComparer.Ordinal);
+        internal readonly HashSet<string> TemplateParameters = new(StringComparer.Ordinal);
+        internal bool IsTemplateParameter(string name) => TemplateParameters.Contains(name) || !Values.Contains(name) && parent?.IsTemplateParameter(name) == true;
         internal PartFamily? ResolveFamily(string name) => Families.GetValueOrDefault(name) ?? (Values.Contains(name) ? null : parent?.ResolveFamily(name));
         internal Reference? ResolveDirect(string name) => Direct.GetValueOrDefault(name) ?? (Values.Contains(name) ? null : parent?.ResolveDirect(name));
         internal Dictionary<string, Reference>? Resolve(string name) => Inventories.GetValueOrDefault(name)
@@ -111,12 +113,14 @@ internal sealed partial class FirmamentModuleGraph
         var graph = new FirmamentModuleGraph(identity, project);
         graph.ReadLock();
         graph.Root = graph.Read(identity, text, null)!;
-        if (validateLock && graph.Diagnostics.Count == 0) graph.CheckLock(hasRootIdentity);
+        if (validateLock && graph.Diagnostics.Count == 0) { graph.checkedLock = true; graph.rootIsKnown = hasRootIdentity; graph.CheckLock(hasRootIdentity); }
         return graph;
     }
     internal static bool HasImports(string source) => FirmamentLanguageAnalysisService.Lex(source)
-        .Any(t => t.Shape == "identifier" && (t.Text.Equals("Inventory", StringComparison.OrdinalIgnoreCase) || t.Text is "Include" or "include" or "Declare"));
-    internal bool TryReference(string identity, out Reference reference) => references.TryGetValue(Base(identity), out reference!);
+        .Any(t => t.Shape == "identifier" && (t.Text.Equals("Inventory", StringComparison.OrdinalIgnoreCase) || t.Text is "Include" or "include" or "Declare"))
+        // A Template Subassembly is expanded by the graph, wherever it is declared.
+        || source.Contains("Subassembly", StringComparison.Ordinal) && source.Contains("Template", StringComparison.Ordinal);
+    internal bool TryReference(string identity, out Reference reference) => references.TryGetValue(Base(identity), out reference!) || TryMember(identity, out reference!);
     private static string Base(string identity) => identity.Contains('<') ? identity[..identity.IndexOf('<')].Trim() : identity.Trim();
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
@@ -294,8 +298,13 @@ internal sealed partial class FirmamentModuleGraph
                 {
                     if (!declaration.Occurrence || declaration.Type.Name.Text != "Part")
                         Error("firmament-inventory-use-unsupported", $"Use {familyName} as a Part occurrence: <Part Name = {familyName}<…>>.", At(module, target.Span));
-                    else if (Specialize(module, family, initializer) is { } built) module.Edits.Add(new(initializer.Span, built.Identity));
+                    else if (UsesTemplateParameter(initializer, scope)) module.Edits.Add(new(target.Span, Defer(family, At(module, initializer.Span))));
+                    else if (Specialize(module, family, initializer, At(module, initializer.Span)) is { } built) module.Edits.Add(new(initializer.Span, built.Identity));
                 }
+                // A Template Subassembly of this document is expanded like one from an Inventory.
+                if (declaration.Occurrence && declaration.Type.Name.Text == "Assembly" && target is ReferenceSyntax { Name.Text: var unitName }
+                    && LocalTemplate(module, unitName) is { } unit)
+                    module.Edits.Add(new(target.Span, unit.Identity));
                 Reference? reference = target is ReferenceSyntax direct ? scope.ResolveDirect(direct.Name.Text) : null;
                 if (target is MemberSyntax { Target: ReferenceSyntax owner } member)
                 {
@@ -334,7 +343,7 @@ internal sealed partial class FirmamentModuleGraph
             {
                 var bodyScope=new Scope(scope);
                 foreach (var parameter in declaration.Parameters.Concat(declaration.Modifiers.Where(m => m.Name.Text == "Template").SelectMany(m => m.Arguments)))
-                    if (parameter.Name is not null) bodyScope.Values.Add(parameter.Name.Text);
+                    if (parameter.Name is not null) { bodyScope.Values.Add(parameter.Name.Text); bodyScope.TemplateParameters.Add(parameter.Name.Text); }
                 Bind(module,declaration.Body.Statements,bodyScope);
             }
         }
@@ -487,6 +496,7 @@ internal sealed partial class FirmamentModuleGraph
             if (partContext)
                 foreach (var d in node.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Assembly" or "Subassembly" or "Scene"))
                     edits.Add(new(d.Span, Blank(node.Text, d.Span)));
+            else if (selected is null) edits.AddRange(node.Syntax.Statements.OfType<DeclarationSyntax>().Where(IsTemplateUnit).Select(d => new Edit(d.Span, Blank(node.Text, d.Span))));
             if (selected is not null)
             {
                 foreach (var d in node.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => d != selected && !IsInventory(d)
@@ -507,7 +517,8 @@ internal sealed partial class FirmamentModuleGraph
             void Copy(int start, int length) { if (length == 0) return; segments.Add(new(text.Length, length, new(node.Path, start, length), true)); text.Append(node.Text, start, length); }
         }
         // Keep the established include transport order and newline spelling for geometry identities.
-        if (module.Includes.Count == 0 && module.Edits.Count == 0 && selected is null && !partContext)
+        var units = selected is null && !partContext && module.Syntax.Statements.OfType<DeclarationSyntax>().Any(IsTemplateUnit);
+        if (module.Includes.Count == 0 && module.Edits.Count == 0 && selected is null && !partContext && !units)
             return new(module.Text, [new(0, module.Text.Length, new(module.Path, 0, module.Text.Length), true)], module.Path);
         Append(module);
         return new(text.ToString(), segments, module.Path);
@@ -550,6 +561,26 @@ internal sealed partial class FirmamentModuleGraph
     }
 
     internal AssemblyM0Parser.ParseResult ParseAssembly(Reference reference, string? use = null, string? callerSource = null)
+    {
+        var before = Diagnostics.Count;
+        // Each use expands the unit's text again, so a unit that places itself would never end.
+        if (expanding.Contains(reference.Identity))
+        {
+            Error(Recursion, $"Subassembly '{reference.Definition}' places itself.", reference.Origin);
+            return new(null, [Diagnostics[^1]], 0);
+        }
+        expanding.Push(reference.Identity);
+        try
+        {
+            var result = ExpandAssembly(reference, use, callerSource);
+            // Without a part's ports everything that connects to it fails too. Only the part itself is worth reporting.
+            return Diagnostics.Count == before ? result : result with { Source = null, Diagnostics = Diagnostics.Skip(before).ToArray() };
+        }
+        finally { expanding.Pop(); }
+    }
+    internal const string Recursion = "firmament-template-recursion";
+    private readonly Stack<string> expanding = [];
+    private AssemblyM0Parser.ParseResult ExpandAssembly(Reference reference, string? use, string? callerSource)
     {
         var projection = ProjectSource(reference.Module!, reference.Export, assemblyRoot: true);
         if (reference.Export!.Modifiers.Any(m => m.Name.Text == "Template"))
@@ -602,7 +633,7 @@ internal sealed partial class FirmamentModuleGraph
         var identity = PartIdentity(reference, use);
         return reference.Export is null || reference.Export.Modifiers.Any(m => m.Name.Text == "Template")
             ? AssemblyPublishedPorts.BindAuthored(identity, projection.Text, reference.Path, diagnostics, Project, [], cache)
-            : AssemblyPublishedPorts.Read(projection.Text, reference.Definition, use, reference.Path, diagnostics, includeWinding: true);
+            : AssemblyPublishedPorts.Read(FirmamentSourceSpelling.Normalize(projection.Text), reference.Definition, use, reference.Path, diagnostics, includeWinding: true);
     }
     internal string PartIdentity(Reference reference, string use)
     {

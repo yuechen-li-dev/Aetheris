@@ -23,7 +23,25 @@ This is instantiation, like C++ templates: one solid for each distinct set of ar
 
 - One family was tried. ShapeKit was run on Linux only.
 - Parameters are numbers. There is no family over parts yet (`type H satisfies BearingHousing`).
-- An argument must be known where it is written, so a family cannot be used inside a Template with that Template's parameter. The module graph binds occurrences before Templates are expanded.
 - A member can change only the plain-number parameters of its `.part` file, within their ranges.
 - Helios cannot build a member. It reports the ones that are missing.
 - Unused members stay in the folder.
+- In the exported STEP file, products from modules and units are named by a hash (`__Module_…`), as they were before. Occurrence names are readable.
+
+## Nesting (second step, same day)
+
+`DriveUnit<bore: 24mm>` now picks its own housing and shaft. An occurrence whose arguments use a Template parameter keeps them and names the family. The member is bound when the unit is expanded and asks for it. Everything else about a member is the same.
+
+What else had to change:
+
+- A Template Subassembly can be used in the document that declares it. It needed an Inventory in a second file before.
+- An expanded unit no longer held the document's other Templates, so a Firmament Template part inside it had no ports to mate. Its ports now come from the document.
+- A part from a module did not get the usual spelling normalisation, so its lowercase `expose` was not seen and its Regions had no faces. This was a fault in every such part, not only in units.
+- A unit that places itself is refused. Before, nothing stopped it.
+- The dependency lock covers members that appear only after expansion.
+
+Evidence:
+
+- Three drive units give the same solids in the same places as the flat file with six parts and three interfaces: 434 663.34 mm³ in OCCT for both, six valid solids and nine annotations.
+- Units inside units, and a unit used from another file, build and ask for their missing members. Four units of three sizes share three housings.
+- Refused with one message each: a size outside the part's range, a thin wall, a unit that places itself. A wrong play is refused at all three sizes.

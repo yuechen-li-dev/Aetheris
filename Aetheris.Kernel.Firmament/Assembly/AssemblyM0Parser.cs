@@ -33,11 +33,12 @@ public sealed class AssemblyM0Parser
         return ParseGraph(FirmamentModuleGraph.Load(text, project.RootDocument, project));
     }
 
-    private ParseResult ParseGraph(FirmamentModuleGraph graph)
+    internal static ParseResult ParseGraph(FirmamentModuleGraph graph)
     {
         if (graph.Diagnostics.Count > 0) return new(null, graph.Diagnostics, 0);
         var projection = graph.ProjectSource(graph.Root);
-        var parsed = ParseBound(projection.Text, graph.Root.Path, graph, graph.Root, projection);
+        var parsed = new AssemblyM0Parser().ParseBound(projection.Text, graph.Root.Path, graph, graph.Root, projection);
+        if (parsed.IsSuccess) { graph.CheckExpandedLock(); if (graph.Diagnostics.Count > 0) return parsed with { Source = null, Diagnostics = graph.Diagnostics }; }
         return parsed with { Source = parsed.Source is null ? null : parsed.Source with
             { SourceDependencies = graph.Dependencies.Concat(parsed.Source.SourceDependencies ?? []).DistinctBy(d => d.Path).ToArray() } };
     }
@@ -213,8 +214,11 @@ public sealed class AssemblyM0Parser
         var portCache = new Dictionary<string, IReadOnlyList<SemanticValue>>(StringComparer.Ordinal);
         IReadOnlyList<SemanticValue> Ports(string identity)
         {
-            if (graph?.TryReference(identity, out var imported) == true)
-                return graph.Ports(imported, identity, diagnostics, PortCache);
+            // An expanded Template no longer holds the document's other Templates. Its parts come from the document itself.
+            var expanded = exported?.Modifiers.Any(m => m.Name.Text == "Template") == true && identity.Contains('<') && !identity.StartsWith("SectionChainFile<", StringComparison.Ordinal)
+                && !identity.StartsWith("LoftFile<", StringComparison.Ordinal) && !identity.StartsWith("ExternalStep<", StringComparison.Ordinal);
+            if (graph?.TryReference(identity, out var imported) == true || expanded && (imported = graph!.LocalPart(module!, identity)) is not null)
+                return graph!.Ports(imported!, identity, diagnostics, PortCache);
             if (!portCache.TryGetValue(identity, out var ports))
                 using (var portsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.ports")) portCache[identity] = ports = AssemblyPublishedPorts.BindAuthored(identity, portDeclarations, sourceIdentity, diagnostics, project, portDependencies, PortCache);
             return ports;
@@ -737,7 +741,7 @@ public sealed class AssemblyM0Parser
                     : Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<[^>]*>)?)$");
                 if (!nodeMatch.Success) { diagnostics.Add(new("assembly-tree-invalid-tag", $"Invalid <{kind}> tree tag '{tag.Value}'.")); continue; }
                 var node = new MutableNode(nodeMatch.Groups["name"].Value, kind == "Assembly" ? AssemblyInstanceKind.Assembly : kind == "Panel" ? AssemblyInstanceKind.Panel : AssemblyInstanceKind.Part,
-                    kind == "Assembly" ? (nodeMatch.Groups["definition"].Success ? (graph?.TryReference(nodeMatch.Groups["definition"].Value, out _) == true ? nodeMatch.Groups["definition"].Value.Trim() : NormalizeIdentity(nodeMatch.Groups["definition"].Value)) : nodeMatch.Groups["name"].Value) : nodeMatch.Groups["definition"].Value);
+                    kind == "Assembly" ? (nodeMatch.Groups["definition"].Success ? (graph?.TryReference(nodeMatch.Groups["definition"].Value, out _) == true ? nodeMatch.Groups["definition"].Value.Trim() : NormalizeIdentity(nodeMatch.Groups["definition"].Value)) : nodeMatch.Groups["name"].Value) : graph?.Definition(nodeMatch.Groups["definition"].Value) ?? nodeMatch.Groups["definition"].Value);
                 if (kind == "Assembly" && nodeMatch.Groups["definition"].Success)
                 {
                     AssemblyMemberSource? instantiated;

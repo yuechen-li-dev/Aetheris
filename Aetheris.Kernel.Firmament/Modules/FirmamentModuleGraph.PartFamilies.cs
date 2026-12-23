@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Firmament.Assembly;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Semantics;
 
 namespace Aetheris.Kernel.Firmament.Modules;
 
@@ -19,8 +20,13 @@ public static class DeclaredPartFamilies
     }
     public static (IReadOnlyList<DeclaredPartVariant> Requested, IReadOnlyList<AssemblyDiagnostic> Diagnostics) Inspect(FirmamentProjectSnapshot project) =>
         Inspect(FirmamentModuleGraph.Load(project.Documents[project.RootDocument], project.RootDocument, project, validateLock: false));
-    private static (IReadOnlyList<DeclaredPartVariant>, IReadOnlyList<AssemblyDiagnostic>) Inspect(FirmamentModuleGraph graph) =>
-        (graph.RequestedVariants.DistinctBy(v => v.StepFile).ToArray(), graph.Diagnostics.ToArray());
+    // Parts inside a Template are known once it is expanded, which needs the parts outside it first.
+    private static (IReadOnlyList<DeclaredPartVariant>, IReadOnlyList<AssemblyDiagnostic>) Inspect(FirmamentModuleGraph graph)
+    {
+        IReadOnlyList<AssemblyDiagnostic> diagnostics = graph.Diagnostics.Count > 0 || !graph.HasDeferredParts ? graph.Diagnostics.ToArray() : AssemblyM0Parser.ParseGraph(graph).Diagnostics;
+        // A unit that places itself asks for parts without end. None of them is worth building.
+        return (diagnostics.Any(d => d.Code == FirmamentModuleGraph.Recursion) ? [] : graph.RequestedVariants.DistinctBy(v => v.StepFile).ToArray(), diagnostics);
+    }
 }
 
 internal sealed partial class FirmamentModuleGraph
@@ -49,10 +55,48 @@ internal sealed partial class FirmamentModuleGraph
             Error("firmament-inventory-duplicate-name", $"'{declaration.Name.Text}' is declared twice.", origin);
     }
 
-    private Reference? Specialize(Module module, PartFamily family, ExpressionSyntax use)
+    private static bool IsTemplateUnit(DeclarationSyntax d) => d.Type.Name.Text == "Subassembly" && d.Modifiers.Any(m => m.Name.Text == "Template");
+    private Reference? LocalTemplate(Module module, string name)
+    {
+        if (module.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => IsTemplateUnit(d) && d.Name?.Text == name).ToArray() is not [var unit]) return null;
+        var identity = "__Module_" + Hash(IdentityPath(module.Path) + "\0local-unit\0" + name)[..20];
+        var reference = new Reference(identity, "Subassembly", module.Path, module, unit, name, At(module, unit.Name!.Span));
+        return references.TryAdd(identity, reference) ? reference : references[identity];
+    }
+
+    // Inside a Template the arguments are not known until the Template is used. The occurrence then keeps its argument
+    // list and names the family, and the member is bound when the expanded text asks for it.
+    private readonly Dictionary<string, (PartFamily Family, SemanticSourceSpan Origin)> deferred = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Reference?> members = new(StringComparer.Ordinal);
+    internal bool HasDeferredParts => deferred.Count > 0;
+    private bool checkedLock, rootIsKnown;
+    /// <summary>The parts an expanded Template brought in are dependencies like any other.</summary>
+    internal void CheckExpandedLock() { if (checkedLock && HasDeferredParts && Diagnostics.Count == 0) CheckLock(rootIsKnown); }
+    private static bool UsesTemplateParameter(ExpressionSyntax use, Scope scope) => use is SpecializationSyntax s
+        && s.Arguments.SelectMany(a => FirmamentSyntaxTraversal.Expressions(a.Value)).OfType<ReferenceSyntax>().Any(r => scope.IsTemplateParameter(r.Name.Text));
+    private string Defer(PartFamily family, SemanticSourceSpan origin)
+    {
+        var identity = "__Family_" + Hash(IdentityPath(origin.Source) + "\0" + family.Declaration.Name!.Text + "\0" + origin.Start)[..20];
+        deferred[identity] = (family, origin);
+        return identity;
+    }
+    private bool TryMember(string identity, out Reference? reference)
+    {
+        reference = null;
+        if (deferred.Count == 0 || !deferred.TryGetValue(Base(identity), out var use)) return false;
+        if (!members.TryGetValue(identity, out reference))
+            members[identity] = reference = Specialize(use.Family.Module, use.Family, FirmamentSyntaxParser.ParseExpression(identity).Expression!, use.Origin)
+                // The reason is already reported. The occurrence still has a definition, so nothing else is said about it.
+                ?? new("__Unbuilt_" + Hash(identity)[..20], "Part", use.Origin.Source, null, null, use.Family.Declaration.Name!.Text, use.Origin);
+        references.TryAdd(reference!.Identity, reference);
+        return true;
+    }
+    /// <summary>One identity for a member, however its arguments were written.</summary>
+    internal string Definition(string identity) => deferred.ContainsKey(Base(identity)) && TryReference(identity, out var member) ? member.Identity : identity;
+
+    private Reference? Specialize(Module module, PartFamily family, ExpressionSyntax use, SemanticSourceSpan origin)
     {
         var name = family.Declaration.Name!.Text;
-        var origin = At(module, use.Span);
         Reference? Refuse(string message) { Error("firmament-declare-template-argument", message, origin); return null; }
         var given = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal);
         foreach (var argument in use is SpecializationSyntax s ? s.Arguments : [])

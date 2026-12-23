@@ -141,6 +141,7 @@ public static class FirmamentDependencies
     private static FirmamentDependencyInspection Inspect(FirmamentModuleGraph graph, string full, bool update)
     {
         if (graph.Diagnostics.Count > 0) return new(null, graph.SurgicalAssets.ToArray(), graph.Diagnostics);
+        if (graph.HasDeferredParts && AssemblyM0Parser.ParseGraph(graph) is { IsSuccess: false } failed) return new(null, graph.SurgicalAssets.ToArray(), failed.Diagnostics);
         var entries = graph.Dependencies.Where(d => !d.IsRoot).Select(d => new FirmamentLockedDependency(graph.Relative(d.Path),
             FirmamentProjectSnapshot.IsStepAsset(d.Path) ? "step" : "firmament",
             FirmamentProjectSnapshot.IsStepAsset(d.Path) ? "sha256-bytes" : "sha256-utf8", d.Sha256.ToLowerInvariant())).ToArray();

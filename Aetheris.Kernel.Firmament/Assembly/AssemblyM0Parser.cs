@@ -723,9 +723,9 @@ public sealed class AssemblyM0Parser
         IReadOnlyDictionary<string, GearAir>? gearAuthorities = null,
         Func<string, IReadOnlyList<SemanticValue>>? publishedPorts = null, FirmamentModuleGraph? graph = null, string? bindingSource = null)
     {
-        // One bounded generic argument list is admitted in a Part definition. The
+        // One generic argument list is admitted, whose arguments may have one of their own. The
         // inner '>' belongs to the Firmament Template application, not the XML-like tag.
-        var tagPattern = new Regex(@"<(?<close>/)?(?<kind>Assembly|Part|Panel)\s*(?<rest>[^<>]*(?:<[^<>]*>[^<>]*)?)>", RegexOptions.CultureInvariant);
+        var tagPattern = new Regex(@"<(?<close>/)?(?<kind>Assembly|Part|Panel)\s*(?<rest>[^<>]*(?:<(?:[^<>]|<[^<>]*>)*>[^<>]*)?)>", RegexOptions.CultureInvariant);
         var matches = tagPattern.Matches(body).Cast<Match>().ToArray();
         MutableNode? root = null;
         var stack = new Stack<(MutableNode node, int bodyStart)>();
@@ -737,8 +737,8 @@ public sealed class AssemblyM0Parser
             {
                 var rest = tag.Groups["rest"].Value.Trim();
                 var nodeMatch = kind == "Assembly"
-                    ? Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)(?:\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<[^>]*>)?))?$")
-                    : Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<[^>]*>)?)$");
+                    ? Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)(?:\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?))?$")
+                    : Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?)$");
                 if (!nodeMatch.Success) { diagnostics.Add(new("assembly-tree-invalid-tag", $"Invalid <{kind}> tree tag '{tag.Value}'.")); continue; }
                 var node = new MutableNode(nodeMatch.Groups["name"].Value, kind == "Assembly" ? AssemblyInstanceKind.Assembly : kind == "Panel" ? AssemblyInstanceKind.Panel : AssemblyInstanceKind.Part,
                     kind == "Assembly" ? (nodeMatch.Groups["definition"].Success ? (graph?.TryReference(nodeMatch.Groups["definition"].Value, out _) == true ? nodeMatch.Groups["definition"].Value.Trim() : NormalizeIdentity(nodeMatch.Groups["definition"].Value)) : nodeMatch.Groups["name"].Value) : graph?.Definition(nodeMatch.Groups["definition"].Value) ?? nodeMatch.Groups["definition"].Value);
@@ -748,10 +748,11 @@ public sealed class AssemblyM0Parser
                     if (graph?.TryReference(node.Definition, out var imported) == true)
                     {
                         var external = graph.ParseAssembly(imported, node.Definition, bindingSource ?? body);
-                        diagnostics.AddRange(external.Diagnostics);
+                        diagnostics.AddRange(external.Diagnostics.Select(FirmamentModuleGraph.Projection.Authored));
                         if (external.Source is { } unit && external.IsSuccess)
                         {
                             var specializedIdentity = node.Definition.Contains('<') ? imported.Identity + "_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(node.Definition)))[..16] : imported.Identity;
+                            graph.NameUnit(specializedIdentity, node.Definition);
                             var definition = new AssemblyDefinitionSource(specializedIdentity, "__Unit", "__Unit", unit.Root,
                                 imported.Identity, [new("inventory-module", imported.Path, imported.Definition, imported.Origin)],
                                 unit.Anchor, unit.Mates, unit.DimensionalRelations, unit.StackupAsserts, FrameTransforms: unit.FrameTransforms)

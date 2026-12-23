@@ -29,6 +29,7 @@ internal static class DefinitionPmi
     /// <summary>
     /// Gives every part its own annotations. The assembly has the last word: a note of the root assembly with the name of
     /// an annotation on the part it targets replaces that annotation, for that occurrence and no other.
+    /// <paramref name="sources"/> holds the parts' STEP text by stable id, since two products may share a name.
     /// </summary>
     internal static KernelResult<Step242AssemblyExportModel> Apply(Step242AssemblyExportModel model, IReadOnlyDictionary<string, string> sources, AssemblyIr ir)
     {
@@ -40,7 +41,7 @@ internal static class DefinitionPmi
         var warnings = new List<KernelDiagnostic>();
         foreach (var definition in model.Definitions)
         {
-            if (definition.Body is not { } body || !sources.TryGetValue(definition.Name, out var source)) { definitions.Add(definition); continue; }
+            if (definition.Body is not { } body || !sources.TryGetValue(definition.StableId, out var source)) { definitions.Add(definition); continue; }
             var read = Read(source, body);
             if (!read.IsSuccess)
                 return KernelResult<Step242AssemblyExportModel>.Failure(read.Diagnostics.Select(d => d with

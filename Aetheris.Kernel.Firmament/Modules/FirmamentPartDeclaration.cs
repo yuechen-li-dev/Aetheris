@@ -192,7 +192,7 @@ internal static class FirmamentPartDeclaration
             if (concept is null) Fail("firmament-declare-contract-unknown", $"Concept '{contract.Name.Text}' is not declared beside it.", declaration);
             else
             {
-                var required = concept.Body!.Statements.OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, f => FirmamentSyntaxWriter.Expression(f.Value), StringComparer.Ordinal);
+                var required = RequiredMembers(concept);
                 foreach (var (name, type) in required)
                 {
                     var actual = members.TryGetValue(name, out var m) ? m.Kind : frames.ContainsKey(name) ? "DatumFrame" : null;
@@ -310,6 +310,34 @@ internal static class FirmamentPartDeclaration
             return new(id, new("Region"), capabilities, bindings, exposed, [new("definition-port-publication", identity, name, SemanticSourceSpan.Generated(path))], exposedName: name);
         }
     }
+
+    private static Dictionary<string, string> RequiredMembers(DeclarationSyntax concept) =>
+        concept.Body!.Statements.OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, f => FirmamentSyntaxWriter.Expression(f.Value), StringComparer.Ordinal);
+
+    /// <summary>What a part publishes under one name, in a Concept's terms. The kind is null when it is none of them.</summary>
+    internal sealed record PartMember(string? Kind, double? Diameter);
+    /// <summary>The published members of a built part, measured on its body, whichever tool built it.</summary>
+    internal static IReadOnlyDictionary<string, PartMember> Members(BrepBody body, IReadOnlyList<SemanticValue> published)
+    {
+        var result = new Dictionary<string, PartMember>(StringComparer.Ordinal);
+        foreach (var value in published.Where(v => v.ExposedName is not null))
+        {
+            if (value.TryBinding<ExactBrepRegionBinding>(out var region))
+            {
+                var measured = Measure(body, region!.Faces);
+                result[value.ExposedName!] = new(measured?.Kind, 2 * measured?.Cylinder?.Radius);
+            }
+            else if (value.ExposedMembers.TryGetValue("Frame", out var frame) && frame.TryBinding<ExactDatumFrameBinding>(out _)) result[value.ExposedName!] = new("DatumFrame", null);
+        }
+        return result;
+    }
+    /// <summary>What a part lacks to be used where the Concept is asked for. More members than it asks for are fine.</summary>
+    internal static IReadOnlyList<string> Unsatisfied(DeclarationSyntax concept, IReadOnlyDictionary<string, PartMember> members) => RequiredMembers(concept)
+        .Select(m => m.Value is not ("Plane" or "Cylinder" or "Cylinder[]" or "DatumFrame") ? $"{m.Key} must be a Plane, Cylinder, Cylinder[] or DatumFrame, not {m.Value}"
+            : !members.TryGetValue(m.Key, out var actual) ? $"it publishes no {m.Key}: {m.Value}"
+            : actual.Kind == m.Value ? null
+            : actual.Kind is null ? $"{m.Key} must be a {m.Value}, but its faces are not one plane, one cylinder or a set of equal cylinders"
+            : $"{m.Key} must be a {m.Value}, but on this body it is a {actual.Kind}").OfType<string>().ToArray();
 
     private static Measured? Measure(BrepBody body, IReadOnlyList<FaceId> faces)
     {

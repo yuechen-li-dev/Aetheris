@@ -22,11 +22,9 @@ This is instantiation, like C++ templates: one solid for each distinct set of ar
 ## Limits
 
 - One family was tried. ShapeKit was run on Linux only.
-- Parameters are numbers. There is no family over parts yet (`type H satisfies BearingHousing`).
 - A member can change only the plain-number parameters of its `.part` file, within their ranges.
 - Helios cannot build a member. It reports the ones that are missing.
 - Unused members stay in the folder.
-- In the exported STEP file, products from modules and units are named by a hash (`__Module_…`), as they were before. Occurrence names are readable.
 
 ## Nesting (second step, same day)
 
@@ -45,3 +43,21 @@ Evidence:
 - Three drive units give the same solids in the same places as the flat file with six parts and three interfaces: 434 663.34 mm³ in OCCT for both, six valid solids and nine annotations.
 - Units inside units, and a unit used from another file, build and ask for their missing members. Four units of three sizes share three housings.
 - Refused with one message each: a size outside the part's range, a thin wall, a unit that places itself. A wrong play is refused at all three sizes.
+
+## Names in exported files
+
+Products from modules, families and units were named `__Module_` and a hash. They now have the name and arguments from the source: `Pedestal<bore: 24mm, wall: 7mm>`, `Shaft<D: 23.96mm>`, `DriveUnit<bore: 24mm>`. Assembly listings and the parts list on a drawing use the same names. Product ids are unchanged. Two parts of one name from different files keep one name and different ids.
+
+The first version of this change lost every part annotation in assemblies, because the exporter looked them up by product name. An OCCT count of the new fixture showed zero where there should have been six. They are now found by stable id.
+
+## Parts as arguments (third step)
+
+`Template<type H satisfies BearingHousing> Subassembly DriveUnit` takes any part with the Concept's members. The fixture gives one unit three housings: a ShapeKit family member, a Firmament Struct, and a STEP file with an ordinary `Declare`. Each shaft is sized from its housing's bore (23.96, 27.96 and 29.96 mm), and all three contacts measure 0.02 mm.
+
+- The check is structural, as in TypeScript. The ShapeKit pedestal claims another Concept with more members and still fits.
+- It is done on the built body, not on names. The same measuring code serves `Declare` and arguments.
+- Instantiation is still one unit per part, as in C++.
+- A Firmament part given as an argument is built once more while the unit is expanded, to measure it. The result is not shared with the later build.
+- A unit can read diameters only. Positions and distances cannot be read or required yet, so a housing with the right members in the wrong places is found by a contact or not at all.
+
+An error inside a unit was reported at a wrong line when the unit was declared in the same file. It was mapped to the source twice. Fixed.

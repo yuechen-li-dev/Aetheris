@@ -110,6 +110,41 @@ Subassembly DriveUnit {
 arguments are checked when the unit is used, so a wrong size is refused with the
 size in the message, at the part's line inside the unit.
 
+## A unit for any part
+
+A Template Subassembly can take a part as an argument. It names a Concept, and any
+part that has the Concept's members fits:
+
+```firmament
+Concept BearingHousing { Bore: Cylinder; Face: Plane; Mount: DatumFrame }
+
+Template<type H satisfies BearingHousing, play: Length = 0.04mm>
+Subassembly DriveUnit {
+    <Assembly DriveUnit>
+        <Part Housing = H> Placement { from: Origin; to: World; } </Part>
+        <Part Shaft = Shaft<D: H.Bore.Diameter - play>></Part>
+    </Assembly>
+    // anchor, mates and contacts
+}
+
+<Assembly Left = DriveUnit<H: Pedestal<bore: 24mm>>> … </Assembly>
+<Assembly Right = DriveUnit<H: Bought>> … </Assembly>
+```
+
+[Any housing](../../../fixtures/Canonical/DeclaredParts/any-housing.firmasm) uses
+one unit with a ShapeKit part, a Firmament `Struct` and a STEP file.
+
+- The argument is a declared part, a member of a family, a `Struct` or `Model`, or an
+  Inventory part.
+- A part need not name the Concept. What counts is what it publishes: the members of
+  a `Declare`, or a Struct's exposed Regions and frames. More members are fine.
+- A member is a `Plane`, `Cylinder`, `Cylinder[]` or `DatumFrame`. It is measured on
+  the part's body. A Region called `Bore` that is a plane does not pass.
+- The unit can read `H.Member.Diameter` of a cylinder. No other size can be read yet.
+- A unit can pass its part on to a unit inside it.
+- The Concept says which faces a part has, not where they are or how big. Put those
+  requirements in the part's own `Require` lines or in the unit's contacts.
+
 ## Names file
 
 A tool that knows its own face names can write them beside the STEP file.

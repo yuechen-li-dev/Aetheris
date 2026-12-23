@@ -94,6 +94,26 @@ internal sealed partial class FirmamentModuleGraph
     /// <summary>One identity for a member, however its arguments were written.</summary>
     internal string Definition(string identity) => deferred.ContainsKey(Base(identity)) && TryReference(identity, out var member) ? member.Identity : identity;
 
+    private readonly Dictionary<string, string> unitNames = new(StringComparer.Ordinal);
+    internal void NameUnit(string identity, string use) => unitNames[identity] = NameOf(use);
+    /// <summary>The names of every definition that a module supplied, by identity.</summary>
+    internal IReadOnlyDictionary<string, string> Names(IEnumerable<string> identities)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var identity in identities.Distinct(StringComparer.Ordinal))
+            if (unitNames.TryGetValue(identity, out var name) || (name = NameOf(identity)) != identity) result[identity] = name;
+        return result;
+    }
+    private string NameOf(string identity)
+    {
+        if (!references.TryGetValue(Base(identity), out var reference)) return identity;
+        if (!identity.Contains('<')) return reference.Definition;
+        // Arguments that are numbers are shown as their value: 23.96mm rather than 24mm - 0.04mm.
+        return FirmamentSyntaxParser.ParseExpression(identity).Expression is not SpecializationSyntax use ? reference.Definition
+            : $"{reference.Definition}<{string.Join(", ", use.Arguments.Select(a => (a.Name is null ? "" : a.Name.Text + ": ")
+                + (FirmamentNumericEvaluation.TryEvaluate(a.Value, out var value) ? FirmamentPartDeclaration.Show(value) : NameOf(Definition(FirmamentSyntaxWriter.Expression(a.Value))))))}>";
+    }
+
     private Reference? Specialize(Module module, PartFamily family, ExpressionSyntax use, SemanticSourceSpan origin)
     {
         var name = family.Declaration.Name!.Text;

@@ -49,7 +49,12 @@ internal sealed partial class FirmamentModuleGraph
             .Where(s => span.Start >= s.Start && span.Start + span.Length <= s.Start + s.Length)
             .OrderBy(s => s.Length).Select(s => s.Exact
                 ? new SemanticSourceSpan(s.Origin.Source, s.Origin.Start + span.Start - s.Start, span.Length) : s.Origin).FirstOrDefault();
-        internal AssemblyDiagnostic Map(AssemblyDiagnostic diagnostic) => diagnostic.SourceSpan is { Length: > 0 } span && span.Source == SourceIdentity
+        // A unit's own errors already name authored text. Where the unit lies in the same file, they must not be mapped again.
+        private const string Final = "\0authored";
+        internal static AssemblyDiagnostic Authored(AssemblyDiagnostic diagnostic) => diagnostic.SourceSpan is not { } span ? diagnostic
+            : diagnostic with { SourceSpan = span with { Source = span.Source + Final } };
+        internal AssemblyDiagnostic Map(AssemblyDiagnostic diagnostic) => diagnostic.SourceSpan is { } known && known.Source.EndsWith(Final, StringComparison.Ordinal)
+            ? diagnostic with { SourceSpan = known with { Source = known.Source[..^Final.Length] } } : diagnostic.SourceSpan is { Length: > 0 } span && span.Source == SourceIdentity
             && Original(new(span.Start, span.Length)) is { } original ? diagnostic with { SourceSpan = original } : diagnostic;
     }
     private sealed class Scope(Scope? parent)
@@ -304,7 +309,10 @@ internal sealed partial class FirmamentModuleGraph
                 // A Template Subassembly of this document is expanded like one from an Inventory.
                 if (declaration.Occurrence && declaration.Type.Name.Text == "Assembly" && target is ReferenceSyntax { Name.Text: var unitName }
                     && LocalTemplate(module, unitName) is { } unit)
+                {
                     module.Edits.Add(new(target.Span, unit.Identity));
+                    BindPartArguments(module, scope, statements, initializer, unit.Export);
+                }
                 Reference? reference = target is ReferenceSyntax direct ? scope.ResolveDirect(direct.Name.Text) : null;
                 if (target is MemberSyntax { Target: ReferenceSyntax owner } member)
                 {
@@ -324,7 +332,7 @@ internal sealed partial class FirmamentModuleGraph
                         Error("firmament-inventory-use-unsupported", "Use an Inventory module reference as a Part, Assembly or Scene occurrence definition.", At(module, target.Span));
                     else if (!(declaration.Type.Name.Text == "Assembly" ? reference.Kind is "Assembly" or "Subassembly" : declaration.Type.Name.Text == reference.Kind))
                         Error("firmament-inventory-kind-mismatch", $"A {declaration.Type.Name.Text} occurrence cannot use {reference.Kind} '{FirmamentSyntaxWriter.Expression(target)}'.", At(module, target.Span));
-                    else if (initializer is SpecializationSyntax && reference.Export?.Modifiers.Where(m => m.Name.Text == "Template")
+                    else if (initializer is SpecializationSyntax && reference.Kind != "Subassembly" && reference.Export?.Modifiers.Where(m => m.Name.Text == "Template")
                         .SelectMany(m => m.Arguments).Any(a => a.Value is TypeParameterSyntax) == true)
                         Error("firmament-inventory-type-argument-unsupported", "Imported Templates currently accept compile-time values, not caller-defined types. Specialize type parameters in the defining module and export a concrete product.", At(module, initializer.Span));
                     else if (initializer is SpecializationSyntax && reference.Kind == "Part" && reference.Export is { } partExport
@@ -336,7 +344,11 @@ internal sealed partial class FirmamentModuleGraph
                         Error("firmament-inventory-specialization-required", "This module kind does not yet admit imported Template specialization.", At(module, initializer.Span));
                     else if (initializer is not SpecializationSyntax && reference.Export?.Modifiers.Any(m => m.Name.Text == "Template") == true)
                         Error("firmament-inventory-specialization-required", "This Template export requires named typed arguments at its occurrence.", At(module, initializer.Span));
-                    else module.Edits.Add(new(target.Span, reference.Identity));
+                    else
+                    {
+                        module.Edits.Add(new(target.Span, reference.Identity));
+                        BindPartArguments(module, scope, statements, initializer, reference.Export);
+                    }
                 }
             }
             if (declaration.Body is not null)
@@ -589,6 +601,13 @@ internal sealed partial class FirmamentModuleGraph
             var application = FirmamentSyntaxParser.ParseExpression(use ?? reference.Identity).Expression as SpecializationSyntax;
             if (application is null)
                 return new(null, [new("firmament-template-missing-required-argument", $"Subassembly '{reference.Definition}' requires its typed Template arguments.") { SourceSpan = reference.Origin }], 0);
+            if (TypeParameters(reference.Export).Select(p => p.Name.Text).ToHashSet(StringComparer.Ordinal) is { Count: > 0 } parts)
+            {
+                var refused = new List<AssemblyDiagnostic>();
+                if (BindTypeParameters(reference, projection.Text, application, refused) is not { } bound) return new(null, refused, 0);
+                projection = projection with { Text = bound };
+                application = application with { Arguments = application.Arguments.Where(a => a.Name is null || !parts.Contains(a.Name.Text)).ToArray() };
+            }
             var arguments = new Dictionary<string, FirmamentV2TemplateExpansion.HostArgument>(StringComparer.Ordinal);
             var signature = FirmamentV2TemplateExpansion.Inspect(projection.Text, codes).SingleOrDefault(t => t.Name == reference.Definition);
             foreach (var argument in application.Arguments)

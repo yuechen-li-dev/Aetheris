@@ -288,4 +288,99 @@ public sealed class DeclaredPartTests
         files[Modules.FirmamentDependencyLock.FileName] = manifest.ToToml().Replace(manifest.Dependencies[0].Sha256, new string('0', 64));
         Assert.Contains(BuildFamily(files).Diagnostics, d => d.Code == "firmament-lock-dependency-mismatch");
     }
+
+    private static readonly string AnyHousing = Read("any-housing.firmasm");
+    private static Dictionary<string, string> AnyFiles(string? source = null)
+    {
+        var files = FamilyFiles(source ?? AnyHousing);
+        files["parts/pedestal.step"] = Step; files["parts/pedestal.faces.json"] = Names;
+        return files;
+    }
+    private static AssemblyDiagnostic RefusedArgument(string from, string to, string code)
+    {
+        Assert.Contains(from, AnyHousing);
+        return Refused(BuildFamily(AnyFiles(AnyHousing.Replace(from, to))), code);
+    }
+
+    [Fact]
+    public void AUnitTakesAnyHousingThatMeetsItsContract()
+    {
+        var built = BuildFamily(AnyFiles());
+        var step = Accepted(built);
+        Assert.Equal(6, Step242SemanticPmiInspector.Inspect(step).Items.Count); // the two pedestals keep their own
+        // The shaft was sized from each housing's bore, and the product names say what each thing is.
+        foreach (var name in new[] { "Shaft<D: 23.96mm>", "Shaft<D: 27.96mm>", "Shaft<D: 29.96mm>", "Pedestal<bore: 24mm, wall: 7mm>", "RoundHousing<bore: 28mm>", "Bought", "DriveUnit<H: RoundHousing<bore: 28mm>>" })
+            Assert.Contains($",'{name}',", step);
+        Assert.DoesNotContain("__Module_", step);
+        Assert.Equal(3, built.Ir!.Contacts.Count);
+        Assert.All(built.Ir.Contacts, c => Assert.Equal(0.02, c.GapMm!.Value, 6));
+    }
+
+    [Theory]
+    [InlineData("H: Bought", "H: Shaft<D: 20mm>", "Shaft<D: 20mm> does not satisfy BearingHousing: it publishes no Bore: Cylinder; it publishes no Face: Plane; it publishes no Mount: DatumFrame.")]
+    [InlineData("        Region Face;\n", "", "RoundHousing<bore: 28mm> does not satisfy BearingHousing: it publishes no Face: Plane.")]
+    [InlineData("Region Bore { faces: [Body.Side(\"profile:Section.Inner.Hole_Curve\")] }", "Region Bore { faces: [Body.face(-Z)] }", "Bore must be a Cylinder, but on this body it is a Plane.")]
+    public void APartThatDoesNotMeetTheContractIsRefusedWithWhatItLacks(string from, string to, string message) =>
+        Assert.Contains(message, RefusedArgument(from, to, "firmament-part-argument-unsatisfied").Message);
+
+    [Fact]
+    public void ARefusedArgumentIsReportedWhereItIsWritten()
+    {
+        var source = AnyHousing.Replace("H: Bought", "H: Shaft<D: 20mm>");
+        var span = Refused(BuildFamily(AnyFiles(source)), "firmament-part-argument-unsatisfied").SourceSpan!;
+        Assert.Equal(("family.firmasm", "Shaft<D: 20mm>"), (span.Source, source.Substring(span.Start, span.Length)));
+    }
+
+    [Theory]
+    [InlineData("DriveUnit<H: Bought>", "DriveUnit<play: 0.04mm>", "firmament-part-argument-missing", "needs one part for H")]
+    [InlineData("H: Bought", "H: Borrowed", "firmament-part-argument-unresolved", "'Borrowed' is not one")]
+    [InlineData("H: Bought", "H: 30mm", "firmament-part-argument-unresolved", "'30mm' is not one")]
+    [InlineData("H: Bought", "H: DriveUnit", "firmament-part-argument-unresolved", "'DriveUnit' is not one")]
+    [InlineData("H.Bore.Diameter", "H.Bore.Length", "firmament-part-argument-member-unknown", "'H.Bore.Length'")]
+    [InlineData("H.Bore.Diameter", "H.Face.Diameter", "firmament-part-argument-member-unknown", "'H.Face.Diameter'")]
+    [InlineData("satisfies BearingHousing", "satisfies Unknown", "firmament-part-argument-contract-missing", "'Unknown'")]
+    [InlineData("H: Pedestal<bore: 24mm>", "H: Pedestal<bore: 26mm>", "firmament-declare-variant-missing", "Pedestal<bore: 26mm, wall: 7mm>")]
+    [InlineData("clearance: play / 2", "clearance: play", "assembly-contact-clearance-mismatch", "0.02 mm")]
+    public void APartArgumentIsChecked(string from, string to, string code, string message)
+    {
+        Assert.Contains(from, AnyHousing);
+        Assert.Contains(BuildFamily(AnyFiles(AnyHousing.Replace(from, to))).Diagnostics, d => d.Code == code && d.Message.Contains(message));
+    }
+
+    [Fact]
+    public void AUnitPassesItsPartOnAndMayChooseOne()
+    {
+        var start = AnyHousing.IndexOf("Assembly Drives {", StringComparison.Ordinal);
+        var source = AnyHousing[..start] + """
+            Template<type H satisfies BearingHousing, small: Length>
+            Subassembly Pair {
+                <Assembly Pair>
+                    <Assembly First = DriveUnit<H: H>> Placement { from: Origin; to: World; } </Assembly>
+                    <Assembly Second = DriveUnit<H: Pedestal<bore: small + 6mm>>> Placement { from: Origin; to: World; translateLocal: [130mm, 0mm, 0mm]; } </Assembly>
+                    <Assembly Third = DriveUnit<H: RoundHousing<bore: H.Bore.Diameter + 1mm>>> Placement { from: Origin; to: World; translateLocal: [260mm, 0mm, 0mm]; } </Assembly>
+                </Assembly>
+                anchor: Pair;
+            }
+            Assembly Line { <Assembly Line> <Assembly One = Pair<H: Bought, small: 24mm>> Placement { from: Origin; to: World; } </Assembly> </Assembly> anchor: Line; }
+            """;
+        var step = Accepted(BuildFamily(AnyFiles(source)));
+        foreach (var name in new[] { "Bought", "Pedestal<bore: 30mm, wall: 7mm>", "RoundHousing<bore: 31mm>", "Shaft<D: 30.96mm>" }) Assert.Contains($",'{name}',", step);
+    }
+
+    [Fact]
+    public void AUnitAndItsPartMayComeFromDifferentFiles()
+    {
+        // The two files share no Concept. What counts is what the part has.
+        var files = AnyFiles("""
+            Inventory Record Lib { drive: Subassembly = Firmament("units").DriveUnit
+                                   housing: Part = Firmament("housing").Cup }
+            Assembly Use { <Assembly Use> <Assembly One = Lib.drive<H: Lib.housing>> Placement { from: Origin; to: World; } </Assembly> </Assembly> anchor: Use; }
+            """);
+        files["units.firmasm"] = AnyHousing;
+        files["housing.firmament"] = AnyHousing[AnyHousing.IndexOf("Template<bore: Length> Struct RoundHousing", StringComparison.Ordinal)..AnyHousing.IndexOf("// A STEP file", StringComparison.Ordinal)]
+            .Replace("Template<bore: Length> Struct RoundHousing", "Struct Cup").Replace("bore / 2", "13mm");
+        var step = Accepted(BuildFamily(files));
+        Assert.Contains(",'DriveUnit<H: Cup>',", step);
+        Assert.Contains(",'Shaft<D: 25.96mm>',", step);
+    }
 }

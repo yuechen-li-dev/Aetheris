@@ -4873,7 +4873,7 @@ Model CanonicalPanel {
             stdout.WriteLine($"Assembly: {ir.Name} ({ir.Schema})");
             stdout.WriteLine("Product tree:");
             foreach (var instance in ir.Instances.OrderBy(x => x.Path.Segments.Count).ThenBy(x => x.Path.ToString(), StringComparer.Ordinal))
-                stdout.WriteLine($"{new string(' ', (instance.Path.Segments.Count - 1) * 2)}- {instance.Path.Segments[^1]} [{instance.Kind}] = {instance.DefinitionIdentity}; placement={instance.PlacementAuthority}");
+                stdout.WriteLine($"{new string(' ', (instance.Path.Segments.Count - 1) * 2)}- {instance.Path.Segments[^1]} [{instance.Kind}] = {ir.DefinitionName(instance.DefinitionIdentity)}; placement={instance.PlacementAuthority}");
             stdout.WriteLine("Mates:");
             foreach (var mate in ir.Mates.Concat((ir.AssemblyDefinitions ?? []).SelectMany(definition => definition.LocalMates)).DistinctBy(mate => mate.StableId))
             {
@@ -4905,7 +4905,7 @@ Model CanonicalPanel {
                 foreach (var definition in definitions.OrderBy(item => item.DefinitionIdentity, StringComparer.Ordinal))
                 {
                     var uses = ir.Instances.Count(item => item.DefinitionIdentity == definition.DefinitionIdentity);
-                    stdout.WriteLine($"- {definition.DefinitionIdentity}: occurrences={uses}; local-instances={definition.LocalInstances.Count}; public=[{string.Join(",", definition.PublicSemantics.Select(item => item.ExposedName))}]");
+                    stdout.WriteLine($"- {ir.DefinitionName(definition.DefinitionIdentity)}: occurrences={uses}; local-instances={definition.LocalInstances.Count}; public=[{string.Join(",", definition.PublicSemantics.Select(item => item.ExposedName))}]");
                 }
             }
             if (ir.SourceDependencies is { Count: > 0 })
@@ -4946,7 +4946,7 @@ Model CanonicalPanel {
                     stdout.WriteLine($"- residual {residual.ConstraintStableId}: position={residual.PositionResidualMm:G6}mm angle={residual.AngularResidualRadians:G6}rad {(residual.Passed ? "passed" : "failed")}");
                 stdout.WriteLine("BOM:");
                 foreach (var group in ir.Instances.Where(x => x.Kind == AssemblyInstanceKind.Part).GroupBy(x => x.DefinitionIdentity, StringComparer.Ordinal).OrderBy(x => x.Key, StringComparer.Ordinal))
-                    stdout.WriteLine($"- {group.Key}: quantity={group.Count()} instances=[{string.Join(",", group.Select(x => x.Path))}]");
+                    stdout.WriteLine($"- {ir.DefinitionName(group.Key)}: quantity={group.Count()} instances=[{string.Join(",", group.Select(x => x.Path))}]");
             }
             stdout.WriteLine("Tolerance stackups:");
             foreach (var stack in ir.ToleranceStackups)

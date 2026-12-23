@@ -301,6 +301,10 @@ public sealed record AssemblyIr(
     // Placement is not exported or counted as a physical mechanical joint.
     public IReadOnlyList<AssemblyJointIr> FrameDependencies { get; init; } = [];
     public IReadOnlyList<Aetheris.Kernel.Firmament.Modules.FirmamentInventoryBinding> InventoryBindings { get; init; } = [];
+    /// <summary>What the source calls each definition that a module supplied. Its identity is a hash, which nobody should have to read.</summary>
+    internal IReadOnlyDictionary<string, string> DefinitionNames { get; init; } = new Dictionary<string, string>();
+    /// <summary>The name of a definition for a person: in an exported file, a bill of materials or a message.</summary>
+    public string DefinitionName(string identity) => DefinitionNames.GetValueOrDefault(identity) ?? identity;
 }
 
 public sealed record AssemblyCompilationResult(AssemblyIr? Ir, IReadOnlyList<AssemblyDiagnostic> Diagnostics, AssemblyPerformanceIr? Performance = null)

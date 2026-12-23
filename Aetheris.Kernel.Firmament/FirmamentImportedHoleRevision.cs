@@ -17,6 +17,7 @@ public sealed record FirmamentImportedHoleRevisionReport(string Feature, string 
     IReadOnlyDictionary<int, int> FaceCorrespondence)
 {
     public ThroughHoleEditBounds? DestinationWithin { get; init; }
+    public FirmamentSourcePmiReport? SourcePmi { get; init; }
 }
 
 public static partial class FirmamentBuildAndExport
@@ -46,10 +47,6 @@ public static partial class FirmamentBuildAndExport
         var imported = solid.InlineStep!;
         if (imported.SourceHashPin is null || replacement.WorldCenter is null || replacement.Within is null)
             return Failure("firmament-imported-hole-binding-incomplete: A pinned source, Point3 center and within envelope are required.");
-        // Source annotation migration is outside this first release. Requiring explicit
-        // exclusion also covers vendor graphs unknown to the bounded PMI inspector.
-        if (!imported.GeometryOnly)
-            return Failure("firmament-imported-hole-source-semantics-unsupported: Imported annotations cannot yet be safely migrated. Use an explicitly authored geometryOnly: true import to exclude them, or retain the original model without this edit.");
         var tolerance = imported.ImportToleranceMillimetres ?? 1e-3;
         var body = imported.RuntimeBody;
         if (body is null) return Failure("firmament-imported-hole-import-unavailable: The admitted immutable imported body is missing.");
@@ -80,13 +77,17 @@ public static partial class FirmamentBuildAndExport
         });
         var updatedSolid = solid with { Primitive = imported with { TopologyMap = new(mapped, mapped.ToDictionary(p => p.Value, p => p.Key)), RuntimeBody = revised.Body } };
         var bound = document with { Solids = document.Solids.Select(s => s.Name == solid.Name ? updatedSolid : s).ToArray() };
+        var carried = CarrySourcePmi(document, imported, body, revised.Body, revised.FaceCorrespondence, revised.RetiredWallFaces, replacement.SourceSpan);
+        if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
+        // A source size on this hole is the requirement; a second, nominal one would compete with it.
+        var sized = carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true;
         var pmi = BuildV2SemanticPmi(bound, [], solid.Name, body: revised.Body).ToList();
         var generatedHolePmi = new Step242SemanticPmiHole(solid.Name + "." + replacement.ReplacementFeatureName, revised.Diameter, revised.Depth, "Shaft", null, null)
         {
             Name = replacement.ReplacementFeatureName,
             GeometricFaceIds = revised.WallFaces.Select(id => id.Value).ToArray()
         };
-        pmi.Add(generatedHolePmi);
+        if (!sized) pmi.Add(generatedHolePmi);
         var targetAdmission = ValidateImportedPmiTargets(pmi, revised.Body);
         if (!targetAdmission.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(targetAdmission.Diagnostics);
         var exported = Step242Exporter.ExportBody(revised.Body, pmi, new Step242ExportOptions
@@ -94,6 +95,7 @@ public static partial class FirmamentBuildAndExport
             ProductName = document.ModelName,
             ApplicationName = "Aetheris.Firmament.ImportedHoleRevision",
             DistanceAccuracyMillimetres = System.Math.Max(body.ImportQualification?.SourceDistanceAccuracyMillimetres ?? 0, tolerance),
+            ImportedPmi = carried.Value.Transfer,
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
             ImportedRecoveryToleranceMillimetres = tolerance
         });
@@ -103,14 +105,16 @@ public static partial class FirmamentBuildAndExport
             return Failure("firmament-imported-hole-roundtrip-unqualified: The successor failed qualified STEP roundtrip.");
         IReadOnlyList<KernelDiagnostic> warnings = imported.GeometryOnly ? [new(KernelDiagnosticCode.ValidationFailed,KernelDiagnosticSeverity.Warning,
             "firmament-inline-step-source-semantics-excluded: geometryOnly explicitly excludes the imported annotation layer. The original source file remains unchanged; replacement-hole PMI is generated from the authored feature.","FirmamentV2.InlineStep")
-            {SourceSpan=solid.SourceSpan is {} span?new(span.Start,span.Length):null}] : [];
+            {SourceSpan=solid.SourceSpan is {} span?new(span.Start,span.Length):null}]
+            : [.. exported.Diagnostics, .. SourcePmiWarnings(carried.Value, replacement.ReplacementFeatureName, replacement.SourceSpan)];
         return KernelResult<FirmamentStepExportResult>.Success(new(exported.Value, solid.Name, 0, "inline-step-revision", "through-hole-suppression-reinsertion",
             DatumInspection: pmi.OfType<Step242SemanticPmiDatum>().Select(d => new FirmamentPmiInspectionDatum(d.Label, "planar", d.Target)).ToArray(),
             DimensionInspection: pmi.OfType<Step242SemanticPmiHole>().Select(h => new FirmamentPmiInspectionDimension(
                 "Diameter", h.FeatureId, null, h.Diameter, "imported-hole-revision-pmi", h.Name)).ToArray(),
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(document, solid, true, true, "through-hole-suppression-reinsertion", true))
         {
-            GeneratedSemanticPmi = [generatedHolePmi],
+            GeneratedSemanticPmi = sized ? [] : [generatedHolePmi],
+            RetainedPmi = carried.Value.Items,
             DocumentName = document.ModelName,
             RuntimeStepPmi = pmi,
             RuntimeBody = revised.Body,
@@ -118,7 +122,7 @@ public static partial class FirmamentBuildAndExport
             RuntimeAdmissionDocument = bound,
             ImportedHoleRevision = new(replacement.ReplacementFeatureName, imported.SourceHashPin, imported.TextHashPin ? "sha256-utf8-lf" : "sha256-bytes", imported.SourceByteHash, "ThroughHoleSuppressionReinsertion", imported.GeometryOnly, tolerance,
                 revised.RetiredWallFaces.Select(id => id.Value).ToArray(), revised.WallFaces.Select(id => id.Value).ToArray(), revised.EntryFace.Value, revised.ExitFace.Value,
-                revised.Diameter, revised.Depth, revised.Within, revised.PreservedFaces, revised.PreservedEdges, revised.FaceCorrespondence.ToDictionary(p => p.Key.Value, p => p.Value.Value)) { DestinationWithin = revised.DestinationWithin }
+                revised.Diameter, revised.Depth, revised.Within, revised.PreservedFaces, revised.PreservedEdges, revised.FaceCorrespondence.ToDictionary(p => p.Key.Value, p => p.Value.Value)) { DestinationWithin = revised.DestinationWithin, SourcePmi = SourcePmiReport(carried.Value) }
         }, warnings);
     }
 

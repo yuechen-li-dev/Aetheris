@@ -78,7 +78,7 @@ Select one candidate using these facts, then pass its exact ID. For the pinned
 CTC-01 source, the upper-left diameter-25 hole has this ID:
 
 ```shell
-aetheris imported-features plan ctc01.stp --candidate "through-hole:step-764+765" --as MountHole --offset 290 0 --geometry-only --import-tolerance .01 --source-out artifacts/local/imported-features/revision.firmament --json
+aetheris imported-features plan ctc01.stp --candidate "through-hole:step-764+765" --as MountHole --offset 290 0 --import-tolerance .01 --source-out artifacts/local/imported-features/revision.firmament --json
 aetheris validate artifacts/local/imported-features/revision.firmament --json
 aetheris build artifacts/local/imported-features/revision.firmament --output artifacts/local/imported-features/revised.step --json
 ```
@@ -141,8 +141,8 @@ moves the hole across the central boss to (130,45) mm without editing the boss.
 
 The .NET SDK exposes the same path through `FirmamentImportedFeatures.Inspect`
 and `PlanMove`/`PlanRemove`. Snapshot planning uses the immutable inspected resource text;
-file-backed planning rechecks the pin through the ordinary loader. Explicit
-geometry-only approval remains required in both paths.
+file-backed planning rechecks the pin through the ordinary loader. Pass
+`geometryOnly: true` to either to leave the source annotations out.
 
 ## What the fields mean
 
@@ -181,15 +181,31 @@ accuracy rather than claiming native precision for retained imported geometry.
 
 ## Imported annotations
 
-`geometryOnly: true` explicitly excludes the source annotation layer. It does not
-modify the original STEP. The compiler emits a warning and reports the choice.
-This first bounded revision workflow requires explicit geometry-only import for
-every pinned source. Generic source PMI migration is not admitted, including
-annotation graphs that the bounded inspector does not recognize. Without explicit
-exclusion the edit rejects; it never silently discards imported requirements.
+Moving or removing a hole keeps the source's semantic PMI: datums, tolerances and
+dimensions, with their associations to faces. Requirements on faces the edit does
+not touch are carried unchanged. Those on the hole itself are treated by kind:
 
-The new named Hole produces semantic diameter/depth PMI associated with its new
-wall faces. Additional supported Firmament PMI can be authored against the revised
+| Source requirement | Move | Remove |
+|---|---|---|
+| Size or geometric tolerance on the hole | Applies to the hole in its new place; warning `firmament-source-pmi-governs-edit` | Refused |
+| The hole is a datum feature | Datum moves with it; warning `firmament-source-pmi-datum-moved` | Refused |
+| Location dimension to the hole | Kept if the distance is unchanged; otherwise refused with both values | Refused |
+| Anything that cannot be classified, or that also uses construction geometry | Refused | Refused |
+
+A refusal is `pmi-edit-contradicts-source` and names the STEP entity. Aetheris does
+not rewrite a requirement to fit an edit. A warning is a request to check intent:
+a position tolerance still holds its value, but it now applies somewhere else.
+`importedHoleRevision.sourcePmi` and `importedHoleRemoval.sourcePmi` in build JSON
+list the affected requirements.
+
+`geometryOnly: true` excludes the whole source annotation layer instead, with a
+warning. Use it to restate requirements that an edit contradicts, or for a file
+whose annotations cannot be read. The original STEP is never modified.
+Graphical annotation layouts are not carried, as in
+[unchanged imports](pmi.md#imported-semantic-pmi-and-units).
+
+When the source gives the hole no size, or its annotations are excluded, the new
+Hole produces nominal diameter/depth PMI on its new wall faces. Additional supported Firmament PMI can be authored against the revised
 bindings. Importing geometry only does not certify, translate or preserve the
 vendor's original dimensions, datums or GD&T.
 
@@ -225,8 +241,8 @@ Separate surface-model faces are not material in the selected closed solid.
 
 ```shell
 aetheris imported-features inspect ftc09.stp --json
-aetheris imported-features plan ftc09.stp --candidate "through-hole:step-1255+1282" --as MountHole --offset 15.09 0.05 --geometry-only --source-out move/revision.firmament --json
-aetheris imported-features plan ftc09.stp --candidate "through-hole:step-1255+1282" --as MountHole --remove --geometry-only --source-out remove/revision.firmament --json
+aetheris imported-features plan ftc09.stp --candidate "through-hole:step-1255+1282" --as MountHole --offset 15.09 0.05 --source-out move/revision.firmament --json
+aetheris imported-features plan ftc09.stp --candidate "through-hole:step-1255+1282" --as MountHole --remove --source-out remove/revision.firmament --json
 ```
 
 The first moves the 6.35 mm hole to X=-70, Z=19.1 mm while preserving its Y
@@ -249,9 +265,8 @@ walls and the two support inner loops; no guessed caps or stock reconstruction
 are involved. Surviving topology retains identity. Retired faces have no successor
 mapping. Build JSON exposes `importedHoleRemoval` and `inlineStepMigration.removals`
 with actual retired walls and preserved counts. Removal creates no hole PMI.
-Explicit authored PMI on a removal Model currently rejects pending successor
-annotation rebinding; original vendor PMI is excluded only by explicit
-`geometryOnly: true`, just as for moves.
+Authored PMI on a removal Model is refused. Source PMI is kept unless it applies
+to the removed hole; see [imported annotations](#imported-annotations).
 
 ## Historical compatibility
 

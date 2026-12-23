@@ -47,4 +47,4 @@ OpenCascade reads the pedestal of `round-boss-rim.firmament` at 83721.5201903670
 - Clearance is that of the whole ball, so a hole near a rim limits both finishes more than their own surface needs.
 - Hole rim finishes cannot be combined with other edge finishes in one Compose.
 - `face: +Z; target: Boundary` on a Compose with a boss still means the rim of the Base.
-- Moving a hole on an imported part drops the source PMI.
+- Moving a hole on an imported part drops the source PMI. Since fixed: [source PMI across hole edits](source-pmi-across-hole-edits.md).

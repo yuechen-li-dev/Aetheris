@@ -358,6 +358,11 @@ public static partial class BrepThroughHoleRevision
             var values = points.Select(p => (p - cone.Apex).Dot(cone.Axis.ToVector())).ToArray();
             return AxialBounds(cone.Apex, cone.Axis.ToVector(), values.Min(), values.Max(), System.Math.Max(System.Math.Abs(values.Min()), System.Math.Abs(values.Max())) * System.Math.Tan(cone.SemiAngleRadians));
         }
+        // The whole torus or sphere contains any trimmed part of it.
+        if (Surface(body, face.Id).Sphere is { } sphere)
+            return AxialBounds(sphere.Center, new Vector3D(0, 0, 1), -sphere.Radius, sphere.Radius, sphere.Radius);
+        if (Surface(body, face.Id).Torus is { } torus)
+            return AxialBounds(torus.Center, torus.Axis.ToVector(), -torus.MinorRadius, torus.MinorRadius, torus.MajorRadius + torus.MinorRadius);
         throw new ArgumentException($"No conservative support bound for {Surface(body, face.Id).Kind}.");
     }
 

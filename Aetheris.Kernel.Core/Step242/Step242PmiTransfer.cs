@@ -8,7 +8,7 @@ namespace Aetheris.Kernel.Core.Step242;
 
 /// <summary>Semantic AP242 annotation graph with source topology correspondence and an unchanged-body witness.
 /// Source presentation glyphs are excluded: they can contain inch text and must be regenerated from semantics.</summary>
-public sealed class Step242PmiTransfer
+public sealed partial class Step242PmiTransfer
 {
     private readonly Step242ParsedDocument document;
     private readonly BrepBody witness;
@@ -21,6 +21,16 @@ public sealed class Step242PmiTransfer
     public IReadOnlyList<string> DatumLabels => datumEntities.Keys.ToArray();
     public int SemanticRecordCount { get; }
     public bool HasSourcePresentation { get; }
+
+    // The same annotations on an edited body. The graph was read and checked once.
+    private Step242PmiTransfer(Step242PmiTransfer source, BrepBody successor)
+    {
+        document = source.document; witness = successor.Clone(); entities = source.entities;
+        selected = source.selected; solidGeometry = source.solidGeometry;
+        primaryProductShapes = source.primaryProductShapes; solidRepresentations = source.solidRepresentations;
+        datumEntities = source.datumEntities;
+        SemanticRecordCount = source.SemanticRecordCount; HasSourcePresentation = source.HasSourcePresentation;
+    }
 
     private Step242PmiTransfer(Step242ParsedDocument document, BrepBody body)
     {
@@ -131,6 +141,9 @@ public sealed class Step242PmiTransfer
             foreach (var face in body.Bindings.FaceBindings)
                 if (face.SourceStepEntityId is { } id && faces.TryGetValue(face.FaceId, out var target) && !mapping.TryAdd(id, target))
                     throw new PmiTransferException($"Source face #{id} has multiple descendants; annotation rebinding is not qualified for split topology.");
+            foreach (var (id, face) in replaced)
+                if (!faces.TryGetValue(face, out var target) || !mapping.TryAdd(id, target))
+                    throw new PmiTransferException($"Source face #{id} has no unique successor; annotation rebinding is not qualified.");
             foreach (var edge in body.Bindings.EdgeBindings)
                 if (edge.SourceStepEntityId is { } id && edges.TryGetValue(edge.EdgeId, out var target) && !mapping.TryAdd(id, target))
                     throw new PmiTransferException($"Source edge #{id} has multiple descendants; annotation rebinding is not qualified for split topology.");

@@ -12,7 +12,7 @@ namespace Aetheris.CLI;
 internal static class ImportedFeaturesCommand
 {
     const string Usage = "Usage: aetheris imported-features inspect <part.step> [--import-tolerance <mm>] [--json]\n"
-        + "       aetheris imported-features plan <part.step> --candidate <id> --as <name> (--offset <du> <dv> | --to <x> <y> <z> | --remove) --geometry-only [--clearance <mm>] [--source-out <file.firmament>] [--import-tolerance <mm>] [--json]";
+        + "       aetheris imported-features plan <part.step> --candidate <id> --as <name> (--offset <du> <dv> | --to <x> <y> <z> | --remove) [--geometry-only] [--clearance <mm>] [--source-out <file.firmament>] [--import-tolerance <mm>] [--json]";
 
     internal static int Run(string[] args, TextWriter stdout, TextWriter stderr, JsonSerializerOptions options)
     {
@@ -135,7 +135,8 @@ internal static class ImportedFeaturesCommand
                 plan = savedPlan,
                 diagnostics = planDiagnostics.Select(d => FirmamentBuildAdmissionValidation.Present(d, "generated revision"))
             }, options));
-            else stdout.WriteLine($"Built {(remove ? "removal" : "move")} plan for {alias}: {outputPath}\nOriginal source PMI excluded explicitly; {(remove ? "the retired hole has no successor PMI" : "replacement PMI is generated")}.");
+            else stdout.WriteLine($"Built {(remove ? "removal" : "move")} plan for {alias}: {outputPath}\n{(geometryOnly ? "Source PMI excluded by --geometry-only." : "Source PMI kept.")}");
+            if (!json) foreach (var warning in planDiagnostics.Where(d => d.Message.StartsWith("firmament-source-pmi-", StringComparison.Ordinal))) stdout.WriteLine("Warning: " + warning.Message);
             return 0;
         }
         catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException)

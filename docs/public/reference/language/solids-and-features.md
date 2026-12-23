@@ -1095,8 +1095,8 @@ looks plausible is never evidence that everything you asked for was built.
     deletes it;
   - `Source.Name.diameter`, `.depth`, `.center`, `.entry`, `.exit` and their
     `.X`/`.Y`/`.Z` components can be used in the edit;
-  - `geometryOnly: true` is required, and excluded source annotations are
-    reported.
+  - source annotations are kept. An edit that contradicts one is refused unless
+    `geometryOnly: true` leaves them all out.
 
   Limits: one move or removal per Model, along X, Y or Z, same size, between
   parallel planar faces. Slots and countersinks cannot be edited. A partial wall

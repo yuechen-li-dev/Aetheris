@@ -3064,20 +3064,9 @@ public static partial class FirmamentBuildAndExport
         }
 
         var semanticPmi = BuildV2SemanticPmi(document, [], solid.Name, body: import.Value);
-        IReadOnlyList<Step242SemanticPmiInspectionItem> retained = [];
-        Step242PmiTransfer? importedPmi = null;
-        if (!inlineStep.GeometryOnly && ImportedStepSemantics.HasAnnotations(stepText))
-        {
-            var original = Step242SemanticPmiInspector.Inspect(stepText);
-            retained = original.Items;
-            var declared = (document.Pmi ?? []).Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-            if (original.Items.Any(item => declared.Contains(item.AuthoredName ?? item.Name)))
-                return KernelResult<FirmamentStepExportResult>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
-                    "firmament-v2-pmi-source-name-conflict: Authored PMI names must be distinct from retained source annotation names.", "FirmamentV2.Pmi")]);
-            var transfer = Step242PmiTransfer.Read(stepText, import.Value);
-            if (!transfer.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(transfer.Diagnostics);
-            importedPmi = transfer.Value;
-        }
+        var retention = ReadSourcePmi(document, inlineStep, stepText, import.Value);
+        if (!retention.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(retention.Diagnostics);
+        var (importedPmi, retained) = retention.Value;
         var targetValidation = ValidateImportedPmiTargets(semanticPmi, import.Value);
         if (!targetValidation.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(targetValidation.Diagnostics);
         if (ImportedHoleTargetErrors(document, solid, import.Value).ToArray() is { Length: > 0 } holeErrors) return KernelResult<FirmamentStepExportResult>.Failure(holeErrors);

@@ -39,6 +39,7 @@ internal sealed partial class FirmamentModuleGraph
         internal BrepBody? ImportedBody { get; init; }
         internal bool GeometryOnly { get; init; }
         internal IReadOnlyList<SemanticValue> DeclaredPorts { get; init; } = [];
+        internal StatedLayout? Layout { get; init; }
         internal SemanticSourceSpan DeclarationOrigin { get; init; } = Export is null ? Origin : new(Path,Export.Span.Start,Export.Span.Length);
     }
     internal sealed record Edit(FirmamentV2SourceSpan Span, string Text);
@@ -124,7 +125,9 @@ internal sealed partial class FirmamentModuleGraph
     internal static bool HasImports(string source) => FirmamentLanguageAnalysisService.Lex(source)
         .Any(t => t.Shape == "identifier" && (t.Text.Equals("Inventory", StringComparison.OrdinalIgnoreCase) || t.Text is "Include" or "include" or "Declare"))
         // A Template Subassembly is expanded by the graph, wherever it is declared.
-        || source.Contains("Subassembly", StringComparison.Ordinal) && source.Contains("Template", StringComparison.Ordinal);
+        || source.Contains("Subassembly", StringComparison.Ordinal) && source.Contains("Template", StringComparison.Ordinal)
+        // What a part says it is laid out like is checked by the graph.
+        || StatesLayout(source);
     internal bool TryReference(string identity, out Reference reference) => references.TryGetValue(Base(identity), out reference!) || TryMember(identity, out reference!);
     private static string Base(string identity) => identity.Contains('<') ? identity[..identity.IndexOf('<')].Trim() : identity.Trim();
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -156,6 +159,7 @@ internal sealed partial class FirmamentModuleGraph
             return module;
         }
         active.Add(path);
+        TakeLayouts(module);
         Bind(module, module.Syntax.Statements, new(null));
         active.RemoveAt(active.Count - 1);
         return module;
@@ -434,9 +438,35 @@ internal sealed partial class FirmamentModuleGraph
         if (!body.IsSuccess)
         { Diagnostics.AddRange(body.Diagnostics.Select(d => new AssemblyDiagnostic("assembly-definition-reimport-failed", d.Message) { SourceSpan = origin })); return null; }
         var identity = "__Module_" + Hash(IdentityPath(path) + "\0declared-part\0" + (variant ?? name) + (geometryOnly ? "\0geometryOnly" : ""))[..20];
-        var contract = FirmamentPartDeclaration.Bind(declaration, statements, identity, step, body.Value, names, IdentityPath(path), arguments, parameters, Report);
+        FirmamentPartDeclaration.Claim? claim = null;
+        if (declaration.Annotation is { } annotation)
+        {
+            var claimed = Claimed(declaration);
+            var layoutClaimed = LayoutNamed(module, claimed);
+            var concept = layoutClaimed is null ? annotation is ReferenceSyntax ? claimed : null : layoutClaimed.Annotation is ReferenceSyntax r ? r.Name.Text : null;
+            if (concept is null || RequiredMembers(module, concept, out _) is not { } required)
+            {
+                RequiredMembers(module, concept ?? "", out var reason);
+                Error("firmament-declare-contract-unknown", $"{variant ?? name}: " + (reason ?? (layoutClaimed is not null && concept is null ? $"{claimed} must name the Concept whose members it places."
+                    : $"Concept '{concept ?? FirmamentSyntaxWriter.Expression(annotation)}' is not declared beside it.")), variant is null ? At(module, annotation.Span) : origin);
+                return null;
+            }
+            claim = new(concept, required);
+        }
+        var contract = FirmamentPartDeclaration.Bind(declaration, claim, identity, step, body.Value, names, IdentityPath(path), arguments, parameters, Report);
         if (contract is null) return null;
-        var reference = new Reference(identity, "Part", path, null, null, variant ?? name, origin) { GeometryOnly = geometryOnly, DeclaredPorts = contract.Ports };
+        StatedLayout? layout = null;
+        if (LayoutNamed(module, Claimed(declaration)) is not null)
+        {
+            var known = new Dictionary<string, FirmamentNumericEvaluation.Value>(arguments, StringComparer.Ordinal);
+            foreach (var (key, value) in parameters) known[key] = value;
+            layout = StateLayout(module, declaration, known, variant is null ? null : origin, Error);
+            if (layout is null) return null;
+            var differences = FirmamentPartLayout.Differences(layout.Items, body.Value, contract.Ports);
+            if (differences.Count > 0)
+            { Error("firmament-layout-mismatch", Mismatch(variant ?? name, layout, differences), variant is null ? At(module, declaration.Annotation!.Span) : origin); return null; }
+        }
+        var reference = new Reference(identity, "Part", path, null, null, variant ?? name, origin) { GeometryOnly = geometryOnly, DeclaredPorts = contract.Ports, Layout = layout };
         references.TryAdd(identity, reference);
         InventoryBindings.Add(new(variant ?? name, "Part", path, "", identity, origin) { GeometryOnly = geometryOnly });
         return reference;
@@ -460,7 +490,11 @@ internal sealed partial class FirmamentModuleGraph
     private static string Blank(string text, FirmamentV2SourceSpan span) => new(text.Substring(span.Start, span.Length).Select(c => c is '\r' or '\n' ? c : ' ').ToArray());
     private static IEnumerable<DeclarationSyntax> Exports(Module module) => module.Includes.SelectMany(Exports)
         .Concat(module.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => !IsInventory(d))).Distinct<DeclarationSyntax>(ReferenceEqualityComparer.Instance);
-    private void Error(string code, string message, SemanticSourceSpan? span) => Diagnostics.Add(new(code, message) { SourceSpan = span });
+    // Two parts may share one mistake, such as a layout both of them state. It is one mistake.
+    private void Error(string code, string message, SemanticSourceSpan? span)
+    {
+        if (!Diagnostics.Any(d => d.Code == code && d.Message == message && d.SourceSpan == span)) Diagnostics.Add(new(code, message) { SourceSpan = span });
+    }
 
     private string? ResolvePath(Module owner, string locator, SemanticSourceSpan origin, bool include = false)
     {

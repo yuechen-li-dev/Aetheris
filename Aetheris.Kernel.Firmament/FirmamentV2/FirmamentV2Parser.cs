@@ -358,6 +358,13 @@ public static partial class FirmamentV2Parser
                         IsOriginalSource = true, Stage = "Module binding"
                     }).ToArray()
                 };
+            if (graph.PartsStatingLayouts is { Count: > 0 } stating)
+                return FirmamentV2ParseResult.Failure(["firmament-layout-needs-assembly"]) with
+                {
+                    OriginalSource = source, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedModules",
+                    SyntaxDiagnostics = [new("firmament-layout-needs-assembly", "error",
+                        $"{string.Join(", ", stating)}: a stated part layout is checked where an assembly uses the part. Building this document alone would leave it unchecked.") { IsOriginalSource = true, Stage = "Module binding" }]
+                };
             moduleProjection = graph.ProjectSource(graph.Root);
             frontend = frontend with { Source = moduleProjection.Text };
         }

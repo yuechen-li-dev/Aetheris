@@ -46,6 +46,9 @@ internal sealed partial class FirmamentModuleGraph
             }
             else if (target is MemberSyntax { Target: ReferenceSyntax owner } member && scope.Resolve(owner.Name.Text)?.GetValueOrDefault(member.Member.Text) is { Kind: "Part" } imported)
             { Name(imported.Identity); continue; }
+            // A declaration that was refused has said why.
+            if (Diagnostics.Count > 0 && target is ReferenceSyntax refused && statements.Concat(module.Syntax.Statements).OfType<DeclarationSyntax>()
+                .Any(d => FirmamentPartDeclaration.IsDeclaration(d) && d.Name!.Text == refused.Name.Text)) continue;
             Error("firmament-part-argument-unresolved", $"{argument.Name!.Text} needs a part, and '{FirmamentSyntaxWriter.Expression(target)}' is not one that is visible here.", origin);
 
             void Name(string identity)
@@ -63,7 +66,7 @@ internal sealed partial class FirmamentModuleGraph
         var document = FirmamentSyntaxParser.Parse(text).Document;
         var declaration = document.Statements.OfType<DeclarationSyntax>().Single(d => d.Name?.Text == unit.Definition && d.Type.Name.Text == "Subassembly");
         var edits = new List<Edit>();
-        var given = new Dictionary<string, (string Identity, IReadOnlyDictionary<string, FirmamentPartDeclaration.PartMember> Members)>(StringComparer.Ordinal);
+        var given = new Dictionary<string, (string Identity, IReadOnlyDictionary<string, FirmamentPartDeclaration.PartMember> Members, StatedLayout? Layout)>(StringComparer.Ordinal);
         foreach (var parameter in TypeParameters(declaration))
         {
             var arguments = application.Arguments.Where(a => a.Name?.Text == parameter.Name.Text).ToArray();
@@ -74,9 +77,10 @@ internal sealed partial class FirmamentModuleGraph
             var origin = argumentOrigins.GetValueOrDefault(FirmamentSyntaxWriter.Expression(argument.Value)) ?? argumentOrigins.GetValueOrDefault(identity);
             if (parameter.Constraint is not ReferenceSyntax { Name.Text: var conceptName })
             { Refuse("firmament-part-argument-contract-missing", $"{parameter.Name.Text} needs a contract: type {parameter.Name.Text} satisfies BearingHousing."); continue; }
-            var concepts = unit.Module!.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Concept" && d.Name?.Text == conceptName && d.Body is not null).ToArray();
-            if (concepts is not [var concept])
-            { Refuse("firmament-part-argument-contract-missing", $"Concept '{conceptName}' is not declared beside {unit.Definition}."); continue; }
+            var layout = LayoutNamed(unit.Module!, conceptName);
+            var claimed = layout is null ? conceptName : layout.Annotation is ReferenceSyntax r ? r.Name.Text : "";
+            if (RequiredMembers(unit.Module!, claimed, out var why) is not { } required)
+            { Refuse("firmament-part-argument-contract-missing", why ?? $"Concept '{claimed}' is not declared beside {unit.Definition}."); continue; }
             if (!TryReference(identity, out var part) || part.Kind != "Part")
             { Refuse("firmament-part-argument-unresolved", $"{parameter.Name.Text} needs a part.", origin); continue; }
             if (Diagnostics.Count > 0) return null; // the part itself is refused, and says why
@@ -85,10 +89,21 @@ internal sealed partial class FirmamentModuleGraph
                 measuredParts[identity] = built = AssemblyDefinitionMaterializer.MaterializeModule(this, part, identity, diagnostics);
             if (built is null) continue;
             var members = FirmamentPartDeclaration.Members(built.Body, built.Semantics);
-            var missing = FirmamentPartDeclaration.Unsatisfied(concept, members);
+            var missing = FirmamentPartDeclaration.Unsatisfied(required, members);
             if (missing.Count > 0)
                 Refuse("firmament-part-argument-unsatisfied", $"{NameOf(identity)} does not satisfy {conceptName}: {string.Join("; ", missing)}.", origin);
-            given[parameter.Name.Text] = (identity, members);
+            void Report(string code, string message, SemanticSourceSpan? at) => Refuse(code, message, at ?? origin);
+            var before = diagnostics.Count;
+            var stated = LayoutOf(identity, Report);
+            if (layout is not null && missing.Count == 0 && diagnostics.Count == before)
+            {
+                if (stated?.Name != conceptName)
+                    Refuse("firmament-part-argument-layout-missing", $"{NameOf(identity)} does not say that it is laid out as {conceptName}. State it where the part is declared: {part.Definition.Split('<')[0]}: {conceptName}{(layout.Modifiers.Any(m => m.Name.Text == "Template") ? "<…>" : "")}.", origin);
+                else if (ReadLayout(unit.Module!, layout, stated.Values, required, Report) is { } expected && expected.Key != stated.Key)
+                    Refuse("firmament-part-argument-layout-differs", $"{NameOf(identity)} states another {conceptName} than the one beside {unit.Definition}.", origin);
+            }
+            if (diagnostics.Count == before) CheckLayout(identity, built.Body, built.Semantics, diagnostics, origin);
+            given[parameter.Name.Text] = (identity, members, layout is null ? null : stated);
         }
         if (diagnostics.Count > 0) return null;
 
@@ -99,11 +114,13 @@ internal sealed partial class FirmamentModuleGraph
         {
             if (expression is ReferenceSyntax whole) { edits.Add(new(expression.Span, given[whole.Name.Text].Identity)); continue; }
             var path = FirmamentSyntaxWriter.Expression(expression).Split('.');
-            var (identity, members) = given[path[0]];
+            var (identity, members, layout) = given[path[0]];
             if (path is [_, var member, "Diameter"] && members.TryGetValue(member, out var measured) && measured.Diameter is { } diameter)
                 edits.Add(new(expression.Span, double.Round(diameter, 9).ToString("0.#########", CultureInfo.InvariantCulture) + "mm"));
+            else if (path is [_, var parameter] && layout?.Values.TryGetValue(parameter, out var value) == true)
+                edits.Add(new(expression.Span, value.Number.ToString("0.#########", CultureInfo.InvariantCulture) + value.Unit));
             else
-                diagnostics.Add(new("firmament-part-argument-member-unknown", $"'{string.Join(".", path)}' is not a size of {NameOf(identity)}. A unit can read the Diameter of a Cylinder member.") { SourceSpan = unit.Origin });
+                diagnostics.Add(new("firmament-part-argument-member-unknown", $"'{string.Join(".", path)}' is not a size of {NameOf(identity)}. A unit can read the Diameter of a Cylinder member{(layout is null || layout.Values.Count == 0 ? "" : $" and {string.Join(", ", layout.Values.Keys)} of {layout.Name}")}.") { SourceSpan = unit.Origin });
         }
         return diagnostics.Count > 0 ? null : Apply(text, edits);
     }

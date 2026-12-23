@@ -1,0 +1,130 @@
+// One drive unit for any housing that says where its bore and its bolts are. The layout is construction geometry with
+// stated numbers. Each housing is lined up with it by Mount, and every face is then compared with its own place in it.
+Concept Bored { Bore: Cylinder; Face: Plane; Mount: DatumFrame }
+Concept BearingHousing: Bored { Foot: Plane; Bolts: Cylinder[] }
+
+Template<bore: Length, height: Length, across: Length, along: Length>
+Concept Struct HousingLayout: BearingHousing {
+    Plane Face { Origin: [0mm, 0mm, 0mm]; Normal: [0, 0, 1]; Up: [0, 1, 0] }
+    Plane Foot { Origin: [0mm, 0mm, -height]; Normal: [0, 0, -1]; Up: [0, 1, 0] }
+    DatumFrame Mount { On: Face; At: [0mm, 0mm]; X: [1, 0] }
+    Circle2 Bore { On: Face; Center: [0mm, 0mm]; Diameter: bore }
+    Points<Point2> Bolts {
+        On: Face
+        A: Point2(-across / 2, -along / 2)
+        B: Point2(across / 2, -along / 2)
+        C: Point2(across / 2, along / 2)
+        D: Point2(-across / 2, along / 2)
+    }
+}
+
+// Built by ShapeKit, one file for each bore.
+Template<bore: Length, wall: Length = 7mm>
+Declare Pedestal: HousingLayout<bore: bore, height: 40mm, across: bolt_x, along: 40mm> {
+    from: Step("parts/pedestal")
+    Param bore_d: Length = bore
+    Param boss_d: Length = bore + 2 * wall
+    Param bolt_x: Length = boss_d + 36mm
+    Param width: Length = bolt_x + 20mm
+    Bore: Face("bore.wall")
+    Face: Face("boss.top")
+    Foot: Face("base.bottom")
+    Bolts: Face("bolts.wall")
+    Mount: DatumFrame { axis: Bore; at: Face }
+}
+
+// Built by Firmament.
+Template<bore: Length>
+Struct BlockHousing: HousingLayout<bore: bore, height: 50mm, across: 90mm, along: 50mm> {
+    Rect2 Outside { center: [0mm, 0mm]; size: [116mm, 76mm] }
+    Circle2 Hole { center: [0mm, 0mm]; radius: bore / 2 }
+    Circle2 BoltA { center: [-45mm, -25mm]; radius: 3.3mm }
+    Circle2 BoltB { center: [45mm, -25mm]; radius: 3.3mm }
+    Circle2 BoltC { center: [45mm, 25mm]; radius: 3.3mm }
+    Circle2 BoltD { center: [-45mm, 25mm]; radius: 3.3mm }
+    Profile Section {
+        Loop Outer { Outside |> TraceLoop }
+        Loop Inner { Hole |> TraceLoop }
+        Loop A { BoltA |> TraceLoop }
+        Loop B { BoltB |> TraceLoop }
+        Loop C { BoltC |> TraceLoop }
+        Loop D { BoltD |> TraceLoop }
+    }
+    Extrude Body { profile: Section; from: 0mm; to: 50mm }
+    Region Bore { faces: [Body.Side("profile:Section.Inner.Hole_Curve")] }
+    Region Face { faces: [Body.face(+Z)] }
+    Region Foot { faces: [Body.face(-Z)] }
+    Region Bolts { faces: [Body.Side("profile:Section.A.BoltA_Curve"), Body.Side("profile:Section.B.BoltB_Curve"), Body.Side("profile:Section.C.BoltC_Curve"), Body.Side("profile:Section.D.BoltD_Curve")] }
+    expose {
+        Region Bore;
+        Region Face;
+        Region Foot;
+        Region Bolts;
+        Semantic Mount { DatumFrame Frame = [0mm,0mm,50mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+// A STEP file as it came from another CAD system.
+Declare Bought: HousingLayout<bore: 30mm, height: 40mm, across: 80mm, along: 40mm> {
+    from: Step("parts/pedestal")
+    Bore: Face("#526")
+    Face: Face("#392")
+    Foot: Datum("A")
+    Bolts: Face("bolts.wall")
+    Mount: DatumFrame { axis: Bore; at: Face }
+}
+
+Template<D: Length, L: Length> Struct Shaft {
+    Circle2 Outline { center: [0mm, 0mm]; radius: D / 2 }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: L }
+    Region Journal { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose {
+        Region Journal;
+        Semantic Shoulder { DatumFrame Frame = [0mm,0mm,L - 25mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+// The floor under a housing, tapped where that housing's bolts are.
+Template<across: Length, along: Length, height: Length> Struct Floor {
+    Rect2 Outside { center: [0mm, 0mm]; size: [across + 60mm, along + 60mm] }
+    Circle2 TapA { center: [-across / 2, -along / 2]; radius: 2.5mm }
+    Circle2 TapB { center: [across / 2, -along / 2]; radius: 2.5mm }
+    Circle2 TapC { center: [across / 2, along / 2]; radius: 2.5mm }
+    Circle2 TapD { center: [-across / 2, along / 2]; radius: 2.5mm }
+    Profile Section {
+        Loop Outer { Outside |> TraceLoop }
+        Loop A { TapA |> TraceLoop }
+        Loop B { TapB |> TraceLoop }
+        Loop C { TapC |> TraceLoop }
+        Loop D { TapD |> TraceLoop }
+    }
+    Extrude Body { profile: Section; from: -25mm; to: -15mm }
+    expose { Semantic Seat { DatumFrame Frame = [0mm,0mm,height - 15mm] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+
+Template<type H satisfies HousingLayout, play: Length = 0.04mm>
+Subassembly DriveUnit {
+    <Assembly DriveUnit>
+        <Part Housing = H> Placement { from: Origin; to: World; } </Part>
+        <Part Shaft = Shaft<D: H.bore - play, L: H.height + 35mm>></Part>
+        <Part Floor = Floor<across: H.across, along: H.along, height: H.height>></Part>
+    </Assembly>
+    anchor: DriveUnit;
+    Require Reach => H.height >= 30mm
+    Interface<Revolute> Bearing {
+        a: DriveUnit.Housing.Mount.Frame
+        b: DriveUnit.Shaft.Shoulder.Frame
+        contact: Journal { a: DriveUnit.Housing.Bore; b: DriveUnit.Shaft.Journal; clearance: play / 2 }
+    }
+    Interface<Fixed> Stand { a: DriveUnit.Housing.Mount.Frame; b: DriveUnit.Floor.Seat.Frame }
+}
+
+Assembly Drives {
+    <Assembly Drives>
+        <Assembly Generated = DriveUnit<H: Pedestal<bore: 24mm>>> Placement { from: Origin; to: World; } </Assembly>
+        <Assembly Authored = DriveUnit<H: BlockHousing<bore: 28mm>>> Placement { from: Origin; to: World; translateLocal: [170mm, 0mm, 0mm]; } </Assembly>
+        <Assembly Vendor = DriveUnit<H: Bought>> Placement { from: Origin; to: World; translateLocal: [340mm, 0mm, 0mm]; } </Assembly>
+    </Assembly>
+    anchor: Drives;
+}

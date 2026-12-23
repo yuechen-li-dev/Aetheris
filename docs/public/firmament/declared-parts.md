@@ -142,8 +142,82 @@ one unit with a ShapeKit part, a Firmament `Struct` and a STEP file.
   the part's body. A Region called `Bore` that is a plane does not pass.
 - The unit can read `H.Member.Diameter` of a cylinder. No other size can be read yet.
 - A unit can pass its part on to a unit inside it.
-- The Concept says which faces a part has, not where they are or how big. Put those
-  requirements in the part's own `Require` lines or in the unit's contacts.
+- A Concept composed of others asks for their members too.
+- The Concept says which faces a part has, not where they are. A layout says that.
+
+## Where the members are
+
+A layout is a `Concept Struct` that draws the members of a Concept as construction
+geometry. A part states the layout it has, with numbers:
+
+```firmament
+Concept Bored { Bore: Cylinder; Face: Plane; Mount: DatumFrame }
+Concept BearingHousing: Bored { Foot: Plane; Bolts: Cylinder[] }
+
+Template<bore: Length, height: Length, across: Length, along: Length>
+Concept Struct HousingLayout: BearingHousing {
+    Plane Face { Origin: [0mm, 0mm, 0mm]; Normal: [0, 0, 1]; Up: [0, 1, 0] }
+    Plane Foot { Origin: [0mm, 0mm, -height]; Normal: [0, 0, -1]; Up: [0, 1, 0] }
+    DatumFrame Mount { On: Face; At: [0mm, 0mm]; X: [1, 0] }
+    Circle2 Bore { On: Face; Center: [0mm, 0mm]; Diameter: bore }
+    Points<Point2> Bolts {
+        On: Face
+        A: Point2(-across / 2, -along / 2)
+        B: Point2(across / 2, -along / 2)
+        // C, D
+    }
+}
+
+Declare Bought: HousingLayout<bore: 30mm, height: 40mm, across: 80mm, along: 40mm> { … }
+
+Template<bore: Length>
+Struct BlockHousing: HousingLayout<bore: bore, height: 50mm, across: 90mm, along: 50mm> { … }
+```
+
+The part is lined up with the layout by the `DatumFrame`. Each member is then compared
+with its own place in the layout. Members are not compared with each other, and the
+numbers are never worked out from the part. A part that is not where it says is refused:
+
+```text
+BlockHousing<bore: 28mm> is not the HousingLayout<bore: 28mm, height: 50mm, across: 90mm, along: 50mm>
+it says it is: Bolts has nothing at B (45, -25); Bolts has 1 at (47, -25), where the layout has none.
+```
+
+A unit can ask for the layout and read the numbers that the part stated:
+
+```firmament
+Template<type H satisfies HousingLayout, play: Length = 0.04mm>
+Subassembly DriveUnit {
+    // in the tree
+    <Part Shaft = Shaft<D: H.bore - play, L: H.height + 35mm>></Part>
+    <Part Floor = Floor<across: H.across, along: H.along, height: H.height>></Part>
+    // in the body
+    Require Reach => H.height >= 30mm
+}
+```
+
+[Housing layout](../../../fixtures/Canonical/DeclaredParts/housing-layout.firmasm) uses
+one unit with three housings, and drills each floor plate for the bolts above it.
+
+| Member | Drawn as | Checked |
+| --- | --- | --- |
+| `Plane` | `Plane { Origin; Normal; Up }` | It lies in that plane and faces along `Normal`, out of the material. |
+| `Cylinder` | `Circle2 { On; Center; Diameter }` | Its axis is square to the plane, goes through the centre, and has that diameter. |
+| `Cylinder[]` | `Points<Point2> { On; A: Point2(x, y) … }` | There is one axis, square to the plane, at each point, and none elsewhere. |
+| `DatumFrame` | `DatumFrame { On; At; X }` | It lines the part up. A layout needs exactly one. |
+
+- Places and sizes must agree to 1e-6 mm and directions to 1e-6 rad. A layout is nominal, so tolerances play no part.
+- A member that the layout leaves out must exist, but may be anywhere.
+- How deep a hole goes and the diameter of a `Cylinder[]` are not checked.
+- `Point2` and `Center` are in the plane's own axes, seen from outside the part. On a
+  plane that faces down with `Up: [0, 1, 0]`, x runs the other way.
+- A `Declare` frame takes its X from the STEP file's own X. A part that is turned about
+  its bore does not fit a layout whose bolts are not.
+- The numbers a part states can use its Template arguments, a `Param` and `Static` values.
+- A stated layout is checked wherever an assembly uses the part, also when no unit asks.
+  A `.firmament` file whose part states a layout cannot be built alone.
+- A unit that asks for a layout takes only parts that state it. If the unit and the part
+  are in different files, each needs the layout, and both must draw it the same.
 
 ## Names file
 

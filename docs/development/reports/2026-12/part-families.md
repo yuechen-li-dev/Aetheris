@@ -58,6 +58,29 @@ The first version of this change lost every part annotation in assemblies, becau
 - It is done on the built body, not on names. The same measuring code serves `Declare` and arguments.
 - Instantiation is still one unit per part, as in C++.
 - A Firmament part given as an argument is built once more while the unit is expanded, to measure it. The result is not shared with the later build.
-- A unit can read diameters only. Positions and distances cannot be read or required yet, so a housing with the right members in the wrong places is found by a contact or not at all.
+- A unit can read diameters only. Positions and distances cannot be read or required yet, so a housing with the right members in the wrong places is found by a contact or not at all. The fourth step closes this.
 
 An error inside a unit was reported at a wrong line when the unit was declared in the same file. It was mapped to the source twice. Fixed.
+
+## Layouts (fourth step)
+
+A `Concept Struct` draws where a Concept's members are, with parameters. A part states the layout it has: `Declare Bought: HousingLayout<bore: 30mm, height: 40mm, …>`. The part is lined up by its frame, and each face is compared with its own place.
+
+Why construction geometry and not relations between faces: a set of `Distance` and `Perpendicular` rules grows into a constraint solver. Here nothing is solved. The numbers are stated, there is one alignment, and every check is one face against one drawn item. Conditions on the numbers stay in `Require`.
+
+First a fault in the step before was fixed. A Concept composed of others asked only for its own members, so a housing without an inherited face was accepted, and a `Declare` was refused for having one. Both now use the composition that other Concepts use.
+
+Evidence, from `housing-layout.firmasm`:
+
+- One unit takes a ShapeKit family member, a Firmament Struct and a STEP file. It sets the shaft's diameter and length and drills a floor plate from the stated numbers.
+- OCCT finds nine valid solids, and all twelve holes in the three floor plates on the axes of the bolts above them.
+- A bolt hole moved by 2 mm is refused with the point that is empty and the hole that has no point. So are a wrong bore, a wrong height, a missing hole, a hole too many, a foot that faces up, a bore 0.01 mm off centre and a frame turned by 90°.
+
+The first fixture drew the bolts on `Foot`. It passed, but a hole moved at +x was reported at -x: a plane that faces down is seen from below, so its x runs the other way. The square pattern hid this. The fixture now draws on `Face`, and a test covers the other case.
+
+Limits:
+
+- A layout has `Plane`, `Circle2`, `Points<Point2>` and one `DatumFrame`. There are no slots, cones or free axes.
+- Hole depth, the diameter of a `Cylinder[]` and tolerances are not checked.
+- A `Declare` frame cannot choose its X, so a vendor part turned about its bore cannot be made to fit.
+- A part file that states a layout cannot be built alone.

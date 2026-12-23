@@ -44,15 +44,23 @@ internal sealed partial class FirmamentModuleGraph
     {
         var origin = At(module, declaration.Name!.Span);
         module.Edits.Add(new(declaration.Span, Blank(module.Text, declaration.Span)));
+        if (ValueParameters(declaration, out var bad) is not { } parameters)
+        { Error("firmament-declare-template-invalid", $"A parameter of {declaration.Name.Text} needs its own name and the type Length, Angle, Int or Float.", At(module, bad!.Span)); return; }
+        if (!scope.Families.TryAdd(declaration.Name.Text, new(module, declaration, statements, parameters)))
+            Error("firmament-inventory-duplicate-name", $"'{declaration.Name.Text}' is declared twice.", origin);
+    }
+
+    private static IReadOnlyList<FamilyParameter>? ValueParameters(DeclarationSyntax declaration, out ArgumentSyntax? bad)
+    {
         var parameters = new List<FamilyParameter>();
         foreach (var parameter in declaration.Modifiers.Where(m => m.Name.Text == "Template").SelectMany(m => m.Arguments))
         {
-            if (parameter.Name is null || parameter.Value is not ReferenceSyntax { Name.Text: "Length" or "Angle" or "Int" or "Float" } type || parameters.Any(p => p.Name == parameter.Name.Text))
-            { Error("firmament-declare-template-invalid", $"A parameter of {declaration.Name.Text} needs its own name and the type Length, Angle, Int or Float.", At(module, parameter.Span)); return; }
+            bad = parameter;
+            if (parameter.Name is null || parameter.Value is not ReferenceSyntax { Name.Text: "Length" or "Angle" or "Int" or "Float" } type || parameters.Any(p => p.Name == parameter.Name.Text)) return null;
             parameters.Add(new(parameter.Name.Text, type.Name.Text, parameter.Default));
         }
-        if (!scope.Families.TryAdd(declaration.Name.Text, new(module, declaration, statements, parameters)))
-            Error("firmament-inventory-duplicate-name", $"'{declaration.Name.Text}' is declared twice.", origin);
+        bad = null;
+        return parameters;
     }
 
     private static bool IsTemplateUnit(DeclarationSyntax d) => d.Type.Name.Text == "Subassembly" && d.Modifiers.Any(m => m.Name.Text == "Template");
@@ -117,34 +125,42 @@ internal sealed partial class FirmamentModuleGraph
     private Reference? Specialize(Module module, PartFamily family, ExpressionSyntax use, SemanticSourceSpan origin)
     {
         var name = family.Declaration.Name!.Text;
-        Reference? Refuse(string message) { Error("firmament-declare-template-argument", message, origin); return null; }
-        var given = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal);
-        foreach (var argument in use is SpecializationSyntax s ? s.Arguments : [])
-        {
-            if (argument.Name is null || family.Parameters.All(p => p.Name != argument.Name.Text))
-                return Refuse($"{name} takes {string.Join(", ", family.Parameters.Select(p => $"{p.Name}: {p.Type}"))}, each by name.");
-            if (!given.TryAdd(argument.Name.Text, argument.Value)) return Refuse($"{argument.Name.Text} is given twice.");
-        }
-        var constants = Constants(module);
-        var values = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
-        foreach (var parameter in family.Parameters)
-        {
-            var isGiven = given.TryGetValue(parameter.Name, out var expression);
-            if (!isGiven && (expression = parameter.Default) is null) return Refuse($"{name} needs {parameter.Name}: {parameter.Type}.");
-            // An argument means what it says where it is written, a default what it says in the family.
-            var known = new Dictionary<string, FirmamentNumericEvaluation.Value>(isGiven ? constants : Constants(family.Module), StringComparer.Ordinal);
-            if (!isGiven) foreach (var (earlier, earlierValue) in values) known[earlier] = earlierValue;
-            if (!FirmamentNumericEvaluation.TryEvaluate(expression, out var value, known))
-                return Refuse($"{parameter.Name} = {FirmamentSyntaxWriter.Expression(expression!)} must be a number known here: a literal, a Static or arithmetic on them.");
-            if (value.Unit != parameter.Type switch { "Length" => "mm", "Angle" => "deg", _ => "" } || parameter.Type == "Int" && value.Number != double.Round(value.Number))
-                return Refuse($"{parameter.Name} is {FirmamentPartDeclaration.Show(value)}, but {name} takes {parameter.Name}: {parameter.Type}.");
-            values[parameter.Name] = value with { Number = double.Round(value.Number, 9) + 0d };
-        }
+        if (BindValues(name, family.Parameters, use, Constants(module), Constants(family.Module), out var refusal) is not { } values)
+        { Error("firmament-declare-template-argument", refusal!, origin); return null; }
         var variant = $"{name}<{string.Join(", ", values.Select(v => $"{v.Key}: {FirmamentPartDeclaration.Show(v.Value)}"))}>";
         var key = string.Join(",", values.Select(v => v.Value.Number.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
         if (!family.Members.TryGetValue(key, out var member))
             family.Members[key] = member = BindDeclaredPart(family.Module, family.Declaration, family.Statements, origin, variant, values);
         return member;
+    }
+
+    /// <summary>The value of each parameter, given by name or by default. Arguments mean what they say where they are written.</summary>
+    private static Dictionary<string, FirmamentNumericEvaluation.Value>? BindValues(string name, IReadOnlyList<FamilyParameter> parameters, ExpressionSyntax use,
+        IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> constants, IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> declared, out string? refusal)
+    {
+        refusal = null;
+        var given = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal);
+        foreach (var argument in use is SpecializationSyntax s ? s.Arguments : [])
+        {
+            if (argument.Name is null || parameters.All(p => p.Name != argument.Name.Text))
+                { refusal = $"{name} takes {string.Join(", ", parameters.Select(p => $"{p.Name}: {p.Type}"))}, each by name."; return null; }
+            if (!given.TryAdd(argument.Name.Text, argument.Value)) { refusal = $"{argument.Name.Text} is given twice."; return null; }
+        }
+        var values = new Dictionary<string, FirmamentNumericEvaluation.Value>(StringComparer.Ordinal);
+        foreach (var parameter in parameters)
+        {
+            var isGiven = given.TryGetValue(parameter.Name, out var expression);
+            if (!isGiven && (expression = parameter.Default) is null) { refusal = $"{name} needs {parameter.Name}: {parameter.Type}."; return null; }
+            // An argument means what it says where it is written, a default what it says in the family.
+            var known = new Dictionary<string, FirmamentNumericEvaluation.Value>(isGiven ? constants : declared, StringComparer.Ordinal);
+            if (!isGiven) foreach (var (earlier, earlierValue) in values) known[earlier] = earlierValue;
+            if (!FirmamentNumericEvaluation.TryEvaluate(expression, out var value, known))
+                { refusal = $"{parameter.Name} = {FirmamentSyntaxWriter.Expression(expression!)} must be a number known here: a literal, a Static or arithmetic on them."; return null; }
+            if (value.Unit != parameter.Type switch { "Length" => "mm", "Angle" => "deg", _ => "" } || parameter.Type == "Int" && value.Number != double.Round(value.Number))
+                { refusal = $"{parameter.Name} is {FirmamentPartDeclaration.Show(value)}, but {name} takes {parameter.Name}: {parameter.Type}."; return null; }
+            values[parameter.Name] = value with { Number = double.Round(value.Number, 9) + 0d };
+        }
+        return values;
     }
 
     private static Dictionary<string, FirmamentNumericEvaluation.Value> Constants(Module module)

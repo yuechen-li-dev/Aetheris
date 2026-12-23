@@ -130,7 +130,10 @@ internal static class FirmamentPartDeclaration
         return locator;
     }
 
-    internal static Contract? Bind(DeclarationSyntax declaration, IReadOnlyList<StatementSyntax> scope, string identity, string step,
+    /// <summary>The Concept a declaration claims, with every member it asks for.</summary>
+    internal sealed record Claim(string Concept, IReadOnlyDictionary<string, string> Members);
+
+    internal static Contract? Bind(DeclarationSyntax declaration, Claim? claim, string identity, string step,
         BrepBody body, StepFaceNames? names, string path, IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> arguments,
         IReadOnlyDictionary<string, FirmamentNumericEvaluation.Value> parameters, Action<string, string, FirmamentV2.FirmamentV2SourceSpan> error)
     {
@@ -186,26 +189,21 @@ internal static class FirmamentPartDeclaration
             else Fail("firmament-declare-frame-invalid", $"the axis of '{axisName}' is not square to '{planeName}'.", field);
         }
 
-        if (declaration.Annotation is ReferenceSyntax contract)
+        if (claim is not null)
         {
-            var concept = scope.OfType<DeclarationSyntax>().SingleOrDefault(d => d.Type.Name.Text == "Concept" && d.Name?.Text == contract.Name.Text && d.Body is not null);
-            if (concept is null) Fail("firmament-declare-contract-unknown", $"Concept '{contract.Name.Text}' is not declared beside it.", declaration);
-            else
+            var (concept, required) = (claim.Concept, claim.Members);
+            foreach (var (name, type) in required)
             {
-                var required = RequiredMembers(concept);
-                foreach (var (name, type) in required)
-                {
-                    var actual = members.TryGetValue(name, out var m) ? m.Kind : frames.ContainsKey(name) ? "DatumFrame" : null;
-                    if (type is not ("Plane" or "Cylinder" or "Cylinder[]" or "DatumFrame"))
-                        Fail("firmament-declare-contract-type", $"{contract.Name.Text}.{name} must be a Plane, Cylinder, Cylinder[] or DatumFrame.", declaration);
-                    else if (actual is null)
-                    { if (!spans.ContainsKey(name)) Fail("firmament-declare-contract-member-missing", $"{contract.Name.Text} requires {name}: {type}.", declaration); }
-                    else if (actual != type)
-                        Fail("firmament-declare-contract-mismatch", $"{contract.Name.Text} requires {name} to be a {type}, but on this body it is a {actual}.", spans[name]);
-                }
-                foreach (var extra in spans.Where(s => !required.ContainsKey(s.Key)))
-                    Fail("firmament-declare-contract-member-extra", $"{contract.Name.Text} has no member '{extra.Key}'.", extra.Value);
+                var actual = members.TryGetValue(name, out var m) ? m.Kind : frames.ContainsKey(name) ? "DatumFrame" : null;
+                if (type is not ("Plane" or "Cylinder" or "Cylinder[]" or "DatumFrame"))
+                    Fail("firmament-declare-contract-type", $"{concept}.{name} must be a Plane, Cylinder, Cylinder[] or DatumFrame.", declaration);
+                else if (actual is null)
+                { if (!spans.ContainsKey(name)) Fail("firmament-declare-contract-member-missing", $"{concept} requires {name}: {type}.", declaration); }
+                else if (actual != type)
+                    Fail("firmament-declare-contract-mismatch", $"{concept} requires {name} to be a {type}, but on this body it is a {actual}.", spans[name]);
             }
+            foreach (var extra in spans.Where(s => !required.ContainsKey(s.Key)))
+                Fail("firmament-declare-contract-member-extra", $"{concept} has no member '{extra.Key}'.", extra.Value);
         }
 
         if (!failed)
@@ -311,9 +309,6 @@ internal static class FirmamentPartDeclaration
         }
     }
 
-    private static Dictionary<string, string> RequiredMembers(DeclarationSyntax concept) =>
-        concept.Body!.Statements.OfType<FieldSyntax>().ToDictionary(f => f.Name.Text, f => FirmamentSyntaxWriter.Expression(f.Value), StringComparer.Ordinal);
-
     /// <summary>What a part publishes under one name, in a Concept's terms. The kind is null when it is none of them.</summary>
     internal sealed record PartMember(string? Kind, double? Diameter);
     /// <summary>The published members of a built part, measured on its body, whichever tool built it.</summary>
@@ -332,12 +327,18 @@ internal static class FirmamentPartDeclaration
         return result;
     }
     /// <summary>What a part lacks to be used where the Concept is asked for. More members than it asks for are fine.</summary>
-    internal static IReadOnlyList<string> Unsatisfied(DeclarationSyntax concept, IReadOnlyDictionary<string, PartMember> members) => RequiredMembers(concept)
+    internal static IReadOnlyList<string> Unsatisfied(IReadOnlyDictionary<string, string> required, IReadOnlyDictionary<string, PartMember> members) => required
         .Select(m => m.Value is not ("Plane" or "Cylinder" or "Cylinder[]" or "DatumFrame") ? $"{m.Key} must be a Plane, Cylinder, Cylinder[] or DatumFrame, not {m.Value}"
             : !members.TryGetValue(m.Key, out var actual) ? $"it publishes no {m.Key}: {m.Value}"
             : actual.Kind == m.Value ? null
             : actual.Kind is null ? $"{m.Key} must be a {m.Value}, but its faces are not one plane, one cylinder or a set of equal cylinders"
             : $"{m.Key} must be a {m.Value}, but on this body it is a {actual.Kind}").OfType<string>().ToArray();
+
+    internal static (Core.Math.Point3D Origin, Core.Math.Vector3D Outward)? PlaneOf(BrepBody body, IReadOnlyList<FaceId> faces) =>
+        Measure(body, faces) is { Plane: { } plane } m ? (plane.Origin, m.Outward ? plane.Normal.ToVector() : -plane.Normal.ToVector()) : null;
+    /// <summary>The separate cylinders the faces lie on; empty when any face is something else.</summary>
+    internal static IReadOnlyList<(Core.Math.Point3D Origin, Core.Math.Vector3D Axis, double Diameter)> CylindersOf(BrepBody body, IReadOnlyList<FaceId> faces) =>
+        Coaxial(body, faces).Select(g => { body.TryGetFaceSurface(g[0], out var s); var c = s!.Cylinder!.Value; return (c.Origin, c.Axis.ToVector(), 2 * c.Radius); }).ToArray();
 
     private static Measured? Measure(BrepBody body, IReadOnlyList<FaceId> faces)
     {

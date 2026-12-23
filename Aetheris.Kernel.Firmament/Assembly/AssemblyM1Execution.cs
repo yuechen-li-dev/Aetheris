@@ -519,6 +519,8 @@ public sealed class AssemblyM1Pipeline
                 ? AssemblyDefinitionMaterializer.MaterializeModule(parsed.Source.ModuleGraph, imported, identity, diagnostics, cache)
                 : cache is null ? Build() : cache.Materialize(identity, parsed.Source.DefinitionSource,
                     parsed.Source.SourceIdentity, diagnostics, project, Build, localCatalog: true);
+            // What a part says about its own layout holds wherever it is used, not only where a unit asks for it.
+            if (definition is not null) parsed.Source.ModuleGraph?.CheckLayout(identity, definition.Body, definition.Semantics, diagnostics);
             if (definition is not null) definitions.Add(definition.DefinitionIdentity, definition);
         }
         materializationWatch.Stop();

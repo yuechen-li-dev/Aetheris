@@ -22,6 +22,8 @@ internal sealed class RefinementCache
     public System.Collections.Concurrent.ConcurrentDictionary<LeafKey, CellClassification> Classifications { get; } = new();
     public System.Collections.Concurrent.ConcurrentDictionary<(LeafKey Leaf, int Samples), MechanicsQuadraturePlan> Plans { get; } = new();
     public System.Collections.Concurrent.ConcurrentDictionary<LeafKey, List<(double Xi, double Eta, double Zeta)>> SurfacePoints { get; } = new();
+    /// <summary>Stiffness of cut quadratic cells. The material does not change within a study.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<LeafKey, double[,]> Stiffness { get; } = new();
 }
 
 /// <summary>

@@ -202,6 +202,10 @@ public static class NamedRegionAuthoring
     internal static IReadOnlyList<string> Bodies(string source, string owner) => FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
         .Where(d => IsPart(d) && d.Name?.Text == owner).SelectMany(Subtree).Where(d => d.Name is not null && IsBody(d)).Select(d => d.Name!.Text).ToArray();
 
+    /// <summary>The bodies a source declares, in or out of a Model.</summary>
+    internal static IReadOnlyList<string> Bodies(string source) => FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
+        .Where(d => d.Name is not null && IsBody(d)).Select(d => d.Name!.Text).Distinct(StringComparer.Ordinal).ToArray();
+
     private static bool IsRegion(DeclarationSyntax d) => d.Type.Name.Text == "Region";
     private static bool IsBody(DeclarationSyntax d) => d.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "InlineStep" or "solid" || FirmamentV2Parser.IsPrimitiveDeclaration(d);
 

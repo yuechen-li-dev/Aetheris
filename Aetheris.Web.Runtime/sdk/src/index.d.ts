@@ -251,6 +251,12 @@ export interface FeaResult {
   openings: { center: [number,number,number]; radius: number; spine: [number,number] }[];
   supports: string[]; loads: string[]; applied: number[]; reaction: number[]; residualN: number;
   iterations: number; messages: string[];
+  /** Largest displacement at a point of the material, in mm. */
+  maximumDisplacement: number;
+  /** The refinement study of a solid; null for a layered plate. `error` is the estimated relative error of the peak stress. */
+  study: { status: 'converged' | 'unresolved' | 'failed'; stopReason: string; error: number | null; cycles: number; unknowns: number } | null;
+  /** Largest von Mises stress clear of rigid restraints, and the larger value beside one, if any. Lengths in mm. */
+  peak: { mpa: number; at: [number,number,number]; supportsMpa: number | null; clearance: number } | null;
   /** [x,y,z,ux,uy,uz] mm at nodes, measured from the lower corner of the analysis domain. */
   displacement: [number,number,number,number,number,number][];
   /** [x,y,z] mm and von Mises MPa at recovered stress sites. */

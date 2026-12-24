@@ -52,14 +52,22 @@ public static partial class Program
             a.Mode is not (AnalysisMode.ProductionSolid or AnalysisMode.LayeredPlate) ||
             FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d => d.Type.Name.Text == "solid"))
             throw new WebRuntimeException("fea-geometry","Use a native Box or rectangular Compose plate. Use the CLI for STEP, legacy solids and shell studies.");
+        if (a.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion)
+            throw new WebRuntimeException("fea-geometry","The contour view draws boxes and plates with through openings. Run aetheris fea in the CLI for this solid.");
+        var solid = a.Mode == AnalysisMode.ProductionSolid;
+        // A solid study starts from a grid of its own. A Lattice in the source is the CLI's single-solve grid.
+        if (solid) a = a with { Lattice = AdaptiveRefinement.StartingLattice(a.Body.ContinuumRegion, 100) };
         var grid = a.Lattice;
         if ((double)grid.CountX * grid.CountY * grid.CountZ > 4096 || a.Body.Openings.Count > 32)
             throw new WebRuntimeException("fea-size","Reduce the grid to 4096 cells or fewer and use at most 32 openings. Run larger studies in the CLI.");
         if (!a.RequestedFields.Contains(AnalysisResultField.Displacement) && !a.RequestedFields.Contains(AnalysisResultField.Stress))
             throw new WebRuntimeException("fea-field","Request Displacement or Stress in results to display a contour.");
         var layered = a.Mode == AnalysisMode.LayeredPlate;
-        var result = LinearElasticSolver.Solve(a,new MechanicsSolveOptions(CutCellQuadraturePerAxis:6,
+        // One browser thread: fewer unknowns than the CLI allows, and a study that runs out of them says so.
+        var study = solid ? AdaptiveRefinement.Run(a,new MechanicsSolveOptions(CellOrder:SolidCellOrder.Quadratic),new(MaximumCycles:4,DegreeOfFreedomBudget:9_000)) : null;
+        var result = study?.Final ?? LinearElasticSolver.Solve(a,new MechanicsSolveOptions(CutCellQuadraturePerAxis:6,
             RelativeResidualTolerance:layered ? 1e-8 : 1e-9, MaximumIterations:layered ? 15000 : null));
+        var peak = result.PeakClearOfSupports ?? result.RecoveredPeakStress;
         var messages = compiled.Diagnostics.Concat(result.Diagnostics).Where(d=>d.Severity!=AnalysisDiagnosticSeverity.Info)
             .Select(d=>d.Message).Distinct().ToArray();
         if (!result.IsSuccess || !result.Solver.Converged)
@@ -76,12 +84,20 @@ public static partial class Program
             loads = a.Loads.Select(l=>l.Region.Path).ToArray(),
             applied = Vector(result.Equilibrium.AppliedForceNewton), reaction = Vector(result.Equilibrium.ReactionForceNewton),
             residualN = result.Equilibrium.ResidualNewton.Length, result.Solver.Iterations, messages,
+            study = study is null ? null : new { study.Status, study.StopReason, error = study.PeakErrorEstimate, cycles = study.Cycles.Count,
+                unknowns = result.System.DegreesOfFreedom },
+            peak = peak is null ? null : new { mpa = peak.VonMisesPascal/1e6, at = Position(peak.Position),
+                supportsMpa = result.RecoveredPeakStress is { } any && any.VonMisesPascal > peak.VonMisesPascal ? any.VonMisesPascal/1e6 : (double?)null,
+                clearance = study is null ? 0 : 1000*AdaptiveRefinement.SupportClearance(a) },
+            maximumDisplacement = 1000*result.MaximumDisplacementMeters,
             openings = a.Body.Openings.Select(o => new { center = Position(o.Center), radius = 1000*o.Radius,
                 spine = new[] { 1000*o.HalfSpine.X, 1000*o.HalfSpine.Y } }).ToArray(),
             // Coordinates and translations in mm. Keep solver sites separate: never pair nodes with cell numbers.
-            displacement = result.Displacements.Select(n => (double[])[..Position(n.Position),
+            displacement = result.Displacements.Where(n => !solid || a.Body.ContinuumRegion.Contains(n.Position)).Select(n => (double[])[..Position(n.Position),
                 n.DisplacementMeters.X*1000,n.DisplacementMeters.Y*1000,n.DisplacementMeters.Z*1000]).ToArray(),
-            stress = (result.StressFields ?? []).Select(c => (double[])[..Position(c.Position),c.VonMisesPascal/1e6]).ToArray()
+            // Cell centres never reach a surface, where the stress is largest, so the resolved peak is a site of its own.
+            stress = (result.StressFields ?? []).Select(c => (double[])[..Position(c.Position),c.VonMisesPascal/1e6])
+                .Concat(peak is null || study is null ? [] : [[..Position(peak.Position),peak.VonMisesPascal/1e6]]).ToArray()
         };
     }
 }

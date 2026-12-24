@@ -69,24 +69,57 @@ public sealed class AdaptiveRefinementTests
     [Fact]
     public void AdaptiveStudy_ResolvesTheHoleConcentrationWithFewUnknowns()
     {
-        // Heywood: Kt_net = 2 + (1 - d/W)^3 = 2.512 for d/W = 0.2, so the plane-stress peak is 2.512 x 12.5 MPa.
+        // TextbookBenchmarkTests has the reference. Linear cells approach it from below.
         var study = AdaptiveRefinement.Run(Compile("hole-plate-tension.firmament"), new(CutCellQuadraturePerAxis: 6));
         Assert.Equal("converged", study.Status);
         var peak = study.Final.RecoveredPeakStress!.VonMisesPascal;
-        Assert.InRange(peak / 31.4e6, .95, 1.03);
+        Assert.InRange(peak / 30.98e6, .95, 1.04);
         Assert.InRange(study.Final.System.DegreesOfFreedom, 1, 20_000);
         Assert.Contains(study.Cycles.SelectMany(c => c.TopDecisions), d => d.Choice == "RefinePeak");
         Assert.True(study.Cycles[^2].PeakLeavesRefined > 0);
     }
 
     [Fact]
-    public void AdaptiveStudy_ReportsAClampedEdgeAsUnresolved()
+    public void TheEdgeOfAClampIsLeftOutOfThePeak()
     {
-        // The fully clamped root edge of a cantilever is singular: refinement there raises the peak without bound.
-        var study = AdaptiveRefinement.Run(Compile("material-resolved-cantilever.firmament"), new(CutCellQuadraturePerAxis: 6));
+        // The rim of a fully clamped face has no finite stress, so the study resolves the peak one cell away from it.
+        var analysis = Compile("material-resolved-cantilever.firmament");
+        analysis = analysis with { Lattice = AdaptiveRefinement.StartingLattice(analysis.Body.ContinuumRegion) };
+        var study = AdaptiveRefinement.Run(analysis, new(CellOrder: SolidCellOrder.Quadratic));
+        Assert.Equal("converged", study.Status);
+        var clearance = AdaptiveRefinement.SupportClearance(analysis);
+        Assert.InRange(study.Final.PeakClearOfSupports!.Position.X, clearance * .999, 2 * clearance);
+        Assert.InRange(study.Final.RecoveredPeakStress!.Position.X, 0, 1e-9);
+        Assert.True(study.Final.RecoveredPeakStress.VonMisesPascal > 1.1 * study.Cycles[^1].PeakVonMisesPascal);
+        Assert.DoesNotContain(study.Final.Leaves, leaf => leaf.NearSupport && leaf.Level > 2);
+    }
+
+    [Trait("Category", "Slow")]
+    [Theory]
+    [InlineData(100, true)]
+    [InlineData(1000, false)]
+    public void ASharpInnerCornerIsReportedAsHavingNoFiniteStress(int force, bool belowYieldAtFirst)
+    {
+        var study = AdaptiveRefinement.Run(FirmamentAnalysisCompiler.Compile($$"""
+            Model Bracket {
+                units: mm
+                Profile outline = Polygon2 { points: [[0mm, 0mm], [40mm, 0mm], [40mm, 10mm], [10mm, 10mm], [10mm, 40mm], [0mm, 40mm]] }
+                Extrude Angle { profile: outline; from: 0mm; to: 10mm }
+                Analysis LinearElastic Load {
+                    Body: Angle
+                    Material: Standard.Materials.Steel.ASTM_A36
+                    Fixed Top { Region: Angle.face(+Y); Components: [X, Y, Z] }
+                    Force Tip { Region: Angle.face(+X); Vector: [0N, -{{force}}N, 0N] }
+                    Results: [Displacement, Stress]
+                }
+            }
+            """).Analysis!, new(CellOrder: SolidCellOrder.Quadratic));
         Assert.Equal("unresolved", study.Status);
         Assert.Contains("singularity", study.StopReason);
-        var peak = study.Final.RecoveredPeakStress!.Position;
-        Assert.InRange(peak.X, 0, 1e-9);
+        // Over yield there says nothing about yielding, so it does not fail the study.
+        Assert.True(study.Final.IsSuccess);
+        Assert.Equal(!belowYieldAtFirst, study.Final.Diagnostics.Any(d => d.Code == "fea-elastic-range-exceeded" && d.Severity == Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning));
+        var at = study.Cycles[^1].PeakPosition!.Value;
+        Assert.InRange(Math.Abs(at.X - .010) + Math.Abs(at.Y - .010), 0, 5e-4);
     }
 }

@@ -1,0 +1,28 @@
+// Lame: a tube of radii 20 and 40 mm under 50 MPa inside, free ends. A quarter with its two cut faces on rollers.
+// At the bore: hoop 83.33 MPa, radial -50 MPa, von Mises 116.67 MPa, travel 9.83 um.
+Model TubeQuarter {
+    units: mm
+    Concept Struct layout on XY {
+        Point2 O { position: [0mm, 0mm] }
+        Point2 A { position: [20mm, 0mm] }
+        Point2 B { position: [40mm, 0mm] }
+        Point2 C { position: [0mm, 40mm] }
+        Point2 D { position: [0mm, 20mm] }
+        Line2 bottom { from: A; to: B }
+        Arc2 outside { center: O; from: B; to: C }
+        Line2 side { from: C; to: D }
+        Arc2 bore { center: O; from: A; to: D }
+    }
+    Profile Section using layout { Loop Outer { bottom |> outside |> side |> bore |> Close } }
+    Extrude Tube { profile: Section; from: 0mm; to: 10mm }
+    Region Bore { faces: [Tube.Side("profile:Section.Outer.bore")] }
+    Analysis LinearElastic Pressurised {
+        Body: Tube
+        Material: Standard.Materials.Steel.ASTM_A36
+        Fixed CutX { Region: Tube.face(-X); Components: [X] }
+        Fixed CutY { Region: Tube.face(-Y); Components: [Y] }
+        Fixed Base { Region: Tube.face(-Z); Components: [Z] }
+        Pressure Inside { Region: Bore; Value: 50MPa }
+        Results: [Displacement, Stress, ReactionForce]
+    }
+}

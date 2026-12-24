@@ -1,36 +1,71 @@
 # Linear-elastic FEA
 
-The default solid FEA path is `Analysis LinearElastic` with the `LinearElasticIsotropic` material model. It supports a native body or bounded canonical `inlineSTEP`, catalog material lookup, `Fixed` component constraints, total-resultant `Force`, requested displacement/strain/stress/reaction results, and an explicit vector-lattice resolution.
+Declare an `Analysis LinearElastic` beside a part: its material, what holds it and what loads it. `aetheris fea` solves it and prints the largest von Mises stress with an estimate of its error.
 
-Each lattice cell is a trilinear hexahedron enhanced with nine internal incompatible modes, condensed out of the global system. A plain trilinear cell cannot bend without spurious shear, so it reports deflections far below the true value on slender parts; the enhanced cell follows beam theory to a few percent with one or two cells through the depth. On a cut cell the modes are corrected over its occupied part, so constant strain is still reproduced exactly. `MechanicsSolveOptions.IncompatibleModes = false` restores the plain cell for comparison.
+```powershell
+aetheris fea fixtures/Canonical/FEA/hole-plate-tension.firmament
+```
 
-A cell the surface cuts is integrated with a 27-point rule fitted to the moments of its occupied part, so every stiffness term of the cell is integrated as it is over the true region rather than over a staircase of sub-cells. The moments come from bisection toward the surface: where the surface crosses a small box as one nearly flat sheet, the box is clipped to a plane, with a quadratic correction when the surface curves; edges, corners and thin walls bisect further. A flat cut is placed to about a millionth of a cell, including where other faces of the body lie on the lattice. A body at any orientation to the lattice therefore carries uniform stress exactly up to small errors along its edges; a bar rotated off all three axes stays within 0.1% of the exact displacement field. Classification of an imported STEP body is the costly step, hundreds to a few thousand point queries per cut cell, and runs in parallel across cells. `CutCellQuadraturePerAxis` sets the density of the occupied sample points used to read stress inside cut cells, not the stiffness integration.
+```text
+Starting grid 22 x 11 x 1, chosen from the shape. Quadratic cells, refined where the stress is least resolved.
+...
+Tension: ... max von Mises=30954245 Pa (estimated error 0.5%); converged
+```
 
-Stress is recovered by a weighted least-squares fit over the cells around each node, using the quadrature points of every cell at least a fifth full. Slivers of cut cells are left out because their strain is poorly determined. Values between nodes are trilinear. `RecoveredPeakStress` and `maxVonMises` report the largest von Mises value of this field over material points: nodes inside the body, cut-cell quadrature points and points located on the surface. Because the field is continuous, the peak's value and position depend on the solution rather than on where cell centres fall, and a refinement study can judge it. Under refinement the recovered peak approaches a stress concentration from below. On a finite plate with a central hole ([`hole-plate-tension.firmament`](../../../fixtures/Canonical/FEA/hole-plate-tension.firmament)) a uniform lattice with four cells per hole radius reads about 11% low, and about 7% low at six; [adaptive refinement](#refine-where-the-stress-concentrates) reaches 3% with a tenth of the unknowns. A peak that keeps rising under refinement marks a singularity, such as a sharp re-entrant corner or the edge of a fully clamped face.
+You do not mesh the part. A regular grid is laid over it, cells that the surface cuts are integrated over their occupied part, and the grid is refined where the stress needs it. The peak is reported as `converged` or `unresolved`.
 
-### Linear and quadratic cells
+### How close it gets
 
-`aetheris fea part.firmament --cells quadratic` solves with twenty-node cells. The default is `linear`, with eight nodes.
+These shapes have known answers. They are part of the test suite, each from two starting grids.
 
-- A linear cell holds nearly constant stress, so peaks read low until several cells fit in the radius of a hole.
-- In a quadratic cell stress varies linearly. It is read from the cells directly and averaged where they meet.
-- On one lattice, quadratic cells have three to four times as many unknowns. Use a coarser lattice: they need far fewer for the same peak.
-
-Add `--adapt` to refine at the peak. On the plate with a hole in `fixtures/Canonical/FEA`, whose peak is about 31.4 MPa:
-
-| Cells | Starting lattice | Unknowns | Peak |
+| Fixture | Known peak, von Mises | `aetheris fea` | Estimated error |
 | --- | --- | --- | --- |
-| Linear | 40 × 20 × 2 | 7,704 | 22.1 MPa |
-| Linear | 80 × 40 × 4 | 49,260 | 28.1 MPa |
-| Linear, `--adapt` | 60 × 30 × 3 | 24,627 | 30.6 MPa |
-| Quadratic | 40 × 20 × 2 | 27,636 | 30.5 MPa |
-| Quadratic, `--adapt` | 24 × 12 × 1 | 9,228 | 31.3 MPa |
+| [Plate with a hole](../../../fixtures/Canonical/FEA/hole-plate-tension.firmament) | 30.98 MPa (fitted fine mesh) | 30.95 | 0.5% |
+| [Tube under pressure](../../../fixtures/Canonical/FEA/Textbook/pressurised-tube.firmament) | 116.67 MPa (Lamé) | 116.82 | 0.8% |
+| [Curved bar](../../../fixtures/Canonical/FEA/Textbook/curved-bar.firmament) | 64.41 MPa (Golovin) | 64.65 | 0.9% |
+| [Twisted shaft](../../../fixtures/Canonical/FEA/Textbook/twisted-shaft.firmament) | 110.27 MPa (Coulomb) | 110.36 | 0.5% |
 
-`--cells` applies to solids. Shell and plate modes have their own elements.
+The [bent rod](../../../fixtures/Canonical/FEA/Textbook/bent-rod.firmament) and the [cantilever](../../../fixtures/Canonical/FEA/cantilever.firmament) agree with beam theory at half length to 1%, and at the end to 1.5%.
 
-The solver factors the constrained system directly (sparse Cholesky, minimum-degree ordering) and falls back to Jacobi-preconditioned CG when the factor would be too large or the system is not positive definite; `SolverConvergence.Method` records which ran.
+The estimate is not a bound. Over 37 combinations of these four shapes and starting grids the error was at most 2.5%, and within the estimate each time.
 
-Helios can run the solid and layered examples locally. From Design choose **FEA**, select the study and choose **Run analysis**. The web SDK exposes `draftFea(source)` for an editable copy and `solveFea(source)` for a single-grid solve. It returns separate nodal motion in mm and recovered stress in MPa. Use the CLI for qualification, STEP and shell studies.
+### Which solids
+
+Any part with one solid body whose build succeeds: extrusions, revolves, cylinders, drilled and finished stock, or an imported STEP body (`inlineSTEP`). Boxes and plates with through openings are read directly. Every other solid is built and read from its exact surfaces. A part with several bodies is refused.
+
+The analysis uses the part's own coordinates, except that a `Box` or a rectangular `Compose` starts at the origin.
+
+### Near a rigid support
+
+Where a `Fixed` face meets a free one, the elastic stress has no finite value: every finer grid reports more. The peak therefore leaves out one starting cell around faces that are held sideways, and a line of the output names the larger stress there. A face held only along its own normal, as on a symmetry plane, has no such edge.
+
+A sharp inner corner has no finite stress either. The study says so and stays `unresolved`. Round the corner in the model, or read the stress a short distance away.
+
+### Cells and single grids
+
+A study uses twenty-node quadratic cells and picks its own starting grid. `Lattice` in the source sets the grid of a single solve, not of the study.
+
+| Option | Effect |
+| --- | --- |
+| `--lattice 24,12,2` | Start from this grid |
+| `--uniform` | Solve one grid once, with no error estimate. Uses `Lattice` from the source. Also writes the Abaqus deck |
+| `--cells linear` | Eight-node cells, for comparison. One grid unless `--adapt` is given |
+
+A linear cell holds nearly constant stress, so its peaks read low: 22.1 MPa for the plate on 40 × 20 × 2 cells. `--qualify`, `--rotate` and `--auto-mode` still use linear cells on uniform grids unless `--cells quadratic` is given. Shell and plate modes have their own elements.
+
+### How it works
+
+A linear cell is a trilinear hexahedron with nine internal incompatible modes, condensed out of the global system. Without them it could not bend without spurious shear. `MechanicsSolveOptions.IncompatibleModes = false` restores the plain cell.
+
+A cell the surface cuts is integrated with a rule fitted to the moments of its occupied part: 27 points for linear cells and 125 for quadratic ones. The moments come from bisection toward the surface. Where the surface crosses a small box as one nearly flat sheet, the box is clipped to a plane, with a quadratic correction when the surface curves. A flat cut is placed to about a millionth of a cell, so a body at any orientation to the grid carries uniform stress almost exactly.
+
+A solid other than a box is read by which side of each nearby surface a point is on. The winding number of its fine mesh settles which combinations of sides are material.
+
+In quadratic cells stress is read from the cells and averaged where they meet. Around cut cells a quadratic is fitted to the stress inside the material instead, because nodes there can lie outside it. In linear cells stress is a least-squares fit over the cells around each node. `RecoveredPeakStress` is the largest value of this field over points of the material, and `maximumDisplacementMeters` the largest displacement of one.
+
+The solver factors the constrained system directly (sparse Cholesky, ordered by planes through the grid) and falls back to Jacobi-preconditioned CG when the factor would be too large or the system is not positive definite; `SolverConvergence.Method` records which ran.
+
+Helios can run the solid and layered examples locally. From Design choose **FEA**, select the study and choose **Run analysis**. The web SDK exposes `draftFea(source)` for an editable copy and `solveFea(source)` for the same refinement study with fewer unknowns than the CLI allows. It returns the peak with its estimated error, nodal motion in mm and recovered stress in MPa. Its contour view draws boxes and plates with through openings. Use the CLI for other solids, STEP, qualification and shell studies.
 
 Run the aluminum cantilever example with
 
@@ -64,9 +99,9 @@ Model CantileverWitness {
 
 `Force`'s `Vector` is the total resultant distributed across the selected boundary, not a force per node. Native FEA consumes ordinary Model geometry such as `Box Beam { Size: [...] }`; it does not require a separate `solid` declaration dialect. The solver uses a cut-cell/vector-lattice formulation over the occupied body; it is not a conventional user-authored finite-element mesh. The fixture's simple cantilever provides a physically interpretable sanity witness, but it does not imply general solver qualification for nonlinear, anisotropic, plastic, contact, thermal, or dynamic physics.
 
-The A36 witness [`material-resolved-cantilever.firmament`](../../../fixtures/Canonical/FEA/material-resolved-cantilever.firmament) is a 100 × 30 × 15 mm beam under a 500 N tip load. At `Lattice: [16, 2, 2]`, Preview 3 reports `25.0619 µm`; Euler–Bernoulli beam theory with the catalog's 200 GPa modulus predicts about `24.7 µm`. This is a narrow sanity comparison, not a general accuracy claim.
+The A36 witness [`material-resolved-cantilever.firmament`](../../../fixtures/Canonical/FEA/material-resolved-cantilever.firmament) is a 100 × 30 × 15 mm beam under a 500 N tip load. With `--uniform --cells linear` its `Lattice: [16, 2, 2]` reports `25.06 µm`; Euler–Bernoulli beam theory with the catalog's 200 GPa modulus predicts about `24.7 µm` along the axis.
 
-Native selectors preserve the body identifier: the example uses `Beam.face(-X)` and `Beam.face(+X)`. Imported selectors use AP242 identity such as `body.face(#170)` after bounded inline import. [`inline-step-cantilever.firmament`](../../../fixtures/Canonical/FEA/inline-step-cantilever.firmament) is a supported imported example. Arbitrary imported containment is not promised; affected bodies fail loudly with `firmament-analysis-inline-step-containment-unsupported`.
+Native selectors preserve the body identifier: the example uses `Beam.face(-X)` and `Beam.face(+X)`. Imported selectors use AP242 identity such as `body.face(#170)` after bounded inline import. [`inline-step-cantilever.firmament`](../../../fixtures/Canonical/FEA/inline-step-cantilever.firmament) is a supported imported example. A body whose inside cannot be told from its outside fails with `firmament-analysis-inline-step-containment-unsupported`.
 
 ## Perforated stock and distributed boundaries
 
@@ -76,8 +111,9 @@ four-sided Base and through shafts or `Slot<Capsule>` cuts. The analysis
 origin is at the stock's minimum corner. Keep positive material between
 openings and around the outside. The solid solver accepts rotated slots.
 Use side faces for loads and restraints on slotted or multiply drilled stock.
-The broad faces would require integration around every trim. Blind cuts,
-side drilling, recesses and edge finishes remain outside this native path.
+The broad faces would require integration around every trim. A stock with
+blind cuts, side drilling, recesses or edge finishes is built and analysed
+as its exact solid.
 
 The [pin plate](../../../fixtures/Canonical/FEA/pin-plate.firmament)
 has a 20 mm pin bore and a separate 10 mm relief. Its solid analysis uses
@@ -129,7 +165,36 @@ several flat faces:
   `Traction` and `Pressure` act on every face at the stated value.
 - The reaction is one total for the condition. In the JSON report each face is listed
   separately, as `Clamp[face(-X)]`, with the declared name as `condition`.
-- A `Bearing` takes one shaft.
+- A `Bearing` takes one shaft, and a `Moment` one face.
+
+### Curved faces and moments
+
+On a solid that is built first, a condition can name a curved wall: cylindrical, conical,
+spherical or toroidal. `Pressure` acts along the wall's own normals. `Force` spreads its
+total over the wall. `Fixed` holds a wall in all three directions; holding only some of them
+there is refused.
+
+```firmament
+Region Bore { faces: [Tube.Side("profile:Section.Outer.bore")] }
+Analysis LinearElastic Pressurised {
+    ...
+    Pressure Inside { region: Bore; value: 50MPa }
+}
+```
+
+If a name does not match, the message lists the walls the part has. Some constructions
+report only their axis faces, such as `Part.face(+Z)`.
+
+`Moment` turns a face about its own centre without pushing it. Its `Vector` is in `Nm` or
+`Nmm`, along the axis of the turn.
+
+```firmament
+Moment Twist { region: Bar.face(+Z); vector: [0Nm, 0Nm, 100Nm] }
+```
+
+The traction grows linearly from the centre. On the end of a round shaft this is the exact
+torsion stress, and about a line in a flat face it is the exact bending stress. Curved
+walls and moments require `ProductionSolid` and have no Abaqus deck.
 
 On an imported part, declare the body with `InlineStep Source { path: "..." }`
 and name its faces as `Source.face(#170)`.
@@ -260,28 +325,25 @@ overrides.
 
 ### Refine where the stress concentrates
 
-`--adapt` replaces the single solve with an adaptive study. After each solve every occupied cell is judged, and the higher utility wins:
+After each solve the study judges every occupied cell, and the higher utility wins:
 
-- **Refine at the peak.** A cell touching the peak recovered stress is split first, since the peak is the quantity being resolved.
-- **Refine.** Scores the cell's share of the largest error indicator (the energy norm of recovered minus element stress) and, squared, its share of the peak stress, less a small cost per level.
+- **Refine at the peak.** Cells within one cell of the peak stress are split first, since the peak is the quantity being resolved. Where their stress error is above 4% of the peak they are halved twice.
+- **Refine.** Scores the cell's share of the largest error indicator (the energy norm of the cell's own stress less the continuous one) and, squared, its share of the peak stress, less a small cost per level.
 - **Keep.** Scores a fixed threshold.
 
-Splitting is refused at the maximum level and once the degree-of-freedom budget is spent; cells are offered in order of value. Split cells are halved in each axis, neighbouring occupied cells differ by at most one level, and a node on the face or edge of a larger neighbour follows that neighbour's field, so the mesh stays conforming.
+A cell is not split once its stress error is below 0.3% of the peak, at the maximum level, or when the unknowns run out. Beside a rigid support cells are split once. Neighbouring cells differ by at most one level, and a node on the face or edge of a larger neighbour follows that neighbour's field, so the mesh stays conforming.
 
 ```powershell
-aetheris fea fixtures/Canonical/FEA/hole-plate-tension.firmament --adapt
-aetheris fea part.firmament --adapt --adapt-levels 5 --adapt-budget 400000 --json
+aetheris fea part.firmament --adapt-levels 6 --adapt-budget 120000 --json
 ```
 
-Each cycle prints its unknowns, cells, deepest level, peak, strain energy, global error estimate and the number of cells refined; `adaptive.cycles` carries the same rows with the leading decisions. The study is `converged` when the peak and strain energy change less than 2% and 0.5% in a cycle that followed refining the peak's own cells; a peak that stops moving only because nothing near it was refined does not count. It stops `unresolved` at the cycle limit (8), at the maximum level (`--adapt-levels`, default 4, at most 6) or at the budget (`--adapt-budget`, default 250,000). When the peak keeps growing by a similar factor each cycle while the energy has settled, the stop reason names the likely cause: a stress singularity, such as the edge of a fully clamped face or a sharp re-entrant corner, where no mesh gives a finite answer.
+Each cycle prints its unknowns, cells, deepest level, peak, strain energy, global error estimate and the number of cells refined; `adaptive.cycles` carries the same rows with the leading decisions.
 
-| Fixture | Uniform lattice | Adaptive |
-| --- | --- | --- |
-| Plate with a central hole | 29.2 MPa at 109,000 unknowns | 30.4 MPa at 9,500 unknowns, converged |
-| Pin-loaded plate | 4.26 MPa at 63,000 unknowns, still rising | 4.40 MPa at 6,100 unknowns, converged |
-| Clamped cantilever | rising | rising into the clamped edge, unresolved |
+The study is `converged` when, after the peak's own cells were refined, the peak changed less than 2%, the strain energy less than 0.5%, and the stress error in the peak's cells is under 3%. It also ends `converged` when no cell worth refining is above 0.3%. It stops `unresolved` after 8 cycles, at the maximum level (`--adapt-levels`, default 5, at most 6) or at the budget (`--adapt-budget`, default 60,000 unknowns). When the peak keeps growing while the energy has settled, the stop reason names a stress singularity.
 
-Adaptive refinement applies to the solid lattice and does not combine with `--qualify`. It writes no Abaqus deck, because the exporter describes the unrefined lattice. A STEP body refines more slowly than an analytic one, because each new cut cell is classified against the imported surfaces.
+`adaptive.peakErrorEstimate` is twice the larger of the last change in the peak and the stress error in its cells, and never below 0.5%. `adaptive.vonMisesAtSupportsPascal` and `adaptive.supportClearanceMeters` describe what was left out at supports.
+
+The study applies to solids and does not combine with `--qualify`. It writes no Abaqus deck, because the exporter describes one unrefined grid.
 
 ### Analysis packages
 

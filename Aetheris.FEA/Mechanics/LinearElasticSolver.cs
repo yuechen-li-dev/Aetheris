@@ -4,6 +4,7 @@ using Aetheris.Continuum.Boundaries;
 using Aetheris.Continuum.Lattice;
 using Aetheris.Continuum.Regions.Analytic;
 using Aetheris.FEA.Analysis;
+using Aetheris.FEA.Geometry;
 using Aetheris.Kernel.Core.Judgment;
 using Aetheris.Kernel.Core.Math;
 
@@ -26,6 +27,13 @@ public sealed record MechanicsSolveOptions(
     /// <summary>Shared by the solves of one adaptive study; null for a single solve.</summary>
     internal RefinementCache? Cache { get; init; }
     internal bool ShiftPlateGrid { get; init; }
+
+    /// <summary>How far from a rigid restraint a stress must be, in metres, to count towards
+    /// <see cref="LinearElasticAnalysisResult.PeakClearOfSupports"/>. Zero leaves no zone.</summary>
+    public double SupportClearance { get; init; }
+
+    /// <summary>Off while a study refines: it checks the peak it ends with.</summary>
+    internal bool CheckYield { get; init; } = true;
 
     /// <summary>Optional synchronous inspection of the constrained system in solver coordinates.
     /// The vectors are valid for the callback only. Includes unconverged PCG returns.</summary>
@@ -69,9 +77,9 @@ public static partial class LinearElasticSolver
         }
         var lattice=new LatticeSpec(region.Bounds,counts.X,counts.Y,counts.Z);
         var domainStart = Stopwatch.GetTimestamp();
-        var cache = options.Cache;
-        var grid = cache?.Grid is { } known && cache.GridLattice == lattice ? known : ContinuumGridClassifier.Classify(region, lattice, 2);
-        if (cache is not null) { cache.Grid = grid; cache.GridLattice = lattice; }
+        var cache = options.Cache ?? new RefinementCache();
+        var grid = cache.Grid is { } known && cache.GridLattice == lattice ? known : ContinuumGridClassifier.Classify(region, lattice, 2);
+        cache.Grid = grid; cache.GridLattice = lattice;
         var basis = CellBasis.Of(options.CellOrder);
         var mesh = options.Refinement is { Count: > 0 } boxes ? LeafMesh.Build(region, lattice, grid, boxes, cache, basis) : LeafMesh.Uniform(lattice, grid, basis);
         var domainTime = Stopwatch.GetElapsedTime(domainStart);
@@ -94,7 +102,7 @@ public static partial class LinearElasticSolver
                 return plan;
             }
             // A cached plan is reused only for cut leaves; its points are rebuilt from the same leaf, so positions match.
-            plans[index] = cache is not null && cell.Classification == CellClassification.Cut
+            plans[index] = cell.Classification == CellClassification.Cut
                 ? cache.Plans.GetOrAdd((mesh.KeyOf(cell.Index), options.CutCellQuadraturePerAxis), _ => Build()) : Build();
         });
         var active = new List<(ContinuumCell Cell, MechanicsQuadraturePlan Plan)>(candidates.Length);
@@ -142,7 +150,10 @@ public static partial class LinearElasticSolver
         Parallel.For(0, active.Count, index =>
         {
             if (source[index] == index)
-                cellMatrices[index] = CellStiffness(active[index].Cell.Bounds, active[index].Plan, constitutive, elementStrains, active[index].Cell.Index, basis);
+            {
+                double[,] Build() => CellStiffness(active[index].Cell.Bounds, active[index].Plan, constitutive, elementStrains, active[index].Cell.Index, basis);
+                cellMatrices[index] = elementStrains is null && active[index].Cell.Classification == CellClassification.Cut ? cache.Stiffness.GetOrAdd(mesh.KeyOf(active[index].Cell.Index), _ => Build()) : Build();
+            }
         });
         for (var index = 0; index < active.Count; index++)
         {
@@ -172,7 +183,14 @@ public static partial class LinearElasticSolver
             try{resolved=planar.TryResolvePlanarBoundary(binding.Path,binding.ExactBrepFaceId,out domain);}
             catch(NotSupportedException exception){semanticFaceTime+=Stopwatch.GetElapsedTime(semanticStart);diagnostics.Add(new("fea-boundary-geometry-unsupported",AnalysisDiagnosticSeverity.Error,exception.Message,binding.Provenance));return null;}
             semanticFaceTime+=Stopwatch.GetElapsedTime(semanticStart);
-            if(!resolved){diagnostics.Add(new("fea-boundary-region-unresolved",AnalysisDiagnosticSeverity.Error,$"Semantic region '{binding.Path}' did not resolve to an exact planar face.",binding.Provenance));return null;}
+            if(!resolved&&region is ICurvedBoundaryCapability walls&&walls.TryResolveCurvedBoundary(binding.Path,binding.ExactBrepFaceId,out var wall))
+            {
+                var planStart=Stopwatch.GetTimestamp();
+                try{return boundaryPlans[key]=MechanicsBoundaryQuadrature.Create(wall,binding,mesh,active.Select(item=>item.Cell.Index).ToHashSet());}
+                catch(MechanicsBoundaryLoweringException exception){diagnostics.Add(new(exception.Code,AnalysisDiagnosticSeverity.Error,exception.Message,binding.Provenance));return null;}
+                finally{boundaryPlanTime+=Stopwatch.GetElapsedTime(planStart);}
+            }
+            if(!resolved){diagnostics.Add(new("fea-boundary-region-unresolved",AnalysisDiagnosticSeverity.Error,$"Semantic region '{binding.Path}' did not resolve to a flat, cylindrical, conical, spherical or toroidal face.",binding.Provenance));return null;}
             if(!domain.TryOrientFromMaterialSide(region,out domain)){diagnostics.Add(new("fea-material-side-ambiguity",AnalysisDiagnosticSeverity.Error,$"Semantic region '{binding.Path}' did not provide an unambiguous CIR material side.",binding.Provenance));return null;}
             try{var planStart=Stopwatch.GetTimestamp();var created=MechanicsBoundaryQuadrature.Create(domain,binding,active.Select(item=>item.Cell).ToArray(),basis);boundaryPlanTime+=Stopwatch.GetElapsedTime(planStart);boundaryPlans[key]=created;return created;}
             catch(MechanicsBoundaryLoweringException exception){diagnostics.Add(new(exception.Code,AnalysisDiagnosticSeverity.Error,exception.Message,binding.Provenance));return null;}
@@ -209,6 +227,8 @@ public static partial class LinearElasticSolver
         var loadAssemblyTime=Stopwatch.GetElapsedTime(loadAssemblyStart);
         var constraintStart=Stopwatch.GetTimestamp();
         var constraintPlans=analysis.Constraints.ToDictionary(item=>item.Id,item=>Plan(item.Region),StringComparer.Ordinal);
+        foreach(var partial in analysis.Constraints.Where(c=>c.Components.Count<3&&constraintPlans[c.Id] is {Curved:true}))
+            diagnostics.Add(new("fea-curved-partial-restraint",AnalysisDiagnosticSeverity.Error,$"'{partial.Id}' holds only {string.Join(", ",partial.Components.Order())} on a curved face. Fix all three components there, or put the restraint on a flat face.",partial.Provenance));
         if(diagnostics.Any(d=>d.Severity==AnalysisDiagnosticSeverity.Error)) return Failure(analysis,diagnostics);
         var boundaryChoices=SelectBoundaryEnforcement(analysis,constraintPlans,nodeId,nodes,basisPlan,active);
         var prescribed = ResolveConstraints(analysis,constraintPlans,nodeId,nodes,basisPlan,boundaryChoices,diagnostics,out var constrainedNodes);
@@ -266,7 +286,9 @@ public static partial class LinearElasticSolver
         var fields = RecoverFields(active, nodeId, expandedSolution, constitutive, strains);
         IRecoveredStress recovered = basis.Order == 1 ? PatchRecovery.Recover(active, nodeId, expandedSolution, constitutive, strains, hanging)
             : new AveragedStress(active, nodeId, expandedSolution, strains);
-        var recoveredPeak = recovered.Peak(region, active, cache);
+        var supports = SupportZone.Of(analysis, constraintPlans, options.SupportClearance);
+        var (recoveredPeak, clearPeak) = recovered.Peak(region, active, cache, supports);
+        var farthest = FarthestInMaterial(region, active, nodeId, expandedSolution, cache);
         var leafEvidence = recovered.Indicators(active, nodeId, expandedSolution, constitutive, strains, material.YoungsModulusPascal, material.PoissonRatio);
         var stressProbes=CreateValidationStressProbes(analysis,options.DomainTransform,active,nodeId,expandedSolution,constitutive,loadEvidence,strains);
         var algebraicEnergy=.5*Dot(solution,volumeMatrix.Multiply(solution));var integratedEnergy=IntegratedStrainEnergy(active,nodeId,expandedSolution,constitutive,strains);var energyResidual=double.Abs(algebraicEnergy-integratedEnergy);
@@ -293,8 +315,8 @@ public static partial class LinearElasticSolver
         var reaction = reactions.Aggregate(Vector3D.Zero, (sum, value) => sum + value.ForceNewton);
         double span=(region.Bounds.Max-region.Bounds.Min).Length;
         var equilibrium=AnalysisChecks.Balance(analysis,reaction,torque,loadEvidence,[],span,diagnostics);
-        AnalysisChecks.CheckRange(analysis,displacements.Max(n=>n.DisplacementMeters.Length),span,
-            recoveredPeak?.VonMisesPascal??fields.Max(f=>f.VonMisesPascal),diagnostics);
+        AnalysisChecks.CheckRange(analysis,farthest.DisplacementMeters.Length,span,
+            (clearPeak??recoveredPeak)?.VonMisesPascal??fields.Max(f=>f.VonMisesPascal),diagnostics,options.CheckYield);
         var recoveryTime = Stopwatch.GetElapsedTime(recoveryStart);
         var fractions = active.Select(item => item.Plan.IntegratedVolume / CellVolume(item.Cell.Bounds)).Order().ToArray();
         var tiny = new TinyCellDiagnostics(fractions[0], fractions.Count(x => x < .01), fractions.Count(x => x < .05), fractions.Count(x => x < .10), fractions);
@@ -316,7 +338,9 @@ public static partial class LinearElasticSolver
             new(domainTime,quadratureTime,assemblyTime,boundaryTime,convergence.Runtime,recoveryTime,sparseBytes,resultBytes,semanticFaceTime,boundaryPlanTime,loadAssemblyTime,constraintTime){Factorization=factorTime,FactorNonzeros=direct?.FactorNonzeros??0},diagnostics,loadEvidence,lowering,energy,reportedStressProbes,strainFields,stressFields)
             {
                 RecoveredPeakStress=wantsStress?recoveredPeak:null,
-                Leaves=leafEvidence,
+                PeakClearOfSupports=wantsStress?clearPeak:null,
+                LargestDisplacement=analysis.RequestedFields.Contains(AnalysisResultField.Displacement)?farthest:null,
+                Leaves=supports.IsEmpty?leafEvidence:leafEvidence.Select(leaf=>supports.Reaches(leaf.Bounds)?leaf with{NearSupport=true}:leaf).ToArray(),
                 ProbeValues=options.Probes.Select(Probe).ToArray(),
                 ProbeStresses=wantsStress?options.Probes.Select(ProbeStress).ToArray():[]
             };
@@ -1159,7 +1183,8 @@ public static partial class LinearElasticSolver
                     error+=(normal+shear)*point.Weight;
                     peak=Math.Max(peak,recoveredStress.VonMises());
                 }
-                result.Add(new(cell.Index,cell.Bounds,nodeId.Mesh.LevelOf(cell.Index),Math.Sqrt(Math.Max(error,0)),Math.Sqrt(Math.Max(energy,0)),Math.Max(peak,LeafPeaks.GetValueOrDefault(cell.Index))));
+                result.Add(new(cell.Index,cell.Bounds,nodeId.Mesh.LevelOf(cell.Index),Math.Sqrt(Math.Max(error,0)),Math.Sqrt(Math.Max(energy,0)),Math.Max(peak,LeafPeaks.GetValueOrDefault(cell.Index)))
+                    {StressErrorPascal=Math.Sqrt(young*Math.Max(error,0)/plan.IntegratedVolume),Volume=plan.IntegratedVolume});
             }
             return result;
         }
@@ -1168,18 +1193,19 @@ public static partial class LinearElasticSolver
         /// Largest recovered von Mises stress over material points: nodes inside the body, the occupied quadrature points
         /// of cut cells, and points located on the surface inside cut cells.
         /// </summary>
-        public RecoveredStressPeak? Peak(IContinuumRegion region,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,RefinementCache? cache=null)
+        public (RecoveredStressPeak? Any,RecoveredStressPeak? Clear) Peak(IContinuumRegion region,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,RefinementCache cache,SupportZone supports)
         {
-            RecoveredStressPeak? best=null;double leafBest=0;
+            RecoveredStressPeak? best=null,clear=null;double leafBest=0;var near=false;
             void Offer(Point3D position,SymmetricTensor? stress)
             {
                 if(stress is not { } s)return;var vm=s.VonMises();
                 leafBest=Math.Max(leafBest,vm);
                 if(best is null||vm>best.VonMisesPascal)best=new(position,s,vm);
+                if((clear is null||vm>clear.VonMisesPascal)&&!(near&&supports.Holds(position)))clear=new(position,s,vm);
             }
             foreach(var (cell,plan) in active)
             {
-                leafBest=0;
+                leafBest=0;near=supports.Reaches(cell.Bounds);
                 int n=0;
                 foreach(var key in mesh.Keys(cell.Index))
                 {
@@ -1191,8 +1217,7 @@ public static partial class LinearElasticSolver
                 if(cell.Classification!=CellClassification.Inside)
                 {
                     foreach(var point in plan.MaterialPoints)Offer(point.Position,Interpolate(cell,point.Position));
-                    var surfacePoints=cache is null?SurfacePoints(region,cell.Bounds,SurfaceSubdivisions)
-                        :cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index),_=>SurfacePoints(region,cell.Bounds,SurfaceSubdivisions));
+                    var surfacePoints=cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index),_=>SurfacePoints(region,cell.Bounds,SurfaceSubdivisions));
                     foreach(var (xi,eta,zeta) in surfacePoints)
                     {
                         var surface=ToPhysical(cell.Bounds,xi,eta,zeta);
@@ -1201,7 +1226,7 @@ public static partial class LinearElasticSolver
                 }
                 LeafPeaks[cell.Index]=leafBest;
             }
-            return best;
+            return (best,clear);
         }
     }
 
@@ -1280,22 +1305,75 @@ public static partial class LinearElasticSolver
     {
         var declared=orientation is { } transform?transform.Apply(load.VectorSi):load.VectorSi;
         var nodal=new Dictionary<int,Vector3D>();
+        var points=plan.Fragments.SelectMany(f=>f.Points);
+        var turn=load.Kind==BoundaryLoadKind.Moment?CoupleRate(points,plan.ExactCentroid,declared):Vector3D.Zero;
         foreach(var fragment in plan.Fragments)
         {
             var ids=nodeId.CellKeys(fragment.Cell).Select(key=>nodeId[key]).ToArray();
             foreach(var point in fragment.Points)
             {
-                var traction=load.Kind switch {BoundaryLoadKind.ResultantForce=>declared/plan.ExactSelectedArea,BoundaryLoadKind.Pressure=>point.OutwardNormal*(-load.PressurePascal),_=>declared};
+                var traction=load.Kind switch {BoundaryLoadKind.Moment=>turn.Cross(point.Position-plan.ExactCentroid),BoundaryLoadKind.ResultantForce=>declared/plan.ExactSelectedArea,BoundaryLoadKind.Pressure=>point.OutwardNormal*(-load.PressurePascal),_=>declared};
                 var force=traction*point.AreaWeight;
                 for(var n=0;n<ids.Length;n++)if(double.Abs(point.ShapeFunctions[n])>1e-15)nodal[ids[n]]=nodal.GetValueOrDefault(ids[n])+force*point.ShapeFunctions[n];
             }
         }
         var resultant=nodal.Values.Aggregate(Vector3D.Zero,(sum,value)=>sum+value);var moment=Vector3D.Zero;
         foreach(var pair in nodal)moment+=new Vector3D(nodes[pair.Key].Position.X,nodes[pair.Key].Position.Y,nodes[pair.Key].Position.Z).Cross(pair.Value);
-        var expected=load.Kind switch{BoundaryLoadKind.ResultantForce=>declared,BoundaryLoadKind.Pressure=>plan.Fragments.SelectMany(f=>f.Points).Aggregate(Vector3D.Zero,(sum,p)=>sum+p.OutwardNormal*(-load.PressurePascal*p.AreaWeight)),_=>declared*plan.ExactSelectedArea};
-        var centroid=new Vector3D(plan.ExactCentroid.X,plan.ExactCentroid.Y,plan.ExactCentroid.Z);var expectedMoment=centroid.Cross(expected);
+        var expected=load.Kind switch{BoundaryLoadKind.Moment=>Vector3D.Zero,BoundaryLoadKind.ResultantForce=>declared,BoundaryLoadKind.Pressure=>plan.Fragments.SelectMany(f=>f.Points).Aggregate(Vector3D.Zero,(sum,p)=>sum+p.OutwardNormal*(-load.PressurePascal*p.AreaWeight)),_=>declared*plan.ExactSelectedArea};
+        var centroid=new Vector3D(plan.ExactCentroid.X,plan.ExactCentroid.Y,plan.ExactCentroid.Z);var expectedMoment=load.Kind==BoundaryLoadKind.Moment?declared:centroid.Cross(expected);
+        // Pressure on a curved face acts along its own normals, so its moment is not its resultant's about the centre.
+        if(plan.Curved&&load.Kind==BoundaryLoadKind.Pressure)
+            expectedMoment=points.Aggregate(Vector3D.Zero,(sum,p)=>sum+AnalysisChecks.Arm(p.Position).Cross(p.OutwardNormal*(-load.PressurePascal*p.AreaWeight)));
         var evidence=new BoundaryLoadEvidence(load.Id,load.Region.Path,plan.BoundaryId,plan.ExactBrepFaceId,plan.ExactSelectedArea,plan.IntegratedArea,expected,resultant,expectedMoment,moment,(expected-resultant).Length,(expectedMoment-moment).Length,plan.Fragments.Count,plan.QuadraturePointCount,plan.MaterialSideEvidence);
         return new(nodal,resultant,plan.IntegratedArea,evidence);
+    }
+
+    /// <summary>
+    /// The w for which tractions w x r, with r from the face's centre, add up to a couple. About the axis of a round
+    /// face this is the exact torsion stress; about a line in a flat face it is the exact bending stress.
+    /// </summary>
+    private static Vector3D CoupleRate(IEnumerable<MechanicsBoundaryQuadraturePoint> points,Point3D centre,Vector3D couple)
+    {
+        double xx=0,yy=0,zz=0,xy=0,yz=0,xz=0;
+        foreach(var p in points)
+        {
+            var r=p.Position-centre;var w=p.AreaWeight;
+            xx+=w*(r.Y*r.Y+r.Z*r.Z);yy+=w*(r.X*r.X+r.Z*r.Z);zz+=w*(r.X*r.X+r.Y*r.Y);
+            xy-=w*r.X*r.Y;yz-=w*r.Y*r.Z;xz-=w*r.X*r.Z;
+        }
+        Vector3D a=new(xx,xy,xz),b=new(xy,yy,yz),c=new(xz,yz,zz);var determinant=a.Dot(b.Cross(c));
+        return (b.Cross(c)*couple.X+c.Cross(a)*couple.Y+a.Cross(b)*couple.Z)*(1/determinant);
+    }
+
+    /// <summary>
+    /// The largest displacement in the material. Nodes of cut cells can lie outside it, where the field is only the
+    /// continuation of what happens inside: at the corners round a twisted bar it is up to 1.4 times too large.
+    /// </summary>
+    private static LargestDisplacement FarthestInMaterial(IContinuumRegion region,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,NodeTable nodeId,double[] solution,RefinementCache cache)
+    {
+        var mesh=nodeId.Mesh;var found=new LargestDisplacement[active.Count];
+        Parallel.For(0,active.Count,n=>
+        {
+            var (cell,plan)=active[n];var ids=nodeId.CellKeys(cell.Index).Select(key=>(Key:key,Id:nodeId[key])).ToArray();
+            var best=new LargestDisplacement(cell.Bounds.Min,Vector3D.Zero);
+            void Offer(Point3D at,Vector3D u){if(u.LengthSquared>best.DisplacementMeters.LengthSquared)best=new(at,u);}
+            Vector3D At(int id)=>new(solution[3*id],solution[3*id+1],solution[3*id+2]);
+            foreach(var (key,id) in ids)
+                if(NodePosition(mesh.NodeLattice,key) is var at&&(cell.Classification==CellClassification.Inside||region.Classify(at)!=ContinuumPointClassification.Outside))Offer(at,At(id));
+            if(cell.Classification!=CellClassification.Inside)
+            {
+                void Inside(Point3D at,double x,double y,double z)
+                {
+                    var shape=mesh.Basis.Shape(x,y,z);var u=Vector3D.Zero;
+                    for(var i=0;i<ids.Length;i++)u+=At(ids[i].Id)*shape[i];
+                    Offer(at,u);
+                }
+                foreach(var point in plan.MaterialPoints){var (x,y,z)=Natural(cell.Bounds,point.Position);Inside(point.Position,x,y,z);}
+                foreach(var (x,y,z) in cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index),_=>PatchRecovery.SurfacePoints(region,cell.Bounds,4)))Inside(ToPhysical(cell.Bounds,x,y,z),x,y,z);
+            }
+            found[n]=best;
+        });
+        return found.MaxBy(f=>f.DisplacementMeters.LengthSquared)!;
     }
 
     private sealed record BoundaryChoice(BoundaryEnforcementKind Kind,double Utility,double MaximumNormalizedOffset,double PenaltyScale,int SelectedNodes,IReadOnlyList<string> Rejections,IReadOnlyDictionary<string,double> CandidateUtilities);
@@ -1309,7 +1387,7 @@ public static partial class LinearElasticSolver
         var fractions=active.ToDictionary(item=>item.Cell.Index,item=>item.Plan.IntegratedVolume/CellVolume(item.Cell.Bounds));var engine=new JudgmentEngine<BoundaryContext>();
         foreach(var constraint in analysis.Constraints)
         {
-            var plan=plans.GetValueOrDefault(constraint.Id);var selected=plan is null?new HashSet<int>():NearestBoundaryNodes(plan,nodeId,nodes);
+            var plan=plans.GetValueOrDefault(constraint.Id);var selected=plan is null or {Curved:true}?new HashSet<int>():NearestBoundaryNodes(plan,nodeId,nodes);
             var offset=plan is null||selected.Count==0?1:selected.Max(id=>double.Abs((nodes[id].Position-plan.Frame.Origin).Dot(plan.Frame.Normal)))/h;
             if(constraint.FoundationPascalPerMeter!=null)
             {

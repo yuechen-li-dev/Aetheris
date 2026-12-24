@@ -70,8 +70,8 @@ public sealed class SparseCholesky
         Analyze(matrix, blockSize, ordering == SparseOrdering.MinimumDegree ? MinimumDegreeOrder : null);
 
     /// <summary>
-    /// Order by nested dissection of where the blocks are: planes split the longest side in half, and the blocks along
-    /// each cut come after both halves. For a solid this gives less fill than minimum degree. One coordinate array per
+    /// Order by nested dissection of where the blocks are: each plane is the one across which the fewest
+    /// blocks are coupled, and the blocks along it come after both sides. For a solid this gives less fill than minimum degree. One coordinate array per
     /// axis, one value per block.
     /// </summary>
     public static SparseCholesky Analyze(CsrMatrix matrix, int blockSize, double[][] coordinates)
@@ -392,20 +392,9 @@ public sealed class SparseCholesky
             foreach (int i in blocks) side[i] = part;
             if (blocks.Length > leaf)
             {
-                double[] axis = coordinates[0];
-                double span = -1;
-                foreach (var candidate in coordinates)
-                {
-                    double low = double.PositiveInfinity, high = double.NegativeInfinity;
-                    foreach (int i in blocks) { low = Math.Min(low, candidate[i]); high = Math.Max(high, candidate[i]); }
-                    if (high - low > span) { span = high - low; axis = candidate; }
-                }
-                var sorted = blocks.Select(i => axis[i]).ToArray();
-                Array.Sort(sorted);
-                double middle = sorted[blocks.Length / 2];
+                var (axis, middle) = Plane(blocks, part);
                 var right = blocks.Where(i => axis[i] > middle).ToArray();
-                if (right.Length == 0) right = blocks.Where(i => axis[i] >= middle).ToArray();
-                if (right.Length < blocks.Length)
+                if (right.Length > 0 && right.Length < blocks.Length)
                 {
                     int other = ++parts;
                     foreach (int i in right) side[i] = other;
@@ -426,6 +415,42 @@ public sealed class SparseCholesky
             var inner = blocks.Select(i => graph[i].Where(j => side[j] == part).Select(j => local[j]).ToArray()).ToArray();
             var within = MinimumDegreeOrder(inner);
             for (int i = 0; i < blocks.Length; i++) order[end - blocks.Length + i] = blocks[within[i]];
+        }
+        // The plane that separates the blocks with the fewest coupled across it, of all those along the three axes that
+        // leave at least three tenths on each side. A block is in the separator when its farthest neighbour is past the plane.
+        (double[] Axis, double At) Plane(int[] blocks, int part)
+        {
+            var best = (Axis: coordinates[0], At: 0d);
+            double lowest = double.PositiveInfinity;
+            foreach (var axis in coordinates)
+            {
+                var values = blocks.Select(i => axis[i]).ToArray();
+                Array.Sort(values);
+                int distinct = 0;
+                var below = new List<int>();            // how many blocks lie at or before each distinct value
+                for (int i = 0; i < values.Length; i++)
+                {
+                    if (i == 0 || values[i] != values[distinct - 1]) { values[distinct++] = values[i]; below.Add(0); }
+                    below[^1] = i + 1;
+                }
+                var crossing = new int[distinct + 1];
+                foreach (int i in blocks)
+                {
+                    double far = axis[i];
+                    foreach (int j in graph[i]) if (side[j] == part && axis[j] > far) far = axis[j];
+                    if (far == axis[i]) continue;
+                    crossing[Array.BinarySearch(values, 0, distinct, axis[i])]++;
+                    crossing[Array.BinarySearch(values, 0, distinct, far)]--;
+                }
+                for (int k = 0, open = 0; k + 1 < distinct; k++)
+                {
+                    open += crossing[k];
+                    double share = (double)below[k] / blocks.Length, uneven = Math.Abs(share - .5);
+                    double cost = open * (1 + 2 * uneven) + (uneven > .2 ? blocks.Length * (1 + uneven) : 0);
+                    if (cost < lowest) { lowest = cost; best = (axis, values[k]); }
+                }
+            }
+            return best;
         }
         Divide(Enumerable.Range(0, n).ToArray(), n);
         return order;

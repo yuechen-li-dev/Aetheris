@@ -9,8 +9,8 @@ public enum AnalysisKind { LinearStaticElasticity }
 public enum AnalysisMode { ProductionSolid, ExperimentalShell, LayeredPlate }
 public enum ThinWallGeometryMapKind { Flat, Cylindrical }
 public enum AnalysisResultField { Displacement, Strain, Stress, ReactionForce, StrainEnergy }
-public enum BoundaryLoadKind { Traction, ResultantForce, Pressure, Bearing }
-public enum LoadDistributionPolicy { TotalResultantOverSelectedArea, TractionPerUnitArea, PressureNormalToSurface, CosineBearing }
+public enum BoundaryLoadKind { Traction, ResultantForce, Pressure, Bearing, Moment }
+public enum LoadDistributionPolicy { TotalResultantOverSelectedArea, TractionPerUnitArea, PressureNormalToSurface, CosineBearing, LinearCouple }
 public enum AnalysisGeometrySourceKind { FirmamentNative, InlineStep, NativeSheetMetal }
 public enum DisplacementComponent { X, Y, Z }
 

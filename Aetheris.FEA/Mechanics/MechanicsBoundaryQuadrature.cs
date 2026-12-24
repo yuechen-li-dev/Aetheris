@@ -2,6 +2,7 @@ using System.Globalization;
 using Aetheris.Continuum.Boundaries;
 using Aetheris.Continuum.Lattice;
 using Aetheris.FEA.Analysis;
+using Aetheris.FEA.Geometry;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Math;
 
@@ -58,6 +59,37 @@ public static class MechanicsBoundaryQuadrature
         if(fragments.Count==0)throw new MechanicsBoundaryLoweringException("fea-no-owned-boundary-fragment","The exact selected planar face has no positive-area fragment in the admitted mechanics cells.");
         var frame=new BoundaryLocalFrame(domain.Origin,domain.OutwardNormal,domain.U,domain.V);
         return new(binding.Path,domain.Boundary.SourceId,domain.Boundary.ExactBrepFaceId,frame,domain.ExactArea,exactCentroid,fragments,"exact trim triangulation + positive-area cell partition; coincident polygon -> lexicographically smaller (K,J,I)",domain.MaterialSideEvidence,binding.Provenance);
+    }
+
+    /// <summary>Points of a curved face, each in the cell that carries it. The weights are measured, so the plan's area is the face's.</summary>
+    internal static MechanicsBoundaryQuadraturePlan Create(CurvedBoundaryDomain face,SemanticRegionBinding binding,LeafMesh mesh,IReadOnlySet<CellIndex> active)
+    {
+        double Edge(CellIndex leaf){var size=mesh.Fine.CellSize*mesh.SizeOf(leaf);return double.Min(size.X,double.Min(size.Y,size.Z));}
+        double finest=Edge(mesh.Leaves[0].Index);
+        foreach(var leaf in mesh.Leaves)finest=double.Min(finest,Edge(leaf.Index));
+        CellIndex? Carrier(Point3D point,Vector3D normal)
+        {
+            // Just under the surface; further in when the cell there holds too little material to be used.
+            foreach(var depth in new[]{1e-6,1e-3,.03,.1,.3})
+                if(mesh.Locate(point-normal*(depth*finest)) is { } leaf&&active.Contains(leaf))return leaf;
+            return null;
+        }
+        var cells=new Dictionary<CellIndex,List<MechanicsBoundaryQuadraturePoint>>();var moment=Vector3D.Zero;double area=0;
+        foreach(var (point,normal,weight) in face.Sample(point=>mesh.Locate(point) is { } leaf?Edge(leaf):finest))
+        {
+            if(Carrier(point,normal) is not { } cell)
+                throw new MechanicsBoundaryLoweringException("fea-curved-face-grid",$"Refine the lattice near {binding.Path}. Part of the face lies in no solved cell.");
+            var bounds=mesh.BoundsOf(cell);var size=bounds.Max-bounds.Min;
+            var shape=mesh.Basis.Shape(2*(point.X-bounds.Min.X)/size.X-1,2*(point.Y-bounds.Min.Y)/size.Y-1,2*(point.Z-bounds.Min.Z)/size.Z-1);
+            if(!cells.TryGetValue(cell,out var points))cells[cell]=points=[];
+            points.Add(new(point,weight,normal,shape));
+            area+=weight;moment+=(point-Point3D.Origin)*weight;
+        }
+        if(area<=0)throw new MechanicsBoundaryLoweringException("fea-no-owned-boundary-fragment",$"{binding.Path} has no area on the material's boundary.");
+        var fragments=cells.OrderBy(c=>c.Key.K).ThenBy(c=>c.Key.J).ThenBy(c=>c.Key.I).Select(c=>new MechanicsBoundaryFragment(c.Key,[],c.Value,c.Value.Sum(p=>p.AreaWeight),$"curved:{face.FaceId}:{c.Key.I},{c.Key.J},{c.Key.K}")).ToArray();
+        var centre=Point3D.Origin+moment/area;
+        return new(binding.Path,"face:"+face.FaceId,face.FaceId,new(centre,fragments[0].Points[0].OutwardNormal,Vector3D.Zero,Vector3D.Zero),area,centre,fragments,
+            "Gauss points on the exact surface, each in the cell just under it","Material on one side of each point",binding.Provenance){Curved=true};
     }
 
     private static List<(double U,double V)> ClipToCell(List<(double U,double V)> polygon,PlanarBoundaryDomain face,BoundingBox3D cell)

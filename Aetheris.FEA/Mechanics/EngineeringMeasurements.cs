@@ -22,14 +22,15 @@ internal static class EngineeringMeasurements
             && a.Constraints.All(c=>c.ValueMeters.Length==0 && c.FoundationPascalPerMeter==null);
         var load=single?r.BoundaryLoads![0]:null;
         var force=load?.ExpectedResultant??Vector3D.Zero;
-        bool uniform=single && force.Length>0 && a.Loads[0].Kind is not (BoundaryLoadKind.Pressure or BoundaryLoadKind.Bearing);
+        bool uniform=single && force.Length>0 && a.Loads[0].Kind is not (BoundaryLoadKind.Pressure or BoundaryLoadKind.Bearing or BoundaryLoadKind.Moment);
         if(Wants(AnalysisResultField.Displacement))
         {
             if(r.Displacements.Count>0)
             {
-                var max=r.Displacements.MaxBy(d=>d.DisplacementMeters.Length)!;
+                var node=r.Displacements.MaxBy(d=>d.DisplacementMeters.Length)!;
+                var max=r.LargestDisplacement??new LargestDisplacement(node.Position,node.DisplacementMeters);
                 output.Add(new("maxDisplacement","m",max.DisplacementMeters.Length,
-                    "Largest reported nodal magnitude. Location can move.",max.Position));
+                    r.LargestDisplacement is null?"Largest reported nodal magnitude. Location can move.":"Largest magnitude in the material. Location can move.",max.Position));
             }
             if(uniform && r.StrainEnergy is { } energy && a.Mode!=AnalysisMode.ExperimentalShell)
             {

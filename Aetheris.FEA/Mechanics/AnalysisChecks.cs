@@ -120,7 +120,7 @@ internal static class AnalysisChecks
         foreach(var load in bodyLoads) Accumulate(load.IntegratedResultantNewton,load.IntegratedMomentNewtonMeters);
         var forceError=applied+reaction;
         var momentError=moment+reactionMoment;
-        var forceLimit=Math.Max(1e-10,1e-5*forceScale);
+        var forceLimit=Math.Max(1e-10,1e-5*(forceScale+(span>0?momentScale/span:0)));
         var momentLimit=Math.Max(1e-12,1e-5*(momentScale+forceScale*span));
         if(!(forceError.Length<=forceLimit))
             diagnostics.Add(new("fea-force-imbalance",AnalysisDiagnosticSeverity.Error,
@@ -133,15 +133,20 @@ internal static class AnalysisChecks
         return new(applied,reaction,forceError){Moment=new(new(0,0,0),moment,reactionMoment,momentError)};
     }
 
+    /// <summary>Whether a stress leaves the elastic range the analysis assumes.</summary>
+    internal static AnalysisDiagnostic? YieldExceeded(LinearElasticAnalysisIr a,double stress)=>
+        a.Materials.Single().YieldStrengthPascal is double yield && stress>yield
+            ? new("fea-elastic-range-exceeded",AnalysisDiagnosticSeverity.Error,
+                $"Sampled von Mises stress {stress/1e6:G5} MPa exceeds catalog yield {yield/1e6:G5} MPa. Check load units and local refinement. Reduce the load or use an inelastic analysis.",a.Provenance)
+            : null;
+
     internal static void CheckRange(LinearElasticAnalysisIr a,double displacement,double span,double stress,
-        List<AnalysisDiagnostic> diagnostics)
+        List<AnalysisDiagnostic> diagnostics,bool checkYield=true)
     {
         void Error(string code,string message)=>diagnostics.Add(new(code,AnalysisDiagnosticSeverity.Error,message,a.Provenance));
         if(!double.IsFinite(displacement) || !double.IsFinite(stress))
             Error("fea-nonfinite-response","The response is nonfinite. Check units, supports and material properties.");
-        if(a.Materials.Single().YieldStrengthPascal is double yield && stress>yield)
-            Error("fea-elastic-range-exceeded",
-                $"Sampled von Mises stress {stress/1e6:G5} MPa exceeds catalog yield {yield/1e6:G5} MPa. Check load units and local refinement. Reduce the load or use an inelastic analysis.");
+        if(checkYield && YieldExceeded(a,stress) is { } exceeded) diagnostics.Add(exceeded);
         if(span>0 && displacement>.05*span)
             diagnostics.Add(new("fea-large-displacement",AnalysisDiagnosticSeverity.Warning,
                 $"Displacement {displacement*1000:G5} mm exceeds the 5% small-displacement screening threshold for span {span*1000:G5} mm. Check geometry changes with a nonlinear model.",a.Provenance));

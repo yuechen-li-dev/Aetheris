@@ -1,0 +1,13 @@
+// Coulomb: a 20 mm shaft, 100 mm long, twisted by 100 N m. Shear at the surface 16 T / (pi d^3) = 63.66 MPa, which is
+// 110.27 MPa von Mises. The free end's rim travels 82.8 um.
+Model Shaft {
+    units: mm
+    Cylinder Bar { radius: 10mm; height: 100mm }
+    Analysis LinearElastic Twisted {
+        Body: Bar
+        Material: Standard.Materials.Steel.ASTM_A36
+        Fixed Root { Region: Bar.face(-Z); Components: [X, Y, Z] }
+        Moment Twist { Region: Bar.face(+Z); Vector: [0Nm, 0Nm, 100Nm] }
+        Results: [Displacement, Stress, ReactionForce]
+    }
+}

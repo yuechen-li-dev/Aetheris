@@ -87,7 +87,7 @@ internal static class AssemblyRegionPorts
                 : value).ToArray()
         };
 
-    private static string Available(FirmamentNamedRegion region, FirmamentStepExportResult build)
+    internal static string Available(FirmamentNamedRegion region, FirmamentStepExportResult build)
     {
         if (build.RuntimeStepFaceEntities is null) return " This construction reports only its axis faces, such as face(+Z).";
         var sides = (build.RuntimeCorrespondence?.Descendants ?? []).Where(d => IsSide(d) || d.FirmamentSelector?.StartsWith($"face({region.Body}.Side(", StringComparison.Ordinal) == true)
@@ -103,7 +103,7 @@ internal static class AssemblyRegionPorts
 
     private static bool IsDeclared(SemanticValue value) => value.TryBinding<DeclaredRegionBinding>(out _);
 
-    private static IReadOnlyList<FaceId> Faces(FirmamentNamedRegion region, string selector, FirmamentStepExportResult build, BrepBody imported)
+    internal static IReadOnlyList<FaceId> Faces(FirmamentNamedRegion region, string selector, FirmamentStepExportResult build, BrepBody imported)
     {
         var local = selector[(region.Body.Length + 1)..];
         if (local is ['f', 'a', 'c', 'e', '(', .. var side, ')'] && side is not ['#', ..])

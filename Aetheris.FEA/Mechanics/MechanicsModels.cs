@@ -25,10 +25,13 @@ public sealed record MechanicsBoundaryQuadraturePlan(string RegionPath,string Bo
 {
     public double IntegratedArea=>Fragments.Sum(item=>item.Area);
     public int QuadraturePointCount=>Fragments.Sum(item=>item.Points.Count);
+    /// <summary>The face is not flat, so no plane of nodes stands for it.</summary>
+    public bool Curved { get; init; }
 }
 public sealed record BoundaryLoadEvidence(string LoadId,string RegionPath,string BoundaryId,string? ExactBrepFaceId,double ExactArea,double IntegratedArea,Vector3D ExpectedResultant,Vector3D IntegratedResultant,Vector3D ExpectedMoment,Vector3D IntegratedMoment,double ResultantResidual,double MomentResidual,int OwnedFragments,int QuadraturePoints,string MaterialSideEvidence);
 public sealed record BodyLoadEvidence(string LoadId,Vector3D AccelerationMetersPerSecondSquared,double DensityKilogramsPerCubicMeter,double IntegratedVolumeCubicMeters,Vector3D IntegratedResultantNewton,Vector3D IntegratedMomentNewtonMeters,int QuadraturePoints,string IntegrationPolicy);
 
+public sealed record LargestDisplacement(Point3D Position, Vector3D DisplacementMeters);
 public readonly record struct MechanicsNode(int Id, Point3D Position);
 public readonly record struct SymmetricTensor(double XX, double YY, double ZZ, double XY, double YZ, double XZ)
 {
@@ -52,7 +55,15 @@ public sealed record CellStrainResult(int I,int J,int K,Point3D Position,Symmetr
 /// over the leaf (Zienkiewicz–Zhu), <see cref="Energy"/> the energy norm of the element stress, and
 /// <see cref="PeakVonMisesPascal"/> the largest recovered von Mises stress at its material points.
 /// </summary>
-public sealed record LeafErrorEvidence(Aetheris.Continuum.Lattice.CellIndex Leaf,BoundingBox3D Bounds,int Level,double Indicator,double Energy,double PeakVonMisesPascal);
+public sealed record LeafErrorEvidence(Aetheris.Continuum.Lattice.CellIndex Leaf,BoundingBox3D Bounds,int Level,double Indicator,double Energy,double PeakVonMisesPascal)
+{
+    /// <summary>Within the support clearance of a restraint whose edge has no finite stress.</summary>
+    public bool NearSupport { get; init; }
+    /// <summary>Root mean square of the stress error over the leaf, as a uniaxial stress of the same energy.</summary>
+    public double StressErrorPascal { get; init; }
+    /// <summary>Volume of material in the leaf, in cubic metres.</summary>
+    public double Volume { get; init; }
+}
 
 /// <summary>Largest von Mises stress of the patch-recovered nodal field, over the body's material points.</summary>
 public sealed record RecoveredStressPeak(Point3D Position,SymmetricTensor StressPascal,double VonMisesPascal);
@@ -188,11 +199,15 @@ public sealed record LinearElasticAnalysisResult(
 {
     /// <summary>Peak of the patch-recovered stress field; null when stress was not requested or the formulation has none.</summary>
     public RecoveredStressPeak? RecoveredPeakStress { get; init; }
+    /// <summary>The largest stress outside <see cref="MechanicsSolveOptions.SupportClearance"/> of rigid restraints.</summary>
+    public RecoveredStressPeak? PeakClearOfSupports { get; init; }
     /// <summary>Per-leaf error evidence of the solid solve, for adaptive refinement; empty for other formulations.</summary>
     public IReadOnlyList<LeafErrorEvidence> Leaves { get; init; } = [];
     internal IReadOnlyList<double?> ProbeValues { get; init; } = [];
     internal IReadOnlyList<SymmetricTensor?> ProbeStresses { get; init; } = [];
     public LayeredPlateEvidence? LayeredPlate { get; init; }
-    public double MaximumDisplacementMeters => Displacements.Count == 0 ? 0 : Displacements.Max(item => item.DisplacementMeters.Length);
+    /// <summary>The largest displacement at a point of the material, and where. Null when a formulation reports nodes only.</summary>
+    public LargestDisplacement? LargestDisplacement { get; init; }
+    public double MaximumDisplacementMeters => LargestDisplacement is { } at ? at.DisplacementMeters.Length : Displacements.Count == 0 ? 0 : Displacements.Max(item => item.DisplacementMeters.Length);
     public double MaximumVonMisesPascal => RecoveredPeakStress is { } peak ? peak.VonMisesPascal : StressFields is { Count: >0 }?StressFields.Max(item=>item.VonMisesPascal):CellFields.Count == 0 ? 0 : CellFields.Max(item => item.VonMisesPascal);
 }

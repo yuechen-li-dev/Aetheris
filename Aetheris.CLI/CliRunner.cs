@@ -165,7 +165,7 @@ public static class CliRunner
     private const string ExperimentalAirChamferCorpusUsage = "Usage: aetheris experimental airchamfer-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticCorpusUsage = "Usage: aetheris experimental prismatic-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticMapUsage = "Usage: aetheris experimental prismatic-map --case <case> --rows <N> --cols <N> --json";
-    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--cells linear|quadratic] [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
+    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--uniform] [--cells linear|quadratic] [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
     private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only] | aetheris drawing <inspect|render|crop|notes> ...";
     private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
     private const string ExperimentalLoopChamferCorpusUsage = "Usage: aetheris experimental loop-chamfer-corpus --out-dir <dir> [--json]";
@@ -1501,8 +1501,8 @@ Model CanonicalPanel {
         if (args.Length == 0 || IsHelpFlag(args[0])) { CommandHelp.Write(stdout, FeaUsage, "Run the bounded engineering analysis declared by a Firmament source and save its reports.", "aetheris fea checked-part.firmament --out-dir artifacts/local/analysis --json"); return args.Length == 0 ? 1 : 0; }
         var probes=new List<DisplacementProbe>();
         var required=new HashSet<string>(StringComparer.Ordinal);
-        bool qualify=false,autoMode=false,adapt=false;
-        int refinements=2,adaptLevels=4,adaptBudget=250_000;
+        bool qualify=false,autoMode=false,adapt=false,uniform=false;
+        int refinements=2,adaptLevels=5,adaptBudget=250_000;
         int InvalidStudy(string message)
         {
             if(args.Contains("--json")) stdout.WriteLine(JsonSerializer.Serialize(new { command="fea",success=false,
@@ -1510,7 +1510,7 @@ Model CanonicalPanel {
             else stderr.WriteLine(message);
             return 1;
         }
-        var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;var cellOrder=SolidCellOrder.Linear;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
+        var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;SolidCellOrder? cells=null;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--json") json = true;
@@ -1519,10 +1519,12 @@ Model CanonicalPanel {
             else if(args[index]=="--auto-mode") autoMode=true;
             else if(args[index]=="--cells")
             {
-                if(++index>=args.Length || !Enum.TryParse(args[index],true,out cellOrder) || !Enum.IsDefined(cellOrder) || int.TryParse(args[index],out _))
+                if(++index>=args.Length || !Enum.TryParse<SolidCellOrder>(args[index],true,out var chosenCells) || !Enum.IsDefined(chosenCells) || int.TryParse(args[index],out _))
                     return InvalidStudy("Choose --cells linear or --cells quadratic.");
+                cells=chosenCells;
             }
             else if(args[index]=="--adapt") adapt=true;
+            else if(args[index]=="--uniform") uniform=true;
             else if(args[index]=="--adapt-levels")
             {
                 adapt=true;
@@ -1609,6 +1611,13 @@ Model CanonicalPanel {
             return InvalidStudy("Choose --qualify or --adapt. The adaptive study already judges its own convergence.");
         if(adapt && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
             return InvalidStudy("Adaptive refinement applies to the solid lattice. Remove --adapt for this mode.");
+        if(adapt && uniform)
+            return InvalidStudy("--uniform solves the starting grid once. Remove it, or the --adapt options.");
+        // The other studies and the diagnostic options keep their own uniform grids.
+        var ordinary=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid && !qualify && !autoMode && rotationDegrees==null
+            && experimentalPreconditioner==null && experimentalEquilibration==null;
+        if(ordinary && !uniform && cells!=SolidCellOrder.Linear) adapt=true;
+        var cellOrder=cells??(ordinary||adapt?SolidCellOrder.Quadratic:SolidCellOrder.Linear);
         if(autoMode && (rotationDegrees!=null || latticeOverride!=null))
             return InvalidStudy("Remove --rotate and --lattice for automatic strategy selection.");
         if(latticeOverride!=null && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
@@ -1620,6 +1629,8 @@ Model CanonicalPanel {
             return 1;
         }
         if(latticeOverride is { } requestedLattice)compiled=compiled with{Analysis=compiled.Analysis with{Lattice=new Aetheris.Continuum.Lattice.LatticeSpec(compiled.Analysis.Body.ContinuumRegion.Bounds,requestedLattice.X,requestedLattice.Y,requestedLattice.Z)}};
+        // A Lattice in the source is the grid of a single solve. A study starts from its own unless --lattice names one.
+        if(adapt && latticeOverride==null) compiled=compiled with{Analysis=compiled.Analysis with{Lattice=AdaptiveRefinement.StartingLattice(compiled.Analysis.Body.ContinuumRegion)}};
         AnalysisStrategy? strategy=null;
         if(autoMode || qualify)
         {
@@ -1628,13 +1639,12 @@ Model CanonicalPanel {
             strategy=selected.Decision;
         }
         Transform3D? orientation=null;if(rotationDegrees is { } degrees){var b=compiled.Analysis.Body.ContinuumRegion.Bounds;var center=new Vector3D((b.Min.X+b.Max.X)/2,(b.Min.Y+b.Max.Y)/2,(b.Min.Z+b.Max.Z)/2);orientation=Transform3D.CreateTranslation(-center)*Transform3D.CreateRotationX(degrees.X*double.Pi/180)*Transform3D.CreateRotationY(degrees.Y*double.Pi/180)*Transform3D.CreateRotationZ(degrees.Z*double.Pi/180)*Transform3D.CreateTranslation(center);}
-        // Generic imported BReps classify every intersecting site through exact kernel containment;
-        // use the production default order while analytic domains retain the higher CLI verification order.
-        var quadratureOrder=compiled.Analysis.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion?4:6;
+        // Quadratic cells take their stiffness from a fitted rule; these samples only read the stress.
+        var quadratureOrder=cellOrder==SolidCellOrder.Quadratic||compiled.Analysis.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion?4:6;
         var isExperimentalShell=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ExperimentalShell;
         var isLayered=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.LayeredPlate;
         var solveOptions=new MechanicsSolveOptions(CellOrder:cellOrder,CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
-            RetryEmptyCutCells:compiled.Analysis.Body.ContinuumRegion is not Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion,ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
+            ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
         ConvergenceStudy? study=null;
         AdaptiveStudy? adaptive=null;
         LinearElasticAnalysisResult result;
@@ -1667,23 +1677,27 @@ Model CanonicalPanel {
             abaqusReport=new{abaqus.Sha256,abaqus.NodeCount,abaqus.ElementCount,validation.IsValid,diagnostics=abaqus.Diagnostics.Concat(validation.Diagnostics).ToArray()};
         }
         double? maxDisplacement=result.Displacements.Count>0 ? result.MaximumDisplacementMeters : null;
-        double? maxVonMises=result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
+        // Beside a rigid restraint the stress has no finite value, so a study reports the peak clear of it and names the other.
+        var clearPeak=adaptive is null?null:result.PeakClearOfSupports;
+        double? maxVonMises=clearPeak is not null?clearPeak.VonMisesPascal:result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
         var unmet=required.Where(name=>study?.Quantities.Any(q=>q.Name==name && q.Status=="converged")!=true).ToArray();
         var issues=result.Diagnostics.ToList();
         if(adaptive is not null) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
-            "Native solve only. The Abaqus exporter writes the unrefined lattice, not the adaptive mesh."));
+            "Native solve only. The Abaqus exporter writes the starting lattice, not the refined one. Add --uniform for a deck of that lattice."));
         else if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
-            "Native solve only. The Abaqus exporter cannot represent distributed bearing pressure or elastic foundations."));
+            "Native solve only. The Abaqus exporter cannot represent bearing pressure, moments, elastic foundations or conditions on curved faces."));
         if(unmet.Length>0 || study!=null && !study.Quantities.Any(q=>q.Status=="converged"))
         {
             verificationValid=false;
             var reason=unmet.Length>0?"Missing or unresolved quantities · "+string.Join(", ",unmet):"No converged quantity.";
             issues.Add(new("fea-study-unresolved",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Error,reason+" "+study?.StopReason));
         }
+        double? SupportClearance=adaptive is null||clearPeak is null?null:AdaptiveRefinement.SupportClearance(compiled.Analysis);
+        double? AtSupports=clearPeak is not null&&result.RecoveredPeakStress is { } anywhere&&anywhere.VonMisesPascal>clearPeak.VonMisesPascal?anywhere.VonMisesPascal:null;
         var report = new
         {
             command="fea",success=verificationValid,sourceSha256=hash,strategy,study,required,unmet,
-            adaptive=adaptive is null?null:new{adaptive.Status,adaptive.StopReason,adaptive.LastPeakChange,adaptive.LastEnergyChange,
+            adaptive=adaptive is null?null:new{adaptive.Status,adaptive.StopReason,adaptive.PeakErrorEstimate,supportClearanceMeters=SupportClearance,vonMisesAtSupportsPascal=AtSupports,adaptive.LastPeakChange,adaptive.LastEnergyChange,
                 refinementBoxes=adaptive.Refinement.Count,cycles=adaptive.Cycles},
             responseStatus=adaptive!=null ? adaptive.Status : study!=null ? !verificationValid?"unresolved":
                 study.Quantities.Any(q=>q.Status=="unresolved")?"partially-converged":"converged-for-requested-quantities":
@@ -1741,12 +1755,15 @@ Model CanonicalPanel {
             if(strategy!=null) stdout.WriteLine($"Mode {strategy.SelectedMode} (source {strategy.AuthoredMode})");
             if(adaptive!=null)
             {
+                var start=compiled.Analysis.Lattice;
+                stdout.WriteLine($"Starting grid {start.CountX} x {start.CountY} x {start.CountZ}{(latticeOverride==null?", chosen from the shape":"")}. Quadratic cells, refined where the stress is least resolved.".Replace("Quadratic cells",cellOrder==SolidCellOrder.Quadratic?"Quadratic cells":"Linear cells"));
                 stdout.WriteLine("cycle  dof      leaves  depth  peak von Mises      strain energy  error est.  refined");
                 foreach(var c in adaptive.Cycles)
                     stdout.WriteLine($"{c.Cycle,5}  {c.DegreesOfFreedom,7}  {c.Leaves,6}  {c.DeepestLevel,5}  {c.PeakVonMisesPascal/1e6,10:F3} MPa  {c.StrainEnergyJoule,13:E4} J  {c.RelativeErrorEstimate,9:P1}  {c.Refined,7}");
                 if(adaptive.Cycles.Count>0&&adaptive.Cycles[^1].PeakPosition is { } at)
                     stdout.WriteLine($"Peak at ({at.X*1000:F2}, {at.Y*1000:F2}, {at.Z*1000:F2}) mm. {adaptive.Status}: {adaptive.StopReason}");
                 else stdout.WriteLine($"{adaptive.Status}: {adaptive.StopReason}");
+                if(AtSupports is { } held) stdout.WriteLine(FormattableString.Invariant($"Within {SupportClearance*1000:0.##} mm of a rigid restraint the stress reaches {held/1e6:F2} MPa. It has no finite value at the edge of a perfectly rigid support and is left out of the peak."));
             }
             if(study!=null)
             {
@@ -1758,6 +1775,7 @@ Model CanonicalPanel {
             var summary=$"{compiled.Analysis.Id}: {label}converged in {result.Solver.Iterations} iterations";
             if (maxDisplacement.HasValue) summary+=$"; max |u|={maxDisplacement:R} m";
             if (maxVonMises.HasValue) summary+=$"; max von Mises={maxVonMises:R} Pa";
+            if (adaptive?.PeakErrorEstimate is { } error && maxVonMises.HasValue) summary+=FormattableString.Invariant($" (estimated error {error*100:0.0}%)");
             if (result.LayeredPlate?.PeakAbsoluteHoopPascal is { } peak) summary+=$"; max |rim hoop|={peak:R} Pa";
             if (!experimental && deckSupported) summary+=$"; Abaqus SHA-256={abaqusHash}";
             summary+=$"; {report.responseStatus}";

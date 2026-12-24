@@ -25,6 +25,10 @@ internal static class ImmersedNumericalLowering
     internal const double OrdinaryIntercept=0;
     internal const double AggregateIntercept=.03;
     internal const double FixedControlThreshold=.02;
+    // A quadratic function squared is far smaller over the near part of its cell, so the far nodes of a cell a quarter full
+    // already fall under two percent. Following a root costs accuracy, and more so from a small root over a large gap:
+    // it stiffened a refined angle by two percent. Quadratic cells give up fewer nodes, and only to a root next to them.
+    internal const double QuadraticControlThreshold=.001;
 
     /// <summary>
     /// Decide which nodes are independent unknowns. A hanging node follows the larger leaf it lies on. A node whose
@@ -37,6 +41,7 @@ internal static class ImmersedNumericalLowering
         IReadOnlyDictionary<int,(int[] Parents,double[] Weights)> hanging)
     {
         var mesh=nodeId.Mesh;var basis=mesh.Basis;int order=basis.Order;
+        double threshold=order==1?FixedControlThreshold:QuadraticControlThreshold,aggregate=order==1?AggregateIntercept:AggregationSetupCost+threshold;
         var physical=new double[nodes.Count];var incidents=new int[nodes.Count];
         foreach(var item in active)
         {
@@ -70,7 +75,7 @@ internal static class ImmersedNumericalLowering
         // keep that corner as an independent but nearly unsupported unknown. A root also has no hanging corner, so
         // every root corner is a retained unknown and an aggregated node's map ends there.
         var rootCells=active.Where(item=>item.Plan.IntegratedVolume/CellVolume(item.Cell.Bounds)>=.5
-                &&nodeId.CellKeys(item.Cell.Index).All(key=>!hanging.ContainsKey(nodeId[key])&&supports[nodeId[key]].NormalizedSupport>=FixedControlThreshold))
+                &&nodeId.CellKeys(item.Cell.Index).All(key=>!hanging.ContainsKey(nodeId[key])&&supports[nodeId[key]].NormalizedSupport>=threshold))
             .Select(item=>item.Cell).OrderBy(c=>c.Index.K).ThenBy(c=>c.Index.J).ThenBy(c=>c.Index.I).ToArray();
         var roots=new RootIndex(mesh,rootCells);
         var rootNodeIds=rootCells.SelectMany(cell=>nodeId.CellKeys(cell.Index)).Where(nodeId.ContainsKey).Select(key=>nodeId[key]).ToHashSet();
@@ -90,7 +95,7 @@ internal static class ImmersedNumericalLowering
             var candidates=new[]
             {
                 new JudgmentCandidate<BasisContext>("Ordinary",_=>true,c=>c.HasFullCellSupport?2:OrdinaryIntercept+SupportRiskWeight*Clamp01(c.Evidence.NormalizedSupport),TieBreakerPriority:0),
-                new JudgmentCandidate<BasisContext>("Aggregated",c=>c.HasRoot&&!c.HasFullCellSupport,c=>AggregateIntercept-AggregationSetupCost,c=>c.HasFullCellSupport?"A well-supported root cell already provides independent support.":"No deterministic well-supported root cell is available in the connected Cartesian support neighborhood.",1)
+                new JudgmentCandidate<BasisContext>("Aggregated",c=>c.HasRoot&&!c.HasFullCellSupport,c=>aggregate-AggregationSetupCost,c=>c.HasFullCellSupport?"A well-supported root cell already provides independent support.":"No deterministic well-supported root cell is available in the connected Cartesian support neighborhood.",1)
             };
             var result=engine.Evaluate(context,candidates);calls++;
             var selected=result.Selection!.Value;var kind=selected.Candidate.Name=="Aggregated"?ImmersedBasisTreatmentKind.Aggregated:ImmersedBasisTreatmentKind.Ordinary;
@@ -103,7 +108,7 @@ internal static class ImmersedNumericalLowering
                 weights=map;extensions[evidence.NodeId]=new(evidence.NodeId,rootCell.Index,map);
             }
             var rejected=context.HasFullCellSupport?["Aggregated: A well-supported root cell already provides independent support."]:!context.HasRoot?["Aggregated: No deterministic well-supported root cell is available in the connected Cartesian support neighborhood."]:Array.Empty<string>();
-            var utilities=new SortedDictionary<string,double>{{"Ordinary",context.HasFullCellSupport?2:Clamp01(evidence.NormalizedSupport)}};if(context.HasRoot&&!context.HasFullCellSupport)utilities["Aggregated"]=AggregateIntercept-AggregationSetupCost;
+            var utilities=new SortedDictionary<string,double>{{"Ordinary",context.HasFullCellSupport?2:Clamp01(evidence.NormalizedSupport)}};if(context.HasRoot&&!context.HasFullCellSupport)utilities["Aggregated"]=aggregate-AggregationSetupCost;
             treatments.Add(new(evidence.NodeId,kind,selected.Score,new SortedDictionary<string,double>{{"normalizedSupport",evidence.NormalizedSupport},{"conditioningRisk",1-Clamp01(evidence.NormalizedSupport)},{"estimatedSetupCost",kind==ImmersedBasisTreatmentKind.Aggregated?AggregationSetupCost:0}},rejected,rootIndex,weights,utilities));
         }
         var retained=Enumerable.Range(0,nodes.Count).Where(id=>!extensions.ContainsKey(id)&&!hanging.ContainsKey(id)).ToArray();var effective=retained.Select((raw,index)=>(raw,index)).ToDictionary(x=>x.raw,x=>x.index);
@@ -128,7 +133,7 @@ internal static class ImmersedNumericalLowering
             return value;
         }
         for(var id=0;id<nodes.Count;id++)Resolve(id,0);
-        return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>!hanging.ContainsKey(s.NodeId)&&s.NormalizedSupport<FixedControlThreshold&&!rootNodeIds.Contains(s.NodeId)&&roots.Find(keyOf[s.NodeId]) is not null)){Hanging=hanging.Keys.ToHashSet()};
+        return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>!hanging.ContainsKey(s.NodeId)&&s.NormalizedSupport<threshold&&!rootNodeIds.Contains(s.NodeId)&&roots.Find(keyOf[s.NodeId]) is not null)){Hanging=hanging.Keys.ToHashSet()};
     }
 
     /// <summary>Full-occupancy support of a node over the leaves it belongs to: each contributes the integral of its shape squared.</summary>
@@ -145,8 +150,8 @@ internal static class ImmersedNumericalLowering
     }
 
     /// <summary>
-    /// Root cells bucketed by analysis-lattice cell. The nearest root within Cartesian support distance three of a node
-    /// (measured in that root's own size), ties broken by K, J, then I. Only roots within four analysis cells of the node
+    /// Root cells bucketed by analysis-lattice cell. The nearest root within Cartesian support distance three of a node, or one
+    /// with quadratic cells (measured in that root's own size), ties broken by K, J, then I. Only roots within four analysis cells of the node
     /// can be that close, so the search is a fixed neighbourhood.
     /// </summary>
     private sealed class RootIndex
@@ -172,7 +177,7 @@ internal static class ImmersedNumericalLowering
                 if(!buckets.TryGetValue(new CellIndex(i,j,k),out var list))continue;
                 foreach(var cell in list)
                 {
-                    var d=Distance(source,cell.Index,mesh.SizeOf(cell.Index),mesh.Basis.Order);if(d>3)continue;
+                    var d=Distance(source,cell.Index,mesh.SizeOf(cell.Index),mesh.Basis.Order);if(d>(mesh.Basis.Order==1?3:1))continue;
                     var key=(D:d,K:cell.Index.K,J:cell.Index.J,I:cell.Index.I);
                     if(key.CompareTo(bestKey)<0){best=cell;bestKey=key;}
                 }

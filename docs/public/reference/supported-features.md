@@ -43,7 +43,7 @@
 | Sheet Metal authoring | Bounded | Base/flanges/bends and planar circular holes/cuts, formed STEP, flat STEP/SVG, K-factor, DFM, semantic regions; Model `Hole<Counterbore>` / `Hole<Countersink>` syntax is rejected |
 | Sheet Metal reconstruction | Experimental | Bounded recognition/recovery with explicit partial status and evidence |
 | Materials | Supported | Four deployed Standard Library catalog entries |
-| FEA | Bounded | LinearElasticIsotropic cut-cell/vector-lattice, Fixed, total-resultant Force, four result families; no nonlinear/contact/dynamics |
+| FEA | Bounded | LinearElasticIsotropic cut cells with an automatic refinement study and an error estimate; one-body native or imported solids; Fixed, Foundation, Force, Traction, Pressure, Moment, Bearing; four result families; no nonlinear/contact/dynamics |
 | Forge Protocol v1 | Supported | List/describe/invoke embedded public templates; process JSON and file artifacts |
 | Cadmata | Bounded | Geometry inspection, selection, semantic PMI presentation and filtering |
 | Assemblies | Bounded | Typed Firmament assembly inspection plus explicitly identified legacy `.firmasm` compatibility |

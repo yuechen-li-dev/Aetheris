@@ -165,7 +165,7 @@ public static class CliRunner
     private const string ExperimentalAirChamferCorpusUsage = "Usage: aetheris experimental airchamfer-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticCorpusUsage = "Usage: aetheris experimental prismatic-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticMapUsage = "Usage: aetheris experimental prismatic-map --case <case> --rows <N> --cols <N> --json";
-    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
+    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--cells linear|quadratic] [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
     private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only] | aetheris drawing <inspect|render|crop|notes> ...";
     private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
     private const string ExperimentalLoopChamferCorpusUsage = "Usage: aetheris experimental loop-chamfer-corpus --out-dir <dir> [--json]";
@@ -1510,13 +1510,18 @@ Model CanonicalPanel {
             else stderr.WriteLine(message);
             return 1;
         }
-        var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
+        var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;var cellOrder=SolidCellOrder.Linear;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--json") json = true;
             else if (args[index] == "--out-dir" && index + 1 < args.Length) outDir = Path.GetFullPath(args[++index]);
             else if(args[index]=="--qualify") qualify=true;
             else if(args[index]=="--auto-mode") autoMode=true;
+            else if(args[index]=="--cells")
+            {
+                if(++index>=args.Length || !Enum.TryParse(args[index],true,out cellOrder) || !Enum.IsDefined(cellOrder) || int.TryParse(args[index],out _))
+                    return InvalidStudy("Choose --cells linear or --cells quadratic.");
+            }
             else if(args[index]=="--adapt") adapt=true;
             else if(args[index]=="--adapt-levels")
             {
@@ -1628,7 +1633,7 @@ Model CanonicalPanel {
         var quadratureOrder=compiled.Analysis.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion?4:6;
         var isExperimentalShell=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ExperimentalShell;
         var isLayered=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.LayeredPlate;
-        var solveOptions=new MechanicsSolveOptions(CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
+        var solveOptions=new MechanicsSolveOptions(CellOrder:cellOrder,CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
             RetryEmptyCutCells:compiled.Analysis.Body.ContinuumRegion is not Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion,ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
         ConvergenceStudy? study=null;
         AdaptiveStudy? adaptive=null;

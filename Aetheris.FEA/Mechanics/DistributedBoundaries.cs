@@ -6,6 +6,8 @@ namespace Aetheris.FEA.Mechanics;
 
 public static partial class LinearElasticSolver
 {
+    private static readonly (double Offset,double Weight)[] MidHeight=[(.5,1)],TwoHeights=[(.5-.5/Math.Sqrt(3),.5),(.5+.5/Math.Sqrt(3),.5)];
+
     static LoadIntegration? IntegrateBearing(LinearElasticAnalysisIr analysis,BoundaryLoadIr load,
         NodeTable nodeId,IReadOnlyList<MechanicsNode> nodes,
         IReadOnlySet<CellIndex> active,List<AnalysisDiagnostic> diagnostics)
@@ -28,9 +30,11 @@ public static partial class LinearElasticSolver
             var point=cut.Center+radial*radius;
             var df=radial*(2*c*load.VectorSi.Length/(steps*grid.CountZ));
             // One sample per finest Z layer, at its mid-height: exact for the trilinear field through the layer.
+            // A quadratic field takes two.
+            foreach(var (offset,weight) in mesh.Basis.Order==1?MidHeight:TwoHeights)
             for(int k=0;k<grid.CountZ;k++)
             {
-                var layer=new Point3D(point.X,point.Y,grid.Bounds.Min.Z+(k+.5)*grid.CellSize.Z);
+                var layer=new Point3D(point.X,point.Y,grid.Bounds.Min.Z+(k+offset)*grid.CellSize.Z);
                 var found=mesh.IsRefined?mesh.Locate(layer):new CellIndex((int)((point.X-grid.Bounds.Min.X)/grid.CellSize.X),(int)((point.Y-grid.Bounds.Min.Y)/grid.CellSize.Y),k);
                 // A point exactly on the bore can fall in a leaf that only touches the material; step into the material.
                 if(mesh.IsRefined&&(found is not { } first||!active.Contains(first)))
@@ -44,13 +48,13 @@ public static partial class LinearElasticSolver
                 cells.Add(index);
                 var leafBounds=mesh.IsRefined?mesh.BoundsOf(index):grid.CellBounds(index);
                 var (x,y,z)=Natural(leafBounds,layer);
-                if(!mesh.IsRefined)z=0;
+                if(!mesh.IsRefined)z=2*offset-1;
+                var shape=mesh.Basis.Shape(x,y,z);
                 int n=0;
                 foreach(var key in nodeId.CellKeys(index))
                 {
                     int id=nodeId[key];
-                    var (sx,sy,sz)=NaturalSigns[n++];
-                    nodal[id]=nodal.GetValueOrDefault(id)+df*((1+sx*x)*(1+sy*y)*(1+sz*z)/8);
+                    nodal[id]=nodal.GetValueOrDefault(id)+df*(shape[n++]*weight);
                 }
             }
         }
@@ -73,10 +77,11 @@ public static partial class LinearElasticSolver
     {
         foreach(var fragment in plan.Fragments)
         {
-            var local=new double[24,24];
+            int count=nodes.Mesh.Basis.Count;
+            var local=new double[3*count,3*count];
             foreach(var p in fragment.Points)
-            for(int i=0;i<8;i++)
-            for(int j=0;j<8;j++)
+            for(int i=0;i<count;i++)
+            for(int j=0;j<count;j++)
             for(int axis=0;axis<3;axis++)
                 local[3*i+axis,3*j+axis]+=p.ShapeFunctions[i]*p.ShapeFunctions[j]*p.AreaWeight*stiffness;
             AddTransformedMatrix(matrix,nodes.CellKeys(fragment.Cell).Select(k=>nodes[k]).ToArray(),local,mappings);
@@ -93,7 +98,7 @@ public static partial class LinearElasticSolver
             foreach(var p in fragment.Points)
             {
                 var value=Vector3D.Zero;
-                for(int i=0;i<8;i++)
+                for(int i=0;i<ids.Length;i++)
                 {
                     int j=ids[i];
                     value+=new Vector3D(u[j],u[j+1],u[j+2])*p.ShapeFunctions[i];

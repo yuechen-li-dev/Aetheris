@@ -34,18 +34,17 @@ internal static class ImmersedNumericalLowering
     internal static BasisLoweringPlan PlanBasis(
         IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,
         NodeTable nodeId,IReadOnlyList<MechanicsNode> nodes,
-        IReadOnlyList<(double Xi,double Eta,double Zeta)> naturalSigns,
         IReadOnlyDictionary<int,(int[] Parents,double[] Weights)> hanging)
     {
-        var mesh=nodeId.Mesh;
+        var mesh=nodeId.Mesh;var basis=mesh.Basis;int order=basis.Order;
         var physical=new double[nodes.Count];var incidents=new int[nodes.Count];
         foreach(var item in active)
         {
             var ids=nodeId.CellKeys(item.Cell.Index).Select(key=>nodeId[key]).ToArray();
             foreach(var point in item.Plan.Points)
             {
-                var shape=Shape(point.Xi,point.Eta,point.Zeta,naturalSigns);
-                for(var n=0;n<8;n++)physical[ids[n]]+=shape[n]*shape[n]*point.Weight;
+                var shape=basis.Shape(point.Xi,point.Eta,point.Zeta);
+                for(var n=0;n<shape.Length;n++)physical[ids[n]]+=shape[n]*shape[n]*point.Weight;
             }
             foreach(var id in ids)incidents[id]++;
         }
@@ -58,7 +57,7 @@ internal static class ImmersedNumericalLowering
         {
             var key=keyOf[id];
             double nominal;
-            if(!mesh.IsRefined)
+            if(!mesh.IsRefined&&order==1)
             {
                 var possible=(key.I==0||key.I==lattice.CountX?1:2)*(key.J==0||key.J==lattice.CountY?1:2)*(key.K==0||key.K==lattice.CountZ?1:2);
                 nominal=possible*cellVolume/27d;
@@ -98,9 +97,9 @@ internal static class ImmersedNumericalLowering
             IReadOnlyDictionary<int,double> weights=new Dictionary<int,double>();CellIndex? rootIndex=null;
             if(kind==ImmersedBasisTreatmentKind.Aggregated&&root is not null)
             {
-                var rootCell=root.Value;rootIndex=rootCell.Index;var natural=Natural(rootCell.Bounds,nodes[evidence.NodeId].Position);var shape=Shape(natural.X,natural.Y,natural.Z,naturalSigns);
+                var rootCell=root.Value;rootIndex=rootCell.Index;var natural=Natural(rootCell.Bounds,nodes[evidence.NodeId].Position);var shape=basis.Shape(natural.X,natural.Y,natural.Z);
                 var map=new SortedDictionary<int,double>();var rootIds=nodeId.CellKeys(rootCell.Index).Select(key=>nodeId[key]).ToArray();
-                for(var n=0;n<8;n++)if(double.Abs(shape[n])>1e-14)map[rootIds[n]]=shape[n];
+                for(var n=0;n<shape.Length;n++)if(double.Abs(shape[n])>1e-14)map[rootIds[n]]=shape[n];
                 weights=map;extensions[evidence.NodeId]=new(evidence.NodeId,rootCell.Index,map);
             }
             var rejected=context.HasFullCellSupport?["Aggregated: A well-supported root cell already provides independent support."]:!context.HasRoot?["Aggregated: No deterministic well-supported root cell is available in the connected Cartesian support neighborhood."]:Array.Empty<string>();
@@ -132,19 +131,15 @@ internal static class ImmersedNumericalLowering
         return new(supports,treatments,extensions,mappings,retained.Length,calls,supports.Count(s=>!hanging.ContainsKey(s.NodeId)&&s.NormalizedSupport<FixedControlThreshold&&!rootNodeIds.Contains(s.NodeId)&&roots.Find(keyOf[s.NodeId]) is not null)){Hanging=hanging.Keys.ToHashSet()};
     }
 
-    /// <summary>Full-occupancy support of a node over the leaves it is a corner of: each contributes its volume / 27.</summary>
+    /// <summary>Full-occupancy support of a node over the leaves it belongs to: each contributes the integral of its shape squared.</summary>
     private static double NominalSupport(LeafMesh mesh,(int I,int J,int K) key)
     {
         var seen=new HashSet<CellIndex>();double total=0;
-        for(int dz=-1;dz<=0;dz++)for(int dy=-1;dy<=0;dy++)for(int dx=-1;dx<=0;dx++)
+        foreach(var cell in mesh.CellsAround(key))
         {
-            int i=key.I+dx,j=key.J+dy,k=key.K+dz;var f=mesh.Fine;
-            if(i<0||j<0||k<0||i>=f.CountX||j>=f.CountY||k>=f.CountZ)continue;
-            var leaf=mesh.Locate(new Point3D(f.Bounds.Min.X+(i+.5)*f.CellSize.X,f.Bounds.Min.Y+(j+.5)*f.CellSize.Y,f.Bounds.Min.Z+(k+.5)*f.CellSize.Z));
-            if(leaf is not { } found||!seen.Add(found))continue;
-            var s=mesh.SizeOf(found);
-            if((key.I-found.I)%s!=0||(key.J-found.J)%s!=0||(key.K-found.K)%s!=0)continue;
-            total+=CellVolume(mesh.BoundsOf(found))/27d;
+            if(mesh.LeafOver(cell) is not { } found||!seen.Add(found))continue;
+            int node=mesh.LocalNode(found,key);
+            if(node>=0)total+=CellVolume(mesh.BoundsOf(found))*mesh.Basis.MeanSquare[node];
         }
         return total;
     }
@@ -171,13 +166,13 @@ internal static class ImmersedNumericalLowering
         public ContinuumCell? Find((int I,int J,int K) source)
         {
             ContinuumCell? best=null;var bestKey=(D:double.MaxValue,K:0,J:0,I:0);
-            int si=source.I/mesh.Scale,sj=source.J/mesh.Scale,sk=source.K/mesh.Scale;
+            int unit=mesh.Scale*mesh.Basis.Order,si=source.I/unit,sj=source.J/unit,sk=source.K/unit;
             for(var k=sk-4;k<=sk+3;k++)for(var j=sj-4;j<=sj+3;j++)for(var i=si-4;i<=si+3;i++)
             {
                 if(!buckets.TryGetValue(new CellIndex(i,j,k),out var list))continue;
                 foreach(var cell in list)
                 {
-                    var d=Distance(source,cell.Index,mesh.SizeOf(cell.Index));if(d>3)continue;
+                    var d=Distance(source,cell.Index,mesh.SizeOf(cell.Index),mesh.Basis.Order);if(d>3)continue;
                     var key=(D:d,K:cell.Index.K,J:cell.Index.J,I:cell.Index.I);
                     if(key.CompareTo(bestKey)<0){best=cell;bestKey=key;}
                 }
@@ -196,16 +191,14 @@ internal static class ImmersedNumericalLowering
 
     private sealed record BasisContext(BasisSupportEvidence Evidence,bool HasRoot,bool HasFullCellSupport);
     /// <summary>Cartesian gap from a node to a cell, in units of the cell's edge.</summary>
-    private static double Distance((int I,int J,int K) node,CellIndex cell,int size)
+    private static double Distance((int I,int J,int K) node,CellIndex cell,int size,int order)
     {
+        cell=new(cell.I*order,cell.J*order,cell.K*order);size*=order;
         var di=node.I<cell.I?cell.I-node.I:node.I>cell.I+size?node.I-(cell.I+size):0;
         var dj=node.J<cell.J?cell.J-node.J:node.J>cell.J+size?node.J-(cell.J+size):0;
         var dk=node.K<cell.K?cell.K-node.K:node.K>cell.K+size?node.K-(cell.K+size):0;return (double)(di+dj+dk)/size;
     }
     private static (double X,double Y,double Z) Natural(BoundingBox3D b,Point3D p)=>(2*(p.X-b.Min.X)/(b.Max.X-b.Min.X)-1,2*(p.Y-b.Min.Y)/(b.Max.Y-b.Min.Y)-1,2*(p.Z-b.Min.Z)/(b.Max.Z-b.Min.Z)-1);
-    internal static double[] Shape(double xi,double eta,double zeta,IReadOnlyList<(double Xi,double Eta,double Zeta)> signs)
-    {var values=new double[8];for(var n=0;n<8;n++){var s=signs[n];values[n]=.125*(1+s.Xi*xi)*(1+s.Eta*eta)*(1+s.Zeta*zeta);}return values;}
-    private static IEnumerable<(int I,int J,int K)> CellKeys(CellIndex c,IReadOnlyList<(int X,int Y,int Z)> offsets)=>offsets.Select(o=>(c.I+o.X,c.J+o.Y,c.K+o.Z));
     private static double CellVolume(BoundingBox3D b)=>(b.Max.X-b.Min.X)*(b.Max.Y-b.Min.Y)*(b.Max.Z-b.Min.Z);
     private static double Clamp01(double x)=>double.Min(1,double.Max(0,x));
 }

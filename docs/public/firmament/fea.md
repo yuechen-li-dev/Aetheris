@@ -8,6 +8,26 @@ A cell the surface cuts is integrated with a 27-point rule fitted to the moments
 
 Stress is recovered by a weighted least-squares fit over the cells around each node, using the quadrature points of every cell at least a fifth full. Slivers of cut cells are left out because their strain is poorly determined. Values between nodes are trilinear. `RecoveredPeakStress` and `maxVonMises` report the largest von Mises value of this field over material points: nodes inside the body, cut-cell quadrature points and points located on the surface. Because the field is continuous, the peak's value and position depend on the solution rather than on where cell centres fall, and a refinement study can judge it. Under refinement the recovered peak approaches a stress concentration from below. On a finite plate with a central hole ([`hole-plate-tension.firmament`](../../../fixtures/Canonical/FEA/hole-plate-tension.firmament)) a uniform lattice with four cells per hole radius reads about 11% low, and about 7% low at six; [adaptive refinement](#refine-where-the-stress-concentrates) reaches 3% with a tenth of the unknowns. A peak that keeps rising under refinement marks a singularity, such as a sharp re-entrant corner or the edge of a fully clamped face.
 
+### Linear and quadratic cells
+
+`aetheris fea part.firmament --cells quadratic` solves with twenty-node cells. The default is `linear`, with eight nodes.
+
+- A linear cell holds nearly constant stress, so peaks read low until several cells fit in the radius of a hole.
+- In a quadratic cell stress varies linearly. It is read from the cells directly and averaged where they meet.
+- On one lattice, quadratic cells have three to four times as many unknowns. Use a coarser lattice: they need far fewer for the same peak.
+
+Add `--adapt` to refine at the peak. On the plate with a hole in `fixtures/Canonical/FEA`, whose peak is about 31.4 MPa:
+
+| Cells | Starting lattice | Unknowns | Peak |
+| --- | --- | --- | --- |
+| Linear | 40 × 20 × 2 | 7,704 | 22.1 MPa |
+| Linear | 80 × 40 × 4 | 49,260 | 28.1 MPa |
+| Linear, `--adapt` | 60 × 30 × 3 | 24,627 | 30.6 MPa |
+| Quadratic | 40 × 20 × 2 | 27,636 | 30.5 MPa |
+| Quadratic, `--adapt` | 24 × 12 × 1 | 9,228 | 31.3 MPa |
+
+`--cells` applies to solids. Shell and plate modes have their own elements.
+
 The solver factors the constrained system directly (sparse Cholesky, minimum-degree ordering) and falls back to Jacobi-preconditioned CG when the factor would be too large or the system is not positive definite; `SolverConvergence.Method` records which ran.
 
 Helios can run the solid and layered examples locally. From Design choose **FEA**, select the study and choose **Run analysis**. The web SDK exposes `draftFea(source)` for an editable copy and `solveFea(source)` for a single-grid solve. It returns separate nodal motion in mm and recovered stress in MPa. Use the CLI for qualification, STEP and shell studies.

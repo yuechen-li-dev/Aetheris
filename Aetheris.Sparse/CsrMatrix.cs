@@ -25,10 +25,7 @@ public sealed class SparseBuilder
     {
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)row, (uint)RowCount, nameof(row));
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual((uint)column, (uint)ColumnCount, nameof(column));
-        var entries = rows[row];
-        double sum = entries.TryGetValue(column, out var previous) ? value + previous : value;
-        if (!double.IsFinite(sum)) throw new ArithmeticException("Non-finite sparse coefficient.");
-        entries[column] = sum;
+        if (!double.IsFinite(rows[row].Add(column, value))) throw new ArithmeticException("Non-finite sparse coefficient.");
     }
 
     public CsrMatrix Freeze() => CsrMatrix.Pack(rows, ColumnCount);

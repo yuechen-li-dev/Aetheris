@@ -14,7 +14,9 @@ public sealed class MechanicsBoundaryLoweringException(string code,string messag
 
 public static class MechanicsBoundaryQuadrature
 {
-    public static MechanicsBoundaryQuadraturePlan Create(PlanarBoundaryDomain domain,SemanticRegionBinding binding,IReadOnlyList<ContinuumCell> cells)
+    public static MechanicsBoundaryQuadraturePlan Create(PlanarBoundaryDomain domain,SemanticRegionBinding binding,IReadOnlyList<ContinuumCell> cells) => Create(domain,binding,cells,CellBasis.Linear);
+
+    internal static MechanicsBoundaryQuadraturePlan Create(PlanarBoundaryDomain domain,SemanticRegionBinding binding,IReadOnlyList<ContinuumCell> cells,CellBasis basis)
     {
         if(double.Abs(domain.U.Length-1)>1e-10||double.Abs(domain.V.Length-1)>1e-10||double.Abs(domain.OutwardNormal.Length-1)>1e-10||double.Abs(domain.U.Dot(domain.V))>1e-10||double.Abs(domain.U.Dot(domain.OutwardNormal))>1e-10||double.Abs(domain.V.Dot(domain.OutwardNormal))>1e-10)
             throw new MechanicsBoundaryLoweringException("fea-invalid-face-local-frame","Exact planar face did not provide a finite orthonormal (U,V,N) frame.");
@@ -47,7 +49,7 @@ public static class MechanicsBoundaryQuadrature
                 if(uv.Count<3)continue;
                 var world=uv.Select(p=>domain.Evaluate(p.U,p.V)).ToArray();var area=Area(uv);
                 var scale=(cell.Bounds.Max-cell.Bounds.Min).Length;if(area<=double.Max(1,scale*scale)*1e-14)continue;
-                var points=TriangleRule(world,cell.Bounds,domain.OutwardNormal);var key=Signature(world);
+                var points=TriangleRule(world,cell.Bounds,domain.OutwardNormal,basis);var key=Signature(world);
                 fragments.Add(new(cell.Index,world,points,area,key));
             }
         }
@@ -82,24 +84,30 @@ public static class MechanicsBoundaryQuadrature
         if(output.Count>1&&Distance(output[0],output[^1])<tolerance)output.RemoveAt(output.Count-1);return output;
     }
 
-    private static IReadOnlyList<MechanicsBoundaryQuadraturePoint> TriangleRule(IReadOnlyList<Point3D> polygon,BoundingBox3D cell,Vector3D normal)
+    private static IReadOnlyList<MechanicsBoundaryQuadraturePoint> TriangleRule(IReadOnlyList<Point3D> polygon,BoundingBox3D cell,Vector3D normal,CellBasis basis)
     {
         var result=new List<MechanicsBoundaryQuadraturePoint>();var a=polygon[0];
         for(var i=1;i<polygon.Count-1;i++)
         {
             var b=polygon[i];var c=polygon[i+1];var area=(b-a).Cross(c-a).Length*.5;
+            if(basis.Order>1)
+            {
+                // Collapsed Gauss rule, exact to degree six: products of two quadratic traces on a lattice plane.
+                foreach(var (s,ws) in Gauss)foreach(var (t,wt) in Gauss)
+                {
+                    double la=(1-s)/2,lb=(1-la)*(1-t)/2;
+                    AddPoint(la,lb,1-la-lb,ws*wt*(1-la)/2);
+                }
+                continue;
+            }
             // Degree-three four-point triangle rule; exactly integrates restricted trilinear Q1 functions.
             AddPoint(1d/3,1d/3,1d/3,-27d/48d);AddPoint(.6,.2,.2,25d/48d);AddPoint(.2,.6,.2,25d/48d);AddPoint(.2,.2,.6,25d/48d);
-            void AddPoint(double la,double lb,double lc,double weight){var p=new Point3D(la*a.X+lb*b.X+lc*c.X,la*a.Y+lb*b.Y+lc*c.Y,la*a.Z+lb*b.Z+lc*c.Z);result.Add(new(p,area*weight,normal,Shape(cell,p)));}
+            void AddPoint(double la,double lb,double lc,double weight){var p=new Point3D(la*a.X+lb*b.X+lc*c.X,la*a.Y+lb*b.Y+lc*c.Y,la*a.Z+lb*b.Z+lc*c.Z);result.Add(new(p,area*weight,normal,basis.Shape(2*(p.X-cell.Min.X)/(cell.Max.X-cell.Min.X)-1,2*(p.Y-cell.Min.Y)/(cell.Max.Y-cell.Min.Y)-1,2*(p.Z-cell.Min.Z)/(cell.Max.Z-cell.Min.Z)-1)));}
         }
         return result;
     }
 
-    private static double[] Shape(BoundingBox3D b,Point3D p)
-    {
-        var xi=2*(p.X-b.Min.X)/(b.Max.X-b.Min.X)-1;var eta=2*(p.Y-b.Min.Y)/(b.Max.Y-b.Min.Y)-1;var zeta=2*(p.Z-b.Min.Z)/(b.Max.Z-b.Min.Z)-1;
-        (double X,double Y,double Z)[] s=[(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)];return s.Select(v=>.125*(1+v.X*xi)*(1+v.Y*eta)*(1+v.Z*zeta)).ToArray();
-    }
+    private static readonly (double X,double W)[] Gauss=CellBasis.Gauss(4);
     private static double Area(IReadOnlyList<(double U,double V)> p){var a=0d;for(var i=0;i<p.Count;i++){var n=p[(i+1)%p.Count];a+=p[i].U*n.V-n.U*p[i].V;}return double.Abs(a)*.5;}
     private static void Add(List<(double U,double V)> values,(double U,double V) value){if(values.Count==0||Distance(values[^1],value)>1e-12)values.Add(value);}
     private static double Distance((double U,double V) a,(double U,double V)b)=>double.Sqrt((a.U-b.U)*(a.U-b.U)+(a.V-b.V)*(a.V-b.V));

@@ -29,27 +29,31 @@ internal sealed class RefinementCache
 /// their minimum corner on the finest lattice, so node keys stay integer lattice coordinates at every level. Without
 /// refinement there is one level and every leaf is a lattice cell. Neighbouring leaves differ by at most one level
 /// (2:1 balance); a node of a smaller leaf that lies inside a face or edge of a larger one is a hanging node, and
-/// follows the larger leaf's trilinear field.
+/// follows the larger leaf's field.
 /// </summary>
 internal sealed class LeafMesh
 {
-    private static readonly (int X, int Y, int Z)[] Offsets = [(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
     private readonly Dictionary<CellIndex, int> sizes;
 
-    private LeafMesh(LatticeSpec lattice, int levels, IReadOnlyList<ContinuumCell> leaves, Dictionary<CellIndex, int> sizes)
+    private LeafMesh(LatticeSpec lattice, int levels, IReadOnlyList<ContinuumCell> leaves, Dictionary<CellIndex, int> sizes, CellBasis? basis)
     {
+        Basis = basis ?? CellBasis.Linear;
         Base = lattice;
         Levels = levels;
         Scale = 1 << levels;
         Fine = levels == 0 ? lattice : new LatticeSpec(lattice.Bounds, lattice.CountX * Scale, lattice.CountY * Scale, lattice.CountZ * Scale);
+        NodeLattice = Basis.Order == 1 ? Fine : new LatticeSpec(lattice.Bounds, Fine.CountX * Basis.Order, Fine.CountY * Basis.Order, Fine.CountZ * Basis.Order);
         Leaves = leaves;
         this.sizes = sizes;
     }
 
     /// <summary>The analysis lattice; refinement splits its cells.</summary>
     public LatticeSpec Base { get; }
-    /// <summary>The lattice of the smallest leaves; node keys and leaf indices are on it.</summary>
+    /// <summary>The lattice of the smallest leaves; leaf indices are on it.</summary>
     public LatticeSpec Fine { get; }
+    /// <summary>The lattice of the nodes: <see cref="Fine"/>, halved for quadratic cells. Node keys are on it.</summary>
+    public LatticeSpec NodeLattice { get; }
+    public CellBasis Basis { get; }
     public int Levels { get; }
     /// <summary>Finest-lattice cells per analysis-lattice cell along each axis.</summary>
     public int Scale { get; }
@@ -66,7 +70,35 @@ internal sealed class LeafMesh
     public IEnumerable<(int I, int J, int K)> Keys(CellIndex leaf)
     {
         var size = SizeOf(leaf);
-        foreach (var o in Offsets) yield return (leaf.I + o.X * size, leaf.J + o.Y * size, leaf.K + o.Z * size);
+        int order = Basis.Order;
+        foreach (var o in Basis.Offsets) yield return (leaf.I * order + o.X * size, leaf.J * order + o.Y * size, leaf.K * order + o.Z * size);
+    }
+
+    /// <summary>Which of a leaf's nodes a key is, or -1.</summary>
+    public int LocalNode(CellIndex leaf, (int I, int J, int K) key)
+    {
+        int size = SizeOf(leaf), i = key.I - leaf.I * Basis.Order, j = key.J - leaf.J * Basis.Order, k = key.K - leaf.K * Basis.Order;
+        return i % size != 0 || j % size != 0 || k % size != 0 ? -1 : Basis.IndexOf(i / size, j / size, k / size);
+    }
+
+    /// <summary>The finest-lattice cells whose closed box holds a node.</summary>
+    public IEnumerable<CellIndex> CellsAround((int I, int J, int K) key)
+    {
+        int order = Basis.Order;
+        for (int k = Low(key.K); k <= key.K / order; k++) for (int j = Low(key.J); j <= key.J / order; j++) for (int i = Low(key.I); i <= key.I / order; i++)
+            if (i >= 0 && j >= 0 && k >= 0 && i < Fine.CountX && j < Fine.CountY && k < Fine.CountZ) yield return new(i, j, k);
+        int Low(int at) => at % order == 0 ? at / order - 1 : at / order;
+    }
+
+    /// <summary>The leaf that holds a finest-lattice cell.</summary>
+    public CellIndex? LeafOver(CellIndex cell)
+    {
+        for (int size = Scale; size >= 1; size >>= 1)
+        {
+            var candidate = new CellIndex(cell.I / size * size, cell.J / size * size, cell.K / size * size);
+            if (sizes.TryGetValue(candidate, out var actual) ? actual == size : size == 1 && !IsRefined) return candidate;
+        }
+        return null;
     }
 
     /// <summary>The leaf whose closed box contains a point, preferring the leaf on the low side of shared faces.</summary>
@@ -96,17 +128,17 @@ internal sealed class LeafMesh
         return new(min, min + step * size);
     }
 
-    public static LeafMesh Uniform(LatticeSpec lattice, ContinuumGridResult grid) => new(lattice, 0, grid.Cells, []);
+    public static LeafMesh Uniform(LatticeSpec lattice, ContinuumGridResult grid, CellBasis? basis = null) => new(lattice, 0, grid.Cells, [], basis);
 
     /// <summary>
     /// Split the cells of <paramref name="grid"/> that overlap a refinement box below its level, then split further
     /// until neighbouring occupied leaves differ by at most one level. A child of an inside cell is inside; a child of
     /// a cut cell is classified again.
     /// </summary>
-    public static LeafMesh Build(IContinuumRegion region, LatticeSpec lattice, ContinuumGridResult grid, IReadOnlyList<RefinementBox> boxes, RefinementCache? cache = null)
+    public static LeafMesh Build(IContinuumRegion region, LatticeSpec lattice, ContinuumGridResult grid, IReadOnlyList<RefinementBox> boxes, RefinementCache? cache = null, CellBasis? basis = null)
     {
         var levels = boxes.Count == 0 ? 0 : boxes.Max(box => box.Level);
-        if (levels <= 0) return Uniform(lattice, grid);
+        if (levels <= 0) return Uniform(lattice, grid, basis);
         int scale = 1 << levels;
         var fine = new LatticeSpec(lattice.Bounds, lattice.CountX * scale, lattice.CountY * scale, lattice.CountZ * scale);
         var leaves = new Dictionary<CellIndex, (int Size, CellClassification Classification)>();
@@ -185,13 +217,13 @@ internal sealed class LeafMesh
             .Select(pair => new ContinuumCell(pair.Key, Box(pair.Key, pair.Value.Size), pair.Value.Classification,
                 pair.Value.Classification == CellClassification.Inside ? 1 : pair.Value.Classification == CellClassification.Outside ? 0 : .5))
             .ToArray();
-        return new(lattice, levels, ordered, leaves.ToDictionary(pair => pair.Key, pair => pair.Value.Size));
+        return new(lattice, levels, ordered, leaves.ToDictionary(pair => pair.Key, pair => pair.Value.Size), basis);
     }
 
     /// <summary>
     /// Hanging nodes among <paramref name="nodeKeys"/>: a node of an occupied leaf that lies on the boundary of a
-    /// larger occupied leaf without being one of its corners. Each maps to the larger leaf's corners with that leaf's
-    /// trilinear weights at the node. Corners may themselves hang; callers resolve the chain.
+    /// larger occupied leaf without being one of its nodes. Each maps to the larger leaf's nodes with that leaf's
+    /// weights at the node. Those nodes may themselves hang; callers resolve the chain.
     /// </summary>
     public Dictionary<(int I, int J, int K), (int I, int J, int K)[]> HangingNodes(IEnumerable<(int I, int J, int K)> nodeKeys, IReadOnlySet<CellIndex> occupied, out Dictionary<(int I, int J, int K), double[]> weights)
     {
@@ -201,32 +233,16 @@ internal sealed class LeafMesh
         foreach (var key in nodeKeys)
         {
             CellIndex? host = null; int hostSize = 0;
-            for (int dz = -1; dz <= 0; dz++) for (int dy = -1; dy <= 0; dy++) for (int dx = -1; dx <= 0; dx++)
+            foreach (var cell in CellsAround(key))
             {
-                int i = key.I + dx, j = key.J + dy, k = key.K + dz;
-                if (i < 0 || j < 0 || k < 0 || i >= Fine.CountX || j >= Fine.CountY || k >= Fine.CountZ) continue;
-                CellIndex? leaf = null;
-                for (int size = Scale; size >= 1; size >>= 1)
-                {
-                    var candidate = new CellIndex(i / size * size, j / size * size, k / size * size);
-                    if (sizes.TryGetValue(candidate, out var actual) && actual == size) { leaf = candidate; break; }
-                }
-                if (leaf is not { } found || !occupied.Contains(found)) continue;
+                if (LeafOver(cell) is not { } found || !occupied.Contains(found)) continue;
                 var s = SizeOf(found);
-                bool corner = (key.I - found.I) % s == 0 && (key.J - found.J) % s == 0 && (key.K - found.K) % s == 0;
-                if (!corner && s > hostSize) { host = found; hostSize = s; }
+                if (s > hostSize && LocalNode(found, key) < 0) { host = found; hostSize = s; }
             }
             if (host is not { } h) continue;
-            var corners = Keys(h).ToArray();
-            double x = 2d * (key.I - h.I) / hostSize - 1, y = 2d * (key.J - h.J) / hostSize - 1, z = 2d * (key.K - h.K) / hostSize - 1;
-            var w = new double[8];
-            for (int n = 0; n < 8; n++)
-            {
-                var (sx, sy, sz) = LinearElasticSolver.NaturalSigns[n];
-                w[n] = (1 + sx * x) * (1 + sy * y) * (1 + sz * z) / 8;
-            }
-            result[key] = corners;
-            weights[key] = w;
+            double span = hostSize * Basis.Order;
+            result[key] = Keys(h).ToArray();
+            weights[key] = Basis.Shape(2 * (key.I - h.I * Basis.Order) / span - 1, 2 * (key.J - h.J * Basis.Order) / span - 1, 2 * (key.K - h.K * Basis.Order) / span - 1);
         }
         return result;
     }

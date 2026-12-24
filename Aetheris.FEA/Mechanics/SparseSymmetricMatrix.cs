@@ -71,7 +71,7 @@ public sealed class SparseSymmetricMatrix
     {
         var copy = new SparseSymmetricMatrix(Size);
         for (var row = 0; row < Size; row++)
-            foreach (var item in rows[row]) copy.rows[row][item.Key] = item.Value;
+            copy.rows[row].CopyFrom(rows[row]);
         return copy;
     }
 

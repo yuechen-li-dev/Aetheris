@@ -36,6 +36,17 @@ public sealed class SparseRow : IEnumerable<KeyValuePair<int, double>>
         return k >= 0;
     }
 
+    /// <summary>Add to the entry in a column, creating it if absent, and return the sum. A sum that is not finite is returned but not stored.</summary>
+    public double Add(int column, double value)
+    {
+        int k = Find(column);
+        double sum = k >= 0 ? value + values[k] : value;
+        if (!double.IsFinite(sum)) return sum;
+        if (k >= 0) values[k] = sum;
+        else Insert(~k, column, sum);
+        return sum;
+    }
+
     public bool Remove(int column, out double value)
     {
         int k = Find(column);
@@ -48,6 +59,14 @@ public sealed class SparseRow : IEnumerable<KeyValuePair<int, double>>
     }
 
     public void Clear() => Count = 0;
+
+    /// <summary>Replace this row's entries with another's.</summary>
+    public void CopyFrom(SparseRow other)
+    {
+        columns = other.columns.AsSpan(0, other.Count).ToArray();
+        values = other.values.AsSpan(0, other.Count).ToArray();
+        Count = other.Count;
+    }
 
     private int Find(int column) => Array.BinarySearch(columns, 0, Count, column);
 

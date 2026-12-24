@@ -293,7 +293,7 @@ public static partial class LinearElasticSolver
             var nodeKeys = active.SelectMany(item => mesh.Keys(item.Item1.Index)).Distinct().OrderBy(k => k.K).ThenBy(k => k.J).ThenBy(k => k.I).ToArray();
             var nodeId = new NodeTable(mesh, nodeKeys.Select((key, id) => (key, id)).ToDictionary(item => item.key, item => item.id));
             var nodes = nodeKeys.Select((key, id) => new MechanicsNode(id, NodePosition(mesh.Fine, key))).ToArray();
-            var basis = ImmersedNumericalLowering.PlanBasis(active, nodeId, nodes, NaturalSigns, new Dictionary<int, (int[], double[])>());
+            var basis = ImmersedNumericalLowering.PlanBasis(active, nodeId, nodes, new Dictionary<int, (int[], double[])>());
             var d = Constitutive(body.YoungsModulusPascal, body.PoissonRatio);
             return new Discrete
             {

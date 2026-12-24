@@ -45,10 +45,7 @@ public static class AdaptiveRefinement
     internal const double IndicatorWeight = .6;
     internal const double StressWeight = .4;
     internal const double LevelCost = .05;
-    /// <summary>New nodes when one leaf splits into eight, before sharing with neighbours.</summary>
-    internal const int DegreesOfFreedomPerSplit = 3 * 19;
-
-    private sealed record LeafContext(LeafErrorEvidence Leaf, double IndicatorShare, double StressShare, bool HoldsPeak, int MaximumLevel, int RemainingBudget);
+    private sealed record LeafContext(LeafErrorEvidence Leaf, double IndicatorShare, double StressShare, bool HoldsPeak, int MaximumLevel, int RemainingBudget, int SplitCost);
 
     private static string Blocked(LeafContext c) => c.Leaf.Level >= c.MaximumLevel ? "The leaf is at the maximum refinement level." : "The degree-of-freedom budget is spent.";
 
@@ -56,12 +53,12 @@ public static class AdaptiveRefinement
     [
         // A leaf touching the peak recovered stress is refined first: the peak is the quantity being resolved.
         new("RefinePeak",
-            c => c.HoldsPeak && c.Leaf.Level < c.MaximumLevel && c.RemainingBudget >= DegreesOfFreedomPerSplit,
+            c => c.HoldsPeak && c.Leaf.Level < c.MaximumLevel && c.RemainingBudget >= c.SplitCost,
             _ => 1,
             c => !c.HoldsPeak ? "The leaf does not touch the peak recovered stress." : Blocked(c),
             2),
         new("Refine",
-            c => c.Leaf.Level < c.MaximumLevel && c.RemainingBudget >= DegreesOfFreedomPerSplit,
+            c => c.Leaf.Level < c.MaximumLevel && c.RemainingBudget >= c.SplitCost,
             RefineScore,
             Blocked,
             1),
@@ -79,6 +76,7 @@ public static class AdaptiveRefinement
             analysis = analysis with { RequestedFields = new HashSet<AnalysisResultField>(analysis.RequestedFields) { AnalysisResultField.Stress } };
         var boxes = new List<RefinementBox>(options.Refinement ?? []);
         var cycles = new List<AdaptiveCycle>();
+        var splitCost = CellBasis.Of(options.CellOrder).DegreesOfFreedomPerSplit;
         var engine = new JudgmentEngine<LeafContext>();
         var cache = new RefinementCache();
         LinearElasticAnalysisResult result;
@@ -115,7 +113,7 @@ public static class AdaptiveRefinement
                 return p.X >= b.Min.X - tolerance && p.X <= b.Max.X + tolerance && p.Y >= b.Min.Y - tolerance && p.Y <= b.Max.Y + tolerance && p.Z >= b.Min.Z - tolerance && p.Z <= b.Max.Z + tolerance;
             }
             LeafContext Context(LeafErrorEvidence leaf, int budget) => new(leaf,
-                maxIndicator > 0 ? leaf.Indicator / maxIndicator : 0, peak > 0 ? Math.Min(1, leaf.PeakVonMisesPascal / peak) : 0, Touches(leaf.Bounds), limits.MaximumLevel, budget);
+                maxIndicator > 0 ? leaf.Indicator / maxIndicator : 0, peak > 0 ? Math.Min(1, leaf.PeakVonMisesPascal / peak) : 0, Touches(leaf.Bounds), limits.MaximumLevel, budget, splitCost);
             var remaining = limits.DegreeOfFreedomBudget - result.System.DegreesOfFreedom;
             var ordered = leaves.OrderByDescending(leaf => Touches(leaf.Bounds)).ThenByDescending(leaf => RefineScore(Context(leaf, int.MaxValue))).ThenBy(leaf => leaf.Leaf.K).ThenBy(leaf => leaf.Leaf.J).ThenBy(leaf => leaf.Leaf.I).ToArray();
             var decisions = new List<RefinementDecision>(ordered.Length);
@@ -129,7 +127,7 @@ public static class AdaptiveRefinement
                 if (context.HoldsPeak) peakLeaves++;
                 if (choice.Candidate.Name is "Refine" or "RefinePeak")
                 {
-                    refined++; remaining -= DegreesOfFreedomPerSplit;
+                    refined++; remaining -= splitCost;
                     if (choice.Candidate.Name == "RefinePeak") peakRefined++;
                     boxes.Add(new RefinementBox(leaf.Bounds, leaf.Level + 1));
                 }

@@ -81,6 +81,13 @@ python3 scripts/test-lane.py full                      # release gate: dotnet te
   "tests pass".
 - **`Slow`** (`[Trait("Category", "Slow")]`) marks a test that takes over about 5 s; `SlowCorpus` marks a
   corpus-driven one. Tag a new test that crosses 5 s; do not split or weaken a test just to dodge the tag.
+- **`Release`** marks the few tests that take over 20 s to say what a lighter test already nearly says (the
+  CTC-05 mesh at the STL export setting, the CTC-04 drawing set). Only `full` runs them, so CI does on every
+  push; `--include-slow` leaves them out. Give one a lighter partner in `Slow` before tagging it.
+- **Keep a test as light as its claim.** Before adding a build, import, solve or mesh, look for one to share:
+  `Step242Corpus`, `GuitarWitness`, `MoldFixtures`, or a `Lazy` in the class. A test of closure and volume
+  meshes with `ClosureMesh.Policy`, not the STL export setting. Do not compute what nothing asserts on, and
+  do not run the CLI end to end for each case of a rule the library decides.
 - **Suites.** Every test class in `Aetheris.Kernel.Firmament.Tests` carries one
   `[Trait("Suite", "...")]` from `scripts/test-suites.json` (`TestSuiteAssignmentTests` enforces it).
   Run one directly with

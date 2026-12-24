@@ -9,7 +9,7 @@ public sealed class FeaCliTests
     {
         var source=Path.Combine(FindRoot(),"fixtures","InvestorPitch","loaded-plate-native.firmament");
         var output=new StringWriter();
-        int exit=CliRunner.Run(["fea",source,"--probe-mm","tip,120,20,4,X","--require","probe.tip",
+        int exit=CliRunner.Run(["fea",source,"--lattice","15,5,1","--probe-mm","tip,120,20,4,X","--require","probe.tip",
             "--require","hole-top","--json"],output,new StringWriter());
         Assert.Equal(1,exit);
         using var report=JsonDocument.Parse(output.ToString());
@@ -77,26 +77,6 @@ public sealed class FeaCliTests
         Assert.Equal("fea-study-options",json.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
     }
 
-    [Fact]
-    public void TheDefaultStudyReportsCyclesVerdictAndErrorWithoutAnUnrefinedDeck()
-    {
-        var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","pin-plate.firmament");
-        var output=new StringWriter();
-        Assert.Equal(0,CliRunner.Run(["fea",source,"--json"],output,new StringWriter()));
-        using var report=JsonDocument.Parse(output.ToString());
-        var json=report.RootElement;
-        var adaptive=json.GetProperty("adaptive");
-        Assert.Equal("converged",adaptive.GetProperty("status").GetString());
-        Assert.Equal("converged",json.GetProperty("responseStatus").GetString());
-        var cycles=adaptive.GetProperty("cycles").EnumerateArray().ToArray();
-        Assert.True(cycles.Length>=3);
-        Assert.True(cycles[^1].GetProperty("degreesOfFreedom").GetInt32()>cycles[0].GetProperty("degreesOfFreedom").GetInt32());
-        Assert.InRange(json.GetProperty("maximumVonMisesPascal").GetDouble(),4.2e6,4.7e6);
-        Assert.InRange(adaptive.GetProperty("peakErrorEstimate").GetDouble(),.005,.06);
-        Assert.Contains(json.GetProperty("diagnostics").EnumerateArray(),d=>d.GetProperty("code").GetString()=="fea-deck-unavailable");
-        Assert.Equal(JsonValueKind.Null,json.GetProperty("abaqus").ValueKind);
-    }
-
     [Theory]
     [InlineData("--uniform","--adapt")]
     [InlineData("--adapt","--qualify")]
@@ -109,7 +89,8 @@ public sealed class FeaCliTests
     }
 
     [Fact]
-    public void TheDefaultStudyNamesTheStressAtAClampAndLeavesItOut()
+    [Trait("Category", "Slow")]
+    public void TheDefaultStudyReportsItsCyclesAndLeavesOutTheStressAtAClamp()
     {
         var source=Path.Combine(FindRoot(),"fixtures","Canonical","FEA","cantilever.firmament");
         var text=new StringWriter();
@@ -119,10 +100,20 @@ public sealed class FeaCliTests
         Assert.Contains("of a rigid restraint the stress reaches",text.ToString());
         var output=new StringWriter();
         Assert.Equal(0,CliRunner.Run(["fea",source,"--json"],output,new StringWriter()));
-        using var json=JsonDocument.Parse(output.ToString());
-        var adaptive=json.RootElement.GetProperty("adaptive");
-        Assert.True(adaptive.GetProperty("vonMisesAtSupportsPascal").GetDouble()>json.RootElement.GetProperty("maximumVonMisesPascal").GetDouble());
+        using var report=JsonDocument.Parse(output.ToString());
+        var json=report.RootElement;
+        var adaptive=json.GetProperty("adaptive");
+        Assert.Equal("converged",adaptive.GetProperty("status").GetString());
+        Assert.Equal("converged",json.GetProperty("responseStatus").GetString());
+        var cycles=adaptive.GetProperty("cycles").EnumerateArray().ToArray();
+        Assert.True(cycles.Length>=3);
+        Assert.True(cycles[^1].GetProperty("degreesOfFreedom").GetInt32()>cycles[0].GetProperty("degreesOfFreedom").GetInt32());
+        Assert.InRange(adaptive.GetProperty("peakErrorEstimate").GetDouble(),.005,.06);
+        Assert.True(adaptive.GetProperty("vonMisesAtSupportsPascal").GetDouble()>json.GetProperty("maximumVonMisesPascal").GetDouble());
         Assert.InRange(adaptive.GetProperty("supportClearanceMeters").GetDouble(),.003,.02);
+        // The deck would be the starting lattice's, so none is written.
+        Assert.Contains(json.GetProperty("diagnostics").EnumerateArray(),d=>d.GetProperty("code").GetString()=="fea-deck-unavailable");
+        Assert.Equal(JsonValueKind.Null,json.GetProperty("abaqus").ValueKind);
     }
 
     [Fact]

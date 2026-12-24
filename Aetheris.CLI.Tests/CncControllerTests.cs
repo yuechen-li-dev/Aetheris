@@ -5,42 +5,8 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
-public sealed partial class CncControllerTests
+public sealed class CncControllerTests : CncControllerFixture
 {
-    private static string Job(bool mount = false, bool block = false)
-    {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root.FullName,"Aetheris.slnx"))) root = root.Parent!;
-        var folder = Path.Combine(root.FullName,"artifacts","local","cnc-tests",Guid.NewGuid().ToString("N"));
-        var cnc = Directory.CreateDirectory(Path.Combine(folder,"CNC")).FullName;
-        void Copy(string section,string name)
-        {
-            var dest = Directory.CreateDirectory(Path.Combine(folder,section)).FullName;
-            File.Copy(Path.Combine(root.FullName,"fixtures","Canonical",section,name),Path.Combine(dest,name));
-        }
-        string file = block ? "machined-block.firmament" : mount ? "bearing-mount-production.firmament" : "plate-cycle.firmament";
-        Copy("CNC",file);
-        Copy("CNC","shop.firmament");
-        if (block) Copy("Learn","03-machined-block.firmament");
-        else if (mount)
-        {
-            Copy("PMI","showcase-bearing-mount.firmament");
-            Copy("CNC","bore-capabilities.firmament");
-        }
-        else Copy("CNC","counterbored-plate.firmament");
-        return Path.Combine(cnc,file);
-    }
-
-    private static JsonElement Run(int expected,params string[] args)
-    {
-        var output = new StringWriter();
-        var errors = new StringWriter();
-        int exit = CliRunner.Run([..args,"--json"],output,errors);
-        Assert.True(exit == expected,errors + output.ToString());
-        using var doc = JsonDocument.Parse(output.ToString());
-        return doc.RootElement.Clone();
-    }
-
     [Theory]
     [InlineData(14,14,4)]
     [InlineData(16,10,5)]
@@ -244,16 +210,10 @@ public sealed partial class CncControllerTests
         Assert.Contains("--post linuxcnc", help.ToString());
     }
 
-    private static string Hash(string path) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path)));
-
     [Fact, Trait("Category","Slow")]
     public void ApprovedIslandOptionsClearTheSkinAndPostTheRestContour()
     {
-        var file = Job(true);
-        File.WriteAllText(file, File.ReadAllText(file).Replace("// island","island"));
-        Run(0,"lock",file);
-        var output = Path.Combine(Path.GetDirectoryName(file)!,"wide");
-        Run(0,"build",file,"--post","linuxcnc","--output",output);
+        var output = ScheduledMount.Value.Output;
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
         var root = doc.RootElement;
         Assert.True(root.GetProperty("canPost").GetBoolean());
@@ -280,12 +240,7 @@ public sealed partial class CncControllerTests
     [Fact, Trait("Category","Slow")]
     public void AdaptiveIslandRollsIntoTheHubAndVerifiesAllPasses()
     {
-        var file = Job(true);
-        File.WriteAllText(file,File.ReadAllText(file).Replace("// island","island")
-            .Replace("// passOrder","islandClearing: \"Adaptive\"\n    passOrder"));
-        Run(0,"lock",file);
-        string output = Path.Combine(Path.GetDirectoryName(file)!,"adaptive");
-        var built = Run(0,"build",file,"--post","linuxcnc","--output",output);
+        var (built, output) = AdaptiveMount.Value;
         Assert.True(built.GetProperty("canPost").GetBoolean());
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
         var job = doc.RootElement;
@@ -325,11 +280,7 @@ public sealed partial class CncControllerTests
     [Fact, Trait("Category","Slow")]
     public void ToolSelectionAndSchedulingPostOneReproducibleProgram()
     {
-        var file = Job(true);
-        File.WriteAllText(file,File.ReadAllText(file).Replace("// island","island").Replace("// passOrder","passOrder"));
-        Run(0,"lock",file);
-        var output = Path.Combine(Path.GetDirectoryName(file)!,"scheduled");
-        var built = Run(0,"build",file,"--post","linuxcnc","--output",output);
+        var (built, output, file) = ScheduledMount.Value;
         Assert.True(built.GetProperty("canPost").GetBoolean());
         Assert.Equal("WideRough / WideFloor",built.GetProperty("comparison").GetProperty("selected").GetString());
         var schedule = built.GetProperty("schedule");

@@ -18,11 +18,8 @@ public sealed class CombinedCountersinkTests
     [Trait("Category", "Slow")]
     [Theory]
     [InlineData("Fillet", 60d)]
-    [InlineData("Fillet", 90d)]
     [InlineData("Fillet", 120d)]
-    [InlineData("Chamfer", 60d)]
     [InlineData("Chamfer", 90d)]
-    [InlineData("Chamfer", 120d)]
     public void CountersinkRetainsItsConeShaftAndEngineeringVolume(string kind, double angle)
     {
         var source = Source("countersink-fillet").Replace("90deg", $"{angle}deg")

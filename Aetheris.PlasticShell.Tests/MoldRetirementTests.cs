@@ -12,9 +12,10 @@ public sealed class MoldRetirementTests
     [InlineData("drafted-cover-rib-fan", 4, 3, 32000.274876453)]
     [InlineData("drafted-electronics-enclosure", 4, 3, 37248.364157227)]
     [InlineData("rib-standoff-junction", 3, 2, 23020.133220903)]
+    [Trait("Category", "Slow")]
     public void ComposeReproducesTheRetiredPartAndTooling(string fixture, int standoffs, int ribs, double referenceVolume)
     {
-        var result = MoldFirmament.CompileFile(Fixture(fixture));
+        var result = MoldFixtures.Compile(Fixture(fixture));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var report = result.Report!;
         Assert.Equal("ComposePlan", report.Provenance!.InteriorOwnership);
@@ -58,7 +59,7 @@ public sealed class MoldRetirementTests
     [Fact]
     public void AMoldedExtrude_WritesItsMoldNotesToStep()
     {
-        var result = MoldFirmament.CompileFile(Fixture("gated-plate"));
+        var result = MoldFixtures.Compile(Fixture("gated-plate"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var pmi = Step242SemanticPmiInspector.Inspect(result.PartStep!);
         Assert.Single(pmi.Items, item => item.Name.StartsWith("mold:", StringComparison.Ordinal));
@@ -95,6 +96,7 @@ public sealed class MoldRetirementTests
     [Theory]
     [InlineData("height: 4mm; draft: 0deg", "height: 4mm; draft: 1deg", "compose-draft-curved-junction")]
     [InlineData("[0mm, 12mm, 2mm]", "[0mm, 0mm, 2mm]", MoldDiagnosticCodes.EjectorMisplaced)]
+    [Trait("Category", "Slow")]
     public void AutoRibRejectsAFailingCandidateBeforeItCanPublishASidecar(string from, string to, string reason)
     {
         var path = Fixture("drafted-cover-rib");

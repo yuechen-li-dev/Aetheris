@@ -3,7 +3,7 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
-public sealed partial class CncControllerTests
+public sealed class CncBoreCapabilityTests : CncControllerFixture
 {
     private static string BoreJob(string candidates = "Fast, Precision", string characteristic = "BoreSize")
     {
@@ -83,6 +83,24 @@ public sealed partial class CncControllerTests
             "feed" => original.Replace("entryMmPerMin: 60.0","entryMmPerMin: 80.0"),
             _ => original
         });
+        if (test != "feed")
+        {
+            // These are refused from the declaration alone, so the machining plan is not verified again for each.
+            var job = FirmamentCncCompiler.Compile(file).Job!;
+            var decision = BorePlanning.Select(job,job.Rules.Single(r => r.Field == "requireBoreCapability").Expected,plan => plan).BoreDecision!;
+            Assert.Null(decision.Selected);
+            Assert.Equal(outcome,decision.Verdict.Outcome);
+            Assert.Contains(reason,decision.Message);
+            if (test == "wide")
+            {
+                var trial = decision.Trials[0];
+                Assert.Equal(21.998,trial.Lower);
+                Assert.Equal(22.024,trial.Upper);
+                Assert.Equal(-0.003,trial.Margin);
+                Assert.Equal("ChangeProcess",trial.Advice);
+            }
+            return;
+        }
         Run(0,"lock",file);
         var output = Path.Combine(dir,"rejected");
         var result = Run(1,"build",file,"--post","linuxcnc","--output",output);
@@ -92,14 +110,6 @@ public sealed partial class CncControllerTests
         var bore = result.GetProperty("manufacturing").GetProperty("boreCapability");
         Assert.Equal(outcome,bore.GetProperty("verdict").GetProperty("outcome").GetString());
         Assert.Contains(reason,bore.GetProperty("message").GetString());
-        if (test == "wide")
-        {
-            var trial = bore.GetProperty("trials")[0];
-            Assert.Equal(21.998,trial.GetProperty("lower").GetDouble());
-            Assert.Equal(22.024,trial.GetProperty("upper").GetDouble());
-            Assert.Equal(-0.003,trial.GetProperty("margin").GetDouble());
-            Assert.Equal("ChangeProcess",trial.GetProperty("advice").GetString());
-        }
     }
 
     [Fact, Trait("Category","Slow")]

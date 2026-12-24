@@ -35,9 +35,8 @@ public sealed class GuitarSurfacingWitnessTests
     [Fact]
     public void SingleCutCarveAndBackExportClosedOrientedMeshesThroughOrdinaryAssembly()
     {
-        var path = FirmamentCorpusHarness.ResolveFixtureFullPath(
-            "fixtures/Canonical/AssemblyInterfaces/GuitarX0/guitar.firmasm");
-        var compiled = new AssemblyM1Pipeline().CompileFile(path);
+        var path = GuitarWitness.Path;
+        var compiled = GuitarWitness.Compiled;
         Assert.True(compiled.IsSuccess, string.Join("\n", compiled.Diagnostics.Select(d => d.Message)));
         var mesh = AssemblyDisplayMeshExporter.Export(compiled);
         Assert.Equal(99, mesh.Occurrences.Count(o => o.DefinitionId is not null));

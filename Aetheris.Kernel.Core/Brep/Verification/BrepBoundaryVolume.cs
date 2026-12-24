@@ -90,6 +90,13 @@ public static class BrepBoundaryVolume
     /// it is the side the loops keep to their left about the face's normal, and the term says it was read so.
     /// </summary>
     public static bool TryFaceTerm(BrepBody body, FaceId faceId, bool alignedWithSurface, out BrepFaceBoundaryTerm term, out string? reason)
+        => TryFaceTerm(body, faceId, alignedWithSurface, FullPrecision, out term, out reason);
+
+    private const double FullPrecision = 1e-10d;
+
+    /// <summary>The same, with panels refined until they agree to <paramref name="precision"/>: a caller that needs
+    /// only a sign asks for less. The error estimate reports what was reached.</summary>
+    internal static bool TryFaceTerm(BrepBody body, FaceId faceId, bool alignedWithSurface, double precision, out BrepFaceBoundaryTerm term, out string? reason)
     {
         term = default;
         reason = null;
@@ -198,7 +205,7 @@ public static class BrepBoundaryVolume
                 var (point, su, sv) = field.Jet(uv.U, uv.V);
                 scale = double.Max(scale, point.Length * su.Cross(sv).Length);
             }
-        var floor = 1e-11d * scale;
+        var floor = 0.1d * precision * scale;
         var integral = Sample.Zero;
         var error = 0d;
         // On a plane the largest loop encloses the face, as in STEP orientation recovery. An opening
@@ -209,7 +216,7 @@ public static class BrepBoundaryVolume
         {
             foreach (var piece in loops[i])
             {
-                var (value, e) = Line(field, piece, alongU, reference, floor);
+                var (value, e) = Line(field, piece, alongU, reference, floor, precision);
                 if (planar is null) integral += value;
                 else planar[i] += value;
                 error += e;
@@ -418,7 +425,7 @@ public static class BrepBoundaryVolume
 
     /// <summary>One piece's share of the loop integrals: Gauss rules exact on a polynomial spline's knot spans, three
     /// points on each straight segment of a polyline trace, adaptive Gauss–Kronrod otherwise.</summary>
-    private static (Sample Value, double Error) Line(FaceSurface field, Piece piece, bool alongU, double reference, double floor)
+    private static (Sample Value, double Error) Line(FaceSurface field, Piece piece, bool alongU, double reference, double floor, double precision)
     {
         Sample Integrand(double t)
         {
@@ -481,9 +488,9 @@ public static class BrepBoundaryVolume
             var (kronrod, gauss) = Quadrature.Kronrod(Integrand, a, b);
             var difference = double.Max(double.Abs(kronrod.V - gauss.V), double.Abs(kronrod.A - gauss.A));
             var size = double.Max(double.Abs(kronrod.V), double.Abs(kronrod.A));
-            // Converged when the Gauss and Kronrod estimates agree to 1e-10 of the panel, or, for a panel whose share
+            // Converged when the Gauss and Kronrod estimates agree to the asked precision of the panel, or, for a panel whose share
             // is near nothing, of the face's own scale.
-            if (depth < 10 && difference > double.Max(1e-10 * size, floor * double.Abs(b - a) / double.Abs(piece.To - piece.From)))
+            if (depth < 10 && difference > double.Max(precision * size, floor * double.Abs(b - a) / double.Abs(piece.To - piece.From)))
             {
                 var m = 0.5d * (a + b);
                 stack.Push((m, b, depth + 1)); stack.Push((a, m, depth + 1));

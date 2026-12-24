@@ -138,7 +138,7 @@ public sealed class CoaxialDatumTests
     [Fact]
     public void GuitarHasFourInstancesOfOneCoaxialKnobDefinition()
     {
-        var compiled = new AssemblyM1Pipeline().CompileFile(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/GuitarX0/guitar.firmasm"));
+        var compiled = GuitarWitness.Compiled;
         Assert.True(compiled.IsSuccess,Evidence(compiled.Diagnostics));
         var ir=compiled.Ir!;
         var knobs=ir.Instances.Where(i=>i.DefinitionIdentity=="ControlKnob").ToArray();

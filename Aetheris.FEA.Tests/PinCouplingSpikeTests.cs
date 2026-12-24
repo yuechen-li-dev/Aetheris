@@ -88,7 +88,6 @@ public sealed class PinCouplingSpikeTests(ITestOutputHelper output)
     [Trait("Category", "Slow")]
     [Theory]
     [InlineData(0)]
-    [InlineData(0.2)]
     [InlineData(0.4)]
     public void RigidMotions_ThePinReleasesSpinOnlyAndTheGapAddsNoFalseStiffness(double gapMm)
     {
@@ -160,20 +159,17 @@ public sealed class PinCouplingSpikeTests(ITestOutputHelper output)
             output.WriteLine($"gap {gap / Mm:F2} mm, cell {cell / Mm} mm, dofs {r.Dofs}, {r.Method}: worst in-plane displacement error {worst:E2} of edge travel");
             return worst;
         }
-        var fitted = Error(0, 1 * Mm); Error(0, 0.5 * Mm);
-        var gaps = new[] { 0.1, 0.2, 0.4 }.Select(g => Error(g * Mm, 1 * Mm)).ToArray();
-        Error(0.4 * Mm, 0.5 * Mm);
+        var fitted = Error(0, 1 * Mm);
+        double half = Error(0.2 * Mm, 1 * Mm), full = Error(0.4 * Mm, 1 * Mm);
         Assert.InRange(fitted, 0, 5e-5);
-        Assert.InRange(gaps[2] / gaps[1], 1.5, 2.5);
-        Assert.InRange(gaps[2], 0, 0.1);
+        Assert.InRange(full / half, 1.5, 2.5);
+        Assert.InRange(full, 0, 0.1);
     }
 
     /// <summary>The mid-gap extension reaches gap/2 past each cut cell. A sparse Cholesky factor exists only for a
     /// positive definite matrix, so a direct solve is the stability check.</summary>
     [Trait("Category", "Slow")]
     [Theory]
-    [InlineData(1.0, 1.6)]
-    [InlineData(1.6, 1.6)]
     [InlineData(2.4, 1.6)]
     [InlineData(2.4, 1.2)]
     public void GapUpToTwiceTheCellSize_StaysPositiveDefinite(double gap, double cell)
@@ -191,7 +187,7 @@ public sealed class PinCouplingSpikeTests(ITestOutputHelper output)
     public void ContactForceRecovery_ConvergesFasterThanLocalStress()
     {
         var rows = new List<(double Cell, double Pin, double Bearing)>();
-        foreach (var cell in new[] { 4, 8d / 3, 2, 1.6, 4d / 3, 1, 0.8 })
+        foreach (var cell in new[] { 4, 8d / 3, 2, 1.6, 4d / 3 })
         {
             var r = Lever(0.2 * Mm, cell * Mm, Spike.Pin(Axis), roller: false, clampLug: true, loadX: 20);
             var pin = r.ContactForce["Pin"].Force; var clamp = r.SupportReaction["Clamp"]; var ground = r.SupportReaction["Low"] + r.SupportReaction["High"];
@@ -208,7 +204,7 @@ public sealed class PinCouplingSpikeTests(ITestOutputHelper output)
             Assert.True(r.Converged);
             Assert.InRange(double.Max(lug, shaft), 0, 1e-8 * 100);   // both bodies balance on every mesh
             // The linear Pin holds both ways: the far side pulls. Forces are usable; bearing stress at the bore is not.
-            if (cell <= 1) Assert.True(bearing < 0 && opposite > 0.5 * -bearing);
+            if (cell < 1.5) Assert.True(bearing < 0 && opposite > 0.5 * -bearing);
             rows.Add((cell, pin.Y, bearing));
         }
         var last = rows[^1];

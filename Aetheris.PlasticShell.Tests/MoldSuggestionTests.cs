@@ -5,6 +5,7 @@ namespace Aetheris.PlasticShell.Tests;
 public sealed class MoldSuggestionTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
     public void AuthoredGateAndEjectorsAreComparedWithAnEligibleAlternative()
     {
         var source = Read("gated-plate");
@@ -51,6 +52,7 @@ public sealed class MoldSuggestionTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void CorePinsCoverRibsAndStandoffsWhileComparingTheAuthoredSet()
     {
         var result = Compile(Request(Read("drafted-electronics-enclosure"), "Ejector"));

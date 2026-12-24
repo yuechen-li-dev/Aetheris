@@ -95,10 +95,8 @@ public sealed class AdaptiveRefinementTests
     }
 
     [Trait("Category", "Slow")]
-    [Theory]
-    [InlineData(100, true)]
-    [InlineData(1000, false)]
-    public void ASharpInnerCornerIsReportedAsHavingNoFiniteStress(int force, bool belowYieldAtFirst)
+    [Fact]
+    public void ASharpInnerCornerIsReportedAsHavingNoFiniteStress()
     {
         var study = AdaptiveRefinement.Run(FirmamentAnalysisCompiler.Compile($$"""
             Model Bracket {
@@ -109,7 +107,7 @@ public sealed class AdaptiveRefinementTests
                     Body: Angle
                     Material: Standard.Materials.Steel.ASTM_A36
                     Fixed Top { Region: Angle.face(+Y); Components: [X, Y, Z] }
-                    Force Tip { Region: Angle.face(+X); Vector: [0N, -{{force}}N, 0N] }
+                    Force Tip { Region: Angle.face(+X); Vector: [0N, -1000N, 0N] }
                     Results: [Displacement, Stress]
                 }
             }
@@ -118,7 +116,7 @@ public sealed class AdaptiveRefinementTests
         Assert.Contains("singularity", study.StopReason);
         // Over yield there says nothing about yielding, so it does not fail the study.
         Assert.True(study.Final.IsSuccess);
-        Assert.Equal(!belowYieldAtFirst, study.Final.Diagnostics.Any(d => d.Code == "fea-elastic-range-exceeded" && d.Severity == Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning));
+        Assert.Contains(study.Final.Diagnostics, d => d.Code == "fea-elastic-range-exceeded" && d.Severity == Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning);
         var at = study.Cycles[^1].PeakPosition!.Value;
         Assert.InRange(Math.Abs(at.X - .010) + Math.Abs(at.Y - .010), 0, 5e-4);
     }

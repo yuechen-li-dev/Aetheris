@@ -2,12 +2,8 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
-public sealed partial class CncControllerTests
+public sealed class CncInspectionTests : CncControllerFixture
 {
-    private static string WithoutMountInspection(string text) =>
-        text[..text.IndexOf("// Illustrative inspection", StringComparison.Ordinal)] +
-        "Job BearingMountProduction {\n" + text[text.IndexOf("    target: Mount", StringComparison.Ordinal)..];
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

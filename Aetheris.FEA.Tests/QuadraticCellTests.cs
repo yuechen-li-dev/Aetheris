@@ -128,21 +128,4 @@ public sealed class QuadraticCellTests
         Assert.InRange(Ratio(10), .975, 1.005);
         Assert.InRange(Ratio(20), .99, 1.005);
     }
-
-    // TextbookBenchmarkTests has the reference.
-    [Trait("Category", "Slow")]
-    [Fact]
-    public void AnAdaptiveQuadraticStudyFindsThePeakBesideAHole()
-    {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (!File.Exists(Path.Combine(root!.FullName, "Aetheris.slnx"))) root = root.Parent;
-        var analysis = FirmamentAnalysisCompiler.Compile(File.ReadAllText(Path.Combine(root.FullName, "fixtures", "Canonical", "FEA", "hole-plate-tension.firmament"))).Analysis!;
-        foreach (var (x, y, z) in new[] { (24, 12, 1), (20, 10, 2) })
-        {
-            var study = AdaptiveRefinement.Run(analysis with { Lattice = new LatticeSpec(analysis.Lattice.Bounds, x, y, z) }, new(CellOrder: SolidCellOrder.Quadratic));
-            Assert.Equal("converged", study.Status);
-            Assert.InRange(study.Cycles[^1].PeakVonMisesPascal / 30.98e6, .98, 1.02);
-            Assert.True(study.Final.System.DegreesOfFreedom < 30_000);
-        }
-    }
 }

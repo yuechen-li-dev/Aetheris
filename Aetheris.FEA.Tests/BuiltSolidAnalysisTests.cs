@@ -36,6 +36,13 @@ public sealed class BuiltSolidAnalysisTests
         Region Bore { faces: [Solid.Side("profile:section.Inner.bore_Curve")] }
         """;
 
+    // These tests read areas, forces and diagnostics, which do not wait on a fine grid.
+    private static LinearElasticAnalysisResult SolveCoarsely(FirmamentAnalysisCompilation c)
+    {
+        var bounds = c.Analysis!.Body.ContinuumRegion.Bounds;
+        return LinearElasticSolver.Solve(c.Analysis with { Lattice = new(bounds, 8, 8, 4) });
+    }
+
     private static string Text(FirmamentAnalysisCompilation c) => string.Join("; ", c.Diagnostics.Select(d => d.Code + ": " + d.Message));
 
     [Theory]
@@ -94,7 +101,7 @@ public sealed class BuiltSolidAnalysisTests
     {
         var compiled = Compile(Tube, Clamp + "Pressure Inside { Region: Bore; Value: 1MPa }");
         Assert.True(compiled.IsSuccess, Text(compiled));
-        var result = LinearElasticSolver.Solve(compiled.Analysis!, new(CellOrder: SolidCellOrder.Quadratic));
+        var result = SolveCoarsely(compiled);
         Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
         // However many faces the bore has.
         Assert.InRange(result.BoundaryLoads!.Sum(l => l.ExactArea) / (2 * Math.PI * .006 * .010), 1 - 1e-9, 1 + 1e-9);
@@ -116,7 +123,7 @@ public sealed class BuiltSolidAnalysisTests
         var region = compiled.Analysis!.Body.ContinuumRegion;
         Assert.False(region.Contains(new(0, .005, .005)));
         Assert.True(region.Contains(new(0, .0071, .005)));
-        var result = LinearElasticSolver.Solve(compiled.Analysis!, new(CellOrder: SolidCellOrder.Quadratic));
+        var result = LinearElasticSolver.Solve(compiled.Analysis!);
         Assert.InRange(result.Leaves.Sum(l => l.Volume) / ((30 * 20 * 10 - Math.PI * 4 * 30) * 1e-9), .999, 1.001);
     }
 
@@ -144,15 +151,16 @@ public sealed class BuiltSolidAnalysisTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void ACurvedFaceIsHeldInAllDirectionsOrNone()
     {
         var compiled = Compile(Tube,
             "Fixed Pin { Region: Bore; Components: [X, Y] } Fixed Slide { Region: Solid.face(-Z); Components: [Z] } Force End { Region: Solid.face(+Z); Vector: [10N, 0N, 0N] }");
         Assert.True(compiled.IsSuccess, Text(compiled));
-        Assert.Contains(LinearElasticSolver.Solve(compiled.Analysis!).Diagnostics, d => d.Code == "fea-curved-partial-restraint");
+        Assert.Contains(SolveCoarsely(compiled).Diagnostics, d => d.Code == "fea-curved-partial-restraint");
         var held = Compile(Tube,
             "Fixed Pin { Region: Bore; Components: [X, Y, Z] } Force End { Region: Solid.face(+Z); Vector: [10N, 0N, 0N] }");
-        var result = LinearElasticSolver.Solve(held.Analysis!, new(CellOrder: SolidCellOrder.Quadratic));
+        var result = SolveCoarsely(held);
         Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
         Assert.InRange((result.Equilibrium.ReactionForceNewton + new Vector3D(10, 0, 0)).Length, 0, 1e-4);
     }

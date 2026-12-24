@@ -29,7 +29,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FAST_FILTER = "Category!=Slow&Category!=SlowCorpus"
+FAST_FILTER = "Category!=Slow&Category!=SlowCorpus&Category!=Release"
+SLOW_FILTER = "Category!=Release"
 
 
 def projects():
@@ -172,7 +173,7 @@ def main():
     parser.add_argument("--base", help="git ref the change is measured from (affected; default: merge base with origin/master)")
     parser.add_argument("--project", action="append", help="limit to these test projects (fast)")
     parser.add_argument("--suite", action="append", help="limit Aetheris.Kernel.Firmament.Tests to these suites (fast)")
-    parser.add_argument("--include-slow", action="store_true", help="keep Slow tests (affected, fast)")
+    parser.add_argument("--include-slow", action="store_true", help="keep Slow tests (affected, fast); Release tests run only in full")
     parser.add_argument("--no-build", action="store_true", help="skip `dotnet build Aetheris.slnx -c Release`")
     parser.add_argument("--dry-run", action="store_true", help="print the selection and stop")
     parser.add_argument("--jobs", type=int, help="test projects run at once (the full lane defaults to serial on Windows)")
@@ -184,7 +185,7 @@ def main():
     graph = projects()
     tests = sorted(name for name in graph if is_test_project(name))
     suites = None
-    test_filter = None if args.include_slow else FAST_FILTER
+    test_filter = SLOW_FILTER if args.include_slow else FAST_FILTER
 
     if args.lane == "full":
         names, test_filter = tests, None

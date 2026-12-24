@@ -22,19 +22,22 @@ public sealed class TextbookBenchmarkTests
         var study = AdaptiveRefinement.Run(compiled.Analysis with { Lattice = AdaptiveRefinement.StartingLattice(region, (int)(250 * starting)) }, new(CellOrder: SolidCellOrder.Quadratic) { Probes = probes });
         Assert.True(study.Final.IsSuccess, string.Join("; ", study.Final.Diagnostics.Select(d => d.Message)));
         Assert.Equal("converged", study.Status);
+        Assert.True(study.Final.System.DegreesOfFreedom < 30_000);
+        Assert.DoesNotContain(study.Final.Diagnostics, d => d.Code == "fea-elastic-range-exceeded");
         return study;
     }
 
-    // The peak from one starting grid and another; each error is inside the study's own estimate too.
-    private static void Peak(string fixture, double truth, double tolerance)
+    // The peak from one starting grid and another; each error is inside the study's own estimate too. Returns the first.
+    private static AdaptiveStudy Peak(string fixture, double truth, double tolerance, params DisplacementProbe[] probes)
     {
-        foreach (var starting in new[] { 1, .7 })
+        var studies = new[] { Study(fixture, 1, probes), Study(fixture, .7) };
+        foreach (var study in studies)
         {
-            var study = Study(fixture, starting);
             var error = Math.Abs(study.Cycles[^1].PeakVonMisesPascal / truth - 1);
             Assert.InRange(error, 0, tolerance);
             Assert.InRange(error, 0, study.PeakErrorEstimate!.Value);
         }
+        return studies[0];
     }
 
     /// <summary>
@@ -50,8 +53,7 @@ public sealed class TextbookBenchmarkTests
     {
         const double p = 50e6, a = .02, b = .04, young = 200e9, poisson = .3;
         double hoop = p * (a * a + b * b) / (b * b - a * a), mises = Math.Sqrt(hoop * hoop + hoop * p + p * p);
-        Peak("Textbook/pressurised-tube", mises, .01);
-        var study = Study("Textbook/pressurised-tube", 1, new DisplacementProbe("bore", new Point3D(a, 0, .005), DisplacementComponent.X));
+        var study = Peak("Textbook/pressurised-tube", mises, .01, new DisplacementProbe("bore", new Point3D(a, 0, .005), DisplacementComponent.X));
         Assert.InRange(study.Final.ProbeValues[0]!.Value / (a * p / young * ((a * a + b * b) / (b * b - a * a) + poisson)), .995, 1.005);
         // The pressure's resultant is that of the bore's two projections.
         var load = Assert.Single(study.Final.BoundaryLoads!);
@@ -73,8 +75,7 @@ public sealed class TextbookBenchmarkTests
     {
         const double torque = 100, r = .01, length = .1, shear = 200e9 / 2.6;
         double polar = Math.PI * Math.Pow(r, 4) / 2;
-        Peak("Textbook/twisted-shaft", Math.Sqrt(3) * torque * r / polar, .005);
-        var study = Study("Textbook/twisted-shaft");
+        var study = Peak("Textbook/twisted-shaft", Math.Sqrt(3) * torque * r / polar, .005);
         // The rim's travel, and not that of a grid corner outside the shaft.
         Assert.InRange(study.Final.MaximumDisplacementMeters / (torque * length / (shear * polar) * r), .995, 1.005);
         Assert.InRange(study.Final.Equilibrium.Moment!.ReactionNewtonMeters.Z, -torque * (1 + 1e-6), -torque * (1 - 1e-6));

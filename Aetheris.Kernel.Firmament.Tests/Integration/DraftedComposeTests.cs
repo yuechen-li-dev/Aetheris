@@ -74,6 +74,27 @@ public sealed class DraftedComposeTests
         Assert.True(double.Abs(mass.SignedVolume - volume) <= relative * volume, $"{mass.SignedVolume} vs {volume}");
     }
 
+    /// <summary>The same solid at the STL export setting: about a million triangles and 40 s.</summary>
+    [Fact]
+    [Trait("Category", "Release")]
+    public void Ctc05Stack_ClosesAtTheStlExportSetting()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..",
+            "fixtures", "Regression", "Decompile", "ctc-05-turned-stack.firmament");
+        var body = Step242Importer.ImportBody(Build(File.ReadAllText(path), Path.GetDirectoryName(path)).StepText).Value;
+        Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var mass));
+        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+        {
+            ChordTolerance = 0.002,
+            AngularToleranceRadians = double.Pi / 90,
+            MaximumSegments = 1024
+        });
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var mesh, out var failure), failure);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var topology), topology.ToString());
+        Assert.True(topology.IsWatertight && topology.IsConsistentlyOriented && topology.IsOutwardOriented, topology.ToString());
+        Assert.InRange(double.Abs(topology.SignedVolume - mass.SignedVolume) / mass.SignedVolume, 0, 1e-3);
+    }
+
     [Fact]
     [Trait("Category", "Slow")]
     public void Ctc05Stack_RoundTripsTheMachinedAndFilletedStack()
@@ -212,18 +233,6 @@ public sealed class DraftedComposeTests
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var topology), topology.ToString());
         Assert.True(topology.IsWatertight && topology.IsOutwardOriented, topology.ToString());
         Assert.InRange(double.Abs(topology.SignedVolume - mass.SignedVolume) / mass.SignedVolume, 0, 1e-3);
-
-        var finePolicy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
-        {
-            ChordTolerance = 0.002,
-            AngularToleranceRadians = double.Pi / 90,
-            MaximumSegments = 1024
-        });
-        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, finePolicy, out var fineMesh, out failure), failure);
-        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(fineMesh, out _, out var fineTopology), fineTopology.ToString());
-        Assert.True(fineTopology.IsWatertight && fineTopology.IsConsistentlyOriented && fineTopology.IsOutwardOriented,
-            fineTopology.ToString());
-        Assert.InRange(double.Abs(fineTopology.SignedVolume - mass.SignedVolume) / mass.SignedVolume, 0, 1e-3);
 
         double FootVolume()
         {

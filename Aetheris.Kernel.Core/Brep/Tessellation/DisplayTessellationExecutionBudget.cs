@@ -8,7 +8,7 @@ internal sealed class DisplayTessellationExecutionBudget
 {
     private static readonly TimeSpan MinimumRemaining = TimeSpan.FromMilliseconds(1);
     private readonly Stopwatch stopwatch;
-    private readonly TimeSpan maxElapsed;
+    private TimeSpan maxElapsed;
 
     internal DisplayTessellationExecutionBudget(TimeSpan maxElapsed)
     {
@@ -19,6 +19,9 @@ internal sealed class DisplayTessellationExecutionBudget
     internal static DisplayTessellationExecutionBudget CreateDefault() => new(TimeSpan.FromSeconds(5));
 
     internal TimeSpan Elapsed => stopwatch.Elapsed;
+
+    /// <summary>Time a face waited for a pool thread is the machine's load, not its tessellation.</summary>
+    internal void ExcludeQueued(TimeSpan queued) => maxElapsed += queued;
 
     internal TimeSpan Remaining
     {

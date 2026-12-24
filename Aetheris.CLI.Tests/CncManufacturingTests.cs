@@ -3,11 +3,8 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
-public sealed partial class CncControllerTests
+public sealed class CncManufacturingTests : CncControllerFixture
 {
-    private static JsonElement Check(JsonElement report, string name) => report.GetProperty("checks").EnumerateArray()
-        .Single(c => c.GetProperty("rule").GetProperty("field").GetString() == name).GetProperty("verdict");
-
     [Theory]
     [InlineData("WrongJob { coverage: Complete }", "cnc-assertion-target")]
     [InlineData("PlateReview { maximumFeedTime: 90mm }", "cnc-measure")]
@@ -102,24 +99,7 @@ public sealed partial class CncControllerTests
     [InlineData(true, true, 77.74658, 10, 68)]
     public void BearingMountJudgesOnlyTheSelectedPlan(bool wide, bool adaptive, double time, int selections, int peak)
     {
-        var source = Job(true);
-        var text = File.ReadAllText(source);
-        if (wide) text = text.Replace("// island","island").Replace("// passOrder","passOrder");
-        if (adaptive) text = text.Replace("plateCycle: Cycle","islandClearing: \"Adaptive\"\n    plateCycle: Cycle");
-        File.WriteAllText(source, text + """
-
-            Assert Manufacturing BearingMountProduction {
-                coverage: Complete
-                stockVerification: Verified
-                controllerReplay: Verified
-                maximumToolSelections: 10
-                maximumFeedTime: 90min
-                maximumSampledEngagement: 70deg
-            }
-            """);
-        Run(0, "lock", source);
-        var output = Path.Combine(Path.GetDirectoryName(source)!, "contract");
-        var response = Run(adaptive ? 0 : 1, "build", source, "--post", "linuxcnc", "--output", output);
+        var (response, output) = adaptive ? AdaptiveMount.Value : BuildMount(wide, adaptive);
         var report = response.GetProperty("manufacturing");
         Assert.Equal(adaptive, File.Exists(Path.Combine(output, "program.ngc")));
         Assert.Equal(adaptive, response.GetProperty("canPost").GetBoolean());

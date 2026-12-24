@@ -75,14 +75,20 @@ public sealed record SolverConvergence(bool Converged, int Iterations, double In
     /// <summary>Independent norm of b - A*x in solver coordinates. Converged and FinalResidual
     /// retain the historical recursive criterion for comparison with prior FEA studies.</summary>
     public double? RecomputedResidual { get; init; }
-    /// <summary>The preconditioner PCG ran with. "Sparse Cholesky (minimum degree)" is an exact factor: PCG then only
+    /// <summary>The preconditioner PCG ran with. "Sparse Cholesky (…)" is an exact factor: PCG then only
     /// verifies the residual, in one or two iterations.</summary>
     public string? Method { get; init; }
 }
 public sealed record MechanicsPerformance(
     TimeSpan DomainSetup,TimeSpan QuadratureSetup,TimeSpan Assembly,TimeSpan BoundaryAssembly,TimeSpan Solve,TimeSpan Recovery,
     long SparseBytes,long ResultBytes,
-    TimeSpan SemanticFaceResolution=default,TimeSpan LocalFaceProjectionAndClipping=default,TimeSpan LoadAssembly=default,TimeSpan ConstraintResolution=default);
+    TimeSpan SemanticFaceResolution=default,TimeSpan LocalFaceProjectionAndClipping=default,TimeSpan LoadAssembly=default,TimeSpan ConstraintResolution=default)
+{
+    /// <summary>Ordering and factoring the constrained matrix. <see cref="Solve"/> is the iteration after it.</summary>
+    public TimeSpan Factorization { get; init; }
+    /// <summary>Entries in the direct factor, or 0 when the system was solved iteratively.</summary>
+    public long FactorNonzeros { get; init; }
+}
 public sealed record TinyCellDiagnostics(double MinimumActiveFraction,int BelowOnePercent,int BelowFivePercent,int BelowTenPercent,IReadOnlyList<double> ActiveFractions);
 public sealed record SparseSystemMetrics(int DegreesOfFreedom, int Nonzeros, double MaximumAsymmetry, bool Finite, bool DeterministicStructure, double AppliedLoadNewton, double IntegratedLoadResidualNewton,int CutCells=0,bool? IndependentSpdCheck=null,
     int RawDegreesOfFreedom=0,int ConstrainedDegreesOfFreedom=0,int AggregatedDegreesOfFreedom=0,double MinimumDiagonal=0,double MaximumDiagonal=0,double DiagonalRatio=0,double MinimumRowNorm=0,double MaximumRowNorm=0,double RowNormRatio=0);

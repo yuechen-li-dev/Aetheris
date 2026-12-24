@@ -121,12 +121,34 @@ public static partial class LinearElasticSolver
         var assemblyStart = Stopwatch.GetTimestamp();
         var constitutive = Constitutive(material.YoungsModulusPascal, material.PoissonRatio);
         var strains = new ElementStrains(constitutive);
-        foreach (var item in active)
+        // Each cell's matrix is its own work; full cells of one size share one. They are added in lattice order, so the
+        // sums do not depend on scheduling.
+        var cellMatrices = new double[active.Count][,];
+        var elementStrains = options.IncompatibleModes ? strains : null;
+        var fullCells = new Dictionary<(double, double, double), int>();
+        var source = new int[active.Count];
+        for (var index = 0; index < active.Count; index++)
         {
-            var ids = nodeId.CellKeys(item.Cell.Index).Select(key => nodeId[key]).ToArray();
-            var local = CellStiffness(item.Cell.Bounds, item.Plan, constitutive, options.IncompatibleModes ? strains : null, item.Cell.Index);
-            AddTransformedMatrix(matrix,ids,local,basisPlan.NodeMappings);
+            var (cell, _) = active[index];
+            var size = cell.Bounds.Max - cell.Bounds.Min;
+            source[index] = index;
+            if (cell.Classification != CellClassification.Inside) continue;
+            var key = (Digits(size.X), Digits(size.Y), Digits(size.Z));
+            if (!fullCells.TryAdd(key, index)) source[index] = fullCells[key];
         }
+        Parallel.For(0, active.Count, index =>
+        {
+            if (source[index] == index)
+                cellMatrices[index] = CellStiffness(active[index].Cell.Bounds, active[index].Plan, constitutive, elementStrains, active[index].Cell.Index);
+        });
+        for (var index = 0; index < active.Count; index++)
+        {
+            var cell = active[index].Cell.Index;
+            if (source[index] != index) elementStrains?.Share(active[source[index]].Cell.Index, cell);
+            AddTransformedMatrix(matrix, nodeId.CellKeys(cell).Select(key => nodeId[key]).ToArray(), cellMatrices[source[index]], basisPlan.NodeMappings);
+        }
+        // Edges of equal cells differ in their last bits.
+        static double Digits(double edge) => double.Round(edge / double.Pow(10, double.Floor(double.Log10(edge))), 11) * double.Pow(10, double.Floor(double.Log10(edge)));
         var assemblyTime = Stopwatch.GetElapsedTime(assemblyStart);
         var volumeMatrix=matrix.Copy();
 
@@ -218,11 +240,13 @@ public static partial class LinearElasticSolver
         var rawLoad = (double[])load.Clone();
         matrix.ApplyDirichlet(prescribed, load);
         bool? spd=dofs<=600?matrix.IsPositiveDefiniteByDenseCholesky():null;
+        var factorStart = Stopwatch.GetTimestamp();
         var csr = matrix.ToCsr();
         // Default: an exact sparse factor, with PCG verifying the residual. Jacobi PCG when the factor is refused
         // (too large or not positive definite) or Jacobi is asked for.
         var direct = options.ExperimentalPreconditioner is null or ExperimentalPreconditionerKind.SparseCholesky
-            ? SparseCholeskyPreconditioner.TryCreate(csr, out _) : null;
+            ? SparseCholeskyPreconditioner.TryCreate(csr, out _, nodes: effectiveNodes) : null;
+        var factorTime = Stopwatch.GetElapsedTime(factorStart);
         var (solution, convergence) = PreconditionedConjugateGradient.Run(csr, load,
             direct is not null ? direct.Apply : new Aetheris.Sparse.Jacobi(csr).Apply, options.RelativeResidualTolerance, options.MaximumIterations);
         convergence = convergence with { Method = direct?.Name ?? "Jacobi" };
@@ -285,7 +309,7 @@ public static partial class LinearElasticSolver
         var reportedReactions=analysis.RequestedFields.Contains(AnalysisResultField.ReactionForce)?reactions:[];
         var reportedStressProbes=analysis.RequestedFields.Contains(AnalysisResultField.Stress)?stressProbes:[];
         return new(analysis.Id, !diagnostics.Any(d=>d.Severity==AnalysisDiagnosticSeverity.Error), convergence, reportedDisplacements, reportedFields, reportedReactions, equilibrium, system, tiny,
-            new(domainTime,quadratureTime,assemblyTime,boundaryTime,convergence.Runtime,recoveryTime,sparseBytes,resultBytes,semanticFaceTime,boundaryPlanTime,loadAssemblyTime,constraintTime),diagnostics,loadEvidence,lowering,energy,reportedStressProbes,strainFields,stressFields)
+            new(domainTime,quadratureTime,assemblyTime,boundaryTime,convergence.Runtime,recoveryTime,sparseBytes,resultBytes,semanticFaceTime,boundaryPlanTime,loadAssemblyTime,constraintTime){Factorization=factorTime,FactorNonzeros=direct?.FactorNonzeros??0},diagnostics,loadEvidence,lowering,energy,reportedStressProbes,strainFields,stressFields)
             {
                 RecoveredPeakStress=wantsStress?recoveredPeak:null,
                 Leaves=leafEvidence,
@@ -1114,7 +1138,9 @@ public static partial class LinearElasticSolver
         private readonly Dictionary<CellIndex, (double[,] Mean, double[,] Condense)> cells = [];
         public double[,] Constitutive { get; } = constitutive;
 
-        public void Add(CellIndex index, double[,] mean, double[,] condense) => cells[index] = (mean, condense);
+        public void Add(CellIndex index, double[,] mean, double[,] condense) { lock (cells) cells[index] = (mean, condense); }
+        /// <summary>A cell equal to one that has its modes uses the same ones.</summary>
+        public void Share(CellIndex from, CellIndex to) { if (cells.TryGetValue(from, out var modes)) cells[to] = modes; }
 
         public double[] Strain(CellIndex index, BoundingBox3D bounds, double xi, double eta, double zeta, double[] local)
         {

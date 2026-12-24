@@ -91,6 +91,83 @@ public class SparseCholeskyTests
         }
     }
 
+    // Three unknowns per node of a box of nodes, coupled to all 26 neighbours, as a solid's stiffness is.
+    private static (CsrMatrix Matrix, double[][] Coordinates) Solid(int nx, int ny, int nz)
+    {
+        int n = nx * ny * nz;
+        var builder = new SparseBuilder(3 * n, 3 * n);
+        var coordinates = new[] { new double[n], new double[n], new double[n] };
+        for (int i = 0; i < n; i++)
+        {
+            int x = i % nx, y = i / nx % ny, z = i / nx / ny;
+            (coordinates[0][i], coordinates[1][i], coordinates[2][i]) = (x, y, z);
+            for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
+            {
+                if (x + dx < 0 || x + dx >= nx || y + dy < 0 || y + dy >= ny || z + dz < 0 || z + dz >= nz) continue;
+                int j = i + dx + nx * (dy + ny * dz);
+                for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++)
+                    builder.Add(3 * i + a, 3 * j + b, i == j ? a == b ? 30 : 1 : (a == b ? -.3 : .1) * (1 + (i + j) % 5 * .1));
+            }
+        }
+        return (builder.Freeze(), coordinates);
+    }
+
+    [Fact]
+    public void AGeometricOrderSolvesASolidWithLessWorkThanMinimumDegree()
+    {
+        var (a, coordinates) = Solid(24, 14, 5);
+        var degree = SparseCholesky.Analyze(a, blockSize: 3);
+        var plane = SparseCholesky.Analyze(a, 3, coordinates);
+        Assert.Equal(Enumerable.Range(0, a.RowCount), plane.Permutation.ToArray().Order());
+        Assert.True(plane.FactorOperations < degree.FactorOperations, $"planes {plane.FactorOperations:E2} against minimum degree {degree.FactorOperations:E2}");
+        var b = Enumerable.Range(0, a.RowCount).Select(i => Math.Cos(i)).ToArray();
+        var x = new double[b.Length];
+        foreach (var factor in new[] { degree, plane, SparseCholesky.Analyze(a), SparseCholesky.Analyze(a, SparseOrdering.Natural, 3) })
+        {
+            factor.Refactor(a);
+            factor.Solve(b, x);
+            Assert.True(RelativeResidual(a, x, b) < 1e-13, $"{RelativeResidual(a, x, b):R}");
+        }
+    }
+
+    // Coincident points leave no plane to cut along, and rows without neighbours have nothing below them.
+    [Fact]
+    public void AGeometricOrderHandlesCoincidentPointsAndLooseRows()
+    {
+        var a = Solid(12, 9, 1).Matrix;
+        var x = new double[a.RowCount];
+        var b = Enumerable.Repeat(1.0, a.RowCount).ToArray();
+        var factor = SparseCholesky.Analyze(a, 3, [new double[108]]);
+        factor.Refactor(a);
+        factor.Solve(b, x);
+        Assert.True(RelativeResidual(a, x, b) < 1e-13);
+        var loose = CsrMatrix.FromArrays(3, [0, 1, 2, 3], [0, 1, 2], [2, 4, 8]);
+        SparseCholesky.Factor(loose, blockSize: 3).Solve([2, 4, 8], x.AsSpan(0, 3));
+        Assert.All(x[..3], value => Assert.Equal(1, value, 1e-14));
+        Assert.Throws<ArgumentException>(() => SparseCholesky.Analyze(a, blockSize: 5));
+        Assert.Throws<ArgumentException>(() => SparseCholesky.Analyze(a, 3, [new double[7]]));
+    }
+
+    [Fact]
+    public void RepeatedFactorizationsAgreeToTheLastBit()
+    {
+        var (a, coordinates) = Solid(20, 20, 6);
+        var b = Enumerable.Range(0, a.RowCount).Select(i => Math.Sin(i)).ToArray();
+        double[] Once() { var f = SparseCholesky.Analyze(a, 3, coordinates); f.Refactor(a); var x = new double[b.Length]; f.Solve(b, x); return x; }
+        Assert.Equal(Once(), Once());
+    }
+
+    [Fact]
+    public void TheFailingPivotIsNamedInTheOriginalNumbering()
+    {
+        var (a, coordinates) = Solid(7, 6, 5);
+        var values = a.Values.ToArray();
+        for (int e = a.RowOffsets[100]; e < a.RowOffsets[101]; e++) if (a.ColumnIndices[e] == 100) values[e] = -5;
+        var bad = CsrMatrix.FromArrays(a.ColumnCount, a.RowOffsets, a.ColumnIndices, values);
+        var factor = SparseCholesky.Analyze(bad, 3, coordinates);
+        Assert.Contains("at row 100 ", Assert.Throws<InvalidOperationException>(() => factor.Refactor(bad)).Message);
+    }
+
     [Fact]
     public void RejectsIndefiniteMatricesAndMismatchedShapes()
     {

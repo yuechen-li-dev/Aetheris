@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Sparse;
 
 namespace Aetheris.FEA.Mechanics;
@@ -74,13 +75,14 @@ public sealed class SparseSymmetricMatrix
         return copy;
     }
 
+    /// <summary>Fix degrees of freedom. The matrix is symmetric, so a fixed one's row names every row that has it.</summary>
     public void ApplyDirichlet(IReadOnlyDictionary<int, double> prescribed, double[] load)
     {
         foreach (var pair in prescribed.OrderBy(item => item.Key))
         {
             var dof = pair.Key;
             var value = pair.Value;
-            for (var row = 0; row < Size; row++)
+            foreach (var row in rows[dof].Select(item => item.Key).ToArray())
             {
                 if (row == dof) continue;
                 if (rows[row].Remove(dof, out var coefficient)) load[row] -= coefficient * value;
@@ -203,21 +205,24 @@ public sealed class BlockJacobi3Preconditioner:ISpdPreconditioner
 /// </summary>
 public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
 {
-    /// <summary>About 240 MB of factor (an int index and a double per entry).</summary>
-    public const int DefaultFactorEntryLimit = 20_000_000;
+    /// <summary>About 480 MB of factor, or 240 MB in a browser.</summary>
+    public static readonly int DefaultFactorEntryLimit = OperatingSystem.IsBrowser() ? 30_000_000 : 60_000_000;
     private readonly SparseCholesky factor;
 
     private SparseCholeskyPreconditioner(SparseCholesky factor) => this.factor = factor;
 
-    public string Name => "Sparse Cholesky (minimum degree)";
-    public int FactorNonzeros => factor.FactorNonzeros;
+    public string Name { get; private init; } = "Sparse Cholesky (minimum degree)";
+    public long FactorNonzeros => factor.FactorNonzeros;
 
-    public static SparseCholeskyPreconditioner? TryCreate(CsrMatrix matrix, out string? refusal, int factorEntryLimit = DefaultFactorEntryLimit)
+    /// <param name="nodes">Where each node of three displacements is, to order by geometry; null orders by the matrix alone.</param>
+    public static SparseCholeskyPreconditioner? TryCreate(CsrMatrix matrix, out string? refusal, int? factorEntryLimit = null, IReadOnlyList<Point3D>? nodes = null)
     {
-        var analysis = SparseCholesky.Analyze(matrix);
-        if (analysis.FactorNonzeros > factorEntryLimit)
+        var analysis = nodes is not null ? SparseCholesky.Analyze(matrix, 3, [nodes.Select(p => p.X).ToArray(), nodes.Select(p => p.Y).ToArray(), nodes.Select(p => p.Z).ToArray()])
+            : SparseCholesky.Analyze(matrix);
+        int limit = factorEntryLimit ?? DefaultFactorEntryLimit;
+        if (analysis.FactorNonzeros > limit)
         {
-            refusal = $"The Cholesky factor would hold {analysis.FactorNonzeros} entries, above the limit of {factorEntryLimit}.";
+            refusal = $"The Cholesky factor would hold {analysis.FactorNonzeros} entries, above the limit of {limit}.";
             return null;
         }
         try { analysis.Refactor(matrix); }
@@ -227,7 +232,7 @@ public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
             return null;
         }
         refusal = null;
-        return new(analysis);
+        return new(analysis) { Name = nodes is null ? "Sparse Cholesky (minimum degree)" : "Sparse Cholesky (nested dissection)" };
     }
 
     public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);

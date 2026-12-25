@@ -11,8 +11,12 @@ Agreed 2026-12-25.
   diagnostics as before. Fixtures that test the long form keep it.
 - [x] **4. Partdown 3 connector.** Reads versions 2 and 3, any length or angle unit, and runs the current ShapeKit release. Helios
   edits both.
-- [ ] **5. Syntax worth borrowing from Partdown.** A proposal for review. Nothing is built before that.
-- [ ] **6. Rebuild Helios Nightly** on the current kernel.
-- [ ] **7. Oversized pins pass the overlap check.** A coaxial pin 1.5 mm too large for its bore is not reported as an overlap.
+- [ ] **5. Syntax worth borrowing from Partdown.** [Proposal](syntax-proposal-2026-12.md) written, waiting for review. Nothing is built before that.
+- [x] **6. Rebuild Helios Nightly** on the current kernel. Aetheris 5ceb006e, Helios 72e60f07.
+- [ ] **7. Overlaps of curved parts are not reported.** Larger than the oversized pin it was filed as. `BrepSolidInterference` proves an
+  overlap only between convex solids with flat faces and skips every other pair without a message: two 40 mm sleeves placed 5 mm
+  apart export cleanly, two blocks placed the same way are refused. A sampled point of one surface strictly inside the other
+  solid would prove an overlap for any shape. Decide first: is an overlap declared `Pressed` allowed, and is an undeclared
+  one an error or a warning?
 - [ ] **8. FEA B2:** `Bonded` and `Separate` contacts, and `structural:` on `Material`. Then B3 and B4.
 - [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed.

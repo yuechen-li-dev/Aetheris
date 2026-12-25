@@ -9,7 +9,8 @@ Agreed 2026-12-25.
   named. A circle can be traced by its own name.
 - [x] **3. Old `Trace` fixtures.** 15 fixtures and one docs page moved to the pipeline, each with the same STEP geometry or the same
   diagnostics as before. Fixtures that test the long form keep it.
-- [ ] **4. Partdown 3 connector.** The reader knows version 2's `param name: length = 30`. Version 3 writes `param name = 30 mm`.
+- [x] **4. Partdown 3 connector.** Reads versions 2 and 3, any length or angle unit, and runs the current ShapeKit release. Helios
+  edits both.
 - [ ] **5. Syntax worth borrowing from Partdown.** A proposal for review. Nothing is built before that.
 - [ ] **6. Rebuild Helios Nightly** on the current kernel.
 - [ ] **7. Oversized pins pass the overlap check.** A coaxial pin 1.5 mm too large for its bore is not reported as an overlap.

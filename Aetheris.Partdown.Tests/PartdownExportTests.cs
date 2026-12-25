@@ -56,6 +56,37 @@ public sealed class PartdownExportTests
     }
 
     [Fact]
+    public void AVersion3PartReadsTheSameAndIsWrittenWithUnits()
+    {
+        var migrated = new PartdownSource(Data("pedestal-v3.part")); // ShapeKit's own migration of the pedestal
+        Assert.Equal(Pedestal.Parameters, migrated.Parameters);
+        Assert.Contains("param bore_d: length = 25.4 mm in 20..36 mm", migrated.With(new Dictionary<string, double> { ["bore_d"] = 25.4 }).Text);
+        var probed = "";
+        var result = PartdownExport.Run(migrated, text => { probed = text.Contains("zz_aetheris_") ? text : probed; return Recorded(text); }, ["bolts[2].wall"]);
+        Assert.Contains("= profile(bolts[2].wall, within: 1 mm)", probed);
+        Assert.Equal(Faces(PartdownExport.Run(Pedestal, Recorded, ["bolts[2].wall"]).FaceNames), Faces(result.FaceNames));
+    }
+
+    [Theory]
+    [InlineData("a = 3/4 inch in 0.5..1 inch \"Label\"", "length", 19.05, 12.7, 25.4)]
+    [InlineData("a = 1 1/8 inch", "length", 28.575, null, null)]
+    [InlineData("a = 1 in in 20..36 mm", "length", 25.4, 20d, 36d)]
+    [InlineData("a = 1 in \"Label\"", "length", 25.4, null, null)]
+    [InlineData("a = 30 mm in 2 cm..36 mm // note", "length", 30, 20d, 36d)]
+    [InlineData("a = -15 deg in -30..30 deg", "angle", -15, -30d, 30d)]
+    [InlineData("a: count = 4 in 2..8", "count", 4, 2d, 8d)]
+    public void AVersion3QuantityIsReadInMillimetresAndDegrees(string line, string kind, double value, double? minimum, double? maximum) =>
+        Assert.Equal(new PartdownParameter("a", kind, value, minimum, maximum), Assert.Single(new PartdownSource($"partdown 3\npart \"A\" {{\n  param {line}\n}}\n").Parameters));
+
+    [Theory]
+    [InlineData("a = 30")] // version 3 refuses it
+    [InlineData("a = 2 * b")]
+    [InlineData("a = 5 W")]
+    [InlineData("a: stress = 30 MPa")]
+    public void AVersion3ParameterFirmamentCannotSetIsNotListed(string line) =>
+        Assert.Empty(new PartdownSource($"partdown 3\npart \"A\" {{\n  param {line}\n}}\n").Parameters);
+
+    [Fact]
     public void TheNamesFileRecordsTheFileItCameFromWhateverValuesWereSet()
     {
         var built = PartdownExport.Run(Pedestal.With(new Dictionary<string, double> { ["bore_d"] = 32 }), Recorded, sourceFile: "pedestal.part");

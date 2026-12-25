@@ -12,9 +12,9 @@ This writes `parts/pedestal.step` and `parts/pedestal.faces.json`.
 
 | Option | |
 | --- | --- |
-| `--shapekit COMMAND` | the ShapeKit command to run, called as `COMMAND PROJECT --step FILE`. Required: the tool does not contain ShapeKit |
+| `--shapekit COMMAND` | the ShapeKit command to run, called as `COMMAND PROJECT --step FILE --manifest new`. Required: the tool does not contain ShapeKit |
 | `--out FILE.step` | where to write, in place of beside the part |
-| `--set bore_d=32` | builds with another parameter value, within the part's own range. The `.part` file is not changed |
+| `--set bore_d=32` | builds with another parameter value, in mm or degrees, within the part's own range. The `.part` file is not changed |
 | `--face 'bolts[2].wall'` | names one more face. Fails if the part has no such face |
 
 ## Families
@@ -39,8 +39,10 @@ Files of sizes no longer used are not removed.
   again. This works when both files are in one folder.
 - It takes a `part`, not an `assembly`. Declare the parts one by one and let
   Firmament place them.
-- Parameters set by a formula or in another unit are not listed and cannot be set.
-- It works with `partdown 2`. It does not compile Partdown.
+- Lengths and angles are listed in mm and degrees, whatever unit the part writes.
+  Counts and ratios are listed as they are. Parameters set by a formula or in any
+  other unit are not listed and cannot be set.
+- It works with `partdown 3` and `partdown 2`. It does not compile Partdown.
 
 ## In Helios
 

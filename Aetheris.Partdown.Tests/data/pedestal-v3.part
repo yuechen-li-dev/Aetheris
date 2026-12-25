@@ -1,0 +1,33 @@
+partdown 3
+part "Bearing pedestal" {
+  material "ABS"
+  planned material "6061-T6"
+  color "#a9b0b7"
+  made by machine
+  or made by print, material "PETG", planned material "PLA", color "#a9b0b7"
+
+  param width: length = 100 mm in 80..140 mm "Base width"
+  param depth: length = 60 mm in 50..90 mm "Base depth"
+  param thick: length = 12 mm in 8..20 mm "Base thickness"
+  param bore_d: length = 30 mm in 20..36 mm "Bearing bore"
+  param boss_d: length = 44 mm in 36..50 mm "Boss diameter"
+  param rise: length = 28 mm in 15..50 mm "Boss height"
+  param bolt_x: length = 80 mm in 60..120 mm "Bolt spacing, width"
+  param bolt_y: length = 40 mm in 30..70 mm "Bolt spacing, depth"
+
+  // The flange that bolts down.
+  sketch base_plan on xy { outline = rect(width, depth, corner: 8 mm) }
+  base = extrude(base_plan, thick)
+  // Carries the bearing.
+  sketch boss_plan on base.top { ring = circle(d: boss_d) }
+  boss = extrude(boss_plan, rise)
+  bore = hole(boss.top, at: [0, 0], d: bore_d)
+  // M5 cap screws, heads below the face.
+  bolts = hole(base.top, at: grid(center: [0, 0], count: [2, 2], step: [bolt_x, bolt_y]), d: 5.5 mm, counterbore_d: 10 mm, counterbore_depth: 5.5 mm)
+  foot = fillet(edges(base.top, boss.sides, concave), 4 mm)
+  rim = chamfer(edges(boss.top, boss.sides), 1 mm)
+
+  datum A = face(base.bottom)
+  tolerance bore_fit = size(bore.wall, fit: "H7")
+  tolerance bore_square = position(bore.wall, within: 0.05 mm, from: [A])
+}

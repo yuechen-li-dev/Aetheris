@@ -101,7 +101,7 @@ public static class PartdownExport
 
     /// <summary>
     /// Runs the ShapeKit command the caller supplies, through its documented <c>PROJECT --step FILE</c> form, on a
-    /// private copy of the part. Aetheris ships no part of ShapeKit.
+    /// private copy of the part. The copy is a new project each time, which <c>--manifest new</c> says. Aetheris ships no part of ShapeKit.
     /// </summary>
     public static PartdownBuilder ShapeKit(string command) => partdown =>
     {
@@ -112,7 +112,7 @@ public static class PartdownExport
             File.WriteAllText(Path.Combine(project.FullName, "main.part.txt"), partdown);
             var output = Path.Combine(work.FullName, "out.step");
             var start = new ProcessStartInfo(command) { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work.FullName };
-            foreach (var argument in new[] { project.FullName, "--step", output }) start.ArgumentList.Add(argument);
+            foreach (var argument in new[] { project.FullName, "--step", output, "--manifest", "new" }) start.ArgumentList.Add(argument);
             using var process = Process.Start(start) ?? throw new PartdownException($"Could not start '{command}'.");
             var stderr = process.StandardError.ReadToEndAsync();
             var stdout = process.StandardOutput.ReadToEnd();

@@ -41,6 +41,6 @@ About half of the default lane's gain is nine tests over 5 s that lacked the `Sl
 
 ## Found, not fixed
 
-- At a 0.02 mm chord and 5 degrees the CTC-05 stack does not mesh ("chart did not meet tolerances after 8 levels"), nor does the coil and rod at 0.01 mm and 3 degrees. Both mesh at 0.002 mm and 2 degrees.
+- At a 0.02 mm chord and 5 degrees the CTC-05 stack does not mesh ("chart did not meet tolerances after 8 levels"), nor does the coil and rod at 0.01 mm and 3 degrees. Both mesh at 0.002 mm and 2 degrees. Fixed since: [curved-face-meshing.md](curved-face-meshing.md).
 - A full-precision volume of a spline-trimmed solid still takes about 12 s. Cutting the integral at the trims' knots made it slower.
 - Sculpting and CNC tests spend their time in the product: about 2 s to compile the mouse and 1 s for each stock replay.

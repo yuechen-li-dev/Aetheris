@@ -508,6 +508,12 @@ public static partial class SurfaceMeshIrTessellator
             }
             if (level >= policy.MaxRefinementDepth)
             {
+                // Splitting cannot shorten an edge at the rim below half the rim's own spacing, which the chart may not change.
+                foreach (var (a, b) in split.Keys)
+                {
+                    if (boundaryVertices.Contains(a)) policy.Rims?.Stalled.Add(a);
+                    if (boundaryVertices.Contains(b)) policy.Rims?.Stalled.Add(b);
+                }
                 failure = $"Chart did not meet chordal and angular tolerances after {level} refinement levels.";
                 return null;
             }

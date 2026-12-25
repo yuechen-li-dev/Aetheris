@@ -40,7 +40,7 @@ The size lookup now visits the nearer half of its tree first, which made the pas
 
 The five NIST files that the charted route covers, and that stay closed: 188,614 triangles become 242,404. Flat triangles under 5 degrees fall from 23,525 to 271. All stay watertight, with the same signed volume to the four decimals compared.
 
-Five other NIST files cannot be exported as STL, before or after this change: STC-06, STC-07, CTC-05, FTC-06 and FTC-08 `-tg`. Their display meshes are not closed oriented shells.
+Three other NIST files cannot be exported as STL, before or after this change: STC-07, FTC-06 and FTC-08 `-tg`. STC-07 and FTC-06 fold over at small sphere corners. See [curved-face-meshing.md](curved-face-meshing.md) for two that now can.
 
 ## Folded faces
 

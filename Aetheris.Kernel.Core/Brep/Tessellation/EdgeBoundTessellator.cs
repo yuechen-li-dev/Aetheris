@@ -71,10 +71,10 @@ public static partial class BrepDisplayTessellator
                 var sampled = TrySampleCoedgeForTrimEvaluation(body, faceId, coedge, vertexPoints.Value, options, budget, null);
                 if (!sampled.IsSuccess || sampled.Value.Count < 2) return false;
                 chain ??= [];
-                // Both ends of a closed circle are the same vertex, so
-                // endpoint proximity cannot orient its two seam uses.
+                // Both ends of a closed circle are the same vertex, so endpoint proximity cannot orient it. The direction
+                // tells a seam's two uses apart, and which of the two bands between a torus's rings is the face.
                 var edge = body.Topology.GetEdge(coedge.EdgeId);
-                var backwards = keepSeams && edge.StartVertexId == edge.EndVertexId &&
+                var backwards = edge.StartVertexId == edge.EndVertexId &&
                     (coedge.IsReversed ^ !body.Bindings.GetEdgeBinding(edge.Id).OrientedEdgeSense);
                 foreach (var p in backwards ? sampled.Value.Reverse() : sampled.Value)
                 {

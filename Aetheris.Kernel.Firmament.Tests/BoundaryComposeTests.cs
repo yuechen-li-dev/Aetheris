@@ -544,6 +544,10 @@ public sealed class BoundaryComposeTests
             .GroupBy(coedge => coedge.EdgeId).ToArray();
         Assert.Equal(8, shared.Length);
         Assert.All(shared, group => { Assert.Equal(2, group.Count()); Assert.Single(group, use => use.IsReversed); });
+        // Rims sampled for this chord turn more than 3 degrees between samples, so the faces beside them ask for more.
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
+            { ChordTolerance = 0.02d, AngularToleranceRadians = Math.PI / 60d, MaximumSegments = 1024 }), out var coarse, out var stalled), stalled);
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(coarse, out _, out var coarseReport) && coarseReport.IsWatertight);
         var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
             { ChordTolerance = 0.002d, AngularToleranceRadians = Math.PI / 90d, MaximumSegments = 1024 });
         Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);

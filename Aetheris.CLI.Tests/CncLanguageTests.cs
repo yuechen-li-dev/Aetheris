@@ -4,6 +4,7 @@ using Aetheris.Kernel.Firmament.Modules;
 
 namespace Aetheris.CLI.Tests;
 
+[Trait("Suite", "Cnc")]
 public sealed class CncLanguageTests
 {
     [Fact]

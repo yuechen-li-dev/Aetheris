@@ -11,6 +11,10 @@ base with origin/master). A changed file selects its own project and every test 
 transitively. Inside Aetheris.Kernel.Firmament.Tests, a change under a Firmament source folder listed in
 scripts/test-suites.json selects only those suites; any other Firmament change selects all of them.
 
+Opt-in suites (Cnc, Sculpting; optInSuites in scripts/test-suites.json) cover side features, in any test project.
+affected runs one only when the change touches its paths or its own test classes; fast leaves them out; full runs
+them. --with-suite adds one by name.
+
 Examples:
   python3 scripts/test-lane.py affected --dry-run
   python3 scripts/test-lane.py affected
@@ -135,6 +139,19 @@ def suites_of_test_file(path):
     return found or {"Language"}
 
 
+def opt_in(files, config):
+    """The opt-in suites whose source, fixtures or tests changed."""
+    found = set()
+    for name, prefixes in config["optInSuites"].items():
+        if any(path.startswith(prefix) for path in files for prefix in prefixes):
+            found.add(name)
+    for path in files:
+        source = ROOT / path
+        if ".Tests/" in path and source.suffix == ".cs" and source.exists():
+            found |= set(re.findall(r'Trait\("Suite", "(\w+)"\)', source.read_text(encoding="utf-8"))) & set(config["optInSuites"])
+    return found
+
+
 def run(graph, names, test_filter, config, suites, jobs):
     started = time.time()
 
@@ -174,6 +191,7 @@ def main():
     parser.add_argument("--project", action="append", help="limit to these test projects (fast)")
     parser.add_argument("--suite", action="append", help="limit Aetheris.Kernel.Firmament.Tests to these suites (fast)")
     parser.add_argument("--include-slow", action="store_true", help="keep Slow tests (affected, fast); Release tests run only in full")
+    parser.add_argument("--with-suite", action="append", help="also run this opt-in suite (affected, fast)")
     parser.add_argument("--no-build", action="store_true", help="skip `dotnet build Aetheris.slnx -c Release`")
     parser.add_argument("--dry-run", action="store_true", help="print the selection and stop")
     parser.add_argument("--jobs", type=int, help="test projects run at once (the full lane defaults to serial on Windows)")
@@ -186,24 +204,36 @@ def main():
     tests = sorted(name for name in graph if is_test_project(name))
     suites = None
     test_filter = SLOW_FILTER if args.include_slow else FAST_FILTER
+    wanted = set(args.with_suite or [])
+    if wanted - set(config["optInSuites"]):
+        parser.error(f"unknown opt-in suite(s) {sorted(wanted - set(config['optInSuites']))}; known: {sorted(config['optInSuites'])}")
 
     if args.lane == "full":
         names, test_filter = tests, None
     elif args.lane == "fast":
         names = sorted(set(args.project)) if args.project else tests
         suites = sorted(set(args.suite)) if args.suite else None
-        unknown = [s for s in suites or [] if s not in config["firmamentSuites"]]
+        unknown = [s for s in suites or [] if s not in config["firmamentSuites"] and s not in config["optInSuites"]]
         if unknown:
             parser.error(f"unknown suite(s) {unknown}; known: {config['firmamentSuites']}")
     else:
         files, base = changed_files(args.base)
         selected, suites, reasons = select(files, graph, config)
         names = sorted(selected)
+        wanted |= opt_in(files, config)
         print(f"change since {base[:10]}: {len(files)} file(s)")
         for reason in reasons[:40]:
             print(f"  {reason}")
         if len(reasons) > 40:
             print(f"  ... {len(reasons) - 40} more")
+
+    if args.lane != "full":
+        wanted |= set(suites or []) & set(config["optInSuites"])
+        skipped = sorted(set(config["optInSuites"]) - wanted)
+        test_filter = "&".join([test_filter, *(f"Suite!={name}" for name in skipped)])
+        if suites and wanted:
+            suites = sorted(set(suites) | wanted)
+        print(f"opt-in suites: {', '.join(sorted(wanted)) or 'none'}; skipped: {', '.join(skipped) or 'none'}")
 
     print(f"lane {args.lane}: {len(names)} test project(s); filter {test_filter or '(none)'}; "
           f"Firmament suites {', '.join(suites) if suites else 'all'}")

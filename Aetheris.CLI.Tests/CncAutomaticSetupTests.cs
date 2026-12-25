@@ -3,6 +3,7 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
+[Trait("Suite", "Cnc")]
 public sealed class CncAutomaticSetupTests : CncControllerFixture
 {
     private static string Design(string path)

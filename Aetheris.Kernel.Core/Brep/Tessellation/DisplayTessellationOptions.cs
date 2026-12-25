@@ -14,6 +14,10 @@ public sealed record DisplayTessellationOptions(
     /// mesh as samples of its surface and are calibrated against the per-face meshing.</summary>
     public bool Presentation { get; init; }
 
+    /// <summary>Experimental: flat faces filled with graded cells (<see cref="FlatFaceCells"/>) instead of long triangles from
+    /// outline to outline. Two to four times the triangles on flat faces with holes. Needs <see cref="Presentation"/>.</summary>
+    public bool FlatCells { get; init; }
+
     /// <summary>A mesh read only for the volume it encloses (an orientation's sign): a face whose trim is its whole
     /// parameter rectangle is sampled by its surface's turning, not by the samples its edges were cut with, since no
     /// neighbour has to meet it.</summary>

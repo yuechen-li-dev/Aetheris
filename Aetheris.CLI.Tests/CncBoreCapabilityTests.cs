@@ -3,6 +3,7 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.CLI.Tests;
 
+[Trait("Suite", "Cnc")]
 public sealed class CncBoreCapabilityTests : CncControllerFixture
 {
     private static string BoreJob(string candidates = "Fast, Precision", string characteristic = "BoreSize")

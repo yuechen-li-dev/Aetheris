@@ -3,7 +3,7 @@
   "firmamentTestProject": "Aetheris.Kernel.Firmament.Tests",
   "firmamentSuites": ["Language", "Profile", "Holes", "EdgeFinish", "Surfacing", "Import", "Pmi", "Drawing", "Assembly", "Experimental"],
   "firmamentSourceSuites": {
-    "Aetheris.Kernel.Firmament/Cnc/": ["Language", "Profile"],
+    "Aetheris.Kernel.Firmament/Cnc/": ["Language", "Cnc"],
     "Aetheris.Kernel.Firmament/Drawing/": ["Drawing"],
     "Aetheris.Kernel.Firmament/Assembly/": ["Assembly"],
     "Aetheris.Kernel.Firmament/Scene/": ["Assembly"],
@@ -15,6 +15,10 @@
     "Aetheris.Kernel.Firmament/Export/": ["Import", "Pmi", "Drawing", "Assembly"],
     "Aetheris.Kernel.Firmament/Formatting/": ["Language"],
     "Aetheris.Kernel.Firmament/Validation/": ["Language", "Pmi"]
+  },
+  "optInSuites": {
+    "Cnc": ["Aetheris.Kernel.Firmament/Cnc/", "Aetheris.CLI/Cnc", "Aetheris.CLI/LinuxCncPost.cs", "fixtures/Canonical/CNC/"],
+    "Sculpting": ["Aetheris.Surfacing/Sculpt", "Aetheris.Surfacing/Subdivision", "Aetheris.Surfacing/SectionChainSculpting.cs", "Aetheris.Surfacing/SectionChainHousingBrepBuilder.cs", "Aetheris.Surfacing/SectionChainSubdivision.cs", "Aetheris.CLI/SculptCompare", "Aetheris.CLI/MeshSculpt", "Aetheris.Kernel.Firmament/Surfacing/MeshSculpt", "Aetheris.Kernel.Firmament/Surfacing/SculptingAuthoring.cs", "fixtures/Canonical/Sculpting/"]
   },
   "ignoredPrefixes": ["docs/development/", "docs/release/", ".github/", "artifacts/", "AGENTS.md"],
   "pathProjects": {

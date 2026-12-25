@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.CLI.Tests;
 
+[Trait("Suite", "Sculpting")]
 public sealed class GenericSculptingCliTests
 {
     [Theory]

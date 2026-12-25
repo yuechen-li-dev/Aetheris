@@ -5,6 +5,7 @@ using Aetheris.Surfacing;
 
 namespace Aetheris.CLI.Tests;
 
+[Trait("Suite", "Sculpting")]
 public sealed class SculptingCliTests
 {
     [Theory]

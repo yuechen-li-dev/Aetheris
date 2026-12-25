@@ -88,6 +88,10 @@ python3 scripts/test-lane.py full                      # release gate: dotnet te
   `Step242Corpus`, `GuitarWitness`, `MoldFixtures`, or a `Lazy` in the class. A test of closure and volume
   meshes with `ClosureMesh.Policy`, not the STL export setting. Do not compute what nothing asserts on, and
   do not run the CLI end to end for each case of a rule the library decides.
+- **Opt-in suites.** CNC and sculpting are side features with slow tests, so their classes carry
+  `[Trait("Suite", "Cnc")]` or `"Sculpting"` in every test project. `affected` runs one only when the change
+  touches its paths (`optInSuites` in `scripts/test-suites.json`) or its tests, and prints what it skipped.
+  Add `--with-suite Cnc` when a kernel change could reach them; `full` and CI always run them.
 - **Suites.** Every test class in `Aetheris.Kernel.Firmament.Tests` carries one
   `[Trait("Suite", "...")]` from `scripts/test-suites.json` (`TestSuiteAssignmentTests` enforces it).
   Run one directly with

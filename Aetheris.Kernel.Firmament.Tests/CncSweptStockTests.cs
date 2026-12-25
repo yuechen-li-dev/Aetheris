@@ -4,7 +4,7 @@ using Aetheris.Kernel.Firmament.Cnc;
 
 namespace Aetheris.Kernel.Firmament.Tests;
 
-[Trait("Suite", "Profile")]
+[Trait("Suite", "Cnc")]
 public sealed class CncSweptStockTests
 {
     private static SweptStock Stock() =>

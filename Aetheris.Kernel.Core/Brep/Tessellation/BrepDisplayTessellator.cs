@@ -118,7 +118,7 @@ public static partial class BrepDisplayTessellator
             }
         }
 
-        return new DisplayTessellationResult((effectiveOptions.Presentation ? DisplayEdgeConformer.Conform(body, facePatches, edgePolylines, ConformTolerance(effectiveOptions), effectiveOptions.ChordTolerance) : facePatches), edgePolylines, faceDiagnostics);
+        return new DisplayTessellationResult(FinishFaces(body, facePatches, edgePolylines, effectiveOptions), edgePolylines, faceDiagnostics);
     }
 
     private static string ExtractPhase(string message)
@@ -194,12 +194,20 @@ public static partial class BrepDisplayTessellator
             edgePhase.Dispose();
 
             return KernelResult<DisplayTessellationResult>.Success(new DisplayTessellationResult(
-                (effectiveOptions.Presentation ? DisplayEdgeConformer.Conform(body, facePatches, edgePolylines, ConformTolerance(effectiveOptions), effectiveOptions.ChordTolerance) : facePatches), edgePolylines), accumulatedDiagnostics);
+                FinishFaces(body, facePatches, edgePolylines, effectiveOptions), edgePolylines), accumulatedDiagnostics);
         }
         catch (DisplayTessellationTimeoutException ex)
         {
             return KernelResult<DisplayTessellationResult>.Failure([CreateValidationError(ex.Message, "Viewer.Tessellation.Timeout")]);
         }
+    }
+
+    private static IReadOnlyList<DisplayFaceMeshPatch> FinishFaces(BrepBody body, IReadOnlyList<DisplayFaceMeshPatch> patches,
+        IReadOnlyList<DisplayEdgePolyline> edges, DisplayTessellationOptions options)
+    {
+        if (!options.Presentation) return patches;
+        patches = DisplayEdgeConformer.Conform(body, patches, edges, ConformTolerance(options), options.ChordTolerance);
+        return options.FlatCells ? FlatFaceCells.Apply(body, patches) : patches;
     }
 
     /// <summary>How far a neighbour's boundary vertex may sit from a face's boundary chord and still be on the same

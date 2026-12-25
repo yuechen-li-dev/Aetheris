@@ -506,16 +506,21 @@ public static partial class BrepDisplayTessellator
                     holes.Select(h => (IReadOnlyList<(double X, double Y)>)h.Select(i => plane[i]).ToArray()).ToArray(), out _, out var earIndices)) return null;
             var map = outline.Concat(holes.SelectMany(h => h)).ToArray();
             var total = 0d;
+            var flat = new List<int[]>();
             for (var t = 0; t < earIndices.Count; t += 3)
             {
                 int a = map[earIndices[t]], b = map[earIndices[t + 1]], c = map[earIndices[t + 2]];
                 var o = Orient(plane[a], plane[b], plane[c]);
-                if (double.Abs(o) <= 1e-15) continue;
+                // Samples on a straight chart side make triangles with no height, which cannot be refined. Each is set aside,
+                // and the triangle on its long side takes its middle vertex below.
+                var longest = double.Max(Distance(plane[a], plane[b]), double.Max(Distance(plane[b], plane[c]), Distance(plane[c], plane[a])));
+                if (double.Abs(o) <= 1e-10 * longest) { flat.Add([a, b, c]); continue; }
                 total += double.Abs(o) / 2;
                 AddTriangle(o > 0 ? [a, b, c] : [a, c, b]);
             }
             if (triangles.Count == 0 || double.Abs(total - expected) > 1e-6 * double.Max(1e-12, double.Abs(areas[outer]))) return null;
-            if (!RestoreDroppedBoundaryVertices()) return null;
+            CloseOver(flat);
+            if (!RestoreDroppedBoundaryVertices() || !IsBoundedBy(rings)) return null;
 
             if (singular.Any(s => s))
             {
@@ -559,6 +564,38 @@ public static partial class BrepDisplayTessellator
                 for (var k = 0; k < 3; k++) if (!directed.Add((t[k], t[(k + 1) % 3]))) return false;
             }
             return double.Abs(area - expected) <= 1e-6 * double.Max(1e-12, expected);
+        }
+
+        // The outermost of a stack of flat triangles goes first; its split gives the next one a side to lie on.
+        private void CloseOver(List<int[]> flat)
+        {
+            for (var progress = true; progress && flat.Count > 0;)
+            {
+                progress = false;
+                for (var i = flat.Count - 1; i >= 0; i--)
+                {
+                    var t = flat[i];
+                    var k = Enumerable.Range(0, 3).MaxBy(j => Distance(plane[t[j]], plane[t[(j + 1) % 3]]));
+                    var (p, q, middle) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
+                    if (!owner.ContainsKey((p, q))) (p, q) = (q, p);
+                    if (!owner.TryGetValue((p, q), out var host) || owner.ContainsKey((q, p))) continue;
+                    var far = Opposite(triangles[host], p, q);
+                    if (far == middle || owner.ContainsKey((p, middle)) || owner.ContainsKey((middle, q))) continue;
+                    owner.Remove((p, q));
+                    SetTriangle(host, [p, middle, far]);
+                    AddTriangle([middle, q, far]);
+                    flat.RemoveAt(i);
+                    progress = true;
+                }
+            }
+        }
+
+        /// <summary>Whether the sides with one triangle are exactly the segments of the rings.</summary>
+        private bool IsBoundedBy(List<List<int>> rings)
+        {
+            var open = owner.Keys.Where(k => !owner.ContainsKey((k.Item2, k.Item1))).ToHashSet();
+            return open.Count == rings.Sum(r => r.Count)
+                && rings.All(r => Enumerable.Range(0, r.Count).All(i => open.Contains((r[i], r[(i + 1) % r.Count])) || open.Contains((r[(i + 1) % r.Count], r[i]))));
         }
 
         private List<int> RemoveCollinearSamples(List<int> ring)

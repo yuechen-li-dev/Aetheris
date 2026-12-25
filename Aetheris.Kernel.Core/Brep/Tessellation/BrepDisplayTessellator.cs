@@ -206,6 +206,8 @@ public static partial class BrepDisplayTessellator
         IReadOnlyList<DisplayEdgePolyline> edges, DisplayTessellationOptions options)
     {
         if (!options.Presentation) return patches;
+        patches = patches.Select(patch => body.TryGetFaceSurfaceGeometry(patch.FaceId, out var surface) && surface?.Plane is null
+            ? UprightEars.Remove(patch) : patch).ToArray();
         patches = DisplayEdgeConformer.Conform(body, patches, edges, ConformTolerance(options), options.ChordTolerance);
         return FlatFaceCellSettings.For(options.FlatFaces) is { } cells ? FlatFaceCells.Apply(body, patches, cells) : patches;
     }

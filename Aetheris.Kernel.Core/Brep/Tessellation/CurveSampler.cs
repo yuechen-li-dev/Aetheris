@@ -65,7 +65,14 @@ internal static class CurveSampler
             var t1 = interval.Start + (span * (i + 1) / (coarse.Count - 1));
             Refine(t0, coarse[i], t1, coarse[i + 1], 0);
         }
-        return result;
+        // A curve that slows down bunches its samples together. Closer than the faces' own accuracy, two faces no longer
+        // agree on their order, and the mesh folds; they add nothing the chord tolerance could show.
+        var spacing = options.ChordTolerance / 20;
+        var spread = new List<Point3D> { result[0] };
+        foreach (var point in result.Skip(1).SkipLast(1))
+            if ((point - spread[^1]).Length >= spacing && (point - result[^1]).Length >= spacing) spread.Add(point);
+        spread.Add(result[^1]);
+        return spread;
 
         void Refine(double ta, Point3D a, double tb, Point3D b, int depth)
         {

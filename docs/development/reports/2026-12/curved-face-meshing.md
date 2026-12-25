@@ -1,4 +1,4 @@
-# Two curved-face meshing faults
+# Curved-face meshing faults
 
 ## Fillets drawn as the rest of the tube
 
@@ -27,3 +27,13 @@ A stalled chart now names the rim vertices it stalled at. The build halves the s
 | 0.005 mm, 3 degrees | stalled before, meshes | not run |
 
 All results are watertight. A retry costs a whole build: the coil at 0.02 mm and 3 degrees takes 11 s.
+
+## Folds at small sphere corners
+
+STC-07 and FTC-06 were refused as STL because their display meshes folded over. Three causes, each fixed where it arises:
+
+- **Triangles standing on edge.** Three samples of one boundary edge can form a triangle at right angles to the face. `UprightEars` flips its inner side before the face is joined to its neighbours.
+- **B-spline samples almost on top of each other.** `CurveSampler` drops presentation samples closer than a twentieth of the chord tolerance and always keeps the ends.
+- **Triangles of zero height in a chart.** Dropping them left the mesh open along their long side. `EdgeBoundTessellator` now splits the triangle on the other side of it, and checks that the finished face is bounded by exactly its rings.
+
+All 16 NIST parts with a B-rep give a closed mesh: 5 through the charted mesher, 11 through the welded display mesh. `NistMeshExportTests` covers FTC-06 and STC-07 in the `Slow` lane and every part in `Release`.

@@ -1,0 +1,47 @@
+// Members for welded frames: Use Standard.Sections; then place one along a Line3, which gives it its length.
+// Every section is centred on its line. up is +Y of the section.
+Template<width: Length, wall: Length, length: Length>
+Struct SquareTube {
+    Require HasBore => width > 2 * wall
+    Rect2 Outline { center: [0mm, 0mm]; size: [width, width] }
+    Profile Section { Loop Outer { Outline |> TraceLoop } Loop Inner { Outline |> TraceLoop |> Inset(wall, Round) } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}
+Template<width: Length, height: Length, wall: Length, length: Length>
+Struct RectangularTube {
+    Require HasBore => width > 2 * wall && height > 2 * wall
+    Rect2 Outline { center: [0mm, 0mm]; size: [width, height] }
+    Profile Section { Loop Outer { Outline |> TraceLoop } Loop Inner { Outline |> TraceLoop |> Inset(wall, Round) } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}
+Template<diameter: Length, wall: Length, length: Length>
+Struct RoundTube {
+    Require HasBore => diameter > 2 * wall
+    Circle2 Outline { center: [0mm, 0mm]; diameter: diameter }
+    Circle2 Bore { center: [0mm, 0mm]; diameter: diameter - 2 * wall }
+    Profile Section { Loop Outer { Outline |> TraceLoop } Loop Inner { Bore |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}
+// The heel is at -X, -Y; one leg runs along +X and the other along +Y.
+Template<width: Length, height: Length, thickness: Length, length: Length>
+Struct Angle {
+    Require HasLegs => width > thickness && height > thickness
+    Polygon2<Explicit> Outline { points: [
+        Point2(-width / 2, -height / 2), Point2(width / 2, -height / 2), Point2(width / 2, thickness - height / 2),
+        Point2(thickness - width / 2, thickness - height / 2), Point2(thickness - width / 2, height / 2), Point2(-width / 2, height / 2)
+    ] }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}
+Template<width: Length, thickness: Length, length: Length>
+Struct FlatBar {
+    Rect2 Outline { center: [0mm, 0mm]; size: [width, thickness] }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}
+Template<diameter: Length, length: Length>
+Struct RoundBar {
+    Circle2 Outline { center: [0mm, 0mm]; diameter: diameter }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}

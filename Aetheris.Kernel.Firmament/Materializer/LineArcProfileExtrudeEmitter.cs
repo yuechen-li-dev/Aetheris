@@ -27,7 +27,8 @@ public sealed record LineArcProfileExtrudeRequest(
     ConstructionPlane? ConstructionPlane = null,
     double? LocalStartDepth = null,
     double? LocalEndDepth = null,
-    ProfileExtrusionDraft? Draft = null);
+    ProfileExtrusionDraft? Draft = null,
+    ProfileExtrusionEnds? Ends = null);
 
 public enum LineArcProfileExtrudeStatus { Succeeded, Rejected, Deferred, Failed }
 public sealed record ProfileExtrusionTiming(TimeSpan PlanConstruction, TimeSpan BRepMaterialization);
@@ -62,7 +63,8 @@ public static class LineArcProfileExtrudeEmitter
             profile.EffectiveConstructionPlane,
             profile.LocalStartDepth,
             profile.LocalEndDepth,
-            profile.Draft);
+            profile.Draft,
+            profile.Ends);
         return Emit(request, profile);
     }
 

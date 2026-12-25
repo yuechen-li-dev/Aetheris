@@ -1,63 +1,54 @@
-Model WeldedWorkbench {
-    units: mm
+// A welded steel bench: a skeleton of lines, one tube, and the welds that say how the tubes meet.
+Use Standard.Sections;
+Appearance Mill { Color: [0.55, 0.57, 0.6]; Metallic: 1; Roughness: 0.45; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Mill; }
+Static W: Length = 1000mm
+Static D: Length = 600mm
+Static H: Length = 800mm
 
-    Structure WorkbenchFrame {
-        Node FLL = [0mm, 0mm, 0mm];
-        Node FRL = [1000mm, 0mm, 0mm];
-        Node BRL = [1000mm, 600mm, 0mm];
-        Node BLL = [0mm, 600mm, 0mm];
-        Node FLT = [0mm, 0mm, 800mm];
-        Node FRT = [1000mm, 0mm, 800mm];
-        Node BRT = [1000mm, 600mm, 800mm];
-        Node BLT = [0mm, 600mm, 800mm];
-        Node CrossAFront = [333.333333mm, 0mm, 800mm];
-        Node CrossABack = [333.333333mm, 600mm, 800mm];
-        Node CrossBFront = [666.666667mm, 0mm, 800mm];
-        Node CrossBBack = [666.666667mm, 600mm, 800mm];
-
-        Path FrontRail: FLT -> FRT;
-        Path RightRail: FRT -> BRT;
-        Path BackRail: BRT -> BLT;
-        Path LeftRail: BLT -> FLT;
-        Path FrontLeftLeg: FLL -> FLT;
-        Path FrontRightLeg: FRL -> FRT;
-        Path BackRightLeg: BRL -> BRT;
-        Path BackLeftLeg: BLL -> BLT;
-        Path CrossmemberA: CrossAFront -> CrossABack;
-        Path CrossmemberB: CrossBFront -> CrossBBack;
-    }
-
-    Section Tube40x40x3 {
-        Kind: Standard.Structural.SquareTube;
-        Width: 40mm;
-        Thickness: 3mm;
-    }
-
-    Record StructuralMemberRow { Name: String Path: String Section: String Material: String Orientation: String }
-    Static Table Members: StructuralMemberRow Key: Name {
-        Name: ["FrontRail", "RightRail", "BackRail", "LeftRail", "FrontLeftLeg", "FrontRightLeg", "BackRightLeg", "BackLeftLeg", "CrossmemberA", "CrossmemberB"]
-        Path: ["FrontRail", "RightRail", "BackRail", "LeftRail", "FrontLeftLeg", "FrontRightLeg", "BackRightLeg", "BackLeftLeg", "CrossmemberA", "CrossmemberB"]
-        Section: ["Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3", "Tube40x40x3"]
-        Material: ["Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36", "Standard.Materials.Steel.ASTM_A36"]
-        Orientation: ["UpZ", "UpZ", "UpZ", "UpZ", "UpX", "UpX", "UpX", "UpX", "UpZ", "UpZ"]
-    }
-
-    Record StructuralJointRow { Name: String Type: String FirstMember: String FirstEnd: String SecondMember: String SecondEnd: String Primary: String }
-    Static Table Joints: StructuralJointRow Key: Name {
-        Name: ["FrontRightMiter", "BackRightMiter", "BackLeftMiter", "FrontLeftMiter", "FrontLeftButt", "FrontRightButt", "BackRightButt", "BackLeftButt", "CrossAFrontButt", "CrossABackButt", "CrossBFrontButt", "CrossBBackButt"]
-        Type: ["Miter", "Miter", "Miter", "Miter", "Butt", "Butt", "Butt", "Butt", "Butt", "Butt", "Butt", "Butt"]
-        FirstMember: ["FrontRail", "RightRail", "BackRail", "LeftRail", "FrontRail", "FrontRail", "BackRail", "BackRail", "FrontRail", "BackRail", "FrontRail", "BackRail"]
-        FirstEnd: ["End", "End", "End", "End", "Start", "End", "Start", "End", "Start", "Start", "Start", "Start"]
-        SecondMember: ["RightRail", "BackRail", "LeftRail", "FrontRail", "FrontLeftLeg", "FrontRightLeg", "BackRightLeg", "BackLeftLeg", "CrossmemberA", "CrossmemberA", "CrossmemberB", "CrossmemberB"]
-        SecondEnd: ["Start", "Start", "Start", "Start", "End", "End", "End", "End", "Start", "End", "Start", "End"]
-        Primary: ["FrontRail", "RightRail", "BackRail", "LeftRail", "FrontRail", "FrontRail", "BackRail", "BackRail", "FrontRail", "BackRail", "FrontRail", "BackRail"]
-    }
-
-    Record StructuralWeldRow { Name: String Joint: String Type: String Size: Length }
-    Static Table Welds: StructuralWeldRow Key: Name {
-        Name: ["W01", "W02", "W03", "W04", "W05", "W06", "W07", "W08", "W09", "W10", "W11", "W12"]
-        Joint: ["FrontRightMiter", "BackRightMiter", "BackLeftMiter", "FrontLeftMiter", "FrontLeftButt", "FrontRightButt", "BackRightButt", "BackLeftButt", "CrossAFrontButt", "CrossABackButt", "CrossBFrontButt", "CrossBBackButt"]
-        Type: ["Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet", "Fillet"]
-        Size: [4mm, 4mm, 4mm, 4mm, 4mm, 4mm, 4mm, 4mm, 4mm, 4mm, 4mm, 4mm]
-    }
+Concept Struct frame {
+    Point3 FLL { position: [0mm, 0mm, 0mm] }
+    Point3 FRL { position: [W, 0mm, 0mm] }
+    Point3 BRL { position: [W, D, 0mm] }
+    Point3 BLL { position: [0mm, D, 0mm] }
+    Point3 FLT { position: [0mm, 0mm, H] }
+    Point3 FRT { position: [W, 0mm, H] }
+    Point3 BRT { position: [W, D, H] }
+    Point3 BLT { position: [0mm, D, H] }
+    Line3 Front { from: FLT; to: FRT }
+    Line3 Right { from: FRT; to: BRT }
+    Line3 Back { from: BRT; to: BLT }
+    Line3 Left { from: BLT; to: FLT }
+    Line3 LegFL { from: FLL; to: FLT }
+    Line3 LegFR { from: FRL; to: FRT }
+    Line3 LegBR { from: BRL; to: BRT }
+    Line3 LegBL { from: BLL; to: BLT }
+    Line3 CrossA { from: Point3(W / 3, 0mm, H); to: Point3(W / 3, D, H) }
+    Line3 CrossB { from: Point3(W * 2 / 3, 0mm, H); to: Point3(W * 2 / 3, D, H) }
+}
+Assembly Bench {
+    <Assembly Bench>
+        <Part Front = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Front; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part Right = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Right; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part Back = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Back; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part Left = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Left; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part LegFL = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.LegFL; up: [1, 0, 0] } Material: Steel; </Part>
+        <Part LegFR = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.LegFR; up: [1, 0, 0] } Material: Steel; </Part>
+        <Part LegBR = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.LegBR; up: [1, 0, 0] } Material: Steel; </Part>
+        <Part LegBL = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.LegBL; up: [1, 0, 0] } Material: Steel; </Part>
+        <Part CrossA = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.CrossA; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part CrossB = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.CrossB; up: [0, 0, 1] } Material: Steel; </Part>
+    </Assembly>
+    Interface<Contact> FrontRight { a: Front.End; b: Right.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+    Interface<Contact> RightBack { a: Right.End; b: Back.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+    Interface<Contact> BackLeft { a: Back.End; b: Left.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+    Interface<Contact> LeftFront { a: Left.End; b: Front.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+    Interface<Contact> FrontLegFLEnd { a: Front; b: LegFL.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> FrontLegFREnd { a: Front; b: LegFR.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> BackLegBREnd { a: Back; b: LegBR.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> BackLegBLEnd { a: Back; b: LegBL.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> FrontCrossAStart { a: Front; b: CrossA.Start; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> BackCrossAEnd { a: Back; b: CrossA.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> FrontCrossBStart { a: Front; b: CrossB.Start; kind: Welded; cut: Butt; weld: Fillet(3mm) }
+    Interface<Contact> BackCrossBEnd { a: Back; b: CrossB.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
 }

@@ -1,0 +1,18 @@
+// A round wall cut aslant ends in an ellipse, and the two ellipses are the same one.
+Use Standard.Sections;
+Appearance Mill { Color: [0.55, 0.57, 0.6]; Metallic: 1; Roughness: 0.45; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Mill; }
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [0mm, 0mm, 900mm] }
+    Point3 C { position: [1200mm, 0mm, 1500mm] }
+    Line3 Post { from: A; to: B }
+    Line3 Rail { from: B; to: C }
+}
+Assembly Handrail {
+    <Assembly Handrail>
+        <Part Post = RoundTube<diameter: 42.4mm, wall: 2.6mm>> Placement { along: skeleton.Post; up: [0, 1, 0] } Material: Steel; </Part>
+        <Part Rail = RoundTube<diameter: 42.4mm, wall: 2.6mm>> Placement { along: skeleton.Rail; up: [0, 1, 0] } Material: Steel; </Part>
+    </Assembly>
+    Interface<Contact> Elbow { a: Post.End; b: Rail.Start; kind: Welded; cut: Miter; weld: Fillet(2.6mm) }
+}

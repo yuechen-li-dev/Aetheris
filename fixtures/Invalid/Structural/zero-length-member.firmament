@@ -1,1 +1,11 @@
-Model InvalidZeroLength { Units: mm Structure S { Node A = [0mm,0mm,0mm]; Node B = [0mm,0mm,0mm]; Path P: A -> B; } Section Q { Kind: SquareTube; Width: 40mm; Thickness: 3mm; } Member M { Path: P; Section: Q; Material: Standard.Materials.Steel.ASTM_A36; Orientation: Auto; } }
+Use Standard.Sections;
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [0mm, 0mm, 0mm] }
+    Line3 P { from: A; to: B }
+}
+Assembly Nothing {
+    <Assembly Nothing>
+        <Part M = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.P; up: [0, 0, 1] } </Part>
+    </Assembly>
+}

@@ -42,15 +42,9 @@ public static class FirmamentLanguageAnalysisService
             d.Type.Name.Text is "Model" or "model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Template" or "Concept"));
         var tokens = lexemes.Select((lexeme, index) => new FirmamentLanguageToken(
             lexeme.Start, lexeme.Length, Classify(lexemes, index))).ToArray();
-        if (source.Contains("PlasticShell", StringComparison.Ordinal)
-            && FirmamentFrontendSchemas.Select(source).LocatedDiagnostics.FirstOrDefault(d => d.Code == "firmament-plastic-shell-retired") is { } retired)
+        if ((source.Contains("PlasticShell", StringComparison.Ordinal) || source.Contains("Structur", StringComparison.Ordinal))
+            && FirmamentFrontendSchemas.Select(source).LocatedDiagnostics.FirstOrDefault(d => d.Code is "firmament-plastic-shell-retired" or "firmament-structure-retired") is { } retired)
             return new(document, revision, tokens, [new("error", retired.Code, retired.Message, retired.SourceSpan?.Start ?? 0, retired.SourceSpan?.Length ?? 0)]);
-        if(Structural.StructuralAuthoring.IsStructuralSource(source))
-            return new(document,revision,tokens,Structural.StructuralAuthoring.Analyze(source,document).Select(d=>
-            {
-                var located=FirmamentBuildAdmissionValidation.Present(d,document,source);
-                return new FirmamentLanguageDiagnostic(located.Severity,located.Code,located.Message,located.SourceSpan?.Start??0,located.SourceSpan?.Length??0);
-            }).ToArray());
         if (Garment.GarmentAuthoring.HasRoot(source))
         {
             var garment = Garment.GarmentCompiler.Compile(source, document);

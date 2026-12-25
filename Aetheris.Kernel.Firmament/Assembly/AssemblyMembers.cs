@@ -1,0 +1,418 @@
+using System.Globalization;
+using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Firmament.FirmamentV2;
+using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Kernel.Firmament.Materializer;
+using Aetheris.Semantics;
+
+namespace Aetheris.Kernel.Firmament.Assembly;
+
+public enum AssemblyEndCutKind { Square, Miter, Butt }
+
+/// <summary>How one end of a member is finished. The angle is measured from a square cut.</summary>
+public sealed record AssemblyMemberEnd(AssemblyEndCutKind Cut, double AngleDegrees, string? Against = null);
+
+/// <summary>A part placed along a line of a layout, which gives it its length.</summary>
+/// <param name="RawLengthMm">The length of the line.</param>
+/// <param name="FinishedLengthMm">Along the line, between the two finished ends.</param>
+/// <param name="StockLengthMm">From the longest point of one end to the longest point of the other: what is taken from the bar.</param>
+public sealed record AssemblyMember(string Line, string Section, double RawLengthMm, double FinishedLengthMm, double StockLengthMm,
+    AssemblyMemberEnd Start, AssemblyMemberEnd End, double AreaMm2, double VolumeMm3, double WallMm)
+{
+    /// <summary>The all-round length of each end's outside edge.</summary>
+    public double AroundStartMm { get; init; }
+    public double AroundEndMm { get; init; }
+}
+
+public enum AssemblyWeldKind { Fillet }
+
+/// <summary>What a Welded contact adds: the cut that fits one part to the other, and the weld that holds them.</summary>
+internal sealed record AssemblyWeldSource(AssemblyEndCutKind? Cut, string? Primary, AssemblyWeldKind? Kind, double? SizeMm)
+{
+    /// <summary>Start or End, for a side that names a member's end instead of a Region.</summary>
+    internal string? AEnd { get; init; }
+    internal string? BEnd { get; init; }
+}
+
+/// <summary>
+/// <c>Placement { along: frame.Rail; up: [0,0,1] }</c> stands a part on a line, and a Welded contact between two such parts cuts
+/// their ends. Both are settled here, from lines and sections alone, before any part is built: a placement becomes an ordinary
+/// one, a length an ordinary argument, and a sloped end an ordinary Extrude that ends on a Plane. A cut never moves anything, and
+/// an end is cut once, so there is no order to them and nothing to solve.
+/// </summary>
+internal sealed class AssemblyMembers
+{
+    private const double Tolerance = 1e-6;
+    private readonly record struct Line(Point3D From, Point3D To)
+    {
+        internal double Length => (To - From).Length;
+        internal Vector3D Direction => (To - From) / Length;
+    }
+
+    private sealed class Item
+    {
+        internal required string Path; internal required DeclarationSyntax Syntax; internal required DeclarationSyntax Placement; internal required DeclarationSyntax Owner;
+        internal required string LineName; internal required Line Line; internal required Vector3D X; internal required Vector3D Y;
+        internal required string Template; internal required string Length; internal required string Arguments; internal required AssemblyMemberSection Section;
+        internal readonly AssemblyMemberEnd[] Ends = [new(AssemblyEndCutKind.Square, 0), new(AssemblyEndCutKind.Square, 0)];
+        internal readonly double[] Depths = new double[2]; internal readonly ProfileEndSlope[] Slopes = new ProfileEndSlope[2]; internal readonly string?[] CutBy = new string?[2];
+        internal Vector3D Z => Line.Direction;
+        /// <summary>From the end into the member.</summary>
+        internal Vector3D Away(int end) => end == 0 ? Z : -Z;
+        internal Point3D Node(int end) => end == 0 ? Line.From : Line.To;
+    }
+
+    /// <summary>A text and the part declarations in it, with everything else blanked.</summary>
+    private sealed record Catalog(string Text, string Declarations, DocumentSyntax Document)
+    {
+        internal static Catalog Of(string text, DocumentSyntax document)
+        {
+            var kept = text.ToCharArray();
+            foreach (var other in document.Statements.Where(s => s is DirectiveSyntax || s is DeclarationSyntax { Type.Name.Text: "Assembly" or "Subassembly" or "Interface" or "Appearance" or "Material" }))
+                for (var i = other.Span.Start; i < other.Span.Start + other.Span.Length; i++) if (kept[i] is not ('\r' or '\n')) kept[i] = ' ';
+            return new(text, new string(kept), document);
+        }
+
+        internal DeclarationSyntax? Find(string name) => Document.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d is { Type.Name.Text: "Struct", Body: not null } && d.Name?.Text == name && d.Modifiers.Any(m => m.Name.Text == "Template"));
+    }
+
+    private readonly Dictionary<(string Owner, string Path), AssemblyMember> found = []; private readonly Dictionary<string, string?> roots = new(StringComparer.Ordinal);
+
+    internal bool Any => found.Count > 0;
+
+    /// <summary>The same tree with each member's record on its occurrence.</summary>
+    internal AssemblyMemberSource Attach(string owner, AssemblyMemberSource root)
+    {
+        if (found.Count == 0) return root;
+        AssemblyMemberSource Visit(AssemblyMemberSource item, string? path) => item.IsEncapsulatedDefinition && path is not null ? item : item with
+        {
+            Member = path is not null && found.TryGetValue((owner, path), out var member) ? member : item.Member,
+            Children = item.Children.Select(c => Visit(c, path is null ? c.Name : path + "." + c.Name)).ToArray(),
+        };
+        return Visit(root, null);
+    }
+
+    internal string? Root(string owner) => roots.GetValueOrDefault(owner);
+
+    /// <summary>The occurrence and the end that a contact's side names, or null for a side that names a Region.</summary>
+    internal (string Occurrence, string End)? End(string owner, string path)
+    {
+        var dot = path.LastIndexOf('.'); var end = dot < 0 ? "" : path[(dot + 1)..];
+        var (part, which) = end is "Start" or "End" ? (path[..dot], end) : (path, "");
+        return found.ContainsKey((owner, part)) ? (roots[owner] + "." + part, which) : null;
+    }
+
+    /// <param name="parts">The part declarations of the unit's module, when its own text no longer holds them.</param>
+    /// <param name="add">Takes the Struct of each finished shape, for parts that are built from their module.</param>
+    internal static AssemblyMembers Lower(ref string source, Func<string>? parts, Action<string, string>? add, Func<FirmamentV2SourceSpan, SemanticSourceSpan?> map, List<AssemblyDiagnostic> diagnostics)
+    {
+        var result = new AssemblyMembers();
+        if (!source.Contains("long", StringComparison.Ordinal)) return result;
+        var text = source; var document = FirmamentSyntaxParser.Parse(source).Document;
+        var owners = document.Statements.OfType<DeclarationSyntax>().Where(d => d is { Type.Name.Text: "Assembly" or "Subassembly", Body: not null, Name: not null }).ToArray();
+        // Text made by a pattern has no place of its own, so the nearest thing round it that was written is shown.
+        void Error(string code, string message, FirmamentV2SourceSpan span) => diagnostics.Add(new("assembly-member-" + code, message) { SourceSpan = map(span)
+            ?? FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Span.Start <= span.Start && d.Span.Start + d.Span.Length >= span.Start + span.Length).OrderBy(d => d.Span.Length).Select(d => map(d.Span)).FirstOrDefault(s => s is not null) });
+
+        var own = Catalog.Of(source, document); var module = new Lazy<Catalog?>(() => parts?.Invoke() is { } written ? Catalog.Of(written, FirmamentSyntaxParser.Parse(written).Document) : null);
+        (Catalog In, DeclarationSyntax Struct)? Template(string name) => own.Find(name) is { } here ? (own, here) : module.Value?.Find(name) is { } there ? (module.Value, there) : null;
+        var sections = new Dictionary<string, AssemblyMemberSection?>(StringComparer.Ordinal);
+        var edits = new List<(FirmamentV2SourceSpan Span, string Text)>(); var added = new Dictionary<string, (string Name, string Text)>(StringComparer.Ordinal);
+
+        foreach (var owner in owners)
+        {
+            var items = new Dictionary<string, Item>(StringComparer.Ordinal); var refused = new HashSet<string>(StringComparer.Ordinal);
+            var root = owner.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Occurrence);
+            result.roots[owner.Name!.Text] = root?.Name?.Text;
+            foreach (var (path, part) in Parts(owner.Body!.Statements, null))
+                if (part.Body?.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Type.Name.Text == "Placement") is { Body: not null } placement
+                    && placement.Body.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Along")))
+                    if (Read(owner, path, part, placement) is { } item) items.Add(path, item); else refused.Add(path);
+            foreach (var contact in FirmamentSyntaxTraversal.Declarations(document).Where(d => Inside(owner, d) && AssemblyWeld.IsContact(d)))
+                Cut(contact, items, refused, root?.Name?.Text);
+            foreach (var item in items.Values) Write(owner.Name!.Text, item);
+        }
+        if (edits.Count == 0) return result;
+        foreach (var (span, replacement) in edits.OrderByDescending(e => e.Span.Start)) text = text.Remove(span.Start, span.Length).Insert(span.Start, replacement);
+        source = text + string.Concat(added.Values.Select(a => "\n" + a.Text));
+        return result;
+
+        Item? Read(DeclarationSyntax owner, string path, DeclarationSyntax part, DeclarationSyntax placement)
+        {
+            FieldSyntax? along = null, up = null;
+            foreach (var statement in placement.Body!.Statements)
+            {
+                if (statement is FieldSyntax f && FirmamentSyntaxFields.SameField(f.Name.Text, "Along") && along is null) along = f;
+                else if (statement is FieldSyntax g && FirmamentSyntaxFields.SameField(g.Name.Text, "Up") && up is null) up = g;
+                else { Error("field-unknown", $"'{path}' stands along a line, so its Placement takes along and up, once each. The line gives the place and the length.", statement.Span); return null; }
+            }
+            if (LineAt(along!.Value, owner, out var why) is not { } line) { Error("line-unresolved", $"'{path}': {why}", along.Value.Span); return null; }
+            if (line.Length <= Tolerance) { Error("line-empty", $"'{path}' stands along a line whose two ends are the same point.", along.Value.Span); return null; }
+            Vector3D hint;
+            if (up is null) hint = new[] { new Vector3D(0, 0, 1), new Vector3D(0, 1, 0), new Vector3D(1, 0, 0) }.OrderBy(v => Math.Abs(v.Dot(line.Direction))).First();
+            else if (FirmamentSyntaxValues.Vector(up.Value, "", out var u) && u.Length == 3 && u.All(double.IsFinite)) hint = new(u[0], u[1], u[2]);
+            else { Error("up-invalid", $"'{path}' needs up as a direction, such as [0, 0, 1].", up.Span); return null; }
+            var z = line.Direction; var y = hint - z * hint.Dot(z);
+            if (y.Length < 1e-9 * Math.Max(hint.Length, 1)) { Error("up-parallel", $"'{path}' runs along its own up direction, so up does not say how it is turned. Give another.", (up ?? along).Value.Span); return null; }
+            y /= y.Length;
+
+            if (part.Initializer is not SpecializationSyntax { Target: ReferenceSyntax template } application)
+            { Error("template-required", $"'{path}' must be a Template whose length is left out, as SquareTube<width: 40mm, wall: 3mm>. The line gives the length.", part.Span); return null; }
+            if (Template(template.Name.Text) is not var (home, declared)) { Error("template-unknown", $"'{path}' uses '{template.Name.Text}', which is not a Template Struct of this document or its includes.", template.Span); return null; }
+            var given = application.Arguments; var parameters = declared.Modifiers.Single(m => m.Name.Text == "Template").Arguments;
+            var open = parameters.Where((p, i) => p.Default is null && FirmamentSyntaxValues.Reference(p.Value) == "Length" && p.Name is not null
+                && !given.Any(a => a.Name?.Text == p.Name.Text) && !(i < given.Count && given[i].Name is null)).Select(p => p.Name!.Text).ToArray();
+            if (open.Length != 1)
+            {
+                Error("length-parameter", open.Length == 0
+                    ? $"'{path}' is given every length of '{template.Name.Text}'. The line gives one of them, so leave the member's own length out."
+                    : $"'{path}' leaves out {string.Join(", ", open)}. Leave out only the member's own length, which the line gives.", application.Span);
+                return null;
+            }
+            // Positional arguments can only come first, so the length always has its name.
+            var arguments = string.Join(", ", given.Select(a => text.Substring(a.Span.Start, a.Span.Length)));
+            var partial = $"{template.Name.Text}<{arguments}>";
+            if (!sections.TryGetValue(partial, out var section))
+            {
+                section = sections[partial] = AssemblyMemberSection.Read(home.Declarations, template.Name.Text, Application(template.Name.Text, arguments, open[0], 1000), 1000, out var refusal);
+                if (section is null) Error("section-invalid", $"'{path}' stands along a line, and '{partial}' {refusal}.", application.Span);
+            }
+            if (section is null) return null;
+            if (up is null && !section.TurnsAlike)
+            { Error("up-required", $"'{path}' has a section that looks different when it is turned, so its Placement must say which way is up, as up: [0, 0, 1].", placement.Span); return null; }
+            return new()
+            {
+                Path = path, Syntax = part, Placement = placement, Owner = owner, LineName = FirmamentSyntaxWriter.Expression(along.Value), Line = line, X = y.Cross(z), Y = y,
+                Template = template.Name.Text, Length = open[0], Arguments = arguments, Section = section, Depths = { [1] = line.Length },
+            };
+        }
+
+        void Cut(DeclarationSyntax contact, Dictionary<string, Item> items, HashSet<string> refused, string? root)
+        {
+            var weld = AssemblyWeld.Read(contact, root, (_, _, _) => { });
+            if (weld is null) return; // reported when contacts are read
+            var name = contact.Name?.Text;
+            var a = Side(weld.A); var b = Side(weld.B);
+            if (weld.Source.Cut is not (AssemblyEndCutKind.Miter or AssemblyEndCutKind.Butt)) return;
+            (Item Item, int End)? Side(string path)
+            {
+                var end = path.EndsWith(".Start", StringComparison.Ordinal) ? 0 : path.EndsWith(".End", StringComparison.Ordinal) ? 1 : -1;
+                return items.TryGetValue(end < 0 ? path : path[..path.LastIndexOf('.')], out var item) ? (item, end) : null;
+            }
+            // A member with a mistake of its own has said so.
+            if (new[] { weld.A, weld.B }.Any(p => refused.Contains(p) || p.Contains('.') && refused.Contains(p[..p.LastIndexOf('.')]))) return;
+            if (a is not { } first || b is not { } second)
+            { Error("cut-needs-members", $"'{name}' cuts the ends of members, and '{(a is null ? weld.A : weld.B)}' is not a part of this assembly placed along a line, as Rail or Rail.End.", contact.Span); return; }
+            if (ReferenceEquals(first.Item, second.Item)) { Error("cut-same-member", $"'{name}' names '{first.Item.Path}' twice.", contact.Span); return; }
+            if (weld.Source.Cut == AssemblyEndCutKind.Miter)
+            {
+                if (first.End < 0 || second.End < 0) { Error("cut-end-required", $"'{name}' is a miter, so it names two ends, as Rail.End and Side.Start.", contact.Span); return; }
+                if ((first.Item.Node(first.End) - second.Item.Node(second.End)).Length > Tolerance)
+                {
+                    Error("cut-apart", FormattableString.Invariant($"'{name}' is a miter, and '{weld.A}' and '{weld.B}' end {(first.Item.Node(first.End) - second.Item.Node(second.End)).Length:0.###} mm apart. A miter needs lines that share an end."), contact.Span);
+                    return;
+                }
+                Vector3D away = first.Item.Away(first.End), other = second.Item.Away(second.End), normal = away - other;
+                if (away.Cross(other).Length < 1e-6) { Error("cut-collinear", $"'{name}' is a miter of two members in one line. Leave the cut out; their square ends already meet.", contact.Span); return; }
+                // Of the planes that halve the corner, this one has each member wholly on its own side.
+                if (Take(first, name!, contact) && Take(second, name!, contact))
+                {
+                    End(first.Item, first.End, first.Item.Node(first.End), normal, AssemblyEndCutKind.Miter, second.Item.Path);
+                    End(second.Item, second.End, second.Item.Node(second.End), normal, AssemblyEndCutKind.Miter, first.Item.Path);
+                }
+                return;
+            }
+            var through = weld.Source.Primary is { } primary ? primary == first.Item.Path ? first : primary == second.Item.Path ? second : ((Item Item, int End)?)null
+                : first.End < 0 && second.End >= 0 ? first : second.End < 0 && first.End >= 0 ? second : null;
+            if (through is not { } runs)
+            {
+                Error("cut-primary", weld.Source.Primary is null ? $"'{name}' is a butt, so it must say which member runs through, as primary: {first.Item.Path}."
+                    : $"'{name}': primary is '{weld.Source.Primary}', which is neither '{first.Item.Path}' nor '{second.Item.Path}'.", contact.Span);
+                return;
+            }
+            var stops = ReferenceEquals(runs.Item, first.Item) ? second : first;
+            if (stops.End < 0) { Error("cut-end-required", $"'{name}' trims '{stops.Item.Path}', so it must say which end, as {stops.Item.Path}.End.", contact.Span); return; }
+            if (!Take(stops, name!, contact)) return;
+            // Come in along the trimmed member and stop at the first side of the one that runs through.
+            var p = runs.Item; var inward = -stops.Item.Away(stops.End); var far = stops.Item.Node(stops.End) - inward * (stops.Item.Line.Length + 1e4);
+            (double X, double Y) heading = (inward.Dot(p.X), inward.Dot(p.Y)); var across = Math.Sqrt(heading.X * heading.X + heading.Y * heading.Y);
+            if (across < 1e-6) { Error("cut-collinear", $"'{name}' butts '{stops.Item.Path}' against '{p.Path}', which runs the same way.", contact.Span); return; }
+            var start = far - p.Line.From;
+            if (p.Section.FirstMet((start.Dot(p.X), start.Dot(p.Y)), (heading.X / across, heading.Y / across)) is not { } met)
+            { Error("cut-misses", $"'{name}': the line of '{stops.Item.Path}' passes '{p.Path}' without meeting it.", contact.Span); return; }
+            if (met.Normal is not { } side)
+            {
+                Error("cut-curved", $"'{name}' would end '{stops.Item.Path}' flat against the round side of '{p.Path}', which leaves a gap that a weld cannot be drawn across. "
+                    + "Coping an end to a round member is not available yet. Butt it against a flat side, or miter the two.", contact.Span);
+                return;
+            }
+            End(stops.Item, stops.End, p.Line.From + p.X * met.At.X + p.Y * met.At.Y, p.X * side.X + p.Y * side.Y, AssemblyEndCutKind.Butt, p.Path);
+        }
+
+        bool Take((Item Item, int End) side, string name, DeclarationSyntax contact)
+        {
+            if (side.Item.CutBy[side.End] is { } earlier)
+            {
+                Error("cut-twice", $"'{name}' and '{earlier}' both cut the {(side.End == 0 ? "Start" : "End")} of '{side.Item.Path}'. An end is cut once: leave the cut out of one of them.", contact.Span);
+                return false;
+            }
+            side.Item.CutBy[side.End] = name; return true;
+        }
+
+        static void End(Item item, int end, Point3D at, Vector3D normal, AssemblyEndCutKind kind, string against)
+        {
+            double x = normal.Dot(item.X), y = normal.Dot(item.Y), z = normal.Dot(item.Z);
+            double Slope(double across) => Math.Abs(across / z) < 1e-9 ? 0d : -across / z;
+            var slope = new ProfileEndSlope(Slope(x), Slope(y)); var from = at - item.Line.From;
+            item.Slopes[end] = slope; item.Depths[end] = from.Dot(item.Z) - slope.At((from.Dot(item.X), from.Dot(item.Y)));
+            item.Ends[end] = new(kind, Math.Round(Math.Atan(slope.Steepness) * 180 / Math.PI, 6), against);
+        }
+
+        void Write(string owner, Item item)
+        {
+            var length = item.Depths[1] - item.Depths[0]; var section = item.Section;
+            // The walls run from one plane to the other, so the shortest one says whether the ends cross.
+            var apart = new ProfileEndSlope(item.Slopes[0].X - item.Slopes[1].X, item.Slopes[0].Y - item.Slopes[1].Y);
+            if (length - section.Reach(apart) <= Tolerance)
+            { Error("cuts-cross", FormattableString.Invariant($"The cuts at the two ends of '{item.Path}' meet: its line is {item.Line.Length:0.###} mm long, which is too short for them."), item.Syntax.Span); return; }
+            var origin = item.Line.From + item.Z * item.Depths[0];
+            var sloped = item.Slopes[0] != default || item.Slopes[1] != default;
+            var rounded = Math.Round(length, 9);
+            var definition = sloped ? Finished(item) : item.Template;
+            edits.Add((item.Syntax.Initializer!.Span, Application(definition, item.Arguments, item.Length, rounded)));
+            edits.Add((item.Placement.Span, $"Placement {{ From: Origin; To: World; TranslateLocal: [{N(origin.X)}mm, {N(origin.Y)}mm, {N(origin.Z)}mm]; Normal: [{N(item.Z.X)}, {N(item.Z.Y)}, {N(item.Z.Z)}]; Up: [{N(item.Y.X)}, {N(item.Y.Y)}, {N(item.Y.Z)}]; }}"));
+            result.found[(owner, item.Path)] = new(item.LineName, item.Arguments.Length == 0 ? item.Template : $"{item.Template}<{item.Arguments}>", item.Line.Length, rounded,
+                rounded + section.Reach(item.Slopes[1]) + section.Reach(new(-item.Slopes[0].X, -item.Slopes[0].Y)), item.Ends[0], item.Ends[1], section.AreaMm2,
+                section.AreaMm2 * (rounded + item.Slopes[1].At(section.Centroid) - item.Slopes[0].At(section.Centroid)), section.WallMm)
+                { AroundStartMm = section.Around(item.Slopes[0]), AroundEndMm = section.Around(item.Slopes[1]) };
+        }
+
+        // The same Struct with its Extrude ending on the cuts. Members cut alike share it, at whatever length.
+        string Finished(Item item)
+        {
+            var key = string.Join("|", item.Template, K(item.Slopes[0].X), K(item.Slopes[0].Y), K(item.Slopes[1].X), K(item.Slopes[1].Y));
+            if (added.TryGetValue(key, out var known)) return known.Name;
+            // Units of one module share its parts, so there a shape is named by what it is.
+            var name = $"{item.Template}_Cut" + (add is null ? (added.Count(a => a.Key.StartsWith(item.Template + "|", StringComparison.Ordinal)) + 1).ToString(CultureInfo.InvariantCulture)
+                : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))[..8]);
+            var (home, declared) = Template(item.Template)!.Value;
+            var extrude = declared.Body!.Statements.OfType<DeclarationSyntax>().First(d => d.Type.Name.Text == "Extrude");
+            var changes = new List<(FirmamentV2SourceSpan Span, string Text)> { (declared.Name!.Span, name) };
+            var planes = "";
+            for (var end = 0; end < 2; end++)
+            {
+                if (item.Slopes[end] == default) continue;
+                changes.Add((extrude.Body!.Statements.OfType<FieldSyntax>().Single(f => FirmamentSyntaxFields.SameField(f.Name.Text, end == 0 ? "From" : "To")).Value.Span, end == 0 ? "EndCuts.Start" : "EndCuts.End"));
+                planes += $"        Plane {(end == 0 ? "Start" : "End")} {{ Origin: [0mm, 0mm, {(end == 0 ? "0mm" : item.Length)}]; Normal: [{K(-item.Slopes[end].X)}, {K(-item.Slopes[end].Y)}, 1] }}\n";
+            }
+            changes.Add((new(extrude.Span.Start, 0), $"Concept Struct EndCuts {{\n{planes}    }}\n    "));
+            var copy = home.Text.Substring(declared.Span.Start, declared.Span.Length);
+            foreach (var (span, replacement) in changes.OrderByDescending(c => c.Span.Start)) copy = copy.Remove(span.Start - declared.Span.Start, span.Length).Insert(span.Start - declared.Span.Start, replacement);
+            added[key] = (name, copy); add?.Invoke(name, copy);
+            return name;
+        }
+
+        // A slope that differs only by rounding is the same cut.
+        static string K(double value) => (Math.Round(value, 12) + 0.0).ToString("0.############", CultureInfo.InvariantCulture);
+        static string N(double value) => (Math.Round(value, 12) + 0.0).ToString("0.############", CultureInfo.InvariantCulture);
+
+        static string Application(string template, string arguments, string parameter, double length) =>
+            $"{template}<{arguments}{(arguments.Length == 0 ? "" : ", ")}{parameter}: {N(length)}mm>";
+
+        static bool Inside(DeclarationSyntax owner, DeclarationSyntax d) => d.Span.Start > owner.Span.Start && d.Span.Start + d.Span.Length <= owner.Span.Start + owner.Span.Length;
+
+        static IEnumerable<(string Path, DeclarationSyntax Part)> Parts(IEnumerable<StatementSyntax> statements, string? group)
+        {
+            foreach (var d in statements.OfType<DeclarationSyntax>().Where(d => d.Occurrence && d.Name is not null))
+            {
+                // The outermost tag is the assembly itself, and is not part of a path written inside it.
+                if (d.Type.Name.Text == "Part") yield return (string.IsNullOrEmpty(group) ? d.Name!.Text : group + "." + d.Name!.Text, d);
+                else if (d.Body is not null) foreach (var inner in Parts(d.Body.Statements, group is null ? "" : group.Length == 0 ? d.Name!.Text : group + "." + d.Name!.Text)) yield return inner;
+            }
+        }
+
+        Line? LineAt(ExpressionSyntax value, DeclarationSyntax owner, out string? why)
+        {
+            why = null;
+            if (value is not MemberSyntax { Target: ReferenceSyntax layoutName, Member: var member })
+            { why = "along names a Line3 of a layout, as along: frame.Rail."; return null; }
+            var layout = Layout(layoutName.Name.Text, owner);
+            if (layout is null) { why = $"there is no Concept Struct '{layoutName.Name.Text}'."; return null; }
+            var line = layout.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Name?.Text == member.Text);
+            if (line is not { Type.Name.Text: "Line3", Body: not null })
+            {
+                var lines = layout.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Line3").Select(d => d.Name?.Text).ToArray();
+                why = $"'{layoutName.Name.Text}' has no Line3 '{member.Text}'." + (lines.Length == 0 ? "" : $" It has {string.Join(", ", lines)}."); return null;
+            }
+            var points = new Point3D[2];
+            for (var end = 0; end < 2; end++)
+            {
+                var field = line.Body.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, end == 0 ? "From" : "To"));
+                if (field is null || PointAt(field.Value, layout, owner, 0) is not { } point)
+                { why = $"the {(end == 0 ? "from" : "to")} of '{layoutName.Name.Text}.{member.Text}' is not a point with three lengths."; return null; }
+                points[end] = point;
+            }
+            return new(points[0], points[1]);
+        }
+
+        DeclarationSyntax? Layout(string name, DeclarationSyntax owner)
+        {
+            var named = FirmamentSyntaxTraversal.Declarations(document).Where(d => d is { Type.Name.Text: "Struct", Body: not null } && d.Name?.Text == name && d.Modifiers.Any(m => m.Name.Text == "Concept")).ToArray();
+            return named.FirstOrDefault(d => Inside(owner, d)) ?? named.FirstOrDefault(document.Statements.Contains);
+        }
+
+        Point3D? PointAt(ExpressionSyntax value, DeclarationSyntax layout, DeclarationSyntax owner, int depth)
+        {
+            if (FirmamentSyntaxValues.Vector(value, "mm", out var v)) return v.Length == 3 && v.All(double.IsFinite) ? new(v[0], v[1], v[2]) : null;
+            if (depth > 8) return null;
+            var (home, name) = value switch
+            {
+                ReferenceSyntax here => (layout, here.Name.Text),
+                MemberSyntax { Target: ReferenceSyntax other } there => (Layout(other.Name.Text, owner), there.Member.Text),
+                _ => (null, null),
+            };
+            if (home is null) return null;
+            var point = home.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Type.Name.Text == "Point3" && d.Name?.Text == name);
+            var written = point?.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Position"))?.Value ?? point?.Initializer
+                ?? home.Body.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text == name).Select(f => f.Value is TypedValueSyntax typed ? typed.Value : f.Value).FirstOrDefault();
+            return written is null ? null : PointAt(written, home, owner, depth + 1);
+        }
+    }
+}
+
+/// <summary>Reads the parts of a Welded contact that decide a shape: which ends, which cut, which member runs through.</summary>
+internal static class AssemblyWeld
+{
+    internal sealed record Reading(string A, string B, AssemblyWeldSource Source);
+
+    internal static bool IsContact(DeclarationSyntax d) => d is { Type.Name.Text: "Interface", Body: not null }
+        && d.Type.Arguments is [{ Name: null, Default: null, Value: ReferenceSyntax { Name.Text: "Contact" } }];
+
+    /// <summary>Null when the contact is not Welded, or is malformed and said so.</summary>
+    internal static Reading? Read(DeclarationSyntax contact, string? root, Action<string, string, FirmamentV2SourceSpan> error)
+    {
+        var fields = contact.Body!.Statements.OfType<FieldSyntax>().ToArray(); var name = contact.Name?.Text;
+        ExpressionSyntax? Field(string key) => fields.FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, key))?.Value;
+        if (FirmamentSyntaxValues.Reference(Field("Kind")) != nameof(AssemblyContactKind.Welded)) return null;
+        // A path may start with the assembly's own name or not.
+        string? Path(ExpressionSyntax? value) => FirmamentSyntaxValues.Reference(value) is not { } path ? null : root is not null && path.StartsWith(root + ".", StringComparison.Ordinal) ? path[(root.Length + 1)..] : path;
+        if (Path(Field("A")) is not { } a || Path(Field("B")) is not { } b) return null;
+        AssemblyEndCutKind? cut = null;
+        if (Field("Cut") is { } how)
+        {
+            if (FirmamentSyntaxValues.Reference(how) is nameof(AssemblyEndCutKind.Miter) or nameof(AssemblyEndCutKind.Butt)) cut = Enum.Parse<AssemblyEndCutKind>(FirmamentSyntaxValues.Reference(how)!);
+            else { error("cut-invalid", $"Contact '{name}' takes cut: Miter or cut: Butt. Leave it out when the parts already meet.", how.Span); return null; }
+        }
+        var primary = Path(Field("Primary"));
+        if (Field("Primary") is { } stated && (primary is null || cut != AssemblyEndCutKind.Butt))
+        { error("primary-invalid", $"Contact '{name}': primary names the member that runs through a cut: Butt.", stated.Span); return null; }
+        AssemblyWeldKind? kind = null; double? size = null;
+        if (Field("Weld") is { } weld)
+        {
+            if (weld is CallSyntax { Target: ReferenceSyntax { Name.Text: nameof(AssemblyWeldKind.Fillet) }, Arguments: [{ Name: null, Value: var leg }] }
+                && FirmamentSyntaxValues.TryMeasure(leg, "mm", out var mm) && double.IsFinite(mm) && mm > 0) (kind, size) = (AssemblyWeldKind.Fillet, mm);
+            else { error("weld-invalid", $"Contact '{name}' takes weld: Fillet(4mm), with the leg of the fillet.", weld.Span); return null; }
+        }
+        return new(a, b, new(cut, primary, kind, size));
+    }
+}

@@ -740,8 +740,16 @@ public sealed class AssemblyM1Pipeline
         var refused = diagnostics.Where(d => d.Code == "assembly-solid-volume-interference").Select(d => d.Message).ToArray();
         var found = new AssemblySolidOverlap(ir, geometry, surfaces, cache, content).Find(out var notChecked)
             .Where(o => !refused.Any(m => m.Contains($"'{o.A.Path}' and '{o.B.Path}'", StringComparison.Ordinal))).ToArray();
+        var welds = ir.Contacts.Where(c => c.Kind == AssemblyContactKind.Welded).SelectMany(c => new[] { (Key: (c.AOccurrenceId, c.BOccurrenceId), c), (Key: (c.BOccurrenceId, c.AOccurrenceId), c) })
+            .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First().c);
+        foreach (var overlap in found.Where(o => welds.ContainsKey((o.A.StableId, o.B.StableId))))
+        {
+            var weld = welds[(overlap.A.StableId, overlap.B.StableId)]; var at = overlap.Witness;
+            diagnostics.Add(new("assembly-weld-overlap", FormattableString.Invariant($"'{overlap.A.Path}' and '{overlap.B.Path}' are welded by '{weld.Name}' and still share space, at [{at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}] mm. ")
+                + "Welded parts are cut to meet. Give the contact a cut: Miter, or a cut: Butt with the member that runs through as primary.") { SourceSpan = weld.SourceSpan });
+        }
         // A rack of twenty equal shelves is one finding.
-        foreach (var same in found.GroupBy(o => (o.A.DefinitionIdentity, o.B.DefinitionIdentity)))
+        foreach (var same in found.Where(o => !welds.ContainsKey((o.A.StableId, o.B.StableId))).GroupBy(o => (o.A.DefinitionIdentity, o.B.DefinitionIdentity)))
         {
             var worst = same.MaxBy(o => o.DepthMm)!; var at = worst.Witness;
             diagnostics.Add(new("assembly-solid-overlap", FormattableString.Invariant(

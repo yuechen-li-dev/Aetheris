@@ -492,8 +492,20 @@ internal static class ConceptIrResolver
             diagnostic = string.Join("; ", diagnostics);
             return false;
         }
-        if (!instances.TryGetValue(match.Groups["instance"].Value, out var instance) || !instance.Members.TryGetValue(match.Groups["member"].Value, out var value))
+        if (!instances.TryGetValue(match.Groups["instance"].Value, out var instance))
         { diagnostic = "ConceptPlaneNotFound: " + reference; return false; }
+        if (!instance.Members.TryGetValue(match.Groups["member"].Value, out var value))
+        {
+            // Plane Cut { origin: ...; normal: ... } is a layout declaration; the members above are the fields.
+            var owner = match.Groups["instance"].Value; var member = match.Groups["member"].Value;
+            var declared = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
+                .Where(d => d.Type.Name.Text == "Struct" && d.Name?.Text == owner && d.Modifiers.Any(m => m.Name.Text == "Concept"))
+                .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []).FirstOrDefault(d => d is { Type.Name.Text: "Plane", Body: not null } && d.Name?.Text == member);
+            if (declared is not null)
+                ResolveMembers(owner, member + ": Plane = Plane " + source.Substring(declared.Body!.Span.Start, declared.Body.Span.Length), declared.Span.Start, "", enums, selections, diagnostics, scalars)
+                    .TryGetValue(member, out value);
+            if (value is null) { diagnostic = diagnostics.FirstOrDefault() ?? "ConceptPlaneNotFound: " + reference; return false; }
+        }
         if (value is not ConceptIrPlaneValue resolved) { diagnostic = "ConstructionPlaneTraceMissing: " + reference + " is not a Plane"; return false; }
         plane = resolved; return true;
     }

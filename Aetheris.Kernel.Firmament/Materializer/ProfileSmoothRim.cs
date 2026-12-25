@@ -33,7 +33,7 @@ internal static class ProfileSmoothRim
         var top = profile.LocalEndDepth ?? 1d;
         var frame = profile.EffectiveConstructionPlane;
         if (target.Side != ProfileBoundaryChamferSide.Top || target.ChainKind != ProfileBoundaryChamferChainKind.ClosedLoop
-            || profile.Draft is not null || !(distance > 0 && distance < top - bottom - 1e-7))
+            || profile.Draft is not null || profile.Ends is not null || !(distance > 0 && distance < top - bottom - 1e-7))
             return Reject("RequiresTopLoopAndPositiveWall");
         var outer = profile.Loops.Single(l => l.IsOuter);
         var polygon = outer.Segments.Select(segment => segment.Geometry).OfType<LineArcLineSegment2D>().ToArray();

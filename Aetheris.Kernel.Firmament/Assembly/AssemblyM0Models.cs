@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Aetheris.Semantics;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
@@ -93,7 +94,10 @@ public sealed record AssemblyMemberSource(
     AssemblyFramePlacementSource? FramePlacement = null,
     AssemblyDatumSeat? DatumSeat = null,
     AssemblyMaterialSelection? MaterialSelection = null,
-    IReadOnlyList<AssemblyRouteInput>? RouteInputs = null);
+    IReadOnlyList<AssemblyRouteInput>? RouteInputs = null)
+{
+    public AssemblyMember? Member { get; init; }
+}
 
 public sealed record AssemblyFrameTransformSource(string Name, string From, double[] Translation,
     string RotationAxis, double RotationDegrees, double[]? Normal = null, double[]? Up = null,
@@ -182,7 +186,12 @@ public sealed record AssemblyInstanceIr(
     bool IsEncapsulatedDefinition = false,
     AssemblyDatumSeat? DatumSeat = null,
     AssemblyMaterialSelection? MaterialSelection = null,
-    AssemblyAppearanceBinding? Appearance = null);
+    AssemblyAppearanceBinding? Appearance = null)
+{
+    /// <summary>Set for a part placed along a line.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyMember? Member { get; init; }
+}
 
 public sealed record MateEndpointIr(string Role, AssemblyPath ParticipantPath, string ParticipantSemanticValueId, IReadOnlyList<string> RequiredCapabilities);
 public sealed record InterfaceRequirementResultIr(string Name, string Expression, string Status);

@@ -43,6 +43,16 @@ public sealed class AssemblyM0Parser
             { SourceDependencies = graph.Dependencies.Concat(parsed.Source.SourceDependencies ?? []).DistinctBy(d => d.Path).ToArray() } };
     }
 
+    private static bool OwnsStatement(DeclarationSyntax statement, DeclarationSyntax owner) => statement.Type.Name.Text switch
+    {
+        "Interface" or "Mate" or "Closure" or "Spring" or "Pattern" or "Expose" or "expose" or "Relation" or "FrameTransform" or "Pmi" or "Motion" or "Keyframes" or "Appearance" or "Material" => true,
+        "Assert" or "ToleranceStackup" => true,
+        "Struct" => statement.Modifiers.Any(m => m.Name.Text == "Concept"),
+        // A Template's own expansion checks its Requires, and takes them out.
+        "Require" => owner.Modifiers.Any(m => m.Name.Text == "Template"),
+        _ => false,
+    };
+
     internal static string FindAllowedSourceRoot(string path)
     {
         var directory = new DirectoryInfo(Path.GetDirectoryName(path)!);
@@ -89,12 +99,15 @@ public sealed class AssemblyM0Parser
         // A document of its own that writes other length units is read as its projection in mm, like an imported one.
         if (projection is null && FirmamentModuleGraph.Projection.OfDocument(input, sourceIdentity) is { } millimetres)
             (projection, input) = (millimetres, millimetres.Text);
+        input = StandardSectionLibrary.Resolve(input);
         ParseResult Early(IEnumerable<AssemblyDiagnostic> found) =>
             new(null, projection?.AuthoredText is null ? found.ToArray() : found.Select(projection.Map).ToArray(), watch.Elapsed.TotalMilliseconds);
         var syntax = FirmamentSyntaxParser.Parse(input, sourceIdentity);
         if (!syntax.IsSuccess)
             return Early(syntax.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
                 { SourceSpan = d.SourceSpan is { } span ? new(sourceIdentity, span.Start, span.Length) : null }));
+        diagnostics.AddRange(ConceptLayoutAdmission.Check(input, syntax.Document).Select(d => new AssemblyDiagnostic(d.Code, d.Message)
+            { SourceSpan = new(sourceIdentity, d.SourceSpan!.Start, d.SourceSpan.Length) }));
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax.Document))
         {
             if (declaration.Occurrence)
@@ -104,6 +117,11 @@ public sealed class AssemblyM0Parser
                             $"Unknown field '{field.Name.Text}' on occurrence '{declaration.Name?.Text}'.", sourceIdentity, field.Name.Span));
             if (declaration.Type.Name.Text is "Assembly" or "Subassembly")
             {
+                // Every statement here has a reader further down. One without a reader would be lost without a word.
+                foreach (var lost in declaration.Occurrence ? [] : declaration.Body?.Statements.OfType<DeclarationSyntax>().Where(d => !d.Occurrence && !OwnsStatement(d, declaration)) ?? [])
+                    diagnostics.Add(new(lost.Type.Name.Text == "Require" ? "assembly-require-unsupported" : "assembly-statement-unknown", lost.Type.Name.Text == "Require"
+                        ? $"A Require is checked for a document or a Template. Write '{lost.Name?.Text}' before {declaration.Type.Name.Text} '{declaration.Name?.Text}', or give that a Template's parameters."
+                        : $"{declaration.Type.Name.Text} '{declaration.Name?.Text}' cannot hold '{lost.Type.Name.Text}'.") { SourceSpan = new(sourceIdentity, lost.Type.Name.Span.Start, lost.Type.Name.Span.Length) });
                 // Anchor is the field consumed by this owner. Product declarations,
                 // mates, layouts and motion clauses have their own binders below.
                 var fields = declaration.Body?.Statements.OfType<FieldSyntax>().ToArray() ?? [];
@@ -112,6 +130,21 @@ public sealed class AssemblyM0Parser
                         $"Unknown field '{field.Name.Text}' in {declaration.Type.Name.Text} '{declaration.Name?.Text}'.", sourceIdentity, field.Span));
                 if (fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Anchor")) > 1)
                     diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-field-duplicate", "Anchor may be declared only once.", sourceIdentity, declaration.Span));
+            }
+        }
+        // A part compiles with only the declarations it uses, so a document's own requirements are checked once, here.
+        var requires = syntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d is { Type.Name.Text: "Require", Initializer: not null, Name: not null }).ToArray();
+        if (requires.Length > 0)
+        {
+            var values = new FirmamentCompileTimeValues(input); values.UseDataBinding(new FirmamentDataBinding(input));
+            _ = FirmamentV2TemplateExpansion.ReadDataCatalog(input, [], values, initialize: true);
+            var predicates = new FirmamentConcepts(input, values);
+            foreach (var require in requires)
+            {
+                var before = predicates.Diagnostics.Count;
+                if (!predicates.Check(require.Initializer!, require.Name!.Text))
+                    diagnostics.Add(new("assembly-require-failed", (predicates.Diagnostics.Skip(before).LastOrDefault()?.Message ?? $"Require '{require.Name.Text}' failed.").Replace("; no geometry was admitted", "", StringComparison.Ordinal))
+                        { SourceSpan = new(sourceIdentity, require.Span.Start, require.Span.Length) });
             }
         }
         AssemblyPublishedPorts.ValidatePublicationSyntax(syntax.Document, sourceIdentity, diagnostics);
@@ -146,10 +179,15 @@ public sealed class AssemblyM0Parser
         }
         if (expandedPatterns is null || patternDiagnostics.Count>0) return Done(null);
         source = expandedPatterns.Source;
+        var memberSyntax = new Lazy<FirmamentSyntaxOrigins>(() => new(syntax.Document, FirmamentSyntaxParser.Parse(expandedPatterns.Source).Document));
+        var members = AssemblyMembers.Lower(ref source, module is null ? null : () => FirmamentSourceSpelling.Normalize(graph!.ProjectSource(module, null, partContext: true).Text),
+            exported is null ? null : (name, text) => module!.Added[name] = text, span => memberSyntax.Value.Find(span) is { } authored
+            ? new(sourceIdentity, authored.Start, authored.Length) : null, diagnostics);
+        if (diagnostics.Count > 0) return Done(null);
         var concreteSyntax = FirmamentSyntaxParser.Parse(source).Document;
         var motionSyntax = AssemblyMotionAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, diagnostics);
         var motionOrigins = new FirmamentSyntaxOrigins(syntax.Document, concreteSyntax);
-        var contacts = AssemblyContactAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, expandedPatterns.PrivateNames,
+        var contacts = AssemblyContactAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, expandedPatterns.PrivateNames, members,
             span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
         IReadOnlyList<ToleranceStackupAssertSource> Stackups(string ownerName)
         {
@@ -231,7 +269,8 @@ public sealed class AssemblyM0Parser
         var templateRanges = new List<(int Start, int Length)>();
         var assemblydefinitionsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.assembly-definitions");
         var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph)
-            .Select(d => contacts.TryGetValue(d.Name, out var own) ? d with { Contacts = own } : d).ToArray();
+            .Select(d => contacts.TryGetValue(d.Name, out var own) ? d with { Contacts = own } : d)
+            .Select(d => d with { LocalRoot = members.Attach(d.Name, d.LocalRoot) }).ToArray();
         assemblydefinitionsPhase.Dispose();
         // Template-produced Assembly bodies are declarations, not exported roots.
         // Blank them without changing offsets, then locate the single root Assembly.
@@ -248,6 +287,7 @@ public sealed class AssemblyM0Parser
         var tree = ParseTree(body, sourceIdentity, diagnostics, assemblyDefinitions, interfaces, specializationCache, gearAuthorities, Ports, graph, source);
         treePhase.Dispose();
         if (tree is null) return Done(null);
+        tree = members.Attach(assemblyHeader.Groups["name"].Value, tree);
         var exportedSemantics = ParseAssemblyExposes(body, tree, sourceIdentity, diagnostics, out var exposedMates, assemblyHeader.Index + assemblyHeader.Length);
         if (exported is not null)
         {
@@ -404,6 +444,7 @@ public sealed class AssemblyM0Parser
         public AssemblyDatumSeat? DatumSeat { get; set; }
         public AssemblyMaterialSelection? MaterialSelection { get; set; }
         public IReadOnlyList<AssemblyRouteInput>? RouteInputs { get; set; }
+        public AssemblyMember? Member { get; set; }
     }
 
     private static IReadOnlyList<AssemblyDefinitionSource> ParseAssemblyDefinitions(string source, string sourceIdentity,
@@ -858,12 +899,12 @@ public sealed class AssemblyM0Parser
         if (root is null) diagnostics.Add(new("assembly-tree-missing", "Assembly body requires a nested <Assembly Name> product tree."));
         AssemblyMemberSource Freeze(MutableNode node) => new(node.Name, node.Kind, node.Definition,
             node.Children.Select(Freeze).ToArray(), node.Semantics, [], [new("assembly-source", node.Name, node.Definition, SemanticSourceSpan.Generated(sourceIdentity))],
-            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection, RouteInputs: node.RouteInputs);
+            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection, RouteInputs: node.RouteInputs) { Member = node.Member };
         return root is null ? null : Freeze(root);
 
         MutableNode ToMutable(AssemblyMemberSource source)
         {
-            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, RouteInputs = source.RouteInputs };
+            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, RouteInputs = source.RouteInputs, Member = source.Member };
             mutable.Semantics.AddRange(source.ExposedSemantics);
             mutable.Children.AddRange(source.Children.Select(ToMutable));
             return mutable;

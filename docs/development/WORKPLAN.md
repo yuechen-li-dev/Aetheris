@@ -17,7 +17,12 @@ Agreed 2026-12-25.
 - [x] **6. Rebuild Helios Nightly** on the current kernel. Aetheris 5ceb006e, Helios 72e60f07.
 - [x] **7a. Fits and overlaps.** An Interface states a press fit or a thread, checked on the built faces at the tolerance limits, and
   permits that overlap. Overlaps of curved parts are found, as warnings. See [the report](reports/2026-12/fits-and-overlaps.md).
-- [ ] **7b. Make every undeclared overlap an error.** 21 canonical assemblies have one today. Most are welds and glued joints modelled as
-  solids that run into each other, so they need a declaration of their own first. Decide its form.
+- [x] **7b. Welded frames.** The Structural domain became ordinary Firmament: parts along the lines of a layout, `Welded` contacts that
+  cut the ends, and a cut list. See [the report](reports/2026-12/welded-frames.md).
+- [ ] **7c. `Fused` between whole parts,** for one physical piece modelled as several solids. Shared metal is counted once. No depth is stated.
+- [ ] **7d. Make every undeclared overlap an error.** 21 canonical assemblies have one today. Sort them into welds, fused pieces and
+  mistakes first.
 - [ ] **8. FEA B2:** `Bonded` and `Separate` contacts, and `structural:` on `Material`. Then B3 and B4.
 - [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed.
+- [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.
+- [ ] **11. Piping** has the debt that Structural had. Rewrite it the same way.

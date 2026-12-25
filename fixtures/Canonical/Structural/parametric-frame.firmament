@@ -1,0 +1,23 @@
+// One parametric frame, used twice. The members that come out alike are one part.
+Use Standard.Sections;
+Template<W: Length, H: Length>
+Subassembly Goal {
+    Concept Struct frame {
+        Line3 Left { from: Point3(0mm, 0mm, 0mm); to: Point3(0mm, 0mm, H) }
+        Line3 Bar { from: Point3(0mm, 0mm, H); to: Point3(W, 0mm, H) }
+        Line3 Right { from: Point3(W, 0mm, H); to: Point3(W, 0mm, 0mm) }
+    }
+    <Assembly Goal>
+        <Part Left = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Left; up: [0, 1, 0] } </Part>
+        <Part Bar = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Bar; up: [0, 1, 0] } </Part>
+        <Part Right = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Right; up: [0, 1, 0] } </Part>
+    </Assembly>
+    Interface<Contact> L { a: Left.End; b: Bar.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+    Interface<Contact> R { a: Bar.End; b: Right.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+}
+Assembly Field {
+    <Assembly Field>
+        <Assembly Home = Goal<W: 1200mm, H: 800mm>> Placement { from: Origin; to: World } </Assembly>
+        <Assembly Away = Goal<W: 1500mm, H: 800mm>> Placement { from: Origin; to: World; translateLocal: [0mm, 4000mm, 0mm] } </Assembly>
+    </Assembly>
+}

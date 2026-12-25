@@ -1,9 +1,19 @@
-Model ButtJoint {
-  units: mm
-  Structure Tee { Node A = [0mm,0mm,0mm]; Node B = [800mm,0mm,0mm]; Node C = [400mm,-400mm,0mm]; Node D = [400mm,0mm,0mm]; Path ThroughAxis: A -> B; Path TerminatingAxis: C -> D; }
-  Section RHS { Kind: SquareTube; Width: 40mm; Thickness: 3mm; }
-  Member Through { Path: ThroughAxis; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Member Terminating { Path: TerminatingAxis; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Joint TeeButt { Members: [Through.Start, Terminating.End]; Type: Butt; Primary: Through; }
-  Weld TeeWeld { Joint: TeeButt; Type: Fillet; Size: 4mm; }
+// The side that names no end runs through; the other stops at its wall.
+Use Standard.Sections;
+Appearance Mill { Color: [0.55, 0.57, 0.6]; Metallic: 1; Roughness: 0.45; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Mill; }
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [800mm, 0mm, 0mm] }
+    Point3 C { position: [400mm, -400mm, 0mm] }
+    Point3 D { position: [400mm, 0mm, 0mm] }
+    Line3 Through { from: A; to: B }
+    Line3 Stem { from: C; to: D }
+}
+Assembly Tee {
+    <Assembly Tee>
+        <Part Through = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.Through; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part Stem = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.Stem; up: [0, 0, 1] } Material: Steel; </Part>
+    </Assembly>
+    Interface<Contact> TeeWeld { a: Through; b: Stem.End; kind: Welded; cut: Butt; weld: Fillet(3mm) }
 }

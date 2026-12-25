@@ -58,7 +58,7 @@ cannot honour.
 - [Mold tooling review](firmament/mold.md)
 - [Formed wire](firmament/wire-form.md), [point wire routes](firmament/wire-point-routes.md),
   [mathematical knots](firmament/mathematical-knots.md)
-- [Structural members and weldments](firmament/structural.md)
+- [Welded frames](firmament/structural.md)
 - [Piping and local autorouting](firmament/piping.md)
 
 ### Assemblies, scenes and motion

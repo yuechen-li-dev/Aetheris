@@ -173,13 +173,14 @@ public static class ConceptSemanticDeclaration { }
 [FirmamentField("Members", "Members", FirmamentSchemaValueKind.Vector, Description = "Checked published member seats on the common Datum.")]
 public static class FixedInterfaceSemanticDeclaration { }
 
-[FirmamentConstruct("AssemblyPlacement", "Placement", Context = "Assembly", Entry = "Placement { From: Origin; To: World; TranslateLocal: [0mm,0mm,0mm]; }", Description = "One authored rigid layout authority; lowered through the existing frame solver.")]
-[FirmamentField("From", "From", FirmamentSchemaValueKind.ConstructReference, Required = true)]
-[FirmamentField("To", "To", FirmamentSchemaValueKind.ConstructReference, Required = true)]
+[FirmamentConstruct("AssemblyPlacement", "Placement", Context = "Assembly", Entry = "Placement { From: Origin; To: World; TranslateLocal: [0mm,0mm,0mm]; }", Description = "Where an occurrence stands: a frame of it on another frame, or along a line of a layout.")]
+[FirmamentField("From", "From", FirmamentSchemaValueKind.ConstructReference, Description = "A frame of this occurrence, or Origin. Needed unless Along is given.")]
+[FirmamentField("To", "To", FirmamentSchemaValueKind.ConstructReference, Description = "The frame it lands on, or World or Parent. Needed unless Along is given.")]
 [FirmamentField("TranslateLocal", "TranslateLocal", FirmamentSchemaValueKind.Vector, Unit = FirmamentUnitKind.Length)]
 [FirmamentField("Normal", "Normal", FirmamentSchemaValueKind.Vector)]
-[FirmamentField("Up", "Up", FirmamentSchemaValueKind.Vector)]
+[FirmamentField("Up", "Up", FirmamentSchemaValueKind.Vector, Description = "The direction of +Y. With Along, needed for a section that looks different when it is turned.")]
 [FirmamentField("RotateLocal", "RotateLocal", FirmamentSchemaValueKind.ConstructReference)]
+[FirmamentField("Along", "Along", FirmamentSchemaValueKind.ConstructReference, Description = "A Line3 of a Concept Struct. The part starts at its From, runs to its To, and takes its length from it.")]
 public static class AssemblyPlacementSemanticDeclaration { }
 
 [FirmamentConstruct("AssemblyFrameTransform", "FrameTransform", Context = "Assembly", Entry = "FrameTransform Mount { From: World; TranslateLocal: [0mm,0mm,0mm]; }", Description = "A named definition-local composition of an exact published frame.")]
@@ -200,6 +201,20 @@ public static class RevoluteInterfaceSemanticDeclaration { }
 [FirmamentField("A", "A", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "Parent occurrence's source-addressable DatumFrame-capable semantic port.")]
 [FirmamentField("B", "B", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "Child occurrence's source-addressable DatumFrame-capable semantic port.")]
 public static class PrismaticInterfaceSemanticDeclaration { }
+
+[FirmamentConstruct("InterfaceContact", "Interface<Contact>", Context = "Assembly", Entry = "Interface<Contact> Corner { a: Rail.End; b: Side.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }", Description = "Two surfaces that meet, checked on the built parts. It places nothing. A Welded contact may cut the ends of members placed along lines.")]
+[FirmamentField("A", "A", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "A Region that a part publishes, or for Welded a member or its Start or End.")]
+[FirmamentField("B", "B", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "The other side.")]
+[FirmamentField("Kind", "Kind", FirmamentSchemaValueKind.Choice, Required = true, Choices = ["Seated", "Pressed", "Journal", "Guide", "Fused", "Threaded", "Welded"])]
+[FirmamentField("Clearance", "Clearance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Journal and Guide: the gap between the surfaces.")]
+[FirmamentField("Interference", "Interference", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Pressed: the allowed interference on diameter, as 0.005mm..0.035mm.")]
+[FirmamentField("Pitch", "Pitch", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Threaded: the pitch of the thread.")]
+[FirmamentField("Engagement", "Engagement", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Pressed and Threaded: the least length.")]
+[FirmamentField("Count", "Count", FirmamentSchemaValueKind.Scalar, Description = "How many pairs touch, when A or B is a list.")]
+[FirmamentField("Cut", "Cut", FirmamentSchemaValueKind.Choice, Choices = ["Miter", "Butt"], Description = "Welded: how the members' ends are cut to meet.")]
+[FirmamentField("Primary", "Primary", FirmamentSchemaValueKind.ConstructReference, Description = "Butt: the member that runs through, when both sides name an end.")]
+[FirmamentField("Weld", "Weld", FirmamentSchemaValueKind.String, Description = "Welded: the weld, as Fillet(3mm). The leg is no larger than the thinnest wall.")]
+public static class ContactInterfaceSemanticDeclaration { }
 
 [FirmamentConstruct("NamedRegion", "Region", Context = "Model or Struct", Entry = "Region clamp { faces: [body.face(-X)] }", Description = "Names faces of the part for analyses and Pmi targets. It never changes geometry. Use exactly one of faces or feature.")]
 [FirmamentField("Faces", "Faces", FirmamentSchemaValueKind.String, Description = "Faces such as body.face(-X), body.face(#170) on an imported body, or other Regions.")]

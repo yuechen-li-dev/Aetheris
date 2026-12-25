@@ -29,7 +29,6 @@ public sealed record FirmamentStepExportResult(
     FirmamentWireFormReport? WireForm = null,
     FirmamentSweepReport? Sweep = null,
     IReadOnlyList<FirmamentSemanticPatternReport>? Patterns = null,
-    Aetheris.Kernel.Firmament.Structural.StructuralReport? Structural = null,
     Aetheris.Kernel.Firmament.Piping.PipingReport? Piping = null,
     FirmamentRevolveReport? Revolve = null,
     FirmamentGearReport? Gear = null,

@@ -76,6 +76,22 @@ Angular mold `Draft` is not a V2 `Modify` feature; draft is declared where a
 wall is made. Manual `Rib<Rectangular>` accepts its own explicit side `draft`,
 and so does `Extrude` (below).
 
+## Extrude to a Plane
+
+`from:` and `to:` take a height, or a `Plane` of a `Concept Struct`. The walls run up to the plane, so an
+end may be cut at any angle:
+
+```firmament
+Concept Struct Ends {
+  Plane Top { origin: [0mm, 0mm, 200mm]; normal: [1, 0, 1] }
+}
+Extrude tube { profile: section; from: 0mm; to: Ends.Top }
+```
+
+- The Profile may have straight and circular sides. A circular wall ends in an exact ellipse.
+- The two ends must not meet inside the Profile, and the plane must not run along the Extrude.
+- An Extrude with a sloped end cannot carry `draft`, `<Hollow>`, or `Modify` features yet.
+
 ## Drafted Extrude
 
 `draft:` on an `Extrude` tilts every side wall by that angle, for a part that

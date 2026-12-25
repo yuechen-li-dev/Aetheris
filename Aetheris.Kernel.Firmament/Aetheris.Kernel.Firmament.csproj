@@ -33,5 +33,6 @@
     <EmbeddedResource Include="Resources\ProfileModifications.firmament" />
     <EmbeddedResource Include="Standard\Tolerances.*.firmament" LogicalName="Aetheris.Standard.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Standard\StandardProducts.firmament" LogicalName="Aetheris.Standard.StandardProducts.firmament" />
+    <EmbeddedResource Include="Standard\StandardSections.firmament" LogicalName="Aetheris.Standard.StandardSections.firmament" />
   </ItemGroup>
 </Project>

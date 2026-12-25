@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Brep.Tessellation;
@@ -161,7 +162,9 @@ public sealed record VolumeAnalysisResult(
             return new VolumeAnalysisResult(stepPath, true, revolvedVolume, "model-unit", "model-unit^3", new VolumeBoundingBox(bbox.Min, bbox.Max), "analytic-piecewise-linear-revolved-profile", true, false, null, null, null, null, null, null, null, notes);
         }
 
-        if (cylFaces.Length == 1 && body.Topology.Faces.Count() == 3)
+        // A cylinder or cone cut aslant also has three faces, and its vertices are not where its axis ends.
+        var square = !body.Geometry.Curves.Any(c => c.Value.Ellipse3 is not null);
+        if (square && cylFaces.Length == 1 && body.Topology.Faces.Count() == 3)
         {
             body.TryGetFaceSurface(cylFaces[0].Id, out var cs);
             var cyl = cs!.Cylinder!.Value;
@@ -180,7 +183,7 @@ public sealed record VolumeAnalysisResult(
             return new VolumeAnalysisResult(stepPath, true, vol, "model-unit", "model-unit^3", new VolumeBoundingBox(bbox.Min, bbox.Max), "analytic-cylinder", true, false, null, null, null, null, null, null, null, notes);
         }
 
-        if (coneFaces.Length == 1 && body.Topology.Faces.Count() == 3)
+        if (square && coneFaces.Length == 1 && body.Topology.Faces.Count() == 3)
         {
             body.TryGetFaceSurface(coneFaces[0].Id, out var coneSurface);
             var cone = coneSurface!.Cone!.Value;
@@ -223,6 +226,14 @@ public sealed record VolumeAnalysisResult(
         {
             notes.Add(xHoleBasis);
             return new VolumeAnalysisResult(stepPath, true, xHoleVolume, "model-unit", "model-unit^3", new VolumeBoundingBox(bbox.Min, bbox.Max), "analytic-box-minus-x-hole", true, false, null, null, null, null, null, null, null, notes);
+        }
+
+        // The planar route triangulates each face from one loop, so a face with an opening is not for it.
+        if ((body.Topology.Faces.Any(f => f.LoopIds.Count > 1) || body.Topology.Faces.Any(f => body.TryGetFaceSurface(f.Id, out var curved) && curved?.Plane is null))
+            && BrepMassProperties.TryEvaluateExactVolume(body, out var exact))
+        {
+            notes.Add("Volume by the divergence theorem over the exact surfaces and trims.");
+            return new VolumeAnalysisResult(stepPath, true, exact.AbsoluteVolume, "model-unit", "model-unit^3", new VolumeBoundingBox(bbox.Min, bbox.Max), "boundary-integral", true, false, null, null, null, null, null, null, null, notes);
         }
 
         var shellVolume = TryComputePlanarClosedShellVolume(body, shells, out var planarVolume, out var planarFailureReason);

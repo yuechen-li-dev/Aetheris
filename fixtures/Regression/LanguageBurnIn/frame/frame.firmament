@@ -1,13 +1,25 @@
-Model SimpleStructuralFrame {
-  Units: mm
-  Structure Frame { Node A = [0mm,0mm,0mm]; Node B = [700mm,0mm,0mm]; Node C = [700mm,450mm,0mm]; Node D = [0mm,450mm,0mm]; Path AB: A -> B; Path BC: B -> C; Path CD: C -> D; Path DA: D -> A; }
-  Section RHS { Kind: SquareTube; Width: 40mm; Thickness: 3mm; }
-  Member AB { Path: AB; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Member BC { Path: BC; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Member CD { Path: CD; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Member DA { Path: DA; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Joint J1 { Members: [AB.End, BC.Start]; Type: Miter; }
-  Joint J2 { Members: [BC.End, CD.Start]; Type: Miter; }
-  Joint J3 { Members: [CD.End, DA.Start]; Type: Miter; }
-  Joint J4 { Members: [DA.End, AB.Start]; Type: Miter; }
+Use Standard.Sections;
+Appearance Mill { Color: [0.55, 0.57, 0.6]; Metallic: 1; Roughness: 0.45; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Mill; }
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [700mm, 0mm, 0mm] }
+    Point3 C { position: [700mm, 450mm, 0mm] }
+    Point3 D { position: [0mm, 450mm, 0mm] }
+    Line3 AB { from: A; to: B }
+    Line3 BC { from: B; to: C }
+    Line3 CD { from: C; to: D }
+    Line3 DA { from: D; to: A }
+}
+Assembly Frame {
+    <Assembly Frame>
+        <Part AB = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.AB; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part BC = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.BC; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part CD = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.CD; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part DA = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.DA; up: [0, 0, 1] } Material: Steel; </Part>
+    </Assembly>
+    Interface<Contact> ABBC { a: AB.End; b: BC.Start; kind: Welded; cut: Miter }
+    Interface<Contact> BCCD { a: BC.End; b: CD.Start; kind: Welded; cut: Miter }
+    Interface<Contact> CDDA { a: CD.End; b: DA.Start; kind: Welded; cut: Miter }
+    Interface<Contact> DAAB { a: DA.End; b: AB.Start; kind: Welded; cut: Miter }
 }

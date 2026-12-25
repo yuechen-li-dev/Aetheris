@@ -5,8 +5,11 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Aetheris.Kernel.Core.Diagnostics;
+using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament;
+using Aetheris.Kernel.Firmament.Assembly;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.SheetMetal;
 
@@ -101,10 +104,10 @@ public sealed class ForgeProtocolHost
                 return Failure(diagnostics.ToArray());
 
             SheetMetalAuthoringResult? sheetMetalCompilation = null;
-            FirmamentStepExportResult? nativeCompilation = null;
+            FirmamentStepExportResult? nativeCompilation = null; AssemblyCutList? cutList = null;
             if (known.NativeFirmament)
             {
-                var compiled = FirmamentBuildAndExport.CompileSource(expansion.ExpandedSource);
+                var compiled = known.Metadata.TargetKind == "Subassembly" ? CompileAssembly(expansion.ExpandedSource, out cutList) : FirmamentBuildAndExport.CompileSource(expansion.ExpandedSource);
                 diagnostics.AddRange(compiled.Diagnostics.Select(item => new ForgeProtocolDiagnostic(item.Code.ToString(),
                     item.Severity == Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error ? ForgeProtocolDiagnosticSeverity.Error : ForgeProtocolDiagnosticSeverity.Warning,
                     item.Message, item.Source, "FirmamentV2")));
@@ -136,7 +139,7 @@ public sealed class ForgeProtocolHost
                 {
                     var (name, contentType, content) = nativeCompilation is null
                         ? GenerateArtifact(kind, sheetMetalCompilation!)
-                        : GenerateNativeArtifact(kind, nativeCompilation, known.Id);
+                        : GenerateNativeArtifact(kind, nativeCompilation, cutList, known.Id);
                     var path = Path.Combine(root, name);
                     var resolved = Path.GetFullPath(path);
                     if (!string.Equals(Path.GetDirectoryName(resolved), root, StringComparison.OrdinalIgnoreCase))
@@ -197,7 +200,7 @@ public sealed class ForgeProtocolHost
             ["FlangedAdapterTemplate"] = ("Standard.Products.Mechanical.FlangedAdapter", "Flanged Adapter", "Six-hole circular flanged adapter with a central bore, bolt-circle constraints, and bore PMI."),
             ["RackPanelTemplate"] = ("Standard.Products.Electronics.RackPanel", "Rack Panel", "Metric planar equipment panel with symmetric mounting holes and configurable edge inset."),
             ["StandoffTemplate"] = ("Standard.Products.Mechanical.Standoff", "Standoff", "Compact cylindrical spacer with a concentric fastener-clearance bore."),
-            ["WeldedWorkbenchTemplate"] = ("Standard.Structural.WeldedWorkbench", "Welded Workbench", "Semantic square-tube workbench frame with miter/butt joints, A36 defaults, AP242 member assembly, and deterministic Cut List."),
+            ["WeldedWorkbenchTemplate"] = ("Standard.Structural.WeldedWorkbench", "Welded Workbench", "Square-tube workbench frame: ten members along the lines of a skeleton, mitred and butted corners, an AP242 assembly and a cut list."),
             ["PumpSkidTemplate"] = ("Standard.Piping.PumpSkid", "Pump Cooling Skid", "Routable semantic piping skid with equipment-owned nozzle stubs, target-port-scoped KeepOut exemptions, endpoint mates, deterministic accepted routing, AP242 assembly, BOM, and pipe Cut List."),
         };
         var records = products.Records.ToDictionary(record => record.Name, StringComparer.Ordinal);
@@ -389,11 +392,25 @@ public sealed class ForgeProtocolHost
         throw new InvalidOperationException($"Artifact kind '{kind}' has no generator.");
     }
 
-    private static (string Name, string ContentType, string Content) GenerateNativeArtifact(ForgeArtifactKind kind, FirmamentStepExportResult result, string templateId) =>
+    private static KernelResult<FirmamentStepExportResult> CompileAssembly(string source, out AssemblyCutList? cutList)
+    {
+        cutList = null;
+        // The product is the whole document here, where a Subassembly would wait for something to use it.
+        var compiled = new AssemblyM1Pipeline().Compile(source.Replace("Subassembly InteropPart", "Assembly InteropPart", StringComparison.Ordinal));
+        KernelDiagnostic[] diagnostics = [.. compiled.Diagnostics.Select(d => new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed,
+            d.Severity == AssemblyDiagnosticSeverity.Error ? KernelDiagnosticSeverity.Error : KernelDiagnosticSeverity.Warning, d.Message, d.Code))];
+        if (!compiled.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(diagnostics);
+        var step = AssemblyIrAp242Exporter.Export(compiled);
+        if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+        cutList = AssemblyCutList.Of(compiled.Ir!);
+        return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, "assembly:" + compiled.Ir!.Name, -1, "Assembly", "Assembly"), diagnostics);
+    }
+
+    private static (string Name, string ContentType, string Content) GenerateNativeArtifact(ForgeArtifactKind kind, FirmamentStepExportResult result, AssemblyCutList? cutList, string templateId) =>
         kind == ForgeArtifactKind.StepAp242
             ? (templateId == PaperclipTemplateLibrary.TemplateId ? "paperclip.step" : templateId == "Standard.Structural.WeldedWorkbench" ? "welded-workbench.step" : templateId == "Standard.Piping.PumpSkid" ? "pump-skid.step" : "part.step", "model/step", result.StepText)
-            : kind == ForgeArtifactKind.CutListJson && result.Structural is not null
-                ? ("welded-workbench.cutlist.json", "application/json", Aetheris.Kernel.Firmament.Structural.StructuralAuthoring.CutListJson(result.Structural))
+            : kind == ForgeArtifactKind.CutListJson && cutList is not null
+                ? ("welded-workbench.cutlist.json", "application/json", cutList.ToJson())
                 : throw new InvalidOperationException($"Native Firmament artifact kind '{kind}' has no generator.");
 
     private static ForgeProtocolDiagnostic FromFirmamentDiagnostic(string value)

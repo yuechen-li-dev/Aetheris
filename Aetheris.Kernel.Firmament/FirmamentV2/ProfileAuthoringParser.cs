@@ -244,10 +244,10 @@ public static class ProfileAuthoringParser
             || ConceptProfileDerivation.TryResolve(source, profile.Name, new(StringComparer.Ordinal) { profile.Name }, diagnostics, out conceptProfile, values))
         {
             var before = diagnostics.Count;
-            var depths = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, values.NominalExpression);
+            var depths = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, conceptProfile?.EffectiveConstructionPlane ?? ConstructionPlane.WorldXY, values.NominalExpression);
             // A refused draft or interval refuses the extrusion; it is not dropped with the derived profile's notes.
             if (diagnostics.Skip(before).Any(d => d.StartsWith("profile-extrusion-", StringComparison.Ordinal))) return (null, depths.Height, diagnostics);
-            return (conceptProfile is null ? null : conceptProfile with { LocalStartDepth = depths.Start, LocalEndDepth = depths.End, Draft = depths.Draft }, depths.Height, diagnostics);
+            return (conceptProfile is null ? null : conceptProfile with { LocalStartDepth = depths.Start, LocalEndDepth = depths.End, Draft = depths.Draft, Ends = depths.Ends }, depths.Height, diagnostics);
         }
 
         var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
@@ -257,10 +257,10 @@ public static class ProfileAuthoringParser
 
         ConstructionPlane? plane = ResolveConstructionPlane(source, profile.Frame, diagnostics);
         var loops = BindProfileLoops(profile, paths, points, guides, diagnostics, values);
-        var (start, end, height, draft) = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, values.NominalExpression);
+        var (start, end, height, draft, ends) = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, plane ?? ConstructionPlane.WorldXY, values.NominalExpression);
         if (diagnostics.Count != 0)
             return (null, height, diagnostics);
-        return (new ResolvedProfile2D(profile.Name, profile.Frame ?? "XY", loops, plane ?? ConstructionPlane.WorldXY, start, end, Draft: draft), height, diagnostics);
+        return (new ResolvedProfile2D(profile.Name, profile.Frame ?? "XY", loops, plane ?? ConstructionPlane.WorldXY, start, end, Draft: draft, Ends: ends), height, diagnostics);
     }
 
     /// <summary>
@@ -969,6 +969,8 @@ public static class ProfileAuthoringParser
     {
         var loops = new List<ResolvedProfileLoop2D>();
         if (profile.FromPath is not null) { AddPathLoop("Outer", true, profile.FromPath, profile, paths, loops, diagnostics); return loops; }
+        foreach (var odd in FirmamentSyntaxParser.Parse(profile.Body ?? "").Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Loop" && d.Type.Arguments.Count > 0))
+            diagnostics.Add($"profile-loop-variant-unknown:{profile.Name}: Loop '{odd.Name?.Text}' takes no <...>. Every Loop that is not named Outer is an opening.");
         var loopBlocks = FindBlocks(profile.Body ?? string.Empty, @"\bLoop\s+(?<name>[A-Za-z_]\w*)(?:\s+From\s+(?<path>[A-Za-z_]\w*))?\s*\{").ToList();
         var blockLoopNames = new HashSet<string>(loopBlocks.Select(x => x.Match.Groups["name"].Value), StringComparer.Ordinal);
         foreach (Match loop in Regex.Matches(profile.Body ?? string.Empty, @"\bLoop\s+(?<name>[A-Za-z_]\w*)\s+From\s+(?<path>[A-Za-z_]\w*)\b(?!\s*\{)", RegexOptions.CultureInvariant))
@@ -1790,7 +1792,7 @@ public static class ProfileAuthoringParser
 
     private static (double Start, double End, double Height) ResolveExtrude(string source, string profileName, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
     {
-        var resolved = ResolveExtrudeWithDraft(source, profileName, diagnostics, bind);
+        var resolved = ResolveExtrudeWithDraft(source, profileName, diagnostics, ConstructionPlane.WorldXY, bind);
         return (resolved.Start, resolved.End, resolved.Height);
     }
 
@@ -1798,18 +1800,15 @@ public static class ProfileAuthoringParser
     /// The Extrude's interval and its optional side draft. The draft's neutral plane, where the section is the
     /// Profile itself, is the Profile's own plane (local depth 0) unless <c>neutral:</c> names another depth.
     /// </summary>
-    private static (double Start, double End, double Height, ProfileExtrusionDraft? Draft) ResolveExtrudeWithDraft(string source, string profileName, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
+    private static (double Start, double End, double Height, ProfileExtrusionDraft? Draft, ProfileExtrusionEnds? Ends) ResolveExtrudeWithDraft(string source, string profileName, List<string> diagnostics, ConstructionPlane frame, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
     {
         foreach (var d in SourceDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements).Where(d => d.Type.Name.Text == "Extrude"))
         {
             var fields = ReadExtrudeFieldsWithDraft(d, diagnostics);
             if (FirmamentSyntaxValues.Reference(fields.Profile) != profileName) continue;
-            if (!FirmamentSyntaxValues.TryMeasure(fields.From is { } from ? bind?.Invoke(from) ?? from : null, "mm", out var start)
-                || !FirmamentSyntaxValues.TryMeasure(fields.To is { } to ? bind?.Invoke(to) ?? to : null, "mm", out var end))
-            {
-                diagnostics.Add($"profile-extrusion-length-required:{d.Name?.Text}: Extrude from/to must be lengths in mm, not angles or scalars.");
-                continue;
-            }
+            if (End(fields.From, "from") is not { } from || End(fields.To, "to") is not { } to) continue;
+            var (start, end) = (from.Depth, to.Depth);
+            var ends = from.Slope == default && to.Slope == default ? null : new ProfileExtrusionEnds(from.Slope, to.Slope);
             if (!double.IsFinite(start) || !double.IsFinite(end)) break;
             ProfileExtrusionDraft? draft = null;
             if (fields.Draft is { } draftExpression)
@@ -1825,7 +1824,30 @@ public static class ProfileAuthoringParser
             }
             else if (fields.Neutral is not null)
                 diagnostics.Add($"profile-extrusion-neutral-without-draft:{d.Name?.Text}: neutral places a draft's neutral plane; add draft or remove neutral.");
-            return (start, end, Math.Abs(end - start), draft);
+            return (start, end, Math.Abs(end - start), draft, ends);
+
+            // An end is a height, or a Plane of a layout that the walls run up to.
+            (double Depth, ProfileEndSlope Slope)? End(ExpressionSyntax? written, string side)
+            {
+                var value = written is null ? null : bind?.Invoke(written) ?? written;
+                if (FirmamentSyntaxValues.TryMeasure(value, "mm", out var depth)) return (depth, default);
+                if (written is not MemberSyntax || FirmamentSyntaxValues.Reference(written) is not { } name)
+                {
+                    diagnostics.Add($"profile-extrusion-length-required:{d.Name?.Text}: Extrude {side} must be a length in mm, or a Plane of a Concept Struct, as {side}: Layout.Cut.");
+                    return null;
+                }
+                if (!ConceptIrResolver.TryResolvePlane(source, name, out var plane, out var why) || plane is null)
+                { diagnostics.Add($"profile-extrusion-end-unresolved:{d.Name?.Text}: {side} names '{name}': {why}"); return null; }
+                var at = frame.ToLocal(new(plane.Origin.X, plane.Origin.Y, plane.Origin.Z));
+                var normal = new Aetheris.Kernel.Core.Math.Vector3D(plane.Normal.X, plane.Normal.Y, plane.Normal.Z);
+                double x = normal.Dot(frame.AxisX.ToVector()), y = normal.Dot(frame.AxisY.ToVector()), z = normal.Dot(frame.AxisZ.ToVector());
+                if (Math.Abs(z) < 1e-6 * normal.Length || normal.Length == 0)
+                { diagnostics.Add($"profile-extrusion-end-parallel:{d.Name?.Text}: the Plane '{name}' runs along the Extrude and never ends it."); return null; }
+                // Below a billionth the plane is square, and stays exactly so.
+                double Slope(double across) => Math.Abs(across / z) < 1e-9 ? 0d : -across / z;
+                var slope = new ProfileEndSlope(Slope(x), Slope(y));
+                return (at.Z - slope.At((at.X, at.Y)), slope);
+            }
         }
         diagnostics.Add("profile-extrude-missing-or-mismatched"); return default;
     }

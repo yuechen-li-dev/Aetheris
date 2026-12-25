@@ -110,6 +110,7 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
 | `Fused` | the same | they touch, and no joint lets the parts move against each other |
 | `Pressed` | cylinder in cylinder | the interference is within `interference` at the parts' tolerance limits, and no joint lets the parts move against each other |
 | `Threaded` | cylinder in cylinder | the overlap is what the thread's `pitch` gives, and no joint lets the parts move against each other |
+| `Welded` | plane on plane, or cylinder in cylinder of equal radius | they touch and share no space, and no joint lets the parts move against each other. See [Welded frames](../../firmament/structural.md) |
 | `Journal` | cylinder in cylinder | the gap equals `clearance` |
 | `Guide` | plane on plane, or cylinder in cylinder | the gap equals `clearance` |
 
@@ -117,7 +118,7 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
   diameter. `Journal` and `Guide` need it, unless the contact is on a `Mate` whose
   Interface has a `Fit`; the gap then comes from the nominal diameters.
 - `contact:` goes on a typed joint or a `Mate`, with one Region on each side. `Fixed` takes
-  `Seated`, `Pressed`, `Fused` or `Threaded`; `Revolute` takes `Journal`; `Prismatic` takes `Guide`;
+  `Seated`, `Pressed`, `Fused`, `Threaded` or `Welded`; `Revolute` takes `Journal`; `Prismatic` takes `Guide`;
   `Axial` takes `Journal` or `Guide`.
 - The faces must overlap. A contact between flat faces that are apart, tilted, or side by
   side rejects, and the message gives the measured distance or angle.

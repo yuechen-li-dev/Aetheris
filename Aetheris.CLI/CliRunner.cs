@@ -28,7 +28,6 @@ using Aetheris.Surfacing;
 using Aetheris.Geometry;
 using Aetheris.SheetMetal;
 using Aetheris.Sculpture;
-using Aetheris.Kernel.Firmament.Structural;
 using Aetheris.Kernel.Firmament.Piping;
 
 namespace Aetheris.CLI;
@@ -665,7 +664,7 @@ public static class CliRunner
             source = frontend.Source;
             domain = FirmamentCommandRouting.Select(source, sourcePath, frontend.Schema);
             if (usdPath is not null && domain is not (FirmamentCommandDomain.Mechanical or FirmamentCommandDomain.Plateau or FirmamentCommandDomain.Piping
-                or FirmamentCommandDomain.Structural or FirmamentCommandDomain.WireForm or FirmamentCommandDomain.Sweep))
+                or FirmamentCommandDomain.WireForm or FirmamentCommandDomain.Sweep))
             {
                 stderr.WriteLine($"usd-part-unsupported: --usd saves parts built by the mechanical route; a {domain} source is built by its own route.");
                 return 1;
@@ -779,7 +778,6 @@ public static class CliRunner
                 ribPlanning = build.Value.Export.RibPlanning,
                 patterns = build.Value.Export.Patterns,
                 perforation = build.Value.Export.Perforation,
-                structural = build.Value.Export.Structural,
                 piping = build.Value.Export.Piping,
                 gear = build.Value.Export.Gear,
                 thread = build.Value.Export.Thread,
@@ -815,8 +813,6 @@ public static class CliRunner
                 stdout.WriteLine($"WireForm: {wireForm.OperationCount} operations, {wireForm.DiameterMm:G6} mm diameter, {wireForm.TotalWireLengthMm:G12} mm stock length ({wireForm.Cylinders} cylinders, {wireForm.Tori} tori)");
             if (build.Value.Export.Sweep is { } sweep)
                 stdout.WriteLine($"Sweep: {sweep.SegmentCount} analytic path segments, {sweep.Diameter:G6} mm diameter, {sweep.CenterlineLength:G6} mm centerline ({sweep.Cylinders} cylinders, {sweep.Tori} tori)");
-            if (build.Value.Export.Structural is { } structure)
-                stdout.WriteLine($"Structure: {structure.Members.Count} members, {structure.Joints.Count} joints, {structure.CutList.Count} cut-list groups; cut list: {structure.CutListArtifactPath}");
             if (build.Value.Export.Piping is { } piping)
                 stdout.WriteLine($"Piping system: {piping.Connections.Count} connections, {piping.Routes.Count} routes, {piping.PipeSegments.Count} pipe segments, {piping.Fittings.Count} fittings, {piping.Nozzles.Count} equipment nozzles, {piping.Mates.Count} endpoint mates; routing report: {piping.RoutingReportArtifactPath}");
             if (build.Value.Export.Gear is { } gear)
@@ -2061,14 +2057,6 @@ Model CanonicalPanel {
             else foreach (var diagnostic in piping.KernelDiagnostics().Select(d => FirmamentBuildAdmissionValidation.Present(d, fullPath, source))) stderr.WriteLine($"{diagnostic.SourceFile}:{diagnostic.Line}:{diagnostic.Column}: {diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}");
             return piping.IsSuccess ? 0 : 1;
         }
-        if (StructuralAuthoring.IsStructuralSource(source))
-        {
-            var structural = StructuralAuthoring.Compile(source, fullPath);
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "inspect", success = structural.IsSuccess, input = fullPath, domain = "Structural", structural = structural.Report, diagnostics = structural.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,fullPath,source)).ToArray() }, JsonOptions));
-            else if (structural.IsSuccess && structural.Report is { } structuralReport) stdout.WriteLine($"Structure {structuralReport.Structure}: {structuralReport.Members.Count} members, {structuralReport.Joints.Count} joints, {structuralReport.Welds.Count} welds, {structuralReport.CutList.Count} cut-list groups");
-            else WriteFrontendDiagnostics(structural.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,fullPath,source)),stderr);
-            return structural.IsSuccess ? 0 : 1;
-        }
         if (frontend.Schema == FirmamentFrontendSchema.SectionChain)
         {
             return RunSectionChain(["inspect", fullPath, .. args.Skip(1)], stdout, stderr);
@@ -3142,25 +3130,6 @@ Model CanonicalPanel {
                 foreach (var d in payload.diagnostics) stderr.WriteLine($"{d.SourceFile}:{d.Line}:{d.Column}: {d.Severity} {d.Code}: {d.Message}");
             }
             return piping.IsSuccess ? 0 : 1;
-        }
-        if (domain == FirmamentCommandDomain.Structural)
-        {
-            if (parseOnly)
-            {
-                var diagnostics = StructuralAuthoring.Analyze(validationSource, Path.GetFullPath(sourcePath))
-                    .Select(d => FirmamentBuildAdmissionValidation.Present(d, sourcePath, validationSource)).ToArray();
-                var accepted = diagnostics.All(d => d.Severity is not ("error" or "fatal"));
-                var staticReport = new { source = sourcePath, status = accepted ? "parsed-not-built" : "invalid", domain = "Structural",
-                    validationLevel = accepted ? "ParsedNotBuilt" : "BindingRejected", parserRoute = "UnifiedStructural", diagnostics };
-                if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = staticReport }, JsonOptions));
-                else { stdout.WriteLine("Structural static analysis: " + staticReport.status); WriteFrontendDiagnostics(diagnostics, stderr); }
-                return accepted ? 0 : 1;
-            }
-            var structural = StructuralAuthoring.Compile(validationSource, Path.GetFullPath(sourcePath));
-            var payload = new { source = sourcePath, status = structural.IsSuccess ? "valid" : "invalid", domain = "Structural", validationLevel=structural.IsSuccess?"Built":"BuildRejected", parserRoute="UnifiedStructural", summary = new { fatalDiagnosticCount = structural.Diagnostics.Count, warningDiagnosticCount = 0, members = structural.Report?.Members.Count ?? 0, joints = structural.Report?.Joints.Count ?? 0 }, diagnostics = structural.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,sourcePath,authoredValidationSource)).ToArray() };
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = payload }, JsonOptions));
-            else {stdout.WriteLine($"Firmament V2 Structural validation: {payload.status} ({payload.summary.fatalDiagnosticCount} fatal, 0 warning)");WriteFrontendDiagnostics(payload.diagnostics,stderr);}
-            return structural.IsSuccess ? 0 : 1;
         }
         if (domain == FirmamentCommandDomain.SectionChain)
         {
@@ -4711,6 +4680,8 @@ Model CanonicalPanel {
             return AssemblyUsdCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "motion", StringComparison.Ordinal))
             return AssemblyMotionCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
+        if (string.Equals(args[0], "cutlist", StringComparison.Ordinal))
+            return AssemblyCutListCommand.Run(args[1..], stdout, stderr);
         if (string.Equals(args[0], "check", StringComparison.Ordinal))
             return AssemblyCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "export-glb", StringComparison.Ordinal))
@@ -5890,6 +5861,11 @@ Model CanonicalPanel {
         }
         if (!json) foreach (var warning in export.Diagnostics) stderr.WriteLine($"{args[0]}: warning {warning.Message}");
         var fullOutput = Path.GetFullPath(output); Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!); File.WriteAllText(fullOutput, export.Value);
+        if (AssemblyCutList.Of(compilation.Ir!) is { } cutList)
+        {
+            var cutListPath = Path.ChangeExtension(fullOutput, ".cutlist.json"); File.WriteAllText(cutListPath, cutList.ToJson());
+            if (!json) stdout.WriteLine($"Cut list: {cutListPath}");
+        }
         var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(export.Value)));
         stdout.WriteLine(json ? JsonSerializer.Serialize(new { success = true, output = fullOutput, sha256 = hash, occurrenceCount = compilation.Ir!.Instances.Count - 1, definitionCount = compilation.Geometry!.Artifact.Definitions.Count + (compilation.Ir.AssemblyDefinitions?.Count ?? 0) }, JsonOptions) : $"Exported native AP242 assembly: {fullOutput} sha256={hash}");
         return 0;

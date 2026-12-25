@@ -1666,6 +1666,12 @@ public static partial class FirmamentV2Parser
                 .Any(d => d.Type.Name.Text != "EdgeFinish") || declarations.Any(IsHollowExtrude)))
         {
             var extrude = declarations.Single(d => d.Type.Name.Text == "Extrude");
+            if (extrude.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => (FirmamentSyntaxFields.SameField(f.Name.Text, "From") || FirmamentSyntaxFields.SameField(f.Name.Text, "To"))
+                && FirmamentSyntaxValues.Reference(f.Value) is { } end && ConceptIrResolver.TryResolvePlane(source, end, out _, out _)) is not null)
+            {
+                diagnostics.Add($"profile-extrusion-end-unsupported: Extrude '{extrude.Name?.Text}' ends on a Plane, and cannot carry a wall thickness, holes or other Modify features yet; end it at a length or remove them.");
+                return CanonicalFailure(diagnostics, CanonicalDocumentMalformed);
+            }
             // A drafted Extrude with Modify features or <Hollow> is a drafted Compose: its draft drafts them too.
             adapterSource = ExtrudeAsCompose(adapterSource, extrude, model.Span.Start - bodySpan.Start, source);
             declarations = MechanicalDeclarations(FirmamentSyntaxParser.Parse(adapterSource).Document.Statements).ToArray();

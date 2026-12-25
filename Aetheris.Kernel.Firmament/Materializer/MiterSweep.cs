@@ -84,7 +84,7 @@ public static class MiterSweep
         {
             var profile = ProfileAuthoringParser.ResolveNamedProfileCore(source, profileName, new(StringComparer.Ordinal), out var errors, values);
             if (errors.Count > 0) return Fail(string.Join("; ", errors));
-            if (profile is null || profile.Draft is not null || profile.Loops is not [{ IsOuter: true } outer]
+            if (profile is null || profile.Draft is not null || profile.Ends is not null || profile.Loops is not [{ IsOuter: true } outer]
                 || outer.Segments.Any(s => s.Geometry is not LineArcLineSegment2D))
                 return Fail("Use one outer polygonal Profile without draft.");
             var frame = profile.EffectiveConstructionPlane;

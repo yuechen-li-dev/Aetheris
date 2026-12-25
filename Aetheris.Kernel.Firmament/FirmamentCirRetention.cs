@@ -29,7 +29,7 @@ public sealed record FirmamentCirRetention(string DefinitionId, string Qualifica
     internal static FirmamentCirRetention? FromExtrusion(LineArcProfileExtrudeResult emitted, ResolvedProfile2D profile, string step)
     {
         var body = emitted.Body!;
-        if (profile.Draft is not null || emitted.BRepPlan is not { Construction: var construction } plan
+        if (profile.Draft is not null || profile.Ends is not null || emitted.BRepPlan is not { Construction: var construction } plan
             || plan.Faces.Count != body.Topology.Faces.Count() || !Execution.FirmamentManifoldChecker.IsManifold(body))
             return null;
         return FromSection(construction.Loops, construction.Frame, construction.LocalStartDepth, construction.LocalEndDepth, step);

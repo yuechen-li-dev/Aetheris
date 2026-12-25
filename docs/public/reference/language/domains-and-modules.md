@@ -21,7 +21,6 @@ stays in the domain it was admitted to.
 | `Sweep` | [Circular-section sweeps](../../firmament/sweep.md) |
 | `SectionChain` | [Framed section chains](../../firmament/section-chains.md) |
 | `Piping` | [Ports, connections and routing](../../firmament/piping.md) |
-| `Structural` | [Nodes, straight members and weldments](../../firmament/structural.md) |
 | `Sculpting` | [Immutable body and surfacing states](../../firmament/sculpting.md) |
 | `Analysis` | [Linear-elastic analysis](../../firmament/fea.md) |
 | `CNC` | [CNC setups, tooling and removal regions](../../firmament/cnc.md) |

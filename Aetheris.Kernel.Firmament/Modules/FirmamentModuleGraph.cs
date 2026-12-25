@@ -32,6 +32,8 @@ internal sealed partial class FirmamentModuleGraph
         internal DocumentSyntax Syntax { get; } = syntax;
         internal List<Module> Includes { get; } = [];
         internal List<Edit> Edits { get; } = [];
+        /// <summary>Structs that a unit of this module made from its own, by name: a member with its ends cut.</summary>
+        internal SortedDictionary<string, string> Added { get; } = new(StringComparer.Ordinal);
     }
     internal sealed record Reference(string Identity, string Kind, string Path, Module? Module,
         DeclarationSyntax? Export, string Definition, SemanticSourceSpan Origin)
@@ -576,6 +578,8 @@ internal sealed partial class FirmamentModuleGraph
         if (module.Includes.Count == 0 && module.Edits.Count == 0 && selected is null && !partContext && !units)
             return new Projection(module.Text, [new(0, module.Text.Length, new(module.Path, 0, module.Text.Length), true)], module.Path).InMillimetres();
         Append(module);
+        // A part is built from its module's text, which must then hold everything the part can be.
+        if (partContext) return new Projection(StandardSectionLibrary.Resolve(text.ToString()) + string.Concat(module.Added.Values.Select(a => "\n" + a)), segments, module.Path).InMillimetres();
         return new Projection(text.ToString(), segments, module.Path).InMillimetres();
     }
 

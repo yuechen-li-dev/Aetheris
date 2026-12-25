@@ -1129,15 +1129,13 @@ public sealed class CliBaselineTests
     }
 
     [Fact]
-    public void AnalyzeVolume_MixedCurvedTrimmedBody_FailsClearly()
+    public void AnalyzeVolume_MixedCurvedTrimmedBody_IsIntegratedOverItsBoundary()
     {
         var stepPath = Path.Combine(RepoRoot, "testdata/step242/golden/firmament-v1/boolean_box_sphere_cavity_basic.step");
         var stdout = new StringWriter(); var stderr = new StringWriter();
-        var exitCode = Aetheris.CLI.CliRunner.Run(["analyze", "volume", stepPath, "--json"], stdout, stderr);
-        Assert.Equal(1, exitCode);
+        Assert.Equal(0, Aetheris.CLI.CliRunner.Run(["analyze", "volume", stepPath, "--json"], stdout, stderr));
         using var doc = JsonDocument.Parse(stdout.ToString());
-        Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
-        Assert.Contains("unsupported non-planar face", doc.RootElement.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(40d * 30 * 12 - 4d / 3 * Math.PI * 64, doc.RootElement.GetProperty("volume").GetDouble(), 6);
     }
 
     [Fact]

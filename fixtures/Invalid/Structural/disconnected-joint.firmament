@@ -1,1 +1,16 @@
-Model InvalidDisconnected { Units: mm Structure S { Node A = [0mm,0mm,0mm]; Node B = [100mm,0mm,0mm]; Node C = [200mm,0mm,0mm]; Node D = [200mm,100mm,0mm]; Path P: A -> B; Path Q: C -> D; } Section T { Kind: SquareTube; Width: 40mm; Thickness: 3mm; } Member M1 { Path: P; Section: T; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; } Member M2 { Path: Q; Section: T; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; } Joint J { Members: [M1.End, M2.Start]; Type: Miter; } }
+Use Standard.Sections;
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [100mm, 0mm, 0mm] }
+    Point3 C { position: [200mm, 0mm, 0mm] }
+    Point3 D { position: [200mm, 100mm, 0mm] }
+    Line3 P { from: A; to: B }
+    Line3 Q { from: C; to: D }
+}
+Assembly Apart {
+    <Assembly Apart>
+        <Part M1 = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.P; up: [0, 0, 1] } </Part>
+        <Part M2 = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.Q; up: [0, 0, 1] } </Part>
+    </Assembly>
+    Interface<Contact> J { a: M1.End; b: M2.Start; kind: Welded; cut: Miter }
+}

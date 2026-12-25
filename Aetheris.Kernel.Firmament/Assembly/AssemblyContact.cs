@@ -6,7 +6,7 @@ using Aetheris.Semantics;
 namespace Aetheris.Kernel.Firmament.Assembly;
 
 /// <summary>How two surfaces meet. This is a fact about the product, never a joint and never an analysis assumption.</summary>
-public enum AssemblyContactKind { Seated, Pressed, Journal, Guide, Fused, Threaded }
+public enum AssemblyContactKind { Seated, Pressed, Journal, Guide, Fused, Threaded, Welded }
 
 /// <summary>Open: a moving joint relates the two parts and they do not touch at the compiled configuration.</summary>
 public enum AssemblyContactStatus { Touching, Clearance, Interference, Open }
@@ -23,7 +23,13 @@ public sealed record AssemblyContactIr(string StableId, string Name, string Decl
     public string? Note { get; init; }
     /// <summary>What the declared fit allows and what the parts give, when the contact has one.</summary>
     public AssemblyFitEvidence? Fit { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyWeldEvidence? Weld { get; init; }
 }
+
+/// <summary>What a Welded contact came to on the finished parts.</summary>
+/// <param name="AroundMm">The all-round length of the end that meets the other part, or null when neither side is a member's end.</param>
+public sealed record AssemblyWeldEvidence(AssemblyEndCutKind? Cut, AssemblyWeldKind? Kind, double? SizeMm, double? AroundMm, double? LeastWallMm);
 
 public sealed record AssemblyContactFacePair(int AFace, int BFace, double GapMm, double AreaMm2);
 
@@ -35,6 +41,7 @@ internal sealed record AssemblyContactSource(string Name, AssemblyContactKind Ki
     internal AssemblyFitLimits? Limits { get; init; }
     /// <summary>The Interface whose Fit made this contact, or null when the author wrote it as a contact.</summary>
     internal string? Contract { get; init; }
+    internal AssemblyWeldSource? Weld { get; init; }
 }
 
 /// <summary>
@@ -48,13 +55,14 @@ internal static class AssemblyContactAuthoring
     private const string Prefix = "assembly-contact-";
 
     internal static IReadOnlyDictionary<string, IReadOnlyList<AssemblyContactSource>> Extract(DocumentSyntax document, ref string source,
-        string file, IReadOnlyDictionary<string, string> patternNames, Func<FirmamentV2SourceSpan, SemanticSourceSpan?> map, List<AssemblyDiagnostic> diagnostics)
+        string file, IReadOnlyDictionary<string, string> patternNames, AssemblyMembers members, Func<FirmamentV2SourceSpan, SemanticSourceSpan?> map, List<AssemblyDiagnostic> diagnostics)
     {
         var none = new Dictionary<string, IReadOnlyList<AssemblyContactSource>>(StringComparer.Ordinal);
         if (!source.Contains("ontact", StringComparison.Ordinal)) return none;
         var found = new List<(string Owner, AssemblyContactSource Contact)>();
         var chars = source.ToCharArray();
-        void Error(string code, string message, FirmamentV2SourceSpan span) => diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic(Prefix + code, message, file, span));
+        void Error(string code, string message, FirmamentV2SourceSpan span) => diagnostics.Add(map(span) is { } authored
+            ? new(Prefix + code, message) { SourceSpan = authored } : AssemblyInterfaceSyntax.Diagnostic(Prefix + code, message, file, span));
         void Blank(FirmamentV2SourceSpan span)
         {
             for (var i = span.Start; i < span.Start + span.Length; i++) if (chars[i] is not ('\r' or '\n')) chars[i] = ' ';
@@ -98,12 +106,23 @@ internal static class AssemblyContactAuthoring
             { Error("malformed", "Write Interface<Contact> Name { a: Part.Region; b: Other.Region; kind: Seated }.", declaration.Span); return null; }
             if (owner is null)
             { Error("scope-invalid", $"Contact '{name}' belongs inside the Assembly or Subassembly that holds its parts.", declaration.Span); return null; }
-            var fields = Fields(name, declaration.Body, ["A", "B", "Kind", "Count", "Clearance", "Interference", "Pitch", "Engagement"]);
+            var fields = Fields(name, declaration.Body, ["A", "B", "Kind", "Count", "Clearance", "Interference", "Pitch", "Engagement", "Cut", "Primary", "Weld"]);
             if (fields is null) return null;
             var kind = Kind(name, fields.GetValueOrDefault("Kind")?.Value, fields.GetValueOrDefault("Kind")?.Span ?? declaration.Span);
             var a = Ports(name, "a", fields.GetValueOrDefault("A"), declaration.Span, out var listA);
             var b = Ports(name, "b", fields.GetValueOrDefault("B"), declaration.Span, out var listB);
             if (kind is null || a is null || b is null) return null;
+            if (kind != AssemblyContactKind.Welded && new[] { "Cut", "Primary", "Weld" }.FirstOrDefault(fields.ContainsKey) is { } extra)
+            { Error(extra.ToLowerInvariant() + "-invalid", $"Contact '{name}' is {kind}; only Welded takes {extra.ToLowerInvariant()}.", fields[extra].Span); return null; }
+            AssemblyWeldSource? weld = null;
+            if (kind == AssemblyContactKind.Welded)
+            {
+                if (listA || listB || fields.ContainsKey("Count")) { Error("malformed", $"Contact '{name}' is Welded, and a weld joins one pair. Write one contact for each.", declaration.Span); return null; }
+                if (AssemblyWeld.Read(declaration, members.Root(owner), Error) is not { } reading) return null;
+                weld = reading.Source;
+                if (members.End(owner, reading.A) is { } endA) { a = [endA.Occurrence]; weld = weld with { AEnd = endA.End }; }
+                if (members.End(owner, reading.B) is { } endB) { b = [endB.Occurrence]; weld = weld with { BEnd = endB.End }; }
+            }
             int? count = null;
             if (fields.TryGetValue("Count", out var authored))
             {
@@ -118,7 +137,7 @@ internal static class AssemblyContactAuthoring
             if (a.Concat(b).GroupBy(p => p, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
             { Error("port-repeated", $"Contact '{name}' names '{repeated.Key}' twice.", declaration.Span); return null; }
             return Clearance(name, kind.Value, fields, declaration.Span, out var clearance, out var limits)
-                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits } : null;
+                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits, Weld = weld } : null;
         }
 
         // contact: Journal { a: Pin.Shank; b: Arm.Bore }
@@ -255,6 +274,8 @@ internal static class AssemblyContactAuthoring
             var valid = true;
             foreach (var path in contact.A.Concat(contact.B))
             {
+                // A member's end is found on its finished body.
+                if (path == contact.A[0] ? contact.Weld?.AEnd is not null : contact.Weld?.BEnd is not null) continue;
                 if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), instances, out var port))
                 { Error("port-unresolved", $"Contact '{contact.Name}' cannot reach '{path}'. A part's Region must be exposed, and a Subassembly must expose it again.", contact); valid = false; }
                 else if (!port!.Value.Capabilities.Supports<BoundaryRegionCapability>())
@@ -269,7 +290,7 @@ internal static class AssemblyContactAuthoring
                 var definition = interfaces.Values.Single(i => i.StableId == mate.InterfaceStableId);
                 AssemblyContactKind[] admitted = definition.Family switch
                 {
-                    MechanicalInterfaceFamily.Fixed => [AssemblyContactKind.Seated, AssemblyContactKind.Pressed, AssemblyContactKind.Fused, AssemblyContactKind.Threaded],
+                    MechanicalInterfaceFamily.Fixed => [AssemblyContactKind.Seated, AssemblyContactKind.Pressed, AssemblyContactKind.Fused, AssemblyContactKind.Threaded, AssemblyContactKind.Welded],
                     MechanicalInterfaceFamily.Revolute => [AssemblyContactKind.Journal],
                     MechanicalInterfaceFamily.Prismatic => [AssemblyContactKind.Guide],
                     MechanicalInterfaceFamily.Axial => [AssemblyContactKind.Journal, AssemblyContactKind.Guide],
@@ -326,7 +347,7 @@ internal static class AssemblyContactAuthoring
             foreach (var contact in contacts)
             {
                 var name = scope.ParentStableId is null ? contact.Name : scope.Path + "." + contact.Name;
-                var a = contact.A.Select(Resolve).ToArray(); var b = contact.B.Select(Resolve).ToArray();
+                var a = contact.A.Select(p => contact.Weld?.AEnd is { } end ? End(p, end) : Resolve(p)).ToArray(); var b = contact.B.Select(p => contact.Weld?.BEnd is { } end ? End(p, end) : Resolve(p)).ToArray();
                 // Unbound: the part already reported why its Region has no faces.
                 if (a.Concat(b).Any(p => p is null))
                 {
@@ -335,6 +356,19 @@ internal static class AssemblyContactAuthoring
                     continue;
                 }
                 if (contact.IsSet) Set(contact, name, a!, b!); else Single(contact, name, a[0]!, b[0]!);
+            }
+
+            // The faces across a member at one end of it, or all of its faces when the contact names none.
+            Port? End(string path, string end)
+            {
+                var world = new AssemblyPath([.. scope.Path.Segments, .. path.Split('.')[1..]]).ToString();
+                if (visible.FirstOrDefault(i => i.Path.ToString() == world) is not { Member: { } member, ResolvedTransform: { } placed } owner || !geometry.InstanceBodies.TryGetValue(owner.StableId, out var body)) return null;
+                var frame = Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(placed.Matrix);
+                var origin = frame.Apply(new Aetheris.Kernel.Core.Math.Point3D(0, 0, 0)); var along = frame.Apply(new Aetheris.Kernel.Core.Math.Point3D(0, 0, 1)) - origin;
+                var faces = body.Topology.Faces.Where(f => end.Length == 0 || surfaces.Place(owner, f.Id.Value) is { IsPlane: true } face
+                    && Math.Abs(face.Outward.Dot(along)) > 1e-6 * face.Outward.Length
+                    && (face.Triangles.Average(t => (t.A - origin).Dot(along)) < member.FinishedLengthMm / 2) == (end == "Start")).Select(f => f.Id.Value).ToArray();
+                return new(end.Length == 0 ? world : world + "." + end, owner, faces);
             }
 
             Port? Resolve(string path)
@@ -357,11 +391,21 @@ internal static class AssemblyContactAuthoring
             if (a.Owner.StableId == b.Owner.StableId) { Error("same-part", $"Contact '{name}' names two Regions of the same part '{a.Owner.Path}'.", contact.SourceSpan); return; }
             var moving = Moving(contact, name, a, b); if (moving is null) return;
             var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, a.Owner, a.Faces, b.Owner, b.Faces, contact.Limits is not null);
-            if (measured.Pairs.Count > 0) { result.Add(Contact(contact, name, a, b, measured.Pairs, null)); return; }
+            if (measured.Pairs.Count > 0)
+            {
+                var met = Contact(contact, name, a, b, measured.Pairs, null);
+                result.Add(contact.Weld is { } weld ? met with { Weld = Weld(contact, weld, name, a, b, measured.Pairs) } : met);
+                return;
+            }
             // A seat can open with the mechanism. That is a fact about this configuration, not a mistake.
             if (moving.Value && contact.Kind == AssemblyContactKind.Seated && measured.Movable)
             { result.Add(Contact(contact, name, a, b, [], measured.Reason)); return; }
-            Error(measured.Code!, $"Contact '{name}' is {contact.Kind}: '{a.Path}' and '{b.Path}' {measured.Reason}", contact.SourceSpan);
+            Error(measured.Code!, $"Contact '{name}' is {contact.Kind}: '{a.Path}' and '{b.Path}' {measured.Reason}" + (contact.Weld switch
+            {
+                { Cut: AssemblyEndCutKind.Miter } => " A miter needs the same section on both sides, turned alike with up.",
+                { Cut: null, AEnd: not null, BEnd: not null } => " Give the contact a cut: Miter, or a cut: Butt with the member that runs through as primary.",
+                _ => "",
+            }), contact.SourceSpan);
         }
 
         void Set(AssemblyContactSource contact, string name, IReadOnlyList<Port> a, IReadOnlyList<Port> b)
@@ -395,9 +439,30 @@ internal static class AssemblyContactAuthoring
         bool? Moving(AssemblyContactSource contact, string name, Port a, Port b)
         {
             var moving = rigid[a.Owner.StableId] != rigid[b.Owner.StableId];
-            if (!moving || contact.Kind is not (AssemblyContactKind.Fused or AssemblyContactKind.Pressed or AssemblyContactKind.Threaded)) return moving;
+            if (!moving || contact.Kind is not (AssemblyContactKind.Fused or AssemblyContactKind.Pressed or AssemblyContactKind.Threaded or AssemblyContactKind.Welded)) return moving;
             Error("moving", $"Contact '{name}' is {contact.Kind}, which holds its parts together, but a joint lets '{a.Path}' and '{b.Path}' move against each other.", contact.SourceSpan);
             return null;
+        }
+
+        AssemblyWeldEvidence Weld(AssemblyContactSource contact, AssemblyWeldSource weld, string name, Port a, Port b, IReadOnlyList<AssemblyContactFacePair> pairs)
+        {
+            double Area(Port port, IEnumerable<int> faces) => faces.Distinct().Sum(f => surfaces.Place(port.Owner, f)!.Triangles.Sum(t => (t.B - t.A).Cross(t.C - t.A).Length / 2));
+            if (weld.Cut == AssemblyEndCutKind.Miter)
+            {
+                // The cuts lie in one plane by construction; the outlines agree only if the sections do, turned alike.
+                double met = pairs.Sum(p => p.AreaMm2), least = met / Math.Max(Area(a, pairs.Select(p => p.AFace)), Area(b, pairs.Select(p => p.BFace)));
+                var round = new[] { a, b }.Any(p => geometry.InstanceBodies[p.Owner.StableId].Topology.Faces.Any(f => surfaces.Place(p.Owner, f.Id.Value) is not { IsPlane: true }));
+                if (least < (round ? 0.99 : 1 - 1e-6))
+                    Error("miter-mismatch", FormattableString.Invariant($"Contact '{name}' is a miter, and only {100 * least:0.#}% of the larger cut face of '{a.Path}' and '{b.Path}' meets the other. Give both the same section and turn them alike: an up square to both lines does that."), contact.SourceSpan);
+            }
+            double? wall = new[] { a.Owner.Member?.WallMm, b.Owner.Member?.WallMm }.Min();
+            if (weld.SizeMm is { } leg && wall is { } thin && leg > thin + 1e-9)
+                Error("weld-size", FormattableString.Invariant($"Contact '{name}' has a {leg:0.###} mm fillet on a wall {thin:0.###} mm thick. A fillet is no larger than the thinnest wall that it joins."), contact.SourceSpan);
+            // A butt is welded round the end that was trimmed, a miter round either.
+            double? around = weld.AEnd is "Start" or "End" && a.Owner.Member is { } first && weld.Cut != AssemblyEndCutKind.Butt | (weld.AEnd == "Start" ? first.Start : first.End) is { Cut: AssemblyEndCutKind.Butt }
+                ? weld.AEnd == "Start" ? first.AroundStartMm : first.AroundEndMm
+                : weld.BEnd is "Start" or "End" && b.Owner.Member is { } second ? weld.BEnd == "Start" ? second.AroundStartMm : second.AroundEndMm : null;
+            return new(weld.Cut, weld.Kind, weld.SizeMm, around, wall);
         }
 
         string Short(Port port) => string.Join(".", port.Path.Split('.').Skip(1));

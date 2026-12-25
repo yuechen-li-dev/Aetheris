@@ -21,7 +21,6 @@ using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.StandardLibrary;
-using Aetheris.Kernel.Firmament.Structural;
 using Aetheris.Kernel.Firmament.Piping;
 using Aetheris.Surfacing;
 
@@ -91,20 +90,6 @@ public static partial class FirmamentBuildAndExport
             var report = piping.Report with { RoutingReportArtifactPath = routingPath, CutListArtifactPath = cutListPath, BomArtifactPath = bomPath };
             return KernelResult<FirmamentBuildAndExportResult>.Success(new(fullSourcePath, pipingOutputPath,
                 new(piping.StepText, "piping-system:" + report.PipingSystem, -1, "Assembly", "PipingSystem", Piping: report)));
-        }
-        if (StructuralAuthoring.IsStructuralSource(sourceText))
-        {
-            var structural = StructuralAuthoring.Compile(sourceText, fullSourcePath);
-            if (!structural.IsSuccess || structural.StepText is null || structural.Report is null)
-                return KernelResult<FirmamentBuildAndExportResult>.Failure(structural.KernelDiagnostics());
-            var structuralOutputPath = string.IsNullOrWhiteSpace(outputPath) ? ResolveDefaultOutputPath(fullSourcePath) : Path.GetFullPath(outputPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(structuralOutputPath)!);
-            File.WriteAllText(structuralOutputPath, structural.StepText, new UTF8Encoding(false));
-            var cutListPath = Path.Combine(Path.GetDirectoryName(structuralOutputPath)!, Path.GetFileNameWithoutExtension(structuralOutputPath) + ".cutlist.json");
-            File.WriteAllText(cutListPath, StructuralAuthoring.CutListJson(structural.Report), new UTF8Encoding(false));
-            var report = structural.Report with { CutListArtifactPath = cutListPath };
-            var structuralExport = new FirmamentStepExportResult(structural.StepText, "structure:" + report.Structure, -1, "Assembly", "Structure", Structural: report);
-            return KernelResult<FirmamentBuildAndExportResult>.Success(new(fullSourcePath, structuralOutputPath, structuralExport));
         }
         var library = FirmamentStandardLibraryResolver.Resolve(sourceText, out var libraryDiagnostics);
         if (library is null)
@@ -194,13 +179,6 @@ public static partial class FirmamentBuildAndExport
             return piping.IsSuccess && piping.StepText is not null && piping.Report is not null
                 ? KernelResult<FirmamentStepExportResult>.Success(new(piping.StepText, "piping-system:" + piping.Report.PipingSystem, -1, "Assembly", "PipingSystem", Piping: piping.Report))
                 : KernelResult<FirmamentStepExportResult>.Failure(piping.KernelDiagnostics());
-        }
-        if (StructuralAuthoring.IsStructuralSource(normalized))
-        {
-            var structural = StructuralAuthoring.Compile(normalized, sourceDirectory ?? "memory");
-            return structural.IsSuccess && structural.StepText is not null && structural.Report is not null
-                ? KernelResult<FirmamentStepExportResult>.Success(new(structural.StepText, "structure:" + structural.Report.Structure, -1, "Assembly", "Structure", Structural: structural.Report))
-                : KernelResult<FirmamentStepExportResult>.Failure(structural.KernelDiagnostics());
         }
         var library = FirmamentStandardLibraryResolver.Resolve(normalized, out var libraryDiagnostics);
         if (library is null)
@@ -576,6 +554,7 @@ public static partial class FirmamentBuildAndExport
         {
             if (!v2Parse.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(v2Parse.Diagnostics.Select(SchemaDiagnostic).ToArray());
             if (v2Parse.BoundProfile?.Draft is not null) return DraftNotSupported("a Plateau");
+            if (v2Parse.BoundProfile?.Ends is not null) return SlopedEndNotSupported("a Plateau");
             return PlateauAuthoring.Compile(materializerSource, v2Parse.BoundPlateau, v2Parse.BoundProfile, v2Parse.ExtrusionHeight);
         }
         if (v2Parse.BoundBoundaryComposition is { } boundary)
@@ -953,6 +932,7 @@ public static partial class FirmamentBuildAndExport
             if (parsed.Profile is null) return KernelResult<FirmamentStepExportResult>.Failure(parsed.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.Profile")).ToArray());
             // Edge finishes plan against vertical walls; a drafted wall would be finished as if it were one.
             if (parsed.Profile.Draft is not null && materializerSource.Contains("EdgeFinish", StringComparison.Ordinal)) return DraftNotSupported("an EdgeFinish");
+            if (parsed.Profile.Ends is not null && materializerSource.Contains("EdgeFinish", StringComparison.Ordinal)) return SlopedEndNotSupported("an EdgeFinish");
             var emitted = ResolvedProfile2DValidator.Extrude(parsed.Profile, parsed.Height);
             if (emitted.Status != LineArcProfileExtrudeStatus.Succeeded || emitted.Body is null) return KernelResult<FirmamentStepExportResult>.Failure(emitted.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.Profile")).ToArray());
             var extrusionName = FirmamentV2Parser.MechanicalDeclarations(FirmamentSyntaxParser.Parse(materializerSource).Document.Statements)
@@ -1226,6 +1206,10 @@ public static partial class FirmamentBuildAndExport
     private static KernelResult<FirmamentStepExportResult> DraftNotSupported(string feature) => KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(
         Kernel.Core.Diagnostics.KernelDiagnosticCode.NotImplemented, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error,
         $"profile-extrusion-draft-unsupported: a drafted Extrude cannot carry {feature} yet; remove draft or the feature.", "FirmamentV2.Profile")]);
+
+    private static KernelResult<FirmamentStepExportResult> SlopedEndNotSupported(string feature) => KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(
+        Kernel.Core.Diagnostics.KernelDiagnosticCode.NotImplemented, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error,
+        $"profile-extrusion-end-unsupported: an Extrude that ends on a sloped Plane cannot carry {feature} yet; end it at a length or remove the feature.", "FirmamentV2.Profile")]);
 
     private static Kernel.Core.Diagnostics.KernelDiagnostic SchemaDiagnostic(string message) => new(
         Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,

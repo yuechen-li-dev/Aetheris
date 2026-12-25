@@ -27,6 +27,9 @@ public static class StandardProductTemplateLibrary
         var source = Source;
         var record = BlockStartingAt(source, source.IndexOf("Record " + recordName, StringComparison.Ordinal));
         var templateNameIndex = source.IndexOf("Struct " + templateName, StringComparison.Ordinal);
+        // A product made of several parts is a document of its own, and takes its members from the section library.
+        var assembly = templateNameIndex < 0;
+        if (assembly) templateNameIndex = source.IndexOf("Subassembly " + templateName, StringComparison.Ordinal);
         if (templateNameIndex < 0) throw new InvalidOperationException($"Standard product Template '{templateName}' was not found.");
         var templateStart = source.LastIndexOf("Template<", templateNameIndex, StringComparison.Ordinal);
         var template = BlockStartingAt(source, templateStart);
@@ -39,6 +42,7 @@ public static class StandardProductTemplateLibrary
         var instance = includeDefaultInstance && staticName.Length > 0
             ? $"\nStruct StandardProduct = {templateName}<P: {staticName}>\n"
             : string.Empty;
+        if (assembly) return $"Use Standard.Sections;\n{record}\n{standard}\n{template}\n";
         return $"Model StandardProduct {{\nUnits: mm\n{record}\n{standard}\n{template}\n{instance}}}\n";
     }
 

@@ -6,7 +6,7 @@ namespace Aetheris.Kernel.Firmament;
 
 /// <summary>Program-level selection of an existing Firmament frontend.  This is deliberately
 /// not a second parser or semantic IR: it only makes the current parser boundary explicit.</summary>
-public enum FirmamentFrontendSchema { Mechanical, WireForm, Sweep, SectionChain, Garment, Piping, Structural, Sculpting, Analysis, CNC }
+public enum FirmamentFrontendSchema { Mechanical, WireForm, Sweep, SectionChain, Garment, Piping, Sculpting, Analysis, CNC }
 
 public sealed record FirmamentFrontendSelection(FirmamentFrontendSchema? Schema, string Source, IReadOnlyList<string> Diagnostics)
 {
@@ -22,7 +22,7 @@ public sealed record FirmamentFrontendSelection(FirmamentFrontendSchema? Schema,
 
 public static class FirmamentFrontendSchemas
 {
-    public static readonly IReadOnlyList<string> Names = ["Mechanical", "WireForm", "Sweep", "SectionChain", "Garment", "Piping", "Structural", "Sculpting", "Analysis", "CNC"];
+    public static readonly IReadOnlyList<string> Names = ["Mechanical", "WireForm", "Sweep", "SectionChain", "Garment", "Piping", "Sculpting", "Analysis", "CNC"];
 
     private const string RetiredPlasticShellMessage = "PlasticShell has been retired. Define the part with Compose<Hollow> and review it with a Mold block.";
 
@@ -53,6 +53,10 @@ public static class FirmamentFrontendSchemas
         if (source.Contains("PlasticShell", StringComparison.Ordinal)
             && FirmamentSyntaxTraversal.Declarations(syntax.Document).FirstOrDefault(d => d.Type.Name.Text == "PlasticShell") is { } legacy)
             return Reject("firmament-plastic-shell-retired", RetiredPlasticShellMessage, legacy.Span);
+        if (source.Contains("Structur", StringComparison.Ordinal) && RetiredStructure(syntax.Document) is { } structure)
+            return Reject("firmament-structure-retired", RetiredStructureMessage, structure);
+        if (ConceptLayoutAdmission.Check(source, syntax.Document) is { Count: > 0 } layout)
+            return new(null, source, layout.Select(d => d.Code).ToArray()) { LocatedDiagnostics = layout };
         var declarations = FirmamentSyntaxTraversal.Statements(syntax.Document).OfType<DirectiveSyntax>()
             .Where(d => d.Kind == DirectiveKind.Schema).ToArray();
         if (declarations.Length == 0) return new(null, source, []);
@@ -98,6 +102,14 @@ public static class FirmamentFrontendSchemas
             ? new($"firmament-schema-mismatch:declared={schema}:source={detected}", "fatal", $"Schema {schema} cannot compile a {detected} document.") : null;
     }
 
+    private const string RetiredStructureMessage = "Structure, Node, Path, Member and Joint are now ordinary Firmament. Draw the lines in a Concept Struct (Line3 Rail { from: A; to: B }), "
+        + "place parts along them in an Assembly (Placement { along: frame.Rail }), and join them with Interface<Contact> { kind: Welded; cut: Miter }. Use Standard.Sections; has the tubes and angles.";
+
+    private static FirmamentV2SourceSpan? RetiredStructure(DocumentSyntax document) =>
+        FirmamentSyntaxTraversal.Statements(document).OfType<DirectiveSyntax>().FirstOrDefault(d => d.Kind == DirectiveKind.Schema && d.Value is ReferenceSyntax { Name.Text: "Structural" })?.Value.Span
+        ?? FirmamentSyntaxTraversal.Declarations(document).FirstOrDefault(d => d is { Type.Name.Text: "Structure", Body: not null }
+            && d.Body.Statements.OfType<DeclarationSyntax>().Any(n => n.Type.Name.Text is "Node" or "Path"))?.Type.Name.Span;
+
     internal static FirmamentV2ValidationDiagnostic Located(string source, string code, string message, FirmamentV2SourceSpan span)
     {
         var prefix = source.AsSpan(0, span.Start);
@@ -108,7 +120,6 @@ public static class FirmamentFrontendSchemas
 
     private static FirmamentFrontendSchema? DetectDistinctFrontend(string source) =>
         FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d=>d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis")) ? FirmamentFrontendSchema.Analysis :
-        Structural.StructuralAuthoring.IsStructuralSource(source) ? FirmamentFrontendSchema.Structural :
         Aetheris.Surfacing.SculptingAuthoring.IsSculptingSource(source) ? FirmamentFrontendSchema.Sculpting :
         Piping.PipingAuthoring.IsPipingSource(source) ? FirmamentFrontendSchema.Piping :
         Garment.GarmentAuthoring.HasRoot(source) ? FirmamentFrontendSchema.Garment :

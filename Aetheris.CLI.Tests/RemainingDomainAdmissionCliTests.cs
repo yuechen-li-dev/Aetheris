@@ -3,7 +3,6 @@ namespace Aetheris.CLI.Tests;
 public sealed class RemainingDomainAdmissionCliTests
 {
     [Theory]
-    [InlineData("Structural/simple-structural-frame.firmament","UnifiedStructural","valid")]
     [InlineData("Sculpting/sculpt-base-housing.firmament","UnifiedSculpting","valid")]
     [InlineData("FEA/cantilever.firmament","UnifiedAnalysis","bound-not-solved")]
     [InlineData("Drawings/bearing-block-production-drawing.firmament","UnifiedDrawing","valid")]
@@ -14,7 +13,6 @@ public sealed class RemainingDomainAdmissionCliTests
         Assert.Equal(status,report.GetProperty("status").GetString());Assert.Equal(route,report.GetProperty("parserRoute").GetString());
     }
     [Theory]
-    [InlineData("Structural/simple-structural-frame.firmament")]
     [InlineData("Sculpting/sculpt-base-housing.firmament")]
     [InlineData("FEA/cantilever.firmament")]
     [InlineData("Mold/drafted-round-cup.firmament")]

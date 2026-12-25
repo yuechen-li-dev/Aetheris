@@ -98,7 +98,7 @@ public sealed class AssemblyContactTests
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Arm.Hub", "port-not-region", "Expose a Region")]
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Arm.Nowhere", "port-unresolved", "must be exposed")]
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Bracket.SeatBore", "same-part", "same part")]
-    [InlineData("kind: Seated", "kind: Welded", "kind-invalid", "Seated, Pressed, Journal, Guide, Fused")]
+    [InlineData("kind: Seated", "kind: Glued", "kind-invalid", "Seated, Pressed, Journal, Guide, Fused")]
     [InlineData("kind: Seated", "kind: Seated; gap: 1mm", "field-unknown", "a, b, kind, count, clearance")]
     [InlineData("kind: Seated", "kind: Seated; count: 1", "count-invalid", "lists several")]
     public void AMistakeIsNamedWithWhatWasMeasured(string from, string to, string code, string says) =>

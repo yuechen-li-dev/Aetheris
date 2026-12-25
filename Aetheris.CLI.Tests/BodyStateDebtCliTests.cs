@@ -42,7 +42,6 @@ public sealed class BodyStateDebtCliTests
 
     [Theory]
     [InlineData("Sculpting/sculpted-housing")]
-    [InlineData("Structural/square-tube-member")]
     [InlineData("Mold/drafted-round-cup")]
     public void CommonScalarRequirementsAreAdmittedAndEnforced(string fixture)
     {
@@ -92,7 +91,6 @@ public sealed class BodyStateDebtCliTests
     }
 
     [Theory]
-    [InlineData("Structural/square-tube-member")]
     [InlineData("Garment/skirt")]
     public void ExistingStaticDomainAnalyzersRemainAvailable(string fixture)
     {

@@ -10,7 +10,7 @@ read it; do not write it.
 The historical combination `model` with `units mm`, `solid name: Box`, `modify` and `hole<shaft>` are
 V1 forms, still accepted for compatibility. Bare lengths inherit millimetres only in the historical
 primitive grammar and domain fields that admit them. Length fields in current
-mechanical authoring require explicit units. Historical Piping, Structural,
+mechanical authoring require explicit units. Historical Piping,
 SectionChain and Set positions may accept bare millimetres; WireForm Length
 requires a unit. An explicit angle is never a substitute for a length. This is not a second preferred style.
 
@@ -66,12 +66,11 @@ bugs that are being worked down. You will still meet differences in:
 - which declarations may appear at file, Model or Struct scope;
 - frame and selector types (`on` means different things in different places);
 - what `<...>` and `with` mean in a given position;
-- two distinct SectionChain forms, Drawing policy Concepts and Structural table
-  column conventions.
+- two distinct SectionChain forms and Drawing policy Concepts.
 
-Structural, Sculpting, Mold, Analysis, Drawing and Review share the
+Sculpting, Mold, Analysis, Drawing and Review share the
 mechanical parser. Each still owns its statements and fields, and rejects unknown
-fields, duplicate aliases, unknown statements and misplaced headers. Structural,
+fields, duplicate aliases, unknown statements and misplaced headers.
 Sculpting and Mold accept `Require` checks over their own source data and measurements.
 
 Two rules hold regardless:
@@ -124,7 +123,9 @@ Concept Struct. For example, an extra field inside an inline `Plane { ... }`
 value can currently be accepted without affecting that plane. Use only the
 listed fields of these value objects; validation does not yet prove that their
 entire bodies were consumed. This differs from adding a legitimate new named
-member to an open Concept Struct, which is supported authoring data.
+member to an open Concept Struct, which is supported authoring data. A
+declaration of a type that a layout cannot hold rejects, and so does a `Line2`,
+`Line3` or `Arc2` whose end names no point.
 
 Diagnostics for specialized definitions and expanded Pattern instances use the
 original field or declaration when it can be mapped. Otherwise they identify

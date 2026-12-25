@@ -4,7 +4,6 @@ using Aetheris.Kernel.Firmament.Drawing;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.Firmament.Piping;
-using Aetheris.Kernel.Firmament.Structural;
 using Aetheris.PlasticShell;
 using Aetheris.SheetMetal;
 using Aetheris.Surfacing;
@@ -14,7 +13,7 @@ namespace Aetheris.CLI;
 internal enum FirmamentCommandDomain
 {
     Mechanical, Drawing, Analysis, Garment, Assembly, Scene, Mold,
-    Sculpting, Plateau, Piping, Structural, SectionChain, WireForm, Sweep, SheetMetal, CNC
+    Sculpting, Plateau, Piping, SectionChain, WireForm, Sweep, SheetMetal, CNC
 }
 
 /// <summary>One command-level selection order. Parsing and capability admission
@@ -33,7 +32,6 @@ internal static class FirmamentCommandRouting
         if (SculptingAuthoring.IsSculptingSource(source)) return FirmamentCommandDomain.Sculpting;
         if (PlateauAuthoring.IsSource(source)) return FirmamentCommandDomain.Plateau;
         if (PipingAuthoring.IsPipingSource(source)) return FirmamentCommandDomain.Piping;
-        if (StructuralAuthoring.IsStructuralSource(source)) return FirmamentCommandDomain.Structural;
         if (schema == FirmamentFrontendSchema.SectionChain || SectionChainAuthoringParser.IsSectionChainSource(source)) return FirmamentCommandDomain.SectionChain;
         if (WireFormAuthoring.IsWireFormSource(source)) return FirmamentCommandDomain.WireForm;
         if (CircularSweepAuthoring.IsSweepSource(source)) return FirmamentCommandDomain.Sweep;

@@ -105,6 +105,11 @@ a resize. The named spans also leave a clear place to insert a shape-defining
 - The first stage sets its own direction; each later stage orients itself to
   continue from the current endpoint. A gap, or a continuation that could go two
   ways, is an error.
+- In a closed loop, two guides that cross meet where they cross. Lay whole shapes
+  over each other and trace round them; the corner needs no named point and moves
+  with the shapes. See [this bracket](../../../../fixtures/Canonical/Pipeline/crossing-shapes.firmament).
+  If two guides cross twice, name the point you mean and end the first guide there
+  with `to`. A full circle is followed counter-clockwise, or the other way with `Reverse`.
 - `Reverse` asks for the opposite direction, falling back to whichever direction
   connects after the first stage.
 - `Close` checks that the loop closes. It never adds a missing segment.

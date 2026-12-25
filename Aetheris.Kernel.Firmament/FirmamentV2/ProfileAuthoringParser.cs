@@ -1118,6 +1118,85 @@ public static class ProfileAuthoringParser
     private static IReadOnlyList<ResolvedProfileSegment2D> BindProfileTrace(ProfileBlock profile, string loopName, ExpressionSyntax expression,
         List<PipelineStage> stages, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
     {
+        // A circle written with its centre inline has a guide of its own; its shape's name means that one curve.
+        stages = stages.Select(s => s.Kind == PipelineStageKind.Trace && s.Reference is { } name && !guides.ContainsKey(name) && !paths.ContainsKey(name)
+            && guides.ContainsKey(name + "_Curve") ? s with { Reference = name + "_Curve", Alias = s.Alias ?? name } : s).ToList();
+        var found = new List<string>();
+        var traced = BindTracedStages(profile, loopName, expression, stages, paths, points, guides, found);
+        if (found.Any(d => d.StartsWith("firmament-profile-pipeline-disconnected:", StringComparison.Ordinal)
+                || d.StartsWith("firmament-profile-pipeline-orientation-ambiguous:", StringComparison.Ordinal)
+                || d.StartsWith("firmament-pipeline-close-open:", StringComparison.Ordinal))
+            && ResolveCrossings(loopName, stages, points, guides, out var ambiguity) is var (crossed, landmarks))
+        {
+            if (ambiguity is not null) found = [ambiguity];
+            else if (crossed is not null)
+            {
+                var retry = new List<string>();
+                var resolved = BindTracedStages(profile, loopName, expression, crossed, paths, landmarks!, guides, retry);
+                // The corners are settled, so whatever is still wrong is the thing to report.
+                diagnostics.AddRange(retry);
+                return retry.Count == 0 ? resolved : [];
+            }
+        }
+        diagnostics.AddRange(found);
+        return traced;
+    }
+
+    /// <summary>
+    /// The corners of a closed trace whose guides cross instead of meeting at their ends. Each neighbouring pair of stages
+    /// shares one corner: a named endpoint, else a common end, else the one point where the guides cross. With every corner
+    /// known, each stage runs between its two. Consulted only when the guides do not already connect, so it never changes a
+    /// trace that does. Two crossings are a choice the source has to make.
+    /// </summary>
+    private static (List<PipelineStage>? Stages, Dictionary<string, (double X, double Y)>? Points) ResolveCrossings(string loopName,
+        List<PipelineStage> stages, IReadOnlyDictionary<string, (double X, double Y)> points,
+        IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, out string? ambiguity)
+    {
+        ambiguity = null;
+        if (stages.LastOrDefault()?.Kind != PipelineStageKind.Close
+            || stages.Any(s => s.Kind is not (PipelineStageKind.Trace or PipelineStageKind.Round or PipelineStageKind.Close))) return default;
+        var traces = Enumerable.Range(0, stages.Count).Where(i => stages[i].Kind == PipelineStageKind.Trace).ToArray();
+        if (traces.Length < 2 || traces.Any(i => stages[i].Reference is not { } name || !guides.ContainsKey(name))) return default;
+        var landmarks = new Dictionary<string, (double X, double Y)>(points, StringComparer.Ordinal);
+        var result = stages.ToList();
+        for (var i = 0; i < traces.Length; i++)
+        {
+            var (at, next) = (traces[i], traces[(i + 1) % traces.Length]);
+            var (before, after) = (result[at], result[next]);
+            if (before.To is not null && after.From is not null) continue;
+            var corner = before.To ?? stages[next].From;
+            if (corner is null)
+            {
+                var (a, b) = (guides[before.Reference!], guides[after.Reference!]);
+                static string Shown(PipelineStage s) => s.Reference!.EndsWith("_Curve", StringComparison.Ordinal) ? s.Reference[..^6] : s.Reference;
+                static LineArcProfileCurve2D Bounded(LineArcProfileCurve2D c) => c is LineArcFullCircle2D full
+                    ? new LineArcCircularArc2D(full.Center, full.Radius, 0, 2 * Math.PI) : c;
+                static (double X, double Y)[] Ends(LineArcProfileCurve2D c) => c is LineArcFullCircle2D or LineArcFullEllipse2D ? [] : [Start(c), End(c)];
+                var candidates = Ends(a).Where(p => Ends(b).Any(q => Distance(p, q) <= Tolerance)).ToList();
+                if (candidates.Count == 0) candidates = [.. ProfileArrangementBuilder.IntersectBounded(Bounded(a), Bounded(b)).Intersections.Select(hit => hit.Point)];
+                candidates = [.. candidates.Where((p, k) => !candidates.Take(k).Any(q => Distance(p, q) <= 1e-7))];
+                if (candidates.Count == 0) return default;
+                if (candidates.Count > 1)
+                {
+                    var places = string.Join(" and ", candidates.Select(p => string.Create(CultureInfo.InvariantCulture, $"[{p.X:0.###}mm, {p.Y:0.###}mm]")));
+                    ambiguity = $"firmament-pipeline-crossing-ambiguous:{loopName}: '{Shown(before)}' and '{Shown(after)}' cross at {places}. Name the one you mean as a Point2, and end the first there: `{Shown(before)} to <point>`.";
+                    return default;
+                }
+                corner = $"{before.Reference}x{after.Reference}";
+                landmarks[corner] = candidates[0];
+            }
+            result[at] = before with { To = corner };
+            result[next] = result[next] with { From = corner };
+        }
+        // Both corners of an edge at one point leave no edge: the guides do not enclose anything, and the first complaint stands.
+        if (traces.Any(i => landmarks.TryGetValue(result[i].From!, out var from) && landmarks.TryGetValue(result[i].To!, out var to)
+            && Distance(from, to) <= Tolerance)) return default;
+        return (result, landmarks);
+    }
+
+    private static IReadOnlyList<ResolvedProfileSegment2D> BindTracedStages(ProfileBlock profile, string loopName, ExpressionSyntax expression,
+        List<PipelineStage> stages, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    {
         if (stages.Count == 2 && stages[1].Kind == PipelineStageKind.TraceLoop)
         {
             if (stages[0].Kind != PipelineStageKind.Trace || stages[0].From is not null || stages[0].To is not null)
@@ -1229,7 +1308,7 @@ public static class ProfileAuthoringParser
             lastTraceConsumed = retained is null;
             var inheritedName = stage.Reference!.Split('.').Last();
             var name = stage.Alias ?? inheritedName;
-            if (!names.Add(name)) { diagnostics.Add($"firmament-profile-pipeline-identity-collision:{name}"); continue; }
+            if (!names.Add(name)) { diagnostics.Add($"firmament-profile-pipeline-identity-collision:{name}: two edges of {loopName} would both be called '{name}'. Name one with `as`, as in `{stage.Reference} as {char.ToLowerInvariant(stage.Reference![0])}{stage.Reference![1..].Replace(".", "", StringComparison.Ordinal)}`."); continue; }
             if (retained is not null)
                 result.Add(PipelineSegment(profile, loopName, name, retained, $"concept:{profile.Frame ?? "XY"}.{stage.Reference}", stage.Reference!, reversed, index, expression.Span.Start + stage.Offset));
         }

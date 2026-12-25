@@ -3,12 +3,12 @@
 Open work, in the order we intend to do it. Tick an item with its commit, and move what turned out to be larger to its own line.
 Agreed 2026-12-25.
 
-- [ ] **1. STL export refused on NIST parts.** STC-07 and FTC-06 fold over at small sphere corners. FTC-08 `-tg` tessellates into
-  disconnected triangles, probably a separate fault.
-- [ ] **2. Crossing points in a Profile pipeline.** `horizontal.Top |> vertical.Right` is refused as disconnected where the two edges
-  cross. The pipeline should work out that corner. Two crossings are ambiguous: refuse, and ask for a named point.
-- [ ] **3. Old `Trace` fixtures.** 23 fixtures and 2 docs pages use the long `Segment { Trace; From; To }` form. Move them to the
-  pipeline, except those that exist to test the long form.
+- [x] **1. STL export refused on NIST parts.** All 16 NIST parts with a B-rep now export. FTC-08 `-tg` is not a fault: the file holds
+  only a tessellated shape, and refusing it is intended.
+- [x] **2. Crossing points in a Profile pipeline.** Guides that cross once meet there. Two crossings are refused, with both positions
+  named. A circle can be traced by its own name.
+- [x] **3. Old `Trace` fixtures.** 15 fixtures and one docs page moved to the pipeline, each with the same STEP geometry or the same
+  diagnostics as before. Fixtures that test the long form keep it.
 - [ ] **4. Partdown 3 connector.** The reader knows version 2's `param name: length = 30`. Version 3 writes `param name = 30 mm`.
 - [ ] **5. Syntax worth borrowing from Partdown.** A proposal for review. Nothing is built before that.
 - [ ] **6. Rebuild Helios Nightly** on the current kernel.

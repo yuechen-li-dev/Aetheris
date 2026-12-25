@@ -8,16 +8,18 @@ Concept Struct Layout On XY {
   Circle2 CutCircle { Center: CutCenter; Radius: 4mm }
 }
 Profile BaseProfile Using Layout { Loop Outer {
-  Segment S { Trace: BaseGuide.Bottom; From: BaseGuide.BottomLeft; To: BaseGuide.BottomRight }
-  Segment E { Trace: BaseGuide.Right; From: BaseGuide.BottomRight; To: BaseGuide.TopRight }
-  Segment N { Trace: BaseGuide.Top; From: BaseGuide.TopRight; To: BaseGuide.TopLeft }
-  Segment W { Trace: BaseGuide.Left; From: BaseGuide.TopLeft; To: BaseGuide.BottomLeft }
+  BaseGuide.Bottom from BaseGuide.BottomLeft to BaseGuide.BottomRight as S
+  |> BaseGuide.Right from BaseGuide.BottomRight to BaseGuide.TopRight as E
+  |> BaseGuide.Top from BaseGuide.TopRight to BaseGuide.TopLeft as N
+  |> BaseGuide.Left from BaseGuide.TopLeft to BaseGuide.BottomLeft as W
+  |> Close
 } }
 Profile TangentVoid Using Layout { Loop Outer {
-  Segment NorthEast { Trace: CutCircle; From: CutEast; To: CutNorth; Sweep: CounterClockwise }
-  Segment NorthWest { Trace: CutCircle; From: CutNorth; To: CutWest; Sweep: CounterClockwise }
-  Segment SouthWest { Trace: CutCircle; From: CutWest; To: CutSouth; Sweep: CounterClockwise }
-  Segment SouthEast { Trace: CutCircle; From: CutSouth; To: CutEast; Sweep: CounterClockwise }
+  CutCircle from CutEast to CutNorth as NorthEast
+  |> CutCircle from CutNorth to CutWest as NorthWest
+  |> CutCircle from CutWest to CutSouth as SouthWest
+  |> CutCircle from CutSouth to CutEast as SouthEast
+  |> Close
 } }
 Struct Composition { Compose AmbiguousTangentCrossing {
   Base Stock { Profile: BaseProfile; From: 0mm; To: 10mm; Role: Stock }

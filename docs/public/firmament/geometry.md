@@ -98,19 +98,14 @@ The active Compose body is the semantic target. Relative `On: Top` resolves agai
 
 ### Complete Boss + through-hole source
 
-The following is a complete parseable file, including the required wrapper and admitted low-level circle Profile. `Hole<Shaft>` belongs inside the same Compose and uses `End: ThroughAll` (not `Through: true`):
+The following is a complete parseable file. `Hole<Shaft>` belongs inside the same Compose and uses `End: ThroughAll` (not `Through: true`):
 
 ```firmament
 Model BossPlate {
     Units: mm
     Concept Struct Layout On XY {
         Rect2 Stock { Center: [0mm, 0mm]; Size: [50mm, 30mm] }
-        Point2 C { Position: [0mm, 0mm] }
-        Point2 E { Position: [8mm, 0mm] }
-        Point2 N { Position: [0mm, 8mm] }
-        Point2 W { Position: [-8mm, 0mm] }
-        Point2 S { Position: [0mm, -8mm] }
-        Circle2 BossCircle { Center: C; Radius: 8mm }
+        Circle2 BossCircle { Center: [0mm, 0mm]; Radius: 8mm }
     }
     Profile BaseProfile Using Layout { Loop Outer {
         Stock.Bottom
@@ -119,12 +114,7 @@ Model BossPlate {
         |> Stock.Left
         |> Close
     } }
-    Profile BossProfile Using Layout { Loop Outer {
-        Segment Q1 { Trace: BossCircle; From: E; To: N; Sweep: CounterClockwise }
-        Segment Q2 { Trace: BossCircle; From: N; To: W; Sweep: CounterClockwise }
-        Segment Q3 { Trace: BossCircle; From: W; To: S; Sweep: CounterClockwise }
-        Segment Q4 { Trace: BossCircle; From: S; To: E; Sweep: CounterClockwise }
-    } }
+    Profile BossProfile Using Layout { Loop Outer { BossCircle |> TraceLoop } }
     Struct Plate { Compose Body {
         Base Stock { Profile: BaseProfile; From: 0mm; To: 6mm; Role: Stock }
         Boss MountBoss { On: Top; Profile: BossProfile; Height: 8mm }

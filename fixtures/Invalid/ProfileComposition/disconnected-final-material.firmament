@@ -3,16 +3,18 @@ Concept Struct Layout On XY {
   Rect2 SplitGuide { Center: [0mm, 0mm]; Size: [2mm, 24mm]; Role: ProfileGuide }
 }
 Profile BaseProfile Using Layout { Loop Outer {
-  Segment S { Trace: BaseGuide.Bottom; From: BaseGuide.BottomLeft; To: BaseGuide.BottomRight }
-  Segment E { Trace: BaseGuide.Right; From: BaseGuide.BottomRight; To: BaseGuide.TopRight }
-  Segment N { Trace: BaseGuide.Top; From: BaseGuide.TopRight; To: BaseGuide.TopLeft }
-  Segment W { Trace: BaseGuide.Left; From: BaseGuide.TopLeft; To: BaseGuide.BottomLeft }
+  BaseGuide.Bottom as S
+  |> BaseGuide.Right as E
+  |> BaseGuide.Top as N
+  |> BaseGuide.Left as W
+  |> Close
 } }
 Profile SplitProfile Using Layout { Loop Outer {
-  Segment S { Trace: SplitGuide.Bottom; From: SplitGuide.BottomLeft; To: SplitGuide.BottomRight }
-  Segment E { Trace: SplitGuide.Right; From: SplitGuide.BottomRight; To: SplitGuide.TopRight }
-  Segment N { Trace: SplitGuide.Top; From: SplitGuide.TopRight; To: SplitGuide.TopLeft }
-  Segment W { Trace: SplitGuide.Left; From: SplitGuide.TopLeft; To: SplitGuide.BottomLeft }
+  SplitGuide.Bottom as S
+  |> SplitGuide.Right as E
+  |> SplitGuide.Top as N
+  |> SplitGuide.Left as W
+  |> Close
 } }
 Struct Composition { Compose DisconnectedFinalMaterial {
   Base Stock { Profile: BaseProfile; From: 0mm; To: 10mm; Role: Stock }

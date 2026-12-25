@@ -6,10 +6,11 @@ Concept Struct SideLayout {
 Construction Plane PositiveXWorkplane { Trace: SideLayout.PositiveXDatum }
 Concept Struct Layout On XY { Rect2 Guide { Center: [0mm, 0mm]; Size: [40mm, 20mm] } }
 Profile Stock Using Layout { Loop Outer {
-    Segment South { Trace: Guide.Bottom; From: Guide.BottomLeft; To: Guide.BottomRight }
-    Segment East { Trace: Guide.Right; From: Guide.BottomRight; To: Guide.TopRight }
-    Segment North { Trace: Guide.Top; From: Guide.TopRight; To: Guide.TopLeft }
-    Segment West { Trace: Guide.Left; From: Guide.TopLeft; To: Guide.BottomLeft }
+    Guide.Bottom as South
+    |> Guide.Right as East
+    |> Guide.Top as North
+    |> Guide.Left as West
+    |> Close
 } }
 Struct Composition { Compose SideBlindHost {
     Base Lower { Profile: Stock; From: -10mm; To: 0mm }

@@ -3,16 +3,18 @@ Concept Struct Layout On XY {
   Rect2 CoincidentGuide { Center: [0mm, 12mm]; Size: [8mm, 4mm]; Role: ProfileGuide }
 }
 Profile BaseProfile Using Layout { Loop Outer {
-  Segment S { Trace: BaseGuide.Bottom; From: BaseGuide.BottomLeft; To: BaseGuide.BottomRight }
-  Segment E { Trace: BaseGuide.Right; From: BaseGuide.BottomRight; To: BaseGuide.TopRight }
-  Segment N { Trace: BaseGuide.Top; From: BaseGuide.TopRight; To: BaseGuide.TopLeft }
-  Segment W { Trace: BaseGuide.Left; From: BaseGuide.TopLeft; To: BaseGuide.BottomLeft }
+  BaseGuide.Bottom as S
+  |> BaseGuide.Right as E
+  |> BaseGuide.Top as N
+  |> BaseGuide.Left as W
+  |> Close
 } }
 Profile CoincidentProfile Using Layout { Loop Outer {
-  Segment S { Trace: CoincidentGuide.Bottom; From: CoincidentGuide.BottomLeft; To: CoincidentGuide.BottomRight }
-  Segment E { Trace: CoincidentGuide.Right; From: CoincidentGuide.BottomRight; To: CoincidentGuide.TopRight }
-  Segment N { Trace: CoincidentGuide.Top; From: CoincidentGuide.TopRight; To: CoincidentGuide.TopLeft }
-  Segment W { Trace: CoincidentGuide.Left; From: CoincidentGuide.TopLeft; To: CoincidentGuide.BottomLeft }
+  CoincidentGuide.Bottom as S
+  |> CoincidentGuide.Right as E
+  |> CoincidentGuide.Top as N
+  |> CoincidentGuide.Left as W
+  |> Close
 } }
 Struct Composition { Compose ContradictoryCoincident {
   Base Stock { Profile: BaseProfile; From: 0mm; To: 10mm; Role: Stock }

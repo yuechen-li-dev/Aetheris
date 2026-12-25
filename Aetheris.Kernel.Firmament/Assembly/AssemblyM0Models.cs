@@ -33,7 +33,24 @@ public sealed record ManufacturingVariationDefinition(double LinearToleranceMm, 
     double BendAngleToleranceDegrees, double BendLocationToleranceMm, double CoatingThicknessMm,
     double CoatingThicknessToleranceMm, double EngagementLengthMm);
 public sealed record InterfaceFitDefinition(string ShaftRole, string ShaftDimension, string BoreRole, string BoreDimension,
-    double ClearanceScale = 1d, InterfaceClearancePolicyDefinition? Policy = null, ManufacturingVariationDefinition? Variation = null);
+    double ClearanceScale = 1d, InterfaceClearancePolicyDefinition? Policy = null, ManufacturingVariationDefinition? Variation = null)
+{
+    /// <summary>Set when the Fit is between surfaces. It is then checked on the built faces, and the dimension names are Region names, or empty.</summary>
+    public AssemblyFitLimits? Limits { get; init; }
+}
+public enum AssemblyFitRule { Interference, Clearance, Thread }
+/// <summary>What a Fit admits, in millimetres on diameter: a depth of interference, a clearance, or the overlap a thread's pitch gives.</summary>
+public sealed record AssemblyFitLimits(AssemblyFitRule Rule, double MinimumMm, double MaximumMm)
+{
+    public double? PitchMm { get; init; }
+    public double? EngagementMm { get; init; }
+    /// <summary>A thread's tap drill leaves between half and all of the basic thread, whose overlap on diameter is 5/4 of its height H.</summary>
+    internal static AssemblyFitLimits Thread(double pitch) => new(AssemblyFitRule.Thread, BasicThread * pitch / 2, BasicThread * pitch) { PitchMm = pitch };
+    private static readonly double BasicThread = 5 * Math.Sqrt(3) / 8;
+}
+/// <summary>A Fit as built, in millimetres on diameter, at the parts' own tolerance limits. Positive is interference, or clearance for that rule.</summary>
+public sealed record AssemblyFitEvidence(AssemblyFitLimits Limits, double NominalMm, double MinimumMm, double MaximumMm, double EngagementMm,
+    double ShaftDiameterMm, double BoreDiameterMm);
 public sealed record InterfacePredicateRequirementDefinition(string Name, string Expression, bool Passed);
 public enum FitClassification { GuaranteedClearance, PossibleContact, PossibleInterference, GuaranteedInterference, Unknown }
 public sealed record InterfaceDefinition(
@@ -297,6 +314,8 @@ public sealed record AssemblyIr(
     /// <summary>Declared contacts, measured on the placed bodies. Empty until geometry exists. A contact places nothing.</summary>
     public IReadOnlyList<AssemblyContactIr> Contacts { get; init; } = [];
     internal IReadOnlyList<AssemblyContactSource> ContactSources { get; init; } = [];
+    /// <summary>Parts with a face that cannot be meshed, so overlaps with them were not looked for.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> OverlapsNotChecked { get; init; } = [];
     // The same exact frame-relation data drives pose evaluation, but authored
     // Placement is not exported or counted as a physical mechanical joint.
     public IReadOnlyList<AssemblyJointIr> FrameDependencies { get; init; } = [];

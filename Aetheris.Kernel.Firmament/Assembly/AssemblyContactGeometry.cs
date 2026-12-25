@@ -42,7 +42,7 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
     internal static AssemblyContactStatus Status(double gap) => gap > AssemblyContactAuthoring.TouchToleranceMm ? AssemblyContactStatus.Clearance
         : gap < -AssemblyContactAuthoring.TouchToleranceMm ? AssemblyContactStatus.Interference : AssemblyContactStatus.Touching;
 
-    internal Result Measure(AssemblyContactKind kind, double? clearance, AssemblyInstanceIr a, IReadOnlyList<int> aFaces, AssemblyInstanceIr b, IReadOnlyList<int> bFaces)
+    internal Result Measure(AssemblyContactKind kind, double? clearance, AssemblyInstanceIr a, IReadOnlyList<int> aFaces, AssemblyInstanceIr b, IReadOnlyList<int> bFaces, bool anyGap = false)
     {
         const double tolerance = AssemblyContactAuthoring.TouchToleranceMm;
         var pairs = new List<AssemblyContactFacePair>();
@@ -55,13 +55,14 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
                 if (!(fa.IsPlane || fa.IsCylinder) || !(fb.IsPlane || fb.IsCylinder))
                 { Miss(0, "surface-unsupported", $"are {fa.Surface.Kind} and {fb.Surface.Kind} surfaces; only planes and cylinders can be checked."); continue; }
                 var cylinders = fa.IsCylinder && fb.IsCylinder;
-                if (!cylinders && !(fa.IsPlane && fb.IsPlane) || !cylinders && kind is AssemblyContactKind.Journal or AssemblyContactKind.Pressed)
-                { Miss(1, "kind-mismatch", $"are a {fa.Surface.Kind} and a {fb.Surface.Kind}; {(kind is AssemblyContactKind.Journal or AssemblyContactKind.Pressed ? $"a {kind} contact is a cylinder in a cylinder" : "the two surfaces must be of the same kind")}."); continue; }
+                if (!cylinders && !(fa.IsPlane && fb.IsPlane) || !cylinders && kind is AssemblyContactKind.Journal or AssemblyContactKind.Pressed or AssemblyContactKind.Threaded)
+                { Miss(1, "kind-mismatch", $"are a {fa.Surface.Kind} and a {fb.Surface.Kind}; {(kind is AssemblyContactKind.Journal or AssemblyContactKind.Pressed or AssemblyContactKind.Threaded ? $"a {kind} contact is a cylinder in a cylinder" : "the two surfaces must be of the same kind")}."); continue; }
                 var meeting = Meet(fa, fb, double.PositiveInfinity);
                 if (meeting.Gap is not { } gap) { Miss(2, "not-touching", meeting.Reason!, movable: true); continue; }
                 var fits = kind switch
                 {
-                    AssemblyContactKind.Pressed => gap <= tolerance,
+                    _ when anyGap => true, // its own limits judge the fit, and say more
+                    AssemblyContactKind.Pressed or AssemblyContactKind.Threaded => gap <= tolerance,
                     AssemblyContactKind.Journal or AssemblyContactKind.Guide => clearance is { } stated && Math.Abs(gap - stated) <= tolerance,
                     _ => Math.Abs(gap) <= tolerance,
                 };
@@ -77,9 +78,10 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
     }
 
     /// <summary>The signed gap and overlap of two faces of one kind, or why they do not face each other.</summary>
-    internal static (double? Gap, double Area, string? Reason) Meet(Face a, Face b, double near)
+    /// <param name="between">Takes points halfway between the two surfaces, where they lie over each other.</param>
+    internal static (double? Gap, double Area, string? Reason) Meet(Face a, Face b, double near, List<Point3D>? between = null)
     {
-        double gap; Func<Point3D, (double U, double V)> map; var period = 0d;
+        double gap; Func<Point3D, (double U, double V)> map; Func<double, double, Point3D> middle; var period = 0d;
         if (a.Surface.Plane is { } pa && b.Surface.Plane is { } pb)
         {
             var n = a.Outward / a.Outward.Length; var other = b.Outward / b.Outward.Length;
@@ -89,6 +91,7 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
             gap = (pb.Origin - pa.Origin).Dot(n);
             var u = n.Cross(Math.Abs(n.X) < .9 ? new Vector3D(1, 0, 0) : new Vector3D(0, 1, 0)); u /= u.Length; var v = n.Cross(u);
             map = p => ((p - pa.Origin).Dot(u), (p - pa.Origin).Dot(v));
+            middle = (s, t) => pa.Origin + u * s + v * t + n * (gap / 2);
         }
         else
         {
@@ -103,9 +106,12 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
             var x = axis.Cross(Math.Abs(axis.X) < .9 ? new Vector3D(1, 0, 0) : new Vector3D(0, 1, 0)); x /= x.Length; var y = axis.Cross(x);
             var radius = Math.Min(ca.Radius, cb.Radius); period = 2 * Math.PI * radius;
             map = p => { var d = p - ca.Origin; return (Math.Atan2(d.Dot(y), d.Dot(x)) * radius, d.Dot(axis)); };
+            middle = (s, t) => ca.Origin + axis * t + (x * Math.Cos(s / radius) + y * Math.Sin(s / radius)) * ((ca.Radius + cb.Radius) / 2);
         }
         if (Math.Abs(gap) > near) return (null, 0, "are apart.");
-        var area = Overlap(Flatten(a, map, period), Flatten(b, map, period), period);
+        var centers = between is null ? null : new List<(double U, double V)>();
+        var area = Overlap(Flatten(a, map, period), Flatten(b, map, period), period, centers);
+        if (centers is not null) between!.AddRange(centers.Select(c => middle(c.U, c.V)));
         return area > MinimumAreaMm2 ? (gap + 0.0, area, null) /* never -0 */ : (null, 0, a.IsPlane
             ? Math.Abs(gap) <= AssemblyContactAuthoring.TouchToleranceMm ? "lie in one plane but do not overlap." : $"are {Math.Abs(gap):G6} mm apart and do not overlap."
             : "are coaxial but do not overlap.");
@@ -128,14 +134,20 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
         return placed[(occurrence.StableId, id)] = face;
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Definition, int Face), DisplayFaceMeshPatch?> patches = [];
+
+    // One face at a time, without the display exporters' elapsed-time budget: a contact must not depend on machine load.
+    internal DisplayFaceMeshPatch? Patch(string definition, int id) => patches.TryGetValue((definition, id), out var known) ? known
+        : patches[(definition, id)] = geometry.DefinitionBodies.TryGetValue(definition, out var body)
+            && BrepDisplayTessellator.TessellateSingleFace(body, new FaceId(id), Options) is { IsSuccess: true } mesh ? mesh.Value : null;
+
     private (Point3D[] Points, Vector3D Normal)? Local(string definition, int id)
     {
         if (local.TryGetValue((definition, id), out var known)) return known;
         (Point3D[], Vector3D)? result = null;
-        // One face at a time, without the display exporters' elapsed-time budget: a contact must not depend on machine load.
-        if (geometry.DefinitionBodies.TryGetValue(definition, out var body) && BrepDisplayTessellator.TessellateSingleFace(body, new FaceId(id), Options) is { IsSuccess: true } mesh)
+        if (Patch(definition, id) is { } patch)
         {
-            var patch = mesh.Value; var points = patch.TriangleIndices.Select(i => patch.Positions[i]).ToArray();
+            var points = patch.TriangleIndices.Select(i => patch.Positions[i]).ToArray();
             if (points.Length > 0) result = (points, patch.Normals[patch.TriangleIndices[0]] + patch.Normals[patch.TriangleIndices[1]] + patch.Normals[patch.TriangleIndices[2]]);
         }
         return local[(definition, id)] = result;
@@ -168,7 +180,7 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
         return (b.U - a.U) * (c.V - a.V) - (b.V - a.V) * (c.U - a.U) < 0 ? new Flat(a, c, b) : new Flat(a, b, c);
     }).ToArray();
 
-    private static double Overlap(Flat[] a, Flat[] b, double period)
+    private static double Overlap(Flat[] a, Flat[] b, double period, List<(double U, double V)>? centers = null)
     {
         var area = 0d;
         Span<(double U, double V)> polygon = stackalloc (double, double)[16];
@@ -188,6 +200,11 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
                     count = Clip(polygon, count, next, (y.A.U + s, y.A.V), (y.B.U + s, y.B.V));
                     count = Clip(next, count, polygon, (y.B.U + s, y.B.V), (y.C.U + s, y.C.V));
                     count = Clip(polygon, count, next, (y.C.U + s, y.C.V), (y.A.U + s, y.A.V));
+                    if (centers is not null && count > 2)
+                    {
+                        var (u, v) = (0d, 0d); for (var i = 0; i < count; i++) { u += next[i].U; v += next[i].V; }
+                        centers.Add((u / count, v / count));
+                    }
                     for (var i = 1; i + 1 < count; i++)
                         area += ((next[i].U - next[0].U) * (next[i + 1].V - next[0].V) - (next[i].V - next[0].V) * (next[i + 1].U - next[0].U)) / 2;
                 }
@@ -290,6 +307,6 @@ public static class AssemblyContactFinder
 
     private sealed record Candidate(SurfaceGeometryKind Kind, AssemblyContactGeometry.Face? Face, Point3D Min, Point3D Max);
 
-    private static bool Near(Point3D aMin, Point3D aMax, Point3D bMin, Point3D bMax, double near) =>
+    internal static bool Near(Point3D aMin, Point3D aMax, Point3D bMin, Point3D bMax, double near) =>
         aMin.X <= bMax.X + near && bMin.X <= aMax.X + near && aMin.Y <= bMax.Y + near && bMin.Y <= aMax.Y + near && aMin.Z <= bMax.Z + near && bMin.Z <= aMax.Z + near;
 }

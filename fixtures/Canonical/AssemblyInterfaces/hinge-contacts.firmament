@@ -6,6 +6,7 @@ Template<H: Length> Struct Bracket {
     }
     Region Top { faces: [Body.face(+Z)] }
     Region SeatBore { feature: Body.Seat }
+    Pmi { Dimension SeatSize { target: SeatBore; tolerance: PlusMinus(0mm, 0.01mm) } }
     expose {
         Region Top;
         Region SeatBore;
@@ -18,6 +19,7 @@ Template<L: Length> Struct Pin {
     Profile Section { Loop Outer { Outline |> TraceLoop } }
     Extrude Body { profile: Section; from: 0mm; to: L }
     Region Shank { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    Pmi { Dimension Diameter { target: Shank; tolerance: PlusMinus(0.01mm, 0mm) } }
     expose {
         Region Shank;
         Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
@@ -44,11 +46,11 @@ Assembly Hinge {
         <Part Arm = Arm<Bore:10.4mm>></Part>
     </Assembly>
     anchor: Hinge;
-    // Pressed into the bracket, line to line.
+    // Pressed into the bracket: line to line at the least, 0.02 mm on diameter at the most.
     Interface<Fixed> PressFit {
         a: Hinge.Bracket.Base.Frame
         b: Hinge.Pin.Foot.Frame
-        contact: Pressed { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore }
+        contact: Pressed { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore; interference: 0mm..0.02mm }
     }
     // The arm turns on the pin with 0.2 mm all round.
     Interface<Revolute> Swing {

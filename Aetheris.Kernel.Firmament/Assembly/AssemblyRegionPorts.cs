@@ -18,10 +18,14 @@ internal static class AssemblyRegionPorts
         FirmamentStepExportResult build, BrepBody imported, string identity, List<AssemblyDiagnostic> diagnostics,
         string? directory = null, IReadOnlyDictionary<string, string>? resources = null)
     {
-        if (!ports.Any(IsDeclared)) return ports;
+        if (!ports.Any(IsDeclared) && !ports.Any(p => p.ExposedMembers.Values.Any(IsDeclared))) return ports;
         var regions = (FirmamentV2Parser.Parse(source, directory, null, null, resources).Document?.NamedRegions ?? [])
             .Where(r => r.Owner == owner).ToDictionary(r => r.Name, StringComparer.Ordinal);
-        return ports.Select(port =>
+        return ports.Select(port => port.ExposedMembers.Values.Any(IsDeclared)
+            ? new SemanticValue(port.StableIdentity, port.Type, port.Capabilities.Values, port.Bindings, port.ExposedMembers.Values.Select(One),
+                port.Provenance, port.AuthoredSourceSpan, port.GeneratedSourceSpan, port.ExposedName) : One(port)).ToArray();
+
+        SemanticValue One(SemanticValue port)
         {
             if (!port.TryBinding<DeclaredRegionBinding>(out var declared)) return port;
             if (!regions.TryGetValue(declared!.RegionName, out var region))
@@ -41,10 +45,11 @@ internal static class AssemblyRegionPorts
                 faces.AddRange(found);
             }
             return new SemanticValue(port.StableIdentity, port.Type,
-                [new BoundaryRegionCapability(), new ExactGeometryCapability(), new AnalysisRegionCapability()],
+                [new BoundaryRegionCapability(), new ExactGeometryCapability(), new AnalysisRegionCapability(),
+                    .. faces.Any(f => imported.TryGetFaceSurfaceGeometry(f, out var s) && s?.Cylinder is not null) ? new ISemanticCapability[] { new CylinderCapability() } : []],
                 [new ExactBrepRegionBinding(imported, faces.Distinct().OrderBy(f => f.Value).ToArray(), declared.RegionStableId)],
                 port.ExposedMembers.Values, port.Provenance, port.AuthoredSourceSpan, port.GeneratedSourceSpan, port.ExposedName);
-        }).ToArray();
+        }
     }
 
     /// <summary>Set while drafting contacts: also record how an author would name each face. Flow-local, like the scope switch.</summary>
@@ -78,14 +83,13 @@ internal static class AssemblyRegionPorts
 
     /// <summary>A copied definition owns a new body with the same FaceIds; its Regions must point at that body.</summary>
     internal static MaterializedAssemblyDefinition Rebind(MaterializedAssemblyDefinition definition) =>
-        !definition.Semantics.Any(s => s.Bindings.Any(b => b is ExactBrepRegionBinding)) ? definition : definition with
-        {
-            Semantics = definition.Semantics.Select(value => value.Bindings.Any(b => b is ExactBrepRegionBinding)
-                ? new SemanticValue(value.StableIdentity, value.Type, value.Capabilities.Values,
-                    value.Bindings.Select(b => b is ExactBrepRegionBinding region ? region with { Body = definition.Body } : b),
-                    value.ExposedMembers.Values, value.Provenance, value.AuthoredSourceSpan, value.GeneratedSourceSpan, value.ExposedName)
-                : value).ToArray()
-        };
+        !definition.Semantics.Any(Holds) ? definition : definition with { Semantics = definition.Semantics.Select(v => Rebound(v, definition.Body)).ToArray() };
+
+    private static bool Holds(SemanticValue value) => value.TryBinding<ExactBrepRegionBinding>(out _) || value.ExposedMembers.Values.Any(Holds);
+
+    private static SemanticValue Rebound(SemanticValue value, BrepBody body) => !Holds(value) ? value
+        : new(value.StableIdentity, value.Type, value.Capabilities.Values, value.Bindings.Select(b => b is ExactBrepRegionBinding region ? region with { Body = body } : b),
+            value.ExposedMembers.Values.Select(m => Rebound(m, body)), value.Provenance, value.AuthoredSourceSpan, value.GeneratedSourceSpan, value.ExposedName);
 
     internal static string Available(FirmamentNamedRegion region, FirmamentStepExportResult build)
     {

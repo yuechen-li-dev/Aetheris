@@ -3558,6 +3558,16 @@ public static partial class FirmamentBuildAndExport
 
     private static readonly Regex ImportedFaceSelector = FirmamentBuildAndExportPatterns.ImportedFaceSelector();
 
+    /// <summary>A round wall by its profile segment. Only flat walls carry a selector, because holes and planes need one.</summary>
+    private static int[] RoundWall(string target, SemanticTopologyCorrespondence? correspondence, BrepBody body)
+    {
+        var name = System.Text.RegularExpressions.Regex.Match(target, "\\.Side\\(\"(?<name>profile:[^\"]+)\"\\)");
+        return !name.Success ? [] : (correspondence?.Descendants ?? []).Where(d => d.Face.HasValue && !d.IsTopologyAlias && d.SourceStableId == name.Groups["name"].Value
+                && d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.HoleWallFace
+                && body.TryGetFaceSurfaceGeometry(d.Face.Value, out var surface) && surface?.Cylinder is not null)
+            .Select(d => d.Face!.Value.Value).Distinct().Order().ToArray();
+    }
+
     private static Step242SemanticPmiNote[] PartNotes(FirmamentV2Document document, string body) =>
         (document.BoundPmi?.Controls ?? []).Where(note => note.Kind == FirmamentV2PmiKind.Note && note.Text is not null)
             .Select(note => new Step242SemanticPmiNote(note.Name, body, note.Text!)).ToArray();
@@ -3593,7 +3603,8 @@ public static partial class FirmamentBuildAndExport
             {
                 var key = CanonicalSelector(target);
                 return (correspondence?.Descendants ?? []).Where(d => d.Face.HasValue && !d.IsTopologyAlias && d.FirmamentSelector is { } selector && CanonicalSelector(selector) == key)
-                    .Select(d => d.Face!.Value.Value).Where(id => body.Topology.Faces.Any(face => face.Id.Value == id)).Distinct().Order().ToArray();
+                    .Select(d => d.Face!.Value.Value).Where(id => body.Topology.Faces.Any(face => face.Id.Value == id)).Distinct().Order().ToArray() is { Length: > 0 } flat
+                    ? flat : RoundWall(target, correspondence, body);
             }
             return target.StartsWith("face(", StringComparison.Ordinal)
                 ? FirmamentSelectorResolver.ResolveSupportPlaneFaces(body, ResolveV2DatumTarget(targetBinding, target)).Select(id => id.Value).ToArray() : [];
@@ -3638,6 +3649,18 @@ public static partial class FirmamentBuildAndExport
                 {
                     result.Add(new Step242SemanticPmiHole($"{targetSolid}.{pmi.Name}", pmi.Value.Value, null, $"imported_canonical_face:{importedTarget}", tolerancePlus, toleranceMinus) { Name = pmi.Name });
                 }
+            }
+            else if (pmi.Kind == FirmamentV2PmiKind.Dimension && boundPmiByName.TryGetValue(pmi.Name, out var round)
+                && round.Targets is [var roundFace] && FirmamentV2Parser.ConstructionFaceTargetRegex.IsMatch(roundFace))
+            {
+                // The diameter of a round face, such as a turned shank. The part states no number twice.
+                var faces = TargetFaces(roundFace);
+                var measured = body is null || faces.Length == 0 ? null : new Analysis.EdgeDimension.Body(body).Diameter(faces.Select(id => new FaceId(id)).ToArray());
+                result.Add(new Step242SemanticPmiDimension($"{targetSolid}.{pmi.Name}", pmi.Name, "diameter", Math.Round(measured ?? 0, 9), round.DimensionTolerance?.Plus, round.DimensionTolerance?.Minus)
+                {
+                    StandardKind = measured is null ? "unresolved" : "diameter", GeometricFaceIds = measured is null ? [-1] : faces,
+                    Unresolved = measured is null ? faces.Length == 0 ? $"{roundFace} names no face of the built part." : "a face Dimension measures one cylinder. For flat faces, use Distance." : null
+                });
             }
             else if (pmi.Kind == FirmamentV2PmiKind.Dimension && boundPmiByName.TryGetValue(pmi.Name, out var projectedRecord))
             {

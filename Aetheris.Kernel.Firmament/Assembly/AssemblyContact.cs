@@ -6,7 +6,7 @@ using Aetheris.Semantics;
 namespace Aetheris.Kernel.Firmament.Assembly;
 
 /// <summary>How two surfaces meet. This is a fact about the product, never a joint and never an analysis assumption.</summary>
-public enum AssemblyContactKind { Seated, Pressed, Journal, Guide, Fused }
+public enum AssemblyContactKind { Seated, Pressed, Journal, Guide, Fused, Threaded }
 
 /// <summary>Open: a moving joint relates the two parts and they do not touch at the compiled configuration.</summary>
 public enum AssemblyContactStatus { Touching, Clearance, Interference, Open }
@@ -21,6 +21,8 @@ public sealed record AssemblyContactIr(string StableId, string Name, string Decl
     public string? Mate { get; init; }
     /// <summary>Why an open contact does not touch here.</summary>
     public string? Note { get; init; }
+    /// <summary>What the declared fit allows and what the parts give, when the contact has one.</summary>
+    public AssemblyFitEvidence? Fit { get; init; }
 }
 
 public sealed record AssemblyContactFacePair(int AFace, int BFace, double GapMm, double AreaMm2);
@@ -30,6 +32,9 @@ internal sealed record AssemblyContactSource(string Name, AssemblyContactKind Ki
     int? Count, double? ClearanceMm, string? Mate, SemanticSourceSpan? SourceSpan)
 {
     internal bool IsSet => Count is not null;
+    internal AssemblyFitLimits? Limits { get; init; }
+    /// <summary>The Interface whose Fit made this contact, or null when the author wrote it as a contact.</summary>
+    internal string? Contract { get; init; }
 }
 
 /// <summary>
@@ -93,7 +98,7 @@ internal static class AssemblyContactAuthoring
             { Error("malformed", "Write Interface<Contact> Name { a: Part.Region; b: Other.Region; kind: Seated }.", declaration.Span); return null; }
             if (owner is null)
             { Error("scope-invalid", $"Contact '{name}' belongs inside the Assembly or Subassembly that holds its parts.", declaration.Span); return null; }
-            var fields = Fields(name, declaration.Body, ["A", "B", "Kind", "Count", "Clearance"]);
+            var fields = Fields(name, declaration.Body, ["A", "B", "Kind", "Count", "Clearance", "Interference", "Pitch", "Engagement"]);
             if (fields is null) return null;
             var kind = Kind(name, fields.GetValueOrDefault("Kind")?.Value, fields.GetValueOrDefault("Kind")?.Span ?? declaration.Span);
             var a = Ports(name, "a", fields.GetValueOrDefault("A"), declaration.Span, out var listA);
@@ -112,8 +117,8 @@ internal static class AssemblyContactAuthoring
             { Error("count-invalid", $"Contact '{name}' names one pair; count belongs to the form that lists several Regions.", authored!.Span); return null; }
             if (a.Concat(b).GroupBy(p => p, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
             { Error("port-repeated", $"Contact '{name}' names '{repeated.Key}' twice.", declaration.Span); return null; }
-            return Clearance(name, kind.Value, fields, out var clearance)
-                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) : null;
+            return Clearance(name, kind.Value, fields, declaration.Span, out var clearance, out var limits)
+                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits } : null;
         }
 
         // contact: Journal { a: Pin.Shank; b: Arm.Bore }
@@ -125,15 +130,15 @@ internal static class AssemblyContactAuthoring
             var endpoints = joint.Type.Name.Text == "Mate" || joint.Body!.Statements.OfType<FieldSyntax>().Any(f => f.Name.Text is "A" or "B" or "a" or "b");
             if (owner is null || !endpoints)
             { Error("scope-invalid", $"contact on '{name}' belongs on a joint or Mate that names its two endpoints, inside an Assembly.", field.Span); return null; }
-            var fields = Fields(name, value.Body, ["A", "B", "Clearance"]);
+            var fields = Fields(name, value.Body, ["A", "B", "Clearance", "Interference", "Pitch", "Engagement"]);
             var kind = Kind(name, kindName, kindName.Span);
             if (fields is null || kind is null) return null;
             var a = Ports(name, "a", fields.GetValueOrDefault("A"), field.Span, out var listA);
             var b = Ports(name, "b", fields.GetValueOrDefault("B"), field.Span, out var listB);
             if (a is null || b is null) return null;
             if (listA || listB) { Error("malformed", $"contact on '{name}' names one Region on each side; use Interface<Contact> for several.", field.Span); return null; }
-            return Clearance(name, kind.Value, fields, out var clearance)
-                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, null, clearance, name, map(field.Span) ?? map(joint.Span)) : null;
+            return Clearance(name, kind.Value, fields, field.Span, out var clearance, out var limits)
+                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, null, clearance, name, map(field.Span) ?? map(joint.Span)) { Limits = limits } : null;
         }
 
         Dictionary<string, FieldSyntax>? Fields(string name, BlockSyntax body, string[] admitted)
@@ -167,9 +172,30 @@ internal static class AssemblyContactAuthoring
             return null;
         }
 
-        bool Clearance(string name, AssemblyContactKind kind, Dictionary<string, FieldSyntax> fields, out double? clearance)
+        bool Clearance(string name, AssemblyContactKind kind, Dictionary<string, FieldSyntax> fields, FirmamentV2SourceSpan at, out double? clearance, out AssemblyFitLimits? limits)
         {
-            clearance = null;
+            clearance = null; limits = null;
+            // Overlapping solids are an error unless a contact says how much, so these two kinds must.
+            foreach (var (key, owner, word) in new[] { ("Interference", AssemblyContactKind.Pressed, "interference"), ("Pitch", AssemblyContactKind.Threaded, "thread") })
+            {
+                if (!fields.TryGetValue(key, out var stated))
+                {
+                    if (kind != owner) continue;
+                    Error(key.ToLowerInvariant() + "-required", kind == AssemblyContactKind.Pressed
+                        ? $"Contact '{name}' is Pressed, so it must state the allowed interference on diameter, as interference: 0.005mm..0.035mm."
+                        : $"Contact '{name}' is Threaded, so it must state the thread's pitch, as pitch: 1mm.", at);
+                    return false;
+                }
+                if (kind != owner) { Error(key.ToLowerInvariant() + "-invalid", $"Contact '{name}' is {kind}; only {owner} has {(key == "Pitch" ? "a pitch" : "an interference")}.", stated.Span); return false; }
+                limits = AssemblyInterfaceSyntax.Limits(word, stated.Value);
+                if (limits is null) { Error(key.ToLowerInvariant() + "-invalid", $"Contact '{name}': " + (key == "Pitch" ? "pitch is a length above zero." : AssemblyInterfaceSyntax.LimitForm(word)), stated.Span); return false; }
+            }
+            if (fields.TryGetValue("Engagement", out var engagement))
+            {
+                if (limits is null || !FirmamentSyntaxValues.TryMeasure(engagement.Value, "mm", out var least) || !double.IsFinite(least) || least <= 0)
+                { Error("engagement-invalid", $"Contact '{name}': engagement is the least length, above zero, of a Pressed or Threaded contact.", engagement.Span); return false; }
+                limits = limits with { EngagementMm = least };
+            }
             if (!fields.TryGetValue("Clearance", out var field)) return true;
             if (kind is not (AssemblyContactKind.Journal or AssemblyContactKind.Guide))
             { Error("clearance-invalid", $"Contact '{name}' is {kind}; only Journal and Guide have a clearance.", field.Span); return false; }
@@ -197,9 +223,32 @@ internal static class AssemblyContactAuthoring
     internal static IReadOnlyList<AssemblyContactSource> Check(AssemblySource source, IReadOnlyList<AssemblyInstanceIr> instances, IReadOnlyList<MateIr> mates,
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<InterfaceFitResultIr> fits, List<AssemblyDiagnostic> diagnostics)
     {
-        if (source.Contacts.Count == 0) return [];
         var result = new List<AssemblyContactSource>();
-        foreach (var duplicate in source.Contacts.GroupBy(c => c.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        foreach (var mate in mates.Where(m => m.ValidationStatus == "valid"))
+        {
+            var definition = interfaces.Values.Single(i => i.StableId == mate.InterfaceStableId);
+            if (definition.Fit is not { Limits: { } limits } fit) continue;
+            var at = source.Mates.FirstOrDefault(m => m.Name == mate.Name)?.SourceSpan;
+            if (Surface(fit.ShaftRole, fit.ShaftDimension) is not { } pin || Surface(fit.BoreRole, fit.BoreDimension) is not { } bore) continue;
+            // One declaration: the Mate places the part, and its Fit is the contact.
+            result.Add(new(mate.Name, limits.Rule switch { AssemblyFitRule.Interference => AssemblyContactKind.Pressed, AssemblyFitRule.Thread => AssemblyContactKind.Threaded, _ => AssemblyContactKind.Journal },
+                [pin], [bore], null, null, mate.Name, at) { Limits = limits, Contract = definition.Name });
+
+            string? Surface(string role, string member)
+            {
+                var path = mate.Roles.Single(r => r.Role == role).ParticipantPath.ToString();
+                if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), instances, out var port)) return null;
+                var value = port!.Value;
+                var regions = value.ExposedMembers.Values.Where(v => v.Capabilities.Supports<BoundaryRegionCapability>()).Select(v => v.ExposedName!).ToArray();
+                if (member.Length > 0) { if (regions.Contains(member, StringComparer.Ordinal)) return path + "." + member; }
+                else if (value.Capabilities.Supports<BoundaryRegionCapability>()) return path;
+                else if (regions is [var only]) return path + "." + only;
+                diagnostics.Add(new("assembly-fit-region-missing", $"Interface '{definition.Name}' fits Role '{role}', and '{path}' " + (regions.Length == 0 ? "publishes no Region. Write one beside its frame: Semantic Name { DatumFrame Frame = ...; Region Shank; }."
+                    : $"publishes {string.Join(", ", regions)}. Name the one to fit, as {role}.{regions[0]}.")) { SourceSpan = at });
+                return null;
+            }
+        }
+        foreach (var duplicate in source.Contacts.Concat(result).ToArray().GroupBy(c => c.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
             Error("name-duplicate", $"Contact '{duplicate.Key}' is declared more than once.", duplicate.Last());
         foreach (var contact in source.Contacts)
         {
@@ -220,7 +269,7 @@ internal static class AssemblyContactAuthoring
                 var definition = interfaces.Values.Single(i => i.StableId == mate.InterfaceStableId);
                 AssemblyContactKind[] admitted = definition.Family switch
                 {
-                    MechanicalInterfaceFamily.Fixed => [AssemblyContactKind.Seated, AssemblyContactKind.Pressed, AssemblyContactKind.Fused],
+                    MechanicalInterfaceFamily.Fixed => [AssemblyContactKind.Seated, AssemblyContactKind.Pressed, AssemblyContactKind.Fused, AssemblyContactKind.Threaded],
                     MechanicalInterfaceFamily.Revolute => [AssemblyContactKind.Journal],
                     MechanicalInterfaceFamily.Prismatic => [AssemblyContactKind.Guide],
                     MechanicalInterfaceFamily.Axial => [AssemblyContactKind.Journal, AssemblyContactKind.Guide],
@@ -234,7 +283,7 @@ internal static class AssemblyContactAuthoring
                     continue;
                 }
                 if (contact.ClearanceMm is null && contact.Kind is AssemblyContactKind.Journal or AssemblyContactKind.Guide
-                    && definition.Fit is { } fit && fits.FirstOrDefault(f => f.MateStableId == mate.StableId) is { Unit: "mm" } fitted)
+                    && definition.Fit is { Limits: null } fit && fits.FirstOrDefault(f => f.MateStableId == mate.StableId) is { Unit: "mm" } fitted)
                     // A Fit's clearance is between diameters unless it is stated per side.
                     checkedContact = contact with { ClearanceMm = fit.ClearanceScale == 1 ? fitted.NominalClearance / 2 : fitted.NominalClearance };
             }
@@ -247,11 +296,11 @@ internal static class AssemblyContactAuthoring
     private sealed record Port(string Path, AssemblyInstanceIr Owner, IReadOnlyList<int> Faces);
 
     /// <summary>Every contact of the root and of each reused definition's occurrences, measured on the placed bodies.</summary>
-    internal static IReadOnlyList<AssemblyContactIr> Measure(AssemblyIr ir, AssemblyExecutedGeometry geometry, List<AssemblyDiagnostic> diagnostics)
+    internal static IReadOnlyList<AssemblyContactIr> Measure(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics)
     {
         var definitions = (ir.AssemblyDefinitions ?? []).Where(d => d.LocalContacts.Count > 0).ToDictionary(d => d.SpecializationIdentity, StringComparer.Ordinal);
         if (ir.ContactSources.Count == 0 && definitions.Count == 0) return [];
-        var surfaces = new AssemblyContactGeometry(ir, geometry);
+        var tolerances = new AssemblyFaceTolerances(geometry);
         var rigid = RigidGroups(ir);
         var result = new List<AssemblyContactIr>();
         var root = ir.Instances.Single(i => i.ParentStableId is null);
@@ -307,7 +356,7 @@ internal static class AssemblyContactAuthoring
         {
             if (a.Owner.StableId == b.Owner.StableId) { Error("same-part", $"Contact '{name}' names two Regions of the same part '{a.Owner.Path}'.", contact.SourceSpan); return; }
             var moving = Moving(contact, name, a, b); if (moving is null) return;
-            var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, a.Owner, a.Faces, b.Owner, b.Faces);
+            var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, a.Owner, a.Faces, b.Owner, b.Faces, contact.Limits is not null);
             if (measured.Pairs.Count > 0) { result.Add(Contact(contact, name, a, b, measured.Pairs, null)); return; }
             // A seat can open with the mechanism. That is a fact about this configuration, not a mistake.
             if (moving.Value && contact.Kind == AssemblyContactKind.Seated && measured.Movable)
@@ -323,7 +372,7 @@ internal static class AssemblyContactAuthoring
                 foreach (var y in b)
                 {
                     if (x.Owner.StableId == y.Owner.StableId) continue;
-                    var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, x.Owner, x.Faces, y.Owner, y.Faces);
+                    var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, x.Owner, x.Faces, y.Owner, y.Faces, contact.Limits is not null);
                     if (measured.Pairs.Count == 0)
                     {
                         // A wrong clearance or surface says more than the many pairs that are simply apart.
@@ -346,7 +395,7 @@ internal static class AssemblyContactAuthoring
         bool? Moving(AssemblyContactSource contact, string name, Port a, Port b)
         {
             var moving = rigid[a.Owner.StableId] != rigid[b.Owner.StableId];
-            if (!moving || contact.Kind is not (AssemblyContactKind.Fused or AssemblyContactKind.Pressed)) return moving;
+            if (!moving || contact.Kind is not (AssemblyContactKind.Fused or AssemblyContactKind.Pressed or AssemblyContactKind.Threaded)) return moving;
             Error("moving", $"Contact '{name}' is {contact.Kind}, which holds its parts together, but a joint lets '{a.Path}' and '{b.Path}' move against each other.", contact.SourceSpan);
             return null;
         }
@@ -358,7 +407,52 @@ internal static class AssemblyContactAuthoring
             double? gap = pairs.Count == 0 ? null : pairs.MaxBy(p => Math.Abs(p.GapMm))!.GapMm;
             return new("contact:" + name, name, source.Name, source.Kind, a.Owner.StableId, a.Path, b.Owner.StableId, b.Path,
                 gap is null ? AssemblyContactStatus.Open : AssemblyContactGeometry.Status(gap.Value), gap, pairs.Sum(p => p.AreaMm2), pairs, source.SourceSpan)
-            { Mate = source.Mate is null ? null : name, Note = note };
+            { Mate = source.Mate is null ? null : name, Note = note, Fit = source.Limits is { } limits && pairs.Count > 0 ? Fit(source, name, limits, a, b, pairs) : null };
+        }
+
+        AssemblyFitEvidence? Fit(AssemblyContactSource source, string name, AssemblyFitLimits limits, Port a, Port b, IReadOnlyList<AssemblyContactFacePair> pairs)
+        {
+            var contract = source.Contract is null ? $"Contact '{name}'" : $"Mate '{name}': Interface '{source.Contract}'";
+            AssemblyFitEvidence? evidence = null;
+            foreach (var pair in pairs)
+            {
+                var (pin, bore, pinFace, boreFace) = surfaces.Place(a.Owner, pair.AFace)!.IsBore ? (b, a, pair.BFace, pair.AFace) : (a, b, pair.AFace, pair.BFace);
+                var shaft = 2 * surfaces.Place(pin.Owner, pinFace)!.Surface.Cylinder!.Value.Radius; var hole = 2 * surfaces.Place(bore.Owner, boreFace)!.Surface.Cylinder!.Value.Radius;
+                // The length of a full ring with the same area, so a cross hole or a slot shortens it.
+                var engaged = pairs.Sum(p => p.AreaMm2) / (Math.PI * Math.Min(shaft, hole));
+                var sign = limits.Rule == AssemblyFitRule.Clearance ? -1 : 1; var word = limits.Rule == AssemblyFitRule.Clearance ? "clearance" : limits.Rule == AssemblyFitRule.Thread ? "thread overlap" : "interference";
+                double nominal = Clean(sign * (shaft - hole)), low = nominal, high = nominal; string? sizes = null;
+                if (limits.Rule != AssemblyFitRule.Thread)
+                {
+                    var onPin = tolerances.Diameter(pin.Owner.DefinitionIdentity, pinFace); var onBore = tolerances.Diameter(bore.Owner.DefinitionIdentity, boreFace);
+                    if (onPin is null || onBore is null)
+                    {
+                        var missing = onPin is null ? pin : bore;
+                        Error("tolerance-missing", $"{contract} needs both diameters toleranced, and '{missing.Path}' (Ø{N(onPin is null ? shaft : hole)}) has no tolerance. A nominal size alone does not say whether the parts will fit. "
+                            + "In that part's Pmi, write Dimension Name { target: ItsRegion; tolerance: PlusMinus(0.004mm, 0.004mm) }.", source.SourceSpan);
+                        return null;
+                    }
+                    var loose = shaft - onPin.Value.Minus - hole - onBore.Value.Plus; var tight = shaft + onPin.Value.Plus - hole + onBore.Value.Minus;
+                    (low, high) = sign > 0 ? (Clean(loose), Clean(tight)) : (Clean(-tight), Clean(-loose));
+                    sizes = $"pin Ø{N(shaft)} +{N(onPin.Value.Plus)} −{N(onPin.Value.Minus)}, bore Ø{N(hole)} +{N(onBore.Value.Plus)} −{N(onBore.Value.Minus)}";
+                }
+                evidence = new(limits, nominal, low, high, engaged, shaft, hole);
+                const double noise = 1e-9;
+                if (low < limits.MinimumMm - noise || high > limits.MaximumMm + noise)
+                {
+                    Error("fit-out-of-range", limits.Rule == AssemblyFitRule.Thread
+                        ? $"{contract} is a thread of {N(limits.PitchMm!.Value)} mm pitch, whose tap drill leaves an overlap of {N(limits.MinimumMm)} to {N(limits.MaximumMm)} mm on diameter; '{pin.Path}' (Ø{N(shaft)}) in '{bore.Path}' (Ø{N(hole)}) has {N(nominal)}. "
+                            + $"Drill Ø{N(shaft - limits.MaximumMm)} to Ø{N(shaft - limits.MinimumMm)}."
+                        : $"{contract} allows {N(limits.MinimumMm)} to {N(limits.MaximumMm)} mm of {word} on diameter; at the tolerance limits '{pin.Path}' in '{bore.Path}' has {N(low)} to {N(high)} ({sizes}).", source.SourceSpan);
+                    return evidence;
+                }
+                if (limits.EngagementMm is { } least && engaged < least - 1e-3)
+                { Error("engagement-short", $"{contract} needs {N(least)} mm of engagement; '{pin.Path}' is {N(engaged)} mm in '{bore.Path}'.", source.SourceSpan); return evidence; }
+            }
+            return evidence;
+
+            static double Clean(double value) => Math.Round(value, 9) + 0.0;
+            static string N(double value) => value.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture);
         }
     }
 

@@ -108,7 +108,8 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
 | --- | --- | --- |
 | `Seated` | plane on plane, or cylinder in cylinder of equal radius | they touch |
 | `Fused` | the same | they touch, and no joint lets the parts move against each other |
-| `Pressed` | cylinder in cylinder | they touch or interfere, and no joint lets the parts move against each other |
+| `Pressed` | cylinder in cylinder | the interference is within `interference` at the parts' tolerance limits, and no joint lets the parts move against each other |
+| `Threaded` | cylinder in cylinder | the overlap is what the thread's `pitch` gives, and no joint lets the parts move against each other |
 | `Journal` | cylinder in cylinder | the gap equals `clearance` |
 | `Guide` | plane on plane, or cylinder in cylinder | the gap equals `clearance` |
 
@@ -116,14 +117,13 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
   diameter. `Journal` and `Guide` need it, unless the contact is on a `Mate` whose
   Interface has a `Fit`; the gap then comes from the nominal diameters.
 - `contact:` goes on a typed joint or a `Mate`, with one Region on each side. `Fixed` takes
-  `Seated`, `Pressed` or `Fused`; `Revolute` takes `Journal`; `Prismatic` takes `Guide`;
+  `Seated`, `Pressed`, `Fused` or `Threaded`; `Revolute` takes `Journal`; `Prismatic` takes `Guide`;
   `Axial` takes `Journal` or `Guide`.
 - The faces must overlap. A contact between flat faces that are apart, tilted, or side by
   side rejects, and the message gives the measured distance or angle.
 - A `Seated` contact across a moving joint may be open in the compiled configuration, like
   a lifted valve. It is reported as open, not rejected.
-- `Pressed` reports how far the surfaces overlap. It does not judge whether that fit is
-  sensible.
+- `Pressed` needs `interference` and `Threaded` needs `pitch`. See [Fits](#fits).
 - Other surfaces, such as cones and free-form faces, cannot be checked and reject.
 
 For a numbered family, list the Regions and state how many pairs touch:
@@ -142,6 +142,63 @@ moves cannot drop a contact unnoticed.
 
 Contacts also work inside a Subassembly, where each occurrence gets its own, and in a
 Pattern entry.
+
+#### Fits
+
+An Interface can state what a press fit must be. It names no part. Any pin and bore that
+satisfy it can use it:
+
+```firmament
+Interface<Fixed> DowelPress {
+    Role Pin requires DatumFrameCapable, CylinderCapable
+    Role Bore requires DatumFrameCapable, CylinderCapable
+    Fit Pin inside Bore interference 0.005mm..0.035mm
+    Engagement >= 10mm
+}
+Mate PinInBracket: DowelPress { Pin: Pinned.Pin.Shank; Bore: Pinned.Bracket.Dowel }
+```
+
+The Mate places the part, makes the `Pressed` contact, and permits the overlap. Each port
+publishes a frame and the surface that fits, together:
+
+```firmament
+Region Wall { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+Pmi { Dimension Diameter { target: Wall; tolerance: PlusMinus(0.004mm, 0.004mm) } }
+expose { Semantic Shank { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; Region Wall; } }
+```
+
+| Limit | Meaning, on diameter |
+| --- | --- |
+| `interference 0.005mm..0.035mm` | How much larger the pin is than the bore |
+| `clearance 0.01mm..0.05mm` | How much larger the bore is than the pin. The contact is a `Journal`. |
+| `thread 1mm` | The pitch. A screw drawn at its major diameter overlaps the tap drill's hole by half to all of the basic thread. |
+
+- Sizes come from the built faces, and tolerances from each part's own Pmi. The largest pin
+  in the smallest bore, and the smallest pin in the largest bore, must both be in the range.
+- `interference` and `clearance` need a tolerance on both diameters. A `thread` does not.
+- `Engagement` is the least length of full contact. A cross hole or a slot shortens it.
+- When a port publishes several Regions, name one: `Fit Pin inside Bore.Seat`.
+- For one pair, write the limit on the contact:
+  `contact: Pressed { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore; interference: 0mm..0.02mm }`, or
+  `contact: Threaded { a: ...; b: ...; pitch: 1mm }`. Both take `engagement: 10mm`.
+- The contact fields `clearance` and the reported gap are between the surfaces, so they are
+  half of a Fit's numbers.
+
+See [`press-fit.firmament`](../../../../fixtures/Canonical/AssemblyInterfaces/press-fit.firmament).
+
+#### Overlapping parts
+
+Two parts cannot occupy the same space unless a Fit allows it, and then only in the ring
+between the two radii.
+
+- Two convex parts with flat faces: an overlap is an error, and the Assembly does not export.
+- Any other parts: an overlap is the warning `assembly-solid-overlap`. It gives a point that
+  is inside both solids.
+
+The second check samples points. It reports only overlaps that it has proved, and it can miss
+a small one: between two round faces that are not coaxial, less than about 0.2 mm on a
+40 mm part. A part with a face that cannot be meshed is not checked, and `asm check
+--contacts` names it.
 
 #### Find what is undeclared
 

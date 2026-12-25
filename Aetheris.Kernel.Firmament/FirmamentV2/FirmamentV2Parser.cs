@@ -3028,7 +3028,9 @@ public static partial class FirmamentV2Parser
             // A projected dimension names construction parameters; the compiler supplies the value.
             var raw = Field(r, "target") ?? "";
             var listed = raw.TrimStart().StartsWith('[') ? PmiNames(raw.Replace(".", "__DOT__"), diagnostics).Select(n => n.Replace("__DOT__", ".")).ToArray() : [raw.Trim()];
-            foreach (var t in listed.Where(t => !aliases.Contains("param:" + t)))
+            // A hole, or a Region of one, stands for its shaft wall.
+            if (listed is [var single] && holeNames.Contains(single)) listed = [$"face({single}.Wall)"];
+            foreach (var t in listed.Where(t => !aliases.Contains("param:" + t) && !(listed.Length == 1 && ConstructionFaceTargetRegex.IsMatch(t))))
                 diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{t}' is not a dimensionable parameter of this part (for example pocket.Depth, hub.Diameter or stock.Height)");
             if (listed.Length == 0 || listed.Distinct(StringComparer.Ordinal).Count() != listed.Length
                 || listed.Select(t => t[(t.LastIndexOf('.') + 1)..]).Distinct().Count() != 1)

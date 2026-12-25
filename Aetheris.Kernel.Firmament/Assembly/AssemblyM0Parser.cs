@@ -357,12 +357,14 @@ public sealed class AssemblyM0Parser
             }
             if (explicitFamily && requirements.Length == 0)
             {
+                // The author may name the two roles.
+                var (first, second) = roles.Length == 2 ? (roles[0].Name, roles[1].Name) : ("A", "B");
                 requirements = family switch
                 {
-                    MechanicalInterfaceFamily.Fixed => [new(PlacementConstraintKind.FrameCoincident, "A", ".", "B", ".")],
-                    MechanicalInterfaceFamily.Axial => [new(PlacementConstraintKind.AxisCoincident, "A", "Axis", "B", "Axis")],
-                    MechanicalInterfaceFamily.Revolute => [new(PlacementConstraintKind.AxisCoincident, "A", "Axis", "B", "Axis"), new(PlacementConstraintKind.PlaneCoincident, "A", "Seat", "B", "Seat")],
-                    MechanicalInterfaceFamily.Prismatic => [new(PlacementConstraintKind.FrameCoincident, "A", ".", "B", ".")],
+                    MechanicalInterfaceFamily.Fixed => [new(PlacementConstraintKind.FrameCoincident, first, ".", second, ".")],
+                    MechanicalInterfaceFamily.Axial => [new(PlacementConstraintKind.AxisCoincident, first, "Axis", second, "Axis")],
+                    MechanicalInterfaceFamily.Revolute => [new(PlacementConstraintKind.AxisCoincident, first, "Axis", second, "Axis"), new(PlacementConstraintKind.PlaneCoincident, first, "Seat", second, "Seat")],
+                    MechanicalInterfaceFamily.Prismatic => [new(PlacementConstraintKind.FrameCoincident, first, ".", second, ".")],
                     _ => []
                 };
             }

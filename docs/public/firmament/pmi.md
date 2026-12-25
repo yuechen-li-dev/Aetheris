@@ -76,6 +76,7 @@ the built geometry, so it cannot disagree with the part:
 | `boss.Height`, `boss.Diameter`, `boss.Length`, `boss.Width`, `boss.Radius` | Boss height above its support; round or rectangular size; corner radius |
 | `pocket.Depth`, `pocket.Diameter`, `pocket.Length`, `pocket.Width`, `pocket.Radius` | Pocket depth to its floor; size; corner radius |
 | `finish.Distance` | An equal-distance 45° chamfer (`EdgeFinish<Chamfer>`) |
+| `Shank`, `face(Body.Side("profile:..."))`, `Seat` | Diameter of one round face: a Region, a selector or a hole |
 
 `Length` runs along X and `Width` along Y, as `Rect2` writes `size: [x, y]`. A list
 of the same parameter on several features (`[left.Depth, right.Depth]`) is one

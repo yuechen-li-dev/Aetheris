@@ -15,10 +15,9 @@ Agreed 2026-12-25.
   errors that show the fix, parameter ranges, and points measured from a corner. See
   [the report](reports/2026-12/source-lowering.md).
 - [x] **6. Rebuild Helios Nightly** on the current kernel. Aetheris 5ceb006e, Helios 72e60f07.
-- [ ] **7. Overlaps of curved parts are not reported.** Larger than the oversized pin it was filed as. `BrepSolidInterference` proves an
-  overlap only between convex solids with flat faces and skips every other pair without a message: two 40 mm sleeves placed 5 mm
-  apart export cleanly, two blocks placed the same way are refused. A sampled point of one surface strictly inside the other
-  solid would prove an overlap for any shape. Decide first: is an overlap declared `Pressed` allowed, and is an undeclared
-  one an error or a warning?
+- [x] **7a. Fits and overlaps.** An Interface states a press fit or a thread, checked on the built faces at the tolerance limits, and
+  permits that overlap. Overlaps of curved parts are found, as warnings. See [the report](reports/2026-12/fits-and-overlaps.md).
+- [ ] **7b. Make every undeclared overlap an error.** 21 canonical assemblies have one today. Most are welds and glued joints modelled as
+  solids that run into each other, so they need a declaration of their own first. Decide its form.
 - [ ] **8. FEA B2:** `Bonded` and `Separate` contacts, and `structural:` on `Material`. Then B3 and B4.
 - [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed.

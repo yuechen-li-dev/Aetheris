@@ -357,7 +357,10 @@ public sealed class AssemblyM0Compiler
     }
 
     private static bool HasCapability(SemanticValue value, string capability) =>
-        value.Capabilities.Values.Any(x => string.Equals(x.Name, capability, StringComparison.Ordinal));
+        value.Capabilities.Values.Any(x => string.Equals(x.Name, capability, StringComparison.Ordinal))
+        // A Region has faces only once its part is built. Until then a contact or Fit that needs a cylinder checks it later.
+        || capability is "CylinderCapable" or "BoundaryRegionCapable" && value.ExposedMembers.Values.Append(value).Any(v => v.Capabilities.Supports<BoundaryRegionCapability>()
+            && (capability == "BoundaryRegionCapable" || v.Capabilities.Supports<CylinderCapability>() || !v.TryBinding<ExactBrepRegionBinding>(out _)));
 
     private static IReadOnlyList<MateIr> ValidateGearInterfaces(IReadOnlyList<MateIr> mates,
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<AssemblyInstanceIr> instances,
@@ -1018,7 +1021,7 @@ public sealed class AssemblyM0Compiler
         foreach (var mate in mates)
         {
             var definition = interfaces.Values.Single(x => x.StableId == mate.InterfaceStableId);
-            if (definition.Fit is not { } fit) continue;
+            if (definition.Fit is not { Limits: null } fit) continue; // a Fit between surfaces is measured on the built parts
             var shaft = mate.Roles.FirstOrDefault(x => x.Role == fit.ShaftRole);
             var bore = mate.Roles.FirstOrDefault(x => x.Role == fit.BoreRole);
             if (shaft is null || bore is null) continue;
@@ -1048,7 +1051,14 @@ public sealed class AssemblyM0Compiler
                 max = nominal + symmetric - 2d * Math.Max(0, variation.CoatingThicknessMm - variation.CoatingThicknessToleranceMm);
             }
             var compatible = min >= 0;
-            if (!compatible) diagnostics.Add(new(IncompatibleDimensions, $"Mate '{mate.Name}' fit ranges from {min:G6} to {max:G6} {sd.Unit} (nominal {nominal:G6}).", AssemblyDiagnosticSeverity.Warning));
+            // With a Variation, a sheet-metal product judges its policy itself and reports how to repair it.
+            if (fit is { Policy: { } policy, Variation: null })
+            {
+                compatible = min >= policy.MinimumClearanceMm - 1e-9 && max <= policy.MaximumClearanceMm + 1e-9;
+                if (!compatible) diagnostics.Add(new("assembly-fit-out-of-range", $"Mate '{mate.Name}': clearance is {min:0.######} to {max:0.######} mm at the tolerance limits (nominal {nominal:0.######}); "
+                    + $"Interface '{definition.Name}' allows {policy.MinimumClearanceMm:0.######} to {policy.MaximumClearanceMm:0.######} mm."));
+            }
+            else if (!compatible) diagnostics.Add(new(IncompatibleDimensions, $"Mate '{mate.Name}' fit ranges from {min:G6} to {max:G6} {sd.Unit} (nominal {nominal:G6}).", AssemblyDiagnosticSeverity.Warning));
             result.Add(new(mate.StableId, nominal, min, max, sd.Unit, compatible,
                 Classify(nominal, nominal), Classify(min, max), Math.Max(0, -min),
                 contributions.OrderByDescending(item => item.WorstCaseClearanceReductionMm).ThenBy(item => item.Source, StringComparer.Ordinal).ToArray(),
@@ -1077,7 +1087,7 @@ public sealed class AssemblyM0Compiler
         foreach (var mate in mates.OrderBy(item => item.StableId, StringComparer.Ordinal))
         {
             var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
-            if (definition.Fit is not { } fit) continue;
+            if (definition.Fit is not { Limits: null } fit) continue;
             var shaft = mate.Roles.FirstOrDefault(role => role.Role == fit.ShaftRole);
             var bore = mate.Roles.FirstOrDefault(role => role.Role == fit.BoreRole);
             if (shaft is null || bore is null) continue;

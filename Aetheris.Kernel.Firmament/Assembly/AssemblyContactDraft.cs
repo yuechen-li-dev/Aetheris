@@ -60,8 +60,8 @@ public static class AssemblyContactDraft
                 pathA = pathA[2..]; pathB = pathB[2..];
             }
             else { pathA = [rootName, .. pathA]; pathB = [rootName, .. pathB]; }
-            var kind = found.Surface == SurfaceGeometryKind.Plane
-                ? found.Status == AssemblyContactStatus.Touching ? AssemblyContactKind.Seated : AssemblyContactKind.Guide
+            // A round pair that only touches is a seat until its author gives it an interference, and tolerances to judge it by.
+            var kind = found.Status == AssemblyContactStatus.Touching ? AssemblyContactKind.Seated : found.Surface == SurfaceGeometryKind.Plane ? AssemblyContactKind.Guide
                 : found.Status == AssemblyContactStatus.Clearance ? Slides(a.StableId, b.StableId) ? AssemblyContactKind.Guide : AssemblyContactKind.Journal : AssemblyContactKind.Pressed;
             if (!scopes.TryGetValue(where, out var entries)) scopes[where] = entries = [];
             var entry = new Entry(new(string.Join('.', pathA[..^1]), pathA[^1]), new(string.Join('.', pathB[..^1]), pathB[^1]), kind, Math.Round(found.GapMm, 6));
@@ -93,7 +93,9 @@ public static class AssemblyContactDraft
                 var stem = Regex.Replace(Leaf(family.Key.Item1) + "On" + Leaf(family.Key.Item2), @"\W|_", ""); var name = stem;
                 for (var i = 2; !names.Add(name); i++) name = stem + i;
                 var a = family.Select(e => e.A.Path + "." + e.A.Port).Distinct().ToArray(); var b = family.Select(e => e.B.Path + "." + e.B.Port).Distinct().ToArray();
-                var clearance = family.Key.Kind is AssemblyContactKind.Journal or AssemblyContactKind.Guide ? $"; clearance: {family.Key.GapMm.ToString("0.######", CultureInfo.InvariantCulture)}mm" : "";
+                // Only the author knows how much a press fit may interfere, so the measured amount is a starting point.
+                var clearance = family.Key.Kind == AssemblyContactKind.Pressed ? $"; interference: 0mm..{Math.Max(.001, -2 * family.Key.GapMm).ToString("0.######", CultureInfo.InvariantCulture)}mm"
+                    : family.Key.Kind is AssemblyContactKind.Journal or AssemblyContactKind.Guide ? $"; clearance: {family.Key.GapMm.ToString("0.######", CultureInfo.InvariantCulture)}mm" : "";
                 text.AppendLine(family.Count() == 1 ? $"Interface<Contact> {name} {{ a: {a[0]}; b: {b[0]}; kind: {family.Key.Kind}{clearance} }}"
                     : $"Interface<Contact> {name} {{\n  a: {List(a)}\n  b: {List(b)}\n  kind: {family.Key.Kind}{clearance}; count: {family.Count()}\n}}");
             }

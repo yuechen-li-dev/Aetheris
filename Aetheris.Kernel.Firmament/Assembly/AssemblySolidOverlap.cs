@@ -1,0 +1,354 @@
+using System.Runtime.CompilerServices;
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Execution;
+using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Math;
+
+namespace Aetheris.Kernel.Firmament.Assembly;
+
+/// <summary>Two parts that are solid in the same place. The witness lies at least DepthMm inside both.</summary>
+internal sealed record AssemblyOverlap(AssemblyInstanceIr A, AssemblyInstanceIr B, Point3D Witness, double DepthMm);
+internal sealed record OverlapWitness(Point3D Point, double DepthMm);
+
+/// <summary>
+/// Finds parts whose solids overlap, for any surfaces. An overlap is reported only with a point proved to lie inside both
+/// solids: farther from each display mesh than that mesh can be from its surface. Points are sampled, so a small overlap can be
+/// missed; one that is not there is never reported. A declared press fit or thread permits the ring between its two radii.
+/// </summary>
+/// <param name="content">The content key of each definition, by which a session reuses its meshes and the pairs that did not change.</param>
+internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces,
+    AssemblyDefinitionCache? cache = null, IReadOnlyDictionary<string, string>? content = null)
+{
+    private const double Touch = 1e-5;
+    // Less than a micrometre is how a part rests on another, not a mistake.
+    private const double Least = 1e-3;
+    private const int SamplesPerSide = 600;
+
+    private sealed record Placed(AssemblyInstanceIr Part, OverlapMesh Mesh, Transform3D World, Transform3D Local, Point3D Min, Point3D Max)
+    {
+        internal double? Depth(Point3D world) { var p = Local.Apply(world); return Mesh.Contains(p) ? Mesh.Clearance(p) : null; }
+    }
+
+    /// <summary>A ring around an axis where a declared fit lets two parts overlap.</summary>
+    private readonly record struct Ring(Point3D Origin, Vector3D Axis, double Inner, double Outer)
+    {
+        internal bool Holds(Point3D p) { var d = p - Origin; var r = (d - Axis * d.Dot(Axis)).Length; return r >= Inner - Touch && r <= Outer + Touch; }
+    }
+
+    /// <param name="notChecked">Pairs whose boxes overlap but where a part has a face that cannot be meshed.</param>
+    internal IReadOnlyList<AssemblyOverlap> Find(out IReadOnlyList<string> notChecked)
+    {
+        var parts = ir.Instances.Where(i => geometry.InstanceBodies.ContainsKey(i.StableId) && i.ResolvedTransform is not null).OrderBy(i => i.StableId, StringComparer.Ordinal).ToArray();
+        notChecked = [];
+        if (parts.Length < 2) return [];
+        var definitions = parts.Select(p => p.DefinitionIdentity).Distinct(StringComparer.Ordinal).ToArray();
+        var built = KernelParallel.Map(definitions.Where(d => Key(d) is not { } key || !cache!.OverlapMeshes.Contains(key)).ToArray(),
+            d => (Definition: d, Mesh: geometry.DefinitionBodies.TryGetValue(d, out var body) ? OverlapMesh.Create(body, f => surfaces.Patch(d, f)) : null)).ToDictionary(p => p.Definition, p => p.Mesh, StringComparer.Ordinal);
+        var meshes = definitions.ToDictionary(d => d, d => Key(d) is { } key ? cache!.OverlapMeshes.GetOrAdd(key, () => built[d]) : built[d], StringComparer.Ordinal);
+        var missing = new List<string>();
+        var placed = parts.Select(part =>
+        {
+            if (meshes[part.DefinitionIdentity] is not { } mesh) { missing.Add(part.Path.ToString()); return null; }
+            var world = Transform3D.FromRowMajor(part.ResolvedTransform!.Matrix);
+            var (min, max) = AssemblyContactGeometry.Bounds(mesh.Triangles.SelectMany(t => new[] { world.Apply(t.A), world.Apply(t.B), world.Apply(t.C) }));
+            return new Placed(part, mesh, world, world.Inverse(), min, max);
+        }).OfType<Placed>().ToArray();
+        notChecked = missing;
+        var pairs = new List<(Placed A, Placed B)>();
+        for (var i = 0; i < placed.Length; i++)
+            for (var j = i + 1; j < placed.Length; j++)
+                if (Meet(placed[i], placed[j]) is not null) pairs.Add((placed[i], placed[j]));
+        var keys = pairs.Select(p => PairKey(p.A, p.B)).ToArray();
+        var changed = Enumerable.Range(0, pairs.Count).Where(i => keys[i] is null || !cache!.Overlaps.Contains(keys[i]!)).ToArray();
+        // Faces are placed on demand and cached, so the exact comparison of flat and round faces runs first, on one thread.
+        var shallow = changed.Select(i => Shallow(pairs[i].A, pairs[i].B, Rings(pairs[i].A.Part, pairs[i].B.Part))).ToArray();
+        var found = KernelParallel.Map(Enumerable.Range(0, changed.Length).ToArray(), n => shallow[n] ?? Deep(pairs[changed[n]].A, pairs[changed[n]].B, Rings(pairs[changed[n]].A.Part, pairs[changed[n]].B.Part)));
+        var fresh = changed.Zip(found).ToDictionary(p => p.First, p => p.Second);
+        var result = new List<AssemblyOverlap>();
+        for (var i = 0; i < pairs.Count; i++)
+        {
+            var at = i; var witness = keys[i] is { } key ? cache!.Overlaps.GetOrAdd(key, () => fresh[at]) : fresh[i];
+            if (witness is not null) result.Add(new(pairs[i].A.Part, pairs[i].B.Part, witness.Point, witness.DepthMm));
+        }
+        return result;
+    }
+
+    private string? Key(string definition) => cache is null ? null : content?.GetValueOrDefault(definition);
+
+    private string? PairKey(Placed a, Placed b) => Key(a.Part.DefinitionIdentity) is { } ka && Key(b.Part.DefinitionIdentity) is { } kb
+        ? string.Join('|', new[] { ka, Numbers(a.Part.ResolvedTransform!.Matrix), kb, Numbers(b.Part.ResolvedTransform!.Matrix) }
+            .Concat(Rings(a.Part, b.Part).Select(r => Numbers([r.Origin.X, r.Origin.Y, r.Origin.Z, r.Axis.X, r.Axis.Y, r.Axis.Z, r.Inner, r.Outer])))) : null;
+    private static string Numbers(IEnumerable<double> values) => string.Join(',', values.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+
+    private Ring[] Rings(AssemblyInstanceIr a, AssemblyInstanceIr b) => ir.Contacts.Where(c => c.Fit is { Limits.Rule: AssemblyFitRule.Interference or AssemblyFitRule.Thread }
+            && (c.AOccurrenceId == a.StableId && c.BOccurrenceId == b.StableId || c.AOccurrenceId == b.StableId && c.BOccurrenceId == a.StableId))
+        .Select(c =>
+        {
+            var owner = c.AOccurrenceId == a.StableId ? a : b;
+            var cylinder = surfaces.Place(owner, c.Faces[0].AFace)!.Surface.Cylinder!.Value; var axis = cylinder.Axis.ToVector();
+            return new Ring(cylinder.Origin, axis / axis.Length, c.Fit!.BoreDiameterMm / 2, c.Fit.ShaftDiameterMm / 2);
+        }).ToArray();
+
+    private static (Point3D Min, Point3D Max)? Meet(Placed a, Placed b)
+    {
+        var min = new Point3D(Math.Max(a.Min.X, b.Min.X), Math.Max(a.Min.Y, b.Min.Y), Math.Max(a.Min.Z, b.Min.Z));
+        var max = new Point3D(Math.Min(a.Max.X, b.Max.X), Math.Min(a.Max.Y, b.Max.Y), Math.Min(a.Max.Z, b.Max.Z));
+        return max.X - min.X > Touch && max.Y - min.Y > Touch && max.Z - min.Z > Touch ? (min, max) : null;
+    }
+
+    /// <summary>
+    /// Two facing planes, or a shaft in a bore, that pass each other by less than a mesh can resolve. The gap comes from the exact
+    /// surfaces. Halfway between them, a point is inside a part when no other face of that part is as near.
+    /// </summary>
+    private OverlapWitness? Shallow(Placed a, Placed b, Ring[] allowed)
+    {
+        const double deepest = .5;
+        var bFaces = b.Mesh.Faces.Select(id => surfaces.Place(b.Part, id)).OfType<AssemblyContactGeometry.Face>().Where(f => f.IsPlane || f.IsCylinder).ToArray();
+        foreach (var fa in a.Mesh.Faces.Select(id => surfaces.Place(a.Part, id)).OfType<AssemblyContactGeometry.Face>().Where(f => f.IsPlane || f.IsCylinder))
+            foreach (var fb in bFaces)
+            {
+                if (fa.IsPlane != fb.IsPlane || !AssemblyContactFinder.Near(fa.Min, fa.Max, fb.Min, fb.Max, deepest)) continue;
+                var between = new List<Point3D>();
+                if (AssemblyContactGeometry.Meet(fa, fb, deepest, between) is not { Gap: < -Least and var gap }) continue;
+                foreach (var q in between.Where(q => !allowed.Any(r => r.Holds(q))).Take(64))
+                    if (a.Mesh.Clear(a.Local.Apply(q), -gap, fa.Id) && b.Mesh.Clear(b.Local.Apply(q), -gap, fb.Id)) return new(q, -gap / 2);
+            }
+        return null;
+    }
+
+    private static OverlapWitness? Deep(Placed a, Placed b, Ring[] allowed)
+    {
+        var (min, max) = Meet(a, b)!.Value;
+        return Side(a, b) ?? Side(b, a);
+
+        // Every point of a's surface that lies in b shows an overlap just under that surface.
+        OverlapWitness? Side(Placed from, Placed into)
+        {
+            foreach (var (p, normal) in Samples(from, min, max))
+            {
+                var inside = into.Local.Apply(p); var contained = into.Mesh.Contains(inside);
+                // Most points are outside and far away: look no farther than the coincident case needs.
+                var nearest = into.Mesh.Nearest(inside, contained ? double.MaxValue : Touch + into.Mesh.Slack);
+                double[] steps;
+                if (nearest.Distance > Touch && contained) steps = [nearest.Distance / 2, nearest.Distance / 8];
+                // One surface on the other, with both parts' material on the same side.
+                else if (nearest.Distance <= nearest.Slack + Touch && into.World.Apply(nearest.Normal).Dot(normal) > .99) steps = [.02, .2, 2];
+                else continue;
+                foreach (var step in steps)
+                {
+                    var q = p - normal * step;
+                    if (allowed.Any(r => r.Holds(q))) continue;
+                    if (from.Depth(q) is { } one and > Least && into.Depth(q) is { } other and > Least) return new(q, Math.Min(one, other));
+                }
+            }
+            return null;
+        }
+    }
+
+    /// <summary>Points spread over the part of a surface inside a box, each with its outward normal.</summary>
+    private static IEnumerable<(Point3D Point, Vector3D Normal)> Samples(Placed part, Point3D min, Point3D max)
+    {
+        var pieces = new List<(Point3D A, Point3D B, Point3D C, Vector3D Normal)>(); var total = 0d;
+        foreach (var t in part.Mesh.Triangles)
+        {
+            var (a, b, c) = (part.World.Apply(t.A), part.World.Apply(t.B), part.World.Apply(t.C));
+            if (Math.Max(a.X, Math.Max(b.X, c.X)) < min.X || Math.Min(a.X, Math.Min(b.X, c.X)) > max.X || Math.Max(a.Y, Math.Max(b.Y, c.Y)) < min.Y
+                || Math.Min(a.Y, Math.Min(b.Y, c.Y)) > max.Y || Math.Max(a.Z, Math.Max(b.Z, c.Z)) < min.Z || Math.Min(a.Z, Math.Min(b.Z, c.Z)) > max.Z) continue;
+            var polygon = Clip([a, b, c], min, max);
+            var normal = part.World.Apply(t.Normal);
+            for (var i = 1; i + 1 < polygon.Count; i++)
+            {
+                var area = (polygon[i] - polygon[0]).Cross(polygon[i + 1] - polygon[0]).Length / 2;
+                if (area > 1e-12) { pieces.Add((polygon[0], polygon[i], polygon[i + 1], normal)); total += area; }
+            }
+        }
+        if (pieces.Count == 0) yield break;
+        // The middle of each piece first, then a finer pass over the large ones.
+        var stride = Math.Max(1, pieces.Count / (SamplesPerSide / 2));
+        for (var i = 0; i < pieces.Count; i += stride) yield return (At(pieces[i], 1 / 3d, 1 / 3d), pieces[i].Normal);
+        foreach (var piece in pieces)
+        {
+            var share = (piece.B - piece.A).Cross(piece.C - piece.A).Length / 2 / total * SamplesPerSide / 2;
+            var n = (int)Math.Min(16, Math.Sqrt(share));
+            if (n < 2) continue;
+            for (var i = 0; i < n; i++)
+                for (var j = 0; j < n - i; j++) yield return (At(piece, (i + 1 / 3d) / n, (j + 1 / 3d) / n), piece.Normal);
+        }
+
+        static Point3D At((Point3D A, Point3D B, Point3D C, Vector3D Normal) t, double u, double v) => t.A + (t.B - t.A) * u + (t.C - t.A) * v;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static List<Point3D> Clip(List<Point3D> polygon, Point3D min, Point3D max)
+    {
+        for (var side = 0; side < 6 && polygon.Count > 0; side++)
+        {
+            double Inside(Point3D p) => side switch { 0 => p.X - min.X, 1 => max.X - p.X, 2 => p.Y - min.Y, 3 => max.Y - p.Y, 4 => p.Z - min.Z, _ => max.Z - p.Z };
+            if (polygon.TrueForAll(p => Inside(p) >= 0)) continue;
+            var next = new List<Point3D>(polygon.Count + 1);
+            for (var i = 0; i < polygon.Count; i++)
+            {
+                var p = polygon[i]; var q = polygon[(i + 1) % polygon.Count]; var dp = Inside(p); var dq = Inside(q);
+                if (dp >= 0) next.Add(p);
+                if (dp > 0 && dq < 0 || dp < 0 && dq > 0) next.Add(p + (q - p) * (dp / (dp - dq)));
+            }
+            polygon = next;
+        }
+        return polygon;
+    }
+}
+
+/// <summary>
+/// A part's display mesh in a box tree. Slack is how far a triangle can be from the surface it stands for: zero on a plane, and
+/// otherwise twice the sagitta of its three edges, added up. The sagitta follows from the surface normals at the corners.
+/// </summary>
+internal sealed class OverlapMesh
+{
+    internal readonly record struct Triangle(Point3D A, Point3D B, Point3D C, Vector3D Normal, double Slack, int Face);
+    private readonly record struct Node(Point3D Min, Point3D Max, double Slack, int Start, int Count, int Right);
+    // Three directions that no ordinary part is aligned with.
+    private static readonly Vector3D[] Rays = [Unit(.5377, .8319, .1373), Unit(-.7269, .2137, .6528), Unit(.1791, -.4583, .8706)];
+
+    internal Triangle[] Triangles { get; }
+    internal int[] Faces { get; }
+    internal double Slack { get; }
+    private readonly List<Node> nodes = [];
+
+    private OverlapMesh(Triangle[] triangles) { Triangles = triangles; Faces = triangles.Select(t => t.Face).Distinct().ToArray(); Slack = triangles.Max(t => t.Slack); Build(0, triangles.Length); }
+
+    /// <summary>Null when a face has no mesh, because the solid is then open.</summary>
+    internal static OverlapMesh? Create(BrepBody body, Func<int, Core.Brep.Tessellation.DisplayFaceMeshPatch?> mesh)
+    {
+        var triangles = new List<Triangle>();
+        foreach (var face in body.Topology.Faces)
+        {
+            if (mesh(face.Id.Value) is not { TriangleIndices.Count: > 0 } patch) return null;
+            var flat = body.TryGetFaceSurfaceGeometry(face.Id, out var surface) && surface?.Kind == SurfaceGeometryKind.Plane;
+            for (var i = 0; i + 2 < patch.TriangleIndices.Count; i += 3)
+            {
+                var (ia, ib, ic) = (patch.TriangleIndices[i], patch.TriangleIndices[i + 1], patch.TriangleIndices[i + 2]);
+                var (a, b, c) = (patch.Positions[ia], patch.Positions[ib], patch.Positions[ic]);
+                var n = (b - a).Cross(c - a); var size = n.Length; if (size == 0) continue;
+                n *= 1 / size;
+                var (na, nb, nc) = (patch.Normals[ia], patch.Normals[ib], patch.Normals[ic]);
+                if (n.Dot(na + nb + nc) < 0) n = -n;
+                triangles.Add(new(a, b, c, n, flat ? 1e-7 : 1e-6 + Sag(b - a, na, nb) + Sag(c - b, nb, nc) + Sag(a - c, nc, na), face.Id.Value));
+            }
+        }
+        return triangles.Count == 0 ? null : new(triangles.ToArray());
+
+        // On an arc, a chord leaves the tangent plane at its end by four times its sagitta. An edge along a straight ruling does not leave it.
+        static double Sag(Vector3D edge, Vector3D from, Vector3D to) => Math.Max(Math.Abs(edge.Dot(from)), Math.Abs(edge.Dot(to))) / 2;
+    }
+
+    private int Build(int start, int count)
+    {
+        var (min, max) = AssemblyContactGeometry.Bounds(Triangles.Skip(start).Take(count).SelectMany(t => new[] { t.A, t.B, t.C }));
+        var slack = 0d; for (var i = start; i < start + count; i++) slack = Math.Max(slack, Triangles[i].Slack);
+        var index = nodes.Count; nodes.Add(default);
+        if (count <= 4) { nodes[index] = new(min, max, slack, start, count, 0); return index; }
+        var size = max - min; var axis = size.X >= size.Y && size.X >= size.Z ? 0 : size.Y >= size.Z ? 1 : 2;
+        Array.Sort(Triangles, start, count, Comparer<Triangle>.Create((s, t) => Key(s).CompareTo(Key(t))));
+        Build(start, count / 2);
+        nodes[index] = new(min, max, slack, start, 0, Build(start + count / 2, count - count / 2));
+        return index;
+
+        double Key(Triangle t) => axis switch { 0 => t.A.X + t.B.X + t.C.X, 1 => t.A.Y + t.B.Y + t.C.Y, _ => t.A.Z + t.B.Z + t.C.Z };
+    }
+
+    /// <summary>Three rays must agree, so one that slips through a seam between two faces decides nothing.</summary>
+    internal bool Contains(Point3D p)
+    {
+        foreach (var ray in Rays) if (Crossings(p, ray) % 2 == 0) return false;
+        return true;
+    }
+
+    /// <summary>How far a point is, at least, from the true surface; negative when the mesh cannot tell.</summary>
+    internal double Clearance(Point3D p) { var best = double.MaxValue; Search(p, double.MaxValue, t => best = Math.Min(best, Distance(p, t) - t.Slack)); return best; }
+
+    internal (double Distance, double Slack, Vector3D Normal) Nearest(Point3D p, double within = double.MaxValue)
+    {
+        var best = within; Triangle found = default;
+        Search(p, double.MaxValue, t => { var d = Distance(p, t); if (d < best) { best = d; found = t; } return best; });
+        return (best, found.Slack, found.Normal);
+    }
+
+    /// <summary>No face but the named one comes within the radius.</summary>
+    internal bool Clear(Point3D p, double radius, int except)
+    {
+        var clear = true;
+        Search(p, radius, t => { if (clear && t.Face != except && Distance(p, t) <= radius + t.Slack) clear = false; return clear ? radius : double.MinValue; });
+        return clear;
+    }
+
+    // Visits every triangle that could be nearer than the last bound returned, plus its own slack.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)] // hot from the first call, in a process that may run only once
+    private void Search(Point3D p, double bound, Func<Triangle, double> visit)
+    {
+        Span<int> stack = stackalloc int[128]; var depth = 0; stack[depth++] = 0;
+        while (depth > 0)
+        {
+            var index = stack[--depth]; var node = nodes[index];
+            if (Box(p, node) > bound + node.Slack) continue;
+            if (node.Count > 0) { for (var i = node.Start; i < node.Start + node.Count; i++) bound = visit(Triangles[i]); continue; }
+            var left = index + 1; var right = node.Right;
+            // The nearer half last, so it is taken first.
+            if (Box(p, nodes[left]) < Box(p, nodes[right])) { stack[depth++] = right; stack[depth++] = left; } else { stack[depth++] = left; stack[depth++] = right; }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private int Crossings(Point3D p, Vector3D d)
+    {
+        var hits = 0; Span<int> stack = stackalloc int[128]; var depth = 0; stack[depth++] = 0;
+        while (depth > 0)
+        {
+            var index = stack[--depth]; var node = nodes[index];
+            if (!Hits(p, d, node)) continue;
+            if (node.Count == 0) { stack[depth++] = index + 1; stack[depth++] = node.Right; continue; }
+            for (var i = node.Start; i < node.Start + node.Count; i++)
+            {
+                var t = Triangles[i]; var e1 = t.B - t.A; var e2 = t.C - t.A; var h = d.Cross(e2); var det = e1.Dot(h);
+                if (Math.Abs(det) < 1e-14) continue;
+                var s = p - t.A; var u = s.Dot(h) / det; if (u < 0 || u > 1) continue;
+                var q = s.Cross(e1); var v = d.Dot(q) / det; if (v < 0 || u + v > 1) continue;
+                if (e2.Dot(q) / det > 0) hits++;
+            }
+        }
+        return hits;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static bool Hits(Point3D p, Vector3D d, Node n)
+    {
+        double near = 0, far = double.MaxValue;
+        return Slab(p.X, d.X, n.Min.X, n.Max.X) && Slab(p.Y, d.Y, n.Min.Y, n.Max.Y) && Slab(p.Z, d.Z, n.Min.Z, n.Max.Z);
+        bool Slab(double o, double v, double lo, double hi)
+        {
+            var a = (lo - 1e-9 - o) / v; var b = (hi + 1e-9 - o) / v; if (a > b) (a, b) = (b, a);
+            near = Math.Max(near, a); far = Math.Min(far, b); return near <= far;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static double Box(Point3D p, Node n)
+    {
+        var x = Math.Max(0, Math.Max(n.Min.X - p.X, p.X - n.Max.X)); var y = Math.Max(0, Math.Max(n.Min.Y - p.Y, p.Y - n.Max.Y)); var z = Math.Max(0, Math.Max(n.Min.Z - p.Z, p.Z - n.Max.Z));
+        return Math.Sqrt(x * x + y * y + z * z);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private static double Distance(Point3D p, Triangle t)
+    {
+        var ab = t.B - t.A; var ac = t.C - t.A; var ap = p - t.A; var d1 = ab.Dot(ap); var d2 = ac.Dot(ap);
+        if (d1 <= 0 && d2 <= 0) return ap.Length;
+        var bp = p - t.B; var d3 = ab.Dot(bp); var d4 = ac.Dot(bp); if (d3 >= 0 && d4 <= d3) return bp.Length;
+        var vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) return (p - (t.A + ab * (d1 / (d1 - d3)))).Length;
+        var cp = p - t.C; var d5 = ab.Dot(cp); var d6 = ac.Dot(cp); if (d6 >= 0 && d5 <= d6) return cp.Length;
+        var vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) return (p - (t.A + ac * (d2 / (d2 - d6)))).Length;
+        var va = d3 * d6 - d5 * d4; if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return (p - (t.B + (t.C - t.B) * ((d4 - d3) / (d4 - d3 + (d5 - d6))))).Length;
+        var sum = va + vb + vc; return (p - (t.A + ab * (vb / sum) + ac * (vc / sum))).Length;
+    }
+
+    private static Vector3D Unit(double x, double y, double z) { var v = new Vector3D(x, y, z); return v / v.Length; }
+}

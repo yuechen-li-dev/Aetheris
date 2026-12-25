@@ -102,7 +102,7 @@ public static class FirmamentSyntaxParser
             var start = Current.Span.Start;
             RejectGeneralControlFlow();
             if (contexts.TryPeek(out var context) && context.StartsWith("Interface ", StringComparison.Ordinal)
-                && (Current.Text is "Role" or "Lower" or "Fit" or "Allow" or "ClearancePolicy" or "Variation"
+                && (Current.Text is "Role" or "Lower" or "Fit" or "Allow" or "ClearancePolicy" or "Variation" || Is("Engagement") && Peek(1).Text == ">"
                     || Is("Mate") && Peek(2).Text != ":")) return InterfaceClause();
             if (Take("replace"))
             {
@@ -115,7 +115,7 @@ public static class FirmamentSyntaxParser
                 if (Peek(1).Text == ":")
                 {
                     var name = Identifier(); Expect(":");
-                    var value = Expression();
+                    var value = Interval(Expression());
                     // Local compatibility production for historical ProfileDelta
                     // anchors. Both spellings produce the same call AST.
                     if (contexts.TryPeek(out var fieldOwner) && fieldOwner.StartsWith("ProfileDelta ", StringComparison.Ordinal)
@@ -335,6 +335,15 @@ public static class FirmamentSyntaxParser
             return new(name, args, Span(name.Span.Start));
         }
 
+        /// <summary><c>lo..hi</c> after its first bound.</summary>
+        private ExpressionSyntax Interval(ExpressionSyntax minimum)
+        {
+            if (!(Is(".") && Peek(1).Text == ".")) return minimum;
+            at += 2;
+            var maximum = Expression(allowObject: false);
+            return new IntervalSyntax(minimum, maximum, Span(minimum.Span.Start));
+        }
+
         private StatementSyntax InterfaceClause()
         {
             var start = Current.Span.Start;
@@ -357,7 +366,19 @@ public static class FirmamentSyntaxParser
             {
                 var shaft = EndpointReference(); Expect("inside"); var bore = EndpointReference();
                 var perSide = Take("per"); if (perSide) { Expect("-"); Expect("side"); }
-                statement = new InterfaceFitSyntax(shaft, bore, perSide, Span(start));
+                ArgumentSyntax? limit = null;
+                if (Current.Text is "interference" or "clearance" or "thread")
+                {
+                    var name = Identifier(); var value = Interval(Expression(allowObject: false));
+                    limit = new(name, value, null, Span(name.Span.Start));
+                }
+                statement = new InterfaceFitSyntax(shaft, bore, perSide, Span(start)) { Limit = limit };
+            }
+            else if (keyword.Text == "Engagement")
+            {
+                Expect(">"); Expect("=");
+                var least = Expression(allowObject: false);
+                statement = new InterfacePolicySyntax(keyword, [new(new("Minimum", keyword.Span), least, null, least.Span)], Span(start));
             }
             else if (keyword.Text == "Allow")
             {

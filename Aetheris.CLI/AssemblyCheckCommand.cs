@@ -41,7 +41,12 @@ internal static class AssemblyCheckCommand
                 foreach (var d in compiled.Diagnostics)
                     (d.Severity == AssemblyDiagnosticSeverity.Error ? stderr : stdout).WriteLine($"{d.SourceSpan?.Source ?? source}{(d.SourceSpan is { } at ? $"@{at.Start}+{at.Length}" : "")}: {d.Severity.ToString().ToLowerInvariant()} {d.Code}: {d.Message}");
                 if (survey is not null && emit) stdout.Write(survey.Undeclared.Count == 0 ? "// Every contact found is declared.\n" : AssemblyContactDraft.Write(compiled, survey));
-                else if (survey is not null) Report(compiled.Ir!.Contacts, survey, clearance, stdout);
+                else if (survey is not null)
+                {
+                    Report(compiled.Ir!.Contacts, survey, clearance, stdout);
+                    if (compiled.Ir.OverlapsNotChecked is { Count: > 0 } skipped)
+                        stdout.WriteLine($"Overlap not checked, because a face has no mesh: {string.Join(", ", skipped)}");
+                }
             }
             return compiled.IsSuccess ? 0 : 1;
         }
@@ -53,7 +58,7 @@ internal static class AssemblyCheckCommand
     {
         output.WriteLine($"Declared contacts: {declared.Count}");
         foreach (var c in declared)
-            output.WriteLine($"  {c.Name}: {c.Kind}, " + (c.Status == AssemblyContactStatus.Open ? $"open at this configuration: the faces {c.Note}" : $"{Gap(c.GapMm!.Value)}, {Area(c.AreaMm2)}"));
+            output.WriteLine($"  {c.Name}: {c.Kind}, " + (c.Status == AssemblyContactStatus.Open ? $"open at this configuration: the faces {c.Note}" : $"{Gap(c.GapMm!.Value)}, {Area(c.AreaMm2)}{Fit(c.Fit)}"));
         var undeclared = survey.Undeclared;
         output.WriteLine($"Undeclared pairs that touch or are within {Number(clearance)} mm: {undeclared.Count}");
         foreach (var c in undeclared)
@@ -62,6 +67,9 @@ internal static class AssemblyCheckCommand
             output.WriteLine($"Not analysed: {survey.NotAnalysed.Values.Sum()} nearby face pairs in {survey.NotAnalysedPartPairs} part pairs ({string.Join(", ", survey.NotAnalysed.Select(p => $"{p.Key}: {p.Value}"))}). Only planes and cylinders are measured.");
     }
 
+    private static string Fit(AssemblyFitEvidence? fit) => fit is null ? "" : "; on diameter "
+        + (fit.Limits.Rule == AssemblyFitRule.Thread ? $"{Number(fit.NominalMm)} mm for a {Number(fit.Limits.PitchMm!.Value)} mm pitch" : $"{Number(fit.MinimumMm)} to {Number(fit.MaximumMm)} mm")
+        + $", allowed {fit.Limits.MinimumMm.ToString("0.####", CultureInfo.InvariantCulture)} to {fit.Limits.MaximumMm.ToString("0.####", CultureInfo.InvariantCulture)}; {fit.EngagementMm.ToString("0.##", CultureInfo.InvariantCulture)} mm engaged";
     private static string Gap(double gap) => AssemblyContactStatusOf(gap) switch
     {
         AssemblyContactStatus.Clearance => $"{Number(gap)} mm apart", AssemblyContactStatus.Interference => $"overlapping by {Number(-gap)} mm", _ => "touching",

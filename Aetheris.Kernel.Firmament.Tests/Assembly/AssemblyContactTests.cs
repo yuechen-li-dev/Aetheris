@@ -93,7 +93,8 @@ public sealed class AssemblyContactTests
     [InlineData("a: Hinge.Arm.Underside; b: Hinge.Bracket.Top", "a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore", "not-touching", "0.2 mm apart")]
     [InlineData("a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; kind: Seated", "a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore; kind: Fused", "moving", "move against each other")]
     [InlineData("contact: Journal", "contact: Seated", "clearance-invalid", "only Journal and Guide")]
-    [InlineData("contact: Pressed", "contact: Journal", "family-mismatch", "Seated or Pressed or Fused")]
+    [InlineData("contact: Pressed { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore; interference: 0mm..0.02mm }", "contact: Journal { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore }", "family-mismatch", "Seated or Pressed or Fused or Threaded")]
+    [InlineData("; interference: 0mm..0.02mm", "", "interference-required", "must state the allowed interference on diameter")]
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Arm.Hub", "port-not-region", "Expose a Region")]
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Arm.Nowhere", "port-unresolved", "must be exposed")]
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Bracket.SeatBore", "same-part", "same part")]
@@ -219,7 +220,7 @@ public sealed class AssemblyContactTests
     [Fact]
     public void ADraftNamesTheSurfacesAndCompilesBackClean()
     {
-        var bare = System.Text.RegularExpressions.Regex.Replace(Hinge, @"\n\s*(contact:|Interface<Contact>|Region )[^\n]*", "");
+        var bare = System.Text.RegularExpressions.Regex.Replace(Hinge, @"\n\s*(contact:|Interface<Contact>|Region |Pmi )[^\n]*", "");
         var path = Path.Combine(Path.GetTempPath(), $"contact-draft-{Guid.NewGuid():N}.firmament");
         try
         {

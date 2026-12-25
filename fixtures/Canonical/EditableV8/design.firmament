@@ -38,8 +38,9 @@ Static d: EngineDimensions = EngineDimensions {
   rodLength: 145mm
   valveLift: 9mm
   springFreeHeight: 36mm
-  rodHeight: 193mm
-  rodCenter: 72.5mm
+  // The top is 20 mm above the wrist pin, so its corners swing 24.4 mm from the pin, under a crown at 25 mm.
+  rodHeight: 189mm
+  rodCenter: 70.5mm
   pistonRadius: 44.700000000000003mm
   skirtInnerRadius: 40.700000000000003mm
   sleeveOuterRadius: 51mm

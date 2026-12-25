@@ -1,0 +1,56 @@
+// An Interface says what a press fit must be. It names no part: any pin and bore that satisfy it may use it.
+// Without it, the pin and the bracket would overlap, and that is an error.
+Interface<Fixed> DowelPress {
+    Role Pin requires DatumFrameCapable, CylinderCapable
+    Role Bore requires DatumFrameCapable, CylinderCapable
+    // On diameter, at the worst case of both tolerances.
+    Fit Pin inside Bore interference 0.005mm..0.035mm
+    Engagement >= 10mm
+}
+Interface<Fixed> TappedM6 {
+    Role Screw requires DatumFrameCapable, CylinderCapable
+    Role Hole requires DatumFrameCapable, CylinderCapable
+    // The pitch. A screw modelled at its major diameter overlaps the tap drill's hole by the thread.
+    Fit Screw inside Hole thread 1mm
+    Engagement >= 6mm
+}
+Template<L: Length> Struct Dowel {
+    Circle2 Outline { center: [0mm, 0mm]; radius: 5.01mm }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: L }
+    Region Wall { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    Pmi { Dimension Diameter { target: Wall; tolerance: PlusMinus(0.004mm, 0.004mm) } }
+    // The frame places the pin, and the Region is the surface that fits.
+    expose { Semantic Shank { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; Region Wall; } }
+}
+Template<L: Length> Struct Screw {
+    Circle2 Outline { center: [0mm, 0mm]; radius: 3mm }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: L }
+    Region Wall { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose { Semantic Thread { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; Region Wall; } }
+}
+Template<T: Length> Struct Bracket {
+    Box Body { size: [50mm, 30mm, T] }
+    Modify Body {
+        Hole<Shaft> Seat { on: +Z; center: Point2(-10mm, 0mm); diameter: 10mm; end: ThroughAll }
+        Hole<Shaft> Tap { on: +Z; center: Point2(10mm, 0mm); diameter: 5mm; end: ThroughAll }
+    }
+    Region SeatWall { feature: Body.Seat }
+    Region TapWall { feature: Body.Tap }
+    Pmi { Dimension SeatSize { target: SeatWall; tolerance: PlusMinus(0.009mm, 0mm) } }
+    expose {
+        Semantic Dowel { DatumFrame Frame = [-10mm,0mm,0mm] x [1,0,0] y [0,1,0] z [0,0,1]; Region SeatWall; }
+        Semantic Tapped { DatumFrame Frame = [10mm,0mm,0mm] x [1,0,0] y [0,1,0] z [0,0,1]; Region TapWall; }
+    }
+}
+Assembly Pinned {
+    <Assembly Pinned>
+        <Part Bracket = Bracket<T:12mm>> Placement { from: Dowel.Frame; to: World; } </Part>
+        <Part Pin = Dowel<L:24mm>></Part>
+        <Part Screw = Screw<L:20mm>></Part>
+    </Assembly>
+    anchor: Pinned;
+    Mate PinInBracket: DowelPress { Pin: Pinned.Pin.Shank; Bore: Pinned.Bracket.Dowel }
+    Mate ScrewInBracket: TappedM6 { Screw: Pinned.Screw.Thread; Hole: Pinned.Bracket.Tapped }
+}

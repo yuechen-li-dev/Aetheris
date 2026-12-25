@@ -1,0 +1,26 @@
+schema Mechanical
+
+// Written in inches, built in mm: the STEP file holds only millimetres.
+// The parameters state their own ranges, and the holes are dimensioned from the plate's corners.
+Template<width: Length = 4in within 3in..8in, depth: Length = 2.5in within 2in..6in, bore: Length = 0.26in tol +0.005in -0.001in>
+Model PlateFamily {
+    units: mm
+
+    Concept Struct layout on XY {
+        Rect2 plate { center: [0in, 0in]; size: [width, depth] }
+        Point2 near { position: plate.BottomLeft + [0.5in, 0.5in] }
+        Point2 far { position: plate.TopRight - [0.5in, 0.5in] }
+    }
+
+    Profile outline using layout {
+        Loop Outer { plate |> TraceLoop }
+    }
+
+    Compose body {
+        Base stock { profile: outline; from: 0in; to: 0.25in; role: Stock }
+        Hole<Shaft> first { on: Top; center: layout.near; diameter: bore; end: ThroughAll }
+        Hole<Shaft> second { on: Top; center: layout.far; diameter: bore; end: ThroughAll }
+    }
+}
+
+Model InchPlate = PlateFamily<width: 5in>

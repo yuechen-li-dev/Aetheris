@@ -217,6 +217,28 @@ operations. Manual `Segment` declarations provide low-level control.
 | `Polygon2<Rhombus \| Parallelogram \| Trapezoid \| Explicit>` | variant-specific dimensions |
 | `RegularPolygon2<N>` | regular polygon with a bounded vertex count |
 
+The `position` of a `Point2`, and the `center` of a `Rect2` or `Circle2`, can be
+measured from a named point in the same layout, the way a drawing dimensions it:
+
+```firmament
+Concept Struct layout on XY {
+    Rect2 plate { center: [0mm, 0mm]; size: [80mm, 50mm] }
+    Point2 mount { position: plate.BottomLeft + [10mm, 5mm] }
+    Circle2 pilot { center: mount; radius: 2mm }
+}
+```
+
+The named points are another `Point2`, a `Rect2`'s `BottomLeft`, `BottomRight`,
+`TopLeft`, `TopRight` and `Center`, and a `Circle2`'s `Center`. The offset is added
+with `+` or taken away with `-`. The point follows when the shape changes. This
+reads one position from another; it does not relate two shapes to each other.
+
+A `Hole` in the top of a `Compose` can take such a point as its `center`, from a
+layout on XY: `center: layout.mount`, or `center: layout.plate.TopRight - [10mm, 5mm]`.
+On another face the hole has its own frame, so the layout's point is refused there.
+[This plate](../../../../fixtures/Canonical/Templates/inch-plate-family.firmament)
+uses it with inches and parameter ranges.
+
 `Point2`, `Line2`, `Arc2` and `CubicBezier2` are open guides; the rest are closed.
 Named points on an `Arc2` split it into spans, as on a `Line2`.
 Parametric shapes accept `rotation` in degrees.

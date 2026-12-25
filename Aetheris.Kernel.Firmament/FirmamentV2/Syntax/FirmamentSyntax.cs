@@ -29,12 +29,25 @@ public enum BinaryOperator { Pipeline, Direction, Or, And, Equal, NotEqual, Less
 [JsonDerivedType(typeof(ReplacementSyntax), "replacement")]
 public abstract record StatementSyntax(FirmamentV2SourceSpan Span);
 public sealed record IdentifierSyntax(string Text, FirmamentV2SourceSpan Span);
+/// <summary>Both bounds are allowed values. The span starts at the space before <c>within</c>.</summary>
+public sealed record RangeSyntax(ExpressionSyntax Minimum, ExpressionSyntax Maximum, FirmamentV2SourceSpan Span)
+{
+    /// <summary>What the range means: an ordinary condition on the parameter.</summary>
+    internal ExpressionSyntax Requirement(IdentifierSyntax name)
+    {
+        var value = new ReferenceSyntax(name, name.Span);
+        return new BinarySyntax(new BinarySyntax(value, BinaryOperator.GreaterEqual, Minimum, Span), BinaryOperator.And,
+            new BinarySyntax(value, BinaryOperator.LessEqual, Maximum, Span), Span);
+    }
+}
 public sealed record ArgumentSyntax(IdentifierSyntax? Name, ExpressionSyntax Value, ExpressionSyntax? Default, FirmamentV2SourceSpan Span)
 {
     // Retain the authored value boundary when a binder replaces Value. Transport
     // serializers can preserve identity-bearing application spelling without
     // interpreting the source or guessing the extent of an expression.
     [JsonIgnore] public FirmamentV2SourceSpan AuthoredValueSpan { get; init; } = Value.Span;
+    /// <summary>The range a Template parameter states for itself: <c>within 20mm..80mm</c>.</summary>
+    public RangeSyntax? Range { get; init; }
 }
 public sealed record TypeSyntax(IdentifierSyntax Name, IReadOnlyList<ArgumentSyntax> Arguments, FirmamentV2SourceSpan Span);
 public sealed record ClauseSyntax(ClauseKind Kind, ExpressionSyntax Value, FirmamentV2SourceSpan Span);
@@ -83,6 +96,8 @@ public sealed record ReplacementSyntax(ExpressionSyntax Target, DeclarationSynta
 [JsonDerivedType(typeof(ObjectSyntax), "object")]
 [JsonDerivedType(typeof(WithSyntax), "with")]
 [JsonDerivedType(typeof(QuantitySyntax), "quantity")]
+[JsonDerivedType(typeof(JunctionOperandSyntax), "junctionOperand")]
+[JsonDerivedType(typeof(JunctionSyntax), "junction")]
 [JsonDerivedType(typeof(FrameSyntax), "frame")]
 [JsonDerivedType(typeof(AliasSyntax), "alias")]
 [JsonDerivedType(typeof(TraceSyntax), "trace")]

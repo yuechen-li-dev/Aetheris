@@ -72,7 +72,7 @@ public sealed class FactorySceneTests
     [Theory]
     [InlineData("keys: [first, second]", "keys: [first, first]")]
     [InlineData("step: [300mm,0mm,0mm]", "step: [0mm,0mm,0mm]")]
-    [InlineData("start: [100mm,200mm,0mm]", "start: [1m,200mm,0mm]")]
+    [InlineData("start: [100mm,200mm,0mm]", "start: [1,200mm,0mm]")]
     public void SceneUsesSharedSiteRecipeRejectionBoundary(string before,string after)
     {
         var result = SceneAuthoring.Parse(Rows.Replace(before,after,StringComparison.Ordinal));

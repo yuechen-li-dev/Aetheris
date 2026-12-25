@@ -40,6 +40,15 @@ public sealed class FirmamentLanguageOutlineTests
     }
 
     [Fact]
+    public void AParametersOwnRangeBoundsItsControl()
+    {
+        const string source = "Template<width: Length = 40mm within 20mm..3in, count: Int within 2..8> Model Plate { units: mm }\nModel Part = Plate<width: 1in, count: 4>";
+        var inputs = Assert.Single(FirmamentLanguageOutlineService.Outline(source, "part.firmament", "1").Nodes, n => n.Name == "Part").TemplateControls!.Inputs;
+        Assert.Equal((25.4, new FirmamentInputBound(20, false, "width"), new FirmamentInputBound(76.2, false, "width")), (inputs[0].Value, inputs[0].Minimum!, inputs[0].Maximum!));
+        Assert.Equal((4d, 2d, 8d), (inputs[1].Value, inputs[1].Minimum!.Value, inputs[1].Maximum!.Value));
+    }
+
+    [Fact]
     public void TemplateDefaultsInsertOnlyIntoTheirOwnInstance()
     {
         const string source = """

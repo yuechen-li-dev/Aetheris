@@ -168,6 +168,11 @@ Struct standardPlate = PlateFamily<width: 80mm, height: 50mm, thickness: 8mm>
   `Struct`, `Model`, `Concept Struct`, `Panel`, `SheetMetal`, `Profile` or
   `ProfileDelta`.
 - `Require` decides whether a specialization is admitted.
+- A parameter can state its own range: `width: Length = 40mm within 20mm..80mm`.
+  Both limits are allowed values. It means the same as `Require width >= 20mm`
+  and `Require width <= 80mm`, and a value outside it is reported the same way.
+  Use `Require` for a condition on several parameters. Helios takes the limits of
+  its input controls from both.
 - Parameters can be scalars or Records; a Record carries a whole configuration
   (see [lesson 4](../../learn/04-reuse.md)).
 - Template names are lexical. A Model-local Template can shadow a file-level one;

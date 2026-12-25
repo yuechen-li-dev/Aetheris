@@ -86,10 +86,15 @@ public sealed class AssemblyM0Parser
         var project = graph?.Project ?? projectContext;
         var watch = Stopwatch.StartNew();
         var diagnostics = new List<AssemblyDiagnostic>();
+        // A document of its own that writes other length units is read as its projection in mm, like an imported one.
+        if (projection is null && FirmamentModuleGraph.Projection.OfDocument(input, sourceIdentity) is { } millimetres)
+            (projection, input) = (millimetres, millimetres.Text);
+        ParseResult Early(IEnumerable<AssemblyDiagnostic> found) =>
+            new(null, projection?.AuthoredText is null ? found.ToArray() : found.Select(projection.Map).ToArray(), watch.Elapsed.TotalMilliseconds);
         var syntax = FirmamentSyntaxParser.Parse(input, sourceIdentity);
         if (!syntax.IsSuccess)
-            return new(null, syntax.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
-                { SourceSpan = d.SourceSpan is { } span ? new(sourceIdentity, span.Start, span.Length) : null }).ToArray(), watch.Elapsed.TotalMilliseconds);
+            return Early(syntax.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
+                { SourceSpan = d.SourceSpan is { } span ? new(sourceIdentity, span.Start, span.Length) : null }));
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax.Document))
         {
             if (declaration.Occurrence)
@@ -110,7 +115,7 @@ public sealed class AssemblyM0Parser
             }
         }
         AssemblyPublishedPorts.ValidatePublicationSyntax(syntax.Document, sourceIdentity, diagnostics);
-        if (diagnostics.Count > 0) return new(null, diagnostics, watch.Elapsed.TotalMilliseconds);
+        if (diagnostics.Count > 0) return Early(diagnostics);
         input = FirmamentSourceSpelling.Normalize(input);
         var blankcommentsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.blank-comments");
         var source = Regex.Replace(input, "\"(?:\\\\.|[^\"\\\\])*\"|//[^\\r\\n]*", m => m.Value.StartsWith('"') ? m.Value : new string(' ',m.Length));
@@ -118,7 +123,7 @@ public sealed class AssemblyM0Parser
         var pmiPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.pmi");
         var annotations = AssemblyPmiAuthoring.Parse(ref source, sourceIdentity, diagnostics);
         pmiPhase.Dispose();
-        if (diagnostics.Count > 0) return new(null, diagnostics, watch.Elapsed.TotalMilliseconds);
+        if (diagnostics.Count > 0) return Early(diagnostics);
         var patternDiagnostics = new List<string>();
         var patternsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.patterns");
         var pointDiagnostics = new List<FirmamentV2ValidationDiagnostic>();

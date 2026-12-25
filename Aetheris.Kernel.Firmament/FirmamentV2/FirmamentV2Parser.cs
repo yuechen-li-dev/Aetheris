@@ -333,6 +333,21 @@ public static partial class FirmamentV2Parser
     private static FirmamentV2ParseResult ParseWithDirectives(string source, string? directory, FirmamentV2ForgeConceptCatalog? catalog,
         FirmamentFrontendSchema? expectedSchema, IReadOnlyDictionary<string, string>? resources = null)
     {
+        // Everything below reads mm. Its places come back to the authored text here, exactly.
+        if (FirmamentSourceLowering.Canonical(source) is var millimetres && !ReferenceEquals(millimetres, source))
+        {
+            var bound = ParseWithDirectives(millimetres, directory, catalog, expectedSchema, resources);
+            FirmamentV2SourceSpan? Authored(FirmamentV2SourceSpan? span) => span is null ? null : FirmamentSourceLowering.Authored(source, span);
+            return bound with
+            {
+                OriginalSource = source,
+                SyntaxDiagnostics = bound.SyntaxDiagnostics.Select(d => d.SourceFile is not (null or "inline") ? d : d with
+                {
+                    SourceSpan = Authored(d.SourceSpan), Line = null, Column = null,
+                    InputOrigins = d.InputOrigins.Select(o => o with { SourceSpan = Authored(o.SourceSpan) }).ToArray(),
+                }).ToArray(),
+            };
+        }
         var frontend = FirmamentFrontendSchemas.Select(source);
         if (!frontend.IsSuccess) return frontend.Failure(source);
         if (frontend.Schema is { } authored && expectedSchema is { } expected && authored != expected)

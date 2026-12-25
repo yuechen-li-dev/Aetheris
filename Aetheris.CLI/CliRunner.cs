@@ -414,7 +414,7 @@ public static class CliRunner
         if (string.Equals(Path.GetExtension(stepPath), ".firmament", StringComparison.OrdinalIgnoreCase))
         {
             var sourceText = File.Exists(stepPath) ? File.ReadAllText(stepPath) : string.Empty;
-            var frontend = FirmamentFrontendSchemas.Select(sourceText);
+            var frontend = FirmamentFrontendSchemas.SelectAuthored(sourceText);
             if (!frontend.IsSuccess)
                 return WriteFrontendRejection(frontend, sourceText, stepPath, "verify", json, stdout, stderr);
             if (MoldFirmament.LooksLikeMold(frontend.Source))
@@ -660,7 +660,7 @@ public static class CliRunner
         {
             if (!DependencyLockCommand.Verify(sourcePath, locked, json, stdout, stderr, JsonOptions, "build")) return 1;
             var source = File.ReadAllText(sourcePath);
-            var frontend = FirmamentFrontendSchemas.Select(source);
+            var frontend = FirmamentFrontendSchemas.SelectAuthored(source);
             if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, source, sourcePath, "build", json, stdout, stderr);
             source = frontend.Source;
             domain = FirmamentCommandRouting.Select(source, sourcePath, frontend.Schema);
@@ -2003,7 +2003,7 @@ Model CanonicalPanel {
         var source = File.ReadAllText(fullPath);
         if (!SculptingAuthoring.IsSculptingSource(source) && SectionChainAuthoringParser.IsSectionChainSource(source))
             return RunSectionChain(["inspect", fullPath, .. args.Skip(1)], stdout, stderr);
-        var frontend = FirmamentFrontendSchemas.Select(source);
+        var frontend = FirmamentFrontendSchemas.SelectAuthored(source);
         if (!frontend.IsSuccess)
         {
             return WriteFrontendRejection(frontend, source, fullPath, "inspect", json, stdout, stderr);
@@ -3022,7 +3022,7 @@ Model CanonicalPanel {
         }
         var validationSource=File.ReadAllText(sourcePath);
         var authoredValidationSource = validationSource;
-        var frontend = FirmamentFrontendSchemas.Select(validationSource);
+        var frontend = FirmamentFrontendSchemas.SelectAuthored(validationSource);
         if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, validationSource, sourcePath, "validate", json, stdout, stderr);
         validationSource = frontend.Source;
         var domain = FirmamentCommandRouting.Select(validationSource, sourcePath, frontend.Schema);

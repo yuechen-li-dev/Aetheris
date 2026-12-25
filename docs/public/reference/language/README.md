@@ -64,6 +64,7 @@ These are notation sketches, not complete files:
 Construct name { field: value }
 Construct<Variant> name { field: value }
 Feature Recipe(parameter: Type = defaultValue) -> ResultType { ... }
+Template<parameter: Type = defaultValue within minimum..maximum> Struct Family { ... }
 Struct part = ProductFamily<parameter: value>
 Instance name: Contract { field: value }
 Instance variant = name with { field: newValue }
@@ -115,10 +116,20 @@ units optional in every field.
 
 | Quantity | Units |
 | --- | --- |
-| `Length` | `mm` |
+| `Length` | `mm`; also `in`, `cm` and `m`, written straight after the number |
 | `Angle` | `deg`; `rad` where a field documents it |
 | `Time` | `s`, `ms` (motion only) |
 | Volume (assertions) | `mm^3` |
+
+Lengths in `in`, `cm` and `m` are a convenience of the source. Each becomes mm
+when the file is read, in exact decimal arithmetic: `0.26in tol +0.005in` is
+`6.604mm tol +0.127mm`. One inch is 25.4 mm. Geometry, PMI, messages about
+values, and every exported STEP file are in mm, so a unit cannot be lost on the
+way. Write `0.75in`, not a fraction: `3/4in` is a division by a length.
+Volumes are in `mm^3` only.
+
+If a build fails and a unit is missing or unknown, the first message says what to
+write: ``` `width + 0.4` combines a length and a plain number. Write `0.4mm`? ```
 
 Mixed degree/radian arithmetic needs an explicit conversion; the compiler will
 not add the raw numbers. `Sin`, `Cos` and `Tan` take radians as a bare number,

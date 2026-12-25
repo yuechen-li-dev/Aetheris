@@ -104,6 +104,8 @@ public static class FirmamentLanguageAnalysisService
             ? new FirmamentLanguageDiagnostic(located.Severity == "warning" ? "warning" : "error", located.Code, located.Message, span.Start, span.Length)
                 { ApplicationIdentity = located.ApplicationIdentity, InputOrigins = located.InputOrigins }
             : LocateDiagnostic(source, lexemes, item)).ToArray();
+        if (diagnostics.Any(d => d.Severity == "error"))
+            diagnostics = [.. FirmamentUnitAdvice.For(source, failures).Select(d => new FirmamentLanguageDiagnostic("error", d.Code, d.Message, d.SourceSpan!.Start, d.SourceSpan.Length)), .. diagnostics];
         return new(document, revision, tokens, diagnostics);
     }
 
@@ -355,7 +357,8 @@ public static class FirmamentLanguageAnalysisService
         if (Types.Contains(token.Text)) return "type";
         if (index + 1 < tokens.Count && tokens[index + 1].Text == ":" &&
             FirmamentSemanticSchemas.All.Any(item => item.Fields.Any(field => field.Name == token.Text))) return "field";
-        if (token.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "min") return "unit";
+        if (token.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "min"
+            || token.Text == "in" && index > 0 && tokens[index - 1] is { Shape: "number" } number && number.Start + number.Length == token.Start) return "unit";
         if (Choices.Contains(token.Text)) return "value";
         if (token.Text == "face" && index + 1 < tokens.Count && tokens[index + 1].Text == "(") return "selector";
         return "identifier";
@@ -420,6 +423,12 @@ public static class FirmamentLanguageAnalysisService
                 at++;
                 while (at < source.Length && (char.IsLetterOrDigit(source[at]) || source[at] == '_')) at++;
                 shape = "identifier";
+            }
+            else if (source[at] == '.' && (at + 1 < source.Length && source[at + 1] == '.' || at > 0 && source[at - 1] == '.'))
+            {
+                // The two dots of a range: 0.5..2 is 0.5 to 2, never .2.
+                at++;
+                shape = "punctuation";
             }
             else if (source[at] == '.' && result.Count > 0 && result[^1].Shape == "identifier"
                 && result[^1].Start + result[^1].Length == at)

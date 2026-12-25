@@ -31,7 +31,8 @@ public static class FirmamentSyntaxTraversal
         });
 
     private static IEnumerable<ExpressionSyntax> Arguments(IEnumerable<ArgumentSyntax> arguments) =>
-        arguments.SelectMany(a => Expressions(a.Value).Concat(a.Default is null ? [] : Expressions(a.Default)));
+        arguments.SelectMany(a => Expressions(a.Value).Concat(a.Default is null ? [] : Expressions(a.Default))
+            .Concat(a.Range is null ? [] : Expressions(a.Range.Minimum).Concat(Expressions(a.Range.Maximum))));
 
     public static IEnumerable<ExpressionSyntax> Expressions(ExpressionSyntax expression)
     {

@@ -46,7 +46,16 @@ internal sealed partial class FirmamentModuleGraph
     internal sealed record Segment(int Start, int Length, SemanticSourceSpan Origin, bool Exact);
     internal sealed record Projection(string Text, IReadOnlyList<Segment> Segments, string SourceIdentity)
     {
-        internal SemanticSourceSpan? Original(FirmamentV2SourceSpan span) => Segments
+        /// <summary>The text as authored, when lengths in it had to be written in mm. The segments are places in it.</summary>
+        internal string? AuthoredText { get; init; }
+        /// <summary>The same projection with its lengths in mm.</summary>
+        internal Projection InMillimetres() => FirmamentSourceLowering.Canonical(Text) is var text && ReferenceEquals(text, Text)
+            ? this : this with { Text = text, AuthoredText = Text };
+        /// <summary>One document as its own projection, or null when it is already in mm.</summary>
+        internal static Projection? OfDocument(string text, string identity) =>
+            new Projection(text, [new(0, text.Length, new(identity, 0, text.Length), true)], identity).InMillimetres() is { AuthoredText: not null } projection ? projection : null;
+        internal SemanticSourceSpan? Original(FirmamentV2SourceSpan span) => Place(AuthoredText is null ? span : FirmamentSourceLowering.Authored(AuthoredText, span));
+        private SemanticSourceSpan? Place(FirmamentV2SourceSpan span) => Segments
             .Where(s => span.Start >= s.Start && span.Start + span.Length <= s.Start + s.Length)
             .OrderBy(s => s.Length).Select(s => s.Exact
                 ? new SemanticSourceSpan(s.Origin.Source, s.Origin.Start + span.Start - s.Start, span.Length) : s.Origin).FirstOrDefault();
@@ -565,9 +574,9 @@ internal sealed partial class FirmamentModuleGraph
         // Keep the established include transport order and newline spelling for geometry identities.
         var units = selected is null && !partContext && module.Syntax.Statements.OfType<DeclarationSyntax>().Any(IsTemplateUnit);
         if (module.Includes.Count == 0 && module.Edits.Count == 0 && selected is null && !partContext && !units)
-            return new(module.Text, [new(0, module.Text.Length, new(module.Path, 0, module.Text.Length), true)], module.Path);
+            return new Projection(module.Text, [new(0, module.Text.Length, new(module.Path, 0, module.Text.Length), true)], module.Path).InMillimetres();
         Append(module);
-        return new(text.ToString(), segments, module.Path);
+        return new Projection(text.ToString(), segments, module.Path).InMillimetres();
     }
 
     private Module? ImportStepAssembly(string path, SemanticSourceSpan origin)

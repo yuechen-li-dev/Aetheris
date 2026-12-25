@@ -698,7 +698,13 @@ public static partial class Program
                 ? new Aetheris.Kernel.Firmament.Materializer.GeometrySourceMap(correspondence) : null;
             WebSourceRef? CompilerSource(string symbol) =>
                 sourceMap?.TryGetSourceSpan(symbol, out var span) == true
-                    ? SourceRefAt(_sourceName, effective, span.Start, span.Length) : null;
+                    ? Authored(span) : null;
+            // The compiler's own places are in the text with its lengths in mm.
+            WebSourceRef Authored(FirmamentV2SourceSpan place)
+            {
+                var span = Aetheris.Kernel.Firmament.FirmamentV2.Syntax.FirmamentSourceLowering.Authored(effective, place);
+                return SourceRefAt(_sourceName, effective, span.Start, span.Length);
+            }
             var boxSource = CompilerSource(entityId);
             // Preserve the exported body category in Kind; report the authored construct separately.
             var parsed = FirmamentV2Parser.Parse(effective, Path.GetDirectoryName(_sourceName), null, null, project?.Documents);

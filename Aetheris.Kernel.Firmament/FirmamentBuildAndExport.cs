@@ -38,7 +38,27 @@ public static partial class FirmamentBuildAndExport
     }
 
     public static KernelResult<FirmamentBuildAndExportResult> Run(string sourcePath, string? outputPath = null)
-        => FirmamentSourceSpelling.WithinCompilation(() => BuildFile(sourcePath, outputPath));
+        => FirmamentSourceSpelling.WithinCompilation(() =>
+        {
+            var built = BuildFile(sourcePath, outputPath);
+            return built.IsSuccess && built.Diagnostics.All(d => d.OriginalSourceSpan is null) || !File.Exists(sourcePath)
+                ? built : AuthoredPlaces(File.ReadAllText(sourcePath, Encoding.UTF8), built);
+        });
+
+    /// <summary>The builders read source with its lengths in mm. Their diagnostics leave here with places in the source as authored.</summary>
+    private static KernelResult<T> AuthoredPlaces<T>(string source, KernelResult<T> result)
+    {
+        var other = !ReferenceEquals(FirmamentSourceLowering.Canonical(source), source);
+        if (result.IsSuccess && (!other || result.Diagnostics.All(d => d.OriginalSourceSpan is null))) return result;
+        var diagnostics = !other ? result.Diagnostics.ToArray() : result.Diagnostics.Select(d => d.OriginalSourceSpan is not { } place ? d
+            : FirmamentSourceLowering.Authored(source, new(place.Start, place.Length)) is var authored
+                ? d with { OriginalSourceSpan = place with { Start = authored.Start, Length = authored.Length } } : d).ToArray();
+        // A likely unit mistake comes first: the rest often follows from it.
+        if (!result.IsSuccess)
+            diagnostics = [.. FirmamentUnitAdvice.For(source, diagnostics.Select(d => d.Message)).Select(d => new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed,
+                KernelDiagnosticSeverity.Error, d.Code + ": " + d.Message, "Firmament.Units") { OriginalSourceSpan = new(d.SourceSpan!.Start, d.SourceSpan.Length) }), .. diagnostics];
+        return result.IsSuccess ? KernelResult<T>.Success(result.Value, diagnostics) : KernelResult<T>.Failure(diagnostics);
+    }
 
     private static KernelResult<FirmamentBuildAndExportResult> BuildFile(string sourcePath, string? outputPath)
     {
@@ -48,7 +68,7 @@ public static partial class FirmamentBuildAndExport
         var lockDiagnostics = Modules.FirmamentDependencies.VerifyFile(fullSourcePath);
         if (lockDiagnostics.Count > 0) return KernelResult<FirmamentBuildAndExportResult>.Failure(
             lockDiagnostics.Select(d => SchemaDiagnostic(d.Code + ": " + d.Message)).ToArray());
-        var sourceText = File.ReadAllText(fullSourcePath, Encoding.UTF8);
+        var sourceText = FirmamentSourceLowering.Canonical(File.ReadAllText(fullSourcePath, Encoding.UTF8));
         var authoredSource = sourceText;
         // The lexer accepts authored line endings. Keep their offsets intact for
         // admission diagnostics and runtime assertion spans on Windows as well.
@@ -131,12 +151,14 @@ public static partial class FirmamentBuildAndExport
     public static KernelResult<FirmamentStepExportResult> CompileSource(
         string sourceText,
         string? sourceDirectory = null, IReadOnlyDictionary<string, string>? resources = null) =>
-        FirmamentSourceSpelling.WithinCompilation(() => CompileSourceCore(sourceText, sourceDirectory, true, resources));
+        FirmamentSourceSpelling.WithinCompilation(() => AuthoredPlaces(sourceText,
+            CompileSourceCore(FirmamentSourceLowering.Canonical(sourceText), sourceDirectory, true, resources)));
 
     /// <summary>Explicit inspection boundary: admit and build geometry, but do not
     /// claim that its declared assertions passed. Used to discover assertion inputs.</summary>
     public static KernelResult<FirmamentStepExportResult> CompileForMeasurement(string sourceText, string? sourceDirectory = null)
-        => FirmamentSourceSpelling.WithinCompilation(() => CompileMeasurementCore(sourceText, sourceDirectory));
+        => FirmamentSourceSpelling.WithinCompilation(() => AuthoredPlaces(sourceText,
+            CompileMeasurementCore(FirmamentSourceLowering.Canonical(sourceText), sourceDirectory)));
 
     private static KernelResult<FirmamentStepExportResult> CompileMeasurementCore(string sourceText, string? sourceDirectory)
     {

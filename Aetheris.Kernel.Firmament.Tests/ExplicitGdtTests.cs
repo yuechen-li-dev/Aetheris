@@ -133,7 +133,7 @@ public sealed class ExplicitGdtTests
     [InlineData("datumRefs: [A, B, C]", "datumRefs: [A, Missing]", "pmi-unknown-datum")]
     [InlineData("datumRefs: [A, B, C]", "datumRefs: [A, A]", "pmi-datum-precedence-invalid")]
     [InlineData("modifiers: [MaximumMaterial]", "modifiers: [MaximumMaterial, LeastMaterial]", "pmi-modifier-invalid")]
-    [InlineData("tolerance: 0.0254mm", "tolerance: 0.001in", "pmi-tolerance")]
+    [InlineData("tolerance: 0.0254mm", "tolerance: 1mil", "pmi-tolerance")]
     [InlineData("target: face(+Z) tolerance: 0.03mm", "target: face(+Z) tolerance: 0.01mm datumRefs: [A]", "pmi-datum-not-applicable")]
     public void InvalidControlsRejectAdmission(string from, string to, string code)
     {
@@ -141,6 +141,17 @@ public sealed class ExplicitGdtTests
         var parsed = FirmamentV2Parser.Parse(source);
         Assert.False(parsed.IsSuccess); Assert.Contains(parsed.Diagnostics, d => d.Contains(code, StringComparison.Ordinal));
         Assert.False(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
+    }
+    [Fact]
+    public void AnInchToleranceReachesStepInMillimetresExactly()
+    {
+        var source = Source();
+        Assert.Contains("tolerance: 0.0254mm", source);
+        var build = FirmamentBuildAndExport.CompileSource(source.Replace("tolerance: 0.0254mm", "tolerance: 0.001in", StringComparison.Ordinal));
+        Assert.True(build.IsSuccess, string.Join(";", build.Diagnostics.Select(d => d.Message)));
+        static double[] Values(string step) => [.. Step242SemanticPmiInspector.Inspect(step).Items.Where(i => i.Value is not null).Select(i => (double)i.Value!)];
+        Assert.Contains(0.0254, Values(build.Value.StepText));
+        Assert.Equal(Values(FirmamentBuildAndExport.CompileSource(source).Value.StepText), Values(build.Value.StepText));
     }
     [Fact]
     public void NumericalPrecisionWitnessDoesNotRoundATinyToleranceToZero()

@@ -26,7 +26,8 @@ public static partial class PipingAuthoring
         var located = new List<FirmamentV2ValidationDiagnostic>();
         var parsed=Parse(source,sourceIdentity,diagnostics,located);parseClock.Stop();
         if(parsed is null||diagnostics.Count>0)return new(false,null,null,diagnostics)
-            { FrontendDiagnostics = located.Select(d => d with { SourceFile = sourceIdentity, IsOriginalSource = true }).ToArray() };
+            { FrontendDiagnostics = located.Select(d => d with { SourceFile = sourceIdentity, IsOriginalSource = true,
+                SourceSpan = d.SourceSpan is { } place ? FirmamentSourceLowering.Authored(source, place) : null }).ToArray() };
         ValidateNozzleContracts(parsed,diagnostics);
         if(diagnostics.Count>0)return new(false,null,null,diagnostics);
         var obstacleClock=System.Diagnostics.Stopwatch.StartNew();var obstacles=parsed.KeepOuts;obstacleClock.Stop();

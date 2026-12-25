@@ -26,7 +26,18 @@ public static class FirmamentFrontendSchemas
 
     private const string RetiredPlasticShellMessage = "PlasticShell has been retired. Define the part with Compose<Hollow> and review it with a Mold block.";
 
+    /// <summary>
+    /// The source a frontend compiles, in the core language (<see cref="FirmamentSourceLowering"/>). Like any expansion it
+    /// can be longer than what was authored; the located diagnostics are in the authored source.
+    /// </summary>
     public static FirmamentFrontendSelection Select(string source)
+    {
+        var selected = SelectAuthored(source);
+        return selected.IsSuccess ? selected with { Source = FirmamentSourceLowering.Canonical(selected.Source) } : selected;
+    }
+
+    /// <summary>The same selection for a host that shows the source: every position in it is the author's own.</summary>
+    public static FirmamentFrontendSelection SelectAuthored(string source)
     {
         ArgumentNullException.ThrowIfNull(source);
         source = FirmamentSourceSpelling.Normalize(source);

@@ -11,7 +11,9 @@ Agreed 2026-12-25.
   diagnostics as before. Fixtures that test the long form keep it.
 - [x] **4. Partdown 3 connector.** Reads versions 2 and 3, any length or angle unit, and runs the current ShapeKit release. Helios
   edits both.
-- [ ] **5. Syntax worth borrowing from Partdown.** [Proposal](syntax-proposal-2026-12.md) written, waiting for review. Nothing is built before that.
+- [x] **5. Syntax worth borrowing from Partdown.** All four parts of the [proposal](syntax-proposal-2026-12.md): inches, unit
+  errors that show the fix, parameter ranges, and points measured from a corner. See
+  [the report](reports/2026-12/source-lowering.md).
 - [x] **6. Rebuild Helios Nightly** on the current kernel. Aetheris 5ceb006e, Helios 72e60f07.
 - [ ] **7. Overlaps of curved parts are not reported.** Larger than the oversized pin it was filed as. `BrepSolidInterference` proves an
   overlap only between convex solids with flat faces and skips every other pair without a message: two 40 mm sleeves placed 5 mm

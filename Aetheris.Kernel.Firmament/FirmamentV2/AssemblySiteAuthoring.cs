@@ -74,6 +74,7 @@ internal static class AssemblySiteAuthoring
 
     private static double[]? Vector(string text)
     {
+        text = Syntax.FirmamentSourceLowering.Canonical(text);
         var match = Regex.Match(text, @"^\[(?<v>[^\[\]]*)\]$");
         if (!match.Success) return null;
         var terms = match.Groups["v"].Value.Split(',', StringSplitOptions.TrimEntries);

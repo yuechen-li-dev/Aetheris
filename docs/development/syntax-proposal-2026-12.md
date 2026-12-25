@@ -1,6 +1,7 @@
 # Syntax worth borrowing from Partdown
 
-A proposal for review. Nothing here is built. Source: the published Partdown 3 guide. Every "today" line was run on `5ceb006e`.
+The four recommended ideas were approved and built on 2026-12-25: see [the report](reports/2026-12/source-lowering.md). "Today" below
+means `5ceb006e`, before that. Source: the published Partdown 3 guide.
 
 The test for each idea: does it state a constraint or a value more plainly, without letting anything be inferred or solved?
 

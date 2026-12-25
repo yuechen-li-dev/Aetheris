@@ -81,8 +81,8 @@ public static class FirmamentFieldProjector
         {
             var provenance = feature.AuthoredOperations?.ElementAtOrDefault(coil.Ordinal - 1);
             if (provenance is null || provenance.Name != coil.Name) continue;
-            result.Add(new(schema.Id, coil.StableId(feature.Name), sourceDocument, revision, buildRevision, provenance.ConstructSpan,
-                schema.Fields.Select(field => ProjectHelixField(field, coil, provenance.Fields, source)).ToArray()));
+            result.Add(new(schema.Id, coil.StableId(feature.Name), sourceDocument, revision, buildRevision, Authored(source, provenance.ConstructSpan),
+                schema.Fields.Select(field => ProjectHelixField(field, coil, Authored(source, provenance.Fields), source)).ToArray()));
         }
         return result;
     }
@@ -92,10 +92,16 @@ public static class FirmamentFieldProjector
     {
         if (!result.IsSuccess || result.LoftBinding is not { } binding) return null;
         var schema = FirmamentSemanticSchemas.Get("Loft")!;
+        binding = binding with { Fields = Authored(source, binding.Fields) };
         return new(schema.Id, binding.Name, sourceDocument, RevisionOf(source), buildRevision,
-            binding.ConstructSpan,
+            Authored(source, binding.ConstructSpan),
             schema.Fields.Select(field => ProjectLoftField(field, binding, source)).ToArray());
     }
+
+    // These owners read the source with its lengths in mm; the projection is of the text as authored.
+    private static FirmamentV2SourceSpan? Authored(string source, FirmamentV2SourceSpan? span) => span is null ? null : FirmamentSourceLowering.Authored(source, span);
+    private static FirmamentV2AuthoredField[] Authored(string source, IReadOnlyList<FirmamentV2AuthoredField>? fields) => (fields ?? []).Select(f => f with
+        { DeclarationSpan = FirmamentSourceLowering.Authored(source, f.DeclarationSpan), ValueSpan = FirmamentSourceLowering.Authored(source, f.ValueSpan) }).ToArray();
 
     public static FirmamentFieldRewrite Rewrite(string source, string sourceRevision,
         FirmamentConstructProjection construct, FirmamentFieldId fieldId, FirmamentProjectedValue next)
@@ -196,8 +202,8 @@ public static class FirmamentFieldProjector
         var authored = matches.Length == 1 && InRange(matches[0].ValueSpan, source)
             ? source.Substring(matches[0].ValueSpan.Start, matches[0].ValueSpan.Length) : null;
         var literal = allowRewrite && effective?.Number is { } number && authored is not null &&
-            authored.EndsWith("mm", StringComparison.Ordinal) &&
-            double.TryParse(authored[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed == number;
+            FirmamentSourceLowering.Canonical(authored) is var length && length.EndsWith("mm", StringComparison.Ordinal) &&
+            double.TryParse(length[..^2], NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) && parsed == number;
         var editable = literal && matches.Length == 1;
         var origin = authored is not null ? "Authored" : effective is not null ? "Derived" : "Unavailable";
         return new(schema.Id, schema.Name, schema.Kind, schema.Unit, effective, authored, origin,

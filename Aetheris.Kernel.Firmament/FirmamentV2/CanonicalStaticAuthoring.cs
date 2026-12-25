@@ -65,17 +65,8 @@ internal static class CanonicalStaticAuthoring
             .Where(d => d.Type.Name.Text is "Record" or "Static" || d.Type.Name.Text == "Table" && d.Modifiers.Any(m => m.Name.Text == "Static")))
             source.CopyTo(declaration.Span.Start, catalog, declaration.Span.Start, declaration.Span.Length);
         var catalogSource = new string(catalog);
-        if (spatial)
-        {
-            // Scene-scale Set data normalizes to the existing typed mm catalog.
-            // Strings and authored identifiers are never unit-converted.
-            var tokens = FirmamentLanguageAnalysisService.Lex(catalogSource);
-            for (var i = tokens.Count - 2; i >= 0; i--)
-                if (tokens[i].Shape == "number" && tokens[i+1].Text == "m" && tokens[i].Start+tokens[i].Length == tokens[i+1].Start
-                    && double.TryParse(tokens[i].Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var metres))
-                    catalogSource = catalogSource.Remove(tokens[i].Start,tokens[i].Length+1)
-                        .Insert(tokens[i].Start,(metres*1000).ToString("R",CultureInfo.InvariantCulture)+"mm");
-        }
+        // Scene data has places in the text as authored, but the typed catalog is in mm.
+        if (spatial) catalogSource = FirmamentSourceLowering.Canonical(catalogSource);
         var data=Expand(catalogSource,diagnostics);
         if (data?.Document is null || diagnostics.Count>0) return null;
         var sets=(data.Document.Sets ?? []).ToDictionary(s=>s.Name,StringComparer.Ordinal);

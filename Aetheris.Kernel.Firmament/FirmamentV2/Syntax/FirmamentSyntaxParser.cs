@@ -532,7 +532,7 @@ public static class FirmamentSyntaxParser
                         }
                         left = new FrameSyntax(left, axes.ToArray(), Span(start)); continue;
                     }
-                    if (Take("."))
+                    if (Is(".") && Peek(1).Text != "." && Take("."))
                     {
                         left = Take("[") ? new MemberSetSyntax(left, Arguments("]"), Span(start))
                             : new MemberSyntax(left, Identifier(), Span(start));
@@ -564,9 +564,16 @@ public static class FirmamentSyntaxParser
                     if (allowObject && Take("with")) { left = new WithSyntax(left, Block(), Span(start)); continue; }
                     if (Current.Kind == SyntaxTokenKind.Identifier && !LineBreak &&
                         (Current.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "N" or "kN" or "MN" or "Pa" or "kPa" or "MPa" or "GPa"
-                            || left is LiteralSyntax { Kind: LiteralKind.Number } && Current.Span.Start == left.Span.Start + left.Span.Length)
+                            || (left is LiteralSyntax { Kind: LiteralKind.Number } || left is SequenceSyntax && FirmamentLengthUnits.IsAlias(Current.Text))
+                                && Current.Span.Start == left.Span.Start + left.Span.Length)
                         && left is LiteralSyntax or SequenceSyntax or ReferenceSyntax)
-                    { left = new QuantitySyntax(left, Identifier(), Span(start)); continue; }
+                    {
+                        var unit = Identifier();
+                        // 9.81m/s2 and 100cm^3 are other quantities, not lengths.
+                        var compound = Is("^") || Is("/") && Peek(1).Text is "s" or "s2";
+                        left = (compound ? null : FirmamentLengthUnits.Convert(left, unit, Span(start))) ?? new QuantitySyntax(left, unit, Span(start));
+                        continue;
+                    }
                     // A product-tree tag starts the next statement, including after
                     // a newline-terminated field such as units: mm. It is not '<'
                     // arithmetic or a generic argument list on the preceding value.
@@ -618,7 +625,15 @@ public static class FirmamentSyntaxParser
                 if (declarationParameters && name is null && value is ReferenceSyntax && Current.Kind == SyntaxTokenKind.Identifier)
                     name = Identifier(); // historical Template(Type parameter), same typed parameter node
                 ExpressionSyntax? fallback = Take("=") ? Expression(stopGreater: close == ">") : null;
-                args.Add(new(name, value, fallback, Span(start)));
+                RangeSyntax? range = null;
+                if (close == ">" && name is not null && Is("within"))
+                {
+                    var from = Previous.Span.Start + Previous.Span.Length;
+                    at++;
+                    var minimum = Expression(80, allowObject: false, stopGreater: true); Expect("."); Expect(".");
+                    range = new(minimum, Expression(80, allowObject: false, stopGreater: true), Span(from));
+                }
+                args.Add(new(name, value, fallback, Span(start)) { Range = range });
                 if (!Take(",") && !(close == "]" && !Is(close) && (LineBreak || value is ObjectSyntax { Name: not null }
                     || value is ObjectSyntax && Current.Kind == SyntaxTokenKind.Identifier && Peek(1).Text == "{"))) break;
             }

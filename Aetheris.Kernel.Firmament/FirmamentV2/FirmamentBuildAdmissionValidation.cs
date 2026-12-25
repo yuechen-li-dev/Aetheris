@@ -90,7 +90,7 @@ public static class FirmamentBuildAdmissionValidation
 
     public static FirmamentV2ValidationDiagnostic Present(KernelDiagnostic diagnostic, string sourceFile, string? source = null)
     {
-        if ((diagnostic.Source == "FirmamentV2.Assert" || diagnostic.Message.StartsWith("compose-face-hole:", StringComparison.Ordinal))
+        if ((diagnostic.Source is "FirmamentV2.Assert" or "Firmament.Units" || diagnostic.Message.StartsWith("compose-face-hole:", StringComparison.Ordinal))
             && diagnostic.Message.IndexOf(": ", StringComparison.Ordinal) is var explanation && explanation > 0)
         {
             var located = Present(diagnostic with { Message = diagnostic.Message[..explanation] }, sourceFile, source);

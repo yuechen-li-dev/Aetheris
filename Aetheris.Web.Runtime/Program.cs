@@ -458,7 +458,8 @@ public static partial class Program
                 formats.Contains("glb") && (_expectedPmi.Count > 0 || request.PmiOffsets is { Count: > 0 });
             try
             {
-                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!.Value, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
+                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!.Value, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles)
+                    { Bodies = [.. _measurementTargets.Select(t => (t.OccurrenceId, t.Body))] },
                     formats, Path.GetTempPath());
                 // A part's USDA carries its exact B-rep in the Aetheris layer beside the display mesh.
                 // Bodies the layer cannot hold yet (imported, certified intersections) keep the mesh-only file.

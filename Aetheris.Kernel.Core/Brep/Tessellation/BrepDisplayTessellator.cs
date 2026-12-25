@@ -207,7 +207,7 @@ public static partial class BrepDisplayTessellator
     {
         if (!options.Presentation) return patches;
         patches = DisplayEdgeConformer.Conform(body, patches, edges, ConformTolerance(options), options.ChordTolerance);
-        return options.FlatCells ? FlatFaceCells.Apply(body, patches) : patches;
+        return FlatFaceCellSettings.For(options.FlatFaces) is { } cells ? FlatFaceCells.Apply(body, patches, cells) : patches;
     }
 
     /// <summary>How far a neighbour's boundary vertex may sit from a face's boundary chord and still be on the same

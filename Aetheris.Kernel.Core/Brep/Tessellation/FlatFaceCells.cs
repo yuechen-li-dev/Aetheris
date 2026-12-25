@@ -10,15 +10,28 @@ internal sealed record FlatFaceCellSettings
     public double Growth { get; init; } = 1;
     /// <summary>A cell splits while it is larger than this many times the size wanted at its centre.</summary>
     public double Coarseness { get; init; } = 1.25;
+    /// <summary>How much coarser each row of corners beside a curve is than the one before.</summary>
+    public double RowRatio { get; init; } = 2;
     /// <summary>How near a grid corner may come to another vertex, as a part of the cell size there.</summary>
     public double Clearance { get; init; } = 0.42;
     /// <summary>A face with no more outline vertices than this has no web to clear and gains no corners of its own.</summary>
     public int SimpleOutline { get; init; } = 8;
     public int MaximumPointsPerFace { get; init; } = 20_000;
+
+    /// <summary>For the viewport: a flat face shades the same whatever its triangles are, so just enough of them to clear
+    /// the web, at under twice an ear clip's count.</summary>
+    public static FlatFaceCellSettings Display { get; } = new() { Growth = 1.5, Coarseness = 1.5, RowRatio = 4 };
+    /// <summary>For mesh files, whose readers use the cells themselves: near-square, two thirds of them quads.</summary>
+    public static FlatFaceCellSettings MeshFile { get; } = new();
+
+    public static FlatFaceCellSettings? For(FlatFaceMeshing meshing) => meshing switch
+    {
+        FlatFaceMeshing.Display => Display, FlatFaceMeshing.MeshFile => MeshFile, _ => null,
+    };
 }
 
 /// <summary>
-/// Experimental. Remeshes the flat faces of a finished display mesh as graded cells. An ear-clipped face has no
+/// Remeshes the flat faces of a finished display mesh as graded cells. An ear-clipped face has no
 /// vertices but its outline's, so every sample of a bore is joined to something far away. Here rows of corners follow
 /// each curve, every row twice as coarse as the last, and a quadtree fills the rest, fine beside closely sampled outline
 /// and coarse elsewhere. Edge flips keep the triangulation Delaunay, in which each undisturbed square survives as two
@@ -27,9 +40,8 @@ internal sealed record FlatFaceCellSettings
 /// </summary>
 internal static class FlatFaceCells
 {
-    public static IReadOnlyList<DisplayFaceMeshPatch> Apply(BrepBody body, IReadOnlyList<DisplayFaceMeshPatch> source, FlatFaceCellSettings? settings = null)
+    public static IReadOnlyList<DisplayFaceMeshPatch> Apply(BrepBody body, IReadOnlyList<DisplayFaceMeshPatch> source, FlatFaceCellSettings settings)
     {
-        settings ??= new();
         var faces = new FlatMesh?[source.Count];
         var owners = new Dictionary<(Point3D, Point3D), int>();
         for (var i = 0; i < faces.Length; i++)
@@ -75,7 +87,7 @@ internal static class FlatFaceCells
             {
                 // The outline as split, for clearances; the field as it came, for sizes.
                 var clear = new SizeField(face, settings.Growth);
-                Ring(face, clear);
+                Ring(face, clear, settings.RowRatio);
                 Fill(face, field, clear, settings);
             }
             patches[i] = face.ToPatch(patches[i]);
@@ -100,7 +112,7 @@ internal static class FlatFaceCells
 
     /// <summary>Rows of corners alongside each closely sampled curve, every row twice as coarse as the last, so a bore's
     /// samples are gathered up within about its own radius instead of each reaching for the grid.</summary>
-    private static void Ring(FlatMesh face, SizeField field)
+    private static void Ring(FlatMesh face, SizeField field, double ratio)
     {
         var rows = new List<(double Target, Uv Point, double Offset)>();
         foreach (var run in face.CurvedRuns())
@@ -121,7 +133,7 @@ internal static class FlatFaceCells
             var turn = 0d;
             for (var i = 1; i < run.Count; i++) turn += double.Atan2((normals[i - 1].X * normals[i].Y) - (normals[i - 1].Y * normals[i].X), (normals[i - 1].X * normals[i].X) + (normals[i - 1].Y * normals[i].Y));
             var offset = 0d;
-            for (var target = 2 * spacing; ; target *= 2)
+            for (var target = ratio * spacing; ; target *= ratio)
             {
                 offset += 0.62 * target;
                 // The row's own length: longer outside a bore, shorter inside a convex corner.
@@ -142,7 +154,7 @@ internal static class FlatFaceCells
             }
         }
         foreach (var (target, point, offset) in rows.OrderBy(r => r.Target))
-            if (field.Probe(point) is var (size, distance) && distance > 0.93 * offset && size > 0.8 * target / 2 && field.Contains(point)) face.Insert(point, 0.6 * target);
+            if (field.Probe(point) is var (size, distance) && distance > 0.93 * offset && size > 0.8 * target / ratio && field.Contains(point)) face.Insert(point, 0.6 * target);
     }
 
     private static void Fill(FlatMesh face, SizeField field, SizeField clear, FlatFaceCellSettings settings)
@@ -202,13 +214,15 @@ internal static class FlatFaceCells
     {
         private readonly record struct Node(double X0, double Y0, double X1, double Y1, double Shortest, int First, int Count, int Right);
         private readonly (Uv A, Uv B, double Length)[] _segments;
-        private readonly List<Node> _nodes = [];
+        private readonly Node[] _nodes;
+        private int _built;
         private readonly double _growth;
 
         public SizeField(FlatMesh face, double growth)
         {
             _growth = growth;
             _segments = [.. face.Outline().Select(e => (face.Point(e.A), face.Point(e.B), Distance(face.Point(e.A), face.Point(e.B))))];
+            _nodes = new Node[int.Max(1, 2 * _segments.Length)];
             Build(0, _segments.Length);
         }
 
@@ -222,8 +236,8 @@ internal static class FlatFaceCells
                 (y0, y1) = (double.Min(y0, double.Min(a.Y, b.Y)), double.Max(y1, double.Max(a.Y, b.Y)));
                 shortest = double.Min(shortest, length);
             }
-            var id = _nodes.Count;
-            _nodes.Add(new(x0, y0, x1, y1, shortest, first, count, -1));
+            var id = _built++;
+            _nodes[id] = new(x0, y0, x1, y1, shortest, first, count, -1);
             if (count <= 6) return id;
             if (x1 - x0 > y1 - y0) part.Sort((p, q) => (p.A.X + p.B.X).CompareTo(q.A.X + q.B.X));
             else part.Sort((p, q) => (p.A.Y + p.B.Y).CompareTo(q.A.Y + q.B.Y));
@@ -232,26 +246,48 @@ internal static class FlatFaceCells
             return id;
         }
 
-        public double At(Uv p) => Probe(p).Size;
+        public double At(Uv p)
+        {
+            var (size, distance) = (double.MaxValue, 0d);
+            Visit(0, Gap(0, p), p, ref size, ref distance);
+            return size;
+        }
 
         public (double Size, double Distance) Probe(Uv p)
         {
             var (size, distance) = (double.MaxValue, double.MaxValue);
-            Visit(0);
+            Visit(0, Gap(0, p), p, ref size, ref distance);
             return (size, distance);
+        }
 
-            void Visit(int id)
+        private double Gap(int id, Uv p)
+        {
+            ref readonly var n = ref _nodes[id];
+            var x = double.Max(0, double.Max(n.X0 - p.X, p.X - n.X1));
+            var y = double.Max(0, double.Max(n.Y0 - p.Y, p.Y - n.Y1));
+            return double.Sqrt((x * x) + (y * y));
+        }
+
+        // The nearer half first: what it finds usually rules the other out. A distance that starts at zero is never improved,
+        // so a caller who wants only the size does not pay for it.
+        private void Visit(int id, double gap, Uv p, ref double size, ref double distance)
+        {
+            ref readonly var n = ref _nodes[id];
+            if (gap >= distance && n.Shortest + (_growth * gap) >= size) return;
+            if (n.Right >= 0)
             {
-                var n = _nodes[id];
-                var gap = double.Hypot(double.Max(0, double.Max(n.X0 - p.X, p.X - n.X1)), double.Max(0, double.Max(n.Y0 - p.Y, p.Y - n.Y1)));
-                if (gap >= distance && n.Shortest + (_growth * gap) >= size) return;
-                if (n.Right >= 0) { Visit(id + 1); Visit(n.Right); return; }
-                foreach (var (a, b, length) in _segments.AsSpan(n.First, n.Count))
-                {
-                    var d = ToSegment(p, a, b);
-                    distance = double.Min(distance, d);
-                    size = double.Min(size, length + (_growth * d));
-                }
+                var (near, far) = (id + 1, n.Right);
+                var (nearGap, farGap) = (Gap(near, p), Gap(far, p));
+                if (farGap < nearGap) (near, far, nearGap, farGap) = (far, near, farGap, nearGap);
+                Visit(near, nearGap, p, ref size, ref distance);
+                Visit(far, farGap, p, ref size, ref distance);
+                return;
+            }
+            foreach (ref readonly var segment in _segments.AsSpan(n.First, n.Count))
+            {
+                var d = ToSegment(p, segment.A, segment.B);
+                distance = double.Min(distance, d);
+                size = double.Min(size, segment.Length + (_growth * d));
             }
         }
 
@@ -277,7 +313,8 @@ internal static class FlatFaceCells
             var (x, y) = (b.X - a.X, b.Y - a.Y);
             var length2 = (x * x) + (y * y);
             var t = length2 > 0 ? double.Clamp((((p.X - a.X) * x) + ((p.Y - a.Y) * y)) / length2, 0, 1) : 0;
-            return double.Hypot(p.X - a.X - (x * t), p.Y - a.Y - (y * t));
+            var (dx, dy) = (p.X - a.X - (x * t), p.Y - a.Y - (y * t));
+            return double.Sqrt((dx * dx) + (dy * dy));
         }
     }
 

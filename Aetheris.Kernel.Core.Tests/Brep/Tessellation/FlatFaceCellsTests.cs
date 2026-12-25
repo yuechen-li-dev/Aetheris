@@ -15,22 +15,55 @@ public sealed class FlatFaceCellsTests
     {
         var body = Step242Corpus.Body(part);
         var options = DisplayTessellationOptions.ForViewport(body);
-        var before = Measure(body, BrepDisplayTessellator.Tessellate(body, options).Value);
-        var after = Measure(body, BrepDisplayTessellator.Tessellate(body, options with { FlatCells = true }).Value);
+        var before = Measure(body, BrepDisplayTessellator.Tessellate(body, options with { FlatFaces = FlatFaceMeshing.Outline }).Value);
+        var display = Measure(body, BrepDisplayTessellator.Tessellate(body, options).Value);
+        var file = Measure(body, BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForMeshFile(body)).Value);
 
         Assert.True(before.Fan > fanBefore && before.Slivers > 0.5);
-        Assert.InRange(after.Fan, 3, 24);
-        Assert.InRange(after.Slivers, 0, 0.02);
-        Assert.Equal(0, after.OpenEdges);
-        Assert.InRange(after.Triangles / before.Triangles, 1, 4.5);
-        Assert.InRange(double.Abs(after.Area - before.Area) / before.Area, 0, areaTolerance);
+        foreach (var after in new[] { display, file })
+        {
+            Assert.InRange(after.Fan, 3, 36);
+            Assert.Equal(0, after.OpenEdges);
+            Assert.InRange(double.Abs(after.Area - before.Area) / before.Area, 0, areaTolerance);
+        }
+        // The viewport pays for no more than clearing the web; a file gets the better triangles.
+        Assert.InRange(display.Slivers, 0, 0.06);
+        Assert.InRange(display.Triangles / before.Triangles, 1, 2.2);
+        Assert.InRange(file.Slivers, 0, 0.02);
+        Assert.InRange(file.Triangles / before.Triangles, 1, 4.5);
+    }
+
+    [Fact]
+    public void AnExportDocumentKeepsItsShellAndLosesItsWebs()
+    {
+        var body = Step242Corpus.Body("testdata/step242/nist/FTC/nist_ftc_09_asme1_ap242-e1.stp");
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(body, SurfaceMeshPolicy.ForMeshExport(body), out var planned));
+        var cells = SurfaceMeshIrTessellator.WithFlatCells(body, planned);
+
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(planned, out _, out var before));
+        Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(cells, out _, out var after));
+        Assert.True(after.IsWatertight);
+        Assert.InRange(double.Abs(after.SignedVolume - before.SignedVolume) / before.SignedVolume, 0, 1e-9);
+        Assert.InRange(Fan(planned), 60, int.MaxValue);
+        Assert.InRange(Fan(cells), 3, 16);
+        // Edges that gained samples say so.
+        Assert.Contains(cells.SharedBoundaries, b => b.Samples.Count > planned.SharedBoundaries.Single(p => p.EdgeId == b.EdgeId).Samples.Count);
+
+        int Fan(SurfaceMeshDocument document)
+        {
+            Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document with
+            {
+                Patches = [.. document.Patches.Where(p => p.Support.Kind == SurfaceMeshSupportKind.Plane)], SharedBoundaries = [],
+            }, out var mesh, out _) || mesh.TriangleIndices.Count > 0);
+            return mesh.TriangleIndices.GroupBy(i => i).Max(g => g.Count());
+        }
     }
 
     [Fact]
     public void ASimpleFaceKeepsItsTwoTriangles()
     {
         var body = BrepPrimitives.CreateBox(200, 3, 40).Value;
-        var mesh = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForViewport(body) with { FlatCells = true }).Value;
+        var mesh = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForViewport(body)).Value;
         Assert.All(mesh.FacePatches, patch =>
         {
             Assert.Equal(6, patch.TriangleIndices.Count);

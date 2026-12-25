@@ -165,7 +165,7 @@ public static partial class FirmamentDrawingCompiler
         var interiors = new Dictionary<string, (Vector3D Normal, IReadOnlyList<Point3D> Points)[]>(StringComparer.Ordinal);
         var patches = new Dictionary<int, Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch>();
         if (Aetheris.Kernel.Core.Brep.Tessellation.BrepDisplayTessellator.Tessellate(body,
-                Aetheris.Kernel.Core.Brep.Tessellation.DisplayTessellationOptions.ForViewport(body)) is { IsSuccess: true } tessellated)
+                Aetheris.Kernel.Core.Brep.Tessellation.DisplayTessellationOptions.ForViewport(body) with { FlatFaces = Aetheris.Kernel.Core.Brep.Tessellation.FlatFaceMeshing.Outline }) is { IsSuccess: true } tessellated)
             foreach (var patch in tessellated.Value.FacePatches) patches[patch.FaceId.Value] = patch;
         static Point3D[] Centres(Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch patch) => Enumerable.Range(0, patch.TriangleIndices.Count / 3)
             .Select(t => { var a = patch.Positions[patch.TriangleIndices[3 * t]]; var b = patch.Positions[patch.TriangleIndices[3 * t + 1]]; var c = patch.Positions[patch.TriangleIndices[3 * t + 2]];

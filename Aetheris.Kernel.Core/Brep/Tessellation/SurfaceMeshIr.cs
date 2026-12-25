@@ -247,7 +247,8 @@ public static partial class SurfaceMeshIrTessellator
         using (BuildPerfTrace.Phase("mesh.ir.lower"))
             if (!TryLowerToTriangleMesh(document, out _, out _, validationOnly: true)) return false;
         using var patchPhase = BuildPerfTrace.Phase("mesh.ir.patches");
-        var patches = document.Patches.OrderBy(p => p.FaceId.Value).Select(p => LowerPatch(document, p)).ToArray();
+        var patches = document.Patches.OrderBy(p => p.FaceId.Value).Select(p => LowerPatch(document, p)).ToArray() as IReadOnlyList<DisplayFaceMeshPatch>;
+        if (options.Presentation && FlatFaceCellSettings.For(options.FlatFaces) is { } cells) patches = FlatFaceCells.Apply(body, patches, cells);
         var edges = document.SharedBoundaries.OrderBy(p => p.EdgeId.Value)
             .Select(p => new DisplayEdgePolyline(p.EdgeId, p.Samples.Select(s => s.Position).ToArray(), p.IsClosed)).ToArray();
         result = new DisplayTessellationResult(patches, edges, MeshPipeline: DisplayMeshPipeline.SurfaceMeshIr, SurfaceMeshMetrics: document.Metrics);

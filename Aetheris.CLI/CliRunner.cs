@@ -1897,6 +1897,9 @@ Model CanonicalPanel {
             Directory.CreateDirectory(Path.GetDirectoryName(debugPath)!);
             File.WriteAllText(debugPath, SurfaceMeshIrDebug.ToJson(document));
         }
+        // The planner's document explains the plan; the file gets the flat faces as graded cells.
+        var planned = document;
+        document = SurfaceMeshIrTessellator.WithFlatCells(imported.Value, document);
         var outputPath = Path.GetFullPath(output ?? Path.ChangeExtension(fullInput, string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase) ? ".obj" : ".stl"));
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         if (string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase))
@@ -1911,7 +1914,7 @@ Model CanonicalPanel {
             {
                 command = "mesh", success = true, pipeline = "SurfaceMeshIR", input = fullInput, outputPath, format = "obj",
                 coverage = SurfaceMeshIrTessellator.Audit(imported.Value),
-                planarAudit = SurfaceMeshIrPlanarAudit.Analyze(document),
+                planarAudit = SurfaceMeshIrPlanarAudit.Analyze(planned),
                 patchCount = document.Metrics.PatchCount, cellCount = document.Metrics.CellCount, polygonCount = obj.PolygonCount,
                 quadCount = obj.QuadCount, triangleCount = obj.TriangleCount, boundaryPolygonCount = obj.BoundaryPolygonCount,
                 quadPercentage = obj.PolygonCount == 0 ? 0d : (double)obj.QuadCount / obj.PolygonCount * 100d,

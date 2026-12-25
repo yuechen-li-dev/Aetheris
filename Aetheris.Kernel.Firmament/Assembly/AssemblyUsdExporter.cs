@@ -32,7 +32,7 @@ public static class AssemblyUsdExporter
         options ??= new();
         if (!compilation.IsSuccess || compilation.Ir is null) throw new InvalidOperationException("assembly-usd-invalid-compilation");
         var pose = AssemblyKinematics.Evaluate(compilation.Ir, options.State ?? new Dictionary<string, double>());
-        var mesh = AssemblyDisplayMeshExporter.Export(compilation, pose: pose);
+        var mesh = AssemblyDisplayMeshExporter.ForMeshFile(AssemblyDisplayMeshExporter.Export(compilation, pose: pose), compilation);
         return Serialize(compilation.Ir, mesh, options, pose.State);
     }
 

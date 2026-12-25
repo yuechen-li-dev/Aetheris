@@ -3,6 +3,17 @@ using Aetheris.Kernel.Core.Results;
 
 namespace Aetheris.Kernel.Core.Brep.Tessellation;
 
+/// <summary>How the inside of a flat face is meshed (<see cref="FlatFaceCells"/>).</summary>
+public enum FlatFaceMeshing
+{
+    /// <summary>Long triangles from outline to outline: the fewest.</summary>
+    Outline,
+    /// <summary>Coarse graded cells, for looking at.</summary>
+    Display,
+    /// <summary>Fine graded cells, mostly quads, for STL, OBJ and USD.</summary>
+    MeshFile,
+}
+
 public sealed record DisplayTessellationOptions(
     double AngularToleranceRadians,
     double ChordTolerance,
@@ -14,9 +25,9 @@ public sealed record DisplayTessellationOptions(
     /// mesh as samples of its surface and are calibrated against the per-face meshing.</summary>
     public bool Presentation { get; init; }
 
-    /// <summary>Experimental: flat faces filled with graded cells (<see cref="FlatFaceCells"/>) instead of long triangles from
-    /// outline to outline. Two to four times the triangles on flat faces with holes. Needs <see cref="Presentation"/>.</summary>
-    public bool FlatCells { get; init; }
+    /// <summary>What fills a flat face. The viewport and mesh files want different things of it, so each states its own;
+    /// an analysis that only reads points off the mesh leaves it at the outline. Needs <see cref="Presentation"/>.</summary>
+    public FlatFaceMeshing FlatFaces { get; init; }
 
     /// <summary>A mesh read only for the volume it encloses (an orientation's sign): a face whose trim is its whole
     /// parameter rectangle is sampled by its surface's turning, not by the samples its edges were cut with, since no
@@ -62,10 +73,10 @@ public sealed record DisplayTessellationOptions(
                 .SelectMany(row => row) ?? []))
             .Concat(body.Geometry.Curves.SelectMany(c => c.Value.BSpline3?.ControlPoints ?? []))
             .ToArray();
-        if (points.Length < 2) return Default with { Presentation = true };
+        if (points.Length < 2) return Default with { Presentation = true, FlatFaces = FlatFaceMeshing.Display };
         var diagonal = new Math.Vector3D(points.Max(p => p.X) - points.Min(p => p.X),
             points.Max(p => p.Y) - points.Min(p => p.Y), points.Max(p => p.Z) - points.Min(p => p.Z)).Length;
-        if (!(diagonal > 0d) || !double.IsFinite(diagonal)) return Default with { Presentation = true };
+        if (!(diagonal > 0d) || !double.IsFinite(diagonal)) return Default with { Presentation = true, FlatFaces = FlatFaceMeshing.Display };
         // Detail follows size: the chord tolerance is a fraction of the part, so a large bore gets many columns and a
         // small hole few, while the angular limit keeps any arc from looking polygonal under smooth shading.
         // Planar caps and cylindrical/conical bands consume the same edge samples.
@@ -75,11 +86,14 @@ public sealed record DisplayTessellationOptions(
             s.Value.Plane is not null || s.Value.Cylinder is not null || s.Value.Cone is not null);
         return Default with
         {
-            Presentation = true, AngularToleranceRadians = double.Pi / 16d,
+            Presentation = true, FlatFaces = FlatFaceMeshing.Display, AngularToleranceRadians = double.Pi / 16d,
             ChordTolerance = double.Clamp(diagonal / 600d, .005d, .25d),
             FittedCircleError = sharedBands ? diagonal / 16000d : null, MinimumSegments = 8, MaximumSegments = 1024
         };
     }
+
+    /// <summary>For a mesh file: curves as closely sampled as the viewport's, flat faces in cells made to be used.</summary>
+    public static DisplayTessellationOptions ForMeshFile(BrepBody body) => ForViewport(body) with { FlatFaces = FlatFaceMeshing.MeshFile };
 
     /// <summary>One presentation mesh per authored assembly definition, shared by
     /// the interactive viewer and its GLB export. Short arcs pay only for their sweep.</summary>

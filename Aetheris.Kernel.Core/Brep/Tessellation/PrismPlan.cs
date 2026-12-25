@@ -62,6 +62,9 @@ public static partial class BrepDisplayTessellator
             using (BuildPerfTrace.Phase("mesh.prism.cap"))
                 cap = TessellateFace(body, bottom, options, budget);
             if (!cap.IsSuccess || cap.Diagnostics.Count != 0 || cap.Value.Normals.Any(n => n.Z != -1)) return null;
+            // Alone, the cap has no flat neighbour to split an edge with, so its rim still matches the side strips.
+            if (FlatFaceCellSettings.For(options.FlatFaces) is { } cells)
+                cap = KernelResult<DisplayFaceMeshPatch>.Success(FlatFaceCells.Apply(body, [cap.Value], cells)[0]);
             // Cancel interior half-edges. The reversed cap perimeter gives the
             // required direction of the bottom row of every outward side strip.
             // Arc evaluation from opposite ends can differ by a few ulps near

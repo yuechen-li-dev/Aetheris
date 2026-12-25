@@ -1,5 +1,6 @@
 using System.Text;
 using System.IO.Compression;
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Assembly;
@@ -19,7 +20,12 @@ public sealed record ProductExportFile(string FileName, string MediaType, byte[]
 public sealed record ProductExportSource(string Name, string? StepText, AssemblyDisplayMeshDocument Display,
     AssemblyIr? Assembly = null, CompiledScene? Scene = null,
     IReadOnlyList<string>? ExpectedPmi = null, string? SourceDocument = null,
-    IReadOnlyDictionary<string, double[]>? PmiOffsets = null, IReadOnlyList<DrawingPmiBundle>? PmiBundles = null);
+    IReadOnlyDictionary<string, double[]>? PmiOffsets = null, IReadOnlyList<DrawingPmiBundle>? PmiBundles = null)
+{
+    /// <summary>The bodies behind the display's occurrences, so USD can mesh them for a file. Without them USD carries the
+    /// display mesh.</summary>
+    public IReadOnlyList<(string OccurrenceId, BrepBody Body)> Bodies { get; init; } = [];
+}
 
 /// <summary>Download adapters over the existing engineering and presentation exporters.
 /// Scratch files belong to this invocation and are removed even when an exporter rejects a product.</summary>
@@ -103,9 +109,10 @@ public static class ProductArtifactExporter
                                 .ToDictionary(i => i.StableId, i => i.Appearance!, StringComparer.Ordinal));
                         mediaType = "model/gltf-binary"; break;
                     case "usda":
-                        var usd = source.Scene is { } spatial ? SceneExport.Usd(spatial)
-                            : source.Assembly is { } assembly ? AssemblyUsdExporter.Serialize(assembly, source.Display)
-                            : AssemblyUsdExporter.SerializeSpatial(source.Display, new(
+                        var fileMesh = AssemblyDisplayMeshExporter.ForMeshFile(source.Scene?.Display ?? source.Display, source.Bodies);
+                        var usd = source.Scene is { } spatial ? SceneExport.Usd(spatial with { Display = fileMesh })
+                            : source.Assembly is { } assembly ? AssemblyUsdExporter.Serialize(assembly, fileMesh)
+                            : AssemblyUsdExporter.SerializeSpatial(fileMesh, new(
                                 source.Display.Occurrences.ToDictionary(o => o.Id, _ => source.Display.Definitions[0].Identity),
                                 new Dictionary<string, AssemblyAppearanceBinding>(), new Dictionary<string, IReadOnlyDictionary<string, string>>(), []));
                         bytes = Encoding.UTF8.GetBytes(usd); mediaType = "text/plain"; break;
@@ -120,7 +127,7 @@ public static class ProductArtifactExporter
                             if (SurfaceMeshIrTessellator.TryBuild(body.Value, SurfaceMeshPolicy.ForMeshExport(body.Value), out var charted, out var failure)
                                 && SurfaceMeshIrValidator.TryValidate(charted, out failure)
                                 && SurfaceMeshIrTessellator.TryLowerToTriangleMesh(charted, out _, out var charts) && charts.IsWatertight)
-                                surfaceMesh = charted;
+                                surfaceMesh = SurfaceMeshIrTessellator.WithFlatCells(body.Value, charted);
                             else if (DisplayClosedMesh.TryBuild(body.Value, out var welded, out var displayFailure))
                                 closedDisplay = welded;
                             else throw new InvalidOperationException($"mesh-export-unsupported: {failure ?? "the charted mesh is not a closed outward shell."} The display mesh fallback was refused too: {displayFailure}");

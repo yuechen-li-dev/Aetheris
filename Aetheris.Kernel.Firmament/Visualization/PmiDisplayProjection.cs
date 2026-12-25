@@ -480,7 +480,7 @@ public static class PmiDisplayProjection
         if (!imported.IsSuccess) throw new InvalidOperationException("pmi-display-body-unavailable");
         var body = imported.Value;
         // The viewport's own tessellation, so target patches lie on the displayed faces.
-        var tessellation = BrepDisplayTessellator.Tessellate(body, options ?? DisplayTessellationOptions.ForViewport(body));
+        var tessellation = BrepDisplayTessellator.Tessellate(body, (options ?? DisplayTessellationOptions.ForViewport(body)) with { FlatFaces = FlatFaceMeshing.Outline });
         if (!tessellation.IsSuccess) throw new InvalidOperationException("pmi-display-target-unavailable");
         return DisplayEdgeVisibility.Visible(body, tessellation.Value.EdgePolylines, drawing: true)
             .Select(e => (e.IsClosed ? e.Points.Append(e.Points[0]) : e.Points).Select(P).ToArray()).ToArray();

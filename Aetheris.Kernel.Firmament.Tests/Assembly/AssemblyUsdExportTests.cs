@@ -42,13 +42,38 @@ public sealed class AssemblyUsdExportTests
         Assert.Equal(5, compiled.Ir!.Joints!.Count);
     }
 
+    /// <summary>USD meshes its flat faces more finely than the viewport does, and both meshes are closed.</summary>
+    [Fact]
+    public void AMeshFileHasItsOwnFlatFaces()
+    {
+        var compiled = Compile("two-link-arm-usd.firmament");
+        var display = AssemblyDisplayMeshExporter.Export(compiled);
+        var file = AssemblyDisplayMeshExporter.ForMeshFile(display, compiled);
+        Assert.Equal(display.Definitions.Select(d => d.Id), file.Definitions.Select(d => d.Id));
+        Assert.True(file.Definitions.Sum(d => d.Indices.Length) > display.Definitions.Sum(d => d.Indices.Length) * 1.1);
+        foreach (var definition in display.Definitions.Concat(file.Definitions))
+        {
+            var uses = new Dictionary<((double, double, double), (double, double, double)), int>();
+            (double, double, double) At(int k) { var v = 3 * definition.Indices[k]; return (definition.Positions[v], definition.Positions[v + 1], definition.Positions[v + 2]); }
+            for (var t = 0; t < definition.Indices.Length; t += 3)
+                for (var k = 0; k < 3; k++)
+                {
+                    var (a, b) = (At(t + k), At(t + ((k + 1) % 3)));
+                    var edge = a.CompareTo(b) < 0 ? (a, b) : (b, a);
+                    uses[edge] = uses.GetValueOrDefault(edge) + 1;
+                }
+            Assert.All(uses.Values, n => Assert.Equal(2, n));
+            Assert.Equal(definition.Indices.Length / 3, definition.Ranges!.Sum(r => r.TriangleCount));
+        }
+    }
+
     [Fact]
     public void PosedArmReusesGeometryAndSerializesDeterministicallyAcrossCultures()
     {
         var compiled = Compile("two-link-arm-usd.firmament");
         var state = new Dictionary<string, double> { ["Shoulder"] = 35, ["Elbow"] = 65 };
         var pose = AssemblyKinematics.Evaluate(compiled.Ir!, state);
-        var mesh = AssemblyDisplayMeshExporter.Export(compiled, pose: pose);
+        var mesh = AssemblyDisplayMeshExporter.ForMeshFile(AssemblyDisplayMeshExporter.Export(compiled, pose: pose), compiled);
         var options = new AssemblyUsdOptions(state, [new(0, new Dictionary<string, double>()), new(48, state)]);
         var source = AssemblyUsdExporter.Serialize(compiled.Ir!, mesh, options, pose.State);
         var originalCulture = System.Globalization.CultureInfo.CurrentCulture;

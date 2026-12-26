@@ -18,6 +18,7 @@ internal sealed class BrepOccupancy
     private const int MaximumSurfaces = 12;
     private readonly Func<Point3D, ContinuumPointClassification?> exact;
     private readonly (Func<Point3D, double>? Side, BoundingBox3D Box)[] surfaces;
+    private readonly bool[] flat;
     private readonly BoundingBox3D bounds;
     private readonly double step;
     private readonly double trust;           // how far from the surfaces the slower query is right
@@ -53,6 +54,7 @@ internal sealed class BrepOccupancy
         }
         trust = mesh is null ? 1e-6 * step : 2 * mesh.Error(body.Topology.Faces.Select(face => (face.Id, Describe(body, face.Id, bounds).Side)).Where(face => face.Side is not null).ToDictionary(face => face.Id, face => face.Side!));
         surfaces = distinct.Select(d => (d.Side, d.Box)).ToArray();
+        flat = distinct.Select(d => d.Key.StartsWith("plane ", StringComparison.Ordinal)).ToArray();
     }
 
     /// <summary>Whether a point is in the material; Boundary within <paramref name="tolerance"/> of it.</summary>
@@ -89,6 +91,9 @@ internal sealed class BrepOccupancy
 
     /// <summary>Whether any face may reach a box, by the distance from its centre to each surface.</summary>
     public bool Reaches(BoundingBox3D box) => surfaces.Any(surface => Reaches(surface, box));
+
+    /// <summary>The surfaces that may reach a box.</summary>
+    public IEnumerable<SurfaceSide> SidesNear(BoundingBox3D box) => Enumerable.Range(0, surfaces.Length).Where(s => Reaches(surfaces[s], box)).Select(s => new SurfaceSide(surfaces[s].Side, flat[s]));
 
     private static bool Reaches((Func<Point3D, double>? Side, BoundingBox3D Box) surface, BoundingBox3D box)
     {

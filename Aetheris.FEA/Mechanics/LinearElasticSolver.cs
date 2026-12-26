@@ -539,7 +539,7 @@ public static partial class LinearElasticSolver
 
     private static SymmetricTensor? StressAt(Point3D point,IReadOnlyList<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)> active,NodeTable nodeId,IReadOnlyList<double> solution,double[,] d,ElementStrains strains)
     {
-        const double tolerance=1e-12;var item=active.Where(x=>point.X>=x.Cell.Bounds.Min.X-tolerance&&point.X<=x.Cell.Bounds.Max.X+tolerance&&point.Y>=x.Cell.Bounds.Min.Y-tolerance&&point.Y<=x.Cell.Bounds.Max.Y+tolerance&&point.Z>=x.Cell.Bounds.Min.Z-tolerance&&point.Z<=x.Cell.Bounds.Max.Z+tolerance).OrderBy(x=>x.Cell.Index.K).ThenBy(x=>x.Cell.Index.J).ThenBy(x=>x.Cell.Index.I).Cast<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)?>().FirstOrDefault();
+        const double tolerance=1e-12;var item=active.Where(x=>nodeId.Mesh.IsAt(x.Cell.Index,point)&&point.X>=x.Cell.Bounds.Min.X-tolerance&&point.X<=x.Cell.Bounds.Max.X+tolerance&&point.Y>=x.Cell.Bounds.Min.Y-tolerance&&point.Y<=x.Cell.Bounds.Max.Y+tolerance&&point.Z>=x.Cell.Bounds.Min.Z-tolerance&&point.Z<=x.Cell.Bounds.Max.Z+tolerance).OrderBy(x=>x.Cell.Index.K).ThenBy(x=>x.Cell.Index.J).ThenBy(x=>x.Cell.Index.I).Cast<(ContinuumCell Cell,MechanicsQuadraturePlan Plan)?>().FirstOrDefault();
         if(item is null)return null;var cell=item.Value.Cell;var natural=Natural(cell.Bounds,point);var ids=nodeId.CellKeys(cell.Index).Select(key=>nodeId[key]).ToArray();var strain=strains.Strain(cell.Index,cell.Bounds,natural.X,natural.Y,natural.Z,Local(ids,solution));var stress=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];return new(stress[0],stress[1],stress[2],stress[3],stress[4],stress[5]);
     }
 
@@ -697,7 +697,7 @@ public static partial class LinearElasticSolver
     {
         private const double MinimumSampleFraction=.2;
         private const int SurfaceSubdivisions=4;
-        private readonly Dictionary<(int I,int J,int K),double[]> nodal=[];
+        private readonly Dictionary<NodeKey,double[]> nodal=[];
         private readonly LeafMesh mesh;
         /// <summary>Largest recovered von Mises stress per leaf over the peak search's candidate points.</summary>
         public Dictionary<CellIndex,double> LeafPeaks { get; } = [];
@@ -725,7 +725,7 @@ public static partial class LinearElasticSolver
             var uniformH=double.Cbrt(CellVolume(active[0].Cell.Bounds));
             var patch=new List<(Point3D Position,double Weight,double[] Stress)>(512);
             // The cells sharing a node; for an empty patch, the cells sharing any corner of those.
-            SortedSet<(int K,int J,int I)> Around((int I,int J,int K) key)
+            SortedSet<(int K,int J,int I)> Around(NodeKey key)
             {
                 var found=new SortedSet<(int,int,int)>();var f=mesh.Fine;
                 for(int dz=-1;dz<=0;dz++)for(int dy=-1;dy<=0;dy++)for(int dx=-1;dx<=0;dx++)
@@ -1044,11 +1044,11 @@ public static partial class LinearElasticSolver
         Parallel.For(0,active.Count,n=>
         {
             var (cell,plan)=active[n];var ids=nodeId.CellKeys(cell.Index).Select(key=>(Key:key,Id:nodeId[key])).ToArray();
-            var best=new LargestDisplacement(cell.Bounds.Min,Vector3D.Zero);
+            var best=new LargestDisplacement(cell.Bounds.Min,Vector3D.Zero);var material=mesh.Material(region,cell.Index);
             void Offer(Point3D at,Vector3D u){if(u.LengthSquared>best.DisplacementMeters.LengthSquared)best=new(at,u);}
             Vector3D At(int id)=>new(solution[3*id],solution[3*id+1],solution[3*id+2]);
             foreach(var (key,id) in ids)
-                if(NodePosition(mesh.NodeLattice,key) is var at&&(cell.Classification==CellClassification.Inside||region.Classify(at)!=ContinuumPointClassification.Outside))Offer(at,At(id));
+                if(NodePosition(mesh.NodeLattice,key) is var at&&(cell.Classification==CellClassification.Inside||material.Classify(at)!=ContinuumPointClassification.Outside))Offer(at,At(id));
             if(cell.Classification!=CellClassification.Inside)
             {
                 void Inside(Point3D at,double x,double y,double z)
@@ -1058,7 +1058,7 @@ public static partial class LinearElasticSolver
                     Offer(at,u);
                 }
                 foreach(var point in plan.MaterialPoints){var (x,y,z)=Natural(cell.Bounds,point.Position);Inside(point.Position,x,y,z);}
-                foreach(var (x,y,z) in cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index),_=>PatchRecovery.SurfacePoints(region,cell.Bounds,4)))Inside(ToPhysical(cell.Bounds,x,y,z),x,y,z);
+                foreach(var (x,y,z) in cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index),_=>PatchRecovery.SurfacePoints(material,cell.Bounds,4)))Inside(ToPhysical(cell.Bounds,x,y,z),x,y,z);
             }
             found[n]=best;
         });

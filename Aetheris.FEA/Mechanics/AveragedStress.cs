@@ -48,10 +48,10 @@ public static partial class LinearElasticSolver
             var fitted = new bool[keys.Length];
             Parallel.For(0, keys.Length, n =>
             {
-                var touching = mesh.CellsAround(keys[n]).Select(mesh.LeafOver).OfType<CellIndex>().Distinct().Where(cells.ContainsKey).ToArray();
+                var touching = mesh.Around(keys[n]).Where(cells.ContainsKey).ToArray();
                 fitted[n] = touching.Any(cut.Contains);
                 around[n] = !fitted[n] || touching.Sum(cell => cells[cell].Fraction) >= EnoughMaterial ? touching
-                    : touching.SelectMany(cell => mesh.Keys(cell)).Distinct().SelectMany(mesh.CellsAround).Distinct().Select(mesh.LeafOver).OfType<CellIndex>().Distinct().Where(cells.ContainsKey).ToArray();
+                    : touching.SelectMany(cell => mesh.Keys(cell)).Distinct().SelectMany(mesh.Around).Distinct().Where(cells.ContainsKey).ToArray();
             });
             var needed = keys.Select((_, n) => n).Where(n => fitted[n]).SelectMany(n => around[n]).ToHashSet();
             var sampled = active.Where(item => needed.Contains(item.Cell.Index)).ToArray();
@@ -71,7 +71,7 @@ public static partial class LinearElasticSolver
                 }
                 means[n] = mean;
             });
-            var byKey = new Dictionary<(int, int, int), double[]>(keys.Length);
+            var byKey = new Dictionary<NodeKey, double[]>(keys.Length);
             for (int n = 0; n < keys.Length; n++) byKey[keys[n]] = means[n];
             foreach (var cell in cells.Keys) nodal[cell] = mesh.Keys(cell).Select(key => byKey[key]).ToArray();
         }
@@ -154,6 +154,7 @@ public static partial class LinearElasticSolver
             {
                 var b = cell.Bounds;
                 if (point.X < b.Min.X - tolerance || point.X > b.Max.X + tolerance || point.Y < b.Min.Y - tolerance || point.Y > b.Max.Y + tolerance || point.Z < b.Min.Z - tolerance || point.Z > b.Max.Z + tolerance) continue;
+                if (!mesh.IsAt(cell.Index, point)) continue;
                 return Tensor(Mean(cell.Index, point));
             }
             return null;
@@ -167,6 +168,7 @@ public static partial class LinearElasticSolver
                 var cell = active[n].Cell;
                 RecoveredStressPeak? best = null, clear = null;
                 bool near = supports.Reaches(cell.Bounds);
+                var material = mesh.Material(region, cell.Index);
                 void Offer(Point3D position, double[] stress)
                 {
                     var tensor = Tensor(stress);
@@ -178,13 +180,13 @@ public static partial class LinearElasticSolver
                 foreach (var key in mesh.Keys(cell.Index))
                 {
                     var position = NodePosition(mesh.NodeLattice, key);
-                    if (cell.Classification == CellClassification.Inside || region.Classify(position) != ContinuumPointClassification.Outside) Offer(position, nodal[cell.Index][node]);
+                    if (cell.Classification == CellClassification.Inside || material.Classify(position) != ContinuumPointClassification.Outside) Offer(position, nodal[cell.Index][node]);
                     node++;
                 }
                 if (cell.Classification != CellClassification.Inside)
                 {
                     foreach (var point in active[n].Plan.MaterialPoints) Offer(point.Position, Mean(cell.Index, point.Position));
-                    var surface = cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index), _ => PatchRecovery.SurfacePoints(region, cell.Bounds, SurfaceSubdivisions));
+                    var surface = cache.SurfacePoints.GetOrAdd(mesh.KeyOf(cell.Index), _ => PatchRecovery.SurfacePoints(material, cell.Bounds, SurfaceSubdivisions));
                     foreach (var (xi, eta, zeta) in surface) { var position = ToPhysical(cell.Bounds, xi, eta, zeta); Offer(position, Mean(cell.Index, position)); }
                 }
                 found[n] = (best, clear);

@@ -35,9 +35,9 @@ public static partial class LinearElasticSolver
             for(int k=0;k<grid.CountZ;k++)
             {
                 var layer=new Point3D(point.X,point.Y,grid.Bounds.Min.Z+(k+offset)*grid.CellSize.Z);
-                var found=mesh.IsRefined?mesh.Locate(layer):new CellIndex((int)((point.X-grid.Bounds.Min.X)/grid.CellSize.X),(int)((point.Y-grid.Bounds.Min.Y)/grid.CellSize.Y),k);
+                var found=mesh.IsRefined||mesh.Pieces!=null?mesh.Locate(layer):new CellIndex((int)((point.X-grid.Bounds.Min.X)/grid.CellSize.X),(int)((point.Y-grid.Bounds.Min.Y)/grid.CellSize.Y),k);
                 // A point exactly on the bore can fall in a leaf that only touches the material; step into the material.
-                if(mesh.IsRefined&&(found is not { } first||!active.Contains(first)))
+                if((mesh.IsRefined||mesh.Pieces!=null)&&(found is not { } first||!active.Contains(first)))
                     found=mesh.Locate(layer+radial*(1e-6*Math.Min(grid.CellSize.X,grid.CellSize.Y)));
                 if(found is not { } index||!active.Contains(index))
                 {

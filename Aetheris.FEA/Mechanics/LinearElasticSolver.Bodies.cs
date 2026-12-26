@@ -220,7 +220,7 @@ public static partial class LinearElasticSolver
             foreach(var (cell,_) in active)
             {
                 var (x,y,z)=Natural(cell.Bounds,p);
-                if(Math.Max(Math.Abs(x),Math.Max(Math.Abs(y),Math.Abs(z)))>1+1e-10) continue;
+                if(Math.Max(Math.Abs(x),Math.Max(Math.Abs(y),Math.Abs(z)))>1+1e-10||!mesh.IsAt(cell.Index,p)) continue;
                 var shape=basis.Shape(x,y,z);
                 double value=0;
                 int j=0;
@@ -263,16 +263,33 @@ public static partial class LinearElasticSolver
         // Cells are independent and regions are read-only during classification, so the plans are built in
         // parallel into fixed slots and admitted in lattice order: the result does not depend on scheduling.
         var candidates = mesh.Leaves.Where(item => item.Classification != CellClassification.Outside).ToArray();
+        // A cut cell with several pieces of material becomes one cell for each. Linear cells do not take part.
+        var split = new Dictionary<CellIndex, CellPieces>();
+        {
+            var found = new CellPieces?[candidates.Length];
+            Parallel.For(0, candidates.Length, index =>
+            {
+                if (candidates[index].Classification == CellClassification.Cut) found[index] = cache.Pieces.GetOrAdd(mesh.KeyOf(candidates[index].Index), _ => CellPieces.Create(region, candidates[index].Bounds));
+            });
+            for (var index = 0; index < candidates.Length; index++) if (found[index] is { } several) split[candidates[index].Index] = several;
+            if (split.Count > 0 && basis.Order == 1)
+            {
+                diagnostics.Add(new("fea-gap-closed", AnalysisDiagnosticSeverity.Warning, $"{split.Count} linear cells hold both sides of a gap and solve it as if it were solid. Use quadratic cells, or a finer lattice.", analysis.Provenance));
+                split.Clear();
+            }
+            if (split.Count > 0) candidates = candidates.SelectMany(cell => split.TryGetValue(cell.Index, out var several) ? Enumerable.Range(0, several.Count).Select(piece => cell with { Index = cell.Index with { Piece = piece } }) : [cell]).ToArray();
+        }
         var plans = new MechanicsQuadraturePlan[candidates.Length];
         Parallel.For(0, candidates.Length, index =>
         {
             var cell = candidates[index];
             MechanicsQuadraturePlan Build()
             {
-                var plan = CreateQuadrature(region, cell, options.CutCellQuadraturePerAxis, options.CellOrder);
+                var material = split.TryGetValue(cell.Index with { Piece = 0 }, out var pieces) ? new CellPieces.Region(region, pieces, cell.Index.Piece) : region;
+                var plan = CreateQuadrature(material, cell, options.CutCellQuadraturePerAxis, options.CellOrder);
                 if(plan.MaterialPoints.Count==0&&cell.Classification==CellClassification.Cut&&options.RetryEmptyCutCells)
                 {
-                    for(var order=Math.Max(options.CutCellQuadraturePerAxis+1,8);order<=32&&plan.MaterialPoints.Count==0;order*=2)plan=CreateQuadrature(region,cell,order,options.CellOrder);
+                    for(var order=Math.Max(options.CutCellQuadraturePerAxis+1,8);order<=32&&plan.MaterialPoints.Count==0;order*=2)plan=CreateQuadrature(material,cell,order,options.CellOrder);
                 }
                 return plan;
             }
@@ -291,7 +308,10 @@ public static partial class LinearElasticSolver
             return null;
         }
 
-        var nodeKeys = active.SelectMany(item => mesh.Keys(item.Cell.Index)).Distinct().OrderBy(item => item.K).ThenBy(item => item.J).ThenBy(item => item.I).ToArray();
+        if (basis.Order > 1) mesh.Pieces = PieceMap.Build(mesh, region, active.Select(item => item.Cell).ToArray(), split, cache);
+        if (mesh.Pieces is { Joined: > 0 } gaps)
+            diagnostics.Add(new("fea-gap-joined", AnalysisDiagnosticSeverity.Warning, $"Part of the body came loose at {gaps.Joined} cell faces beside a gap and was joined there. Use a finer lattice near the gap.", analysis.Provenance));
+        var nodeKeys = active.SelectMany(item => mesh.Keys(item.Cell.Index)).Distinct().OrderBy(item => item.K).ThenBy(item => item.J).ThenBy(item => item.I).ThenBy(item => item.Copy).ToArray();
         var nodeId = new NodeTable(mesh, nodeKeys.Select((key, id) => (key, id)).ToDictionary(item => item.key, item => item.id));
         var nodes = nodeKeys.Select((key, id) => new MechanicsNode(id, NodePosition(mesh.NodeLattice, key))).ToArray();
         var authorityStart=Stopwatch.GetTimestamp();
@@ -372,7 +392,7 @@ public static partial class LinearElasticSolver
             }
             if(!resolved){diagnostics.Add(new("fea-boundary-region-unresolved",AnalysisDiagnosticSeverity.Error,$"Semantic region '{binding.Path}' did not resolve to a flat, cylindrical, conical, spherical or toroidal face.",binding.Provenance));return null;}
             if(!domain.TryOrientFromMaterialSide(region,out domain)){diagnostics.Add(new("fea-material-side-ambiguity",AnalysisDiagnosticSeverity.Error,$"Semantic region '{binding.Path}' did not provide an unambiguous CIR material side.",binding.Provenance));return null;}
-            try{var planStart=Stopwatch.GetTimestamp();var created=MechanicsBoundaryQuadrature.Create(domain,binding,active.Select(item=>item.Cell).ToArray(),basis);body.BoundaryPlanTime+=Stopwatch.GetElapsedTime(planStart);boundaryPlans[key]=created;return created;}
+            try{var planStart=Stopwatch.GetTimestamp();var created=MechanicsBoundaryQuadrature.Create(domain,binding,active.Select(item=>item.Cell).ToArray(),basis);if(mesh.Pieces!=null)created=MechanicsBoundaryQuadrature.Seat(created,mesh,body.Carriers);body.BoundaryPlanTime+=Stopwatch.GetElapsedTime(planStart);boundaryPlans[key]=created;return created;}
             catch(MechanicsBoundaryLoweringException exception){diagnostics.Add(new(exception.Code,AnalysisDiagnosticSeverity.Error,exception.Message,binding.Provenance));return null;}
         }
         var loadAssemblyStart=Stopwatch.GetTimestamp();

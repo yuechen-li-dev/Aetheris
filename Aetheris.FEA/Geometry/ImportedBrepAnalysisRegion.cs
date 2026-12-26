@@ -15,7 +15,7 @@ namespace Aetheris.FEA.Geometry;
 /// sole owner of STEP syntax; this type only exposes kernel spatial and face-domain queries as CIR.
 /// Imported coordinates are transformed to SI before they reach mechanics.
 /// </summary>
-public sealed class ImportedBrepAnalysisRegion : IContinuumRegion, IBoundsClassificationCapability, IPlanarBoundaryDomainCapability, ICurvedBoundaryCapability
+public sealed class ImportedBrepAnalysisRegion : IContinuumRegion, IBoundsClassificationCapability, IPlanarBoundaryDomainCapability, ICurvedBoundaryCapability, ISurfaceSidesCapability
 {
     private readonly BrepBody _body;
     private readonly Transform3D _brepToWorld;
@@ -110,6 +110,9 @@ public sealed class ImportedBrepAnalysisRegion : IContinuumRegion, IBoundsClassi
             ? ContinuumBoundsClassification.Outside
         : _occupancy.Reaches(new(_worldToBrep.Apply(bounds.Min),_worldToBrep.Apply(bounds.Max))) ? ContinuumBoundsClassification.Cut
         : Classify(bounds.Min+(bounds.Max-bounds.Min)*.5,tolerance)==ContinuumPointClassification.Inside ? ContinuumBoundsClassification.Inside : ContinuumBoundsClassification.Outside;
+
+    public IReadOnlyList<SurfaceSide>? SidesNear(BoundingBox3D box) => _occupancy.SidesNear(new(_worldToBrep.Apply(box.Min), _worldToBrep.Apply(box.Max)))
+        .Select(side => side.Distance is { } distance ? side with { Distance = point => distance(_worldToBrep.Apply(point)) } : side).ToArray();
 
     public bool TryResolvePlanarBoundary(string semanticPath, string? exactBrepFaceId, out PlanarBoundaryDomain domain)
     {

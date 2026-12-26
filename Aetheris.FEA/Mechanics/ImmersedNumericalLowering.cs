@@ -56,7 +56,7 @@ internal static class ImmersedNumericalLowering
         var lattice=mesh.Fine;
         var cellVolume=CellVolume(lattice.CellBounds(new CellIndex(0,0,0)));
         var supports=new BasisSupportEvidence[nodes.Count];
-        var keyOf=new (int I,int J,int K)[nodes.Count];
+        var keyOf=new NodeKey[nodes.Count];
         foreach(var pair in nodeId)keyOf[pair.Value]=pair.Key;
         for(var id=0;id<nodes.Count;id++)
         {
@@ -137,12 +137,11 @@ internal static class ImmersedNumericalLowering
     }
 
     /// <summary>Full-occupancy support of a node over the leaves it belongs to: each contributes the integral of its shape squared.</summary>
-    private static double NominalSupport(LeafMesh mesh,(int I,int J,int K) key)
+    private static double NominalSupport(LeafMesh mesh,NodeKey key)
     {
-        var seen=new HashSet<CellIndex>();double total=0;
-        foreach(var cell in mesh.CellsAround(key))
+        double total=0;
+        foreach(var found in mesh.Around(key))
         {
-            if(mesh.LeafOver(cell) is not { } found||!seen.Add(found))continue;
             int node=mesh.LocalNode(found,key);
             if(node>=0)total+=CellVolume(mesh.BoundsOf(found))*mesh.Basis.MeanSquare[node];
         }
@@ -168,9 +167,9 @@ internal static class ImmersedNumericalLowering
                 list.Add(root);
             }
         }
-        public ContinuumCell? Find((int I,int J,int K) source)
+        public ContinuumCell? Find(NodeKey source)
         {
-            ContinuumCell? best=null;var bestKey=(D:double.MaxValue,K:0,J:0,I:0);
+            ContinuumCell? best=null;HashSet<CellIndex>? near=null;var bestKey=(D:double.MaxValue,K:0,J:0,I:0);
             int unit=mesh.Scale*mesh.Basis.Order,si=source.I/unit,sj=source.J/unit,sk=source.K/unit;
             for(var k=sk-4;k<=sk+3;k++)for(var j=sj-4;j<=sj+3;j++)for(var i=si-4;i<=si+3;i++)
             {
@@ -179,7 +178,10 @@ internal static class ImmersedNumericalLowering
                 {
                     var d=Distance(source,cell.Index,mesh.SizeOf(cell.Index),mesh.Basis.Order);if(d>(mesh.Basis.Order==1?3:1))continue;
                     var key=(D:d,K:cell.Index.K,J:cell.Index.J,I:cell.Index.I);
-                    if(key.CompareTo(bestKey)<0){best=cell;bestKey=key;}
+                    if(key.CompareTo(bestKey)>=0)continue;
+                    // A root on the other side of a gap says nothing about this one.
+                    if(mesh.Pieces is { } pieces&&!(near??=pieces.Neighbourhood(mesh.Around(source))).Contains(cell.Index))continue;
+                    {best=cell;bestKey=key;}
                 }
             }
             return best;

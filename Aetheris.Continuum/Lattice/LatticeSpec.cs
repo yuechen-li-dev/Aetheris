@@ -4,6 +4,10 @@ namespace Aetheris.Continuum.Lattice;
 
 public readonly record struct CellIndex(int I, int J, int K)
 {
+    /// <summary>Which of the separate pieces of material in the cell is meant, where it holds several.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int Piece { get; init; }
+
     public int Flatten(LatticeSpec spec) => ((K * spec.CountY) + J) * spec.CountX + I;
 }
 

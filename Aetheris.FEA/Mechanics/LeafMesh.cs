@@ -8,8 +8,15 @@ namespace Aetheris.FEA.Mechanics;
 /// <summary>A box of space whose lattice cells should be split until they reach <see cref="Level"/>.</summary>
 public readonly record struct RefinementBox(BoundingBox3D Bounds, int Level);
 
+/// <summary>A node by its place on the node lattice. Where a gap runs through it, each side has a copy of its own.</summary>
+internal readonly record struct NodeKey(int I, int J, int K, int Copy = 0)
+{
+    public static implicit operator NodeKey((int I, int J, int K) at) => new(at.I, at.J, at.K);
+    public static implicit operator (int I, int J, int K)(NodeKey key) => (key.I, key.J, key.K);
+}
+
 /// <summary>Identity of a leaf that does not change as finer levels are added: its analysis cell, level and position within it.</summary>
-internal readonly record struct LeafKey(int I, int J, int K, int Level, int SubI, int SubJ, int SubK);
+internal readonly record struct LeafKey(int I, int J, int K, int Level, int SubI, int SubJ, int SubK, int Piece = 0);
 
 /// <summary>
 /// Work that repeated solves of one analysis on one lattice can share: the lattice classification, the classification
@@ -24,6 +31,10 @@ internal sealed class RefinementCache
     public System.Collections.Concurrent.ConcurrentDictionary<LeafKey, List<(double Xi, double Eta, double Zeta)>> SurfacePoints { get; } = new();
     /// <summary>Stiffness of cut quadratic cells. The material does not change within a study.</summary>
     public System.Collections.Concurrent.ConcurrentDictionary<LeafKey, double[,]> Stiffness { get; } = new();
+    /// <summary>The separate pieces of material in cut leaves; null for one piece.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<LeafKey, CellPieces?> Pieces { get; } = new();
+    /// <summary>Which pieces of two leaves that share a face are joined through it.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<(LeafKey Small, int Axis, bool Up, LeafKey Other), IReadOnlyList<(int A, int B)>> Links { get; } = new();
 }
 
 /// <summary>
@@ -63,34 +74,46 @@ internal sealed class LeafMesh
     public bool IsRefined => Levels > 0;
     public int CutLeafCount => Leaves.Count(leaf => leaf.Classification == CellClassification.Cut);
 
+    /// <summary>Which pieces of material the leaves hold and how they join. Null when no gap runs through or between leaves.</summary>
+    public PieceMap? Pieces { get; set; }
+
     /// <summary>Edge length of a leaf, in finest-lattice cells.</summary>
-    public int SizeOf(CellIndex leaf) => sizes.TryGetValue(leaf, out var size) ? size : 1;
+    public int SizeOf(CellIndex leaf) => sizes.TryGetValue(leaf with { Piece = 0 }, out var size) ? size : 1;
 
     /// <summary>Refinement level of a leaf: 0 for an analysis-lattice cell.</summary>
     public int LevelOf(CellIndex leaf) => Levels - System.Numerics.BitOperations.Log2((uint)SizeOf(leaf));
 
-    public IEnumerable<(int I, int J, int K)> Keys(CellIndex leaf)
+    /// <summary>A leaf's nodes.</summary>
+    public IEnumerable<NodeKey> Keys(CellIndex leaf) => Pieces is { } pieces ? Positions(leaf).Select((key, node) => key with { Copy = pieces.Copy(leaf, node) }) : Positions(leaf);
+
+    /// <summary>Where a leaf's nodes lie.</summary>
+    public IEnumerable<NodeKey> Positions(CellIndex leaf)
     {
         var size = SizeOf(leaf);
         int order = Basis.Order;
-        foreach (var o in Basis.Offsets) yield return (leaf.I * order + o.X * size, leaf.J * order + o.Y * size, leaf.K * order + o.Z * size);
+        foreach (var o in Basis.Offsets) yield return new(leaf.I * order + o.X * size, leaf.J * order + o.Y * size, leaf.K * order + o.Z * size);
     }
 
     /// <summary>Which of a leaf's nodes a key is, or -1.</summary>
-    public int LocalNode(CellIndex leaf, (int I, int J, int K) key)
+    public int LocalNode(CellIndex leaf, NodeKey key)
     {
         int size = SizeOf(leaf), i = key.I - leaf.I * Basis.Order, j = key.J - leaf.J * Basis.Order, k = key.K - leaf.K * Basis.Order;
         return i % size != 0 || j % size != 0 || k % size != 0 ? -1 : Basis.IndexOf(i / size, j / size, k / size);
     }
 
     /// <summary>The finest-lattice cells whose closed box holds a node.</summary>
-    public IEnumerable<CellIndex> CellsAround((int I, int J, int K) key)
+    public IEnumerable<CellIndex> CellsAround(NodeKey key)
     {
         int order = Basis.Order;
         for (int k = Low(key.K); k <= key.K / order; k++) for (int j = Low(key.J); j <= key.J / order; j++) for (int i = Low(key.I); i <= key.I / order; i++)
             if (i >= 0 && j >= 0 && k >= 0 && i < Fine.CountX && j < Fine.CountY && k < Fine.CountZ) yield return new(i, j, k);
         int Low(int at) => at % order == 0 ? at / order - 1 : at / order;
     }
+
+    public bool Holds(CellIndex cell) => cell.I >= 0 && cell.J >= 0 && cell.K >= 0 && cell.I < Fine.CountX && cell.J < Fine.CountY && cell.K < Fine.CountZ;
+
+    /// <summary>The leaves whose closed box holds a node, or on one side of a gap the pieces there.</summary>
+    public IEnumerable<CellIndex> Around(NodeKey key) => Pieces is { } pieces && pieces.Around(key, out var cells) ? cells : CellsAround(key).Select(LeafOver).OfType<CellIndex>().Distinct();
 
     /// <summary>The leaf that holds a finest-lattice cell.</summary>
     public CellIndex? LeafOver(CellIndex cell)
@@ -103,8 +126,16 @@ internal sealed class LeafMesh
         return null;
     }
 
-    /// <summary>The leaf whose closed box contains a point, preferring the leaf on the low side of shared faces.</summary>
-    public CellIndex? Locate(Point3D point)
+    /// <summary>The leaf whose closed box contains a point, preferring the leaf on the low side of shared faces. For a leaf with several pieces, the one that holds the point.</summary>
+    public CellIndex? Locate(Point3D point) => Pieces is { } pieces && LeafAt(point) is { } leaf ? pieces.Resolve(leaf, point) : LeafAt(point);
+
+    /// <summary>Whether a leaf's own piece is the one that holds a point in its box.</summary>
+    public bool IsAt(CellIndex leaf, Point3D point) => Pieces is not { } pieces || pieces.Resolve(leaf with { Piece = 0 }, point) == leaf;
+
+    /// <summary>The material a leaf stands for: all of it in its box, or its own piece.</summary>
+    public IContinuumRegion Material(IContinuumRegion region, CellIndex leaf) => Pieces?.Restrict(region, leaf) ?? region;
+
+    private CellIndex? LeafAt(Point3D point)
     {
         var f = Fine;
         int Floor(double value, double min, double step, int count) => Math.Clamp((int)Math.Floor((value - min) / step), 0, count - 1);
@@ -120,7 +151,7 @@ internal sealed class LeafMesh
     public LeafKey KeyOf(CellIndex leaf)
     {
         var size = SizeOf(leaf);
-        return new(leaf.I / Scale, leaf.J / Scale, leaf.K / Scale, LevelOf(leaf), leaf.I % Scale / size, leaf.J % Scale / size, leaf.K % Scale / size);
+        return new(leaf.I / Scale, leaf.J / Scale, leaf.K / Scale, LevelOf(leaf), leaf.I % Scale / size, leaf.J % Scale / size, leaf.K % Scale / size, leaf.Piece);
     }
 
     public BoundingBox3D BoundsOf(CellIndex leaf)
@@ -227,15 +258,16 @@ internal sealed class LeafMesh
     /// larger occupied leaf without being one of its nodes. Each maps to the larger leaf's nodes with that leaf's
     /// weights at the node. Those nodes may themselves hang; callers resolve the chain.
     /// </summary>
-    public Dictionary<(int I, int J, int K), (int I, int J, int K)[]> HangingNodes(IEnumerable<(int I, int J, int K)> nodeKeys, IReadOnlySet<CellIndex> occupied, out Dictionary<(int I, int J, int K), double[]> weights)
+    public Dictionary<NodeKey, NodeKey[]> HangingNodes(IEnumerable<NodeKey> nodeKeys, IReadOnlySet<CellIndex> occupied, out Dictionary<NodeKey, double[]> weights)
     {
-        var result = new Dictionary<(int, int, int), (int, int, int)[]>();
+        var result = new Dictionary<NodeKey, NodeKey[]>();
         weights = new();
         if (!IsRefined) return result;
         foreach (var key in nodeKeys)
         {
             CellIndex? host = null; int hostSize = 0;
-            foreach (var cell in CellsAround(key))
+            if (Pieces is { } pieces && pieces.Around(key, out _)) { host = pieces.Host(key); if (host is { } own) hostSize = SizeOf(own); }
+            else foreach (var cell in CellsAround(key))
             {
                 if (LeafOver(cell) is not { } found || !occupied.Contains(found)) continue;
                 var s = SizeOf(found);
@@ -251,16 +283,16 @@ internal sealed class LeafMesh
 }
 
 /// <summary>Node ids keyed by finest-lattice coordinates, together with the leaves that own them.</summary>
-internal sealed class NodeTable(LeafMesh mesh, Dictionary<(int I, int J, int K), int> ids) : IReadOnlyDictionary<(int I, int J, int K), int>
+internal sealed class NodeTable(LeafMesh mesh, Dictionary<NodeKey, int> ids) : IReadOnlyDictionary<NodeKey, int>
 {
     public LeafMesh Mesh { get; } = mesh;
-    public IEnumerable<(int I, int J, int K)> CellKeys(CellIndex leaf) => Mesh.Keys(leaf);
-    public int this[(int I, int J, int K) key] => ids[key];
-    public IEnumerable<(int I, int J, int K)> Keys => ids.Keys;
+    public IEnumerable<NodeKey> CellKeys(CellIndex leaf) => Mesh.Keys(leaf);
+    public int this[NodeKey key] => ids[key];
+    public IEnumerable<NodeKey> Keys => ids.Keys;
     public IEnumerable<int> Values => ids.Values;
     public int Count => ids.Count;
-    public bool ContainsKey((int I, int J, int K) key) => ids.ContainsKey(key);
-    public bool TryGetValue((int I, int J, int K) key, out int value) => ids.TryGetValue(key, out value);
-    public IEnumerator<KeyValuePair<(int I, int J, int K), int>> GetEnumerator() => ids.GetEnumerator();
+    public bool ContainsKey(NodeKey key) => ids.ContainsKey(key);
+    public bool TryGetValue(NodeKey key, out int value) => ids.TryGetValue(key, out value);
+    public IEnumerator<KeyValuePair<NodeKey, int>> GetEnumerator() => ids.GetEnumerator();
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }

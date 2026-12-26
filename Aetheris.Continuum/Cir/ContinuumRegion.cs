@@ -80,3 +80,14 @@ public interface IBoundsClassificationCapability
 {
     ContinuumBoundsClassification ClassifyBounds(BoundingBox3D bounds, double tolerance = 1e-9d);
 }
+
+/// <summary>A whole surface that faces of a region lie on. The value is positive on one side of it and negative on the other;
+/// null where the surface has no such form.</summary>
+public readonly record struct SurfaceSide(Func<Point3D, double>? Distance, bool Flat);
+
+/// <summary>Optional: the surfaces whose faces may reach a box. Between two points of it, the region's boundary can only be crossed on them.</summary>
+public interface ISurfaceSidesCapability
+{
+    /// <summary>Null when the region cannot say.</summary>
+    IReadOnlyList<SurfaceSide>? SidesNear(BoundingBox3D box);
+}

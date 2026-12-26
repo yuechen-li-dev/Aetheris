@@ -61,6 +61,25 @@ public static class MechanicsBoundaryQuadrature
         return new(binding.Path,domain.Boundary.SourceId,domain.Boundary.ExactBrepFaceId,frame,domain.ExactArea,exactCentroid,fragments,"exact trim triangulation + positive-area cell partition; coincident polygon -> lexicographically smaller (K,J,I)",domain.MaterialSideEvidence,binding.Provenance);
     }
 
+    /// <summary>Beside a gap a cell holds material the face does not bound: gives each point to the piece just under it.</summary>
+    internal static MechanicsBoundaryQuadraturePlan Seat(MechanicsBoundaryQuadraturePlan plan,LeafMesh mesh,IReadOnlySet<CellIndex> active)
+    {
+        var fragments=new List<MechanicsBoundaryFragment>();
+        foreach(var fragment in plan.Fragments)
+        {
+            var size=mesh.BoundsOf(fragment.Cell).Max-mesh.BoundsOf(fragment.Cell).Min;var depth=1e-6*double.Min(size.X,double.Min(size.Y,size.Z));
+            var seats=fragment.Points.GroupBy(p=>mesh.Locate(p.Position-p.OutwardNormal*depth) is { } leaf&&active.Contains(leaf)?leaf:fragment.Cell).ToArray();
+            foreach(var seat in seats)
+            {
+                if(seat.Key==fragment.Cell&&seats.Length==1){fragments.Add(fragment);continue;}
+                var box=mesh.BoundsOf(seat.Key);var span=box.Max-box.Min;
+                var points=seat.Select(p=>p with{ShapeFunctions=mesh.Basis.Shape(2*(p.Position.X-box.Min.X)/span.X-1,2*(p.Position.Y-box.Min.Y)/span.Y-1,2*(p.Position.Z-box.Min.Z)/span.Z-1)}).ToArray();
+                fragments.Add(new(seat.Key,seats.Length==1?fragment.Polygon:[],points,points.Sum(p=>p.AreaWeight),fragment.OwnershipKey+"/"+seat.Key.Piece));
+            }
+        }
+        return plan with{Fragments=fragments};
+    }
+
     /// <summary>Points of a curved face, each in the cell that carries it. The weights are measured, so the plan's area is the face's.</summary>
     internal static MechanicsBoundaryQuadraturePlan Create(CurvedBoundaryDomain face,SemanticRegionBinding binding,LeafMesh mesh,IReadOnlySet<CellIndex> active)
     {

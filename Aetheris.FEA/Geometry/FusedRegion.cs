@@ -8,7 +8,7 @@ namespace Aetheris.FEA.Geometry;
 /// Several solids of one material that are one physical piece. Space that two of them fill is filled once, and a surface
 /// where they meet is not there. A face is found by the name of the part that has it.
 /// </summary>
-internal sealed class FusedRegion : IContinuumRegion, IBoundsClassificationCapability, IPlanarBoundaryDomainCapability, ICurvedBoundaryCapability
+internal sealed class FusedRegion : IContinuumRegion, IBoundsClassificationCapability, IPlanarBoundaryDomainCapability, ICurvedBoundaryCapability, ISurfaceSidesCapability
 {
     /// <summary>How far to either side of a shared surface the parts are asked, in metres. It must clear their boundary bands.</summary>
     private const double Beside = 4e-9;
@@ -56,6 +56,8 @@ internal sealed class FusedRegion : IContinuumRegion, IBoundsClassificationCapab
         }
         return cut ? ContinuumBoundsClassification.Cut : ContinuumBoundsClassification.Outside;
     }
+
+    public IReadOnlyList<SurfaceSide>? SidesNear(BoundingBox3D box) => parts.SelectMany(part => part.Region.SidesNear(box)!).ToArray();
 
     private ImportedBrepAnalysisRegion? Owner(string path) => parts.Where(p => path.StartsWith(p.Name + ".", StringComparison.Ordinal)).Select(p => p.Region).FirstOrDefault();
 

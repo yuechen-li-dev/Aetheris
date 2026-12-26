@@ -59,6 +59,8 @@ A linear cell is a trilinear hexahedron with nine internal incompatible modes, c
 
 A cell the surface cuts is integrated with a rule fitted to the moments of its occupied part: 27 points for linear cells and 125 for quadratic ones. The moments come from bisection toward the surface. Where the surface crosses a small box as one nearly flat sheet, the box is clipped to a plane, with a quadratic correction when the surface curves. A flat cut is placed to about a millionth of a cell, so a body at any orientation to the grid carries uniform stress almost exactly.
 
+A slit can be narrower than a cell. Where a quadratic cell holds both sides of one, each side gets shape functions of its own, and two cells share the nodes of a face only where material continues through it, so the slit can open however thin it is. A hole or a rounded slot does not count as a slit where the material meets again just past the cell. A linear cell cannot do this: it solves the slit as solid, and the result carries the warning `fea-gap-closed`.
+
 A solid other than a box is read by which side of each nearby surface a point is on. The winding number of its fine mesh settles which combinations of sides are material.
 
 In quadratic cells stress is read from the cells and averaged where they meet. Around cut cells a quadratic is fitted to the stress inside the material instead, because nodes there can lie outside it. In linear cells stress is a least-squares fit over the cells around each node. `RecoveredPeakStress` is the largest value of this field over points of the material, and `maximumDisplacementMeters` the largest displacement of one.

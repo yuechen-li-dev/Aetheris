@@ -43,7 +43,7 @@ public sealed record ThroughOpening(string Name, Point3D Center, double Radius, 
 }
 
 internal sealed class PerforatedStock(RegionId id,BoundingBox3D bounds,IReadOnlyList<ThroughOpening> cuts)
-    : IContinuumRegion, IBoundsClassificationCapability,IPlanarBoundaryDomainCapability
+    : IContinuumRegion, IBoundsClassificationCapability,IPlanarBoundaryDomainCapability,ISurfaceSidesCapability
 {
     readonly AxisAlignedBoxRegion box=new(id,bounds);
     public RegionId Id=>box.Id;
@@ -74,6 +74,18 @@ internal sealed class PerforatedStock(RegionId id,BoundingBox3D bounds,IReadOnly
             if(distance<=reach) state=ContinuumBoundsClassification.Cut;
         }
         return state;
+    }
+
+    public IReadOnlyList<SurfaceSide> SidesNear(BoundingBox3D cell)
+    {
+        var b=box.Bounds;var span=cell.Max-cell.Min;var sides=new List<SurfaceSide>();
+        void Face(double at,double low,double high,Func<Point3D,double> along){if(at>=low&&at<=high)sides.Add(new(p=>along(p)-at,true));}
+        Face(b.Min.X,cell.Min.X,cell.Max.X,p=>p.X);Face(b.Max.X,cell.Min.X,cell.Max.X,p=>p.X);
+        Face(b.Min.Y,cell.Min.Y,cell.Max.Y,p=>p.Y);Face(b.Max.Y,cell.Min.Y,cell.Max.Y,p=>p.Y);
+        Face(b.Min.Z,cell.Min.Z,cell.Max.Z,p=>p.Z);Face(b.Max.Z,cell.Min.Z,cell.Max.Z,p=>p.Z);
+        double reach=Math.Sqrt(span.X*span.X+span.Y*span.Y)*.5;
+        foreach(var cut in cuts)if(Math.Abs(cut.Distance(cell.Min+span*.5))<=reach)sides.Add(new(cut.Distance,false));
+        return sides;
     }
 
     public bool TryResolvePlanarBoundary(string path,string? faceId,out PlanarBoundaryDomain domain)

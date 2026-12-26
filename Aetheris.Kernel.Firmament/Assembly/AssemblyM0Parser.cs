@@ -106,6 +106,9 @@ public sealed class AssemblyM0Parser
         if (!syntax.IsSuccess)
             return Early(syntax.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
                 { SourceSpan = d.SourceSpan is { } span ? new(sourceIdentity, span.Start, span.Length) : null }));
+        // An Analysis says nothing about the product. The solver reads it from the same source.
+        if (AssemblyAnalyses.Of(syntax.Document) is { Count: > 0 } analyses)
+            syntax = FirmamentSyntaxParser.Parse(input = AssemblyAnalyses.Without(input, analyses), sourceIdentity);
         diagnostics.AddRange(ConceptLayoutAdmission.Check(input, syntax.Document).Select(d => new AssemblyDiagnostic(d.Code, d.Message)
             { SourceSpan = new(sourceIdentity, d.SourceSpan!.Start, d.SourceSpan.Length) }));
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax.Document))

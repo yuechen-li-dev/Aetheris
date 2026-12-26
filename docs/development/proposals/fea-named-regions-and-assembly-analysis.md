@@ -358,7 +358,9 @@ Each spike settles a design question with evidence. Nothing in the syntax should
    yet: this is product data and lint. *Done* (`assembly-contacts-b1.md`), except the `Contact Journal ...` clause in a
    contract with `Role`s: a `Semantic` port cannot hold a Region. A Mate of such a contract takes `contact:` instead.
 4. **B2. Two bodies.** `Bonded` and `Separate`, `ContactForce`, body subsets. Witness: spike 1's split bar
-   and oblique cut.
+   and oblique cut. *Done* (`fea-assemblies-b2.md`). The exceptions and boundaries are lists under the answer,
+   `override: { Separate: [Seat] }` and `boundary: { Rigid: [Hinge.Frame] }`, because a name with dots cannot be a field
+   name. A material for the Analysis alone is a nested `Material` with `bodies:`.
 5. **B3. Released idealizations and mechanisms.** `Sliding`, `Pin`, `Slider`, `Hold`, `HoldingLoad`.
    Witness: hinge statics and a free mechanism rejected by name.
 6. **B4. Motion poses.**

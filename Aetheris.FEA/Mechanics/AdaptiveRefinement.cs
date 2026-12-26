@@ -51,6 +51,14 @@ public sealed record AdaptiveStudy(IReadOnlyList<AdaptiveCycle> Cycles, string S
         : Math.Max(ErrorFloor, 2 * Math.Max(LastPeakChange ?? 0, Cycles[^1].PeakErrorIndicator));
 }
 
+/// <summary>An adaptive study of several bodies, with one refinement list per body.</summary>
+internal sealed record BodiesStudy(IReadOnlyList<AdaptiveCycle> Cycles, string Status, string StopReason, double? LastPeakChange, double? LastEnergyChange,
+    IReadOnlyList<IReadOnlyList<RefinementBox>> Refinement, LinearElasticSolver.BodiesResult Final)
+{
+    /// <summary>As <see cref="AdaptiveStudy.PeakErrorEstimate"/>.</summary>
+    public double? PeakErrorEstimate => new AdaptiveStudy(Cycles, Status, StopReason, LastPeakChange, LastEnergyChange, [], Final.Bodies[0]).PeakErrorEstimate;
+}
+
 /// <summary>
 /// Refines the solid lattice where the solution is least resolved, then solves again. After each solve every
 /// occupied leaf is judged: <c>Refine</c> scores its share of the largest Zienkiewicz–Zhu indicator and, squared, its
@@ -124,35 +132,43 @@ public static class AdaptiveRefinement
 
     public static AdaptiveStudy Run(LinearElasticAnalysisIr analysis, MechanicsSolveOptions? options = null, AdaptiveRefinementOptions? limits = null)
     {
+        var study = RunBodies([analysis], [], options, limits);
+        return new(study.Cycles, study.Status, study.StopReason, study.LastPeakChange, study.LastEnergyChange, study.Refinement[0], study.Final.Bodies[0]);
+    }
+
+    /// <summary>The same study over several bodies in contact: one peak, one energy, one budget. The stress where a contact ends is left out of the peak like that at a rigid restraint.</summary>
+    internal static BodiesStudy RunBodies(IReadOnlyList<LinearElasticAnalysisIr> analyses, IReadOnlyList<ContactCoupling> couplings, MechanicsSolveOptions? options = null, AdaptiveRefinementOptions? limits = null)
+    {
         options ??= new MechanicsSolveOptions();
         limits ??= new AdaptiveRefinementOptions();
         // A linear cell's own stress is always far from the recovered one, so there only the change between cycles is tested.
         if (options.CellOrder == SolidCellOrder.Linear) limits = limits with { LocalErrorTolerance = double.PositiveInfinity };
-        if (!analysis.RequestedFields.Contains(AnalysisResultField.Stress))
-            analysis = analysis with { RequestedFields = new HashSet<AnalysisResultField>(analysis.RequestedFields) { AnalysisResultField.Stress } };
-        if (options.SupportClearance == 0)
-            options = options with { SupportClearance = SupportClearance(analysis) };
-        var boxes = new List<RefinementBox>(options.Refinement ?? []);
+        analyses = analyses.Select(a => a.RequestedFields.Contains(AnalysisResultField.Stress) ? a
+            : a with { RequestedFields = new HashSet<AnalysisResultField>(a.RequestedFields) { AnalysisResultField.Stress } }).ToArray();
+        var clearances = analyses.Select(a => options.SupportClearance == 0 ? SupportClearance(a) : options.SupportClearance).ToArray();
+        var boxes = analyses.Select(_ => new List<RefinementBox>(options.Refinement ?? [])).ToArray();
         var cycles = new List<AdaptiveCycle>();
         var splitCost = CellBasis.Of(options.CellOrder).DegreesOfFreedomPerSplit;
         var engine = new JudgmentEngine<LeafContext>();
-        var cache = new RefinementCache();
-        LinearElasticAnalysisResult result;
+        var caches = analyses.Select(_ => new RefinementCache()).ToArray();
+        LinearElasticSolver.BodiesResult result;
         string stop;
         double? peakChange = null, energyChange = null;
         bool peakTested = false, resolvedEverywhere = false;
         for (int cycle = 0; ; cycle++)
         {
-            result = LinearElasticSolver.Solve(analysis, options with { Refinement = boxes.Count == 0 ? null : boxes.ToArray(), Cache = cache, CheckYield = false });
-            if (!result.IsSuccess || result.Leaves.Count == 0)
+            result = LinearElasticSolver.SolveBodies(analyses, analyses.Select((_, i) => options with
+                { Refinement = boxes[i].Count == 0 ? null : boxes[i].ToArray(), Cache = caches[i], SupportClearance = clearances[i], CheckYield = false }).ToArray(), couplings);
+            if (!result.IsSuccess || result.Bodies.All(body => body.Leaves.Count == 0))
             {
                 stop = result.IsSuccess ? "The formulation reports no leaf evidence." : "Solve failed: " + string.Join("; ", result.Diagnostics.Where(d => d.Severity == AnalysisDiagnosticSeverity.Error).Select(d => d.Code));
                 break;
             }
-            var resolved = result.PeakClearOfSupports ?? result.RecoveredPeakStress;
+            var resolved = Highest(result.Bodies.Select(body => body.PeakClearOfSupports)) ?? Highest(result.Bodies.Select(body => body.RecoveredPeakStress));
             var peak = resolved?.VonMisesPascal ?? 0;
-            var energy = result.StrainEnergy?.AlgebraicJoule ?? 0;
-            var leaves = result.Leaves;
+            var energy = result.Bodies.Sum(body => body.StrainEnergy?.AlgebraicJoule ?? 0);
+            var leaves = result.Bodies.SelectMany(body => body.Leaves).ToArray();
+            var owner = result.Bodies.SelectMany((body, index) => body.Leaves.Select(leaf => (leaf, index))).ToDictionary(pair => pair.leaf, pair => pair.index, ReferenceEqualityComparer.Instance);
             var maxIndicator = leaves.Where(l => !l.NearSupport).Select(l => l.Indicator).DefaultIfEmpty(leaves.Max(l => l.Indicator)).Max();
             var totalError = Math.Sqrt(leaves.Sum(l => l.Indicator * l.Indicator));
             var totalEnergy = Math.Sqrt(leaves.Sum(l => l.Energy * l.Energy));
@@ -174,7 +190,7 @@ public static class AdaptiveRefinement
             }
             LeafContext Context(LeafErrorEvidence leaf, int budget) => new(leaf,
                 maxIndicator > 0 ? Math.Min(1, leaf.Indicator / maxIndicator) : 0, peak > 0 ? Math.Min(1, leaf.PeakVonMisesPascal / peak) : 0, Touches(leaf.Bounds), leaf.NearSupport, peak > 0 ? leaf.StressErrorPascal / peak : 1, limits.MaximumLevel, budget, splitCost);
-            var remaining = limits.DegreeOfFreedomBudget - result.System.DegreesOfFreedom;
+            var remaining = limits.DegreeOfFreedomBudget - result.Bodies[0].System.DegreesOfFreedom;
             var ordered = leaves.OrderByDescending(leaf => Touches(leaf.Bounds)).ThenByDescending(leaf => RefineScore(Context(leaf, int.MaxValue))).ThenBy(leaf => leaf.Leaf.K).ThenBy(leaf => leaf.Leaf.J).ThenBy(leaf => leaf.Leaf.I).ToArray();
             var decisions = new List<RefinementDecision>(ordered.Length);
             int refined = 0, belowThreshold = 0, atMaximum = 0, overBudget = 0, peakRefined = 0, peakLeaves = 0;
@@ -195,7 +211,7 @@ public static class AdaptiveRefinement
                     // Halving a cell cuts a smooth stress error to about a quarter, so a peak far from resolved is halved twice.
                     bool far = options.CellOrder == SolidCellOrder.Quadratic && context.HoldsPeak && context.RelativeError > FarError && leaf.Level + 2 <= limits.MaximumLevel && remaining >= 8 * splitCost;
                     if (far) remaining -= 8 * splitCost;
-                    boxes.Add(new RefinementBox(leaf.Bounds, leaf.Level + (far ? 2 : 1)));
+                    boxes[owner[leaf]].Add(new RefinementBox(leaf.Bounds, leaf.Level + (far ? 2 : 1)));
                 }
                 else if (context.RelativeError <= ResolvedError || !context.HoldsPeak && RefineScore(context) <= KeepThreshold || context.NearSupport) belowThreshold++;
                 else if (leaf.Level >= limits.MaximumLevel) atMaximum++;
@@ -205,10 +221,10 @@ public static class AdaptiveRefinement
             // A converged verdict needs the previous cycle to have refined the leaves holding the peak: a peak that did
             // not move because nothing near it was refined says nothing about resolution.
             var peakWasRefined = cycles.Count > 0 && cycles[^1].PeakLeavesRefined == cycles[^1].PeakLeaves;
-            cycles.Add(new(cycle, result.System.DegreesOfFreedom, leaves.Count, leaves.Max(l => l.Level), peak, peakPosition,
-                energy, result.MaximumDisplacementMeters, totalEnergy > 0 ? totalError / totalEnergy : 0, refined, belowThreshold, atMaximum, overBudget,
+            cycles.Add(new(cycle, result.Bodies[0].System.DegreesOfFreedom, leaves.Length, leaves.Max(l => l.Level), peak, peakPosition,
+                energy, result.Bodies.Max(body => body.MaximumDisplacementMeters), totalEnergy > 0 ? totalError / totalEnergy : 0, refined, belowThreshold, atMaximum, overBudget,
                 decisions.Take(8).ToArray()) { PeakLeaves = peakLeaves, PeakLeavesRefined = peakRefined,
-                    PeakErrorIndicator = peak > 0 ? Local(leaves.Where(l => Touches(l.Bounds)).ToArray()) / peak : 0, LargestVonMisesPascal = result.RecoveredPeakStress?.VonMisesPascal ?? 0 });
+                    PeakErrorIndicator = peak > 0 ? Local(leaves.Where(l => Touches(l.Bounds)).ToArray()) / peak : 0, LargestVonMisesPascal = Highest(result.Bodies.Select(body => body.RecoveredPeakStress))?.VonMisesPascal ?? 0 });
             peakTested = peakWasRefined;
 
             if (peakWasRefined && peakChange is double dp && energyChange is double de && dp <= limits.PeakTolerance && de <= limits.EnergyTolerance && cycles[^1].PeakErrorIndicator <= limits.LocalErrorTolerance)
@@ -235,12 +251,15 @@ public static class AdaptiveRefinement
             { singular = true; stop += " The peak keeps rising under refinement while the strain energy has settled: a stress singularity (a sharp re-entrant corner, a point load or the edge of a clamped face) or a feature the lattice still under-resolves. Check the peak location; read stress a short distance from a singular point."; }
         }
         // A stress that has no finite value cannot say whether the part yields.
-        if (result.IsSuccess && cycles.Count > 0 && AnalysisChecks.YieldExceeded(analysis, cycles[^1].PeakVonMisesPascal) is { } yielded)
-            result = result with
-            {
-                IsSuccess = singular,
-                Diagnostics = [.. result.Diagnostics, singular ? yielded with { Severity = AnalysisDiagnosticSeverity.Warning, Message = "The stress at a sharp corner exceeds catalog yield, but it rises without limit as the grid is refined, so its value says nothing about yielding. Round the corner in the model, or read the stress a short distance away." } : yielded],
-            };
-        return new(cycles, status, stop, peakChange, energyChange, boxes.ToArray(), result);
+        if (result.IsSuccess && cycles.Count > 0)
+        {
+            var found = analyses.Zip(result.Bodies, (a, body) => AnalysisChecks.YieldExceeded(a, analyses.Count == 1 ? cycles[^1].PeakVonMisesPascal : (body.PeakClearOfSupports ?? body.RecoveredPeakStress)?.VonMisesPascal ?? 0) is not { } yielded ? null
+                : singular ? yielded with { Severity = AnalysisDiagnosticSeverity.Warning, Message = "The stress at a sharp corner exceeds catalog yield, but it rises without limit as the grid is refined, so its value says nothing about yielding. Round the corner in the model, or read the stress a short distance away." } : yielded).ToArray();
+            if (found.Any(d => d is not null))
+                result = result with { Bodies = result.Bodies.Select(body => body with { IsSuccess = singular, Diagnostics = [.. body.Diagnostics, .. found.Where(d => d is not null).Select(d => d!)] }).ToArray() };
+        }
+        return new(cycles, status, stop, peakChange, energyChange, boxes.Select(b => (IReadOnlyList<RefinementBox>)b.ToArray()).ToArray(), result);
+
+        static RecoveredStressPeak? Highest(IEnumerable<RecoveredStressPeak?> peaks) => peaks.Where(p => p is not null).MaxBy(p => p!.VonMisesPascal);
     }
 }

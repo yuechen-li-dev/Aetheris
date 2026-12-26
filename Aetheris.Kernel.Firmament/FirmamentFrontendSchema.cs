@@ -119,7 +119,8 @@ public static class FirmamentFrontendSchemas
     }
 
     private static FirmamentFrontendSchema? DetectDistinctFrontend(string source) =>
-        FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d=>d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis")) ? FirmamentFrontendSchema.Analysis :
+        FirmamentSyntaxParser.Parse(source).Document is var document && FirmamentSyntaxTraversal.Declarations(document).Any(d=>d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis"))
+            && Assembly.AssemblyAnalyses.Of(document).Count == 0 ? FirmamentFrontendSchema.Analysis :
         Aetheris.Surfacing.SculptingAuthoring.IsSculptingSource(source) ? FirmamentFrontendSchema.Sculpting :
         Piping.PipingAuthoring.IsPipingSource(source) ? FirmamentFrontendSchema.Piping :
         Garment.GarmentAuthoring.HasRoot(source) ? FirmamentFrontendSchema.Garment :

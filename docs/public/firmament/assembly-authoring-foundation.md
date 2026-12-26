@@ -173,7 +173,8 @@ to the nut's published frame. See [Concept points and Functions](concept-points-
 The six strings now use [point-driven routes](wire-point-routes.md); Firmament
 derives their lengths, angles and forming frames. Pearl inlays use explicit linear
 stations seated on the board's published MarkerOrigin. Physical Material selects
-its default Appearance, with explicit with finish overrides; procedural Cycles
+its default Appearance, with explicit with finish overrides, and names its properties for an
+[Analysis](fea.md#assemblies) with `structural: Standard.Materials.Steel.ASTM_A36`; procedural Cycles
 shading remains downstream. See [source-owned guitar authoring](source-owned-guitar-authoring.md)
 and the [updated checkpoint](../../development/proposals/authoring-composition.md).
 

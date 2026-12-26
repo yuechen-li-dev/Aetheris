@@ -1586,6 +1586,19 @@ Model CanonicalPanel {
         }
         using var reader=new StreamReader(new MemoryStream(bytes));
         var source=reader.ReadToEnd();
+        if (AssemblyAnalysisCompiler.IsAssemblyAnalysis(source))
+        {
+            if (qualify || autoMode || rotationDegrees != null || latticeOverride != null || experimentalPreconditioner != null || experimentalEquilibration != null)
+                return InvalidStudy("An assembly analysis takes --uniform, --cells, --adapt-levels, --adapt-budget, --out-dir and --json. Set its grid with spacing: 2mm in the Analysis.");
+            if (adapt && uniform) return InvalidStudy("--uniform solves the starting grid once. Remove it, or the --adapt options.");
+            var assembled = AssemblyAnalysisCompiler.CompileFile(input);
+            if (assembled.IsSuccess)
+                return AssemblyFeaCommand.Run(assembled, !uniform && cells != SolidCellOrder.Linear || adapt, cells ?? SolidCellOrder.Quadratic, new(MaximumLevel: adaptLevels, DegreeOfFreedomBudget: adaptBudget), hash, run, json, stdout, stderr);
+            var presented = FirmamentAnalysisCompiler.KernelDiagnostics(assembled.Diagnostics).Select(d => FirmamentBuildAdmissionValidation.Present(d, input, source)).ToArray();
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "fea", success = false, input, diagnostics = presented }, JsonOptions));
+            else WriteFrontendDiagnostics(presented, stderr);
+            return 1;
+        }
         var compiled = FirmamentAnalysisCompiler.Compile(source, input, Path.GetDirectoryName(input));
         if (!compiled.IsSuccess || compiled.Analysis is null)
         {

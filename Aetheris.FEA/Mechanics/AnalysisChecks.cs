@@ -104,11 +104,12 @@ internal static class AnalysisChecks
     // Use a sum of magnitudes for the scale so a pure couple has a nonzero budget.
     internal static EquilibriumResult Balance(LinearElasticAnalysisIr a,Vector3D reaction,Vector3D reactionMoment,
         IEnumerable<BoundaryLoadEvidence> loads,IEnumerable<BodyLoadEvidence> bodyLoads,double span,
-        List<AnalysisDiagnostic> diagnostics,bool curved=false)
+        List<AnalysisDiagnostic> diagnostics,bool curved=false,Vector3D contactForce=default,Vector3D contactMoment=default)
     {
         var applied=Vector3D.Zero;
         var moment=Vector3D.Zero;
-        double forceScale=0,momentScale=0;
+        // What comes in through contacts can be all that loads a body.
+        double forceScale=contactForce.Length,momentScale=contactMoment.Length;
         void Accumulate(Vector3D force,Vector3D torque)
         {
             applied+=force;

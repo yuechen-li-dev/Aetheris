@@ -16,13 +16,19 @@ public sealed record AssemblyAppearance(string Name, AssemblyUsdMaterial Preview
 [FirmamentConstruct("PhysicalMaterial", "Material", Context = "Declaration", Entry = "Material Steel { Identity: \"steel\"; Appearance: PolishedMetal; }", Description = "Physical identity with a default appearance; this declaration does not invent engineering properties.")]
 [FirmamentField("Identity", "Identity", FirmamentSchemaValueKind.String, Required = true)]
 [FirmamentField("Appearance", "Appearance", FirmamentSchemaValueKind.ConstructReference, Required = true)]
+[FirmamentField("Structural", "Structural", FirmamentSchemaValueKind.ConstructReference, Description = "The catalog material whose properties an Analysis uses, as Standard.Materials.Steel.ASTM_A36.")]
 public static class AssemblyPhysicalMaterialDeclaration { }
-public sealed record AssemblyPhysicalMaterial(string Name, string Identity, string Appearance);
+public sealed record AssemblyPhysicalMaterial(string Name, string Identity, string Appearance, string? Structural = null);
 public sealed record AssemblyAppearanceCatalog(IReadOnlyDictionary<string, AssemblyAppearance> Appearances,
     IReadOnlyDictionary<string, AssemblyPhysicalMaterial> Materials);
 public sealed record AssemblyMaterialSelection(string Material, string? AppearanceOverride = null);
 public sealed record AssemblyAppearanceBinding(string Material, string PhysicalIdentity, string Appearance,
-    AssemblyUsdMaterial Preview, string Authority);
+    AssemblyUsdMaterial Preview, string Authority)
+{
+    /// <summary>The catalog material whose properties an Analysis uses, when the Material names one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? StructuralIdentity { get; init; }
+}
 
 /// <summary>Checked physical identity/default look and occurrence finish overrides.
 /// No FEA properties or geometry selectors are inferred from display color.</summary>
@@ -43,7 +49,7 @@ internal static class AssemblyAppearanceAuthoring
             var fields = Fields(body);
             var isAppearance = header.Groups["kind"].Value == "Appearance";
             var required = isAppearance ? new[] { "Color", "Metallic", "Roughness" } : new[] { "Identity", "Appearance" };
-            var allowed = isAppearance ? required.Concat(["Opacity", "Emissive"]).ToArray() : required;
+            var allowed = isAppearance ? required.Concat(["Opacity", "Emissive"]).ToArray() : [.. required, "Structural"];
             if (!required.All(fields.ContainsKey) || fields.Keys.Except(allowed).Any()) { Error("declaration-fields-invalid", name); continue; }
             if (isAppearance)
             {
@@ -60,7 +66,8 @@ internal static class AssemblyAppearanceAuthoring
             {
                 var identity = Regex.Match(fields["Identity"], "^\"(?<id>[^\"\\r\\n]+)\"$");
                 if (!identity.Success || !Regex.IsMatch(fields["Appearance"], @"^[A-Za-z_]\w*$")) Error("material-invalid", name);
-                else if (!materials.TryAdd(name, new(name, identity.Groups["id"].Value, fields["Appearance"]))) Error("duplicate-material", name);
+                else if (fields.TryGetValue("Structural", out var structural) && !Regex.IsMatch(structural, @"^[A-Za-z_]\w*(\.\w+)+$")) Error("structural-invalid", name);
+                else if (!materials.TryAdd(name, new(name, identity.Groups["id"].Value, fields["Appearance"], structural))) Error("duplicate-material", name);
             }
             changes.Add((header.Index, close - header.Index + 1));
         }
@@ -109,7 +116,7 @@ internal static class AssemblyAppearanceAuthoring
             if (!catalog.Appearances.TryGetValue(look, out var appearance))
             { diagnostics.Add(new("assembly-appearance-unknown-appearance", instance.Path + ":" + look)); return instance; }
             return instance with { Appearance = new(material.Name, material.Identity, look, appearance.Preview,
-                selection.AppearanceOverride is null ? "physical-material-default" : "with-appearance-override") };
+                selection.AppearanceOverride is null ? "physical-material-default" : "with-appearance-override") { StructuralIdentity = material.Structural } };
         }).ToArray() };
     }
 

@@ -284,12 +284,12 @@ internal static class AssemblyContactAuthoring
         var root = instances.Single(i => i.ParentStableId is null);
         foreach (var authored in source.Contacts)
         {
-            var valid = true; var contact = authored;
+            // A path may leave out the assembly's own name.
+            string Rooted(string path) => path.StartsWith(root.Path + ".", StringComparison.Ordinal) ? path : root.Path + "." + path;
+            var valid = true;
+            var contact = authored with { A = authored.A.Select(Rooted).ToArray(), B = authored.B.Select(Rooted).ToArray(), Primary = authored.Primary is { } p ? Rooted(p) : null };
             if (contact.Kind == AssemblyContactKind.Fused)
             {
-                // Like a weld, it may leave out the assembly's own name.
-                string Rooted(string path) => path.StartsWith(root.Path + ".", StringComparison.Ordinal) ? path : root.Path + "." + path;
-                contact = contact with { A = contact.A.Select(Rooted).ToArray(), B = contact.B.Select(Rooted).ToArray(), Primary = contact.Primary is { } p ? Rooted(p) : null };
                 var sides = contact.A.Concat(contact.B).ToArray(); var whole = sides.Where(p => AssemblyFusion.PartAt(instances, root, p) is not null).ToArray();
                 if (instances.FirstOrDefault(i => i.Kind == AssemblyInstanceKind.Assembly && sides.Contains(i.Path.ToString(), StringComparer.Ordinal)) is { } group)
                 { Error("part-required", $"Contact '{contact.Name}' fuses parts, and '{group.Path}' is an assembly of them. Name one of its parts, or have it expose one: expose {{ Part Blank = ItsPart; }}.", contact); continue; }

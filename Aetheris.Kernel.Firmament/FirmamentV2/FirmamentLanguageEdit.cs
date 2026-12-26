@@ -405,8 +405,10 @@ public static partial class FirmamentLanguageEditService
         }
         var next = text;
         foreach (var (start, length) in edits.OrderByDescending(e => e.Start)) next = Replace(next, start, length, name);
+        // A use above the declaration moves it.
+        var moved = declaration.Span.Start + edits.Count(e => e.Start < declaration.Span.Start) * (name.Length - current.Text.Length);
         var renamed = FirmamentLanguageOutlineService.Declarations(Parse(next))
-            .FirstOrDefault(d => d.Syntax.Span.Start == declaration.Span.Start && d.Syntax.Name?.Text == name);
+            .FirstOrDefault(d => d.Syntax.Span.Start == moved && d.Syntax.Name?.Text == name);
         return (next, renamed.Id);
     }
 

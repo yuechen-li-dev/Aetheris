@@ -91,7 +91,8 @@ derives all reject.
 ### Contacts
 
 A joint says how parts are placed and move. A contact says which surfaces meet, and how.
-It places nothing. Name the surfaces with [exposed Regions](#exposed-regions).
+It places nothing. Name the surfaces with [exposed Regions](#exposed-regions). A path may leave out the
+assembly's own name: `Arm.Underside` is `Hinge.Arm.Underside`.
 
 ```firmament
 // On the joint that holds the two parts:
@@ -140,6 +141,8 @@ Interface<Contact> RodBearings {
 Every member of `a` is tried against every member of `b`, and each pair that fits becomes
 one contact. A different `count` rejects, and so does a member that is in no pair, so a part that
 moves cannot drop a contact unnoticed.
+
+An [Analysis inside the Assembly](../../firmament/fea.md#assemblies) uses the contacts to pass forces between parts.
 
 Contacts also work inside a Subassembly, where each occurrence gets its own, and in a
 Pattern entry.

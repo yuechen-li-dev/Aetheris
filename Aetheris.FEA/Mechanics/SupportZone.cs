@@ -16,10 +16,11 @@ internal sealed class SupportZone
 
     public bool IsEmpty => boxes.Length == 0;
 
-    public static SupportZone Of(LinearElasticAnalysisIr analysis, IReadOnlyDictionary<string, MechanicsBoundaryQuadraturePlan?> plans, double clearance)
+    public static SupportZone Of(LinearElasticAnalysisIr analysis, IReadOnlyDictionary<string, MechanicsBoundaryQuadraturePlan?> plans, double clearance, IReadOnlyList<(Point3D Min, Point3D Max)>? contacts = null)
     {
         if (!(clearance > 0)) return new([], 0);
-        var boxes = new List<(Point3D, Point3D)>();
+        // Where a contact ends, two bodies meet in a corner, and the stress has no finite value there either.
+        var boxes = new List<(Point3D, Point3D)>(contacts ?? []);
         foreach (var constraint in analysis.Constraints)
         {
             if (constraint.FoundationPascalPerMeter is not null || plans.GetValueOrDefault(constraint.Id) is not { } plan) continue;

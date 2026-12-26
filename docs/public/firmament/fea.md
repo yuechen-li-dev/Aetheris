@@ -31,7 +31,7 @@ The estimate is not a bound. Over 37 combinations of these four shapes and start
 
 ### Which solids
 
-Any part with one solid body whose build succeeds: extrusions, revolves, cylinders, drilled and finished stock, or an imported STEP body (`inlineSTEP`). Boxes and plates with through openings are read directly. Every other solid is built and read from its exact surfaces. A part with several bodies is refused.
+Any part with one solid body whose build succeeds: extrusions, revolves, cylinders, drilled and finished stock, or an imported STEP body (`inlineSTEP`). Boxes and plates with through openings are read directly. Every other solid is built and read from its exact surfaces. A part with several bodies is refused. For several parts, see [Assemblies](#assemblies).
 
 The analysis uses the part's own coordinates, except that a `Box` or a rectangular `Compose` starts at the origin.
 
@@ -102,6 +102,68 @@ Model CantileverWitness {
 The A36 witness [`material-resolved-cantilever.firmament`](../../../fixtures/Canonical/FEA/material-resolved-cantilever.firmament) is a 100 × 30 × 15 mm beam under a 500 N tip load. With `--uniform --cells linear` its `Lattice: [16, 2, 2]` reports `25.06 µm`; Euler–Bernoulli beam theory with the catalog's 200 GPa modulus predicts about `24.7 µm` along the axis.
 
 Native selectors preserve the body identifier: the example uses `Beam.face(-X)` and `Beam.face(+X)`. Imported selectors use AP242 identity such as `body.face(#170)` after bounded inline import. [`inline-step-cantilever.firmament`](../../../fixtures/Canonical/FEA/inline-step-cantilever.firmament) is a supported imported example. A body whose inside cannot be told from its outside fails with `firmament-analysis-inline-step-containment-unsupported`.
+
+## Assemblies
+
+Put the `Analysis` inside the `Assembly`. The product already states [which surfaces meet and how](../reference/language/assemblies-and-motion.md#contacts); the Analysis states what each kind of contact is taken to do. The product builds and exports as before.
+
+```firmament
+Assembly LoadedPost {
+    ...
+    Interface<Contact> Bolted { a: Floor.Top; b: Base.Bottom; kind: Seated }
+    Interface<Contact> PadWeld { a: Base; b: Pad; kind: Fused }
+    Interface<Contact> Grip { a: Base.Bore; b: Post.Shank; kind: Pressed; interference: 0mm..0.02mm }
+
+    Analysis LinearElastic SidePush {
+        bodies: [Base, Pad, Post]
+        boundary: { Rigid: [Floor] }
+        idealize: { Pressed: Bonded; Fused: Bonded; Seated: Bonded }
+        Force Push { region: Post.Tip; vector: [200N, 0N, 0N] }
+    }
+}
+```
+
+```text
+part  peak von Mises  at (mm)                     largest move
+Base        2.27 MPa  (-11.2, 0.0, 7.5)           0.0004273 mm  one piece: Base, Pad
+Post       29.00 MPa  (-6.0, 0.1, 14.5)           0.01058 mm
+
+contact  kind      taken as   along       across      moment about its centre
+Bolted   Seated    rigid      1.92 N      268.84 N    7.588 N m
+Grip     Pressed   bonded     1.92 N      268.84 N    5.975 N m
+Rest     Seated    rigid      -1.92 N     68.84 N     0.412 N m
+PadWeld  Fused     one piece  no force
+```
+
+The whole file is [loaded-post.firmament](../../../fixtures/Canonical/FEA/loaded-post.firmament).
+
+| Field | Meaning |
+| --- | --- |
+| `idealize` | One answer for each kind of contact between the analysed parts: `Bonded` passes every force, `Separate` passes none. A kind that is missing is an error. Nothing is bonded unless you say so |
+| `override: { Separate: [Seat, Hinge.Rest] }` | Exceptions, by contact name |
+| `bodies: [Hinge.Arm, Hinge.Pin]` | The parts to analyse. A Subassembly stands for all its parts. Default: every part |
+| `boundary: { Rigid: [Floor] }` | What a part does that is left out but in contact with one that is not. `Rigid` holds the contact still, `Separate` ignores it. It has no default |
+| `spacing: 4mm` | The starting grid of every part. Default: chosen from each shape |
+| `Fixed`, `Foundation`, `Force`, ... | As for one part, on a Region that the part exposes |
+
+- **Materials.** A part takes its properties from the `Material` it is given in the assembly, through `structural:`, or from its own catalog `material:`. A free name such as `"steel"` is never turned into numbers. To set one for the Analysis alone, write a `Material` with `bodies:` in it.
+
+  ```firmament
+  Material Stainless { identity: "304 bar"; appearance: Brushed; structural: Standard.Materials.StainlessSteel.304_Annealed; }
+
+  Analysis LinearElastic Case {
+      Material Pins { bodies: [Hinge.Pin]; material: Standard.Materials.Steel.ASTM_A36 }
+      Material Bush { bodies: [Hinge.Bush]; youngsModulus: 3GPa; poissonRatio: 0.38 }
+  }
+  ```
+
+- **Every touching pair must be declared**, or the Analysis refuses. `aetheris asm check --contacts --emit` writes the declarations. Pairs on surfaces that are neither flat nor round are not measured, and a warning counts them.
+- **Fused parts of one material are one solid**, also where they run into each other. Fused parts of two materials are joined at their surface and must not overlap.
+- **Contact forces** act on side `a`, or on the analysed part when the other is left out. "Along" is along the contact's normal, or its axis when it is round. With `--json`, `contacts` has the vectors.
+- **Everything is linear.** A bonded contact also pulls, and carries shear without slipping. On flat faces a positive force "along" is a pull, and a real `Seated` contact would open under it. Clamping force, press-fit stress and friction are not modelled.
+- **The peak leaves out one starting cell around a bonded contact**, as it does around a rigid support, because the edge of a perfect bond has no finite stress.
+
+`Sliding` and `Pin` contacts and Motion poses are refused. So is an `Analysis` of an assembly in Helios; run it with the CLI. `aetheris fea` takes `--uniform`, `--cells`, `--adapt-levels`, `--adapt-budget`, `--out-dir` and `--json` here.
 
 ## Perforated stock and distributed boundaries
 

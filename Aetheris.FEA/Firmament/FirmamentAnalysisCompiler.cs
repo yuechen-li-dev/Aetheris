@@ -33,14 +33,17 @@ public sealed record FirmamentAnalysisCompilation(LinearElasticAnalysisIr? Analy
 /// <summary>Firmament analysis-intent compiler. Geometry, materials and selections are fully resolved before solver execution.</summary>
 public static class FirmamentAnalysisCompiler
 {
-    public static IReadOnlyList<Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic> KernelDiagnostics(FirmamentAnalysisCompilation compilation) =>
-        compilation.Diagnostics.Select(d=>new Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic(
+    public static IReadOnlyList<Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic> KernelDiagnostics(FirmamentAnalysisCompilation compilation) => KernelDiagnostics(compilation.Diagnostics);
+    public static IReadOnlyList<Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic> KernelDiagnostics(IReadOnlyList<AnalysisDiagnostic> diagnostics) =>
+        diagnostics.Select(d=>new Aetheris.Kernel.Core.Diagnostics.KernelDiagnostic(
             Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,
             d.Severity==AnalysisDiagnosticSeverity.Error?Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error:Aetheris.Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Warning,
             d.Code+": "+d.Message,"Firmament.Analysis")
         {OriginalSourceSpan=d.Provenance is {Length:>0} span?new(span.Start,span.Length):null}).ToArray();
+    /// <summary>An Analysis of one part. One inside an Assembly is part of that product; <see cref="AssemblyAnalysisCompiler"/> reads it.</summary>
     public static bool IsAnalysisSource(string source) => source.Contains("LinearElastic", StringComparison.Ordinal)
-        && FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d => d.Type.Name.Text == "LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis"));
+        && FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d => d.Type.Name.Text == "LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis"))
+        && !AssemblyAnalysisCompiler.IsAssemblyAnalysis(source);
     public static FirmamentAnalysisCompilation Compile(string source,string? sourcePath=null,string? sourceDirectory=null,IReadOnlyDictionary<string,FirmamentAnalysisResource>? resources=null,IMaterialResolver? materialResolver=null)
     {
         var started=System.Diagnostics.Stopwatch.GetTimestamp();var diagnostics=new List<AnalysisDiagnostic>();
@@ -283,15 +286,9 @@ public static class FirmamentAnalysisCompiler
         {
             materialReference=materialReference!.Trim();
             var referenceOffset=(block.Declaration.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f=>FirmamentSyntaxFields.SameField(f.Name.Text,"Material"))?.Value.Span.Start??block.Start)-1;var materialProv=new AnalysisProvenance(sourcePath??"<memory>",open+1+referenceOffset,materialReference.Length,"material: "+materialReference);
-            var materialLookup=sheetMetalPart is null?materialReference:NativeSheetMetalMaterialReference(materialReference);var resolution=(materialResolver??new MaterialResolver()).Resolve(materialLookup);
-            if(!resolution.IsSuccess)
-            {
-                var code=resolution.Error switch{MaterialResolutionError.UnknownMaterial=>"firmament-material-unknown",MaterialResolutionError.AmbiguousMaterial=>"firmament-material-ambiguous",MaterialResolutionError.MissingRequiredStructuralProperty=>"fea-material-missing-structural-properties",_=>"firmament-material-invalid"};
-                diagnostics.Add(new(code,AnalysisDiagnosticSeverity.Error,resolution.Message??$"Material '{materialReference}' could not be resolved.",materialProv));return Done(null,diagnostics,started);
-            }
-            var resolved=resolution.Material!;var structural=resolved.Structural;
-            if(structural is null){diagnostics.Add(new("fea-material-missing-structural-properties",AnalysisDiagnosticSeverity.Error,$"Material '{materialReference}' does not provide density, Young's modulus, Poisson ratio, yield strength, and ultimate tensile strength for its reference condition.",materialProv));return Done(null,diagnostics,started);}
-            material=new LinearElasticMaterialIr(resolved.Identity.DisplayName,structural.YoungsModulus.SiValue,structural.PoissonsRatio.SiValue,structural.Density.SiValue,bodyId,materialProv,$"{resolved.Identity.CatalogId}:{resolved.Identity.StableId}",resolved.ConstitutiveClass,structural.YieldStrength.SiValue,resolved);
+            var materialLookup=sheetMetalPart is null?materialReference:NativeSheetMetalMaterialReference(materialReference);
+            if(CatalogMaterial(materialReference,materialLookup,bodyId,materialProv,materialResolver,diagnostics) is not { } catalog)return Done(null,diagnostics,started);
+            material=catalog;
         }
         // A Region or Datum name stands for the selector it was given, so naming a face cannot change a result.
         (IReadOnlyList<string> Paths,string? Name,AnalysisDiagnostic? Diagnostic) NamedSelectors(string text,AnalysisProvenance provenance)
@@ -358,23 +355,7 @@ public static class FirmamentAnalysisCompiler
             }
             return FirmamentAnalysisSemanticProducer.Normalize(path,bodyId,semanticFaceIds,provenance,sourceKind);
         }
-        var constraints=new List<DisplacementConstraintIr>();
-        foreach(var nested in NestedAll(block,"Fixed"))
-        {
-            var path=Scalar(nested.Body,"region")??"";var componentText=Scalar(nested.Body,"components");var components=Components(componentText,diagnostics,sourcePath);
-            if(componentText is null)components=[DisplacementComponent.X,DisplacementComponent.Y,DisplacementComponent.Z];
-            else if(components.Count==0)diagnostics.Add(Error("fea-displacement-component-empty","Fixed components must name at least one of X, Y or Z; omit the field for all three.",sourcePath));var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,"fixed "+nested.Name);
-            foreach(var face in Faces(nested.Name,path,prov))constraints.Add(new(face.Id,face.Region,components,new(0,0,0),prov){Condition=face.Condition});
-        }
-        foreach(var nested in NestedAll(block,"Foundation"))
-        {
-            var path=Scalar(nested.Body,"region")??"";
-            var pressure=Stress(Scalar(nested.Body,"pressure"));
-            var compression=Length(Scalar(nested.Body,"compression"));
-            var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Foundation "+nested.Name);
-            foreach(var face in Faces(nested.Name,path,prov))constraints.Add(new(face.Id,face.Region,Enum.GetValues<DisplacementComponent>().ToHashSet(),Vector3D.Zero,prov)
-                { FoundationPascalPerMeter=pressure>0 && compression>0?pressure/compression:double.NaN, Condition=face.Condition });
-        }
+        var constraints=ReadRestraints(block,open,sourcePath,Faces,diagnostics);
         var loads=new List<BoundaryLoadIr>();
         foreach(var nested in NestedAll(block,"Bearing"))
         {
@@ -386,23 +367,7 @@ public static class FirmamentAnalysisCompiler
             loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,bore,Provenance:prov,SemanticStableId:bore,ExactBindingKind:"ShaftWall"){RegionName=named.Name},
                 vector,0,prov,LoadDistributionPolicy.CosineBearing));
         }
-        foreach(var nested in NestedAll(block,"Moment"))
-        {
-            var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,"Moment "+nested.Name);
-            var faces=Faces(nested.Name,Scalar(nested.Body,"region")??"",prov);var couple=Couple(Scalar(nested.Body,"vector"));
-            if(faces.Count>1)diagnostics.Add(new("fea-region-multiple-faces",AnalysisDiagnosticSeverity.Error,$"'{nested.Name}' names {faces.Count} faces. A Moment turns one face about its own centre.",prov));
-            else if(faces.Count==1)loads.Add(new(faces[0].Id,BoundaryLoadKind.Moment,faces[0].Region,couple,0,prov,LoadDistributionPolicy.LinearCouple));
-        }
-        foreach(var keyword in new[]{("Traction",BoundaryLoadKind.Traction),("Force",BoundaryLoadKind.ResultantForce),("Pressure",BoundaryLoadKind.Pressure)})foreach(var nested in NestedAll(block,keyword.Item1))
-        {
-            var path=Scalar(nested.Body,"region")??"";var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,keyword.Item1+" "+nested.Name);var vector=keyword.Item2==BoundaryLoadKind.Pressure?Vector3D.Zero:Vector(Scalar(nested.Body,"vector"),keyword.Item2==BoundaryLoadKind.ResultantForce);var pressure=keyword.Item2==BoundaryLoadKind.Pressure?Stress(Scalar(nested.Body,"value")):0;
-            var faces=Faces(nested.Name,path,prov);if(faces.Count==0)continue;
-            var shares=keyword.Item2==BoundaryLoadKind.ResultantForce?AreaShares(faces.Select(f=>f.Region).ToArray()):Enumerable.Repeat(1d,faces.Count).ToArray();
-            if(shares is null){diagnostics.Add(new("fea-boundary-region-unresolved",AnalysisDiagnosticSeverity.Error,$"Force '{nested.Name}' is split by area, and Region '{path}' has a face whose area is not available.",prov));continue;}
-            var distribution=keyword.Item2 switch{BoundaryLoadKind.ResultantForce=>LoadDistributionPolicy.TotalResultantOverSelectedArea,BoundaryLoadKind.Traction=>LoadDistributionPolicy.TractionPerUnitArea,_=>LoadDistributionPolicy.PressureNormalToSurface};
-            for(var i=0;i<faces.Count;i++)
-                loads.Add(new(faces[i].Id,keyword.Item2,faces[i].Region,shares[i]==1?vector:vector*shares[i],pressure,prov,distribution){Condition=faces[i].Condition});
-        }
+        loads.AddRange(ReadLoads(block,open,sourcePath,Faces,AreaShares,diagnostics));
         var bodyForces=new List<BodyForceIr>();
         foreach(var nested in NestedAll(block,"BodyForce"))
         {
@@ -457,6 +422,70 @@ public static class FirmamentAnalysisCompiler
         diagnostics.AddRange(block.CompleteTree().Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
             new(sourcePath??"<memory>",d.SourceSpan?.Start??0,d.SourceSpan?.Length??0,d.Target??"analysis binding"))));
         diagnostics.AddRange(AnalysisIrValidator.Validate(ir));return Done(ir,diagnostics,started);
+    }
+
+    internal delegate IReadOnlyList<(SemanticRegionBinding Region,string Id,string? Condition)> FaceReader(string condition,string text,AnalysisProvenance provenance);
+    // Shared by a part's Analysis and an assembly's: they differ only in what a region name leads to.
+    internal static List<DisplacementConstraintIr> ReadRestraints(Scope block,int open,string? sourcePath,FaceReader Faces,List<AnalysisDiagnostic> diagnostics)
+    {
+        var constraints=new List<DisplacementConstraintIr>();
+        foreach(var nested in NestedAll(block,"Fixed"))
+        {
+            var path=Scalar(nested.Body,"region")??"";var componentText=Scalar(nested.Body,"components");var components=Components(componentText,diagnostics,sourcePath);
+            if(componentText is null)components=[DisplacementComponent.X,DisplacementComponent.Y,DisplacementComponent.Z];
+            else if(components.Count==0)diagnostics.Add(Error("fea-displacement-component-empty","Fixed components must name at least one of X, Y or Z; omit the field for all three.",sourcePath));var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,"fixed "+nested.Name);
+            foreach(var face in Faces(nested.Name,path,prov))constraints.Add(new(face.Id,face.Region,components,new(0,0,0),prov){Condition=face.Condition});
+        }
+        foreach(var nested in NestedAll(block,"Foundation"))
+        {
+            var path=Scalar(nested.Body,"region")??"";
+            var pressure=Stress(Scalar(nested.Body,"pressure"));
+            var compression=Length(Scalar(nested.Body,"compression"));
+            var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Foundation "+nested.Name);
+            foreach(var face in Faces(nested.Name,path,prov))constraints.Add(new(face.Id,face.Region,Enum.GetValues<DisplacementComponent>().ToHashSet(),Vector3D.Zero,prov)
+                { FoundationPascalPerMeter=pressure>0 && compression>0?pressure/compression:double.NaN, Condition=face.Condition });
+        }
+        return constraints;
+    }
+
+    internal static List<BoundaryLoadIr> ReadLoads(Scope block,int open,string? sourcePath,FaceReader Faces,Func<IReadOnlyList<SemanticRegionBinding>,IReadOnlyList<double>?> AreaShares,List<AnalysisDiagnostic> diagnostics)
+    {
+        var loads=new List<BoundaryLoadIr>();
+        foreach(var nested in NestedAll(block,"Moment"))
+        {
+            var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,"Moment "+nested.Name);
+            var faces=Faces(nested.Name,Scalar(nested.Body,"region")??"",prov);var couple=Couple(Scalar(nested.Body,"vector"));
+            if(faces.Count>1)diagnostics.Add(new("fea-region-multiple-faces",AnalysisDiagnosticSeverity.Error,$"'{nested.Name}' names {faces.Count} faces. A Moment turns one face about its own centre.",prov));
+            else if(faces.Count==1)loads.Add(new(faces[0].Id,BoundaryLoadKind.Moment,faces[0].Region,couple,0,prov,LoadDistributionPolicy.LinearCouple));
+        }
+        foreach(var keyword in new[]{("Traction",BoundaryLoadKind.Traction),("Force",BoundaryLoadKind.ResultantForce),("Pressure",BoundaryLoadKind.Pressure)})foreach(var nested in NestedAll(block,keyword.Item1))
+        {
+            var path=Scalar(nested.Body,"region")??"";var prov=new AnalysisProvenance(sourcePath??"<memory>",open+nested.Start,nested.Length,keyword.Item1+" "+nested.Name);var vector=keyword.Item2==BoundaryLoadKind.Pressure?Vector3D.Zero:Vector(Scalar(nested.Body,"vector"),keyword.Item2==BoundaryLoadKind.ResultantForce);var pressure=keyword.Item2==BoundaryLoadKind.Pressure?Stress(Scalar(nested.Body,"value")):0;
+            var faces=Faces(nested.Name,path,prov);if(faces.Count==0)continue;
+            var shares=keyword.Item2==BoundaryLoadKind.ResultantForce?AreaShares(faces.Select(f=>f.Region).ToArray()):Enumerable.Repeat(1d,faces.Count).ToArray();
+            if(shares is null){diagnostics.Add(new("fea-boundary-region-unresolved",AnalysisDiagnosticSeverity.Error,$"Force '{nested.Name}' is split by area, and Region '{path}' has a face whose area is not available.",prov));continue;}
+            var distribution=keyword.Item2 switch{BoundaryLoadKind.ResultantForce=>LoadDistributionPolicy.TotalResultantOverSelectedArea,BoundaryLoadKind.Traction=>LoadDistributionPolicy.TractionPerUnitArea,_=>LoadDistributionPolicy.PressureNormalToSurface};
+            for(var i=0;i<faces.Count;i++)
+                loads.Add(new(faces[i].Id,keyword.Item2,faces[i].Region,shares[i]==1?vector:vector*shares[i],pressure,prov,distribution){Condition=faces[i].Condition});
+        }
+        return loads;
+    }
+
+    internal static double LengthMeters(string text)=>Length(text.Trim());
+    internal static LinearElasticMaterialIr AuthoredMaterial(string name,string? young,string? poisson,string? density,AnalysisProvenance at)=>new(name,Stress(young),Number(poisson),Density(density),name,at);
+
+    /// <summary>The solver's material for a catalog reference, or a diagnostic that says why there is none.</summary>
+    internal static LinearElasticMaterialIr? CatalogMaterial(string reference,string lookup,string bodyId,AnalysisProvenance materialProv,IMaterialResolver? materialResolver,List<AnalysisDiagnostic> diagnostics)
+    {
+        var resolution=(materialResolver??new MaterialResolver()).Resolve(lookup);
+        if(!resolution.IsSuccess)
+        {
+            var code=resolution.Error switch{MaterialResolutionError.UnknownMaterial=>"firmament-material-unknown",MaterialResolutionError.AmbiguousMaterial=>"firmament-material-ambiguous",MaterialResolutionError.MissingRequiredStructuralProperty=>"fea-material-missing-structural-properties",_=>"firmament-material-invalid"};
+            diagnostics.Add(new(code,AnalysisDiagnosticSeverity.Error,resolution.Message??$"Material '{reference}' could not be resolved.",materialProv));return null;
+        }
+        var resolved=resolution.Material!;var structural=resolved.Structural;
+        if(structural is null){diagnostics.Add(new("fea-material-missing-structural-properties",AnalysisDiagnosticSeverity.Error,$"Material '{reference}' does not provide density, Young's modulus, Poisson ratio, yield strength, and ultimate tensile strength for its reference condition.",materialProv));return null;}
+        return new LinearElasticMaterialIr(resolved.Identity.DisplayName,structural.YoungsModulus.SiValue,structural.PoissonsRatio.SiValue,structural.Density.SiValue,bodyId,materialProv,$"{resolved.Identity.CatalogId}:{resolved.Identity.StableId}",resolved.ConstitutiveClass,structural.YieldStrength.SiValue,resolved);
     }
 
     private sealed record NestedBlock(string Name,Scope Body,int Start,int Length);

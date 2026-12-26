@@ -16,6 +16,7 @@ public static partial class Program
     private static object DraftFea(WebRequest request)
     {
         var source = StudySource(request);
+        if (AssemblyAnalysisCompiler.IsAssemblyAnalysis(source)) throw new WebRuntimeException("fea-assembly","This study is of an assembly. Run aetheris fea in the CLI for it.");
         if (FirmamentAnalysisCompiler.IsAnalysisSource(source)) return new { source, generated = false };
         var document = FirmamentSyntaxParser.Parse(source).Document;
         var models = document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Model").ToArray();
@@ -44,6 +45,7 @@ public static partial class Program
     private static object SolveFea(WebRequest request)
     {
         var source = StudySource(request);
+        if (AssemblyAnalysisCompiler.IsAssemblyAnalysis(source)) throw new WebRuntimeException("fea-assembly","This study is of an assembly. Run aetheris fea in the CLI for it.");
         var compiled = FirmamentAnalysisCompiler.Compile(source, "study.firmament",
             resources: new Dictionary<string,FirmamentAnalysisResource>());
         if (!compiled.IsSuccess || compiled.Analysis is not { } a)

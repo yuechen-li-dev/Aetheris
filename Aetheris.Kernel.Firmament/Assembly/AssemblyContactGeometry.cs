@@ -79,9 +79,9 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
 
     /// <summary>The signed gap and overlap of two faces of one kind, or why they do not face each other.</summary>
     /// <param name="between">Takes points halfway between the two surfaces, where they lie over each other.</param>
-    internal static (double? Gap, double Area, string? Reason) Meet(Face a, Face b, double near, List<Point3D>? between = null)
+    internal static (double? Gap, double Area, string? Reason) Meet(Face a, Face b, double near, List<Point3D>? between = null, Action<AssemblyContactPatch>? layout = null)
     {
-        double gap; Func<Point3D, (double U, double V)> map; Func<double, double, Point3D> middle; var period = 0d;
+        double gap; Func<Point3D, (double U, double V)> map; Func<double, double, Point3D> middle; Func<double, Vector3D> facing; var period = 0d; double? round = null; double stretch = 1; Vector3D? along = null;
         if (a.Surface.Plane is { } pa && b.Surface.Plane is { } pb)
         {
             var n = a.Outward / a.Outward.Length; var other = b.Outward / b.Outward.Length;
@@ -92,6 +92,7 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
             var u = n.Cross(Math.Abs(n.X) < .9 ? new Vector3D(1, 0, 0) : new Vector3D(0, 1, 0)); u /= u.Length; var v = n.Cross(u);
             map = p => ((p - pa.Origin).Dot(u), (p - pa.Origin).Dot(v));
             middle = (s, t) => pa.Origin + u * s + v * t + n * (gap / 2);
+            facing = _ => n;
         }
         else
         {
@@ -107,10 +108,15 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
             var radius = Math.Min(ca.Radius, cb.Radius); period = 2 * Math.PI * radius;
             map = p => { var d = p - ca.Origin; return (Math.Atan2(d.Dot(y), d.Dot(x)) * radius, d.Dot(axis)); };
             middle = (s, t) => ca.Origin + axis * t + (x * Math.Cos(s / radius) + y * Math.Sin(s / radius)) * ((ca.Radius + cb.Radius) / 2);
+            var side = a.IsBore ? -1d : 1d;
+            facing = s => (x * Math.Cos(s / radius) + y * Math.Sin(s / radius)) * side;
+            (round, stretch, along) = ((ca.Radius + cb.Radius) / 2, (ca.Radius + cb.Radius) / 2 / radius, axis);
         }
         if (Math.Abs(gap) > near) return (null, 0, "are apart.");
         var centers = between is null ? null : new List<(double U, double V)>();
-        var area = Overlap(Flatten(a, map, period), Flatten(b, map, period), period, centers);
+        var polygons = layout is null ? null : new List<IReadOnlyList<(double U, double V)>>();
+        var area = Overlap(Flatten(a, map, period), Flatten(b, map, period), period, centers, polygons);
+        if (polygons is { Count: > 0 }) layout!(new(round, polygons, (s, t) => (middle(s, t), facing(s)), stretch, along));
         if (centers is not null) between!.AddRange(centers.Select(c => middle(c.U, c.V)));
         return area > MinimumAreaMm2 ? (gap + 0.0, area, null) /* never -0 */ : (null, 0, a.IsPlane
             ? Math.Abs(gap) <= AssemblyContactAuthoring.TouchToleranceMm ? "lie in one plane but do not overlap." : $"are {Math.Abs(gap):G6} mm apart and do not overlap."
@@ -180,7 +186,7 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
         return (b.U - a.U) * (c.V - a.V) - (b.V - a.V) * (c.U - a.U) < 0 ? new Flat(a, c, b) : new Flat(a, b, c);
     }).ToArray();
 
-    private static double Overlap(Flat[] a, Flat[] b, double period, List<(double U, double V)>? centers = null)
+    private static double Overlap(Flat[] a, Flat[] b, double period, List<(double U, double V)>? centers = null, List<IReadOnlyList<(double U, double V)>>? polygons = null)
     {
         var area = 0d;
         Span<(double U, double V)> polygon = stackalloc (double, double)[16];
@@ -205,6 +211,7 @@ internal sealed class AssemblyContactGeometry(AssemblyIr ir, AssemblyExecutedGeo
                         var (u, v) = (0d, 0d); for (var i = 0; i < count; i++) { u += next[i].U; v += next[i].V; }
                         centers.Add((u / count, v / count));
                     }
+                    if (polygons is not null && count > 2) polygons.Add(next[..count].ToArray());
                     for (var i = 1; i + 1 < count; i++)
                         area += ((next[i].U - next[0].U) * (next[i + 1].V - next[0].V) - (next[i].V - next[0].V) * (next[i + 1].U - next[0].U)) / 2;
                 }

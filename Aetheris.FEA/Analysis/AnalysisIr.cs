@@ -165,10 +165,23 @@ public sealed record AnalysisDiagnostic(string Code, AnalysisDiagnosticSeverity 
 
 public static class AnalysisIrValidator
 {
-    public static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis)
+    /// <summary>Several bodies in one solve. Each is checked by itself, but supports and loads only need to be on one of them.</summary>
+    internal static IReadOnlyList<AnalysisDiagnostic> ValidateBodies(IReadOnlyList<LinearElasticAnalysisIr> bodies)
+    {
+        var diagnostics = bodies.SelectMany(body => Validate(body, alone: false)).ToList();
+        if (bodies.Any(body => body.Mode != AnalysisMode.ProductionSolid))
+            diagnostics.Add(Error("fea-assembly-mode", "An assembly is analysed with ProductionSolid.", bodies[0].Provenance));
+        if (bodies.All(body => body.Loads.All(load => load.Kind == BoundaryLoadKind.Pressure ? load.PressurePascal == 0 : load.VectorSi.LengthSquared == 0) && body.Constraints.All(c => c.ValueMeters.Length == 0)))
+            diagnostics.Add(Error("fea-missing-load", "Provide a nonzero force, traction or pressure on one of the bodies.", bodies[0].Provenance));
+        return diagnostics;
+    }
+
+    public static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis) => Validate(analysis, alone: true);
+
+    private static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis, bool alone)
     {
         var diagnostics = new List<AnalysisDiagnostic>();
-        ValidateSetup(analysis,diagnostics);
+        ValidateSetup(analysis,diagnostics,alone);
         if (analysis.Materials.Count == 0)
             diagnostics.Add(Error("fea-missing-material", "Linear elasticity requires one material assignment.", analysis.Provenance));
         if (analysis.Materials.Count > 1)
@@ -182,7 +195,7 @@ public static class AnalysisIrValidator
             if (!double.IsFinite(material.PoissonRatio) || material.PoissonRatio <= -1 || material.PoissonRatio >= 0.5)
                 diagnostics.Add(Error("fea-invalid-poisson-ratio", "Poisson ratio must be in the open interval (-1, 0.5).", material.Provenance));
         }
-        if (analysis.Constraints.Count == 0)
+        if (alone && analysis.Constraints.Count == 0)
             diagnostics.Add(Error("fea-rigid-body-mode", "No displacement constraints were declared; rigid-body modes are present.", analysis.Provenance));
         foreach (var constraint in analysis.Constraints.Where(c => c.Components.Count == 0))
             diagnostics.Add(Error("fea-empty-constraint", $"Constraint '{constraint.Id}' constrains no displacement components.", constraint.Provenance));
@@ -227,7 +240,7 @@ public static class AnalysisIrValidator
         return diagnostics;
     }
 
-    private static void ValidateSetup(LinearElasticAnalysisIr a,List<AnalysisDiagnostic> diagnostics)
+    private static void ValidateSetup(LinearElasticAnalysisIr a,List<AnalysisDiagnostic> diagnostics,bool alone)
     {
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Name(string id,AnalysisProvenance source)
@@ -260,7 +273,7 @@ public static class AnalysisIrValidator
                 diagnostics.Add(Error("fea-duplicate-restraint",
                     $"{c.Region.Path} already restrains {string.Join(", ",overlap)}. Remove the repeated components from '{c.Id}'.",c.Provenance));
         }
-        if(a.Constraints.Count>0 && directions.Count<3)
+        if(alone && a.Constraints.Count>0 && directions.Count<3)
             diagnostics.Add(Error("fea-rigid-body-mode",
                 $"The body can translate freely in {string.Join(", ",Enum.GetValues<DisplacementComponent>().Except(directions))}. Add restraints in those directions.",a.Provenance));
 
@@ -289,7 +302,7 @@ public static class AnalysisIrValidator
             Name(body.Id,body.Provenance);
             driven |= body.AccelerationMetersPerSecondSquared.LengthSquared>0;
         }
-        if(!driven) diagnostics.Add(Error("fea-missing-load",
+        if(alone && !driven) diagnostics.Add(Error("fea-missing-load",
             "Provide a nonzero force, traction, pressure or supported body load.",a.Provenance));
     }
 

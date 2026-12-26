@@ -23,7 +23,10 @@ Agreed 2026-12-25.
   stated. No report adds up the mass of an assembly yet; when one does, it takes the owner from the contact.
 - [x] **7d. Every undeclared overlap is an error,** and a warning where a Scene only places the assembly. The 13 canonical assemblies
   that stand alone were sorted and fixed; the 8 under `Scene/` still overlap. See [the report](reports/2026-12/fused-and-overlap-errors.md).
-- [ ] **8. FEA B2:** `Bonded` and `Separate` contacts, and `structural:` on `Material`. Then B3 and B4.
-- [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed.
+- [x] **8a. FEA B2:** an Analysis inside an Assembly, with `Bonded` and `Separate` contacts, contact forces, and `structural:` on
+  `Material`. See [the report](reports/2026-12/fea-assemblies-b2.md).
+- [ ] **8b. FEA B3:** `Sliding`, `Pin`, `Slider`, `Hold` and `HoldingLoad`. Then B4, Motion poses.
+- [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed (the four-part post
+  takes 50 s for 42,000 unknowns in four cycles).
 - [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.
 - [ ] **11. Piping** has the debt that Structural had. Rewrite it the same way.

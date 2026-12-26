@@ -21,6 +21,19 @@ public sealed class AssemblySpringTests
     }
 
     [Fact]
+    public void AtAPoseACompressedSpringHasNoBody()
+    {
+        var compiled = new AssemblyM1Pipeline().Compile(File.ReadAllText(Path()), "axial-spring.firmament");
+        var posed = AssemblyM1Pipeline.At(compiled, "Press", .5, out var deformed);
+        Assert.True(posed.IsSuccess, Evidence(posed.Diagnostics));
+        Assert.Equal(["Press.Spring"], deformed);
+        Assert.Equal(compiled.Geometry!.InstanceBodies.Count - 1, posed.Geometry!.InstanceBodies.Count);
+        // As compiled it has its full height, and nothing is left out.
+        Assert.Equal(compiled.Geometry.InstanceBodies.Count, AssemblyM1Pipeline.At(compiled, "Press", 0, out var none).Geometry!.InstanceBodies.Count);
+        Assert.Empty(none);
+    }
+
+    [Fact]
     public void Witness_CompressesUnderThePlungerAndStaysSeated()
     {
         var compiled = Compile(File.ReadAllText(Path()));

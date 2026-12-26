@@ -22,6 +22,9 @@ public sealed record AssemblyAnalysisBody(string Name, IReadOnlyList<string> Par
 /// <param name="Rigid">The part on the other side when it is not analysed and stands still.</param>
 public sealed record ContactIdealization(string Contact, string Kind, string A, string B, string Idealization, string? Rigid = null);
 
+/// <summary>One moment of a Motion.</summary>
+public sealed record AssemblyAnalysisPose(string Motion, double Seconds);
+
 /// <summary>A joint that an Analysis keeps from moving, as its drive would.</summary>
 /// <param name="Origin">A point of the joint's axis, in metres.</param>
 /// <param name="Contacts">The contacts that hold it, and whether each one's first body is on the side that the joint moves.</param>
@@ -36,6 +39,8 @@ public sealed record AssemblyAnalysisIr(string Id, IReadOnlyList<AssemblyAnalysi
     IReadOnlyList<ContactIdealization> Contacts, IReadOnlySet<AnalysisResultField> RequestedFields, AnalysisProvenance Provenance)
 {
     public IReadOnlyList<JointHold> Holds { get; init; } = [];
+    /// <summary>Null when the parts stand as compiled.</summary>
+    public AssemblyAnalysisPose? Pose { get; init; }
     internal IReadOnlyList<LinearElasticAnalysisIr> Analyses => Bodies.Select(b => b.Analysis).ToArray();
 }
 
@@ -81,8 +86,21 @@ public static class AssemblyAnalysisCompiler
         var compiled = build();
         diagnostics.AddRange(compiled.Diagnostics.Select(d => new AnalysisDiagnostic(d.Code, d.Severity == AssemblyDiagnosticSeverity.Error ? AnalysisDiagnosticSeverity.Error : AnalysisDiagnosticSeverity.Warning, d.Message,
             d.SourceSpan is { } span ? new(span.Source, span.Start, span.Length, "assembly") : null)));
-        if (Failed() || compiled.Ir is not { } ir || compiled.Geometry is not { } geometry) return Done();
+        if (Failed() || compiled.Ir is null || compiled.Geometry is null) return Done();
         var block = new Scope(declaration, source, identity).AllowModifier("Analysis").AllowModifier("analysis");
+
+        // Where the parts stand: as compiled, or at one moment of a Motion.
+        var stands = block.Take("Pose"); AssemblyAnalysisPose? pose = null; IReadOnlyList<string> deformed = [];
+        if (block.Take("Configuration") is { } configuration && (stands is not null || FirmamentSyntaxValues.Reference(configuration) != "Compiled"))
+            Error("fea-pose-invalid", "An assembly is analysed as compiled, or at a pose. Write pose: { motion: Cycle; at: 0.5s }, or neither.");
+        if (stands is not null && !Failed())
+        {
+            if ((pose = Pose(stands, compiled.Ir.Motions, message => Error("fea-pose-invalid", message))) is null) return Done();
+            compiled = AssemblyM1Pipeline.At(compiled, pose.Motion, pose.Seconds, out deformed);
+            diagnostics.AddRange(compiled.Diagnostics.Where(d => d.Severity == AssemblyDiagnosticSeverity.Error).Select(d => new AnalysisDiagnostic(d.Code, AnalysisDiagnosticSeverity.Error, FormattableString.Invariant($"At {pose.Seconds:0.######} s of '{pose.Motion}': ") + d.Message, whole)));
+        }
+        if (Failed()) return Done();
+        var ir = compiled.Ir!; var geometry = compiled.Geometry!;
 
         // Which parts. A Subassembly stands for all of its parts.
         var root = ir.Instances.Single(i => i.ParentStableId is null).Path.ToString();
@@ -93,6 +111,11 @@ public static class AssemblyAnalysisCompiler
             foreach (var path in paths)
             {
                 var parts = AssemblyAnalyses.Parts(compiled, path);
+                if (parts.Count == 0 && deformed.Any(d => Short(d) == Short(path)))
+                {
+                    if (field == "bodies") Error("fea-assembly-deformed-body", $"Spring '{Short(path)}' is deformed at this pose, and only its drawing is. Leave it out, and put its force on the parts that it presses on.");
+                    continue;
+                }
                 if (parts.Count == 0) Error("fea-body-unknown", $"{field} names '{path}', which is not a part or Subassembly of '{root}'.");
                 found.AddRange(parts.Where(p => found.All(known => known.StableId != p.StableId)));
             }
@@ -101,9 +124,8 @@ public static class AssemblyAnalysisCompiler
         var bodiesField = block.Take("Bodies");
         var parts = bodiesField is null ? AssemblyAnalyses.Parts(compiled, root) : Parts("bodies", Names(bodiesField) ?? Bad("bodies", "[Hinge.Arm, Hinge.Pin]"));
         string[] Bad(string field, string form) { Error("fea-assembly-field-invalid", $"Write {field}: {form}."); return []; }
-        if (block.Take("Configuration") is { } configuration && FirmamentSyntaxValues.Reference(configuration) != "Compiled") Error("fea-pose-unsupported", "An assembly is analysed as compiled. Write configuration: Compiled, or leave it out.");
-        if (block.Take("Pose") is not null) Error("fea-pose-unsupported", "A Motion pose cannot be analysed yet. Analyse the assembly as compiled.");
         if (Failed()) return Done();
+        if (deformed.Count > 0) diagnostics.Add(new("fea-pose-spring", AnalysisDiagnosticSeverity.Warning, $"{Some(deformed.Select(Short))} {(deformed.Count == 1 ? "is" : "are")} deformed at this pose and left out. A spring's force is not known here: put it on the parts that it presses on, as a Force.", whole));
         var analysed = parts.Select(p => p.StableId).ToHashSet(StringComparer.Ordinal);
 
         // Materials: the analysis's own, else what the part's Material says.
@@ -314,9 +336,20 @@ public static class AssemblyAnalysisCompiler
         }
         if (Enumerable.Range(0, bodies.Length).Where(i => !held1[i]).Select(i => bodies[i].Name).ToArray() is { Length: > 0 } adrift)
             Error("fea-rigid-body-mode", $"Nothing holds {Some(adrift)}. {(adrift.Length == 1 ? "It has" : "They have")} no restraint and no contact that leads to one.");
-        var result = new AssemblyAnalysisIr(declaration.Name.Text, bodies, couplings, record, requested, whole) { Holds = holds };
+        var result = new AssemblyAnalysisIr(declaration.Name.Text, bodies, couplings, record, requested, whole) { Holds = holds, Pose = pose };
         diagnostics.AddRange(AnalysisIrValidator.ValidateBodies(result.Analyses));
         return Done(result);
+    }
+
+    private static AssemblyAnalysisPose? Pose(ExpressionSyntax value, IReadOnlyList<AssemblyMotionIr> motions, Action<string> error)
+    {
+        var fields = (value as ObjectSyntax)?.Body.Statements.OfType<FieldSyntax>().ToArray() ?? [];
+        var name = FirmamentSyntaxValues.Reference(fields.FirstOrDefault(f => f.Name.Text == "motion")?.Value); var at = AssemblyAnalyses.Seconds(fields.FirstOrDefault(f => f.Name.Text == "at")?.Value);
+        if (fields.Length != 2 || name is null || at is null) { error("Write pose: { motion: Cycle; at: 0.5s }, with a Motion of the assembly and a time in it."); return null; }
+        if (motions.FirstOrDefault(m => m.Name == name) is not { } clip)
+        { error($"pose names the Motion '{name}'. " + (motions.Count == 0 ? "The assembly has none." : $"The assembly has {Some(motions.Select(m => m.Name))}.")); return null; }
+        if (at < 0 || at > clip.DurationSeconds) { error(FormattableString.Invariant($"pose is at {at:0.######} s, and '{name}' runs from 0 to {clip.DurationSeconds:0.######} s.")); return null; }
+        return new(name, at.Value);
     }
 
     private static LatticeSpec Lattice(BoundingBox3D box, double edge)

@@ -445,7 +445,7 @@ internal static partial class AssemblyDefinitionMaterializer
     }
 }
 
-public sealed class AssemblyM1Pipeline
+public sealed partial class AssemblyM1Pipeline
 {
     private readonly AssemblyDefinitionCache? cache;
     public AssemblyM1Pipeline() { }

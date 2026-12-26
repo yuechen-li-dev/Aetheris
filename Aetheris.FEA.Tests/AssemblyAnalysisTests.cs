@@ -249,7 +249,8 @@ public sealed class AssemblyAnalysisTests(ITestOutputHelper output)
     [InlineData("bodies: [C]\nFixed Wall { region: B.Left }", "fea-body-unknown", "'C'")]
     [InlineData("Fixed Wall { region: A.Side }\nForce F { region: B.Right; vector: [1N,0N,0N] }\nMaterial M { bodies: [Split]; youngsModulus: 200GPa; poissonRatio: 0 }\nidealize: { Seated: Bonded }", "fea-boundary-region-unresolved", "'A.Side' is not a Region")]
     [InlineData("Fixed Wall { region: A.Left }\nMaterial M { bodies: [Split]; youngsModulus: 200GPa; poissonRatio: 0 }\nidealize: { Seated: Bonded }", "fea-missing-load", "on one of the bodies")]
-    [InlineData("pose: Open\nFixed Wall { region: A.Left }", "fea-pose-unsupported", "as compiled")]
+    [InlineData("pose: Open\nFixed Wall { region: A.Left }", "fea-pose-invalid", "pose: { motion: Cycle; at: 0.5s }")]
+    [InlineData("pose: { motion: Cycle; at: 0.5s }", "fea-pose-invalid", "The assembly has none")]
     [InlineData("Fixed Wall { region: A.Left }\nForce F { region: B.Right; vector: [1N,0N,0N] }\nMaterial M { bodies: [Split]; youngsModulus: 200GPa; poissonRatio: 0 }\nidealize: { Seated: Bonded }\nsolver: fast", "firmament-v2-canonical-field-unknown", "solver")]
     public void WhatIsNotSaidIsAskedFor(string analysis, string code, string says)
     {
@@ -464,5 +465,101 @@ public sealed class AssemblyAnalysisTests(ITestOutputHelper output)
         // The seat has no friction, and the load is above it.
         Assert.Equal(0, result.Contacts.Single(c => c.Name == "ArmOnBracket").AcrossNewton, 1e-6);
         Assert.Contains(result.Diagnostics, d => d.Code == "fea-contact-pulls");
+    }
+
+    // A block that a screw moves along a rail, or lifts off it.
+    private static string Travelling(string pose, string toward) => $$"""
+        Template<L: Length, H: Length> Struct Slab {
+            Box Body { size: [L, 20mm, H] }
+            Region Top { faces: [Body.face(+Z)] }
+            Region Bottom { faces: [Body.face(-Z)] }
+            expose {
+                Region Top; Region Bottom;
+                Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+                Semantic Under { DatumFrame Frame = [0,0,0] {{toward}}; }
+                Semantic Along { DatumFrame Frame = [0mm,0mm,H] {{toward}}; }
+            }
+        }
+        Assembly Bench {
+            <Assembly Bench>
+                <Part Rail = Slab<L:80mm, H:10mm>> Placement { from: Foot.Frame; to: World; } </Part>
+                <Part Stop = Slab<L:10mm, H:12mm>> Placement { from: Foot.Frame; to: World; translateLocal: [30mm, 0mm, 10mm]; } </Part>
+                <Part Block = Slab<L:20mm, H:15mm>></Part>
+            </Assembly>
+            anchor: Bench;
+            Interface<Prismatic> Travel { a: Bench.Rail.Along.Frame; b: Bench.Block.Under.Frame }
+            Interface<Contact> Seat { a: Rail.Top; b: Block.Bottom; kind: Seated }
+            Interface<Contact> StopSeat { a: Rail.Top; b: Stop.Bottom; kind: Seated }
+            Analysis LinearElastic Push {
+                {{pose}}
+                bodies: [Block]
+                boundary: { Rigid: [Rail]; Separate: [Stop] }
+                Material M { bodies: [Block]; youngsModulus: 200GPa; poissonRatio: 0.3 }
+                idealize: { Seated: Bonded }
+                Force Load { region: Block.Top; vector: [50N, 0N, -200N] }
+                spacing: 10mm
+            }
+        }
+        Motion Go {
+            duration: 1s
+            repeat: Once
+            Track Screw { target: Bench.Travel.translation; interpolation: Linear
+                Keyframe Near { at: 0s; value: 0mm }
+                Keyframe Far { at: 1s; value: 20mm } }
+        }
+        """;
+    private const string AlongX = "x [0,1,0] y [0,0,1] z [1,0,0]", Up = "x [1,0,0] y [0,1,0] z [0,0,1]";
+
+    [Fact]
+    public void APoseMovesThePartsAndTheirContacts()
+    {
+        var result = Solve(Travelling("pose: { motion: Go; at: 500ms }", AlongX));
+        Assert.Equal(new AssemblyAnalysisPose("Go", .5), result.Analysis.Pose);
+        // The block now stands 10 mm along the rail, and is loaded and held there.
+        Assert.Equal((0, .020), (result.Bodies[0].Displacements.Min(d => d.Position.X), result.Bodies[0].Displacements.Max(d => d.Position.X)), Close(1e-9));
+        var seat = Assert.Single(result.Contacts);
+        Assert.Equal(.010, seat.CentreMeters.X, 1e-9); Assert.Equal(200, Math.Abs(seat.AlongNewton), 1e-3);
+    }
+
+    [Theory]
+    [InlineData("pose: { motion: Go; at: 1s }", AlongX, "assembly-solid", "At 1 s of 'Go': ")] // it runs into the stop
+    [InlineData("pose: { motion: Go; at: 1s }", Up, "fea-rigid-body-mode", "Nothing holds Block.")] // it hangs over the rail
+    [InlineData("pose: { motion: Go; at: 1.2s }", AlongX, "fea-pose-invalid", "'Go' runs from 0 to 1 s")]
+    [InlineData("pose: { motion: Return; at: 1s }", AlongX, "fea-pose-invalid", "The assembly has Go.")]
+    [InlineData("pose: { motion: Go; at: 5mm }", AlongX, "fea-pose-invalid", "Write pose: { motion: Cycle; at: 0.5s }")]
+    [InlineData("pose: { motion: Go; at: 0s }\nconfiguration: Compiled", AlongX, "fea-pose-invalid", "or neither")]
+    public void WhatGoesWrongAtAPoseSaysSo(string pose, string toward, string code, string says)
+    {
+        var compiled = AssemblyAnalysisCompiler.Compile(Travelling(pose, toward));
+        var error = compiled.Diagnostics.FirstOrDefault(d => d.Code.StartsWith(code, StringComparison.Ordinal));
+        Assert.True(error is not null, string.Join("\n", compiled.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        Assert.Contains(says, error!.Message, StringComparison.Ordinal);
+    }
+
+    [Theory, Trait("Category", "Slow")]
+    [InlineData(60)]
+    [InlineData(250)]
+    public void ThePressNeedsTheTorqueOfVirtualWork(int degrees)
+    {
+        // Statics are exact on any grid, so this one is coarse.
+        var source = File.ReadAllText(Path.Combine(Root(), "fixtures", "Canonical", "FEA", "eccentric-press.firmament")).Replace("at: 60s/360 }", $"at: {degrees}s/360 }}\n        spacing: 12mm");
+        var result = Solve(source);
+        double t = degrees * Math.PI / 180, r = 15, l = 90, travel = r * Math.Sin(t) * (1 + r * Math.Cos(t) / Math.Sqrt(l * l - Math.Pow(r * Math.Sin(t), 2)));
+        Assert.Equal(-1000 * travel / 1000, Assert.Single(result.Holds).MomentNewtonMeters!.Value, 1e-4);
+    }
+
+    [Fact, Trait("Category", "Slow")]
+    public void APoseEqualsAFileCompiledInThatPosition()
+    {
+        var source = File.ReadAllText(Path.Combine(Root(), "fixtures", "Canonical", "FEA", "held-hinge.firmament")).Replace("Fixed Ground", "spacing: 9mm\n        Fixed Ground");
+        var posed = Solve(source.Replace("spacing: 9mm", "spacing: 9mm\n        pose: { motion: Open; at: 1s }")
+            + "Motion Open { duration: 2s; repeat: Once\n Track T { target: Hinge.Swing.angle; interpolation: Linear\n Keyframe A { at: 0s; value: 0deg }\n Keyframe B { at: 2s; value: 60deg } } }");
+        var compiled = Solve(source.Replace("b: Hinge.Arm.Hub.Frame", "b: Hinge.Arm.Hub.Frame\n        state: 30deg"));
+        Assert.Equal(6 * Math.Cos(Math.PI / 6), posed.Holds[0].MomentNewtonMeters!.Value, 1e-4);
+        foreach (var (p, c) in posed.Bodies.Zip(compiled.Bodies))
+        {
+            Assert.Equal(c.MaximumVonMisesPascal, p.MaximumVonMisesPascal, c.MaximumVonMisesPascal * 1e-6);
+            Assert.Equal(c.MaximumDisplacementMeters, p.MaximumDisplacementMeters, c.MaximumDisplacementMeters * 1e-6);
+        }
     }
 }

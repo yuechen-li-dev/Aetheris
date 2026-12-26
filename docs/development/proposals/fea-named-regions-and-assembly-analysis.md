@@ -364,7 +364,7 @@ Each spike settles a design question with evidence. Nothing in the syntax should
 5. **B3. Released idealizations and mechanisms.** `Sliding`, `Pin`, `Slider`, `Hold`, `HoldingLoad`.
    Witness: hinge statics and a free mechanism rejected by name. *Done* (`fea-joints-b3.md`). `Slider` was dropped: it is
    `Sliding` on a guide.
-6. **B4. Motion poses.**
+6. **B4. Motion poses.** *Done* (`fea-poses-b4.md`), written `pose: { motion: Open; at: 0.5s }`.
 7. **Gap 3.** Three to five measured load–deflection parts with documented fixture compliance, including
    one two-part bonded and one pinned assembly.
 

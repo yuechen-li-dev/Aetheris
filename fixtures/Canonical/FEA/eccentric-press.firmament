@@ -1,0 +1,126 @@
+// An eccentric press at one moment of its stroke. The disc turns on a fixed post, 15 mm off its centre; the rod runs round
+// the disc and drives a slider between two rails. The Analysis asks what torque holds the disc against 1000 N on the slider.
+Material Steel { identity: "S355"; appearance: Grey; structural: Standard.Materials.Steel.ASTM_A36; }
+Appearance Grey { color: [0.5,0.5,0.5]; metallic: 1; roughness: 0.4; }
+
+Template<R: Length> Struct Post {
+    Circle2 C { center: [0mm, 0mm]; radius: R }
+    Profile P { Loop Outer { C |> TraceLoop } }
+    Extrude Body { profile: P; from: -5mm; to: 10mm }
+    Region Shank { faces: [Body.Side("profile:P.Outer.C_Curve")] }
+    expose {
+        Region Shank;
+        Semantic Main { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Stroke { DatumFrame Frame = [0,200,0] x [1,0,0] y [0,0,-1] z [0,1,0]; }
+    }
+}
+Template<R: Length> Struct Disc {
+    Circle2 Rim { center: [0mm, 15mm]; radius: R }
+    Circle2 Hub { center: [0mm, 0mm]; radius: 6.1mm }
+    Profile P { Loop Outer { Rim |> TraceLoop } Loop Inner { Hub |> TraceLoop } }
+    Extrude Body { profile: P; from: 0mm; to: 10mm }
+    Region Sheave { faces: [Body.Side("profile:P.Outer.Rim_Curve")] }
+    Region Bore { faces: [Body.Side("profile:P.Inner.Hub_Curve")] }
+    expose {
+        Region Sheave; Region Bore;
+        Semantic Main { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Throw { DatumFrame Frame = [0,15,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<L: Length> Struct Rod {
+    Box Body { size: [70mm, 160mm, 10mm] }
+    Modify Body {
+        Hole<Shaft> Big { on: +Z; center: Point2(0mm, -45mm); diameter: 50.4mm; end: ThroughAll }
+        Hole<Shaft> Small { on: +Z; center: Point2(0mm, 45mm); diameter: 10.2mm; end: ThroughAll }
+    }
+    Region Strap { feature: Body.Big }
+    Region Eye { feature: Body.Small }
+    expose {
+        Region Strap; Region Eye;
+        Semantic BigEnd { DatumFrame Frame = [0mm,-L/2,0mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic SmallEnd { DatumFrame Frame = [0mm,L/2,0mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<L: Length> Struct WristPin {
+    Circle2 C { center: [0mm, 0mm]; radius: 5mm }
+    Profile P { Loop Outer { C |> TraceLoop } }
+    Extrude Body { profile: P; from: 0mm; to: L }
+    Region Shank { faces: [Body.Side("profile:P.Outer.C_Curve")] }
+    Pmi { Dimension Diameter { target: Shank; tolerance: PlusMinus(0.01mm, 0mm) } }
+    expose { Region Shank; Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+Template<S: Length> Struct Slider {
+    Box Body { size: [S, 30mm, S] }
+    Modify Body { Hole<Shaft> Seat { on: +Z; center: Point2(0mm, 0mm); diameter: 10mm; end: ThroughAll } }
+    Region PinBore { feature: Body.Seat }
+    Region Left { faces: [Body.face(-X)] }
+    Region Right { faces: [Body.face(+X)] }
+    Region Crown { faces: [Body.face(+Y)] }
+    Pmi { Dimension BoreSize { target: PinBore; tolerance: PlusMinus(0mm, 0.01mm) } }
+    expose {
+        Region PinBore; Region Left; Region Right; Region Crown;
+        Semantic Pin { DatumFrame Frame = [0,0,-11] x [1,0,0] y [0,0,-1] z [0,1,0]; }
+        Semantic Wrist { DatumFrame Frame = [0,0,-11] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<L: Length> Struct Rail {
+    Box Body { size: [10mm, L, 20mm] }
+    Region Left { faces: [Body.face(-X)] }
+    Region Right { faces: [Body.face(+X)] }
+    expose { Region Left; Region Right; Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+
+Assembly Press {
+    <Assembly Press>
+        <Part Post = Post<R:6mm>></Part>
+        <Part RailA = Rail<L:80mm>> Placement { from: Foot.Frame; to: World; translateLocal: [-15.1mm, 90mm, 11mm]; } </Part>
+        <Part RailB = Rail<L:80mm>> Placement { from: Foot.Frame; to: World; translateLocal: [15.1mm, 90mm, 11mm]; } </Part>
+        <Part Disc = Disc<R:25mm>> material: Steel; </Part>
+        <Part Rod = Rod<L:90mm>> material: Steel; </Part>
+        <Part Pin = WristPin<L:31mm>> material: Steel; </Part>
+        <Part Slider = Slider<S:20mm>> material: Steel; </Part>
+    </Assembly>
+    anchor: Press.Post.Main;
+
+    Interface<Revolute> Drive {
+        a: Press.Post.Main.Frame
+        b: Press.Disc.Main.Frame
+        contact: Journal { a: Post.Shank; b: Disc.Bore; clearance: 0.1mm }
+    }
+    Interface<Revolute> Strap {
+        a: Press.Disc.Throw.Frame
+        b: Press.Rod.BigEnd.Frame
+        contact: Journal { a: Disc.Sheave; b: Rod.Strap; clearance: 0.2mm }
+    }
+    Interface<Prismatic> Stroke { a: Press.Post.Stroke.Frame; b: Press.Slider.Pin.Frame; }
+    Interface<Fixed> PinSeat {
+        a: Press.Slider.Wrist.Frame
+        b: Press.Pin.Foot.Frame
+        contact: Pressed { a: Slider.PinBore; b: Pin.Shank; interference: 0mm..0.02mm }
+    }
+    Interface<Contact> Wrist { a: Pin.Shank; b: Rod.Eye; kind: Journal; clearance: 0.1mm }
+    Interface<Contact> GuideA { a: RailA.Right; b: Slider.Left; kind: Guide; clearance: 0.1mm }
+    Interface<Contact> GuideB { a: RailB.Left; b: Slider.Right; kind: Guide; clearance: 0.1mm }
+
+    Closure Loop: SliderCrank { crank: Drive; rod: Strap; slider: Stroke; wristPin: Press.Rod.SmallEnd.Frame }
+
+    Analysis LinearElastic Working {
+        pose: { motion: Turn; at: 60s/360 }
+        bodies: [Disc, Rod, Pin, Slider]
+        boundary: { Rigid: [Post, RailA, RailB] }
+        idealize: { Journal: Pin; Pressed: Bonded; Guide: Sliding }
+        Hold Brake { joint: Drive }
+        Force Work { region: Slider.Crown; vector: [0N, -1000N, 0N] }
+        results: [Displacement, Stress, ContactForce, HoldingLoad]
+    }
+}
+Motion Turn {
+    duration: 1s
+    repeat: Once
+    Track Shaft {
+        target: Press.Drive.angle
+        interpolation: Linear
+        Keyframe Top { at: 0s; value: 0deg }
+        Keyframe Again { at: 1s; value: 360deg }
+    }
+}

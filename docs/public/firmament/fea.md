@@ -144,6 +144,7 @@ The whole file is [loaded-post.firmament](../../../fixtures/Canonical/FEA/loaded
 | `bodies: [Hinge.Arm, Hinge.Pin]` | The parts to analyse. A Subassembly stands for all its parts. Default: every part |
 | `boundary: { Rigid: [Floor] }` | What a part does that is left out but in contact with one that is not. `Rigid` makes it a body that stands still, and `idealize` still says how the contact holds on to it. `Separate` ignores it. There is no default |
 | `Hold Drive { joint: Swing }` | Keeps a joint from moving, as its drive would. See [Moving joints](#moving-joints) |
+| `pose: { motion: Turn; at: 0.5s }` | Where the parts stand. Default: as compiled. See [At a moment of a Motion](#at-a-moment-of-a-motion) |
 | `spacing: 4mm` | The starting grid of every part. Default: chosen from each shape |
 | `Fixed`, `Foundation`, `Force`, ... | As for one part, on a Region that the part exposes |
 
@@ -205,7 +206,34 @@ The load is 200 N at 30 mm from the pin. The whole file is [held-hinge.firmament
 - The value is the force or moment that the drive puts on the part the joint moves, along or about the joint's axis.
 - The drive acts through the joint's own contact: a round contact around the axis for `Revolute`, and any `Sliding` contact along the axis for `Prismatic`. A joint with no such contact cannot be held.
 
-Motion poses are refused; the assembly is analysed as it is compiled. Helios does not run an `Analysis` of an assembly; use the CLI. `aetheris fea` takes `--uniform`, `--cells`, `--adapt-levels`, `--adapt-budget`, `--out-dir` and `--json` here.
+### At a moment of a Motion
+
+`pose` puts the parts where a [Motion](../reference/language/assemblies-and-motion.md) of the assembly has them at one time, and analyses them standing still there. Loads keep their directions in the assembly.
+
+```firmament
+Analysis LinearElastic Working {
+    pose: { motion: Turn; at: 60s/360 }
+    bodies: [Disc, Rod, Pin, Slider]
+    boundary: { Rigid: [Post, RailA, RailB] }
+    idealize: { Journal: Pin; Pressed: Bonded; Guide: Sliding }
+    Hold Brake { joint: Drive }
+    Force Work { region: Slider.Crown; vector: [0N, -1000N, 0N] }
+}
+```
+
+```text
+The parts stand as at 0.166667 s of Turn.
+...
+Brake holds Drive with -14.0844 N m on Disc about (0, 0, 1)
+```
+
+This is an [eccentric press](../../../fixtures/Canonical/FEA/eccentric-press.firmament) with its disc turned 60 degrees. The force on the slider times its travel per turn of the disc gives 14.0844 N m.
+
+- The contacts are measured again at that moment. A `Seated` contact that has opened passes nothing. Any other contact that no longer meets is an error, and so are parts that run into each other.
+- Nothing accelerates. Mass and speed are not part of it.
+- A Spring that is compressed or stretched there is left out, with a warning, because its force is not known. Put that force on the parts it presses on.
+
+Helios does not run an `Analysis` of an assembly; use the CLI. `aetheris fea` takes `--uniform`, `--cells`, `--adapt-levels`, `--adapt-budget`, `--out-dir` and `--json` here.
 
 ## Perforated stock and distributed boundaries
 

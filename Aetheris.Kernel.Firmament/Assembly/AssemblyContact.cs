@@ -348,7 +348,8 @@ internal static class AssemblyContactAuthoring
     private sealed record Port(string Path, AssemblyInstanceIr Owner, IReadOnlyList<int> Faces);
 
     /// <summary>Every contact of the root and of each reused definition's occurrences, measured on the placed bodies.</summary>
-    internal static IReadOnlyList<AssemblyContactIr> Measure(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics)
+    /// <param name="posed">The parts stand where a Motion puts them. A list of seats counts those that touch as compiled, so here some may be open.</param>
+    internal static IReadOnlyList<AssemblyContactIr> Measure(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics, bool posed = false)
     {
         var definitions = (ir.AssemblyDefinitions ?? []).Where(d => d.LocalContacts.Count > 0).ToDictionary(d => d.SpecializationIdentity, StringComparer.Ordinal);
         if (ir.ContactSources.Count == 0 && definitions.Count == 0) return [];
@@ -458,6 +459,7 @@ internal static class AssemblyContactAuthoring
                     used.Add(x.Path); used.Add(y.Path);
                     found.Add(Contact(contact, $"{name}[{Short(x)}, {Short(y)}]", x, y, measured.Pairs, null));
                 }
+            if (posed && contact.Kind == AssemblyContactKind.Seated) { result.AddRange(found); return; }
             var unused = a.Concat(b).Where(p => !used.Contains(p.Path)).ToArray();
             var pairs = found.Count == 0 ? "" : " Touching pairs: " + string.Join("; ", found.Select(c => $"{c.APort} on {c.BPort}")) + ".";
             var alone = unused.Length == 0 ? "" : " In no pair: " + string.Join("; ", unused.Select(p => p.Path + (nearest.TryGetValue(p.Path, out var why) ? $" ({why.TrimEnd('.')})" : ""))) + ".";

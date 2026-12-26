@@ -50,6 +50,9 @@ public static class AssemblyAnalyses
             ? (found.Owner, region!.Faces.Select(f => f.Value).ToArray()) : null;
     }
 
+    /// <summary>A time in seconds, or null when the expression is not one.</summary>
+    public static double? Seconds(ExpressionSyntax? expression) => expression is not null && FirmamentNumericEvaluation.TryEvaluate(expression, out var value) && value.Unit == "s" ? value.Number : null;
+
     /// <summary>A joint by its name, with the point and direction of its axis in the assembly, in mm.</summary>
     public static (AssemblyJointIr Joint, Point3D Origin, Vector3D Axis)? Joint(AssemblyM1CompilationResult compiled, string name)
     {

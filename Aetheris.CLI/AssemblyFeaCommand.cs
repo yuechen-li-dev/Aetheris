@@ -38,7 +38,7 @@ internal static class AssemblyFeaCommand
         var report = new
         {
             command = "fea", success = true, sourceSha256 = sourceHash, responseStatus = result.Study?.Status ?? "solved-unqualified", diagnostics,
-            analysis = new { analysis.Id, kind = "LinearStaticElasticity", mode = "Assembly", requestedResults = analysis.RequestedFields.Order().Select(f => f.ToString()) },
+            analysis = new { analysis.Id, kind = "LinearStaticElasticity", mode = "Assembly", pose = analysis.Pose, requestedResults = analysis.RequestedFields.Order().Select(f => f.ToString()) },
             adaptive = result.Study, bodies, contacts, holds = result.Holds, result.Bodies[0].Solver, cells = cells.ToString(),
         };
         if (package is not null)
@@ -50,6 +50,7 @@ internal static class AssemblyFeaCommand
         if (json) { stdout.WriteLine(JsonSerializer.Serialize(report, CliRunner.JsonOptions)); return 0; }
 
         foreach (var d in notes) stderr.WriteLine($"{d.Code}: {d.Message}");
+        if (analysis.Pose is { } pose) stdout.WriteLine(Inv.Invariant($"The parts stand as at {pose.Seconds:0.######} s of {pose.Motion}."));
         if (result.Study is { } study)
         {
             stdout.WriteLine($"{cells} cells, refined where the stress is least resolved.");

@@ -106,4 +106,6 @@ Assembly CartesianLamp {
         </Part>
     </Assembly>
     anchor: CartesianLamp;
+    // The pin is brazed into the wall of the head tube.
+    Interface<Contact> PinInHead { a: Pivot; b: LampBody; kind: Fused }
 }

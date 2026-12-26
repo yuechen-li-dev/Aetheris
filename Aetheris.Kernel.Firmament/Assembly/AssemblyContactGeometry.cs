@@ -278,11 +278,14 @@ public static class AssemblyContactFinder
         var declared = ir.Contacts.SelectMany(c => c.Faces.SelectMany(f => new[]
             { (Key: (c.AOccurrenceId, f.AFace, c.BOccurrenceId, f.BFace), c.Name), (Key: (c.BOccurrenceId, f.BFace, c.AOccurrenceId, f.AFace), c.Name) }))
             .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First().Name);
+        var fused = new AssemblyFusion(ir);
         var result = new List<AssemblyFoundContact>(); var skipped = new SortedDictionary<string, int>(StringComparer.Ordinal); var skippedPairs = 0;
         for (var i = 0; i < parts.Length; i++)
             for (var j = i + 1; j < parts.Length; j++)
             {
                 if (!Near(boxes[i].Item1, boxes[i].Item2, boxes[j].Item1, boxes[j].Item2, clearanceMm)) continue;
+                // Within one physical piece there is no contact to declare.
+                if (fused.Joins(parts[i].StableId, parts[j].StableId)) continue;
                 var found = new List<(SurfaceGeometryKind Kind, AssemblyContactFacePair Pair, string? Contact)>(); var before = skipped.Values.Sum();
                 foreach (var a in faces[i])
                     foreach (var b in faces[j])

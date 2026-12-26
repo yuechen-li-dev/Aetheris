@@ -1,5 +1,5 @@
 Units: mm
-SpurGear Drive { Module: 2mm Teeth: 20 PressureAngle: 20deg FaceWidth: 8mm BoreDiameter: 8.4mm }
+SpurGear Drive { Module: 2mm Teeth: 20 PressureAngle: 20deg FaceWidth: 8mm BoreDiameter: 8.4mm Phase: 4.5deg }
 Template < R: Length, H: Length > Struct Shaft {
     Circle2 Outside { center: [0mm,0mm] radius: R }
     Profile Section { Loop Outer { Outside |> TraceLoop } }

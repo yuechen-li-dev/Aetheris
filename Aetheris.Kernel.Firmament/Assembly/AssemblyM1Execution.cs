@@ -449,7 +449,9 @@ public sealed class AssemblyM1Pipeline
 {
     private readonly AssemblyDefinitionCache? cache;
     public AssemblyM1Pipeline() { }
-    internal AssemblyM1Pipeline(AssemblyDefinitionCache cache) => this.cache = cache;
+    internal AssemblyM1Pipeline(AssemblyDefinitionCache cache, bool placedInScene = false) => (this.cache, overlapSeverity) = (cache, placedInScene ? AssemblyDiagnosticSeverity.Warning : AssemblyDiagnosticSeverity.Error);
+    /// <summary>An Assembly is a product to build, so parts that share space undeclared are an error. One that a Scene only places is a picture of it.</summary>
+    private readonly AssemblyDiagnosticSeverity overlapSeverity = AssemblyDiagnosticSeverity.Error;
     /// <summary>Compiles, and also records how an author would name each part's faces, for <see cref="AssemblyContactDraft"/>.</summary>
     public AssemblyM1CompilationResult CompileForDraft(string path)
     {
@@ -531,13 +533,13 @@ public sealed class AssemblyM1Pipeline
         if (compiled.Ir is null) return new(null, null, diagnostics, compiled.Performance);
         var geometryWatch = Stopwatch.StartNew();
         AssemblyExecutedGeometry? geometry; AssemblyIr validatedIr;
-        using (BuildPerfTrace.Phase("assembly.execute")) geometry = Execute(compiled.Ir, definitions, diagnostics, out validatedIr, cache);
+        using (BuildPerfTrace.Phase("assembly.execute")) geometry = Execute(compiled.Ir, definitions, diagnostics, out validatedIr, overlapSeverity, cache);
         if (geometry is not null)
         {
             var surfaces = new AssemblyContactGeometry(validatedIr, geometry);
             using (BuildPerfTrace.Phase("assembly.contacts")) validatedIr = validatedIr with { Contacts = AssemblyContactAuthoring.Measure(validatedIr, geometry, surfaces, diagnostics) };
-            using (BuildPerfTrace.Phase("assembly.overlaps")) validatedIr = validatedIr with { OverlapsNotChecked = ValidateSolidOverlap(validatedIr, geometry, surfaces, diagnostics, cache,
-                definitions.Values.Where(d => d.InputKey is not null).ToDictionary(d => d.DefinitionIdentity, d => d.InputKey!, StringComparer.Ordinal)) };
+            using (BuildPerfTrace.Phase("assembly.overlaps")) validatedIr = ValidateSolidOverlap(validatedIr, geometry, surfaces, diagnostics, overlapSeverity, cache,
+                definitions.Values.Where(d => d.InputKey is not null).ToDictionary(d => d.DefinitionIdentity, d => d.InputKey!, StringComparer.Ordinal));
         }
         geometryWatch.Stop();
         var performance = compiled.Performance is null ? null : compiled.Performance with
@@ -647,7 +649,7 @@ public sealed class AssemblyM1Pipeline
     }
 
     private static AssemblyExecutedGeometry? Execute(AssemblyIr ir, IReadOnlyDictionary<string, MaterializedAssemblyDefinition> definitions, List<AssemblyDiagnostic> diagnostics, out AssemblyIr validatedIr,
-        AssemblyDefinitionCache? cache = null)
+        AssemblyDiagnosticSeverity overlapSeverity, AssemblyDefinitionCache? cache = null)
     {
         var instances = new Dictionary<string, BrepBody>(StringComparer.Ordinal);
         // A world body is determined by its definition's input key and its exact transform.
@@ -698,7 +700,7 @@ public sealed class AssemblyM1Pipeline
             : constraint).ToArray();
         foreach (var residual in residuals.Where(item => !item.Passed))
             diagnostics.Add(new("assembly-mate-geometry-residual", $"Constraint '{residual.ConstraintStableId}' residual position={residual.PositionResidualMm:G6}mm angle={residual.AngularResidualRadians:G6}rad."));
-        using (BuildPerfTrace.Phase("assembly.validate-interference")) ValidateSolidInterference(ir, instances, diagnostics);
+        using (BuildPerfTrace.Phase("assembly.validate-interference")) ValidateSolidInterference(ir, instances, diagnostics, overlapSeverity);
         IReadOnlyList<AssemblyDatumSeatEvidence> datumSeats;
         using (BuildPerfTrace.Phase("assembly.validate-datum-seats")) datumSeats = ValidateDatumSeats(ir, instances, diagnostics, worldKeys, cache);
         validatedIr = ir with { Schema = "aetheris/assembly-ir/m1", PlacementConstraints = constraints, Diagnostics = diagnostics };
@@ -718,28 +720,31 @@ public sealed class AssemblyM1Pipeline
         };
     }
 
-    private static void ValidateSolidInterference(AssemblyIr ir, IReadOnlyDictionary<string, BrepBody> instances, List<AssemblyDiagnostic> diagnostics)
+    private static void ValidateSolidInterference(AssemblyIr ir, IReadOnlyDictionary<string, BrepBody> instances, List<AssemblyDiagnostic> diagnostics, AssemblyDiagnosticSeverity severity)
     {
         var ordered = instances.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
         var paths = ir.Instances.ToDictionary(instance => instance.StableId, instance => instance.Path.ToString(), StringComparer.Ordinal);
+        var fused = new AssemblyFusion(ir);
         foreach (var (left, right, result) in BrepSolidInterference.FindInterferences(ordered.Select(p => p.Value).ToArray()))
         {
+            if (fused.Joins(ordered[left].Key, ordered[right].Key)) continue;
             diagnostics.Add(new(
                 "assembly-solid-volume-interference",
                 $"Part occurrences '{paths[ordered[left].Key]}' and '{paths[ordered[right].Key]}' occupy overlapping solid volume. "
                 + $"The assembly is physically invalid and cannot be materialized (proof={result.Evidence}; penetration witness={result.PenetrationWitnessMm:G6}mm; "
-                + $"contained tetrahedron={result.WitnessTetrahedronVolumeMm3:G6}mm^3). Face/edge contact is allowed, but positive-volume overlap is not."));
+                + $"contained tetrahedron={result.WitnessTetrahedronVolumeMm3:G6}mm^3). Face/edge contact is allowed, but positive-volume overlap is not. If the two are one piece, declare Interface<Contact> {{ kind: Fused }}.", severity));
         }
     }
 
-    private static IReadOnlyList<string> ValidateSolidOverlap(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics,
-        AssemblyDefinitionCache? cache, IReadOnlyDictionary<string, string> content)
+    private static AssemblyIr ValidateSolidOverlap(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics,
+        AssemblyDiagnosticSeverity severity, AssemblyDefinitionCache? cache, IReadOnlyDictionary<string, string> content)
     {
-        // Flat convex parts have an exact proof of their own, and it is an error. The others were never looked at before, and
-        // many products model a weld or a glued joint as two solids that run into each other, so for now they are warned about.
+        // Flat convex parts have an exact proof of their own, which has been reported already.
         var refused = diagnostics.Where(d => d.Code == "assembly-solid-volume-interference").Select(d => d.Message).ToArray();
-        var found = new AssemblySolidOverlap(ir, geometry, surfaces, cache, content).Find(out var notChecked)
-            .Where(o => !refused.Any(m => m.Contains($"'{o.A.Path}' and '{o.B.Path}'", StringComparison.Ordinal))).ToArray();
+        var solids = new AssemblySolidOverlap(ir, geometry, surfaces, cache, content); var all = solids.Find(out var notChecked);
+        var fused = new AssemblyFusion(ir);
+        ir = fused.Settle(all, solids, surfaces, geometry.InstanceBodies, diagnostics) with { OverlapsNotChecked = notChecked };
+        var found = all.Where(o => !fused.Joins(o.A.StableId, o.B.StableId)).Where(o => !refused.Any(m => m.Contains($"'{o.A.Path}' and '{o.B.Path}'", StringComparison.Ordinal))).ToArray();
         var welds = ir.Contacts.Where(c => c.Kind == AssemblyContactKind.Welded).SelectMany(c => new[] { (Key: (c.AOccurrenceId, c.BOccurrenceId), c), (Key: (c.BOccurrenceId, c.AOccurrenceId), c) })
             .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First().c);
         foreach (var overlap in found.Where(o => welds.ContainsKey((o.A.StableId, o.B.StableId))))
@@ -755,9 +760,18 @@ public sealed class AssemblyM1Pipeline
             diagnostics.Add(new("assembly-solid-overlap", FormattableString.Invariant(
                 $"'{worst.A.Path}' and '{worst.B.Path}' overlap: at [{at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}] mm both are solid, {worst.DepthMm:0.####} mm or more below their surfaces.")
                 + (same.Count() > 1 ? $" So do {same.Count() - 1} more pairs of the same two parts." : "")
-                + " If a pin is pressed in or a screw is tapped in, give the Mate an Interface whose Fit allows it. Otherwise move or resize one.", AssemblyDiagnosticSeverity.Warning));
+                + Remedy(worst), severity));
         }
-        return notChecked;
+        return ir;
+
+        string Remedy(AssemblyOverlap overlap)
+        {
+            var mesh = ir.Mates.Select(m => m.GearResult).FirstOrDefault(g => g is { Engagement: not null }
+                && new[] { g.A.OccurrenceIdentity, g.B.OccurrenceIdentity }.Order(StringComparer.Ordinal).SequenceEqual(new[] { overlap.A.StableId, overlap.B.StableId }.Order(StringComparer.Ordinal)));
+            return mesh is { Engagement: { CorrectionADegrees: var turn } } && Math.Abs(turn) > 1e-6
+                ? FormattableString.Invariant($" These gears mesh out of step: '{mesh.A.HierarchicalPath}' must turn {turn:0.####} degrees against the other. Set Phase on one of them, or half of that on a gear that is used for both.")
+                : " If a pin is pressed in or a screw is tapped in, give the Mate an Interface whose Fit allows it. If the two are one piece, declare Interface<Contact> { kind: Fused }. Otherwise move or resize one.";
+        }
     }
 
     private static IReadOnlyList<AssemblyDatumSeatEvidence> ValidateDatumSeats(AssemblyIr ir,

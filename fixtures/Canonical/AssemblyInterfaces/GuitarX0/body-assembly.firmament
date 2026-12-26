@@ -19,4 +19,5 @@ Subassembly GuitarBody {
  Mate BodyOnDeck: BodyDeckSeat { member: GuitarBody.CarvedMaple.TopSeat; at: GuitarLayout.BodySeat; orientation: SameDirection; support: true; }
 
  anchor: GuitarBody;
+ expose { Part Top = CarvedMaple; Part Binding = IvoryBinding; Part Back = MahoganyBack; }
 }

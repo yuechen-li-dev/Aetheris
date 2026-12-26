@@ -4,13 +4,34 @@ Static ForeCoverSites: Set<HardwareSite> {
  RearHigh => HardwareSite { X: 44mm; Y: -15mm; Z: 6mm }
  FrontHigh => HardwareSite { X: 120mm; Y: -15mm; Z: 6mm }
 }
+// Reaches past the elbow drive to its flat end, which is the bearing face.
+Template<H: Length> Struct ElbowYoke {
+ Path Outline {
+  start: Point2(-25mm,31.2mm); heading: 0deg
+  Line Bearing { length: 63mm }
+  Line Shoulder { to: Inner }
+  Line Seat { to: Outer }
+  Line End { to: Top }
+  Line Back { to: Rear }
+  Close Tip
+ }
+ Point2 Inner { position: [38mm,18mm] }
+ Point2 Outer { position: [72mm,18mm] }
+ Point2 Top { position: [72mm,41mm] }
+ Point2 Rear { position: [-25mm,41mm] }
+ Profile Section from Outline
+ Extrude Body { profile: Section; from: -H / 2; to: H / 2 }
+}
 Subassembly AtlasForeArm {
  <Assembly AtlasForeArm>
   <Part Housing = SectionChainFile<"fore-housing.firmament">> material: Aluminium;
    Placement { from: Origin; to: World; }
   </Part>
+  <Part Yoke = ElbowYoke<H:36mm>> material: Aluminium;
+   Placement { from: Origin; to: World; }
+  </Part>
   <Assembly WristDrive = WristDrive>
-   Placement { from: Mount; to: World; translateLocal: [180mm,22mm,0mm]; rotateLocal: { axis: X; angle: 90deg } }
+   Placement { from: Mount; to: World; translateLocal: [156mm,22mm,0mm]; rotateLocal: { axis: X; angle: 90deg } }
   </Assembly>
   <Part MakerPlate = Panel<L:84mm,W:18mm,H:2mm,R:3mm>> material: Steel;
    Placement { from: BottomSeat.Frame; to: World; translateLocal: [40mm,-27mm,0mm]; rotateLocal: { axis: X; angle: 90deg } }
@@ -22,5 +43,12 @@ Subassembly AtlasForeArm {
   }
  </Assembly>
  anchor: AtlasForeArm;
+ // One casting.
+ Interface<Contact> Casting {
+  a: Housing
+  b: [Yoke, WristDrive.Body,
+   ForeCoverFasteners.RearLow.Fastener.Boss, ForeCoverFasteners.FrontLow.Fastener.Boss, ForeCoverFasteners.RearHigh.Fastener.Boss, ForeCoverFasteners.FrontHigh.Fastener.Boss]
+  kind: Fused
+ }
  expose { DatumFrame Input = Housing.Input.Frame; DatumFrame Output = Housing.Output.Frame; }
 }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using Aetheris.Kernel.Firmament.Assembly;
+using Aetheris.Kernel.Firmament.Scene;
 
 namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 
@@ -38,8 +39,9 @@ public sealed class AssemblySolidOverlapTests
 
     private static AssemblyDiagnostic[] Overlaps(AssemblyM1CompilationResult built)
     {
-        Assert.True(built.IsSuccess, string.Join("\n", built.Diagnostics.Select(d => d.Code + ": " + d.Message)));
-        return built.Diagnostics.Where(d => d.Code == "assembly-solid-overlap").ToArray();
+        var found = built.Diagnostics.Where(d => d.Code == "assembly-solid-overlap").ToArray();
+        Assert.True(built.Diagnostics.Count == found.Length, string.Join("\n", built.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        return found;
     }
 
     [Theory]
@@ -53,8 +55,27 @@ public sealed class AssemblySolidOverlapTests
     public void SharedSpaceIsReported(string a, string b, string at)
     {
         var found = Assert.Single(Overlaps(new AssemblyM1Pipeline().Compile(Source(a, b, at))));
-        Assert.Equal(AssemblyDiagnosticSeverity.Warning, found.Severity);
+        Assert.Equal(AssemblyDiagnosticSeverity.Error, found.Severity);
         Assert.StartsWith("'Two.A' and 'Two.B' overlap: at [", found.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Scene shows an Assembly and does not build it, so there the same overlap is a warning.</summary>
+    [Theory]
+    [InlineData("Rod<R:20mm, H:30mm>", "assembly-solid-overlap")]
+    [InlineData("Cube<S:20mm>", "assembly-solid-volume-interference")]
+    public void UnderASceneItIsAWarning(string part, string code)
+    {
+        const string cube = "Template<S: Length> Struct Cube { Box Body { size: [S, S, S] } expose { Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } } }\n";
+        var two = cube + Source(part, part, "translateLocal: [5mm, 0mm, 0mm];");
+        Assert.Equal((code, AssemblyDiagnosticSeverity.Error), Assert.Single(new AssemblyM1Pipeline().Compile(two).Diagnostics.Select(d => (d.Code, d.Severity))));
+        const string root = "work/shown.firmament";
+        var shown = new FirmamentSceneSession().CompileProject(new FirmamentProjectSnapshot(root, new Dictionary<string, string>
+        {
+            [root] = "Scene Shown {\n  units: mm;\n  <Assembly two = AssemblyFile<\"two.firmament\">> Placement { from: Origin; to: World; } </Assembly>\n}\n",
+            ["work/two.firmament"] = two,
+        }));
+        Assert.True(shown.Scene is not null, string.Join("\n", shown.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        Assert.Equal((code, AssemblyDiagnosticSeverity.Warning), Assert.Single(shown.Diagnostics.Select(d => (d.Code, d.Severity))));
     }
 
     [Theory]

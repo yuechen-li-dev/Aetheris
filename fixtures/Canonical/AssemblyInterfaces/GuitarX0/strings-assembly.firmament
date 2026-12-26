@@ -11,60 +11,61 @@ Template<D: Length,Tail: Point3,Nut: Point3,Post: Point3> Struct GuitarString {
   }
  }
 }
+// Each string lies on the rail and the saddles, breaks over the head-side edge of the nut, and ends at its post.
 Subassembly GuitarStrings {
  <Assembly GuitarStrings>
   <Part String0 = GuitarString<D:0.28mm>>
    material: Steel;
    Placement { from: Origin; to: World; }
    bind {
-    Tail { At: Point3(-25.5mm,0mm,0mm); On: GuitarX0.Bridge.TailStringPlane; }
-    Nut { At: Point2(NutLayout.Crossings.String0.X,0mm); On: GuitarX0.Neck.StringPlane; }
-    Post { At: Point3(0mm,0mm,0mm); On: GuitarX0.Neck.StringLowE; }
+    Tail { At: Point3(-25.5mm,0mm,0.14mm); On: GuitarX0.Bridge.TailStringPlane; }
+    Nut { At: Point3(NutLayout.Crossings.String0.X,2mm,0.19mm); On: GuitarX0.Neck.StringPlane; }
+    Post { At: Point3(0mm,-4.2mm,0mm); On: GuitarX0.Neck.StringLowE; }
    }
   </Part>
   <Part String1 = GuitarString<D:0.36mm>>
    material: Steel;
    Placement { from: Origin; to: World; }
    bind {
-    Tail { At: Point3(-15.3mm,0mm,0mm); On: GuitarX0.Bridge.TailStringPlane; }
-    Nut { At: Point2(NutLayout.Crossings.String1.X,0mm); On: GuitarX0.Neck.StringPlane; }
-    Post { At: Point3(0mm,0mm,0mm); On: GuitarX0.Neck.StringA; }
+    Tail { At: Point3(-15.3mm,0mm,0.18mm); On: GuitarX0.Bridge.TailStringPlane; }
+    Nut { At: Point3(NutLayout.Crossings.String1.X,2mm,0.23mm); On: GuitarX0.Neck.StringPlane; }
+    Post { At: Point3(0mm,-4.2mm,0mm); On: GuitarX0.Neck.StringA; }
    }
   </Part>
   <Part String2 = GuitarString<D:0.44mm>>
    material: Steel;
    Placement { from: Origin; to: World; }
    bind {
-    Tail { At: Point3(-5.1mm,0mm,0mm); On: GuitarX0.Bridge.TailStringPlane; }
-    Nut { At: Point2(NutLayout.Crossings.String2.X,0mm); On: GuitarX0.Neck.StringPlane; }
-    Post { At: Point3(0mm,0mm,0mm); On: GuitarX0.Neck.StringD; }
+    Tail { At: Point3(-5.1mm,0mm,0.22mm); On: GuitarX0.Bridge.TailStringPlane; }
+    Nut { At: Point3(NutLayout.Crossings.String2.X,2mm,0.27mm); On: GuitarX0.Neck.StringPlane; }
+    Post { At: Point3(0mm,-4.2mm,0mm); On: GuitarX0.Neck.StringD; }
    }
   </Part>
   <Part String3 = GuitarString<D:0.52mm>>
    material: Steel;
    Placement { from: Origin; to: World; }
    bind {
-    Tail { At: Point3(5.1mm,0mm,0mm); On: GuitarX0.Bridge.TailStringPlane; }
-    Nut { At: Point2(NutLayout.Crossings.String3.X,0mm); On: GuitarX0.Neck.StringPlane; }
-    Post { At: Point3(0mm,0mm,0mm); On: GuitarX0.Neck.StringG; }
+    Tail { At: Point3(5.1mm,0mm,0.26mm); On: GuitarX0.Bridge.TailStringPlane; }
+    Nut { At: Point3(NutLayout.Crossings.String3.X,2mm,0.31mm); On: GuitarX0.Neck.StringPlane; }
+    Post { At: Point3(0mm,4.2mm,0mm); On: GuitarX0.Neck.StringG; }
    }
   </Part>
   <Part String4 = GuitarString<D:0.6mm>>
    material: Steel;
    Placement { from: Origin; to: World; }
    bind {
-    Tail { At: Point3(15.3mm,0mm,0mm); On: GuitarX0.Bridge.TailStringPlane; }
-    Nut { At: Point2(NutLayout.Crossings.String4.X,0mm); On: GuitarX0.Neck.StringPlane; }
-    Post { At: Point3(0mm,0mm,0mm); On: GuitarX0.Neck.StringB; }
+    Tail { At: Point3(15.3mm,0mm,0.3mm); On: GuitarX0.Bridge.TailStringPlane; }
+    Nut { At: Point3(NutLayout.Crossings.String4.X,2mm,0.35mm); On: GuitarX0.Neck.StringPlane; }
+    Post { At: Point3(0mm,4.2mm,0mm); On: GuitarX0.Neck.StringB; }
    }
   </Part>
   <Part String5 = GuitarString<D:0.68mm>>
    material: Steel;
    Placement { from: Origin; to: World; }
    bind {
-    Tail { At: Point3(25.5mm,0mm,0mm); On: GuitarX0.Bridge.TailStringPlane; }
-    Nut { At: Point2(NutLayout.Crossings.String5.X,0mm); On: GuitarX0.Neck.StringPlane; }
-    Post { At: Point3(0mm,0mm,0mm); On: GuitarX0.Neck.StringHighE; }
+    Tail { At: Point3(25.5mm,0mm,0.34mm); On: GuitarX0.Bridge.TailStringPlane; }
+    Nut { At: Point3(NutLayout.Crossings.String5.X,2mm,0.39mm); On: GuitarX0.Neck.StringPlane; }
+    Post { At: Point3(0mm,4.2mm,0mm); On: GuitarX0.Neck.StringHighE; }
    }
   </Part>
  </Assembly>

@@ -18,11 +18,12 @@ Template<L: Length, W: Length, H: Length> Struct GuardLink {
  }
  Extrude Body { profile: Section from: 0mm to: H }
 }
+// It fills the 2 mm gap below its frame.
 Template<R: Length> Struct JointRing {
  Circle2 Outside { center: [0mm,0mm] radius: R }
  Circle2 Inside { center: [0mm,0mm] radius: 13mm }
  Profile Section { Loop Outer { Outside |> TraceLoop } Loop Inner { Inside as InnerBoundary |> TraceLoop } }
- Extrude Body { profile: Section from: -3mm to: 3mm }
+ Extrude Body { profile: Section from: -2mm to: 0mm }
 }
 Template<W: Length> Struct GripperHead {
  Rect2 Stock { center: [0mm,0mm] size: [28mm,W] }
@@ -32,7 +33,7 @@ Template<W: Length> Struct GripperHead {
 Template<L: Length> Struct Finger {
  Rect2 Stock { center: [22.5mm,0mm] size: [L,8mm] }
  Profile Section { Loop Outer { Stock.Bottom |> Stock.Right |> Stock.Top |> Stock.Left |> Close } }
- Extrude Body { profile: Section from: -20mm to: 0mm }
+ Extrude Body { profile: Section from: -4mm to: 4mm }
 }
 Assembly Atlas {
  <Assembly Atlas>
@@ -57,8 +58,8 @@ Assembly Atlas {
    Placement { from: Origin; to: Parent; }
    <Part Housing = GuardLink<L: 130mm, W: 34mm, H: 16mm>>
     Semantic Input { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
-    Semantic Output { DatumFrame Frame = [130,0,20] x [1,0,0] y [0,1,0] z [0,0,1]; }
-    Semantic Collar { DatumFrame Frame = [0,0,20] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic Output { DatumFrame Frame = [130,0,18] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic Collar { DatumFrame Frame = [0,0,18] x [1,0,0] y [0,1,0] z [0,0,1]; }
    </Part>
    <Part WristCollar = JointRing<R: 26mm>>
     Semantic Mount { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
@@ -66,8 +67,8 @@ Assembly Atlas {
   </Assembly>
   <Part Wrist = GripperHead<W: 54mm>>
    Semantic Mount { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
-   Semantic Left { DatumFrame Frame = [0,12,0] x [1,0,0] y [0,0,-1] z [0,1,0]; }
-   Semantic Right { DatumFrame Frame = [0,-12,0] x [1,0,0] y [0,0,1] z [0,-1,0]; }
+   Semantic Left { DatumFrame Frame = [14,12,9] x [1,0,0] y [0,0,-1] z [0,1,0]; }
+   Semantic Right { DatumFrame Frame = [14,-12,9] x [1,0,0] y [0,0,1] z [0,-1,0]; }
   </Part>
   <Part LeftFinger = Finger<L: 45mm>>
    Semantic Slide { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,0,-1] z [0,1,0]; }

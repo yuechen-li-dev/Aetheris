@@ -268,9 +268,9 @@ public sealed class AssemblyM0Parser
         }
         var templateRanges = new List<(int Start, int Length)>();
         var assemblydefinitionsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.assembly-definitions");
-        var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph)
-            .Select(d => contacts.TryGetValue(d.Name, out var own) ? d with { Contacts = own } : d)
-            .Select(d => d with { LocalRoot = members.Attach(d.Name, d.LocalRoot) }).ToArray();
+        var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph,
+            // Before a later definition uses it: a solved occurrence keeps what its definition holds at that moment.
+            d => d with { Contacts = contacts.TryGetValue(d.Name, out var own) ? own : d.Contacts, LocalRoot = members.Attach(d.Name, d.LocalRoot) }).ToArray();
         assemblydefinitionsPhase.Dispose();
         // Template-produced Assembly bodies are declarations, not exported roots.
         // Blank them without changing offsets, then locate the single root Assembly.
@@ -453,7 +453,7 @@ public sealed class AssemblyM0Parser
         List<AssemblyDiagnostic> diagnostics, List<(int Start, int Length)> ranges,
         Func<string, IReadOnlyList<ToleranceStackupAssertSource>> stackups,
         Func<string, IReadOnlyList<SemanticValue>>? publishedPorts = null,
-        IReadOnlyList<AssemblyLayoutDatum>? layout = null, FirmamentModuleGraph? graph = null)
+        IReadOnlyList<AssemblyLayoutDatum>? layout = null, FirmamentModuleGraph? graph = null, Func<AssemblyDefinitionSource, AssemblyDefinitionSource>? complete = null)
     {
         var result = new List<AssemblyDefinitionSource>();
         foreach (Match template in Regex.Matches(source,
@@ -495,6 +495,7 @@ public sealed class AssemblyM0Parser
                  .. staticProvenance],
                 anchor, localMates, ParseRelations(body, diagnostics), stackups(name), exposedRelations, claimedConcept,
                 ParseFrameTransforms(body, sourceIdentity, diagnostics).Concat(datumFrames).ToArray()) { ExposedMates = exposedMates });
+            if (complete is not null) result[^1] = complete(result[^1]);
         }
         return result;
     }
@@ -545,7 +546,7 @@ public sealed class AssemblyM0Parser
         var block = BalancedBody(body, header.Index + header.Length - 1, diagnostics, "Assembly Expose") ?? string.Empty;
         var result = new List<SemanticValue>();
         var consumed = new List<FirmamentV2SourceSpan>();
-        foreach (Match expose in Regex.Matches(block, @"\b(?<type>Semantic|Axis|Plane|Point|Dimension|DatumFrame|Gear|Region)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<path>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*;", RegexOptions.CultureInvariant))
+        foreach (Match expose in Regex.Matches(block, @"\b(?<type>Semantic|Axis|Plane|Point|Dimension|DatumFrame|Gear|Region|Part)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<path>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*;", RegexOptions.CultureInvariant))
         {
             consumed.Add(new(expose.Index, expose.Length));
             var alias = expose.Groups["name"].Value;
@@ -558,6 +559,13 @@ public sealed class AssemblyM0Parser
             while (child is not null && !child.IsEncapsulatedDefinition && memberIndex < segments.Length
                 && child.Children.SingleOrDefault(item => item.Name == segments[memberIndex]) is { } nested)
             { child = nested; memberIndex++; }
+            // A whole part, for a contact that fuses it. It publishes nothing of the part's own.
+            if (expose.Groups["type"].Value == "Part" && child is { Kind: AssemblyInstanceKind.Part } && segments.Length == memberIndex)
+            {
+                result.Add(new SemanticValue("assembly-part:" + expose.Groups["path"].Value + ":expose:" + alias, new("Part"), [], [], [],
+                    [new("assembly-expose", alias, expose.Groups["path"].Value, SemanticSourceSpan.Generated(sourceIdentity))], null, SemanticSourceSpan.Generated(sourceIdentity), alias));
+                continue;
+            }
             SemanticValue? value = child is null ? null : segments.Length == memberIndex ? child.TypedEndpoint
                 : child.ExposedSemantics.SingleOrDefault(item => item.ExposedName == segments[memberIndex]);
             for (var i = memberIndex + 1; value is not null && i < segments.Length; i++) value = value.ExposedMembers.GetValueOrDefault(segments[i]);
@@ -775,6 +783,10 @@ public sealed class AssemblyM0Parser
         // inner '>' belongs to the Firmament Template application, not the XML-like tag.
         var tagPattern = new Regex(@"<(?<close>/)?(?<kind>Assembly|Part|Panel)\s*(?<rest>[^<>]*(?:<(?:[^<>]|<[^<>]*>)*>[^<>]*)?)>", RegexOptions.CultureInvariant);
         var matches = tagPattern.Matches(body).Cast<Match>().ToArray();
+        // Any other tag would vanish together with what it places.
+        foreach (Match other in Regex.Matches(body, @"(?<!\w)<(?<kind>[A-Za-z_]\w*)\s+(?<name>[A-Za-z_]\w*)\s*=", RegexOptions.CultureInvariant))
+            if (other.Groups["kind"].Value is not ("Assembly" or "Part" or "Panel"))
+                diagnostics.Add(new("assembly-tree-invalid-tag", $"'<{other.Groups["kind"].Value} {other.Groups["name"].Value} = …>' is not a tag of the tree. Write <Part Name = Definition>, or <Assembly Name = Definition> for a Subassembly."));
         MutableNode? root = null;
         var stack = new Stack<(MutableNode node, int bodyStart)>();
         foreach (var tag in matches)

@@ -27,11 +27,13 @@ public sealed class FirmamentCompilationSession : IDisposable
     private readonly AssemblyM1Pipeline pipeline;
     private bool disposed;
 
-    public FirmamentCompilationSession(int maximumDefinitions = 256)
+    public FirmamentCompilationSession(int maximumDefinitions = 256) : this(maximumDefinitions, false) { }
+    internal static FirmamentCompilationSession ForScene() => new(256, true);
+    private FirmamentCompilationSession(int maximumDefinitions, bool placedInScene)
     {
         if (maximumDefinitions < 1) throw new ArgumentOutOfRangeException(nameof(maximumDefinitions));
         cache = new(maximumDefinitions);
-        pipeline = new(cache);
+        pipeline = new(cache, placedInScene);
     }
 
     public AssemblyM1CompilationResult CompileFile(string path) => Run(() => pipeline.CompileFile(path));

@@ -107,7 +107,7 @@ Template<type H satisfies HousingLayout, play: Length = 0.04mm>
 Subassembly DriveUnit {
     <Assembly DriveUnit>
         <Part Housing = H> Placement { from: Origin; to: World; } </Part>
-        <Part Shaft = Shaft<D: H.bore - play, L: H.height + 35mm>></Part>
+        <Part Shaft = Shaft<D: H.bore - play, L: H.height + 20mm>></Part>
         <Part Floor = Floor<across: H.across, along: H.along, height: H.height>></Part>
     </Assembly>
     anchor: DriveUnit;

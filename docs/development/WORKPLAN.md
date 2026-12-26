@@ -19,9 +19,10 @@ Agreed 2026-12-25.
   permits that overlap. Overlaps of curved parts are found, as warnings. See [the report](reports/2026-12/fits-and-overlaps.md).
 - [x] **7b. Welded frames.** The Structural domain became ordinary Firmament: parts along the lines of a layout, `Welded` contacts that
   cut the ends, and a cut list. See [the report](reports/2026-12/welded-frames.md).
-- [ ] **7c. `Fused` between whole parts,** for one physical piece modelled as several solids. Shared metal is counted once. No depth is stated.
-- [ ] **7d. Make every undeclared overlap an error.** 21 canonical assemblies have one today. Sort them into welds, fused pieces and
-  mistakes first.
+- [x] **7c. `Fused` between whole parts,** for one physical piece modelled as several solids. Shared space has one owner. No depth is
+  stated. No report adds up the mass of an assembly yet; when one does, it takes the owner from the contact.
+- [x] **7d. Every undeclared overlap is an error,** and a warning where a Scene only places the assembly. The 13 canonical assemblies
+  that stand alone were sorted and fixed; the 8 under `Scene/` still overlap. See [the report](reports/2026-12/fused-and-overlap-errors.md).
 - [ ] **8. FEA B2:** `Bonded` and `Separate` contacts, and `structural:` on `Material`. Then B3 and B4.
 - [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed.
 - [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.

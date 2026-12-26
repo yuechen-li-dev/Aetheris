@@ -11,7 +11,8 @@ public sealed class AssemblyAuthoringFoundationTests
     public void PublishedOriginsEvaluateLengthArithmetic(string expression, double height)
     {
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/AuthoringFoundation/published-ports.firmament");
-        var source = FirmamentCorpusHarness.CanonicalMutationSource(File.ReadAllText(path)).ReplaceRequired("[0mm,0mm,H]", $"[0mm,0mm,{expression}]");
+        var source = FirmamentCorpusHarness.CanonicalMutationSource(File.ReadAllText(path)).ReplaceRequired("[0mm,0mm,H]", $"[0mm,0mm,{expression}]")
+            .ReplaceRequired("To: PublishedPorts.Base.Top.Frame;", "To: PublishedPorts.Base.Top.Frame; TranslateLocal: [9mm,0mm,0mm];"); // beside the other post, not in it
         var result = new AssemblyM1Pipeline().Compile(source, path);
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
         Assert.Equal(height, result.Ir!.Instances.Single(i => i.Path.ToString() == "PublishedPorts.Child").ResolvedTransform!.Matrix[14], 7);
@@ -141,11 +142,11 @@ public sealed class AssemblyAuthoringFoundationTests
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/AuthoringFoundation/published-ports.firmament");
         var source = FirmamentCorpusHarness.CanonicalMutationSource(File.ReadAllText(path)).ReplaceRequired("Placement { From: Bottom.Frame; To: PublishedPorts.Base.Top.Frame; }", "");
         var index=source.LastIndexOf('}');
-        source=source.Insert(index,"Interface<Fixed> Seat { A: PublishedPorts.Base.Top.Frame; B: PublishedPorts.Child.Bottom.Frame; Gap: 2mm; Clocking: 90deg; Orientation: OpposedDirection; }");
+        source=source.Insert(index,"Interface<Fixed> Seat { A: PublishedPorts.Base.Top.Frame; B: PublishedPorts.Child.Top.Frame; Gap: 2mm; Clocking: 90deg; Orientation: OpposedDirection; }");
         var compiled=new AssemblyM1Pipeline().Compile(source,path);
         Assert.True(compiled.IsSuccess,string.Join("\n",compiled.Diagnostics));
         var child=compiled.Ir!.Instances.Single(i=>i.Path.ToString()=="PublishedPorts.Child");
-        Assert.Equal(16,child.ResolvedTransform!.Matrix[14],6);
+        Assert.Equal(30,child.ResolvedTransform!.Matrix[14],6);
         Assert.Equal(1,child.ResolvedTransform.Matrix[1],6);
         Assert.Equal(-1,child.ResolvedTransform.Matrix[10],6);
         Assert.Single(compiled.Ir.Joints!);

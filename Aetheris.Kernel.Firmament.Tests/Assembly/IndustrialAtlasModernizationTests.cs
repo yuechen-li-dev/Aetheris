@@ -11,8 +11,8 @@ public sealed class IndustrialAtlasModernizationTests
     {
         var compiled = Compile();
         var display = AssemblyDisplayMeshExporter.Export(compiled);
-        Assert.Equal(60, compiled.Geometry!.InstanceBodies.Count);
-        Assert.Equal(24, display.Definitions.Count);
+        Assert.Equal(61, compiled.Geometry!.InstanceBodies.Count);
+        Assert.Equal(25, display.Definitions.Count);
         Assert.Equal(new[] { "Elbow", "GripLeft", "GripRight", "Shoulder", "WristMount" },
             compiled.Ir!.Joints!.Select(joint => joint.Name).OrderBy(name => name));
         Assert.DoesNotContain(compiled.Ir.Instances, instance => instance.Kind == AssemblyInstanceKind.Part

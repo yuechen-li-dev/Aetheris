@@ -73,6 +73,34 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
         return result;
     }
 
+    /// <summary>The least distance found between two parts, or 0 when it is too small to tell. Points are sampled, so the parts can be nearer.</summary>
+    internal double? Gap(AssemblyInstanceIr a, AssemblyInstanceIr b)
+    {
+        if (Place(a) is not { } one || Place(b) is not { } two) return null;
+        var least = double.MaxValue; var sure = double.MaxValue; // the distance to the mesh, and that less what the mesh may be off by
+        foreach (var (from, into) in new[] { (one, two), (two, one) })
+        {
+            var corners = from.Mesh.Triangles.SelectMany(t => new[] { t.A, t.B, t.C }).Distinct().Take(4000).Select(from.World.Apply);
+            foreach (var p in Samples(from, from.Min, from.Max).Select(s => s.Point).Concat(corners))
+            {
+                var near = into.Mesh.Nearest(into.Local.Apply(p), least + into.Mesh.Slack);
+                least = Math.Min(least, near.Distance); sure = Math.Min(sure, near.Distance - near.Slack - from.Mesh.Slack);
+            }
+        }
+        return sure <= Least ? 0 : least;
+
+        Placed? Place(AssemblyInstanceIr part)
+        {
+            if (!geometry.DefinitionBodies.TryGetValue(part.DefinitionIdentity, out var body) || part.ResolvedTransform is null) return null;
+            if (!local.TryGetValue(part.DefinitionIdentity, out var mesh)) local[part.DefinitionIdentity] = mesh = OverlapMesh.Create(body, f => surfaces.Patch(part.DefinitionIdentity, f));
+            if (mesh is null) return null;
+            var world = Transform3D.FromRowMajor(part.ResolvedTransform.Matrix);
+            var (min, max) = AssemblyContactGeometry.Bounds(mesh.Triangles.SelectMany(t => new[] { world.Apply(t.A), world.Apply(t.B), world.Apply(t.C) }));
+            return new(part, mesh, world, world.Inverse(), min, max);
+        }
+    }
+    private readonly Dictionary<string, OverlapMesh?> local = new(StringComparer.Ordinal);
+
     private string? Key(string definition) => cache is null ? null : content?.GetValueOrDefault(definition);
 
     private string? PairKey(Placed a, Placed b) => Key(a.Part.DefinitionIdentity) is { } ka && Key(b.Part.DefinitionIdentity) is { } kb

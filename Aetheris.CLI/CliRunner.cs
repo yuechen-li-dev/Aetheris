@@ -4894,7 +4894,7 @@ Model CanonicalPanel {
                 stdout.WriteLine($"    Joint {joint.Name}: {joint.Family}; parent={joint.ParentOccurrenceId}; child={joint.ChildOccurrenceId}; DOF={joint.DegreesOfFreedom}; default={joint.DefaultState:G6}{(joint.Family == MechanicalInterfaceFamily.Revolute ? "deg" : joint.Family == MechanicalInterfaceFamily.Prismatic ? "mm" : "")}");
             if (ir.Contacts.Count > 0) stdout.WriteLine("Contacts:");
             foreach (var contact in ir.Contacts)
-                stdout.WriteLine($"- {contact.Name}: {contact.Kind}, {contact.Status.ToString().ToLowerInvariant()}; {contact.APort} | {contact.BPort}; gap={contact.GapMm?.ToString("G6") ?? "open"}mm area={contact.AreaMm2:G6}mm2");
+                stdout.WriteLine($"- {contact.Name}: {contact.Kind}, {contact.Status.ToString().ToLowerInvariant()}; {contact.APort} | {contact.BPort}; gap={contact.GapMm?.ToString("G6") ?? (contact.Fused is null ? "open" : "shared-space")}mm area={contact.AreaMm2:G6}mm2");
             var definitions = ir.AssemblyDefinitions ?? [];
             if (definitions.Count > 0)
             {

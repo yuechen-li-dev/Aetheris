@@ -79,8 +79,9 @@ Subassembly GuitarNeck {
     }
    </Part>
   }
+  // 9.6mm fits between frets 20 and 21, the closest pair that holds a marker.
   Pattern PearlInlays over FretboardLayout.InlayPositions {
-   point => <Part Inlay = Panel<L:25mm,W:12mm,H:0.3mm,R:1mm>>
+   point => <Part Inlay = Panel<L:25mm,W:9.6mm,H:0.3mm,R:1mm>>
    material: MotherOfPearl;
     Placement {
      from: BottomSeat.Frame; to: InlayDatum.Frame;
@@ -99,5 +100,6 @@ Subassembly GuitarNeck {
  FrameTransform HeadTilt { from: NutWorld.Frame; rotateLocal: { axis: X; angle: -13deg } }
  Interface<Fixed> VeneerSeat { a: GuitarNeck.Headstock.Front.Frame; b: GuitarNeck.HeadVeneer.Base.Frame; gap: 0mm; clocking: 0deg; }
  anchor: GuitarNeck;
- expose { DatumFrame NutMount = Neck.NutMount.Frame; DatumFrame HeelMount = Neck.HeelMount.Frame; DatumFrame HeadFront = Headstock.Front.Frame; DatumFrame StringPlane = Nut.TopSeat.Frame; DatumFrame StringLowE = Tuners.StringLowE; DatumFrame StringA = Tuners.StringA; DatumFrame StringD = Tuners.StringD; DatumFrame StringG = Tuners.StringG; DatumFrame StringB = Tuners.StringB; DatumFrame StringHighE = Tuners.StringHighE; }
+ Interface<Contact> HeadJoint { a: Neck; b: [Headstock, NutScarf, HeadVeneer]; kind: Fused; primary: Neck }
+ expose { Part Blank = Neck; DatumFrame NutMount = Neck.NutMount.Frame; DatumFrame HeelMount = Neck.HeelMount.Frame; DatumFrame HeadFront = Headstock.Front.Frame; DatumFrame StringPlane = Nut.TopSeat.Frame; DatumFrame StringLowE = Tuners.StringLowE; DatumFrame StringA = Tuners.StringA; DatumFrame StringD = Tuners.StringD; DatumFrame StringG = Tuners.StringG; DatumFrame StringB = Tuners.StringB; DatumFrame StringHighE = Tuners.StringHighE; }
 }

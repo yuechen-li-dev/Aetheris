@@ -92,6 +92,7 @@ public sealed class AssemblyContactTests
     [InlineData("a: Hinge.Arm.Underside", "a: Hinge.Arm.EyeBore", "kind-mismatch", "Cylinder and a Plane")]
     [InlineData("a: Hinge.Arm.Underside; b: Hinge.Bracket.Top", "a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore", "not-touching", "0.2 mm apart")]
     [InlineData("a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; kind: Seated", "a: Hinge.Pin.Shank; b: Hinge.Arm.EyeBore; kind: Fused", "moving", "move against each other")]
+    [InlineData("a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; kind: Seated", "a: Hinge.Arm; b: Hinge.Bracket; kind: Fused", "moving", "one piece")]
     [InlineData("contact: Journal", "contact: Seated", "clearance-invalid", "only Journal and Guide")]
     [InlineData("contact: Pressed { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore; interference: 0mm..0.02mm }", "contact: Journal { a: Hinge.Pin.Shank; b: Hinge.Bracket.SeatBore }", "family-mismatch", "Seated or Pressed or Fused or Threaded")]
     [InlineData("; interference: 0mm..0.02mm", "", "interference-required", "must state the allowed interference on diameter")]

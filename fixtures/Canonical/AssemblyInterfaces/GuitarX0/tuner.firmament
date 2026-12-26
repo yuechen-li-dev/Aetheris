@@ -2,7 +2,7 @@
 // The opposite row clocks this same component 180deg about its mounting normal.
 Subassembly GuitarTuner {
   <Assembly GuitarTuner>
-    <Part TunerWasher = Drum<R:7mm,H:1.5mm>>
+    <Part TunerWasher = Washer<R:7mm,Bore:4mm,H:1.5mm>>
       material: Steel;
       Placement { from: BottomSeat.Frame; to: World; }
     </Part>
@@ -12,17 +12,19 @@ Subassembly GuitarTuner {
     </Part>
     <Part TunerButton = Panel<L:15mm,W:19mm,H:6mm,R:5mm>>
       material: IvoryPolymer;
-      Placement { from: BottomSeat.Frame; to: World; translateLocal: [-22mm, 0mm, -7mm]; }
+      Placement { from: BottomSeat.Frame; to: World; translateLocal: [-22mm, 0mm, -20.5mm]; }
     </Part>
-    // Lateral spindle joins the button to the head, below the veneer surface.
+    // Lateral spindle along the back of the 14mm head and its 1mm veneer.
     // It belongs to the reusable tuner, so both patterned rows share this solid.
     <Part ButtonStem = Drum<R:2.5mm,H:16mm>>
       material: Steel with { appearance: PolishedNickel; };
       Placement { from: BottomSeat.Frame; to: World;
-        translateLocal: [-16mm, 0mm, -4mm];
+        translateLocal: [-16mm, 0mm, -17.5mm];
         rotateLocal: { axis: Y; angle: 90deg } }
     </Part>
   </Assembly>
   anchor: GuitarTuner;
+  // The button is moulded onto its spindle.
+  Interface<Contact> ButtonOnStem { a: ButtonStem; b: TunerButton; kind: Fused; primary: ButtonStem }
   expose { DatumFrame Mount = TunerWasher.BottomSeat.Frame; DatumFrame StringEntry = TunerPost.StringEntry.Frame; }
 }

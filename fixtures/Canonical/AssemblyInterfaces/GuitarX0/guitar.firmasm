@@ -48,7 +48,7 @@ Assembly GuitarX0 {
     }
     Note NeckJoint {
       target: GuitarX0.Neck;
-      text: "The neck has a nearly straight shaft back and an exact section-chain transition into a tilted headstock. Neck, scarf, and headstock are separate solids with intentional contact/overlap; globally fused G2 joinery and manufacturing fit are not qualified.";
+      text: "The neck has a nearly straight shaft back and an exact section-chain transition into a tilted headstock. Neck, scarf, and headstock are separate solids declared Fused, as one glued piece; G2 joinery and manufacturing fit are not qualified.";
     }
     Note Electronics {
       target: GuitarX0.Electronics;
@@ -85,4 +85,6 @@ Assembly GuitarX0 {
     </Assembly>
   </Assembly>
   anchor: GuitarX0;
+  // A set neck: glued into the body, and drawn as solids that run into each other.
+  Interface<Contact> SetNeck { a: Neck.Blank; b: [Body.Top, Body.Binding, Body.Back]; kind: Fused; primary: Neck.Blank }
 }

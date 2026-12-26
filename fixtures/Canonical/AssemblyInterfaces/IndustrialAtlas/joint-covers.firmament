@@ -42,7 +42,7 @@ Subassembly ShoulderDrive {
   }
  </Assembly>
  anchor: ShoulderDrive;
- expose { DatumFrame Mount = Drum.BottomSeat.Frame; }
+ expose { DatumFrame Mount = Drum.BottomSeat.Frame; Part Body = Drum; }
 }
 Subassembly ElbowDrive {
  <Assembly ElbowDrive>
@@ -62,7 +62,7 @@ Subassembly ElbowDrive {
   }
  </Assembly>
  anchor: ElbowDrive;
- expose { DatumFrame Mount = Drum.BottomSeat.Frame; }
+ expose { DatumFrame Mount = Drum.BottomSeat.Frame; Part Body = Drum; }
 }
 Subassembly WristDrive {
  <Assembly WristDrive>
@@ -82,5 +82,5 @@ Subassembly WristDrive {
   }
  </Assembly>
  anchor: WristDrive;
- expose { DatumFrame Mount = Drum.BottomSeat.Frame; }
+ expose { DatumFrame Mount = Drum.BottomSeat.Frame; Part Body = Drum; }
 }

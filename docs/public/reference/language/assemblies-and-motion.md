@@ -107,7 +107,7 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
 | Kind | Surfaces | Accepted when |
 | --- | --- | --- |
 | `Seated` | plane on plane, or cylinder in cylinder of equal radius | they touch |
-| `Fused` | the same | they touch, and no joint lets the parts move against each other |
+| `Fused` | the same, or whole parts | they touch, and no joint lets the parts move against each other. Whole parts may also overlap. See [Parts that are one piece](#parts-that-are-one-piece) |
 | `Pressed` | cylinder in cylinder | the interference is within `interference` at the parts' tolerance limits, and no joint lets the parts move against each other |
 | `Threaded` | cylinder in cylinder | the overlap is what the thread's `pitch` gives, and no joint lets the parts move against each other |
 | `Welded` | plane on plane, or cylinder in cylinder of equal radius | they touch and share no space, and no joint lets the parts move against each other. See [Welded frames](../../firmament/structural.md) |
@@ -187,14 +187,43 @@ expose { Semantic Shank { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,
 
 See [`press-fit.firmament`](../../../../fixtures/Canonical/AssemblyInterfaces/press-fit.firmament).
 
+#### Parts that are one piece
+
+A casting, a glued neck or an overmoulded knob can be drawn as several parts that run into
+each other. `Fused` between whole parts says that they are one physical piece:
+
+```firmament
+Interface<Contact> Casting { a: Housing; b: [Drum, Yoke]; kind: Fused }
+Interface<Contact> SetNeck { a: Neck.Blank; b: Body.Top; kind: Fused; primary: Neck.Blank }
+```
+
+- Each named part must meet a part on the other side. How far it goes in is not stated.
+- The parts of one piece may overlap each other, also when they are fused by way of a third part.
+- The space that two parts share belongs to one of them: to `primary`, or without one to the
+  part named first. Parts of different materials that overlap need a `primary`. `asm check
+  --contacts` prints the owner.
+- The parts stay separate solids in STEP. Nothing is united or cut.
+- A joint may not let the parts move against each other.
+
+A Subassembly publishes a part for this in its `expose`. That gives no access to the part's
+own ports:
+
+```firmament
+expose { Part Blank = Neck; }
+```
+
 #### Overlapping parts
 
-Two parts cannot occupy the same space unless a Fit allows it, and then only in the ring
-between the two radii.
+Two parts cannot occupy the same space unless something declares it: a Fit, which allows only
+the ring between the two radii, or a `Fused` contact between the parts. Any other overlap is
+an error, and the Assembly does not export.
 
-- Two convex parts with flat faces: an overlap is an error, and the Assembly does not export.
-- Any other parts: an overlap is the warning `assembly-solid-overlap`. It gives a point that
-  is inside both solids.
+- `assembly-solid-volume-interference`: two convex parts with flat faces.
+- `assembly-solid-overlap`: any other parts. It gives a point that is inside both solids. For
+  gears in a mesh it gives the angle that is missing from `Phase`.
+
+A [Scene](../../firmament/scenes.md) shows an Assembly and does not build it, so for an
+Assembly that a Scene places, both are warnings.
 
 The second check samples points. It reports only overlaps that it has proved, and it can miss
 a small one: between two round faces that are not coaxial, less than about 0.2 mm on a

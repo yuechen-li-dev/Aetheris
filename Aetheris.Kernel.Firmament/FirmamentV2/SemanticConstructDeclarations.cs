@@ -202,8 +202,8 @@ public static class RevoluteInterfaceSemanticDeclaration { }
 [FirmamentField("B", "B", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "Child occurrence's source-addressable DatumFrame-capable semantic port.")]
 public static class PrismaticInterfaceSemanticDeclaration { }
 
-[FirmamentConstruct("InterfaceContact", "Interface<Contact>", Context = "Assembly", Entry = "Interface<Contact> Corner { a: Rail.End; b: Side.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }", Description = "Two surfaces that meet, checked on the built parts. It places nothing. A Welded contact may cut the ends of members placed along lines.")]
-[FirmamentField("A", "A", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "A Region that a part publishes, or for Welded a member or its Start or End.")]
+[FirmamentConstruct("InterfaceContact", "Interface<Contact>", Context = "Assembly", Entry = "Interface<Contact> Corner { a: Rail.End; b: Side.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }", Description = "Two surfaces that meet, or whole parts that are one piece, checked on the built parts. It places nothing. A Welded contact may cut the ends of members placed along lines.")]
+[FirmamentField("A", "A", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "A Region that a part publishes, for Welded a member or its Start or End, or for Fused a whole part.")]
 [FirmamentField("B", "B", FirmamentSchemaValueKind.ConstructReference, Required = true, Description = "The other side.")]
 [FirmamentField("Kind", "Kind", FirmamentSchemaValueKind.Choice, Required = true, Choices = ["Seated", "Pressed", "Journal", "Guide", "Fused", "Threaded", "Welded"])]
 [FirmamentField("Clearance", "Clearance", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Journal and Guide: the gap between the surfaces.")]
@@ -212,7 +212,7 @@ public static class PrismaticInterfaceSemanticDeclaration { }
 [FirmamentField("Engagement", "Engagement", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Pressed and Threaded: the least length.")]
 [FirmamentField("Count", "Count", FirmamentSchemaValueKind.Scalar, Description = "How many pairs touch, when A or B is a list.")]
 [FirmamentField("Cut", "Cut", FirmamentSchemaValueKind.Choice, Choices = ["Miter", "Butt"], Description = "Welded: how the members' ends are cut to meet.")]
-[FirmamentField("Primary", "Primary", FirmamentSchemaValueKind.ConstructReference, Description = "Butt: the member that runs through, when both sides name an end.")]
+[FirmamentField("Primary", "Primary", FirmamentSchemaValueKind.ConstructReference, Description = "Butt: the member that runs through, when both sides name an end. Fused: the part whose material fills the space that the parts share.")]
 [FirmamentField("Weld", "Weld", FirmamentSchemaValueKind.String, Description = "Welded: the weld, as Fillet(3mm). The leg is no larger than the thinnest wall.")]
 public static class ContactInterfaceSemanticDeclaration { }
 

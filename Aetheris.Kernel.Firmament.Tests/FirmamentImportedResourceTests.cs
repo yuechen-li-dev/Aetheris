@@ -91,7 +91,7 @@ public sealed class FirmamentImportedResourceTests
     private const string Plate = "Static bore: Length = 8mm tol +0.05mm -0.05mm; Model Plate { units: mm Box Body { size: [60mm, 40mm, 8mm] } Modify Body { Hole<Shaft> Mount { on: +Z center: Point2(0mm, 0mm) diameter: bore end: ThroughAll } } "
         + "Pmi { Datum A { target: face(-Z) } Position Place { target: face(Mount.Wall) tolerance: 0.1mm zone: Cylindrical datumRefs: [A] } } }";
     private static AssemblyM1CompilationResult Plates(string pmi = "") => new AssemblyM1Pipeline().CompileProject(new("main.firmasm",
-        [new("main.firmasm", "include bearing: Part = Firmament(\"plate\").Plate; " + Tree.Replace("Anchor: Machine;", "Anchor: Machine; " + pmi)), new("plate.firmament", Plate)]));
+        [new("main.firmasm", "include bearing: Part = Firmament(\"plate\").Plate; " + Tree.Replace("50mm", "70mm").Replace("Anchor: Machine;", "Anchor: Machine; " + pmi)), new("plate.firmament", Plate)]));
     private static string[] Annotations(string step) => Step242SemanticPmiInspector.Inspect(step).Items.Select(i => $"{i.Kind} {i.AuthoredName ?? i.Name} {i.Value}").Order(StringComparer.Ordinal).ToArray();
 
     [Fact]

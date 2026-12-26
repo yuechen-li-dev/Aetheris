@@ -19,14 +19,14 @@ A component is an ordinary reusable subassembly:
 ```firmament
 Subassembly GuitarTuner {
  <Assembly GuitarTuner>
-  <Part TunerWasher = Drum<R:7mm,H:1.5mm>>
+  <Part TunerWasher = Washer<R:7mm,Bore:4mm,H:1.5mm>>
    Placement { From: BottomSeat.Frame; To: World; }
   </Part>
   <Part TunerPost = Drum<R:4mm,H:8mm>>
    Placement { From: BottomSeat.Frame; To: World; }
   </Part>
   <Part TunerButton = Panel<L:15mm,W:19mm,H:6mm,R:5mm>>
-   Placement { From: BottomSeat.Frame; To: World; TranslateLocal: [-22mm,0mm,-7mm]; }
+   Placement { From: BottomSeat.Frame; To: World; TranslateLocal: [-22mm,0mm,-20.5mm]; }
   </Part>
  </Assembly>
  Anchor: GuitarTuner;
@@ -34,15 +34,15 @@ Subassembly GuitarTuner {
 }
 ```
 
-Here `Drum` and `Panel` publish `BottomSeat.Frame`. `Mount` is the component's
+Here `Drum`, `Washer` and `Panel` publish `BottomSeat.Frame`. `Mount` is the component's
 public frame. External placement uses `From: Mount`, while child placements are
 solved once in the component's own local world. One occurrence placement moves
 the whole component. AP242 export uses these solved definition-local child
 transforms when emitting shared product usages. It does not recompute them from
 each posed world occurrence: numerical roundoff in that recomputation could
 otherwise produce duplicate component children after STEP reimport.
-The washer and post are overlapping decorative placeholders;
-this does not claim detailed tuner mechanics or washer bore manufacture.
+The post stands in the bore of the washer. These are decorative placeholders and do not
+claim detailed tuner mechanics.
 
 ## Rows and reflected mounting sites
 
@@ -116,8 +116,8 @@ Row spacing and component orientation are headstock-local, so the compiler
 composes the tilt once. No general non-planar surface projection is implied.
 
 The four knobs use an explicit keyed `KnobSeats` Set named `NeckVolume`,
-`BridgeVolume`, `NeckTone`, `BridgeTone`. Their distinct seat heights on the
-carved body remain visible engineering data. They share `ControlKnob`; the
+`BridgeVolume`, `NeckTone`, `BridgeTone`. Each seat has a height and a
+direction, so a knob stands on the carve and leans with it. They share `ControlKnob`; the
 selector is one `PickupSelector` occurrence. Internal component offsets occur
 only in their defining modules.
 

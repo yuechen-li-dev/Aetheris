@@ -27,7 +27,9 @@ internal static class AssemblyCheckCommand
             if (!contacts) throw new ArgumentException("asm check needs --contacts.");
             if (emit && json) throw new ArgumentException("--emit writes Firmament source; it does not combine with --json.");
             var source = Path.GetFullPath(args[0]);
-            var compiled = emit ? new AssemblyM1Pipeline().CompileForDraft(source) : Path.GetExtension(source).Equals(".firmasm", StringComparison.OrdinalIgnoreCase)
+            var compiled = emit ? new AssemblyM1Pipeline().CompileForDraft(source)
+                : File.Exists(source) && File.ReadAllText(source).Contains("Use SheetMetal.ProductFamilies", StringComparison.Ordinal) ? SheetMetal.EnclosureProductFamilies.CompileAssemblyFile(source)
+                : Path.GetExtension(source).Equals(".firmasm", StringComparison.OrdinalIgnoreCase)
                 ? new FirmamentAssemblyDocumentCompiler().CompileFile(source).Compilation : new AssemblyM1Pipeline().CompileFile(source);
             var survey = compiled.IsSuccess ? AssemblyContactFinder.Find(compiled, clearance) : null;
             if (json)
@@ -58,7 +60,8 @@ internal static class AssemblyCheckCommand
     {
         output.WriteLine($"Declared contacts: {declared.Count}");
         foreach (var c in declared)
-            output.WriteLine($"  {c.Name}: {c.Kind}, " + (c.Status == AssemblyContactStatus.Open ? $"open at this configuration: the faces {c.Note}" : $"{Gap(c.GapMm!.Value)}, {Area(c.AreaMm2)}{Fit(c.Fit)}"));
+            output.WriteLine($"  {c.Name}: {c.Kind}, " + (c.Status == AssemblyContactStatus.Open ? $"open at this configuration: the faces {c.Note}"
+                : c.Fused is { Owner: { } owner } ? $"one piece; '{c.APort}' and '{c.BPort}' share space, which belongs to '{owner}'" : $"{Gap(c.GapMm!.Value)}, {Area(c.AreaMm2)}{Fit(c.Fit)}"));
         var undeclared = survey.Undeclared;
         output.WriteLine($"Undeclared pairs that touch or are within {Number(clearance)} mm: {undeclared.Count}");
         foreach (var c in undeclared)

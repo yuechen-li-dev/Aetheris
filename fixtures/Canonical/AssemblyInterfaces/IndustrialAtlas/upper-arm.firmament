@@ -26,5 +26,12 @@ Subassembly AtlasUpperArm {
   }
  </Assembly>
  anchor: AtlasUpperArm;
+ // One casting.
+ Interface<Contact> Casting {
+  a: Housing
+  b: [ShoulderDrive.Body, ElbowDrive.Body,
+   UpperCoverFasteners.RearLow.Fastener.Boss, UpperCoverFasteners.FrontLow.Fastener.Boss, UpperCoverFasteners.RearHigh.Fastener.Boss, UpperCoverFasteners.FrontHigh.Fastener.Boss]
+  kind: Fused
+ }
  expose { DatumFrame Input = Housing.Input.Frame; DatumFrame Output = Housing.Output.Frame; }
 }

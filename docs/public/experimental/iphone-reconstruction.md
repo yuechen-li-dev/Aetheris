@@ -15,7 +15,7 @@ $cli = Resolve-Path Aetheris.CLI/bin/Release/net10.0/aetheris.exe
 python scripts/qualify-iphone-recon-x0.py
 ```
 
-The preview script needs numpy, Pillow, and matplotlib. Its only geometry input is the CLI's derived mesh. It does not construct or modify product geometry. Front slabs overlap in this blockout; the front preview resolves coplanar faces in the documented display order. STEP remains the geometric artifact.
+The preview script needs numpy, Pillow, and matplotlib. Its only geometry input is the CLI's derived mesh. It does not construct or modify product geometry. The front slabs overlap the body in this blockout and are declared `Fused` with it; the front preview resolves coplanar faces in the documented display order. STEP remains the geometric artifact.
 
 Hard references are the body envelope, glass/display extents, Detail D camera/sensor centers and diameters, and the 2.55/1.88 mm rear stack. The plateau's 72.76 x 43 mm footprint and 11.5 mm radius are explicit proxies. Body R13.9 is a circular baseline. The notebook does not establish a plateau blend width. Front slabs and rear feature inserts are visual component proxies, not resolved material partitions. Bottom openings are named dark solid markers, not machined cavities or accessory keepouts. No RF, magnetic, or sensor keepout is product material.
 

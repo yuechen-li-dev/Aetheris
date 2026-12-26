@@ -180,5 +180,7 @@ Assembly IPhone17ProMax {
         </Part>
     </Assembly>
     Anchor: IPhone17ProMax;
+    // A blockout has no pocket for the front stack, so body and stack are one piece.
+    Interface<Contact> FrontStack { a: Body; b: [FrontGlass, Display, FrontSensor]; kind: Fused }
 }
 

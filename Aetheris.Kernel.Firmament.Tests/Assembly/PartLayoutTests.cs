@@ -63,7 +63,7 @@ public sealed class PartLayoutTests
     public void AUnitIsBuiltFromTheLayoutThatEachHousingStates()
     {
         var step = Accepted(Build(Layouts));
-        foreach (var name in new[] { "Shaft<D: 23.96mm, L: 75mm>", "Shaft<D: 27.96mm, L: 85mm>", "Shaft<D: 29.96mm, L: 75mm>",
+        foreach (var name in new[] { "Shaft<D: 23.96mm, L: 60mm>", "Shaft<D: 27.96mm, L: 70mm>", "Shaft<D: 29.96mm, L: 60mm>",
             "Floor<across: 74mm, along: 40mm, height: 40mm>", "Floor<across: 90mm, along: 50mm, height: 50mm>", "Floor<across: 80mm, along: 40mm, height: 40mm>" })
             Assert.Contains($",'{name}',", step);
     }
@@ -111,7 +111,7 @@ public sealed class PartLayoutTests
     [InlineData("Declare Bought: HousingLayout<bore: 30mm, height: 40mm, across: 80mm, along: 40mm>", "Declare Bought: BearingHousing", "firmament-part-argument-layout-missing", "Bought does not say that it is laid out as HousingLayout.")]
     [InlineData("height: 40mm, across: 80mm", "across: 80mm", "firmament-layout-argument", "HousingLayout needs height: Length.")]
     [InlineData("height: 40mm, across: 80mm", "height: 40deg, across: 80mm", "firmament-layout-argument", "height is 40deg")]
-    [InlineData("H.height + 35mm", "H.depth + 35mm", "firmament-part-argument-member-unknown", "bore, height, across, along of HousingLayout")]
+    [InlineData("H.height + 20mm", "H.depth + 20mm", "firmament-part-argument-member-unknown", "bore, height, across, along of HousingLayout")]
     [InlineData("    Circle2 Bore {", "    Circle2 Oil { On: Face; Center: [0mm, 0mm]; Diameter: 3mm }\n    Circle2 Bore {", "firmament-layout-invalid", "Oil is not a member of its Concept")]
     [InlineData("    Circle2 Bore {", "    Distance Reach { from: Face; to: Foot }\n    Circle2 Bore {", "firmament-layout-invalid", "holds Plane, DatumFrame, Circle2 and Points<Point2>")]
     [InlineData("    DatumFrame Mount { On: Face; At: [0mm, 0mm]; X: [1, 0] }\n", "", "firmament-layout-invalid", "exactly one DatumFrame")]
@@ -144,7 +144,7 @@ public sealed class PartLayoutTests
         // Written differently, drawn the same.
         housing = housing.Replace("A: Point2(-across / 2, -along / 2)", "A: Point2(-0.5 * across, along * -0.5)");
         var step = Accepted(Build(use, ("units.firmasm", Layouts), ("housing.firmament", housing)));
-        Assert.Contains(",'Shaft<D: 25.96mm, L: 85mm>',", step);
+        Assert.Contains(",'Shaft<D: 25.96mm, L: 70mm>',", step);
 
         var other = housing.Replace("Diameter: bore }", "Diameter: bore + 0 * height }").Replace("X: [1, 0]", "X: [0, 1]").Replace("x [1,0,0] y [0,1,0]", "x [0,1,0] y [-1,0,0]");
         Assert.Contains(Build(use, ("units.firmasm", Layouts), ("housing.firmament", other)).Diagnostics, d => d.Code == "firmament-part-argument-layout-differs");

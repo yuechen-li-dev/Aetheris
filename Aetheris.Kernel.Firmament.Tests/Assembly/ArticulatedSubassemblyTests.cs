@@ -12,7 +12,7 @@ public sealed class ArticulatedSubassemblyTests
         var compiled = new AssemblyM1Pipeline().CompileFile(Fixture("articulated-subassemblies.firmament"));
         Assert.True(compiled.IsSuccess, Evidence(compiled.Diagnostics));
         var ir = compiled.Ir!;
-        Assert.Equal(2, compiled.Geometry!.Artifact.Definitions.Count);
+        Assert.Equal(3, compiled.Geometry!.Artifact.Definitions.Count);
         var definition = Assert.Single(ir.AssemblyDefinitions!);
         Assert.Single(definition.LocalJoints!);
         Assert.Equal(5, ir.Joints!.Count);

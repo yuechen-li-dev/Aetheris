@@ -92,7 +92,7 @@ public sealed class FirmamentSceneSession : IDisposable
                     if (!assemblies.TryGetValue(imported.Identity,out var session))
                     {
                         if (assemblies.Count >= 256) { Error("scene-definition-session-capacity-exceeded","At most 256 imported Assembly definitions can be retained."); continue; }
-                        assemblies[imported.Identity]=session=new();
+                        assemblies[imported.Identity]=session=FirmamentCompilationSession.ForScene();
                     }
                     if (!compiledAssemblies.ContainsKey(imported.Identity))
                     {
@@ -121,7 +121,7 @@ public sealed class FirmamentSceneSession : IDisposable
                         if (!assemblies.TryGetValue(path,out var session))
                         {
                             if (assemblies.Count >= 256) { Error("scene-definition-session-capacity-exceeded","The retained Scene session supports at most 256 independent Assembly sources; start a fresh session."); continue; }
-                            assemblies[path]=session=new();
+                            assemblies[path]=session=FirmamentCompilationSession.ForScene();
                         }
                         var assembly=project is null ? session.CompileFile(path) : session.CompileProject(new FirmamentProjectSnapshot(path, project.Documents)); compiledAssemblies.Add(path,assembly);
                         diagnostics.AddRange(assembly.Diagnostics);

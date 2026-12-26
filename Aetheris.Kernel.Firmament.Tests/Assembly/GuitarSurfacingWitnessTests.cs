@@ -63,7 +63,7 @@ public sealed class GuitarSurfacingWitnessTests
         var pickups = compiled.Ir.Instances.Where(i => i.DefinitionIdentity.StartsWith("Humbucker<", StringComparison.Ordinal)).ToArray();
         Assert.Equal(2, pickups.Length);
         Assert.All(pickups, p => Assert.Equal(53, p.ResolvedTransform!.Matrix[14], 6));
-        Assert.Contains(pickups, p => p.Path.ToString() == "GuitarX0.Electronics.Pickups.NeckPickup" && Math.Abs(p.ResolvedTransform!.Matrix[13] - 98) < 1e-9);
+        Assert.Contains(pickups, p => p.Path.ToString() == "GuitarX0.Electronics.Pickups.NeckPickup" && Math.Abs(p.ResolvedTransform!.Matrix[13] - 97) < 1e-9);
         Assert.Single(mesh.Definitions, d => d.Identity.StartsWith("Humbucker<", StringComparison.Ordinal));
         var head = compiled.Ir.Instances.Single(i => i.Path.ToString() == "GuitarX0.Neck.Headstock");
         Assert.Equal(660, head.ResolvedTransform!.Matrix[13], 6);
@@ -86,8 +86,8 @@ public sealed class GuitarSurfacingWitnessTests
             Assert.InRange(buttonEnd.X, -29.5, -14.5);
             Assert.Equal(0, headEnd.X, 7);
             Assert.Equal(0, buttonEnd.Y, 7);
-            Assert.Equal(-4, buttonEnd.Z, 7);
-            Assert.Equal(-4, headEnd.Z, 7);
+            Assert.Equal(-17.5, buttonEnd.Z, 7);
+            Assert.Equal(-17.5, headEnd.Z, 7);
         }
         Assert.Single(mesh.Definitions, d => d.Identity == "Drum<R:2.5mm,H:16mm>");
         var rail = compiled.Ir.Instances.Single(i => i.Path.ToString() == "GuitarX0.Bridge.StringRail");

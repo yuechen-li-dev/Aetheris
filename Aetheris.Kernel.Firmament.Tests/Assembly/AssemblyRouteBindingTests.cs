@@ -10,7 +10,7 @@ public sealed class AssemblyRouteBindingTests
          Expose { Semantic Entry { DatumFrame Frame = [0mm,0mm,H] x [1,0,0] y [0,1,0] z [0,0,1]; } }
          Rect2 R { Center: [0mm,0mm]; Size: [2mm,2mm] }
          Profile P { Loop Outer { R |> TraceLoop } }
-         Extrude Body { Profile: P From: 0mm To: H }
+         Extrude Body { Profile: P From: 0mm To: H - 0.5mm }
         }
         Template<A: Point3,B: Point3,C: Point3> Struct Lead {
          WireRoute Route {

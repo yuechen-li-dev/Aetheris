@@ -37,8 +37,8 @@ public sealed class AssemblyUsdExportTests
             Assert.All(edges.Values, uses => Assert.Equal(2, uses));
             Assert.True(volume > 0, "Closed product mesh must enclose positive volume.");
         }
-        Assert.Equal(24, mesh.Definitions.Count);
-        Assert.Equal(60, compiled.Geometry!.InstanceBodies.Count);
+        Assert.Equal(25, mesh.Definitions.Count);
+        Assert.Equal(61, compiled.Geometry!.InstanceBodies.Count);
         Assert.Equal(5, compiled.Ir!.Joints!.Count);
     }
 

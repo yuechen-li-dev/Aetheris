@@ -25,6 +25,9 @@ public sealed record AssemblyContactIr(string StableId, string Name, string Decl
     public AssemblyFitEvidence? Fit { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AssemblyWeldEvidence? Weld { get; init; }
+    /// <summary>Set for Fused between whole parts.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyFusedEvidence? Fused { get; init; }
 }
 
 /// <summary>What a Welded contact came to on the finished parts.</summary>
@@ -38,10 +41,15 @@ internal sealed record AssemblyContactSource(string Name, AssemblyContactKind Ki
     int? Count, double? ClearanceMm, string? Mate, SemanticSourceSpan? SourceSpan)
 {
     internal bool IsSet => Count is not null;
+    internal bool Listed { get; init; }
     internal AssemblyFitLimits? Limits { get; init; }
     /// <summary>The Interface whose Fit made this contact, or null when the author wrote it as a contact.</summary>
     internal string? Contract { get; init; }
     internal AssemblyWeldSource? Weld { get; init; }
+    /// <summary>Fused: both sides name parts, not surfaces of them.</summary>
+    internal bool WholeParts { get; init; }
+    /// <summary>Fused: the part whose material fills what the parts share.</summary>
+    internal string? Primary { get; init; }
 }
 
 /// <summary>
@@ -112,8 +120,8 @@ internal static class AssemblyContactAuthoring
             var a = Ports(name, "a", fields.GetValueOrDefault("A"), declaration.Span, out var listA);
             var b = Ports(name, "b", fields.GetValueOrDefault("B"), declaration.Span, out var listB);
             if (kind is null || a is null || b is null) return null;
-            if (kind != AssemblyContactKind.Welded && new[] { "Cut", "Primary", "Weld" }.FirstOrDefault(fields.ContainsKey) is { } extra)
-            { Error(extra.ToLowerInvariant() + "-invalid", $"Contact '{name}' is {kind}; only Welded takes {extra.ToLowerInvariant()}.", fields[extra].Span); return null; }
+            if (kind != AssemblyContactKind.Welded && new[] { "Cut", "Primary", "Weld" }.FirstOrDefault(k => fields.ContainsKey(k) && !(k == "Primary" && kind == AssemblyContactKind.Fused)) is { } extra)
+            { Error(extra.ToLowerInvariant() + "-invalid", $"Contact '{name}' is {kind}; only {(extra == "Primary" ? "Welded and Fused take" : "Welded takes")} {extra.ToLowerInvariant()}.", fields[extra].Span); return null; }
             AssemblyWeldSource? weld = null;
             if (kind == AssemblyContactKind.Welded)
             {
@@ -130,14 +138,18 @@ internal static class AssemblyContactAuthoring
                     count = (int)value.Number;
                 else { Error("count-invalid", $"Contact '{name}' needs a whole count of 1 or more.", authored.Span); return null; }
             }
-            if ((listA || listB) && count is null)
+            string? primary = null;
+            if (kind == AssemblyContactKind.Fused && fields.TryGetValue("Primary", out var first) && ((primary = Path(first.Value)) is null || !a.Concat(b).Contains(primary, StringComparer.Ordinal)))
+            { Error("primary-invalid", $"Contact '{name}': primary is one of the parts that it names, and its material fills what they share.", first.Span); return null; }
+            // Whether Fused names parts or Regions shows when its paths are looked up.
+            if ((listA || listB) && count is null && kind != AssemblyContactKind.Fused)
             { Error("count-required", $"Contact '{name}' lists several Regions, so it must state how many pairs touch, as count: N.", declaration.Span); return null; }
             if (count is not null && !listA && !listB)
             { Error("count-invalid", $"Contact '{name}' names one pair; count belongs to the form that lists several Regions.", authored!.Span); return null; }
             if (a.Concat(b).GroupBy(p => p, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
             { Error("port-repeated", $"Contact '{name}' names '{repeated.Key}' twice.", declaration.Span); return null; }
             return Clearance(name, kind.Value, fields, declaration.Span, out var clearance, out var limits)
-                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits, Weld = weld } : null;
+                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits, Weld = weld, Primary = primary, Listed = listA || listB } : null;
         }
 
         // contact: Journal { a: Pin.Shank; b: Arm.Bore }
@@ -269,9 +281,28 @@ internal static class AssemblyContactAuthoring
         }
         foreach (var duplicate in source.Contacts.Concat(result).ToArray().GroupBy(c => c.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
             Error("name-duplicate", $"Contact '{duplicate.Key}' is declared more than once.", duplicate.Last());
-        foreach (var contact in source.Contacts)
+        var root = instances.Single(i => i.ParentStableId is null);
+        foreach (var authored in source.Contacts)
         {
-            var valid = true;
+            var valid = true; var contact = authored;
+            if (contact.Kind == AssemblyContactKind.Fused)
+            {
+                // Like a weld, it may leave out the assembly's own name.
+                string Rooted(string path) => path.StartsWith(root.Path + ".", StringComparison.Ordinal) ? path : root.Path + "." + path;
+                contact = contact with { A = contact.A.Select(Rooted).ToArray(), B = contact.B.Select(Rooted).ToArray(), Primary = contact.Primary is { } p ? Rooted(p) : null };
+                var sides = contact.A.Concat(contact.B).ToArray(); var whole = sides.Where(p => AssemblyFusion.PartAt(instances, root, p) is not null).ToArray();
+                if (instances.FirstOrDefault(i => i.Kind == AssemblyInstanceKind.Assembly && sides.Contains(i.Path.ToString(), StringComparer.Ordinal)) is { } group)
+                { Error("part-required", $"Contact '{contact.Name}' fuses parts, and '{group.Path}' is an assembly of them. Name one of its parts, or have it expose one: expose {{ Part Blank = ItsPart; }}.", contact); continue; }
+                if (whole.Length > 0 && whole.Length < sides.Length && sides.Except(whole).FirstOrDefault(p => AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(p), instances, out _)) is { } surface)
+                { Error("sides-differ", $"Contact '{contact.Name}' names the part '{whole[0]}' and the surface '{surface}'. Name parts on both sides, or Regions on both.", contact); continue; }
+                if (whole.Length == sides.Length)
+                {
+                    if (contact.IsSet) { Error("count-invalid", $"Contact '{contact.Name}' fuses whole parts, and each must meet the other side; it takes no count.", contact); continue; }
+                    result.Add(contact with { WholeParts = true }); continue;
+                }
+                if (contact.Primary is not null && whole.Length == 0) { Error("primary-invalid", $"Contact '{contact.Name}' names surfaces, which share no space, so it has no primary. Name the parts themselves if they run into each other.", contact); continue; }
+                if (contact is { Listed: true, IsSet: false }) { Error("count-required", $"Contact '{contact.Name}' lists several Regions, so it must state how many pairs touch, as count: N.", contact); continue; }
+            }
             foreach (var path in contact.A.Concat(contact.B))
             {
                 // A member's end is found on its finished body.
@@ -325,10 +356,10 @@ internal static class AssemblyContactAuthoring
         var rigid = RigidGroups(ir);
         var result = new List<AssemblyContactIr>();
         var root = ir.Instances.Single(i => i.ParentStableId is null);
-        Scope(root, ir.ContactSources, root.Path.Segments[0]);
+        Scope(root, ir.ContactSources.Where(c => !c.WholeParts).ToArray(), root.Path.Segments[0]);
         foreach (var instance in ir.Instances.Where(i => i.IsEncapsulatedDefinition && i.ParentStableId is not null))
             if (definitions.TryGetValue(instance.DefinitionIdentity, out var definition))
-                Scope(instance, definition.LocalContacts, definition.LocalInstances.Single(i => i.ParentStableId is null).Path.Segments[0]);
+                Scope(instance, definition.LocalContacts.Where(c => !c.WholeParts).ToArray(), definition.LocalInstances.Single(i => i.ParentStableId is null).Path.Segments[0]);
         foreach (var pair in result.SelectMany(c => c.Faces.Select(f => (Contact: c, Key: Key(c, f)))).GroupBy(p => p.Key).Where(g => g.Select(p => p.Contact.Name).Distinct().Count() > 1))
             Error("duplicate", $"{string.Join(" and ", pair.Select(p => "'" + p.Contact.Name + "'").Distinct())} declare the same pair of faces.", pair.Last().Contact.SourceSpan);
         return result;

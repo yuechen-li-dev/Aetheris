@@ -153,6 +153,10 @@ Recognition proves that the group has complete circular openings on two parallel
 planar supports and is an inward through-void. An authored kind, confidence or
 evidence label cannot override failed geometry checks.
 
+The `evidence` of any region is measured on every import and must hold. Besides `HoleShaft`, a region can name faces for an
+analysis or a datum with the kinds `Planar`, `Cylindrical` and `FaceSet`: see
+[faces of an imported part](fea.md#faces-of-an-imported-part).
+
 `on` selects one of those proved supports. In the pinned CTC-01 source, sequential
 face 98 is the plane at Z=0. `center` is a Point3 in imported-body coordinates,
 which coincide with Model world coordinates in this single-body workflow. It

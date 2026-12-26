@@ -1003,7 +1003,7 @@ public static partial class LinearElasticSolver
             var ids=nodeId.CellKeys(fragment.Cell).Select(key=>nodeId[key]).ToArray();
             foreach(var point in fragment.Points)
             {
-                var traction=load.Kind switch {BoundaryLoadKind.Moment=>turn.Cross(point.Position-plan.ExactCentroid),BoundaryLoadKind.ResultantForce=>declared/plan.ExactSelectedArea,BoundaryLoadKind.Pressure=>point.OutwardNormal*(-load.PressurePascal),_=>declared};
+                var traction=load.Kind switch {BoundaryLoadKind.Moment=>turn.Cross(point.Position-plan.ExactCentroid),BoundaryLoadKind.ResultantForce=>declared*(1/plan.ExactSelectedArea),BoundaryLoadKind.Pressure=>point.OutwardNormal*(-load.PressurePascal),_=>declared};
                 var force=traction*point.AreaWeight;
                 for(var n=0;n<ids.Length;n++)if(double.Abs(point.ShapeFunctions[n])>1e-15)nodal[ids[n]]=nodal.GetValueOrDefault(ids[n])+force*point.ShapeFunctions[n];
             }
@@ -1193,13 +1193,24 @@ public static partial class LinearElasticSolver
         return (maximum,area==0?0:double.Sqrt(double.Max(0,weighted/area)));
     }
 
+    /// <summary>
+    /// The unknowns that a held face fixes. A node with almost no material of its own follows a neighbouring cell. When the
+    /// face does not reach that cell, as with the plate above a small foot, holding the node would freeze the neighbour
+    /// with it. Such a node carries next to nothing, so it is left to follow.
+    /// </summary>
+    private static HashSet<int> HeldUnknowns(IReadOnlySet<int> selected,BasisLoweringPlan basis)
+    {
+        var touched=selected.Where(basis.IsRetained).Select(node=>basis.NodeMappings[node][0].EffectiveNode).ToHashSet();
+        return touched.Count>0?touched:selected.SelectMany(node=>basis.NodeMappings[node].Select(m=>m.EffectiveNode)).ToHashSet();
+    }
+
     private static Dictionary<int,double> ResolveConstraints(LinearElasticAnalysisIr analysis,IReadOnlyDictionary<string,MechanicsBoundaryQuadraturePlan?> plans,NodeTable nodeId,IReadOnlyList<MechanicsNode> nodes,BasisLoweringPlan basis,IReadOnlyDictionary<string,BoundaryChoice> choices,List<AnalysisDiagnostic> diagnostics,out Dictionary<string,IReadOnlySet<int>> constrainedNodes)
     {
         var result=new Dictionary<int,double>();constrainedNodes=new(StringComparer.Ordinal);
         foreach(var constraint in analysis.Constraints)
         {
             if(choices[constraint.Id].Kind!=BoundaryEnforcementKind.StrongNearestNode){constrainedNodes[constraint.Id]=new HashSet<int>();continue;}
-            var plan=plans.GetValueOrDefault(constraint.Id);var rawSelected=plan is null?new HashSet<int>():NearestBoundaryNodes(plan,nodeId,nodes);var selected=rawSelected.SelectMany(id=>basis.NodeMappings[id].Select(m=>m.EffectiveNode)).ToHashSet();constrainedNodes[constraint.Id]=selected;
+            var plan=plans.GetValueOrDefault(constraint.Id);var rawSelected=plan is null?new HashSet<int>():NearestBoundaryNodes(plan,nodeId,nodes);var selected=plan is null?new HashSet<int>():HeldUnknowns(rawSelected,basis);constrainedNodes[constraint.Id]=selected;
             if(selected.Count==0){diagnostics.Add(new("fea-empty-region-selection",AnalysisDiagnosticSeverity.Error,$"Constraint region '{constraint.Region.Path}' selected no basis supports.",constraint.Provenance));continue;}
             foreach(var id in selected) foreach(var component in constraint.Components)
             {

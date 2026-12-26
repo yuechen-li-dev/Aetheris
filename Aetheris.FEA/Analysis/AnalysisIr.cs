@@ -282,7 +282,7 @@ public static class AnalysisIrValidator
         {
             Condition(load.Id,load.Condition,load.Provenance);
             var v=load.VectorSi;
-            if(load.Kind==BoundaryLoadKind.Bearing && (a.Mode!=AnalysisMode.ProductionSolid ||
+            if(load.Kind==BoundaryLoadKind.Bearing && load.Region.ExactBindingKind!=Firmament.FirmamentAnalysisCompiler.CylinderWall && (a.Mode!=AnalysisMode.ProductionSolid ||
                 load.Distribution!=LoadDistributionPolicy.CosineBearing || v.Z!=0 || !(v.Length>0) ||
                 !a.Body.Openings.Any(c=>c.HalfSpine.LengthSquared==0 && load.Region.Path==a.Body.Id+"."+c.Name)))
                 diagnostics.Add(Error("fea-bearing-invalid","Use a named round through shaft and a nonzero XY resultant in N with ProductionSolid.",load.Provenance));

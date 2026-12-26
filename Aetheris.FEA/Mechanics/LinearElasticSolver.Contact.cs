@@ -331,7 +331,7 @@ public static partial class LinearElasticSolver
             foreach (var body in b is null ? new[] { a.Body } : [a.Body, b.Body]) { body.ContactForces += force.Length; body.ContactMoments += torque.Length; }
             a.Body.ContactForce += force; a.Body.ContactMoment += torque;
             if (b is not null) { b.Body.ContactForce -= force; b.Body.ContactMoment -= torque; }
-            var centre = first / area; var moment = torque - centre.Cross(force);
+            var centre = first * (1 / area); var moment = torque - centre.Cross(force);
             var axis = coupling.Axis ?? mean; axis /= axis.Length;
             return new(coupling.Name, coupling.Kind, coupling.Idealization, force, moment, Point3D.Origin + centre, area, force.Dot(axis), (force - axis * force.Dot(axis)).Length, moment.Dot(axis), slip, pull, push);
 

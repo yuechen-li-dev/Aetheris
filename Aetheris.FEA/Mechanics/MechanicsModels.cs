@@ -203,6 +203,7 @@ public sealed record LinearElasticAnalysisResult(
     public RecoveredStressPeak? PeakClearOfSupports { get; init; }
     /// <summary>Per-leaf error evidence of the solid solve, for adaptive refinement; empty for other formulations.</summary>
     public IReadOnlyList<LeafErrorEvidence> Leaves { get; init; } = [];
+    internal IReadOnlyList<NarrowSupport> NarrowSupports { get; init; } = [];
     internal IReadOnlyList<double?> ProbeValues { get; init; } = [];
     internal IReadOnlyList<SymmetricTensor?> ProbeStresses { get; init; } = [];
     public LayeredPlateEvidence? LayeredPlate { get; init; }

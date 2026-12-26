@@ -72,6 +72,48 @@ public static partial class LinearElasticSolver
             "Radial cosine pressure on the loaded half of the through bore, uniform in Z. No pin contact solve."));
     }
 
+    /// <summary>The same pressure on the wall of a bore in any solid, over the points of its exact faces: proportional to the cosine of the
+    /// angle from the load on the side it pushes against, and none on the other.</summary>
+    static LoadIntegration? IntegrateWallBearing(BoundaryLoadIr load,IReadOnlyList<MechanicsBoundaryQuadraturePlan> walls,
+        NodeTable nodeId,IReadOnlyList<MechanicsNode> nodes,List<AnalysisDiagnostic> diagnostics)
+    {
+        double area=walls.Sum(w=>w.ExactSelectedArea);var direction=load.VectorSi/load.VectorSi.Length;
+        var points=walls.SelectMany(w=>w.Fragments).SelectMany(f=>f.Points).ToArray();
+        // The pressure at a point is k · (into the material), where that is positive. The k that carries the load exactly over
+        // these points is found with its own loaded side, starting from the load's direction, which it is but for quadrature.
+        var axis=points.Select(p=>points[0].OutwardNormal.Cross(p.OutwardNormal)).MaxBy(c=>c.LengthSquared);
+        var across=axis.LengthSquared>0?direction.Cross(axis/axis.Length):Vector3D.Zero;var k=direction;
+        for(int round=0;round<12;round++)
+        {
+            double aa=0,ab=0,bb=0;
+            foreach(var p in points)if(p.OutwardNormal.Dot(k)<0){double a=p.OutwardNormal.Dot(direction),b=p.OutwardNormal.Dot(across),w=p.AreaWeight;aa+=a*a*w;ab+=a*b*w;bb+=b*b*w;}
+            double determinant=aa*bb-ab*ab;if(!(determinant>1e-9*(aa+bb)*(aa+bb))){k=Vector3D.Zero;break;}
+            var next=(direction*bb-across*ab)*(load.VectorSi.Length/determinant);bool settled=(next-k).Length<=1e-14*next.Length;k=next;if(settled)break;
+        }
+        double Press(MechanicsBoundaryQuadraturePoint p)=>Math.Max(0,-p.OutwardNormal.Dot(k));
+        if(!(k.Length>0)||Math.Abs(k.Dot(across))>.02*k.Length)
+        {
+            diagnostics.Add(new("fea-bearing-open",AnalysisDiagnosticSeverity.Error,
+                $"The side of {load.Region.Path} that '{load.Id}' pushes on is not a whole half bore, so pressure on it cannot balance the load. Name every face of the wall, or use a Force.",load.Provenance));
+            return null;
+        }
+        var nodal=new Dictionary<int,Vector3D>();Vector3D force=Vector3D.Zero,moment=Vector3D.Zero,torque=Vector3D.Zero;int cells=0;
+        foreach(var fragment in walls.SelectMany(w=>w.Fragments))
+        {
+            var ids=nodeId.CellKeys(fragment.Cell).Select(key=>nodeId[key]).ToArray();cells++;
+            foreach(var p in fragment.Points)
+            {
+                var df=p.OutwardNormal*(-Press(p)*p.AreaWeight);if(df.LengthSquared==0)continue;
+                torque+=AnalysisChecks.Arm(p.Position).Cross(df);
+                for(int n=0;n<ids.Length;n++)nodal[ids[n]]=nodal.GetValueOrDefault(ids[n])+df*p.ShapeFunctions[n];
+            }
+        }
+        foreach(var (id,f) in nodal){force+=f;moment+=AnalysisChecks.Arm(nodes[id].Position).Cross(f);}
+        return new(nodal,force,area,new(load.Id,load.Region.Path,walls[0].BoundaryId,null,area,area,load.VectorSi,force,torque,moment,
+            (force-load.VectorSi).Length,(moment-torque).Length,cells,points.Length,
+            "Radial cosine pressure on the loaded half of the bore, uniform along it. No pin contact solve."));
+    }
+
     static void AddFoundation(SparseSymmetricMatrix matrix,MechanicsBoundaryQuadraturePlan plan,
         NodeTable nodes,IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> mappings,double stiffness)
     {

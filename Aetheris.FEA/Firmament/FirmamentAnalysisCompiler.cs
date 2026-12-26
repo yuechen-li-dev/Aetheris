@@ -75,9 +75,13 @@ public static class FirmamentAnalysisCompiler
             ? FirmamentSyntaxValues.Reference(inlineCall.Arguments[0].Value):null;
         var bodyName=inlinePath is not null?"body":bodyExpression;var resourceName=(Scalar(block,"bodyResource")??string.Empty).TrimStart('$');
         IContinuumRegion? region=null;string sourceKind="";string? resourceHash=null;string? brepBodyId=null;string bodyId="";IReadOnlyDictionary<string,string> semanticFaceIds=new Dictionary<string,string>();var namedRegions=new Dictionary<string,SemanticValue>(StringComparer.Ordinal);MidsurfacePatchGraph? midsurfacePatchGraph=null;SheetMetalPartIr? sheetMetalPart=null;
-        var openings=new List<ThroughOpening>();
+        var openings=new List<ThroughOpening>();BrepBody? importedBody=null,builtBody=null;IReadOnlyList<ImportedFaceMeasurement>? importedFaces=null;var unnamed=new HashSet<string>(StringComparer.Ordinal);
         var sourceParse=FirmamentV2Parser.Parse(stripped,sourceDirectory);var directInline=sourceParse.Document?.Solids.SingleOrDefault(item=>item.Name==bodyName)?.InlineStep;
         Func<string,IReadOnlyList<FaceId>>? builtFaces=null;var builtWalls="";
+        // A claim about an imported face that the file contradicts says so itself, not as a part that does not build.
+        if((sourceParse.SyntaxDiagnostics??[]).Where(d=>d.Code.StartsWith("firmament-recognize-",StringComparison.Ordinal)).ToArray() is { Length: >0 } claims)
+            return Done(null,claims.Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
+                d.SourceSpan is { } at?new(sourcePath??"<memory>",binding.OriginalSpan(at)?.Start??at.Start,at.Length,"Region"):analysisSpan)).ToArray(),started);
         if(SheetMetalFirmament.LooksLikeSheetMetal(stripped))
         {
             if(mode!=AnalysisMode.ExperimentalShell){diagnostics.Add(Error("thinwall-mode-required","Native SheetMetal analysis requires explicit Mode: ExperimentalShell.",sourcePath));return Done(null,diagnostics,started);}
@@ -104,7 +108,7 @@ public static class FirmamentAnalysisCompiler
             }
             else if(directInline is not null)
             {
-                var imported=Step242Importer.ImportBody(File.ReadAllText(directInline!.NormalizedPath));
+                var imported=directInline!.RuntimeBody is { } pinned?Aetheris.Kernel.Core.Results.KernelResult<BrepBody>.Success(pinned):Step242Importer.ImportBody(directInline.SourceText??File.ReadAllText(directInline.NormalizedPath));
                 if(!imported.IsSuccess||imported.Value is null){diagnostics.Add(Error("firmament-analysis-inline-step-import-failed",string.Join("; ",imported.Diagnostics.Select(item=>item.Message)),sourcePath));return Done(null,diagnostics,started);}
                 resource=new(bodyId,directInline.ContentHash,imported.Value);
                 var faceMap=new Dictionary<string,FaceId>(StringComparer.Ordinal);
@@ -154,7 +158,7 @@ public static class FirmamentAnalysisCompiler
                 if(!importedRegion.TryValidateOccupancySupport(out var evidence)){diagnostics.Add(Error("firmament-analysis-inline-step-containment-unsupported",$"Imported STEP cannot provide deterministic occupied-material classification. {evidence}",sourcePath));return Done(null,diagnostics,started);}
                 region=importedRegion;
             }
-            resourceHash=resource.ContentHash;brepBodyId=resource.Body.Topology.Bodies.Single().Id.Value.ToString(CultureInfo.InvariantCulture);
+            importedBody=resource.Body;resourceHash=resource.ContentHash;brepBodyId=resource.Body.Topology.Bodies.Single().Id.Value.ToString(CultureInfo.InvariantCulture);
         }
         else if(Native() is { } refusal)
         {
@@ -265,7 +269,7 @@ public static class FirmamentAnalysisCompiler
             }
             catch(Exception exception) when(exception is NotSupportedException or InvalidOperationException or ArgumentException)
             {return [Error("firmament-analysis-solid-unsupported",$"This solid cannot be analysed: {exception.Message}",sourcePath)];}
-            openings.Clear();
+            openings.Clear();builtBody=imported.Value;
             bodyId=bodyName;sourceKind="FirmamentNative";
             brepBodyId=imported.Value.Topology.Bodies.Single().Id.Value.ToString(CultureInfo.InvariantCulture);
             builtFaces=selector=>PartFaceSelectors.Resolve(bodyName,selector,build.Value,imported.Value);
@@ -300,11 +304,20 @@ public static class FirmamentAnalysisCompiler
             var named=partRegions.Regions.Where(r=>r.Name==text).ToArray();
             if(named.Length>1)named=named.Where(r=>r.Body==bodyId).ToArray();
             if(named.Length>1)return Reject("fea-region-ambiguous",$"'{text}' is a Region of {string.Join(" and ",named.Select(r=>r.Owner))}. Give them different names.");
+            if(named is [] && namedRegions.ContainsKey(bodyId+"."+text))return Reject("fea-region-unknown",$"'{text}' is a region of the imported body. Write {bodyId}.{text}.");
             if(named is not [var region])
                 return Regex.IsMatch(text,@"^[A-Za-z_]\w*$")?Reject("fea-region-unknown",$"'{text}' is not a Region of this part"+(partRegions.Regions.Count==0?".":$". It declares {string.Join(", ",partRegions.Regions.Select(r=>r.Name))}."))
                     :([text],null,null);
             if(region.Body!=bodyId)return Reject("fea-region-body-mismatch",$"Region '{text}' names faces of '{region.Body}', but the Analysis body is '{bodyId}'.");
             return(region.Selectors,text,null);
+        }
+        // An entity number means whatever the next export gives it. A region with evidence notices; a number cannot.
+        void Unnamed(string path,SemanticRegionBinding face,AnalysisProvenance provenance)
+        {
+            if(importedBody is null||face.ExactBrepFaceId is null||!Regex.IsMatch(path,@"\.face\(#?[0-9]+\)$")||!unnamed.Add(face.ExactBrepFaceId))return;
+            var all=importedFaces??=ImportedFaceMeasurement.All(importedBody);
+            if(all.FirstOrDefault(f=>f.Face.Value.ToString(CultureInfo.InvariantCulture)==face.ExactBrepFaceId) is not { StepEntity: not null,Area: not null } measured)return;
+            diagnostics.Add(new("fea-region-unnamed",AnalysisDiagnosticSeverity.Warning,$"'{path}' is an entity number, which a new export can give to another face without a word. Name it where the STEP is declared: Recognize {bodyId} {{ {measured.Declaration("Name",all)} }} and use {bodyId}.Name.",provenance));
         }
         // One entry per face. A condition on several faces becomes one condition per face, so every solver and exporter sees
         // the single-face form it already knows. Two selectors for the same face count once.
@@ -324,11 +337,28 @@ public static class FirmamentAnalysisCompiler
                 }
                 var normalized=NormalizeSelector(path,provenance);
                 if(normalized.Region is null){diagnostics.Add(normalized.Diagnostic!);return[];}
+                if(namedRegions.ContainsKey(path))
+                {
+                    foreach(var face in (normalized.Region.RecognizedFaceIds??[normalized.Region.ExactBrepFaceId!]).Where(id=>faces.All(known=>known.ExactBrepFaceId!=id)))
+                        faces.Add(normalized.Region with{Path=path,ExactBrepFaceId=face,RecognizedFaceIds=null,RegionName=path});
+                    continue;
+                }
+                Unnamed(path,normalized.Region,provenance);
                 if(faces.All(f=>(f.ExactBrepFaceId??f.Path)!=(normalized.Region.ExactBrepFaceId??normalized.Region.Path)))
                     faces.Add(named.Name is null?normalized.Region:normalized.Region with{RegionName=named.Name});
             }
             return faces.Count==1?[(faces[0],condition,null)]
                 :faces.Select((f,i)=>(f,$"{condition}[{f.Path[(f.Path.IndexOf('.')+1)..]}{(faces.Count(o=>o.Path==f.Path)>1?"#"+(faces.Take(i).Count(o=>o.Path==f.Path)+1):"")}]",(string?)condition)).ToArray();
+        }
+        string? BearingProblem(IReadOnlyList<string> ids,Vector3D vector)
+        {
+            var all=importedFaces??=ImportedFaceMeasurement.All((importedBody??builtBody)!);
+            var walls=ids.Select(id=>all.First(f=>f.Face.Value.ToString(CultureInfo.InvariantCulture)==id)).ToArray();
+            if(walls.FirstOrDefault(w=>w.Kind!="Cylindrical") is { } other)return $"a Bearing presses on the wall of a round bore, and this includes a {other.Kind} face.";
+            var first=walls[0];var axis=first.Axis!.Value;
+            if(walls.Any(w=>double.Abs(w.Radius!.Value-first.Radius!.Value)>1e-3||w.Axis!.Value.Cross(axis).Length>1e-6||(w.Center!.Value-first.Center!.Value).Cross(axis).Length>1e-3))return "its faces are not one bore. Give each bore its own Bearing.";
+            if(!(vector.Length>0)||double.Abs(vector.Dot(axis))>1e-6*vector.Length)return "a Bearing pushes across its bore, not along it. Use a nonzero vector at right angles to the axis, and a Force for the thrust.";
+            return null;
         }
         // A Force is a total, so each face takes the share its exact area has of the whole. Traction and Pressure are per area already.
         IReadOnlyList<double>? AreaShares(IReadOnlyList<SemanticRegionBinding> faces)
@@ -363,6 +393,14 @@ public static class FirmamentAnalysisCompiler
             var prov=new AnalysisProvenance(sourcePath??"<memory>",nested.Start,nested.Length,"Bearing "+nested.Name);
             var vector=Vector(Scalar(nested.Body,"vector"),true);
             var named=NamedSelectors(path,prov);if(named.Diagnostic is not null){diagnostics.Add(named.Diagnostic);continue;}
+            // A plate's own openings have a load of their own. Elsewhere the wall is faces of the solid.
+            if(region is ICurvedBoundaryCapability && !named.Paths.Any(p=>openings.Any(o=>p==bodyId+"."+o.Name)))
+            {
+                var walls=Faces(nested.Name,path,prov);if(walls.Count==0)continue;
+                if(BearingProblem(walls.Select(w=>w.Region.ExactBrepFaceId!).ToArray(),vector) is { } problem){diagnostics.Add(new("fea-bearing-invalid",AnalysisDiagnosticSeverity.Error,$"'{nested.Name}': {problem}",prov));continue;}
+                loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,walls[0].Region with{RecognizedFaceIds=walls.Select(w=>w.Region.ExactBrepFaceId!).ToArray(),ExactBindingKind=CylinderWall},vector,0,prov,LoadDistributionPolicy.CosineBearing));
+                continue;
+            }
             if(named.Paths is not [var bore]){diagnostics.Add(new("fea-region-multiple-faces",AnalysisDiagnosticSeverity.Error,$"Region '{path}' has {named.Paths.Count} faces. A Bearing presses on the wall of one shaft; give each its own.",prov));continue;}
             loads.Add(new(nested.Name,BoundaryLoadKind.Bearing,new(bodyId,bore,Provenance:prov,SemanticStableId:bore,ExactBindingKind:"ShaftWall"){RegionName=named.Name},
                 vector,0,prov,LoadDistributionPolicy.CosineBearing));
@@ -424,6 +462,8 @@ public static class FirmamentAnalysisCompiler
         diagnostics.AddRange(AnalysisIrValidator.Validate(ir));return Done(ir,diagnostics,started);
     }
 
+    /// <summary>A Bearing on faces of a solid, rather than on a plate's own opening.</summary>
+    internal const string CylinderWall="CylinderWall";
     internal delegate IReadOnlyList<(SemanticRegionBinding Region,string Id,string? Condition)> FaceReader(string condition,string text,AnalysisProvenance provenance);
     // Shared by a part's Analysis and an assembly's: they differ only in what a region name leads to.
     internal static List<DisplacementConstraintIr> ReadRestraints(Scope block,int open,string? sourcePath,FaceReader Faces,List<AnalysisDiagnostic> diagnostics)

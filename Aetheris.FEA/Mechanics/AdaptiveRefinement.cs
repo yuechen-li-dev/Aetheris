@@ -155,10 +155,25 @@ public static class AdaptiveRefinement
         string stop;
         double? peakChange = null, energyChange = null;
         bool peakTested = false, resolvedEverywhere = false;
+        LinearElasticSolver.BodiesResult Solve() => LinearElasticSolver.SolveBodies(analyses, analyses.Select((_, i) => options with
+                { Refinement = boxes[i].Count == 0 ? null : boxes[i].ToArray(), Cache = caches[i], SupportClearance = clearances[i], CheckYield = false }).ToArray(), couplings);
+        bool ResolveSupports()
+        {
+            var wanted = result.Bodies.SelectMany((body, index) => body.NarrowSupports.Select(support => (support, index))).ToArray();
+            if (wanted.Length == 0) return false;
+            // Half of what is left for the supports, the rest for the peak. They get the same number of levels.
+            double budget = (limits.DegreeOfFreedomBudget - result.Bodies[0].System.DegreesOfFreedom) / 2d;
+            int most = Math.Min(limits.MaximumLevel, wanted.Max(w => w.support.Levels));
+            while (most > 0 && wanted.Sum(w => w.support.Splits(Math.Min(most, w.support.Levels))) * splitCost > budget) most--;
+            if (most == 0) return false;
+            foreach (var (support, index) in wanted) boxes[index].Add(new RefinementBox(support.Footprint, Math.Min(most, support.Levels)));
+            return true;
+        }
         for (int cycle = 0; ; cycle++)
         {
-            result = LinearElasticSolver.SolveBodies(analyses, analyses.Select((_, i) => options with
-                { Refinement = boxes[i].Count == 0 ? null : boxes[i].ToArray(), Cache = caches[i], SupportClearance = clearances[i], CheckYield = false }).ToArray(), couplings);
+            result = Solve();
+            // A support narrower than the cells is a clamp to them. Its cells are split before anything is judged.
+            if (cycle == 0 && result.IsSuccess && ResolveSupports()) result = Solve();
             if (!result.IsSuccess || result.Bodies.All(body => body.Leaves.Count == 0))
             {
                 stop = result.IsSuccess ? "The formulation reports no leaf evidence." : "Solve failed: " + string.Join("; ", result.Diagnostics.Where(d => d.Severity == AnalysisDiagnosticSeverity.Error).Select(d => d.Code));

@@ -219,7 +219,7 @@ public static class ThinWallFiniteCellSolver
             {
                 var traction=item.Kind==BoundaryLoadKind.ResultantForce?item.VectorSi*(1/area):item.VectorSi;
                 foreach(var pair in weights){var f=traction*pair.Value;load[3*pair.Key]+=f.X;load[3*pair.Key+1]+=f.Y;load[3*pair.Key+2]+=f.Z;}
-                resultant=traction*area;var centroid=firstMoment/area;moment=centroid.Cross(resultant);
+                resultant=traction*area;var centroid=firstMoment*(1/area);moment=centroid.Cross(resultant);
             }
             applied+=resultant;
             loadEvidence.Add(new(item.Id,item.Region.Path,face.Token,null,area,area,resultant,resultant,moment,moment,0,0,boundaryCells.Count,qOrder*qOrder*boundaryCells.Count,"Exact patch-face quadrature with semantic parameter-space trimming"));

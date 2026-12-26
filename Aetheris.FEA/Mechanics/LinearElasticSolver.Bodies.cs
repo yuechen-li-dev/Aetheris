@@ -159,6 +159,13 @@ public static partial class LinearElasticSolver
         IRecoveredStress recovered = basis.Order == 1 ? PatchRecovery.Recover(active, nodeId, expandedSolution, constitutive, strains, hanging)
             : new AveragedStress(active, nodeId, expandedSolution, strains);
         var supports = SupportZone.Of(analysis, constraintPlans, options.SupportClearance, body.ContactBoxes);
+        var narrowSupports = NarrowSupport.Of(analysis, constraintPlans, active);
+        foreach (var group in narrowSupports.GroupBy(support => support.Name))
+        {
+            var worst = group.MaxBy(support => support.Cell / support.Width)!;
+            diagnostics.Add(new("fea-support-unresolved", AnalysisDiagnosticSeverity.Warning,
+                $"'{group.Key}' holds a patch about {worst.Width * 1000:G3} mm wide in cells of {worst.Cell * 1000:G3} mm. The part cannot tilt on it there, so it is solved too stiff. Use cells of at most {NarrowSupport.CellsPerWidth * worst.Width * 1000:G3} mm at the support.", analysis.Provenance));
+        }
         var (recoveredPeak, clearPeak) = recovered.Peak(region, active, cache, supports);
         var farthest = FarthestInMaterial(region, active, nodeId, expandedSolution, cache);
         var leafEvidence = recovered.Indicators(active, nodeId, expandedSolution, constitutive, strains, material.YoungsModulusPascal, material.PoissonRatio);
@@ -207,6 +214,7 @@ public static partial class LinearElasticSolver
             {
                 RecoveredPeakStress=wantsStress?recoveredPeak:null,
                 PeakClearOfSupports=wantsStress?clearPeak:null,
+                NarrowSupports=narrowSupports,
                 LargestDisplacement=analysis.RequestedFields.Contains(AnalysisResultField.Displacement)?farthest:null,
                 Leaves=supports.IsEmpty?leafEvidence:leafEvidence.Select(leaf=>supports.Reaches(leaf.Bounds)?leaf with{NearSupport=true}:leaf).ToArray(),
                 ProbeValues=options.Probes.Select(Probe).ToArray(),
@@ -425,9 +433,13 @@ public static partial class LinearElasticSolver
         foreach (var boundaryLoad in analysis.Loads)
         {
             bool bearing=boundaryLoad.Kind==BoundaryLoadKind.Bearing;
+            var walls=bearing&&boundaryLoad.Region.ExactBindingKind==Firmament.FirmamentAnalysisCompiler.CylinderWall
+                ?boundaryLoad.Region.RecognizedFaceIds!.Select(id=>Plan(boundaryLoad.Region with{ExactBrepFaceId=id,RecognizedFaceIds=null})).ToArray():null;
             var plan=bearing?null:Plan(boundaryLoad.Region);
-            if(!bearing && plan==null) continue;
-            var contributions=bearing
+            if(!bearing && plan==null || walls?.Contains(null)==true) continue;
+            var contributions=walls!=null
+                ?IntegrateWallBearing(boundaryLoad,walls!,nodeId,nodes,diagnostics)
+                :bearing
                 ?IntegrateBearing(analysis,boundaryLoad,nodeId,nodes,active.Select(item=>item.Cell.Index).ToHashSet(),diagnostics)
                 :IntegrateLoad(boundaryLoad,plan!,nodeId,nodes,options.DomainTransform);
             if(contributions==null) continue;

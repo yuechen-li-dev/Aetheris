@@ -353,7 +353,7 @@ Each spike settles a design question with evidence. Nothing in the syntax should
    conditions on one or several faces, `Datum(A)`, PMI targets, `expose` and assembly ports, profile sides. Remaining:
    revolved walls, and region names on every reported quantity.
 2. **A2. Imported Regions.** Witness: CTC-01 with a renumbered copy, which must reject naming the moved
-   face.
+   face. *Done* (`fea-imported-regions-a2.md`).
 3. **B1. Contacts.** `contact:`, `Interface<Contact>`, compile checks and `asm check --contacts`. No FEA
    yet: this is product data and lint. *Done* (`assembly-contacts-b1.md`), except the `Contact Journal ...` clause in a
    contract with `Role`s: a `Semantic` port cannot hold a Region. A Mate of such a contract takes `contact:` instead.
@@ -366,7 +366,8 @@ Each spike settles a design question with evidence. Nothing in the syntax should
    `Sliding` on a guide.
 6. **B4. Motion poses.** *Done* (`fea-poses-b4.md`), written `pose: { motion: Open; at: 0.5s }`.
 7. **Gap 3.** Three to five measured load–deflection parts with documented fixture compliance, including
-   one two-part bonded and one pinned assembly.
+   one two-part bonded and one pinned assembly. *Two single parts done* from published measurements
+   (`fea-measured-parts.md`). The two assemblies are still to be measured.
 
 ## Review decisions (2026-12-21)
 

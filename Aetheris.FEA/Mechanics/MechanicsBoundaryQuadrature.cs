@@ -23,10 +23,8 @@ public static class MechanicsBoundaryQuadrature
             throw new MechanicsBoundaryLoweringException("fea-invalid-face-local-frame","Exact planar face did not provide a finite orthonormal (U,V,N) frame.");
         if(string.IsNullOrWhiteSpace(domain.MaterialSideEvidence))throw new MechanicsBoundaryLoweringException("fea-material-side-ambiguity","Exact planar face has no CIR/BRep material-side evidence for its outward normal.");
         if(domain.ExactArea<=0)throw new MechanicsBoundaryLoweringException("fea-projected-trim-invalid","Exact planar trim has non-positive selected area.");
-        var outer=domain.OuterLoop.Select(p=>domain.Evaluate(p.U,p.V)).ToArray();
-        var holes=domain.InnerLoops.Select(loop=>(IReadOnlyList<Point3D>)loop.Select(p=>domain.Evaluate(p.U,p.V)).ToArray()).ToArray();
-        if(!PlanarPolygonTriangulator.TryTriangulateWithHoles(outer,holes,domain.OutwardNormal,out var domainPoints,out var triangleIndices,out var failure))
-            throw new MechanicsBoundaryLoweringException("fea-projected-trim-invalid",$"Exact planar trim could not be deterministically decomposed ({failure}).");
+        if(Decompose(domain,out var failure) is not var (domainPoints,triangleIndices))
+            throw new MechanicsBoundaryLoweringException("fea-projected-trim-invalid",$"The flat face {binding.Path} could not be divided into triangles ({failure}).");
         var exactArea=0d;var exactCentroidMoment=Vector3D.Zero;
         for(var triangle=0;triangle<triangleIndices.Count;triangle+=3)
         {
@@ -34,7 +32,7 @@ public static class MechanicsBoundaryQuadrature
             exactArea+=area;exactCentroidMoment+=new Vector3D((a.X+b.X+c.X)/3,(a.Y+b.Y+c.Y)/3,(a.Z+b.Z+c.Z)/3)*area;
         }
         if(double.Abs(exactArea-domain.ExactArea)>double.Max(1,domain.ExactArea)*1e-10)throw new MechanicsBoundaryLoweringException("fea-projected-trim-invalid",$"Planar trim decomposition area {exactArea:R} does not match exact loop area {domain.ExactArea:R}.");
-        var exactCentroidVector=exactCentroidMoment/exactArea;var exactCentroid=new Point3D(exactCentroidVector.X,exactCentroidVector.Y,exactCentroidVector.Z);
+        var exactCentroidVector=exactCentroidMoment*(1/exactArea);var exactCentroid=new Point3D(exactCentroidVector.X,exactCentroidVector.Y,exactCentroidVector.Z);
         var fragments=new List<MechanicsBoundaryFragment>();
         foreach(var cell in cells.OrderBy(c=>c.Index.K).ThenBy(c=>c.Index.J).ThenBy(c=>c.Index.I))
         {
@@ -59,6 +57,16 @@ public static class MechanicsBoundaryQuadrature
         if(fragments.Count==0)throw new MechanicsBoundaryLoweringException("fea-no-owned-boundary-fragment","The exact selected planar face has no positive-area fragment in the admitted mechanics cells.");
         var frame=new BoundaryLocalFrame(domain.Origin,domain.OutwardNormal,domain.U,domain.V);
         return new(binding.Path,domain.Boundary.SourceId,domain.Boundary.ExactBrepFaceId,frame,domain.ExactArea,exactCentroid,fragments,"exact trim triangulation + positive-area cell partition; coincident polygon -> lexicographically smaller (K,J,I)",domain.MaterialSideEvidence,binding.Provenance);
+    }
+
+    // The triangulator's tolerances are absolute and meant for millimetres; in metres a pad 1 mm across looks degenerate.
+    private static (IReadOnlyList<Point3D> Points,IReadOnlyList<int> Indices)? Decompose(PlanarBoundaryDomain domain,out PlanarPolygonTriangulationFailure? failure)
+    {
+        const double millimetres=1000;
+        IReadOnlyList<Point3D> Scaled(IReadOnlyList<(double U,double V)> loop)=>loop.Select(p=>new Point3D(p.U*millimetres,p.V*millimetres,0)).ToArray();
+        var outer=Scaled(domain.OuterLoop);var holes=domain.InnerLoops.Select(Scaled).ToArray();
+        if(!PlanarPolygonTriangulator.TryTriangulateWithHoles(outer,holes,new(0,0,1),out var points,out var indices,out failure))return null;
+        return (points.Select(p=>domain.Evaluate(p.X/millimetres,p.Y/millimetres)).ToArray(),indices);
     }
 
     /// <summary>Beside a gap a cell holds material the face does not bound: gives each point to the piece just under it.</summary>
@@ -106,7 +114,7 @@ public static class MechanicsBoundaryQuadrature
         }
         if(area<=0)throw new MechanicsBoundaryLoweringException("fea-no-owned-boundary-fragment",$"{binding.Path} has no area on the material's boundary.");
         var fragments=cells.OrderBy(c=>c.Key.K).ThenBy(c=>c.Key.J).ThenBy(c=>c.Key.I).Select(c=>new MechanicsBoundaryFragment(c.Key,[],c.Value,c.Value.Sum(p=>p.AreaWeight),$"curved:{face.FaceId}:{c.Key.I},{c.Key.J},{c.Key.K}")).ToArray();
-        var centre=Point3D.Origin+moment/area;
+        var centre=Point3D.Origin+moment*(1/area);
         return new(binding.Path,"face:"+face.FaceId,face.FaceId,new(centre,fragments[0].Points[0].OutwardNormal,Vector3D.Zero,Vector3D.Zero),area,centre,fragments,
             "Gauss points on the exact surface, each in the cell just under it","Material on one side of each point",binding.Provenance){Curved=true};
     }

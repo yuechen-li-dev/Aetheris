@@ -1017,7 +1017,7 @@ public static class CliRunner
 
     private static void WriteFrontendDiagnostics(IEnumerable<FirmamentV2ValidationDiagnostic> diagnostics,TextWriter writer)
     {
-        foreach(var d in diagnostics)writer.WriteLine($"{d.SourceFile}:{d.Line}:{d.Column}: {d.Severity} {d.Code}: {d.Message}");
+        foreach(var d in diagnostics)writer.WriteLine($"{d.SourceFile}:{d.Line}:{d.Column}: {d.Severity} {d.Code}: {(d.Message.StartsWith(d.Code+": ",StringComparison.Ordinal)?d.Message[(d.Code.Length+2)..]:d.Message)}");
     }
 
     private static int RunSculptingBuild(string sourcePath, string? outPath, string? selectedState, bool json, TextWriter stdout, TextWriter stderr)
@@ -1494,6 +1494,7 @@ Model CanonicalPanel {
 
     private static int RunFea(string[] args, TextWriter stdout, TextWriter stderr)
     {
+        if (args is ["regions", ..]) return FeaRegionsCommand.Run(args[1..], stdout, stderr, JsonOptions);
         if (args.Length == 0 || IsHelpFlag(args[0])) { CommandHelp.Write(stdout, FeaUsage, "Run the bounded engineering analysis declared by a Firmament source and save its reports.", "aetheris fea checked-part.firmament --out-dir artifacts/local/analysis --json"); return args.Length == 0 ? 1 : 0; }
         var probes=new List<DisplacementProbe>();
         var required=new HashSet<string>(StringComparer.Ordinal);
@@ -1690,7 +1691,8 @@ Model CanonicalPanel {
         var clearPeak=adaptive is null?null:result.PeakClearOfSupports;
         double? maxVonMises=clearPeak is not null?clearPeak.VonMisesPascal:result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
         var unmet=required.Where(name=>study?.Quantities.Any(q=>q.Name==name && q.Status=="converged")!=true).ToArray();
-        var issues=result.Diagnostics.ToList();
+        // What the compiler had to say of a source it accepted, then the solver.
+        var issues=compiled.Diagnostics.Concat(result.Diagnostics).DistinctBy(d=>(d.Code,d.Message)).ToList();
         if(adaptive is not null) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
             "Native solve only. The Abaqus exporter writes the starting lattice, not the refined one. Add --uniform for a deck of that lattice."));
         else if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,

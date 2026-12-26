@@ -29,7 +29,11 @@ Agreed 2026-12-25.
 - [x] **8c. FEA B4:** an Analysis at a Motion pose. See [the report](reports/2026-12/fea-poses-b4.md).
 - [x] **8d. Narrow slits were welded shut in FEA.** Fixed: each side of a slit has its own shape functions. Report
   `reports/2026-12/fea-narrow-gaps.md`. The order of the speed work is in `reports/2026-12/fea-fieldcraft-research.md`.
-- [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2) and gap 3 of the interface plan. Solver speed is done: assembly
-  studies take 25 to 35 % less time. Report `reports/2026-12/fea-solver-speed.md`.
+- [x] **9a. Regions on imported STEP parts (A2).** Report `reports/2026-12/fea-imported-regions-a2.md`.
+- [x] **9b. Solver speed.** Assembly studies take 25 to 35 % less time. Report `reports/2026-12/fea-solver-speed.md`.
+- [x] **9c. Measured reference parts, from the literature.** A plate on four point supports and a pin-loaded plate. The first
+  one uncovered a solver fault: a small support froze the part above it. Report `reports/2026-12/fea-measured-parts.md`.
+- [ ] **9d. Measured assemblies.** One bonded and one pinned, load against deflection, with the stiffness of the fixture. No
+  published set with full dimensions was found, so these must be measured. The report lists what to record.
 - [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.
 - [ ] **11. Piping** has the debt that Structural had. Rewrite it the same way.

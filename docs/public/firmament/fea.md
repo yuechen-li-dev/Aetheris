@@ -29,6 +29,17 @@ The [bent rod](../../../fixtures/Canonical/FEA/Textbook/bent-rod.firmament) and 
 
 The estimate is not a bound. Over 37 combinations of these four shapes and starting grids the error was at most 2.5%, and within the estimate each time.
 
+Two parts were measured in a laboratory. Both are in the test suite.
+
+| Fixture | Measured | `aetheris fea` |
+| --- | --- | --- |
+| [Plate on four point supports](../../../fixtures/Canonical/FEA/Measured/point-supported-plate.firmament), deflection under the load, dial gauges | 0.0373 in | 0.0373 in |
+| The same plate, six other gauges | | within 0.001 in |
+| [Plate pulled by a pin](../../../fixtures/Canonical/FEA/Measured/pin-loaded-plate.firmament), largest shear on the tear-out line, photoelastic | 0.50 of the mean bearing stress | 0.47 |
+| The same plate, stress at the side of the hole | 1.20 | 1.40 |
+
+The second plate shows the limit of `Bearing`. It assumes how the pin presses on the bore. A real pin has friction and presses more evenly, so near the bore expect 10 to 20% and not 2%.
+
 ### Which solids
 
 Any part with one solid body whose build succeeds: extrusions, revolves, cylinders, drilled and finished stock, or an imported STEP body (`inlineSTEP`). Boxes and plates with through openings are read directly. Every other solid is built and read from its exact surfaces. A part with several bodies is refused. For several parts, see [Assemblies](#assemblies).
@@ -40,6 +51,10 @@ The analysis uses the part's own coordinates, except that a `Box` or a rectangul
 Where a `Fixed` face meets a free one, the elastic stress has no finite value: every finer grid reports more. The peak therefore leaves out one starting cell around faces that are held sideways, and a line of the output names the larger stress there. A face held only along its own normal, as on a symmetry plane, has no such edge.
 
 A sharp inner corner has no finite stress either. The study says so and stays `unresolved`. Round the corner in the model, or read the stress a short distance away.
+
+### Narrow supports
+
+A part should be able to tilt on a small support, such as the end of a rod. Inside one large cell it cannot, and the part is solved too stiff. A study therefore first splits the cells at each support until they are no wider than the support. A solve on one grid cannot, and neither can a study without room for enough cells. Then the result carries the warning `fea-support-unresolved`, which names the support and the cell size it needs. A wall held over its whole end is clamped in truth and is left alone.
 
 ### Cells and single grids
 
@@ -330,8 +345,46 @@ The traction grows linearly from the centre. On the end of a round shaft this is
 torsion stress, and about a line in a flat face it is the exact bending stress. Curved
 walls and moments require `ProductionSolid` and have no Abaqus deck.
 
-On an imported part, declare the body with `InlineStep Source { path: "..." }`
-and name its faces as `Source.face(#170)`.
+### Faces of an imported part
+
+Declare the body with `InlineStep` and name its faces in `Recognize`:
+
+```firmament
+InlineStep Source { path: "bracket.step" }
+Recognize Source {
+    Region Mount { kind: Planar; stepFaceEntities: ["#170"]; evidence: { normal: [-1, 0, 0]; area: 48mm2 } }
+    Region Bore { kind: Cylindrical; stepFaceEntities: ["#191"]; evidence: { radius: 1mm; area: 37.69911mm2 } }
+}
+Analysis LinearElastic Pull {
+    body: Source
+    material: Standard.Materials.Aluminum.6061_T6
+    Fixed Wall { region: Source.Mount }
+    Bearing Pin { region: Source.Bore; vector: [300N, 100N, 0N] }
+}
+```
+
+You don't measure anything yourself. `aetheris fea regions bracket.step` lists every face with a line like these to copy.
+
+STEP entity numbers change whenever a file is exported again, so `#170` can become another face without any error. The
+evidence is measured on every import, by `validate` and `build` as well, and the source is refused if it doesn't hold. The
+message gives the measured value and, if exactly one face now fits, its number.
+
+| Kind | Must state | Also takes |
+| --- | --- | --- |
+| `Planar` | `normal` (out of the material), `area` | `center`, the middle of the face |
+| `Cylindrical` | `radius`, `area` | `center`, on the axis halfway along the face |
+| `FaceSet`, one or more faces of any shape | total `area` | |
+
+- An area may differ by 0.1%, a radius by 0.01 mm, a center by 0.05 mm and a normal by 0.1 degrees.
+- If two faces fit the same evidence, the region is refused until it states a `center`.
+- `area` is in `mm2` or `in2`.
+- `Source.face(#170)` still works directly in a condition, with the warning `fea-region-unnamed`.
+
+`Bearing` presses on a round bore with a pressure that follows the cosine of the angle from the load. It works on the named
+opening of a plate, and on any cylindrical wall of an imported or built solid. The load must be at right angles to the axis.
+Name every face of the wall: many exporters split a bore into two halves.
+
+The [imported lug](../../../fixtures/Canonical/FEA/imported-lug.firmament) is a complete example.
 
 Try a second example with a [slotted strap](../../../fixtures/Canonical/FEA/slotted-strap.firmament).
 

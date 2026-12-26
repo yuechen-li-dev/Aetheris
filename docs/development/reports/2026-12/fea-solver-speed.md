@@ -33,8 +33,9 @@ Single parts change little: the longest, `inline-step-cantilever`, went from 28 
 
 ## Not tried
 
-- **The iterative path** for factors over 120M entries. A default study stops at 60,000 unknowns, which stayed under 60M entries here,
-  so it would only serve larger budgets.
+- **The iterative path** for factors over 120M entries. The three studies above converged with under 60M. A study may use up to
+  250,000 unknowns, though (`--adapt-budget`), and one that needs more than about 90,000 will meet the limit and fall back to
+  plain conjugate gradients, which is slow. So this is worth having for hard parts.
 - **Cell matrices from moments, and cells of degree three.** Cell matrices are under a second of a ten-second level.
 - **Refining for curvature before the first solve.** Early levels are the cheap ones.
 

@@ -1,0 +1,37 @@
+// A 25 in aluminium plate on four point supports 22 in apart, with 40 lbf hung 6 in off its centre.
+// Measured with dial gauges: Center for Highway Research, University of Texas, report 56-15, tests 292 and 293.
+// The plate stood on rods with rounded ends, which let it tilt. Feet 1 mm across do the same.
+Model PointSupportedPlate {
+    units: mm
+    Concept Struct Layout on XY {
+        Rect2 Sheet { center: [0in, 0in]; size: [25in, 25in] }
+        Circle2 SW { center: [-11in, -11in]; radius: 0.02in }
+        Circle2 SE { center: [11in, -11in]; radius: 0.02in }
+        Circle2 NE { center: [11in, 11in]; radius: 0.02in }
+        Circle2 NW { center: [-11in, 11in]; radius: 0.02in }
+        Circle2 Hanger { center: [0in, 6in]; radius: 0.02in }
+    }
+    Profile Outline using Layout { Loop Outer { Sheet.Bottom as South |> Sheet.Right as East |> Sheet.Top as North |> Sheet.Left as West |> Close } }
+    Profile SWDisc using Layout { Loop Outer { SW |> TraceLoop } }
+    Profile SEDisc using Layout { Loop Outer { SE |> TraceLoop } }
+    Profile NEDisc using Layout { Loop Outer { NE |> TraceLoop } }
+    Profile NWDisc using Layout { Loop Outer { NW |> TraceLoop } }
+    Profile HangerDisc using Layout { Loop Outer { Hanger |> TraceLoop } }
+    Struct Test { Compose Plate {
+        Base Stock { profile: Outline; from: 0in; to: 0.25in; role: Stock }
+        Add SWFoot { profile: SWDisc; from: -0.02in; to: 0in; role: Boss }
+        Add SEFoot { profile: SEDisc; from: -0.02in; to: 0in; role: Boss }
+        Add NEFoot { profile: NEDisc; from: -0.02in; to: 0in; role: Boss }
+        Add NWFoot { profile: NWDisc; from: -0.02in; to: 0in; role: Boss }
+        Add Pad { profile: HangerDisc; from: 0.25in; to: 0.27in; role: Boss }
+    } }
+    Analysis LinearElastic DeadWeight {
+        body: Plate
+        // From the report's flexural rigidity of 16000 lbf in, with its Poisson's ratio.
+        Material Aluminium { YoungsModulus: 75.156GPa; PoissonRatio: 0.336 }
+        Fixed Supports { region: Plate.face(-Z); components: [Z] }
+        Fixed Centring { region: Plate.face(+Z); components: [X, Y] }
+        Force Weight { region: Plate.face(+Z); vector: [0N, 0N, -177.929N] }
+        results: [Displacement, Stress, ReactionForce]
+    }
+}

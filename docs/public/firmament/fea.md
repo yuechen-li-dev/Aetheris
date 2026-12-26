@@ -128,23 +128,31 @@ part  peak von Mises  at (mm)                     largest move
 Base        2.27 MPa  (-11.2, 0.0, 7.5)           0.0004273 mm  one piece: Base, Pad
 Post       29.00 MPa  (-6.0, 0.1, 14.5)           0.01058 mm
 
-contact  kind      taken as   along       across      moment about its centre
-Bolted   Seated    rigid      1.92 N      268.84 N    7.588 N m
-Grip     Pressed   bonded     1.92 N      268.84 N    5.975 N m
-Rest     Seated    rigid      -1.92 N     68.84 N     0.412 N m
-PadWeld  Fused     one piece  no force
+contact  kind      taken as        along       across      moment about its centre
+Bolted   Seated    bonded, rigid   1.92 N      268.84 N    7.588 N m
+Grip     Pressed   bonded          1.92 N      268.84 N    5.975 N m
+Rest     Seated    bonded, rigid   -1.92 N     68.84 N     0.412 N m
+PadWeld  Fused     one piece       no force
 ```
 
 The whole file is [loaded-post.firmament](../../../fixtures/Canonical/FEA/loaded-post.firmament).
 
 | Field | Meaning |
 | --- | --- |
-| `idealize` | One answer for each kind of contact between the analysed parts: `Bonded` passes every force, `Separate` passes none. A kind that is missing is an error. Nothing is bonded unless you say so |
+| `idealize` | One answer for each kind of contact that the analysed parts have, from the table below. A kind that is missing is an error. Nothing is bonded unless you say so |
 | `override: { Separate: [Seat, Hinge.Rest] }` | Exceptions, by contact name |
 | `bodies: [Hinge.Arm, Hinge.Pin]` | The parts to analyse. A Subassembly stands for all its parts. Default: every part |
-| `boundary: { Rigid: [Floor] }` | What a part does that is left out but in contact with one that is not. `Rigid` holds the contact still, `Separate` ignores it. It has no default |
+| `boundary: { Rigid: [Floor] }` | What a part does that is left out but in contact with one that is not. `Rigid` makes it a body that stands still, and `idealize` still says how the contact holds on to it. `Separate` ignores it. There is no default |
+| `Hold Drive { joint: Swing }` | Keeps a joint from moving, as its drive would. See [Moving joints](#moving-joints) |
 | `spacing: 4mm` | The starting grid of every part. Default: chosen from each shape |
 | `Fixed`, `Foundation`, `Force`, ... | As for one part, on a Region that the part exposes |
+
+| Answer | The parts move together | For |
+| --- | --- | --- |
+| `Bonded` | in every direction | every kind: a press fit, a weld, a joint that is clamped hard |
+| `Sliding` | square to the surface only, without friction | `Seated`, `Guide`, `Journal` |
+| `Pin` | in all but the turn about the axis | `Journal` |
+| `Separate` | not at all | every kind |
 
 - **Materials.** A part takes its properties from the `Material` it is given in the assembly, through `structural:`, or from its own catalog `material:`. A free name such as `"steel"` is never turned into numbers. To set one for the Analysis alone, write a `Material` with `bodies:` in it.
 
@@ -160,10 +168,44 @@ The whole file is [loaded-post.firmament](../../../fixtures/Canonical/FEA/loaded
 - **Every touching pair must be declared**, or the Analysis refuses. `aetheris asm check --contacts --emit` writes the declarations. Pairs on surfaces that are neither flat nor round are not measured, and a warning counts them.
 - **Fused parts of one material are one solid**, also where they run into each other. Fused parts of two materials are joined at their surface and must not overlap.
 - **Contact forces** act on side `a`, or on the analysed part when the other is left out. "Along" is along the contact's normal, or its axis when it is round. With `--json`, `contacts` has the vectors.
-- **Everything is linear.** A bonded contact also pulls, and carries shear without slipping. On flat faces a positive force "along" is a pull, and a real `Seated` contact would open under it. Clamping force, press-fit stress and friction are not modelled.
-- **The peak leaves out one starting cell around a bonded contact**, as it does around a rigid support, because the edge of a perfect bond has no finite stress.
+- **Everything is linear, so every contact that presses can also pull.** The real one would open. For `Sliding` contacts a warning gives the force that pulls. A `Pin` pulls on the far side of its bore: use its force, not the stress at the bore. Clamping force, press-fit stress and friction are not modelled.
+- **A clearance is bridged halfway,** so each part reaches over half the gap. That adds an error near the joint of about half of gap over radius, which a finer grid does not remove: 2% for 0.2 mm on a 10 mm shaft.
+- **The peak leaves out one starting cell around a contact that passes force**, as it does around a rigid support, because the stress at the edge of a perfect joint has no finite value.
 
-`Sliding` and `Pin` contacts and Motion poses are refused. So is an `Analysis` of an assembly in Helios; run it with the CLI. `aetheris fea` takes `--uniform`, `--cells`, `--adapt-levels`, `--adapt-budget`, `--out-dir` and `--json` here.
+### Moving joints
+
+`Pin` and `Sliding` let parts move, and a load must not find a free motion. The study stops when it does, and names it:
+
+```text
+fea-rigid-body-mode: Arm can turn about (0, 0, 1) through (0, 0, 0) mm: no contact or restraint resists it.
+Add a restraint, or hold a joint with Hold Name { joint: Swing }.
+```
+
+`Hold` keeps a `Revolute` or `Prismatic` joint where it is and reports what its drive must supply. That is the number to size a motor, a cylinder or a brake from.
+
+```firmament
+Analysis LinearElastic SideLoad {
+    idealize: { Pressed: Bonded; Journal: Pin; Seated: Sliding }
+    Fixed Ground { region: Bracket.Bottom }
+    Hold Drive { joint: Swing }
+    Force Push { region: Arm.Tip; vector: [0N, -200N, 0N] }
+}
+```
+
+```text
+contact       kind      taken as        along       across      moment about its centre
+PressFit      Pressed   bonded          0.14 N      200 N       6.128 N m
+Swing         Journal   pin             -0.14 N     200 N       6.047 N m
+ArmOnBracket  Seated    sliding         0.14 N      0 N         0.753 N m
+Drive holds Swing with 6 N m on Arm about (0, 0, 1)
+```
+
+The load is 200 N at 30 mm from the pin. The whole file is [held-hinge.firmament](../../../fixtures/Canonical/FEA/held-hinge.firmament).
+
+- The value is the force or moment that the drive puts on the part the joint moves, along or about the joint's axis.
+- The drive acts through the joint's own contact: a round contact around the axis for `Revolute`, and any `Sliding` contact along the axis for `Prismatic`. A joint with no such contact cannot be held.
+
+Motion poses are refused; the assembly is analysed as it is compiled. Helios does not run an `Analysis` of an assembly; use the CLI. `aetheris fea` takes `--uniform`, `--cells`, `--adapt-levels`, `--adapt-budget`, `--out-dir` and `--json` here.
 
 ## Perforated stock and distributed boundaries
 

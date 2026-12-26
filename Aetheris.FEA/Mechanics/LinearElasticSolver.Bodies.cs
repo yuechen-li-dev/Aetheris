@@ -26,6 +26,8 @@ public static partial class LinearElasticSolver
         public readonly List<(Point3D Min, Point3D Max)> ContactBoxes = [];
         /// <summary>What the body's contacts put on it, and the moment of that about the origin.</summary>
         public Vector3D ContactForce, ContactMoment;
+        /// <summary>The same, summed without regard to direction.</summary>
+        public double ContactForces, ContactMoments;
 
         public LinearElasticAnalysisIr Analysis => Parts.Item1;
         public LeafMesh Mesh => Parts.Item8;
@@ -96,10 +98,10 @@ public static partial class LinearElasticSolver
                 .SelectMany(c=>body.ConstraintPlans[c.Id]?.Fragments??[]).Select(x=>Effective(x.Cell).First()));
         }
         foreach(var contact in contacts) contact!.Join(rank,clamped);
-        rank.Check(first,effectiveNodes.Select((point,i)=>(i,point)),prescribed.Keys,clamped,diagnostics);
+        rank.Check(first,effectiveNodes.Select((point,i)=>(i,point)),prescribed.Keys,clamped,diagnostics,id=>bodies.Last(body=>body.Offset<=id).Analysis.Body.Id);
         AnalysisChecks.CheckDrive(first,load,prescribed,diagnostics);
         var constraintTime=Stopwatch.GetElapsedTime(constraintStart);
-        if (prescribed.Count == 0&&clamped.Count==0)
+        if (prescribed.Count == 0&&clamped.Count==0&&diagnostics.All(d=>d.Code!="fea-rigid-body-mode")&&couplings.All(c=>c.Passes is null))
             diagnostics.Add(new("fea-rigid-body-mode", AnalysisDiagnosticSeverity.Error, "Constraints selected no admitted lattice DOFs.", first.Provenance));
         var boundaryTime = Stopwatch.GetElapsedTime(boundaryStart);
         if (Failed()) return Fail();
@@ -175,7 +177,7 @@ public static partial class LinearElasticSolver
         reactions=ReactionResult.ByCondition(analysis,reactions);
         var reaction = reactions.Aggregate(Vector3D.Zero, (sum, value) => sum + value.ForceNewton);
         double span=assemblySpan;
-        var equilibrium=AnalysisChecks.Balance(analysis,reaction+body.ContactForce,torque+body.ContactMoment,loadEvidence,[],span,diagnostics,contactForce:body.ContactForce,contactMoment:body.ContactMoment);
+        var equilibrium=AnalysisChecks.Balance(analysis,reaction+body.ContactForce,torque+body.ContactMoment,loadEvidence,[],span,diagnostics,contactForces:body.ContactForces,contactMoments:body.ContactMoments);
         AnalysisChecks.CheckRange(analysis,farthest.DisplacementMeters.Length,span,
             (clearPeak??recoveredPeak)?.VonMisesPascal??fields.Max(f=>f.VonMisesPascal),diagnostics,options.CheckYield);
         var recoveryTime = Stopwatch.GetElapsedTime(recoveryStart);

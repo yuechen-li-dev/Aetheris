@@ -25,8 +25,9 @@ Agreed 2026-12-25.
   that stand alone were sorted and fixed; the 8 under `Scene/` still overlap. See [the report](reports/2026-12/fused-and-overlap-errors.md).
 - [x] **8a. FEA B2:** an Analysis inside an Assembly, with `Bonded` and `Separate` contacts, contact forces, and `structural:` on
   `Material`. See [the report](reports/2026-12/fea-assemblies-b2.md).
-- [ ] **8b. FEA B3:** `Sliding`, `Pin`, `Slider`, `Hold` and `HoldingLoad`. Then B4, Motion poses.
+- [x] **8b. FEA B3:** `Sliding`, `Pin` and `Hold`, with the load on a held joint's drive. See [the report](reports/2026-12/fea-joints-b3.md).
+- [ ] **8c. FEA B4:** an Analysis at a Motion pose.
 - [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed (the four-part post
-  takes 50 s for 42,000 unknowns in four cycles).
+  takes 50 s for 42,000 unknowns in four cycles, the held hinge 100 s and 4 GB for 49,000).
 - [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.
 - [ ] **11. Piping** has the debt that Structural had. Rewrite it the same way.

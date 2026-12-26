@@ -362,7 +362,8 @@ Each spike settles a design question with evidence. Nothing in the syntax should
    `override: { Separate: [Seat] }` and `boundary: { Rigid: [Hinge.Frame] }`, because a name with dots cannot be a field
    name. A material for the Analysis alone is a nested `Material` with `bodies:`.
 5. **B3. Released idealizations and mechanisms.** `Sliding`, `Pin`, `Slider`, `Hold`, `HoldingLoad`.
-   Witness: hinge statics and a free mechanism rejected by name.
+   Witness: hinge statics and a free mechanism rejected by name. *Done* (`fea-joints-b3.md`). `Slider` was dropped: it is
+   `Sliding` on a guide.
 6. **B4. Motion poses.**
 7. **Gap 3.** Three to five measured load–deflection parts with documented fixture compliance, including
    one two-part bonded and one pinned assembly.

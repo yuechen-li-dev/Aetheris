@@ -50,6 +50,23 @@ public static class AssemblyAnalyses
             ? (found.Owner, region!.Faces.Select(f => f.Value).ToArray()) : null;
     }
 
+    /// <summary>A joint by its name, with the point and direction of its axis in the assembly, in mm.</summary>
+    public static (AssemblyJointIr Joint, Point3D Origin, Vector3D Axis)? Joint(AssemblyM1CompilationResult compiled, string name)
+    {
+        var ir = compiled.Ir!; var root = ir.Instances.Single(i => i.ParentStableId is null).Path.ToString();
+        var found = (ir.Joints ?? []).Where(j => j.Name == name || j.PublicNames.Any(n => n == name || root + "." + n == name || n == root + "." + name)).DistinctBy(j => j.MateStableId).ToArray();
+        if (found is not [var joint] || ir.Instances.Single(i => i.StableId == joint.ParentOccurrenceId).ResolvedTransform is not { } parent) return null;
+        var (origin, _, _, axis) = AssemblyKinematics.JointFrame(joint, new Dictionary<string, AssemblyTransform> { [joint.ParentOccurrenceId] = parent });
+        return (joint, origin, axis);
+    }
+
+    /// <summary>Whether an occurrence is another one or inside it.</summary>
+    public static bool Within(AssemblyIr ir, string occurrence, string other)
+    {
+        for (string? at = occurrence; at is not null; at = ir.Instances.Single(i => i.StableId == at).ParentStableId) if (at == other) return true;
+        return false;
+    }
+
     /// <summary>Every part at or under a path.</summary>
     public static IReadOnlyList<AssemblyInstanceIr> Parts(AssemblyM1CompilationResult compiled, string path)
     {

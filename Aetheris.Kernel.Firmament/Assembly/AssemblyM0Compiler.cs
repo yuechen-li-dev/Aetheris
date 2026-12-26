@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Firmament.FirmamentV2;
@@ -914,28 +913,28 @@ public sealed class AssemblyM0Compiler
         var axis = constraints.FirstOrDefault(x => x.Kind == PlacementConstraintKind.AxisCoincident);
         if (axis is null || !values[axis.FirstSemanticValueId].TryBinding<ExactAxisBinding>(out var a) || !values[axis.SecondSemanticValueId].TryBinding<ExactAxisBinding>(out var b))
             return targetWorld ?? AssemblyTransform.Identity;
-        var from = Vector3.Normalize(new((float)a.DirectionX, (float)a.DirectionY, (float)a.DirectionZ));
-        var to = Vector3.Normalize(new((float)b.DirectionX, (float)b.DirectionY, (float)b.DirectionZ));
-        var dot = Math.Clamp(Vector3.Dot(from, to), -1, 1);
-        var cross = Vector3.Cross(from, to);
-        Matrix4x4 rotation;
-        if (cross.LengthSquared() < 1e-12f) rotation = dot >= 0 ? Matrix4x4.Identity : Matrix4x4.CreateFromAxisAngle(Vector3.UnitX, MathF.PI);
-        else rotation = Matrix4x4.CreateFromAxisAngle(Vector3.Normalize(cross), MathF.Acos(dot));
-        var origin = Vector3.Transform(new((float)a.OriginX, (float)a.OriginY, (float)a.OriginZ), rotation);
-        var target = new Vector3((float)b.OriginX, (float)b.OriginY, (float)b.OriginZ);
-        rotation.Translation = target - origin;
-        var plane = constraints.FirstOrDefault(x => x.Kind == PlacementConstraintKind.PlaneCoincident);
+        new Aetheris.Kernel.Core.Math.Vector3D(a.DirectionX, a.DirectionY, a.DirectionZ).TryNormalize(out var from);
+        new Aetheris.Kernel.Core.Math.Vector3D(b.DirectionX, b.DirectionY, b.DirectionZ).TryNormalize(out var to);
+        // The shortest turn that lays one axis on the other. Opposed axes turn half round about a line square to them.
+        var cross = from.Cross(to); var dot = Math.Clamp(from.Dot(to), -1, 1);
+        if (cross.Length < 1e-9 && dot < 0)
+        {
+            var side = Math.Abs(from.X) < .9 ? new Aetheris.Kernel.Core.Math.Vector3D(1, 0, 0) : new(0, 1, 0);
+            (side - from * side.Dot(from)).TryNormalize(out cross);
+        }
+        Aetheris.Kernel.Core.Math.Vector3D Turn(Aetheris.Kernel.Core.Math.Vector3D v) => cross.Length < 1e-9 ? v
+            : dot < 0 && Math.Abs(cross.Length - 1) < 1e-12 && from.Cross(to).Length < 1e-9 ? cross * (2 * cross.Dot(v)) - v
+            : v * dot + cross.Cross(v) + cross * (cross.Dot(v) / (1 + dot));
+        Aetheris.Kernel.Core.Math.Vector3D x = Turn(new(1, 0, 0)), y = Turn(new(0, 1, 0)), z = Turn(new(0, 0, 1));
+        var move = new Aetheris.Kernel.Core.Math.Vector3D(b.OriginX, b.OriginY, b.OriginZ) - Turn(new(a.OriginX, a.OriginY, a.OriginZ));
+        var plane = constraints.FirstOrDefault(c => c.Kind == PlacementConstraintKind.PlaneCoincident);
         if (plane is not null && values[plane.FirstSemanticValueId].TryBinding<ExactPlaneBinding>(out var sourcePlane)
             && values[plane.SecondSemanticValueId].TryBinding<ExactPlaneBinding>(out var targetPlane))
-        {
-            var sourcePlaneWorld = Vector3.Transform(new((float)sourcePlane.OriginX, (float)sourcePlane.OriginY, (float)sourcePlane.OriginZ), rotation);
-            var targetPlanePoint = new Vector3((float)targetPlane.OriginX, (float)targetPlane.OriginY, (float)targetPlane.OriginZ);
-            var targetAxis = Vector3.Normalize(to);
-            rotation.Translation += targetAxis * Vector3.Dot(targetPlanePoint - sourcePlaneWorld, targetAxis);
-        }
-        if (targetWorld is not null) rotation *= ToMatrix(targetWorld);
-        return new([rotation.M11, rotation.M12, rotation.M13, rotation.M14, rotation.M21, rotation.M22, rotation.M23, rotation.M24,
-            rotation.M31, rotation.M32, rotation.M33, rotation.M34, rotation.M41, rotation.M42, rotation.M43, rotation.M44]);
+            move += to * (new Aetheris.Kernel.Core.Math.Vector3D(targetPlane.OriginX, targetPlane.OriginY, targetPlane.OriginZ)
+                - Turn(new(sourcePlane.OriginX, sourcePlane.OriginY, sourcePlane.OriginZ)) - move).Dot(to);
+        var placed = Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor([x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, move.X, move.Y, move.Z, 1]);
+        if (targetWorld is not null) placed *= Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(targetWorld.Matrix);
+        return new(placed.ToRowMajor());
     }
 
     internal static Aetheris.Kernel.Core.Math.Transform3D SeatMatrix(ExactDatumFrameBinding frame,FixedSeatingOptions seating)
@@ -956,18 +955,6 @@ public sealed class AssemblyM0Compiler
         return Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor([x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0,
             frame.OriginX, frame.OriginY, frame.OriginZ, 1]);
     }
-
-    private static Matrix4x4 ToMatrix(AssemblyTransform transform) => new(
-        (float)transform.Matrix[0], (float)transform.Matrix[1], (float)transform.Matrix[2], (float)transform.Matrix[3],
-        (float)transform.Matrix[4], (float)transform.Matrix[5], (float)transform.Matrix[6], (float)transform.Matrix[7],
-        (float)transform.Matrix[8], (float)transform.Matrix[9], (float)transform.Matrix[10], (float)transform.Matrix[11],
-        (float)transform.Matrix[12], (float)transform.Matrix[13], (float)transform.Matrix[14], (float)transform.Matrix[15]);
-
-    private static AssemblyTransform FromMatrix(Matrix4x4 matrix) => new([
-        matrix.M11, matrix.M12, matrix.M13, matrix.M14,
-        matrix.M21, matrix.M22, matrix.M23, matrix.M24,
-        matrix.M31, matrix.M32, matrix.M33, matrix.M34,
-        matrix.M41, matrix.M42, matrix.M43, matrix.M44]);
 
     private static IReadOnlyList<DimensionalRelationIr> BindDimensionalRelations(AssemblySource source,
         IReadOnlyList<AssemblyInstanceIr> instances, List<AssemblyDiagnostic> diagnostics)

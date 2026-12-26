@@ -34,16 +34,16 @@ internal static class AssemblyFeaCommand
             peakAnywhere = analysis.RequestedFields.Contains(AnalysisResultField.Stress) ? solved.RecoveredPeakStress : null,
             stressClearanceMeters = AdaptiveRefinement.SupportClearance(body.Analysis), solved.Reactions, solved.Equilibrium,
         }).ToArray();
-        var contacts = analysis.Contacts.Select(contact => new { contact.Contact, contact.Kind, contact.A, contact.B, contact.Idealization, force = result.Contacts.FirstOrDefault(c => c.Name == contact.Contact) }).ToArray();
+        var contacts = analysis.Contacts.Select(contact => new { contact.Contact, contact.Kind, contact.A, contact.B, contact.Idealization, contact.Rigid, force = result.Contacts.FirstOrDefault(c => c.Name == contact.Contact) }).ToArray();
         var report = new
         {
             command = "fea", success = true, sourceSha256 = sourceHash, responseStatus = result.Study?.Status ?? "solved-unqualified", diagnostics,
             analysis = new { analysis.Id, kind = "LinearStaticElasticity", mode = "Assembly", requestedResults = analysis.RequestedFields.Order().Select(f => f.ToString()) },
-            adaptive = result.Study, bodies, contacts, result.Bodies[0].Solver, cells = cells.ToString(),
+            adaptive = result.Study, bodies, contacts, holds = result.Holds, result.Bodies[0].Solver, cells = cells.ToString(),
         };
         if (package is not null)
         {
-            package.Write("analysis-ir.json", JsonSerializer.Serialize(new { report.analysis, bodies = analysis.Bodies.Select(b => new { b.Name, b.Parts, b.Analysis.Constraints, b.Analysis.Loads, b.Analysis.Materials }), contacts = analysis.Contacts }, CliRunner.JsonOptions));
+            package.Write("analysis-ir.json", JsonSerializer.Serialize(new { report.analysis, bodies = analysis.Bodies.Select(b => new { b.Name, b.Parts, b.Analysis.Constraints, b.Analysis.Loads, b.Analysis.Materials }), contacts = analysis.Contacts, holds = analysis.Holds.Select(h => new { h.Name, h.Joint, h.Family, h.Moved, h.Axis }) }, CliRunner.JsonOptions));
             package.Write("native-results.json", JsonSerializer.Serialize(report, CliRunner.JsonOptions));
             package.Complete("Assembly", null, new { cells = cells.ToString(), adapt, limits.MaximumLevel, limits.DegreeOfFreedomBudget });
         }
@@ -65,19 +65,23 @@ internal static class AssemblyFeaCommand
             stdout.WriteLine(Inv.Invariant($"{b.Name.PadRight(wide)}  {(b.peak is { } s ? Inv.Invariant($"{s.VonMisesPascal / 1e6:F2} MPa") : "-"),14}  {where,-26}  {(b.maximumDisplacementMeters is { } u ? Inv.Invariant($"{u * 1000:G4} mm") : "-")}")
                 + (b.Parts.Count > 1 ? $"  one piece: {string.Join(", ", b.Parts)}" : ""));
         }
-        stdout.WriteLine("Peaks leave out one starting cell around rigid restraints and bonded contacts, where the stress has no finite value.");
+        stdout.WriteLine("Peaks leave out one starting cell around rigid restraints and contacts that pass force, where the stress has no finite value.");
         if (contacts.Length > 0)
         {
-            wide = Math.Max(7, contacts.Max(c => c.Contact.Length)); stdout.WriteLine(); stdout.WriteLine($"{"contact".PadRight(wide)}  {"kind",-8}  {"taken as",-9}  along       across      moment about its centre");
+            wide = Math.Max(7, contacts.Max(c => c.Contact.Length)); stdout.WriteLine(); stdout.WriteLine($"{"contact".PadRight(wide)}  {"kind",-8}  {"taken as",-14}  along       across      moment about its centre");
             foreach (var c in contacts)
-                stdout.WriteLine($"{c.Contact.PadRight(wide)}  {c.Kind,-8}  {Said(c.Idealization),-9}  " + (c.force is { } f ? Inv.Invariant($"{Newton(f.AlongNewton),-10}  {Newton(f.AcrossNewton),-10}  {f.MomentNewtonMeters.Length:0.###} N m") : "no force"));
+                stdout.WriteLine($"{c.Contact.PadRight(wide)}  {c.Kind,-8}  {Said(c.Idealization) + (c.Rigid is null ? "" : ", rigid"),-14}  " + (c.force is { } f ? Inv.Invariant($"{Newton(f.AlongNewton),-10}  {Newton(f.AcrossNewton),-10}  {f.MomentNewtonMeters.Length:0.###} N m") : "no force"));
         }
+        foreach (var h in result.Holds)
+            stdout.WriteLine($"{h.Name} holds {h.Joint} with " + string.Join(" and ", new[] { h.ForceNewton is { } push ? Inv.Invariant($"{push:0.##} N") : null, h.MomentNewtonMeters is { } turn ? Inv.Invariant($"{turn:0.####} N m") : null }.Where(x => x is not null))
+                + Inv.Invariant($" on {h.Moved} {(h.MomentNewtonMeters is null ? "along" : "about")} ({h.Axis.X:0.###}, {h.Axis.Y:0.###}, {h.Axis.Z:0.###})"));
         foreach (var b in bodies) foreach (var r in b.Reactions)
-            stdout.WriteLine(Inv.Invariant($"{r.ConstraintId} holds {b.Name} with ({r.ForceNewton.X:0.##}, {r.ForceNewton.Y:0.##}, {r.ForceNewton.Z:0.##}) N"));
+            stdout.WriteLine(Inv.Invariant($"{r.ConstraintId} holds {b.Name} with ({Tidy(r.ForceNewton.X)}, {Tidy(r.ForceNewton.Y)}, {Tidy(r.ForceNewton.Z)}) N"));
         stdout.WriteLine($"{analysis.Id}: {report.responseStatus}" + (result.Study?.PeakErrorEstimate is { } error ? Inv.Invariant($"; estimated error of the peak {error * 100:0.0}%") : ""));
         return 0;
 
-        static string Said(string idealization) => idealization switch { "OnePiece" => "one piece", "Rigid" => "rigid", "Open" => "open", "Separate" => "separate", _ => "bonded" };
+        static string Said(string idealization) => idealization switch { "OnePiece" => "one piece", _ => idealization.ToLowerInvariant() };
+        static double Tidy(double n) => Math.Round(n, 2) + 0d;
         static string Newton(double n) => Inv.Invariant($"{(Math.Abs(n) < 5e-3 ? 0 : n):0.##} N");
     }
 }

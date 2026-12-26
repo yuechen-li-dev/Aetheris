@@ -18,12 +18,24 @@ namespace Aetheris.FEA.Firmament;
 public sealed record AssemblyAnalysisBody(string Name, IReadOnlyList<string> Parts, LinearElasticAnalysisIr Analysis);
 
 /// <summary>How the analysis treats one declared contact.</summary>
-/// <param name="Idealization">Bonded, Separate, Rigid (held by a part that is not analysed), OnePiece or Open.</param>
-public sealed record ContactIdealization(string Contact, string Kind, string A, string B, string Idealization);
+/// <param name="Idealization">Bonded, Sliding, Pin, Separate, OnePiece or Open.</param>
+/// <param name="Rigid">The part on the other side when it is not analysed and stands still.</param>
+public sealed record ContactIdealization(string Contact, string Kind, string A, string B, string Idealization, string? Rigid = null);
+
+/// <summary>A joint that an Analysis keeps from moving, as its drive would.</summary>
+/// <param name="Origin">A point of the joint's axis, in metres.</param>
+/// <param name="Contacts">The contacts that hold it, and whether each one's first body is on the side that the joint moves.</param>
+public sealed record JointHold(string Name, string Joint, string Family, string Moved, Point3D Origin, Vector3D Axis, IReadOnlyList<(string Contact, bool FirstMoves)> Contacts);
+
+/// <summary>What the drive of a held joint has to put on the part that the joint moves.</summary>
+/// <param name="ForceNewton">Along the axis. Null when the joint does not slide.</param>
+/// <param name="MomentNewtonMeters">About the axis. Null when the joint does not turn.</param>
+public sealed record HoldingLoad(string Name, string Joint, string Moved, Vector3D Axis, double? ForceNewton, double? MomentNewtonMeters);
 
 public sealed record AssemblyAnalysisIr(string Id, IReadOnlyList<AssemblyAnalysisBody> Bodies, IReadOnlyList<ContactCoupling> Couplings,
     IReadOnlyList<ContactIdealization> Contacts, IReadOnlySet<AnalysisResultField> RequestedFields, AnalysisProvenance Provenance)
 {
+    public IReadOnlyList<JointHold> Holds { get; init; } = [];
     internal IReadOnlyList<LinearElasticAnalysisIr> Analyses => Bodies.Select(b => b.Analysis).ToArray();
 }
 
@@ -38,7 +50,7 @@ public sealed record AssemblyAnalysisCompilation(AssemblyAnalysisIr? Analysis, I
 /// </summary>
 public static class AssemblyAnalysisCompiler
 {
-    private static readonly string[] Idealizations = ["Bonded", "Separate"], Planned = ["Sliding", "Pin", "Slider"];
+    private static readonly string[] Idealizations = ["Bonded", "Sliding", "Pin", "Separate"];
 
     public static bool IsAssemblyAnalysis(string source) => source.Contains("LinearElastic", StringComparison.Ordinal) && AssemblyAnalyses.Of(FirmamentSyntaxParser.Parse(source).Document).Count > 0;
 
@@ -130,18 +142,24 @@ public static class AssemblyAnalysisCompiler
             bool a = analysed.Contains(contact.AOccurrenceId), b = analysed.Contains(contact.BOccurrenceId);
             if (!a && !b) continue;
             if (contact.Status == AssemblyContactStatus.Open) { used.Add((contact, "Open")); continue; }
-            if (a && b)
+            // A rigid part is one more side of the contact, and the contact still says how the two hold on to each other.
+            if (a && b || outside.GetValueOrDefault(a ? contact.BOccurrenceId : contact.AOccurrenceId) == "Rigid")
             {
-                if ((exceptions.GetValueOrDefault(contact.Name) ?? exceptions.GetValueOrDefault(contact.Declaration) ?? kinds.GetValueOrDefault(contact.Kind.ToString())) is { } chosen) used.Add((contact, chosen));
+                if ((exceptions.GetValueOrDefault(contact.Name) ?? exceptions.GetValueOrDefault(contact.Declaration) ?? kinds.GetValueOrDefault(contact.Kind.ToString())) is { } chosen) { used.Add((contact, chosen)); Fits(contact, chosen); }
                 else missing.Add(contact.Kind.ToString());
                 continue;
             }
             var (left, path) = a ? (contact.BOccurrenceId, PartPath(contact.BOccurrenceId)) : (contact.AOccurrenceId, PartPath(contact.AOccurrenceId));
             if (outside.TryGetValue(left, out var held)) used.Add((contact, held));
-            else Error("fea-contact-boundary-undeclared", $"Contact '{contact.Name}' reaches '{path}', which is not analysed. Say what it does there: boundary: {{ Rigid: [{path}] }} holds the contact still, and Separate leaves it out.");
+            else Error("fea-contact-boundary-undeclared", $"Contact '{contact.Name}' reaches '{path}', which is not analysed. Say what it does there: boundary: {{ Rigid: [{path}] }} makes it a body that stands still, and Separate leaves it out.");
+        }
+        void Fits(AssemblyContactIr contact, string how)
+        {
+            AssemblyContactKind[] kindsOf = how == "Sliding" ? [AssemblyContactKind.Seated, AssemblyContactKind.Guide, AssemblyContactKind.Journal] : how == "Pin" ? [AssemblyContactKind.Journal] : [contact.Kind];
+            if (!kindsOf.Contains(contact.Kind)) Error("fea-contact-idealization-invalid", $"Contact '{contact.Name}' is {contact.Kind}, which cannot be {how}. {how} is for {string.Join(", ", kindsOf)}.");
         }
         string PartPath(string id) => Short(ir.Instances.Single(i => i.StableId == id).Path.ToString());
-        if (missing.Count > 0) Error("fea-contact-idealization-missing", $"The analysed parts have {string.Join(", ", missing)} contacts. Say what each kind does: idealize: {{ {string.Join("; ", missing.Select(k => k + ": Bonded"))} }}. Bonded passes every force and Separate passes none.");
+        if (missing.Count > 0) Error("fea-contact-idealization-missing", $"The analysed parts have {string.Join(", ", missing)} contacts. Say what each kind does: idealize: {{ {string.Join("; ", missing.Select(k => k + ": Bonded"))} }}. Bonded passes every force, Sliding only what is square to the surface, Pin all but the turn about its axis, and Separate none.");
         // A pair that touches and is not declared would silently pass nothing.
         var survey = AssemblyContactFinder.Find(compiled, 1e-6);
         var loose = survey.Undeclared.Where(c => c.Status != AssemblyContactStatus.Clearance && analysed.Contains(c.AOccurrenceId) && analysed.Contains(c.BOccurrenceId)).ToArray();
@@ -156,6 +174,50 @@ public static class AssemblyAnalysisCompiler
         foreach (var (contact, how) in used.Where(u => u.Contact.Kind == AssemblyContactKind.Fused && u.Idealization == "Bonded" && Alike(u.Contact))) piece[Piece(contact.BOccurrenceId)] = Piece(contact.AOccurrenceId);
         foreach (var (contact, _) in used.Where(u => u.Contact.Fused?.DepthMm is not null && (!analysed.Contains(u.Contact.AOccurrenceId) || !analysed.Contains(u.Contact.BOccurrenceId) || Piece(u.Contact.AOccurrenceId) != Piece(u.Contact.BOccurrenceId))))
             Error("fea-fused-overlap", $"Contact '{contact.Name}': '{PartPath(contact.AOccurrenceId)}' and '{PartPath(contact.BOccurrenceId)}' share space and are not one solid in this Analysis. Parts that overlap are analysed together, bonded and of one material.");
+        if (Failed()) return Done();
+        // A joint that is held passes on what its drive would.
+        var holds = new List<JointHold>(); var driven = new Dictionary<string, (Vector3D Axis, bool Turn)>(StringComparer.Ordinal);
+        foreach (var child in block.Children("Hold", legacyCase: true))
+        {
+            var at = At(child.Declaration, "Hold " + child.Name); var said = child.Take("Joint") is { } value ? FirmamentSyntaxValues.Reference(value) : null;
+            if (said is null) { Error("fea-hold-invalid", $"Write Hold {child.Name} {{ joint: Swing }}, with the name of a joint.", at); continue; }
+            if (AssemblyAnalyses.Joint(compiled, said) is not { } found || found.Joint.Family is not (MechanicalInterfaceFamily.Revolute or MechanicalInterfaceFamily.Prismatic))
+            {
+                var moving = (ir.Joints ?? []).Where(j => j.Family is MechanicalInterfaceFamily.Revolute or MechanicalInterfaceFamily.Prismatic).Select(j => j.Name).Distinct().ToArray();
+                Error("fea-hold-invalid", $"Hold '{child.Name}' names '{said}', which is not a joint that moves." + (moving.Length == 0 ? "" : $" '{root}' has {Some(moving)}."), at); continue;
+            }
+            var (joint, origin, axis) = found; var turns = joint.Family == MechanicalInterfaceFamily.Revolute;
+            bool Moves(string part) => AssemblyAnalyses.Within(ir, part, joint.ChildOccurrenceId);
+            // The parent can be the whole assembly that the moved part is in. Its side is then everything else.
+            bool Stays(string part) => AssemblyAnalyses.Within(ir, part, joint.ParentOccurrenceId) && !Moves(part);
+            var between = used.Where(u => Moves(u.Contact.AOccurrenceId) && Stays(u.Contact.BOccurrenceId) || Moves(u.Contact.BOccurrenceId) && Stays(u.Contact.AOccurrenceId)).ToArray();
+            var carries = between.Where(u => u.Idealization is "Pin" or "Sliding" && Guides(u.Contact)).ToArray();
+            var by = turns ? "Pin" : "Sliding";
+            if (carries.Length == 0)
+            {
+                Error("fea-hold-no-contact", $"Hold '{child.Name}': no {by} contact joins the two sides of '{said}'" + (turns ? " around its axis" : " along its axis") + (between.Length == 0 ? "." : $"; it has {Some(between.Select(u => $"{u.Contact.Name} ({u.Idealization})"))}.") + " The drive acts through that contact.", at);
+                continue;
+            }
+            foreach (var (contact, _) in carries) driven[contact.Name] = (axis, turns);
+            holds.Add(new(child.Name, said, joint.Family.ToString(), Short(ir.Instances.Single(i => i.StableId == joint.ChildOccurrenceId).Path.ToString()), new(origin.X * .001, origin.Y * .001, origin.Z * .001), axis,
+                carries.Select(u => (u.Contact.Name, Moves(analysed.Contains(u.Contact.AOccurrenceId) ? u.Contact.AOccurrenceId : u.Contact.BOccurrenceId))).ToArray()));
+
+            bool Guides(AssemblyContactIr contact)
+            {
+                var patches = AssemblyAnalyses.Patches(compiled, contact); if (patches.Count == 0) return false;
+                if (patches[0].Axis is not { } round) return !turns && patches.All(p => p.Polygons.All(g => Math.Abs(p.At(g[0].U, g[0].V).Normal.Dot(axis)) < 1e-6));
+                var (point, normal) = patches[0].At(patches[0].Polygons[0][0].U, patches[0].Polygons[0][0].V);
+                var middle = point - normal * (patches[0].RadiusMm!.Value * (InwardOf(patches[0]) ? -1 : 1)); var off = middle - origin; var gap = off - axis * off.Dot(axis);
+                return round.Cross(axis).Length < 1e-6 * round.Length && (!turns || gap.Length < 1e-3);
+            }
+            // The normal points out of the first part, which is the shaft or the bore.
+            static bool InwardOf(AssemblyContactPatch patch)
+            {
+                var g = patch.Polygons[0]; var (p, n) = patch.At(g[0].U, g[0].V); var (q, m) = patch.At(g[1].U, g[1].V); var chord = q - p; var t = m - n;
+                if (t.Length < 1e-12) { (q, m) = patch.At(g[2].U, g[2].V); (chord, t) = (q - p, m - n); }
+                return chord.Dot(t) < 0;
+            }
+        }
         if (Failed()) return Done();
         var requested = Requested(block, diagnostics, whole);
         double? spacing = block.Raw("Spacing") is { } text ? FirmamentAnalysisCompiler.LengthMeters(text) : null;
@@ -219,15 +281,27 @@ public static class AssemblyAnalysisCompiler
         {
             bool a = regions.TryGetValue(contact.AOccurrenceId, out var one), b = regions.TryGetValue(contact.BOccurrenceId, out var two);
             var same = a && b && one.Body == two.Body;
-            record.Add(new(contact.Name, contact.Kind.ToString(), Short(contact.APort), Short(contact.BPort), same && how == "Bonded" ? "OnePiece" : how));
-            if (same || how is not ("Bonded" or "Rigid")) continue;
+            var rigid = a && b || how is "Open" or "Separate" ? null : PartPath(a ? contact.BOccurrenceId : contact.AOccurrenceId);
+            record.Add(new(contact.Name, contact.Kind.ToString(), Short(contact.APort), Short(contact.BPort), same && how == "Bonded" ? "OnePiece" : how, rigid));
+            if (same || how is "Open" or "Separate") continue;
             var patches = AssemblyAnalyses.Patches(compiled, contact);
             if (patches.Count == 0) { Error("fea-contact-surface-unsupported", $"Contact '{contact.Name}' has no flat or round faces that lie on each other, so it cannot carry a force. Fuse parts of one material, or make it Separate."); continue; }
             // The first body is always an analysed one. Seen from the other side, the normal turns round.
             const double metre = .001; var turn = a ? 1d : -1d;
             var laid = patches.Select(p => new ContactPatch(p.RadiusMm * metre, p.Polygons.Select(g => (IReadOnlyList<(double, double)>)g.Select(q => (q.U * metre, q.V * metre)).ToArray()).ToArray(),
                 (u, v) => p.At(u / metre, v / metre) is var (point, normal) ? (new Point3D(point.X * metre, point.Y * metre, point.Z * metre), normal * turn) : default, p.Stretch)).ToArray();
-            couplings.Add(new(contact.Name, contact.Kind.ToString(), a ? one.Body : two.Body, a && b ? two.Body : null, laid, patches[0].Axis));
+            couplings.Add(new(contact.Name, contact.Kind.ToString(), a ? one.Body : two.Body, a && b ? two.Body : null, laid, patches[0].Axis)
+            {
+                Idealization = how,
+                Passes = Passing(patches[0].Axis, driven.TryGetValue(contact.Name, out var drive) ? drive : null),
+            });
+            Func<Vector3D, Vector3D[]>? Passing(Vector3D? round, (Vector3D Axis, bool Turn)? held) => (how, round) switch
+            {
+                ("Pin", { } axis) => held is { Turn: true } ? null : ContactCoupling.Pin(axis),
+                ("Sliding", { } axis) => held switch { null => ContactCoupling.Sliding(), { Turn: true } => ContactCoupling.Keyed(axis), _ => ContactCoupling.Pin(axis) },
+                ("Sliding", null) => ContactCoupling.Sliding(held?.Axis),
+                _ => null,
+            };
         }
         if (Failed()) return Done();
 
@@ -239,8 +313,8 @@ public static class AssemblyAnalysisCompiler
             foreach (var c in couplings) if (c.B is { } other && held1[c.A] != held1[other]) held1[c.A] = held1[other] = changed = true;
         }
         if (Enumerable.Range(0, bodies.Length).Where(i => !held1[i]).Select(i => bodies[i].Name).ToArray() is { Length: > 0 } adrift)
-            Error("fea-rigid-body-mode", $"Nothing holds {Some(adrift)}. {(adrift.Length == 1 ? "It has" : "They have")} no restraint and no bonded contact that leads to one.");
-        var result = new AssemblyAnalysisIr(declaration.Name.Text, bodies, couplings, record, requested, whole);
+            Error("fea-rigid-body-mode", $"Nothing holds {Some(adrift)}. {(adrift.Length == 1 ? "It has" : "They have")} no restraint and no contact that leads to one.");
+        var result = new AssemblyAnalysisIr(declaration.Name.Text, bodies, couplings, record, requested, whole) { Holds = holds };
         diagnostics.AddRange(AnalysisIrValidator.ValidateBodies(result.Analyses));
         return Done(result);
     }
@@ -265,17 +339,11 @@ public static class AssemblyAnalysisCompiler
         foreach (var field in (value as ObjectSyntax)?.Body.Statements ?? [])
         {
             var kind = Enum.GetNames<AssemblyContactKind>().FirstOrDefault(k => k == (field as FieldSyntax)?.Name.Text); var how = FirmamentSyntaxValues.Reference((field as FieldSyntax)?.Value);
-            if (kind is null || !Admitted(how, diagnostics, at) || !result.TryAdd(kind, how!))
-                diagnostics.Add(new("fea-contact-idealization-invalid", AnalysisDiagnosticSeverity.Error, $"idealize gives each contact kind one idealization, as {{ Seated: Bonded; Journal: Separate }}. The kinds are {string.Join(", ", Enum.GetNames<AssemblyContactKind>())}.", at));
+            if (kind is null || !Idealizations.Contains(how) || !result.TryAdd(kind, how!))
+                diagnostics.Add(new("fea-contact-idealization-invalid", AnalysisDiagnosticSeverity.Error, $"idealize gives each contact kind one idealization, as {{ Seated: Sliding; Journal: Pin }}. The answers are {string.Join(", ", Idealizations)}. The kinds are {string.Join(", ", Enum.GetNames<AssemblyContactKind>())}.", at));
         }
         if (value is not ObjectSyntax) diagnostics.Add(new("fea-contact-idealization-invalid", AnalysisDiagnosticSeverity.Error, "Write idealize: { Seated: Bonded; Pressed: Bonded }.", at));
         return result;
-    }
-
-    private static bool Admitted(string? how, List<AnalysisDiagnostic> diagnostics, AnalysisProvenance at)
-    {
-        if (how is not null && Planned.Contains(how)) diagnostics.Add(new("fea-contact-idealization-unsupported", AnalysisDiagnosticSeverity.Error, $"'{how}' is not available yet. A contact is Bonded or Separate.", at));
-        return how is not null && Idealizations.Contains(how);
     }
 
     // { Separate: [Seat, Swing] }: names can have dots, so they are the values.
@@ -283,12 +351,11 @@ public static class AssemblyAnalysisCompiler
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         if (block.Take(field) is not { } value) return result;
-        var lists = (value as ObjectSyntax)?.Body.Statements.Select(s => s is FieldSyntax f && Admits(f.Name.Text) && Names(f.Value) is { } names ? (How: f.Name.Text, Names: names) : default).ToArray();
+        var lists = (value as ObjectSyntax)?.Body.Statements.Select(s => s is FieldSyntax f && values.Contains(f.Name.Text) && Names(f.Value) is { } names ? (How: f.Name.Text, Names: names) : default).ToArray();
         if (lists is null || lists.Any(l => l.Names is null) || lists.SelectMany(l => l.Names).GroupBy(n => n).Any(g => g.Count() > 1))
         { diagnostics.Add(new("fea-assembly-field-invalid", AnalysisDiagnosticSeverity.Error, $"Write {char.ToLowerInvariant(field[0]) + field[1..]}: {{ {values[0]}: [Name]; {values[1]}: [Other.Name] }}, with each name once.", at)); return result; }
         foreach (var (how, names) in lists) foreach (var name in names) result[name] = how;
         return result;
-        bool Admits(string how) { if (values == Idealizations) Admitted(how, diagnostics, at); return values.Contains(how); }
     }
 
     private static HashSet<AnalysisResultField> Requested(Scope block, List<AnalysisDiagnostic> diagnostics, AnalysisProvenance at)
@@ -297,8 +364,8 @@ public static class AssemblyAnalysisCompiler
         var names = block.Take("Results") is { } value ? Names(value) : ["Displacement", "Stress", "ReactionForce"];
         foreach (var name in names ?? [""])
             if (Enum.TryParse<AnalysisResultField>(name, true, out var field) && Enum.IsDefined(field)) result.Add(field);
-            else if (name != "ContactForce") // always reported
-                diagnostics.Add(new("fea-invalid-result-request", AnalysisDiagnosticSeverity.Error, $"Analysis result '{name}' is unsupported. Choose from {string.Join(", ", Enum.GetNames<AnalysisResultField>())} and ContactForce.", at));
+            else if (name is not ("ContactForce" or "HoldingLoad")) // always reported
+                diagnostics.Add(new("fea-invalid-result-request", AnalysisDiagnosticSeverity.Error, $"Analysis result '{name}' is unsupported. Choose from {string.Join(", ", Enum.GetNames<AnalysisResultField>())} ContactForce and HoldingLoad.", at));
         if (result.Count == 0) result.Add(AnalysisResultField.Displacement);
         return result;
     }
@@ -308,7 +375,21 @@ public static class AssemblyAnalysisCompiler
 public sealed record AssemblyAnalysisResult(AssemblyAnalysisIr Analysis, IReadOnlyList<LinearElasticAnalysisResult> Bodies, IReadOnlyList<ContactResult> Contacts, AssemblyStudyEvidence? Study)
 {
     public bool IsSuccess => Bodies.All(b => b.IsSuccess);
-    public IReadOnlyList<AnalysisDiagnostic> Diagnostics => Bodies[0].Diagnostics;
+    public IReadOnlyList<AnalysisDiagnostic> Diagnostics => [.. Bodies[0].Diagnostics, .. IsSuccess ? Contacts.Where(c => c.Idealization == "Sliding" && c.PullNewton > .05 * c.PushNewton)
+        .Select(c => new AnalysisDiagnostic("fea-contact-pulls", AnalysisDiagnosticSeverity.Warning, FormattableString.Invariant($"Contact '{c.Name}' slides, and pulls with {c.PullNewton:0.##} N where it presses with {c.PushNewton:0.##} N. The real one would open there, so forces and stresses near it are wrong unless something clamps it."), Analysis.Provenance)) : []];
+
+    /// <summary>What each held joint's drive has to supply.</summary>
+    public IReadOnlyList<HoldingLoad> Holds => Analysis.Holds.Select(hold =>
+    {
+        double force = 0, moment = 0;
+        foreach (var (name, firstMoves) in hold.Contacts)
+        {
+            // A contact's force is on its first body.
+            var contact = Contacts.Single(c => c.Name == name); var on = firstMoves ? 1 : -1;
+            force += on * contact.ForceNewton.Dot(hold.Axis); moment += on * (contact.MomentNewtonMeters + (contact.CentreMeters - hold.Origin).Cross(contact.ForceNewton)).Dot(hold.Axis);
+        }
+        return new HoldingLoad(hold.Name, hold.Joint, hold.Moved, hold.Axis, hold.Family == "Revolute" ? null : force, hold.Family == "Prismatic" ? null : moment);
+    }).ToArray();
 }
 
 /// <param name="PeakErrorEstimate">As for a single part: an estimate, not a bound.</param>

@@ -205,8 +205,8 @@ public sealed class BlockJacobi3Preconditioner:ISpdPreconditioner
 /// </summary>
 public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
 {
-    /// <summary>About 480 MB of factor, or 240 MB in a browser.</summary>
-    public static readonly int DefaultFactorEntryLimit = OperatingSystem.IsBrowser() ? 30_000_000 : 60_000_000;
+    /// <summary>About 960 MB of factor, or 240 MB in a browser. Beyond it a solve takes thousands of iterations, so minutes.</summary>
+    public static readonly int DefaultFactorEntryLimit = OperatingSystem.IsBrowser() ? 30_000_000 : 120_000_000;
     private readonly SparseCholesky factor;
 
     private SparseCholeskyPreconditioner(SparseCholesky factor) => this.factor = factor;

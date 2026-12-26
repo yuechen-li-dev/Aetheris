@@ -8,7 +8,8 @@ public static partial class LinearElasticSolver
 {
     /// <summary>
     /// Joins two bodies on their own lattices by a symmetric Nitsche term over the contact:
-    /// <c>-[v]·{σ(u)n} - [u]·{σ(v)n} + β[u]·[v]</c>, with <c>[u] = u_A - u_B</c>. The average leans toward the softer
+    /// <c>-[v]·P{σ(u)n} - [u]·P{σ(v)n} + β[u]·P[v]</c>, with <c>[u] = u_A - u_B</c> and P the projection on the
+    /// directions the contact passes. The average leans toward the softer
     /// body, so a stiff partner does not lock it. Whatever the weights, what one body gives the other receives, so each
     /// body's own balance closes to the solver's residual.
     /// </summary>
@@ -235,23 +236,35 @@ public static partial class LinearElasticSolver
                 var group = groups[g]; var (share, penalty) = Weights(group);
                 var idsA = a.Ids(group.CellA); var idsB = b is null ? [] : b.Ids(group.CellB!.Value);
                 int inA = 3 * idsA.Length, size = inA + 3 * idsB.Length, nodes = size / 3;
-                // given[i, j] = ∫ jump_i · flux_j, and squares[m, n] = ∫ jump_m jump_n, one component being like another.
-                var given = new double[size * size]; var squares = new double[nodes * nodes];
-                var jump = new double[nodes]; var flux = new[] { new double[size], new double[size], new double[size] };
+                // given[i, j] = ∫ jump_i · P flux_j, and squares[m, n] = ∫ jump_m jump_n, one component being like another
+                // when everything passes. Otherwise there is one such sum for each entry of P.
+                var given = new double[size * size]; var squares = (coupling.Passes is null ? [0] : Enumerable.Range(0, 6)).Select(_ => new double[nodes * nodes]).ToArray();
+                var jump = new double[nodes]; var flux = new[] { new double[size], new double[size], new double[size] }; var passed = new double[3, 3];
                 foreach (var sample in group.Samples)
                 {
                     Load(a.Trace(group.CellA, sample), 0, 1, share);
                     if (b is not null) Load(b.Trace(group.CellB!.Value, sample), inA, -1, 1 - share);
+                    if (coupling.Passes is { } passes)
+                    {
+                        Array.Clear(passed);
+                        foreach (var d in passes(sample.Normal)) for (var r = 0; r < 3; r++) for (var c = 0; c < 3; c++) passed[r, c] += Part(d, r) * Part(d, c);
+                        for (var i = 0; i < size; i++)
+                        {
+                            double x = flux[0][i], y = flux[1][i], z = flux[2][i];
+                            for (var r = 0; r < 3; r++) flux[r][i] = passed[r, 0] * x + passed[r, 1] * y + passed[r, 2] * z;
+                        }
+                    }
                     for (var m = 0; m < nodes; m++)
                     {
                         var by = jump[m] * sample.Weight;
                         for (var c = 0; c < 3; c++) AddTo(given.AsSpan((3 * m + c) * size, size), flux[c], by);
-                        AddTo(squares.AsSpan(m * nodes, nodes), jump, by);
+                        if (squares.Length == 1) AddTo(squares[0].AsSpan(m * nodes, nodes), jump, by);
+                        else for (var r = 0; r < 3; r++) for (var c = r; c < 3; c++) if (passed[r, c] != 0) AddTo(squares[Entry(r, c)].AsSpan(m * nodes, nodes), jump, by * passed[r, c]);
                     }
                 }
                 var local = new double[size, size];
                 for (var i = 0; i < size; i++) for (var j = 0; j < size; j++)
-                    local[i, j] = (i % 3 == j % 3 ? penalty * squares[i / 3 * nodes + j / 3] : 0) - given[i * size + j] - given[j * size + i];
+                    local[i, j] = penalty * (squares.Length == 6 ? squares[Entry(i % 3, j % 3)][i / 3 * nodes + j / 3] : i % 3 == j % 3 ? squares[0][i / 3 * nodes + j / 3] : 0) - given[i * size + j] - given[j * size + i];
                 locals[g] = (idsA.Concat(idsB.Select(id => shift + id)).ToArray(), local);
 
                 void Load((double[] Shape, Vector3D[] Traction) trace, int from, double sign, double weight)
@@ -263,6 +276,9 @@ public static partial class LinearElasticSolver
             foreach (var (ids, local) in locals) AddTransformedMatrix(matrix, ids, local, mappings);
         }
 
+        private static double Part(Vector3D v, int c) => c == 0 ? v.X : c == 1 ? v.Y : v.Z;
+        private static int Entry(int r, int c) => r > c ? Entry(c, r) : r == 0 ? c : r + c + 1;
+
         private static void AddTo(Span<double> sum, ReadOnlySpan<double> values, double by)
         {
             var wide = System.Numerics.Vector<double>.Count; var i = 0; var times = new System.Numerics.Vector<double>(by);
@@ -270,17 +286,20 @@ public static partial class LinearElasticSolver
             for (; i < sum.Length; i++) sum[i] += values[i] * by;
         }
 
-        /// <summary>A bond passes on every rigid motion; one without a second body stops them all.</summary>
+        /// <summary>A bond passes on every rigid motion; one without a second body stops them all. Any other contact says which it stops.</summary>
         public void Join(SupportRank rank, List<int> clamped)
         {
-            if (b is null) clamped.Add(a.First(groups[0].CellA));
+            if (coupling.Passes is { } passes)
+                rank.Link(coupling.Name, a.First(groups[0].CellA), b?.First(groups[0].CellB!.Value),
+                    groups.SelectMany(g => g.Samples).SelectMany(s => passes(s.Normal).Select(d => (s.Point, d, s.Weight))));
+            else if (b is null) clamped.Add(a.First(groups[0].CellA));
             else foreach (var group in groups) rank.Connect(a.First(group.CellA), b.First(group.CellB!.Value));
         }
 
         /// <summary>The traction the solved system passes through the contact, added up.</summary>
         public ContactResult Carry(double[] solution)
         {
-            Vector3D force = Vector3D.Zero, torque = Vector3D.Zero, first = Vector3D.Zero, mean = Vector3D.Zero; double area = 0, slip = 0;
+            Vector3D force = Vector3D.Zero, torque = Vector3D.Zero, first = Vector3D.Zero, mean = Vector3D.Zero; double area = 0, slip = 0, pull = 0, push = 0;
             foreach (var group in groups)
             {
                 var (share, penalty) = Weights(group);
@@ -289,15 +308,17 @@ public static partial class LinearElasticSolver
                 {
                     var (jump, flux) = At(a.Trace(group.CellA, sample), ua); flux *= share;
                     if (b is not null) { var (other, given) = At(b.Trace(group.CellB!.Value, sample), ub); jump -= other; flux += given * (1 - share); }
-                    var part = (flux - jump * penalty) * sample.Weight; var arm = AnalysisChecks.Arm(sample.Point);
+                    if (coupling.Passes is { } passes) (jump, flux) = passes(sample.Normal).Aggregate((Vector3D.Zero, Vector3D.Zero), (sum, d) => (sum.Item1 + d * jump.Dot(d), sum.Item2 + d * flux.Dot(d)));
+                    var part = (flux - jump * penalty) * sample.Weight; var pressed = part.Dot(sample.Normal); pull += Math.Max(0, pressed); push += Math.Max(0, -pressed); var arm = AnalysisChecks.Arm(sample.Point);
                     force += part; torque += arm.Cross(part); first += arm * sample.Weight; mean += sample.Normal * sample.Weight; area += sample.Weight; slip = Math.Max(slip, jump.Length);
                 }
             }
+            foreach (var body in b is null ? new[] { a.Body } : [a.Body, b.Body]) { body.ContactForces += force.Length; body.ContactMoments += torque.Length; }
             a.Body.ContactForce += force; a.Body.ContactMoment += torque;
             if (b is not null) { b.Body.ContactForce -= force; b.Body.ContactMoment -= torque; }
             var centre = first / area; var moment = torque - centre.Cross(force);
             var axis = coupling.Axis ?? mean; axis /= axis.Length;
-            return new(coupling.Name, coupling.Kind, b is null ? "Rigid" : "Bonded", force, moment, Point3D.Origin + centre, area, force.Dot(axis), (force - axis * force.Dot(axis)).Length, moment.Dot(axis), slip);
+            return new(coupling.Name, coupling.Kind, coupling.Idealization, force, moment, Point3D.Origin + centre, area, force.Dot(axis), (force - axis * force.Dot(axis)).Length, moment.Dot(axis), slip, pull, push);
 
             double[] Values(Side side, CellIndex cell)
             {

@@ -1,0 +1,78 @@
+// The arm of a hinge turns on its pin and lies on the bracket. A drive holds it against a load at the tip.
+Material Steel { identity: "S355"; appearance: Grey; structural: Standard.Materials.Steel.ASTM_A36; }
+Appearance Grey { color: [0.5,0.5,0.5]; metallic: 1; roughness: 0.4; }
+
+Template<H: Length> Struct Bracket {
+    Box Body { size: [40mm, 30mm, H] }
+    Modify Body {
+        Hole<Shaft> Seat { on: +Z; center: Point2(0mm, 0mm); diameter: 10mm; end: ThroughAll }
+    }
+    Region Top { faces: [Body.face(+Z)] }
+    Region Bottom { faces: [Body.face(-Z)] }
+    Region SeatBore { feature: Body.Seat }
+    Pmi { Dimension SeatSize { target: SeatBore; tolerance: PlusMinus(0mm, 0.01mm) } }
+    expose {
+        Region Top;
+        Region Bottom;
+        Region SeatBore;
+        Semantic Base { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Face { DatumFrame Frame = [0mm,0mm,H] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<L: Length> Struct Pin {
+    Circle2 Outline { center: [0mm, 0mm]; radius: 5mm }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: L }
+    Region Shank { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    Pmi { Dimension Diameter { target: Shank; tolerance: PlusMinus(0.01mm, 0mm) } }
+    expose {
+        Region Shank;
+        Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Pivot { DatumFrame Frame = [0mm,0mm,12mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Template<Bore: Length> Struct Arm {
+    Box Body { size: [60mm, 20mm, 8mm] }
+    Modify Body {
+        Hole<Shaft> Eye { on: +Z; center: Point2(0mm, 0mm); diameter: Bore; end: ThroughAll }
+    }
+    Region EyeBore { feature: Body.Eye }
+    Region Underside { faces: [Body.face(-Z)] }
+    Region Tip { faces: [Body.face(+X)] }
+    expose {
+        Region EyeBore;
+        Region Underside;
+        Region Tip;
+        Semantic Hub { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Assembly Hinge {
+    <Assembly Hinge>
+        <Part Bracket = Bracket<H:12mm>> material: Steel; Placement { from: Base.Frame; to: World; } </Part>
+        <Part Pin = Pin<L:24mm>> material: Steel; </Part>
+        <Part Arm = Arm<Bore:10.4mm>> material: Steel; </Part>
+    </Assembly>
+    anchor: Hinge;
+    // Pressed into the bracket: line to line at the least, 0.02 mm on diameter at the most.
+    Interface<Fixed> PressFit {
+        a: Hinge.Bracket.Base.Frame
+        b: Hinge.Pin.Foot.Frame
+        contact: Pressed { a: Pin.Shank; b: Bracket.SeatBore; interference: 0mm..0.02mm }
+    }
+    // The arm turns on the pin with 0.2 mm all round.
+    Interface<Revolute> Swing {
+        a: Hinge.Pin.Pivot.Frame
+        b: Hinge.Arm.Hub.Frame
+        contact: Journal { a: Pin.Shank; b: Arm.EyeBore; clearance: 0.2mm }
+    }
+    // Nothing places the arm on the bracket directly, but it rests there.
+    Interface<Contact> ArmOnBracket { a: Arm.Underside; b: Bracket.Top; kind: Seated }
+
+    Analysis LinearElastic SideLoad {
+        idealize: { Pressed: Bonded; Journal: Pin; Seated: Sliding }
+        Fixed Ground { region: Bracket.Bottom }
+        Hold Drive { joint: Swing }
+        Force Push { region: Arm.Tip; vector: [0N, -200N, 0N] }
+        results: [Displacement, Stress, ReactionForce, ContactForce, HoldingLoad]
+    }
+}

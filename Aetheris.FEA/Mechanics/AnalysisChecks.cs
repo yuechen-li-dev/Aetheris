@@ -19,9 +19,83 @@ internal sealed class SupportRank(int count)
         parents[Math.Max(x,y)]=Math.Min(x,y);
     }
 
-    internal void Check(LinearElasticAnalysisIr a,IEnumerable<(int Id,Point3D Point)> vertices,
-        IEnumerable<int> fixedDofs,IEnumerable<int> clampedCells,List<AnalysisDiagnostic> diagnostics)
+    readonly List<(string Name,int A,int? B,(Point3D Point,Vector3D Along,double Weight)[] Holds)> links=[];
+
+    /// <summary>Two regions, or one and a body that stays still, that move together in some directions only.</summary>
+    internal void Link(string name,int a,int? b,IEnumerable<(Point3D,Vector3D,double)> holds)=>links.Add((name,a,b,holds.ToArray()));
+
+    // Regions that pass only some motions on are looked at together: a hinge is held when what it turns is.
+    void CheckLinked(LinearElasticAnalysisIr a,(int Id,Point3D Point)[] vertices,HashSet<int> prescribed,HashSet<int> full,
+        Func<int,string> body,List<AnalysisDiagnostic> diagnostics)
     {
+        var free=vertices.GroupBy(v=>Root(v.Id)).Where(g=>!full.Contains(g.Key)).Select((g,i)=>(g.Key,Index:i,Points:g.ToArray())).ToDictionary(g=>g.Key);
+        if(free.Count==0) return;
+        var origin=vertices[0].Point; var span=vertices.Max(v=>(v.Point-origin).Length); var size=6*free.Count;
+        var gram=new double[size,size];
+        void Row(int? at,int? other,Point3D point,Vector3D d,double weight)
+        {
+            var turn=((point-origin)/span).Cross(d); double[] v=[d.X,d.Y,d.Z,turn.X,turn.Y,turn.Z];
+            var into=new[]{(at,1d),(other,-1d)}.Where(x=>x.Item1 is not null).ToArray();
+            foreach(var (p,sp) in into) foreach(var (q,sq) in into)
+                for(int i=0;i<6;i++) for(int j=0;j<6;j++) gram[6*p!.Value+i,6*q!.Value+j]+=sp*sq*v[i]*v[j]*weight;
+        }
+        int? Index(int? id)=>id is { } i && free.TryGetValue(Root(i),out var g)?g.Index:null;
+        foreach(var g in free.Values) foreach(var (id,point) in g.Points)
+            for(int c=0;c<3;c++) if(prescribed.Contains(3*id+c)) Row(g.Index,null,point,new(c==0?1:0,c==1?1:0,c==2?1:0),1d/g.Points.Length);
+        foreach(var link in links)
+        {
+            if(link.B is { } same && Root(link.A)==Root(same)) continue;
+            var area=link.Holds.Sum(h=>h.Weight)/3;
+            foreach(var (point,along,weight) in link.Holds) Row(Index(link.A),Index(link.B),point,along,weight/area);
+        }
+        // Symmetric elimination, largest pivot first. What is left without a pivot is a motion that nothing resists.
+        var order=Enumerable.Range(0,size).ToList(); var done=new List<int>(); var upper=(double[,])gram.Clone();
+        while(order.Count>0)
+        {
+            var k=order.MaxBy(i=>upper[i,i]);
+            if(upper[k,k]<1e-10) break;
+            order.Remove(k); done.Add(k);
+            foreach(var i in order)
+            {
+                var f=upper[i,k]/upper[k,k];
+                if(f!=0) foreach(var j in order) upper[i,j]-=f*upper[k,j];
+            }
+        }
+        if(order.Count==0) return;
+        // The motion with one free unknown at 1 and the others at 0.
+        var motion=new double[size]; motion[order[0]]=1;
+        for(var n=done.Count-1;n>=0;n--)
+        {
+            var k=done[n]; var sum=upper[k,order[0]];
+            for(var m=n+1;m<done.Count;m++) sum+=upper[k,done[m]]*motion[done[m]];
+            motion[k]=-sum/upper[k,k];
+        }
+        // A turn has a unit size here because lengths are in spans.
+        (Vector3D Move,Vector3D Turn) Of(int index)=>(new(motion[6*index],motion[6*index+1],motion[6*index+2]),new(motion[6*index+3],motion[6*index+4],motion[6*index+5]));
+        var most=free.Values.MaxBy(g=>Of(g.Index) is var (m,t)?m.Length+t.Length:0); var (move,spin)=Of(most.Index);
+        var moving=free.Values.Where(g=>Of(g.Index) is var (m,t)&&m.Length+t.Length>1e-6*(move.Length+spin.Length)).Select(g=>body(g.Points[0].Id)).Distinct().ToArray();
+        static double Clean(double x,int digits)=>Math.Round(x,digits)+0d;
+        string Said(Vector3D v){ var s=Math.Abs(v.X)>1e-9?v.X:Math.Abs(v.Y)>1e-9?v.Y:v.Z; v*=Math.Sign(s)/v.Length; return FormattableString.Invariant($"({Clean(v.X,3)}, {Clean(v.Y,3)}, {Clean(v.Z,3)})"); }
+        string how;
+        if(spin.Length<1e-6*move.Length) how="slide along "+Said(move);
+        else
+        {
+            var at=origin+spin.Cross(move)*(span/spin.Dot(spin));
+            how=FormattableString.Invariant($"turn about {Said(spin)} through ({Clean(at.X*1000,2)}, {Clean(at.Y*1000,2)}, {Clean(at.Z*1000,2)}) mm");
+        }
+        diagnostics.Add(new("fea-rigid-body-mode",AnalysisDiagnosticSeverity.Error,
+            $"{string.Join(", ",moving.Take(6))} can {how}: no contact or restraint resists it."+(order.Count>1?$" That is one of {order.Count} free motions.":"")+" Add a restraint, or hold a joint with Hold Name { joint: Swing }.",a.Provenance));
+    }
+
+    /// <param name="body">The name of the body that a vertex is on.</param>
+    internal void Check(LinearElasticAnalysisIr a,IEnumerable<(int Id,Point3D Point)> vertices,
+        IEnumerable<int> fixedDofs,IEnumerable<int> clampedCells,List<AnalysisDiagnostic> diagnostics,Func<int,string>? body=null)
+    {
+        if(links.Count>0)
+        {
+            CheckLinked(a,vertices.ToArray(),fixedDofs.ToHashSet(),clampedCells.Select(Root).ToHashSet(),body??(_=>"A body"),diagnostics);
+            return;
+        }
         var prescribed=fixedDofs.ToHashSet();
         // A Nitsche clamp enforces all three translations over a finite-area trace.
         var full=clampedCells.Select(Root).ToHashSet();
@@ -104,12 +178,12 @@ internal static class AnalysisChecks
     // Use a sum of magnitudes for the scale so a pure couple has a nonzero budget.
     internal static EquilibriumResult Balance(LinearElasticAnalysisIr a,Vector3D reaction,Vector3D reactionMoment,
         IEnumerable<BoundaryLoadEvidence> loads,IEnumerable<BodyLoadEvidence> bodyLoads,double span,
-        List<AnalysisDiagnostic> diagnostics,bool curved=false,Vector3D contactForce=default,Vector3D contactMoment=default)
+        List<AnalysisDiagnostic> diagnostics,bool curved=false,double contactForces=0,double contactMoments=0)
     {
         var applied=Vector3D.Zero;
         var moment=Vector3D.Zero;
-        // What comes in through contacts can be all that loads a body.
-        double forceScale=contactForce.Length,momentScale=contactMoment.Length;
+        // What comes in through contacts can be all that loads a body, and can cancel.
+        double forceScale=contactForces,momentScale=contactMoments;
         void Accumulate(Vector3D force,Vector3D torque)
         {
             applied+=force;

@@ -27,6 +27,8 @@ Agreed 2026-12-25.
   `Material`. See [the report](reports/2026-12/fea-assemblies-b2.md).
 - [x] **8b. FEA B3:** `Sliding`, `Pin` and `Hold`, with the load on a held joint's drive. See [the report](reports/2026-12/fea-joints-b3.md).
 - [x] **8c. FEA B4:** an Analysis at a Motion pose. See [the report](reports/2026-12/fea-poses-b4.md).
+- [ ] **8d. Narrow slits are welded shut in FEA.** A slit narrower than a cell is solved as solid: a fork with a 1 mm slit is 6.5
+  times too stiff and the study says it converged. See `reports/2026-12/fea-fieldcraft-research.md`, which also orders the speed work.
 - [ ] **9. FEA leftovers:** Regions on imported STEP parts (A2), gap 3 of the interface plan, solver speed (the four-part post
   takes 50 s for 42,000 unknowns in four cycles, the held hinge 100 s and 4 GB for 49,000).
 - [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.

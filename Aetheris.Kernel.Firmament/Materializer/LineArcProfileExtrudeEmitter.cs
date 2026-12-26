@@ -57,6 +57,7 @@ public static class LineArcProfileExtrudeEmitter
         var validation = ResolvedProfile2DValidator.Validate(profile);
         if (!validation.IsValid)
             return new(LineArcProfileExtrudeStatus.Rejected, null, validation.Diagnostics);
+        if (profile.Ends is { } ends) profile = ends.Split(profile);
         var request = new LineArcProfileExtrudeRequest(
             profile.Loops.Select(l => new LineArcProfileLoop2D(l.Segments.Select(s => s.Geometry).ToArray(), !l.IsOuter)).ToArray(),
             height,

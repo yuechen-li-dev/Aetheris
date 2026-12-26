@@ -7,10 +7,15 @@ using Aetheris.Semantics;
 
 namespace Aetheris.Kernel.Firmament.Assembly;
 
-public enum AssemblyEndCutKind { Square, Miter, Butt }
+public enum AssemblyEndCutKind { Square, Miter, Butt, Cope }
 
-/// <summary>How one end of a member is finished. The angle is measured from a square cut.</summary>
-public sealed record AssemblyMemberEnd(AssemblyEndCutKind Cut, double AngleDegrees, string? Against = null);
+/// <summary>How one end of a member is finished. The angle is measured from a square cut, for a cope to the round member's side.</summary>
+public sealed record AssemblyMemberEnd(AssemblyEndCutKind Cut, double AngleDegrees, string? Against = null)
+{
+    /// <summary>The diameter that a cope fits.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? RoundMm { get; init; }
+}
 
 /// <summary>A part placed along a line of a layout, which gives it its length.</summary>
 /// <param name="RawLengthMm">The length of the line.</param>
@@ -56,6 +61,9 @@ internal sealed class AssemblyMembers
         internal required string Template; internal required string Length; internal required string Arguments; internal required AssemblyMemberSection Section;
         internal readonly AssemblyMemberEnd[] Ends = [new(AssemblyEndCutKind.Square, 0), new(AssemblyEndCutKind.Square, 0)];
         internal readonly double[] Depths = new double[2]; internal readonly ProfileEndSlope[] Slopes = new ProfileEndSlope[2]; internal readonly string?[] CutBy = new string?[2];
+        /// <summary>A coped end's cylinder, in the member's axes from the start of its line.</summary>
+        internal readonly ProfileEndRound?[] Rounds = new ProfileEndRound?[2];
+        internal double Depth(int end, (double X, double Y) p) => Rounds[end] is { } round ? round.Depth(p, end == 1) : Depths[end] + Slopes[end].At(p);
         internal Vector3D Z => Line.Direction;
         /// <summary>From the end into the member.</summary>
         internal Vector3D Away(int end) => end == 0 ? Z : -Z;
@@ -193,7 +201,7 @@ internal sealed class AssemblyMembers
             if (weld is null) return; // reported when contacts are read
             var name = contact.Name?.Text;
             var a = Side(weld.A); var b = Side(weld.B);
-            if (weld.Source.Cut is not (AssemblyEndCutKind.Miter or AssemblyEndCutKind.Butt)) return;
+            if (weld.Source.Cut is null or AssemblyEndCutKind.Square) return;
             (Item Item, int End)? Side(string path)
             {
                 var end = path.EndsWith(".Start", StringComparison.Ordinal) ? 0 : path.EndsWith(".End", StringComparison.Ordinal) ? 1 : -1;
@@ -222,17 +230,19 @@ internal sealed class AssemblyMembers
                 }
                 return;
             }
+            var cope = weld.Source.Cut == AssemblyEndCutKind.Cope;
             var through = weld.Source.Primary is { } primary ? primary == first.Item.Path ? first : primary == second.Item.Path ? second : ((Item Item, int End)?)null
                 : first.End < 0 && second.End >= 0 ? first : second.End < 0 && first.End >= 0 ? second : null;
             if (through is not { } runs)
             {
-                Error("cut-primary", weld.Source.Primary is null ? $"'{name}' is a butt, so it must say which member runs through, as primary: {first.Item.Path}."
+                Error("cut-primary", weld.Source.Primary is null ? $"'{name}' is a {(cope ? "cope" : "butt")}, so it must say which member runs through, as primary: {first.Item.Path}."
                     : $"'{name}': primary is '{weld.Source.Primary}', which is neither '{first.Item.Path}' nor '{second.Item.Path}'.", contact.Span);
                 return;
             }
             var stops = ReferenceEquals(runs.Item, first.Item) ? second : first;
             if (stops.End < 0) { Error("cut-end-required", $"'{name}' trims '{stops.Item.Path}', so it must say which end, as {stops.Item.Path}.End.", contact.Span); return; }
             if (!Take(stops, name!, contact)) return;
+            if (cope) { Cope(stops.Item, stops.End, runs.Item, name!, contact); return; }
             // Come in along the trimmed member and stop at the first side of the one that runs through.
             var p = runs.Item; var inward = -stops.Item.Away(stops.End); var far = stops.Item.Node(stops.End) - inward * (stops.Item.Line.Length + 1e4);
             (double X, double Y) heading = (inward.Dot(p.X), inward.Dot(p.Y)); var across = Math.Sqrt(heading.X * heading.X + heading.Y * heading.Y);
@@ -243,10 +253,29 @@ internal sealed class AssemblyMembers
             if (met.Normal is not { } side)
             {
                 Error("cut-curved", $"'{name}' would end '{stops.Item.Path}' flat against the round side of '{p.Path}', which leaves a gap that a weld cannot be drawn across. "
-                    + "Coping an end to a round member is not available yet. Butt it against a flat side, or miter the two.", contact.Span);
+                    + "Use cut: Cope, which shapes the end to fit.", contact.Span);
                 return;
             }
             End(stops.Item, stops.End, p.Line.From + p.X * met.At.X + p.Y * met.At.Y, p.X * side.X + p.Y * side.Y, AssemblyEndCutKind.Butt, p.Path);
+        }
+
+        void Cope(Item item, int end, Item runs, string name, DeclarationSyntax contact)
+        {
+            if (runs.Section.Round is not { } round)
+            { Error("cope-flat", $"'{name}' copes '{item.Path}' to '{runs.Path}', whose outside is not round. Use cut: Butt against a flat side.", contact.Span); return; }
+            var at = runs.Line.From + runs.X * round.Center.X + runs.Y * round.Center.Y - item.Line.From;
+            var against = new ProfileEndRound(new(at.Dot(item.X), at.Dot(item.Y), at.Dot(item.Z)), Direction3D.Create(new(runs.Z.Dot(item.X), runs.Z.Dot(item.Y), runs.Z.Dot(item.Z))), round.Radius).Nearest();
+            if (!against.Meets) { Error("cut-collinear", $"'{name}' copes '{item.Path}' to '{runs.Path}', which runs the same way.", contact.Span); return; }
+            var reach = item.Section.Outer.Curves.SelectMany(c => ProfileExtrusionEnds.Along(c, 64)).Select(against.Lateral).ToArray(); var middle = against.Depth((0, 0), end == 1);
+            if (reach.Max() < -round.Radius || reach.Min() > round.Radius) { Error("cut-misses", $"'{name}': the line of '{item.Path}' passes '{runs.Path}' without meeting it.", contact.Span); return; }
+            if (double.IsNaN(middle) || reach.Any(d => Math.Abs(d) > round.Radius * (1 + 1e-9)))
+            {
+                Error("cope-wide", FormattableString.Invariant($"'{name}': '{item.Path}' reaches {Math.Max(reach.Max(), -reach.Min()):0.###} mm to the side of the centre of '{runs.Path}', whose radius is {round.Radius:0.###} mm. ")
+                    + "A coped end must lie within the round member. Let the wider one run through, or bring their lines together.", contact.Span);
+                return;
+            }
+            item.Rounds[end] = against; item.Depths[end] = middle;
+            item.Ends[end] = new(AssemblyEndCutKind.Cope, Math.Round(Math.Asin(Math.Min(1, Math.Abs(item.Z.Dot(runs.Z)))) * 180 / Math.PI, 6), runs.Path) { RoundMm = Math.Round(2 * round.Radius, 9) };
         }
 
         bool Take((Item Item, int End) side, string name, DeclarationSyntax contact)
@@ -273,24 +302,34 @@ internal sealed class AssemblyMembers
             var length = item.Depths[1] - item.Depths[0]; var section = item.Section;
             // The walls run from one plane to the other, so the shortest one says whether the ends cross.
             var apart = new ProfileEndSlope(item.Slopes[0].X - item.Slopes[1].X, item.Slopes[0].Y - item.Slopes[1].Y);
-            if (length - section.Reach(apart) <= Tolerance)
+            var coped = item.Rounds[0] is not null || item.Rounds[1] is not null;
+            var outside = coped ? section.Outer.Curves.SelectMany(c => ProfileExtrusionEnds.Along(c, 720)).ToArray() : [];
+            if (coped ? outside.Min(p => item.Depth(1, p) - item.Depth(0, p)) <= Tolerance : length - section.Reach(apart) <= Tolerance)
             { Error("cuts-cross", FormattableString.Invariant($"The cuts at the two ends of '{item.Path}' meet: its line is {item.Line.Length:0.###} mm long, which is too short for them."), item.Syntax.Span); return; }
             var origin = item.Line.From + item.Z * item.Depths[0];
-            var sloped = item.Slopes[0] != default || item.Slopes[1] != default;
+            var sloped = coped || item.Slopes[0] != default || item.Slopes[1] != default;
             var rounded = Math.Round(length, 9);
             var definition = sloped ? Finished(item) : item.Template;
             edits.Add((item.Syntax.Initializer!.Span, Application(definition, item.Arguments, item.Length, rounded)));
             edits.Add((item.Placement.Span, $"Placement {{ From: Origin; To: World; TranslateLocal: [{N(origin.X)}mm, {N(origin.Y)}mm, {N(origin.Z)}mm]; Normal: [{N(item.Z.X)}, {N(item.Z.Y)}, {N(item.Z.Z)}]; Up: [{N(item.Y.X)}, {N(item.Y.Y)}, {N(item.Y.Z)}]; }}"));
             result.found[(owner, item.Path)] = new(item.LineName, item.Arguments.Length == 0 ? item.Template : $"{item.Template}<{item.Arguments}>", item.Line.Length, rounded,
-                rounded + section.Reach(item.Slopes[1]) + section.Reach(new(-item.Slopes[0].X, -item.Slopes[0].Y)), item.Ends[0], item.Ends[1], section.AreaMm2,
+                coped ? Math.Round(outside.Max(p => item.Depth(1, p)) - outside.Min(p => item.Depth(0, p)), 4) : rounded + section.Reach(item.Slopes[1]) + section.Reach(new(-item.Slopes[0].X, -item.Slopes[0].Y)), item.Ends[0], item.Ends[1], section.AreaMm2,
                 section.AreaMm2 * (rounded + item.Slopes[1].At(section.Centroid) - item.Slopes[0].At(section.Centroid)), section.WallMm)
-                { AroundStartMm = section.Around(item.Slopes[0]), AroundEndMm = section.Around(item.Slopes[1]) };
+                { AroundStartMm = Around(0), AroundEndMm = Around(1) };
+            double Around(int end) => item.Rounds[end] is null ? section.Around(item.Slopes[end]) : Math.Round(section.Outer.Curves.Sum(c =>
+            {
+                var points = ProfileExtrusionEnds.Along(c, 4000).Select(p => new Point3D(p.X, p.Y, item.Depth(end, p))).ToArray();
+                return points.Zip(points.Skip(1)).Sum(p => (p.Second - p.First).Length);
+            }), 4);
         }
 
         // The same Struct with its Extrude ending on the cuts. Members cut alike share it, at whatever length.
         string Finished(Item item)
         {
             var key = string.Join("|", item.Template, K(item.Slopes[0].X), K(item.Slopes[0].Y), K(item.Slopes[1].X), K(item.Slopes[1].Y));
+            // A cylinder is placed from its own end, so members of any length share it.
+            (Point3D At, Vector3D Along, double Radius)? Runner(int end) => item.Rounds[end] is { } round ? (round.Center - new Vector3D(0, 0, item.Depths[end]), round.Axis.ToVector(), round.Radius) : null;
+            for (var end = 0; end < 2; end++) if (Runner(end) is var (at, along, radius)) key += $"|{end}:{K(at.X)},{K(at.Y)},{K(at.Z)},{K(along.X)},{K(along.Y)},{K(along.Z)},{K(radius)}";
             if (added.TryGetValue(key, out var known)) return known.Name;
             // Units of one module share its parts, so there a shape is named by what it is.
             var name = $"{item.Template}_Cut" + (add is null ? (added.Count(a => a.Key.StartsWith(item.Template + "|", StringComparison.Ordinal)) + 1).ToString(CultureInfo.InvariantCulture)
@@ -301,8 +340,15 @@ internal sealed class AssemblyMembers
             var planes = "";
             for (var end = 0; end < 2; end++)
             {
-                if (item.Slopes[end] == default) continue;
+                var runner = Runner(end);
+                if (item.Slopes[end] == default && runner is null) continue;
                 changes.Add((extrude.Body!.Statements.OfType<FieldSyntax>().Single(f => FirmamentSyntaxFields.SameField(f.Name.Text, end == 0 ? "From" : "To")).Value.Span, end == 0 ? "EndCuts.Start" : "EndCuts.End"));
+                if (runner is var (at, along, radius))
+                {
+                    var name1 = end == 0 ? "Start" : "End"; var z = end == 0 ? $"{K(at.Z)}mm" : $"{item.Length} {(at.Z < 0 ? "-" : "+")} {K(Math.Abs(at.Z))}mm";
+                    planes += $"        Axis {name1}Axis {{ origin: [{K(at.X)}mm, {K(at.Y)}mm, {z}]; direction: [{K(along.X)}, {K(along.Y)}, {K(along.Z)}] }}\n        Cylinder {name1} {{ axis: {name1}Axis; radius: {K(radius)}mm }}\n";
+                    continue;
+                }
                 planes += $"        Plane {(end == 0 ? "Start" : "End")} {{ Origin: [0mm, 0mm, {(end == 0 ? "0mm" : item.Length)}]; Normal: [{K(-item.Slopes[end].X)}, {K(-item.Slopes[end].Y)}, 1] }}\n";
             }
             changes.Add((new(extrude.Span.Start, 0), $"Concept Struct EndCuts {{\n{planes}    }}\n    "));
@@ -400,12 +446,12 @@ internal static class AssemblyWeld
         AssemblyEndCutKind? cut = null;
         if (Field("Cut") is { } how)
         {
-            if (FirmamentSyntaxValues.Reference(how) is nameof(AssemblyEndCutKind.Miter) or nameof(AssemblyEndCutKind.Butt)) cut = Enum.Parse<AssemblyEndCutKind>(FirmamentSyntaxValues.Reference(how)!);
-            else { error("cut-invalid", $"Contact '{name}' takes cut: Miter or cut: Butt. Leave it out when the parts already meet.", how.Span); return null; }
+            if (FirmamentSyntaxValues.Reference(how) is nameof(AssemblyEndCutKind.Miter) or nameof(AssemblyEndCutKind.Butt) or nameof(AssemblyEndCutKind.Cope)) cut = Enum.Parse<AssemblyEndCutKind>(FirmamentSyntaxValues.Reference(how)!);
+            else { error("cut-invalid", $"Contact '{name}' takes cut: Miter, cut: Butt or cut: Cope. Leave it out when the parts already meet.", how.Span); return null; }
         }
         var primary = Path(Field("Primary"));
-        if (Field("Primary") is { } stated && (primary is null || cut != AssemblyEndCutKind.Butt))
-        { error("primary-invalid", $"Contact '{name}': primary names the member that runs through a cut: Butt.", stated.Span); return null; }
+        if (Field("Primary") is { } stated && (primary is null || cut is not (AssemblyEndCutKind.Butt or AssemblyEndCutKind.Cope)))
+        { error("primary-invalid", $"Contact '{name}': primary names the member that runs through a cut: Butt or Cope.", stated.Span); return null; }
         AssemblyWeldKind? kind = null; double? size = null;
         if (Field("Weld") is { } weld)
         {

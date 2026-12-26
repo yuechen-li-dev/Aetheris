@@ -1808,7 +1808,7 @@ public static class ProfileAuthoringParser
             if (FirmamentSyntaxValues.Reference(fields.Profile) != profileName) continue;
             if (End(fields.From, "from") is not { } from || End(fields.To, "to") is not { } to) continue;
             var (start, end) = (from.Depth, to.Depth);
-            var ends = from.Slope == default && to.Slope == default ? null : new ProfileExtrusionEnds(from.Slope, to.Slope);
+            var ends = from.Slope == default && to.Slope == default && from.Round is null && to.Round is null ? null : new ProfileExtrusionEnds(from.Slope, to.Slope) { StartRound = from.Round, EndRound = to.Round };
             if (!double.IsFinite(start) || !double.IsFinite(end)) break;
             ProfileExtrusionDraft? draft = null;
             if (fields.Draft is { } draftExpression)
@@ -1826,30 +1826,43 @@ public static class ProfileAuthoringParser
                 diagnostics.Add($"profile-extrusion-neutral-without-draft:{d.Name?.Text}: neutral places a draft's neutral plane; add draft or remove neutral.");
             return (start, end, Math.Abs(end - start), draft, ends);
 
-            // An end is a height, or a Plane of a layout that the walls run up to.
-            (double Depth, ProfileEndSlope Slope)? End(ExpressionSyntax? written, string side)
-            {
-                var value = written is null ? null : bind?.Invoke(written) ?? written;
-                if (FirmamentSyntaxValues.TryMeasure(value, "mm", out var depth)) return (depth, default);
-                if (written is not MemberSyntax || FirmamentSyntaxValues.Reference(written) is not { } name)
-                {
-                    diagnostics.Add($"profile-extrusion-length-required:{d.Name?.Text}: Extrude {side} must be a length in mm, or a Plane of a Concept Struct, as {side}: Layout.Cut.");
-                    return null;
-                }
-                if (!ConceptIrResolver.TryResolvePlane(source, name, out var plane, out var why) || plane is null)
-                { diagnostics.Add($"profile-extrusion-end-unresolved:{d.Name?.Text}: {side} names '{name}': {why}"); return null; }
-                var at = frame.ToLocal(new(plane.Origin.X, plane.Origin.Y, plane.Origin.Z));
-                var normal = new Aetheris.Kernel.Core.Math.Vector3D(plane.Normal.X, plane.Normal.Y, plane.Normal.Z);
-                double x = normal.Dot(frame.AxisX.ToVector()), y = normal.Dot(frame.AxisY.ToVector()), z = normal.Dot(frame.AxisZ.ToVector());
-                if (Math.Abs(z) < 1e-6 * normal.Length || normal.Length == 0)
-                { diagnostics.Add($"profile-extrusion-end-parallel:{d.Name?.Text}: the Plane '{name}' runs along the Extrude and never ends it."); return null; }
-                // Below a billionth the plane is square, and stays exactly so.
-                double Slope(double across) => Math.Abs(across / z) < 1e-9 ? 0d : -across / z;
-                var slope = new ProfileEndSlope(Slope(x), Slope(y));
-                return (at.Z - slope.At((at.X, at.Y)), slope);
-            }
+            (double Depth, ProfileEndSlope Slope, ProfileEndRound? Round)? End(ExpressionSyntax? written, string side) => ReadExtrudeEnd(source, d.Name?.Text, written, side, frame, bind, diagnostics);
         }
         diagnostics.Add("profile-extrude-missing-or-mismatched"); return default;
+    }
+
+    /// <summary>An end is a height, or a Plane of a layout that the walls run up to: its depth at the Profile's origin, and its slope.</summary>
+    internal static (double Depth, ProfileEndSlope Slope, ProfileEndRound? Round)? ReadExtrudeEnd(string source, string? owner, ExpressionSyntax? written, string side, ConstructionPlane frame,
+        Func<ExpressionSyntax, ExpressionSyntax>? bind, List<string> diagnostics)
+    {
+        var value = written is null ? null : bind?.Invoke(written) ?? written;
+        if (FirmamentSyntaxValues.TryMeasure(value, "mm", out var depth)) return (depth, default, null);
+        if (written is not MemberSyntax || FirmamentSyntaxValues.Reference(written) is not { } name)
+        {
+            diagnostics.Add($"profile-extrusion-length-required:{owner}: Extrude {side} must be a length in mm, or a Plane or Cylinder of a Concept Struct, as {side}: Layout.Cut.");
+            return null;
+        }
+        if (LayoutCylinder.Find(source, name) is { } declared)
+        {
+            if (declared.Read(bind, out var wrong) is not var (origin, direction, radius)) { diagnostics.Add($"profile-extrusion-end-unresolved:{owner}: {side} names the Cylinder '{name}': {wrong}"); return null; }
+            var local = frame.ToLocal(origin);
+            var round = new ProfileEndRound(new(local.X, local.Y, local.Z), Aetheris.Kernel.Core.Math.Direction3D.Create(new(direction.Dot(frame.AxisX.ToVector()), direction.Dot(frame.AxisY.ToVector()), direction.Dot(frame.AxisZ.ToVector()))), radius);
+            if (!round.Meets) { diagnostics.Add($"profile-extrusion-end-parallel:{owner}: the Cylinder '{name}' runs along the Extrude and never ends it."); return null; }
+            var middle = round.Depth((0, 0), side == "to");
+            if (double.IsNaN(middle)) { diagnostics.Add($"profile-extrusion-end-misses:{owner}: the Profile's origin passes beside the Cylinder '{name}'."); return null; }
+            return (middle, default, round);
+        }
+        if (!ConceptIrResolver.TryResolvePlane(source, name, out var plane, out var why) || plane is null)
+        { diagnostics.Add($"profile-extrusion-end-unresolved:{owner}: {side} names '{name}': {why}"); return null; }
+        var at = frame.ToLocal(new(plane.Origin.X, plane.Origin.Y, plane.Origin.Z));
+        var normal = new Aetheris.Kernel.Core.Math.Vector3D(plane.Normal.X, plane.Normal.Y, plane.Normal.Z);
+        double x = normal.Dot(frame.AxisX.ToVector()), y = normal.Dot(frame.AxisY.ToVector()), z = normal.Dot(frame.AxisZ.ToVector());
+        if (Math.Abs(z) < 1e-6 * normal.Length || normal.Length == 0)
+        { diagnostics.Add($"profile-extrusion-end-parallel:{owner}: the Plane '{name}' runs along the Extrude and never ends it."); return null; }
+        // Below a billionth the plane is square, and stays exactly so.
+        double Slope(double across) => Math.Abs(across / z) < 1e-9 ? 0d : -across / z;
+        var slope = new ProfileEndSlope(Slope(x), Slope(y));
+        return (at.Z - slope.At((at.X, at.Y)), slope, null);
     }
 
     private static IEnumerable<ProfileBlock> FindProfiles(string source)

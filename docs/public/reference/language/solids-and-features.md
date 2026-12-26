@@ -76,7 +76,7 @@ Angular mold `Draft` is not a V2 `Modify` feature; draft is declared where a
 wall is made. Manual `Rib<Rectangular>` accepts its own explicit side `draft`,
 and so does `Extrude` (below).
 
-## Extrude to a Plane
+## Extrude to a Plane or a Cylinder
 
 `from:` and `to:` take a height, or a `Plane` of a `Concept Struct`. The walls run up to the plane, so an
 end may be cut at any angle:
@@ -90,7 +90,24 @@ Extrude tube { profile: section; from: 0mm; to: Ends.Top }
 
 - The Profile may have straight and circular sides. A circular wall ends in an exact ellipse.
 - The two ends must not meet inside the Profile, and the plane must not run along the Extrude.
-- An Extrude with a sloped end cannot carry `draft`, `<Hollow>`, or `Modify` features yet.
+- `Modify` takes holes through its flat sides, and plain through holes along it. Hole centers are measured as if the
+  ends were square, so a cut never moves a hole.
+- It cannot carry `draft`, `<Hollow>`, edge finishes, or other `Modify` features yet.
+
+An end may also be a construction `Cylinder` of the layout. The walls run up to its near side, as a tube is coped to
+fit another:
+
+```firmament
+Concept Struct Ends {
+  Axis Along { origin: [0mm, 0mm, 200mm]; direction: [0, 1, 0] }
+  Cylinder Runner { axis: Along; radius: 25mm }
+}
+Extrude tube { profile: section; from: 0mm; to: Ends.Runner }
+```
+
+- The Profile must lie within the Cylinder, seen along the Extrude.
+- Flat walls end in lines, circles and ellipses. A round wall ends in ellipses when the two radii are equal and the axes
+  cross, and otherwise in a curve fitted within 1e-7 mm.
 
 ## Drafted Extrude
 
@@ -528,7 +545,9 @@ outer boundary and optional circular inner openings. Its frame uses the outward 
 with its origin at the lower local bounds. Center coordinates and diameter must
 leave at least 0.01 mm of clearance at entry, exit and existing holes. Multiple
 holes retain the same support frame and selector. The finite cylinder corridor
-must be clear of other faces. Ambiguous, noncircular, tangent or interacting
+must be clear of other faces. `ThroughAll` cuts every wall in its way, such as both walls
+of a tube; a recess belongs to the first. `ThroughNext` stops after the first wall. A hole
+that would leave through a sloped or round face is refused. Ambiguous, noncircular, tangent or interacting
 supports reject. See the complete [bracket mounting-hole example](../../../../fixtures/Regression/OrientedComposeHoles/bracket-foot-hole.firmament).
 
 These side supports also admit `Hole<Counterbore>` and `Hole<Countersink>` with
@@ -556,7 +575,7 @@ blind side holes. Hole cuts that disconnect the remaining solid reject.
 | `Hole<Counterbore>` | adds `counterboreDiameter`, `counterboreDepth` |
 | `Hole<Countersink>` | adds `countersinkDiameter`, `countersinkAngle` |
 
-`end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. A field
+`end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. Side holes also take `ThroughNext`. A field
 from another variant, such as `counterboreDepth` on a Shaft hole, is an error.
 
 On a size-based `Box`, face-local `Hole<Shaft>` patterns may cross along

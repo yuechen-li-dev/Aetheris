@@ -189,7 +189,7 @@ internal static partial class BoundaryComposePlanner
         return FitBoundaryTrim(knots, start, end, sample);
     }
 
-    private static BSpline3Curve FitBoundaryTrim(IReadOnlyList<double> knots, Point3D start, Point3D end,
+    internal static BSpline3Curve FitBoundaryTrim(IReadOnlyList<double> knots, Point3D start, Point3D end,
         Func<double, (Point3D Point, Vector3D Tangent)> sample)
     {
         var spans = knots.Count - 1;

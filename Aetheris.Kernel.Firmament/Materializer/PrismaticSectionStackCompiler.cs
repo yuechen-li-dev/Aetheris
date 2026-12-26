@@ -157,6 +157,9 @@ public static class PrismaticSectionStackCompiler
     {
         var d = parsed.Diagnostics.ToList();
         if (parsed.Feature is null) { diagnostics = d; return null; }
+        // A slab has two level ends. Building one would drop the slope without a word.
+        if (parsed.Feature.Ends is not null)
+        { diagnostics = [.. d, $"profile-extrusion-end-unsupported:{parsed.Feature.Name}: this body ends on a sloped Plane and is not a stack of level sections."]; return null; }
         if (DraftedSectionStack.HasVaryingSections(parsed.Feature))
         {
             if (parsed.Feature.Hollow is not null)

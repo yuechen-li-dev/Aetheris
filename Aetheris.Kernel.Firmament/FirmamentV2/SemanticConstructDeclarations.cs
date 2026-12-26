@@ -82,7 +82,7 @@ public static class ConvexHullSemanticDeclaration { }
 [FirmamentField("On", "On", FirmamentSchemaValueKind.FaceSelector, Required = true, Choices = ["+Z", "-Z"], Description = "Entry face. On an oriented Extrude or Compose, +Z is the Profile's local extrusion axis; only a Shaft with ThroughAll is admitted there. Source Side faces also support separated through shafts, counterbores and countersinks, with circular openings retained as clearance exclusions. Center X/Y are local support coordinates, not screen coordinates.")]
 [FirmamentField("Center", "Center", FirmamentSchemaValueKind.Point, Required = true, Description = "Center in the support face.")]
 [FirmamentField("Diameter", "Diameter", FirmamentSchemaValueKind.Length, Required = true, Description = "Shaft diameter.", SourceEditable = true, ProjectionMember = nameof(ProjectDiameter))]
-[FirmamentField("End", "End", FirmamentSchemaValueKind.String, Required = true, Choices = ["ThroughAll", "Blind(5mm)"], Description = "ThroughAll cuts through the body. Blind(5mm) cuts to a finite depth; edit the expression for another depth.")]
+[FirmamentField("End", "End", FirmamentSchemaValueKind.String, Required = true, Choices = ["ThroughAll", "Blind(5mm)"], Description = "ThroughAll cuts through the body, every wall in the way. On a Side face, ThroughNext cuts the first wall only. Blind(5mm) cuts to a finite depth; edit the expression for another depth.")]
 [FirmamentField("CounterboreDiameter", "CounterboreDiameter", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Variants = ["Counterbore"], Description = "Relief diameter for Hole<Counterbore>; larger than the shaft diameter.")]
 [FirmamentField("CounterboreDepth", "CounterboreDepth", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Variants = ["Counterbore"], Description = "Positive relief depth for Hole<Counterbore>.")]
 [FirmamentField("CountersinkDiameter", "CountersinkDiameter", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Variants = ["Countersink"], Description = "Entry diameter for Hole<Countersink>; larger than the shaft diameter.")]
@@ -211,8 +211,8 @@ public static class PrismaticInterfaceSemanticDeclaration { }
 [FirmamentField("Pitch", "Pitch", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Threaded: the pitch of the thread.")]
 [FirmamentField("Engagement", "Engagement", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Pressed and Threaded: the least length.")]
 [FirmamentField("Count", "Count", FirmamentSchemaValueKind.Scalar, Description = "How many pairs touch, when A or B is a list.")]
-[FirmamentField("Cut", "Cut", FirmamentSchemaValueKind.Choice, Choices = ["Miter", "Butt"], Description = "Welded: how the members' ends are cut to meet.")]
-[FirmamentField("Primary", "Primary", FirmamentSchemaValueKind.ConstructReference, Description = "Butt: the member that runs through, when both sides name an end. Fused: the part whose material fills the space that the parts share.")]
+[FirmamentField("Cut", "Cut", FirmamentSchemaValueKind.Choice, Choices = ["Miter", "Butt", "Cope"], Description = "Welded: how the members' ends are cut to meet. Cope shapes an end to a round member.")]
+[FirmamentField("Primary", "Primary", FirmamentSchemaValueKind.ConstructReference, Description = "Butt and Cope: the member that runs through, when both sides name an end. Fused: the part whose material fills the space that the parts share.")]
 [FirmamentField("Weld", "Weld", FirmamentSchemaValueKind.String, Description = "Welded: the weld, as Fillet(3mm). The leg is no larger than the thinnest wall.")]
 public static class ContactInterfaceSemanticDeclaration { }
 

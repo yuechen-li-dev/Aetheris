@@ -59,6 +59,7 @@ that a part publishes.
 | --- | --- |
 | `cut: Miter` | Both ends are cut on the plane that halves the corner. The two lines must share that end. |
 | `cut: Butt` | One end is cut to the side of the other member, square or slanted. The member named without an end runs through; if both sides name an end, say which with `primary:`. |
+| `cut: Cope` | One end is shaped to the outside of a round member. The through member is named as for a butt. |
 | none | Nothing is cut. The parts must already touch. |
 
 - Cuts are worked out from the lines and sections before any part is built. A cut never moves a part, and
@@ -66,7 +67,29 @@ that a part publishes.
 - The built parts must touch. A miter's two faces must match, which needs the same section on both sides,
   turned alike. Welded parts that still share space are refused.
 - `weld: Fillet(3mm)` records the weld. It adds no solid. A leg larger than the thinnest wall it joins is refused.
-- A flat end against a round member is refused, because it would leave a gap. Coping is not available yet.
+- A flat end against a round member is refused, because it would leave a gap. Use `cut: Cope`.
+- A coped end must lie within the round member, seen along its line. Equal tubes fit if their lines cross.
+
+## Holes
+
+Write the holes in the member's own Template. They stay where they are however its ends are cut.
+
+```firmament
+Template<width: Length, wall: Length, length: Length>
+Struct DrilledTube {
+    Rect2 Outline { center: [0mm, 0mm]; size: [width, width] }
+    Profile Section { Loop Outer { Outline |> TraceLoop } Loop Inner { Outline |> TraceLoop |> Inset(wall, Round) } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+    Modify Body {
+        Hole<Shaft> Bolt { on: face(Body.Side("profile:Section.Outer.Bottom")); center: [width / 2, 60mm]; diameter: 9mm; end: ThroughAll }
+    }
+}
+```
+
+- `ThroughAll` cuts both walls of a tube. `ThroughNext` cuts the first one only.
+- Along the member, a hole is measured from where the member's line meets its start cut. On the `Bottom` and
+  `Right` faces it counts up from the start, on `Top` and `Left` from the end.
+- Side holes need a flat wall with straight edges. A round tube has none, and neither has a wall whose coped end is an arc.
 
 ## Cut list
 
@@ -81,6 +104,8 @@ Bench: 10 pieces in 4 shapes, 12 welds, 25.931 kg
 
 - Stock length is measured between the longest points, finished length along the line. Angles are measured from a square cut.
 - Pieces cut alike are one entry, and one part definition in the STEP file.
+- A coped end gives the diameter that it fits, and its angle when it does not meet the round member squarely.
+- Volume and mass are those of the finished piece, less its holes.
 - Mass needs a `Material` on the part whose `Identity` is in the [material library](materials.md).
 - Each weld lists its size and the length all round the cut end. How much of that is welded is not modelled.
 
@@ -90,7 +115,8 @@ The STEP file carries no weld symbols.
 
 The [workbench](../../../fixtures/Canonical/Structural/welded-workbench.firmament) and
 [a parametric frame used twice](../../../fixtures/Canonical/Structural/parametric-frame.firmament) are
-complete. Smaller ones lie beside them in `fixtures/Canonical/Structural/`. The library's
+complete. So are [a coped handrail](../../../fixtures/Canonical/Structural/coped-handrail.firmament) and
+[a drilled corner](../../../fixtures/Canonical/Structural/drilled-corner.firmament). Smaller ones lie beside them in `fixtures/Canonical/Structural/`. The library's
 `Standard.Structural.WeldedWorkbench` gives the same bench from a width, depth, height, tube size, wall and
 material.
 

@@ -741,6 +741,7 @@ public static partial class FirmamentBuildAndExport
         if (v2Parse.BoundComposition is not null || (!v2Parse.OwnsUnifiedAdmission && PrismaticProfileCompositionParser.IsCompositionSource(materializerSource)))
         {
             var parsed = v2Parse.BoundComposition ?? PrismaticProfileCompositionParser.Parse(materializerSource);
+            if (parsed.Feature?.Ends is not null) return ExportSlopedHost(materializerSource, parsed, v2Parse.OriginalSource ?? v2Parse.DiagnosticSource, v2Parse.Document);
             if (TryExportProfileCornerHost(materializerSource, parsed, (v2Parse.OriginalSource ?? v2Parse.DiagnosticSource), v2Parse.Document) is { } cornerHost)
                 return cornerHost;
             var stack = PrismaticSectionStackCompiler.Normalize(parsed, out var diagnostics);

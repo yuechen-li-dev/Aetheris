@@ -213,6 +213,8 @@ public sealed record PrismaticProfileCompositionFeature(
 {
     /// <summary>Set when the body is declared hollow; normalization derives the cavity from the exterior.</summary>
     public PrismaticHollowIntent? Hollow { get; init; }
+    /// <summary>Set when the Base ends on a sloped Plane. The operation's own interval is then measured at the Profile's origin, and a section stack cannot build it.</summary>
+    public ProfileExtrusionEnds? Ends { get; init; }
     public IReadOnlyList<PrismaticFaceHoleFeature> FaceHoles { get; init; } = [];
     internal PrismaticCylindricalRoof? Roof { get; init; }
     internal IReadOnlyList<PrismaticPlanarCapAddition> PlanarCapAdditions { get; init; } = [];
@@ -235,6 +237,10 @@ public sealed record PrismaticFaceHoleFeature(string Name, string StableId, stri
     public bool IsBottomEntry { get; init; }
     public Point3D? WorldMouth { get; init; }
     public Vector3D? WorldAxis { get; init; }
+    /// <summary>End: ThroughNext. Otherwise a through hole cuts every wall in its way.</summary>
+    public bool StopsAtFirstWall { get; init; }
+    /// <summary>Which wall of a through hole this is, counted from 0 at its mouth.</summary>
+    internal int Wall { get; init; }
 }
 public sealed record PrismaticSectionRegion(
     ResolvedProfile2D Outer, IReadOnlyList<ResolvedProfile2D> Holes, IReadOnlyList<string> Provenance);
@@ -488,6 +494,7 @@ public static class PrismaticProfileCompositionParser
         var interiorOperations = new List<PrismaticProfileOperation>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         PrismaticCylindricalRoof? roof = null;
+        ProfileExtrusionEnds? ends = null;
         foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Base" or "Add" or "Remove"))
         {
             var fields = new FirmamentSyntaxFields(declaration, diagnostics);
@@ -509,7 +516,19 @@ public static class PrismaticProfileCompositionParser
                     planarCapAdditions.Add(new(name, profile, seat, slope!));
                 continue;
             }
-            var from = fields.Number("From", "mm"); var to = fields.Number("To", "mm");
+            double from, to;
+            if (declaration.Type.Name.Text == "Base" && profiles.TryGetValue(profile, out var sectionOfBase)
+                && declaration.Body?.Statements.OfType<FieldSyntax>().Any(f => (FirmamentSyntaxFields.SameField(f.Name.Text, "From") || FirmamentSyntaxFields.SameField(f.Name.Text, "To"))
+                    && f.Value is MemberSyntax) == true)
+            {
+                var errors = new List<string>(); (double Depth, ProfileEndSlope Slope, ProfileEndRound? Round)? Read(string side) => ProfileAuthoringParser.ReadExtrudeEnd(source, name, fields.Take(side), side.ToLowerInvariant(), sectionOfBase.EffectiveConstructionPlane, null, errors);
+                var (low, high) = (Read("From"), Read("To"));
+                if (errors.Count > 0) { diagnostics.AddRange(errors); fields.Complete(); continue; }
+                (from, to) = (low!.Value.Depth, high!.Value.Depth);
+                if (low.Value.Slope != default || high.Value.Slope != default || low.Value.Round is not null || high.Value.Round is not null)
+                    ends = new(low.Value.Slope, high.Value.Slope) { StartRound = low.Value.Round, EndRound = high.Value.Round };
+            }
+            else (from, to) = (fields.Number("From", "mm"), fields.Number("To", "mm"));
             var role = fields.Word("Role") ?? declaration.Type.Name.Text;
             var draftExpression = fields.Take("Draft");
             var neutralExpression = fields.Take("Neutral");
@@ -933,16 +952,16 @@ public static class PrismaticProfileCompositionParser
                         blindShaft -= N(diameter, "d") / 2d / Math.Tan(includedAngle * Math.PI / 360d);
                 }
                 if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !hasCenter || !diameter.Success
-                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
+                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase) && !(sideSource is not null && ThroughNext(end)))
                     || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d)
-                    diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll for a positive-diameter hole or Blind(depth) for a plain shaft.");
+                    diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll or ThroughNext for a positive-diameter hole or Blind(depth) for a plain shaft.");
                 else if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
                 else
                 {
                     var hole = new PrismaticFaceHoleFeature(name, $"hole:{compose.Name.Text}.{name}", sideSource ?? "", center[0], center[1], N(diameter, "d"), schemaVariant,
                         schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
                         counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle)
-                        { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle };
+                        { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle, StopsAtFirstWall = ThroughNext(end) };
                     if (bottomEntry)
                     {
                         // Box centers use the stock XY frame on both caps. Only the inward drilling axis flips.
@@ -956,7 +975,7 @@ public static class PrismaticProfileCompositionParser
                 }
                 continue;
             }
-            if (from.Success && end.Success && string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
+            if (from.Success && end.Success && (string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase) || ThroughNext(end)))
             {
                 // Through from a Construction Plane: a planar-face through hole whose entry is the face the plane lies on.
                 if (schemaVariant != "Shaft" || !hasCenter || !diameter.Success || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d
@@ -971,7 +990,7 @@ public static class PrismaticProfileCompositionParser
                 if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
                 var mouth = throughPlane!.Origin + throughPlane.AxisX.ToVector() * center[0] + throughPlane.AxisY.ToVector() * center[1];
                 faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", "", center[0], center[1], N(diameter, "d"))
-                    { FromPlane = throughPlane, WorldMouth = mouth, WorldAxis = throughPlane.AxisZ.ToVector() });
+                    { FromPlane = throughPlane, WorldMouth = mouth, WorldAxis = throughPlane.AxisZ.ToVector(), StopsAtFirstWall = ThroughNext(end) });
                 continue;
             }
             if (from.Success)
@@ -1274,7 +1293,7 @@ public static class PrismaticProfileCompositionParser
         }
         var levels = operations.SelectMany(o => new[] { o.From, o.To }).Concat(countersinkHoles.Select(h => h.ConeFrom)).Distinct().Order().ToArray();
         operations.AddRange(interiorOperations);
-        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills } : null;
+        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, Ends = ends, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills } : null;
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
     }
 
@@ -1295,7 +1314,7 @@ public static class PrismaticProfileCompositionParser
         return !fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "From"))
             && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On") && (string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase) && HostFaceAxis(f.Value, bodyName, stockName) == "+Z"
                 || SideSource(f.Value, bodyName) is not null && new[] { "Shaft", "Counterbore", "Countersink" }.Contains(variant, StringComparer.OrdinalIgnoreCase)))
-            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && (sideShaft || FirmamentSyntaxValues.Reference(f.Value) == "ThroughAll"));
+            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && (sideShaft || FirmamentSyntaxValues.Reference(f.Value) is "ThroughAll" or "ThroughNext"));
     }
     /// <summary>
     /// The host's planar Side faces, spelled as an author writes them in a hole's On: one per straight
@@ -1310,6 +1329,8 @@ public static class PrismaticProfileCompositionParser
             .ToArray();
         return faces.Length == 0 ? "" : $" Side faces of {bodyName}: {string.Join(", ", faces.Take(12))}{(faces.Length > 12 ? $" and {faces.Length - 12} more" : "")}.";
     }
+
+    private static bool ThroughNext(Match end) => string.Equals(end.Groups["end"].Value, "ThroughNext", StringComparison.OrdinalIgnoreCase);
 
     private static string? SideSource(ExpressionSyntax? expression, string bodyName)
     {

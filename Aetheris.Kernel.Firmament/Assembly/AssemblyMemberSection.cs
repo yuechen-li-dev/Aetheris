@@ -16,6 +16,16 @@ internal sealed class AssemblyMemberSection
 
     internal LineArcProfileLoop2D Outer => Loops.Single(l => !l.IsHole);
 
+    /// <summary>The one circle that the outside is, or null.</summary>
+    internal ((double X, double Y) Center, double Radius)? Round
+    {
+        get
+        {
+            var rounds = Outer.Curves.Select(c => c switch { LineArcFullCircle2D f => (f.Center, f.Radius), LineArcCircularArc2D a => (a.Center, a.Radius), _ => default }).ToArray(); var one = rounds[0];
+            return one.Radius > 0 && rounds.All(r => Math.Abs(r.Radius - one.Radius) + Math.Abs(r.Center.X - one.Center.X) + Math.Abs(r.Center.Y - one.Center.Y) < 1e-9) ? one : null;
+        }
+    }
+
     /// <summary>The section a Struct extrudes, or why it cannot stand along a line.</summary>
     internal static AssemblyMemberSection? Read(string catalog, string template, string application, double length, out string? refusal)
     {

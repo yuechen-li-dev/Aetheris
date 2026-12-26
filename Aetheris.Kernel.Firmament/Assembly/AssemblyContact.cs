@@ -397,8 +397,9 @@ internal static class AssemblyContactAuthoring
                 if (visible.FirstOrDefault(i => i.Path.ToString() == world) is not { Member: { } member, ResolvedTransform: { } placed } owner || !geometry.InstanceBodies.TryGetValue(owner.StableId, out var body)) return null;
                 var frame = Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(placed.Matrix);
                 var origin = frame.Apply(new Aetheris.Kernel.Core.Math.Point3D(0, 0, 0)); var along = frame.Apply(new Aetheris.Kernel.Core.Math.Point3D(0, 0, 1)) - origin;
-                var faces = body.Topology.Faces.Where(f => end.Length == 0 || surfaces.Place(owner, f.Id.Value) is { IsPlane: true } face
-                    && Math.Abs(face.Outward.Dot(along)) > 1e-6 * face.Outward.Length
+                var faces = body.Topology.Faces.Where(f => end.Length == 0 || surfaces.Place(owner, f.Id.Value) is { } face
+                    && ((end == "Start" ? member.Start : member.End).RoundMm is { } round ? face.IsCylinder && face.IsBore && Math.Abs(2 * face.Surface.Cylinder!.Value.Radius - round) < 1e-6
+                        : face.IsPlane && Math.Abs(face.Outward.Dot(along)) > 1e-6 * face.Outward.Length)
                     && (face.Triangles.Average(t => (t.A - origin).Dot(along)) < member.FinishedLengthMm / 2) == (end == "Start")).Select(f => f.Id.Value).ToArray();
                 return new(end.Length == 0 ? world : world + "." + end, owner, faces);
             }
@@ -435,7 +436,7 @@ internal static class AssemblyContactAuthoring
             Error(measured.Code!, $"Contact '{name}' is {contact.Kind}: '{a.Path}' and '{b.Path}' {measured.Reason}" + (contact.Weld switch
             {
                 { Cut: AssemblyEndCutKind.Miter } => " A miter needs the same section on both sides, turned alike with up.",
-                { Cut: null, AEnd: not null, BEnd: not null } => " Give the contact a cut: Miter, or a cut: Butt with the member that runs through as primary.",
+                { Cut: null, AEnd: not null, BEnd: not null } => " Give the contact a cut: Miter, or a cut: Butt or Cope with the member that runs through as primary.",
                 _ => "",
             }), contact.SourceSpan);
         }
@@ -491,8 +492,8 @@ internal static class AssemblyContactAuthoring
             double? wall = new[] { a.Owner.Member?.WallMm, b.Owner.Member?.WallMm }.Min();
             if (weld.SizeMm is { } leg && wall is { } thin && leg > thin + 1e-9)
                 Error("weld-size", FormattableString.Invariant($"Contact '{name}' has a {leg:0.###} mm fillet on a wall {thin:0.###} mm thick. A fillet is no larger than the thinnest wall that it joins."), contact.SourceSpan);
-            // A butt is welded round the end that was trimmed, a miter round either.
-            double? around = weld.AEnd is "Start" or "End" && a.Owner.Member is { } first && weld.Cut != AssemblyEndCutKind.Butt | (weld.AEnd == "Start" ? first.Start : first.End) is { Cut: AssemblyEndCutKind.Butt }
+            // A butt or a cope is welded round the end that was trimmed, a miter round either.
+            double? around = weld.AEnd is "Start" or "End" && a.Owner.Member is { } first && weld.Cut is not (AssemblyEndCutKind.Butt or AssemblyEndCutKind.Cope) | (weld.AEnd == "Start" ? first.Start : first.End) is { Cut: AssemblyEndCutKind.Butt or AssemblyEndCutKind.Cope }
                 ? weld.AEnd == "Start" ? first.AroundStartMm : first.AroundEndMm
                 : weld.BEnd is "Start" or "End" && b.Owner.Member is { } second ? weld.BEnd == "Start" ? second.AroundStartMm : second.AroundEndMm : null;
             return new(weld.Cut, weld.Kind, weld.SizeMm, around, wall);

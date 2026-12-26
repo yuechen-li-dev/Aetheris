@@ -537,6 +537,7 @@ public sealed partial class AssemblyM1Pipeline
         if (geometry is not null)
         {
             var surfaces = new AssemblyContactGeometry(validatedIr, geometry);
+            validatedIr = MeasureMembers(validatedIr, geometry);
             using (BuildPerfTrace.Phase("assembly.contacts")) validatedIr = validatedIr with { Contacts = AssemblyContactAuthoring.Measure(validatedIr, geometry, surfaces, diagnostics) };
             using (BuildPerfTrace.Phase("assembly.overlaps")) validatedIr = ValidateSolidOverlap(validatedIr, geometry, surfaces, diagnostics, overlapSeverity, cache,
                 definitions.Values.Where(d => d.InputKey is not null).ToDictionary(d => d.DefinitionIdentity, d => d.InputKey!, StringComparer.Ordinal));
@@ -736,6 +737,21 @@ public sealed partial class AssemblyM1Pipeline
         }
     }
 
+    /// <summary>A member's volume is its section times its length until it has holes or a coped end. Then the finished body says.</summary>
+    private static AssemblyIr MeasureMembers(AssemblyIr ir, AssemblyExecutedGeometry geometry)
+    {
+        if (!ir.Instances.Any(i => i.Member is not null)) return ir;
+        var known = new Dictionary<string, double?>(StringComparer.Ordinal);
+        double? Of(AssemblyInstanceIr i)
+        {
+            if (!known.TryGetValue(i.DefinitionIdentity, out var volume))
+                known[i.DefinitionIdentity] = volume = geometry.InstanceBodies.TryGetValue(i.StableId, out var body) && BrepMassProperties.TryEvaluateExactVolume(body, out var mass) ? mass.AbsoluteVolume : null;
+            return volume;
+        }
+        return ir with { Instances = ir.Instances.Select(i => i.Member is { } member && Of(i) is { } volume && Math.Abs(volume - member.VolumeMm3) > 1e-7 * volume
+            ? i with { Member = member with { VolumeMm3 = Math.Round(volume, 3) } } : i).ToArray() };
+    }
+
     private static AssemblyIr ValidateSolidOverlap(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics,
         AssemblyDiagnosticSeverity severity, AssemblyDefinitionCache? cache, IReadOnlyDictionary<string, string> content)
     {
@@ -751,7 +767,7 @@ public sealed partial class AssemblyM1Pipeline
         {
             var weld = welds[(overlap.A.StableId, overlap.B.StableId)]; var at = overlap.Witness;
             diagnostics.Add(new("assembly-weld-overlap", FormattableString.Invariant($"'{overlap.A.Path}' and '{overlap.B.Path}' are welded by '{weld.Name}' and still share space, at [{at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}] mm. ")
-                + "Welded parts are cut to meet. Give the contact a cut: Miter, or a cut: Butt with the member that runs through as primary.") { SourceSpan = weld.SourceSpan });
+                + "Welded parts are cut to meet. Give the contact a cut: Miter, or a cut: Butt or Cope with the member that runs through as primary.") { SourceSpan = weld.SourceSpan });
         }
         // A rack of twenty equal shelves is one finding.
         foreach (var same in found.Where(o => !welds.ContainsKey((o.A.StableId, o.B.StableId))).GroupBy(o => (o.A.DefinitionIdentity, o.B.DefinitionIdentity)))

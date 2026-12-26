@@ -1,8 +1,10 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Numerics;
 using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Firmament.Materializer;
@@ -149,6 +151,7 @@ public static class PlanarFaceThroughHole
     {
         // Successful planning receipts are not errors when a later feature is refused.
         PrismaticSectionStackEmissionResult Fail(string reason) => new(null, emitted.Plan, [$"compose-face-hole:{hole.Name}:{reason}"]);
+        var suffix = hole.Wall == 0 ? "" : $":{hole.Wall + 1}";
         var source = emitted.Plan?.TopologyPlan; var body = emitted.Body;
         if (source is null || body is null) return Fail("missing-host-plan");
         FaceId entryId; PlanarFaceSupport? entry;
@@ -261,7 +264,13 @@ public static class PlanarFaceThroughHole
                 return bounds.Max(C) <= Math.Min(C(mouth), C(end)) - extent - MinimumClearance + Tol
                     || bounds.Min(C) >= Math.Max(C(mouth), C(end)) + extent + MinimumClearance - Tol;
             });
-            if (!separated) return Fail("tool-corridor-interaction-not-admitted");
+            // A sloped end has a wide box. The tool also clears it when it lies wholly on one side of its plane.
+            if (!separated && body.TryGetFaceSurface(face.Id, out var beside) && beside?.Plane is { } besidePlane)
+            {
+                var across = besidePlane.Normal.ToVector(); double from = (mouth - besidePlane.Origin).Dot(across), to = (end - besidePlane.Origin).Dot(across);
+                separated = from * to > 0 && Math.Min(Math.Abs(from), Math.Abs(to)) >= outerRadius * Math.Sqrt(Math.Max(0d, 1d - Math.Pow(across.Dot(axis), 2))) + MinimumClearance - Tol;
+            }
+            if (!separated) return Fail("tool-corridor-interaction-not-admitted: another face, such as an end cut or a bend, is in the way of this hole or within 0.01 mm of it. Move the hole.");
         }
         if (hole.BlindShaftDepth is { } shaftDepth)
         {
@@ -309,7 +318,7 @@ public static class PlanarFaceThroughHole
             var seam = Edge(top.Start, bottom.Start, CurveGeometry.FromLine(new Line3Curve(points[top.Start], Direction3D.Create(delta))), new(0, delta.Length));
             var loop = Loop((top.A, false), (top.B, false), (seam, false), (bottom.B, true), (bottom.A, true), (seam, true));
             var face = Face([loop], surface, false); cavityFaces.Add(face);
-            cavityDescendants.Add(new($"{hole.StableId}:wall:{role}", "Face", role, hole.StableId, Face: face, ParentStableId: hole.StableId));
+            cavityDescendants.Add(new($"{hole.StableId}:wall:{role}{suffix}", "Face", role, hole.StableId, Face: face, ParentStableId: hole.StableId));
         }
         var shaftStart = mouthRing; var shaftStation = 0d;
         if (hole.Variant == "Counterbore")
@@ -333,8 +342,8 @@ public static class PlanarFaceThroughHole
         var oldBody = source.Topology.Bodies.Single(); topology.AddBody(new(oldBody.Id, oldBody.ShellIds));
         var correspondence = new SemanticTopologyCorrespondence(source.Correspondence.BodyStableId,
             source.Correspondence.Descendants.Select(item => item.Face == entryId ? item with { Face = entryFace } : item.Face == exit.Id ? item with { Face = exitFace } : item).Concat(new SemanticTopologyDescendant[] {
-                new($"{hole.StableId}:entry", "Loop", SemanticTopologyRole.HoleEntryLoop, hole.StableId, Loop: entryLoop, ParentStableId: hole.StableId),
-                new($"{hole.StableId}:exit", "Loop", SemanticTopologyRole.HoleExitLoop, hole.StableId, Loop: exitLoop, ParentStableId: hole.StableId)
+                new($"{hole.StableId}:entry{suffix}", "Loop", SemanticTopologyRole.HoleEntryLoop, hole.StableId, Loop: entryLoop, ParentStableId: hole.StableId),
+                new($"{hole.StableId}:exit{suffix}", "Loop", SemanticTopologyRole.HoleExitLoop, hole.StableId, Loop: exitLoop, ParentStableId: hole.StableId)
             }).Concat(cavityDescendants).ToArray(), source.Provenance.Concat(["PlanarFaceThroughHole", "PositiveEntryExitClearance", "SeparatedCavityEnvelopes", "ConservativeFiniteCorridor"]).ToArray());
         PrismaticSectionStackFacePlanMapping TrimmedHost(PrismaticSectionStackFacePlanMapping mapping, FaceId replacement) =>
             mapping with
@@ -355,6 +364,45 @@ public static class PlanarFaceThroughHole
             { FaceHoleCavities = source.FaceHoleCavities.Append(new(hole.StableId, mouth, axis, exit.Depth, outerRadius, cavityFaces)).ToArray() };
         var materialized = PrismaticSectionStackBrepMaterializer.TryMaterialize(plan);
         if (materialized.Body is null) return Fail(string.Join(";", materialized.Diagnostics));
-        return new(materialized.Body, emitted.Plan! with { TopologyPlan = plan, Correspondence = correspondence, Vertices = points.Count, Edges = topology.Edges.Count(), Faces = topology.Faces.Count() }, emitted.Diagnostics, correspondence);
+        var drilledHost = new PrismaticSectionStackEmissionResult(materialized.Body, emitted.Plan! with { TopologyPlan = plan, Correspondence = correspondence, Vertices = points.Count, Edges = topology.Edges.Count(), Faces = topology.Faces.Count() }, emitted.Diagnostics, correspondence);
+        return hole.StopsAtFirstWall ? drilledHost : Onward();
+
+        // Through all means every wall in the way, as in a tube. Recesses belong to the first one.
+        PrismaticSectionStackEmissionResult Onward()
+        {
+            var farSide = mouth + axis * exit.Depth; var onward = double.PositiveInfinity; var cut = materialized.Body; var hits = new List<AnalyticRayHit>();
+            foreach (var face in cut.Topology.Faces)
+            {
+                if (!cut.TryGetFaceSurface(face.Id, out var surface) || surface is null) continue;
+                if (surface.Plane is null && surface.Cylinder is null && surface.Cone is null && surface.Sphere is null && surface.Torus is null)
+                {
+                    // Nothing here can say where a ray meets this surface. In the way, it counts as met.
+                    var reach = face.LoopIds.SelectMany(l => cut.Topology.GetLoop(l).CoedgeIds).Select(c => cut.Topology.GetEdge(cut.Topology.GetCoedge(c).EdgeId))
+                        .SelectMany(e => new[] { points[e.StartVertexId], points[e.EndVertexId] }).Select(p => p - farSide).ToArray();
+                    bool Spans(Vector3D way) => reach.Min(d => d.Dot(way)) < radius && reach.Max(d => d.Dot(way)) > -radius;
+                    if (reach.Max(d => d.Dot(axis)) > MinimumClearance && Spans(radial) && Spans(normal.Cross(radial))) onward = Math.Min(onward, Math.Max(MinimumClearance, reach.Min(d => d.Dot(axis))));
+                    continue;
+                }
+                for (var ring = 0; ring < 3; ring++)
+                    for (var turn = 0; turn < (ring == 0 ? 1 : 12); turn++)
+                    {
+                        var from = farSide + (radial * Math.Cos(turn * Math.PI / 6) + normal.Cross(radial) * Math.Sin(turn * Math.PI / 6)) * (radius * ring / 2 * (1 - 1e-6));
+                        if (surface.Plane is { } flat)
+                        {
+                            var steep = flat.Normal.ToVector().Dot(axis); if (Math.Abs(steep) < 1e-9) continue;
+                            var distance = (flat.Origin - from).Dot(flat.Normal.ToVector()) / steep; if (distance < MinimumClearance) continue;
+                            if (!AnalyticPlanarFaceDomain.TryContainsInPlanarFace(cut, face.Id, from + axis * distance, ToleranceContext.Default, default, out var inside) || inside) onward = Math.Min(onward, distance);
+                            continue;
+                        }
+                        hits.Clear(); AnalyticDisplayQuery.CollectIntersectFaceHits(cut, face.Id, new Ray3D(from + axis * MinimumClearance, Direction3D.Create(axis)), hits);
+                        foreach (var hit in hits) onward = Math.Min(onward, hit.Distance + MinimumClearance);
+                    }
+            }
+            if (double.IsInfinity(onward)) return drilledHost;
+            var again = Apply(drilledHost, hole with { Variant = "Shaft", RecessDiameter = null, RecessDepth = null, AngleDegrees = null,
+                WorldMouth = farSide + axis * onward, WorldAxis = axis, Wall = hole.Wall + 1 }, allowConvexRoundedCorner);
+            return again.Body is not null ? again : Fail(FormattableString.Invariant(
+                $"through-all-blocked: behind the first wall the drill meets more material {exit.Depth + onward:0.###} mm in, which it cannot leave squarely through flat faces ({string.Join("; ", again.Diagnostics)}). Use End: ThroughNext to cut the first wall only."));
+        }
     }
 }

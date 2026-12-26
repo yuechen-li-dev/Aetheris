@@ -58,7 +58,7 @@ public sealed class ExtrudeToPlaneTests
     [InlineData("[-1,0,1]", "[1,0,1]", "30mm", "Ends.A", "", "profile-extrusion-ends-cross")]
     [InlineData("[0,0,1]", "[1,0,0]", "30mm", "Ends.A", "", "profile-extrusion-end-parallel")]
     [InlineData("[0,0,1]", "[0,0,1]", "30mm", "Ends.Nowhere", "", "profile-extrusion-end-unresolved")]
-    [InlineData("[0,0,1]", "[1,0,2]", "90mm", "Ends.A", "Modify Body { Hole<Shaft> H { on: +Z; center: Point2(0mm, 0mm); diameter: 5mm; end: ThroughAll } }", "profile-extrusion-end-unsupported")]
+    [InlineData("[0,0,1]", "[1,0,2]", "90mm", "Ends.A", "Modify Body { Hole<Shaft> H { on: +Z; center: Point2(0mm, 18.5mm); diameter: 1mm; end: Blind(5mm) } }", "profile-extrusion-end-unsupported")]
     public void WhatCannotBeCutSaysWhy(string start, string end, string at, string from, string more, string code)
     {
         var built = FirmamentBuildAndExport.CompileSource(Tube(Square, start, end, at, from, more));

@@ -31,6 +31,6 @@ internal static class AssemblyCutListCommand
                 + (w.AroundMm is { } around ? FormattableString.Invariant($", {around:0.#} mm all round") : ""));
         return 0;
 
-        static string End(AssemblyMemberEnd end) => end.AngleDegrees == 0 ? "square" : FormattableString.Invariant($"{end.AngleDegrees:0.###}°");
+        static string End(AssemblyMemberEnd end) => end.RoundMm is { } round ? FormattableString.Invariant($"coped to {round:0.###} mm round") + (end.AngleDegrees == 0 ? "" : FormattableString.Invariant($" at {end.AngleDegrees:0.###}°")) : end.AngleDegrees == 0 ? "square" : FormattableString.Invariant($"{end.AngleDegrees:0.###}°");
     }
 }

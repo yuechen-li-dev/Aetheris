@@ -35,5 +35,6 @@ Agreed 2026-12-25.
   one uncovered a solver fault: a small support froze the part above it. Report `reports/2026-12/fea-measured-parts.md`.
 - [ ] **9d. Measured assemblies.** One bonded and one pinned, load against deflection, with the stiffness of the fixture. No
   published set with full dimensions was found, so these must be measured. The report lists what to record.
-- [ ] **10. Members with holes and copes:** `Modify` on an Extrude with a sloped end, then an end coped to a round member.
+- [x] **10. Members with holes and copes.** `Modify` on an Extrude with a sloped end, and `cut: Cope` to a round member.
+  Report `reports/2026-12/members-holes-and-copes.md`.
 - [ ] **11. Piping** has the debt that Structural had. Rewrite it the same way.

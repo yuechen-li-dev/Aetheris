@@ -34,6 +34,7 @@ internal sealed class CellBasis
             for (int z = 0; z <= 2; z++) for (int y = 0; y <= 2; y++) for (int x = 0; x <= 2; x++)
                 if (x % 2 + y % 2 + z % 2 == 1) offsets.Add((x, y, z));
         Offsets = offsets.ToArray();
+        Count = offsets.Count;
         natural = Offsets.Select(o => (2d * o.X / order - 1, 2d * o.Y / order - 1, 2d * o.Z / order - 1)).ToArray();
         // The mean of N^2 over a full cell, by a rule that is exact for it.
         var mass = new double[Count];
@@ -48,7 +49,7 @@ internal sealed class CellBasis
     public int Order { get; }
     /// <summary>Node positions in the cell, in steps of the node lattice.</summary>
     public IReadOnlyList<(int X, int Y, int Z)> Offsets { get; }
-    public int Count => Offsets.Count;
+    public int Count { get; }
     public int DegreesOfFreedom => 3 * Count;
     /// <summary>Mean of each shape function squared over a full cell.</summary>
     public IReadOnlyList<double> MeanSquare { get; }
@@ -94,6 +95,30 @@ internal sealed class CellBasis
         if (x == 0) return (-.5 * xi * b * c, .25 * (1 - xi * xi) * y * c, .25 * (1 - xi * xi) * b * z);
         if (y == 0) return (.25 * x * (1 - eta * eta) * c, -.5 * eta * a * c, .25 * a * (1 - eta * eta) * z);
         return (.25 * x * b * (1 - zeta * zeta), .25 * a * y * (1 - zeta * zeta), -.5 * zeta * a * b);
+    }
+
+    /// <summary>Derivatives of every node's function with respect to position.</summary>
+    public void Gradients(BoundingBox3D bounds, double xi, double eta, double zeta, Span<Vector3D> gradients)
+    {
+        double sx = 2 / (bounds.Max.X - bounds.Min.X), sy = 2 / (bounds.Max.Y - bounds.Min.Y), sz = 2 / (bounds.Max.Z - bounds.Min.Z);
+        for (int n = 0; n < Count; n++) { var g = Gradient(n, xi, eta, zeta); gradients[n] = new(g.Xi * sx, g.Eta * sy, g.Zeta * sz); }
+    }
+
+    /// <summary>The strain at a point for the cell's displacements, as <see cref="StrainMatrix"/> times them.</summary>
+    public double[] Strain(BoundingBox3D bounds, double xi, double eta, double zeta, ReadOnlySpan<double> displacements)
+    {
+        Span<Vector3D> gradients = stackalloc Vector3D[Count];
+        Gradients(bounds, xi, eta, zeta, gradients);
+        double xx = 0, yy = 0, zz = 0, xy = 0, yz = 0, xz = 0;
+        for (int n = 0; n < gradients.Length; n++)
+        {
+            var g = gradients[n]; double x = displacements[3 * n], y = displacements[3 * n + 1], z = displacements[3 * n + 2];
+            xx += g.X * x; yy += g.Y * y; zz += g.Z * z;
+            xy += g.Y * x; xy += g.X * y;
+            yz += g.Z * y; yz += g.Y * z;
+            xz += g.Z * x; xz += g.X * z;
+        }
+        return [xx, yy, zz, xy, yz, xz];
     }
 
     /// <summary>Strain (xx, yy, zz, xy, yz, xz; engineering shear) from the cell's displacements.</summary>

@@ -480,7 +480,8 @@ public static partial class LinearElasticSolver
             combined=new double[size,size];
             for(var a=0;a<3*nodes;a++)foreach(var (at,weight) in maps[a/3])for(var b=0;b<size;b++)combined[at+a%3,b]+=weight*half[a,b];
         }
-        for(var a=0;a<size;a++)for(var b=0;b<size;b++)matrix.Add(3*order[a/3]+a%3,3*order[b/3]+b%3,combined[a,b]);
+        var columns=new int[size];for(var b=0;b<size;b++)columns[b]=3*order[b/3]+b%3;
+        for(var a=0;a<size;a++)matrix.AddRow(columns[a],columns,System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpan(ref combined[a,0],size));
     }
 
     private static void AddTransformedLoad(double[] load,IReadOnlyList<int> rawNodeIds,IReadOnlyList<double> local,IReadOnlyDictionary<int,IReadOnlyList<(int EffectiveNode,double Weight)>> mappings)
@@ -932,7 +933,8 @@ public static partial class LinearElasticSolver
 
         public double[] Strain(CellIndex index, BoundingBox3D bounds, double xi, double eta, double zeta, double[] local)
         {
-            var b = basis.Order == 1 ? BMatrix(bounds, xi, eta, zeta) : basis.StrainMatrix(bounds, xi, eta, zeta);
+            if (basis.Order > 1) return basis.Strain(bounds, xi, eta, zeta, local);
+            var b = BMatrix(bounds, xi, eta, zeta);
             var strain = new double[6];
             for (int i = 0; i < 6; i++) for (int j = 0; j < local.Length; j++) strain[i] += b[i, j] * local[j];
             if (!cells.TryGetValue(index, out var modes)) return strain;
@@ -1119,7 +1121,7 @@ public static partial class LinearElasticSolver
             var bounds=cells[fragment.Cell];var penalty=gamma*young/NitscheLength(nodeId.Mesh,bounds,h);var ids=nodeId.CellKeys(fragment.Cell).Select(key=>nodeId[key]).ToArray();int count=3*ids.Length;var local=new double[count,count];var localLoad=new double[count];
             foreach(var point in fragment.Points)
             {
-                var natural=Natural(bounds,point.Position);var b=nodeId.Mesh.Basis.StrainMatrix(bounds,natural.X,natural.Y,natural.Z);var tractions=TractionColumns(b,d,point.OutwardNormal);
+                var natural=Natural(bounds,point.Position);var tractions=TractionColumns(nodeId.Mesh.Basis,bounds,natural,d,point.OutwardNormal);
                 for(var i=0;i<count;i++)
                 {
                     var ni=point.ShapeFunctions[i/3];var ci=i%3;var consistencyI=tractions[i].Dot(constraint.ValueMeters);
@@ -1139,13 +1141,18 @@ public static partial class LinearElasticSolver
     private static double NitscheLength(LeafMesh mesh,BoundingBox3D cell,double smallest)=>
         mesh.IsRefined?double.Min(cell.Max.X-cell.Min.X,double.Min(cell.Max.Y-cell.Min.Y,cell.Max.Z-cell.Min.Z)):smallest;
 
-    private static Vector3D[] TractionColumns(double[,] b,double[,] d,Vector3D normal)
+    /// <summary>The traction on a plane for a unit value of each of the cell's displacements. The material is isotropic.</summary>
+    private static Vector3D[] TractionColumns(CellBasis basis,BoundingBox3D bounds,(double X,double Y,double Z) at,double[,] d,Vector3D normal)
     {
-        var result=new Vector3D[b.GetLength(1)];
-        for(var column=0;column<result.Length;column++)
+        Span<Vector3D> gradients=stackalloc Vector3D[basis.Count];basis.Gradients(bounds,at.X,at.Y,at.Z,gradients);
+        double main=d[0,0],side=d[0,1],shear=d[3,3];
+        var result=new Vector3D[3*gradients.Length];
+        for(var n=0;n<gradients.Length;n++)
         {
-            var s=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)s[i]+=d[i,j]*b[j,column];
-            result[column]=new(s[0]*normal.X+s[3]*normal.Y+s[5]*normal.Z,s[3]*normal.X+s[1]*normal.Y+s[4]*normal.Z,s[5]*normal.X+s[4]*normal.Y+s[2]*normal.Z);
+            var g=gradients[n];double x=shear*g.X,y=shear*g.Y,z=shear*g.Z;
+            result[3*n]=new(main*g.X*normal.X+y*normal.Y+z*normal.Z,y*normal.X+side*g.X*normal.Y,z*normal.X+side*g.X*normal.Z);
+            result[3*n+1]=new(side*g.Y*normal.X+x*normal.Y,x*normal.X+main*g.Y*normal.Y+z*normal.Z,z*normal.Y+side*g.Y*normal.Z);
+            result[3*n+2]=new(side*g.Z*normal.X+x*normal.Z,side*g.Z*normal.Y+y*normal.Z,x*normal.X+y*normal.Y+main*g.Z*normal.Z);
         }
         return result;
     }
@@ -1155,11 +1162,10 @@ public static partial class LinearElasticSolver
         var cells=active.ToDictionary(item=>item.Cell.Index,item=>item.Cell.Bounds);var h=cells.Values.Min(b=>double.Min(b.Max.X-b.Min.X,double.Min(b.Max.Y-b.Min.Y,b.Max.Z-b.Min.Z)));var total=Vector3D.Zero;
         foreach(var fragment in plan.Fragments)
         {
-            var bounds=cells[fragment.Cell];var penalty=gamma*young/NitscheLength(nodeId.Mesh,bounds,h);var ids=nodeId.CellKeys(fragment.Cell).Select(key=>nodeId[key]).ToArray();
+            var bounds=cells[fragment.Cell];var penalty=gamma*young/NitscheLength(nodeId.Mesh,bounds,h);var ids=nodeId.CellKeys(fragment.Cell).Select(key=>nodeId[key]).ToArray();var local=Local(ids,solution);
             foreach(var point in fragment.Points)
             {
-                var natural=Natural(bounds,point.Position);var b=nodeId.Mesh.Basis.StrainMatrix(bounds,natural.X,natural.Y,natural.Z);var strain=new double[6];
-                for(var i=0;i<6;i++)for(var j=0;j<3*ids.Length;j++)strain[i]+=b[i,j]*solution[3*ids[j/3]+j%3];
+                var natural=Natural(bounds,point.Position);var strain=nodeId.Mesh.Basis.Strain(bounds,natural.X,natural.Y,natural.Z,local);
                 var stress=new double[6];for(var i=0;i<6;i++)for(var j=0;j<6;j++)stress[i]+=d[i,j]*strain[j];var n=point.OutwardNormal;var value=Vector3D.Zero;
                 for(var node=0;node<ids.Length;node++)value+=new Vector3D(solution[3*ids[node]],solution[3*ids[node]+1],solution[3*ids[node]+2])*point.ShapeFunctions[node];
                 var physical=new Vector3D(stress[0]*n.X+stress[3]*n.Y+stress[5]*n.Z,stress[3]*n.X+stress[1]*n.Y+stress[4]*n.Z,stress[5]*n.X+stress[4]*n.Y+stress[2]*n.Z);

@@ -29,6 +29,12 @@ public sealed class SparseSymmetricMatrix
         builder.Add(row, column, value);
     }
 
+    /// <summary>Add to one row at ascending columns.</summary>
+    public void AddRow(int row, ReadOnlySpan<int> columns, ReadOnlySpan<double> values)
+    {
+        if (!rows[row].AddSorted(columns, values, 1e-30)) throw new ArithmeticException("Sparse assembly received a non-finite value.");
+    }
+
     public double[] Multiply(IReadOnlyList<double> vector)
     {
         var result = new double[Size];
@@ -39,9 +45,15 @@ public sealed class SparseSymmetricMatrix
 
     public double MaximumAsymmetry()
     {
-        var maximum = 0d;
-        for (var row = 0; row < Size; row++)
-            foreach (var item in rows[row]) maximum = double.Max(maximum, double.Abs(item.Value - this[item.Key, row]));
+        var maximum = 0d; var gate = new object();
+        Parallel.For(0, Size, () => 0d, (row, state, most) =>
+        {
+            var columns = rows[row].Columns; var values = rows[row].ValueSpan;
+            // An entry above the diagonal is met from its own row; it needs a look from here only if the other side has none.
+            for (var k = 0; k < columns.Length; k++)
+                if (columns[k] < row || !rows[columns[k]].TryGetValue(row, out var other)) most = double.Max(most, double.Abs(values[k] - this[columns[k], row]));
+            return most;
+        }, most => { lock (gate) maximum = double.Max(maximum, most); });
         return maximum;
     }
 
@@ -214,10 +226,10 @@ public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
     public string Name { get; private init; } = "Sparse Cholesky (minimum degree)";
     public long FactorNonzeros => factor.FactorNonzeros;
 
-    /// <param name="nodes">Where each node of three displacements is, to order by geometry; null orders by the matrix alone.</param>
-    public static SparseCholeskyPreconditioner? TryCreate(CsrMatrix matrix, out string? refusal, int? factorEntryLimit = null, IReadOnlyList<Point3D>? nodes = null)
+    /// <param name="elements">The nodes of three displacements that each cell couples, and where it is, to order by geometry; null orders by the matrix alone.</param>
+    public static SparseCholeskyPreconditioner? TryCreate(CsrMatrix matrix, out string? refusal, int? factorEntryLimit = null, IReadOnlyList<(int[] Nodes, Point3D At)>? elements = null)
     {
-        var analysis = nodes is not null ? SparseCholesky.Analyze(matrix, 3, [nodes.Select(p => p.X).ToArray(), nodes.Select(p => p.Y).ToArray(), nodes.Select(p => p.Z).ToArray()])
+        var analysis = elements is not null ? SparseCholesky.Analyze(matrix, 3, elements.Select(e => e.Nodes).ToArray(), elements.Select(e => (e.At.X, e.At.Y, e.At.Z)).ToArray())
             : SparseCholesky.Analyze(matrix);
         int limit = factorEntryLimit ?? DefaultFactorEntryLimit;
         if (analysis.FactorNonzeros > limit)
@@ -232,7 +244,7 @@ public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
             return null;
         }
         refusal = null;
-        return new(analysis) { Name = nodes is null ? "Sparse Cholesky (minimum degree)" : "Sparse Cholesky (nested dissection)" };
+        return new(analysis) { Name = elements is null ? "Sparse Cholesky (minimum degree)" : "Sparse Cholesky (nested dissection)" };
     }
 
     public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);

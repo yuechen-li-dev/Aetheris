@@ -57,7 +57,7 @@ public static partial class LinearElasticSolver
             public (double[] Shape, Vector3D[] Traction) Trace(CellIndex cell, Sample s)
             {
                 var box = bounds[cell]; var (x, y, z) = Natural(box, s.Point); var basis = Body.Mesh.Basis;
-                return (basis.Shape(x, y, z), TractionColumns(basis.StrainMatrix(box, x, y, z), Body.Constitutive, s.Normal));
+                return (basis.Shape(x, y, z), TractionColumns(basis, box, (x, y, z), Body.Constitutive, s.Normal));
             }
             public int First(CellIndex cell) => Ids(cell).SelectMany(id => Body.BasisPlan.NodeMappings[id]).First(m => m.Weight != 0).EffectiveNode;
         }
@@ -158,6 +158,7 @@ public static partial class LinearElasticSolver
         {
             // The strips of the faces' own triangles give far more points than a cell needs. Each part of a pair of cells
             // gets one 4 x 4 rule instead, whose weights integrate every bicubic as the many points do.
+            double[] x = new double[4], y = new double[4];
             foreach (var pair in Raw(patch).GroupBy(r => (r.InA, r.InB)))
             {
                 var all = pair.ToArray(); var middle = patch.At(all[0].U, all[0].V).Point;
@@ -170,7 +171,7 @@ public static partial class LinearElasticSolver
                     if (part.Count() > 16 && hu > lu && hv > lv)
                         foreach (var r in part)
                         {
-                            var x = Lagrange((2 * r.U - lu - hu) / (hu - lu)); var y = Lagrange((2 * r.V - lv - hv) / (hv - lv));
+                            Lagrange((2 * r.U - lu - hu) / (hu - lu), x); Lagrange((2 * r.V - lv - hv) / (hv - lv), y);
                             for (var i = 0; i < 4; i++) for (var j = 0; j < 4; j++) weights[i, j] += r.Weight * x[i] * y[j];
                         }
                     if (weights.Cast<double>().Any(w => w <= 0)) foreach (var r in part) yield return At(r.U, r.V, r.Weight);
@@ -178,7 +179,14 @@ public static partial class LinearElasticSolver
                 }
                 (Sample, CellIndex?, CellIndex?) At(double u, double v, double weight) { var (point, normal) = patch.At(u, v); return (new(point, normal, weight), pair.Key.InA, pair.Key.InB); }
             }
-            static double[] Lagrange(double x) => Four.Select((at, i) => Four.Where((_, j) => j != i).Aggregate(1d, (product, other) => product * (x - other.X) / (at.X - other.X))).ToArray();
+            static void Lagrange(double x, Span<double> values)
+            {
+                for (var i = 0; i < 4; i++)
+                {
+                    values[i] = 1;
+                    for (var j = 0; j < 4; j++) if (j != i) values[i] *= (x - Four[j].X) / (Four[i].X - Four[j].X);
+                }
+            }
         }
 
         private IEnumerable<(double U, double V, double Weight, CellIndex? InA, CellIndex? InB)> Raw(ContactPatch patch)
@@ -284,6 +292,13 @@ public static partial class LinearElasticSolver
             var wide = System.Numerics.Vector<double>.Count; var i = 0; var times = new System.Numerics.Vector<double>(by);
             for (; i <= sum.Length - wide; i += wide) (new System.Numerics.Vector<double>(sum[i..]) + new System.Numerics.Vector<double>(values[i..]) * times).CopyTo(sum[i..]);
             for (; i < sum.Length; i++) sum[i] += values[i] * by;
+        }
+
+        /// <summary>The unknown nodes each pair of cells couples, and where.</summary>
+        public IEnumerable<(int[] Nodes, Point3D At)> Elements()
+        {
+            IEnumerable<int> Unknowns(Side side, CellIndex cell) => side.Ids(cell).SelectMany(id => side.Body.BasisPlan.NodeMappings[id]).Select(m => m.EffectiveNode);
+            return groups.Select(g => (Unknowns(a, g.CellA).Concat(b is null ? [] : Unknowns(b, g.CellB!.Value)).Distinct().ToArray(), g.Samples[0].Point));
         }
 
         /// <summary>A bond passes on every rigid motion; one without a second body stops them all. Any other contact says which it stops.</summary>

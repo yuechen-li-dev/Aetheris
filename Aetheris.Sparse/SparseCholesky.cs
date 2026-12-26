@@ -70,15 +70,17 @@ public sealed class SparseCholesky
         Analyze(matrix, blockSize, ordering == SparseOrdering.MinimumDegree ? MinimumDegreeOrder : null);
 
     /// <summary>
-    /// Order by nested dissection of where the blocks are: each plane is the one across which the fewest
-    /// blocks are coupled, and the blocks along it come after both sides. For a solid this gives less fill than minimum degree. One coordinate array per
-    /// axis, one value per block.
+    /// Order by nested dissection of the elements a matrix was assembled from (A. George, SIAM J. Numer. Anal. 10, 1973):
+    /// the elements are split in two, and the blocks that both halves share come after both. A plane through the blocks
+    /// themselves cuts elements open and holds about half the blocks of each, which for elements of many blocks is far more.
     /// </summary>
-    public static SparseCholesky Analyze(CsrMatrix matrix, int blockSize, double[][] coordinates)
+    /// <param name="elements">The blocks each element couples. Every coupling of the matrix is inside one of them.</param>
+    /// <param name="centres">Where the elements are.</param>
+    public static SparseCholesky Analyze(CsrMatrix matrix, int blockSize, IReadOnlyList<int[]> elements, IReadOnlyList<(double X, double Y, double Z)> centres)
     {
-        ArgumentNullException.ThrowIfNull(coordinates);
-        if (coordinates.Length == 0 || coordinates.Any(axis => axis.Length * blockSize != matrix.RowCount)) throw new ArgumentException("Expected one coordinate per block on each axis.");
-        return Analyze(matrix, blockSize, graph => NestedDissectionOrder(graph, coordinates));
+        ArgumentNullException.ThrowIfNull(elements); ArgumentNullException.ThrowIfNull(centres);
+        if (elements.Count != centres.Count) throw new ArgumentException("Expected one centre per element.");
+        return Analyze(matrix, blockSize, graph => ElementDissection.Order(graph.Length, elements, centres));
     }
 
     private static SparseCholesky Analyze(CsrMatrix matrix, int blockSize, Func<int[][], int[]>? ordering)
@@ -190,68 +192,109 @@ public sealed class SparseCholesky
     {
         ArgumentNullException.ThrowIfNull(matrix);
         if (matrix.RowCount != Size || matrix.ColumnCount != Size) throw new ArgumentException("Matrix size differs from the analysis.");
-        var pool = System.Buffers.ArrayPool<double>.Shared;
-        var fronts = new double[]?[rows.Length];
-        var local = new int[Size / block];           // block row -> position in the current front
-        Array.Fill(local, -1);
+        // What each supernode passes to its parent: the lower triangle of its remaining rows, row after row.
+        var updates = new double[]?[rows.Length];
+        var failure = (Supernode: int.MaxValue, Message: "");
+        void Report(int supernode, string message) { lock (updates) if (supernode < failure.Supernode) failure = (supernode, message); }
+        // Subtrees share nothing until they meet, so they are factored side by side. The supernodes above them, which hold
+        // most of the work in a few large fronts, follow one after another, each on all threads. Every sum is made in the
+        // same order either way.
+        var tops = Subtrees(out var isBelow);
+        Parallel.For(0, tops.Length, () => new Workspace(Size / block), (t, _, workspace) =>
+        {
+            for (int s = tops[t].First; s <= tops[t].Last; s++) if (!FactorFront(s, matrix, updates, workspace, Report)) break;
+            return workspace;
+        }, _ => { });
+        var own = new Workspace(Size / block);
+        for (int s = 0; s < rows.Length && failure.Supernode == int.MaxValue; s++) if (!isBelow[s]) FactorFront(s, matrix, updates, own, Report);
+        if (failure.Supernode != int.MaxValue) throw new InvalidOperationException(failure.Message);
+    }
+
+    private sealed class Workspace
+    {
+        public readonly DenseKernel Kernel = new();
+        /// <summary>Block row to position in the current front.</summary>
+        public readonly int[] Local;
+        public double[] Front = [];
+        public Workspace(int blocks) { Local = new int[blocks]; Array.Fill(Local, -1); }
+    }
+
+    // Subtrees small enough that several fill each thread, largest first. Supernodes are in postorder, so a subtree is a range.
+    private (int First, int Last)[] Subtrees(out bool[] isBelow)
+    {
+        int count = rows.Length;
+        isBelow = new bool[count];
+        if (Environment.ProcessorCount == 1) return [];
+        var total = new double[count]; var start = new int[count];
+        for (int s = 0; s < count; s++) { double columns = block * (first[s + 1] - first[s]), order = columns + block * rows[s].Length; total[s] += columns * order * order; start[s] = s; }
+        for (int s = 0; s < count; s++) if (parent[s] >= 0) { total[parent[s]] += total[s]; start[parent[s]] = Math.Min(start[parent[s]], start[s]); }
+        double limit = FactorOperations / (4 * Environment.ProcessorCount);
+        var tops = Enumerable.Range(0, count).Where(s => total[s] <= limit && (parent[s] < 0 || total[parent[s]] > limit)).OrderByDescending(s => total[s]).ThenBy(s => s).Select(s => (start[s], s)).ToArray();
+        foreach (var (from, to) in tops) for (int s = from; s <= to; s++) isBelow[s] = true;
+        return tops;
+    }
+
+    private bool FactorFront(int s, CsrMatrix matrix, double[]?[] updates, Workspace workspace, Action<int, string> report)
+    {
+        var local = workspace.Local;
         var offsets = matrix.RowOffsets;
         var columns = matrix.ColumnIndices;
         var entries = matrix.Values;
-        var kernel = new DenseKernel();
-        try
+        int start = first[s], width = first[s + 1] - start, below = rows[s].Length, order = block * (width + below), pivots = block * width;
+        for (int j = 0; j < width; j++) local[start + j] = j;
+        for (int r = 0; r < below; r++) local[rows[s][r]] = width + r;
+        // Grown with room to spare: fronts get larger toward the top of the tree.
+        if (workspace.Front.Length < checked(order * order)) workspace.Front = new double[(int)Math.Min((long)largestFront * largestFront, 2L * order * order)];
+        else Array.Clear(workspace.Front, 0, order * order);
+        var front = workspace.Front;
+
+        // The matrix's own entries of these columns, on and below the diagonal.
+        for (int c = 0; c < pivots; c++)
         {
-            for (int s = 0; s < rows.Length; s++)
+            int column = start * block + c, original = permutation[column];
+            for (int e = offsets[original]; e < offsets[original + 1]; e++)
             {
-                int start = first[s], width = first[s + 1] - start, below = rows[s].Length, order = block * (width + below), pivots = block * width;
-                for (int j = 0; j < width; j++) local[start + j] = j;
-                for (int r = 0; r < below; r++) local[rows[s][r]] = width + r;
-                var front = fronts[s] = pool.Rent(checked(order * order));
-                Array.Clear(front, 0, order * order);
-
-                // The matrix's own entries of these columns, on and below the diagonal.
-                for (int c = 0; c < pivots; c++)
-                {
-                    int column = start * block + c, original = permutation[column];
-                    for (int e = offsets[original]; e < offsets[original + 1]; e++)
-                    {
-                        int row = inverse[columns[e]];
-                        if (row < column) continue;
-                        int position = local[row / block];
-                        if (position < 0) throw new InvalidOperationException("The matrix has entries outside the analyzed pattern.");
-                        front[(position * block + row % block) * order + c] += entries[e];
-                    }
-                }
-                foreach (int child in children[s])
-                {
-                    ExtendAdd(child, fronts[child]!, front, order, local);
-                    pool.Return(fronts[child]!);
-                    fronts[child] = null;
-                }
-                int failed = kernel.Factor(front, order, pivots);
-                if (failed >= 0)
-                    throw new InvalidOperationException($"Sparse Cholesky met a nonpositive or invalid pivot at row {permutation[start * block + failed]} ({front[failed * order + failed]:R}); the matrix is not positive definite.");
-
-                var panel = panels[s] ??= new double[checked(order * pivots)];
-                for (int r = 0; r < order; r++) Array.Copy(front, r * order, panel, r * pivots, pivots);
-                for (int j = 0; j < width; j++) local[start + j] = -1;
-                foreach (int r in rows[s]) local[r] = -1;
-                if (parent[s] < 0) { pool.Return(front); fronts[s] = null; }
+                int row = inverse[columns[e]];
+                if (row < column) continue;
+                int position = local[row / block];
+                if (position < 0) { report(s, "The matrix has entries outside the analyzed pattern."); return false; }
+                front[(position * block + row % block) * order + c] += entries[e];
             }
         }
-        finally
+        foreach (int child in children[s])
         {
-            foreach (var front in fronts) if (front is not null) pool.Return(front);
+            ExtendAdd(child, updates[child]!, front, order, local);
+            System.Buffers.ArrayPool<double>.Shared.Return(updates[child]!);
+            updates[child] = null;
         }
+        int failed = workspace.Kernel.Factor(front, order, pivots);
+        if (failed >= 0)
+        {
+            report(s, $"Sparse Cholesky met a nonpositive or invalid pivot at row {permutation[start * block + failed]} ({front[failed * order + failed]:R}); the matrix is not positive definite.");
+            return false;
+        }
+
+        var panel = panels[s] ??= new double[checked(order * pivots)];
+        for (int r = 0; r < order; r++) Array.Copy(front, r * order, panel, r * pivots, pivots);
+        for (int j = 0; j < width; j++) local[start + j] = -1;
+        foreach (int r in rows[s]) local[r] = -1;
+        if (parent[s] >= 0)
+        {
+            int left = order - pivots;
+            var update = updates[s] = System.Buffers.ArrayPool<double>.Shared.Rent(checked(left * (left + 1) / 2));
+            for (int r = 0, at = 0; r < left; at += ++r) Array.Copy(front, (pivots + r) * order + pivots, update, at, r + 1);
+        }
+        return true;
     }
 
     // Add the child's remaining lower triangle to the rows of the parent's front that it belongs to.
     private void ExtendAdd(int child, double[] source, double[] target, int targetOrder, int[] local)
     {
-        int skip = first[child + 1] - first[child], below = rows[child].Length, order = block * (skip + below);
+        int below = rows[child].Length;
         var place = rows[child];
         for (int r = 0; r < below; r++)
         {
-            int targetRow = local[place[r]] * block, sourceRow = (skip + r) * block;
+            int targetRow = local[place[r]] * block;
             for (int q = 0; q <= r; q++)
             {
                 // Runs of neighbouring blocks move together.
@@ -259,7 +302,11 @@ public sealed class SparseCholesky
                 while (run < r && local[place[run + 1]] == column + (run + 1 - q)) run++;
                 int length = (run - q + 1) * block;
                 for (int c = 0; c < block; c++)
-                    DenseKernel.Add(source.AsSpan((sourceRow + c) * order + (skip + q) * block, length), target.AsSpan((targetRow + c) * targetOrder + column * block, length));
+                {
+                    // The last block of a row is on the diagonal, and only its lower triangle is kept.
+                    int row = r * block + c, count = Math.Min(length, row + 1 - q * block);
+                    DenseKernel.Add(source.AsSpan(row * (row + 1) / 2 + q * block, count), target.AsSpan((targetRow + c) * targetOrder + column * block, count));
+                }
                 q = run;
             }
         }
@@ -374,85 +421,6 @@ public sealed class SparseCholesky
                 else { stack.Pop(); order[count++] = i; }
             }
         }
-        return order;
-    }
-
-    private static int[] NestedDissectionOrder(int[][] graph, double[][] coordinates)
-    {
-        const int leaf = 64;
-        int n = graph.Length;
-        var order = new int[n];
-        var side = new int[n];                   // which part each block is in; parts are numbered as they are made
-        int parts = 0;
-        var local = new int[n];
-        // Work with the positions of the final order from the back: separators first.
-        void Divide(int[] blocks, int end)
-        {
-            int part = ++parts;
-            foreach (int i in blocks) side[i] = part;
-            if (blocks.Length > leaf)
-            {
-                var (axis, middle) = Plane(blocks, part);
-                var right = blocks.Where(i => axis[i] > middle).ToArray();
-                if (right.Length > 0 && right.Length < blocks.Length)
-                {
-                    int other = ++parts;
-                    foreach (int i in right) side[i] = other;
-                    var cut = blocks.Where(i => side[i] == part && graph[i].Any(j => side[j] == other)).ToArray();
-                    foreach (int i in cut) side[i] = 0;
-                    var left = blocks.Where(i => side[i] == part).ToArray();
-                    if (cut.Length < blocks.Length / 2)
-                    {
-                        Array.Copy(cut, 0, order, end - cut.Length, cut.Length);
-                        Divide(right, end - cut.Length);
-                        Divide(left, end - cut.Length - right.Length);
-                        return;
-                    }
-                    foreach (int i in blocks) side[i] = part;
-                }
-            }
-            for (int i = 0; i < blocks.Length; i++) local[blocks[i]] = i;
-            var inner = blocks.Select(i => graph[i].Where(j => side[j] == part).Select(j => local[j]).ToArray()).ToArray();
-            var within = MinimumDegreeOrder(inner);
-            for (int i = 0; i < blocks.Length; i++) order[end - blocks.Length + i] = blocks[within[i]];
-        }
-        // The plane that separates the blocks with the fewest coupled across it, of all those along the three axes that
-        // leave at least three tenths on each side. A block is in the separator when its farthest neighbour is past the plane.
-        (double[] Axis, double At) Plane(int[] blocks, int part)
-        {
-            var best = (Axis: coordinates[0], At: 0d);
-            double lowest = double.PositiveInfinity;
-            foreach (var axis in coordinates)
-            {
-                var values = blocks.Select(i => axis[i]).ToArray();
-                Array.Sort(values);
-                int distinct = 0;
-                var below = new List<int>();            // how many blocks lie at or before each distinct value
-                for (int i = 0; i < values.Length; i++)
-                {
-                    if (i == 0 || values[i] != values[distinct - 1]) { values[distinct++] = values[i]; below.Add(0); }
-                    below[^1] = i + 1;
-                }
-                var crossing = new int[distinct + 1];
-                foreach (int i in blocks)
-                {
-                    double far = axis[i];
-                    foreach (int j in graph[i]) if (side[j] == part && axis[j] > far) far = axis[j];
-                    if (far == axis[i]) continue;
-                    crossing[Array.BinarySearch(values, 0, distinct, axis[i])]++;
-                    crossing[Array.BinarySearch(values, 0, distinct, far)]--;
-                }
-                for (int k = 0, open = 0; k + 1 < distinct; k++)
-                {
-                    open += crossing[k];
-                    double share = (double)below[k] / blocks.Length, uneven = Math.Abs(share - .5);
-                    double cost = open * (1 + 2 * uneven) + (uneven > .2 ? blocks.Length * (1 + uneven) : 0);
-                    if (cost < lowest) { lowest = cost; best = (axis, values[k]); }
-                }
-            }
-            return best;
-        }
-        Divide(Enumerable.Range(0, n).ToArray(), n);
         return order;
     }
 

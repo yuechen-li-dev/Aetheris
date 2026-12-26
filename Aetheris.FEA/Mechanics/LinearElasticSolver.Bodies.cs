@@ -24,6 +24,8 @@ public static partial class LinearElasticSolver
         public Dictionary<string, BoundaryChoice> Choices = [];
         public Dictionary<string, IReadOnlySet<int>> ConstrainedNodes = [];
         public readonly List<(Point3D Min, Point3D Max)> ContactBoxes = [];
+        /// <summary>The stiffness of each active cell; equal cells share one.</summary>
+        public double[][,] CellMatrices = [];
         /// <summary>What the body's contacts put on it, and the moment of that about the origin.</summary>
         public Vector3D ContactForce, ContactMoment;
         /// <summary>The same, summed without regard to direction.</summary>
@@ -70,7 +72,6 @@ public static partial class LinearElasticSolver
         var assemblyStart = Stopwatch.GetTimestamp();
         foreach (var body in bodies) AddVolume(body, matrix);
         var assemblyTime = Stopwatch.GetElapsedTime(assemblyStart);
-        var volumeMatrix=matrix.Copy();
 
         var boundaryStart = Stopwatch.GetTimestamp();
         foreach (var body in bodies) AddLoads(body, load, diagnostics);
@@ -106,7 +107,8 @@ public static partial class LinearElasticSolver
         var boundaryTime = Stopwatch.GetElapsedTime(boundaryStart);
         if (Failed()) return Fail();
 
-        var rawMatrix = matrix.Copy();
+        // Fixing unknowns changes the matrix. When supports and contacts are all weak there are none to fix.
+        var rawMatrix = prescribed.Count == 0 ? matrix : matrix.Copy();
         var rawLoad = (double[])load.Clone();
         matrix.ApplyDirichlet(prescribed, load);
         bool? spd=dofs<=600?matrix.IsPositiveDefiniteByDenseCholesky():null;
@@ -115,7 +117,7 @@ public static partial class LinearElasticSolver
         // Default: an exact sparse factor, with PCG verifying the residual. Jacobi PCG when the factor is refused
         // (too large or not positive definite) or Jacobi is asked for.
         var direct = common.ExperimentalPreconditioner is null or ExperimentalPreconditionerKind.SparseCholesky
-            ? SparseCholeskyPreconditioner.TryCreate(csr, out _, nodes: effectiveNodes) : null;
+            ? SparseCholeskyPreconditioner.TryCreate(csr, out _, elements: Elements()) : null;
         var factorTime = Stopwatch.GetElapsedTime(factorStart);
         var (solution, convergence) = PreconditionedConjugateGradient.Run(csr, load,
             direct is not null ? direct.Apply : new Aetheris.Sparse.Jacobi(csr).Apply, common.RelativeResidualTolerance, common.MaximumIterations);
@@ -128,14 +130,18 @@ public static partial class LinearElasticSolver
         }
 
         var recoveryStart = Stopwatch.GetTimestamp();
-        var volumeResponse = volumeMatrix.Multiply(solution);
         var residual = rawMatrix.Multiply(solution);
         for (var i = 0; i < residual.Length; i++) residual[i] -= rawLoad[i];
         var owned=new HashSet<int>();
-        var conditioning=rawMatrix.ConditioningProxy();
+        var conditioning=rawMatrix.ConditioningProxy();var nonzeros=rawMatrix.Nonzeros;var asymmetry=rawMatrix.MaximumAsymmetry();var finite=rawMatrix.IsFinite();
         var assemblySpan = Span(bodies.Select(body => body.Parts.Item4.Bounds));
         var forces = contacts.Select(contact => contact!.Carry(solution)).ToArray();
         return new(bodies.Select(Recover).ToArray(), forces);
+
+        // What couples the unknown nodes, and where: every cell, and every pair of cells a contact joins.
+        IReadOnlyList<(int[] Nodes, Point3D At)> Elements() => bodies.SelectMany(body => body.Active.Select(item => (
+                body.NodeId.CellKeys(item.Cell.Index).SelectMany(key => body.BasisPlan.NodeMappings[body.NodeId[key]]).Select(m => m.EffectiveNode).Distinct().ToArray(), Center(item.Cell.Bounds))))
+            .Concat(contacts.SelectMany(contact => contact!.Elements())).ToArray();
 
         static double Span(IEnumerable<BoundingBox3D> boxes)
         {
@@ -157,7 +163,7 @@ public static partial class LinearElasticSolver
         var farthest = FarthestInMaterial(region, active, nodeId, expandedSolution, cache);
         var leafEvidence = recovered.Indicators(active, nodeId, expandedSolution, constitutive, strains, material.YoungsModulusPascal, material.PoissonRatio);
         var stressProbes=CreateValidationStressProbes(analysis,options.DomainTransform,active,nodeId,expandedSolution,constitutive,loadEvidence,strains);
-        var algebraicEnergy=0d;for(var i=3*body.Offset;i<3*(body.Offset+basisPlan.EffectiveNodeCount);i++)algebraicEnergy+=solution[i]*volumeResponse[i];algebraicEnergy*=.5;var integratedEnergy=IntegratedStrainEnergy(active,nodeId,expandedSolution,constitutive,strains);var energyResidual=double.Abs(algebraicEnergy-integratedEnergy);
+        var algebraicEnergy=.5*AlgebraicEnergy(body,expandedSolution);var integratedEnergy=IntegratedStrainEnergy(active,nodeId,expandedSolution,constitutive,strains);var energyResidual=double.Abs(algebraicEnergy-integratedEnergy);
         var energy=new StrainEnergyConsistency(algebraicEnergy,integratedEnergy,energyResidual,integratedEnergy==0?0:energyResidual/double.Abs(integratedEnergy));
         var reactions = new List<ReactionResult>();
         var boundaryEvidence=new List<BoundaryEnforcementEvidence>();
@@ -185,8 +191,8 @@ public static partial class LinearElasticSolver
         var tiny = new TinyCellDiagnostics(fractions[0], fractions.Count(x => x < .01), fractions.Count(x => x < .05), fractions.Count(x => x < .10), fractions);
         var declared = loadEvidence.Sum(item=>item.ExpectedResultant.Length);
         var actual = loadEvidence.Sum(item=>item.IntegratedResultant.Length);
-        var system = new SparseSystemMetrics(dofs, rawMatrix.Nonzeros, rawMatrix.MaximumAsymmetry(), rawMatrix.IsFinite(), true, actual, declared == 0 ? 0 : double.Abs(actual - declared),mesh.CutLeafCount,spd,rawDofs,prescribed.Count,basisPlan.Extensions.Count*3,conditioning.MinimumDiagonal,conditioning.MaximumDiagonal,conditioning.DiagonalRatio,conditioning.MinimumRowNorm,conditioning.MaximumRowNorm,conditioning.RowNormRatio);
-        var sparseBytes = (long)rawMatrix.Nonzeros * (sizeof(double) + sizeof(int)) + (long)(dofs + 1) * sizeof(int);
+        var system = new SparseSystemMetrics(dofs, nonzeros, asymmetry, finite, true, actual, declared == 0 ? 0 : double.Abs(actual - declared),mesh.CutLeafCount,spd,rawDofs,prescribed.Count,basisPlan.Extensions.Count*3,conditioning.MinimumDiagonal,conditioning.MaximumDiagonal,conditioning.DiagonalRatio,conditioning.MinimumRowNorm,conditioning.MaximumRowNorm,conditioning.RowNormRatio);
+        var sparseBytes = (long)nonzeros * (sizeof(double) + sizeof(int)) + (long)(dofs + 1) * sizeof(int);
         var resultBytes = (long)displacements.Length * (sizeof(int) + 6*sizeof(double)) + (long)fields.Count * 16*sizeof(double);
         var lowering=new NumericalLoweringEvidence("m5c-v1-frozen","Compiler metadata governing independent numerical carriers; never a physical stiffness multiplier.",basisPlan.Supports,basisPlan.Treatments,boundaryEvidence,basisPlan.JudgmentCalls,boundaryChoices.Count,basisPlan.FixedThresholdCount,ImmersedNumericalLowering.Hash(basisPlan,boundaryEvidence),body.AuthorityTime,TimeSpan.Zero,constraintTime);
         var reportedDisplacements=analysis.RequestedFields.Contains(AnalysisResultField.Displacement)?displacements:[];
@@ -362,8 +368,28 @@ public static partial class LinearElasticSolver
             if (source[index] != index) elementStrains?.Share(active[source[index]].Cell.Index, cell);
             AddTransformedMatrix(matrix, nodeId.CellKeys(cell).Select(key => nodeId[key]).ToArray(), cellMatrices[source[index]], basisPlan.NodeMappings);
         }
+        for (var index = 0; index < active.Count; index++) cellMatrices[index] = cellMatrices[source[index]];
+        body.CellMatrices = cellMatrices;
         // Edges of equal cells differ in their last bits.
         static double Digits(double edge) => double.Round(edge / double.Pow(10, double.Floor(double.Log10(edge))), 11) * double.Pow(10, double.Floor(double.Log10(edge)));
+    }
+
+    /// <summary>u · K u over the cells, without supports and contacts.</summary>
+    private static double AlgebraicEnergy(BodySystem body, double[] solution)
+    {
+        var parts = new double[body.Active.Count];
+        Parallel.For(0, parts.Length, index =>
+        {
+            var u = Local(body.NodeId.CellKeys(body.Active[index].Cell.Index).Select(key => body.NodeId[key]).ToArray(), solution);
+            var k = body.CellMatrices[index]; double sum = 0;
+            for (var i = 0; i < u.Length; i++)
+            {
+                double row = 0; for (var j = 0; j < u.Length; j++) row += k[i, j] * u[j];
+                sum += row * u[i];
+            }
+            parts[index] = sum;
+        });
+        return parts.Sum();
     }
 
     private static void AddLoads(BodySystem body, double[] load, List<AnalysisDiagnostic> diagnostics)

@@ -36,7 +36,7 @@ Studies of parts with sharp slit ends report `unresolved`, as they should: the s
 
 ## Limits
 
-- Where a slit ends inside a cell, that cell still holds both sides, so a coarse lattice reads up to a tenth stiff. The study refines there.
+- Where a slit ends inside a cell, that cell still holds both sides, so a coarse lattice reads stiff: by a tenth or less for most cases above, by a fifth for the turned fork on 14 x 11 x 3. The study refines there.
 - Near a spline surface the lines are sampled at 16 points, so a slit thinner than that between spline faces can be missed.
 
 Tests: `NarrowGapTests`. Lane: `affected --include-slow`, 15 projects, 0 failed.

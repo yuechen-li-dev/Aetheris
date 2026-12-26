@@ -92,15 +92,16 @@ public class SparseCholeskyTests
     }
 
     // Three unknowns per node of a box of nodes, coupled to all 26 neighbours, as a solid's stiffness is.
-    private static (CsrMatrix Matrix, double[][] Coordinates) Solid(int nx, int ny, int nz)
+    private static (CsrMatrix Matrix, int[][] Elements, (double X, double Y, double Z)[] Centres) Solid(int nx, int ny, int nz)
     {
         int n = nx * ny * nz;
         var builder = new SparseBuilder(3 * n, 3 * n);
-        var coordinates = new[] { new double[n], new double[n], new double[n] };
+        // Cells of eight nodes, or of four in a single layer.
+        var cells = (from z in Enumerable.Range(0, Math.Max(1, nz - 1)) from y in Enumerable.Range(0, ny - 1) from x in Enumerable.Range(0, nx - 1) select (X: x, Y: y, Z: z)).ToArray();
+        var elements = cells.Select(c => (from z in Enumerable.Range(c.Z, Math.Min(2, nz)) from y in Enumerable.Range(c.Y, 2) from x in Enumerable.Range(c.X, 2) select x + nx * (y + ny * z)).ToArray()).ToArray();
         for (int i = 0; i < n; i++)
         {
             int x = i % nx, y = i / nx % ny, z = i / nx / ny;
-            (coordinates[0][i], coordinates[1][i], coordinates[2][i]) = (x, y, z);
             for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++)
             {
                 if (x + dx < 0 || x + dx >= nx || y + dy < 0 || y + dy >= ny || z + dz < 0 || z + dz >= nz) continue;
@@ -109,20 +110,20 @@ public class SparseCholeskyTests
                     builder.Add(3 * i + a, 3 * j + b, i == j ? a == b ? 30 : 1 : (a == b ? -.3 : .1) * (1 + (i + j) % 5 * .1));
             }
         }
-        return (builder.Freeze(), coordinates);
+        return (builder.Freeze(), elements, cells.Select(c => ((double)c.X, (double)c.Y, (double)c.Z)).ToArray());
     }
 
     [Fact]
-    public void AGeometricOrderSolvesASolidWithLessWorkThanMinimumDegree()
+    public void AnElementOrderSolvesASolidWithLessWorkThanMinimumDegree()
     {
-        var (a, coordinates) = Solid(24, 14, 5);
+        var (a, elements, centres) = Solid(24, 14, 5);
         var degree = SparseCholesky.Analyze(a, blockSize: 3);
-        var plane = SparseCholesky.Analyze(a, 3, coordinates);
-        Assert.Equal(Enumerable.Range(0, a.RowCount), plane.Permutation.ToArray().Order());
-        Assert.True(plane.FactorOperations < degree.FactorOperations, $"planes {plane.FactorOperations:E2} against minimum degree {degree.FactorOperations:E2}");
+        var cells = SparseCholesky.Analyze(a, 3, elements, centres);
+        Assert.Equal(Enumerable.Range(0, a.RowCount), cells.Permutation.ToArray().Order());
+        Assert.True(cells.FactorOperations < degree.FactorOperations, $"cells {cells.FactorOperations:E2} against minimum degree {degree.FactorOperations:E2}");
         var b = Enumerable.Range(0, a.RowCount).Select(i => Math.Cos(i)).ToArray();
         var x = new double[b.Length];
-        foreach (var factor in new[] { degree, plane, SparseCholesky.Analyze(a), SparseCholesky.Analyze(a, SparseOrdering.Natural, 3) })
+        foreach (var factor in new[] { degree, cells, SparseCholesky.Analyze(a), SparseCholesky.Analyze(a, SparseOrdering.Natural, 3) })
         {
             factor.Refactor(a);
             factor.Solve(b, x);
@@ -130,14 +131,14 @@ public class SparseCholeskyTests
         }
     }
 
-    // Coincident points leave no plane to cut along, and rows without neighbours have nothing below them.
+    // Coincident elements leave no plane to cut along, and rows without neighbours have nothing below them.
     [Fact]
-    public void AGeometricOrderHandlesCoincidentPointsAndLooseRows()
+    public void AnElementOrderHandlesCoincidentElementsAndLooseRows()
     {
-        var a = Solid(12, 9, 1).Matrix;
+        var (a, elements, centres) = Solid(12, 9, 1);
         var x = new double[a.RowCount];
         var b = Enumerable.Repeat(1.0, a.RowCount).ToArray();
-        var factor = SparseCholesky.Analyze(a, 3, [new double[108]]);
+        var factor = SparseCholesky.Analyze(a, 3, elements, new (double, double, double)[centres.Length]);
         factor.Refactor(a);
         factor.Solve(b, x);
         Assert.True(RelativeResidual(a, x, b) < 1e-13);
@@ -145,26 +146,62 @@ public class SparseCholeskyTests
         SparseCholesky.Factor(loose, blockSize: 3).Solve([2, 4, 8], x.AsSpan(0, 3));
         Assert.All(x[..3], value => Assert.Equal(1, value, 1e-14));
         Assert.Throws<ArgumentException>(() => SparseCholesky.Analyze(a, blockSize: 5));
-        Assert.Throws<ArgumentException>(() => SparseCholesky.Analyze(a, 3, [new double[7]]));
+        Assert.Throws<ArgumentException>(() => SparseCholesky.Analyze(a, 3, elements, centres[..7]));
     }
 
     [Fact]
     public void RepeatedFactorizationsAgreeToTheLastBit()
     {
-        var (a, coordinates) = Solid(20, 20, 6);
+        var (a, elements, centres) = Solid(20, 20, 6);
         var b = Enumerable.Range(0, a.RowCount).Select(i => Math.Sin(i)).ToArray();
-        double[] Once() { var f = SparseCholesky.Analyze(a, 3, coordinates); f.Refactor(a); var x = new double[b.Length]; f.Solve(b, x); return x; }
+        double[] Once() { var f = SparseCholesky.Analyze(a, 3, elements, centres); f.Refactor(a); var x = new double[b.Length]; f.Solve(b, x); return x; }
         Assert.Equal(Once(), Once());
+    }
+
+    // An order that leaves out part of the matrix's couplings is a poor one, not a wrong one.
+    [Fact]
+    public void ElementsNeedNotCoverTheMatrix()
+    {
+        var (a, elements, centres) = Solid(8, 6, 5);
+        var factor = SparseCholesky.Analyze(a, 3, elements[..40], centres[..40]);
+        factor.Refactor(a);
+        var b = Enumerable.Range(0, a.RowCount).Select(i => Math.Cos(i)).ToArray();
+        var x = new double[b.Length];
+        factor.Solve(b, x);
+        Assert.Equal(Enumerable.Range(0, a.RowCount), factor.Permutation.ToArray().Order());
+        Assert.True(RelativeResidual(a, x, b) < 1e-13);
+    }
+
+    [Fact]
+    public void ARowTakesSortedValuesAsItWouldOneByOne()
+    {
+        var random = new Random(3);
+        for (int round = 0; round < 200; round++)
+        {
+            var together = new SparseRow(); var alone = new SparseRow();
+            for (int pass = 0; pass < 5; pass++)
+            {
+                var columns = Enumerable.Range(0, 60).Where(_ => random.Next(4) == 0).ToArray();
+                var values = columns.Select(_ => random.Next(6) == 0 ? 0 : random.NextDouble() - .5).ToArray();
+                Assert.True(together.AddSorted(columns, values, 1e-30));
+                for (int i = 0; i < columns.Length; i++) if (values[i] != 0) alone.Add(columns[i], values[i]);
+            }
+            Assert.Equal(alone.ToArray(), together.ToArray());
+        }
+        var row = new SparseRow();
+        row.AddSorted([1, 4], [1, 2]);
+        Assert.False(row.AddSorted([4], [double.NaN]));
+        Assert.False(row.AddSorted([2], [double.PositiveInfinity]));
     }
 
     [Fact]
     public void TheFailingPivotIsNamedInTheOriginalNumbering()
     {
-        var (a, coordinates) = Solid(7, 6, 5);
+        var (a, elements, centres) = Solid(7, 6, 5);
         var values = a.Values.ToArray();
         for (int e = a.RowOffsets[100]; e < a.RowOffsets[101]; e++) if (a.ColumnIndices[e] == 100) values[e] = -5;
         var bad = CsrMatrix.FromArrays(a.ColumnCount, a.RowOffsets, a.ColumnIndices, values);
-        var factor = SparseCholesky.Analyze(bad, 3, coordinates);
+        var factor = SparseCholesky.Analyze(bad, 3, elements, centres);
         Assert.Contains("at row 100 ", Assert.Throws<InvalidOperationException>(() => factor.Refactor(bad)).Message);
     }
 

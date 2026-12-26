@@ -47,6 +47,44 @@ public sealed class SparseRow : IEnumerable<KeyValuePair<int, double>>
         return sum;
     }
 
+    /// <summary>
+    /// Add values at ascending columns in one pass, leaving out those smaller than <paramref name="least"/>. False if a sum is not finite.
+    /// </summary>
+    public bool AddSorted(ReadOnlySpan<int> added, ReadOnlySpan<double> amounts, double least = 0)
+    {
+        bool finite = true; int missing = 0;
+        for (int i = 0, k = 0; i < added.Length; i++)
+        {
+            if (Math.Abs(amounts[i]) < least) continue;
+            k = Seek(k, added[i]);
+            if (k == Count || columns[k] != added[i]) { missing++; finite &= double.IsFinite(amounts[i]); continue; }
+            values[k] += amounts[i]; finite &= double.IsFinite(values[k]);
+        }
+        if (missing == 0 || !finite) return finite;
+        int size = Count + missing;
+        if (size > columns.Length) { Array.Resize(ref columns, Math.Max(size, Count * 3 / 2)); Array.Resize(ref values, columns.Length); }
+        // From the back, so that nothing is overwritten before it has moved.
+        for (int i = added.Length - 1, from = Count - 1, to = size - 1; to > from; i--)
+        {
+            if (Math.Abs(amounts[i]) < least) continue;
+            while (from >= 0 && columns[from] > added[i]) { columns[to] = columns[from]; values[to--] = values[from--]; }
+            if (from >= 0 && columns[from] == added[i]) continue;
+            columns[to] = added[i]; values[to--] = amounts[i];
+        }
+        Count = size;
+        return true;
+
+        // The first place from k on whose column is not below the wanted one, by growing steps.
+        int Seek(int k, int column)
+        {
+            int step = 1, low = k;
+            while (low + step <= Count && columns[low + step - 1] < column) { low += step; step *= 2; }
+            int high = Math.Min(low + step, Count);
+            while (low < high) { int mid = (low + high) / 2; if (columns[mid] < column) low = mid + 1; else high = mid; }
+            return low;
+        }
+    }
+
     public bool Remove(int column, out double value)
     {
         int k = Find(column);

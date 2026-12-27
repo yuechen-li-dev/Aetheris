@@ -7,7 +7,32 @@ public sealed record LineArcLineSegment2D((double X, double Y) Start, (double X,
 public sealed record LineArcCircularArc2D((double X, double Y) Center, double Radius, double StartAngleRadians, double SweepAngleRadians) : LineArcProfileCurve2D;
 public sealed record LineArcFullCircle2D((double X, double Y) Center, double Radius) : LineArcProfileCurve2D;
 /// <summary>Exact full planar ellipse; RotationRadians locates its major axis in local XY.</summary>
-public sealed record LineArcFullEllipse2D((double X, double Y) Center, double MajorRadius, double MinorRadius, double RotationRadians) : LineArcProfileCurve2D;
+public sealed record LineArcFullEllipse2D((double X, double Y) Center, double MajorRadius, double MinorRadius, double RotationRadians) : LineArcProfileCurve2D
+{
+    public (double X, double Y) Evaluate(double angle)
+    {
+        var (sin, cos) = Math.SinCos(RotationRadians);
+        var (v, u) = Math.SinCos(angle);
+        return (Center.X + MajorRadius * u * cos - MinorRadius * v * sin,
+                Center.Y + MajorRadius * u * sin + MinorRadius * v * cos);
+    }
+
+    public double Parameter((double X, double Y) point)
+    {
+        var (sin, cos) = Math.SinCos(RotationRadians);
+        var x = point.X - Center.X;
+        var y = point.Y - Center.Y;
+        return Math.Atan2((y * cos - x * sin) / MinorRadius, (x * cos + y * sin) / MajorRadius);
+    }
+}
+
+public sealed record LineArcEllipticArc2D(LineArcFullEllipse2D Ellipse, double StartAngleRadians, double SweepAngleRadians) : LineArcProfileCurve2D
+{
+    public (double X, double Y) Start => Ellipse.Evaluate(StartAngleRadians);
+    public (double X, double Y) End => Ellipse.Evaluate(StartAngleRadians + SweepAngleRadians);
+    public LineArcEllipticArc2D Reversed() => new(Ellipse, StartAngleRadians + SweepAngleRadians, -SweepAngleRadians);
+}
+
 /// <summary>
 /// One non-rational cubic Bezier span.  It is stored as a clamped degree-three
 /// B-spline during B-rep planning, so faithful authored/generated curves do not

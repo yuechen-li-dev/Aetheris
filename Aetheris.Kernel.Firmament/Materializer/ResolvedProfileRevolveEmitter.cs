@@ -297,7 +297,9 @@ public static class ResolvedProfileRevolveEmitter
         var rotationAxis = revolve.SweepRadians < 0d ? Direction3D.Create(-plan.AxisDirection.ToVector()) : plan.AxisDirection;
         if (segments.Any(segment => segment.Geometry is LineArcFullCircle2D or LineArcFullEllipse2D))
             return new(null, plan, [$"firmament-revolve-full-closed-curve-materialization-not-supported:{revolve.Name}"]);
+        var hasEllipse = segments.Any(s => s.Geometry is LineArcEllipticArc2D);
         var unsupported = segments.FirstOrDefault(segment => segment.Geometry is not (LineArcLineSegment2D or LineArcCircularArc2D)
+            && !(plan.IsFull && revolve.SweepRadians > 0d && segment.Geometry is LineArcEllipticArc2D arc && ClearOfAxis(arc))
             && !(plan.IsFull && revolve.SweepRadians > 0d && segment.Geometry is LineArcCubicBezier2D cubic
                 && Radius(cubic.Start) > Tol && Radius(cubic.End) > Tol
                 && Radius(cubic.Control1) > Tol && Radius(cubic.Control2) > Tol));
@@ -306,14 +308,17 @@ public static class ResolvedProfileRevolveEmitter
 
         var starts = segments.Select(segment => Endpoints(segment.Geometry)[0]).ToArray();
         var radii = starts.Select(Radius).ToArray();
-        if (radii.Any(radius => radius <= Tol))
+        // A straight closure on the axis sweeps no face. Its radial neighbours
+        // sweep disks, each bounded by just the nonzero ring.
+        bool OnAxis(int i) => Math.Abs(radii[i]) <= Tol;
+        if (radii.Any(radius => radius <= Tol) && !HasFlatCaps())
             return new(null, plan, [$"firmament-revolve-axis-touch-materialization-not-supported:{revolve.Name}"]);
 
         var builder = new TopologyBuilder();
         var geometry = new BrepGeometryStore();
         var bindings = new BrepBindingModel();
         var semanticFaces = new Dictionary<string, FaceId>(StringComparer.Ordinal);
-        var startVertices = starts.Select(_ => builder.AddVertex()).ToArray();
+        var startVertices = starts.Select((_, i) => OnAxis(i) ? default : builder.AddVertex()).ToArray();
         var endVertices = plan.IsFull ? startVertices : starts.Select(_ => builder.AddVertex()).ToArray();
         var startEdges = new EdgeId?[segments.Count];
         var endEdges = new EdgeId?[segments.Count];
@@ -334,6 +339,7 @@ public static class ResolvedProfileRevolveEmitter
 
         for (var i = 0; i < starts.Length; i++)
         {
+            if (OnAxis(i)) continue;
             var start = World(starts[i], 0d);
             var end = World(starts[i], sweep);
             vertexPoints[startVertices[i]] = start;
@@ -349,6 +355,7 @@ public static class ResolvedProfileRevolveEmitter
         for (var i = 0; i < segments.Count; i++)
         {
             var next = successors[i];
+            if (OnAxis(i) && OnAxis(next)) continue;
             var periodicPlanarAnnulus = plan.IsFull && segments[i].Geometry is LineArcLineSegment2D radial
                 && Math.Abs(Axial(radial.Start) - Axial(radial.End)) <= Tol;
             if (!periodicPlanarAnnulus)
@@ -365,16 +372,19 @@ public static class ResolvedProfileRevolveEmitter
         }
 
         var sideFaces = new List<FaceId>();
-        // A positive full turn traverses the lower ring in increasing U and
-        // the upper ring in decreasing U. The meridian seam then closes the
-        // outward trim rather than the complementary region of a torus.
-        var reversePeriodicLoop = plan.IsFull && revolve.SweepRadians > 0d;
+        // The loop is counterclockwise in the construction plane. Reversing
+        // the axis reverses its winding in (radius, axial), including both disks.
+        var reflectedMeridian = plan.IsFull && revolve.SweepRadians > 0d && sideSign > 0;
+        var reversePeriodicLoop = plan.IsFull && revolve.SweepRadians > 0d && !reflectedMeridian;
         for (var i = 0; i < segments.Count; i++)
         {
             var next = successors[i];
+            if (OnAxis(i) && OnAxis(next)) continue;
             var startRing = reversePeriodicLoop ? Use.Forward(angularEdges[i]) : Use.Reversed(angularEdges[i]);
             var endRing = reversePeriodicLoop ? Use.Reversed(angularEdges[next]) : Use.Forward(angularEdges[next]);
-            var face = startEdges[i].HasValue
+            var face = OnAxis(i) ? AddFace(builder, [endRing])
+                : OnAxis(next) ? AddFace(builder, [startRing])
+                : startEdges[i].HasValue
                 ? AddFace(builder, reversePeriodicLoop
                     ? [startRing, Use.Forward(endEdges[i]!.Value), endRing, Use.Reversed(startEdges[i]!.Value)]
                     : [Use.Forward(startEdges[i]!.Value), endRing, Use.Reversed(endEdges[i]!.Value), startRing])
@@ -413,6 +423,34 @@ public static class ResolvedProfileRevolveEmitter
         return validation.IsSuccess
             ? new(body, plan, plan.Diagnostics.Concat(["revolve-brep-plan-consumed"]).ToArray(), semanticFaces)
             : new(null, plan, validation.Diagnostics.Select(d => d.Message).ToArray());
+
+        bool HasFlatCaps()
+        {
+            if (!hasEllipse || loops.Length != 1 || radii.Any(r => r < -Tol)) return false;
+            var closures = 0;
+            for (var i = 0; i < segments.Count; i++)
+            {
+                if (segments[i].Geometry is LineArcEllipticArc2D) continue;
+                if (segments[i].Geometry is not LineArcLineSegment2D line) return false;
+                var next = (i + 1) % segments.Count;
+                if (OnAxis(i) && OnAxis(next)) closures++;
+                else if (OnAxis(i) != OnAxis(next) && Math.Abs(Axial(line.Start) - Axial(line.End)) > Tol) return false;
+            }
+            return closures == 1;
+        }
+
+        bool ClearOfAxis(LineArcEllipticArc2D arc)
+        {
+            // Signed radius is c + a cos(t) + b sin(t). Check the interior
+            // minimum as well as the endpoints, including a trim across zero.
+            if (Radius(arc.Start) <= Tol || Radius(arc.End) <= Tol) return false;
+            var center = Radius(arc.Ellipse.Center);
+            var a = Radius(arc.Ellipse.Evaluate(0)) - center;
+            var b = Radius(arc.Ellipse.Evaluate(Math.PI / 2)) - center;
+            var delta = (Math.Atan2(-b, -a) - arc.StartAngleRadians) * Math.Sign(arc.SweepAngleRadians);
+            var angle = (delta % Math.Tau + Math.Tau) % Math.Tau;
+            return angle > Math.Abs(arc.SweepAngleRadians) || center - double.Hypot(a, b) > Tol;
+        }
 
         FaceId AddTerminal(EdgeId?[] edges, bool reverse)
         {
@@ -453,7 +491,7 @@ public static class ResolvedProfileRevolveEmitter
                 var coneAxis = slope > 0d ? plan.AxisDirection : Direction3D.Create(-plan.AxisDirection.ToVector());
                 return SurfaceGeometry.FromCone(new ConeSurface(apex, coneAxis, Math.Atan(Math.Abs(slope)), plan.RadialDirection));
             }
-            var (directrix, _) = WorldCurve(curve, 0d, World);
+            var (directrix, interval) = WorldCurve(curve, 0d, World);
             if (curve is LineArcCircularArc2D arc)
             {
                 var centerRadius = Radius(arc.Center); var centerWorld = World(arc.Center, 0d);
@@ -461,7 +499,8 @@ public static class ResolvedProfileRevolveEmitter
                 var torusCenter = plan.AxisOrigin + plan.AxisDirection.ToVector() * Axial(arc.Center);
                 return SurfaceGeometry.FromTorus(new TorusSurface(torusCenter, plan.AxisDirection, Math.Abs(centerRadius), arc.Radius, plan.RadialDirection));
             }
-            return SurfaceGeometry.FromSurfaceOfRevolution(new SurfaceOfRevolutionSurface(directrix, plan.AxisOrigin, plan.AxisDirection));
+            return SurfaceGeometry.FromSurfaceOfRevolution(new SurfaceOfRevolutionSurface(directrix, plan.AxisOrigin, plan.AxisDirection,
+                curve is LineArcEllipticArc2D ? interval : null));
         }
         bool SideSameSense(LineArcProfileCurve2D curve, SurfaceGeometry surface)
         {
@@ -475,6 +514,7 @@ public static class ResolvedProfileRevolveEmitter
             if (curve is not LineArcLineSegment2D line) return true;
             var dr = Radius(line.End) - Radius(line.Start); var da = Axial(line.End) - Axial(line.Start);
             var desired = plan.RadialDirection.ToVector() * da - plan.AxisDirection.ToVector() * dr;
+            if (reflectedMeridian) desired = -desired;
             var carrier = surface.Kind switch
             {
                 SurfaceGeometryKind.Cylinder => plan.RadialDirection.ToVector(),
@@ -512,6 +552,7 @@ public static class ResolvedProfileRevolveEmitter
     {
         LineArcLineSegment2D line => ([line.Start, line.End], false),
         LineArcCircularArc2D arc => ([(arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians)), (arc.Center.X + arc.Radius * Math.Cos(arc.StartAngleRadians + arc.SweepAngleRadians), arc.Center.Y + arc.Radius * Math.Sin(arc.StartAngleRadians + arc.SweepAngleRadians))], false),
+        LineArcEllipticArc2D ellipse => ([ellipse.Start, ellipse.End], false),
         LineArcCubicBezier2D cubic => ([cubic.Start, cubic.End], false),
         _ => ([], true)
     };
@@ -522,11 +563,27 @@ public static class ResolvedProfileRevolveEmitter
     {
         LineArcLineSegment2D line => Line(world(line.Start, rotation), world(line.End, rotation)),
         LineArcCircularArc2D arc => Arc(arc, rotation, world),
+        LineArcEllipticArc2D ellipse => Ellipse(ellipse, rotation, world),
         LineArcCubicBezier2D cubic => (CurveGeometry.FromBSpline(new BSpline3Curve(3,
             [world(cubic.Start, rotation), world(cubic.Control1, rotation), world(cubic.Control2, rotation), world(cubic.End, rotation)],
             [4, 4], [0d, 1d], "UNSPECIFIED", false, false, "UNSPECIFIED")), new(0d, 1d)),
-        _ => throw new NotSupportedException("Revolve requires a line, circular arc, or admitted cubic Bézier.")
+        _ => throw new NotSupportedException("Revolve requires a line, circular or elliptic arc, or admitted cubic Bézier.")
     };
+
+    private static (CurveGeometry, ParameterInterval) Ellipse(LineArcEllipticArc2D arc, double rotation,
+        Func<(double X, double Y), double, Point3D> world)
+    {
+        var e = arc.Ellipse;
+        var center = world(e.Center, rotation);
+        var x = Direction3D.Create(world(e.Evaluate(0), rotation) - center);
+        var y = Direction3D.Create(world(e.Evaluate(Math.PI / 2), rotation) - center);
+        var sense = Math.Sign(arc.SweepAngleRadians);
+        var normal = Direction3D.Create(x.ToVector().Cross(y.ToVector()) * sense);
+        var start = sense * arc.StartAngleRadians;
+        if (start < 0) start += Math.Tau;
+        return (CurveGeometry.FromEllipse(new Ellipse3Curve(center, normal, e.MajorRadius, e.MinorRadius, x)),
+            new(start, start + Math.Abs(arc.SweepAngleRadians)));
+    }
 
     private static (CurveGeometry, ParameterInterval) Line(Point3D start, Point3D end)
     {

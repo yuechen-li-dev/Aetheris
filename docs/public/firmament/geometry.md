@@ -589,7 +589,8 @@ analytic sphere and cylinder.
 `unsafe: Pinched` in a region `Compose` opts into a boundary with disconnected
 face fans at a vertex. STEP files from this route carry a benchmark-only header
 description. Production solid and watertight STL workflows require one face
-fan at every vertex.
+fan at every vertex. STL export checks for disconnected fans before refining
+the surface mesh. A finer tolerance cannot remove a topological pinch.
 
 - [Hollow cone with a shared apex](../../../fixtures/Canonical/BoundaryCompose/cone-hollowed-to-a-thousandth-wall.firmament)
   uses `Except(OuterCone, InnerCone)`. The cones share their axis, apex, and

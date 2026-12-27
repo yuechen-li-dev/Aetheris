@@ -1303,7 +1303,7 @@ public static class ProfileAuthoringParser
     {
         reversed = explicitReverse;
         var candidate = explicitReverse ? Reverse(source) : source;
-        if (candidate is LineArcFullCircle2D)
+        if (candidate is LineArcFullCircle2D or LineArcFullEllipse2D)
         {
             diagnostics.Add($"firmament-profile-pipeline-orientation-ambiguous:{reference}");
             return null;
@@ -1334,6 +1334,11 @@ public static class ProfileAuthoringParser
             return null;
         }
         // `from P` alone runs to the guide's own end (its start under `reverse`).
+        if (source is LineArcFullEllipse2D && (stage.To is null || stage.From is null && current is null))
+        {
+            diagnostics.Add($"firmament-pipeline-ellipse-endpoints-required:{stage.Reference}");
+            return null;
+        }
         (double X, double Y) end;
         if (stage.To is null) end = stage.Reverse ? Start(source) : End(source);
         else if (!points.TryGetValue(stage.To, out end))
@@ -1347,7 +1352,9 @@ public static class ProfileAuthoringParser
             : current ?? (stage.Reverse ? End(source) : Start(source));
         if (current is not null && Distance(current.Value, start) > Tolerance)
         {
-            diagnostics.Add(Disconnected(current.Value, stage.Reference!, source, points));
+            diagnostics.Add(source is LineArcFullEllipse2D or LineArcFullCircle2D
+                ? $"firmament-profile-pipeline-disconnected:{stage.Reference}:current={DescribeEndpoint(current.Value, points)}:from={stage.From}"
+                : Disconnected(current.Value, stage.Reference!, source, points));
             return null;
         }
 
@@ -1361,6 +1368,22 @@ public static class ProfileAuthoringParser
             var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y;
             reversed = (end.X - start.X) * dx + (end.Y - start.Y) * dy < 0;
             return new LineArcLineSegment2D(start, end);
+        }
+        if (source is LineArcFullEllipse2D ellipse)
+        {
+            var from = ellipse.Parameter(start);
+            var to = ellipse.Parameter(end);
+            if (Distance(ellipse.Evaluate(from), start) > Tolerance || Distance(ellipse.Evaluate(to), end) > Tolerance
+                || Distance(start, end) <= Tolerance)
+            {
+                diagnostics.Add($"firmament-pipeline-endpoint-not-on-guide:{stage.Reference}:{stage.From}:{stage.To}");
+                return null;
+            }
+            var sweep = to - from;
+            reversed = stage.Reverse;
+            if (reversed && sweep >= 0) sweep -= Math.Tau;
+            if (!reversed && sweep <= 0) sweep += Math.Tau;
+            return new LineArcEllipticArc2D(ellipse, from, sweep);
         }
         if (source is LineArcFullCircle2D circle)
         {
@@ -1573,6 +1596,7 @@ public static class ProfileAuthoringParser
     });
     private static LineArcProfileCurve2D Reverse(LineArcProfileCurve2D curve) => curve switch
     {
+        LineArcEllipticArc2D ellipse => ellipse.Reversed(),
         LineArcCubicBezier2D cubic => new LineArcCubicBezier2D(cubic.End, cubic.Control2, cubic.Control1, cubic.Start),
         LineArcLineSegment2D line => new LineArcLineSegment2D(line.End, line.Start),
         LineArcCircularArc2D arc => new LineArcCircularArc2D(arc.Center, arc.Radius, arc.StartAngleRadians + arc.SweepAngleRadians, -arc.SweepAngleRadians),
@@ -1808,8 +1832,8 @@ public static class ProfileAuthoringParser
     private static double DegreesToRadians(double value) => value * Math.PI / 180d;
     private static double Heading((double X, double Y) from, (double X, double Y) to) => Math.Atan2(to.Y - from.Y, to.X - from.X) * 180d / Math.PI;
     private static double Distance((double X, double Y) a, (double X, double Y) b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
-    private static (double X,double Y) Start(LineArcProfileCurve2D curve)=>curve switch{LineArcCubicBezier2D cubic=>cubic.Start,LineArcLineSegment2D line=>line.Start,LineArcCircularArc2D arc=>(arc.Center.X+arc.Radius*Math.Cos(arc.StartAngleRadians),arc.Center.Y+arc.Radius*Math.Sin(arc.StartAngleRadians)),_=>throw new InvalidOperationException()};
-    private static (double X,double Y) End(LineArcProfileCurve2D curve)=>curve switch{LineArcCubicBezier2D cubic=>cubic.End,LineArcLineSegment2D line=>line.End,LineArcCircularArc2D arc=>(arc.Center.X+arc.Radius*Math.Cos(arc.StartAngleRadians+arc.SweepAngleRadians),arc.Center.Y+arc.Radius*Math.Sin(arc.StartAngleRadians+arc.SweepAngleRadians)),_=>throw new InvalidOperationException()};
+    private static (double X,double Y) Start(LineArcProfileCurve2D curve)=>curve switch{LineArcEllipticArc2D ellipse=>ellipse.Start,LineArcCubicBezier2D cubic=>cubic.Start,LineArcLineSegment2D line=>line.Start,LineArcCircularArc2D arc=>(arc.Center.X+arc.Radius*Math.Cos(arc.StartAngleRadians),arc.Center.Y+arc.Radius*Math.Sin(arc.StartAngleRadians)),_=>throw new InvalidOperationException()};
+    private static (double X,double Y) End(LineArcProfileCurve2D curve)=>curve switch{LineArcEllipticArc2D ellipse=>ellipse.End,LineArcCubicBezier2D cubic=>cubic.End,LineArcLineSegment2D line=>line.End,LineArcCircularArc2D arc=>(arc.Center.X+arc.Radius*Math.Cos(arc.StartAngleRadians+arc.SweepAngleRadians),arc.Center.Y+arc.Radius*Math.Sin(arc.StartAngleRadians+arc.SweepAngleRadians)),_=>throw new InvalidOperationException()};
     private static bool OnLine((double X, double Y) point, LineArcLineSegment2D line) => Math.Abs((line.End.X - line.Start.X) * (point.Y - line.Start.Y) - (line.End.Y - line.Start.Y) * (point.X - line.Start.X)) < 1e-7;
     private static bool OnCircle((double X, double Y) point, (double X, double Y) center, double radius) => Math.Abs(Distance(point, center) - radius) < 1e-7;
 

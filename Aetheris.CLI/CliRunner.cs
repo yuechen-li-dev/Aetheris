@@ -1825,7 +1825,10 @@ Model CanonicalPanel {
         if (!imported.IsSuccess || imported.Value is null) return WriteMeshFailure(imported.Diagnostics.Select(d => d.Message), json, fullInput, stdout, stderr);
         string? irFailure = null;
         var meshIrWatch = System.Diagnostics.Stopwatch.StartNew();
-        if (!SurfaceMeshIrTessellator.TryBuild(imported.Value, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var document, out irFailure)
+        var meshPolicy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default);
+        if (!string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase))
+            meshPolicy = meshPolicy with { DownstreamIntent = SurfaceMeshDownstreamIntent.Manufacturing };
+        if (!SurfaceMeshIrTessellator.TryBuild(imported.Value, meshPolicy, out var document, out irFailure)
             || !SurfaceMeshIrValidator.TryValidate(document, out irFailure))
         {
             var diagnostic = irFailure ?? "SurfaceMeshIR does not support this B-rep family or its topology did not validate.";

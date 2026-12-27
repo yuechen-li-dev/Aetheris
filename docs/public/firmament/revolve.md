@@ -132,6 +132,28 @@ the axis. A circle center on the opposite side of the axis from the profile
 selects the inner spindle sheet, as in the [lemon](../../../fixtures/Regression/Geometry/BrepBench/lemon.firmament).
 A center on the profile's side selects the [outer spindle sheet](../../../fixtures/Regression/Geometry/BrepBench/spindle-torus.firmament).
 
+### Elliptical rim sections
+
+Use a trimmed `Ellipse2` when a rim needs different setbacks on the cap
+and the side. The [elliptical rim](../../../fixtures/Regression/Fillet/BrepBench/elliptic-section-cylinder-rim.firmament)
+uses one template for a cylindrical pin of radius 5 mm with a round
+extending 1 mm across the cap and 3 mm down the wall.
+
+Trace `Rim.Boundary from SideEnd to LidStart` in a Profile. If the preceding
+span ends at `SideEnd`, write `Rim.Boundary to LidStart`. The default direction
+is counterclockwise in the construction plane. Prefix the guide with
+`Reverse` for the clockwise arc. Both endpoints must lie on the ellipse.
+The axis lengths are full diameters, so the example uses
+`axisLengths: [2 * across, 2 * down]`.
+
+Use a positive full turn. The entire elliptic arc must stay strictly on one
+side of the axis. A solid section that closes on the axis uses one straight
+axis span, two radial caps and an outer chain of lines and elliptic arcs.
+The axis span generates no face. STEP preserves the trimmed ellipse as the
+generating curve of a surface of revolution.
+
+### Cubic meridians
+
 An off-axis cubic Bézier meridian supports a positive full turn when its
 endpoints and control points all stay on the same side of the axis. The
 [squircle-section ring](../../../fixtures/Regression/Geometry/BrepBench/periodic-bspline-ring.firmament)

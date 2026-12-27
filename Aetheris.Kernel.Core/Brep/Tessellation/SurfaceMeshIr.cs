@@ -439,6 +439,15 @@ public static partial class SurfaceMeshIrTessellator
     /// <summary>Builds the structured document and exposes the first generic unsupported contract.</summary>
     public static bool TryBuild(BrepBody body, SurfaceMeshPolicy policy, out SurfaceMeshDocument document, out string? failure)
     {
+        // Refining the faces cannot connect disjoint fans at a pinched vertex.
+        // Keep presentation charts available, but reject a non-manifold STL early.
+        if (policy.DownstreamIntent == SurfaceMeshDownstreamIntent.Manufacturing
+            && TopologyGraphValidator.CountPinchedVertices(body.Topology) > 0)
+        {
+            document = default!;
+            failure = "A pinched vertex has disconnected face fans and cannot form a closed manifold mesh.";
+            return false;
+        }
         if (TryBuildCore(body, policy, false, out document, out failure, out var retryAnalyticTrims)) return true;
         return retryAnalyticTrims && TryBuildCore(body, policy, true, out document, out failure, out _);
     }
@@ -583,7 +592,7 @@ public static partial class SurfaceMeshIrTessellator
                     patches.Add(paraboloid);
                     break;
                 case SurfaceGeometryKind.SurfaceOfRevolution when surface.SurfaceOfRevolution is { } revolution:
-                    var revolvedWall = TryBuildRevolvedSplineWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
+                    var revolvedWall = TryBuildRevolvedCurveWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         revolution, byEdge, vertices, ref nextVertexId);
                     revolvedWall ??= TryBuildHyperboloidTip(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         revolution, byEdge, vertices, ref nextVertexId);
@@ -874,6 +883,7 @@ public static partial class SurfaceMeshIrTessellator
                     CurveGeometryKind.Hyperbola3 when curve.Hyperbola3 is { } hyperbola => SampleHyperbola(hyperbola, interval, policy).Count - 1,
                     CurveGeometryKind.Line3 => hasCircles ? 9 : 1,
                     CurveGeometryKind.BSpline3 when surface.SurfaceOfRevolution is { Directrix.BSpline3: not null } => 1,
+                    CurveGeometryKind.Ellipse3 when surface.SurfaceOfRevolution is { Directrix.Ellipse3: not null } => 1,
                     _ => 0
                 };
                 if (count <= 0) { candidates.Clear(); break; }

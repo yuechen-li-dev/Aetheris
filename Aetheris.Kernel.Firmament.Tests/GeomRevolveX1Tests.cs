@@ -78,6 +78,76 @@ public sealed class GeomRevolveX1Tests
         Assert.InRange(double.Abs(report.SignedVolume - expectedVolume) / expectedVolume, 0d, 0.001d);
     }
 
+    private static string EllipticRim => FirmamentCorpusHarness.ReadFixtureText(
+        "fixtures/Regression/Fillet/BrepBench/elliptic-section-cylinder-rim.firmament");
+
+    [Theory]
+    [InlineData(1d, false)]
+    [InlineData(1d, true)]
+    [InlineData(0.01d, false)]
+    public void EllipticRimKeepsItsExactTrimAndSharedSeam(double scale, bool reverseAxis)
+    {
+        var source = scale == 1 ? EllipticRim : EllipticRim.Replace(
+            "radius: 5mm, height: 10mm, across: 1mm, down: 3mm",
+            "radius: 0.05mm, height: 0.1mm, across: 0.01mm, down: 0.03mm", StringComparison.Ordinal);
+        if (reverseAxis) source = source.Replace("direction: [0, 0, 1]", "direction: [0, 0, -1]", StringComparison.Ordinal);
+        var result = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        Assert.DoesNotContain("B_SPLINE", result.Value.StepText);
+        var imported = Step242Importer.ImportBody(result.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        foreach (var body in new[] { Assert.IsType<BrepBody>(result.Value.RuntimeBody), imported.Value })
+        {
+            Assert.Equal(4, body.Topology.Faces.Count());
+            var rim = Assert.Single(body.Geometry.Surfaces, s => s.Value.SurfaceOfRevolution.HasValue)
+                .Value.SurfaceOfRevolution!.Value;
+            var ellipse = rim.Directrix.Ellipse3!.Value;
+            var trim = rim.DirectrixTrim!.Value;
+            Assert.Equal(scale * 3d, ellipse.MajorRadius, 10);
+            Assert.Equal(scale, ellipse.MinorRadius, 10);
+            Assert.Equal(double.Pi / 2, trim.End - trim.Start, 10);
+            Assert.Equal(scale * 5, ellipse.Evaluate(trim.Start).X, 10);
+            Assert.Equal(scale * 10, ellipse.Evaluate(trim.End).Z, 10);
+            var policy = new SurfaceMeshPolicy(0.002, double.Pi / 90d, 8, 1024);
+            Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var mesh, out var failure), failure);
+            Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(mesh, out _, out var report), report.ToString());
+            Assert.True(report.IsWatertight && report.IsOutwardOriented);
+            Assert.InRange(double.Abs(report.SignedVolume / (766.0759734642396 * scale * scale * scale) - 1), 0, 1e-3);
+        }
+    }
+
+    [Fact]
+    public void ClockwiseEllipseUsesTheSelectedQuarterAndRejectsAnInteriorAxisCrossing()
+    {
+        var reversed = EllipticRim.Replace("Rim.Boundary to", "Reverse Rim.Boundary from SideEnd to", StringComparison.Ordinal);
+        var inset = reversed.Replace("center: [radius - across, height - down]", "center: [radius, height]", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(inset);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        var rim = Assert.Single(imported.Value.Geometry.Surfaces, s => s.Value.SurfaceOfRevolution.HasValue)
+            .Value.SurfaceOfRevolution!.Value;
+        var trim = rim.DirectrixTrim!.Value;
+        Assert.Equal(double.Pi / 2, trim.End - trim.Start, 10);
+        // Both endpoints are on the positive side, but the long arc reaches radius -1.
+        var crossing = reversed.Replace("across: 1mm, down: 3mm", "across: 3mm, down: 1mm", StringComparison.Ordinal);
+        var rejected = FirmamentBuildAndExport.CompileForMeasurement(crossing);
+        Assert.False(rejected.IsSuccess);
+        Assert.Contains(rejected.Diagnostics, d => d.Message.Contains("revolve-profile-curve-materialization-not-supported"));
+    }
+
+    [Theory]
+    [InlineData("Rim.Boundary to LidStart", "Rim.Boundary to Top", "endpoint-not-on-guide")]
+    [InlineData("Rim.Boundary to LidStart", "Rim.Boundary from SideEnd", "ellipse-endpoints-required")]
+    [InlineData("angle: full", "angle: 180deg", "revolve-profile-curve-materialization-not-supported")]
+    [InlineData("Rim.Boundary to LidStart", "Rim.Boundary from Foot to LidStart", "pipeline-disconnected")]
+    public void EllipticRimRejectsInvalidTrimsAndPartialTurns(string before, string after, string reason)
+    {
+        var result = FirmamentBuildAndExport.CompileForMeasurement(EllipticRim.Replace(before, after, StringComparison.Ordinal));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains(reason, StringComparison.Ordinal));
+    }
+
     [Fact]
     public void ClockwiseReturnInASingleLoopKeepsTheInnerHalfOfBothTori()
     {

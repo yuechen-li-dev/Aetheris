@@ -204,6 +204,10 @@ public static class RevolveAuthoringParser
             case LineArcFullCircle2D circle:
                 for (var i = 0; i < 64; i++) { var a = 2d * Math.PI * i / 64d; yield return (circle.Center.X + circle.Radius * Math.Cos(a), circle.Center.Y + circle.Radius * Math.Sin(a)); }
                 break;
+            case LineArcEllipticArc2D trim:
+                yield return trim.Start;
+                yield return trim.End;
+                break;
             case LineArcFullEllipse2D ellipse:
                 for (var i = 0; i < 64; i++) { var a = 2d * Math.PI * i / 64d; var x = ellipse.MajorRadius * Math.Cos(a); var y = ellipse.MinorRadius * Math.Sin(a); var c = Math.Cos(ellipse.RotationRadians); var s = Math.Sin(ellipse.RotationRadians); yield return (ellipse.Center.X + c * x - s * y, ellipse.Center.Y + s * x + c * y); }
                 break;

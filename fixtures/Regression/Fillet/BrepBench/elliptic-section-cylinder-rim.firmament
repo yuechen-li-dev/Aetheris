@@ -1,0 +1,23 @@
+Template<radius: Length, height: Length, across: Length, down: Length> Model RoundedPin {
+  units: mm
+  Require Fits => across > 0mm && radius > across && down > 0mm && height > down
+  Axis Z { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+  Concept Struct Layout on XZ {
+    Point2 Base { position: [0mm, 0mm] }
+    Point2 Foot { position: [radius, 0mm] }
+    Point2 SideEnd { position: [radius, height - down] }
+    Point2 LidStart { position: [radius - across, height] }
+    Point2 Top { position: [0mm, height] }
+    Line2 Floor { from: Base; to: Foot }
+    Line2 Side { from: Foot; to: SideEnd }
+    Ellipse2 Rim { center: [radius - across, height - down]; axisLengths: [2 * across, 2 * down] }
+    Line2 Lid { from: LidStart; to: Top }
+    Line2 Back { from: Top; to: Base }
+  }
+  Profile Meridian using Layout {
+    Loop Outer { Floor |> Side |> Rim.Boundary to LidStart as RoundEdge |> Lid |> Back |> Close }
+  }
+  Revolve Body { profile: Meridian; about: Z; angle: full }
+}
+
+Model Pin = RoundedPin<radius: 5mm, height: 10mm, across: 1mm, down: 3mm>

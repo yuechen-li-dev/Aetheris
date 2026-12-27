@@ -126,6 +126,11 @@ After the first stage, `guide to endPoint` starts from the previous endpoint.
 `guide from startPoint` runs from `startPoint` to the guide's own end (its start
 under `Reverse`), so the point where a `RoundedRect2` side meets its corner never
 needs to be placed by hand. Endpoints must be named points on that guide.
+
+For a [revolved elliptic arc](../../firmament/revolve.md#elliptical-rim-sections),
+trace `ellipse.Boundary from startPoint to endPoint`. The start can come from
+the previous span. An ellipse has no natural end, so always supply `to` for
+a trim. Use `ellipse |> TraceLoop` for the whole curve.
 Circular spans work the same way, and `Reverse` takes the other way round.
 
 ### Rounding a corner with `Round(r)`

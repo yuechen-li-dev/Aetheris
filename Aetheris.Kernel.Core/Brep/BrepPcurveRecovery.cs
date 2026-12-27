@@ -621,8 +621,9 @@ public static class BrepPcurveRecovery
         Func<Point3D, SurfaceParameterPoint> inverse, bool unwrapV = false, Func<Point3D, bool>? singular = null)
     {
         var best = double.PositiveInfinity;
-        // A tilted circle passing close to a sphere pole can change longitude sharply even with a smooth 3D lift.
-        var maximumSamples = surface.Sphere is not null && curve.Circle3 is not null ? 2049 : 513;
+        // Tilted circles near a sphere pole and Villarceau circles on large tori can
+        // need finer UV spans to meet the same absolute 3D lift tolerance.
+        var maximumSamples = (surface.Sphere is not null || surface.Torus is not null) && curve.Circle3 is not null ? 2049 : 513;
         for (var count = 17; count <= maximumSamples; count = (count - 1) * 2 + 1)
         {
             var uv = Sample(interval, count, t => inverse(EvaluateCurve(curve, t))).ToArray();

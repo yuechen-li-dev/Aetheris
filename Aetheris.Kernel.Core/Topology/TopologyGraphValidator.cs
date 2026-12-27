@@ -4,10 +4,43 @@ using Aetheris.Kernel.Core.Results;
 namespace Aetheris.Kernel.Core.Topology;
 
 /// <summary>
-/// M04 validator scope: reference integrity only (dangling IDs and local loop link consistency).
+/// Validate checks reference integrity and local loop links. Vertex fan connectivity is queried separately.
 /// </summary>
 public static class TopologyGraphValidator
 {
+    /// <summary>Count vertices with disconnected incident fans in a linked topology.
+    /// Explicitly pinched solids can be interchanged but cannot yield a closed manifold mesh.</summary>
+    internal static int CountPinchedVertices(TopologyModel topology)
+    {
+        // Link oriented edge ends, keeping both ends distinct even for a
+        // closed edge. A manifold vertex has one connected cycle of corners.
+        var links = new Dictionary<VertexId, Dictionary<(EdgeId Edge, bool End), List<(EdgeId, bool)>>>();
+        foreach (var use in topology.Coedges)
+        {
+            var edge = topology.GetEdge(use.EdgeId);
+            var vertex = use.IsReversed ? edge.EndVertexId : edge.StartVertexId;
+            var prior = topology.GetCoedge(use.PrevCoedgeId);
+            var from = (prior.EdgeId, !prior.IsReversed);
+            var to = (use.EdgeId, use.IsReversed);
+            if (!links.TryGetValue(vertex, out var fan)) links.Add(vertex, fan = []);
+            if (!fan.TryGetValue(from, out var atFrom)) fan.Add(from, atFrom = []);
+            if (!fan.TryGetValue(to, out var atTo)) fan.Add(to, atTo = []);
+            atFrom.Add(to);
+            atTo.Add(from);
+        }
+        var pinches = 0;
+        foreach (var fan in links.Values)
+        {
+            var seen = new HashSet<(EdgeId, bool)>();
+            var pending = new Stack<(EdgeId, bool)>();
+            pending.Push(fan.Keys.First());
+            while (pending.TryPop(out var end))
+                if (seen.Add(end)) foreach (var next in fan[end]) pending.Push(next);
+            if (seen.Count != fan.Count) pinches++;
+        }
+        return pinches;
+    }
+
     public static KernelResult<bool> Validate(TopologyModel model)
     {
         var diagnostics = new List<KernelDiagnostic>();

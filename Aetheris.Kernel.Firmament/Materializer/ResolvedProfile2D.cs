@@ -78,7 +78,8 @@ public static class ResolvedProfile2DValidator
             var (value, scale) = curve switch
             {
                 LineArcLineSegment2D line => Chord(line.Start, line.End),
-                LineArcCircularArc2D arc => Arc(arc),
+                LineArcCircularArc2D arc => Arc(arc, arc.SweepAngleRadians, arc.Radius * arc.Radius),
+                LineArcEllipticArc2D arc => Arc(arc, arc.SweepAngleRadians, arc.Ellipse.MajorRadius * arc.Ellipse.MinorRadius),
                 LineArcCubicBezier2D cubic => Bezier(cubic),
                 LineArcFullCircle2D circle => (Math.PI * circle.Radius * circle.Radius, Math.PI * circle.Radius * circle.Radius),
                 LineArcFullEllipse2D ellipse => (Math.PI * ellipse.MajorRadius * ellipse.MinorRadius, Math.PI * ellipse.MajorRadius * ellipse.MinorRadius),
@@ -98,17 +99,16 @@ public static class ResolvedProfile2DValidator
             var right = a.Y * b.X;
             return ((left - right) / 2d, (Math.Abs(left) + Math.Abs(right)) / 2d);
         }
-        (double Value, double Scale) Arc(LineArcCircularArc2D arc)
+        (double Value, double Scale) Arc(LineArcProfileCurve2D arc, double sweep, double determinant)
         {
             Endpoints(arc, out var start, out var end);
             var (chord, scale) = Chord(start, end);
-            var sweep = arc.SweepAngleRadians;
             var square = sweep * sweep;
             var difference = Math.Abs(sweep) < 0.01d
                 ? sweep * square * (1d / 6d - square * (1d / 120d - square / 5040d))
                 : sweep - Math.Sin(sweep);
-            var sector = arc.Radius * arc.Radius * difference / 2d;
-            return (chord + sector, scale + arc.Radius * arc.Radius * Math.Abs(sweep));
+            var sector = determinant * difference / 2d;
+            return (chord + sector, scale + determinant * Math.Abs(sweep));
         }
         (double Value, double Scale) Bezier(LineArcCubicBezier2D cubic)
         {
@@ -123,10 +123,16 @@ public static class ResolvedProfile2DValidator
         var validation=Validate(profile); if(!validation.IsValid)return new(LineArcProfileExtrudeStatus.Rejected,null,validation.Diagnostics);
         return LineArcProfileExtrudeEmitter.TryEmit(profile, height);
     }
-    internal static bool Endpoints(LineArcProfileCurve2D c,out (double X,double Y) a,out (double X,double Y) b){switch(c){case LineArcCubicBezier2D z:a=z.Start;b=z.End;return true;case LineArcLineSegment2D l:a=l.Start;b=l.End;return true;case LineArcCircularArc2D x:a=(x.Center.X+x.Radius*Math.Cos(x.StartAngleRadians),x.Center.Y+x.Radius*Math.Sin(x.StartAngleRadians));b=(x.Center.X+x.Radius*Math.Cos(x.StartAngleRadians+x.SweepAngleRadians),x.Center.Y+x.Radius*Math.Sin(x.StartAngleRadians+x.SweepAngleRadians));return true;default:a=default;b=default;return false;}}
+    internal static bool Endpoints(LineArcProfileCurve2D c,out (double X,double Y) a,out (double X,double Y) b){switch(c){case LineArcEllipticArc2D e:a=e.Start;b=e.End;return true;case LineArcCubicBezier2D z:a=z.Start;b=z.End;return true;case LineArcLineSegment2D l:a=l.Start;b=l.End;return true;case LineArcCircularArc2D x:a=(x.Center.X+x.Radius*Math.Cos(x.StartAngleRadians),x.Center.Y+x.Radius*Math.Sin(x.StartAngleRadians));b=(x.Center.X+x.Radius*Math.Cos(x.StartAngleRadians+x.SweepAngleRadians),x.Center.Y+x.Radius*Math.Sin(x.StartAngleRadians+x.SweepAngleRadians));return true;default:a=default;b=default;return false;}}
     private static double Distance((double X,double Y)a,(double X,double Y)b)=>Math.Sqrt((a.X-b.X)*(a.X-b.X)+(a.Y-b.Y)*(a.Y-b.Y));
     internal static double SignedAreaContribution(LineArcProfileCurve2D curve)
     {
+        if (curve is LineArcEllipticArc2D ellipse)
+        {
+            var e = ellipse.Ellipse;
+            return 0.5d * (e.Center.X * (ellipse.End.Y - ellipse.Start.Y) - e.Center.Y * (ellipse.End.X - ellipse.Start.X)
+                + e.MajorRadius * e.MinorRadius * ellipse.SweepAngleRadians);
+        }
         if (curve is LineArcCubicBezier2D cubic)
         {
             // Three-point Gauss integrates x*y' - y*x' (degree <= 5) exactly.

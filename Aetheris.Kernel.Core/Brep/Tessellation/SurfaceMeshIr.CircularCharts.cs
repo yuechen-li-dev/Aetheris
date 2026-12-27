@@ -141,11 +141,18 @@ public static partial class SurfaceMeshIrTessellator
         }
     }
 
-    private static SurfacePatch? TryBuildRevolvedSplineWall(BrepBody body, FaceId face, bool sameSense,
+    private static SurfacePatch? TryBuildRevolvedCurveWall(BrepBody body, FaceId face, bool sameSense,
         SurfaceOfRevolutionSurface surface, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
         List<SurfaceMeshVertex> vertices, ref int nextId)
     {
-        if (surface.Directrix.BSpline3 is not { ClosedCurve: false } meridian) return null;
+        RevolvedMeridian meridian;
+        if (surface.Directrix.BSpline3 is { ClosedCurve: false } spline)
+            meridian = new(spline.DomainStart, spline.DomainEnd, spline.Evaluate, spline.EvaluateTangent);
+        else if (surface.Directrix.Ellipse3 is { } ellipse && surface.DirectrixTrim is { } trim)
+            meridian = new(trim.Start, trim.End, ellipse.Evaluate, angle =>
+                ellipse.YAxis.ToVector() * (ellipse.MinorRadius * double.Cos(angle))
+                - ellipse.XAxis.ToVector() * (ellipse.MajorRadius * double.Sin(angle)));
+        else return null;
         var axis = surface.AxisDirection.ToVector();
         var origin = surface.AxisOrigin;
         var reference = meridian.Evaluate(meridian.DomainStart) - origin;
@@ -158,8 +165,10 @@ public static partial class SurfaceMeshIrTessellator
                 || boundary.TopKind != CurveGeometryKind.Circle3 || boundary.BottomKind != CurveGeometryKind.Circle3
                 || !boundary.TopPlan.IsClosed || !boundary.BottomPlan.IsClosed
                 || boundary.LeftPlan.EdgeId != boundary.RightPlan.EdgeId
-                || boundary.LeftPlan.CurveKind != CurveGeometryKind.BSpline3) continue;
-            var seam = MatchSplineBoundary(boundary.LeftPlan, meridian.DomainStart, meridian.DomainEnd, meridian.Evaluate);
+                || boundary.LeftPlan.CurveKind != surface.Directrix.Kind) continue;
+            var seam = surface.Directrix.Ellipse3 is not null
+                ? MatchEllipseSeam(boundary.LeftPlan, meridian)
+                : MatchSplineBoundary(boundary.LeftPlan, meridian.DomainStart, meridian.DomainEnd, meridian.Evaluate);
             if (seam is null) continue;
             var top = boundary.Top[0].Id == seam[0].Id ? boundary.Top : boundary.Bottom;
             var bottom = ReferenceEquals(top, boundary.Top) ? boundary.Bottom : boundary.Top;
@@ -186,7 +195,7 @@ public static partial class SurfaceMeshIrTessellator
                 chart.TryAdd(vertex.Position, (u, v));
             }
             var aligned = angles[1] > 0d;
-            var evaluator = new RevolvedSplineEvaluator(surface, meridian, chart);
+            var evaluator = new RevolvedCurveEvaluator(surface, meridian, chart);
             return new(face, new(SurfaceMeshSupportKind.BoundedParametricPatch, BoundedPatch: evaluator),
                 body.GetLoopIds(face), BuildOrientedGrid(grid, aligned == sameSense), sameSense,
                 HasPeriodicUSeam: true, ChartId: RevolvedSplineChart);
@@ -196,7 +205,28 @@ public static partial class SurfaceMeshIrTessellator
         Point3D World(double u, double v) => origin + surface.Rotate(meridian.Evaluate(u) - origin, v);
     }
 
-    private sealed record RevolvedSplineEvaluator(SurfaceOfRevolutionSurface Surface, BSpline3Curve Meridian,
+    // The STEP edge can use a different conic frame or period from the surface.
+    // Ellipse edges are sampled uniformly in angle. Match every shared point
+    // against the trimmed directrix before using those same rows in the wall.
+    private static RuledRailVertex[]? MatchEllipseSeam(SharedEdgeSamplePlan edge, RevolvedMeridian curve)
+    {
+        if (edge.IsClosed || edge.Samples.Count < 2) return null;
+        var rail = new RuledRailVertex[edge.Samples.Count];
+        var reversed = (curve.Evaluate(curve.DomainStart) - edge.Samples[0].Position).Length > 1e-7;
+        for (var i = 0; i < rail.Length; i++)
+        {
+            var sample = edge.Samples[reversed ? rail.Length - 1 - i : i];
+            var angle = curve.DomainStart + (curve.DomainEnd - curve.DomainStart) * i / (rail.Length - 1);
+            if ((curve.Evaluate(angle) - sample.Position).Length > 1e-7) return null;
+            rail[i] = new(sample.Id, angle, sample.Position);
+        }
+        return rail;
+    }
+
+    private sealed record RevolvedMeridian(double DomainStart, double DomainEnd,
+        Func<double, Point3D> Evaluate, Func<double, Vector3D> EvaluateTangent);
+
+    private sealed record RevolvedCurveEvaluator(SurfaceOfRevolutionSurface Surface, RevolvedMeridian Meridian,
         IReadOnlyDictionary<Point3D, (double U, double V)> Chart) : ISurfaceMeshBoundedPatch
     {
         public string StableId => RevolvedSplineChart;

@@ -4,6 +4,7 @@ using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
 using Aetheris.Kernel.Firmament.Materializer;
 
 namespace Aetheris.Kernel.Firmament.Tests;
@@ -605,7 +606,28 @@ public sealed class BoundaryComposeTests
         Assert.Single(imported.Value.Topology.Bodies);
         Assert.Single(imported.Value.Topology.Shells);
         Assert.Equal(faceCount, imported.Value.Topology.Faces.Count());
-        Assert.Equal(pinched ? 1 : 0, BoundaryComposeMaterializer.CountPinchedVertices(imported.Value.Topology));
+        Assert.Equal(pinched ? 1 : 0, TopologyGraphValidator.CountPinchedVertices(imported.Value.Topology));
+    }
+
+    [Fact]
+    public void LargeVillarceauKeepsItsLiftToleranceAndSinglePinch()
+    {
+        var source = Source("villarceau-half-torus")
+            .Replace("5mm", "50000mm", StringComparison.Ordinal)
+            .Replace("3mm", "30000mm", StringComparison.Ordinal);
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var imported = Step242Importer.ImportBody(built.Value.StepText);
+        Assert.True(imported.IsSuccess, string.Join(" | ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Equal(6, imported.Value.Topology.Faces.Count());
+        Assert.Equal(1, TopologyGraphValidator.CountPinchedVertices(imported.Value.Topology));
+        var policy = new SurfaceMeshPolicy(0.002, double.Pi / 90, 8, 1024, SurfaceMeshDownstreamIntent.Manufacturing);
+        Assert.False(SurfaceMeshIrTessellator.TryBuild(imported.Value, policy, out _, out var failure));
+        Assert.Contains("pinched", failure);
+        var evidence = BrepPcurveValidator.Validate(imported.Value, 1e-5, samples: 4099);
+        Assert.True(evidence.IsValid, string.Join(" | ", evidence.Diagnostics));
+        Assert.True(evidence.PcurveCount > 0);
+        Assert.InRange(evidence.MaximumReconstructionDeviation, 0d, 1e-5);
     }
 
     private static string Source(string name) => File.ReadAllText(

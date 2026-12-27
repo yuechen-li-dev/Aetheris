@@ -74,6 +74,7 @@ internal static class ConceptProfileDerivation
             LineArcCircularArc2D arc => new LineArcCircularArc2D(Point(arc.Center),arc.Radius*scale,arc.StartAngleRadians+radians,arc.SweepAngleRadians),
             LineArcFullCircle2D circle => new LineArcFullCircle2D(Point(circle.Center),circle.Radius*scale),
             LineArcFullEllipse2D ellipse => new LineArcFullEllipse2D(Point(ellipse.Center),ellipse.MajorRadius*scale,ellipse.MinorRadius*scale,ellipse.RotationRadians+radians),
+            LineArcEllipticArc2D arc => arc with { Ellipse = (LineArcFullEllipse2D)Transform(arc.Ellipse)! },
             _ => null
         };
         var segments = new List<ResolvedProfileSegment2D>();

@@ -100,10 +100,10 @@ public sealed class GuitarSurfacingWitnessTests
             bridgeUnit.SemanticRoot.ExposedMembers["TailStringPlane"].StableIdentity));
         Assert.Equal(-75, crown.OriginY, 7);
         Assert.Equal(65, crown.OriginZ, 7);
-        Assert.Equal(6, mesh.Definitions.Count(d => d.Identity.StartsWith("GuitarString<", StringComparison.Ordinal)));
+        Assert.Equal(6, mesh.Definitions.Count(d => d.Identity.StartsWith("RoundWire<", StringComparison.Ordinal)));
         var surfaced = mesh.Definitions.Where(d => d.Identity.StartsWith("SectionChainFile", StringComparison.Ordinal)).ToArray();
         Assert.Equal(4, surfaced.Length);
-        var strings = mesh.Definitions.Where(d => d.Identity.StartsWith("GuitarString<", StringComparison.Ordinal)).ToArray();
+        var strings = mesh.Definitions.Where(d => d.Identity.StartsWith("RoundWire<", StringComparison.Ordinal)).ToArray();
         Assert.All(strings, d => Assert.Equal("SurfaceMeshIr", d.MeshPipeline));
         var joinDetails = mesh.Definitions.Where(d => d.Identity.StartsWith("TailpieceRail<", StringComparison.Ordinal)
             || d.Identity.StartsWith("HeadstockScarf<", StringComparison.Ordinal) || d.Identity == "Drum<R:2.5mm,H:16mm>").ToArray();

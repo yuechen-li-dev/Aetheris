@@ -184,15 +184,13 @@ only the continuity and interchange properties actually qualified.
   direction, such as inlays. Do not force arbitrary stations into a fitted equation.
 
 Use stable semantic keys to preserve identity when pitch or dimensions change.
-Lift local Point2 coordinates through an explicit frame before spatial routing.
 
-Bind routes to published terminal geometry. A string's nut crossing, tailpiece
+Draw a tube, wire or cable as a `Path3` of a `Concept Struct`, and start and end it at published ports. A string's nut crossing, tailpiece
 seat, and tuner entry should share the product's placement references. Specify
 diameter, bend radius, and the intended role of intermediate points. A bend's
 virtual corner is not necessarily a point the realized wire passes through.
-Use a guide's finite interval and traversal direction only in an admitted lane;
-do not assume arbitrary spline following or obstacle autorouting from a simpler
-point-route example. Check endpoint contact and bend feasibility in the result.
+Use `Follow` where it must keep to a line, such as a tray. A path does not follow
+splines and does not find its own way round obstacles. Check endpoint contact and bend feasibility in the result.
 
 For this project's ordinary manually authored engineering stations, 0.1mm
 resolution is the default convention unless the task states a tighter need.
@@ -310,7 +308,7 @@ further reading. Refresh that copy when updating the reviewed source.
 - Shape authoring: `docs/public/firmament/profile-boundary-edits.md`,
   `docs/public/firmament/section-chains.md`.
 - Series/routes: `docs/public/firmament/concept-points-and-functions.md`,
-  `docs/public/firmament/wire-point-routes.md`,
+  `docs/public/firmament/paths.md`,
   `docs/public/firmament/source-owned-guitar-authoring.md`.
 - Presentation and evidence: `docs/public/firmament/materials.md`,
   `docs/public/firmament/pmi.md`, `docs/public/firmament/incremental-compilation.md`,

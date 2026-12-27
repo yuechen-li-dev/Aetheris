@@ -93,10 +93,11 @@ public sealed record AssemblyMemberSource(
     SemanticValue? TypedEndpoint = null,
     AssemblyFramePlacementSource? FramePlacement = null,
     AssemblyDatumSeat? DatumSeat = null,
-    AssemblyMaterialSelection? MaterialSelection = null,
-    IReadOnlyList<AssemblyRouteInput>? RouteInputs = null)
+    AssemblyMaterialSelection? MaterialSelection = null)
 {
     public AssemblyMember? Member { get; init; }
+    public AssemblyBentPart? Bent { get; init; }
+    internal AssemblyPathSource? AlongPath { get; init; }
 }
 
 public sealed record AssemblyFrameTransformSource(string Name, string From, double[] Translation,
@@ -191,6 +192,7 @@ public sealed record AssemblyInstanceIr(
     /// <summary>Set for a part placed along a line.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AssemblyMember? Member { get; init; }
+    public AssemblyBentPart? Bent { get; init; }
 }
 
 public sealed record MateEndpointIr(string Role, AssemblyPath ParticipantPath, string ParticipantSemanticValueId, IReadOnlyList<string> RequiredCapabilities);
@@ -286,7 +288,7 @@ public sealed record AssemblyDefinitionIr(
     internal IReadOnlyList<AssemblyContactSource> LocalContacts { get; init; } = [];
 }
 
-public sealed record AssemblyPerformanceIr(double ParseMilliseconds, double BindMilliseconds, double MateValidationMilliseconds, double PlacementMilliseconds, double DimensionalGraphMilliseconds, double ToleranceAnalysisMilliseconds, double DefinitionMaterializationMilliseconds = 0, double GeometryExecutionMilliseconds = 0, double RouteBindingMilliseconds = 0);
+public sealed record AssemblyPerformanceIr(double ParseMilliseconds, double BindMilliseconds, double MateValidationMilliseconds, double PlacementMilliseconds, double DimensionalGraphMilliseconds, double ToleranceAnalysisMilliseconds, double DefinitionMaterializationMilliseconds = 0, double GeometryExecutionMilliseconds = 0, double PathMilliseconds = 0);
 public sealed record AssemblyGeometryMetricsIr(int Bodies, int Faces, int Edges, int Vertices, double[] Minimum, double[] Maximum)
 {
     public string BoundsMethod { get; init; } = "Unavailable";
@@ -313,7 +315,6 @@ public sealed record AssemblyIr(
     IReadOnlyList<FirmamentV2CanonicalPatternDecl>? Patterns = null,
     IReadOnlyList<AssemblyAxisSeatEvidence>? AxisSeats = null,
     IReadOnlyList<ConceptIrKeyedPointSetValue>? ConceptPoints = null,
-    IReadOnlyList<AssemblyRouteBindingEvidence>? RouteBindings = null,
     AssemblyAnnotations? Annotations = null)
 {
     public IReadOnlyList<AssemblyMotionIr> Motions { get; init; } = [];

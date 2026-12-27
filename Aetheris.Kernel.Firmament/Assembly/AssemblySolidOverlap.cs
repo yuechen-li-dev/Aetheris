@@ -12,8 +12,8 @@ internal sealed record OverlapWitness(Point3D Point, double DepthMm);
 
 /// <summary>
 /// Finds parts whose solids overlap, for any surfaces. An overlap is reported only with a point proved to lie inside both
-/// solids: farther from each display mesh than that mesh can be from its surface. Points are sampled, so a small overlap can be
-/// missed; one that is not there is never reported. A declared press fit or thread permits the ring between its two radii.
+/// solids: farther from each display mesh than that mesh can be from its surface. Where the surfaces do not cross, points are
+/// sampled, so a small overlap can be missed; one that is not there is never reported. A declared press fit or thread permits the ring between its two radii.
 /// </summary>
 /// <param name="content">The content key of each definition, by which a session reuses its meshes and the pairs that did not change.</param>
 internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces,
@@ -147,7 +147,36 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
     private static OverlapWitness? Deep(Placed a, Placed b, Ring[] allowed)
     {
         var (min, max) = Meet(a, b)!.Value;
-        return Side(a, b) ?? Side(b, a);
+        return Crossing(a, b) ?? Crossing(b, a) ?? Side(a, b) ?? Side(b, a);
+
+        // Where two solids cross, an edge of one mesh goes through the other. Just inside both surfaces there is the overlap, however
+        // small it is beside the parts.
+        OverlapWitness? Crossing(Placed from, Placed into)
+        {
+            var tries = 0;
+            foreach (var t in from.Mesh.Triangles)
+            {
+                Point3D pa = from.World.Apply(t.A), pb = from.World.Apply(t.B), pc = from.World.Apply(t.C);
+                if (Outside(pa, pb, pc, min, max)) continue;
+                var normal = from.World.Apply(t.Normal);
+                foreach (var (p, q) in new[] { (pa, pb), (pb, pc), (pc, pa) })
+                {
+                    if (Outside(p, q, q, min, max)) continue;
+                    foreach (var (at, face) in into.Mesh.Pierced(into.Local.Apply(p), into.Local.Apply(q), t.Slack))
+                    {
+                        var x = into.World.Apply(at); var inward = normal + into.World.Apply(face);
+                        if (allowed.Any(r => r.Holds(x))) continue;
+                        if (++tries > 200) return null;
+                        foreach (var step in new[] { .5, .2, .05 })
+                        {
+                            var w = x - inward * step;
+                            if (!allowed.Any(r => r.Holds(w)) && from.Depth(w) is { } one and > Least && into.Depth(w) is { } other and > Least) return new(w, Math.Min(one, other));
+                        }
+                    }
+                }
+            }
+            return null;
+        }
 
         // Every point of a's surface that lies in b shows an overlap just under that surface.
         OverlapWitness? Side(Placed from, Placed into)
@@ -173,6 +202,10 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
         }
     }
 
+    private static bool Outside(Point3D a, Point3D b, Point3D c, Point3D min, Point3D max) =>
+        Math.Max(a.X, Math.Max(b.X, c.X)) < min.X || Math.Min(a.X, Math.Min(b.X, c.X)) > max.X || Math.Max(a.Y, Math.Max(b.Y, c.Y)) < min.Y
+        || Math.Min(a.Y, Math.Min(b.Y, c.Y)) > max.Y || Math.Max(a.Z, Math.Max(b.Z, c.Z)) < min.Z || Math.Min(a.Z, Math.Min(b.Z, c.Z)) > max.Z;
+
     /// <summary>Points spread over the part of a surface inside a box, each with its outward normal.</summary>
     private static IEnumerable<(Point3D Point, Vector3D Normal)> Samples(Placed part, Point3D min, Point3D max)
     {
@@ -180,8 +213,7 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
         foreach (var t in part.Mesh.Triangles)
         {
             var (a, b, c) = (part.World.Apply(t.A), part.World.Apply(t.B), part.World.Apply(t.C));
-            if (Math.Max(a.X, Math.Max(b.X, c.X)) < min.X || Math.Min(a.X, Math.Min(b.X, c.X)) > max.X || Math.Max(a.Y, Math.Max(b.Y, c.Y)) < min.Y
-                || Math.Min(a.Y, Math.Min(b.Y, c.Y)) > max.Y || Math.Max(a.Z, Math.Max(b.Z, c.Z)) < min.Z || Math.Min(a.Z, Math.Min(b.Z, c.Z)) > max.Z) continue;
+            if (Outside(a, b, c, min, max)) continue;
             var polygon = Clip([a, b, c], min, max);
             var normal = part.World.Apply(t.Normal);
             for (var i = 1; i + 1 < polygon.Count; i++)
@@ -323,6 +355,36 @@ internal sealed class OverlapMesh
             // The nearer half last, so it is taken first.
             if (Box(p, nodes[left]) < Box(p, nodes[right])) { stack[depth++] = right; stack[depth++] = left; } else { stack[depth++] = left; stack[depth++] = right; }
         }
+    }
+
+    /// <summary>
+    /// Where a mesh edge of another part goes through this one, with the outward normal there. It must go on past the surface on both
+    /// sides by more than the two meshes can be off, so parts that touch, or a shaft in its bore, give nothing.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    internal List<(Point3D At, Vector3D Normal)> Pierced(Point3D from, Point3D to, double slack)
+    {
+        List<(Point3D, Vector3D)> found = []; var d = to - from;
+        Point3D min = new(Math.Min(from.X, to.X), Math.Min(from.Y, to.Y), Math.Min(from.Z, to.Z)), max = new(Math.Max(from.X, to.X), Math.Max(from.Y, to.Y), Math.Max(from.Z, to.Z));
+        Span<int> stack = stackalloc int[128]; var depth = 0; stack[depth++] = 0;
+        while (depth > 0)
+        {
+            var index = stack[--depth]; var n = nodes[index];
+            if (n.Max.X < min.X || n.Min.X > max.X || n.Max.Y < min.Y || n.Min.Y > max.Y || n.Max.Z < min.Z || n.Min.Z > max.Z) continue;
+            if (n.Count == 0) { stack[depth++] = index + 1; stack[depth++] = n.Right; continue; }
+            for (var i = n.Start; i < n.Start + n.Count; i++)
+            {
+                var t = Triangles[i]; double before = (from - t.A).Dot(t.Normal), after = (to - t.A).Dot(t.Normal), least = t.Slack + slack + 1e-3;
+                if (before * after >= 0 || Math.Min(Math.Abs(before), Math.Abs(after)) <= least) continue;
+                var x = from + d * (before / (before - after));
+                if ((t.B - t.A).Cross(x - t.A).Dot(t.Normal) * Turn(t) < 0 || (t.C - t.B).Cross(x - t.B).Dot(t.Normal) * Turn(t) < 0 || (t.A - t.C).Cross(x - t.C).Dot(t.Normal) * Turn(t) < 0) continue;
+                found.Add((x, t.Normal));
+            }
+        }
+        return found;
+
+        // The normal points out of the solid, whichever way the corners go round.
+        static double Turn(Triangle t) => (t.B - t.A).Cross(t.C - t.A).Dot(t.Normal);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]

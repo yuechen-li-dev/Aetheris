@@ -55,6 +55,8 @@ public static class FirmamentFrontendSchemas
             return Reject("firmament-plastic-shell-retired", RetiredPlasticShellMessage, legacy.Span);
         if (source.Contains("Structur", StringComparison.Ordinal) && RetiredStructure(syntax.Document) is { } structure)
             return Reject("firmament-structure-retired", RetiredStructureMessage, structure);
+        if (source.Contains("WireRoute", StringComparison.Ordinal) && FirmamentSyntaxTraversal.Declarations(syntax.Document).FirstOrDefault(d => d.Type.Name.Text == "WireRoute") is { } route)
+            return Reject("firmament-wire-route-retired", RetiredWireRouteMessage, route.Type.Name.Span);
         if (ConceptLayoutAdmission.Check(source, syntax.Document) is { Count: > 0 } layout)
             return new(null, source, layout.Select(d => d.Code).ToArray()) { LocatedDiagnostics = layout };
         var declarations = FirmamentSyntaxTraversal.Statements(syntax.Document).OfType<DirectiveSyntax>()
@@ -101,6 +103,9 @@ public static class FirmamentFrontendSchemas
         return detected is not null && detected != schema
             ? new($"firmament-schema-mismatch:declared={schema}:source={detected}", "fatal", $"Schema {schema} cannot compile a {detected} document.") : null;
     }
+
+    internal const string RetiredWireRouteMessage = "WireRoute has been removed. Draw the route in a Concept Struct (Path3 Lead { from: A; Corner Nut { at: B } to: C }) and sweep along it (Sweep Wire { path: lines.Lead; diameter: 1mm; bend: 4mm }). "
+        + "In an Assembly, place a RoundWire or BentTube of Standard.Sections along it (Placement { along: lines.Lead }).";
 
     private const string RetiredStructureMessage = "Structure, Node, Path, Member and Joint are now ordinary Firmament. Draw the lines in a Concept Struct (Line3 Rail { from: A; to: B }), "
         + "place parts along them in an Assembly (Placement { along: frame.Rail }), and join them with Interface<Contact> { kind: Welded; cut: Miter }. Use Standard.Sections; has the tubes and angles.";

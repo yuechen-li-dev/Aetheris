@@ -43,6 +43,8 @@ measures 1040 mm by 640 mm outside.
 | `FlatBar` | `width`, `thickness` |
 | `RoundBar` | `diameter` |
 
+`BentTube` and `RoundWire` stand along a [path](paths.md) instead.
+
 Any Template of your own works too, if it has exactly one `Length` parameter left to give and extrudes one
 Profile, drawn in XY, from `0mm` to that length. Its sides are straight or circular. A `Struct` of yours
 with a library name is used instead of the library's.

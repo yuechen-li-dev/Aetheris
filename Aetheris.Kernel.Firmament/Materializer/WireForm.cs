@@ -97,6 +97,8 @@ public sealed record WireFormFeatureAir(string Name, double DiameterMm, string M
     IReadOnlyList<WireFormOperationProvenance>? AuthoredOperations = null, bool RoundEndCaps = false)
 {
     public double WireRadiusMm => DiameterMm / 2d;
+    /// <summary>Zero for a wire. A tube of straights and bends has a bore along the same centreline.</summary>
+    public double BoreDiameterMm { get; init; }
     public double TotalStraightLengthMm => Operations.OfType<WireStraightAir>().Sum(x => x.LengthMm);
     public double TotalBendLengthMm => Operations.OfType<WireBendAir>().Sum(x => x.LengthMm);
     public double TotalCoilLengthMm => Operations.OfType<WireCoilAir>().Sum(x => x.LengthMm);
@@ -140,7 +142,7 @@ public static class WireFormAuthoring
     }
 
     public static bool IsWireFormSource(string source) => FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
-        .Any(d => d.Type.Name.Text == "WireForm") || WireRouteAuthoring.IsSource(source);
+        .Any(d => d.Type.Name.Text == "WireForm");
 
     internal static void BindConstructionScope(DocumentSyntax syntax, string materialKind, List<string> diagnostics)
     {
@@ -161,7 +163,6 @@ public static class WireFormAuthoring
         var frontend = FirmamentFrontendSchemas.Select(source);
         if (!frontend.IsSuccess) return Fail(frontend.Diagnostics[0].Split(':')[0], string.Join("; ", frontend.Diagnostics));
         source = frontend.Source;
-        if (WireRouteAuthoring.IsSource(source)) return WireRouteAuthoring.Parse(source);
         var syntax = FirmamentV2.Syntax.FirmamentSyntaxParser.Parse(source);
         var scopeDiagnostics = syntax.Diagnostics.Select(d => d.Code + ": " + d.Message).ToList();
         BindConstructionScope(syntax.Document, "WireForm", scopeDiagnostics);
@@ -351,7 +352,7 @@ public static class WireFormAuthoring
         catch (ArgumentException) { direction = default; return false; }
     }
     internal static int MatchingBrace(string source, int open) { var depth = 0; for (var i = open; i >= 0 && i < source.Length; i++) { if (source[i] == '{') depth++; else if (source[i] == '}' && --depth == 0) return i; } return -1; }
-    private static Vector3D Rotate(Vector3D vector, Vector3D axis, double angle) => vector * Math.Cos(angle) + Cross(axis, vector) * Math.Sin(angle) + axis * (Dot(axis, vector) * (1d - Math.Cos(angle)));
+    internal static Vector3D Rotate(Vector3D vector, Vector3D axis, double angle) => vector * Math.Cos(angle) + Cross(axis, vector) * Math.Sin(angle) + axis * (Dot(axis, vector) * (1d - Math.Cos(angle)));
     internal static Vector3D Cross(Vector3D a, Vector3D b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
     internal static double Dot(Vector3D a, Vector3D b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
     private sealed class BoundedMeasureExpression(string source, string unit)
@@ -404,51 +405,70 @@ public static class WireFormBRepMaterializer
         {
             var count = feature.Operations.Count;
             var builder = new TopologyBuilder(); var geometry = new BrepGeometryStore(); var bindings = new BrepBindingModel();
-            var ringVertices = new VertexId[count + 1]; var ringEdges = new EdgeId[count + 1]; var vertexPoints = new Dictionary<VertexId, Point3D>();
+            var vertexPoints = new Dictionary<VertexId, Point3D>();
             var states = feature.Operations.Select(x => x.Input).Append(feature.EndState).ToArray();
-            var nextCurve = 1; var nextSurface = 1;
-            for (var i = 0; i < states.Length; i++)
-            {
-                var state = states[i]; ringVertices[i] = builder.AddVertex();
-                vertexPoints[ringVertices[i]] = state.Position + state.Up.ToVector() * feature.WireRadiusMm;
-                ringEdges[i] = builder.AddEdge(ringVertices[i], ringVertices[i]);
-                var curve = new CurveGeometryId(nextCurve++);
-                geometry.AddCurve(curve, CurveGeometry.FromCircle(new Circle3Curve(state.Position, state.Tangent, feature.WireRadiusMm, state.Up)));
-                bindings.AddEdgeBinding(new(ringEdges[i], curve, new ParameterInterval(0d, 2d * Math.PI)));
-            }
-            var faces = new List<FaceId>();
-            for (var i = 0; i < count; i++)
-            {
-                var operation = feature.Operations[i]; var seam = builder.AddEdge(ringVertices[i], ringVertices[i + 1]);
-                var seamCurve = new CurveGeometryId(nextCurve++); var surface = new SurfaceGeometryId(nextSurface++);
-                if (operation is WireStraightAir straight)
-                {
-                    geometry.AddCurve(seamCurve, CurveGeometry.FromLine(new Line3Curve(vertexPoints[ringVertices[i]], straight.Input.Tangent)));
-                    bindings.AddEdgeBinding(new(seam, seamCurve, new ParameterInterval(0d, straight.LengthMm)));
-                    geometry.AddSurface(surface, SurfaceGeometry.FromCylinder(new CylinderSurface(straight.Input.Position, straight.Input.Tangent, feature.WireRadiusMm, straight.Input.Up)));
-                }
-                else if (operation is WireBendAir bend)
-                {
-                    var axis = bend.PlaneNormal.ToVector(); var up = bend.Input.Up.ToVector(); var axial = WireFormAuthoring.Dot(up, axis);
-                    var seamCenter = bend.Center + axis * (axial * feature.WireRadiusMm);
-                    var seamRadial = bend.StartRadial.ToVector() * bend.RadiusMm + (up - axis * axial) * feature.WireRadiusMm;
-                    var seamRadius = seamRadial.Length; var seamReference = Direction3D.Create(seamRadial);
-                    geometry.AddCurve(seamCurve, CurveGeometry.FromCircle(new Circle3Curve(seamCenter, bend.PlaneNormal, seamRadius, seamReference)));
-                    bindings.AddEdgeBinding(new(seam, seamCurve, new ParameterInterval(0d, Math.Abs(bend.AngleRadians))));
-                    geometry.AddSurface(surface, SurfaceGeometry.FromTorus(new TorusSurface(bend.Center, bend.PlaneNormal, bend.RadiusMm, feature.WireRadiusMm, bend.StartRadial)));
-                }
-                else throw new NotSupportedException("WireForm X0 admits Straight and Bend only.");
-                // Walk the boundary with the face interior to the left of its
-                // outward analytic normal (including both uses of the seam).
-                var side = AddFace(builder, [(ringEdges[i], false), (seam, false), (ringEdges[i + 1], true), (seam, true)]);
-                bindings.AddFaceBinding(new(side, surface)); faces.Add(side);
-            }
+            var nextCurve = 1; var nextSurface = 1; var faces = new List<FaceId>();
+            var ringEdges = Wall(feature.WireRadiusMm, false);
+            var boreEdges = feature.BoreDiameterMm > Tolerance.Linear ? Wall(feature.BoreDiameterMm / 2d, true) : null;
             var startSurface = new SurfaceGeometryId(nextSurface++);
             geometry.AddSurface(startSurface, SurfaceGeometry.FromPlane(new PlaneSurface(feature.StartState.Position, Direction3D.Create(feature.StartState.Tangent.ToVector() * -1d), feature.StartState.Up)));
-            var startFace = AddFace(builder, [(ringEdges[0], true)]); bindings.AddFaceBinding(new(startFace, startSurface)); faces.Add(startFace);
+            var startFace = AddCap(ringEdges[0], boreEdges?[0], true); bindings.AddFaceBinding(new(startFace, startSurface)); faces.Add(startFace);
             var endSurface = new SurfaceGeometryId(nextSurface++);
             geometry.AddSurface(endSurface, SurfaceGeometry.FromPlane(new PlaneSurface(feature.EndState.Position, feature.EndState.Tangent, feature.EndState.Up)));
-            var endFace = AddFace(builder, [(ringEdges[^1], false)]); bindings.AddFaceBinding(new(endFace, endSurface)); faces.Add(endFace);
+            var endFace = AddCap(ringEdges[^1], boreEdges?[^1], false); bindings.AddFaceBinding(new(endFace, endSurface)); faces.Add(endFace);
+
+            FaceId AddCap(EdgeId ring, EdgeId? bore, bool reversed)
+            {
+                var loops = new List<LoopId>();
+                foreach (var (edge, back) in bore is { } inner ? new[] { (ring, reversed), (inner, !reversed) } : [(ring, reversed)])
+                {
+                    var loop = builder.AllocateLoopId(); var use = builder.AllocateCoedgeId();
+                    builder.AddCoedge(new(use, edge, loop, use, use, back)); builder.AddLoop(new Loop(loop, [use])); loops.Add(loop);
+                }
+                return builder.AddFace(loops);
+            }
+
+            // One tubular boundary along the centreline: the outside, or a bore, whose material lies on the other side.
+            EdgeId[] Wall(double radius, bool bore)
+            {
+                var ringVertices = new VertexId[count + 1]; var rings = new EdgeId[count + 1];
+                for (var i = 0; i < states.Length; i++)
+                {
+                    var state = states[i]; ringVertices[i] = builder.AddVertex();
+                    vertexPoints[ringVertices[i]] = state.Position + state.Up.ToVector() * radius;
+                    rings[i] = builder.AddEdge(ringVertices[i], ringVertices[i]);
+                    var curve = new CurveGeometryId(nextCurve++);
+                    geometry.AddCurve(curve, CurveGeometry.FromCircle(new Circle3Curve(state.Position, state.Tangent, radius, state.Up)));
+                    bindings.AddEdgeBinding(new(rings[i], curve, new ParameterInterval(0d, 2d * Math.PI)));
+                }
+                for (var i = 0; i < count; i++)
+                {
+                    var operation = feature.Operations[i]; var seam = builder.AddEdge(ringVertices[i], ringVertices[i + 1]);
+                    var seamCurve = new CurveGeometryId(nextCurve++); var surface = new SurfaceGeometryId(nextSurface++);
+                    if (operation is WireStraightAir straight)
+                    {
+                        geometry.AddCurve(seamCurve, CurveGeometry.FromLine(new Line3Curve(vertexPoints[ringVertices[i]], straight.Input.Tangent)));
+                        bindings.AddEdgeBinding(new(seam, seamCurve, new ParameterInterval(0d, straight.LengthMm)));
+                        geometry.AddSurface(surface, SurfaceGeometry.FromCylinder(new CylinderSurface(straight.Input.Position, straight.Input.Tangent, radius, straight.Input.Up)));
+                    }
+                    else if (operation is WireBendAir bend)
+                    {
+                        var axis = bend.PlaneNormal.ToVector(); var up = bend.Input.Up.ToVector(); var axial = WireFormAuthoring.Dot(up, axis);
+                        var seamCenter = bend.Center + axis * (axial * radius);
+                        var seamRadial = bend.StartRadial.ToVector() * bend.RadiusMm + (up - axis * axial) * radius;
+                        var seamRadius = seamRadial.Length; var seamReference = Direction3D.Create(seamRadial);
+                        geometry.AddCurve(seamCurve, CurveGeometry.FromCircle(new Circle3Curve(seamCenter, bend.PlaneNormal, seamRadius, seamReference)));
+                        bindings.AddEdgeBinding(new(seam, seamCurve, new ParameterInterval(0d, Math.Abs(bend.AngleRadians))));
+                        geometry.AddSurface(surface, SurfaceGeometry.FromTorus(new TorusSurface(bend.Center, bend.PlaneNormal, bend.RadiusMm, radius, bend.StartRadial)));
+                    }
+                    else throw new NotSupportedException("WireForm X0 admits Straight and Bend only.");
+                    // Walk the boundary with the face interior to the left of its
+                    // outward analytic normal (including both uses of the seam).
+                    var side = AddFace(builder, bore ? [(seam, false), (rings[i + 1], false), (seam, true), (rings[i], true)] : [(rings[i], false), (seam, false), (rings[i + 1], true), (seam, true)]);
+                    bindings.AddFaceBinding(new(side, surface, !bore)); faces.Add(side);
+                }
+                return rings;
+            }
             var shell = builder.AddShell(faces); builder.AddBody([shell]); var body = new BrepBody(builder.Model, geometry, bindings, vertexPoints);
             var bindingValidation = BrepBindingValidator.Validate(body, true);
             if (!bindingValidation.IsSuccess) return KernelResult<WireFormBuildResult>.Failure(bindingValidation.Diagnostics);
@@ -457,7 +477,7 @@ public static class WireFormBRepMaterializer
             var samples = feature.Operations.SelectMany(x => Sample(x, 64)).ToArray(); var r = feature.WireRadiusMm;
             var bounds = new[] { samples.Min(x => x.X) - r, samples.Min(x => x.Y) - r, samples.Min(x => x.Z) - r,
                 samples.Max(x => x.X) + r, samples.Max(x => x.Y) + r, samples.Max(x => x.Z) + r };
-            var volume = Math.PI * r * r * feature.TotalWireLengthMm;
+            var volume = Math.PI * (r * r - feature.BoreDiameterMm * feature.BoreDiameterMm / 4d) * feature.TotalWireLengthMm;
             var mass = volume * 1e-9 * feature.Material.Structural!.Density.SiValue;
             return KernelResult<WireFormBuildResult>.Success(new(feature, body, volume, mass, bounds,
                 ["wireform-state-replay-deterministic", "wireform-centerline-tangent", "wireform-self-intersection-clear", "wireform-analytic-circular-sweep", "wireform-geometric-minimum-radius"]));

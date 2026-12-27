@@ -37,8 +37,8 @@ public sealed class CompositionLanguageTests
     }
 
     [Theory]
-    [InlineData("WireRoute Lead {\n Min", "WireRoute", "MinimumBendRadius")]
-    [InlineData("WireRoute Lead { Path { Follow Groove {\n Cur", "Follow", "Curve")]
+    [InlineData("Concept Struct L { Path3 Lead {\n Fro", "Path3", "From")]
+    [InlineData("Concept Struct L { Path3 Lead { from: Point3(0mm,0mm,0mm); Follow Groove {\n Alo", "Follow", "Along")]
     [InlineData("Section Station { Frame: Plane { Origin: [0mm,0mm,0mm]; }\n Pro", "Section", "Profile")]
     [InlineData("Concept Struct Board { Points<Point2> Frets { Series {\n Pos", "Series", "Position")]
     [InlineData("Appearance Paint {\n Rou", "Appearance", "Roughness")]
@@ -79,15 +79,15 @@ public sealed class CompositionLanguageTests
     }
 
     [Fact]
-    public void NestedSectionFieldsAreNotOfferedAgainAndConcreteRoutesUseWireParser()
+    public void NestedSectionFieldsAreNotOfferedAgainAndPathsAreAnalyzed()
     {
         const string draft = "Section S { Frame: Plane { Origin: [0mm,0mm,0mm]; }\n ";
         var completion = FirmamentLanguageService.Complete(draft, "draft.firmament", "1", draft.Length);
         Assert.DoesNotContain(completion.Fields, f => f.Name == "Frame");
         Assert.Contains(completion.Fields, f => f.Name == "Profile");
-        var route = FirmamentCorpusHarness.CanonicalMutationSource(FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/WireForm/line-guide.firmament"));
+        var route = FirmamentCorpusHarness.CanonicalMutationSource(FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/Paths/bent-tube.firmament"));
         Assert.Empty(FirmamentLanguageAnalysisService.Analyze(route, "guide.firmament", "1").Diagnostics);
-        var invalid = FirmamentLanguageAnalysisService.Analyze(route.Replace("Distance: 60mm", "Distance: 100mm"), "guide.firmament", "2");
-        Assert.Contains(invalid.Diagnostics, d => d.Message.Contains("guide-interval-invalid"));
+        var invalid = FirmamentLanguageAnalysisService.Analyze(route.ReplaceRequired("To: 250mm", "To: 350mm"), "guide.firmament", "2");
+        Assert.Contains(invalid.Diagnostics, d => d.Message.Contains("which is 300 mm long"));
     }
 }

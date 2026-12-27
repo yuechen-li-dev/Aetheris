@@ -113,6 +113,9 @@ public sealed class AssemblyM0Parser
             { SourceSpan = new(sourceIdentity, d.SourceSpan!.Start, d.SourceSpan.Length) }));
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax.Document))
         {
+            if (declaration.Occurrence && declaration.Body?.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => FirmamentSyntaxFields.SameField(d.Type.Name.Text, "Bind")) is { } bind)
+                diagnostics.Add(new("assembly-bind-removed", $"bind has been removed. Write the route of '{declaration.Name?.Text}' as a Path3 of a Concept Struct, which may name ports, and place the part along it: Placement {{ along: lines.{declaration.Name?.Text} }}.")
+                    { SourceSpan = new(sourceIdentity, bind.Type.Name.Span.Start, bind.Type.Name.Span.Length) });
             if (declaration.Occurrence)
                 foreach (var field in declaration.Body?.Statements.OfType<FieldSyntax>() ?? [])
                     if (!AssemblyAppearanceAuthoring.OwnsSelectionField(field.Name.Text))
@@ -446,8 +449,8 @@ public sealed class AssemblyM0Parser
         public AssemblyFramePlacementSource? FramePlacement { get; set; }
         public AssemblyDatumSeat? DatumSeat { get; set; }
         public AssemblyMaterialSelection? MaterialSelection { get; set; }
-        public IReadOnlyList<AssemblyRouteInput>? RouteInputs { get; set; }
         public AssemblyMember? Member { get; set; }
+        public AssemblyPathSource? AlongPath { get; set; }
     }
 
     private static IReadOnlyList<AssemblyDefinitionSource> ParseAssemblyDefinitions(string source, string sourceIdentity,
@@ -852,7 +855,6 @@ public sealed class AssemblyM0Parser
                 if (open.node.Kind is AssemblyInstanceKind.Part or AssemblyInstanceKind.Panel)
                 {
                     open.node.MaterialSelection = AssemblyAppearanceAuthoring.Selection(nodeBody, diagnostics);
-                    open.node.RouteInputs = AssemblyRouteBindings.Parse(nodeBody, diagnostics);
                     open.node.Semantics.AddRange(ParseSemantics(nodeBody, open.node.Definition, sourceIdentity, diagnostics));
                     if (open.node.Kind == AssemblyInstanceKind.Part && publishedPorts is not null)
                         open.node.Semantics.AddRange(publishedPorts(open.node.Definition));
@@ -914,12 +916,12 @@ public sealed class AssemblyM0Parser
         if (root is null) diagnostics.Add(new("assembly-tree-missing", "Assembly body requires a nested <Assembly Name> product tree."));
         AssemblyMemberSource Freeze(MutableNode node) => new(node.Name, node.Kind, node.Definition,
             node.Children.Select(Freeze).ToArray(), node.Semantics, [], [new("assembly-source", node.Name, node.Definition, SemanticSourceSpan.Generated(sourceIdentity))],
-            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection, RouteInputs: node.RouteInputs) { Member = node.Member };
+            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection) { Member = node.Member, AlongPath = node.AlongPath };
         return root is null ? null : Freeze(root);
 
         MutableNode ToMutable(AssemblyMemberSource source)
         {
-            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, RouteInputs = source.RouteInputs, Member = source.Member };
+            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, Member = source.Member, AlongPath = source.AlongPath };
             mutable.Semantics.AddRange(source.ExposedSemantics);
             mutable.Children.AddRange(source.Children.Select(ToMutable));
             return mutable;

@@ -49,8 +49,8 @@ public sealed class FirmamentSemanticSchemaTests
             "Appearance", "FrameTransform", "Placement", "Pmi", "Note", "Provenance",
             "Box", "Circle2", "Compose", "Base", "Concept", "Points", "Cone", "ConvexHull", "Cylinder", "Declare", "Door", "Drape", "EdgeFinish", "Ellipsoid", "Extrude", "Fabric", "FigureFit", "Fitting", "Frustum", "Garment",
             "Groove", "Helix", "Hole", "Interface<Contact>", "Interface<Fixed>", "Interface<Prismatic>", "Interface<Revolute>",
-            "Interface<Stitch>", "Inventory", "Joint", "Loft", "Model", "Modify", "Region", "Panel", "Perforation", "Material", "Linear", "Series", "Polyhedron", "Pose", "PoseTransition",
-            "Profile", "Rect2", "Rib", "Room", "RoundedBox", "RoundedRect2", "Scene", "Camera", "Section", "Slot2", "Sphere", "Thread", "Torus", "Window", "Follow", "WireRoute",
+            "Interface<Stitch>", "Inventory", "Joint", "Loft", "Model", "Modify", "Region", "Panel", "Path3", "Corner", "Follow", "Perforation", "Material", "Linear", "Series", "Polyhedron", "Pose", "PoseTransition",
+            "Profile", "Rect2", "Rib", "Room", "RoundedBox", "RoundedRect2", "Scene", "Camera", "Section", "Slot2", "Sphere", "Thread", "Torus", "Window",
         ];
         Assert.Equal(expectedNames, FirmamentSemanticSchemas.All.Select(schema => schema.Name));
         var hull = Assert.IsType<FirmamentConstructSchema>(FirmamentSemanticSchemas.Get("ConvexHull"));
@@ -181,7 +181,7 @@ public sealed class FirmamentSemanticSchemaTests
     [Theory]
     [InlineData("Helix")]
     [InlineData("Loft")]
-    [InlineData("WireRoute")]
+    [InlineData("Path3")]
     public void GeneratedEntryIsBuildable(string name)
     {
         var source = FirmamentSemanticSchemas.Get(name)!.Entry!;

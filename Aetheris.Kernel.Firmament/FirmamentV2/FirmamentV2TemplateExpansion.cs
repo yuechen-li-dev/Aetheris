@@ -697,6 +697,7 @@ internal static class FirmamentV2TemplateExpansion
         FirmamentCompileTimeValues? scalars = null) => scalars?.Contains(value) == true ? scalars.HasType(value, type) : type switch
     {
         "Point2" or "Point3" or "Vector2" => MatchesCoordinates(value, type),
+        "Path3" => Materializer.Path3Geometry.Read(FirmamentSyntaxParser.ParseExpression(value).Expression) is not null,
         "Time" => FirmamentNumericEvaluation.TryEvaluate(value, out var duration) && duration.Unit == "s",
         "Length" => FirmamentNumericEvaluation.TryEvaluate(value, out var length) && length.Unit == "mm",
         "Angle" => FirmamentNumericEvaluation.TryEvaluate(value, out var angle) && angle.Unit == "deg",
@@ -713,7 +714,7 @@ internal static class FirmamentV2TemplateExpansion
         _ => false
     };
     private static bool IsBuiltInValueType(string type, IReadOnlyDictionary<string, ImmutableHashSet<string>> enums) =>
-        type is "Point3" or "Length" or "Angle" or "String" or "Version" or "Date" or "ImportedStep" or "ProfilePath" or "Int" or "Float" or "Bool" or "int" or "float" or "bool" || enums.ContainsKey(type);
+        type is "Point3" or "Path3" or "Length" or "Angle" or "String" or "Version" or "Date" or "ImportedStep" or "ProfilePath" or "Int" or "Float" or "Bool" or "int" or "float" or "bool" || enums.ContainsKey(type);
 
     internal sealed record DataCatalog(IReadOnlyDictionary<string, TemplateRecordTypeIr> Types,
         IReadOnlyDictionary<string, TemplateStaticTableIr> Tables, IReadOnlyDictionary<string, TemplateStaticRecordIr> Records,

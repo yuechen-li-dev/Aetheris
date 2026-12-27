@@ -87,6 +87,13 @@ public static class FirmamentLanguageAnalysisService
             var route = Materializer.WireFormAuthoring.Parse(source);
             return new(document, revision, tokens, route.Diagnostics.Select(d => new FirmamentLanguageDiagnostic("error", d.Source, d.Message, 0, 0)).ToArray());
         }
+        if (!lexemes.Any(t => t.Shape == "identifier" && t.Text is "Template" or "Assembly" or "Subassembly") && Materializer.Path3Sweep.TryParse(source) is { } swept)
+        {
+            string? why = null; if (swept.IsSuccess) swept.Value.Plan(out why);
+            var at = lexemes.FirstOrDefault(t => t.Text == "Path3");
+            return new(document, revision, tokens, swept.Diagnostics.Select(d => d.Message).Concat(why is null ? [] : [$"firmament-sweep-path3-invalid: the path cannot be swept: {why}"])
+                .Select(m => new FirmamentLanguageDiagnostic("error", "firmament-sweep-path3-invalid", m.Split(": ", 2)[^1], at?.Start ?? 0, at?.Length ?? 0)).ToArray());
+        }
         if (!hasConcreteRoot && lexemes.Any(t => t.Shape == "identifier" && t.Text is "Template" or "Subassembly" or "Appearance" or "Material"))
             return new(document, revision, tokens, [new("information", "firmament-language-project-context-required", "Declaration modules are validated in their consuming project.", 0, 0)]);
         var parse = FirmamentV2Parser.Parse(source, sourceDirectory, null, null, resources);

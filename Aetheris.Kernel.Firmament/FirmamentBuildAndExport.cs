@@ -644,7 +644,7 @@ public static partial class FirmamentBuildAndExport
         }
         if (explicitSchema == FirmamentFrontendSchema.Sweep || !v2Parse.OwnsUnifiedAdmission && CircularSweepAuthoring.IsSweepSource(materializerSource))
         {
-            if (MiterSweep.TryBuild(materializerSource) is { } miterSweep)
+            if (MiterSweep.TryBuildSpatial(materializerSource) is { } miterSweep)
             {
                 if (!miterSweep.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(miterSweep.Diagnostics);
                 var route = miterSweep.Value;
@@ -655,10 +655,10 @@ public static partial class FirmamentBuildAndExport
                 });
                 if (!artifact.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(artifact.Diagnostics);
                 return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
-                    artifact.Value, route.Name, 0, "miter-sweep", "sweep",
+                    artifact.Value, route.Name, 0, route.Join == "Bend" ? "path3-sweep" : "miter-sweep", "sweep",
                     EngineeringFeatures: [new(route.Name, "Sweep", "sweep:" + route.Name, route.Name,
                         route.Path, route.Section, route.Length, "CenterlineLength", "Add",
-                        PolicySource: "Miter", MaterializationRoute: "BoundaryCompose")])
+                        PolicySource: route.Join, MaterializationRoute: route.Join == "Bend" ? "CircularSweepBRepPlan" : "BoundaryCompose")])
                     { RuntimeBody = route.Body, RuntimeBodySourceName = route.Name });
             }
             if (ProfileArcSweep.TryParse(materializerSource) is { } profileSweep)

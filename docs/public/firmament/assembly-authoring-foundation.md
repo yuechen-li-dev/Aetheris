@@ -170,7 +170,7 @@ and four SectionChains.
 Python now only reproduces CLI artifacts without changing authored source. Body and neck profiles and section recipes live in Firmament. Fret spacing and widths live in pure
 `Function` declarations and a bounded Concept point series, with placement local
 to the nut's published frame. See [Concept points and Functions](concept-points-and-functions.md).
-The six strings now use [point-driven routes](wire-point-routes.md); Firmament
+The six strings stand along [paths](paths.md) between published ports; Firmament
 derives their lengths, angles and forming frames. Pearl inlays use explicit linear
 stations seated on the board's published MarkerOrigin. Physical Material selects
 its default Appearance, with explicit with finish overrides, and names its properties for an

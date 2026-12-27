@@ -101,7 +101,15 @@ inside a run, and nonadjacent runs without sufficient clearance. See the
 and [3D pipe](../../../fixtures/Canonical/Features/Sweep/mitered-pipe-on-cube-edges.firmament)
 for complete examples.
 
+## Sweeps along a Path3
+
+`Sweep Body { path: lines.Supply; diameter: 2mm; bend: 10mm }` goes along a `Path3` of a layout, through any number of
+corners in space, and `Sweep<Hollow>` with `wallThickness` makes a tube of it. See [paths](paths.md).
+
 ## Line and arc sweep limits
+
+These hold for a planar `Path`.
+
 
 Supported:
 

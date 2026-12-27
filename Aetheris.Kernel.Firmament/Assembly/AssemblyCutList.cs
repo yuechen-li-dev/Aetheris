@@ -12,15 +12,23 @@ public sealed record AssemblyCutPiece(string Part, string Line, double LineLengt
 public sealed record AssemblyCutListEntry(string Definition, string Section, string? Material, int Quantity, double StockLengthMm, double FinishedLengthMm,
     AssemblyMemberEnd Start, AssemblyMemberEnd End, double VolumeMm3, double? MassKg, IReadOnlyList<AssemblyCutPiece> Pieces);
 
+/// <summary>Tubes and wires that are bent alike: what to cut, and then each straight, turn of the plane and bend in order.</summary>
+/// <param name="CutLengthMm">Along the centreline. What the material stretches in a bend is not in it.</param>
+/// <param name="WallMm">Zero for a wire.</param>
+public sealed record AssemblyBendListEntry(string Definition, string Section, string? Material, int Quantity, double CutLengthMm, double DiameterMm, double WallMm,
+    IReadOnlyList<Materializer.Path3Bend> Bends, double LastStraightMm, double VolumeMm3, double? MassKg, IReadOnlyList<AssemblyCutPiece> Pieces);
+
 /// <param name="AroundMm">All round the end that is welded. How much of it is run is the welder's drawing, not known here.</param>
 public sealed record AssemblyWeldListEntry(string Name, string A, string B, AssemblyEndCutKind? Cut, AssemblyWeldKind? Kind, double? SizeMm, double? AroundMm, double? LeastWallMm);
 
 /// <summary>The members of an assembly as a saw and a welder need them. Every number is read from the compiled assembly.</summary>
 public sealed record AssemblyCutList(string Assembly, IReadOnlyList<AssemblyCutListEntry> Pieces, IReadOnlyList<AssemblyWeldListEntry> Welds, double? MassKg)
 {
+    public IReadOnlyList<AssemblyBendListEntry> Bent { get; init; } = [];
+
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
-    /// <summary>Null for an assembly with no part placed along a line and no weld.</summary>
+    /// <summary>Null for an assembly with no part placed along a line or a path and no weld.</summary>
     public static AssemblyCutList? Of(AssemblyIr ir)
     {
         var resolver = new MaterialResolver(); var densities = new Dictionary<string, double?>(StringComparer.Ordinal);
@@ -39,11 +47,18 @@ public sealed record AssemblyCutList(string Assembly, IReadOnlyList<AssemblyCutL
         }).OrderBy(e => e.Section, StringComparer.Ordinal).ThenByDescending(e => e.StockLengthMm).ThenBy(e => e.Definition, StringComparer.Ordinal).ToArray();
         var welds = ir.Contacts.Where(c => c.Weld is not null).Select(c => new AssemblyWeldListEntry(c.Name, c.APort, c.BPort, c.Weld!.Cut, c.Weld.Kind, c.Weld.SizeMm,
             c.Weld.AroundMm is { } around ? Round(around) : null, c.Weld.LeastWallMm is { } wall ? Round(wall) : null)).OrderBy(w => w.Name, StringComparer.Ordinal).ToArray();
-        return pieces.Length == 0 && welds.Length == 0 ? null
-            : new(ir.Name, pieces, welds, pieces.Length > 0 && pieces.All(p => p.MassKg is not null) ? Round(pieces.Sum(p => p.Quantity * p.MassKg!.Value)) : null);
+        var bent = ir.Instances.Where(i => i.Bent is not null).GroupBy(i => (i.DefinitionIdentity, Material: i.Appearance?.PhysicalIdentity ?? i.MaterialSelection?.Material)).Select(g =>
+        {
+            var b = g.First().Bent!; var bore = b.WallMm > 0 ? b.DiameterMm - 2 * b.WallMm : 0; var volume = Math.PI / 4 * (b.DiameterMm * b.DiameterMm - bore * bore) * b.LengthMm;
+            return new AssemblyBendListEntry(g.Key.DefinitionIdentity, b.Section, g.Key.Material, g.Count(), b.LengthMm, b.DiameterMm, b.WallMm, b.Bends, b.LastStraightMm, Round(volume),
+                Density(g.First().Appearance?.PhysicalIdentity) is { } d ? Round(volume * 1e-9 * d) : null, g.Select(i => new AssemblyCutPiece(i.Path.ToString(), i.Bent!.Path, i.Bent.LengthMm)).OrderBy(p => p.Part, StringComparer.Ordinal).ToArray());
+        }).OrderBy(e => e.Section, StringComparer.Ordinal).ThenByDescending(e => e.CutLengthMm).ThenBy(e => e.Definition, StringComparer.Ordinal).ToArray();
+        var masses = pieces.Select(p => p.Quantity * p.MassKg).Concat(bent.Select(b => b.Quantity * b.MassKg)).ToArray();
+        return masses.Length == 0 && welds.Length == 0 ? null
+            : new(ir.Name, pieces, welds, masses.Length > 0 && masses.All(m => m is not null) ? Round(masses.Sum(m => m!.Value)) : null) { Bent = bent };
     }
 
-    public string ToJson() => JsonSerializer.Serialize(new { schema = "aetheris:assembly-cut-list:1", units = new { length = "mm", mass = "kg" }, assembly = Assembly, pieces = Pieces, welds = Welds, massKg = MassKg }, Options);
+    public string ToJson() => JsonSerializer.Serialize(new { schema = "aetheris:assembly-cut-list:1", units = new { length = "mm", mass = "kg" }, assembly = Assembly, pieces = Pieces, bent = Bent, welds = Welds, massKg = MassKg }, Options);
 
     private static double Round(double value) => Math.Round(value, 6) + 0.0;
 }

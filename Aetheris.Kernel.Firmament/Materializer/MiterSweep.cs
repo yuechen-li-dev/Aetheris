@@ -16,7 +16,14 @@ public static class MiterSweep
     private const double Tolerance = 1e-7;
     private static readonly Vector3D Vertical = new(0, 0, 1);
 
-    public sealed record Route(string Name, string Path, string Section, int SegmentCount, double Length, BrepBody Body);
+    public sealed record Route(string Name, string Path, string Section, int SegmentCount, double Length, BrepBody Body)
+    {
+        /// <summary>Miter at sharp corners, or Bend along a Path3.</summary>
+        public string Join { get; init; } = "Miter";
+    }
+
+    /// <summary>A mitered sweep or one along a Path3. Null for a sweep of another kind.</summary>
+    public static KernelResult<Route>? TryBuildSpatial(string source) => TryBuild(source) ?? Path3Sweep.TryBuild(source);
 
     public static KernelResult<Route>? TryBuild(string source)
     {

@@ -37,4 +37,9 @@ Agreed 2026-12-25.
   published set with full dimensions was found, so these must be measured. The report lists what to record.
 - [x] **10. Members with holes and copes.** `Modify` on an Extrude with a sloped end, and `cut: Cope` to a round member.
   Report `reports/2026-12/members-holes-and-copes.md`.
-- [ ] **11. Piping** has the debt that Structural had. Rewrite it the same way.
+- [x] **11a. `Path3`.** Paths through space in a layout, between ports, with corners and `Follow`; `BentTube` and `RoundWire` stand
+  along them. Replaces `WireRoute` and `bind`. Report `reports/2026-12/path3-tubes-and-wires.md`, with the findings on Piping.
+- [ ] **11b. `PipeRun`** along a `Path3`: straight pipe and welded elbows, clearance between parts, cut list. Then delete
+  `PipingSystem` and the `Aetheris.Piping` module.
+- [ ] **11c. `aetheris asm route`** writes named corners into the source. The search of `OrthogonalAutoRouter` moves there.
+- [ ] **11d. Fittings** as parts with `In` and `Out`, inline on a path; flanges; then the tee, which needs a radial hole in a round tube.

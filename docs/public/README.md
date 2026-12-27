@@ -56,7 +56,7 @@ cannot honour.
 
 - [Sheet metal](firmament/sheet-metal.md)
 - [Mold tooling review](firmament/mold.md)
-- [Formed wire](firmament/wire-form.md), [point wire routes](firmament/wire-point-routes.md),
+- [Formed wire](firmament/wire-form.md), [paths, bent tubes and wires](firmament/paths.md),
   [mathematical knots](firmament/mathematical-knots.md)
 - [Welded frames](firmament/structural.md)
 - [Piping and local autorouting](firmament/piping.md)

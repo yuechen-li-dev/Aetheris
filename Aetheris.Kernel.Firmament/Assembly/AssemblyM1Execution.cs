@@ -494,8 +494,8 @@ public sealed partial class AssemblyM1Pipeline
         if (!parsed.IsSuccess || parsed.Source is null) return new(null, null, parsed.Diagnostics);
         var diagnostics = parsed.Diagnostics.ToList();
         var routeWatch = Stopwatch.StartNew();
-        AssemblySource? routeSource; IReadOnlyList<AssemblyRouteBindingEvidence> routeBindings;
-        using (BuildPerfTrace.Phase("assembly.route-bindings")) routeSource = AssemblyRouteBindings.Resolve(parsed.Source, diagnostics, out routeBindings);
+        AssemblySource? routeSource;
+        using (BuildPerfTrace.Phase("assembly.paths")) routeSource = AssemblyPaths.Resolve(parsed.Source, diagnostics);
         if (routeSource is null) return new(null, null, diagnostics);
         parsed = parsed with { Source = routeSource };
         routeWatch.Stop();
@@ -547,9 +547,9 @@ public sealed partial class AssemblyM1Pipeline
         {
             DefinitionMaterializationMilliseconds = materializationWatch.Elapsed.TotalMilliseconds,
             GeometryExecutionMilliseconds = geometryWatch.Elapsed.TotalMilliseconds,
-            RouteBindingMilliseconds = routeWatch.Elapsed.TotalMilliseconds
+            PathMilliseconds = routeWatch.Elapsed.TotalMilliseconds
         };
-        return new(validatedIr with { RouteBindings = routeBindings }, geometry, diagnostics, performance)
+        return new(validatedIr, geometry, diagnostics, performance)
         {
             DefinitionInputKeys = definitions.Values.Where(definition => definition.InputKey is not null)
                 .ToDictionary(definition => definition.DefinitionIdentity, definition => definition.InputKey!, StringComparer.Ordinal)

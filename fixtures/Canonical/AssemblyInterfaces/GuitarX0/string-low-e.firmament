@@ -1,16 +1,12 @@
-schema WireForm
+// One string on its own, from a point of the tailpiece over the nut to its post.
 Model GuitarLowE {
- WireRoute String {
-  diameter: 0.68mm;
-  material: Standard.Materials.StainlessSteel.304_Annealed;
-  minimumBendRadius: 4mm;
-  Path {
-   Start { at: Point3(25.5mm,-75mm,65mm); }
-   Corner NutBreak { at: Point3(18mm,658mm,65mm); radius: 4mm; }
-   End {
-    at: Point3(27mm,58mm,20mm);
-    On { From: World; TranslateLocal: [0mm,660mm,48mm]; RotateLocal: { axis: X; angle: -13deg } }
-   }
+ units: mm
+ Concept Struct string {
+  Path3 LowE {
+   from: Point3(25.5mm, -75mm, 65mm)
+   Corner Nut { at: Point3(18mm, 658mm, 65mm) }
+   to: Point3(27mm, 721.012485mm, 54.440240mm)
   }
  }
+ Sweep String { path: string.LowE; diameter: 0.68mm; bend: 4mm }
 }

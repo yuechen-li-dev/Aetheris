@@ -45,3 +45,12 @@ Struct RoundBar {
     Profile Section { Loop Outer { Outline |> TraceLoop } }
     Extrude Body { profile: Section; from: 0mm; to: length }
 }
+// Parts that take their shape from a Path3. bend is the centreline radius of a turn that states none.
+Template<diameter: Length, wall: Length, bend: Length, line: Path3>
+Struct BentTube {
+    Sweep<Hollow> Body { path: line; diameter: diameter; wallThickness: wall; bend: bend }
+}
+Template<diameter: Length, bend: Length, line: Path3>
+Struct RoundWire {
+    Sweep Body { path: line; diameter: diameter; bend: bend }
+}

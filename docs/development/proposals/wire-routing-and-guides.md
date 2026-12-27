@@ -1,6 +1,9 @@
 # Wire routing and Concept guides
 
-Status: [Start/Corner/End point routes](../../public/firmament/wire-point-routes.md), fixed public endpoint
+Status: replaced in December 2026 by [Path3](../../public/firmament/paths.md), which has any number of corners, `Follow`
+and ports. `WireRoute` and `bind` are gone. What follows is the earlier status and proposal.
+
+Start/Corner/End point routes, fixed public endpoint
 bindings and a finite Concept Line3 Follow lane are implemented. See the
 [qualified syntax and limits](../../public/firmament/source-owned-guitar-authoring.md). The broader
 auto-routing, multi-step and arbitrary-guide contracts below remain proposals.
@@ -197,7 +200,7 @@ guided harness routing. The guide is an authored geometric constraint, and the
 compiler owns the finite transitions around it.
 ## Implemented first slice
 
-Start/Corner/End point routes are implemented through the existing exact WireForm backend. See [point wire routes](../../public/firmament/wire-point-routes.md) for the current syntax and explicit frame-binding boundary. The broader guide and auto-routing syntax below remains proposed.
+Start/Corner/End point routes are implemented through the existing exact WireForm backend. See [paths](../../public/firmament/paths.md) for the current syntax. The broader guide and auto-routing syntax below remains proposed.
 
 
 ## Owl authoring update

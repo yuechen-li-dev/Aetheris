@@ -228,9 +228,9 @@ an error, and the Assembly does not export.
 A [Scene](../../firmament/scenes.md) shows an Assembly and does not build it, so for an
 Assembly that a Scene places, both are warnings.
 
-The second check samples points. It reports only overlaps that it has proved, and it can miss
-a small one: between two round faces that are not coaxial, less than about 0.2 mm on a
-40 mm part. A part with a face that cannot be meshed is not checked, and `asm check
+The second check looks where the surfaces cross and samples points elsewhere. It reports only overlaps
+that it has proved, and it can miss a shallow one: between two round faces that are not coaxial, less than
+about 0.2 mm on a 40 mm part. A part with a face that cannot be meshed is not checked, and `asm check
 --contacts` names it.
 
 #### Find what is undeclared

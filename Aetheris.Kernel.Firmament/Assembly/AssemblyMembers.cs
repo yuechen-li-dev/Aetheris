@@ -86,15 +86,18 @@ internal sealed class AssemblyMembers
 
     private readonly Dictionary<(string Owner, string Path), AssemblyMember> found = []; private readonly Dictionary<string, string?> roots = new(StringComparer.Ordinal);
 
+    private readonly Dictionary<(string Owner, string Path), AssemblyPathSource> paths = [];
+
     internal bool Any => found.Count > 0;
 
     /// <summary>The same tree with each member's record on its occurrence.</summary>
     internal AssemblyMemberSource Attach(string owner, AssemblyMemberSource root)
     {
-        if (found.Count == 0) return root;
+        if (found.Count == 0 && paths.Count == 0) return root;
         AssemblyMemberSource Visit(AssemblyMemberSource item, string? path) => item.IsEncapsulatedDefinition && path is not null ? item : item with
         {
             Member = path is not null && found.TryGetValue((owner, path), out var member) ? member : item.Member,
+            AlongPath = path is not null && paths.TryGetValue((owner, path), out var along) ? along : item.AlongPath,
             Children = item.Children.Select(c => Visit(c, path is null ? c.Name : path + "." + c.Name)).ToArray(),
         };
         return Visit(root, null);
@@ -119,12 +122,14 @@ internal sealed class AssemblyMembers
         var text = source; var document = FirmamentSyntaxParser.Parse(source).Document;
         var owners = document.Statements.OfType<DeclarationSyntax>().Where(d => d is { Type.Name.Text: "Assembly" or "Subassembly", Body: not null, Name: not null }).ToArray();
         // Text made by a pattern has no place of its own, so the nearest thing round it that was written is shown.
-        void Error(string code, string message, FirmamentV2SourceSpan span) => diagnostics.Add(new("assembly-member-" + code, message) { SourceSpan = map(span)
-            ?? FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Span.Start <= span.Start && d.Span.Start + d.Span.Length >= span.Start + span.Length).OrderBy(d => d.Span.Length).Select(d => map(d.Span)).FirstOrDefault(s => s is not null) });
+        SemanticSourceSpan? Written(FirmamentV2SourceSpan span) => map(span)
+            ?? FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Span.Start <= span.Start && d.Span.Start + d.Span.Length >= span.Start + span.Length).OrderBy(d => d.Span.Length).Select(d => map(d.Span)).FirstOrDefault(s => s is not null);
+        void Error(string code, string message, FirmamentV2SourceSpan span) => diagnostics.Add(new("assembly-member-" + code, message) { SourceSpan = Written(span) });
 
         var own = Catalog.Of(source, document); var module = new Lazy<Catalog?>(() => parts?.Invoke() is { } written ? Catalog.Of(written, FirmamentSyntaxParser.Parse(written).Document) : null);
         (Catalog In, DeclarationSyntax Struct)? Template(string name) => own.Find(name) is { } here ? (own, here) : module.Value?.Find(name) is { } there ? (module.Value, there) : null;
         var sections = new Dictionary<string, AssemblyMemberSection?>(StringComparer.Ordinal);
+        var sweeps = new Dictionary<string, Path3Sweep?>(StringComparer.Ordinal);
         var edits = new List<(FirmamentV2SourceSpan Span, string Text)>(); var added = new Dictionary<string, (string Name, string Text)>(StringComparer.Ordinal);
 
         foreach (var owner in owners)
@@ -154,6 +159,10 @@ internal sealed class AssemblyMembers
                 else if (statement is FieldSyntax g && FirmamentSyntaxFields.SameField(g.Name.Text, "Up") && up is null) up = g;
                 else { Error("field-unknown", $"'{path}' stands along a line, so its Placement takes along and up, once each. The line gives the place and the length.", statement.Span); return null; }
             }
+            // A path gives the part its whole shape, and a line is a path without corners to a part that takes one.
+            var bent = LayoutPath3.Find(document, FirmamentSyntaxValues.Reference(along!.Value) ?? "") is not null
+                || part.Initializer is SpecializationSyntax { Target: ReferenceSyntax swept } && Template(swept.Name.Text)?.Struct.Modifiers.Single(m => m.Name.Text == "Template").Arguments.Any(a => FirmamentSyntaxValues.Reference(a.Value) == "Path3") == true;
+            if (bent) { ReadPath(owner, path, part, placement, along, up); return null; }
             if (LineAt(along!.Value, owner, out var why) is not { } line) { Error("line-unresolved", $"'{path}': {why}", along.Value.Span); return null; }
             if (line.Length <= Tolerance) { Error("line-empty", $"'{path}' stands along a line whose two ends are the same point.", along.Value.Span); return null; }
             Vector3D hint;
@@ -193,6 +202,46 @@ internal sealed class AssemblyMembers
                 Path = path, Syntax = part, Placement = placement, Owner = owner, LineName = FirmamentSyntaxWriter.Expression(along.Value), Line = line, X = y.Cross(z), Y = y,
                 Template = template.Name.Text, Length = open[0], Arguments = arguments, Section = section, Depths = { [1] = line.Length },
             };
+        }
+
+        void ReadPath(DeclarationSyntax owner, string path, DeclarationSyntax part, DeclarationSyntax placement, FieldSyntax along, FieldSyntax? up)
+        {
+            var reference = FirmamentSyntaxWriter.Expression(along.Value);
+            if (up is not null) { Error("up-invalid", $"'{path}' is round and stands along a path, so it has no up. Leave it out.", up.Span); return; }
+            Path3Source? route;
+            if (reference.Split('.') is [var layoutName, var member] && Layout(layoutName, owner) is { } layout && layout.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Type.Name.Text == "Path3" && d.Name?.Text == member) is { } drawn)
+            {
+                route = LayoutPath3.Read(drawn, layout, name => Layout(name, owner), null, out var why, out var where);
+                if (route is null) { Error("path-invalid", $"Path3 '{reference}': {why}", where); return; }
+            }
+            else
+            {
+                if (LineAt(along.Value, owner, out var why) is not { } line) { Error("line-unresolved", $"'{path}': {why!.Replace("a Line3 of a layout, as along: frame.Rail", "a Path3 or a Line3 of a layout, as along: lines.Supply", StringComparison.Ordinal)}", along.Value.Span); return; }
+                Path3Place P(Point3D p) => new(null, new[] { p.X, p.Y, p.Z }.Select(c => $"({N(c)}mm)").ToArray());
+                route = new(P(line.From), [], P(line.To));
+            }
+            if (part.Initializer is not SpecializationSyntax { Target: ReferenceSyntax template } application)
+            { Error("template-required", $"'{path}' must be a Template whose Path3 is left out, as RoundWire<diameter: 2mm, bend: 10mm>. The path gives it.", part.Span); return; }
+            if (Template(template.Name.Text) is not var (home, declared)) { Error("template-unknown", $"'{path}' uses '{template.Name.Text}', which is not a Template Struct of this document or its includes.", template.Span); return; }
+            var given = application.Arguments;
+            var open = declared.Modifiers.Single(m => m.Name.Text == "Template").Arguments.Where((p, i) => p.Name is not null && FirmamentSyntaxValues.Reference(p.Value) == "Path3"
+                && !given.Any(a => a.Name?.Text == p.Name.Text) && !(i < given.Count && given[i].Name is null)).Select(p => p.Name!.Text).ToArray();
+            if (open.Length != 1)
+            {
+                Error("path-parameter", $"'{path}' stands along a Path3, and '{template.Name.Text}' leaves {(open.Length == 0 ? "no Path3 parameter to give" : "out more than one Path3")}. Use a Struct that sweeps along one, such as BentTube or RoundWire.", application.Span);
+                return;
+            }
+            var arguments = string.Join(", ", given.Select(a => text.Substring(a.Span.Start, a.Span.Length))); var partial = $"{template.Name.Text}<{arguments}>";
+            var probe = new Path3Geometry(Point3D.Origin, [], new(0, 0, 1000));
+            if (!sweeps.TryGetValue(partial, out var sweep))
+            {
+                sweep = sweeps[partial] = AssemblyPaths.Sweep(home.Declarations, template.Name.Text, $"{template.Name.Text}<{arguments}{(arguments.Length == 0 ? "" : ", ")}{open[0]}: {probe.Write()}>", probe, out var refusal);
+                if (sweep is null) Error("section-invalid", $"'{path}' stands along a path, and '{partial}' {refusal}.", application.Span);
+            }
+            if (sweep is null) return;
+            result.paths[(owner.Name!.Text, path)] = new(reference, partial, open[0], route, sweep, Written(along.Span));
+            // Where it lies is known when its path is. Until then it has no frame that anything else could hold on to.
+            edits.Add((placement.Span, "Placement LegacyExplicit = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];"));
         }
 
         void Cut(DeclarationSyntax contact, Dictionary<string, Item> items, HashSet<string> refused, string? root)

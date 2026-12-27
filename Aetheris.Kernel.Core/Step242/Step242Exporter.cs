@@ -103,7 +103,7 @@ public static class Step242Exporter
         var preflight = options.BrepExportPreflightMode == BrepExportPreflightMode.Disabled
             ? null
             : BrepExportPreflight.Validate(body, options.ImportedBoundaryToleranceMillimetres ?? options.ImportedRecoveryToleranceMillimetres,
-                options.ImportedSourceVertexTolerancesMillimetres);
+                options.ImportedSourceVertexTolerancesMillimetres, options.AllowMeasuredSourceGaps);
         if (preflight is { IsValid: false } && options.BrepExportPreflightMode == BrepExportPreflightMode.Enforce)
         {
             return KernelResult<string>.Failure(ToKernelDiagnostics(preflight, errorsAsWarnings: false));
@@ -239,6 +239,8 @@ public static class Step242Exporter
         var tolerantFloor = body.Bindings.PcurveBindings
             .Where(b => b.Qualification?.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod, StringComparison.Ordinal) == true)
             .Select(b => b.Qualification!.QualificationToleranceMillimetres).DefaultIfEmpty(0d).Max();
+        if (options.AllowMeasuredSourceGaps && body.ImportQualification is { } report)
+            tolerantFloor = double.Max(tolerantFloor, report.MaximumEndpointGapMillimetres);
         var declaredAccuracy = tolerantFloor > 0d ? double.Max(options.DistanceAccuracyMillimetres ?? 0d, tolerantFloor) : options.DistanceAccuracyMillimetres;
         if (declaredAccuracy is { } accuracy)
         {

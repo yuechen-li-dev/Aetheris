@@ -26,6 +26,11 @@ public sealed record BrepImportQualificationReport(
     IReadOnlyList<ImportedShellQualification> Shells,
     IReadOnlyList<ImportQualificationReason> Reasons)
 {
+    // Import-time measurements, keyed by edge and ordered by increasing curve parameter.
+    // Keep them on the in-memory body, never accept a budget from serialized report data.
+    [JsonIgnore]
+    internal IReadOnlyDictionary<EdgeId, (double Start, double End)>? EndpointGaps { get; init; }
+    public double MaximumEndpointGapMillimetres { get; init; }
     public ImportDisplayStatus DisplayStatus { get; init; } = ImportDisplayStatus.NotAssessed;
     public IReadOnlyList<ImportQualificationReason> DisplayReasons { get; init; } = [];
     /// <summary>Disclosed deterministic source repairs, separate from qualification failures.</summary>

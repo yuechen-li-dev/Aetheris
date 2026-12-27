@@ -3080,6 +3080,7 @@ public static partial class FirmamentBuildAndExport
             BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
             ImportedRecoveryToleranceMillimetres = recoveryTolerance,
             ImportedBoundaryToleranceMillimetres = boundaryTolerance,
+            AllowMeasuredSourceGaps = inlineStep.SourceHashPin is not null && inlineStep.ImportToleranceMillimetres is null,
             DistanceAccuracyMillimetres = sourceAccuracy
         });
         if (!export.IsSuccess)

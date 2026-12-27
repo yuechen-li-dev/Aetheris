@@ -12,5 +12,6 @@ public sealed record Step242SourceMetadata(
     string? ProductDescription,
     string? FileSchema = null)
 {
+    public string? PreprocessorVersion { get; init; }
     public static Step242SourceMetadata Empty { get; } = new(null, null, null, null, null, null, null, null, null);
 }

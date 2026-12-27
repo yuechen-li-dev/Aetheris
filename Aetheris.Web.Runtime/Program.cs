@@ -741,10 +741,18 @@ public static partial class Program
                 annotations = [];
                 presentationDiagnostics = [new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
             }
+            var importedAsset = parsed.Document?.Solids.SingleOrDefault()?.InlineStep;
+            if (importedAsset is not null && displayBody.ImportQualification is { } report
+                && (report.Tolerances.Count > 0 || report.Reasons.Count > 0))
+            {
+                var summary = report.Tolerances.FirstOrDefault()?.Message ?? report.Reasons[0].Message;
+                presentationDiagnostics = [.. presentationDiagnostics, new("warning", "step-import-geometry",
+                    $"{summary} Review the source and geometry checks in Inspector before using this part.")];
+            }
             var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay is "deferred" or "deferred-texture",
                 build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
                 build.Value.ExportedBodyCategory is "inline-step" or "inline-step-edge-finish" ? entityId : null, annotations,
-                parsed.Document?.Solids.SingleOrDefault()?.InlineStep, forceFieldTexture: fieldDisplay == "deferred-texture",
+                importedAsset, forceFieldTexture: fieldDisplay == "deferred-texture",
                 characteristicPlan: Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan.From(build.Value));
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
@@ -1063,6 +1071,7 @@ internal static class WebMeshBuilder
         exportDisplay = proxy is not null ? null : new("aetheris/display-mesh/1", name, "mm",
             [new(definitionId, entityId, positionArray, normalArray, indexArray)],
             [new(entityId + ":occurrence", name, null, definitionId, transform, entityId)]) { Annotations = annotations ?? [], TessellationOptions = options };
+        var header = importedAsset?.SourceText is { } text ? Step242SourceMetadataReader.ReadHeader(text) : null;
         return new
         {
             schema = "aetheris/display-mesh/1",
@@ -1084,7 +1093,9 @@ internal static class WebMeshBuilder
             }).ToArray(),
             characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
-                evidence = importedAsset.CanonicalEvidence, qualification = body.ImportQualification },
+                evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,
+                exporter = header?.PreprocessorVersion, organization = header?.Organization,
+                qualification = Aetheris.Kernel.Core.Import.BrepImportQualification.WithDisplay(body, display) },
             definitions = new[] { new { id = definitionId, identity = entityId, positions = positionArray, normals = normalArray, indices = indexArray, ranges,
                 cir, shader, deferredMesh = proxy is not null, geometryRevision = definitionId, displayPath = shader.Artifact is not null ? "cir" : "mesh", fallbackReason = shader.Reason,
                 concepts = concepts ?? [],

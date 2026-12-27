@@ -923,8 +923,17 @@ public static class Step242Importer
         if (setAsideSourcePcurves.Count > 0)
             importRepairs.Add(new("step-import-source-pcurves-rebuilt",
                 $"{setAsideSourcePcurves.Count} source pcurve(s) disagreed with their edges beyond the source's declared accuracy; each was set aside and rebuilt from its edge, whose own gap to the surface was measured."));
+        var gaps = MeasureEndpointGaps(orientation.Value, document.SourceDistanceAccuracyMillimetres);
+        var maximumGap = gaps.Values.Select(g => double.Max(g.Start, g.End)).DefaultIfEmpty().Max();
+        var disclosures = TolerantEdgeDisclosure(orientation.Value, document.SourceDistanceAccuracyMillimetres).ToList();
+        if (gaps.Count > 0)
+            disclosures.Add(new("tolerant-endpoints", FormattableString.Invariant(
+                $"{gaps.Count} edge(s) miss a vertex by up to {maximumGap:G4} mm. The original curves and vertices are unchanged.")));
         orientation.Value.ImportQualification = BrepImportQualification.Evaluate(orientation.Value, faceEntityIds.Count,
-            document.SourceDistanceAccuracyMillimetres, document.PcurveQualificationToleranceMillimetres, qualificationEvidence) with { Repairs = importRepairs, Tolerances = TolerantEdgeDisclosure(orientation.Value, document.SourceDistanceAccuracyMillimetres) };
+            document.SourceDistanceAccuracyMillimetres, document.PcurveQualificationToleranceMillimetres, qualificationEvidence) with
+        {
+            Repairs = importRepairs, Tolerances = disclosures, EndpointGaps = gaps, MaximumEndpointGapMillimetres = maximumGap
+        };
         return KernelResult<BrepBody>.Success(orientation.Value, validation.Diagnostics
             .Concat(shellRoleDiagnostics)
             .Concat(surfaceBindingDiagnostics)
@@ -1306,7 +1315,8 @@ public static class Step242Importer
                 return KernelResult<(CurveGeometry CurveGeometry, ParameterInterval TrimInterval)>.Failure(ellipseResult.Diagnostics);
             }
 
-            var trimResult = ComputeEllipseTrim(ellipseResult.Value, startPoint, endPoint, edgeSameSense, document.SourceDistanceAccuracyMillimetres ?? 0d);
+            var trimResult = ComputeEllipseTrim(ellipseResult.Value, startPoint, endPoint, edgeSameSense,
+                double.Max(document.SourceDistanceAccuracyMillimetres ?? 0d, document.PcurveQualificationToleranceMillimetres));
             if (!trimResult.IsSuccess)
             {
                 return KernelResult<(CurveGeometry CurveGeometry, ParameterInterval TrimInterval)>.Failure(trimResult.Diagnostics);
@@ -2068,7 +2078,7 @@ public static class Step242Importer
     internal static KernelResult<ParameterInterval> ComputeEllipseTrim(Ellipse3Curve ellipse, Point3D startPoint, Point3D endPoint, bool edgeSameSense, double sourceAccuracy = 0d)
     {
         var tolerance = ComputeEllipseTrimTolerance(ellipse, startPoint, endPoint);
-        // A vertex need only lie within the source's declared distance accuracy of its curve. That widens the
+        // Import uses the larger of declared accuracy and the pcurve qualification budget. That widens the
         // projection only; empty and full spans keep the geometric tolerance.
         var projection = double.Max(tolerance, sourceAccuracy);
 
@@ -3930,6 +3940,27 @@ public static class Step242Importer
         var largest = tolerant.Max(b => b.Qualification!.MaximumLiftDeviationMillimetres);
         return [new("tolerant-edges",
             $"{edges} edge(s) ({tolerant.Length} face-local trims) are off their surfaces by up to {largest:G3} mm, beyond the source's declared accuracy of {accuracy:G3} mm; the gaps are measured and kept, not closed.")];
+    }
+
+    private static Dictionary<EdgeId, (double Start, double End)> MeasureEndpointGaps(BrepBody body, double? declared)
+    {
+        var accuracy = double.Max(1e-6, declared ?? 0d);
+        var gaps = new Dictionary<EdgeId, (double Start, double End)>();
+        foreach (var binding in body.Bindings.EdgeBindings)
+        {
+            var edge = body.Topology.GetEdge(binding.EdgeId);
+            if (binding.TrimInterval is not { } trim
+                || !body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) || curve is null
+                || !body.TryGetVertexPoint(edge.StartVertexId, out var start)
+                || !body.TryGetVertexPoint(edge.EndVertexId, out var end)
+                || BrepExportPreflight.Evaluate(curve, trim.Start) is not { } a
+                || BrepExportPreflight.Evaluate(curve, trim.End) is not { } b) continue;
+            if (!binding.OrientedEdgeSense) (start, end) = (end, start);
+            var first = (a - start).Length;
+            var last = (b - end).Length;
+            if (double.Max(first, last) > accuracy) gaps[edge.Id] = (first, last);
+        }
+        return gaps;
     }
 
     private static double RawUvDistance(SurfaceParameterPoint left, SurfaceParameterPoint right)

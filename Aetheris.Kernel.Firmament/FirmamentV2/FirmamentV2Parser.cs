@@ -1277,7 +1277,14 @@ public static partial class FirmamentV2Parser
             var imported = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(stepText,
                 new Aetheris.Kernel.Core.Import.ImportPolicy(PreferredLane: Aetheris.Kernel.Core.Import.ImportLaneKind.ExactBRep,
                     PcurveQualificationToleranceMillimetres: importTolerance ?? 1e-3));
-            if (!imported.IsSuccess) { diagnostics.AddRange(imported.Diagnostics.Select(d => "firmament-inline-step-import-failed: " + d.Message)); return null; }
+            if (!imported.IsSuccess)
+            {
+                var header = Aetheris.Kernel.Core.Step242.Step242SourceMetadataReader.ReadHeader(stepText);
+                static string Label(string? value) => string.IsNullOrWhiteSpace(value) ? "unspecified" : value.Trim().ReplaceLineEndings(" ");
+                diagnostics.AddRange(imported.Diagnostics.Select(d =>
+                    $"firmament-inline-step-import-failed: {d.Message} STEP header reports system {Label(header.OriginatingSystem)}, exporter {Label(header.PreprocessorVersion)}."));
+                return null;
+            }
             runtimeBody = imported.Value;
         }
         var map = runtimeBody is null ? BuildImportedStepTopologyMap(stepText) : new ImportedStepTopologyMap(

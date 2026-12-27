@@ -115,7 +115,20 @@ export interface CharacteristicPlan {
   }[];
 }
 export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
-export interface DisplayMesh { readonly importedAsset?: { readonly path: string; readonly sha256: string; readonly evidence: string; readonly qualification: { readonly status: string; readonly geometryStatus: string } | null } | null }
+export interface StepFinding { readonly code: string; readonly message: string }
+export interface StepAsset {
+  readonly path: string; readonly sha256: string; readonly evidence: string;
+  readonly originatingSystem?: string | null; readonly exporter?: string | null; readonly organization?: string | null;
+  readonly qualification: {
+    readonly status: string; readonly geometryStatus: string;
+    readonly displayStatus?: string; readonly boundFaces?: number; readonly displayedFaces?: number | null;
+    readonly sourceDistanceAccuracyMillimetres?: number | null; readonly maximumEndpointGapMillimetres?: number;
+    readonly pcurveEvidence?: { readonly maximumReconstructionDeviation: number };
+    readonly tolerances?: readonly StepFinding[]; readonly repairs?: readonly StepFinding[];
+    readonly reasons?: readonly StepFinding[]; readonly displayReasons?: readonly StepFinding[];
+  } | null
+}
+export interface DisplayMesh { readonly importedAsset?: StepAsset | null }
 export interface ChangeSet { readonly changedEntityIds: readonly string[]; readonly addedEntityIds: readonly string[]; readonly removedEntityIds: readonly string[]; readonly meshChanged: boolean; readonly diagnosticsChanged: boolean }
 export interface RebuildResult { readonly success: boolean; readonly revision: number; readonly diagnostics: readonly Diagnostic[]; readonly retainedPreviousGeometry: boolean; readonly changes?: ChangeSet }
 export interface RuntimeCapabilities { readonly compile: boolean; readonly solidModeling: boolean; readonly assembly: boolean; readonly displayMesh: boolean; readonly propertyInspection: boolean; readonly parameterRebuild: boolean; readonly stepExport: boolean; readonly artifactExport?: boolean; readonly sheetMetal: boolean; readonly fea: boolean; readonly externalStepImport: boolean; readonly forgeSubprocess: boolean; readonly cancellation: boolean; readonly worker: boolean }

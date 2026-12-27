@@ -151,6 +151,8 @@ public sealed class Step242PcurveConventionTests
         var gap = imported.Value.Bindings.PcurveBindings.Single(b => b.Qualification is { MaximumLiftDeviationMillimetres: > 1e-6 })
             .Qualification!.MaximumLiftDeviationMillimetres;
         Assert.Equal(0.005, gap, 9);
+        Assert.False(BrepExportPreflight.Validate(imported.Value, .001).IsValid);
+        Assert.True(BrepExportPreflight.Validate(imported.Value, .001, allowMeasuredSourceGaps: true).IsValid);
     }
 
     [Fact]

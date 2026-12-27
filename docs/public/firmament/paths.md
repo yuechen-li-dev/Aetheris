@@ -88,7 +88,7 @@ Struct BrakeLine {
 }
 ```
 
-To make the route of straight pipe and elbows instead of one bent tube, see [pipe runs](piping.md).
+`aetheris asm route` can [find the corners](piping.md#find-a-route). To make the route of straight pipe and elbows instead of one bent tube, see [pipe runs](piping.md).
 
 ## Bend list
 

@@ -63,7 +63,7 @@ internal static class AssemblyClearance
     {
         var result = new List<AssemblyClearanceIr>();
         if (!ir.Instances.Any(i => i.Clearances.Count > 0)) return result;
-        var byPath = ir.Instances.ToDictionary(i => i.Path.ToString(), StringComparer.Ordinal); var meshes = new Dictionary<string, OverlapMesh?>(StringComparer.Ordinal);
+        var byPath = ir.Instances.ToDictionary(i => i.Path.ToString(), StringComparer.Ordinal); var distances = new AssemblyDistances(ir, geometry, surfaces);
         foreach (var scope in ir.Instances) foreach (var clearance in scope.Clearances)
         {
             void Error(string code, string message) => diagnostics.Add(new("assembly-clearance-" + code, message) { SourceSpan = clearance.Span });
@@ -73,13 +73,10 @@ internal static class AssemblyClearance
             if (of.Centreline is not { } centreline) { Error("not-a-tube", $"Require '{name}' measures round a tube, a wire or a pipe run that stands along a path, and '{clearance.Of}' is none. {Form}"); continue; }
             if (clearance.Against.FirstOrDefault(p => Named(p) is null) is { } missing) { Error("unresolved", $"Require '{name}': there is no '{missing}' in this assembly."); continue; }
 
-            bool Within(AssemblyInstanceIr part, string path) => part.Path.ToString() == path || part.Path.ToString().StartsWith(path + ".", StringComparison.Ordinal);
             var touching = ir.Contacts.SelectMany(c => new[] { (c.AOccurrenceId, c.BOccurrenceId), (c.BOccurrenceId, c.AOccurrenceId) })
                 .Where(p => Within(ir.Instances.Single(i => i.StableId == p.Item1), of.Path.ToString())).Select(p => p.Item2).ToHashSet(StringComparer.Ordinal);
             bool Meets(AssemblyInstanceIr part) => touching.Contains(part.StableId) || centreline.EndsAt.Any(e => Within(part, e));
-            // A run counts as one thing, by its centreline, and so do the parts of it.
-            var pieces = ir.Instances.Where(i => i.Centreline is not null || i.Kind == AssemblyInstanceKind.Part && (clearance.Against.Count > 0 || geometry.InstanceBodies.ContainsKey(i.StableId)))
-                .Where(i => !Within(i, of.Path.ToString()) && !ir.Instances.Any(r => r.Centreline is not null && r != i && Within(i, r.Path.ToString()))).ToArray();
+            var pieces = distances.Pieces(alsoWithoutSolid: clearance.Against.Count > 0).Where(i => !Within(i, of.Path.ToString())).ToArray();
             if (clearance.Against.Count == 0) pieces = pieces.Where(p => !Meets(p) && !ir.Instances.Any(c => touching.Contains(c.StableId) && Within(c, p.Path.ToString()))).ToArray();
             else
             {
@@ -90,20 +87,8 @@ internal static class AssemblyClearance
             var world = Transform3D.FromRowMajor(of.ResolvedTransform!.Matrix); var least = double.MaxValue; string? nearest = null; Point3D where = default; var failed = false;
             foreach (var piece in pieces)
             {
-                if (Distance(piece) is not { } to) { Error("not-measured", $"Require '{name}': '{piece.Path}' has no solid that can be meshed, so the distance to it is not known."); failed = true; break; }
-                foreach (var operation in centreline.Operations)
-                {
-                    // A distance changes no faster than the point moves, so a stretch that cannot come nearer is left alone.
-                    var open = new Stack<(double From, double To)>(); open.Push((0, 1));
-                    while (open.Count > 0)
-                    {
-                        var (from, until) = open.Pop(); var p = world.Apply(At(operation, (from + until) / 2)); var reach = (until - from) * operation.LengthMm / 2;
-                        var d = to(p) - centreline.RadiusMm;
-                        if (d < least) (least, nearest, where) = (d, piece.Path.ToString(), p);
-                        if (d - reach >= least - Resolution || reach < Resolution / 2) continue;
-                        open.Push((from, (from + until) / 2)); open.Push(((from + until) / 2, until));
-                    }
-                }
+                if (distances.To(piece) is not { } to) { Error("not-measured", $"Require '{name}': '{piece.Path}' has no solid that can be meshed, so the distance to it is not known."); failed = true; break; }
+                if (Least(centreline, world, to, least) is var (d, p) && d < least) (least, nearest, where) = (d, piece.Path.ToString(), p);
             }
             if (failed) continue;
             least = nearest is null ? least : Math.Max(0, least);
@@ -112,24 +97,36 @@ internal static class AssemblyClearance
                 Error("short", FormattableString.Invariant($"Require '{name}': '{clearance.Of}' comes within {least:0.##} mm of '{nearest}' near [{where.X:0.#}, {where.Y:0.#}, {where.Z:0.#}], and {clearance.RequiredMm:0.###} mm is required."));
         }
         return result;
-
-        // The distance from a point to a part, from its own centreline when it has one.
-        Func<Point3D, double>? Distance(AssemblyInstanceIr piece)
-        {
-            var local = Transform3D.FromRowMajor(piece.ResolvedTransform!.Matrix).Inverse();
-            if (piece.Centreline is { } other) return p => { var q = local.Apply(p); return other.Operations.Min(o => To(o, q)) - other.RadiusMm; };
-            if (!meshes.TryGetValue(piece.DefinitionIdentity, out var mesh))
-                meshes[piece.DefinitionIdentity] = mesh = geometry.DefinitionBodies.TryGetValue(piece.DefinitionIdentity, out var body) ? OverlapMesh.Create(body, f => surfaces.Patch(piece.DefinitionIdentity, f)) : null;
-            return mesh is null ? null : p => { var q = local.Apply(p); return mesh.Contains(q) ? 0 : mesh.Nearest(q).Distance; };
-        }
     }
 
-    private static Point3D At(WireFormOperationAir operation, double t) => operation is WireBendAir bend
+    /// <summary>The least distance from a tube to a part, and where on the centreline. What is no less than <paramref name="least"/> is not looked at closely.</summary>
+    internal static (double Mm, Point3D At) Least(AssemblyCentreline centreline, Transform3D world, Func<Point3D, double> to, double least)
+    {
+        Point3D where = default;
+        foreach (var operation in centreline.Operations)
+        {
+            // A distance changes no faster than the point moves, so a stretch that cannot come nearer is left alone.
+            var open = new Stack<(double From, double To)>(); open.Push((0, 1));
+            while (open.Count > 0)
+            {
+                var (from, until) = open.Pop(); var p = world.Apply(At(operation, (from + until) / 2)); var reach = (until - from) * operation.LengthMm / 2;
+                var d = to(p) - centreline.RadiusMm;
+                if (d < least) (least, where) = (d, p);
+                if (d - reach >= least - Resolution || reach < Resolution / 2) continue;
+                open.Push((from, (from + until) / 2)); open.Push(((from + until) / 2, until));
+            }
+        }
+        return (least, where);
+    }
+
+    internal static bool Within(AssemblyInstanceIr part, string path) => part.Path.ToString() == path || part.Path.ToString().StartsWith(path + ".", StringComparison.Ordinal);
+
+    internal static Point3D At(WireFormOperationAir operation, double t) => operation is WireBendAir bend
         ? bend.Center + WireFormAuthoring.Rotate(bend.StartRadial.ToVector(), bend.PlaneNormal.ToVector(), bend.AngleRadians * t) * bend.RadiusMm
         : operation.Input.Position + (operation.Output.Position - operation.Input.Position) * t;
 
     /// <summary>The exact distance from a point to one straight or bend of a centreline.</summary>
-    private static double To(WireFormOperationAir operation, Point3D p)
+    internal static double To(WireFormOperationAir operation, Point3D p)
     {
         if (operation is not WireBendAir bend)
         {
@@ -140,5 +137,31 @@ internal static class AssemblyClearance
         var angle = Math.Atan2(flat.Dot(n.Cross(u)), flat.Dot(u));
         var ends = Math.Min((p - bend.Input.Position).Length, (p - bend.Output.Position).Length);
         return angle >= 0 && angle <= bend.AngleRadians && flat.Length > 1e-12 ? Math.Min(ends, (p - (bend.Center + flat * (bend.RadiusMm / flat.Length))).Length) : ends;
+    }
+}
+
+/// <summary>How far a point of the assembly is from a part: from its centreline when it stands along a path, and otherwise from its mesh.</summary>
+internal sealed class AssemblyDistances(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces)
+{
+    private readonly Dictionary<string, OverlapMesh?> meshes = new(StringComparer.Ordinal);
+
+    /// <summary>What there is to keep away from. A run counts as one thing, by its centreline, and so do the parts of it.</summary>
+    internal IEnumerable<AssemblyInstanceIr> Pieces(bool alsoWithoutSolid) =>
+        ir.Instances.Where(i => i.Centreline is not null || i.Kind == AssemblyInstanceKind.Part && (alsoWithoutSolid || geometry.InstanceBodies.ContainsKey(i.StableId)))
+            .Where(i => !ir.Instances.Any(r => r.Centreline is not null && r != i && AssemblyClearance.Within(i, r.Path.ToString())));
+
+    internal Func<Point3D, double>? To(AssemblyInstanceIr piece)
+    {
+        var local = Transform3D.FromRowMajor(piece.ResolvedTransform!.Matrix).Inverse();
+        if (piece.Centreline is { } other) return p => { var q = local.Apply(p); return other.Operations.Min(o => AssemblyClearance.To(o, q)) - other.RadiusMm; };
+        var mesh = Mesh(piece);
+        return mesh is null ? null : p => { var q = local.Apply(p); return mesh.Contains(q) ? 0 : mesh.Nearest(q).Distance; };
+    }
+
+    internal OverlapMesh? Mesh(AssemblyInstanceIr piece)
+    {
+        if (!meshes.TryGetValue(piece.DefinitionIdentity, out var mesh))
+            meshes[piece.DefinitionIdentity] = mesh = geometry.DefinitionBodies.TryGetValue(piece.DefinitionIdentity, out var body) ? OverlapMesh.Create(body, f => surfaces.Patch(piece.DefinitionIdentity, f)) : null;
+        return mesh;
     }
 }

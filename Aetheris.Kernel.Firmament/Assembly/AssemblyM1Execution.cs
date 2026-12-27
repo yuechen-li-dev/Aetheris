@@ -452,6 +452,10 @@ public sealed partial class AssemblyM1Pipeline
     internal AssemblyM1Pipeline(AssemblyDefinitionCache cache, bool placedInScene = false) => (this.cache, overlapSeverity) = (cache, placedInScene ? AssemblyDiagnosticSeverity.Warning : AssemblyDiagnosticSeverity.Error);
     /// <summary>An Assembly is a product to build, so parts that share space undeclared are an error. One that a Scene only places is a picture of it.</summary>
     private readonly AssemblyDiagnosticSeverity overlapSeverity = AssemblyDiagnosticSeverity.Error;
+    /// <summary>In place of <see cref="AssemblyPaths.Resolve"/>, for <see cref="AssemblyRoute"/>, which compiles an assembly without the path that it is to find.</summary>
+    internal Func<AssemblySource, List<AssemblyDiagnostic>, AssemblySource?>? LayPaths { get; init; }
+    internal AssemblyM1CompilationResult CompileText(string text, string path) => CompileParsed(AssemblyM0Parser.ParseGraph(Modules.FirmamentModuleGraph.Load(text, path)), null);
+
     /// <summary>Compiles, and also records how an author would name each part's faces, for <see cref="AssemblyContactDraft"/>.</summary>
     public AssemblyM1CompilationResult CompileForDraft(string path)
     {
@@ -495,7 +499,7 @@ public sealed partial class AssemblyM1Pipeline
         var diagnostics = parsed.Diagnostics.ToList();
         var routeWatch = Stopwatch.StartNew();
         AssemblySource? routeSource;
-        using (BuildPerfTrace.Phase("assembly.paths")) routeSource = AssemblyPaths.Resolve(parsed.Source, diagnostics);
+        using (BuildPerfTrace.Phase("assembly.paths")) routeSource = LayPaths is { } lay ? lay(parsed.Source, diagnostics) : AssemblyPaths.Resolve(parsed.Source, diagnostics);
         if (routeSource is null) return new(null, null, diagnostics);
         parsed = parsed with { Source = routeSource };
         routeWatch.Stop();

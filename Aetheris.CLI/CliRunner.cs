@@ -4667,6 +4667,8 @@ Model CanonicalPanel {
             return AssemblyUsdCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "motion", StringComparison.Ordinal))
             return AssemblyMotionCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
+        if (string.Equals(args[0], "route", StringComparison.Ordinal))
+            return AssemblyRouteCommand.Run(args[1..], stdout, stderr);
         if (string.Equals(args[0], "cutlist", StringComparison.Ordinal))
             return AssemblyCutListCommand.Run(args[1..], stdout, stderr);
         if (string.Equals(args[0], "check", StringComparison.Ordinal))

@@ -41,6 +41,6 @@ Agreed 2026-12-25.
   along them. Replaces `WireRoute` and `bind`. Report `reports/2026-12/path3-tubes-and-wires.md`, with the findings on Piping.
 - [x] **11b. `PipeRun`** along a `Path3`: straight pipe and welded elbows, seated ends, `Clearance` between parts, cut list.
   `PipingSystem` and the `Aetheris.Piping` module are gone. Report `reports/2026-12/pipe-runs.md`.
-- [ ] **11c. `aetheris asm route`** writes named corners into the source. The search to start from is
-  `Aetheris.Kernel.Firmament/Piping/OrthogonalAutoRouter.cs` in commit `0c46b2e4`.
+- [x] **11c. `aetheris asm route`** finds a way along the axes and writes named corners into the source. Report
+  `reports/2026-12/pipe-routing.md`.
 - [ ] **11d. Fittings** as parts with `In` and `Out`, inline on a path; flanges; then the tee, which needs a radial hole in a round tube.

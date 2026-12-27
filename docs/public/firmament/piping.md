@@ -83,6 +83,47 @@ Require ReturnClear => Clearance(Return, [Motor, Frame]) >= 50mm;
 Two parts that go through each other are an error with or without this, as anywhere in an
 [Assembly](../reference/language/assemblies-and-motion.md#overlapping-parts).
 
+## Find a route
+
+`aetheris asm route` finds the corners and writes them into your file:
+
+```sh
+aetheris asm route skid.firmament lines.Supply
+```
+
+```text
+lines.Supply: 4 corners, 988.8 mm along the centreline, 32.19 mm from PumpSkid.Motor at the nearest (30 mm asked).
+    Corner Front { at: Pump.Low.At(0mm, 0mm, 48mm) }
+    Corner Right { at: Point3(Pump.Low.X + 48mm, -157mm, Pump.Low.Z) }
+    Corner Back { at: Point3(Tank.High.X - 303mm, -157mm, Pump.Low.Z) }
+    Corner Right2 { at: Tank.High.At(0mm, 0mm, 303mm) }
+Written to skid.firmament.
+```
+
+Start with a path that has only `from` and `to`, and a run that stands along it. The size and the bends are those of the run, and
+the clearance is the largest one that the assembly requires round it.
+
+| Option | What it does |
+| --- | --- |
+| `--clearance 30mm` | The room to keep, in place of the one that is required. |
+| `--between Rise Enter` | Replaces only the corners between these two. Use `from` and `to` for the ends. |
+| `--above 0mm` | Nothing of the pipe goes below this height, in the axes of the layout. |
+| `--dry-run` | Prints the corners and writes nothing. |
+| `--json` | A report for programs. |
+
+- Routing is not part of a build. The corners it leaves are ordinary ones: change them, or run it again.
+- A corner is written in terms of a port where it lines up with one. It then moves along when the machine does. The distance to
+  other parts is checked again at each build, if the assembly requires it.
+- Without `--between`, all corners of the path are replaced.
+- Legs go along the axes of the layout. A port that points another way gets a corner straight in front of it.
+- The least costly route is taken, where an elbow counts as much as 20 diameters of pipe. The same file always gives the same route.
+- The distance is kept to the solids themselves, so a pipe may go through an opening. It is kept to the machines at its ends too,
+  except where it leaves them. What the assembly declares to touch the pipe is not in its way.
+- Corners are tried where they line up with the ends, with flat faces that look along an axis, and with the middle of round
+  openings. A way that needs corners elsewhere is not found, so "no way" is not proof that there is none.
+- Other pipes are avoided where they lie now. Route the most difficult one first.
+- If the assembly does not compile with the new corners, nothing is written.
+
 ## Cut list
 
 `aetheris asm cutlist`, and `<name>.cutlist.json` beside the STEP file:
@@ -98,7 +139,6 @@ The pipe lengths leave no gap for the weld root.
 
 ## What is not here
 
-- Nothing finds a route. You write the corners.
 - There are no flanges, tees, reducers or valves yet, and no slope, stress or flow.
 - An assembly with a joint that moves cannot have a path between ports yet.
 

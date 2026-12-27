@@ -43,7 +43,8 @@ internal static class AssemblyPaths
         return refusal is null ? parsed.Value : null;
     }
 
-    internal static AssemblySource? Resolve(AssemblySource source, List<AssemblyDiagnostic> diagnostics)
+    /// <param name="refused">Gets the parts that could not be laid.</param>
+    internal static AssemblySource? Resolve(AssemblySource source, List<AssemblyDiagnostic> diagnostics, List<string>? refused = null)
     {
         if (!source.Root.Flatten().Any(m => m.AlongPath is not null)) return source;
         var placed = new AssemblyM0Compiler().Compile(source);
@@ -63,37 +64,16 @@ internal static class AssemblyPaths
         AssemblyMemberSource Lay(AssemblyMemberSource member, AssemblyPathSource along, string path, string parent, string owner)
         {
             AssemblyMemberSource Refuse(string code, string message)
-            { failed = true; diagnostics.Add(new("assembly-path-" + code, message) { SourceSpan = along.Span }); return member; }
+            { failed = true; refused?.Add(path); diagnostics.Add(new("assembly-path-" + code, message) { SourceSpan = along.Span }); return member; }
 
-            var home = World(owner); var toHome = home.Inverse(); var ports = new Dictionary<string, Transform3D?>(StringComparer.Ordinal);
-            // An assembly may name the ports of its own parts, however closed it is to others.
-            var open = ir.Instances.Select(i => owner == i.Path.ToString() || owner.StartsWith(i.Path + ".", StringComparison.Ordinal) ? i with { IsEncapsulatedDefinition = false } : i).ToArray();
-            Transform3D? Port(string name)
-            {
-                if (!ports.TryGetValue(name, out var frame)) ports[name] = frame = new[] { owner + "." + name, name }.Select(Frame).FirstOrDefault(f => f is not null);
-                return frame;
-            }
-            Transform3D? Frame(string full)
-            {
-                if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(full), open, out var reference)) return null;
-                var value = reference!.Value;
-                if (!value.TryBinding<ExactDatumFrameBinding>(out _))
-                {
-                    // A port that publishes one frame may be named without it.
-                    var frames = value.ExposedMembers.Values.Where(m => m.TryBinding<ExactDatumFrameBinding>(out _)).ToArray();
-                    if (frames.Length != 1) return null;
-                    value = frames[0];
-                }
-                return AssemblyFrameAuthoring.Matrix((ExactDatumFrameBinding)AssemblyWorldQuery.Resolve(ir, value.StableIdentity)) * toHome;
-            }
-
-            if (along.Route.Evaluate(Port, out var why) is not { } route) return Refuse("unresolved", $"'{path}' stands along '{along.Path}': {why}");
-            if (moves && ports.Count > 0)
+            var home = World(owner); var ports = new AssemblyPathPorts(ir, owner);
+            if (along.Route.Evaluate(ports.Port, out var why) is not { } route) return Refuse("unresolved", $"'{path}' stands along '{along.Path}': {why}");
+            if (moves && ports.Any)
                 return Refuse("moves", $"'{path}' stands along '{along.Path}', which starts from the ports of placed parts, and this assembly has a joint that moves. A path to moving parts is not supported.");
             foreach (var (end, place) in new[] { ("from", along.Route.From), ("to", along.Route.To) })
             {
                 if (!place.IsPort) continue;
-                var start = end == "from"; var frame = Port(place.Port!)!.Value; var z = frame.Apply(new Vector3D(0, 0, 1)); z /= z.Length;
+                var start = end == "from"; var frame = ports.Port(place.Port!)!.Value; var z = frame.Apply(new Vector3D(0, 0, 1)); z /= z.Length;
                 var step = route.Steps.Count == 0 ? null : start ? route.Steps[0] : route.Steps[^1];
                 if (step?.Until is not null)
                     return Refuse("port-follow", $"'{along.Path}' goes straight from the port '{place.Port}' to '{step.Name}', which leaves nothing to say where it turns. Put a Corner between them.");
@@ -106,8 +86,7 @@ internal static class AssemblyPaths
             }
 
             // The parts whose ports it runs between, as far as those are ports.
-            var ends = new[] { along.Route.From, along.Route.To }.Where(p => p.Port is not null).Select(p => new[] { owner + "." + p.Port, p.Port! }.First(f => Frame(f) is not null))
-                .Select(full => open.Where(i => full.StartsWith(i.Path + ".", StringComparison.Ordinal)).MaxBy(i => i.Path.Segments.Count)!.Path.ToString()).ToArray();
+            var ends = new[] { along.Route.From, along.Route.To }.Where(p => p.Port is not null).Select(p => ports.Part(p.Port!)).ToArray();
             if (along.IsRun) return Run();
             var (local, origin, zAxis, yAxis) = route.InOwnAxes();
             if ((along.Sweep with { Path = local }).Plan(out var why2) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be bent along '{along.Path}': {why2}");
@@ -160,5 +139,44 @@ internal static class AssemblyPaths
         }
 
         Transform3D World(string path) => Transform3D.FromRowMajor((ir.Instances.Single(i => i.Path.ToString() == path).ResolvedTransform ?? AssemblyTransform.Identity).Matrix);
+    }
+}
+
+/// <summary>The published frames that a path of an assembly may name, in the axes of that assembly.</summary>
+/// <param name="owner">The assembly whose layout holds the path; its frame is the layout's.</param>
+internal sealed class AssemblyPathPorts(AssemblyIr ir, string owner)
+{
+    private readonly Dictionary<string, Transform3D?> ports = new(StringComparer.Ordinal);
+    // An assembly may name the ports of its own parts, however closed it is to others.
+    private readonly AssemblyInstanceIr[] open = ir.Instances.Select(i => owner == i.Path.ToString() || owner.StartsWith(i.Path + ".", StringComparison.Ordinal) ? i with { IsEncapsulatedDefinition = false } : i).ToArray();
+    private readonly Transform3D toHome = Transform3D.FromRowMajor((ir.Instances.Single(i => i.Path.ToString() == owner).ResolvedTransform ?? AssemblyTransform.Identity).Matrix).Inverse();
+
+    internal bool Any => ports.Count > 0;
+
+    internal Transform3D? Port(string name)
+    {
+        if (!ports.TryGetValue(name, out var frame)) ports[name] = frame = new[] { owner + "." + name, name }.Select(Frame).FirstOrDefault(f => f is not null);
+        return frame;
+    }
+
+    /// <summary>The part that publishes a port.</summary>
+    internal string Part(string name)
+    {
+        var full = new[] { owner + "." + name, name }.First(f => Frame(f) is not null);
+        return open.Where(i => full.StartsWith(i.Path + ".", StringComparison.Ordinal)).MaxBy(i => i.Path.Segments.Count)!.Path.ToString();
+    }
+
+    private Transform3D? Frame(string full)
+    {
+        if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(full), open, out var reference)) return null;
+        var value = reference!.Value;
+        if (!value.TryBinding<ExactDatumFrameBinding>(out _))
+        {
+            // A port that publishes one frame may be named without it.
+            var frames = value.ExposedMembers.Values.Where(m => m.TryBinding<ExactDatumFrameBinding>(out _)).ToArray();
+            if (frames.Length != 1) return null;
+            value = frames[0];
+        }
+        return AssemblyFrameAuthoring.Matrix((ExactDatumFrameBinding)AssemblyWorldQuery.Resolve(ir, value.StableIdentity)) * toHome;
     }
 }

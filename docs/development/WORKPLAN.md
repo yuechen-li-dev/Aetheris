@@ -43,4 +43,10 @@ Agreed 2026-12-25.
   `PipingSystem` and the `Aetheris.Piping` module are gone. Report `reports/2026-12/pipe-runs.md`.
 - [x] **11c. `aetheris asm route`** finds a way along the axes and writes named corners into the source. Report
   `reports/2026-12/pipe-routing.md`.
-- [ ] **11d. Fittings** as parts with `In` and `Out`, inline on a path; flanges; then the tee, which needs a radial hole in a round tube.
+- [x] **11d-1. `Station` and fittings**: any part with `In` and `Out` stands on a path, at a station or an end; branches start from
+  a fitting; `asm route` keeps them. Tried on the feed plumbing of a rocket engine, and what that showed is still needed:
+  `reports/2026-12/path-fittings.md`.
+- [ ] **11d-2. A hole that opens into another hole**, in a block and in a round tube. Without it no manifold and no tee.
+- [ ] **11d-3. Joints that compare numbers**: bore, wall and bolt pattern published by a port and checked by an Interface.
+  Then a flange, gasket and bolt set of the library from a published table. Bolts are plain solids with the thread as PMI.
+- [ ] **11d-4. Reducers and tees.**

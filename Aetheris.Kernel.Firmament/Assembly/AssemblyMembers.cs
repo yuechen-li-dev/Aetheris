@@ -83,16 +83,19 @@ internal sealed class AssemblyMembers
 
     private readonly Dictionary<(string Owner, string Path), AssemblyPathSource> paths = [];
 
+    private readonly Dictionary<(string Owner, string Path), AssemblyStationSource> stations = [];
+
     internal bool Any => found.Count > 0;
 
     /// <summary>The same tree with each member's record on its occurrence.</summary>
     internal AssemblyMemberSource Attach(string owner, AssemblyMemberSource root)
     {
-        if (found.Count == 0 && paths.Count == 0) return root;
-        AssemblyMemberSource Visit(AssemblyMemberSource item, string? path) => item.IsEncapsulatedDefinition && path is not null ? item : item with
+        if (found.Count == 0 && paths.Count == 0 && stations.Count == 0) return root;
+        AssemblyMemberSource Visit(AssemblyMemberSource item, string? path) => item.IsEncapsulatedDefinition && path is not null ? item with { AtStation = stations.TryGetValue((owner, path), out var place) ? place : item.AtStation } : item with
         {
             Member = path is not null && found.TryGetValue((owner, path), out var member) ? member : item.Member,
             AlongPath = path is not null && paths.TryGetValue((owner, path), out var along) ? along : item.AlongPath,
+            AtStation = path is not null && stations.TryGetValue((owner, path), out var at) ? at : item.AtStation,
             Children = item.Children.Select(c => Visit(c, path is null ? c.Name : path + "." + c.Name)).ToArray(),
         };
         return Visit(root, null);
@@ -104,7 +107,10 @@ internal sealed class AssemblyMembers
 
     /// <summary>An assembly in the tree that stands along a path.</summary>
     internal static bool IsRun(DeclarationSyntax d) => d is { Occurrence: true, Type.Name.Text: "Assembly", Body: not null }
-        && d.Body.Statements.OfType<DeclarationSyntax>().Any(p => p is { Type.Name.Text: "Placement", Body: not null } && p.Body.Statements.OfType<FieldSyntax>().Any(IsAlong));
+        && d.Body.Statements.OfType<DeclarationSyntax>().Any(p => p is { Type.Name.Text: "Placement", Body: not null } && p.Body.Statements.OfType<FieldSyntax>().Any(f => IsAlong(f) && !IsStation(f.Value)));
+
+    /// <summary>lines.Supply.Drain is a place on a path, and so are lines.Supply.from and lines.Supply.to.</summary>
+    private static bool IsStation(ExpressionSyntax value) => FirmamentSyntaxValues.Reference(value)?.Split('.').Length == 3;
 
     internal bool IsRun(string owner, string occurrence) => paths.TryGetValue((owner, Root(owner) is { } root && occurrence.StartsWith(root + ".", StringComparison.Ordinal) ? occurrence[(root.Length + 1)..] : occurrence), out var path) && path.IsRun;
 
@@ -143,7 +149,11 @@ internal sealed class AssemblyMembers
             foreach (var (path, part) in Parts(owner.Body!.Statements, null))
                 if (part.Body?.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Type.Name.Text == "Placement") is { Body: not null } placement
                     && placement.Body.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Along")))
-                    if (Read(owner, path, part, placement) is { } item) items.Add(path, item); else refused.Add(path);
+                    if (placement.Body.Statements.OfType<FieldSyntax>().First(IsAlong) is var on && IsStation(on.Value)) ReadStation(owner, path, placement, on);
+                    else if (Read(owner, path, part, placement) is { } item) items.Add(path, item); else refused.Add(path);
+            foreach (var (path, group) in Groups(owner.Body!.Statements, null))
+                if (group.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d is { Type.Name.Text: "Placement", Body: not null }) is { } placement
+                    && placement.Body!.Statements.OfType<FieldSyntax>().FirstOrDefault(IsAlong) is { } on && IsStation(on.Value)) ReadStation(owner, path, placement, on);
             foreach (var (path, run) in Runs(owner.Body!.Statements, null))
             {
                 var placement = run.Body!.Statements.OfType<DeclarationSyntax>().First(d => d.Type.Name.Text == "Placement"); var along = placement.Body!.Statements.OfType<FieldSyntax>().First(IsAlong);
@@ -212,6 +222,31 @@ internal sealed class AssemblyMembers
                 Path = path, Syntax = part, Placement = placement, Owner = owner, LineName = FirmamentSyntaxWriter.Expression(along.Value), Line = line, X = y.Cross(z), Y = y,
                 Template = template.Name.Text, Length = open[0], Arguments = arguments, Section = section, Depths = { [1] = line.Length },
             };
+        }
+
+        // A part or an assembly that stands at one place of a path. Its In and Out say how it lies there.
+        void ReadStation(DeclarationSyntax owner, string path, DeclarationSyntax placement, FieldSyntax along)
+        {
+            FieldSyntax? up = null, reverse = null;
+            foreach (var statement in placement.Body!.Statements.Where(s => s != along))
+                if (statement is FieldSyntax f && FirmamentSyntaxFields.SameField(f.Name.Text, "Up") && up is null) up = f;
+                else if (statement is FieldSyntax g && FirmamentSyntaxFields.SameField(g.Name.Text, "Reverse") && reverse is null) reverse = g;
+                else { Error("field-unknown", $"'{path}' stands at a place on a path, so its Placement takes along, up and reverse, once each.", statement.Span); return; }
+            Vector3D? hint = null;
+            if (up is not null)
+            {
+                if (!FirmamentSyntaxValues.Vector(up.Value, "", out var u) || u.Length != 3 || !u.All(double.IsFinite) || u.All(c => c == 0)) { Error("up-invalid", $"'{path}' needs up as a direction, such as [0, 0, 1].", up.Span); return; }
+                hint = new(u[0], u[1], u[2]);
+            }
+            var turned = (reverse?.Value as LiteralSyntax)?.Raw; if (reverse is not null && turned is not ("true" or "false")) { Error("reverse-invalid", $"'{path}': reverse is true or false.", reverse.Span); return; }
+            var reference = FirmamentSyntaxValues.Reference(along.Value)!; var cut = reference.LastIndexOf('.'); var line = reference[..cut]; var station = reference[(cut + 1)..];
+            if (Layout(line.Split('.')[0], owner) is not { } layout || layout.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Type.Name.Text == "Path3" && d.Name?.Text == line.Split('.')[1]) is not { } drawn)
+            { Error("line-unresolved", $"'{path}': there is no Path3 '{line}' in a layout.", along.Value.Span); return; }
+            if (LayoutPath3.Read(drawn, layout, name => Layout(name, owner), null, out var why, out var where) is not { } route) { Error("path-invalid", $"Path3 '{line}': {why}", where); return; }
+            if (station is not ("from" or "to") && route.Stations.All(s => s.Name != station))
+            { Error("station-unknown", $"'{path}': Path3 '{line}' has no Station '{station}'. It has {string.Join(", ", route.Stations.Select(s => s.Name).Concat(["from", "to"]))}.", along.Value.Span); return; }
+            result.stations[(owner.Name!.Text, path)] = new(line, station, route, hint, turned == "true", Written(along.Span));
+            edits.Add((placement.Span, "Placement LegacyExplicit = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];"));
         }
 
         void ReadPath(DeclarationSyntax owner, string path, DeclarationSyntax part, DeclarationSyntax placement, FieldSyntax along, FieldSyntax? up)
@@ -444,6 +479,17 @@ internal sealed class AssemblyMembers
                 // The outermost tag is the assembly itself, and is not part of a path written inside it.
                 if (d.Type.Name.Text == "Part") yield return (string.IsNullOrEmpty(group) ? d.Name!.Text : group + "." + d.Name!.Text, d);
                 else if (d.Body is not null) foreach (var inner in Parts(d.Body.Statements, group is null ? "" : group.Length == 0 ? d.Name!.Text : group + "." + d.Name!.Text)) yield return inner;
+            }
+        }
+
+        // Every assembly in the tree below the outermost one.
+        static IEnumerable<(string Path, DeclarationSyntax Group)> Groups(IEnumerable<StatementSyntax> statements, string? group)
+        {
+            foreach (var d in statements.OfType<DeclarationSyntax>().Where(d => d is { Occurrence: true, Name: not null, Body: not null } && d.Type.Name.Text == "Assembly"))
+            {
+                var path = string.IsNullOrEmpty(group) ? d.Name!.Text : group + "." + d.Name!.Text;
+                if (group is not null) yield return (path, d);
+                foreach (var inner in Groups(d.Body!.Statements, group is null ? "" : path)) yield return inner;
             }
         }
 

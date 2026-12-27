@@ -21,6 +21,10 @@ public sealed record AssemblyBendListEntry(string Definition, string Section, st
 /// <summary>Elbows that are alike: what to buy.</summary>
 public sealed record AssemblyFittingListEntry(string Definition, string Section, string? Material, int Quantity, double AngleDegrees, double RadiusMm, double VolumeMm3, double? MassKg, IReadOnlyList<string> Parts);
 
+/// <summary>Valves, flanges and whatever else stands on a path: what to buy or make.</summary>
+/// <param name="Stations">Where each stands, in the order of the parts.</param>
+public sealed record AssemblyInlineListEntry(string Definition, int Quantity, IReadOnlyList<string> Parts, IReadOnlyList<string> Stations);
+
 /// <param name="AroundMm">All round the end that is welded. How much of it is run is the welder's drawing, not known here.</param>
 public sealed record AssemblyWeldListEntry(string Name, string A, string B, AssemblyEndCutKind? Cut, AssemblyWeldKind? Kind, double? SizeMm, double? AroundMm, double? LeastWallMm);
 
@@ -29,6 +33,7 @@ public sealed record AssemblyCutList(string Assembly, IReadOnlyList<AssemblyCutL
 {
     public IReadOnlyList<AssemblyBendListEntry> Bent { get; init; } = [];
     public IReadOnlyList<AssemblyFittingListEntry> Fittings { get; init; } = [];
+    public IReadOnlyList<AssemblyInlineListEntry> Inline { get; init; } = [];
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
@@ -62,12 +67,14 @@ public sealed record AssemblyCutList(string Assembly, IReadOnlyList<AssemblyCutL
             var f = g.First().Fitting!; var volume = Math.PI * f.WallMm * (f.DiameterMm - f.WallMm) * f.RadiusMm * f.AngleDegrees * Math.PI / 180;
             return new AssemblyFittingListEntry(g.Key.DefinitionIdentity, f.Section, g.Key.Material, g.Count(), Round(f.AngleDegrees), f.RadiusMm, Round(volume), Density(g.First().Appearance?.PhysicalIdentity) is { } d ? Round(volume * 1e-9 * d) : null, g.Select(i => i.Path.ToString()).Order(StringComparer.Ordinal).ToArray());
         }).OrderBy(e => e.Section, StringComparer.Ordinal).ThenByDescending(e => e.AngleDegrees).ThenBy(e => e.Definition, StringComparer.Ordinal).ToArray();
+        var inline = ir.Instances.Where(i => i.Station is not null).OrderBy(i => i.Path.ToString(), StringComparer.Ordinal).GroupBy(i => i.DefinitionIdentity, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal)
+            .Select(g => new AssemblyInlineListEntry(ir.DefinitionName(g.Key), g.Count(), g.Select(i => i.Path.ToString()).ToArray(), g.Select(i => i.Station!).ToArray())).ToArray();
         var masses = pieces.Select(p => p.Quantity * p.MassKg).Concat(bent.Select(b => b.Quantity * b.MassKg)).Concat(fittings.Select(f => f.Quantity * f.MassKg)).ToArray();
-        return masses.Length == 0 && welds.Length == 0 ? null
-            : new(ir.Name, pieces, welds, masses.Length > 0 && masses.All(m => m is not null) ? Round(masses.Sum(m => m!.Value)) : null) { Bent = bent, Fittings = fittings };
+        return masses.Length == 0 && welds.Length == 0 && inline.Length == 0 ? null
+            : new(ir.Name, pieces, welds, masses.Length > 0 && masses.All(m => m is not null) ? Round(masses.Sum(m => m!.Value)) : null) { Bent = bent, Fittings = fittings, Inline = inline };
     }
 
-    public string ToJson() => JsonSerializer.Serialize(new { schema = "aetheris:assembly-cut-list:1", units = new { length = "mm", mass = "kg" }, assembly = Assembly, pieces = Pieces, bent = Bent, fittings = Fittings, welds = Welds, massKg = MassKg }, Options);
+    public string ToJson() => JsonSerializer.Serialize(new { schema = "aetheris:assembly-cut-list:1", units = new { length = "mm", mass = "kg" }, assembly = Assembly, pieces = Pieces, bent = Bent, fittings = Fittings, inline = Inline, welds = Welds, massKg = MassKg }, Options);
 
     private static double Round(double value) => Math.Round(value, 6) + 0.0;
 }

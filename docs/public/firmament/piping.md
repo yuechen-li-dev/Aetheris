@@ -64,6 +64,49 @@ The built faces are measured: a gap between the pipe and the machine is an error
 
 The welds inside the run are contacts too, called `Supply.Weld1` and so on, and are measured in the same way.
 
+## Fittings
+
+A valve, a flange or any other part can stand on a path. The run is cut there and welded to it:
+
+```firmament
+Path3 Supply {
+    from: Tank.Out
+    Station Isolate { after: 200mm }
+    Corner Turn { at: Tank.Out.At(0mm, 0mm, 580mm) }
+    to: Engine.In
+}
+// Inside the tree:
+<Assembly Supply = PipeRun<spec: NPS_1_Sch40>> Placement { along: lines.Supply } </Assembly>
+<Part Isolate = Valve<bore: 26.6mm>> Placement { along: lines.Supply.Isolate; up: [0, 0, 1] } </Part>
+<Assembly Top = FlangedEnd<bore: 26.6mm>> Placement { along: lines.Supply.from } </Assembly>
+<Assembly Bottom = FlangedEnd<bore: 26.6mm>> Placement { along: lines.Supply.to; reverse: true } </Assembly>
+```
+
+A fitting is any Struct or Subassembly that publishes `In` and `Out`. There is no special kind for it:
+
+```firmament
+expose {
+    Semantic In { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
+    Semantic Out { DatumFrame Frame = [0mm, 0mm, long] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
+}
+```
+
+- The Z of both frames points out of the fitting, and the two lie on one line. Each has one Region: the face that meets the pipe.
+- At a `Station` the middle of the fitting is at the station. At `from` and `to` it starts or ends where the path does.
+- `up` is a direction of the layout. The Y of `Out` turns as near to it as it can. Without `up` it is +Z, or +Y on a vertical pipe.
+- `reverse: true` puts the fitting in the other way round, with `Out` upstream.
+- A fitting that is too long for its straight, or that stands in a bend, is an error with the lengths in it.
+- The joints are butt welds and are measured like the others. The bores and wall thicknesses are not compared.
+- One bent tube can have fittings at its ends only.
+- The cut list has the fittings too, with where they stand. Its mass is that of the pipes, elbows and tubes only.
+
+### Branches
+
+A path may start from a fitting on another path, as `from: Block.Branch`. Any frame that the fitting publishes will do. Paths are laid
+in the order that this needs, however they are written. Paths that start from each other's fittings are an error.
+
+Round a fitting that two pipes share, `Clearance` between these two is not checked: they start there.
+
 ## Clearance
 
 ```firmament
@@ -122,6 +165,8 @@ the clearance is the largest one that the assembly requires round it.
 - Corners are tried where they line up with the ends, with flat faces that look along an axis, and with the middle of round
   openings. A way that needs corners elsewhere is not found, so "no way" is not proof that there is none.
 - Other pipes are avoided where they lie now. Route the most difficult one first.
+- A `Station` on the first straight that is measured with `after`, or on the last with `before`, stays, and so does its fitting: the
+  straight is made long enough. Any other on the part to be replaced is refused. Route round it with `--between`.
 - If the assembly does not compile with the new corners, nothing is written.
 
 ## Cut list
@@ -139,13 +184,16 @@ The pipe lengths leave no gap for the weld root.
 
 ## What is not here
 
-- There are no flanges, tees, reducers or valves yet, and no slope, stress or flow.
+- The library has no flanges, tees, reducers or valves yet. Write them as [fittings](#fittings).
+- A path cannot close on itself, so a ring is made of two halves.
+- There is no slope, stress or flow.
 - An assembly with a joint that moves cannot have a path between ports yet.
 
 ## Examples
 
-[Two runs between a pump and a tank](../../../fixtures/Canonical/Piping/pump-skid.firmament) and
-[a run offset by two 45° elbows](../../../fixtures/Canonical/Piping/offset-run.firmament).
+[Two runs between a pump and a tank](../../../fixtures/Canonical/Piping/pump-skid.firmament),
+[a run offset by two 45° elbows](../../../fixtures/Canonical/Piping/offset-run.firmament) and
+[the feed plumbing of a small rocket engine](../../../fixtures/Canonical/Piping/feed-section.firmament), with valves, flanged joints and a branch.
 
 The earlier `PipingSystem`, with its ports, connections, keep-out boxes and route requests, has been removed. A document that uses
 it is refused with a message that names the replacement.

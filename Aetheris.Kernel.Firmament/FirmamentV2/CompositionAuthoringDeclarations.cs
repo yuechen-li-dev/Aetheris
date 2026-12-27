@@ -18,6 +18,11 @@ public static class Path3CornerSemanticDeclaration { }
 [FirmamentField("To", "To", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "Where the stretch ends, along the line. The line's end by default.")]
 public static class Path3FollowSemanticDeclaration { }
 
+[FirmamentConstruct("Path3Station", "Station", Context = "Path3", Description = "A named place on a straight of the path, where a fitting can stand. It bends nothing.")]
+[FirmamentField("After", "After", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "How far past the step before it. Use either After or Before.")]
+[FirmamentField("Before", "Before", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "How far short of the step after it.")]
+public static class Path3StationSemanticDeclaration { }
+
 [FirmamentConstruct("Section", "Section", Context = "SectionChain or keyed Pattern", Description = "A closed profile at a Concept frame, with stable span correspondence.")]
 [FirmamentField("Frame", "Frame", FirmamentSchemaValueKind.ConstructReference, Description = "Named construction frame. A SectionChain can supply At instead for a world XY station.")]
 [FirmamentField("At", "At", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length, Description = "SectionChain elevation along world +Z with the profile in world XY. Use either At or Frame.")]

@@ -42,6 +42,8 @@ internal sealed record AssemblyContactSource(string Name, AssemblyContactKind Ki
 {
     internal bool IsSet => Count is not null;
     internal bool Listed { get; init; }
+    /// <summary>Made by the compiler between parts of a run, whose ports it sees wherever they are.</summary>
+    internal bool IsInner { get; init; }
     internal AssemblyFitLimits? Limits { get; init; }
     /// <summary>The Interface whose Fit made this contact, or null when the author wrote it as a contact.</summary>
     internal string? Contract { get; init; }
@@ -317,7 +319,7 @@ internal static class AssemblyContactAuthoring
             {
                 // A member's end is found on its finished body.
                 if (path == contact.A[0] ? contact.AEnd is not null : contact.BEnd is not null) continue;
-                if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), instances, out var port))
+                if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), contact.IsInner ? AssemblyPathPorts.Open(instances) : instances, out var port))
                 { Error("port-unresolved", $"Contact '{contact.Name}' cannot reach '{path}'. A part's Region must be exposed, and a Subassembly must expose it again.", contact); valid = false; }
                 else if (!port!.Value.Capabilities.Supports<BoundaryRegionCapability>())
                 { Error("port-not-region", $"Contact '{contact.Name}' needs surfaces; '{path}' is a {port.Value.Type}. Expose a Region of the part.", contact); valid = false; }
@@ -389,7 +391,7 @@ internal static class AssemblyContactAuthoring
             foreach (var contact in contacts)
             {
                 var name = scope.ParentStableId is null ? contact.Name : scope.Path + "." + contact.Name;
-                var a = contact.A.Select(p => contact.AEnd is { } end ? End(p, end) : Resolve(p)).ToArray(); var b = contact.B.Select(p => contact.BEnd is { } end ? End(p, end) : Resolve(p)).ToArray();
+                var a = contact.A.Select(p => contact.AEnd is { } end ? End(p, end) : Resolve(p, contact.IsInner)).ToArray(); var b = contact.B.Select(p => contact.BEnd is { } end ? End(p, end) : Resolve(p, contact.IsInner)).ToArray();
                 // Unbound: the part already reported why its Region has no faces.
                 if (a.Concat(b).Any(p => p is null))
                 {
@@ -427,11 +429,11 @@ internal static class AssemblyContactAuthoring
                 return flat.Length == 2 ? new(world + "." + end, owner, [end == "Start" ? flat[0] : flat[1]]) : null;
             }
 
-            Port? Resolve(string path)
+            Port? Resolve(string path, bool inner)
             {
                 var segments = path.Split('.');
                 var world = new AssemblyPath([.. scope.Path.Segments, .. segments[0] == localRoot ? segments[1..] : segments]);
-                if (!AssemblyM0Compiler.TryResolve(world, visible, out var reference)) return null;
+                if (!AssemblyM0Compiler.TryResolve(world, inner ? AssemblyPathPorts.Open(visible) : visible, out var reference)) return null;
                 var owner = visible.Where(i => world.Segments.Take(i.Path.Segments.Count).SequenceEqual(i.Path.Segments)).MaxBy(i => i.Path.Segments.Count)!;
                 var value = reference!.Value;
                 var aliases = new HashSet<string>(StringComparer.Ordinal);

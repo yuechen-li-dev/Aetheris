@@ -29,10 +29,13 @@ Model BentTube {
 | --- | --- |
 | `Corner Up { at: P }` | The two legs would meet at `P`. The turn is rounded inside the corner, so the path does not pass through `P`. `radius` is for this turn only. |
 | `Follow Clipped { along: Tray; from: 50mm; to: 250mm }` | Keeps exactly to this stretch of a `Line3`. The bends onto it and off it lie outside the stretch and end where it starts. |
+| `Station Valve { after: 200mm }` | Names a place on the straight. It bends nothing. |
 
 - `from` and `to` of a Follow are lengths along the line. Leave them out for the whole line. Give the larger one first to go
   the other way.
 - Two Follows need a Corner between them, to say how the path gets across.
+- `after` is the length from the step written before it, and `before` the length to the step written after it. For a corner,
+  that is the point where the legs would meet. Give one of the two. What stands there is said by a [fitting](piping.md#fittings).
 - A radius is measured to the centreline. It must be more than half the diameter of what goes along the path.
 - Corners too close for their bends are refused, with the length there is and the length the bends take.
 - A path that comes within one diameter of itself is refused.

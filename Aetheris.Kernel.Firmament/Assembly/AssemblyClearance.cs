@@ -88,7 +88,7 @@ internal static class AssemblyClearance
             foreach (var piece in pieces)
             {
                 if (distances.To(piece) is not { } to) { Error("not-measured", $"Require '{name}': '{piece.Path}' has no solid that can be meshed, so the distance to it is not known."); failed = true; break; }
-                if (Least(centreline, world, to, least) is var (d, p) && d < least) (least, nearest, where) = (d, piece.Path.ToString(), p);
+                if (Least(centreline, world, to, least, distances.Shared(of, piece, clearance.RequiredMm)) is var (d, p) && d < least) (least, nearest, where) = (d, piece.Path.ToString(), p);
             }
             if (failed) continue;
             least = nearest is null ? least : Math.Max(0, least);
@@ -100,7 +100,7 @@ internal static class AssemblyClearance
     }
 
     /// <summary>The least distance from a tube to a part, and where on the centreline. What is no less than <paramref name="least"/> is not looked at closely.</summary>
-    internal static (double Mm, Point3D At) Least(AssemblyCentreline centreline, Transform3D world, Func<Point3D, double> to, double least)
+    internal static (double Mm, Point3D At) Least(AssemblyCentreline centreline, Transform3D world, Func<Point3D, double> to, double least, IReadOnlyList<(Point3D Middle, double Radius)>? leaving = null)
     {
         Point3D where = default;
         foreach (var operation in centreline.Operations)
@@ -110,7 +110,11 @@ internal static class AssemblyClearance
             while (open.Count > 0)
             {
                 var (from, until) = open.Pop(); var p = world.Apply(At(operation, (from + until) / 2)); var reach = (until - from) * operation.LengthMm / 2;
+                // Round a fitting that both stand at, they cannot keep their distance.
+                if (leaving is not null && leaving.Any(l => (p - l.Middle).Length + reach <= l.Radius)) continue;
                 var d = to(p) - centreline.RadiusMm;
+                if (leaving is not null && leaving.Any(l => (p - l.Middle).Length <= l.Radius + Resolution))
+                { if (d - reach < least - Resolution && reach >= Resolution / 2) { open.Push((from, (from + until) / 2)); open.Push(((from + until) / 2, until)); } continue; }
                 if (d < least) (least, where) = (d, p);
                 if (d - reach >= least - Resolution || reach < Resolution / 2) continue;
                 open.Push((from, (from + until) / 2)); open.Push(((from + until) / 2, until));
@@ -156,6 +160,29 @@ internal sealed class AssemblyDistances(AssemblyIr ir, AssemblyExecutedGeometry 
         if (piece.Centreline is { } other) return p => { var q = local.Apply(p); return other.Operations.Min(o => AssemblyClearance.To(o, q)) - other.RadiusMm; };
         var mesh = Mesh(piece);
         return mesh is null ? null : p => { var q = local.Apply(p); return mesh.Contains(q) ? 0 : mesh.Nearest(q).Distance; };
+    }
+
+    /// <summary>The fittings that two pipes both stand at, as a branch and its main do, and how far round them the pipes are still parting.</summary>
+    internal IReadOnlyList<(Point3D Middle, double Radius)> Shared(AssemblyInstanceIr a, AssemblyInstanceIr b, double required)
+    {
+        if (a.Centreline is not { } one || b.Centreline is not { } two) return [];
+        return Shared(one.EndsAt, two.EndsAt, required + one.RadiusMm + two.RadiusMm);
+    }
+
+    /// <param name="apart">How far the centrelines have to be from each other.</param>
+    internal IReadOnlyList<(Point3D Middle, double Radius)> Shared(IReadOnlyList<string> one, IReadOnlyList<string> two, double apart)
+    {
+        var result = new List<(Point3D, double)>();
+        foreach (var shared in one.Intersect(two, StringComparer.Ordinal))
+        {
+            var points = ir.Instances.Where(i => AssemblyClearance.Within(i, shared) && i.ResolvedTransform is not null && Mesh(i) is not null)
+                .SelectMany(i => { var place = Transform3D.FromRowMajor(i.ResolvedTransform!.Matrix); return Mesh(i)!.Triangles.Select(t => place.Apply(t.A)); }).ToArray();
+            // Two pipes that leave one machine side by side are not parting. Only a fitting on the path of one of them is what joins them.
+            if (points.Length == 0 || ir.Instances.All(i => i.Station is null || i.Path.ToString() != shared)) continue;
+            var (min, max) = AssemblyContactGeometry.Bounds(points); var middle = min + (max - min) * 0.5;
+            result.Add((middle, Math.Max((max - min).Length / 2, apart)));
+        }
+        return result;
     }
 
     internal OverlapMesh? Mesh(AssemblyInstanceIr piece)

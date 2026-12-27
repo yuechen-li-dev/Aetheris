@@ -34,6 +34,8 @@ internal static class AssemblyCutListCommand
         }
         foreach (var f in list.Fittings)
             stdout.WriteLine(FormattableString.Invariant($"  {f.Quantity} x {f.Section}  {f.AngleDegrees:0.###}° at {f.RadiusMm:0.###} mm") + (f.Material is null ? "" : $", {f.Material}") + ": " + string.Join(", ", f.Parts));
+        foreach (var i in list.Inline)
+            stdout.WriteLine($"  {i.Quantity} x {i.Definition}: " + string.Join(", ", i.Parts.Zip(i.Stations, (part, station) => $"{part} at {station}")));
         // The joints of a pipe run are all alike, so they take one line. The file lists each.
         foreach (var run in list.Welds.Where(w => w.Kind == AssemblyWeldKind.Butt).GroupBy(w => (Run: w.Name[..Math.Max(0, w.Name.LastIndexOf('.'))], w.AroundMm)))
             stdout.WriteLine(FormattableString.Invariant($"  {run.Key.Run}: {run.Count()} butt welds, {run.Key.AroundMm:0.#} mm all round each"));

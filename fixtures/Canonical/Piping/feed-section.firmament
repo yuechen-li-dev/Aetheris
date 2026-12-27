@@ -1,0 +1,222 @@
+// The feed plumbing of a small liquid rocket engine, as a test of pipe runs: a fuel line and an oxidiser line from their tanks to the
+// engine, with valves and flanged joints, and a bleed line that starts at a block on the oxidiser line. The tanks and the engine are
+// boxes that only hold ports. The corners of Fuel and Lox were found by aetheris asm route.
+Use Standard.Piping;
+Appearance Metal { Color: [0.72, 0.73, 0.75]; Metallic: 1; Roughness: 0.4; }
+Appearance Dark { Color: [0.25, 0.26, 0.28]; Metallic: 0; Roughness: 0.8; }
+Material Stainless { Identity: "Standard.Materials.StainlessSteel.304_Annealed"; Appearance: Metal; }
+
+// A plate flange. Its weld face looks along +Z and its gasket face along -Z.
+Template<outer: Length, thick: Length, bore: Length, half: Length, hole: Length>
+Struct Flange {
+    Circle2 Rim { center: [0mm, 0mm]; diameter: outer }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: bore }
+    Circle2 H1 { center: [half, half]; diameter: hole }
+    Circle2 H2 { center: [-half, half]; diameter: hole }
+    Circle2 H3 { center: [-half, -half]; diameter: hole }
+    Circle2 H4 { center: [half, -half]; diameter: hole }
+    Profile Section {
+        Loop Outer { Rim |> TraceLoop } Loop Inner { Eye |> TraceLoop }
+        Loop B1 { H1 |> TraceLoop } Loop B2 { H2 |> TraceLoop } Loop B3 { H3 |> TraceLoop } Loop B4 { H4 |> TraceLoop }
+    }
+    Extrude Body { profile: Section; from: 0mm; to: thick }
+    Region FaceSide { faces: [Body.face(-Z)] }
+    Region WeldSide { faces: [Body.face(+Z)] }
+    expose {
+        Region FaceSide; Region WeldSide;
+        Semantic Face { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region FaceSide; }
+        Semantic Weld { DatumFrame Frame = [0mm, 0mm, thick] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region WeldSide; }
+    }
+}
+Template<outer: Length, thick: Length, bore: Length>
+Struct Gasket {
+    Circle2 Rim { center: [0mm, 0mm]; diameter: outer }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: bore }
+    Profile Section { Loop Outer { Rim |> TraceLoop } Loop Inner { Eye |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: thick }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    expose { Region Low; Region High; Semantic Seat { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; } }
+}
+// An M8 bolt: plain solids, with the thread as PMI. The head lies below the origin and the shank goes up from it.
+Template<long: Length>
+Struct BoltM8 {
+    RegularPolygon2<6> Hex { center: [0mm, 0mm]; acrossFlats: 13mm }
+    Circle2 Rod { center: [0mm, 0mm]; diameter: 8mm }
+    Profile Head { Loop Outer { Hex |> TraceLoop } }
+    Profile Shank { Loop Outer { Rod |> TraceLoop } }
+    Compose Body { Base Cap { profile: Head; from: -5.3mm; to: 0mm } Boss Stem { on: Top; profile: Shank; height: long } }
+    Region Under { faces: [Body.face(-Z)] }
+    Pmi { Note Thread { text: "M8 x 1.25 - 6g, FULL LENGTH" } }
+    expose { Region Under; }
+}
+Template<high: Length>
+Struct NutM8 {
+    RegularPolygon2<6> Hex { center: [0mm, 0mm]; acrossFlats: 13mm }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: 8mm }
+    Profile Section { Loop Outer { Hex |> TraceLoop } Loop Inner { Eye |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: high }
+    Region Low { faces: [Body.face(-Z)] }
+    Pmi { Note Thread { text: "M8 x 1.25 - 6H" } }
+    expose { Region Low; }
+}
+
+// Two flanges with a gasket between them and four bolts through them. The middle of the gasket is at the origin.
+Template<outer: Length, thick: Length, bore: Length, half: Length, hole: Length, seal: Length, grip: Length>
+Subassembly FlangedJoint {
+    <Assembly FlangedJoint>
+        <Part Upper = Flange<outer: outer, thick: thick, bore: bore, half: half, hole: hole>> Material: Stainless; Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, 0.75mm] } </Part>
+        <Part Lower = Flange<outer: outer, thick: thick, bore: bore, half: half, hole: hole>> Material: Stainless; Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, -0.75mm]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Part Seal = Gasket<outer: seal, thick: 1.5mm, bore: bore>> Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, -0.75mm] } </Part>
+        <Part Bolt1 = BoltM8<long: grip>> Placement { from: Origin; to: World; translateLocal: [half, half, -0.75mm - thick] } </Part>
+        <Part Bolt2 = BoltM8<long: grip>> Placement { from: Origin; to: World; translateLocal: [-half, half, -0.75mm - thick] } </Part>
+        <Part Bolt3 = BoltM8<long: grip>> Placement { from: Origin; to: World; translateLocal: [-half, -half, -0.75mm - thick] } </Part>
+        <Part Bolt4 = BoltM8<long: grip>> Placement { from: Origin; to: World; translateLocal: [half, -half, -0.75mm - thick] } </Part>
+        <Part Nut1 = NutM8<high: 6.8mm>> Placement { from: Origin; to: World; translateLocal: [half, half, 0.75mm + thick] } </Part>
+        <Part Nut2 = NutM8<high: 6.8mm>> Placement { from: Origin; to: World; translateLocal: [-half, half, 0.75mm + thick] } </Part>
+        <Part Nut3 = NutM8<high: 6.8mm>> Placement { from: Origin; to: World; translateLocal: [-half, -half, 0.75mm + thick] } </Part>
+        <Part Nut4 = NutM8<high: 6.8mm>> Placement { from: Origin; to: World; translateLocal: [half, -half, 0.75mm + thick] } </Part>
+    </Assembly>
+    Interface<Contact> SealLow { a: Lower.FaceSide; b: Seal.Low; kind: Seated }
+    Interface<Contact> SealHigh { a: Upper.FaceSide; b: Seal.High; kind: Seated }
+    expose { Semantic In = Lower.Weld; Semantic Out = Upper.Weld; }
+}
+
+// One flange with its gasket and bolts, to fasten to a flat face with four tapped holes. In is the gasket's face, Out the weld.
+Template<outer: Length, thick: Length, bore: Length, half: Length, hole: Length, seal: Length, screw: Length>
+Subassembly FlangedEnd {
+    <Assembly FlangedEnd>
+        <Part Plate = Flange<outer: outer, thick: thick, bore: bore, half: half, hole: hole>> Material: Stainless; Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, 1.5mm] } </Part>
+        <Part Seal = Gasket<outer: seal, thick: 1.5mm, bore: bore>> Placement { from: Origin; to: World } </Part>
+        <Part Bolt1 = BoltM8<long: screw>> Placement { from: Origin; to: World; translateLocal: [half, half, 1.5mm + thick]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Part Bolt2 = BoltM8<long: screw>> Placement { from: Origin; to: World; translateLocal: [-half, half, 1.5mm + thick]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Part Bolt3 = BoltM8<long: screw>> Placement { from: Origin; to: World; translateLocal: [-half, -half, 1.5mm + thick]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Part Bolt4 = BoltM8<long: screw>> Placement { from: Origin; to: World; translateLocal: [half, -half, 1.5mm + thick]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+    </Assembly>
+    Interface<Contact> Sealed { a: Plate.FaceSide; b: Seal.High; kind: Seated }
+    expose { Semantic In = Seal.Seat; Semantic Out = Plate.Weld; }
+}
+// A valve as a plain body with weld ends.
+Template<body: Length, long: Length, bore: Length>
+Struct Valve {
+    Box Body { size: [body, body, long] }
+    Modify Body { Hole<Shaft> Way { on: +Z; center: Point2(0mm, 0mm); diameter: bore; end: ThroughAll } }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    expose {
+        Semantic In { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
+        Semantic Out { DatumFrame Frame = [0mm, 0mm, long] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
+    }
+}
+// A machined block with a branch, in the place of a welded tee. The branch looks along the Y of Out.
+// Its side bore is not drawn: a hole that opens into a larger one is not supported yet.
+Template<body: Length, long: Length, bore: Length>
+Struct BranchBlock {
+    Box Body { size: [body, body, long] }
+    Modify Body {
+        Hole<Shaft> Way { on: +Z; center: Point2(0mm, 0mm); diameter: bore; end: ThroughAll }
+    }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    Region Flat { faces: [Body.face(+Y)] }
+    expose {
+        Semantic In { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
+        Semantic Out { DatumFrame Frame = [0mm, 0mm, long] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
+        Semantic Branch { DatumFrame Frame = [0mm, body / 2, long / 2] x [1, 0, 0] y [0, 0, -1] z [0, 1, 0]; Region Flat; }
+    }
+}
+
+// Stands for a tank outlet: a box with one flat port on its +X side, with four holes for M8 bolts round it.
+// The holes are drawn at the size of the bolts, and the thread is PMI, as on the bolts.
+Template<w: Length, d: Length, h: Length, up: Length, half: Length>
+Struct PortBox {
+    Rect2 Foot { center: [0mm, 0mm]; size: [w, d] }
+    Profile Outline { Loop Outer { Foot |> TraceLoop } }
+    Extrude Body { profile: Outline; from: 0mm; to: h }
+    Modify Body {
+        Hole<Shaft> T1 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 + half, up + half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> T2 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 - half, up + half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> T3 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 - half, up - half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> T4 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 + half, up - half); diameter: 8mm; end: Blind(20mm) }
+    }
+    Region Side { faces: [Body.face(+X)] }
+    Pmi { Note Thread { text: "4X M8 x 1.25 - 6H, 20 DEEP" } }
+    expose { Semantic Port { DatumFrame Frame = [w / 2, 0mm, up] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; Region Side; } }
+}
+// Stands for the engine: a plain box with a port on its +X side and one on its -X side.
+Template<w: Length, d: Length, h: Length, up: Length, low: Length, half: Length>
+Struct EngineBox {
+    Rect2 Foot { center: [0mm, 0mm]; size: [w, d] }
+    Profile Outline { Loop Outer { Foot |> TraceLoop } }
+    Extrude Body { profile: Outline; from: 0mm; to: h }
+    Modify Body {
+        Hole<Shaft> F1 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 + half, up + half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> F2 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 - half, up + half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> F3 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 - half, up - half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> F4 { on: face(Body.Side("profile:Outline.Outer.Right")); center: Point2(d / 2 + half, up - half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> L1 { on: face(Body.Side("profile:Outline.Outer.Left")); center: Point2(d / 2 + half, h - low + half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> L2 { on: face(Body.Side("profile:Outline.Outer.Left")); center: Point2(d / 2 - half, h - low + half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> L3 { on: face(Body.Side("profile:Outline.Outer.Left")); center: Point2(d / 2 - half, h - low - half); diameter: 8mm; end: Blind(20mm) }
+        Hole<Shaft> L4 { on: face(Body.Side("profile:Outline.Outer.Left")); center: Point2(d / 2 + half, h - low - half); diameter: 8mm; end: Blind(20mm) }
+    }
+    Region FuelSide { faces: [Body.face(+X)] }
+    Region LoxSide { faces: [Body.face(-X)] }
+    Pmi { Note Thread { text: "8X M8 x 1.25 - 6H, 20 DEEP" } }
+    expose {
+        Semantic Fuel { DatumFrame Frame = [w / 2, 0mm, up] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; Region FuelSide; }
+        Semantic Lox { DatumFrame Frame = [-w / 2, 0mm, low] x [0, -1, 0] y [0, 0, 1] z [-1, 0, 0]; Region LoxSide; }
+    }
+}
+
+Assembly FeedSection {
+    Concept Struct lines {
+        Path3 Fuel {
+            from: FuelTank.Port
+            Station Joint { after: 160mm }
+            Station Main { after: 330mm }
+            Corner Left { at: FuelTank.Port.At(0mm, 0mm, 780mm) }
+            to: Engine.Fuel
+        }
+        Path3 Lox {
+            from: LoxTank.Port
+            Station Main { after: 200mm }
+            Station Bleed { after: 400mm }
+            Corner Front { at: LoxTank.Port.At(0mm, 0mm, 870mm) }
+            Corner Right { at: Engine.Lox.At(0mm, 0mm, 320mm) }
+            to: Engine.Lox
+        }
+        Path3 Bleed {
+            from: BleedBlock.Branch
+            Corner Turn { at: BleedBlock.Branch.At(0mm, 0mm, 160mm) }
+            Station Valve { after: 120mm }
+            to: Point3(BleedBlock.Branch.X - 160mm, BleedBlock.Branch.Y, 40mm)
+        }
+    }
+    Require FuelClear => Clearance(FuelLine) >= 25mm;
+    Require LoxClear => Clearance(LoxLine) >= 25mm;
+    Require BleedClear => Clearance(BleedLine) >= 25mm;
+    <Assembly FeedSection>
+        <Part Engine = EngineBox<w: 260mm, d: 260mm, h: 300mm, up: 220mm, low: 130mm, half: 24mm>> Placement { from: Origin; to: World } </Part>
+        <Part FuelTank = PortBox<w: 200mm, d: 300mm, h: 300mm, up: 150mm, half: 24mm>> Placement { from: Origin; to: World; translateLocal: [450mm, 0mm, 1100mm]; rotateLocal: { axis: Y; angle: 90deg } } </Part>
+        <Part LoxTank = PortBox<w: 200mm, d: 300mm, h: 300mm, up: 150mm, half: 24mm>> Placement { from: Origin; to: World; translateLocal: [-600mm, 200mm, 1100mm]; rotateLocal: { axis: Y; angle: 90deg } } </Part>
+
+        <Assembly FuelLine = PipeRun<spec: NPS_1_Sch40>> Material: Stainless; Placement { along: lines.Fuel } </Assembly>
+        <Assembly FuelTop = FlangedEnd<outer: 90mm, thick: 10mm, bore: 26.6mm, half: 24mm, hole: 9mm, seal: 55mm, screw: 27mm>> Placement { along: lines.Fuel.from } </Assembly>
+        <Assembly FuelJoint = FlangedJoint<outer: 90mm, thick: 10mm, bore: 26.6mm, half: 24mm, hole: 9mm, seal: 55mm, grip: 32mm>> Placement { along: lines.Fuel.Joint } </Assembly>
+        <Part FuelValve = Valve<body: 60mm, long: 80mm, bore: 26.6mm>> Material: Stainless; Placement { along: lines.Fuel.Main; up: [0, 1, 0] } </Part>
+        <Assembly FuelEnd = FlangedEnd<outer: 90mm, thick: 10mm, bore: 26.6mm, half: 24mm, hole: 9mm, seal: 55mm, screw: 27mm>> Placement { along: lines.Fuel.to; reverse: true } </Assembly>
+
+        <Assembly LoxLine = PipeRun<spec: NPS_1_Sch40>> Material: Stainless; Placement { along: lines.Lox } </Assembly>
+        <Assembly LoxTop = FlangedEnd<outer: 90mm, thick: 10mm, bore: 26.6mm, half: 24mm, hole: 9mm, seal: 55mm, screw: 27mm>> Placement { along: lines.Lox.from } </Assembly>
+        <Part LoxValve = Valve<body: 60mm, long: 80mm, bore: 26.6mm>> Material: Stainless; Placement { along: lines.Lox.Main; up: [0, 1, 0] } </Part>
+        <Part BleedBlock = BranchBlock<body: 70mm, long: 90mm, bore: 26.6mm>> Material: Stainless; Placement { along: lines.Lox.Bleed; up: [-1, 0, 0] } </Part>
+        <Assembly LoxEnd = FlangedEnd<outer: 90mm, thick: 10mm, bore: 26.6mm, half: 24mm, hole: 9mm, seal: 55mm, screw: 27mm>> Placement { along: lines.Lox.to; reverse: true } </Assembly>
+
+        <Assembly BleedLine = PipeRun<spec: NPS_1_2_Sch40>> Material: Stainless; Placement { along: lines.Bleed } </Assembly>
+        <Part BleedValve = Valve<body: 36mm, long: 60mm, bore: 15.7mm>> Material: Stainless; Placement { along: lines.Bleed.Valve; up: [0, 1, 0] } </Part>
+    </Assembly>
+    Interface<Contact> FuelAtTank { a: FuelTop.In.Low; b: FuelTank.Port.Side; kind: Seated }
+    Interface<Contact> FuelAtEngine { a: FuelEnd.In.Low; b: Engine.Fuel.FuelSide; kind: Seated }
+    Interface<Contact> LoxAtTank { a: LoxTop.In.Low; b: LoxTank.Port.Side; kind: Seated }
+    Interface<Contact> LoxAtEngine { a: LoxEnd.In.Low; b: Engine.Lox.LoxSide; kind: Seated }
+}

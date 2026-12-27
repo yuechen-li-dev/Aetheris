@@ -104,6 +104,9 @@ public sealed record AssemblyMemberSource(
     internal AssemblyCentreline? Centreline { get; init; }
     internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
     internal AssemblyPathSource? AlongPath { get; init; }
+    /// <summary>The place on a path that a fitting stands at, as lines.Supply.Drain.</summary>
+    public string? Station { get; init; }
+    internal AssemblyStationSource? AtStation { get; init; }
 }
 
 public sealed record AssemblyFrameTransformSource(string Name, string From, double[] Translation,
@@ -201,6 +204,7 @@ public sealed record AssemblyInstanceIr(
     public AssemblyBentPart? Bent { get; init; }
     public AssemblyFitting? Fitting { get; init; }
     public AssemblyPipeRun? Run { get; init; }
+    public string? Station { get; init; }
     internal AssemblyCentreline? Centreline { get; init; }
     internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
 }

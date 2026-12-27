@@ -41,7 +41,8 @@ public static class AssemblyRoute
         if (found.Length == 0) return Fail($"there is no Path3 '{path}' in a Concept Struct of an assembly of this file.");
         if (found.Length > 1) return Fail($"'{path}' is in {string.Join(" and in ", found.Select(f => f.Owner))}. Say which, as {found[0].Owner}.{name[^2]}.{name[^1]}.");
         var (home, declared) = found[0]; var reference = name[^2] + "." + name[^1];
-        var steps = declared.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Name is not null).ToArray();
+        var steps = declared.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Name is not null && d.Type.Name.Text != "Station").ToArray();
+        var stationed = declared.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Station").ToArray();
         var fields = declared.Body.Statements.OfType<FieldSyntax>().ToArray();
         FieldSyntax? Field(string key) => fields.FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, key));
         if (Field("From") is not { } fromField || Field("To") is not { } toField) return Fail($"Path3 '{path}' needs from and to.");
@@ -66,7 +67,7 @@ public static class AssemblyRoute
                 var refused = new List<string>(); var said = new List<AssemblyDiagnostic>();
                 if (AssemblyPaths.Resolve(Prune(source, away), said, refused) is { } laid) { diagnostics.AddRange(said); return laid; }
                 if (refused.Count == 0) { diagnostics.AddRange(said); return null; }
-                foreach (var other in refused.Where(away.Add)) notes.Add($"'{other}' has no path yet and was left out of account.");
+                foreach (var other in refused.Where(away.Add)) notes.Add($"'{other}' could not be placed and was left out of account.");
             }
         }
         void Collect(AssemblyMemberSource member, string at, string owner, IReadOnlyList<(string Scope, AssemblyClearanceSource Clearance)> required)
@@ -96,8 +97,21 @@ public static class AssemblyRoute
         if (clearance < 0) return Fail($"how much room the pipe needs is not said. Add --clearance 30mm, or write Require Clear => Clearance({routed[0].Path.Split('.')[^1]}) >= 30mm; into the assembly.");
         clearanceMm = clearance; var need = radius + clearance; var step = sweep.DiameterMm >= 10 ? 1 : 0.1;
 
+        // A Station on what is replaced can stay where it is measured from an end that is straight to begin with.
+        var written_ = routed[0].Along.Route; double held = 0, heldAtEnd = 0; DeclarationSyntax? firstBefore = null;
+        var lengths = AssemblyPaths.Lengths(parsed.Source, reference, out var unmeasured); if (unmeasured is not null) return Fail(unmeasured);
+        double Long(string station) => lengths.Where(l => l.Station == station && routed.Any(r => r.Owner == l.Owner)).Select(l => l.LengthMm).DefaultIfEmpty(0).Max();
+        foreach (var station in written_.Stations.Where(s => s.Leg > first && s.Leg <= last))
+        {
+            var reach = station.DistanceMm + Long(station.Name) / 2; var here = stationed.First(d => d.Name!.Text == station.Name);
+            if (!station.Before && station.Leg == first + 1 && first < 0 && firstBefore is null) held = Math.Max(held, reach);
+            else if (station.Before && station.Leg == last && last == steps.Length) { heldAtEnd = Math.Max(heldAtEnd, reach); firstBefore ??= here; }
+            else return Fail($"Station '{station.Name}' stands on a part of the path that would be replaced. Route the rest with --between, or measure it from an end of the path: after on the first straight, before on the last.");
+        }
+        if (first < 0) held = Math.Max(held, Long("from")); if (last == steps.Length) heldAtEnd = Math.Max(heldAtEnd, Long("to"));
+
         // The ends and the corners that stay, where every occurrence of the assembly has them.
-        var route = routed[0].Along.Route; var kept = route.Steps.Where((_, i) => i <= first || i >= last).ToArray();
+        var route = written_ with { Stations = [] }; var kept = route.Steps.Where((_, i) => i <= first || i >= last).ToArray();
         Path3Geometry? drawnPath = null; AssemblyPathPorts? ports = null;
         foreach (var owner in routed.Select(r => r.Owner).Distinct())
         {
@@ -115,8 +129,12 @@ public static class AssemblyRoute
             foreach (var piece in distances.Pieces(alsoWithoutSolid: false))
             {
                 var at = piece.Path.ToString();
+                if (lengths.Any(l => l.Owner == run.Owner && AssemblyClearance.Within(piece, l.Part))) continue;
                 if (Touched(run.Owner, at) && !ends.Any(e => e is not null && AssemblyClearance.Within(piece, e))) continue;
                 if (distances.To(piece) is not { } to) { notes.Add($"'{at}' has no solid that can be meshed and was left out of account."); continue; }
+                // A branch starts at a fitting of this path, and round that the two pipes are still parting.
+                foreach (var (middle, room) in piece.Centreline is { } branch ? distances.Shared(lengths.Where(l => l.Owner == run.Owner).Select(l => l.Part).ToArray(), branch.EndsAt, need + branch.RadiusMm) : [])
+                { var there = to; to = p => Math.Max(there(p), room + need - (p - middle).Length); }
                 var obstacle = Obstacle(piece, to, toHome, home_);
                 foreach (var (place, end) in new[] { (route.From, 0), (route.To, 1) })
                 {
@@ -203,11 +221,12 @@ public static class AssemblyRoute
                 }
                 return new(corner.At, Unit(leg), true, corner.RadiusMm ?? bend, room, 0);
             }
-            if (!place.IsPort) return new(at, null, false, bend, 0, 0);
+            var fitted = way > 0 ? held : heldAtEnd; if (fitted > 0) fitted += bend;
+            if (!place.IsPort) return new(at, null, false, bend, 0, fitted);
             var z = Unit(ports!.Port(place.Port!)!.Value.Apply(new Vector3D(0, 0, 1))); var leaves = Leave(at);
-            if (new[] { z.X, z.Y, z.Z }.Any(c => Math.Abs(Math.Abs(c) - 1) < 1e-9)) return new(at, Snap(z) * way, false, bend, 0, leaves);
+            if (new[] { z.X, z.Y, z.Z }.Any(c => Math.Abs(Math.Abs(c) - 1) < 1e-9)) return new(at, Snap(z) * way, false, bend, 0, Math.Max(leaves, fitted));
             // A slanted port gets a corner straight in front of it, and from there it goes along the axes.
-            var length = Math.Ceiling(Math.Max(leaves, 1.8 * bend) / step) * step; var turn = at + z * length; added.Add(turn);
+            var length = Math.Ceiling(Math.Max(Math.Max(leaves, fitted), 1.8 * bend) / step) * step; var turn = at + z * length; added.Add(turn);
             if (router_(at + z * Math.Min(leaves, length), turn) is { } near) wrong_ = Inv($"straight in front of '{place.Port}', '{near}' is nearer than {clearance:0.###} mm.");
             return new(turn, z * way, true, bend, length, 0);
         }
@@ -278,28 +297,29 @@ public static class AssemblyRoute
 
         string Write()
         {
-            var after_ = first < 0 ? (StatementSyntax)fromField : steps[first]; var next = last == steps.Length ? (StatementSyntax)toField : steps[last]; var result = new StringBuilder(text);
+            var after_ = first < 0 ? (StatementSyntax)fromField : steps[first]; var next = (StatementSyntax?)firstBefore ?? (last == steps.Length ? toField : steps[last]); var result = new StringBuilder(text);
+            var added_ = 0; int Shift(int at) => at < next.Span.Start ? at : at + added_;
             var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n"; var line = text.LastIndexOf('\n', Math.Max(0, next.Span.Start - 1)) + 1; var lead = text[line..next.Span.Start];
-            result.Insert(next.Span.Start, string.Concat(lines.Select(l => l + (string.IsNullOrWhiteSpace(lead) ? newline + lead : " "))));
+            var insert = string.Concat(lines.Select(l => l + (string.IsNullOrWhiteSpace(lead) ? newline + lead : " "))); result.Insert(next.Span.Start, insert); added_ = insert.Length;
             // From the back, so what is in front keeps its place. A line that is left empty goes too.
             foreach (var gone in steps[(first + 1)..last].Reverse())
             {
                 int from = gone.Span.Start, to = from + gone.Span.Length; while (to < text.Length && text[to] is ';' or ' ' or '\t') to++;
                 var begins = text.LastIndexOf('\n', from - 1) + 1;
                 if (string.IsNullOrWhiteSpace(text[begins..from]) && to < text.Length && text[to] is '\r' or '\n') { from = begins; to = text.IndexOf('\n', to) + 1; }
-                result.Remove(from, to - from);
+                result.Remove(Shift(from), to - from);
             }
             return result.ToString();
         }
 
         (double?, string?) Measure(AssemblyIr built)
         {
-            double? best = null; string? who = null;
+            double? best = null; string? who = null; var shared = new AssemblyDistances(built, geometry, surfaces);
             foreach (var run in routed.DistinctBy(r => r.Owner))
             {
                 var of = built.Instances.Single(i => i.Path.ToString() == run.Path); var world = Transform3D.FromRowMajor(of.ResolvedTransform!.Matrix);
                 foreach (var piece in distances.Pieces(alsoWithoutSolid: false).Where(p => !of.Centreline!.EndsAt.Any(e => AssemblyClearance.Within(p, e)) && !Touched(run.Owner, p.Path.ToString())))
-                    if (distances.To(piece) is { } to && AssemblyClearance.Least(of.Centreline!, world, to, best ?? double.MaxValue) is var (d, _) && (best is null || d < best)) (best, who) = (d, piece.Path.ToString());
+                    if (distances.To(piece) is { } to && AssemblyClearance.Least(of.Centreline!, world, to, best ?? double.MaxValue, shared.Shared(of, piece, clearance)) is var (d, _) && (best is null || d < best)) (best, who) = (d, piece.Path.ToString());
             }
             return (best is { } b_ ? Math.Round(b_, 3) : null, who);
         }

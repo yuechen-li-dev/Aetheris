@@ -28,7 +28,8 @@ public sealed class ImportedHoleSourcePmiTests
     // Both holes are 25 mm through the same 50 mm plate: #764/#765 at (-160, 45), #855/#856 at the given place.
     private static KernelResult<FirmamentStepExportResult> Edit(string step, string faces, (double X, double Y) from, string edit, string extra = "", string rest = "")
     {
-        var pin = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step))).ToLowerInvariant();
+        // WithLocation inserts a raw string with the checkout's line endings. Match textSha256.
+        var pin = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Lf(step)))).ToLowerInvariant();
         FormattableString box = $"min: Point3({from.X - 15}mm, {from.Y - 15}mm, -50mm); max: Point3({from.X + 15}mm, {from.Y + 15}mm, 0mm)";
         return FirmamentBuildAndExport.CompileSource($$"""
             Model Edited {

@@ -732,8 +732,8 @@ Pmi { Datum A { target: Clamp } }
   made, `Body.Side("profile:Outline.Outer.Right")`, and other Regions. `feature`
   takes a Hole, Slot or Pocket: the faces it made.
 - The wall of a circle in a Profile is its curve: for `Circle2 H` in `Loop Eye` of
-  `Profile Q` it is `Body.Side("profile:Q.Eye.H_Curve")`. Revolved walls have no name
-  yet.
+  `Profile Q` it is `Body.Side("profile:Q.Eye.H_Curve")`. The walls of a Revolve have the same names,
+  after the segments of their section.
 - The operations of a `Compose` have names for their faces: `Body.face(Cap.Top)`, `Body.face(Cap.Bottom)`, `Body.face(Pocket.Floor)`
   and `Body.face(Stem.Wall)`. The seat under the head of a bolt is the `Top` of the head, less the shank.
 - `feature` also takes a Pattern, and then has the walls of all of its holes.

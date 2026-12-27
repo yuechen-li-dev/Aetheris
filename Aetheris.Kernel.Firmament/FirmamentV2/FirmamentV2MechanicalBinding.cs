@@ -775,7 +775,8 @@ public static partial class FirmamentV2Parser
                 || d.Type.Name.Text is "Model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Concept" or "Template") && d.Annotation is null)).ToArray();
             BindMechanicalScope(owned, diagnostics);
             foreach (var declaration in owned.OfType<DeclarationSyntax>().Where(d => IsPrimitiveDeclaration(d)
-                || d.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "WireForm" or "Sweep" or "SectionChain" or "Loft" or "Modify" or "Thread" or "EdgeFinish"))
+                || d.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "WireForm" or "Sweep" or "SectionChain" or "Loft" or "Modify" or "Thread" or "EdgeFinish")
+                .Where(d => !(materialKind == "Revolve" && d.Type.Name.Text == "Modify")))
                 diagnostics.Add($"firmament-v2-domain-material-combination-unsupported:{materialKind}:{declaration.Type.Name.Text}: This material owner cannot consume the additional operation; use Assembly for separate parts.");
         }
         Bind(syntax.Statements);

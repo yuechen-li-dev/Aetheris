@@ -132,7 +132,7 @@ public sealed class AssemblyM0Parser
                 // mates, layouts and motion clauses have their own binders below.
                 var fields = declaration.Body?.Statements.OfType<FieldSyntax>().ToArray() ?? [];
                 foreach (var field in fields.Where(f => !FirmamentSyntaxFields.SameField(f.Name.Text, "Anchor") && !AssemblyPmiAuthoring.OwnsRootField(f.Name.Text)
-                    && !(AssemblyMembers.IsRun(declaration) && AssemblyAppearanceAuthoring.OwnsSelectionField(f.Name.Text))))
+                    && !(declaration.Occurrence && AssemblyAppearanceAuthoring.OwnsSelectionField(f.Name.Text))))
                     diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-field-unknown",
                         $"Unknown field '{field.Name.Text}' in {declaration.Type.Name.Text} '{declaration.Name?.Text}'.", sourceIdentity, field.Span));
                 if (fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Anchor")) > 1)
@@ -156,7 +156,7 @@ public sealed class AssemblyM0Parser
         }
         AssemblyPublishedPorts.ValidatePublicationSyntax(syntax.Document, sourceIdentity, diagnostics);
         if (diagnostics.Count > 0) return Early(diagnostics);
-        input = FirmamentSourceSpelling.Normalize(input);
+        input = AssemblyPlainParts.Lower(FirmamentSourceSpelling.Normalize(input), name => graph?.TryReference(name, out _) == true, exported is null ? null : module?.Text);
         var blankcommentsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.blank-comments");
         var source = Regex.Replace(input, "\"(?:\\\\.|[^\"\\\\])*\"|//[^\\r\\n]*", m => m.Value.StartsWith('"') ? m.Value : new string(' ',m.Length));
         blankcommentsPhase.Dispose();
@@ -546,6 +546,8 @@ public sealed class AssemblyM0Parser
                 AssemblyPath.Parse(match.Groups["internalFrom"].Value), AssemblyPath.Parse(match.Groups["internalTo"].Value))).ToArray();
     }
 
+    /// <summary>Marks one of the Regions that a Subassembly publishes for a whole Pattern, with the name they share.</summary>
+    internal const string ExposedGroup = "assembly-expose-group";
     private static IReadOnlyList<SemanticValue> ParseAssemblyExposes(string body, AssemblyMemberSource root, string sourceIdentity, List<AssemblyDiagnostic> diagnostics,
         out IReadOnlyDictionary<string, AssemblyExposedMateSource> exposedMates, int bodyOffset)
     {
@@ -556,12 +558,21 @@ public sealed class AssemblyM0Parser
         var block = BalancedBody(body, header.Index + header.Length - 1, diagnostics, "Assembly Expose") ?? string.Empty;
         var result = new List<SemanticValue>();
         var consumed = new List<FirmamentV2SourceSpan>();
+        var members = new List<(string Type, string Name, string Path, string? Group)>();
         foreach (Match expose in Regex.Matches(block, @"\b(?<type>Semantic|Axis|Plane|Point|Dimension|DatumFrame|Gear|Region|Part)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<path>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*;", RegexOptions.CultureInvariant))
         {
             consumed.Add(new(expose.Index, expose.Length));
-            var alias = expose.Groups["name"].Value;
+            string type = expose.Groups["type"].Value, name = expose.Groups["name"].Value, path = expose.Groups["path"].Value;
+            // Region Screws = Bolts.Screw.Shaft; is that Region of the Screw at every site of the Pattern Bolts.
+            if (type == "Region" && path.Split('.') is [var pattern, var part, ..] and var parts && root.Children.SingleOrDefault(c => c.Name == pattern) is { IsEncapsulatedDefinition: false, Children.Count: > 0 } sites
+                && sites.Children.All(s => s.Name != part && s.Children.Any(c => c.Name == part)))
+                members.AddRange(sites.Children.Select(s => (type, name + "_" + s.Name, string.Join('.', [pattern, s.Name, .. parts[1..]]), (string?)name)));
+            else members.Add((type, name, path, null));
+        }
+        foreach (var (type, alias, path, group) in members)
+        {
             if (result.Any(value => value.ExposedName == alias)) { diagnostics.Add(new("assembly-expose-duplicate-name", $"Assembly Expose declares '{alias}' more than once.")); continue; }
-            var segments = expose.Groups["path"].Value.Split('.');
+            var segments = path.Split('.');
             var child = root.Children.SingleOrDefault(item => item.Name == segments[0]);
             var memberIndex = 1;
             // Structural pattern groups are owned by this definition. Traverse
@@ -570,10 +581,10 @@ public sealed class AssemblyM0Parser
                 && child.Children.SingleOrDefault(item => item.Name == segments[memberIndex]) is { } nested)
             { child = nested; memberIndex++; }
             // A whole part, for a contact that fuses it. It publishes nothing of the part's own.
-            if (expose.Groups["type"].Value == "Part" && child is { Kind: AssemblyInstanceKind.Part } && segments.Length == memberIndex)
+            if (type == "Part" && child is { Kind: AssemblyInstanceKind.Part } && segments.Length == memberIndex)
             {
-                result.Add(new SemanticValue("assembly-part:" + expose.Groups["path"].Value + ":expose:" + alias, new("Part"), [], [], [],
-                    [new("assembly-expose", alias, expose.Groups["path"].Value, SemanticSourceSpan.Generated(sourceIdentity))], null, SemanticSourceSpan.Generated(sourceIdentity), alias));
+                result.Add(new SemanticValue("assembly-part:" + path + ":expose:" + alias, new("Part"), [], [], [],
+                    [new("assembly-expose", alias, path, SemanticSourceSpan.Generated(sourceIdentity))], null, SemanticSourceSpan.Generated(sourceIdentity), alias));
                 continue;
             }
             SemanticValue? value = child is null ? null : segments.Length == memberIndex ? child.TypedEndpoint
@@ -581,18 +592,19 @@ public sealed class AssemblyM0Parser
             for (var i = memberIndex + 1; value is not null && i < segments.Length; i++) value = value.ExposedMembers.GetValueOrDefault(segments[i]);
             if (value is null)
             {
-                diagnostics.Add(new("assembly-expose-unresolved-path", $"Assembly Expose '{alias}' references nonexistent internal path '{expose.Groups["path"].Value}'."));
+                diagnostics.Add(new("assembly-expose-unresolved-path", $"Assembly Expose '{alias}' references nonexistent internal path '{path}'."));
                 continue;
             }
-            var expectedType = expose.Groups["type"].Value;
+            var expectedType = type;
             var semanticType = expectedType switch { "DatumFrame" => "AssemblyDatumFrame", "Dimension" => "Length", "Region" => "BoundaryRegion", _ => expectedType };
             if (expectedType != "Semantic" && !string.Equals(value.Type.Name, semanticType, StringComparison.Ordinal))
             {
-                diagnostics.Add(new("assembly-expose-type-mismatch", $"Assembly Expose '{alias}' declares {expectedType} but '{expose.Groups["path"].Value}' is {value.Type}."));
+                diagnostics.Add(new("assembly-expose-type-mismatch", $"Assembly Expose '{alias}' declares {expectedType} but '{path}' is {value.Type}."));
                 continue;
             }
             result.Add(new SemanticValue(value.StableIdentity + ":expose:" + alias, value.Type, value.Capabilities.Values, value.Bindings,
-                value.ExposedMembers.Values, [.. value.Provenance, new("assembly-expose", alias, expose.Groups["path"].Value, SemanticSourceSpan.Generated(sourceIdentity))],
+                value.ExposedMembers.Values, [.. value.Provenance, new("assembly-expose", alias, path, SemanticSourceSpan.Generated(sourceIdentity)),
+                    .. group is null ? [] : new SemanticProvenance[] { new(ExposedGroup, group, path, SemanticSourceSpan.Generated(sourceIdentity)) }],
                 value.AuthoredSourceSpan, value.GeneratedSourceSpan, alias));
         }
         foreach (var statement in FirmamentSyntaxParser.Parse(block).Document.Statements)
@@ -857,6 +869,8 @@ public sealed class AssemblyM0Parser
                 { diagnostics.Add(new("assembly-tree-unbalanced", $"Unexpected closing tag '{tag.Value}'.")); continue; }
                 var open = stack.Pop();
                 var nodeBody = body[open.bodyStart..tag.Index];
+                // A material on a Subassembly is that of its parts which state none.
+                if (open.node.Kind == AssemblyInstanceKind.Assembly && !nodeBody.Contains('<')) open.node.MaterialSelection = AssemblyAppearanceAuthoring.Selection(nodeBody, diagnostics);
                 if (open.node.Kind is AssemblyInstanceKind.Part or AssemblyInstanceKind.Panel)
                 {
                     open.node.MaterialSelection = AssemblyAppearanceAuthoring.Selection(nodeBody, diagnostics);

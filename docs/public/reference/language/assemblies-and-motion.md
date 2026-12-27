@@ -19,6 +19,7 @@ occurrence and `to: World` is the assembly root. See
 
 ## Ports, interfaces and mates
 
+A part is a Template with its values, as `<Part Lid = Cover<wide: 80mm>>`, or a Struct without parameters, as `<Part Lid = Cover>`.
 Parts publish ports with `Semantic` blocks, usually inside `expose`. A port is a
 reference such as a `DatumFrame`, `Axis` or `Dimension`, never extra material.
 
@@ -78,6 +79,9 @@ Interface<Fixed> Bolted {
 - A `Require` compares with `==`, `!=`, `<`, `<=`, `>` or `>=`, and may use `+`, `-`, `*` and `/`.
 - The message has both numbers. A number that a port does not publish is an error, not a pass.
 - They are what the part says of itself. Nothing measures them on the body.
+- `Turn(Joint, Machine, Joint.Bolts)` is how far the two ports are turned against each other, beyond whole steps of that number in a
+  circle. `Require Clocked => Turn(Joint, Machine, Joint.Bolts) == 0;` says that the bolts meet the holes. The angle is between the X
+  of the two `DatumFrame`s, which must look along one axis, and is taken from where the parts are placed.
 
 ### Typed families
 
@@ -174,6 +178,15 @@ Interface<Contact> RodBearings {
 Every member of `a` is tried against every member of `b`, and each pair that fits becomes
 one contact. A different `count` rejects, and so does a member that is in no pair, so a part that
 moves cannot drop a contact unnoticed.
+
+A Pattern stands for all of its parts. `a: Bolts.Screw.Seat` is the seat of the `Screw` at every site of the Pattern `Bolts`, and
+needs a `count` too. A Subassembly publishes them together:
+
+```firmament
+expose { Region Screws = Bolts.Screw.Shaft; }
+```
+
+Outside, `Joint.Screws` is all of them, and `Joint.Screws_B0` is the one at the site `B0`.
 
 An [Analysis inside the Assembly](../../firmament/fea.md#assemblies) uses the contacts to pass forces between parts.
 

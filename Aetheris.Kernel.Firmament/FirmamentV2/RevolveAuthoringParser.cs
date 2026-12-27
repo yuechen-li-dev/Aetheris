@@ -15,6 +15,8 @@ public sealed record ResolvedRevolve(
 {
     /// <summary>Set for <c>Revolve&lt;Hollow&gt;</c>: a full turn hollowed at constant wall.</summary>
     public PrismaticHollowIntent? Hollow { get; init; }
+    /// <summary>What its Modify adds.</summary>
+    public IReadOnlyList<RevolveFeature> Features { get; init; } = [];
 }
 
 /// <summary>Finite semantic binder for Profile + explicit Axis + bounded Angle.</summary>
@@ -132,9 +134,10 @@ public static class RevolveAuthoringParser
                 diagnostics.Add(Prefix + "profile-crosses-axis:" + name);
         }
 
+        var features_ = RevolveModification.Read(source, declarations, name, hollow is null && Math.Abs(Math.Abs(sweep) - 2d * Math.PI) <= Tol, diagnostics);
         reportedDiagnostics = diagnostics.Distinct(StringComparer.Ordinal).ToArray();
         return reportedDiagnostics.Count == 0 && profile is not null && axis is not null
-            ? new(name, profile, axisName!, axis, sweep, alias, "revolve:" + name) { Hollow = hollow }
+            ? new(name, profile, axisName!, axis, sweep, alias, "revolve:" + name) { Hollow = hollow, Features = features_ }
             : null;
     }
 

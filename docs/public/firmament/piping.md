@@ -28,7 +28,8 @@ Assembly PumpSkid {
   [one bent tube](paths.md#in-an-assembly).
 - Pipes are named `Pipe1`, `Pipe2` and so on. Each elbow has the name of its corner, as `Supply.Rise`.
 - An elbow turns by the angle of its corner, which may be any angle below 180°.
-- `material` goes to every piece. The run takes no parts of its own.
+- `material` goes to every piece, as on any Subassembly: its parts that state no material of their own have this one. The run takes no
+  parts of its own.
 - Pieces that are alike share one definition in the STEP file.
 - A path without corners, or a `Line3`, gives one pipe.
 
@@ -100,6 +101,27 @@ expose {
   and the step between the bores must be no more than half of the pipe's wall. Both are measured on the bodies.
 - One bent tube can have fittings at its ends only.
 - The cut list has the fittings too, with where they stand. Its mass is that of the pipes, elbows and tubes only.
+  [`asm parts`](../standard-library/parts.md#parts-list) has the mass of everything.
+
+### Reducers and tees
+
+`Use Standard.Piping;` has [reducers and tees](../standard-library/parts.md#pipe-fittings) to these sizes. A run has one size, so what comes
+out of a reducer, or out of the side of a tee, is a path of its own:
+
+```firmament
+Path3 Inlet { from: Nozzle.Face; to: Point3(300mm, 0mm, 250mm) }
+Path3 Main { from: Red.Out; Station Branch { after: 150mm } to: Point3(800mm, 0mm, 250mm) }
+Path3 Drain { from: Branch.Branch; to: Branch.Branch.At(0mm, 0mm, 200mm) }
+// Inside the tree:
+<Part Red = Reducer<spec: Reducer_2_x_1>> Placement { along: lines.Inlet.to } </Part>
+<Part Branch = Tee<spec: Tee_1_x_1_2>> Placement { along: lines.Main.Branch; up: [0, 0, -1] } </Part>
+```
+
+`up` is the way that the branch of the tee looks.
+
+### Rings
+
+A path whose `to` is its `from`, going the same way, is a ring. One more weld closes it. Start it in the middle of a straight.
 
 ### Branches
 
@@ -185,8 +207,9 @@ The pipe lengths leave no gap for the weld root.
 
 ## What is not here
 
-- The library has no flanges, tees, reducers or valves yet. Write them as [fittings](#fittings).
-- A path cannot close on itself, so a ring is made of two halves.
+- The library has no valves. Write them as [fittings](#fittings).
+- All joints on a path are butt welds. There are no socket welds and no screwed pipe.
+- One bent tube cannot close on itself; a ring is made of pipes and elbows.
 - There is no slope, stress or flow.
 - An assembly with a joint that moves cannot have a path between ports yet.
 
@@ -195,6 +218,7 @@ The pipe lengths leave no gap for the weld root.
 [Two runs between a pump and a tank](../../../fixtures/Canonical/Piping/pump-skid.firmament),
 [a run offset by two 45° elbows](../../../fixtures/Canonical/Piping/offset-run.firmament) and
 [the feed plumbing of a small rocket engine](../../../fixtures/Canonical/Piping/feed-section.firmament), with valves, flanged joints and a branch.
+[A spool of library parts](../../../fixtures/Canonical/Piping/flanged-spool.firmament) has flanges, a reducer and a tee.
 
 The earlier `PipingSystem`, with its ports, connections, keep-out boxes and route requests, has been removed. A document that uses
 it is refused with a message that names the replacement.

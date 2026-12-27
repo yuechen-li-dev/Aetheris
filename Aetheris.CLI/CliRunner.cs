@@ -4671,6 +4671,8 @@ Model CanonicalPanel {
             return AssemblyRouteCommand.Run(args[1..], stdout, stderr);
         if (string.Equals(args[0], "cutlist", StringComparison.Ordinal))
             return AssemblyCutListCommand.Run(args[1..], stdout, stderr);
+        if (string.Equals(args[0], "parts", StringComparison.Ordinal))
+            return AssemblyPartsCommand.Run(args[1..], stdout, stderr);
         if (string.Equals(args[0], "check", StringComparison.Ordinal))
             return AssemblyCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "export-glb", StringComparison.Ordinal))

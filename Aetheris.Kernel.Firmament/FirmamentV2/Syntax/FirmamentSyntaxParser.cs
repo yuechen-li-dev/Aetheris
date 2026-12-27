@@ -217,7 +217,9 @@ public static class FirmamentSyntaxParser
             IdentifierSyntax? name = null;
             // Lowercase from was already a legal authored name. It becomes a link
             // only after the declaration name, never a newly reserved identifier.
-            if (Current.Kind == SyntaxTokenKind.Identifier && !LineBreak && (Current.Text == "from" || !IsClause(Current.Text))) name = Identifier();
+            if (Current.Kind == SyntaxTokenKind.Identifier && !LineBreak && (Current.Text == "from" || !IsClause(Current.Text)
+                // A clause goes on with an expression. A word before a body is a name, as in Corner Over { ... }.
+                || at + 1 < tokens.Length && tokens[at + 1].Text is "{" or "=")) name = Identifier();
             // Loss-aware STEP recovery uses quoted, externally supplied identities.
             if (name is null && type.Name.Text is "RecoveredRegion" or "RecoveredBend" or "RecoveredCut" && Current.Kind==SyntaxTokenKind.String)
             {

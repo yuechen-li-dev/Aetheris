@@ -584,7 +584,8 @@ internal static class AssemblyWeld
         {
             if (weld is CallSyntax { Target: ReferenceSyntax { Name.Text: nameof(AssemblyWeldKind.Fillet) }, Arguments: [{ Name: null, Value: var leg }] }
                 && FirmamentSyntaxValues.TryMeasure(leg, "mm", out var mm) && double.IsFinite(mm) && mm > 0) (kind, size) = (AssemblyWeldKind.Fillet, mm);
-            else { error("weld-invalid", $"Contact '{name}' takes weld: Fillet(4mm), with the leg of the fillet.", weld.Span); return null; }
+            else if (weld is ReferenceSyntax { Name.Text: nameof(AssemblyWeldKind.Butt) }) kind = AssemblyWeldKind.Butt;
+            else { error("weld-invalid", $"Contact '{name}' takes weld: Fillet(4mm), with the leg of the fillet, or weld: Butt.", weld.Span); return null; }
         }
         return new(a, b, new(cut, primary, kind, size));
     }

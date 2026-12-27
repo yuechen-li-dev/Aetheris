@@ -1,0 +1,141 @@
+// Flanges: Use Standard.Flanges; which brings Standard.Piping and Standard.Fasteners. Welding neck flanges of ASME B16.5, class 150,
+// in the metric dimensions of that standard, bored for schedule 40 pipe, with flat ring gaskets of ASME B16.21, and stud bolts with
+// heavy hex nuts of ASME B18.2.2. The raised face of 2 mm is part of thick. A gasket fits inside the studs exactly, so its
+// outer diameter is rounded down to the half millimetre, to stay clear of them.
+Appearance GasketGrey { Color: [0.25, 0.27, 0.28]; Metallic: 0; Roughness: 0.9; }
+// Which sheet it is decides the plant, so it has no density here. A Material of your own by this name is used instead.
+Material GasketSheet { Identity: "GasketSheet"; Appearance: GasketGrey; }
+Record FlangeSpec {
+    outer: Length; thick: Length; raised: Length; hub: Length; neck: Length; long: Length; bore: Length
+    circle: Length; count: Int; hole: Length
+    gasketInner: Length; gasketOuter: Length
+    thread: Length; pitch: Length; drill: Length; stud: Length; across: Length; nut: Length; named: String
+}
+Static NPS_1_2_CL150: FlangeSpec = FlangeSpec { outer: 90mm; thick: 9.6mm; raised: 34.9mm; hub: 30mm; neck: 21.3mm; long: 46mm; bore: 15.76mm; circle: 60.3mm; count: 4; hole: 15.9mm; gasketInner: 21mm; gasketOuter: 47.5mm; thread: 12.7mm; pitch: 1.9538mm; drill: 10.8mm; stud: 55mm; across: 22.225mm; nut: 12.303mm; named: "1/2-13 UNC" }
+Static NPS_3_4_CL150: FlangeSpec = FlangeSpec { outer: 100mm; thick: 11.2mm; raised: 42.9mm; hub: 38mm; neck: 26.7mm; long: 51mm; bore: 20.96mm; circle: 69.9mm; count: 4; hole: 15.9mm; gasketInner: 27mm; gasketOuter: 57mm; thread: 12.7mm; pitch: 1.9538mm; drill: 10.8mm; stud: 65mm; across: 22.225mm; nut: 12.303mm; named: "1/2-13 UNC" }
+Static NPS_1_CL150: FlangeSpec = FlangeSpec { outer: 110mm; thick: 12.7mm; raised: 50.8mm; hub: 49mm; neck: 33.4mm; long: 54mm; bore: 26.64mm; circle: 79.4mm; count: 4; hole: 15.9mm; gasketInner: 33mm; gasketOuter: 66.5mm; thread: 12.7mm; pitch: 1.9538mm; drill: 10.8mm; stud: 65mm; across: 22.225mm; nut: 12.303mm; named: "1/2-13 UNC" }
+Static NPS_1_1_4_CL150: FlangeSpec = FlangeSpec { outer: 115mm; thick: 14.3mm; raised: 63.5mm; hub: 59mm; neck: 42.2mm; long: 56mm; bore: 35.08mm; circle: 88.9mm; count: 4; hole: 15.9mm; gasketInner: 42mm; gasketOuter: 76mm; thread: 12.7mm; pitch: 1.9538mm; drill: 10.8mm; stud: 70mm; across: 22.225mm; nut: 12.303mm; named: "1/2-13 UNC" }
+Static NPS_1_1_2_CL150: FlangeSpec = FlangeSpec { outer: 125mm; thick: 15.9mm; raised: 73mm; hub: 65mm; neck: 48.3mm; long: 60mm; bore: 40.94mm; circle: 98.4mm; count: 4; hole: 15.9mm; gasketInner: 48mm; gasketOuter: 85.5mm; thread: 12.7mm; pitch: 1.9538mm; drill: 10.8mm; stud: 70mm; across: 22.225mm; nut: 12.303mm; named: "1/2-13 UNC" }
+Static NPS_2_CL150: FlangeSpec = FlangeSpec { outer: 150mm; thick: 17.5mm; raised: 92.1mm; hub: 78mm; neck: 60.3mm; long: 62mm; bore: 52.48mm; circle: 120.7mm; count: 4; hole: 19.1mm; gasketInner: 60mm; gasketOuter: 104.5mm; thread: 15.875mm; pitch: 2.3091mm; drill: 13.5mm; stud: 85mm; across: 26.988mm; nut: 15.478mm; named: "5/8-11 UNC" }
+// What two flanged ports have to agree on: the bolts, and how they are turned against each other.
+Interface<Fixed> Flanged {
+    Role One requires DimensionalCapable;
+    Role Other requires DimensionalCapable;
+    Require SameCircle => One.Circle == Other.Circle;
+    Require SameBolts => One.Bolts == Other.Bolts;
+    Require SameThread => One.Thread == Other.Thread;
+    Require Clocked => Turn(One, Other, One.Bolts) == 0;
+}
+// The raised face is at the origin and looks down. The neck goes up, to the weld.
+Template<spec: FlangeSpec>
+Struct WeldNeckFlange {
+    Concept Struct Ring = BoltCircle<across: spec.circle, count: spec.count>;
+    Axis Middle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Concept Struct meridian on XZ {
+        Polygon2 section { points: [[spec.bore / 2, 0mm], [spec.raised / 2, 0mm], [spec.raised / 2, 2mm], [spec.outer / 2, 2mm], [spec.outer / 2, spec.thick], [spec.hub / 2, spec.thick], [spec.neck / 2, spec.long * 3 / 4], [spec.neck / 2, spec.long], [spec.bore / 2, spec.long]] }
+    }
+    Profile Section using meridian { Loop Outer { section |> TraceLoop } }
+    Revolve Body { profile: Section; about: Middle; angle: full }
+    Feature Drill(center: Point2) -> Hole<Shaft> { return Hole<Shaft> { on: -Z; center: center; diameter: spec.hole; end: ThroughAll; } }
+    Modify Body { Pattern Holes over Ring.Sites { p => Drill(center: p) } }
+    Region FaceSide { faces: [Body.face(-Z)] }
+    Region Back { faces: [Body.Side("profile:Section.Outer.Vertex4_Vertex5")] }
+    Region WeldSide { faces: [Body.face(+Z)] }
+    expose {
+        Region Back;
+        Semantic Face { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region FaceSide; Dimension Circle = spec.circle; Dimension Thread = spec.thread; Dimension Bore = spec.bore; Int Bolts = spec.count; }
+        Semantic Weld { DatumFrame Frame = [0mm, 0mm, spec.long] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region WeldSide; Dimension Bore = spec.bore; }
+    }
+}
+// Closes a flange. Its face looks down.
+Template<spec: FlangeSpec>
+Struct BlindFlange {
+    Concept Struct Ring = BoltCircle<across: spec.circle, count: spec.count>;
+    Circle2 Rim { center: [0mm, 0mm]; diameter: spec.outer }
+    Circle2 Lip { center: [0mm, 0mm]; diameter: spec.raised }
+    Profile Disc { Loop Outer { Rim |> TraceLoop } }
+    Profile Raised { Loop Outer { Lip |> TraceLoop } }
+    Compose Body { Base Low { profile: Raised; from: 0mm; to: 2mm } Boss Plate { on: Top; profile: Disc; height: spec.thick - 2mm } }
+    Feature Drill(center: Point2) -> Hole<Shaft> { return Hole<Shaft> { on: +Z; center: center; diameter: spec.hole; end: ThroughAll; } }
+    Modify Body { Pattern Holes over Ring.Sites { p => Drill(center: p) } }
+    Region FaceSide { faces: [Body.face(-Z)] }
+    Region Back { faces: [Body.face(+Z)] }
+    expose { Region Back; Semantic Face { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region FaceSide; Dimension Circle = spec.circle; Dimension Thread = spec.thread; Int Bolts = spec.count; } }
+}
+// Flat ring gasket, inside the bolts. It stands on the origin.
+Template<spec: FlangeSpec, thick: Length>
+Struct RingGasket {
+    Circle2 Rim { center: [0mm, 0mm]; diameter: spec.gasketOuter }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: spec.gasketInner }
+    Profile Section { Loop Outer { Rim |> TraceLoop } Loop Inner { Eye |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: thick }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    expose {
+        Region Low; Region High;
+        Semantic Seat { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; Dimension Circle = spec.circle; Dimension Thread = spec.thread; Int Bolts = spec.count; }
+    }
+}
+// Threaded all along, with its middle at the origin.
+Template<spec: FlangeSpec>
+Struct StudBolt {
+    Circle2 Rod { center: [0mm, 0mm]; diameter: spec.thread }
+    Profile Section { Loop Outer { Rod |> TraceLoop } }
+    Extrude Body { profile: Section; from: -spec.stud / 2; to: spec.stud / 2 }
+    Region Shaft { faces: [Body.Side("profile:Section.Outer.Rod_Curve")] }
+    Pmi { Thread Main { target: Shaft; diameter: spec.thread; pitch: spec.pitch; class: "2A"; designation: spec.named } }
+    expose { Region Shaft; }
+}
+Template<spec: FlangeSpec>
+Struct HeavyHexNut {
+    RegularPolygon2<6> Hex { center: [0mm, 0mm]; acrossFlats: spec.across }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: spec.drill }
+    Profile Section { Loop Outer { Hex |> TraceLoop } Loop Inner { Eye |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: spec.nut }
+    Region Low { faces: [Body.face(-Z)] }
+    Region Bore { faces: [Body.Side("profile:Section.Inner.Eye_Curve")] }
+    Pmi { Thread Main { target: Bore; diameter: spec.thread; pitch: spec.pitch; class: "2B"; designation: spec.named } }
+    expose { Region Low; Region Bore; }
+}
+// Two welding neck flanges with their gasket, studs and nuts, to stand on a pipe run. The middle of the gasket is at the origin.
+Template<spec: FlangeSpec, gasket: Length>
+Subassembly FlangePair {
+    Concept Struct Ring = BoltCircle<across: spec.circle, count: spec.count>;
+    <Assembly FlangePair>
+        <Part Upper = WeldNeckFlange<spec: spec>> Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, gasket / 2] } </Part>
+        <Part Lower = WeldNeckFlange<spec: spec>> Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, -gasket / 2]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Part Seal = RingGasket<spec: spec, thick: gasket>> Material: GasketSheet; Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, -gasket / 2] } </Part>
+        Pattern Bolts over Ring.Sites { p => {
+            <Part Stud = StudBolt<spec: spec>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, 0mm] } </Part>
+            <Part High = HeavyHexNut<spec: spec>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, gasket / 2 + spec.thick] } </Part>
+            <Part Low = HeavyHexNut<spec: spec>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, -gasket / 2 - spec.thick]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+            Interface<Contact> HighSeat { a: High.Low; b: Upper.Back; kind: Seated }
+            Interface<Contact> LowSeat { a: Low.Low; b: Lower.Back; kind: Seated }
+            Interface<Contact> HighThread { a: Stud.Shaft; b: High.Bore; kind: Threaded }
+            Interface<Contact> LowThread { a: Stud.Shaft; b: Low.Bore; kind: Threaded }
+        } }
+    </Assembly>
+    Interface<Contact> SealLow { a: Lower.Face.FaceSide; b: Seal.Low; kind: Seated }
+    Interface<Contact> SealHigh { a: Upper.Face.FaceSide; b: Seal.High; kind: Seated }
+    expose { Semantic In = Lower.Weld; Semantic Out = Upper.Weld; }
+}
+// One end of a pipe run, to bolt to a flange of the same FlangeSpec that is there already: a flange, its gasket, the studs and all nuts. In is the
+// gasket's face and Out the weld. Nuts are the seats of the nuts behind the other flange.
+Template<spec: FlangeSpec, gasket: Length>
+Subassembly FlangeEnd {
+    Concept Struct Ring = BoltCircle<across: spec.circle, count: spec.count>;
+    <Assembly FlangeEnd>
+        <Part Neck = WeldNeckFlange<spec: spec>> Placement { from: Origin; to: World; translateLocal: [0mm, 0mm, gasket] } </Part>
+        <Part Seal = RingGasket<spec: spec, thick: gasket>> Material: GasketSheet; Placement { from: Origin; to: World } </Part>
+        Pattern Bolts over Ring.Sites { p => {
+            <Part Stud = StudBolt<spec: spec>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, gasket / 2] } </Part>
+            <Part High = HeavyHexNut<spec: spec>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, gasket + spec.thick] } </Part>
+            <Part Low = HeavyHexNut<spec: spec>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, -spec.thick]; rotateLocal: { axis: X; angle: 180deg } } </Part>
+            Interface<Contact> HighSeat { a: High.Low; b: Neck.Back; kind: Seated }
+            Interface<Contact> HighThread { a: Stud.Shaft; b: High.Bore; kind: Threaded }
+            Interface<Contact> LowThread { a: Stud.Shaft; b: Low.Bore; kind: Threaded }
+        } }
+    </Assembly>
+    Interface<Contact> Sealed { a: Neck.Face.FaceSide; b: Seal.High; kind: Seated }
+    expose { Semantic In = Seal.Seat; Semantic Out = Neck.Weld; Region Nuts = Bolts.Low.Low; }
+}

@@ -72,6 +72,8 @@ looks of the document; an Extrude with holes in its sides reports its faces; a R
 
 Still open, besides 7 to 10 above:
 
+*All four are done since: see `library-parts.md`.*
+
 - A Subassembly cannot expose one Region for all parts of a Pattern, so a set of screws is written out by number.
 - Nothing compares how two joined ports are clocked.
 - The thread classes are not compared, and a `Thread` has no length of its own.

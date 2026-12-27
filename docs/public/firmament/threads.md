@@ -67,4 +67,6 @@ Pmi { Thread Main { target: Shaft; diameter: 8mm; pitch: 1.25mm; class: "6g" } }
 - `designation: "1/4-20 UNC"` takes the place of the metric size in the text. `diameter` and `pitch` are still needed.
 - A `Threaded` [contact](../reference/language/assemblies-and-motion.md#contacts) between two such walls needs no `pitch`. The two
   must have the same diameter and pitch.
-- `class` is only text. Nothing compares 6g with 6H.
+- `class` has to suit the wall: `6g` or `2A` on a shank, `6H` or `2B` in a hole. The sizes that a class allows are not computed.
+- `length: 20mm` says how much of the wall has a full thread. It may not be longer than the wall, it is added to the note
+  (`M8 x 1.25 - 6g x 20`), and a contact that asks for more `engagement` than that is an error.

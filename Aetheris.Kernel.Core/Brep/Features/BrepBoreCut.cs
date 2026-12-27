@@ -49,14 +49,22 @@ public static class BrepBoreCut
     private sealed class SeamInTheWay(BrepBody? moved) : Exception { public BrepBody? Moved { get; } = moved; }
 
     /// <param name="obstacle">The face that a refusal is about.</param>
-    public static KernelResult<BoreCut> Cut(BrepBody body, BoreTool tool, out FaceId? obstacle)
+    public static KernelResult<BoreCut> Cut(BrepBody body, BoreTool tool, out FaceId? obstacle) => Run(body, tool, s => s.Cut(), out obstacle);
+
+    /// <summary>
+    /// The opposite of a bore: a round boss whose flat end is at the mouth and which goes down to the first face that it meets. Its end
+    /// is the floor of the result.
+    /// </summary>
+    public static KernelResult<BoreCut> Raise(BrepBody body, BoreTool tool, out FaceId? obstacle) => Run(body, tool with { End = BoreEnd.ThroughNext, Recess = null, PointAngle = null }, s => s.Raise(), out obstacle);
+
+    private static KernelResult<BoreCut> Run(BrepBody body, BoreTool tool, Func<Session, BoreCut> work, out FaceId? obstacle)
     {
         obstacle = null;
         try
         {
             // The seam of a round face lies where it was drawn from. It moves out of the way of the opening.
             for (var tries = 0; tries < 4; tries++)
-                try { return KernelResult<BoreCut>.Success(new Session(body, tool).Cut()); }
+                try { return KernelResult<BoreCut>.Success(work(new Session(body, tool))); }
                 catch (SeamInTheWay seam) when (seam.Moved is { } moved) { body = moved; }
             throw new Refusal("The seam of a round face cannot be moved out of the way.", null);
         }
@@ -83,7 +91,7 @@ public static class BrepBoreCut
     private sealed class Session
     {
         private readonly BrepBody body; private readonly BoreTool tool; private readonly Point3D mouth; private readonly Vector3D d, x, y;
-        private readonly AnalyticPatchBuilder patch;
+        private readonly AnalyticPatchBuilder patch; private bool raising;
         private readonly Dictionary<FaceId, List<(LoopId? Kept, List<(EdgeId Edge, bool Reversed)> Uses)>> edited = [];
         private readonly Dictionary<EdgeId, Point3D[]> samples = [];
 
@@ -177,13 +185,27 @@ public static class BrepBoreCut
             return new(Finish(), faces, recessWall, shoulder, floor);
         }
 
+        internal BoreCut Raise()
+        {
+            raising = true; var r = tool.Radius; if (!(r > Clearance)) throw new Refusal("The boss needs a positive diameter.", null);
+            if (body.Topology.Shells.Count() != 1) throw new Refusal("The solid has more than one shell.", null);
+            var all = Crossings(r); var foot = all.Count == 0 ? throw new Refusal("The boss does not meet the solid.", null) : all[0];
+            if (!foot.Enters || foot.Least < Clearance) throw new Refusal("The end of the boss has to stand clear of the solid.", foot.Face);
+            if (foot.Splits is [var seam] && MoveSeam(foot, seam.Edge) is { } moved) throw new SeamInTheWay(moved);
+            Clear(r, [foot], foot.Most, open: true);
+            var rim = Ring(foot, 0, r); Open(foot, rim, foot); var end = Ring(null, 0, r);
+            var wall = Wall(rim, end, Tube(r), "Boss", outward: true);
+            var cap = patch.Face([patch.Loop(Back(end))], SurfaceGeometry.FromPlane(new(mouth, Direction3D.Create(-d), Direction3D.Create(x))), true, "BossEnd");
+            return new(Finish(), [wall], null, null, [cap]);
+        }
+
         private SurfaceGeometry Tube(double radius) => SurfaceGeometry.FromCylinder(new(mouth, tool.Axis, radius, Direction3D.Create(x)));
         private static (EdgeId, bool)[] Along(List<EdgeId> ring) => ring.Select(e => (e, false)).ToArray();
         private static (EdgeId, bool)[] Back(List<EdgeId> ring) => ring.AsEnumerable().Reverse().Select(e => (e, true)).ToArray();
-        private FaceId Wall(List<EdgeId> top, List<EdgeId> bottom, SurfaceGeometry surface, string role)
+        private FaceId Wall(List<EdgeId> top, List<EdgeId> bottom, SurfaceGeometry surface, string role, bool outward = false)
         {
             var seam = patch.Line(patch.Start(top[0]), patch.Start(bottom[0]));
-            return patch.Face([patch.Loop([.. Back(top), (seam, false), .. Along(bottom), (seam, true)])], surface, false, role);
+            return patch.Face([patch.Loop([.. Back(top), (seam, false), .. Along(bottom), (seam, true)])], surface, outward, role);
         }
 
         // The surfaces that the bore goes through, from its mouth on, with what lies in its way but cannot be gone through refused.
@@ -249,6 +271,9 @@ public static class BrepBoreCut
             }
             result.Sort((a, b) => a.Least.CompareTo(b.Least));
             var last = tool.End == BoreEnd.Blind ? tool.Depth + (tool.PointAngle is { } angle ? tool.Radius / double.Tan(angle / 2) : 0) : tool.End == BoreEnd.ThroughNext && result.Count > 1 ? result[1].Most : until;
+            // The bore of a pipe is behind the wall that a boss lands on, however wide the boss is.
+            if (raising && result is [{ Surface.Cylinder: { } wall }, ..]) blocked.RemoveAll(b => Surface(b.Face).Cylinder is { } inner && inner.Radius < wall.Radius - Clearance
+                && double.Abs(inner.Axis.ToVector().Dot(wall.Axis.ToVector())) > 1 - 1e-12 && (inner.Origin - wall.Origin).Cross(wall.Axis.ToVector()).Length < Same);
             foreach (var (depth, face, why) in blocked.OrderBy(b => b.Depth)) if (depth < double.Min(last, until) + Clearance) throw new Refusal(why, face);
             return result;
         }
@@ -350,9 +375,9 @@ public static class BrepBoreCut
         }
 
         // No edge comes into the bore, but for the generators that its openings go over.
-        private void Clear(double r, IReadOnlyList<Crossing> crossings, double end)
+        private void Clear(double r, IReadOnlyList<Crossing> crossings, double end, bool open = false)
         {
-            var start = crossings[0].Least;
+            var start = open ? 0 : crossings[0].Least;
             foreach (var edge in body.Topology.Edges)
             {
                 if (crossings.Any(c => c.Splits.Any(s => s.Edge == edge.Id)))
@@ -362,6 +387,8 @@ public static class BrepBoreCut
                     if (split[0].s.Angles.Any(a => (At(split[0].c, a, r) - ends[0]).Dot(way) is var s && (s < Clearance || s > length - Clearance))) throw new Refusal("The bore goes over the edge of a round face.", split[0].c.Face);
                     continue;
                 }
+                // What lies behind the wall that a boss lands on is not in its way.
+                if (raising && crossings[0].Surface.Cylinder is { } wall && Sample(edge.Id).All(p => (p - wall.Origin).Cross(wall.Axis.ToVector()).Length < wall.Radius - Clearance)) continue;
                 var least = Nearest(edge.Id, start - Clearance, end + Clearance);
                 if (least < r + Clearance) throw new Refusal($"The bore is {(least < r ? "cut by" : "nearer than " + Mm(Clearance) + " to")} the edge of a face.",
                     body.Topology.Coedges.Where(c => c.EdgeId == edge.Id).Select(c => body.Topology.Faces.First(f => f.LoopIds.Contains(c.LoopId)).Id).OrderBy(f => crossings.Any(c => c.Arcs.Any(a => a.Face == f))).First());

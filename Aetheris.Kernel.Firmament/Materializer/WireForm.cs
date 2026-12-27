@@ -486,7 +486,14 @@ public static class WireFormBRepMaterializer
         { return KernelResult<WireFormBuildResult>.Failure([Error("wireform-brep-construction-failed: " + exception.Message)]); }
     }
 
-    public static IReadOnlyList<string> Validate(WireFormFeatureAir feature)
+    /// <summary>Whether the centreline ends where it starts, going the same way.</summary>
+    internal static bool Closes(WireFormFeatureAir feature) => feature.Operations.Count > 2 && feature.Operations[0].Input is { } start && feature.Operations[^1].Output is { } end
+        && (end.Position - start.Position).Length <= Tolerance.Linear && end.Tangent.ToVector().Dot(start.Tangent.ToVector()) > 1 - 1e-12;
+
+    public static IReadOnlyList<string> Validate(WireFormFeatureAir feature) => Validate(feature, false);
+
+    /// <param name="ring">It is made of pieces that are joined, so its two ends may meet like any two of them. One bent wire may not touch itself.</param>
+    internal static IReadOnlyList<string> Validate(WireFormFeatureAir feature, bool ring)
     {
         var diagnostics = new List<string>();
         if (feature.Operations.OfType<WireBendAir>().Any(bend => bend.SweptEnvelope))
@@ -528,7 +535,7 @@ public static class WireFormBRepMaterializer
                 }
             }
         }
-        var clearance = feature.DiameterMm;
+        var clearance = feature.DiameterMm; var closed = ring && Closes(feature);
         for (var i = 0; i + 1 < feature.Operations.Count; i++)
         {
             var distance = AdjacentNonlocalDistance(feature.Operations[i], feature.Operations[i + 1], clearance);
@@ -541,6 +548,11 @@ public static class WireFormBRepMaterializer
             && new[] { a, between, b }.OfType<WireBendAir>().All(x => Math.Abs(x.AngleRadians) <= Math.PI + 1e-12);
         for (var i = 0; i < feature.Operations.Count; i++) for (var j = i + 2; j < feature.Operations.Count; j++)
         {
+            if (closed && i == 0 && j == feature.Operations.Count - 1)
+            {
+                if (AdjacentNonlocalDistance(feature.Operations[j], feature.Operations[i], clearance) + Tolerance.Linear < clearance) diagnostics.Add($"wireform-self-intersection:{feature.Operations[i].Name}:{feature.Operations[j].Name}: the ends collide away from where they meet.");
+                continue;
+            }
             if (j == i + 2 && Apart(feature.Operations[i], feature.Operations[i + 1], feature.Operations[j])) continue;
             var distance = ConservativeDistance(feature.Operations[i], feature.Operations[j]);
             if (distance + Tolerance.Linear < clearance)

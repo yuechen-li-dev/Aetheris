@@ -51,5 +51,8 @@ Agreed 2026-12-25.
   an Interface, with `by` on a contact.
 - [x] **11d-3b. Bolted joints**: one bolt circle for holes and bolts, threads as PMI that is checked and matched, the seat under a
   bolt head.
-- [ ] **11d-3c.** A flange, gasket and bolt set of the library from a published table. Bolts are plain solids with the thread as PMI.
-- [ ] **11d-4. Reducers and tees.**
+- [x] **11d-3c. Library**: `Standard.Fasteners` and `Standard.Flanges`. Bolts are plain solids with the thread as PMI. Report
+  `reports/2026-12/library-parts.md`.
+- [x] **11d-4. Reducers and tees**, by way of holes and bosses on a Revolve. Same report, with what it closed on the way: clocking, a
+  Pattern's Regions, thread class and length, closed rings, the mass of an assembly.
+- [ ] **11d-5.** Valves; socket welds and screwed pipe as joints on a path.

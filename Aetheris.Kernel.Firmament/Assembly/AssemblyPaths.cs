@@ -240,7 +240,7 @@ internal static class AssemblyPaths
 
             AssemblyMemberSource Run()
             {
-                if ((along.Sweep with { Path = route }).Plan(out var why) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be laid along '{along.Path}'{Less()}: {why}");
+                if ((along.Sweep with { Path = route }).Plan(out var why, ring: true) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be laid along '{along.Path}'{Less()}: {why}");
                 var toParent = home * World(parent).Inverse(); double outer = along.Sweep.DiameterMm, wall = along.Sweep.WallMm; var size = FormattableString.Invariant($"diameter: {outer:0.#########}mm, wall: {wall:0.#########}mm");
                 var pieces = new List<AssemblyMemberSource>(); AssemblyMemberSource pipe = member.Children.Single(c => c.Name == "Pipe"), elbow = member.Children.Single(c => c.Name == "Elbow");
                 // Pipes, elbows and fittings in order, each with the two sides that a joint names.
@@ -287,6 +287,8 @@ internal static class AssemblyPaths
                 if (left.Count > 0) return Refuse("fitting-in-bend", $"'{left[0].Fitting.Path}' stands where '{along.Path}' bends. Move '{left[0].Fitting.At.Station}' along to the straight.");
                 if (pieces.Count == 0) return Refuse("run-empty", $"what stands on '{along.Path}' leaves no pipe for '{path}'.");
                 if (last is not null) chain.Add(((last.InFace, null), (last.OutFace, null))); else if (Branch(along.Route.To) is { } tip) chain.Add(((tip, null), (tip, null)));
+                // A path that ends where it starts is a ring, and one more weld closes it.
+                if (WireFormBRepMaterializer.Closes(plan)) chain.Add(chain[0]);
                 Join(chain.SkipLast(1).Select(c => ((string, string?)?)c.Out).ToArray(), chain.Skip(1).Select(c => ((string, string?)?)c.In).ToArray());
                 return member with
                 {

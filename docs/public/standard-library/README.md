@@ -1,5 +1,7 @@
 # Aetheris Standard Library
 
+Screws, nuts, flanges and pipe fittings to use as parts of an Assembly are in [Parts](parts.md).
+
 The Standard Library is a shipped, curated catalog of typed Firmament product families. Applications discover, describe, and invoke it through Forge Protocol v1; the same invocation produces the STEP loaded by Cadmata and offered for download. Product identities and policy field names are public API and should remain stable within a release line.
 
 | Product family | Public Template ID | Main capabilities |

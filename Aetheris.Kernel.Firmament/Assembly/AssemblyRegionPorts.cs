@@ -26,7 +26,7 @@ internal static class AssemblyRegionPorts
                 port.Provenance, port.AuthoredSourceSpan, port.GeneratedSourceSpan, port.ExposedName) : One(port)).ToArray();
 
         ThreadBinding? Thread(string body, IReadOnlyList<FaceId> faces) => (document?.ThreadCallouts ?? []).FirstOrDefault(t => t.Body == body
-            && faces.All(t.Selectors.SelectMany(s => Faces(new("", "", body, [s], null), s, build, imported)).Contains)) is { } t ? new(t.Text, t.DiameterMm, t.PitchMm, $"thread:{identity}:{t.Name}") : null;
+            && faces.All(t.Selectors.SelectMany(s => Faces(new("", "", body, [s], null), s, build, imported)).Contains)) is { } t ? new(t.Text, t.DiameterMm, t.PitchMm, $"thread:{identity}:{t.Name}") { LengthMm = t.LengthMm } : null;
         SemanticValue One(SemanticValue port)
         {
             if (!port.TryBinding<DeclaredRegionBinding>(out var declared)) return port;
@@ -55,7 +55,7 @@ internal static class AssemblyRegionPorts
     }
 
     /// <summary>The thread that the part says is on these faces.</summary>
-    internal sealed record ThreadBinding(string Text, double DiameterMm, double PitchMm, string Id) : SemanticBinding("Thread", Id);
+    internal sealed record ThreadBinding(string Text, double DiameterMm, double PitchMm, string Id) : SemanticBinding("Thread", Id) { internal double? LengthMm { get; init; } }
 
     /// <summary>Set while drafting contacts: also record how an author would name each face. Flow-local, like the scope switch.</summary>
     internal static bool CollectNames { get => Collect.Value; set => Collect.Value = value; }

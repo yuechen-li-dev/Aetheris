@@ -47,13 +47,14 @@ internal sealed record Path3Sweep(string Name, string PathName, Path3Geometry Pa
     }
 
     /// <summary>The straights and bends, checked for room, for the tube's own radius, and against running into itself.</summary>
-    internal WireFormFeatureAir? Plan(out string? why)
+    /// <param name="ring">Whether the two ends may meet, because it is made of pieces.</param>
+    internal WireFormFeatureAir? Plan(out string? why, bool ring = false)
     {
         if (Path.Round(BendMm, out why) is not { } operations) return null;
         if (operations.OfType<WireBendAir>().FirstOrDefault(b => b.RadiusMm <= DiameterMm / 2 + 1e-6) is { } tight)
         { why = FormattableString.Invariant($"the bend at '{tight.Name}' has a centreline radius of {tight.RadiusMm:0.###} mm, which must be more than half the diameter of {DiameterMm:0.###} mm."); return null; }
         var feature = new WireFormFeatureAir(Name, DiameterMm, MaterialReference, Material, operations[0].Input, operations, WireFormAuthoring.FrameTransportPolicy) { BoreDiameterMm = WallMm > 0 ? DiameterMm - 2 * WallMm : 0 };
-        if (WireFormBRepMaterializer.Validate(feature) is [var first, ..])
+        if (WireFormBRepMaterializer.Validate(feature, ring) is [var first, ..])
         {
             why = first.Split(':') is ["wireform-self-intersection", var a, var b, ..] ? $"it runs into itself between '{a}' and '{b}'." : first;
             return null;

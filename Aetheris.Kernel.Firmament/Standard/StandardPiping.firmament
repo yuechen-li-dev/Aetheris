@@ -42,3 +42,67 @@ Struct EquipmentBlock {
         Semantic Port { DatumFrame Frame = [width / 2, 0mm, port] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; }
     }
 }
+// Butt weld fittings of ASME B16.9 for schedule 40 pipe. A run has one size, so a reducer or the outlet of a tee starts a path of its own.
+Record ReducerSpec { large: PipeSpec; small: PipeSpec; length: Length }
+Static Reducer_3_4_x_1_2: ReducerSpec = ReducerSpec { large: NPS_3_4_Sch40; small: NPS_1_2_Sch40; length: 38mm }
+Static Reducer_1_x_1_2: ReducerSpec = ReducerSpec { large: NPS_1_Sch40; small: NPS_1_2_Sch40; length: 51mm }
+Static Reducer_1_x_3_4: ReducerSpec = ReducerSpec { large: NPS_1_Sch40; small: NPS_3_4_Sch40; length: 51mm }
+Static Reducer_1_1_4_x_3_4: ReducerSpec = ReducerSpec { large: NPS_1_1_4_Sch40; small: NPS_3_4_Sch40; length: 51mm }
+Static Reducer_1_1_4_x_1: ReducerSpec = ReducerSpec { large: NPS_1_1_4_Sch40; small: NPS_1_Sch40; length: 51mm }
+Static Reducer_1_1_2_x_1: ReducerSpec = ReducerSpec { large: NPS_1_1_2_Sch40; small: NPS_1_Sch40; length: 64mm }
+Static Reducer_1_1_2_x_1_1_4: ReducerSpec = ReducerSpec { large: NPS_1_1_2_Sch40; small: NPS_1_1_4_Sch40; length: 64mm }
+Static Reducer_2_x_1: ReducerSpec = ReducerSpec { large: NPS_2_Sch40; small: NPS_1_Sch40; length: 76mm }
+Static Reducer_2_x_1_1_2: ReducerSpec = ReducerSpec { large: NPS_2_Sch40; small: NPS_1_1_2_Sch40; length: 76mm }
+// run: from the middle to an end of the run. outlet: from the middle to the end of the branch.
+Record TeeSpec { main: PipeSpec; branch: PipeSpec; run: Length; outlet: Length }
+Static Tee_1_2: TeeSpec = TeeSpec { main: NPS_1_2_Sch40; branch: NPS_1_2_Sch40; run: 25mm; outlet: 25mm }
+Static Tee_3_4: TeeSpec = TeeSpec { main: NPS_3_4_Sch40; branch: NPS_3_4_Sch40; run: 29mm; outlet: 29mm }
+Static Tee_1: TeeSpec = TeeSpec { main: NPS_1_Sch40; branch: NPS_1_Sch40; run: 38mm; outlet: 38mm }
+Static Tee_1_1_4: TeeSpec = TeeSpec { main: NPS_1_1_4_Sch40; branch: NPS_1_1_4_Sch40; run: 48mm; outlet: 48mm }
+Static Tee_1_1_2: TeeSpec = TeeSpec { main: NPS_1_1_2_Sch40; branch: NPS_1_1_2_Sch40; run: 57mm; outlet: 57mm }
+Static Tee_2: TeeSpec = TeeSpec { main: NPS_2_Sch40; branch: NPS_2_Sch40; run: 64mm; outlet: 64mm }
+Static Tee_3_4_x_1_2: TeeSpec = TeeSpec { main: NPS_3_4_Sch40; branch: NPS_1_2_Sch40; run: 29mm; outlet: 29mm }
+Static Tee_1_x_1_2: TeeSpec = TeeSpec { main: NPS_1_Sch40; branch: NPS_1_2_Sch40; run: 38mm; outlet: 38mm }
+Static Tee_1_x_3_4: TeeSpec = TeeSpec { main: NPS_1_Sch40; branch: NPS_3_4_Sch40; run: 38mm; outlet: 38mm }
+Static Tee_1_1_2_x_3_4: TeeSpec = TeeSpec { main: NPS_1_1_2_Sch40; branch: NPS_3_4_Sch40; run: 57mm; outlet: 57mm }
+// Concentric. The large end is In, at the origin. The standard leaves the shape between the ends to the maker; here it is a cone
+// between two straight quarters.
+Template<spec: ReducerSpec>
+Struct Reducer {
+    Axis Middle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Concept Struct meridian on XZ {
+        Polygon2 section { points: [[spec.large.diameter / 2 - spec.large.wall, 0mm], [spec.large.diameter / 2, 0mm], [spec.large.diameter / 2, spec.length / 4], [spec.small.diameter / 2, spec.length * 3 / 4], [spec.small.diameter / 2, spec.length], [spec.small.diameter / 2 - spec.small.wall, spec.length], [spec.small.diameter / 2 - spec.small.wall, spec.length * 3 / 4], [spec.large.diameter / 2 - spec.large.wall, spec.length / 4]] }
+    }
+    Profile Section using meridian { Loop Outer { section |> TraceLoop } }
+    Revolve Body { profile: Section; about: Middle; angle: full }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    expose {
+        Semantic In { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
+        Semantic Out { DatumFrame Frame = [0mm, 0mm, spec.length] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
+    }
+}
+// The run goes from In to Out along Z, with the middle at the origin. Branch looks along the Y of Out.
+Template<spec: TeeSpec>
+Struct Tee {
+    Axis Middle { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+    Concept Struct meridian on XZ {
+        Polygon2 section { points: [[spec.main.diameter / 2 - spec.main.wall, -spec.run], [spec.main.diameter / 2, -spec.run], [spec.main.diameter / 2, spec.run], [spec.main.diameter / 2 - spec.main.wall, spec.run]] }
+    }
+    Profile Section using meridian { Loop Outer { section |> TraceLoop } }
+    Revolve Body { profile: Section; about: Middle; angle: full }
+    Concept Struct frames { Front: Plane { origin: [0mm, spec.outlet, 0mm]; normal: [0, -1, 0]; up: [0, 0, 1] } }
+    Construction Plane Outlet { trace: frames.Front }
+    Modify Body {
+        Boss Neck { from: Outlet; center: Point2(0mm, 0mm); diameter: spec.branch.diameter }
+        Hole<Shaft> Way { from: Outlet; center: Point2(0mm, 0mm); diameter: spec.branch.diameter - 2 * spec.branch.wall; end: ThroughNext }
+    }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    Region Side { faces: [Body.face(Neck.Top)] }
+    expose {
+        Semantic In { DatumFrame Frame = [0mm, 0mm, -spec.run] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
+        Semantic Out { DatumFrame Frame = [0mm, 0mm, spec.run] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
+        Semantic Branch { DatumFrame Frame = [0mm, spec.outlet, 0mm] x [1, 0, 0] y [0, 0, -1] z [0, 1, 0]; Region Side; }
+    }
+}

@@ -34,6 +34,8 @@ internal sealed partial class FirmamentModuleGraph
         internal List<Module> Includes { get; } = [];
         internal List<Edit> Edits { get; } = [];
         /// <summary>Structs that a unit of this module made from its own, by name: a member with its ends cut.</summary>
+        /// <summary>The text of the file, without what its libraries add.</summary>
+        internal string Authored { get; init; } = text;
         internal SortedDictionary<string, string> Added { get; } = new(StringComparer.Ordinal);
     }
     internal sealed record Reference(string Identity, string Kind, string Path, Module? Module,
@@ -113,7 +115,7 @@ internal sealed partial class FirmamentModuleGraph
     internal bool HasModuleBindings => references.Count > 0;
     internal List<FirmamentInventoryBinding> InventoryBindings { get; } = [];
     internal IReadOnlyList<AssemblySourceDependencyIr> Dependencies => modules.Values.Where(m => !m.Generated).Select(m =>
-        new AssemblySourceDependencyIr(m.Path, Hash(m.Text), ReferenceEquals(m, Root))).Concat(references.Values
+        new AssemblySourceDependencyIr(m.Path, Hash(m.Authored), ReferenceEquals(m, Root))).Concat(references.Values
             .Where(r => r.Module is null).Select(r => new AssemblySourceDependencyIr(r.Path, AssetHash(r.Path), false)))
         .Concat(assets.Select(a => new AssemblySourceDependencyIr(a.Key, assetHashes[a.Key], false))).DistinctBy(d => d.Path).ToArray();
 
@@ -139,7 +141,7 @@ internal sealed partial class FirmamentModuleGraph
         // A Template Subassembly is expanded by the graph, wherever it is declared.
         || source.Contains("Subassembly", StringComparison.Ordinal) && source.Contains("Template", StringComparison.Ordinal)
         // What a part says it is laid out like is checked by the graph.
-        || StatesLayout(source);
+        || StatesLayout(source) || StandardSectionLibrary.HasUnits(source);
     internal bool TryReference(string identity, out Reference reference) => references.TryGetValue(Base(identity), out reference!) || TryMember(identity, out reference!);
     private static string Base(string identity) => identity.Contains('<') ? identity[..identity.IndexOf('<')].Trim() : identity.Trim();
     private static string Hash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -162,8 +164,10 @@ internal sealed partial class FirmamentModuleGraph
         else if (Project is not null && Project.TryResolve(path, out var document)) text = document;
         else if (Project is null && File.Exists(path)) text = File.ReadAllText(path);
         else { Error("assembly-include-file-not-found", $"Module '{path}' was not found.", use); return null; }
+        // What a library declares is declared in the module that uses it. An included file is read together with the one that includes it.
+        var authored = text; if (!include) text = StandardSectionLibrary.Resolve(text);
         var parsed = FirmamentSyntaxParser.Parse(text, path);
-        var module = new Module(path, text, parsed.Document); modules.Add(path, module);
+        var module = new Module(path, text, parsed.Document) { Authored = authored }; modules.Add(path, module);
         if (!parsed.IsSuccess)
         {
             Diagnostics.AddRange(parsed.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
@@ -704,7 +708,7 @@ internal sealed partial class FirmamentModuleGraph
         var projection = ProjectSource(reference.Module, reference.Export, partContext: true);
         var identity = PartIdentity(reference, use);
         return reference.Export is null || reference.Export.Modifiers.Any(m => m.Name.Text == "Template")
-            ? AssemblyPublishedPorts.BindAuthored(identity, projection.Text, reference.Path, diagnostics, Project, [], cache)
+            ? AssemblyPublishedPorts.BindAuthored(identity, AssemblyPlainParts.For(identity, projection.Text), reference.Path, diagnostics, Project, [], cache)
             : AssemblyPublishedPorts.Read(FirmamentSourceSpelling.Normalize(projection.Text), reference.Definition, use, reference.Path, diagnostics, includeWinding: true);
     }
     internal string PartIdentity(Reference reference, string use)

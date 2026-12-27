@@ -1,4 +1,5 @@
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Semantics;
@@ -50,6 +51,8 @@ internal sealed record AssemblyContactSource(string Name, AssemblyContactKind Ki
     internal AssemblyWeldSource? Weld { get; init; }
     /// <summary>The Interface whose Requires the two ports have to meet.</summary>
     internal string? By { get; init; }
+    /// <summary>That Interface, once its numbers agree. How the ports are turned is known when the parts are placed.</summary>
+    internal InterfaceDefinition? Agreed { get; init; }
     /// <summary>Start, End, or empty for all of it, for a side that names a part along a line or a path, not a Region.</summary>
     internal string? AEnd { get; init; }
     internal string? BEnd { get; init; }
@@ -161,10 +164,9 @@ internal static class AssemblyContactAuthoring
             // Whether Fused names parts or Regions shows when its paths are looked up.
             if ((listA || listB) && count is null && kind != AssemblyContactKind.Fused)
             { Error("count-required", $"Contact '{name}' lists several Regions, so it must state how many pairs touch, as count: N.", declaration.Span); return null; }
-            if (count is not null && !listA && !listB)
-            { Error("count-invalid", $"Contact '{name}' names one pair; count belongs to the form that lists several Regions.", authored!.Span); return null; }
-            if (a.Concat(b).GroupBy(p => p, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
-            { Error("port-repeated", $"Contact '{name}' names '{repeated.Key}' twice.", declaration.Span); return null; }
+            // The two ends of one run are two ports. Joined, they make a ring.
+            if (a.Select(p => (p, endOfA)).Concat(b.Select(p => (p, endOfB))).GroupBy(p => p).FirstOrDefault(g => g.Count() > 1) is { Key.p: var repeated })
+            { Error("port-repeated", $"Contact '{name}' names '{repeated}' twice.", declaration.Span); return null; }
             return Clearance(name, kind.Value, fields, declaration.Span, out var clearance, out var limits)
                 ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits, Weld = weld, AEnd = endOfA, BEnd = endOfB, Primary = primary, Listed = listA || listB, By = by } : null;
         }
@@ -303,7 +305,26 @@ internal static class AssemblyContactAuthoring
             // A path may leave out the assembly's own name.
             string Rooted(string path) => path.StartsWith(root.Path + ".", StringComparison.Ordinal) ? path : root.Path + "." + path;
             var valid = true;
-            var contact = authored with { A = authored.A.Select(Rooted).ToArray(), B = authored.B.Select(Rooted).ToArray(), Primary = authored.Primary is { } p ? Rooted(p) : null };
+            var contact = authored with { A = authored.A.SelectMany(p => Each(Rooted(p))).ToArray(), B = authored.B.SelectMany(p => Each(Rooted(p))).ToArray(), Primary = authored.Primary is { } p ? Rooted(p) : null };
+            if (contact.Kind != AssemblyContactKind.Fused && !contact.Listed)
+            {
+                var several = contact.A.Count > 1 || contact.B.Count > 1;
+                if (several && !contact.IsSet) { Error("count-required", $"Contact '{contact.Name}' names the Regions of a Pattern, so it must state how many pairs touch, as count: N.", contact); continue; }
+                if (!several && contact.IsSet) { Error("count-invalid", $"Contact '{contact.Name}' names one pair; count belongs to the form that lists several Regions.", contact); continue; }
+            }
+            // A Pattern's part, or a Region published for a whole Pattern, stands for the one at every site.
+            IReadOnlyList<string> Each(string path)
+            {
+                var segments = path.Split('.');
+                if (segments.Length > 3 && instances.SingleOrDefault(i => i.ParentStableId == root.StableId && i.Path.Segments[^1] == segments[1] && !i.IsEncapsulatedDefinition) is { } pattern
+                    && instances.Where(i => i.ParentStableId == pattern.StableId).ToArray() is { Length: > 0 } sites
+                    && sites.All(s => s.Path.Segments[^1] != segments[2] && instances.Any(i => i.ParentStableId == s.StableId && i.Path.Segments[^1] == segments[2])))
+                    return sites.Select(s => string.Join('.', [segments[0], segments[1], s.Path.Segments[^1], .. segments[2..]])).ToArray();
+                if (instances.SingleOrDefault(i => i.Path.ToString() == string.Join('.', segments[..^1])) is { } owner
+                    && owner.SemanticRoot.ExposedMembers.Values.Where(v => v.Provenance.Any(p => p.Stage == AssemblyM0Parser.ExposedGroup && p.Identity == segments[^1])).ToArray() is { Length: > 0 } group)
+                    return group.Select(v => owner.Path + "." + v.ExposedName).ToArray();
+                return [path];
+            }
             if (contact.Kind == AssemblyContactKind.Fused)
             {
                 var sides = contact.A.Concat(contact.B).ToArray(); var whole = sides.Where(p => AssemblyFusion.PartAt(instances, root, p) is not null).ToArray();
@@ -329,8 +350,8 @@ internal static class AssemblyContactAuthoring
                 { Error("port-not-region", $"Contact '{contact.Name}' needs surfaces; '{path}' is a {port.Value.Type}. Expose a Region of the part.", contact); valid = false; }
             }
             if (!valid) continue;
-            if (contact.By is { } by && !Agrees(contact, by)) continue;
             var checkedContact = contact;
+            if (contact.By is { } by) { if (Agrees(contact, by) is not { } agreed) continue; checkedContact = contact with { Agreed = agreed }; }
             if (contact.Mate is { } mateName)
             {
                 // Missing: the Mate itself already failed to bind, and says so.
@@ -354,27 +375,27 @@ internal static class AssemblyContactAuthoring
                 if (contact.ClearanceMm is null && contact.Kind is AssemblyContactKind.Journal or AssemblyContactKind.Guide
                     && definition.Fit is { Limits: null } fit && fits.FirstOrDefault(f => f.MateStableId == mate.StableId) is { Unit: "mm" } fitted)
                     // A Fit's clearance is between diameters unless it is stated per side.
-                    checkedContact = contact with { ClearanceMm = fit.ClearanceScale == 1 ? fitted.NominalClearance / 2 : fitted.NominalClearance };
+                    checkedContact = checkedContact with { ClearanceMm = fit.ClearanceScale == 1 ? fitted.NominalClearance / 2 : fitted.NominalClearance };
             }
             result.Add(checkedContact);
         }
         return result;
 
         // The numbers of the two ports against the Requires of the Interface. Its first Role is a, the second b.
-        bool Agrees(AssemblyContactSource contact, string by)
+        InterfaceDefinition? Agrees(AssemblyContactSource contact, string by)
         {
             if (interfaces.Values.FirstOrDefault(i => i.Name == by) is not { } definition || definition.Roles.Count != 2)
-            { Error("by-invalid", $"Contact '{contact.Name}': there is no Interface '{by}' with two Roles.", contact); return false; }
+            { Error("by-invalid", $"Contact '{contact.Name}': there is no Interface '{by}' with two Roles.", contact); return null; }
             var rules = (definition.PredicateRequirements ?? []).Where(r => r.Between is not null).ToArray();
-            if (rules.Length == 0) { Error("by-invalid", $"Contact '{contact.Name}': Interface '{by}' compares nothing. Write Require SameBore => {definition.Roles[0].Name}.Bore == {definition.Roles[1].Name}.Bore; into it.", contact); return false; }
+            if (rules.Length == 0) { Error("by-invalid", $"Contact '{contact.Name}': Interface '{by}' compares nothing. Write Require SameBore => {definition.Roles[0].Name}.Bore == {definition.Roles[1].Name}.Bore; into it.", contact); return null; }
             var agrees = true;
             foreach (var rule in rules)
             {
-                var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(rule.Between!, role => Port(role == definition.Roles[0].Name ? contact.A[0] : contact.B[0]));
-                if (holds) continue;
+                var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(rule.Between!, role => Port(role == definition.Roles[0].Name ? contact.A[0] : contact.B[0]), (_, _) => null);
+                if (holds || found.Length == 0 && wrong is null) continue;
                 agrees = false; Error("by-failed", $"Contact '{contact.Name}' does not meet Interface '{by}', Require '{rule.Name}': {wrong ?? found}.", contact);
             }
-            return agrees;
+            return agrees ? definition : null;
 
             // A Region is part of a port, whose numbers stand beside it.
             (string, SemanticValue)? Port(string region)
@@ -429,7 +450,54 @@ internal static class AssemblyContactAuthoring
                         Error("port-unbound", $"Contact '{name}': '{contact.A.Concat(contact.B).Zip(a.Concat(b)).First(p => p.Second is null).First}' has no faces on a body.", contact.SourceSpan);
                     continue;
                 }
+                if (contact.Agreed is { } agreed && !Turned(contact, name, agreed)) continue;
                 if (contact.IsSet) Set(contact, name, a!, b!); else Single(contact, name, a[0]!, b[0]!);
+            }
+
+            // The Requires of its Interface that ask how the two ports are turned.
+            bool Turned(AssemblyContactSource contact, string name, InterfaceDefinition agreed)
+            {
+                foreach (var rule in (agreed.PredicateRequirements ?? []).Where(r => r.Between is { } between && AssemblyInterfaceNumbers.Turns(between)))
+                {
+                    string At(string role) { var region = role == agreed.Roles[0].Name ? contact.A[0] : contact.B[0]; return region[..region.LastIndexOf('.')]; }
+                    var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(rule.Between!, role => Target(At(role)) is { } port ? (At(role), port.Value) : null, (one, other) => Angle(At(one), At(other)));
+                    if (holds) continue;
+                    Error("by-failed", $"Contact '{name}' does not meet Interface '{agreed.Name}', Require '{rule.Name}': {wrong ?? found}.", contact.SourceSpan); return false;
+                }
+                return true;
+            }
+
+            // The angle between the X of two ports about the Z that they share, either way round.
+            (double Angle, string? Wrong)? Angle(string one, string other)
+            {
+                if (Axes(one) is not { } a) return (0, $"'{one}' has no DatumFrame"); if (Axes(other) is not { } b) return (0, $"'{other}' has no DatumFrame");
+                if (a.Z.Cross(b.Z).Length > 1e-9) return (0, $"'{one}' and '{other}' do not look along one axis");
+                return (Math.Atan2(a.X.Cross(b.X).Dot(a.Z), a.X.Dot(b.X)) * 180 / Math.PI, null);
+            }
+
+            (Vector3D X, Vector3D Z)? Axes(string path)
+            {
+                if (Target(path) is not { Owner.ResolvedTransform: { } placed } port) return null;
+                foreach (var member in port.Value.ExposedMembers.Values)
+                    if (member.TryBinding<ExactDatumFrameBinding>(out var frame))
+                    {
+                        var world = Transform3D.FromRowMajor(placed.Matrix);
+                        return (world.Apply(new Vector3D(frame!.XAxisX, frame.XAxisY, frame.XAxisZ)), world.Apply(new Vector3D(frame.ZAxisX, frame.ZAxisY, frame.ZAxisZ)));
+                    }
+                return null;
+            }
+
+            // A port and the part that has it, through whatever exposes it.
+            (AssemblyInstanceIr Owner, SemanticValue Value)? Target(string path)
+            {
+                var segments = path.Split('.');
+                var world = new AssemblyPath([.. scope.Path.Segments, .. segments[0] == localRoot ? segments[1..] : segments]);
+                if (!AssemblyM0Compiler.TryResolve(world, visible, out var reference)) return null;
+                var owner = visible.Where(i => world.Segments.Take(i.Path.Segments.Count).SequenceEqual(i.Path.Segments)).MaxBy(i => i.Path.Segments.Count)!;
+                var value = reference!.Value; var aliases = new HashSet<string>(StringComparer.Ordinal);
+                while (value.TryBinding<AssemblyExposedSemanticBinding>(out var alias) && aliases.Add(value.StableIdentity))
+                    (owner, value) = AssemblyWorldQuery.ExposedTarget(ir.Instances, owner, alias!);
+                return (owner, value);
             }
 
             // The faces across a member at one end of it, or all of its faces when the contact names none.
@@ -503,6 +571,8 @@ internal static class AssemblyContactAuthoring
         {
             if (contact.Kind != AssemblyContactKind.Threaded) return contact;
             var stated = contact.Limits?.PitchMm;
+            if (contact.Limits?.EngagementMm is { } needed && new[] { a, b }.FirstOrDefault(p => p.Thread?.LengthMm < needed - 1e-6) is { } brief)
+            { Error("thread-short", FormattableString.Invariant($"Contact '{name}' needs {needed:0.###} mm of engagement, and '{brief.Path}' is {brief.Thread!.Text}, a thread of {brief.Thread.LengthMm:0.###} mm."), contact.SourceSpan); return null; }
             if (a.Thread is { } x && b.Thread is { } y && (Math.Abs(x.DiameterMm - y.DiameterMm) > 1e-6 || Math.Abs(x.PitchMm - y.PitchMm) > 1e-6))
             { Error("thread-mismatch", $"Contact '{name}': '{a.Path}' is {x.Text} and '{b.Path}' is {y.Text}. They do not screw together.", contact.SourceSpan); return null; }
             if (stated is { } pitch)

@@ -559,7 +559,10 @@ public static partial class FirmamentBuildAndExport
             if (!built.Succeeded || built.Body is null || built.Plan is null)
                 return KernelResult<FirmamentStepExportResult>.Failure(built.Diagnostics.Select(message => new Kernel.Core.Diagnostics.KernelDiagnostic(
                     Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, message, "FirmamentV2.Revolve")).ToArray());
-            var step = Step242Exporter.ExportBody(built.Body, new Step242ExportOptions { ProductName = authored.Name });
+            var turned = RevolveModification.Apply(authored, built);
+            if (!turned.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(turned.Diagnostics);
+            var revolved = turned.Value.Body;
+            var step = Step242Exporter.ExportBodyWithFaceEntities(revolved, null, out var revolveFaces, new Step242ExportOptions { ProductName = authored.Name });
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
             var reimport = Step242Importer.ImportBody(step.Value);
             if (!reimport.IsSuccess || reimport.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(reimport.Diagnostics);
@@ -568,19 +571,23 @@ public static partial class FirmamentBuildAndExport
                 return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(
                     Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error,
                     $"firmament-revolve-step-reimport-not-manifold:{authored.Name}", "FirmamentV2.Revolve")]);
-            var surfaces = built.Body.Topology.Faces.Select(face => built.Body.GetFaceSurface(face.Id).Kind).ToArray();
+            var surfaces = revolved.Topology.Faces.Select(face => revolved.GetFaceSurface(face.Id).Kind).ToArray();
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))).ToLowerInvariant();
             var report = new FirmamentRevolveReport(authored.Profile.Name, authored.AxisName, authored.SweepRadians,
                 authored.SweepRadians * 180d / Math.PI, authored.AuthoredAlias, authored.SweepRadians < 0d ? "Negative" : "Positive",
                 built.Plan.IsFull ? "Full" : "Partial", built.Plan.DeterministicSignature, built.Plan.SurfaceRoles,
-                built.Body.Topology.Vertices.Count(), built.Body.Topology.Edges.Count(), built.Body.Topology.Faces.Count(),
+                revolved.Topology.Vertices.Count(), revolved.Topology.Edges.Count(), revolved.Topology.Faces.Count(),
                 surfaces.Count(kind => kind == SurfaceGeometryKind.Plane), surfaces.Count(kind => kind == SurfaceGeometryKind.Cylinder),
                 surfaces.Count(kind => kind == SurfaceGeometryKind.Cone), surfaces.Count(kind => kind == SurfaceGeometryKind.Sphere),
                 surfaces.Count(kind => kind == SurfaceGeometryKind.Torus), surfaces.Count(kind => kind == SurfaceGeometryKind.SurfaceOfRevolution),
                 reimportedManifold, hash);
             return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, authored.Name, 0, "bounded-revolve", "revolve", Revolve: report,
                 EngineeringFeatures: [new(authored.Name, "Revolve", authored.StableId, authored.Name, authored.Axis.StableId, authored.Profile.Name,
-                    authored.SweepRadians, "SweepRadians", "Base", PolicySource: "ResolvedProfileRevolveEmitter", MaterializationRoute: "RevolveBRepPlan")]) { RuntimeBodySourceName = authored.Name, RuntimeBody = built.Body });
+                    authored.SweepRadians, "SweepRadians", "Base", PolicySource: "ResolvedProfileRevolveEmitter", MaterializationRoute: "RevolveBRepPlan"),
+                    .. authored.Features.Select(f => new FirmamentEngineeringFeatureReport(f.Name, f.IsBoss ? "Boss" : "Hole", (f.IsBoss ? "boss:" : "hole:") + authored.Name + "." + f.Name, authored.Name, null, null,
+                        2 * f.Tool.Radius, "Diameter", f.IsBoss ? "Add" : "Remove", MaterializationRoute: "BrepBoreCut"))])
+                { RuntimeBodySourceName = authored.Name, RuntimeBody = revolved, RuntimeStepFaceEntities = revolveFaces, RuntimeCorrespondence = turned.Value.Names,
+                    MaterializedFeatures = authored.Features.Select(f => new FirmamentFeatureReceipt(authored.Name, f.IsBoss ? "Boss" : "Hole", f.Name)).ToArray() });
         }
         if (explicitSchema == FirmamentFrontendSchema.WireForm || !v2Parse.OwnsUnifiedAdmission && WireFormAuthoring.IsWireFormSource(materializerSource))
         {

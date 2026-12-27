@@ -11,6 +11,8 @@ Interface<Fixed> Bolted {
     Role Joint requires DimensionalCapable;
     Role Machine requires DimensionalCapable;
     Require SameCircle => Joint.Circle == Machine.Circle;
+    // Turned so that the bolts meet the holes.
+    Require Clocked => Turn(Joint, Machine, Joint.Bolts) == 0;
     Require SameBolts => Joint.Bolts == Machine.Bolts;
     Require SameThread => Joint.Thread == Machine.Thread;
 }
@@ -117,7 +119,7 @@ Subassembly FlangedEnd {
     Interface<Contact> Sealed { a: Plate.FaceSide; b: Seal.High; kind: Seated }
     expose {
         Semantic In = Seal.Seat; Semantic Out = Plate.Weld;
-        Region Screw1 = Bolts.B0.Bolt.Shaft; Region Screw2 = Bolts.B1.Bolt.Shaft; Region Screw3 = Bolts.B2.Bolt.Shaft; Region Screw4 = Bolts.B3.Bolt.Shaft;
+        Region Screws = Bolts.Bolt.Shaft;
     }
 }
 // A valve as a plain body with weld ends.
@@ -237,8 +239,8 @@ Assembly FeedSection {
     Interface<Contact> FuelAtEngine { a: FuelEnd.In.Low; b: Engine.Fuel.FuelSide; kind: Seated; by: Bolted }
     Interface<Contact> LoxAtTank { a: LoxTop.In.Low; b: LoxTank.Port.Side; kind: Seated; by: Bolted }
     Interface<Contact> LoxAtEngine { a: LoxEnd.In.Low; b: Engine.Lox.LoxSide; kind: Seated; by: Bolted }
-    Interface<Contact> FuelTankScrews { a: [FuelTop.Screw1, FuelTop.Screw2, FuelTop.Screw3, FuelTop.Screw4]; b: FuelTank.Threads; kind: Threaded; count: 4; engagement: 12mm }
-    Interface<Contact> FuelEngineScrews { a: [FuelEnd.Screw1, FuelEnd.Screw2, FuelEnd.Screw3, FuelEnd.Screw4]; b: Engine.FuelThreads; kind: Threaded; count: 4; engagement: 12mm }
-    Interface<Contact> LoxTankScrews { a: [LoxTop.Screw1, LoxTop.Screw2, LoxTop.Screw3, LoxTop.Screw4]; b: LoxTank.Threads; kind: Threaded; count: 4; engagement: 12mm }
-    Interface<Contact> LoxEngineScrews { a: [LoxEnd.Screw1, LoxEnd.Screw2, LoxEnd.Screw3, LoxEnd.Screw4]; b: Engine.LoxThreads; kind: Threaded; count: 4; engagement: 12mm }
+    Interface<Contact> FuelTankScrews { a: FuelTop.Screws; b: FuelTank.Threads; kind: Threaded; count: 4; engagement: 12mm }
+    Interface<Contact> FuelEngineScrews { a: FuelEnd.Screws; b: Engine.FuelThreads; kind: Threaded; count: 4; engagement: 12mm }
+    Interface<Contact> LoxTankScrews { a: LoxTop.Screws; b: LoxTank.Threads; kind: Threaded; count: 4; engagement: 12mm }
+    Interface<Contact> LoxEngineScrews { a: LoxEnd.Screws; b: Engine.LoxThreads; kind: Threaded; count: 4; engagement: 12mm }
 }

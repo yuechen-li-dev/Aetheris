@@ -1,0 +1,43 @@
+// A spool of standard parts: a 2 inch flange, a reducer, a tee with a half inch branch, and two blind flanges.
+Use Standard.Piping;
+Use Standard.Flanges;
+Appearance Plain { Color: [0.62, 0.65, 0.68]; Metallic: 0.8; Roughness: 0.4; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Plain; }
+Assembly Spool {
+    Concept Struct lines {
+        Path3 Inlet {
+            from: Nozzle.Face
+            Corner Turn { at: Nozzle.Face.At(0mm, 0mm, 250mm) }
+            to: Point3(300mm, 0mm, 250mm)
+        }
+        Path3 Main {
+            from: Red.Out
+            Station Branch { after: 150mm }
+            to: Point3(800mm, 0mm, 250mm)
+        }
+        Path3 Drain {
+            from: Branch.Branch
+            to: Branch.Branch.At(0mm, 0mm, 200mm)
+        }
+    }
+    <Assembly Spool>
+        // The nozzle of a vessel, with its face up.
+        <Part Nozzle = WeldNeckFlange<spec: NPS_2_CL150>> material: Steel; Placement { from: Origin; to: World; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Assembly Inlet = PipeRun<spec: NPS_2_Sch40>> material: Steel; Placement { along: lines.Inlet } </Assembly>
+        <Assembly InletEnd = FlangeEnd<spec: NPS_2_CL150, gasket: 1.5mm>> material: Steel; Placement { along: lines.Inlet.from } </Assembly>
+        <Part Red = Reducer<spec: Reducer_2_x_1>> material: Steel; Placement { along: lines.Inlet.to } </Part>
+        <Assembly Main = PipeRun<spec: NPS_1_Sch40>> material: Steel; Placement { along: lines.Main } </Assembly>
+        <Part Branch = Tee<spec: Tee_1_x_1_2>> material: Steel; Placement { along: lines.Main.Branch; up: [0, 0, -1] } </Part>
+        <Assembly MainEnd = FlangeEnd<spec: NPS_1_CL150, gasket: 1.5mm>> material: Steel; Placement { along: lines.Main.to; reverse: true } </Assembly>
+        <Part MainBlind = BlindFlange<spec: NPS_1_CL150>> material: Steel; Placement { from: Face; to: MainEnd.In; rotateLocal: { axis: X; angle: 180deg } } </Part>
+        <Assembly Drain = PipeRun<spec: NPS_1_2_Sch40>> material: Steel; Placement { along: lines.Drain } </Assembly>
+        <Assembly DrainEnd = FlangeEnd<spec: NPS_1_2_CL150, gasket: 1.5mm>> material: Steel; Placement { along: lines.Drain.to; reverse: true } </Assembly>
+        <Part DrainBlind = BlindFlange<spec: NPS_1_2_CL150>> material: Steel; Placement { from: Face; to: DrainEnd.In; rotateLocal: { axis: X; angle: 180deg } } </Part>
+    </Assembly>
+    Interface<Contact> AtNozzle { a: InletEnd.In.Low; b: Nozzle.Face.FaceSide; kind: Seated; by: Flanged }
+    Interface<Contact> NozzleNuts { a: InletEnd.Nuts; b: Nozzle.Back; kind: Seated; count: 4 }
+    Interface<Contact> AtMainBlind { a: MainEnd.In.Low; b: MainBlind.Face.FaceSide; kind: Seated; by: Flanged }
+    Interface<Contact> MainNuts { a: MainEnd.Nuts; b: MainBlind.Back; kind: Seated; count: 4 }
+    Interface<Contact> AtDrainBlind { a: DrainEnd.In.Low; b: DrainBlind.Face.FaceSide; kind: Seated; by: Flanged }
+    Interface<Contact> DrainNuts { a: DrainEnd.Nuts; b: DrainBlind.Back; kind: Seated; count: 4 }
+}

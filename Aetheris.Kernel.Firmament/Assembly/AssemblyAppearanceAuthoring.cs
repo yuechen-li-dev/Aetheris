@@ -95,8 +95,8 @@ internal static class AssemblyAppearanceAuthoring
 
     internal static AssemblyMaterialSelection? Selection(string body, List<AssemblyDiagnostic> diagnostics)
     {
-        var fields = Regex.Matches(body, @"\bMaterial\s*:\s*(?<material>[A-Za-z_]\w*)(?:\s+with\s*\{\s*Appearance\s*:\s*(?<look>[A-Za-z_]\w*)\s*;\s*\})?\s*;");
-        if (fields.Count > 1 || Regex.Matches(body, @"\bMaterial\s*:").Count != fields.Count)
+        var fields = Regex.Matches(body, @"\b[Mm]aterial\s*:\s*(?<material>[A-Za-z_]\w*)(?:\s+with\s*\{\s*Appearance\s*:\s*(?<look>[A-Za-z_]\w*)\s*;\s*\})?\s*;");
+        if (fields.Count > 1 || Regex.Matches(body, @"\b[Mm]aterial\s*:").Count != fields.Count)
             diagnostics.Add(new("assembly-appearance-selection-invalid", "Expected one Material identity and optional with { Appearance: Name; } override."));
         return fields.Count == 1 ? new(fields[0].Groups["material"].Value, fields[0].Groups["look"].Success ? fields[0].Groups["look"].Value : null) : null;
     }
@@ -107,9 +107,13 @@ internal static class AssemblyAppearanceAuthoring
     {
         // Locally solved subassemblies retain selections until the root catalog binds them.
         if (catalog is null) return ir;
+        var byId = ir.Instances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
         return ir with { Instances = ir.Instances.Select(instance =>
         {
-            if (instance.MaterialSelection is not { } selection) return instance;
+            if (instance.Kind == AssemblyInstanceKind.Assembly) return instance;
+            var selection = instance.MaterialSelection;
+            for (var at = instance; selection is null && at.ParentStableId is { } above && byId.TryGetValue(above, out var parent); at = parent) selection = parent.MaterialSelection;
+            if (selection is null) return instance;
             if (!catalog.Materials.TryGetValue(selection.Material, out var material))
             { diagnostics.Add(new("assembly-appearance-unknown-material", instance.Path + ":" + selection.Material)); return instance; }
             var look = selection.AppearanceOverride ?? material.Appearance;

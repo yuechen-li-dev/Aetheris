@@ -216,13 +216,13 @@ public static class NamedRegionAuthoring
 
         FirmamentThreadCallout? Thread(DeclarationSyntax record, string owner, Func<string, IReadOnlyList<string>?> wall)
         {
-            string[] admitted = ["Target", "Diameter", "Pitch", "Class", "Designation"]; var name = record.Name?.Text ?? "";
+            string[] admitted = ["Target", "Diameter", "Pitch", "Class", "Designation", "Length"]; var name = record.Name?.Text ?? "";
             FieldSyntax? Field(string n) => record.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, n));
             double? Length(string n) => Field(n) is { } f && FirmamentNumericEvaluation.TryEvaluate(f.Value, out var v) && v.Unit == "mm" && double.IsFinite(v.Number) && v.Number > 0 ? v.Number : null;
             bool Text(string n, out string? value) { value = null; if (Field(n) is not { } f) return true; if (f.Value is not LiteralSyntax { Kind: LiteralKind.String } text) return false; value = text.Raw.Trim('"'); return value.Length > 0; }
             if (name.Length == 0 || record.Body is null || record.Body.Statements.Any(s => s is not FieldSyntax f || !admitted.Any(n => FirmamentSyntaxFields.SameField(f.Name.Text, n)))
-                || Length("Diameter") is not { } diameter || Length("Pitch") is not { } pitch || !Text("Class", out var grade) || !Text("Designation", out var designation) || Field("Target") is not { } target)
-            { Error("thread", $"Write Thread {(name.Length == 0 ? "Name" : name)} {{ target: Shank; diameter: 8mm; pitch: 1.25mm; class: \"6g\" }}. designation: \"1/4-20 UNC\" replaces the metric size.", record.Span); return null; }
+                || Length("Diameter") is not { } diameter || Length("Pitch") is not { } pitch || !Text("Class", out var grade) || !Text("Designation", out var designation) || Field("Length") is not null && Length("Length") is null || Field("Target") is not { } target)
+            { Error("thread", $"Write Thread {(name.Length == 0 ? "Name" : name)} {{ target: Shank; diameter: 8mm; pitch: 1.25mm; class: \"6g\" }}. designation: \"1/4-20 UNC\" replaces the metric size, and length: 20mm is how much of the wall has a full thread.", record.Span); return null; }
             var selectors = new List<string>();
             foreach (var item in target.Value is SequenceSyntax { Kind: SequenceKind.List } list ? list.Items.Select(i => i.Value).ToArray() : [target.Value])
             {
@@ -230,7 +230,7 @@ public static class NamedRegionAuthoring
                 else { Error("thread-target", $"Thread '{name}' needs target: a Region or a Hole of this part, or a list of them.", item.Span); return null; }
             }
             if (selectors.Select(s => s[..s.IndexOf('.')]).Distinct(StringComparer.Ordinal).Count() != 1) { Error("thread-target", $"Thread '{name}' names walls of more than one body.", target.Value.Span); return null; }
-            return new(name, owner, selectors[0][..selectors[0].IndexOf('.')], selectors.Distinct(StringComparer.Ordinal).ToArray(), diameter, pitch, grade, designation);
+            return new(name, owner, selectors[0][..selectors[0].IndexOf('.')], selectors.Distinct(StringComparer.Ordinal).ToArray(), diameter, pitch, grade, designation, Length("Length"));
         }
     }
 

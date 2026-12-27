@@ -23,7 +23,8 @@ internal static class FirmamentSelectorResolver
             "plus_x_face" => new(1, 0, 0), "minus_x_face" => new(-1, 0, 0), "plus_y_face" => new(0, 1, 0), "minus_y_face" => new(0, -1, 0), _ => null };
         if (axis is not { } a) return [];
         var planes = body.Topology.Faces.Select(face => (face.Id, Plane: body.TryGetFaceSurfaceGeometry(face.Id, out var surface) ? surface?.Plane : null))
-            .Where(f => f.Plane is { } plane && plane.Normal.ToVector().Dot(a) > 1 - 1e-8)
+            // A face may use its plane from behind.
+            .Where(f => f.Plane is { } plane && plane.Normal.ToVector().Dot(a) * (body.Bindings.TryGetFaceBinding(f.Id, out var use) && !use.Orientation.IsAlignedWithSurface ? -1 : 1) > 1 - 1e-8)
             .Select(f => (f.Id, Offset: (f.Plane!.Value.Origin - Point3D.Origin).Dot(a))).ToArray();
         if (planes.Length == 0) return [];
         var extreme = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var p) ? (p - Point3D.Origin).Dot(a) : double.NegativeInfinity)
@@ -52,7 +53,7 @@ internal static class FirmamentSelectorResolver
             "plus_x_face" => new(1, 0, 0), "minus_x_face" => new(-1, 0, 0), "plus_y_face" => new(0, 1, 0), "minus_y_face" => new(0, -1, 0), _ => null };
         if (axis is null) return [];
         var faces = body.Topology.Faces.Where(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
-            && surface?.Plane is { } plane && plane.Normal.ToVector().Dot(axis.Value) > 1 - 1e-8).Select(face => face.Id).ToArray();
+            && surface?.Plane is { } plane && plane.Normal.ToVector().Dot(axis.Value) * (body.Bindings.TryGetFaceBinding(face.Id, out var use) && !use.Orientation.IsAlignedWithSurface ? -1 : 1) > 1 - 1e-8).Select(face => face.Id).ToArray();
         return faces.Length == 1 ? faces : [];
     }
 

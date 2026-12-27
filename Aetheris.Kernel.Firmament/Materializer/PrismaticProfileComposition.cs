@@ -1732,7 +1732,7 @@ public static class PrismaticProfileCompositionParser
     }
 
     private static double N(Match match, string name) => double.Parse(match.Groups[name].Value, CultureInfo.InvariantCulture);
-    private static string? ResolveConstructionPlaneTrace(string source, string name)
+    internal static string? ResolveConstructionPlaneTrace(string source, string name)
     {
         var declaration = Regex.Match(source, $@"\bConstruction\s+Plane\s+{Regex.Escape(name)}\s*\{{\s*Trace\s*:\s*(?<trace>[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return declaration.Success ? declaration.Groups["trace"].Value : null;

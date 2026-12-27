@@ -32,6 +32,7 @@ internal static partial class AssemblyDefinitionMaterializer
             }
         }
         var localIdentity = reference.Module is null ? "ExternalStep<\"" + reference.Path.Replace('\\', '/') + "\">" : graph.PartIdentity(reference, identity);
+        if (projection is not null) projection = projection with { Text = AssemblyPlainParts.For(localIdentity, projection.Text) };
         MaterializedAssemblyDefinition? Build()
         {
             MaterializedAssemblyDefinition? result;

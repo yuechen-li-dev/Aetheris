@@ -246,7 +246,9 @@ public sealed class AssemblyM0Compiler
                 {
                     if (mate.ValidationStatus != "valid") return new InterfaceRequirementResultIr(requirement.Name, requirement.Expression, "failed");
                     var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(between, role => mate.Roles.FirstOrDefault(r => r.Role == role) is { } at
-                        && TryResolve(at.ParticipantPath, byPath.Values.ToArray(), out var reference) ? (at.ParticipantPath.ToString(), reference!.Value) : null);
+                        && TryResolve(at.ParticipantPath, byPath.Values.ToArray(), out var reference) ? (at.ParticipantPath.ToString(), reference!.Value) : null,
+                        // A Mate sets the ports X to X, turned by its clocking.
+                        (_, _) => (definition.Seating?.ClockingDegrees ?? 0, null));
                     if (!holds) diagnostics.Add(new("assembly-interface-requirement-failed", $"Interface '{definition.Name}' on Mate '{mate.Name}' failed Require '{requirement.Name}': {wrong ?? found}."));
                     return new InterfaceRequirementResultIr(requirement.Name, found, holds ? "passed" : "failed");
                 }
@@ -1182,6 +1184,8 @@ public sealed class AssemblyM0Compiler
 
     private static AssemblyInstanceIr? EncapsulationBoundary(AssemblyPath path, IEnumerable<AssemblyInstanceIr> instances)
     {
+        // The compiler's own frame on the part behind a port that the Assembly publishes.
+        if (path.Segments[^1].StartsWith("__LayoutTarget", StringComparison.Ordinal)) return null;
         var all = instances.ToArray();
         return all.Where(instance => instance.IsEncapsulatedDefinition
                 && path.Segments.Count > instance.Path.Segments.Count

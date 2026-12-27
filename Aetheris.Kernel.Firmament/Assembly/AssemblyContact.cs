@@ -228,10 +228,9 @@ internal static class AssemblyContactAuthoring
             {
                 if (!fields.TryGetValue(key, out var stated))
                 {
-                    if (kind != owner) continue;
-                    Error(key.ToLowerInvariant() + "-required", kind == AssemblyContactKind.Pressed
-                        ? $"Contact '{name}' is Pressed, so it must state the allowed interference on diameter, as interference: 0.005mm..0.035mm."
-                        : $"Contact '{name}' is Threaded, so it must state the thread's pitch, as pitch: 1mm.", at);
+                    // The parts may say what thread it is.
+                    if (kind != owner || kind == AssemblyContactKind.Threaded) continue;
+                    Error("interference-required", $"Contact '{name}' is Pressed, so it must state the allowed interference on diameter, as interference: 0.005mm..0.035mm.", at);
                     return false;
                 }
                 if (kind != owner) { Error(key.ToLowerInvariant() + "-invalid", $"Contact '{name}' is {kind}; only {owner} has {(key == "Pitch" ? "a pitch" : "an interference")}.", stated.Span); return false; }
@@ -240,9 +239,9 @@ internal static class AssemblyContactAuthoring
             }
             if (fields.TryGetValue("Engagement", out var engagement))
             {
-                if (limits is null || !FirmamentSyntaxValues.TryMeasure(engagement.Value, "mm", out var least) || !double.IsFinite(least) || least <= 0)
+                if (limits is null && kind != AssemblyContactKind.Threaded || !FirmamentSyntaxValues.TryMeasure(engagement.Value, "mm", out var least) || !double.IsFinite(least) || least <= 0)
                 { Error("engagement-invalid", $"Contact '{name}': engagement is the least length, above zero, of a Pressed or Threaded contact.", engagement.Span); return false; }
-                limits = limits with { EngagementMm = least };
+                limits = (limits ?? new(AssemblyFitRule.Thread, 0, 0)) with { EngagementMm = least };
             }
             if (!fields.TryGetValue("Clearance", out var field)) return true;
             if (kind is not (AssemblyContactKind.Journal or AssemblyContactKind.Guide))
@@ -388,7 +387,7 @@ internal static class AssemblyContactAuthoring
         void Error(string code, string message, AssemblyContactSource at) => diagnostics.Add(new(Prefix + code, message) { SourceSpan = at.SourceSpan });
     }
 
-    private sealed record Port(string Path, AssemblyInstanceIr Owner, IReadOnlyList<int> Faces);
+    private sealed record Port(string Path, AssemblyInstanceIr Owner, IReadOnlyList<int> Faces) { internal AssemblyRegionPorts.ThreadBinding? Thread { get; init; } }
 
     /// <summary>Every contact of the root and of each reused definition's occurrences, measured on the placed bodies.</summary>
     /// <param name="posed">The parts stand where a Motion puts them. A list of seats counts those that touch as compiled, so here some may be open.</param>
@@ -471,7 +470,7 @@ internal static class AssemblyContactAuthoring
                 while (value.TryBinding<AssemblyExposedSemanticBinding>(out var alias) && aliases.Add(value.StableIdentity))
                     (owner, value) = AssemblyWorldQuery.ExposedTarget(ir.Instances, owner, alias!);
                 return value.TryBinding<ExactBrepRegionBinding>(out var region) && geometry.InstanceBodies.ContainsKey(owner.StableId)
-                    ? new(world.ToString(), owner, region!.Faces.Select(f => f.Value).ToArray()) : null;
+                    ? new(world.ToString(), owner, region!.Faces.Select(f => f.Value).ToArray()) { Thread = value.TryBinding<AssemblyRegionPorts.ThreadBinding>(out var thread) ? thread : null } : null;
             }
         }
 
@@ -479,6 +478,7 @@ internal static class AssemblyContactAuthoring
         {
             if (a.Owner.StableId == b.Owner.StableId) { Error("same-part", $"Contact '{name}' names two Regions of the same part '{a.Owner.Path}'.", contact.SourceSpan); return; }
             var moving = Moving(contact, name, a, b); if (moving is null) return;
+            if (Threads(contact, name, a, b) is not { } known) return; contact = known;
             var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, a.Owner, a.Faces, b.Owner, b.Faces, contact.Limits is not null);
             if (measured.Pairs.Count > 0)
             {
@@ -496,6 +496,26 @@ internal static class AssemblyContactAuthoring
                 { Cut: null } when contact is { AEnd: not null, BEnd: not null } && a.Owner.Member is not null && b.Owner.Member is not null => " Give the contact a cut: Miter, or a cut: Butt or Cope with the member that runs through as primary.",
                 _ => "",
             }), contact.SourceSpan);
+        }
+
+        // What the two parts say of their thread has to be one thread. Then it also says how much they overlap.
+        AssemblyContactSource? Threads(AssemblyContactSource contact, string name, Port a, Port b)
+        {
+            if (contact.Kind != AssemblyContactKind.Threaded) return contact;
+            var stated = contact.Limits?.PitchMm;
+            if (a.Thread is { } x && b.Thread is { } y && (Math.Abs(x.DiameterMm - y.DiameterMm) > 1e-6 || Math.Abs(x.PitchMm - y.PitchMm) > 1e-6))
+            { Error("thread-mismatch", $"Contact '{name}': '{a.Path}' is {x.Text} and '{b.Path}' is {y.Text}. They do not screw together.", contact.SourceSpan); return null; }
+            if (stated is { } pitch)
+            {
+                if (new[] { a, b }.FirstOrDefault(p => p.Thread is { } t && Math.Abs(t.PitchMm - pitch) > 1e-6) is not { } other) return contact;
+                Error("thread-mismatch", FormattableString.Invariant($"Contact '{name}' has a pitch of {pitch:0.####} mm, and '{other.Path}' is {other.Thread!.Text}."), contact.SourceSpan); return null;
+            }
+            if (new[] { a, b }.FirstOrDefault(p => p.Thread is null) is { } plain)
+            {
+                Error("thread-unknown", $"Contact '{name}' is Threaded, and '{plain.Path}' does not say what thread it has. In that part's Pmi, write Thread Name {{ target: ItsRegion; diameter: 8mm; pitch: 1.25mm }}, or give the contact a pitch.", contact.SourceSpan);
+                return null;
+            }
+            return contact with { Limits = AssemblyFitLimits.Thread(a.Thread!.PitchMm) with { EngagementMm = contact.Limits?.EngagementMm } };
         }
 
         // What a pipe is welded to on its path has to be open where the pipe is, and as wide.
@@ -532,7 +552,7 @@ internal static class AssemblyContactAuthoring
                 foreach (var y in b)
                 {
                     if (x.Owner.StableId == y.Owner.StableId) continue;
-                    var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, x.Owner, x.Faces, y.Owner, y.Faces, contact.Limits is not null);
+                    var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, x.Owner, x.Faces, y.Owner, y.Faces, contact.Limits is not null || contact.Kind == AssemblyContactKind.Threaded);
                     if (measured.Pairs.Count == 0)
                     {
                         // A wrong clearance or surface says more than the many pairs that are simply apart.
@@ -540,8 +560,9 @@ internal static class AssemblyContactAuthoring
                         continue;
                     }
                     if (Moving(contact, name, x, y) is null) return;
+                    if (Threads(contact, name, x, y) is not { } known) return;
                     used.Add(x.Path); used.Add(y.Path);
-                    found.Add(Contact(contact, $"{name}[{Short(x)}, {Short(y)}]", x, y, measured.Pairs, null));
+                    found.Add(Contact(known, $"{name}[{Short(x)}, {Short(y)}]", x, y, measured.Pairs, null));
                 }
             if (posed && contact.Kind == AssemblyContactKind.Seated) { result.AddRange(found); return; }
             var unused = a.Concat(b).Where(p => !used.Contains(p.Path)).ToArray();

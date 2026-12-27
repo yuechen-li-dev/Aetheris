@@ -232,6 +232,34 @@ scale length moves the keyed occurrences without changing their occurrence
 identities. Definition identities still reflect their actual geometry arguments.
 Patterns preserve the logical collection name in expanded associations.
 
+## One layout for holes and bolts
+
+A layout may be a Template. Each use has a name, and a Pattern goes over the points of that name:
+
+```firmament
+Template<across: Length, count: Int>
+Concept Struct BoltCircle {
+    Points<Point2> Sites { Series { index: n; first: 0; count: count; keyPrefix: B;
+        position: Point2(across / 2 * Cos(360deg * (n + 0.5) / count), across / 2 * Sin(360deg * (n + 0.5) / count)); } }
+}
+
+// In a part:
+Concept Struct Ring = BoltCircle<across: 68mm, count: 4>;
+Modify Body { Pattern Holes over Ring.Sites { p => Drill(center: p) } }
+
+// In the Assembly that bolts it down:
+Concept Struct Ring = BoltCircle<across: 68mm, count: 4>;
+Pattern Bolts over Ring.Sites { p => <Part Bolt = Bolt<long: 30mm>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, 0mm]; } </Part> }
+```
+
+- Keep the numbers in one `Record`, and pass it to the parts and through a Subassembly to its parts. Then one change moves both.
+- A layout without parameters may stand at the top of the document, for the parts and the Assembly alike.
+- Each part and each Subassembly has its own names. Two of them may both have a `Ring` and a `Bolts`.
+- The points have no angle of their own in space. Parts that are turned against each other still have to be clocked, with `up` for
+  instance.
+
+The [feed section](../../../fixtures/Canonical/Piping/feed-section.firmament) of an engine has all of its flanges on one Record.
+
 ## Compilation contract
 
 - Functions have unique names in the compiled source catalog, at most 16

@@ -173,5 +173,9 @@ public sealed class PathFittingTests : IDisposable
         // Assemblies on a path are listed under the name they are written with.
         Assert.Equal(4, list.Inline.Single(i => i.Definition.StartsWith("FlangedEnd<", StringComparison.Ordinal)).Quantity);
         Assert.Contains(list.Inline, i => i.Definition.StartsWith("FlangedJoint<", StringComparison.Ordinal));
+        // Every bolt is screwed in and seated. What is left are the shanks in their clearance holes.
+        Assert.Equal(16, built.Ir!.Contacts.Count(c => c.Kind == AssemblyContactKind.Threaded && c.Name.Contains("Screws[", StringComparison.Ordinal)));
+        Assert.Equal(20, built.Ir.Contacts.Count(c => c.Kind == AssemblyContactKind.Threaded));
+        Assert.All(AssemblyContactFinder.Find(built, AssemblyContactFinder.DefaultClearanceMm).Undeclared, c => Assert.Equal(.5, c.GapMm, 6));
     }
 }

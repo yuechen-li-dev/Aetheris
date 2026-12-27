@@ -389,7 +389,8 @@ public static partial class FirmamentBuildAndExport
             receipt.Kind == "MakerMark" && receipt.Name == makerMark.Name && receipt.Host == makerMark.Host))
             return KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic("firmament-maker-mark-invalid: the target Compose body did not materialize the engraving.")]);
         reportAdmission ??= FirmamentV2Parser.Parse(reportSource, sourceDirectory, null, null, resources);
-        return KernelResult<FirmamentStepExportResult>.Success(AttachAuthoredFeatureReports(reportSource, built.Value, reportAdmission), built.Diagnostics);
+        var threaded = FirmamentThreadCallouts.Apply(AttachAuthoredFeatureReports(reportSource, built.Value, reportAdmission), reportAdmission.Document?.ThreadCallouts ?? []);
+        return threaded.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(threaded.Value, built.Diagnostics) : threaded;
     }
 
     private static KernelResult<FirmamentStepExportResult> ExportWithAdmission(

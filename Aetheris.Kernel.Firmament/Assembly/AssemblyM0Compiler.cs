@@ -285,7 +285,8 @@ public sealed class AssemblyM0Compiler
 
         IEnumerable<SemanticProvenance> PatternProvenance(AssemblyPath path)
         {
-            foreach (var pattern in source.Patterns ?? [])
+            foreach (var pattern in (source.Patterns ?? []).Where(p => source.Patterns!.Count(o => o.Name == p.Name) == 1
+                || flat.Any(f => f.member.DefinitionIdentity == p.Owner && f.path.Segments.Count < path.Segments.Count && f.path.Segments.SequenceEqual(path.Segments.Take(f.path.Segments.Count)))))
                 foreach (var association in pattern.Associations ?? [])
                     if (Enumerable.Range(0,Math.Max(0,path.Segments.Count-1)).Any(i => path.Segments[i]==pattern.Name && path.Segments[i+1]==association.SourceEntry))
                         yield return new("assembly-pattern",association.GeneratedId,$"Set:{association.SourceSet};Key:{association.SourceEntry};Row:{association.SourceValue}",

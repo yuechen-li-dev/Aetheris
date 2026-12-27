@@ -22,8 +22,8 @@ public static class Step242Exporter
         => ExportBody(body, semanticPmi, out _, options, captureFaceEntities: false);
 
     internal static KernelResult<string> ExportBodyWithFaceEntities(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
-        out IReadOnlyDictionary<FaceId, int>? faceEntities)
-        => ExportBody(body, semanticPmi, out faceEntities, null, captureFaceEntities: true);
+        out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options = null)
+        => ExportBody(body, semanticPmi, out faceEntities, options, captureFaceEntities: true);
 
     private static KernelResult<string> ExportBody(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
         out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options, bool captureFaceEntities)

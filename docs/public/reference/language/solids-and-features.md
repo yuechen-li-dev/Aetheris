@@ -734,6 +734,9 @@ Pmi { Datum A { target: Clamp } }
 - The wall of a circle in a Profile is its curve: for `Circle2 H` in `Loop Eye` of
   `Profile Q` it is `Body.Side("profile:Q.Eye.H_Curve")`. Revolved walls have no name
   yet.
+- The operations of a `Compose` have names for their faces: `Body.face(Cap.Top)`, `Body.face(Cap.Bottom)`, `Body.face(Pocket.Floor)`
+  and `Body.face(Stem.Wall)`. The seat under the head of a bolt is the `Top` of the head, less the shank.
+- `feature` also takes a Pattern, and then has the walls of all of its holes.
 - All faces of one Region belong to one body. Two parts may each use the same Region
   name.
 - A Region never changes the geometry or the exported file.

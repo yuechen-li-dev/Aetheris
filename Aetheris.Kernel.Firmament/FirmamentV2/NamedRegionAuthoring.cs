@@ -20,14 +20,15 @@ public static class NamedRegionAuthoring
     internal const string Prefix = "firmament-region-";
 
     public sealed record Result(string Source, IReadOnlyList<FirmamentNamedRegion> Regions,
-        IReadOnlyDictionary<string, string> Datums, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics);
+        IReadOnlyDictionary<string, string> Datums, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)
+    { public IReadOnlyList<FirmamentThreadCallout> Threads { get; init; } = []; }
 
     /// <summary>Null when the source declares no Region.</summary>
     internal static Result? Bind(string source, string authoredSource)
     {
-        if (!source.Contains("Region", StringComparison.Ordinal)) return null;
+        if (!source.Contains("Region", StringComparison.Ordinal) && !source.Contains("Thread", StringComparison.Ordinal)) return null;
         var result = Resolve(source, authoredSource);
-        return result.Regions.Count == 0 && result.Diagnostics.Count == 0 ? null : result;
+        return result.Regions.Count == 0 && result.Diagnostics.Count == 0 && result.Threads.Count == 0 ? null : result;
     }
 
     /// <summary>Also reports the target of every Pmi Datum, for consumers that accept <c>Datum(A)</c>.</summary>
@@ -37,7 +38,7 @@ public static class NamedRegionAuthoring
         FirmamentSyntaxOrigins? origins = null;
         var diagnostics = new List<FirmamentV2ValidationDiagnostic>();
         var edits = new List<(FirmamentV2SourceSpan Span, string Text)>();
-        var regions = new List<FirmamentNamedRegion>();
+        var regions = new List<FirmamentNamedRegion>(); var threads = new List<FirmamentThreadCallout>();
         var datums = new Dictionary<string, string>(StringComparer.Ordinal);
 
         FirmamentV2SourceSpan? Original(FirmamentV2SourceSpan span) =>
@@ -78,6 +79,9 @@ public static class NamedRegionAuthoring
             regions.AddRange(result);
             var nested = own.Where(d => d.Type.Name.Text == "Struct" && IsPart(d)).SelectMany(d => BindPart(d, visible)).ToArray();
             result.AddRange(nested);
+            BindThreads(own, part.Name?.Text ?? "", name =>
+                (declared.ContainsKey(name) ? bound[name] : visible.GetValueOrDefault(name) ?? (nested.Where(r => r.Name == name).ToArray() is [var inner] ? inner : null)) is { } region ? region.Selectors
+                : bodies.Select(b => b.Key).Where(b => Features(b).Contains(name, StringComparer.Ordinal)).ToArray() is [var host] ? [host + "." + name] : null);
             BindTargets();
             return result;
 
@@ -104,12 +108,15 @@ public static class NamedRegionAuthoring
                 if (FirmamentSyntaxFields.SameField(field.Name.Text, "Feature"))
                 {
                     if (field.Value is not MemberSyntax { Target: ReferenceSyntax body, Member: var feature } || !KnownBody(body.Name.Text, field.Value)) return Invalid();
-                    if (!Features(body.Name.Text).Contains(feature.Text, StringComparer.Ordinal))
+                    // A Pattern stands for every hole that it makes, which are named Holes_B0 and so on.
+                    var patterns = Modifications(body.Name.Text).SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []).Where(d => d.Type.Name.Text == "Pattern").Select(d => d.Name?.Text).OfType<string>().ToArray();
+                    if (patterns.Contains(feature.Text, StringComparer.Ordinal)) selectors.Add(body.Name.Text + "." + feature.Text + "_*");
+                    else if (!Features(body.Name.Text).Contains(feature.Text, StringComparer.Ordinal) && !patterns.Any(p => feature.Text.StartsWith(p + "_", StringComparison.Ordinal)))
                     {
-                        Error("feature-unknown", $"Region '{name}' names '{body.Name.Text}.{feature.Text}', which is not a Hole, Slot or Pocket of '{body.Name.Text}'.", field.Value.Span);
+                        Error("feature-unknown", $"Region '{name}' names '{body.Name.Text}.{feature.Text}', which is not a Hole, Slot, Pocket or Pattern of '{body.Name.Text}'.", field.Value.Span);
                         return null;
                     }
-                    selectors.Add(body.Name.Text + "." + feature.Text);
+                    else selectors.Add(body.Name.Text + "." + feature.Text);
                     FirmamentNamedRegion? Invalid()
                     {
                         if (!diagnostics.Any(d => d.Code == Prefix + "body-unknown")) Error("feature", $"Region '{name}' needs feature: Body.Name.", field.Value.Span);
@@ -134,7 +141,7 @@ public static class NamedRegionAuthoring
                         }
                         else
                         {
-                            Error("face", $"Region '{name}' takes faces such as Body.face(-X), Body.Side(\"profile:Outline.Outer.South\"), Body.face(#170) on an imported body, or another Region.", item.Span);
+                            Error("face", $"Region '{name}' takes faces such as Body.face(-X), Body.face(Cap.Top) or Body.face(Stem.Wall) for the operations of a Compose, Body.Side(\"profile:Outline.Outer.South\"), Body.face(#170) on an imported body, or another Region.", item.Span);
                             return null;
                         }
                     }
@@ -152,13 +159,12 @@ public static class NamedRegionAuthoring
                 return false;
             }
 
-            IEnumerable<string> Features(string body) => bodies[body].Concat(members.Where(d => d.Type.Name.Text is "Modify" or "modify" && d.Name?.Text == body))
-                .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
-                .Where(d => d.Type.Name.Text is "Hole" or "hole" or "Slot" or "Pocket").Select(d => d.Name?.Text).OfType<string>();
+            IEnumerable<DeclarationSyntax> Modifications(string body) => bodies[body].Concat(members.Where(d => d.Type.Name.Text is "Modify" or "modify" && d.Name?.Text == body));
+            IEnumerable<string> Features(string body) => Modifications(body).SelectMany(Holes);
 
             void BindTargets()
             {
-                foreach (var record in own.Where(d => d.Type.Name.Text is "Pmi" or "pmi").SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []))
+                foreach (var record in own.Where(d => d.Type.Name.Text is "Pmi" or "pmi").SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []).Where(d => d.Type.Name.Text != "Thread"))
                     foreach (var field in record.Body?.Statements.OfType<FieldSyntax>() ?? [])
                     {
                         if (!new[] { "Target", "TargetA", "TargetB" }.Any(n => FirmamentSyntaxFields.SameField(field.Name.Text, n))) continue;
@@ -188,10 +194,48 @@ public static class NamedRegionAuthoring
                     }
             }
         }
+        // The Pmi of a Template stands beside the part that it made.
+        BindThreads(syntax.Statements.OfType<DeclarationSyntax>().ToArray(), "", name => regions.Where(r => r.Name == name).ToArray() is [var region] ? region.Selectors
+            : FirmamentSyntaxTraversal.Declarations(syntax).Where(d => d.Type.Name.Text is "Modify" or "modify" && d.Name is not null && Holes(d).Contains(name, StringComparer.Ordinal)).ToArray() is [var host] ? [host.Name!.Text + "." + name] : null);
         foreach (var edit in edits.OrderByDescending(edit => edit.Span.Start))
             source = source.Remove(edit.Span.Start, edit.Span.Length).Insert(edit.Span.Start, edit.Text);
-        return new(source, regions, datums, diagnostics);
+        return new(source, regions, datums, diagnostics) { Threads = threads };
+
+        // A thread is a note that knows its size. It leaves the source here and comes back on the finished body.
+        void BindThreads(IReadOnlyList<DeclarationSyntax> own, string owner, Func<string, IReadOnlyList<string>?> wall)
+        {
+            foreach (var pmi in own.Where(d => d.Type.Name.Text is "Pmi" or "pmi" && d.Body is not null))
+            {
+                var found = pmi.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Thread").ToArray();
+                if (found.Length == 0) continue;
+                foreach (var span in found.Length == pmi.Body.Statements.Count ? [pmi.Span] : found.Select(d => d.Span).ToArray())
+                    edits.Add((span, new string(source.AsSpan(span.Start, span.Length).ToArray().Select(c => c is '\r' or '\n' ? c : ' ').ToArray())));
+                foreach (var record in found) if (Thread(record, owner, wall) is { } thread) threads.Add(thread);
+            }
+        }
+
+        FirmamentThreadCallout? Thread(DeclarationSyntax record, string owner, Func<string, IReadOnlyList<string>?> wall)
+        {
+            string[] admitted = ["Target", "Diameter", "Pitch", "Class", "Designation"]; var name = record.Name?.Text ?? "";
+            FieldSyntax? Field(string n) => record.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, n));
+            double? Length(string n) => Field(n) is { } f && FirmamentNumericEvaluation.TryEvaluate(f.Value, out var v) && v.Unit == "mm" && double.IsFinite(v.Number) && v.Number > 0 ? v.Number : null;
+            bool Text(string n, out string? value) { value = null; if (Field(n) is not { } f) return true; if (f.Value is not LiteralSyntax { Kind: LiteralKind.String } text) return false; value = text.Raw.Trim('"'); return value.Length > 0; }
+            if (name.Length == 0 || record.Body is null || record.Body.Statements.Any(s => s is not FieldSyntax f || !admitted.Any(n => FirmamentSyntaxFields.SameField(f.Name.Text, n)))
+                || Length("Diameter") is not { } diameter || Length("Pitch") is not { } pitch || !Text("Class", out var grade) || !Text("Designation", out var designation) || Field("Target") is not { } target)
+            { Error("thread", $"Write Thread {(name.Length == 0 ? "Name" : name)} {{ target: Shank; diameter: 8mm; pitch: 1.25mm; class: \"6g\" }}. designation: \"1/4-20 UNC\" replaces the metric size.", record.Span); return null; }
+            var selectors = new List<string>();
+            foreach (var item in target.Value is SequenceSyntax { Kind: SequenceKind.List } list ? list.Items.Select(i => i.Value).ToArray() : [target.Value])
+            {
+                if (item is ReferenceSyntax reference && wall(reference.Name.Text) is { } named) selectors.AddRange(named);
+                else { Error("thread-target", $"Thread '{name}' needs target: a Region or a Hole of this part, or a list of them.", item.Span); return null; }
+            }
+            if (selectors.Select(s => s[..s.IndexOf('.')]).Distinct(StringComparer.Ordinal).Count() != 1) { Error("thread-target", $"Thread '{name}' names walls of more than one body.", target.Value.Span); return null; }
+            return new(name, owner, selectors[0][..selectors[0].IndexOf('.')], selectors.Distinct(StringComparer.Ordinal).ToArray(), diameter, pitch, grade, designation);
+        }
     }
+
+    private static IEnumerable<string> Holes(DeclarationSyntax owner) => (owner.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+        .Where(d => d.Type.Name.Text is "Hole" or "hole" or "Slot" or "Pocket").Select(d => d.Name?.Text).OfType<string>();
 
     private static bool IsPart(DeclarationSyntax d) => d.Type.Name.Text is "Model" or "Struct" && d.Body is not null && d.Modifiers.All(m => m.Name.Text is not ("Concept" or "Template"));
 
@@ -222,7 +266,8 @@ public static class NamedRegionAuthoring
     private static string? FaceText(string source, ExpressionSyntax expression) =>
         expression is CallSyntax { Target: ReferenceSyntax { Name.Text: "face" or "Face" }, Arguments: [{ Name: null } argument] } && Side(source, argument) is { } side ? $"face({side})" : null;
 
-    // Read from the text: a STEP entity such as #170 is not a reference expression.
+    // Read from the text: a STEP entity such as #170 is not a reference expression. Cap.Top is a face of the operation Cap.
     private static string? Side(string source, ArgumentSyntax argument) => source.Substring(argument.Span.Start, argument.Span.Length).Trim() is var text
-        && (text is "+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z" || text.StartsWith('#') && text.Length > 1 && text.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0) ? text : null;
+        && (text is "+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z" || text.StartsWith('#') && text.Length > 1 && text.AsSpan(1).IndexOfAnyExceptInRange('0', '9') < 0
+            || argument.Value is MemberSyntax { Target: ReferenceSyntax }) ? text : null;
 }

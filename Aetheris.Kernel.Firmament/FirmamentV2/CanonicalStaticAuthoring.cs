@@ -34,6 +34,9 @@ internal static class CanonicalStaticAuthoring
         diagnostics.AddRange(binding.Diagnostics.Select(d => d.Code + ": " + d.Message));
         if (binding.Diagnostics.Count > 0) return null;
         source = binding.Source;
+        var scoped = spatial ? null : AssemblyPointScopes.Of(source, diagnostics);
+        if (diagnostics.Count > 0) return null;
+        source = scoped?.Source ?? source;
 
         // Assembly frames consume the same checked Record leaves as mechanical
         // geometry. Alpha-bound identities preserve lexical scope; the existing
@@ -57,7 +60,7 @@ internal static class CanonicalStaticAuthoring
             .Where(d => d.Type.Name.Text == "Pattern" && d.Clauses.Any(c => c.Kind == ClauseKind.Over)).ToArray();
         if (headers.Length == 0)
         {
-            source = points.Math.Normalize(source);
+            source = points.Math.Normalize(source); source = scoped?.Restore(source) ?? source;
             return diagnostics.Count > 0 ? null : new(source, points.Points.Count == 0 && points.Curves.Count == 0 ? null : new([],[],[],[],[], ConceptPoints: points.Points, EquationCurves: points.Curves));
         }
         var catalog = source.Select(c => c is '\r' or '\n' ? c : ' ').ToArray();
@@ -78,7 +81,8 @@ internal static class CanonicalStaticAuthoring
         foreach (var header in headers)
         {
             var name = header.Name?.Text ?? "<unnamed>";
-            if (!names.Add(name)) { diagnostics.Add(Prefix + "assembly-pattern-duplicate:" + name); continue; }
+            var owner = OccurrenceOwner(syntax.Document.Statements, header, []) ?? [];
+            if (!names.Add(string.Join(".", owner) + "." + name)) { diagnostics.Add(Prefix + "assembly-pattern-duplicate:" + name); continue; }
             var sourceName = header.Clauses.Count == 1 ? FirmamentSyntaxValues.Reference(header.Clauses[0].Value) : null;
             if (sourceName is null || !sets.TryGetValue(sourceName, out var set))
             { diagnostics.Add(Prefix + "pattern-source-invalid:" + name); continue; }
@@ -154,14 +158,16 @@ internal static class CanonicalStaticAuthoring
             }
             changes.Add((header.Span.Start,header.Span.Length,spatial ? $"<Group {name}>\n{string.Join(Environment.NewLine,output)}\n</Group>" : $"<Assembly {name}> {identity}\n{string.Join(Environment.NewLine,output)}\n</Assembly>"));
             patterns.Add(new(name,set.Name,"Assembly",set.Entries.Count,associations.Select(a=>a.GeneratedId).ToArray(),header.Span,associations,
-                sites.Recipes.GetValueOrDefault(set.Name)));
+                sites.Recipes.GetValueOrDefault(set.Name)) { Owner = owner.FirstOrDefault() });
         }
         foreach (var change in changes.OrderByDescending(c=>c.Start)) source=source.Remove(change.Start,change.Length).Insert(change.Start,change.Text);
         source += "\n" + string.Join("\n", hoisted);
-        source = points.Math.Normalize(source);
+        source = points.Math.Normalize(source); source = scoped?.Restore(source) ?? source;
         var conceptualSets = points.Points.ToDictionary(p => ConceptPointAuthoring.SetName(p.Name), p => p);
         patterns = patterns.Select(pattern => conceptualSets.TryGetValue(pattern.Source, out var collection)
-            ? pattern with { Source = collection.Name, Associations = pattern.Associations?.Select(a => a with { SourceSet = collection.Name }).ToArray() } : pattern).ToList();
+            ? Named(pattern, AssemblyPointScopes.Authored(collection.Name, pattern.Owner)) : pattern).ToList();
+        static FirmamentV2CanonicalPatternDecl Named(FirmamentV2CanonicalPatternDecl pattern, string layout) => pattern with
+        { Source = layout, Associations = pattern.Associations?.Select(a => a with { SourceSet = layout }).ToArray() };
         return diagnostics.Count > 0 ? null : new(source,data.Document with { Patterns=patterns, ConceptPoints=points.Points, EquationCurves=points.Curves }) { PrivateNames = privateNames };
     }
 

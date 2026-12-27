@@ -147,7 +147,7 @@ public static partial class FirmamentBuildAndExport
             semanticPmi = BuildV2SemanticPmi(document, [], bodyName, feature.FaceHoles.Select(h => (h.Name, h.StableId)).Concat((feature.ShaftHoles ?? []).Select(h => (h.Name, h.StableId))).ToDictionary(h => h.Name, h => h.StableId, StringComparer.Ordinal),
                 correspondence, body, ComposeOperationCapFaces(feature, body, correspondence), feature).ToArray();
         }
-        var step = Step242Exporter.ExportBody(body, semanticPmi, new Step242ExportOptions { ProductName = bodyName,
+        var step = Step242Exporter.ExportBodyWithFaceEntities(body, semanticPmi, out var faceEntities, new Step242ExportOptions { ProductName = bodyName,
             ApplicationName = "Aetheris.Firmament.FullLengthEdgeFinish", BrepExportPreflightMode = BrepExportPreflightMode.Enforce });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var imported = Step242Importer.ImportBody(step.Value);
@@ -158,7 +158,7 @@ public static partial class FirmamentBuildAndExport
             .Concat((feature?.Operations ?? []).Where(o => o.SemanticFeatureId is null).Select(o => new FirmamentFeatureReceipt(bodyName, o.SemanticFeatureKind ?? o.Intent.ToString(), o.Name))).ToArray();
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, bodyName, 0, "profile-longitudinal-edge-finish", "profile-corner-host",
             Features: feature is null ? [] : CompositionHoleReports(feature, body, correspondence)) {
-            RuntimeStepPmi = semanticPmi,
+            RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
             RuntimeBody = body, RuntimeBodySourceName = bodyName,
             RuntimeCorrespondence = correspondence,
             MaterializedFeatures = receipts,

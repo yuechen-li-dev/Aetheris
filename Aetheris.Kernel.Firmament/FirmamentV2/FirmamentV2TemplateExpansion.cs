@@ -16,6 +16,8 @@ internal sealed record TemplateDeclarationIr(string Name, string TargetKind, str
     internal List<TemplateApplicationIr> BodyApplications { get; } = [];
     internal string? IdentityNamespace { get; set; }
     internal FirmamentV2SourceSpan BodySpan { get; init; } = new(0, 0);
+    /// <summary>A Concept Struct of Points. It keeps the name that it is used under, so that a Pattern can go over its points.</summary>
+    internal bool IsLayout { get; init; }
 }
 internal abstract record TemplateParameterIr(string Name, FirmamentV2SourceSpan SourceSpan);
 internal sealed record TemplateTypeParameterIr(string Name, string ConstraintConcept, FirmamentV2SourceSpan SourceSpan) : TemplateParameterIr(Name, SourceSpan);
@@ -1241,7 +1243,7 @@ internal static class FirmamentV2TemplateExpansion
             // Feature AIR. The instantiation record above preserves the semantic boundary;
             // material grammar receives concrete declarations without unsupported nested Structs.
             changes.Add((application.SourceSpan.Start, application.SourceSpan.Length,
-                (template.TargetKind == "Profile" ? RenderOutput("Profile", application.InstanceName, template.HeaderTail, specializedBody, diagnostics) : specializedBody) + liftedPmi));
+                (template.IsLayout || template.TargetKind == "Profile" ? RenderOutput(template.TargetKind, application.InstanceName, template.HeaderTail, specializedBody, diagnostics) : specializedBody) + liftedPmi));
         }
         foreach (var change in changes.OrderByDescending(change => change.Start))
             body = body.Remove(change.Start, change.Length).Insert(change.Start, change.Text);

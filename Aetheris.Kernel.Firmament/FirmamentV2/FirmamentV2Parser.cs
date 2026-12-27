@@ -706,7 +706,7 @@ public static partial class FirmamentV2Parser
             diagnostics.AddRange(revolveDiagnostics);
             if (revolve is null || diagnostics.Any(IsFatalDiagnosticCode))
                 return FirmamentV2ParseResult.Failure(diagnostics.Append("firmament-v2-parse-failed").ToArray()) with { ParserRoute = "UnifiedRevolve", OwnsUnifiedAdmission = true };
-            return FirmamentV2ParseResult.Success(new(modelSyntax?.Name?.Text ?? revolve.Name, "mm", []) { NamedRegions = namedRegions?.Regions ?? [] }, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+            return FirmamentV2ParseResult.Success(new(modelSyntax?.Name?.Text ?? revolve.Name, "mm", []) { NamedRegions = namedRegions?.Regions ?? [], ThreadCallouts = namedRegions?.Threads ?? [] }, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
                 with { ParserRoute = "UnifiedRevolve", OwnsUnifiedAdmission = true, BoundSchema = FirmamentFrontendSchema.Mechanical, BoundRevolve = revolve, BoundSource = source };
         }
         if (modelSyntax is not null && (hasMechanicalMaterial || !dedicatedMaterialDomain))
@@ -718,7 +718,7 @@ public static partial class FirmamentV2Parser
                 with { DiagnosticSource = source };
             if (!parsed.IsSuccess) parsed = FirmamentInputProvenance.LocateFootprintErrors(parsed, featureExpansion);
             if (parsed.Document is null) return parsed with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true };
-            if (namedRegions is not null) parsed = parsed with { Document = parsed.Document with { NamedRegions = namedRegions.Regions } };
+            if (namedRegions is not null) parsed = parsed with { Document = parsed.Document with { NamedRegions = namedRegions.Regions, ThreadCallouts = namedRegions.Threads } };
             if (selectors is not null)
             {
                 if (parsed.BoundComposition?.Feature is not { } selectedBody)

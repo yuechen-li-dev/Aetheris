@@ -19,12 +19,14 @@ internal static class AssemblyRegionPorts
         string? directory = null, IReadOnlyDictionary<string, string>? resources = null)
     {
         if (!ports.Any(IsDeclared) && !ports.Any(p => p.ExposedMembers.Values.Any(IsDeclared))) return ports;
-        var regions = (FirmamentV2Parser.Parse(source, directory, null, null, resources).Document?.NamedRegions ?? [])
+        var document = FirmamentV2Parser.Parse(source, directory, null, null, resources).Document; var regions = (document?.NamedRegions ?? [])
             .Where(r => r.Owner == owner).ToDictionary(r => r.Name, StringComparer.Ordinal);
         return ports.Select(port => port.ExposedMembers.Values.Any(IsDeclared)
             ? new SemanticValue(port.StableIdentity, port.Type, port.Capabilities.Values, port.Bindings, port.ExposedMembers.Values.Select(One),
                 port.Provenance, port.AuthoredSourceSpan, port.GeneratedSourceSpan, port.ExposedName) : One(port)).ToArray();
 
+        ThreadBinding? Thread(string body, IReadOnlyList<FaceId> faces) => (document?.ThreadCallouts ?? []).FirstOrDefault(t => t.Body == body
+            && faces.All(t.Selectors.SelectMany(s => Faces(new("", "", body, [s], null), s, build, imported)).Contains)) is { } t ? new(t.Text, t.DiameterMm, t.PitchMm, $"thread:{identity}:{t.Name}") : null;
         SemanticValue One(SemanticValue port)
         {
             if (!port.TryBinding<DeclaredRegionBinding>(out var declared)) return port;
@@ -47,10 +49,13 @@ internal static class AssemblyRegionPorts
             return new SemanticValue(port.StableIdentity, port.Type,
                 [new BoundaryRegionCapability(), new ExactGeometryCapability(), new AnalysisRegionCapability(),
                     .. faces.Any(f => imported.TryGetFaceSurfaceGeometry(f, out var s) && s?.Cylinder is not null) ? new ISemanticCapability[] { new CylinderCapability() } : []],
-                [new ExactBrepRegionBinding(imported, faces.Distinct().OrderBy(f => f.Value).ToArray(), declared.RegionStableId)],
+                [new ExactBrepRegionBinding(imported, faces.Distinct().OrderBy(f => f.Value).ToArray(), declared.RegionStableId), .. Thread(region.Body, faces) is { } thread ? new SemanticBinding[] { thread } : []],
                 port.ExposedMembers.Values, port.Provenance, port.AuthoredSourceSpan, port.GeneratedSourceSpan, port.ExposedName);
         }
     }
+
+    /// <summary>The thread that the part says is on these faces.</summary>
+    internal sealed record ThreadBinding(string Text, double DiameterMm, double PitchMm, string Id) : SemanticBinding("Thread", Id);
 
     /// <summary>Set while drafting contacts: also record how an author would name each face. Flow-local, like the scope switch.</summary>
     internal static bool CollectNames { get => Collect.Value; set => Collect.Value = value; }
@@ -72,6 +77,7 @@ internal static class AssemblyRegionPorts
                 if (feature.Success && bodies.Contains(feature.Groups["body"].Value)) result.TryAdd(id, new(feature.Groups["body"].Value, feature.Groups["path"].Value, true));
                 else if (IsSide(d) && bodies is [var only] && !d.SourceStableId.Contains("__", StringComparison.Ordinal))
                     result.TryAdd(id, new(only, $"{only}.Side(\"{d.SourceStableId}\")", false));
+                else if (IsCap(d) && bodies is [var single]) result.TryAdd(id, new(single, $"{single}.{d.FirmamentSelector}", false));
             }
         }
         if (bodies is [var body])
@@ -95,10 +101,21 @@ internal static class AssemblyRegionPorts
     {
         if (build.RuntimeStepFaceEntities is null) return " This construction reports only its axis faces, such as face(+Z).";
         var sides = (build.RuntimeCorrespondence?.Descendants ?? []).Where(d => IsSide(d) || d.FirmamentSelector?.StartsWith($"face({region.Body}.Side(", StringComparison.Ordinal) == true)
-            .Select(d => $"{region.Body}.Side(\"{d.SourceStableId}\")").Distinct()
+            .Select(d => d.FirmamentSelector is ['f', 'a', 'c', 'e', '(', .. var written, ')'] && written.StartsWith(region.Body + ".Side(", StringComparison.Ordinal) ? written : $"{region.Body}.Side(\"{d.SourceStableId}\")").Distinct()
             .OrderBy(name => name.Contains("__", StringComparison.Ordinal)).ThenBy(name => name, StringComparer.Ordinal).ToArray();
+        // The ends of an Extrude are its sides +Z and -Z, and need no second name.
+        sides = [.. Caps(build).Where(c => !c.StartsWith($"face({region.Body}.", StringComparison.Ordinal)).Select(c => $"{region.Body}.{c}"), .. sides];
         return sides.Length == 0 ? "" : $" It reports {string.Join(", ", sides.Take(8))}{(sides.Length > 8 ? $" and {sides.Length - 8} more" : "")}.";
     }
+
+    /// <summary><c>face(Stem.Wall)</c>: every wall round an operation, whatever its profile segments are called.</summary>
+    private static bool IsWall(SemanticTopologyDescendant d, string body, string local) => local.EndsWith(".Wall)", StringComparison.Ordinal) && IsSwept(d) && d.SourceStableId.EndsWith($":{body}.{local[5..^6]}", StringComparison.Ordinal);
+    private static bool IsSwept(SemanticTopologyDescendant d) => d.Face is not null && d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.HoleWallFace;
+
+    /// <summary>The flat ends and steps that the operations of a Compose made, such as <c>face(Cap.Top)</c>.</summary>
+    private static IEnumerable<string> Caps(FirmamentStepExportResult build) => (build.RuntimeCorrespondence?.Descendants ?? []).Where(d => IsCap(d) || IsBoss(d)).Select(d => IsCap(d) ? d.FirmamentSelector! : $"face({d.SourceStableId[(d.SourceStableId.LastIndexOf('.') + 1)..]}.Wall)").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+    private static bool IsBoss(SemanticTopologyDescendant d) => IsSwept(d) && d.SourceStableId.StartsWith("boss:", StringComparison.Ordinal);
+    private static bool IsCap(SemanticTopologyDescendant d) => d.Face is not null && !d.IsTopologyAlias && d.FirmamentSelector is { } s && System.Text.RegularExpressions.Regex.IsMatch(s, @"^face\([A-Za-z_]\w*\.(?:Top|Bottom|Floor|Shoulder)(?:Inside)?\)$");
 
     /// <summary>A wall swept from one profile segment, flat or curved; the wall of an inner loop counts too.</summary>
     private static bool IsSide(SemanticTopologyDescendant d) => d.Face is not null && !d.IsTopologyAlias
@@ -110,20 +127,28 @@ internal static class AssemblyRegionPorts
     internal static IReadOnlyList<FaceId> Faces(FirmamentNamedRegion region, string selector, FirmamentStepExportResult build, BrepBody imported)
     {
         var local = selector[(region.Body.Length + 1)..];
-        if (local is ['f', 'a', 'c', 'e', '(', .. var side, ')'] && side is not ['#', ..])
+        if (local is ['f', 'a', 'c', 'e', '(', .. var side, ')'] && side is not ['#', ..] && !side.Contains('.'))
             return FirmamentSelectorResolver.ResolveSupportPlaneFaces(imported, side switch
             {
                 "+Z" => "top_face", "-Z" => "bottom_face", "+X" => "plus_x_face", "-X" => "minus_x_face", "+Y" => "plus_y_face", _ => "minus_y_face",
             });
         if (build.RuntimeStepFaceEntities is not { } entities || build.RuntimeCorrespondence is not { } correspondence) return [];
-        // Only flat, unsplit walls carry an authored selector, because Pmi and holes need one plane. A Region may be curved or
-        // hold several faces, so it also takes every wall its profile segment made.
-        var segment = local is ['S', 'i', 'd', 'e', '(', '"', .. var name, '"', ')'] ? name : null;
-        var built = correspondence.Descendants.Where(d => d.Face is not null && (segment is not null
-            ? d.FirmamentSelector == $"face({selector})" || IsSide(d) && d.SourceStableId == segment : d.SourceStableId.EndsWith($":{region.Body}.{local}", StringComparison.Ordinal)))
-            .Select(d => d.Face!.Value).Distinct().ToArray();
+        var built = Built(region.Body, selector, correspondence);
         var byEntity = imported.Bindings.FaceBindings.Where(b => b.SourceStepEntityId is not null).ToDictionary(b => b.SourceStepEntityId!.Value, b => b.FaceId);
         var mapped = built.Select(face => entities.TryGetValue(face, out var entity) && byEntity.TryGetValue(entity, out var id) ? id : (FaceId?)null).ToArray();
         return mapped.Any(id => id is null) ? [] : mapped.Select(id => id!.Value).ToArray();
+    }
+
+    /// <summary>The faces of the built body that a selector names through the build's correspondence. Not a side such as <c>face(+Z)</c>.</summary>
+    internal static FaceId[] Built(string body, string selector, SemanticTopologyCorrespondence correspondence)
+    {
+        var local = selector[(body.Length + 1)..];
+        // Only flat, unsplit walls carry an authored selector, because Pmi and holes need one plane. A Region may be curved or
+        // hold several faces, so it also takes every wall its profile segment made.
+        var cap = local.StartsWith("face(", StringComparison.Ordinal);
+        var segment = local is ['S', 'i', 'd', 'e', '(', '"', .. var name, '"', ')'] ? name : null;
+        return correspondence.Descendants.Where(d => d.Face is not null && (cap ? d.FirmamentSelector == local || IsWall(d, body, local) : segment is not null
+            ? d.FirmamentSelector == $"face({selector})" || IsSide(d) && d.SourceStableId == segment : (local.EndsWith("_*", StringComparison.Ordinal) ? d.SourceStableId.Contains($":{body}.{local[..^1]}", StringComparison.Ordinal) : d.SourceStableId.EndsWith($":{body}.{local}", StringComparison.Ordinal))))
+            .Select(d => d.Face!.Value).Distinct().ToArray();
     }
 }

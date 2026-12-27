@@ -49,5 +49,7 @@ Agreed 2026-12-25.
 - [x] **11d-2. A hole that opens into another hole**, in a block and in a round tube. Report `reports/2026-12/crossing-holes.md`.
 - [x] **11d-3a. Joints that compare numbers**: openings measured at the welds of a run; bolt pattern published by a port and checked by
   an Interface, with `by` on a contact.
-- [ ] **11d-3b.** One bolt circle for holes and bolts, threads as PMI that is matched, the seat under a bolt head. Then a flange, gasket and bolt set of the library from a published table. Bolts are plain solids with the thread as PMI.
+- [x] **11d-3b. Bolted joints**: one bolt circle for holes and bolts, threads as PMI that is checked and matched, the seat under a
+  bolt head.
+- [ ] **11d-3c.** A flange, gasket and bolt set of the library from a published table. Bolts are plain solids with the thread as PMI.
 - [ ] **11d-4. Reducers and tees.**

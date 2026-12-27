@@ -158,7 +158,7 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
   a lifted valve. It is reported as open, not rejected.
 - `by: Bolted` names an Interface with two Roles. Its `Require`s have to hold for the [numbers](#published-numbers) of the ports that
   the two Regions belong to. The first Role is `a` and the second is `b`.
-- `Pressed` needs `interference` and `Threaded` needs `pitch`. See [Fits](#fits).
+- `Pressed` needs `interference`. `Threaded` needs `pitch`, unless both parts say their [thread](../../firmament/threads.md#a-thread-that-is-not-modelled). See [Fits](#fits).
 - Other surfaces, such as cones and free-form faces, cannot be checked and reject.
 
 For a numbered family, list the Regions and state how many pairs touch:

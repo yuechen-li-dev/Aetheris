@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using System.Text;
 using Aetheris.Kernel.Firmament.Assembly;
@@ -550,8 +551,9 @@ internal sealed partial class FirmamentModuleGraph
             if (!emitted.Add(node)) return;
             foreach (var include in node.Includes) Append(include);
             var edits = node.Edits.ToList();
+            // Interfaces and looks are the business of the Assembly.
             if (partContext)
-                foreach (var d in node.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Assembly" or "Subassembly" or "Scene"))
+                foreach (var d in node.Syntax.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Assembly" or "Subassembly" or "Scene" or "Interface" or "Appearance" || d is { Type.Name.Text: "Material", Body: not null }))
                     edits.Add(new(d.Span, Blank(node.Text, d.Span)));
             else if (selected is null) edits.AddRange(node.Syntax.Statements.OfType<DeclarationSyntax>().Where(IsTemplateUnit).Select(d => new Edit(d.Span, Blank(node.Text, d.Span))));
             if (selected is not null)
@@ -655,7 +657,7 @@ internal sealed partial class FirmamentModuleGraph
                 projection = projection with { Text = bound };
                 application = application with { Arguments = application.Arguments.Where(a => a.Name is null || !parts.Contains(a.Name.Text)).ToArray() };
             }
-            var arguments = new Dictionary<string, FirmamentV2TemplateExpansion.HostArgument>(StringComparer.Ordinal);
+            var arguments = new Dictionary<string, FirmamentV2TemplateExpansion.HostArgument>(StringComparer.Ordinal); var whole = new List<(string Parameter, string Static)>();
             var signature = FirmamentV2TemplateExpansion.Inspect(projection.Text, codes).SingleOrDefault(t => t.Name == reference.Definition);
             foreach (var argument in application.Arguments)
             {
@@ -667,6 +669,9 @@ internal sealed partial class FirmamentModuleGraph
                 var isRecord = records.Any(r => r.Name == parameter?.TypeName);
                 var fields = isRecord ? FirmamentV2TemplateExpansion.BindRecordExpression(callerSource ?? "", parameter!.TypeName,
                     expression, "__ModuleArgument_" + name, codes, hostView: true) : null;
+                // A Static that this module has too, with the same values, goes on to the parts under its own name.
+                if (fields is not null && argument.Value is ReferenceSyntax && FirmamentV2TemplateExpansion.BindRecordExpression(projection.Text, parameter!.TypeName, expression, "__ModuleArgument_" + name, [], hostView: true) is { } here
+                    && here.Count == fields.Count && fields.All(f => here.TryGetValue(f.Key, out var value) && value == f.Value)) whole.Add((name, expression));
                 arguments[name] = new(expression, isRecord ? parameter!.TypeName : null, fields);
             }
             var specialized = codes.Count == 0 ? FirmamentV2TemplateExpansion.ExpandHostInvocation(projection.Text,
@@ -674,6 +679,7 @@ internal sealed partial class FirmamentModuleGraph
             if (specialized is null || codes.Count > 0)
                 return new(null, codes.Select(code => new AssemblyDiagnostic(code.Split(':')[0], code) { SourceSpan = reference.Origin }).ToArray(), 0);
             var concrete = specialized.Source;
+            foreach (var (parameter, record) in whole) concrete = Regex.Replace(concrete, $@"\b__forge_{Regex.Escape(reference.Definition)}_{Regex.Escape(parameter)}\b", record, RegexOptions.CultureInvariant);
             var declaration = FirmamentSyntaxParser.Parse(concrete).Document.Statements.OfType<DeclarationSyntax>()
                 .Single(d => d.Name?.Text == reference.Definition && d.Type.Name.Text == "Subassembly");
             concrete = concrete.Remove(declaration.Type.Name.Span.Start, declaration.Type.Name.Span.Length).Insert(declaration.Type.Name.Span.Start, "Assembly");

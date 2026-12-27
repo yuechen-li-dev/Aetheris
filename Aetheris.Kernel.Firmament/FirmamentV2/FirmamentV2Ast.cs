@@ -15,6 +15,7 @@ public sealed record FirmamentV2Document(string ModelName, string Units, IReadOn
     internal SelectorBundleAuthoring.Result? SelectorBindings { get; init; }
     /// <summary>Faces the part names with <c>Region</c>. They are selectors; nothing here is bound to a body yet.</summary>
     public IReadOnlyList<FirmamentNamedRegion> NamedRegions { get; init; } = [];
+    public IReadOnlyList<FirmamentThreadCallout> ThreadCallouts { get; init; } = [];
     public FirmamentV2SolidBinding Solid => Solids[^1];
     public FirmamentV2SideHoleIntent? SideHoleIntent => ModifyBlocks?.SelectMany(m => m.Regions.Select(r =>
     {
@@ -380,7 +381,11 @@ public sealed record FirmamentV2StaticRecordDecl(string Name, string RecordType,
 /// <summary>Columnar compile-time table evidence. Rows are created only on static lookup and never enter AIR.</summary>
 public sealed record FirmamentV2StaticTableDecl(string Name, string RowType, string? KeyField, IReadOnlyDictionary<string, IReadOnlyList<string>> Columns, int RowCount, FirmamentV2SourceSpan SourceSpan);
 public sealed record FirmamentV2CanonicalTemplateDecl(string Name, string ParameterType, string ParameterName, string Body, FirmamentV2SourceSpan SourceSpan);
-public sealed record FirmamentV2CanonicalPatternDecl(string Name, string Source, string Template, int GeneratedCount, IReadOnlyList<string> GeneratedIds, FirmamentV2SourceSpan SourceSpan, IReadOnlyList<FirmamentV2PatternAssociation>? Associations = null, IReadOnlyList<string>? SiteRecipe = null);
+public sealed record FirmamentV2CanonicalPatternDecl(string Name, string Source, string Template, int GeneratedCount, IReadOnlyList<string> GeneratedIds, FirmamentV2SourceSpan SourceSpan, IReadOnlyList<FirmamentV2PatternAssociation>? Associations = null, IReadOnlyList<string>? SiteRecipe = null)
+{
+    /// <summary>The Assembly or Subassembly that it stands in. Two of them may each have a Pattern of this name.</summary>
+    internal string? Owner { get; init; }
+}
 public sealed record FirmamentV2PatternAssociation(string GeneratedId, string SourceSet, string SourceEntry, string SourceValue, int ExpansionOrdinal, FirmamentV2SourceSpan Provenance);
 public sealed record FirmamentV2MirrorDerivation(string Destination, string Kind, string Source, string AcrossPlane, string HandednessCorrection, IReadOnlyList<FirmamentV2MirrorMemberProvenance> Members, FirmamentV2SourceSpan SourceSpan, IReadOnlyList<string> Provenance);
 public sealed record FirmamentV2MirrorMemberProvenance(string DerivedIdentity, string SourceIdentity, string Transform, string SourceSpan);

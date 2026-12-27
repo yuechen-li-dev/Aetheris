@@ -106,6 +106,7 @@ internal sealed class FirmamentTemplateSyntax
                 {
                     DefinitionScope = scope,
                     BodySpan = declaration.Body.ContentSpan,
+                    IsLayout = declaration.Modifiers.Any(m => m.Name.Text == "Concept") && declaration.Body.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Points"),
                     BodyScope = new(scope, scope.Identity + "/" + kind + " " + declaration.Name.Text + "@" + declaration.Span.Start),
                 };
                 if (!scope.Declare(declaration, template)) Error(FirmamentV2TemplateExpansion.DuplicateName + ":" + template.Name, $"Template '{template.Name}' is already declared in scope '{scope.Identity}'.", declaration);

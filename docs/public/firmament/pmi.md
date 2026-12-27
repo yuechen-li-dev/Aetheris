@@ -89,6 +89,9 @@ supply an allowance. A free-text note alone leaves the limits unresolved.
 centre of a boss or pocket (`to: left`). `basic: true` makes it theoretically exact
 (drawn boxed) and admits no tolerance.
 
+**`Thread`** says that a round wall is threaded, without modelling it. It is checked against the size that the wall is drawn at.
+See [threads](threads.md#a-thread-that-is-not-modelled).
+
 **`Note`** records part-level text such as material, standards references and finish.
 They read back as annotations.
 

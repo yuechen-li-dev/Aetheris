@@ -39,10 +39,13 @@ In the order in which it got in the way.
    23, and the four joints to the machines compare bolt square, count and thread.*
 3. **A joint is written bolt by bolt.** Four bolts, four nuts and four holes in two flanges, with the same numbers in three
    places. A bolt circle should be one statement that both the holes and the bolts come from.
+   *Done since: a `Concept Struct` of Points may be a Template, and a Pattern of holes and a Pattern of parts go over it.*
 4. **Threads are a text.** `Note Thread` on a bolt is not tied to its shank or its size, and nothing matches it with the hole that
    it goes into. With plain bolts as the default, this is the only place where the thread is.
+   *Done since: `Thread` in `Pmi`, on a wall, checked against its size and matched by a `Threaded` contact.*
 5. **The seat of a bolt cannot be named.** A Region cannot be a shoulder between two operations of a Compose, so no contact can be
    declared under a bolt head. All 69 pairs that touch without a declared contact here are bolts and nuts; 20 are such heads.
+   *Done since: `Body.face(Cap.Top)`.*
 6. **Blind holes in the side of a Box.** They work in the top of a Box and in the side of an Extrude. The message speaks of "a
    single primitive solid with no modify blocks". *Done since, with 1.*
 7. **No closed path.** A ring manifold is refused as running into itself.
@@ -51,3 +54,27 @@ In the order in which it got in the way.
 10. A corner cannot be called `Over`. The message is "Expected an expression".
 
 Found and fixed on the way: Subassemblies on a path had a mangled name in the cut list.
+
+## The test again, with joints as they are now
+
+The file has one `Record` for its bolting. `BoltCircle` lays out the holes of the flanges, the tapped holes of the tanks and the
+engine, and the bolts. 77 contacts are declared, among them 20 threads and 23 welds. The 24 pairs that are left are shanks in
+their clearance holes, 0.5 mm apart.
+
+- `circle: 64mm` for 68 mm: everything follows, and it closes again with 77 contacts.
+- `drill: 8mm`, or a pitch of 1 mm: refused by every part with a thread, with the tap drill that it needs.
+- Another bolt circle on the engine alone: refused by its two joints, with both numbers.
+- `count: 6`: refused. The flanges on the vertical lines are turned a quarter against the tank ports. Four bolts hide that and six do
+  not. The screws of a flanged end are also exposed one by one, so there would have to be two more.
+
+What it needed on the way: a Record that a Subassembly gets can go on to its parts; part builds no longer read the Interfaces and
+looks of the document; an Extrude with holes in its sides reports its faces; a Region may take a whole Pattern of holes.
+
+Still open, besides 7 to 10 above:
+
+- A Subassembly cannot expose one Region for all parts of a Pattern, so a set of screws is written out by number.
+- Nothing compares how two joined ports are clocked.
+- The thread classes are not compared, and a `Thread` has no length of its own.
+- An unparameterised Struct as a Part does not publish its Regions.
+
+Checked with `affected --include-slow`: 23 projects, 0 failed.

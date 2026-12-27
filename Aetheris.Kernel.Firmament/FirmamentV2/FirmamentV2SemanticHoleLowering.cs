@@ -18,6 +18,7 @@ internal static class FirmamentV2SemanticHoleLowering
             AirHoleEndCondition constructionEnd = hole.EndCondition.Kind switch
             {
                 FirmamentV2SemanticHoleEndKind.ThroughAll => new AirHoleEndCondition.ThroughAll(),
+                FirmamentV2SemanticHoleEndKind.ThroughNext => new AirHoleEndCondition.ThroughNext(),
                 FirmamentV2SemanticHoleEndKind.ShaftDepth => new AirHoleEndCondition.ShaftDepth(Required(hole.EndCondition.Depth, "end depth")),
                 FirmamentV2SemanticHoleEndKind.TotalDepth => new AirHoleEndCondition.TotalDepth(Required(hole.EndCondition.Depth, "end depth")),
                 _ => new AirHoleEndCondition.Depth(Required(hole.EndCondition.Depth, "end depth"))
@@ -43,7 +44,7 @@ internal static class FirmamentV2SemanticHoleLowering
         var placement = new AirFaceLocalHolePlacement(hole.EntryFace.Axis switch { "+Z" => "top", "-Z" => "bottom", _ => hole.EntryFace.Source }, hole.Center.U, hole.Center.V, FirmamentV2FaceLocalPoint2D.ConventionFor(hole.EntryFace.Axis), hole.EntryFace.ResolvedSelector, pointSource);
         var axis = new AirHoleAxis(Direction3D.Create(hole.EntryFace.Axis switch { "-Z" => new Vector3D(0,0,-1), "+Z" => new Vector3D(0,0,1), "+X" => new Vector3D(1,0,0), "-X" => new Vector3D(-1,0,0), "+Y" => new Vector3D(0,1,0), _ => new Vector3D(0,-1,0) }), true);
         var shaft = new AirHoleShaft(hole.ShaftDiameter);
-        AirHoleEndCondition endCondition = hole.EndCondition.Kind == FirmamentV2SemanticHoleEndKind.ThroughAll ? new AirHoleEndCondition.ThroughAll() : new AirHoleEndCondition.Depth(Required(hole.EndCondition.Depth, "end depth"));
+        AirHoleEndCondition endCondition = hole.EndCondition.Kind == FirmamentV2SemanticHoleEndKind.ThroughAll ? new AirHoleEndCondition.ThroughAll() : hole.EndCondition.Kind == FirmamentV2SemanticHoleEndKind.ThroughNext ? new AirHoleEndCondition.ThroughNext() : new AirHoleEndCondition.Depth(Required(hole.EndCondition.Depth, "end depth"));
         var notes = new List<string> { $"source-variant:{hole.Variant}", $"target-solid:{modify.TargetSolid}", $"entry-face:{hole.EntryFace.Source}" };
         if (hole.ResolvedCenter is { } center)
         {

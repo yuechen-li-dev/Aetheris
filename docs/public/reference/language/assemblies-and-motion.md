@@ -48,6 +48,37 @@ expose { Region Pad = Post.TopFace; }
 - Exposing a name the part does not declare rejects. So does a Region with a face the
   built body does not have; the message lists the walls it does have.
 
+### Published numbers
+
+A port can publish numbers beside its Region: `Dimension` for a length and `Int` for a whole number. They may be worked out from
+the part's parameters.
+
+```firmament
+expose {
+    Semantic Face {
+        DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1];
+        Region FaceSide;
+        Dimension Half = pitch / 2; Dimension Thread = 8mm; Int Bolts = 4;
+    }
+}
+```
+
+An Interface compares them:
+
+```firmament
+Interface<Fixed> Bolted {
+    Role Joint requires DimensionalCapable;
+    Role Machine requires DimensionalCapable;
+    Require SameSquare => Joint.Half == Machine.Half;
+    Require SameBolts => Joint.Bolts == Machine.Bolts;
+}
+```
+
+- A `Mate` of this Interface checks every `Require`. A [contact](#contacts) does so with `by: Bolted`.
+- A `Require` compares with `==`, `!=`, `<`, `<=`, `>` or `>=`, and may use `+`, `-`, `*` and `/`.
+- The message has both numbers. A number that a port does not publish is an error, not a pass.
+- They are what the part says of itself. Nothing measures them on the body.
+
 ### Typed families
 
 A typed interface family states what two ports must satisfy. Declare a reusable
@@ -125,6 +156,8 @@ Interface<Contact> ArmOnBracket { a: Hinge.Arm.Underside; b: Hinge.Bracket.Top; 
   side rejects, and the message gives the measured distance or angle.
 - A `Seated` contact across a moving joint may be open in the compiled configuration, like
   a lifted valve. It is reported as open, not rejected.
+- `by: Bolted` names an Interface with two Roles. Its `Require`s have to hold for the [numbers](#published-numbers) of the ports that
+  the two Regions belong to. The first Role is `a` and the second is `b`.
 - `Pressed` needs `interference` and `Threaded` needs `pitch`. See [Fits](#fits).
 - Other surfaces, such as cones and free-form faces, cannot be checked and reject.
 

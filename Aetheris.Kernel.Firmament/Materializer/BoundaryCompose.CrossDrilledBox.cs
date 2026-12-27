@@ -68,6 +68,8 @@ internal static partial class BoundaryComposePlanner
         }
     }
 
+    internal static BoundaryComposePlan PlanStock(string name, BoundaryBox stock) => new(name, CrossDrilledStock(name, stock));
+
     private static List<BoundaryComposeFace> CrossDrilledStock(string name, BoundaryBox stock) =>
         BoxPerimeters(stock).Select(side => PlanarBoxFace(side.Side, name + "." + side.Side, side.Perimeter)).ToList();
 

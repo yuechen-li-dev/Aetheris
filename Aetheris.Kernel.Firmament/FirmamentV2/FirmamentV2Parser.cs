@@ -1523,6 +1523,7 @@ public static partial class FirmamentV2Parser
             var end = hole.EndCondition switch
             {
                 { Kind: FirmamentV2SemanticHoleEndKind.ThroughAll } => "ThroughAll",
+                { Kind: FirmamentV2SemanticHoleEndKind.ThroughNext } => "ThroughNext",
                 { Kind: FirmamentV2SemanticHoleEndKind.Depth or FirmamentV2SemanticHoleEndKind.ShaftDepth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Shaft => $"Blind {N(depth)}",
                 // A blind countersink's depth is measured from the entry to its flat floor.
                 { Kind: FirmamentV2SemanticHoleEndKind.Depth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Countersink => $"Blind {N(depth)}",
@@ -1700,7 +1701,7 @@ public static partial class FirmamentV2Parser
             };
             var (compositionPmi, compositionPmiBlock, compositionBoundPmi) = ParsePmi(
                 source, compositionSolids, [], [], statics, [], diagnostics, (feature.ShaftHoles ?? []).Select(hole => hole.Name).Concat((feature.CounterboreHoles ?? []).Select(hole => hole.Name)).Concat((feature.CountersinkHoles ?? []).Select(hole => hole.Name))
-                    .Concat((feature.ConstructionPlaneBlindDrills ?? []).Select(drill => drill.Name)),
+                    .Concat((feature.ConstructionPlaneBlindDrills ?? []).Select(drill => drill.Name)).Concat(feature.FaceHoles.Select(hole => hole.Name)),
                 FirmamentBuildAndExport.ComposeOperationCapTargets(feature).Concat(Regex.Matches(body, @"\bEdgeFinish(?:<\w+>)?\s+(?<name>[A-Za-z_]\w*)\s*\{")
                     .SelectMany(m => new[] { $"param:{m.Groups["name"].Value}.Distance", $"param:{m.Groups["name"].Value}.Radius", $"face-owner:{m.Groups["name"].Value}" })), authoredHoles);
             // Geometry capability belongs to the source-bound edge-finish planner;

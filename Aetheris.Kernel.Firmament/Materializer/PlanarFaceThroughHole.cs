@@ -129,6 +129,8 @@ public static class PlanarFaceThroughHole
         }
         return frame.ExcludedDisks.All(d => Math.Sqrt(Math.Pow(u - d.Center[0], 2) + Math.Pow(v - d.Center[1], 2)) >= radius + d.Radius + MinimumClearance - Tol);
     }
+    /// <summary>A side as its author names it. <c>Profile P = Rect2 { ... }</c> has a boundary of its own behind it, whose name is made up.</summary>
+    internal static string Authored(string source) => System.Text.RegularExpressions.Regex.Replace(source, @"__Boundary2Value_(\w+?)__Boundary(?=\.)", "$1");
     private static Vector3D V(double[] v) => new(v[0], v[1], v[2]);
     private static Point3D P(double[] v) => new(v[0], v[1], v[2]);
     private static bool EnvelopesSeparated(Point3D a, Vector3D az, double ad, double ar, Point3D b, Vector3D bz, double bd, double br)
@@ -167,8 +169,10 @@ public static class PlanarFaceThroughHole
         }
         else
         {
-            var matches = source.FaceMappings.Where(m => m.SourceStableId == hole.SupportSource && m.Kind is "PrismaticSide" or "HostFaceReplacement").ToArray();
-            if (matches.Length != 1) return Fail("support-must-resolve-to-one-construction-face");
+            var matches = source.FaceMappings.Where(m => Authored(m.SourceStableId) == hole.SupportSource && m.Kind is "PrismaticSide" or "HostFaceReplacement").ToArray();
+            if (matches.Length != 1)
+                return Fail("support-must-resolve-to-one-construction-face: " + (matches.Length > 1 ? $"'{hole.SupportSource}' is {matches.Length} faces here."
+                    : $"there is no flat side '{hole.SupportSource}'. This body has {string.Join(", ", source.FaceMappings.Where(m => m.Kind is "PrismaticSide" or "HostFaceReplacement").Select(m => Authored(m.SourceStableId)).Distinct(StringComparer.Ordinal).Take(12))}."));
             entryId = matches[0].FaceId;
             var anchor = source.Correspondence.Descendants.FirstOrDefault(d => d.Face == entryId && d.SupportOrigin is not null)?.SupportOrigin;
             entry = Support(body, entryId, anchor, allowConvexRoundedCorner);

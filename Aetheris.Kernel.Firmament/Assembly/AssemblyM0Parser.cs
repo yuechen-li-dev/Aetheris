@@ -999,6 +999,12 @@ public sealed class AssemblyM0Parser
                     provenance: [new("Firmament-tol", dim.Groups["name"].Value, dim.Value, SemanticSourceSpan.Generated(sourceIdentity))]));
                 caps.Add(new DimensionalCapability()); if (!bindings.OfType<TolerancedDimensionBinding>().Any()) bindings.Add(binding);
             }
+            foreach (Match whole in Regex.Matches(block, @"\bInt\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<value>-?\d+)\s*;", RegexOptions.CultureInvariant))
+            {
+                var id = $"definition:{definition}:{name}:{whole.Groups["name"].Value}";
+                members.Add(new SemanticValue(id, new("Int"), [new DimensionalCapability()], [new TolerancedDimensionBinding(Number(whole.Groups["value"].Value), 0, 0, "", id)], exposedName: whole.Groups["name"].Value,
+                    provenance: [new("part-definition", definition, whole.Groups["name"].Value, SemanticSourceSpan.Generated(sourceIdentity))]));
+            }
             var duplicate = members.GroupBy(m => m.ExposedName).FirstOrDefault(g => g.Count() > 1);
             if (duplicate is not null)
             {

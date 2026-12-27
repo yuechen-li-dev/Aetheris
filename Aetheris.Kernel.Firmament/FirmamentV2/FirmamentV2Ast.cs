@@ -282,7 +282,7 @@ public sealed record FirmamentV2SideHoleIntent(string TargetSolid, string Region
     public FirmamentV2SideHoleRoutePolicyEvidence RouteEvidence => PolicyRoute;
 }
 public enum FirmamentV2SemanticHoleVariant { Shaft, Counterbore, Countersink }
-public enum FirmamentV2SemanticHoleEndKind { ThroughAll, Depth, ShaftDepth, TotalDepth }
+public enum FirmamentV2SemanticHoleEndKind { ThroughAll, Depth, ShaftDepth, TotalDepth, ThroughNext }
 public sealed record FirmamentV2SemanticHoleEnd(FirmamentV2SemanticHoleEndKind Kind, double? Depth = null);
 public enum FirmamentV2SemanticHoleTerminationKind { FlatBottom, DrillPoint }
 public sealed record FirmamentV2SemanticHoleTermination(FirmamentV2SemanticHoleTerminationKind Kind, double? PointAngleDegrees = null);

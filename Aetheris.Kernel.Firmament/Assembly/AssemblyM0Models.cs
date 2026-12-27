@@ -52,7 +52,11 @@ public sealed record AssemblyFitLimits(AssemblyFitRule Rule, double MinimumMm, d
 /// <summary>A Fit as built, in millimetres on diameter, at the parts' own tolerance limits. Positive is interference, or clearance for that rule.</summary>
 public sealed record AssemblyFitEvidence(AssemblyFitLimits Limits, double NominalMm, double MinimumMm, double MaximumMm, double EngagementMm,
     double ShaftDiameterMm, double BoreDiameterMm);
-public sealed record InterfacePredicateRequirementDefinition(string Name, string Expression, bool Passed);
+public sealed record InterfacePredicateRequirementDefinition(string Name, string Expression, bool Passed)
+{
+    /// <summary>Set when it compares numbers that the ports in the roles publish. Then Passed says nothing.</summary>
+    internal FirmamentV2.Syntax.BinarySyntax? Between { get; init; }
+}
 public enum FitClassification { GuaranteedClearance, PossibleContact, PossibleInterference, GuaranteedInterference, Unknown }
 public sealed record InterfaceDefinition(
     string StableId, string Name, IReadOnlyList<InterfaceRoleDefinition> Roles,

@@ -33,7 +33,7 @@ public sealed class PathFittingTests : IDisposable
             expose {
                 Semantic In { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
                 Semantic Out { DatumFrame Frame = [0mm, 0mm, long] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
-                Semantic Side { DatumFrame Frame = [0mm, outer / 2, long / 2] x [1, 0, 0] y [0, 0, -1] z [0, 1, 0]; Region High; }
+                Semantic Side { DatumFrame Frame = [0mm, outer / 2, long / 2] x [1, 0, 0] y [0, 0, -1] z [0, 1, 0]; }
             }
         }
         Template<A: Length> Struct Cube { Box Body { size: [A, A, A] } }
@@ -128,11 +128,48 @@ public sealed class PathFittingTests : IDisposable
         Assert.Contains("'Isolate'", AssemblyRoute.Find(file, "lines.Main").Error);
     }
 
+    [Theory]
+    [InlineData("26mm", null)]
+    [InlineData("24mm", null)]
+    [InlineData("12mm", "bore-step")]
+    [InlineData("0mm", "bore-closed")]
+    public void WhatAPipeIsWeldedToHasToBeOpenAndAsWide(string bore, string? code)
+    {
+        var source = Line().Replace("Circle2 Bore { center: [0mm, 0mm]; diameter: 26mm }", $"Circle2 Bore {{ center: [0mm, 0mm]; diameter: {bore} }}", StringComparison.Ordinal);
+        if (bore == "0mm") source = Line().Replace(" Loop Inner { Bore |> TraceLoop }", "", StringComparison.Ordinal);
+        var faults = new AssemblyM1Pipeline().Compile(source, "line.firmament").Diagnostics.Where(d => d.Code.StartsWith("assembly-contact-bore", StringComparison.Ordinal)).ToArray();
+        // Two valves of two ends each and a hub of one.
+        if (code is null) Assert.Empty(faults);
+        else { Assert.Equal(5, faults.Length); Assert.All(faults, d => Assert.EndsWith(code, d.Code, StringComparison.Ordinal)); Assert.Contains("26.64 mm", faults[0].Message, StringComparison.Ordinal); }
+    }
+
+    [Theory]
+    [InlineData("Dimension Bore = 26mm;", "Joint.Bore == Machine.Bore", null, null)]
+    [InlineData("Dimension Bore = outer - 44mm; Int Bolts = 2 + 2;", "Joint.Bore == Machine.Bore", null, null)]
+    [InlineData("Dimension Bore = 25mm;", "Joint.Bore == Machine.Bore", "by-failed", "25 mm == 26 mm")]
+    [InlineData("Dimension Bore = 25mm;", "Joint.Bore + 1mm >= Machine.Bore", null, null)]
+    [InlineData("Dimension Bore = 26mm;", "Joint.Bore == Machine.Bolts", "by-failed", "not of one kind")]
+    [InlineData("", "Joint.Bore == Machine.Bore", "by-failed", "publishes no number 'Bore'")]
+    [InlineData("Dimension Bore = 26mm;", "2mm > 1mm", "by-invalid", "compares nothing")]
+    [InlineData("Int Bolts = 3.5;", "Joint.Bolts == Machine.Bolts", "assembly-port-number-invalid", "whole number")]
+    [InlineData("Dimension Bore = 26mm;", "Joint.Bore == Stranger.Bore", "assembly-interface-role-unresolved", "Stranger")]
+    public void AContactKeepsToWhatItsPortsPublish(string numbers, string rule, string? code, string? says)
+    {
+        const string low = "z [0, 0, -1]; Region Low; }";
+        var source = $"Interface<Fixed> Bolted {{ Role Joint requires DimensionalCapable;\n Role Machine requires DimensionalCapable;\n Require Agrees => {rule}; }}\n" + Line(parts: Run + Hub + "<Part Block = Pad<deep: 30mm>> Placement { from: Origin; to: World; translateLocal: [0mm, 800mm, 0mm] } </Part><Part Top = Valve<outer: 70mm, long: 20mm>> Placement { from: Origin; to: World; translateLocal: [0mm, 800mm, 30mm] } </Part>",
+            more: "Interface<Contact> Seat { a: Top.In.Low; b: Block.Face.Up; kind: Seated; by: Bolted }")
+            .Replace(low, low[..^1] + numbers + " }", StringComparison.Ordinal)
+            .Replace("Template<A: Length> Struct Cube { Box Body { size: [A, A, A] } }", "Template<deep: Length> Struct Pad { Box Body { size: [100mm, 100mm, deep] } Region Up { faces: [Body.face(+Z)] } expose { Semantic Face { DatumFrame Frame = [0mm, 0mm, 30mm] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region Up; Dimension Bore = 26mm; Int Bolts = 4; } } }", StringComparison.Ordinal);
+        var result = new AssemblyM1Pipeline().Compile(source, "line.firmament"); var all = string.Join("\n", result.Diagnostics.Select(d => d.Code + ": " + d.Message));
+        if (code is null) Assert.True(result.IsSuccess, all);
+        else Assert.True(result.Diagnostics.Any(d => d.Code.EndsWith(code, StringComparison.Ordinal) && d.Message.Contains(says!, StringComparison.Ordinal)), all);
+    }
+
     [Fact, Trait("Category", "Slow")]
     public void TheFeedSectionBuildsWithItsBranchAndItsJoints()
     {
         var built = Built(File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Piping/feed-section.firmament"))); var list = AssemblyCutList.Of(built.Ir!)!;
-        Assert.Equal((12, 4, 22), (list.Pieces.Sum(p => p.Quantity), list.Fittings.Sum(f => f.Quantity), list.Welds.Count));
+        Assert.Equal((12, 4, 23), (list.Pieces.Sum(p => p.Quantity), list.Fittings.Sum(f => f.Quantity), list.Welds.Count));
         // Assemblies on a path are listed under the name they are written with.
         Assert.Equal(4, list.Inline.Single(i => i.Definition.StartsWith("FlangedEnd<", StringComparison.Ordinal)).Quantity);
         Assert.Contains(list.Inline, i => i.Definition.StartsWith("FlangedJoint<", StringComparison.Ordinal));

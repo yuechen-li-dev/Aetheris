@@ -577,7 +577,8 @@ public static partial class FirmamentV2Parser
         var diameter = Diameter("Diameter");
         var endExpression = f.Take("End"); var end = FirmamentSyntaxValues.Reference(endExpression);
         f.Take("PatternIdentity");
-        FirmamentV2SemanticHoleEnd? termination = (end == "ThroughAll" || compatibilityStock is not null && end == "throughAll") ? new(FirmamentV2SemanticHoleEndKind.ThroughAll) : null;
+        FirmamentV2SemanticHoleEnd? termination = (end == "ThroughAll" || compatibilityStock is not null && end == "throughAll") ? new(FirmamentV2SemanticHoleEndKind.ThroughAll)
+            : end == "ThroughNext" && compatibilityStock is null ? new(FirmamentV2SemanticHoleEndKind.ThroughNext) : null;
         if (endExpression is CallSyntax { Target: ReferenceSyntax { Name.Text: "Blind" or "depth" }, Arguments.Count: 1 } blind
             && (compatibilityStock is not null || blind.Target is ReferenceSyntax { Name.Text: "Blind" })
             && FirmamentSyntaxValues.TryMeasure(blind.Arguments[0].Value, "mm", out var depth, compatibilityStock is null ? null : "mm") && depth > 0) termination = new(FirmamentV2SemanticHoleEndKind.Depth, depth);
@@ -592,7 +593,7 @@ public static partial class FirmamentV2Parser
             tip = BindHoleTermination(tipExpression, diagnostics);
             if (tip is null) return null;
             if (termination?.Kind != FirmamentV2SemanticHoleEndKind.Depth)
-            { diagnostics.Add($"{HoleTerminationConflictsWithExtent}: Termination applies to a Blind hole; a ThroughAll hole has no floor."); return null; }
+            { diagnostics.Add($"{HoleTerminationConflictsWithExtent}: Termination applies to a Blind hole; a through hole has no floor."); return null; }
             if (variant != FirmamentV2SemanticHoleVariant.Shaft && tip.Kind == FirmamentV2SemanticHoleTerminationKind.DrillPoint)
             { diagnostics.Add($"{HoleConstructionPlaneExtentUnsupported}: a drill point is admitted on Hole<Shaft> only; blind {variant} holes are flat (Termination: Flat)."); return null; }
         }

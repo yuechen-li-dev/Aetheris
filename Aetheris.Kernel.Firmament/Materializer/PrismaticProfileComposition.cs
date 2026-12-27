@@ -935,7 +935,9 @@ public static class PrismaticProfileCompositionParser
             // A molded hole is cored by a pin from the side it opens on, so it narrows away from its entry.
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             var bottomEntry = onName == "-Z" && !bottomFlatBlind;
-            if (sideSource is not null || bottomEntry)
+            // Down from the top as far as the next opening: not a hole of the section, since it need not reach the bottom.
+            var topEntry = onName == "+Z" && sideSource is null && !from.Success && ThroughNext(end);
+            if (sideSource is not null || bottomEntry || topEntry)
             {
                 if (bottomEntry && holeDraft is not (null or 0d))
                 { diagnostics.Add($"compose-bottom-hole-draft:{name}: Use an undrafted hole on the bottom face."); continue; }
@@ -952,7 +954,7 @@ public static class PrismaticProfileCompositionParser
                         blindShaft -= N(diameter, "d") / 2d / Math.Tan(includedAngle * Math.PI / 360d);
                 }
                 if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !hasCenter || !diameter.Success
-                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase) && !(sideSource is not null && ThroughNext(end)))
+                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase) && !ThroughNext(end))
                     || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d)
                     diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll or ThroughNext for a positive-diameter hole or Blind(depth) for a plain shaft.");
                 else if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
@@ -962,14 +964,15 @@ public static class PrismaticProfileCompositionParser
                         schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
                         counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle)
                         { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle, StopsAtFirstWall = ThroughNext(end) };
-                    if (bottomEntry)
+                    if (bottomEntry || topEntry)
                     {
                         // Box centers use the stock XY frame on both caps. Only the inward drilling axis flips.
                         var radius = Math.Max(hole.Diameter, hole.RecessDiameter ?? 0d) / 2d;
-                        if (!TryCircularHostInterval(name, hole.X, hole.Y, radius, "compose-bottom-hole-support", out var floor, out _, bottom: true)) continue;
+                        if (!TryCircularHostInterval(name, hole.X, hole.Y, radius, bottomEntry ? "compose-bottom-hole-support" : "compose-top-hole-support", out var floor, out var ceiling, bottom: bottomEntry)) continue;
                         if (!placement.TryResolveConstructionPlane(out var bottomFrame, out var diagnostic))
                         { diagnostics.Add(diagnostic!); continue; }
-                        hole = hole with { IsBottomEntry = true, WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), floor), WorldAxis = bottomFrame.AxisZ.ToVector() };
+                        hole = bottomEntry ? hole with { IsBottomEntry = true, WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), floor), WorldAxis = bottomFrame.AxisZ.ToVector() }
+                            : hole with { WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), ceiling), WorldAxis = -bottomFrame.AxisZ.ToVector() };
                     }
                     faceHoles.Add(hole);
                 }

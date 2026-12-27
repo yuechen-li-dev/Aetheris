@@ -179,10 +179,17 @@ internal static class AssemblyInterfaceSyntax
         var result = new List<InterfacePredicateRequirementDefinition>();
         foreach (var requirement in contract.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Require"))
         {
+            if (requirement is { Name: { } label, Initializer: BinarySyntax between } && AssemblyInterfaceNumbers.Roles(between) is { } named)
+            {
+                var declared = contract.Body.Statements.OfType<RoleRequirementSyntax>().Select(r => r.Name.Text).ToArray();
+                if (named.FirstOrDefault(r => !declared.Contains(r, StringComparer.Ordinal)) is { } stranger)
+                { diagnostics.Add(Diagnostic("assembly-interface-role-unresolved", $"Require '{label.Text}' names '{stranger}', which is not a Role of the Interface.", file, requirement.Span)); continue; }
+                result.Add(new(label.Text, AssemblyInterfaceNumbers.Sign(between.Operator), true) { Between = between }); continue;
+            }
             if (requirement.Name is null || requirement.Initializer is not BinarySyntax expression
                 || Scalar(expression.Left, "mm") is not { } left || Scalar(expression.Right, "mm") is not { } right
                 || expression.Operator is not (BinaryOperator.Greater or BinaryOperator.Less or BinaryOperator.GreaterEqual or BinaryOperator.LessEqual or BinaryOperator.Equal))
-            { diagnostics.Add(Diagnostic("assembly-interface-requirement-invalid", "Interface Require needs a named comparison of finite lengths.", file, requirement.Span)); continue; }
+            { diagnostics.Add(Diagnostic("assembly-interface-requirement-invalid", "Interface Require needs a name and a comparison, of lengths or of numbers that the ports in its roles publish, as SameBore => A.Bore == B.Bore.", file, requirement.Span)); continue; }
             var (symbol, passed) = expression.Operator switch
             {
                 BinaryOperator.Greater => (">", left > right), BinaryOperator.Less => ("<", left < right),

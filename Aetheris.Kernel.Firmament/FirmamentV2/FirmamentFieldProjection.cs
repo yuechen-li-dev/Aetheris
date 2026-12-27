@@ -148,7 +148,7 @@ public static class FirmamentFieldProjector
             "Hole.Diameter" => new("Length", Format(FirmamentSemanticSchemas.ProjectHoleDiameter(hole)) + " mm",
                 FirmamentSemanticSchemas.ProjectHoleDiameter(hole), Unit: "mm"),
             "Hole.End" => new("String", hole.EndCondition.Kind == FirmamentV2SemanticHoleEndKind.ThroughAll
-                ? "ThroughAll" : $"{hole.EndCondition.Kind} {Format(hole.EndCondition.Depth ?? 0)} mm"),
+                ? "ThroughAll" : hole.EndCondition.Kind == FirmamentV2SemanticHoleEndKind.ThroughNext ? "ThroughNext" : $"{hole.EndCondition.Kind} {Format(hole.EndCondition.Depth ?? 0)} mm"),
             _ => null
         };
         return Make(field, effective, hole.AuthoredFields, source, field.Id.Value == "Hole.Diameter",

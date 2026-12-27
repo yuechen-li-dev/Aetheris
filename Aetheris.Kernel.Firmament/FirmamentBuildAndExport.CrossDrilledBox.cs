@@ -14,7 +14,10 @@ public static partial class FirmamentBuildAndExport
         if (BoxHoleStock(document) is not { } host || document.ModifyBlocks!.Any(m => m.Regions.Count != 0))
             return null;
         var features = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(document);
-        return IsCrossDrilledBox(features) ? ExportCrossDrilledBox(document, host.Stock, host.Box, features) : null;
+        if (!IsCrossDrilledBox(features)) return null;
+        // Holes that go wholly into each other, or that meet as a tee, are bored one after the other.
+        var crossed = ExportCrossDrilledBox(document, host.Stock, host.Box, features);
+        return crossed.IsSuccess || TryExportV2BoredBox(document) is not { } bored ? crossed : bored;
     }
 
     private static bool IsCrossDrilledBox(IReadOnlyList<AirHoleFeature> features) =>

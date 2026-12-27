@@ -65,7 +65,7 @@ public sealed class AssemblyDeclarationScopeTests
     }
 
     // A known defect of the whole catalog, which scoping hides: a Profile in one Template changes the build route of a Box
-    // with a Modify in another. When that is fixed, this list must become empty.
+    // with a Modify in another. Both build, but not by the same route. When that is fixed, this list must become empty.
     private static readonly string[] NeedsScoping = ["hinge-contacts.firmament"];
 
     [Trait("Category", "Slow")]
@@ -76,15 +76,10 @@ public sealed class AssemblyDeclarationScopeTests
         var path = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/" + fixture);
         var scoped = Compile(path, scope: true);
         var whole = Compile(path, scope: false);
-        if (NeedsScoping.Contains(fixture))
-        {
-            Assert.True(scoped.IsSuccess);
-            Assert.Contains(whole.Diagnostics, d => d.Message.Contains("single primitive solid with no modify blocks", StringComparison.Ordinal));
-            return;
-        }
         Assert.Equal(whole.IsSuccess, scoped.IsSuccess);
         if (!whole.IsSuccess) return;
         Assert.Equal(Codes(whole), Codes(scoped));
+        if (NeedsScoping.Contains(fixture)) { Assert.NotEqual(Definitions(whole), Definitions(scoped)); return; }
         Assert.Equal(Definitions(whole), Definitions(scoped));
         Assert.Equal(whole.Ir!.Instances.Select(i => (i.StableId, string.Join(',', i.ResolvedTransform?.Matrix ?? []))),
             scoped.Ir!.Instances.Select(i => (i.StableId, string.Join(',', i.ResolvedTransform?.Matrix ?? []))));

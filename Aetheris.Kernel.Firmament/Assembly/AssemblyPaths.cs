@@ -210,7 +210,7 @@ internal static class AssemblyPaths
             if (along.IsRun) return Run();
             var (local, origin, zAxis, yAxis) = route.InOwnAxes();
             if ((along.Sweep with { Path = local }).Plan(out var why2) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be bent along '{along.Path}'{Less()}: {why2}");
-            Join([first is null ? null : (first.OutFace, null), (path, "")], [(path, ""), last is null ? null : (last.InFace, null)]);
+            Join([first is not null ? (first.OutFace, null) : Branch(along.Route.From) is { } root ? (root, null) : null, (path, "")], [(path, ""), last is not null ? (last.InFace, null) : Branch(along.Route.To) is { } tip ? (tip, null) : null]);
             var x = yAxis.Cross(zAxis);
             // Tubes bent alike are one definition, whatever their corners are called.
             var shape = local with { Steps = local.Steps.Select((s, i) => s with { Name = "Turn" + (i + 1) }).ToArray() };
@@ -224,6 +224,8 @@ internal static class AssemblyPaths
                 Bent = new(along.Path, along.Section, along.Sweep.DiameterMm, along.Sweep.WallMm, Math.Round(plan.TotalWireLengthMm, 6), bends, tail),
             };
 
+            // A branch starts at a face of a fitting on another path, and is welded to it like to one of its own.
+            string? Branch(Path3Place place) => place.Port is { } port && ports.FittingFace(port) is { } face ? face : null;
             string Less() => first is null && last is null ? "" : $", shortened by {string.Join(" and ", new[] { first, last }.Where(f => f is not null).Select(f => FormattableString.Invariant($"'{f!.Path}' ({f.Length:0.###} mm)")))}";
 
             // Side by side, each Out with the In after it.
@@ -242,7 +244,7 @@ internal static class AssemblyPaths
                 var toParent = home * World(parent).Inverse(); double outer = along.Sweep.DiameterMm, wall = along.Sweep.WallMm; var size = FormattableString.Invariant($"diameter: {outer:0.#########}mm, wall: {wall:0.#########}mm");
                 var pieces = new List<AssemblyMemberSource>(); AssemblyMemberSource pipe = member.Children.Single(c => c.Name == "Pipe"), elbow = member.Children.Single(c => c.Name == "Elbow");
                 // Pipes, elbows and fittings in order, each with the two sides that a joint names.
-                var chain = new List<((string Path, string? End) In, (string Path, string? End) Out)>(); if (first is not null) chain.Add(((first.InFace, null), (first.OutFace, null)));
+                var chain = new List<((string Path, string? End) In, (string Path, string? End) Out)>(); if (first is not null) chain.Add(((first.InFace, null), (first.OutFace, null))); else if (Branch(along.Route.From) is { } root) chain.Add(((root, null), (root, null)));
                 var left = inline.ToList(); string? wrong = null;
                 foreach (var operation in plan.Operations)
                 {
@@ -284,7 +286,7 @@ internal static class AssemblyPaths
                 if (wrong is not null) return Refuse(wrong.Contains("a corner called", StringComparison.Ordinal) ? "run-name" : "fitting-long", wrong);
                 if (left.Count > 0) return Refuse("fitting-in-bend", $"'{left[0].Fitting.Path}' stands where '{along.Path}' bends. Move '{left[0].Fitting.At.Station}' along to the straight.");
                 if (pieces.Count == 0) return Refuse("run-empty", $"what stands on '{along.Path}' leaves no pipe for '{path}'.");
-                if (last is not null) chain.Add(((last.InFace, null), (last.OutFace, null)));
+                if (last is not null) chain.Add(((last.InFace, null), (last.OutFace, null))); else if (Branch(along.Route.To) is { } tip) chain.Add(((tip, null), (tip, null)));
                 Join(chain.SkipLast(1).Select(c => ((string, string?)?)c.Out).ToArray(), chain.Skip(1).Select(c => ((string, string?)?)c.In).ToArray());
                 return member with
                 {
@@ -332,6 +334,16 @@ internal sealed class AssemblyPathPorts(AssemblyIr ir, string owner, IReadOnlySe
         if (!ports.TryGetValue(name, out var frame)) ports[name] = frame = new[] { owner + "." + name, name }.Select(Frame).FirstOrDefault(f => f is not null);
         if (frame is not null && waiting is not null && Part(name) is var part && waiting.Any(w => part == w || part.StartsWith(w + ".", StringComparison.Ordinal) || w.StartsWith(part + ".", StringComparison.Ordinal))) Waits = true;
         return frame;
+    }
+
+    /// <summary>The one Region of a port, in full, when the port is that of a fitting on a path.</summary>
+    internal string? FittingFace(string name)
+    {
+        var full = new[] { owner + "." + name, name }.First(f => Frame(f) is not null); var part = Part(name);
+        if (open.Single(i => i.Path.ToString() == part).Station is null && !open.Any(i => i.Station is not null && part.StartsWith(i.Path + ".", StringComparison.Ordinal))
+            || !AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(full), open, out var reference)) return null;
+        var regions = reference!.Value.ExposedMembers.Values.Where(v => v.Capabilities.Supports<BoundaryRegionCapability>()).ToArray();
+        return regions.Length == 1 ? full + "." + regions[0].ExposedName : null;
     }
 
     /// <summary>The part that publishes a port.</summary>

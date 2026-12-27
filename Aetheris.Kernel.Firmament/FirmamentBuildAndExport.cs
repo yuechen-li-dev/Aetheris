@@ -738,9 +738,9 @@ public static partial class FirmamentBuildAndExport
             else emitted = PrismaticSectionStackEmitter.Emit(stack);
             if (emitted.Body is null)
                 return KernelResult<FirmamentStepExportResult>.Failure(emitted.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.ProfileComposition")).ToArray());
-            foreach (var faceHole in stack.Feature.FaceHoles)
+            if (stack.Feature.FaceHoles.Count > 0)
             {
-                emitted = PlanarFaceThroughHole.Apply(emitted, faceHole);
+                emitted = BoredFaceHoles.ApplyAll(emitted, stack.Feature.FaceHoles);
                 if (emitted.Body is null)
                     return KernelResult<FirmamentStepExportResult>.Failure(emitted.Diagnostics.Select(x => new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, x, "FirmamentV2.FaceHole")).ToArray());
             }
@@ -1013,10 +1013,12 @@ public static partial class FirmamentBuildAndExport
                 return CombinedFailure("CylinderHoleUnsupported: Use a solid Cylinder with Radius and Height and drill directly from +Z.");
 
             var routed = DispatchV2Routes(v2Parse.Document,
+                ("BoredBoxToNext", TryExportV2BoredBoxToNext),
                 ("DrilledBoxFinish", TryExportV2DrilledBoxFinish),
                 ("AirChamfer", TryExportV2AirChamferBody),
                 ("CrossDrilledBox", TryExportV2CrossDrilledBox),
                 ("BoxHoleBreakout", TryExportV2BoxHoleBreakout),
+                ("BoredBox", TryExportV2BoredBox),
                 ("ControlledSideHole", TryExportV2ControlledSideHoleBody),
                 ("InlineStepReplacement", TryExportV2InlineStepReplacementBody),
                 ("InlineStep", TryExportV2InlineStepBody));

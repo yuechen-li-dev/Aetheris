@@ -546,18 +546,15 @@ with its origin at the lower local bounds. Center coordinates and diameter must
 leave at least 0.01 mm of clearance at entry, exit and existing holes. Multiple
 holes retain the same support frame and selector. The finite cylinder corridor
 must be clear of other faces. `ThroughAll` cuts every wall in its way, such as both walls
-of a tube; a recess belongs to the first. `ThroughNext` stops after the first wall. A hole
-that would leave through a sloped or round face is refused. Ambiguous, noncircular, tangent or interacting
-supports reject. See the complete [bracket mounting-hole example](../../../../fixtures/Regression/OrientedComposeHoles/bracket-foot-hole.firmament).
+of a tube; a recess belongs to the first. `ThroughNext` stops at the first opening. What a hole may
+open into is in [crossing holes](#crossing-holes). Ambiguous, noncircular or tangent supports reject. See the complete [bracket mounting-hole example](../../../../fixtures/Regression/OrientedComposeHoles/bracket-foot-hole.firmament).
 
 These side supports also admit `Hole<Counterbore>` and `Hole<Countersink>` with
 `End: ThroughAll`. Shaft diameter must be at least 0.02 mm. Outer diameter must
 exceed shaft diameter by at least 0.02 mm.
 Counterbore depth, or the countersink depth derived from diameter and angle,
 must be at least 0.01 mm and leave at least 0.01 mm of shaft before the exit.
-The largest radius reserves a full-depth cylindrical clearance envelope against
-all earlier cavities. This deliberately rejects crossing envelopes instead of
-performing surface/surface intersections. See the [multiple-hole bracket](../../../../fixtures/Regression/OrientedComposeHoles/bracket-multiple-face-holes.firmament).
+See the [multiple-hole bracket](../../../../fixtures/Regression/OrientedComposeHoles/bracket-multiple-face-holes.firmament).
 
 For a blind bore on a planar side, use a plain `Hole<Shaft>` with
 `end: Blind(1mm)`. The depth measures the full-diameter shaft. The drill
@@ -575,7 +572,8 @@ blind side holes. Hole cuts that disconnect the remaining solid reject.
 | `Hole<Counterbore>` | adds `counterboreDiameter`, `counterboreDepth` |
 | `Hole<Countersink>` | adds `countersinkDiameter`, `countersinkAngle` |
 
-`end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. Side holes also take `ThroughNext`. A field
+`end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. `ThroughNext` ends in the first opening on the way, from a side or from the top or bottom. On a `Box`,
+a hole may go into any of the six faces. A field
 from another variant, such as `counterboreDepth` on a Shaft hole, is an error.
 
 On a size-based `Box`, face-local `Hole<Shaft>` patterns may cross along
@@ -588,6 +586,30 @@ bore's junctions must face the same side of its wall. The
 uses three orthogonal families of equal-radius holes with separate concurrent
 three-way junctions. Each junction keeps exact elliptical arcs shared by
 the cylindrical walls.
+
+### Crossing holes
+
+A hole may open into another one, as in a manifold or the body of a valve:
+
+```firmament
+Box Body { size: [70mm, 70mm, 90mm] }
+Modify Body {
+    Hole<Shaft> Way { on: +Z; center: Point2(0mm, 0mm); diameter: 26.6mm; end: ThroughAll }
+    Hole<Shaft> Tap { on: +Y; center: Point2(0mm, 45mm); diameter: 15.7mm; end: ThroughNext }
+}
+```
+
+- `ThroughNext` ends in the first opening on the way. `ThroughAll` goes on through every wall. A `Blind` hole may end in the open
+  part of another hole.
+- The order in which the holes are written does not matter. The wider hole is cut first, and those with `ThroughNext` last.
+- The axes are square to each other. They need not meet, but the narrower hole has to go wholly into the wider one.
+- Two holes of one diameter with axes that meet give a tee, with `ThroughNext`. Right through, the second would cut the wall of the first in two,
+  which is refused.
+- A counterbore or countersink has to be clear of the other hole.
+- It works in a `Box`, an `Extrude` and a `Compose`. On a round `Compose`, use `from` with a `Construction Plane` in front of it. The hole then
+  goes through the round wall. A sloped flat end can be gone through too.
+- Three holes that meet in one place are supported only as in the cross-drilled cube above.
+- A refusal says what is in the way, and which hole it belongs to.
 
 A blind `Hole<Shaft>` is a drilled hole. It ends in a 118° drill point, and its
 depth is the full-diameter depth, excluding the point, as drawings dimension it.

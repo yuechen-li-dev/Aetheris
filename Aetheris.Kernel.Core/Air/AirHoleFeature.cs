@@ -2,7 +2,7 @@ using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Kernel.Core.Air;
 
-internal enum AirHoleEndConditionKind { ThroughAll, Depth, ShaftDepth, TotalDepth }
+internal enum AirHoleEndConditionKind { ThroughAll, Depth, ShaftDepth, TotalDepth, ThroughNext }
 internal enum AirHoleTerminationKind { FlatBottom, DrillPoint }
 internal enum AirHoleLoweringRouteKind { NotLowered, SimpleShaftProfileStackCandidate, StackedProfileStackCandidate }
 internal enum AirHoleStackKind { SimpleShaft, Counterbore, Countersink }
@@ -260,6 +260,8 @@ internal sealed record AirHoleStack(AirHoleStackKind Kind, IReadOnlyList<AirHole
 
 internal abstract record AirHoleEndCondition(AirHoleEndConditionKind Kind)
 {
+    /// <summary>To the first opening, such as another hole.</summary>
+    public sealed record ThroughNext() : AirHoleEndCondition(AirHoleEndConditionKind.ThroughNext);
     public sealed record ThroughAll() : AirHoleEndCondition(AirHoleEndConditionKind.ThroughAll);
     public sealed record Depth(double Value) : AirHoleEndCondition(AirHoleEndConditionKind.Depth);
     public sealed record ShaftDepth(double Value) : AirHoleEndCondition(AirHoleEndConditionKind.ShaftDepth);

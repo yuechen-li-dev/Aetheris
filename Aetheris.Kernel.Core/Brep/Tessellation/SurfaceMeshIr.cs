@@ -540,7 +540,10 @@ public static partial class SurfaceMeshIrTessellator
                     patches.Add(cylinderPatch);
                     break;
                 case SurfaceGeometryKind.Cone:
-                    var conePatch = TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
+                    // Rims in several arcs with a seam between them would fold up on the seam in a flat chart.
+                    var conePatch = body.GetLoopIds(face.Id) is [var coneLoop] && body.GetCoedgeIds(coneLoop).Count > 4
+                        ? TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId) : null;
+                    conePatch ??= TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildConicalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, vertices, ref nextVertexId);
                     if (conePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on conical face {face.Id.Value}."; return false; }

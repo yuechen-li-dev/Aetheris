@@ -46,7 +46,8 @@ Agreed 2026-12-25.
 - [x] **11d-1. `Station` and fittings**: any part with `In` and `Out` stands on a path, at a station or an end; branches start from
   a fitting; `asm route` keeps them. Tried on the feed plumbing of a rocket engine, and what that showed is still needed:
   `reports/2026-12/path-fittings.md`.
-- [ ] **11d-2. A hole that opens into another hole**, in a block and in a round tube. Without it no manifold and no tee.
-- [ ] **11d-3. Joints that compare numbers**: bore, wall and bolt pattern published by a port and checked by an Interface.
-  Then a flange, gasket and bolt set of the library from a published table. Bolts are plain solids with the thread as PMI.
+- [x] **11d-2. A hole that opens into another hole**, in a block and in a round tube. Report `reports/2026-12/crossing-holes.md`.
+- [x] **11d-3a. Joints that compare numbers**: openings measured at the welds of a run; bolt pattern published by a port and checked by
+  an Interface, with `by` on a contact.
+- [ ] **11d-3b.** One bolt circle for holes and bolts, threads as PMI that is matched, the seat under a bolt head. Then a flange, gasket and bolt set of the library from a published table. Bolts are plain solids with the thread as PMI.
 - [ ] **11d-4. Reducers and tees.**

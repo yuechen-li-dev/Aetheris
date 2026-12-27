@@ -129,13 +129,14 @@ public static partial class FirmamentBuildAndExport
             ProvenanceChain = correspondence.ProvenanceChain.Append("ProfileCornerFinishHost").ToArray()
         };
         var completed = PlanarFaceThroughHole.FromProfile(emitted, correspondence);
-        foreach (var hole in feature?.FaceHoles ?? [])
+        if (feature?.FaceHoles is { Count: > 0 } faceHoles)
         {
-            completed = PlanarFaceThroughHole.Apply(completed, hole);
+            completed = BoredFaceHoles.ApplyAll(completed, faceHoles);
             if (completed.Body is null) return Fail(string.Join("; ", completed.Diagnostics));
         }
         var body = completed.Body!;
         correspondence = completed.Correspondence!;
+        if (feature is not null) correspondence = NameComposeFaces(correspondence, body, feature);
         var preflight = BrepExportPreflight.Validate(body);
         if (!preflight.IsValid || !FirmamentManifoldChecker.IsManifold(body)) return Fail("longitudinal-edge-finish: The resulting body did not pass closed-manifold verification.");
         var semanticPmi = Array.Empty<Step242SemanticPmi>();

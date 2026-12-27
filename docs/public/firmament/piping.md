@@ -96,14 +96,15 @@ expose {
 - `up` is a direction of the layout. The Y of `Out` turns as near to it as it can. Without `up` it is +Z, or +Y on a vertical pipe.
 - `reverse: true` puts the fitting in the other way round, with `Out` upstream.
 - A fitting that is too long for its straight, or that stands in a bend, is an error with the lengths in it.
-- The joints are butt welds and are measured like the others. The bores and wall thicknesses are not compared.
+- The joints are butt welds and are measured like the others. The face that a pipe is welded to must have an opening where the pipe is,
+  and the step between the bores must be no more than half of the pipe's wall. Both are measured on the bodies.
 - One bent tube can have fittings at its ends only.
 - The cut list has the fittings too, with where they stand. Its mass is that of the pipes, elbows and tubes only.
 
 ### Branches
 
 A path may start from a fitting on another path, as `from: Block.Branch`. Any frame that the fitting publishes will do. Paths are laid
-in the order that this needs, however they are written. Paths that start from each other's fittings are an error.
+in the order that this needs, however they are written. If the frame has one Region, the branch is welded to it, and it needs an opening there. Paths that start from each other's fittings are an error.
 
 Round a fitting that two pipes share, `Clearance` between these two is not checked: they start there.
 

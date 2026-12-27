@@ -37,7 +37,7 @@ public sealed class AssemblyM0Compiler
 
         var mateWatch = Stopwatch.StartNew();
         var mates = BindMates(source, interfaces, byPath, diagnostics);
-        mates = ValidateInterfaceRequirements(mates, interfaces, diagnostics);
+        mates = ValidateInterfaceRequirements(mates, interfaces, byPath, diagnostics);
         var panelMateEvidence = ValidatePanelEdgeMates(mates, interfaces, instances, diagnostics);
         mateWatch.Stop();
 
@@ -235,13 +235,21 @@ public sealed class AssemblyM0Compiler
     }
 
     private static IReadOnlyList<MateIr> ValidateInterfaceRequirements(IReadOnlyList<MateIr> mates,
-        IReadOnlyDictionary<string, InterfaceDefinition> interfaces, List<AssemblyDiagnostic> diagnostics)
+        IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyDictionary<string, AssemblyInstanceIr> byPath, List<AssemblyDiagnostic> diagnostics)
     {
         return mates.Select(mate =>
         {
             var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
             var results = (definition.PredicateRequirements ?? []).Select(requirement =>
             {
+                if (requirement.Between is { } between)
+                {
+                    if (mate.ValidationStatus != "valid") return new InterfaceRequirementResultIr(requirement.Name, requirement.Expression, "failed");
+                    var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(between, role => mate.Roles.FirstOrDefault(r => r.Role == role) is { } at
+                        && TryResolve(at.ParticipantPath, byPath.Values.ToArray(), out var reference) ? (at.ParticipantPath.ToString(), reference!.Value) : null);
+                    if (!holds) diagnostics.Add(new("assembly-interface-requirement-failed", $"Interface '{definition.Name}' on Mate '{mate.Name}' failed Require '{requirement.Name}': {wrong ?? found}."));
+                    return new InterfaceRequirementResultIr(requirement.Name, found, holds ? "passed" : "failed");
+                }
                 if (!requirement.Passed)
                     diagnostics.Add(new("assembly-interface-requirement-failed",
                         $"Interface '{definition.Name}' on Mate '{mate.Name}' failed Require '{requirement.Name}': {requirement.Expression}."));

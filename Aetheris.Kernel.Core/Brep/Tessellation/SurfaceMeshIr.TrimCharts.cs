@@ -287,21 +287,33 @@ public static partial class SurfaceMeshIrTessellator
         if (loops.Count == 0) return null;
         var positions = ChartBoundaryPositions(body, loops, plans);
         var trims = new List<SurfaceMeshTrimLoop>(loops.Count);
-        foreach (var loop in loops)
+        var rings = loops.Select(loop => (Loop: loop, Ids: FlattenLoop(body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans).ToList())).ToList();
+        if (rings.Count > 2) JoinRims(rings, id => TryProjectPointToCylinderUv(cylinder, positions[id])?.U ?? double.NaN);
+        foreach (var (loop, ids) in rings)
         {
-            var ids = FlattenLoop(body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans);
-            if (ids.Count < 3 || ids.Distinct().Count() != ids.Count) return null;
+            if (ids.Count < 3) return null;
+            // A face that goes all the way round has its seam twice in its loop. Unrolled, these are two sides of the
+            // chart, so the second pass gets names of its own until the triangles are made.
+            var seen = new HashSet<int>(); var round = false;
+            for (var i = 0; i < ids.Count; i++)
+            {
+                if (seen.Add(ids[i])) continue;
+                var twin = -2 - ids[i]; if (!seen.Add(twin)) return null;
+                positions.TryAdd(twin, positions[ids[i]]); ids[i] = twin; round = true;
+            }
             var projected = ids.Select(id => TryProjectPointToCylinderUv(cylinder, positions[id])).ToArray();
             if (projected.Any(uv => uv is null)) return null;
             var chart = UnwrapPeriodicU(projected.Select(uv => uv!.Value).ToArray());
             if (double.Abs(chart[0].U - chart[^1].U) >= double.Pi
-                || chart.Max(uv => uv.U) - chart.Min(uv => uv.U) >= double.Tau - Epsilon) return null;
+                || !round && chart.Max(uv => uv.U) - chart.Min(uv => uv.U) >= double.Tau - Epsilon) return null;
             trims.Add(new(loop, ids, chart, false, SignedArea(chart)));
         }
         var outer = trims.MaxBy(trim => double.Abs(trim.SignedArea))!;
+        var whole = outer.VertexIds.Any(id => id < -1);
+        var centre = whole ? (outer.LocalCoordinates.Min(p => p.U) + outer.LocalCoordinates.Max(p => p.U)) / 2d : outer.LocalCoordinates.Average(p => p.U);
         var holes = trims.Where(trim => trim != outer).Select(trim =>
         {
-            var shift = double.Tau * double.Round((outer.LocalCoordinates.Average(p => p.U) - trim.LocalCoordinates.Average(p => p.U)) / double.Tau);
+            var shift = double.Tau * double.Round((centre - trim.LocalCoordinates.Average(p => p.U)) / double.Tau);
             return trim with { IsInner = true, LocalCoordinates = trim.LocalCoordinates.Select(p => (p.U + shift, p.V)).ToArray() };
         }).ToArray();
         var ordered = new[] { outer }.Concat(holes).ToArray();
@@ -311,11 +323,34 @@ public static partial class SurfaceMeshIrTessellator
         // Only the angular direction curves. Use a few rows along the straight
         // generators so the seed follows the contour without overfilling them.
         var support = new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder);
-        return TryBuildConformingChart(face, sameSense, support, ordered,
+        var patch = TryBuildConformingChart(face, sameSense, support, ordered,
             positions, new(1d / step, 4d / height, SeedInterior: true), cylinder.Evaluate,
             (a, b) => double.Abs(a.X - b.X) > 1d, policy, vertices, ref nextId, CylinderTrimChart, out failure)
             ?? TryBuildConformingChart(face, sameSense, support, ordered, positions, new(cylinder.Radius), cylinder.Evaluate,
                 (a, b) => double.Abs(a.X - b.X) > step * cylinder.Radius, policy, vertices, ref nextId, CylinderTrimChart, out failure);
+        if (patch is null || !whole) return patch;
+        // The two sides of the seam are one again.
+        int Real(int id) => id < -1 ? -2 - id : id;
+        return patch with { HasPeriodicUSeam = true, TrimLoopData = ordered.Select(trim => trim with { VertexIds = trim.VertexIds.Select(Real).ToArray() }).ToArray(), Cells = patch.Cells.Select(cell => cell is TriangleCell t && t.VertexIds.Any(id => id < -1)
+            ? new TriangleCell(t.VertexIds.Select(Real).ToArray()) : cell).ToArray() };
+    }
+
+    /// <summary>
+    /// A round face with openings may have its two rims as loops of their own, without a seam. They become one loop, along a line from
+    /// a sample of one rim to one of the other, where it is farthest from every opening.
+    /// </summary>
+    private static void JoinRims(List<(LoopId Loop, List<int> Ids)> rings, Func<int, double> angle)
+    {
+        double Turn(List<int> ids) => ids.Select((id, i) => double.Ieee754Remainder(angle(ids[(i + 1) % ids.Count]) - angle(id), double.Tau)).Sum();
+        var rims = rings.Where(ring => double.Abs(double.Abs(Turn(ring.Ids)) - double.Tau) < 1e-6d).ToArray();
+        if (rims.Length != 2 || Turn(rims[0].Ids) > 0d == Turn(rims[1].Ids) > 0d) return;
+        static double Apart(double a, double b) => double.Abs(double.Ieee754Remainder(a - b, double.Tau));
+        var openings = rings.Except(rims).SelectMany(ring => ring.Ids).Select(angle).ToArray();
+        var from = rims[0].Ids.MaxBy(id => openings.Min(opening => Apart(opening, angle(id))));
+        var to = rims[1].Ids.MinBy(id => Apart(angle(id), angle(from)));
+        static IEnumerable<int> Round(List<int> ids, int start) { var at = ids.IndexOf(start); return ids.Skip(at).Concat(ids.Take(at)).Append(start); }
+        var joined = Round(rims[0].Ids, from).Concat(Round(rims[1].Ids, to)).ToList();
+        rings.RemoveAll(ring => rims.Contains(ring)); rings.Insert(0, (rims[0].Loop, joined));
     }
 
     private static SurfacePatch? TryBuildConeTrimChart(BrepBody body, FaceId face, bool sameSense, ConeSurface cone,
@@ -468,6 +503,7 @@ public static partial class SurfaceMeshIrTessellator
         for (var i = 0; i < trim.VertexIds.Count; i++)
             boundary.Add(Key(trim.VertexIds[i], trim.VertexIds[(i + 1) % trim.VertexIds.Count]));
         var triangles = cells.Select(cell => (A: cell.VertexIds[0], B: cell.VertexIds[1], C: cell.VertexIds[2])).ToList();
+        TurnFoldedTriangles(triangles, flatById);
         var triangulatedEdges = triangles.SelectMany(t => new[] { Key(t.A, t.B), Key(t.B, t.C), Key(t.C, t.A) }).ToHashSet();
         if (!boundary.IsSubsetOf(triangulatedEdges)) { failure = "Chart triangulation lost a shared boundary sample."; return null; }
         var boundaryVertices = flatById.Keys.ToHashSet();
@@ -576,5 +612,29 @@ public static partial class SurfaceMeshIrTessellator
         }
 
         static (int, int) Key(int a, int b) => a < b ? (a, b) : (b, a);
+    }
+
+    /// <summary>
+    /// Where corners of several trims lie nearly on one line, clipping ears can leave a triangle flat or folded over its neighbour.
+    /// Its long side goes instead, and the triangle beyond that side is joined to the corner between.
+    /// </summary>
+    private static void TurnFoldedTriangles(List<(int A, int B, int C)> triangles, IReadOnlyDictionary<int, Point3D> flat)
+    {
+        for (var tries = triangles.Count; tries > 0; tries--)
+        {
+            var at = triangles.FindIndex(t => IsFolded(t.A, t.B, t.C)); if (at < 0) return;
+            var (a, b, c) = triangles[at];
+            // Turn it so that c lies between a and b.
+            for (var i = 0; i < 2 && (flat[a] - flat[b]).Length < double.Max((flat[b] - flat[c]).Length, (flat[c] - flat[a]).Length); i++) (a, b, c) = (b, c, a);
+            var beyond = triangles.FindIndex(t => (t.A, t.B) == (b, a) || (t.B, t.C) == (b, a) || (t.C, t.A) == (b, a)); if (beyond < 0) return;
+            var other = triangles[beyond]; var d = other.A != a && other.A != b ? other.A : other.B != a && other.B != b ? other.B : other.C;
+            triangles[at] = (a, d, c); triangles[beyond] = (d, b, c);
+        }
+
+        bool IsFolded(int a, int b, int c)
+        {
+            Vector3D u = flat[b] - flat[a], v = flat[c] - flat[a], w = flat[c] - flat[b];
+            return u.X * v.Y - u.Y * v.X <= 1e-9 * double.Max(u.LengthSquared, double.Max(v.LengthSquared, w.LengthSquared));
+        }
     }
 }

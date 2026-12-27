@@ -48,6 +48,8 @@ internal sealed record AssemblyContactSource(string Name, AssemblyContactKind Ki
     /// <summary>The Interface whose Fit made this contact, or null when the author wrote it as a contact.</summary>
     internal string? Contract { get; init; }
     internal AssemblyWeldSource? Weld { get; init; }
+    /// <summary>The Interface whose Requires the two ports have to meet.</summary>
+    internal string? By { get; init; }
     /// <summary>Start, End, or empty for all of it, for a side that names a part along a line or a path, not a Region.</summary>
     internal string? AEnd { get; init; }
     internal string? BEnd { get; init; }
@@ -119,7 +121,7 @@ internal static class AssemblyContactAuthoring
             { Error("malformed", "Write Interface<Contact> Name { a: Part.Region; b: Other.Region; kind: Seated }.", declaration.Span); return null; }
             if (owner is null)
             { Error("scope-invalid", $"Contact '{name}' belongs inside the Assembly or Subassembly that holds its parts.", declaration.Span); return null; }
-            var fields = Fields(name, declaration.Body, ["A", "B", "Kind", "Count", "Clearance", "Interference", "Pitch", "Engagement", "Cut", "Primary", "Weld"]);
+            var fields = Fields(name, declaration.Body, ["A", "B", "Kind", "Count", "Clearance", "Interference", "Pitch", "Engagement", "Cut", "Primary", "Weld", "By"]);
             if (fields is null) return null;
             var kind = Kind(name, fields.GetValueOrDefault("Kind")?.Value, fields.GetValueOrDefault("Kind")?.Span ?? declaration.Span);
             var a = Ports(name, "a", fields.GetValueOrDefault("A"), declaration.Span, out var listA);
@@ -153,6 +155,9 @@ internal static class AssemblyContactAuthoring
             string? primary = null;
             if (kind == AssemblyContactKind.Fused && fields.TryGetValue("Primary", out var first) && ((primary = Path(first.Value)) is null || !a.Concat(b).Contains(primary, StringComparer.Ordinal)))
             { Error("primary-invalid", $"Contact '{name}': primary is one of the parts that it names, and its material fills what they share.", first.Span); return null; }
+            string? by = null;
+            if (fields.TryGetValue("By", out var contract) && ((by = Path(contract.Value)) is null || listA || listB))
+            { Error("by-invalid", $"Contact '{name}': by names an Interface whose Requires the two ports have to meet, for a contact of one pair.", contract.Span); return null; }
             // Whether Fused names parts or Regions shows when its paths are looked up.
             if ((listA || listB) && count is null && kind != AssemblyContactKind.Fused)
             { Error("count-required", $"Contact '{name}' lists several Regions, so it must state how many pairs touch, as count: N.", declaration.Span); return null; }
@@ -161,7 +166,7 @@ internal static class AssemblyContactAuthoring
             if (a.Concat(b).GroupBy(p => p, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } repeated)
             { Error("port-repeated", $"Contact '{name}' names '{repeated.Key}' twice.", declaration.Span); return null; }
             return Clearance(name, kind.Value, fields, declaration.Span, out var clearance, out var limits)
-                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits, Weld = weld, AEnd = endOfA, BEnd = endOfB, Primary = primary, Listed = listA || listB } : null;
+                ? new(patternNames.GetValueOrDefault(name, name), kind.Value, a, b, count, clearance, null, map(declaration.Span)) { Limits = limits, Weld = weld, AEnd = endOfA, BEnd = endOfB, Primary = primary, Listed = listA || listB, By = by } : null;
         }
 
         // contact: Journal { a: Pin.Shank; b: Arm.Bore }
@@ -325,6 +330,7 @@ internal static class AssemblyContactAuthoring
                 { Error("port-not-region", $"Contact '{contact.Name}' needs surfaces; '{path}' is a {port.Value.Type}. Expose a Region of the part.", contact); valid = false; }
             }
             if (!valid) continue;
+            if (contact.By is { } by && !Agrees(contact, by)) continue;
             var checkedContact = contact;
             if (contact.Mate is { } mateName)
             {
@@ -354,6 +360,31 @@ internal static class AssemblyContactAuthoring
             result.Add(checkedContact);
         }
         return result;
+
+        // The numbers of the two ports against the Requires of the Interface. Its first Role is a, the second b.
+        bool Agrees(AssemblyContactSource contact, string by)
+        {
+            if (interfaces.Values.FirstOrDefault(i => i.Name == by) is not { } definition || definition.Roles.Count != 2)
+            { Error("by-invalid", $"Contact '{contact.Name}': there is no Interface '{by}' with two Roles.", contact); return false; }
+            var rules = (definition.PredicateRequirements ?? []).Where(r => r.Between is not null).ToArray();
+            if (rules.Length == 0) { Error("by-invalid", $"Contact '{contact.Name}': Interface '{by}' compares nothing. Write Require SameBore => {definition.Roles[0].Name}.Bore == {definition.Roles[1].Name}.Bore; into it.", contact); return false; }
+            var agrees = true;
+            foreach (var rule in rules)
+            {
+                var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(rule.Between!, role => Port(role == definition.Roles[0].Name ? contact.A[0] : contact.B[0]));
+                if (holds) continue;
+                agrees = false; Error("by-failed", $"Contact '{contact.Name}' does not meet Interface '{by}', Require '{rule.Name}': {wrong ?? found}.", contact);
+            }
+            return agrees;
+
+            // A Region is part of a port, whose numbers stand beside it.
+            (string, SemanticValue)? Port(string region)
+            {
+                var path = region[..region.LastIndexOf('.')];
+                return AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), instances, out var port) ? (path, port!.Value) : null;
+            }
+        }
+
         void Error(string code, string message, AssemblyContactSource at) => diagnostics.Add(new(Prefix + code, message) { SourceSpan = at.SourceSpan });
     }
 
@@ -451,6 +482,7 @@ internal static class AssemblyContactAuthoring
             var measured = surfaces.Measure(contact.Kind, contact.ClearanceMm, a.Owner, a.Faces, b.Owner, b.Faces, contact.Limits is not null);
             if (measured.Pairs.Count > 0)
             {
+                if (contact is { IsInner: true, Kind: AssemblyContactKind.Welded }) Bores(contact, name, a, b);
                 var met = Contact(contact, name, a, b, measured.Pairs, null);
                 result.Add(contact.Weld is { } weld ? met with { Weld = Weld(contact, weld, name, a, b, measured.Pairs) } : met);
                 return;
@@ -464,6 +496,32 @@ internal static class AssemblyContactAuthoring
                 { Cut: null } when contact is { AEnd: not null, BEnd: not null } && a.Owner.Member is not null && b.Owner.Member is not null => " Give the contact a cut: Miter, or a cut: Butt or Cope with the member that runs through as primary.",
                 _ => "",
             }), contact.SourceSpan);
+        }
+
+        // What a pipe is welded to on its path has to be open where the pipe is, and as wide.
+        void Bores(AssemblyContactSource contact, string name, Port a, Port b)
+        {
+            if (new[] { (Pipe: a, Other: b), (Pipe: b, Other: a) }.Where(s => Wall(s.Pipe.Owner) is > 0).FirstOrDefault(s => Wall(s.Other.Owner) is null) is not { Pipe: { } pipe, Other: { } other }) return;
+            if (Openings(pipe).MaxBy(o => o.Radius) is not { Radius: > 0 } inside) return;
+            var there = Openings(other).Where(o => (o.Center - inside.Center).Length < 1e-3).Select(o => o.Radius).ToArray(); var wall = Wall(pipe.Owner)!.Value;
+            if (there.Length == 0)
+                Error("bore-closed", FormattableString.Invariant($"'{other.Path}' has no opening where '{pipe.Path}' is welded to it, so nothing can flow from one to the other. The pipe has a bore of {2 * inside.Radius:0.##} mm."), contact.SourceSpan);
+            else if (there.MinBy(r => Math.Abs(r - inside.Radius)) is var near && Math.Abs(near - inside.Radius) > wall / 2)
+                Error("bore-step", FormattableString.Invariant($"'{other.Path}' opens with {2 * near:0.##} mm where '{pipe.Path}' has a bore of {2 * inside.Radius:0.##} mm. That is a step of {Math.Abs(near - inside.Radius):0.##} mm, more than half of the pipe's {wall:0.##} mm wall. Give it the bore of the pipe there, or put a reducer between."), contact.SourceSpan);
+
+            static double? Wall(AssemblyInstanceIr o) => o.Member?.WallMm ?? o.Fitting?.WallMm ?? (o.Bent is { WallMm: > 0 } tube ? tube.WallMm : null);
+            // Whole circles that bound the flat faces of a port from inside.
+            IEnumerable<(Aetheris.Kernel.Core.Math.Point3D Center, double Radius)> Openings(Port port)
+            {
+                var body = geometry.InstanceBodies[port.Owner.StableId];
+                foreach (var id in port.Faces)
+                {
+                    var loops = body.Topology.GetFace(new(id)).LoopIds.Select(l => body.Topology.GetLoop(l).CoedgeIds.Select(c => body.GetEdgeCurve(body.Topology.GetCoedge(c).EdgeId).Circle3).ToArray()).Where(l => l.Length > 0 && l.All(c => c is not null)).Select(l => l[0]!.Value).ToArray();
+                    if (loops.Length == 0) continue;
+                    var outer = loops.Length == body.Topology.GetFace(new(id)).LoopIds.Count ? loops.Max(c => c.Radius) : double.PositiveInfinity;
+                    foreach (var circle in loops.Where(c => c.Radius < outer)) yield return (circle.Center, circle.Radius);
+                }
+            }
         }
 
         void Set(AssemblyContactSource contact, string name, IReadOnlyList<Port> a, IReadOnlyList<Port> b)

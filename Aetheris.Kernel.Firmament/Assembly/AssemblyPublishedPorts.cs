@@ -172,10 +172,10 @@ internal static class AssemblyPublishedPorts
         {
             if (declaration.Type.Name.Text == "Semantic")
                 foreach (var statement in declaration.Body?.Statements ?? [])
-                    if (statement is not DeclarationSyntax { Type.Name.Text: "Axis" or "Plane" or "Point" or "DatumFrame" or "Dimension" }
+                    if (statement is not DeclarationSyntax { Type.Name.Text: "Axis" or "Plane" or "Point" or "DatumFrame" or "Dimension" or "Int" }
                         and not DeclarationSyntax { Type.Name.Text: "Region", Name: not null, Body: null, Initializer: null })
                         diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic(statement is DeclarationSyntax ? "assembly-semantic-unresolved-member" : "assembly-semantic-field-unknown",
-                            $"Unrecognized member in Semantic '{declaration.Name?.Text}'; publish a typed Axis, Plane, Point, DatumFrame, Dimension or Region.", identity, statement.Span));
+                            $"Unrecognized member in Semantic '{declaration.Name?.Text}'; publish a typed Axis, Plane, Point, DatumFrame, Dimension, Int or Region.", identity, statement.Span));
             if (declaration.Type.Name.Text == "Expose" && declaration.Body?.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Semantic" && d.Body is not null) == true)
                 foreach (var statement in declaration.Body.Statements)
                     if (statement is not DeclarationSyntax { Type.Name.Text: "Semantic" } and not DeclarationSyntax { Type.Name.Text: "Region", Name: not null, Body: null, Initializer: null })
@@ -278,6 +278,15 @@ internal static class AssemblyPublishedPorts
                     return match.Value;
                 }
                 return $"DatumFrame {match.Groups["name"].Value} = [{string.Join(",", values.Select(value => value.ToString("R", CultureInfo.InvariantCulture)))}]";
+            });
+            // A published number may be worked out from parameters.
+            ports = Regex.Replace(ports, @"\b(?<kind>Dimension|Int)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<value>[^;{}]+);", match =>
+            {
+                var text = match.Groups["value"].Value.Trim(); var length = match.Groups["kind"].Value == "Dimension";
+                if (length && Regex.IsMatch(text, @"\btol\b") || !FirmamentNumericEvaluation.TryEvaluateScalar(text, out var number, out var unit) || !double.IsFinite(number)) return match.Value;
+                if (length ? unit != "mm" : unit.Length > 0 || Math.Abs(number - Math.Round(number)) > 1e-9)
+                { diagnostics.Add(new("assembly-port-number-invalid", $"Published {match.Groups["kind"].Value} '{match.Groups["name"].Value}' has to be {(length ? "a length" : "a whole number")}, and '{text}' is not.")); return match.Value; }
+                return $"{match.Groups["kind"].Value} {match.Groups["name"].Value} = {(length ? number : Math.Round(number)).ToString("0.############", CultureInfo.InvariantCulture)}{(length ? "mm" : "")};";
             });
             // Remaining literal vectors retain the definition's millimetre contract.
             ports = Regex.Replace(ports,@"\[[^]]+\]",m => Regex.Replace(m.Value,@"(?<number>[-+0-9.eE]+)mm\b", "${number}"));

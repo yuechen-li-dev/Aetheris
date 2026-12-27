@@ -561,7 +561,18 @@ public static partial class SurfaceMeshIrTessellator
     private static SurfacePatch? TryBuildCircularWall(BrepBody body, FaceId face, bool sameSense, SurfaceGeometry surface,
         IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans, SurfaceMeshPolicy policy, List<SurfaceMeshVertex> vertices, ref int nextId)
     {
-        if (body.GetLoopIds(face) is not [var first, var second]) return null;
+        // Two rims, each a loop of its own or both in one loop with a seam between them.
+        Coedge[] Uses(LoopId loop) => body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
+        LoopId first, second; Coedge[] firstUses, secondUses;
+        if (body.GetLoopIds(face) is [var one, var other]) (first, second, firstUses, secondUses) = (one, other, Uses(one), Uses(other));
+        else if (body.GetLoopIds(face) is [var only] && surface.Torus is null)
+        {
+            var uses = Uses(only); var seam = uses.GroupBy(use => use.EdgeId).Where(group => group.Count() == 2).Select(group => group.Key).ToArray();
+            if (seam.Length != 1) return null;
+            var at = Array.FindIndex(uses, use => use.EdgeId == seam[0]); uses = [.. uses[at..], .. uses[..at]]; var back = Array.FindIndex(uses, 1, use => use.EdgeId == seam[0]);
+            (first, second, firstUses, secondUses) = (only, only, uses[1..back], uses[(back + 1)..]);
+        }
+        else return null;
         var torus = surface.Torus;
         var cylinder = surface.Cylinder;
         var cone = surface.Cone;
@@ -585,8 +596,8 @@ public static partial class SurfaceMeshIrTessellator
             if (pole is { } vertex)
                 return TryBuildToroidalCap(body, face, sameSense, capped, rim, vertex, plans, policy, vertices, ref nextId);
         }
-        var a = ReadCircularRing(body, first, plans, Project, torus is not null);
-        var b = ReadCircularRing(body, second, plans, Project, torus is not null);
+        var a = ReadCircularRing(firstUses, plans, Project, torus is not null);
+        var b = ReadCircularRing(secondUses, plans, Project, torus is not null);
         if (a is null || b is null || a.Forward == b.Forward) return null;
         var (lower, upper) = a.Forward == sameSense ? (a, b) : (b, a);
         var span = upper.Station - lower.Station;
@@ -607,7 +618,7 @@ public static partial class SurfaceMeshIrTessellator
             : cylinder is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Cylinder, Cylinder: cylinder)
             : sphere is not null ? new SurfaceMeshSupport(SurfaceMeshSupportKind.Sphere, Sphere: sphere)
             : new SurfaceMeshSupport(SurfaceMeshSupportKind.Cone, Cone: cone);
-        return new(face, support, [first, second], cells, sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
+        return new(face, support, first == second ? [first] : [first, second], cells, sameSense, HasPeriodicUSeam: true, ChartId: CircularWallChart);
     }
 
     private static SurfacePatch? TryBuildToroidalCap(BrepBody body, FaceId face, bool sameSense, TorusSurface torus,
@@ -698,9 +709,12 @@ public static partial class SurfaceMeshIrTessellator
     private sealed record CircularRing(AngularVertex[] Samples, double Station, bool Forward);
 
     private static CircularRing? ReadCircularRing(BrepBody body, LoopId loop, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
+        Func<Point3D, (double U, double V)?> project, bool periodicStation = false, bool allowSplineEdges = false) =>
+        ReadCircularRing(body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray(), plans, project, periodicStation, allowSplineEdges);
+
+    private static CircularRing? ReadCircularRing(Coedge[] uses, IReadOnlyDictionary<EdgeId, SharedEdgeSamplePlan> plans,
         Func<Point3D, (double U, double V)?> project, bool periodicStation = false, bool allowSplineEdges = false)
     {
-        var uses = body.GetCoedgeIds(loop).Select(body.Topology.GetCoedge).ToArray();
         if (uses.Length == 0 || uses.Any(use => plans[use.EdgeId].CurveKind != CurveGeometryKind.Circle3
                 && !(allowSplineEdges && plans[use.EdgeId].CurveKind == CurveGeometryKind.BSpline3))) return null;
         var samples = new List<AngularVertex>();

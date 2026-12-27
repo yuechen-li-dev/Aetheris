@@ -13,8 +13,8 @@ The Standard Library is a shipped, curated catalog of typed Firmament product fa
 | Rack Panel | `Standard.Products.Electronics.RackPanel` | planar stock, symmetric mounting holes |
 | Standoff | `Standard.Products.Mechanical.Standoff` | circular spacer, clearance bore |
 | Welded Workbench | `Standard.Structural.WeldedWorkbench` | ten square tubes along the lines of a skeleton, `Welded` contacts, AP242 assembly, cut list JSON |
-| Generic Pipe / Elbow90 / Tee | `Standard.Piping` | dimensional, non-standards-claim piping product policies |
-| Pump Cooling Skid | `Standard.Piping.PumpSkid` | equipment-owned nozzle ports, scoped KeepOut exemptions, endpoint mates, deterministic accepted route, AP242 assembly |
+| Pipe runs | `Use Standard.Piping;` | `PipeRun`, `Pipe`, `Elbow` and schedule 40 sizes, to place [along a path](../firmament/piping.md) |
+| Pump Cooling Skid | `Standard.Piping.PumpSkid` | two machines with a welded pipe run between their ports, clear of a frame; AP242 assembly, cut list JSON |
 | Electronics Enclosure | `Standard.SheetMetal.ElectronicsEnclosure` | Sheet Metal, DFM, formed STEP, flat STEP, SVG |
 | Gear families | compiler-owned `PowerTransmission.Gears` declarations | Spur/internal involute, bounded straight bevel/miter, typed `Interface<Gear>`, deterministic AP242 |
 | Ratchet and pawl | compiler-owned `PowerTransmission.Ratchets` declarations | Asymmetric ratchet teeth, pawl/pivot geometry, one-way interface metadata |

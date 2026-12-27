@@ -36,10 +36,6 @@ public static class FirmamentStandardLibraryResolver
         new("Standard.Products.Mechanical", "FlangedAdapter", "FlangedAdapterTemplate", "FlangedAdapterPolicy", "StandardFlangedAdapter"),
         new("Standard.Products.Mechanical", "Standoff", "StandoffTemplate", "StandoffPolicy", "StandardStandoff"),
         new("Standard.Products.Electronics", "RackPanel", "RackPanelTemplate", "RackPanelPolicy", "StandardRackPanel"),
-        new("Standard.Piping", "Pipe", "PipeTemplate", "PipeProductPolicy", "StandardPipe"),
-        new("Standard.Piping", "Elbow90", "Elbow90Template", "Elbow90Policy", "StandardElbow90"),
-        new("Standard.Piping", "Tee", "TeeTemplate", "TeePolicy", "StandardTee"),
-        new("Standard.Piping", "PumpSkid", "PumpSkidTemplate", "PumpSkidPolicy", "StandardPumpSkid"),
     ];
 
     internal static bool IsModule(string module) => module == DimensionalTolerancePolicy.Module || Exports.Any(e => e.Module == module);
@@ -66,7 +62,7 @@ public static class FirmamentStandardLibraryResolver
             errors.Add($"{UnknownModule}:{module}: shipped Standard Library module could not be resolved");
 
         var references = Regex.Matches(source,
-                @"\b(?:Standard\.Products\.(?:Office|Mechanical|Electronics)|Standard\.Piping)\.[A-Za-z_][A-Za-z0-9_]*\b",
+                @"\bStandard\.Products\.(?:Office|Mechanical|Electronics)\.[A-Za-z_][A-Za-z0-9_]*\b",
                 RegexOptions.CultureInvariant)
             .Cast<Match>().Select(match => match.Value).Distinct(StringComparer.Ordinal).ToArray();
         var selected = new HashSet<Export>();

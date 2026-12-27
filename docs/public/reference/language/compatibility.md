@@ -10,8 +10,8 @@ read it; do not write it.
 The historical combination `model` with `units mm`, `solid name: Box`, `modify` and `hole<shaft>` are
 V1 forms, still accepted for compatibility. Bare lengths inherit millimetres only in the historical
 primitive grammar and domain fields that admit them. Length fields in current
-mechanical authoring require explicit units. Historical Piping,
-SectionChain and Set positions may accept bare millimetres; WireForm Length
+mechanical authoring require explicit units. Historical SectionChain
+and Set positions may accept bare millimetres; WireForm Length
 requires a unit. An explicit angle is never a substitute for a length. This is not a second preferred style.
 
 Historical immutable Box derivation uses

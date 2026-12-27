@@ -273,7 +273,7 @@ public sealed class AssemblyM0Compiler
             diagnostics.Add(new("assembly-instance-path-collision", "Assembly contains duplicate deterministic instance paths."));
         return flat.Select(x => new AssemblyInstanceIr(x.id, x.path, x.member.Kind, x.member.DefinitionIdentity, x.parent,
             flat.Where(c => c.parent == x.id).Select(c => c.id).Order(StringComparer.Ordinal).ToArray(), x.semantic,
-            x.member.ExplicitTransform, null, [.. x.member.Provenance ?? [], .. PatternProvenance(x.path)], x.member.PlacementAuthority, x.member.IsEncapsulatedDefinition, x.member.DatumSeat, x.member.MaterialSelection) { Member = x.member.Member, Bent = x.member.Bent }).ToArray();
+            x.member.ExplicitTransform, null, [.. x.member.Provenance ?? [], .. PatternProvenance(x.path)], x.member.PlacementAuthority, x.member.IsEncapsulatedDefinition, x.member.DatumSeat, x.member.MaterialSelection) { Member = x.member.Member, Bent = x.member.Bent, Fitting = x.member.Fitting, Run = x.member.Run, Centreline = x.member.Centreline, Clearances = x.member.Clearances }).ToArray();
 
         IEnumerable<SemanticProvenance> PatternProvenance(AssemblyPath path)
         {

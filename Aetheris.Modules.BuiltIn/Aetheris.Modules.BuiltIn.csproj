@@ -4,7 +4,6 @@
     <ProjectReference Include="..\Aetheris.Humanoid\Aetheris.Humanoid.csproj" />
     <ProjectReference Include="..\Aetheris.Modules\Aetheris.Modules.csproj" />
     <ProjectReference Include="..\Aetheris.Surfacing\Aetheris.Surfacing.csproj" />
-    <ProjectReference Include="..\Aetheris.Piping\Aetheris.Piping.csproj" />
     <ProjectReference Include="..\Aetheris.SheetMetal\Aetheris.SheetMetal.csproj" />
     <ProjectReference Include="..\Aetheris.PlasticShell\Aetheris.PlasticShell.csproj" />
   </ItemGroup>

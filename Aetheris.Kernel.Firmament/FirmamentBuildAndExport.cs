@@ -21,7 +21,6 @@ using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.StandardLibrary;
-using Aetheris.Kernel.Firmament.Piping;
 using Aetheris.Surfacing;
 
 namespace Aetheris.Kernel.Firmament;
@@ -74,23 +73,6 @@ public static partial class FirmamentBuildAndExport
         var frontend = FirmamentFrontendSchemas.Select(sourceText);
         if (!frontend.IsSuccess) return KernelResult<FirmamentBuildAndExportResult>.Failure(frontend.LocatedDiagnostics.Select(d => SchemaDiagnostic(d.Code + ": " + d.Message)).ToArray());
         sourceText = frontend.Source;
-        if (PipingAuthoring.IsPipingSource(sourceText))
-        {
-            var piping = PipingAuthoring.Compile(sourceText, fullSourcePath);
-            if (!piping.IsSuccess || piping.StepText is null || piping.Report is null)
-                return KernelResult<FirmamentBuildAndExportResult>.Failure(piping.KernelDiagnostics());
-            var pipingOutputPath = string.IsNullOrWhiteSpace(outputPath) ? ResolveDefaultOutputPath(fullSourcePath) : Path.GetFullPath(outputPath);
-            Directory.CreateDirectory(Path.GetDirectoryName(pipingOutputPath)!);
-            File.WriteAllText(pipingOutputPath, piping.StepText, new UTF8Encoding(false));
-            var stem = Path.Combine(Path.GetDirectoryName(pipingOutputPath)!, Path.GetFileNameWithoutExtension(pipingOutputPath));
-            var routingPath = stem + ".routing.json"; var cutListPath = stem + ".cutlist.json"; var bomPath = stem + ".bom.json";
-            File.WriteAllText(routingPath, PipingAuthoring.RoutingJson(piping.Report), new UTF8Encoding(false));
-            File.WriteAllText(cutListPath, PipingAuthoring.CutListJson(piping.Report), new UTF8Encoding(false));
-            File.WriteAllText(bomPath, PipingAuthoring.BomJson(piping.Report), new UTF8Encoding(false));
-            var report = piping.Report with { RoutingReportArtifactPath = routingPath, CutListArtifactPath = cutListPath, BomArtifactPath = bomPath };
-            return KernelResult<FirmamentBuildAndExportResult>.Success(new(fullSourcePath, pipingOutputPath,
-                new(piping.StepText, "piping-system:" + report.PipingSystem, -1, "Assembly", "PipingSystem", Piping: report)));
-        }
         var library = FirmamentStandardLibraryResolver.Resolve(sourceText, out var libraryDiagnostics);
         if (library is null)
             return KernelResult<FirmamentBuildAndExportResult>.Failure(LibraryDiagnostics(libraryDiagnostics));
@@ -173,13 +155,6 @@ public static partial class FirmamentBuildAndExport
         var frontend = FirmamentFrontendSchemas.Select(normalized);
         if (!frontend.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(frontend.LocatedDiagnostics.Select(d => SchemaDiagnostic(d.Code + ": " + d.Message)).ToArray());
         normalized = frontend.Source;
-        if (PipingAuthoring.IsPipingSource(normalized))
-        {
-            var piping = PipingAuthoring.Compile(normalized, sourceDirectory ?? "memory");
-            return piping.IsSuccess && piping.StepText is not null && piping.Report is not null
-                ? KernelResult<FirmamentStepExportResult>.Success(new(piping.StepText, "piping-system:" + piping.Report.PipingSystem, -1, "Assembly", "PipingSystem", Piping: piping.Report))
-                : KernelResult<FirmamentStepExportResult>.Failure(piping.KernelDiagnostics());
-        }
         var library = FirmamentStandardLibraryResolver.Resolve(normalized, out var libraryDiagnostics);
         if (library is null)
             return KernelResult<FirmamentStepExportResult>.Failure(LibraryDiagnostics(libraryDiagnostics));
@@ -3334,7 +3309,7 @@ public static partial class FirmamentBuildAndExport
             { RuntimeBody = cylindricalBody, RuntimeCorrespondence = cylindricalCorrespondence, MaterializedFeatures = FirmamentFeatureAccounting.Receipts(target, "Perforation", feature.Name) });
         }
         if (document.Solid.Name != target || document.Solid.Box is not { Size.Count: 3 } box)
-            return Failure("perforation-cylindrical-topology-unavailable: the piping authority constructs constant-thickness annular stock, but the current BRep Boolean route does not materialize radial cylinder-to-cylinder intersections on its wall");
+            return Failure("perforation-cylindrical-topology-unavailable: the current BRep Boolean route does not materialize radial cylinder-to-cylinder intersections on its wall");
         var plan = FirmamentPerforationPlanner.Plan(box.Size[0], box.Size[1], feature);
         if (!plan.Succeeded) return Failure(plan.Diagnostic!);
         var featureId = $"{target}.{feature.Name}";

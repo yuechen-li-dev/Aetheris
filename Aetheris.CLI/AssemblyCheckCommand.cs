@@ -35,7 +35,7 @@ internal static class AssemblyCheckCommand
             if (json)
                 stdout.WriteLine(JsonSerializer.Serialize(new
                 {
-                    success = compiled.IsSuccess, source, clearanceMm = clearance, contacts = compiled.Ir?.Contacts,
+                    success = compiled.IsSuccess, source, clearanceMm = clearance, contacts = compiled.Ir?.Contacts, clearances = compiled.Ir?.Clearances,
                     undeclared = survey?.Undeclared, notAnalysed = survey?.NotAnalysed, notAnalysedPartPairs = survey?.NotAnalysedPartPairs, diagnostics = compiled.Diagnostics,
                 }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }));
             else
@@ -46,6 +46,8 @@ internal static class AssemblyCheckCommand
                 else if (survey is not null)
                 {
                     Report(compiled.Ir!.Contacts, survey, clearance, stdout);
+                    foreach (var c in compiled.Ir.Clearances)
+                        stdout.WriteLine($"Clearance {c.Name}: " + (c.LeastMm is { } least ? $"{Number(least)} mm from {c.Of} to {c.Nearest}" : $"nothing else is round {c.Of}") + $", {Number(c.RequiredMm)} mm required");
                     if (compiled.Ir.OverlapsNotChecked is { Count: > 0 } skipped)
                         stdout.WriteLine($"Overlap not checked, because a face has no mesh: {string.Join(", ", skipped)}");
                 }

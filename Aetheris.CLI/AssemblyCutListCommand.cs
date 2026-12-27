@@ -22,7 +22,7 @@ internal static class AssemblyCutListCommand
         var list = AssemblyCutList.Of(compiled.Ir!);
         if (args.Length == 2) { stdout.WriteLine((list ?? new(compiled.Ir!.Name, [], [], null)).ToJson()); return 0; }
         if (list is null) { stdout.WriteLine("No part of this assembly is placed along a line or a path, and none is welded."); return 0; }
-        stdout.WriteLine($"{list.Assembly}: {string.Join(", ", new[] { list.Pieces.Count > 0 || list.Bent.Count == 0 ? $"{list.Pieces.Sum(p => p.Quantity)} pieces in {list.Pieces.Count} shapes" : null, list.Bent.Count > 0 ? $"{list.Bent.Sum(p => p.Quantity)} bent in {list.Bent.Count} shapes" : null, list.Welds.Count > 0 || list.Bent.Count == 0 ? $"{list.Welds.Count} welds" : null }.OfType<string>())}" + (list.MassKg is { } mass ? FormattableString.Invariant($", {mass:0.###} kg") : ""));
+        stdout.WriteLine($"{list.Assembly}: {string.Join(", ", new[] { list.Pieces.Count > 0 || list.Bent.Count == 0 ? $"{list.Pieces.Sum(p => p.Quantity)} pieces in {list.Pieces.Count} shapes" : null, list.Bent.Count > 0 ? $"{list.Bent.Sum(p => p.Quantity)} bent in {list.Bent.Count} shapes" : null, list.Fittings.Count > 0 ? $"{list.Fittings.Sum(p => p.Quantity)} fittings in {list.Fittings.Count} shape{(list.Fittings.Count == 1 ? "" : "s")}" : null, list.Welds.Count > 0 || list.Bent.Count == 0 ? $"{list.Welds.Count} welds" : null }.OfType<string>())}" + (list.MassKg is { } mass ? FormattableString.Invariant($", {mass:0.###} kg") : ""));
         foreach (var p in list.Pieces)
             stdout.WriteLine(FormattableString.Invariant($"  {p.Quantity} x {p.Section}  stock {p.StockLengthMm:0.###} mm, finished {p.FinishedLengthMm:0.###} mm, {End(p.Start)} / {End(p.End)}")
                 + (p.Material is null ? "" : $", {p.Material}") + ": " + string.Join(", ", p.Pieces.Select(x => x.Part)));
@@ -32,8 +32,13 @@ internal static class AssemblyCutListCommand
             foreach (var bend in b.Bends) stdout.WriteLine(FormattableString.Invariant($"      straight {bend.StraightMm:0.###} mm, turn {bend.RotateDegrees:0.###}°, bend {bend.AngleDegrees:0.###}° at {bend.RadiusMm:0.###} mm  ({bend.Name})"));
             stdout.WriteLine(FormattableString.Invariant($"      straight {b.LastStraightMm:0.###} mm"));
         }
-        foreach (var w in list.Welds)
-            stdout.WriteLine($"  {w.Name}: {(w.Kind is null ? "weld not stated" : FormattableString.Invariant($"{w.Kind} {w.SizeMm:0.###} mm"))}, {w.A} to {w.B}"
+        foreach (var f in list.Fittings)
+            stdout.WriteLine(FormattableString.Invariant($"  {f.Quantity} x {f.Section}  {f.AngleDegrees:0.###}° at {f.RadiusMm:0.###} mm") + (f.Material is null ? "" : $", {f.Material}") + ": " + string.Join(", ", f.Parts));
+        // The joints of a pipe run are all alike, so they take one line. The file lists each.
+        foreach (var run in list.Welds.Where(w => w.Kind == AssemblyWeldKind.Butt).GroupBy(w => (Run: w.Name[..Math.Max(0, w.Name.LastIndexOf('.'))], w.AroundMm)))
+            stdout.WriteLine(FormattableString.Invariant($"  {run.Key.Run}: {run.Count()} butt welds, {run.Key.AroundMm:0.#} mm all round each"));
+        foreach (var w in list.Welds.Where(w => w.Kind != AssemblyWeldKind.Butt))
+            stdout.WriteLine($"  {w.Name}: {(w.Kind is null ? "weld not stated" : w.SizeMm is null ? w.Kind.ToString() : FormattableString.Invariant($"{w.Kind} {w.SizeMm:0.###} mm"))}, {w.A} to {w.B}"
                 + (w.AroundMm is { } around ? FormattableString.Invariant($", {around:0.#} mm all round") : ""));
         return 0;
 

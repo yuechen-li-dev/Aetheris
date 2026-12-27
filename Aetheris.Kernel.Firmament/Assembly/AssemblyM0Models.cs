@@ -97,6 +97,12 @@ public sealed record AssemblyMemberSource(
 {
     public AssemblyMember? Member { get; init; }
     public AssemblyBentPart? Bent { get; init; }
+    /// <summary>Set on an elbow or other fitting of a pipe run.</summary>
+    public AssemblyFitting? Fitting { get; init; }
+    /// <summary>Set on the group that a pipe run is.</summary>
+    public AssemblyPipeRun? Run { get; init; }
+    internal AssemblyCentreline? Centreline { get; init; }
+    internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
     internal AssemblyPathSource? AlongPath { get; init; }
 }
 
@@ -193,6 +199,10 @@ public sealed record AssemblyInstanceIr(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AssemblyMember? Member { get; init; }
     public AssemblyBentPart? Bent { get; init; }
+    public AssemblyFitting? Fitting { get; init; }
+    public AssemblyPipeRun? Run { get; init; }
+    internal AssemblyCentreline? Centreline { get; init; }
+    internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
 }
 
 public sealed record MateEndpointIr(string Role, AssemblyPath ParticipantPath, string ParticipantSemanticValueId, IReadOnlyList<string> RequiredCapabilities);
@@ -324,6 +334,8 @@ public sealed record AssemblyIr(
     /// <summary>Declared contacts, measured on the placed bodies. Empty until geometry exists. A contact places nothing.</summary>
     public IReadOnlyList<AssemblyContactIr> Contacts { get; init; } = [];
     internal IReadOnlyList<AssemblyContactSource> ContactSources { get; init; } = [];
+    /// <summary>Every required clearance, with the least distance that was found.</summary>
+    public IReadOnlyList<AssemblyClearanceIr> Clearances { get; init; } = [];
     /// <summary>Parts with a face that cannot be meshed, so overlaps with them were not looked for.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> OverlapsNotChecked { get; init; } = [];
     // The same exact frame-relation data drives pose evaluation, but authored

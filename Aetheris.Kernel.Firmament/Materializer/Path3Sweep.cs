@@ -23,7 +23,7 @@ internal sealed record Path3Sweep(string Name, string PathName, Path3Geometry Pa
         if (!syntax.IsSuccess) return Fail(string.Join("; ", syntax.Diagnostics.Select(d => d.Code + ": " + d.Message)));
 
         var diagnostics = new List<string>();
-        FirmamentV2Parser.BindMaterialDomainScope(document, "Sweep", diagnostics);
+        FirmamentV2Parser.BindMaterialDomainScope(document, "Sweep", diagnostics, bindsStatics: true);
         if (declarations.Any(d => d.Type.Name.Text == "Pmi")) diagnostics.Add("a Sweep along a Path3 does not export semantic PMI.");
         var hollow = sweep.Type.Arguments is [{ Name: null, Value: ReferenceSyntax { Name.Text: "Hollow" } }];
         if (sweep.Type.Arguments.Count > 0 && !hollow) diagnostics.Add("write Sweep, or Sweep<Hollow> for a tube.");

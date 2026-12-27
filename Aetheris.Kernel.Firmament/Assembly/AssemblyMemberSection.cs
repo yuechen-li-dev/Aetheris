@@ -29,7 +29,7 @@ internal sealed class AssemblyMemberSection
     /// <summary>The section a Struct extrudes, or why it cannot stand along a line.</summary>
     internal static AssemblyMemberSection? Read(string catalog, string template, string application, double length, out string? refusal)
     {
-        var declarations = AssemblyDeclarationScope.Closure(catalog, template) ?? catalog;
+        var declarations = AssemblyDeclarationScope.Closure(catalog, template, application) ?? catalog;
         var expanded = FirmamentTemplateSourceCompiler.Expand($"Model __Member {{\nUnits: mm\n{declarations}\nStruct __Section = {application}\n}}\n", out var errors);
         if (expanded is null || errors.Count > 0) { refusal = "could not be specialized: " + string.Join("; ", errors); return null; }
         var (profile, _, diagnostics) = ProfileAuthoringParser.Parse(expanded.ExpandedSource);

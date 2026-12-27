@@ -201,7 +201,7 @@ public sealed class ForgeProtocolHost
             ["RackPanelTemplate"] = ("Standard.Products.Electronics.RackPanel", "Rack Panel", "Metric planar equipment panel with symmetric mounting holes and configurable edge inset."),
             ["StandoffTemplate"] = ("Standard.Products.Mechanical.Standoff", "Standoff", "Compact cylindrical spacer with a concentric fastener-clearance bore."),
             ["WeldedWorkbenchTemplate"] = ("Standard.Structural.WeldedWorkbench", "Welded Workbench", "Square-tube workbench frame: ten members along the lines of a skeleton, mitred and butted corners, an AP242 assembly and a cut list."),
-            ["PumpSkidTemplate"] = ("Standard.Piping.PumpSkid", "Pump Cooling Skid", "Routable semantic piping skid with equipment-owned nozzle stubs, target-port-scoped KeepOut exemptions, endpoint mates, deterministic accepted routing, AP242 assembly, BOM, and pipe Cut List."),
+            ["PumpSkidTemplate"] = ("Standard.Piping.PumpSkid", "Pump Cooling Skid", "Two machines on a skid with a welded pipe run between their ports, kept clear of the frame that it crosses: an AP242 assembly and a cut list with its elbows."),
         };
         var records = products.Records.ToDictionary(record => record.Name, StringComparer.Ordinal);
         var enums = products.Enums.ToDictionary(value => value.Name, StringComparer.Ordinal);
@@ -211,7 +211,7 @@ public sealed class ForgeProtocolHost
             var definition = definitions[item.Name];
             var recordName = item.Parameters.Single().TypeName;
             var isolatedSource = StandardProductTemplateLibrary.GetTemplateSource(item.Name, recordName);
-            var artifacts = item.Name == "WeldedWorkbenchTemplate" ? new[] { ForgeArtifactKind.StepAp242, ForgeArtifactKind.CutListJson } : [ForgeArtifactKind.StepAp242];
+            var artifacts = item.Name is "WeldedWorkbenchTemplate" or "PumpSkidTemplate" ? new[] { ForgeArtifactKind.StepAp242, ForgeArtifactKind.CutListJson } : [ForgeArtifactKind.StepAp242];
             return new RegisteredTemplate(definition.Id, definition.Name, productVersion, definition.Documentation,
                 isolatedSource, item, records, enums, staticRecords, artifacts, true);
         });
@@ -410,7 +410,7 @@ public sealed class ForgeProtocolHost
         kind == ForgeArtifactKind.StepAp242
             ? (templateId == PaperclipTemplateLibrary.TemplateId ? "paperclip.step" : templateId == "Standard.Structural.WeldedWorkbench" ? "welded-workbench.step" : templateId == "Standard.Piping.PumpSkid" ? "pump-skid.step" : "part.step", "model/step", result.StepText)
             : kind == ForgeArtifactKind.CutListJson && cutList is not null
-                ? ("welded-workbench.cutlist.json", "application/json", cutList.ToJson())
+                ? (templateId == "Standard.Piping.PumpSkid" ? "pump-skid.cutlist.json" : "welded-workbench.cutlist.json", "application/json", cutList.ToJson())
                 : throw new InvalidOperationException($"Native Firmament artifact kind '{kind}' has no generator.");
 
     private static ForgeProtocolDiagnostic FromFirmamentDiagnostic(string value)

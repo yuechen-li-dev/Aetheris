@@ -11,7 +11,18 @@ namespace Aetheris.Kernel.Firmament.Assembly;
 public sealed record AssemblyBentPart(string Path, string Section, double DiameterMm, double WallMm, double LengthMm, IReadOnlyList<Path3Bend> Bends, double LastStraightMm);
 
 /// <summary>What a part that stands along a Path3 waits for until the parts that the path names are placed.</summary>
-internal sealed record AssemblyPathSource(string Path, string Section, string Parameter, Path3Source Route, Path3Sweep Sweep, SemanticSourceSpan? Span);
+internal sealed record AssemblyPathSource(string Path, string Section, string Parameter, Path3Source Route, Path3Sweep Sweep, SemanticSourceSpan? Span)
+{
+    /// <summary>Made of straight pipes and elbows, not bent in one piece.</summary>
+    internal bool IsRun { get; init; }
+}
+
+/// <summary>A pipe run: a group of straight pipes and elbows, welded end to end.</summary>
+/// <param name="First">The piece that it starts with, and Last the one that it ends with.</param>
+public sealed record AssemblyPipeRun(string Path, string Section, double DiameterMm, double WallMm, double LengthMm, int Pipes, int Elbows, string First, string Last);
+
+/// <summary>An elbow. The radius is that of its centreline.</summary>
+public sealed record AssemblyFitting(string Section, double DiameterMm, double WallMm, double AngleDegrees, double RadiusMm);
 
 /// <summary>
 /// <c>Placement { along: lines.Supply }</c> with a Path3. Parts are placed first, then their ports are read, then the paths, then the
@@ -22,7 +33,7 @@ internal static class AssemblyPaths
     /// <summary>What the Struct sweeps, or why it cannot stand along a path.</summary>
     internal static Path3Sweep? Sweep(string catalog, string template, string application, Path3Geometry probe, out string? refusal)
     {
-        var declarations = AssemblyDeclarationScope.Closure(catalog, template) ?? catalog;
+        var declarations = AssemblyDeclarationScope.Closure(catalog, template, application) ?? catalog;
         var expanded = FirmamentTemplateSourceCompiler.Expand($"Model __PathPart {{\nUnits: mm\n{declarations}\nStruct __Swept = {application}\n}}\n", out var errors);
         if (expanded is null || errors.Count > 0) { refusal = "could not be specialized: " + string.Join("; ", errors); return null; }
         var parsed = Path3Sweep.TryParse(expanded.ExpandedSource);
@@ -37,9 +48,9 @@ internal static class AssemblyPaths
         if (!source.Root.Flatten().Any(m => m.AlongPath is not null)) return source;
         var placed = new AssemblyM0Compiler().Compile(source);
         if (!placed.IsSuccess || placed.Ir is not { } ir) { diagnostics.AddRange(placed.Diagnostics); return null; }
-        var moves = (ir.Joints ?? []).Any(joint => joint.DegreesOfFreedom > 0); var failed = false;
+        var moves = (ir.Joints ?? []).Any(joint => joint.DegreesOfFreedom > 0); var failed = false; var welds = new List<AssemblyContactSource>();
         var root = Visit(source.Root, source.Root.Name, source.Root.Name, source.Root.Name);
-        return failed ? null : source with { Root = root };
+        return failed ? null : source with { Root = root, Contacts = [.. source.Contacts, .. welds] };
 
         // owner is the assembly whose layout holds the path; its frame is the layout's.
         AssemblyMemberSource Visit(AssemblyMemberSource member, string path, string parent, string owner)
@@ -94,8 +105,12 @@ internal static class AssemblyPaths
                         + (step is null ? "Add a Corner in front of it" : $"Place '{step.Name}' in front of it") + $", as {place.Port}.At(0mm, 0mm, 100mm).");
             }
 
+            // The parts whose ports it runs between, as far as those are ports.
+            var ends = new[] { along.Route.From, along.Route.To }.Where(p => p.Port is not null).Select(p => new[] { owner + "." + p.Port, p.Port! }.First(f => Frame(f) is not null))
+                .Select(full => open.Where(i => full.StartsWith(i.Path + ".", StringComparison.Ordinal)).MaxBy(i => i.Path.Segments.Count)!.Path.ToString()).ToArray();
+            if (along.IsRun) return Run();
             var (local, origin, zAxis, yAxis) = route.InOwnAxes();
-            if ((along.Sweep with { Path = local }).Plan(out why) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be bent along '{along.Path}': {why}");
+            if ((along.Sweep with { Path = local }).Plan(out var why2) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be bent along '{along.Path}': {why2}");
             var x = yAxis.Cross(zAxis);
             // Tubes bent alike are one definition, whatever their corners are called.
             var shape = local with { Steps = local.Steps.Select((s, i) => s with { Name = "Turn" + (i + 1) }).ToArray() };
@@ -105,8 +120,43 @@ internal static class AssemblyPaths
             {
                 AlongPath = null, DefinitionIdentity = prefix + (prefix.EndsWith('<') ? "" : ", ") + along.Parameter + ": " + shape.Write() + ">",
                 ExplicitTransform = new((own * home * World(parent).Inverse()).ToRowMajor()), PlacementAuthority = PlacementAuthority.AuthoredFrame,
+                Centreline = new(plan.Operations, along.Sweep.DiameterMm / 2, ends),
                 Bent = new(along.Path, along.Section, along.Sweep.DiameterMm, along.Sweep.WallMm, Math.Round(plan.TotalWireLengthMm, 6), bends, last),
             };
+
+            AssemblyMemberSource Run()
+            {
+                if ((along.Sweep with { Path = route }).Plan(out var why) is not { } plan) return Refuse("unbendable", $"'{path}' cannot be laid along '{along.Path}': {why}");
+                var toParent = home * World(parent).Inverse(); double outer = along.Sweep.DiameterMm, wall = along.Sweep.WallMm; var size = FormattableString.Invariant($"diameter: {outer:0.#########}mm, wall: {wall:0.#########}mm");
+                var pieces = new List<AssemblyMemberSource>(); AssemblyMemberSource pipe = member.Children.Single(c => c.Name == "Pipe"), elbow = member.Children.Single(c => c.Name == "Elbow");
+                foreach (var operation in plan.Operations)
+                {
+                    var bend = operation as WireBendAir; var z = operation.Input.Tangent.ToVector(); var y = bend?.PlaneNormal.ToVector() ?? operation.Input.Up.ToVector(); var x = y.Cross(z); var at = operation.Input.Position;
+                    var place = Transform3D.FromRowMajor([x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, at.X, at.Y, at.Z, 1]);
+                    var name = bend?.Name ?? "Pipe" + (pieces.Count(p => p.Member is not null) + 1);
+                    if (pieces.Any(p => p.Name == name)) return Refuse("run-name", $"'{path}' has a corner called '{name}', which is the name of one of its pipes. Call the corner something else.");
+                    var length = Math.Round(operation.LengthMm, 9); var shared = (bend is null ? pipe : elbow) with { Name = name, ExplicitTransform = new(place.ToRowMajor()), PlacementAuthority = PlacementAuthority.AuthoredFrame };
+                    string Of(string arguments) => shared.DefinitionIdentity[..(shared.DefinitionIdentity.IndexOf('<') + 1)] + size + arguments + ">";
+                    if (bend is null)
+                    {
+                        var area = Math.PI * wall * (outer - wall); var square = new AssemblyMemberEnd(AssemblyEndCutKind.Square, 0);
+                        pieces.Add(shared with { DefinitionIdentity = Of(FormattableString.Invariant($", length: {length:0.#########}mm")), Member = new(along.Path, $"Pipe<{size}>", length, length, length, square, square, area, area * length, wall) { AroundStartMm = Math.PI * outer, AroundEndMm = Math.PI * outer } });
+                    }
+                    else
+                    {
+                        var angle = Math.Round(bend.AngleRadians * 180 / Math.PI, 9);
+                        pieces.Add(shared with { DefinitionIdentity = Of(FormattableString.Invariant($", bend: {bend.RadiusMm:0.#########}mm, angle: {angle:0.#########}deg")), Fitting = new($"Elbow<{size}>", outer, wall, angle, bend.RadiusMm) });
+                    }
+                }
+                var called = path[(path.IndexOf('.') + 1)..];
+                for (var i = 1; i < pieces.Count; i++)
+                    welds.Add(new(called + ".Weld" + i, AssemblyContactKind.Welded, [path + "." + pieces[i - 1].Name], [path + "." + pieces[i].Name], null, null, null, along.Span) { AEnd = "End", BEnd = "Start", Weld = new(null, null, AssemblyWeldKind.Butt, null) });
+                return member with
+                {
+                    AlongPath = null, Children = pieces, ExplicitTransform = new(toParent.ToRowMajor()), Centreline = new(plan.Operations, outer / 2, ends),
+                    Run = new(along.Path, along.Section, outer, wall, Math.Round(plan.TotalWireLengthMm, 6), pieces.Count(p => p.Member is not null), pieces.Count(p => p.Fitting is not null), pieces[0].Name, pieces[^1].Name),
+                };
+            }
         }
 
         Transform3D World(string path) => Transform3D.FromRowMajor((ir.Instances.Single(i => i.Path.ToString() == path).ResolvedTransform ?? AssemblyTransform.Identity).Matrix);

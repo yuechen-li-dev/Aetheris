@@ -41,7 +41,8 @@ internal static class AssemblyDeclarationScope
 
     /// <summary>The closure of <paramref name="name"/>'s declaration, or null when the catalog has no
     /// declaration that owns that name alone (the caller then uses the whole catalog).</summary>
-    public static string? Closure(string declarations, string name)
+    /// <param name="application">Names that it mentions, such as a Static given as an argument, are kept as well.</param>
+    public static string? Closure(string declarations, string name, string? application = null)
     {
         ArgumentNullException.ThrowIfNull(declarations);
         IReadOnlyList<Declaration> split;
@@ -67,6 +68,11 @@ internal static class AssemblyDeclarationScope
             pending.Enqueue(index);
         }
         foreach (var owner in owners) Include(IndexOf(split, owner));
+        if (application is not null)
+        {
+            var mentioned = FirmamentLanguageAnalysisService.Lex(application).Where(t => t.Shape == "identifier").Select(t => t.Text).ToHashSet(StringComparer.Ordinal);
+            for (var i = 0; i < split.Count; i++) if (split[i].Names.Overlaps(mentioned)) Include(i);
+        }
         while (true)
         {
             while (pending.Count > 0)

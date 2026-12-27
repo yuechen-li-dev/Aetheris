@@ -39,7 +39,8 @@ Agreed 2026-12-25.
   Report `reports/2026-12/members-holes-and-copes.md`.
 - [x] **11a. `Path3`.** Paths through space in a layout, between ports, with corners and `Follow`; `BentTube` and `RoundWire` stand
   along them. Replaces `WireRoute` and `bind`. Report `reports/2026-12/path3-tubes-and-wires.md`, with the findings on Piping.
-- [ ] **11b. `PipeRun`** along a `Path3`: straight pipe and welded elbows, clearance between parts, cut list. Then delete
-  `PipingSystem` and the `Aetheris.Piping` module.
-- [ ] **11c. `aetheris asm route`** writes named corners into the source. The search of `OrthogonalAutoRouter` moves there.
+- [x] **11b. `PipeRun`** along a `Path3`: straight pipe and welded elbows, seated ends, `Clearance` between parts, cut list.
+  `PipingSystem` and the `Aetheris.Piping` module are gone. Report `reports/2026-12/pipe-runs.md`.
+- [ ] **11c. `aetheris asm route`** writes named corners into the source. The search to start from is
+  `Aetheris.Kernel.Firmament/Piping/OrthogonalAutoRouter.cs` in commit `0c46b2e4`.
 - [ ] **11d. Fittings** as parts with `In` and `Out`, inline on a path; flanges; then the tee, which needs a radial hole in a round tube.

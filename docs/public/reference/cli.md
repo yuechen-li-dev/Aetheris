@@ -113,8 +113,7 @@ Rules and limits:
   refused with `usd-brep-unsupported`.
 - `--usd` applies to parts built by the mechanical route. Sculpting, sheet metal,
   section chains, molds, assemblies, drawings, analyses and CNC jobs are refused
-  with `usd-part-unsupported`, as are routes that keep no in-memory body, such
-  as piping systems.
+  with `usd-part-unsupported`, as are routes that keep no in-memory body.
 - When the build's STEP cannot be regenerated from the stored body, the file
   says so in `aetheris:stepNotReproducible`, and `build part.usda` refuses with
   `usd-step-not-reproducible`.

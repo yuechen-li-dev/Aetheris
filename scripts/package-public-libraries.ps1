@@ -66,7 +66,6 @@ $roots = @(
     "Aetheris.Kernel.StandardLibrary/Aetheris.Kernel.StandardLibrary.csproj",
     "Aetheris.Continuum/Aetheris.Continuum.csproj",
     "Aetheris.Surfacing/Aetheris.Surfacing.csproj",
-    "Aetheris.Piping/Aetheris.Piping.csproj",
     "Aetheris.SheetMetal/Aetheris.SheetMetal.csproj",
     "Aetheris.Modules.BuiltIn/Aetheris.Modules.BuiltIn.csproj",
     "Aetheris.Kernel.Firmament/Aetheris.Kernel.Firmament.csproj",

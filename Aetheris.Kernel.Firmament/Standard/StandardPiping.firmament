@@ -1,0 +1,44 @@
+// Pipe runs: Use Standard.Piping; then place a PipeRun along a Path3. The run is made of the Pipe and the Elbow below, so a Struct of
+// your own by either name is used instead.
+Record PipeSpec { diameter: Length; wall: Length; bend: Length }
+// Schedule 40 steel pipe (ASME B36.10) with long radius butt-weld elbows (ASME B16.9).
+Static NPS_1_2_Sch40: PipeSpec = PipeSpec { diameter: 21.3mm; wall: 2.77mm; bend: 38mm }
+Static NPS_3_4_Sch40: PipeSpec = PipeSpec { diameter: 26.7mm; wall: 2.87mm; bend: 38mm }
+Static NPS_1_Sch40: PipeSpec = PipeSpec { diameter: 33.4mm; wall: 3.38mm; bend: 38mm }
+Static NPS_1_1_4_Sch40: PipeSpec = PipeSpec { diameter: 42.2mm; wall: 3.56mm; bend: 48mm }
+Static NPS_1_1_2_Sch40: PipeSpec = PipeSpec { diameter: 48.3mm; wall: 3.68mm; bend: 57mm }
+Static NPS_2_Sch40: PipeSpec = PipeSpec { diameter: 60.3mm; wall: 3.91mm; bend: 76mm }
+Template<spec: PipeSpec, line: Path3>
+Struct PipeRun {
+    Sweep<Hollow> Body { path: line; diameter: spec.diameter; wallThickness: spec.wall; bend: spec.bend }
+}
+// It starts at its own origin and runs along +Z.
+Template<diameter: Length, wall: Length, length: Length>
+Struct Pipe {
+    Circle2 Outline { center: [0mm, 0mm]; diameter: diameter }
+    Circle2 Bore { center: [0mm, 0mm]; diameter: diameter - 2 * wall }
+    Profile Section { Loop Outer { Outline |> TraceLoop } Loop Inner { Bore |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+}
+// It starts at its own origin along +Z and turns toward +X.
+Template<diameter: Length, wall: Length, bend: Length, angle: Angle>
+Struct Elbow {
+    Concept Struct shape {
+        Path3 Line {
+            from: Point3(0mm, 0mm, 0mm)
+            Corner Turn { at: Point3(0mm, 0mm, bend * Tan(angle / 2)) }
+            to: Point3(bend * Tan(angle / 2) * Sin(angle), 0mm, bend * Tan(angle / 2) * (1 + Cos(angle)))
+        }
+    }
+    Sweep<Hollow> Body { path: shape.Line; diameter: diameter; wallThickness: wall; bend: bend }
+}
+// A box that stands for a machine until the real one is there, with one port on its +X side.
+Template<width: Length, depth: Length, height: Length, port: Length>
+Struct EquipmentBlock {
+    Box Body { size: [width, depth, height] }
+    Region PortSide { faces: [Body.face(+X)] }
+    expose {
+        Region PortSide;
+        Semantic Port { DatumFrame Frame = [width / 2, 0mm, port] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; }
+    }
+}

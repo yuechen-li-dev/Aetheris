@@ -168,18 +168,6 @@
     "origin": "parameter variation of Patterns/four-hole-pattern.firmament"
   },
   {
-    "name": "pipe-obstacle",
-    "operation": "build",
-    "intent": "hollow six-anchor route around obstacle, four elbows",
-    "origin": "parameter variation of Piping/route-around-keepout.firmament"
-  },
-  {
-    "name": "pipe-reroute",
-    "operation": "build",
-    "intent": "local reroute with locked segment preserved",
-    "origin": "parameter variation of Piping/local-reroute.firmament"
-  },
-  {
     "name": "pocket-hole",
     "operation": "build",
     "intent": "60x40x12 stock; pocket-hole; pads at z12..17 and crown z17..21 where present",

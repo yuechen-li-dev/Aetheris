@@ -20,15 +20,13 @@ stays in the domain it was admitted to.
 | `WireForm` | [Formed wire](../../firmament/wire-form.md) |
 | `Sweep` | [Circular-section sweeps](../../firmament/sweep.md) |
 | `SectionChain` | [Framed section chains](../../firmament/section-chains.md) |
-| `Piping` | [Ports, connections and routing](../../firmament/piping.md) |
 | `Sculpting` | [Immutable body and surfacing states](../../firmament/sculpting.md) |
 | `Analysis` | [Linear-elastic analysis](../../firmament/fea.md) |
 | `CNC` | [CNC setups, tooling and removal regions](../../firmament/cnc.md) |
 | `Garment` | [Panels and stitches](../../experimental/garments/garments.md) (experimental) |
 
 Assembly, Scene, SheetMetal, Drawing and Mold are not schemas; each has its own entry
-form, described in its guide. Piping uses its documented Model/PipingSystem form,
-with `schema Piping` optional. Do not invent `schema Assembly`, and do not wrap
+form, described in its guide. [Pipes](../../firmament/piping.md) are parts of an ordinary Assembly. Do not invent `schema Assembly`, and do not wrap
 another domain's declarations in a Model.
 
 | Task | Start here |

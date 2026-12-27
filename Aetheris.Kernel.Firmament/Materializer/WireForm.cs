@@ -535,8 +535,13 @@ public static class WireFormBRepMaterializer
             if (distance + Tolerance.Linear < clearance)
                 diagnostics.Add($"wireform-self-intersection:{feature.Operations[i].Name}:{feature.Operations[i + 1].Name}: adjacent operations collide away from their intended tangent join; conservative clearance is {distance:G6} mm, required {clearance:G6} mm.");
         }
+        // A straight lies behind the plane that it ends in, and so does a bend of up to 180° that is wider than its wire. So two bends
+        // on one straight are always apart, and so are the two straights on one bend, however close their ends are.
+        static bool Apart(WireFormOperationAir a, WireFormOperationAir between, WireFormOperationAir b) => (a, between, b) is (WireBendAir, WireStraightAir, WireBendAir) or (WireStraightAir, WireBendAir, WireStraightAir)
+            && new[] { a, between, b }.OfType<WireBendAir>().All(x => Math.Abs(x.AngleRadians) <= Math.PI + 1e-12);
         for (var i = 0; i < feature.Operations.Count; i++) for (var j = i + 2; j < feature.Operations.Count; j++)
         {
+            if (j == i + 2 && Apart(feature.Operations[i], feature.Operations[i + 1], feature.Operations[j])) continue;
             var distance = ConservativeDistance(feature.Operations[i], feature.Operations[j]);
             if (distance + Tolerance.Linear < clearance)
                 diagnostics.Add($"wireform-self-intersection:{feature.Operations[i].Name}:{feature.Operations[j].Name}: centerlines are {distance:G6} mm apart; required clearance is {clearance:G6} mm. Intentional contact is unsupported in X0.");

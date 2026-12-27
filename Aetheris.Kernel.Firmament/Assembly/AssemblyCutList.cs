@@ -18,6 +18,9 @@ public sealed record AssemblyCutListEntry(string Definition, string Section, str
 public sealed record AssemblyBendListEntry(string Definition, string Section, string? Material, int Quantity, double CutLengthMm, double DiameterMm, double WallMm,
     IReadOnlyList<Materializer.Path3Bend> Bends, double LastStraightMm, double VolumeMm3, double? MassKg, IReadOnlyList<AssemblyCutPiece> Pieces);
 
+/// <summary>Elbows that are alike: what to buy.</summary>
+public sealed record AssemblyFittingListEntry(string Definition, string Section, string? Material, int Quantity, double AngleDegrees, double RadiusMm, double VolumeMm3, double? MassKg, IReadOnlyList<string> Parts);
+
 /// <param name="AroundMm">All round the end that is welded. How much of it is run is the welder's drawing, not known here.</param>
 public sealed record AssemblyWeldListEntry(string Name, string A, string B, AssemblyEndCutKind? Cut, AssemblyWeldKind? Kind, double? SizeMm, double? AroundMm, double? LeastWallMm);
 
@@ -25,6 +28,7 @@ public sealed record AssemblyWeldListEntry(string Name, string A, string B, Asse
 public sealed record AssemblyCutList(string Assembly, IReadOnlyList<AssemblyCutListEntry> Pieces, IReadOnlyList<AssemblyWeldListEntry> Welds, double? MassKg)
 {
     public IReadOnlyList<AssemblyBendListEntry> Bent { get; init; } = [];
+    public IReadOnlyList<AssemblyFittingListEntry> Fittings { get; init; } = [];
 
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web) { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
 
@@ -53,12 +57,17 @@ public sealed record AssemblyCutList(string Assembly, IReadOnlyList<AssemblyCutL
             return new AssemblyBendListEntry(g.Key.DefinitionIdentity, b.Section, g.Key.Material, g.Count(), b.LengthMm, b.DiameterMm, b.WallMm, b.Bends, b.LastStraightMm, Round(volume),
                 Density(g.First().Appearance?.PhysicalIdentity) is { } d ? Round(volume * 1e-9 * d) : null, g.Select(i => new AssemblyCutPiece(i.Path.ToString(), i.Bent!.Path, i.Bent.LengthMm)).OrderBy(p => p.Part, StringComparer.Ordinal).ToArray());
         }).OrderBy(e => e.Section, StringComparer.Ordinal).ThenByDescending(e => e.CutLengthMm).ThenBy(e => e.Definition, StringComparer.Ordinal).ToArray();
-        var masses = pieces.Select(p => p.Quantity * p.MassKg).Concat(bent.Select(b => b.Quantity * b.MassKg)).ToArray();
+        var fittings = ir.Instances.Where(i => i.Fitting is not null).GroupBy(i => (i.DefinitionIdentity, Material: i.Appearance?.PhysicalIdentity ?? i.MaterialSelection?.Material)).Select(g =>
+        {
+            var f = g.First().Fitting!; var volume = Math.PI * f.WallMm * (f.DiameterMm - f.WallMm) * f.RadiusMm * f.AngleDegrees * Math.PI / 180;
+            return new AssemblyFittingListEntry(g.Key.DefinitionIdentity, f.Section, g.Key.Material, g.Count(), Round(f.AngleDegrees), f.RadiusMm, Round(volume), Density(g.First().Appearance?.PhysicalIdentity) is { } d ? Round(volume * 1e-9 * d) : null, g.Select(i => i.Path.ToString()).Order(StringComparer.Ordinal).ToArray());
+        }).OrderBy(e => e.Section, StringComparer.Ordinal).ThenByDescending(e => e.AngleDegrees).ThenBy(e => e.Definition, StringComparer.Ordinal).ToArray();
+        var masses = pieces.Select(p => p.Quantity * p.MassKg).Concat(bent.Select(b => b.Quantity * b.MassKg)).Concat(fittings.Select(f => f.Quantity * f.MassKg)).ToArray();
         return masses.Length == 0 && welds.Length == 0 ? null
-            : new(ir.Name, pieces, welds, masses.Length > 0 && masses.All(m => m is not null) ? Round(masses.Sum(m => m!.Value)) : null) { Bent = bent };
+            : new(ir.Name, pieces, welds, masses.Length > 0 && masses.All(m => m is not null) ? Round(masses.Sum(m => m!.Value)) : null) { Bent = bent, Fittings = fittings };
     }
 
-    public string ToJson() => JsonSerializer.Serialize(new { schema = "aetheris:assembly-cut-list:1", units = new { length = "mm", mass = "kg" }, assembly = Assembly, pieces = Pieces, bent = Bent, welds = Welds, massKg = MassKg }, Options);
+    public string ToJson() => JsonSerializer.Serialize(new { schema = "aetheris:assembly-cut-list:1", units = new { length = "mm", mass = "kg" }, assembly = Assembly, pieces = Pieces, bent = Bent, fittings = Fittings, welds = Welds, massKg = MassKg }, Options);
 
     private static double Round(double value) => Math.Round(value, 6) + 0.0;
 }

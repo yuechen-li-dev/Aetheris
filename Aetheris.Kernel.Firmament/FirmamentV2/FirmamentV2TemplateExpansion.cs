@@ -1074,7 +1074,7 @@ internal static class FirmamentV2TemplateExpansion
             .FirstOrDefault(d => d.Name?.Text == templateName && d.Modifiers.Any(m => m.Name.Text == "Template"));
         var authoredRequirements = specialization is null ? null : FirmamentSyntaxParser.Parse(specialization.Template.Body).Document;
         foreach (var require in FirmamentSyntaxParser.Parse(body).Document.Statements.OfType<DeclarationSyntax>()
-            .Where(d => d.Type.Name.Text == "Require" && d.Body is null))
+            .Where(d => d.Type.Name.Text == "Require" && d.Body is null && !Assembly.AssemblyClearance.Is(d)))
         {
             var name = require.Name?.Text ?? "<unnamed>";
             var expression = require.Initializer is null ? "" : body.Substring(require.Initializer.Span.Start, require.Initializer.Span.Length);
@@ -1157,7 +1157,7 @@ internal static class FirmamentV2TemplateExpansion
     private static string RemoveRequires(string body)
     {
         var spans = FirmamentSyntaxParser.Parse(body).Document.Statements.OfType<DeclarationSyntax>()
-            .Where(d => d.Type.Name.Text == "Require" && d.Body is null).Select(d => d.Span).OrderByDescending(s => s.Start);
+            .Where(d => d.Type.Name.Text == "Require" && d.Body is null && !Assembly.AssemblyClearance.Is(d)).Select(d => d.Span).OrderByDescending(s => s.Start);
         foreach (var span in spans) body = body.Remove(span.Start, span.Length);
         return body;
     }

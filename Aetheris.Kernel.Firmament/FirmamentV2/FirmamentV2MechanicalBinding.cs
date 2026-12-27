@@ -756,7 +756,8 @@ public static partial class FirmamentV2Parser
 
     /// <summary>Dedicated material binders reuse construction-scope recognition and
     /// reject material operations that their engineering lowerer cannot consume.</summary>
-    internal static void BindMaterialDomainScope(DocumentSyntax syntax, string materialKind, List<string> diagnostics)
+    /// <param name="bindsStatics">The caller gives its fields the values of the document's Statics.</param>
+    internal static void BindMaterialDomainScope(DocumentSyntax syntax, string materialKind, List<string> diagnostics, bool bindsStatics = false)
     {
         void Bind(IReadOnlyList<StatementSyntax> statements)
         {
@@ -769,7 +770,7 @@ public static partial class FirmamentV2Parser
                 if (wrapper.Type.Name.Text == "Model" && units.Length == 0 || units.Any(f => FirmamentSyntaxValues.Reference(f.Value) != "mm")) diagnostics.Add(CanonicalUnitsInvalid);
                 Bind(wrapper.Body?.Statements ?? []);
             }
-            var owned = statements.Where(s => s is not DeclarationSyntax d || !(d.Type.Name.Text == materialKind
+            var owned = statements.Where(s => s is not DeclarationSyntax d || !(d.Type.Name.Text == materialKind || bindsStatics && d.Type.Name.Text == "Static"
                 || d.Type.Name.Text is "Model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Concept" or "Template") && d.Annotation is null)).ToArray();
             BindMechanicalScope(owned, diagnostics);
             foreach (var declaration in owned.OfType<DeclarationSyntax>().Where(d => IsPrimitiveDeclaration(d)

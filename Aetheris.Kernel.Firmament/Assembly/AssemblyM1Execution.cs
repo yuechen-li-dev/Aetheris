@@ -539,6 +539,7 @@ public sealed partial class AssemblyM1Pipeline
             var surfaces = new AssemblyContactGeometry(validatedIr, geometry);
             validatedIr = MeasureMembers(validatedIr, geometry);
             using (BuildPerfTrace.Phase("assembly.contacts")) validatedIr = validatedIr with { Contacts = AssemblyContactAuthoring.Measure(validatedIr, geometry, surfaces, diagnostics) };
+            using (BuildPerfTrace.Phase("assembly.clearances")) validatedIr = validatedIr with { Clearances = AssemblyClearance.Measure(validatedIr, geometry, surfaces, diagnostics) };
             using (BuildPerfTrace.Phase("assembly.overlaps")) validatedIr = ValidateSolidOverlap(validatedIr, geometry, surfaces, diagnostics, overlapSeverity, cache,
                 definitions.Values.Where(d => d.InputKey is not null).ToDictionary(d => d.DefinitionIdentity, d => d.InputKey!, StringComparer.Ordinal));
         }

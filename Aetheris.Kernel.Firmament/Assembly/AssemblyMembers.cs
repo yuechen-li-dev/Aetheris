@@ -29,15 +29,10 @@ public sealed record AssemblyMember(string Line, string Section, double RawLengt
     public double AroundEndMm { get; init; }
 }
 
-public enum AssemblyWeldKind { Fillet }
+public enum AssemblyWeldKind { Fillet, Butt }
 
 /// <summary>What a Welded contact adds: the cut that fits one part to the other, and the weld that holds them.</summary>
-internal sealed record AssemblyWeldSource(AssemblyEndCutKind? Cut, string? Primary, AssemblyWeldKind? Kind, double? SizeMm)
-{
-    /// <summary>Start or End, for a side that names a member's end instead of a Region.</summary>
-    internal string? AEnd { get; init; }
-    internal string? BEnd { get; init; }
-}
+internal sealed record AssemblyWeldSource(AssemblyEndCutKind? Cut, string? Primary, AssemblyWeldKind? Kind, double? SizeMm);
 
 /// <summary>
 /// <c>Placement { along: frame.Rail; up: [0,0,1] }</c> stands a part on a line, and a Welded contact between two such parts cuts
@@ -105,12 +100,20 @@ internal sealed class AssemblyMembers
 
     internal string? Root(string owner) => roots.GetValueOrDefault(owner);
 
+    private static bool IsAlong(FieldSyntax f) => FirmamentSyntaxFields.SameField(f.Name.Text, "Along");
+
+    /// <summary>An assembly in the tree that stands along a path.</summary>
+    internal static bool IsRun(DeclarationSyntax d) => d is { Occurrence: true, Type.Name.Text: "Assembly", Body: not null }
+        && d.Body.Statements.OfType<DeclarationSyntax>().Any(p => p is { Type.Name.Text: "Placement", Body: not null } && p.Body.Statements.OfType<FieldSyntax>().Any(IsAlong));
+
+    internal bool IsRun(string owner, string occurrence) => paths.TryGetValue((owner, Root(owner) is { } root && occurrence.StartsWith(root + ".", StringComparison.Ordinal) ? occurrence[(root.Length + 1)..] : occurrence), out var path) && path.IsRun;
+
     /// <summary>The occurrence and the end that a contact's side names, or null for a side that names a Region.</summary>
     internal (string Occurrence, string End)? End(string owner, string path)
     {
         var dot = path.LastIndexOf('.'); var end = dot < 0 ? "" : path[(dot + 1)..];
         var (part, which) = end is "Start" or "End" ? (path[..dot], end) : (path, "");
-        return found.ContainsKey((owner, part)) ? (roots[owner] + "." + part, which) : null;
+        return found.ContainsKey((owner, part)) || paths.ContainsKey((owner, part)) ? (roots[owner] + "." + part, which) : null;
     }
 
     /// <param name="parts">The part declarations of the unit's module, when its own text no longer holds them.</param>
@@ -141,6 +144,13 @@ internal sealed class AssemblyMembers
                 if (part.Body?.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Type.Name.Text == "Placement") is { Body: not null } placement
                     && placement.Body.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Along")))
                     if (Read(owner, path, part, placement) is { } item) items.Add(path, item); else refused.Add(path);
+            foreach (var (path, run) in Runs(owner.Body!.Statements, null))
+            {
+                var placement = run.Body!.Statements.OfType<DeclarationSyntax>().First(d => d.Type.Name.Text == "Placement"); var along = placement.Body!.Statements.OfType<FieldSyntax>().First(IsAlong);
+                if (placement.Body.Statements.FirstOrDefault(s => s != along) is { } other) Error("field-unknown", $"'{path}' stands along a path, so its Placement takes along alone.", other.Span);
+                else if (run.Body.Statements.FirstOrDefault(s => s != placement && s is not FieldSyntax) is { } more) Error("run-content", $"'{path}' is a pipe run, whose parts come from its path. It holds nothing else.", more.Span);
+                else ReadPath(owner, path, run, placement, along, null);
+            }
             foreach (var contact in FirmamentSyntaxTraversal.Declarations(document).Where(d => Inside(owner, d) && AssemblyWeld.IsContact(d)))
                 Cut(contact, items, refused, root?.Name?.Text);
             foreach (var item in items.Values) Write(owner.Name!.Text, item);
@@ -239,7 +249,18 @@ internal sealed class AssemblyMembers
                 if (sweep is null) Error("section-invalid", $"'{path}' stands along a path, and '{partial}' {refusal}.", application.Span);
             }
             if (sweep is null) return;
-            result.paths[(owner.Name!.Text, path)] = new(reference, partial, open[0], route, sweep, Written(along.Span));
+            var isRun = part.Type.Name.Text == "Assembly";
+            result.paths[(owner.Name!.Text, path)] = new(reference, partial, open[0], route, sweep, Written(along.Span)) { IsRun = isRun };
+            if (isRun)
+            {
+                if (sweep.WallMm <= 0) { Error("run-solid", $"'{path}' is a pipe run, and '{partial}' is solid. Use a hollow one, such as PipeRun.", application.Span); return; }
+                if (new[] { "Pipe", "Elbow" }.FirstOrDefault(n => Template(n) is null) is { } missing) { Error("run-parts", $"'{path}' is made of Pipe and Elbow, and there is no '{missing}'. Write Use Standard.Piping; or a Struct of that name.", part.Span); return; }
+                // One of each stands for all the pieces until the path is known, so that they are found the way any part is.
+                var fields = string.Concat(part.Body!.Statements.OfType<FieldSyntax>().Select(f => " " + text.Substring(f.Span.Start, f.Span.Length) + ";"));
+                const string here = "Placement LegacyExplicit = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];"; var size = $"diameter: {N(sweep.DiameterMm)}mm, wall: {N(sweep.WallMm)}mm";
+                edits.Add((part.Span, FirmamentSourceSpelling.Normalize($"<Assembly {part.Name!.Text}> {here} <Part Pipe = Pipe<{size}, length: 1mm>>{fields} {here} </Part> <Part Elbow = Elbow<{size}, bend: {N(sweep.BendMm ?? sweep.DiameterMm)}mm, angle: 90deg>>{fields} {here} </Part> </Assembly>")));
+                return;
+            }
             // Where it lies is known when its path is. Until then it has no frame that anything else could hold on to.
             edits.Add((placement.Span, "Placement LegacyExplicit = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];"));
         }
@@ -423,6 +444,17 @@ internal sealed class AssemblyMembers
                 // The outermost tag is the assembly itself, and is not part of a path written inside it.
                 if (d.Type.Name.Text == "Part") yield return (string.IsNullOrEmpty(group) ? d.Name!.Text : group + "." + d.Name!.Text, d);
                 else if (d.Body is not null) foreach (var inner in Parts(d.Body.Statements, group is null ? "" : group.Length == 0 ? d.Name!.Text : group + "." + d.Name!.Text)) yield return inner;
+            }
+        }
+
+        // An assembly in the tree that stands along a path is made of pipes and elbows.
+        static IEnumerable<(string Path, DeclarationSyntax Run)> Runs(IEnumerable<StatementSyntax> statements, string? group)
+        {
+            foreach (var d in statements.OfType<DeclarationSyntax>().Where(d => d is { Occurrence: true, Name: not null, Body: not null } && d.Type.Name.Text == "Assembly"))
+            {
+                var path = string.IsNullOrEmpty(group) ? d.Name!.Text : group + "." + d.Name!.Text;
+                if (group is not null && IsRun(d)) yield return (path, d);
+                else foreach (var inner in Runs(d.Body!.Statements, group is null ? "" : path)) yield return inner;
             }
         }
 

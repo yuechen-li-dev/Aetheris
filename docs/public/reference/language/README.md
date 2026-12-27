@@ -2,7 +2,7 @@
 
 This reference describes Firmament as the compiler accepts it today. It assumes
 you have worked through the [lessons](../../learn/README.md), or at least read a
-few complete examples. For a domain such as sheet metal or piping, the
+few complete examples. For a domain such as sheet metal or pipe runs, the
 [guides](../../README.md#guides) are the authority; they build on what is here.
 
 | Page | Covers |

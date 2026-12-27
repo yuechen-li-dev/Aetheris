@@ -21,7 +21,6 @@
   <Project Path="Aetheris.Semantics.Tests/Aetheris.Semantics.Tests.csproj" />
   <Project Path="Aetheris.Modules/Aetheris.Modules.csproj" />
   <Project Path="Aetheris.Surfacing/Aetheris.Surfacing.csproj" />
-  <Project Path="Aetheris.Piping/Aetheris.Piping.csproj" />
   <Project Path="Aetheris.SheetMetal/Aetheris.SheetMetal.csproj" />
   <Project Path="Aetheris.SheetMetal.Tests/Aetheris.SheetMetal.Tests.csproj" />
   <Project Path="Aetheris.PlasticShell/Aetheris.PlasticShell.csproj" />

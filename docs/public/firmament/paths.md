@@ -75,7 +75,9 @@ A path of an Assembly may use the ports that placed parts publish:
 - An assembly with a joint that moves cannot have a path between ports yet.
 - A `Line3` works as a path without corners.
 - Two parts that cross are an error, as anywhere in an [Assembly](../reference/language/assemblies-and-motion.md#overlapping-parts).
-- That a tube's end touches the part at its port is not checked. The port is where its part says it is.
+- Nothing checks by itself that a tube's end touches the part at its port. An `Interface<Contact>` does:
+  `{ a: Supply.Start; b: Pump.Side; kind: Seated }`. `Start` and `End` are the ends of the path.
+- `Require Clear => Clearance(Supply) >= 30mm` asks for [room round a tube](piping.md#clearance).
 
 Any Template of your own works too, if it has one `Path3` parameter left to give and sweeps along it:
 
@@ -85,6 +87,8 @@ Struct BrakeLine {
     Sweep<Hollow> Body { path: line; diameter: bore + 1.4mm; wallThickness: 0.7mm; bend: 3 * bore }
 }
 ```
+
+To make the route of straight pipe and elbows instead of one bent tube, see [pipe runs](piping.md).
 
 ## Bend list
 

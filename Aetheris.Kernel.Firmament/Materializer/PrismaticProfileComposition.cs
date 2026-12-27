@@ -213,6 +213,8 @@ public sealed record PrismaticProfileCompositionFeature(
 {
     /// <summary>Set when the body is declared hollow; normalization derives the cavity from the exterior.</summary>
     public PrismaticHollowIntent? Hollow { get; init; }
+    /// <summary>Set when the Base ends on a sloped Plane. The operation's own interval is then measured at the Profile's origin, and a section stack cannot build it.</summary>
+    public ProfileExtrusionEnds? Ends { get; init; }
     public IReadOnlyList<PrismaticFaceHoleFeature> FaceHoles { get; init; } = [];
     internal PrismaticCylindricalRoof? Roof { get; init; }
     internal IReadOnlyList<PrismaticPlanarCapAddition> PlanarCapAdditions { get; init; } = [];
@@ -235,6 +237,10 @@ public sealed record PrismaticFaceHoleFeature(string Name, string StableId, stri
     public bool IsBottomEntry { get; init; }
     public Point3D? WorldMouth { get; init; }
     public Vector3D? WorldAxis { get; init; }
+    /// <summary>End: ThroughNext. Otherwise a through hole cuts every wall in its way.</summary>
+    public bool StopsAtFirstWall { get; init; }
+    /// <summary>Which wall of a through hole this is, counted from 0 at its mouth.</summary>
+    internal int Wall { get; init; }
 }
 public sealed record PrismaticSectionRegion(
     ResolvedProfile2D Outer, IReadOnlyList<ResolvedProfile2D> Holes, IReadOnlyList<string> Provenance);
@@ -270,41 +276,41 @@ public sealed record PrismaticProfileCompositionParseResult(
 public static class PrismaticProfileCompositionParser
 {
     public const string SegmentEndpointMustReferenceNamedPoint = "ProfileSegmentEndpointMustReferenceNamedPoint";
-    private static readonly Regex Line = new(@"\bLine2\s+(?<n>\w+)\s*\{\s*From\s*:\s*(?<a>\w+)\s*;?\s*To\s*:\s*(?<b>\w+)", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex Circle = new(@"\bCircle2\s+(?<n>\w+)\s*\{\s*Center\s*:\s*(?<c>\w+)\s*;?\s*Radius\s*:\s*(?<r>[-+.\d]+)mm", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex Rect = new(@"\bRect2\s+(?<n>\w+)\s*\{\s*Center\s*:\s*(?:\[|Point2\s*\()\s*(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\s*(?:\]|\))\s*;?\s*Size\s*:\s*\[(?<w>[-+.\d]+)mm\s*,\s*(?<h>[-+.\d]+)mm\]", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex ProfileHead = new(@"\bProfile\s+(?<n>\w+)\s+Using\s+(?<layout>\w+)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex Segment = new(@"\bSegment\s+(?<n>\w+)\s*\{\s*Trace\s*:\s*(?<trace>[\w.]+)\s*;?\s*From\s*:\s*(?<from>[\w.]+)\s*;?\s*To\s*:\s*(?<to>[\w.]+)(?:\s*;?\s*Sweep\s*:\s*(?<sweep>Clockwise|CounterClockwise))?", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex ModifyHead = new(@"\bModify\s+(?<target>\w+)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex OffsetHeader = new(@"\b(?<intent>AddOffset|RemoveOffset)\s*<\s*(?<tool>[A-Za-z_]\w*)\s*>\s+(?<n>[A-Za-z_]\w*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex OffsetTarget = new(@"\bTarget\s*:\s*(?<value>[A-Za-z_]\w*)", RegexOptions.CultureInvariant);
-    private static readonly Regex OffsetDirection = new(@"\b(?:Along|Axis|Direction)\s*:\s*(?<value>[+-][XYZ])", RegexOptions.CultureInvariant);
-    private static readonly Regex OffsetThroughAll = new(@"\b(?:Termination|Extent)\s*:\s*ThroughAll\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SemanticProfile = new(@"\bProfile\s*:\s*(?<profile>\w+)", RegexOptions.CultureInvariant);
-    private static readonly Regex SemanticSupport = new(@"\bOn\s*:\s*(?<face>[A-Za-z_]\w*(?:\.Top)?|[+-][XYZ])", RegexOptions.CultureInvariant);
-    private static readonly Regex BossHeight = new(@"\bHeight\s*:\s*(?<value>[-+.\d]+)mm", RegexOptions.CultureInvariant);
-    private static readonly Regex PocketDepth = new(@"\bDepth\s*:\s*(?<value>[-+.\d]+)mm", RegexOptions.CultureInvariant);
-    private static readonly Regex PocketMinimumFloor = new(@"\b[Mm]inimumFloorThickness\s*:\s*(?<value>[-+.\d]+)mm", RegexOptions.CultureInvariant);
-    private static readonly Regex TemplateMinimumFloor = new(@"\bconcept\s+(?<name>minimumFloorThickness|minimumWallThickness)\s*:\s*(?<value>[-+.\d]+)\s*mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex CncPolicyHead = new(@"\bConcept\s+Struct\s+(?<name>[A-Za-z_]\w*)\s*:\s*CncManufacturingPolicy\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex HoleHeader = new(@"\bHole\s*<\s*(?<variant>\w+)\s*>\s+(?<n>\w+)\s*\{", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleDiameter = new(@"\bDiameter\s*:\s*(?<d>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleCounterboreDiameter = new(@"\bCounterboreDiameter\s*:\s*(?<d>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleCounterboreDepth = new(@"\bCounterboreDepth\s*:\s*(?<d>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleOn = new(@"\bOn\s*:\s*(?<face>[+-][XYZ]|[A-Za-z_]\w*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleEnd = new(@"\bEnd\s*:\s*(?<end>\w+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static readonly Regex Line = PrismaticProfileCompositionPatterns.Line();
+    private static readonly Regex Circle = PrismaticProfileCompositionPatterns.Circle();
+    private static readonly Regex Rect = PrismaticProfileCompositionPatterns.Rect();
+    private static readonly Regex ProfileHead = PrismaticProfileCompositionPatterns.ProfileHead();
+    private static readonly Regex Segment = PrismaticProfileCompositionPatterns.Segment();
+    private static readonly Regex ModifyHead = PrismaticProfileCompositionPatterns.ModifyHead();
+    private static readonly Regex OffsetHeader = PrismaticProfileCompositionPatterns.OffsetHeader();
+    private static readonly Regex OffsetTarget = PrismaticProfileCompositionPatterns.OffsetTarget();
+    private static readonly Regex OffsetDirection = PrismaticProfileCompositionPatterns.OffsetDirection();
+    private static readonly Regex OffsetThroughAll = PrismaticProfileCompositionPatterns.OffsetThroughAll();
+    private static readonly Regex SemanticProfile = PrismaticProfileCompositionPatterns.SemanticProfile();
+    private static readonly Regex SemanticSupport = PrismaticProfileCompositionPatterns.SemanticSupport();
+    private static readonly Regex BossHeight = PrismaticProfileCompositionPatterns.BossHeight();
+    private static readonly Regex PocketDepth = PrismaticProfileCompositionPatterns.PocketDepth();
+    private static readonly Regex PocketMinimumFloor = PrismaticProfileCompositionPatterns.PocketMinimumFloor();
+    private static readonly Regex TemplateMinimumFloor = PrismaticProfileCompositionPatterns.TemplateMinimumFloor();
+    private static readonly Regex CncPolicyHead = PrismaticProfileCompositionPatterns.CncPolicyHead();
+    private static readonly Regex HoleHeader = PrismaticProfileCompositionPatterns.HoleHeader();
+    private static readonly Regex HoleDiameter = PrismaticProfileCompositionPatterns.HoleDiameter();
+    private static readonly Regex HoleCounterboreDiameter = PrismaticProfileCompositionPatterns.HoleCounterboreDiameter();
+    private static readonly Regex HoleCounterboreDepth = PrismaticProfileCompositionPatterns.HoleCounterboreDepth();
+    private static readonly Regex HoleOn = PrismaticProfileCompositionPatterns.HoleOn();
+    private static readonly Regex HoleEnd = PrismaticProfileCompositionPatterns.HoleEnd();
     // "Blind 45mm" is the shaft depth: drawings dimension a drilled hole's full-diameter depth, excluding the point.
-    private static readonly Regex HoleDepthEnd = new(@"\bEnd\s*:\s*(?:(?<kind>ShaftDepth|TotalDepth)\s*\(\s*(?<depth>[-+.\d]+)mm\s*\)|(?<kind>Blind)\s*(?:\(\s*(?<depth>[-+.\d]+)mm\s*\)|\s(?<depth>[-+.\d]+)mm))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleFrom = new(@"\bFrom\s*:\s*(?<plane>\w+(?:\.\w+)?)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleTermination = new(@"\bTermination\s*:\s*(?:(?<flat>Flat)\b|DrillPoint\b(?:\s*\{\s*PointAngle\s*:\s*(?<angle>[-+.\d]+)deg\s*\})?)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex HoleRole = new(@"\bRole\s*:\s*(?<role>\w+)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotHeader = new(@"\bSlot\s*<\s*(?<variant>\w+)\s*>\s+(?<n>\w+)\s*\{", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotCenter = new(@"\bCenter\s*:\s*(?:Point2\s*\()?\[?(?<x>[-+.\d]+)mm\s*,\s*(?<y>[-+.\d]+)mm\]?\)?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotDirection = new(@"\bDirection\s*:\s*(?:Vector2\s*\()?\[?(?<x>[-+.\d]+)\s*,\s*(?<y>[-+.\d]+)\]?\)?", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotLength = new(@"\bLength\s*:\s*(?<v>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotWidth = new(@"\bWidth\s*:\s*(?<v>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotCornerRadius = new(@"\bCornerRadius\s*:\s*(?<v>[-+.\d]+)mm", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotExtent = new(@"\bExtent\s*:\s*(?<v>ThroughAll|Between\s*\(\s*(?<from>[-+.\d]+)mm\s*,\s*(?<to>[-+.\d]+)mm\s*\))", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+    private static readonly Regex HoleDepthEnd = PrismaticProfileCompositionPatterns.HoleDepthEnd();
+    private static readonly Regex HoleFrom = PrismaticProfileCompositionPatterns.HoleFrom();
+    private static readonly Regex HoleTermination = PrismaticProfileCompositionPatterns.HoleTermination();
+    private static readonly Regex HoleRole = PrismaticProfileCompositionPatterns.HoleRole();
+    private static readonly Regex SlotHeader = PrismaticProfileCompositionPatterns.SlotHeader();
+    private static readonly Regex SlotCenter = PrismaticProfileCompositionPatterns.SlotCenter();
+    private static readonly Regex SlotDirection = PrismaticProfileCompositionPatterns.SlotDirection();
+    private static readonly Regex SlotLength = PrismaticProfileCompositionPatterns.SlotLength();
+    private static readonly Regex SlotWidth = PrismaticProfileCompositionPatterns.SlotWidth();
+    private static readonly Regex SlotCornerRadius = PrismaticProfileCompositionPatterns.SlotCornerRadius();
+    private static readonly Regex SlotExtent = PrismaticProfileCompositionPatterns.SlotExtent();
 
     public static bool IsCompositionSource(string source) => FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d => d.Type.Name.Text == "Compose");
 
@@ -488,6 +494,7 @@ public static class PrismaticProfileCompositionParser
         var interiorOperations = new List<PrismaticProfileOperation>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         PrismaticCylindricalRoof? roof = null;
+        ProfileExtrusionEnds? ends = null;
         foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "Base" or "Add" or "Remove"))
         {
             var fields = new FirmamentSyntaxFields(declaration, diagnostics);
@@ -509,7 +516,19 @@ public static class PrismaticProfileCompositionParser
                     planarCapAdditions.Add(new(name, profile, seat, slope!));
                 continue;
             }
-            var from = fields.Number("From", "mm"); var to = fields.Number("To", "mm");
+            double from, to;
+            if (declaration.Type.Name.Text == "Base" && profiles.TryGetValue(profile, out var sectionOfBase)
+                && declaration.Body?.Statements.OfType<FieldSyntax>().Any(f => (FirmamentSyntaxFields.SameField(f.Name.Text, "From") || FirmamentSyntaxFields.SameField(f.Name.Text, "To"))
+                    && f.Value is MemberSyntax) == true)
+            {
+                var errors = new List<string>(); (double Depth, ProfileEndSlope Slope, ProfileEndRound? Round)? Read(string side) => ProfileAuthoringParser.ReadExtrudeEnd(source, name, fields.Take(side), side.ToLowerInvariant(), sectionOfBase.EffectiveConstructionPlane, null, errors);
+                var (low, high) = (Read("From"), Read("To"));
+                if (errors.Count > 0) { diagnostics.AddRange(errors); fields.Complete(); continue; }
+                (from, to) = (low!.Value.Depth, high!.Value.Depth);
+                if (low.Value.Slope != default || high.Value.Slope != default || low.Value.Round is not null || high.Value.Round is not null)
+                    ends = new(low.Value.Slope, high.Value.Slope) { StartRound = low.Value.Round, EndRound = high.Value.Round };
+            }
+            else (from, to) = (fields.Number("From", "mm"), fields.Number("To", "mm"));
             var role = fields.Word("Role") ?? declaration.Type.Name.Text;
             var draftExpression = fields.Take("Draft");
             var neutralExpression = fields.Take("Neutral");
@@ -916,7 +935,9 @@ public static class PrismaticProfileCompositionParser
             // A molded hole is cored by a pin from the side it opens on, so it narrows away from its entry.
             var holeDraft = holeDraftExpression is null ? composeDraft : ReadDraft(holeDraftExpression, name, diagnostics);
             var bottomEntry = onName == "-Z" && !bottomFlatBlind;
-            if (sideSource is not null || bottomEntry)
+            // Down from the top as far as the next opening: not a hole of the section, since it need not reach the bottom.
+            var topEntry = onName == "+Z" && sideSource is null && !from.Success && ThroughNext(end);
+            if (sideSource is not null || bottomEntry || topEntry)
             {
                 if (bottomEntry && holeDraft is not (null or 0d))
                 { diagnostics.Add($"compose-bottom-hole-draft:{name}: Use an undrafted hole on the bottom face."); continue; }
@@ -933,30 +954,31 @@ public static class PrismaticProfileCompositionParser
                         blindShaft -= N(diameter, "d") / 2d / Math.Tan(includedAngle * Math.PI / 360d);
                 }
                 if (schemaVariant is not ("Shaft" or "Counterbore" or "Countersink") || from.Success || !hasCenter || !diameter.Success
-                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
+                    || !blind && (termination.Success || !end.Success || !string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase) && !ThroughNext(end))
                     || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d)
-                    diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll for a positive-diameter hole or Blind(depth) for a plain shaft.");
+                    diagnostics.Add($"compose-face-hole-contract:{name}: Choose ThroughAll or ThroughNext for a positive-diameter hole or Blind(depth) for a plain shaft.");
                 else if (!names.Add(name)) diagnostics.Add($"compose-duplicate-operation:{name}");
                 else
                 {
                     var hole = new PrismaticFaceHoleFeature(name, $"hole:{compose.Name.Text}.{name}", sideSource ?? "", center[0], center[1], N(diameter, "d"), schemaVariant,
                         schemaVariant == "Counterbore" ? counterboreDiameter.Success ? N(counterboreDiameter, "d") : null : countersinkDiameter,
                         counterboreDepth.Success ? N(counterboreDepth, "d") : null, countersinkAngle)
-                        { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle };
-                    if (bottomEntry)
+                        { BlindShaftDepth = blindShaft, PointAngleDegrees = includedAngle, StopsAtFirstWall = ThroughNext(end) };
+                    if (bottomEntry || topEntry)
                     {
                         // Box centers use the stock XY frame on both caps. Only the inward drilling axis flips.
                         var radius = Math.Max(hole.Diameter, hole.RecessDiameter ?? 0d) / 2d;
-                        if (!TryCircularHostInterval(name, hole.X, hole.Y, radius, "compose-bottom-hole-support", out var floor, out _, bottom: true)) continue;
+                        if (!TryCircularHostInterval(name, hole.X, hole.Y, radius, bottomEntry ? "compose-bottom-hole-support" : "compose-top-hole-support", out var floor, out var ceiling, bottom: bottomEntry)) continue;
                         if (!placement.TryResolveConstructionPlane(out var bottomFrame, out var diagnostic))
                         { diagnostics.Add(diagnostic!); continue; }
-                        hole = hole with { IsBottomEntry = true, WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), floor), WorldAxis = bottomFrame.AxisZ.ToVector() };
+                        hole = bottomEntry ? hole with { IsBottomEntry = true, WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), floor), WorldAxis = bottomFrame.AxisZ.ToVector() }
+                            : hole with { WorldMouth = bottomFrame!.ToWorld((hole.X, hole.Y), ceiling), WorldAxis = -bottomFrame.AxisZ.ToVector() };
                     }
                     faceHoles.Add(hole);
                 }
                 continue;
             }
-            if (from.Success && end.Success && string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase))
+            if (from.Success && end.Success && (string.Equals(end.Groups["end"].Value, "ThroughAll", StringComparison.OrdinalIgnoreCase) || ThroughNext(end)))
             {
                 // Through from a Construction Plane: a planar-face through hole whose entry is the face the plane lies on.
                 if (schemaVariant != "Shaft" || !hasCenter || !diameter.Success || !double.IsFinite(N(diameter, "d")) || N(diameter, "d") <= 0d
@@ -971,7 +993,7 @@ public static class PrismaticProfileCompositionParser
                 if (!names.Add(name)) { diagnostics.Add($"compose-duplicate-operation:{name}"); continue; }
                 var mouth = throughPlane!.Origin + throughPlane.AxisX.ToVector() * center[0] + throughPlane.AxisY.ToVector() * center[1];
                 faceHoles.Add(new(name, $"hole:{compose.Name.Text}.{name}", "", center[0], center[1], N(diameter, "d"))
-                    { FromPlane = throughPlane, WorldMouth = mouth, WorldAxis = throughPlane.AxisZ.ToVector() });
+                    { FromPlane = throughPlane, WorldMouth = mouth, WorldAxis = throughPlane.AxisZ.ToVector(), StopsAtFirstWall = ThroughNext(end) });
                 continue;
             }
             if (from.Success)
@@ -1274,7 +1296,7 @@ public static class PrismaticProfileCompositionParser
         }
         var levels = operations.SelectMany(o => new[] { o.From, o.To }).Concat(countersinkHoles.Select(h => h.ConeFrom)).Distinct().Order().ToArray();
         operations.AddRange(interiorOperations);
-        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills } : null;
+        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, Ends = ends, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills } : null;
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
     }
 
@@ -1295,7 +1317,7 @@ public static class PrismaticProfileCompositionParser
         return !fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "From"))
             && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "On") && (string.Equals(variant, "Shaft", StringComparison.OrdinalIgnoreCase) && HostFaceAxis(f.Value, bodyName, stockName) == "+Z"
                 || SideSource(f.Value, bodyName) is not null && new[] { "Shaft", "Counterbore", "Countersink" }.Contains(variant, StringComparer.OrdinalIgnoreCase)))
-            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && (sideShaft || FirmamentSyntaxValues.Reference(f.Value) == "ThroughAll"));
+            && fields.Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "End") && (sideShaft || FirmamentSyntaxValues.Reference(f.Value) is "ThroughAll" or "ThroughNext"));
     }
     /// <summary>
     /// The host's planar Side faces, spelled as an author writes them in a hole's On: one per straight
@@ -1310,6 +1332,8 @@ public static class PrismaticProfileCompositionParser
             .ToArray();
         return faces.Length == 0 ? "" : $" Side faces of {bodyName}: {string.Join(", ", faces.Take(12))}{(faces.Length > 12 ? $" and {faces.Length - 12} more" : "")}.";
     }
+
+    private static bool ThroughNext(Match end) => string.Equals(end.Groups["end"].Value, "ThroughNext", StringComparison.OrdinalIgnoreCase);
 
     private static string? SideSource(ExpressionSyntax? expression, string bodyName)
     {
@@ -1708,7 +1732,7 @@ public static class PrismaticProfileCompositionParser
     }
 
     private static double N(Match match, string name) => double.Parse(match.Groups[name].Value, CultureInfo.InvariantCulture);
-    private static string? ResolveConstructionPlaneTrace(string source, string name)
+    internal static string? ResolveConstructionPlaneTrace(string source, string name)
     {
         var declaration = Regex.Match(source, $@"\bConstruction\s+Plane\s+{Regex.Escape(name)}\s*\{{\s*Trace\s*:\s*(?<trace>[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return declaration.Success ? declaration.Groups["trace"].Value : null;

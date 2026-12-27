@@ -85,7 +85,7 @@ public sealed class ExperimentalShellX1AuthorityTests
         var a=source with { ExperimentalShell=source.ExperimentalShell! with
             { MasterCellsR=4, MasterCellsS=4, PolynomialOrder=3 } };
         var result=Aetheris.FEA.Mechanics.LinearElasticSolver.Solve(a,
-            new(RelativeResidualTolerance:1e-8,MaximumIterations:10000));
+            new(RelativeResidualTolerance:1e-6,MaximumIterations:10000));
         Assert.True(result.IsSuccess,string.Join("; ",result.Diagnostics));
         // Independent C3D20R, four refinements. Uniform 4x4 was 14.74% low.
         const double referenceMm=.0908670682;

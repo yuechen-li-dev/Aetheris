@@ -56,6 +56,14 @@ public sealed class ExplicitGdtTests
         var path = Fixture("fixtures/Canonical/PMI/nist-ctc01-passthrough.firmament");
         var build = FirmamentBuildAndExport.CompileSource(File.ReadAllText(path), Path.GetDirectoryName(path));
         Assert.True(build.IsSuccess, string.Join(";", build.Diagnostics.Select(d => d.Message)));
+        // Part 21 orders the partial records of a complex instance alphabetically. OpenCascade ignores a unit
+        // context written out of order, and then reads the cone angles in degrees.
+        var parsed = Step242SubsetParser.Parse(build.Value.StepText);
+        Assert.True(parsed.IsSuccess);
+        var complex = parsed.Value.Entities.Select(e => e.Instance).OfType<Step242ComplexEntityInstance>()
+            .Select(c => c.Constructors.Select(k => k.Name).ToArray()).ToArray();
+        Assert.Contains(complex, names => names.Contains("GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT"));
+        Assert.All(complex, names => Assert.Equal(names.Order(StringComparer.Ordinal), names));
         var inspection = Step242SemanticPmiInspector.Inspect(build.Value.StepText);
         // CTC-01 has four complex controls and two simple inherited tolerance entities.
         Assert.Equal(3, inspection.DatumCount); Assert.Equal(12, inspection.DimensionCount); Assert.Equal(7, inspection.GeometricToleranceCount);
@@ -125,7 +133,7 @@ public sealed class ExplicitGdtTests
     [InlineData("datumRefs: [A, B, C]", "datumRefs: [A, Missing]", "pmi-unknown-datum")]
     [InlineData("datumRefs: [A, B, C]", "datumRefs: [A, A]", "pmi-datum-precedence-invalid")]
     [InlineData("modifiers: [MaximumMaterial]", "modifiers: [MaximumMaterial, LeastMaterial]", "pmi-modifier-invalid")]
-    [InlineData("tolerance: 0.0254mm", "tolerance: 0.001in", "pmi-tolerance")]
+    [InlineData("tolerance: 0.0254mm", "tolerance: 1mil", "pmi-tolerance")]
     [InlineData("target: face(+Z) tolerance: 0.03mm", "target: face(+Z) tolerance: 0.01mm datumRefs: [A]", "pmi-datum-not-applicable")]
     public void InvalidControlsRejectAdmission(string from, string to, string code)
     {
@@ -135,12 +143,45 @@ public sealed class ExplicitGdtTests
         Assert.False(FirmamentBuildAndExport.CompileSource(source).IsSuccess);
     }
     [Fact]
+    public void AnInchToleranceReachesStepInMillimetresExactly()
+    {
+        var source = Source();
+        Assert.Contains("tolerance: 0.0254mm", source);
+        var build = FirmamentBuildAndExport.CompileSource(source.Replace("tolerance: 0.0254mm", "tolerance: 0.001in", StringComparison.Ordinal));
+        Assert.True(build.IsSuccess, string.Join(";", build.Diagnostics.Select(d => d.Message)));
+        static double[] Values(string step) => [.. Step242SemanticPmiInspector.Inspect(step).Items.Where(i => i.Value is not null).Select(i => (double)i.Value!)];
+        Assert.Contains(0.0254, Values(build.Value.StepText));
+        Assert.Equal(Values(FirmamentBuildAndExport.CompileSource(source).Value.StepText), Values(build.Value.StepText));
+    }
+    [Fact]
     public void NumericalPrecisionWitnessDoesNotRoundATinyToleranceToZero()
     {
         // Precision qualification only, not a proposed manufacturing specification.
         var build = FirmamentBuildAndExport.CompileSource(Source().Replace("tolerance: 0.03mm", "tolerance: 0.00000000000000001mm", StringComparison.Ordinal));
         Assert.True(build.IsSuccess, string.Join(";", build.Diagnostics.Select(d => d.Message)));
         Assert.Equal(1e-17, Assert.Single(Step242SemanticPmiInspector.Inspect(build.Value.StepText).Items, i => i.Kind == "Flatness").Value);
+    }
+    [Theory]
+    [InlineData("Position Bad { target: face(+Z) tolerance: 0.05mm zone: Cylindrical datumRefs: [A] }", "the target is flat")]
+    [InlineData("Position Bad { target: face(+Z) tolerance: 0.05mm zone: Spherical datumRefs: [A] }", "the target is flat")]
+    [InlineData("Cylindricity Bad { target: face(+Z) tolerance: 0.05mm }", "Cylindricity needs a cylindrical shaft")]
+    [InlineData("Flatness Bad { target: bore tolerance: 0.05mm }", "Flatness needs a plane")]
+    [InlineData("Position Good { target: bore tolerance: 0.05mm zone: Cylindrical datumRefs: [A] }", null)]
+    [InlineData("Flatness Good { target: face(+Z) tolerance: 0.05mm }", null)]
+    public void AControlThatContradictsItsFacesIsRefused(string control, string? reason)
+    {
+        var build = FirmamentBuildAndExport.CompileSource($$"""
+            Model Plate { units: mm
+              Profile plan = RoundedRect2 { center: [0mm, 0mm]; size: [60mm, 40mm]; radius: 5mm }
+              Compose Body {
+                Base plate { profile: plan; from: 0mm; to: 12mm; role: Stock }
+                Hole<Shaft> bore { on: +Z; center: [0mm, 0mm]; diameter: 20mm; end: ThroughAll }
+              }
+              Pmi { Datum A { target: face(-Z) } {{control}} }
+            }
+            """);
+        Assert.True(reason is null == build.IsSuccess, string.Join(";", build.Diagnostics.Select(d => d.Message)));
+        if (reason is not null) Assert.Contains(build.Diagnostics, d => d.Message.Contains(reason, StringComparison.Ordinal));
     }
     [Theory]
     [InlineData("Cylindrical", "Ø0.0254")]

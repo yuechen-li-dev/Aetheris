@@ -1,5 +1,6 @@
 // Firmament M6: normal part Templates are resolved by the Sheet Metal profile;
 // this XML-shaped document owns product hierarchy and relationships.
+// Kept as it was: the lid is seated on the stated height, 5.4 mm inside the body, and is too narrow. The Assembly is refused.
 Use SheetMetal.ProductFamilies;
 
 Concept EnclosureProduct {

@@ -60,6 +60,27 @@ public sealed class SeamlessBandTessellationTests
     }
 
     // The cone has r=z. Its lower edge is the ellipse formed by z=3+x/2.
+    [Theory]
+    [InlineData("6.0006,0.,6.0003", .001, true)]
+    [InlineData("6.0006,0.,6.0003", .0001, false)]
+    [InlineData("6.002,0.,6.001", .001, false)]
+    public void EllipseProjectionUsesTheImportBudget(string vertex, double budget, bool accepted)
+    {
+        var source = ObliqueCone(8d, ".F.").Replace("#51=CARTESIAN_POINT('',(6.,0.,6.));",
+            $"#51=CARTESIAN_POINT('',({vertex}));", StringComparison.Ordinal);
+        var imported = Step242Importer.ImportBody(source,
+            new Aetheris.Kernel.Core.Import.ImportPolicy(PcurveQualificationToleranceMillimetres: budget));
+        Assert.Equal(accepted, imported.IsSuccess);
+        if (!accepted)
+        {
+            Assert.Contains(imported.Diagnostics, d => d.Source == "Importer.Geometry.EllipseTrim.OffRadius");
+            return;
+        }
+        var report = imported.Value.ImportQualification!;
+        Assert.InRange(report.MaximumEndpointGapMillimetres, .0006, .0007);
+        Assert.Contains(report.Tolerances, d => d.Code == "tolerant-endpoints");
+    }
+
     private static string ObliqueCone(double upperZ, string upperDirection) => FormattableString.Invariant($"""
         ISO-10303-21;
         HEADER;

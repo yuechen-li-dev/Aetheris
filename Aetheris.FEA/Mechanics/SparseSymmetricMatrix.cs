@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Sparse;
 
 namespace Aetheris.FEA.Mechanics;
@@ -6,7 +7,7 @@ namespace Aetheris.FEA.Mechanics;
 public sealed class SparseSymmetricMatrix
 {
     private readonly SparseBuilder builder;
-    private IReadOnlyList<SortedDictionary<int, double>> rows => builder.Rows;
+    private IReadOnlyList<SparseRow> rows => builder.Rows;
     public CsrMatrix ToCsr() => builder.Freeze();
 
     public SparseSymmetricMatrix(int size)
@@ -18,14 +19,20 @@ public sealed class SparseSymmetricMatrix
 
     public int Size { get; }
     public int Nonzeros => rows.Sum(row => row.Count);
-    public IReadOnlyList<SortedDictionary<int, double>> Rows => rows;
-    public double this[int row, int column] => rows[row].TryGetValue(column, out var value) ? value : 0;
+    public IReadOnlyList<SparseRow> Rows => rows;
+    public double this[int row, int column] => rows[row][column];
 
     public void Add(int row, int column, double value)
     {
         if (!double.IsFinite(value)) throw new ArithmeticException("Sparse assembly received a non-finite value.");
         if (double.Abs(value) < 1e-30) return;
         builder.Add(row, column, value);
+    }
+
+    /// <summary>Add to one row at ascending columns.</summary>
+    public void AddRow(int row, ReadOnlySpan<int> columns, ReadOnlySpan<double> values)
+    {
+        if (!rows[row].AddSorted(columns, values, 1e-30)) throw new ArithmeticException("Sparse assembly received a non-finite value.");
     }
 
     public double[] Multiply(IReadOnlyList<double> vector)
@@ -38,9 +45,15 @@ public sealed class SparseSymmetricMatrix
 
     public double MaximumAsymmetry()
     {
-        var maximum = 0d;
-        for (var row = 0; row < Size; row++)
-            foreach (var item in rows[row]) maximum = double.Max(maximum, double.Abs(item.Value - this[item.Key, row]));
+        var maximum = 0d; var gate = new object();
+        Parallel.For(0, Size, () => 0d, (row, state, most) =>
+        {
+            var columns = rows[row].Columns; var values = rows[row].ValueSpan;
+            // An entry above the diagonal is met from its own row; it needs a look from here only if the other side has none.
+            for (var k = 0; k < columns.Length; k++)
+                if (columns[k] < row || !rows[columns[k]].TryGetValue(row, out var other)) most = double.Max(most, double.Abs(values[k] - this[columns[k], row]));
+            return most;
+        }, most => { lock (gate) maximum = double.Max(maximum, most); });
         return maximum;
     }
 
@@ -70,17 +83,18 @@ public sealed class SparseSymmetricMatrix
     {
         var copy = new SparseSymmetricMatrix(Size);
         for (var row = 0; row < Size; row++)
-            foreach (var item in rows[row]) copy.rows[row][item.Key] = item.Value;
+            copy.rows[row].CopyFrom(rows[row]);
         return copy;
     }
 
+    /// <summary>Fix degrees of freedom. The matrix is symmetric, so a fixed one's row names every row that has it.</summary>
     public void ApplyDirichlet(IReadOnlyDictionary<int, double> prescribed, double[] load)
     {
         foreach (var pair in prescribed.OrderBy(item => item.Key))
         {
             var dof = pair.Key;
             var value = pair.Value;
-            for (var row = 0; row < Size; row++)
+            foreach (var row in rows[dof].Select(item => item.Key).ToArray())
             {
                 if (row == dof) continue;
                 if (rows[row].Remove(dof, out var coefficient)) load[row] -= coefficient * value;
@@ -194,6 +208,47 @@ public sealed class BlockJacobi3Preconditioner:ISpdPreconditioner
         }
     }
     private static double Root(double value,int block){if(!double.IsFinite(value)||value<=0)throw new InvalidOperationException($"3x3 block Jacobi encountered a nonpositive pivot in block {block}: {value:R}.");return double.Sqrt(value);}
+}
+
+/// <summary>
+/// An exact sparse Cholesky factor used as the PCG preconditioner, so the solve is direct and PCG verifies the residual.
+/// Built only when the symbolic factor fits the entry limit and every pivot is positive; otherwise the caller keeps its
+/// iterative preconditioner.
+/// </summary>
+public sealed class SparseCholeskyPreconditioner : ISpdPreconditioner
+{
+    /// <summary>About 960 MB of factor, or 240 MB in a browser. Beyond it a solve takes thousands of iterations, so minutes.</summary>
+    public static readonly int DefaultFactorEntryLimit = OperatingSystem.IsBrowser() ? 30_000_000 : 120_000_000;
+    private readonly SparseCholesky factor;
+
+    private SparseCholeskyPreconditioner(SparseCholesky factor) => this.factor = factor;
+
+    public string Name { get; private init; } = "Sparse Cholesky (minimum degree)";
+    public long FactorNonzeros => factor.FactorNonzeros;
+
+    /// <param name="elements">The nodes of three displacements that each cell couples, and where it is, to order by geometry; null orders by the matrix alone.</param>
+    public static SparseCholeskyPreconditioner? TryCreate(CsrMatrix matrix, out string? refusal, int? factorEntryLimit = null, IReadOnlyList<(int[] Nodes, Point3D At)>? elements = null)
+    {
+        var analysis = elements is not null ? SparseCholesky.Analyze(matrix, 3, elements.Select(e => e.Nodes).ToArray(), elements.Select(e => (e.At.X, e.At.Y, e.At.Z)).ToArray())
+            : SparseCholesky.Analyze(matrix);
+        int limit = factorEntryLimit ?? DefaultFactorEntryLimit;
+        if (analysis.FactorNonzeros > limit)
+        {
+            refusal = $"The Cholesky factor would hold {analysis.FactorNonzeros} entries, above the limit of {limit}.";
+            return null;
+        }
+        try { analysis.Refactor(matrix); }
+        catch (InvalidOperationException exception)
+        {
+            refusal = exception.Message;
+            return null;
+        }
+        refusal = null;
+        return new(analysis) { Name = elements is null ? "Sparse Cholesky (minimum degree)" : "Sparse Cholesky (nested dissection)" };
+    }
+
+    public double[] Apply(IReadOnlyList<double> residual) => ISpdPreconditioner.Evaluate(this, residual);
+    public void Apply(ReadOnlySpan<double> residual, Span<double> result) => factor.Solve(residual, result);
 }
 
 public sealed class IncompleteCholeskyZeroPreconditioner : ISpdPreconditioner

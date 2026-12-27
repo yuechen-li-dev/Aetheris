@@ -22,8 +22,8 @@ public static class Step242Exporter
         => ExportBody(body, semanticPmi, out _, options, captureFaceEntities: false);
 
     internal static KernelResult<string> ExportBodyWithFaceEntities(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
-        out IReadOnlyDictionary<FaceId, int>? faceEntities)
-        => ExportBody(body, semanticPmi, out faceEntities, null, captureFaceEntities: true);
+        out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options = null)
+        => ExportBody(body, semanticPmi, out faceEntities, options, captureFaceEntities: true);
 
     private static KernelResult<string> ExportBody(BrepBody body, IReadOnlyList<Step242SemanticPmi>? semanticPmi,
         out IReadOnlyDictionary<FaceId, int>? faceEntities, Step242ExportOptions? options, bool captureFaceEntities)
@@ -48,10 +48,14 @@ public static class Step242Exporter
                 return Failure($"pmi-geometric-tolerance-invalid: '{control.Name}': {problem}", "Step242.Pmi");
             if (control.GeometricFaceIds.Count == 0 || control.GeometricFaceIds.Any(id => !body.Topology.Faces.Any(face => face.Id.Value == id)))
                 return Failure($"pmi-geometric-target-unresolved: '{control.Name}' requires proved face associations.", "Step242.Pmi");
+            if (Step242GeometricToleranceKinds.Inapplicable(control, body) is { } mismatch)
+                return Failure($"pmi-geometric-tolerance-inapplicable: '{control.Name}': {mismatch}", "Step242.Pmi");
         }
         // A projected dimension must stay attached to the geometry it measures.
         foreach (var dimension in (semanticPmi ?? []).OfType<Step242SemanticPmiDimension>().Where(d => d.StandardKind is not null || d.FeatureId.StartsWith("compose:", StringComparison.Ordinal)))
-            if (dimension.GeometricFaceIds.Count == 0 || dimension.GeometricFaceIds.Any(id => !body.Topology.Faces.Any(face => face.Id.Value == id)))
+            if (dimension.Unresolved is { } reason)
+                return Failure($"pmi-reference-unresolved: '{dimension.Name}': {reason}", "Step242.Pmi");
+            else if (dimension.GeometricFaceIds.Count == 0 || dimension.GeometricFaceIds.Any(id => !body.Topology.Faces.Any(face => face.Id.Value == id)))
                 return Failure($"pmi-dimension-target-unresolved: '{dimension.Name}' does not resolve to faces of the exported body.", "Step242.Pmi");
         // A datum feature without its face is a label with nothing to contact; never export one unattached.
         foreach (var datum in (semanticPmi ?? []).OfType<Step242SemanticPmiDatum>().Where(d => d.RequiresFaceAssociation))
@@ -99,7 +103,7 @@ public static class Step242Exporter
         var preflight = options.BrepExportPreflightMode == BrepExportPreflightMode.Disabled
             ? null
             : BrepExportPreflight.Validate(body, options.ImportedBoundaryToleranceMillimetres ?? options.ImportedRecoveryToleranceMillimetres,
-                options.ImportedSourceVertexTolerancesMillimetres);
+                options.ImportedSourceVertexTolerancesMillimetres, options.AllowMeasuredSourceGaps);
         if (preflight is { IsValid: false } && options.BrepExportPreflightMode == BrepExportPreflightMode.Enforce)
         {
             return KernelResult<string>.Failure(ToKernelDiagnostics(preflight, errorsAsWarnings: false));
@@ -225,11 +229,18 @@ public static class Step242Exporter
         var lengthUnitId = writer.AddRawEntity("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
         var planeAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
         var solidAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-        var uncertaintyContext = string.Empty;
+        var contextRecords = new List<string>
+        {
+            "GEOMETRIC_REPRESENTATION_CONTEXT(3)",
+            $"GLOBAL_UNIT_ASSIGNED_CONTEXT(({lengthUnitId},{planeAngleUnitId},{solidAngleUnitId}))",
+            "REPRESENTATION_CONTEXT('3','3D')"
+        };
         // A body with tolerant edges must not claim more precision than its worst measured gap.
         var tolerantFloor = body.Bindings.PcurveBindings
             .Where(b => b.Qualification?.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod, StringComparison.Ordinal) == true)
             .Select(b => b.Qualification!.QualificationToleranceMillimetres).DefaultIfEmpty(0d).Max();
+        if (options.AllowMeasuredSourceGaps && body.ImportQualification is { } report)
+            tolerantFloor = double.Max(tolerantFloor, report.MaximumEndpointGapMillimetres);
         var declaredAccuracy = tolerantFloor > 0d ? double.Max(options.DistanceAccuracyMillimetres ?? 0d, tolerantFloor) : options.DistanceAccuracyMillimetres;
         if (declaredAccuracy is { } accuracy)
         {
@@ -238,9 +249,9 @@ public static class Step242Exporter
             var uncertainty = writer.AddEntity("UNCERTAINTY_MEASURE_WITH_UNIT",
                 "LENGTH_MEASURE(" + accuracy.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")",
                 lengthUnitId, "'distance_accuracy_value'", "'Declared accuracy of retained source geometry'");
-            uncertaintyContext = $"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({uncertainty}))";
+            contextRecords.Add($"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({uncertainty}))");
         }
-        var repContextId = writer.AddRawEntity($"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNIT_ASSIGNED_CONTEXT(({lengthUnitId},{planeAngleUnitId},{solidAngleUnitId})){uncertaintyContext}REPRESENTATION_CONTEXT('3','3D'))");
+        var repContextId = writer.AddComplexEntity([.. contextRecords]);
         var shapeRepresentationId = writer.AddEntity("SHAPE_REPRESENTATION", Step242TextWriter.String(options.ProductName), Step242TextWriter.List(brepId), Step242TextWriter.Ref(repContextId));
         writer.AddEntity("SHAPE_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(shapeId), Step242TextWriter.Ref(shapeRepresentationId));
         IReadOnlyList<KernelDiagnostic> importedPmiDiagnostics = [];
@@ -252,7 +263,7 @@ public static class Step242Exporter
             if (!transferred.IsSuccess) return KernelResult<string>.Failure(transferred.Diagnostics);
             importedPmiDiagnostics = transferred.Diagnostics;
         }
-        EmitSemanticPmi(writer, shapeId, shapeRepresentationId, repContextId, lengthUnitId, advancedFaceIds, semanticPmi, importedDatumEntities);
+        EmitSemanticPmi(writer, shapeId, shapeRepresentationId, repContextId, lengthUnitId, advancedFaceIds, edgeCurveIds, semanticPmi, importedDatumEntities);
 
         var repairDiagnostics = options.BrepExportPreflightPolicy == BrepExportPreflightPolicy.TrustedProductionRoute
             ? (body.ImportQualification?.Repairs ?? []).Select(repair => new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed,
@@ -577,6 +588,7 @@ public static class Step242Exporter
         string repContextId,
         string lengthUnitId,
         IReadOnlyDictionary<FaceId, string> advancedFaceIds,
+        IReadOnlyDictionary<EdgeId, string> edgeCurveIds,
         IReadOnlyList<Step242SemanticPmi>? semanticPmi, IReadOnlyDictionary<string, string>? importedDatums = null)
     {
         if (semanticPmi is null || semanticPmi.Count == 0) return;
@@ -593,13 +605,16 @@ public static class Step242Exporter
         foreach (var item in semanticPmi)
         {
             string? boundAspect = item is Step242SemanticPmiDatum d ? datumAspects[d.Label] : null;
+            // OpenCASCADE looks for a size's faces only up to the first record that is not one, so a size is bound to its
+            // faces before anything else describes it.
+            void Bind(string aspect) => EmitGeometricItemAssociations(writer, shapeId, shapeRepresentationId, advancedFaceIds, edgeCurveIds, item, aspect);
             switch (item)
             {
                 case Step242SemanticPmiDatum:
                     break;
                 case Step242SemanticPmiHole hole:
-                    boundAspect = EmitHoleSemanticPmi(writer, shapeId, repContextId, lengthUnitId, hole);
-                    break;
+                    EmitHoleSemanticPmi(writer, shapeId, repContextId, lengthUnitId, hole, Bind);
+                    continue;
                 case Step242SemanticPmiDimension dimension:
                     if (dimension.LocationFaces is { } ends)
                     {
@@ -608,13 +623,13 @@ public static class Step242Exporter
                         {
                             var end = writer.AddEntity("SHAPE_ASPECT", Step242TextWriter.String($"firmament-location-{role}:{dimension.Name}"),
                                 Step242TextWriter.String($"location {role} {dimension.Name}"), Step242TextWriter.Ref(shapeId), Step242TextWriter.BooleanLogical(true));
-                            EmitGeometricItemAssociations(writer, shapeId, shapeRepresentationId, advancedFaceIds, dimension with { GeometricFaceIds = faces }, end);
+                            EmitGeometricItemAssociations(writer, shapeId, shapeRepresentationId, advancedFaceIds, edgeCurveIds, dimension with { GeometricFaceIds = faces }, end);
                             return end;
                         }
                         dimension = dimension with { Location = (End(ends.From, "origin"), End(ends.To, "target")) };
                     }
-                    boundAspect = EmitDimensionSemanticPmi(writer, shapeId, repContextId, lengthUnitId, dimension);
-                    break;
+                    EmitDimensionSemanticPmi(writer, shapeId, repContextId, lengthUnitId, dimension, Bind);
+                    continue;
                 case Step242SemanticPmiNote note:
                     EmitNoteSemanticPmi(writer.AddEntity, Step242TextWriter.Ref(shapeId), note);
                     break;
@@ -622,7 +637,7 @@ public static class Step242Exporter
                     boundAspect = EmitGeometricToleranceSemanticPmi(writer, shapeId, lengthUnitId, tolerance, datumEntities);
                     break;
             }
-            EmitGeometricItemAssociations(writer, shapeId, shapeRepresentationId, advancedFaceIds, item, boundAspect);
+            EmitGeometricItemAssociations(writer, shapeId, shapeRepresentationId, advancedFaceIds, edgeCurveIds, item, boundAspect);
         }
     }
 
@@ -631,6 +646,7 @@ public static class Step242Exporter
         string shapeId,
         string shapeRepresentationId,
         IReadOnlyDictionary<FaceId, string> advancedFaceIds,
+        IReadOnlyDictionary<EdgeId, string> edgeCurveIds,
         Step242SemanticPmi item, string? boundAspect = null)
     {
         if (item.GeometricFaceIds.Count == 0) return;
@@ -646,9 +662,13 @@ public static class Step242Exporter
             Step242TextWriter.String($"semantic geometry binding target={target}"),
             Step242TextWriter.Ref(shapeId),
             Step242TextWriter.BooleanLogical(true));
-        foreach (var faceId in item.GeometricFaceIds.Distinct().OrderBy(id => id))
+        // A record about an edge is attached to the edge; its faces only say where it lies.
+        var items = item.GeometricEdgeIds.Count > 0
+            ? item.GeometricEdgeIds.Distinct().Order().Select(id => edgeCurveIds.GetValueOrDefault(new EdgeId(id)))
+            : item.GeometricFaceIds.Distinct().Order().Select(id => advancedFaceIds.GetValueOrDefault(new FaceId(id)));
+        foreach (var advancedFaceId in items)
         {
-            if (!advancedFaceIds.TryGetValue(new FaceId(faceId), out var advancedFaceId)) continue;
+            if (advancedFaceId is null) continue;
             writer.AddEntity(
                 "GEOMETRIC_ITEM_SPECIFIC_USAGE",
                 Step242TextWriter.String("firmament semantic target"),
@@ -659,12 +679,12 @@ public static class Step242Exporter
         }
     }
 
-    private static string EmitHoleSemanticPmi(
+    private static void EmitHoleSemanticPmi(
         Step242TextWriter writer,
         string shapeId,
         string repContextId,
         string lengthUnitId,
-        Step242SemanticPmiHole hole)
+        Step242SemanticPmiHole hole, Action<string> bind)
     {
         var featureShapeAspectId = writer.AddEntity(
             "SHAPE_ASPECT",
@@ -672,6 +692,7 @@ public static class Step242Exporter
             Step242TextWriter.String($"semantic cylindrical sheet feature target={hole.FeatureId}"),
             Step242TextWriter.Ref(shapeId),
             Step242TextWriter.BooleanLogical(true));
+        bind(featureShapeAspectId);
         var propertyDefinitionId = writer.AddEntity(
             "PROPERTY_DEFINITION",
             Step242TextWriter.String($"diameter:{hole.FeatureId}"),
@@ -699,7 +720,6 @@ public static class Step242Exporter
             var depthPropertyDefinitionId = writer.AddEntity("PROPERTY_DEFINITION", Step242TextWriter.String($"depth:{hole.FeatureId}"), Step242TextWriter.String("semantic PMI depth"), Step242TextWriter.Ref(featureShapeAspectId));
             writer.AddEntity("PROPERTY_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(depthPropertyDefinitionId), Step242TextWriter.Ref(depthRepId));
         }
-        return featureShapeAspectId;
     }
 
     private static string EmitDatumSemanticPmi(Step242TextWriter writer, string shapeId, Step242SemanticPmiDatum datum, out string featureAspect)
@@ -732,23 +752,23 @@ public static class Step242Exporter
         return datumId;
     }
 
-    private static string EmitDimensionSemanticPmi(
+    private static void EmitDimensionSemanticPmi(
         Step242TextWriter writer,
         string shapeId,
         string repContextId,
         string lengthUnitId,
-        Step242SemanticPmiDimension dimension)
+        Step242SemanticPmiDimension dimension, Action<string> bind)
     {
         var aspectId = writer.AddEntity("SHAPE_ASPECT", Step242TextWriter.String($"firmament-feature:{dimension.FeatureId}"), Step242TextWriter.String($"semantic {dimension.DimensionKind} dimension target={dimension.FeatureId}"), Step242TextWriter.Ref(shapeId), Step242TextWriter.BooleanLogical(true));
-        var propertyId = writer.AddEntity("PROPERTY_DEFINITION", Step242TextWriter.String($"dimension:{dimension.Name}:{dimension.FeatureId}"), Step242TextWriter.String($"semantic PMI {dimension.DimensionKind} dimension"), Step242TextWriter.Ref(aspectId));
+        bind(aspectId);
+        var propertyId = writer.AddEntity("PROPERTY_DEFINITION", Step242TextWriter.String($"dimension:{dimension.Name}:{dimension.FeatureId}"), Step242TextWriter.String($"semantic PMI {(dimension.Reference ? "reference " : "")}{dimension.DimensionKind} dimension"), Step242TextWriter.Ref(aspectId));
         var valueId = writer.AddEntity("MEASURE_REPRESENTATION_ITEM", Step242TextWriter.String(dimension.DimensionKind.ToLowerInvariant()), Step242TextWriter.PmiNumber(dimension.Value), Step242TextWriter.Ref(lengthUnitId));
         var representationId = writer.AddEntity("SHAPE_DIMENSION_REPRESENTATION", Step242TextWriter.String($"dimension:{dimension.Name}"), Step242TextWriter.List(valueId), Step242TextWriter.Ref(repContextId));
         writer.AddEntity("PROPERTY_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(propertyId), Step242TextWriter.Ref(representationId));
         EmitBilateralToleranceRepresentation(writer, aspectId, repContextId, lengthUnitId, $"dimension_tolerance:{dimension.Name}", dimension.TolerancePlus, dimension.ToleranceMinus);
         if (dimension.StandardKind is { } standard && standard != "unresolved")
-            EmitStandardSize(writer, aspectId, repContextId, lengthUnitId, standard, dimension.Value, dimension.TolerancePlus, dimension.ToleranceMinus, dimension.Location);
+            EmitStandardSize(writer, aspectId, repContextId, lengthUnitId, standard, dimension.Value, dimension.TolerancePlus, dimension.ToleranceMinus, dimension.Location, dimension.Reference);
         EmitQuantitySemanticPmi(writer, aspectId, dimension.FeatureId, dimension.Quantity);
-        return aspectId;
     }
 
     /// <summary>
@@ -758,7 +778,7 @@ public static class Step242Exporter
     /// established Aetheris property records, which existing consumers read.
     /// </summary>
     private static void EmitStandardSize(Step242TextWriter writer, string aspectId, string repContextId, string lengthUnitId,
-        string kind, double nominal, double? tolerancePlus, double? toleranceMinus, (string From, string To)? location = null)
+        string kind, double nominal, double? tolerancePlus, double? toleranceMinus, (string From, string To)? location = null, bool reference = false)
     {
         string Measure(double value, string role) => writer.AddRawEntity(
             $"(LENGTH_MEASURE_WITH_UNIT()MEASURE_REPRESENTATION_ITEM()MEASURE_WITH_UNIT(LENGTH_MEASURE({Step242TextWriter.PmiNumber(value)}),{lengthUnitId})REPRESENTATION_ITEM({Step242TextWriter.String(role)}))");
@@ -766,7 +786,10 @@ public static class Step242Exporter
             ? writer.AddEntity("DIMENSIONAL_LOCATION", Step242TextWriter.String(kind), Step242TextWriter.String($"firmament-native:{aspectId}"), ends.From, ends.To)
             : writer.AddEntity("DIMENSIONAL_SIZE", aspectId, Step242TextWriter.String(kind));
         var value = Measure(nominal, "nominal value");
-        var representation = writer.AddEntity("SHAPE_DIMENSION_REPRESENTATION", Step242TextWriter.String(""), Step242TextWriter.List(value), repContextId);
+        var representation = writer.AddEntity("SHAPE_DIMENSION_REPRESENTATION", Step242TextWriter.String(""), reference
+            // The CAx-IF form other CAD systems read as a dimension in parentheses.
+            ? Step242TextWriter.List(value, writer.AddEntity("DESCRIPTIVE_REPRESENTATION_ITEM", Step242TextWriter.String("dimensional note"), Step242TextWriter.String("auxiliary")))
+            : Step242TextWriter.List(value), repContextId);
         writer.AddEntity("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION", dimension, representation);
         if (!tolerancePlus.HasValue && !toleranceMinus.HasValue) return;
         var plus = tolerancePlus ?? toleranceMinus!.Value;

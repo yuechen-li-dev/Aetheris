@@ -35,6 +35,6 @@ public sealed class AssemblyMotionCommandTests
         Assert.Equal(1, CliRunner.Run(["asm", "motion", fixture, "--clip", "Missing", "--time", "0", "--json"], stdout, stderr));
         using var invalid = JsonDocument.Parse(stdout.ToString());
         Assert.False(invalid.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("assembly-motion-invalid-query", invalid.RootElement.GetProperty("diagnostics")[0].GetProperty("code").GetString());
+        Assert.Contains(invalid.RootElement.GetProperty("diagnostics").EnumerateArray(), d => d.GetProperty("code").GetString() == "assembly-motion-invalid-query");
     }
 }

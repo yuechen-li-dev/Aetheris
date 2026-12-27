@@ -1,9 +1,18 @@
-Model MiterJoint {
-  units: mm
-  Structure Corner { Node A = [0mm,0mm,0mm]; Node B = [600mm,0mm,0mm]; Node C = [600mm,400mm,0mm]; Path Horizontal: A -> B; Path Vertical: B -> C; }
-  Section RHS { Kind: SquareTube; Width: 40mm; Thickness: 3mm; }
-  Member Horizontal { Path: Horizontal; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Member Vertical { Path: Vertical; Section: RHS; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [0,0,1]; }
-  Joint CornerMiter { Members: [Horizontal.End, Vertical.Start]; Type: Miter; }
-  Weld CornerWeld { Joint: CornerMiter; Type: Fillet; Size: 4mm; }
+// Both ends are cut on the plane that halves the corner.
+Use Standard.Sections;
+Appearance Mill { Color: [0.55, 0.57, 0.6]; Metallic: 1; Roughness: 0.45; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Mill; }
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [600mm, 0mm, 0mm] }
+    Point3 C { position: [600mm, 400mm, 0mm] }
+    Line3 Rail { from: A; to: B }
+    Line3 Side { from: B; to: C }
+}
+Assembly Corner {
+    <Assembly Corner>
+        <Part Rail = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.Rail; up: [0, 0, 1] } Material: Steel; </Part>
+        <Part Side = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.Side; up: [0, 0, 1] } Material: Steel; </Part>
+    </Assembly>
+    Interface<Contact> CornerWeld { a: Rail.End; b: Side.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
 }

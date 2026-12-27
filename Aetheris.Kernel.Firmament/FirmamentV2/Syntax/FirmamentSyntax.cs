@@ -29,12 +29,25 @@ public enum BinaryOperator { Pipeline, Direction, Or, And, Equal, NotEqual, Less
 [JsonDerivedType(typeof(ReplacementSyntax), "replacement")]
 public abstract record StatementSyntax(FirmamentV2SourceSpan Span);
 public sealed record IdentifierSyntax(string Text, FirmamentV2SourceSpan Span);
+/// <summary>Both bounds are allowed values. The span starts at the space before <c>within</c>.</summary>
+public sealed record RangeSyntax(ExpressionSyntax Minimum, ExpressionSyntax Maximum, FirmamentV2SourceSpan Span)
+{
+    /// <summary>What the range means: an ordinary condition on the parameter.</summary>
+    internal ExpressionSyntax Requirement(IdentifierSyntax name)
+    {
+        var value = new ReferenceSyntax(name, name.Span);
+        return new BinarySyntax(new BinarySyntax(value, BinaryOperator.GreaterEqual, Minimum, Span), BinaryOperator.And,
+            new BinarySyntax(value, BinaryOperator.LessEqual, Maximum, Span), Span);
+    }
+}
 public sealed record ArgumentSyntax(IdentifierSyntax? Name, ExpressionSyntax Value, ExpressionSyntax? Default, FirmamentV2SourceSpan Span)
 {
     // Retain the authored value boundary when a binder replaces Value. Transport
     // serializers can preserve identity-bearing application spelling without
     // interpreting the source or guessing the extent of an expression.
     [JsonIgnore] public FirmamentV2SourceSpan AuthoredValueSpan { get; init; } = Value.Span;
+    /// <summary>The range a Template parameter states for itself: <c>within 20mm..80mm</c>.</summary>
+    public RangeSyntax? Range { get; init; }
 }
 public sealed record TypeSyntax(IdentifierSyntax Name, IReadOnlyList<ArgumentSyntax> Arguments, FirmamentV2SourceSpan Span);
 public sealed record ClauseSyntax(ClauseKind Kind, ExpressionSyntax Value, FirmamentV2SourceSpan Span);
@@ -65,7 +78,11 @@ public sealed record MappingSyntax(IdentifierSyntax Key, StatementSyntax Value, 
 public sealed record RoleRequirementSyntax(IdentifierSyntax Name, IReadOnlyList<IdentifierSyntax> Capabilities, FirmamentV2SourceSpan Span) : StatementSyntax(Span);
 public sealed record InterfaceRelationSyntax(IdentifierSyntax Kind, ExpressionSyntax First, ExpressionSyntax Second,
     ExpressionSyntax? Option, FirmamentV2SourceSpan Span) : StatementSyntax(Span);
-public sealed record InterfaceFitSyntax(ExpressionSyntax Shaft, ExpressionSyntax Bore, bool PerSide, FirmamentV2SourceSpan Span) : StatementSyntax(Span);
+public sealed record InterfaceFitSyntax(ExpressionSyntax Shaft, ExpressionSyntax Bore, bool PerSide, FirmamentV2SourceSpan Span) : StatementSyntax(Span)
+{
+    /// <summary>What the fit must be: <c>interference lo..hi</c>, <c>clearance lo..hi</c> or <c>thread pitch</c>.</summary>
+    public ArgumentSyntax? Limit { get; init; }
+}
 public sealed record InterfaceMotionSyntax(IdentifierSyntax Kind, IdentifierSyntax Axis, FirmamentV2SourceSpan Span) : StatementSyntax(Span);
 public sealed record InterfacePolicySyntax(IdentifierSyntax Kind, IReadOnlyList<ArgumentSyntax> Values, FirmamentV2SourceSpan Span) : StatementSyntax(Span);
 public sealed record ReplacementSyntax(ExpressionSyntax Target, DeclarationSyntax Replacement, FirmamentV2SourceSpan Span) : StatementSyntax(Span);
@@ -83,6 +100,8 @@ public sealed record ReplacementSyntax(ExpressionSyntax Target, DeclarationSynta
 [JsonDerivedType(typeof(ObjectSyntax), "object")]
 [JsonDerivedType(typeof(WithSyntax), "with")]
 [JsonDerivedType(typeof(QuantitySyntax), "quantity")]
+[JsonDerivedType(typeof(JunctionOperandSyntax), "junctionOperand")]
+[JsonDerivedType(typeof(JunctionSyntax), "junction")]
 [JsonDerivedType(typeof(FrameSyntax), "frame")]
 [JsonDerivedType(typeof(AliasSyntax), "alias")]
 [JsonDerivedType(typeof(TraceSyntax), "trace")]
@@ -92,6 +111,7 @@ public sealed record ReplacementSyntax(ExpressionSyntax Target, DeclarationSynta
 [JsonDerivedType(typeof(TypeParameterSyntax), "typeParameter")]
 [JsonDerivedType(typeof(MatchSyntax), "match")]
 [JsonDerivedType(typeof(ToleranceSyntax), "tolerance")]
+[JsonDerivedType(typeof(IntervalSyntax), "interval")]
 public abstract record ExpressionSyntax(FirmamentV2SourceSpan Span);
 public sealed record ReferenceSyntax(IdentifierSyntax Name, FirmamentV2SourceSpan Span) : ExpressionSyntax(Span);
 public sealed record LiteralSyntax(LiteralKind Kind, string Raw, FirmamentV2SourceSpan Span) : ExpressionSyntax(Span);
@@ -125,6 +145,8 @@ public sealed record MatchSyntax(ExpressionSyntax Scrutinee, IReadOnlyList<Match
 /// <summary>Compile-time dimensional requirement; it never changes nominal geometry.</summary>
 public sealed record ToleranceSyntax(ExpressionSyntax Nominal, ExpressionSyntax Plus, ExpressionSyntax? Minus,
     FirmamentV2SourceSpan ToleranceSpan, FirmamentV2SourceSpan Span) : ExpressionSyntax(Span);
+/// <summary><c>0.005mm..0.035mm</c>: both bounds are allowed values.</summary>
+public sealed record IntervalSyntax(ExpressionSyntax Minimum, ExpressionSyntax Maximum, FirmamentV2SourceSpan Span) : ExpressionSyntax(Span);
 public sealed record DocumentSyntax(string SourceFile, IReadOnlyList<StatementSyntax> Statements,
     IReadOnlyList<SyntaxToken> Tokens, FirmamentV2SourceSpan Span);
 public sealed record SyntaxParseResult(DocumentSyntax Document, IReadOnlyList<FirmamentV2ValidationDiagnostic> Diagnostics)

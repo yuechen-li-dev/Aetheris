@@ -1,0 +1,18 @@
+// A STEP part pulled by a pin through its bore. Each region says what its face is, and the claim is measured on every
+// import: if a new export gives #170 to another face, the analysis refuses instead of moving the support.
+// List the faces of a file, with a line like these for each: aetheris fea regions part.step
+Model ImportedLug {
+    units: mm
+    InlineStep Source { path: "../../../testdata/firmament/inline-step/canonical-through-hole.step" }
+    Recognize Source {
+        Region Mount { kind: Planar; stepFaceEntities: ["#170"]; evidence: { normal: [-1, 0, 0]; area: 48mm2 } }
+        Region Bore { kind: Cylindrical; stepFaceEntities: ["#191"]; evidence: { radius: 1mm; area: 37.69911mm2 } }
+    }
+    Analysis LinearElastic Pull {
+        body: Source
+        material: Standard.Materials.Aluminum.6061_T6
+        Fixed Wall { region: Source.Mount }
+        Bearing Pin { region: Source.Bore; vector: [300N, 100N, 0N] }
+        results: [Displacement, Stress, ReactionForce]
+    }
+}

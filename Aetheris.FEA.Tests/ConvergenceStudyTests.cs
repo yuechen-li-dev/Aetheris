@@ -87,7 +87,8 @@ public sealed class ConvergenceStudyTests
         var a=Bind(Fixture("cantilever"));
         var p=new DisplacementProbe("tip",new(.12,.01,.01),DisplacementComponent.X);
         Assert.Throws<ArgumentException>(()=>ConvergenceStudy.Solve(a,new(),new([p,p])));
-        var (response,study)=ConvergenceStudy.Solve(a,new(MaximumIterations:1),new([]));
+        // Zero iterations fail with any preconditioner; an exact factor converges in one.
+        var (response,study)=ConvergenceStudy.Solve(a,new(MaximumIterations:0),new([]));
         Assert.False(response.IsSuccess);
         Assert.Null(study);
     }

@@ -1,3 +1,7 @@
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Topology;
+
 namespace Aetheris.Kernel.Core.Step242;
 
 /// <summary>The explicitly admitted semantic controls. They annotate geometry; they do not solve or modify it.</summary>
@@ -31,5 +35,21 @@ public static class Step242GeometricToleranceKinds
             || tolerance.Modifiers.Contains("MaximumMaterial") && tolerance.Modifiers.Contains("LeastMaterial")) return "Unknown, duplicate or contradictory control modifiers.";
         if (tolerance.ZoneForm is { } form && !ZoneForms.ContainsKey(form)) return "Unknown tolerance zone form.";
         return null;
+    }
+
+    /// <summary>Why a control cannot apply to the faces it names, or null. Only contradictions are refused: a zone
+    /// around an axis on flat faces, cylindricity off a cylinder, flatness on a cylinder.</summary>
+    internal static string? Inapplicable(Step242SemanticPmiGeometricTolerance tolerance, BrepBody body)
+    {
+        var kinds = tolerance.GeometricFaceIds.Select(id => body.TryGetFaceSurfaceGeometry(new FaceId(id), out var surface) ? surface?.Kind : null).ToArray();
+        var flat = kinds.All(kind => kind == SurfaceGeometryKind.Plane);
+        if (flat && tolerance.ZoneForm is ("Cylindrical" or "Spherical"))
+            return $"zone {tolerance.ZoneForm} surrounds an axis or a point, and the target is flat. Target a hole or shaft, or remove the zone.";
+        return Find(tolerance.ToleranceKind)?.Name switch
+        {
+            "Cylindricity" when kinds.Any(kind => kind is not null and not SurfaceGeometryKind.Cylinder) => "Cylindricity needs a cylindrical shaft. Target a bore or shaft, or use Flatness on a plane.",
+            "Flatness" when kinds.Any(kind => kind == SurfaceGeometryKind.Cylinder) => "Flatness needs a plane. Target a flat face, or use Cylindricity on a bore or shaft.",
+            _ => null
+        };
     }
 }

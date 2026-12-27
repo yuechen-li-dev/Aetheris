@@ -9,8 +9,8 @@ public enum AnalysisKind { LinearStaticElasticity }
 public enum AnalysisMode { ProductionSolid, ExperimentalShell, LayeredPlate }
 public enum ThinWallGeometryMapKind { Flat, Cylindrical }
 public enum AnalysisResultField { Displacement, Strain, Stress, ReactionForce, StrainEnergy }
-public enum BoundaryLoadKind { Traction, ResultantForce, Pressure, Bearing }
-public enum LoadDistributionPolicy { TotalResultantOverSelectedArea, TractionPerUnitArea, PressureNormalToSurface, CosineBearing }
+public enum BoundaryLoadKind { Traction, ResultantForce, Pressure, Bearing, Moment }
+public enum LoadDistributionPolicy { TotalResultantOverSelectedArea, TractionPerUnitArea, PressureNormalToSurface, CosineBearing, LinearCouple }
 public enum AnalysisGeometrySourceKind { FirmamentNative, InlineStep, NativeSheetMetal }
 public enum DisplacementComponent { X, Y, Z }
 
@@ -32,7 +32,11 @@ public sealed record SemanticRegionBinding(
     AnalysisProvenance? Provenance = null,
     string? SemanticStableId = null,
     IReadOnlyList<string>? CapabilityEvidence = null,
-    string? ExactBindingKind = null);
+    string? ExactBindingKind = null)
+{
+    /// <summary>The name the condition used (a Region, or Datum(A)), when it did not name the faces directly.</summary>
+    public string? RegionName { get; init; }
+}
 
 public sealed record LinearElasticMaterialIr(
     string Id,
@@ -54,6 +58,9 @@ public sealed record DisplacementConstraintIr(
     AnalysisProvenance Provenance)
 {
     public double? FoundationPascalPerMeter { get; init; }
+
+    /// <summary>The authored name, when a Region of several faces made one constraint per face. Its reaction is reported once under this name.</summary>
+    public string? Condition { get; init; }
 }
 
 public sealed record BoundaryLoadIr(
@@ -63,7 +70,11 @@ public sealed record BoundaryLoadIr(
     Vector3D VectorSi,
     double PressurePascal,
     AnalysisProvenance Provenance,
-    LoadDistributionPolicy Distribution = LoadDistributionPolicy.TotalResultantOverSelectedArea);
+    LoadDistributionPolicy Distribution = LoadDistributionPolicy.TotalResultantOverSelectedArea)
+{
+    /// <summary>The authored name, when a Region of several faces made one load per face. A Force's vector is this face's share by area.</summary>
+    public string? Condition { get; init; }
+}
 
 /// <summary>A uniform acceleration applied to the physical material volume.</summary>
 public sealed record BodyForceIr(
@@ -154,10 +165,23 @@ public sealed record AnalysisDiagnostic(string Code, AnalysisDiagnosticSeverity 
 
 public static class AnalysisIrValidator
 {
-    public static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis)
+    /// <summary>Several bodies in one solve. Each is checked by itself, but supports and loads only need to be on one of them.</summary>
+    internal static IReadOnlyList<AnalysisDiagnostic> ValidateBodies(IReadOnlyList<LinearElasticAnalysisIr> bodies)
+    {
+        var diagnostics = bodies.SelectMany(body => Validate(body, alone: false)).ToList();
+        if (bodies.Any(body => body.Mode != AnalysisMode.ProductionSolid))
+            diagnostics.Add(Error("fea-assembly-mode", "An assembly is analysed with ProductionSolid.", bodies[0].Provenance));
+        if (bodies.All(body => body.Loads.All(load => load.Kind == BoundaryLoadKind.Pressure ? load.PressurePascal == 0 : load.VectorSi.LengthSquared == 0) && body.Constraints.All(c => c.ValueMeters.Length == 0)))
+            diagnostics.Add(Error("fea-missing-load", "Provide a nonzero force, traction or pressure on one of the bodies.", bodies[0].Provenance));
+        return diagnostics;
+    }
+
+    public static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis) => Validate(analysis, alone: true);
+
+    private static IReadOnlyList<AnalysisDiagnostic> Validate(LinearElasticAnalysisIr analysis, bool alone)
     {
         var diagnostics = new List<AnalysisDiagnostic>();
-        ValidateSetup(analysis,diagnostics);
+        ValidateSetup(analysis,diagnostics,alone);
         if (analysis.Materials.Count == 0)
             diagnostics.Add(Error("fea-missing-material", "Linear elasticity requires one material assignment.", analysis.Provenance));
         if (analysis.Materials.Count > 1)
@@ -171,7 +195,7 @@ public static class AnalysisIrValidator
             if (!double.IsFinite(material.PoissonRatio) || material.PoissonRatio <= -1 || material.PoissonRatio >= 0.5)
                 diagnostics.Add(Error("fea-invalid-poisson-ratio", "Poisson ratio must be in the open interval (-1, 0.5).", material.Provenance));
         }
-        if (analysis.Constraints.Count == 0)
+        if (alone && analysis.Constraints.Count == 0)
             diagnostics.Add(Error("fea-rigid-body-mode", "No displacement constraints were declared; rigid-body modes are present.", analysis.Provenance));
         foreach (var constraint in analysis.Constraints.Where(c => c.Components.Count == 0))
             diagnostics.Add(Error("fea-empty-constraint", $"Constraint '{constraint.Id}' constrains no displacement components.", constraint.Provenance));
@@ -216,7 +240,7 @@ public static class AnalysisIrValidator
         return diagnostics;
     }
 
-    private static void ValidateSetup(LinearElasticAnalysisIr a,List<AnalysisDiagnostic> diagnostics)
+    private static void ValidateSetup(LinearElasticAnalysisIr a,List<AnalysisDiagnostic> diagnostics,bool alone)
     {
         var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Name(string id,AnalysisProvenance source)
@@ -225,12 +249,19 @@ public static class AnalysisIrValidator
                 diagnostics.Add(Error("fea-duplicate-condition-id",
                     $"Give each load and restraint a unique name. '{id}' is empty or already used.",source));
         }
+        // The faces of one authored condition share its name.
+        var groups=new HashSet<(string,int)>();
+        void Condition(string id,string? condition,AnalysisProvenance source)
+        {
+            if(condition==null) Name(id,source);
+            else if(groups.Add((condition,source.Start))) Name(condition,source);
+        }
         var support=new HashSet<(string,DisplacementComponent)>();
         var directions=new HashSet<DisplacementComponent>();
         string Face(SemanticRegionBinding r)=>r.ExactBrepFaceId ?? r.Path;
         foreach(var c in a.Constraints)
         {
-            Name(c.Id,c.Provenance);
+            Condition(c.Id,c.Condition,c.Provenance);
             if(c.FoundationPascalPerMeter is double stiffness && (a.Mode!=AnalysisMode.ProductionSolid ||
                 !double.IsFinite(stiffness) || stiffness<=0 || c.Components.Count!=3 || c.ValueMeters.Length!=0))
                 diagnostics.Add(Error("fea-foundation-invalid","Use ProductionSolid and positive reference pressure and compression for a bonded foundation.",c.Provenance));
@@ -242,16 +273,16 @@ public static class AnalysisIrValidator
                 diagnostics.Add(Error("fea-duplicate-restraint",
                     $"{c.Region.Path} already restrains {string.Join(", ",overlap)}. Remove the repeated components from '{c.Id}'.",c.Provenance));
         }
-        if(a.Constraints.Count>0 && directions.Count<3)
+        if(alone && a.Constraints.Count>0 && directions.Count<3)
             diagnostics.Add(Error("fea-rigid-body-mode",
                 $"The body can translate freely in {string.Join(", ",Enum.GetValues<DisplacementComponent>().Except(directions))}. Add restraints in those directions.",a.Provenance));
 
         bool driven=a.Constraints.Any(c=>c.ValueMeters.Length>0);
         foreach(var load in a.Loads)
         {
-            Name(load.Id,load.Provenance);
+            Condition(load.Id,load.Condition,load.Provenance);
             var v=load.VectorSi;
-            if(load.Kind==BoundaryLoadKind.Bearing && (a.Mode!=AnalysisMode.ProductionSolid ||
+            if(load.Kind==BoundaryLoadKind.Bearing && load.Region.ExactBindingKind!=Firmament.FirmamentAnalysisCompiler.CylinderWall && (a.Mode!=AnalysisMode.ProductionSolid ||
                 load.Distribution!=LoadDistributionPolicy.CosineBearing || v.Z!=0 || !(v.Length>0) ||
                 !a.Body.Openings.Any(c=>c.HalfSpine.LengthSquared==0 && load.Region.Path==a.Body.Id+"."+c.Name)))
                 diagnostics.Add(Error("fea-bearing-invalid","Use a named round through shaft and a nonzero XY resultant in N with ProductionSolid.",load.Provenance));
@@ -271,7 +302,7 @@ public static class AnalysisIrValidator
             Name(body.Id,body.Provenance);
             driven |= body.AccelerationMetersPerSecondSquared.LengthSquared>0;
         }
-        if(!driven) diagnostics.Add(Error("fea-missing-load",
+        if(alone && !driven) diagnostics.Add(Error("fea-missing-load",
             "Provide a nonzero force, traction, pressure or supported body load.",a.Provenance));
     }
 

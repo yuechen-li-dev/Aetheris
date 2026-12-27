@@ -5,14 +5,21 @@ Template<H: Length> Struct Link {
   Extrude Body { profile: P; from: 0mm; to: H }
   expose { Semantic Pivot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 }
+// The same link hanging below its frame, for a part that shares the frame of the one above.
+Template<H: Length> Struct LinkBelow {
+  Circle2 C { center: [0mm,0mm]; radius: 1mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: -H; to: 0mm }
+  expose { Semantic Pivot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
 Subassembly Arm {
   <Assembly Arm>
-    <Part Base = Link<H:2mm>></Part>
+    <Part Base = LinkBelow<H:2mm>></Part>
     <Assembly Rigid>
       Placement { from: Origin; to: Arm.Base.Pivot.Frame; translateLocal: [20mm,0mm,0mm]; }
       Semantic Tip { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
     </Assembly>
-    <Part Tip = Link<H:4mm>></Part>
+    <Part Tip = LinkBelow<H:4mm>></Part>
   </Assembly>
   anchor: Arm.Base.Pivot;
   Interface<Revolute> Elbow { a: Arm.Rigid.Tip.Frame; b: Arm.Tip.Pivot.Frame; }

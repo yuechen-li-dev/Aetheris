@@ -89,10 +89,17 @@ singular chart without modifying curves or surfaces. All 636 trims now qualify
 at the explicit source budget. Export carries at least the original declared
 accuracy and requested budget; it does not assert native precision.
 
-This first release requires `geometryOnly: true` for pinned revisions, with a
+Source PMI is carried by `Step242PmiTransfer.Rebind`. The transfer is read against the
+source body, then given the edit's face correspondence. It checks that every face the
+edit calls unedited has an identical surface, finds the annotations that reach the
+edited faces or edges, and applies one rule per kind; an unclassified one refuses the
+edit. Replacement walls have no source identity, so the transfer maps the retired
+STEP faces to them itself. See the
+[report](../reports/2026-12/source-pmi-across-hole-edits.md).
+
+`geometryOnly: true` remains available, with a
 source-located warning. It excludes the entire original annotation layer,
-including vendor semantics unknown to the bounded inspector. The user expressly
-approved this for CTC-01. Generic PMI passthrough/remapping needs a separate design.
+including vendor semantics unknown to the bounded inspector.
 New Hole PMI and additional supported authored Firmament PMI bind to revised
 geometry; they do not represent inherited vendor requirements.
 
@@ -114,7 +121,7 @@ remains mandatory because trim/export fixes affect interchange beyond this part.
 
 Deferred: arbitrary frames, hole resizing, counterbores/countersinks, blind,
 intersecting, threaded or blended holes, broader stock bounds, multiple edits per
-Model, generic source PMI migration, and UI recognition/editing affordances.
+Model, source PMI across other topology edits, and UI recognition/editing affordances.
 Independent STEP producers beyond the admitted geometric family need their own
 qualification; CTC-01 is a golden witness, not universal import certification.
 

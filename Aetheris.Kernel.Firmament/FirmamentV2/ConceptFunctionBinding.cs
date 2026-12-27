@@ -219,12 +219,20 @@ internal static partial class ConceptPointAuthoring
             // Predicate parameters bind when the requirement is evaluated.
             var deferred = declarations.Where(d => d.Type.Name.Text is "Concept" or "Require")
                 .Select(d => d.Span).Concat(rasterHeights).ToArray();
+            // Sin and Cos of a Template's own parameter have a value once the Template is applied.
+            var templates = declarations.Where(d => d.Body is not null).Select(d => (d.Span, Names: d.Modifiers.Where(m => m.Name.Text == "Template").SelectMany(m => m.Arguments).Select(a => a.Name?.Text).ToHashSet())).Where(t => t.Names.Count > 0).ToArray();
+            bool Open(ExpressionSyntax e)
+            {
+                var inner = FirmamentSyntaxTraversal.Expressions(e).ToArray();
+                return !inner.OfType<CallSyntax>().Any(c => FirmamentSyntaxValues.Reference(c.Target) is { } n && functions.ContainsKey(n))
+                    && templates.Any(t => Contains(t.Span, e.Span) && inner.OfType<ReferenceSyntax>().Any(r => t.Names.Contains(r.Name.Text)));
+            }
             foreach (var expression in FirmamentSyntaxTraversal.Expressions(document)
                 .Where(e => e is CallSyntax c && Known(c) || e is MemberSyntax && FirmamentSyntaxTraversal.Expressions(e).OfType<CallSyntax>().Any(Known))
                 .OrderBy(c => c.Span.Start).ThenByDescending(c => c.Span.Length))
             {
                 if (changes.Any(c => Contains(c.Span, expression.Span))
-                    || deferred.Any(span => Contains(span, expression.Span))) continue;
+                    || deferred.Any(span => Contains(span, expression.Span)) || Open(expression)) continue;
                 try { changes.Add((expression.Span, Render(Bind(expression)))); }
                 catch (FormatException exception) { error("function-call-invalid", "Cannot evaluate Function/curve call: check argument types, units, parameter domain, tolerated inputs and finite evaluation limits. " + exception.Message, expression.Span); }
             }

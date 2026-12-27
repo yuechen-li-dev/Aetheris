@@ -86,8 +86,7 @@ public sealed class OffsetConstructionTests
 
     private static void CheckMesh(BrepBody body, int shells, double volume)
     {
-        var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
-            { ChordTolerance = 0.002, AngularToleranceRadians = Math.PI / 90, MaximumSegments = 1024 });
+        var policy = ClosureMesh.Policy;
         Assert.True(SurfaceMeshIrTessellator.TryBuild(body, policy, out var document, out var failure), failure);
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
         Assert.True(report.IsWatertight && report.IsOutwardOriented, report.ToString());

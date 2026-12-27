@@ -84,7 +84,7 @@ public static class SheetMetalFirmament
                 }).ToArray());
         source = included.Source;
         var originalSource=source;
-        source = ResolveImports(source);
+        source = FirmamentSourceLowering.Canonical(ResolveImports(source));
         // Preserve strings and offsets. Recovery retains its historical domain owner;
         // authored source is expanded and bound once by the shared frontend below.
         var cleanChars=source.ToCharArray();

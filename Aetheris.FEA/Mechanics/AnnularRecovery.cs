@@ -22,7 +22,10 @@ public static partial class LinearElasticSolver
                                   Math.Min(center.Y-bounds.Min.Y,bounds.Max.Y-center.Y));
         double outer=Math.Min(3*radius,.9*clearance);
         var size=a.Lattice.CellSize;
-        var lookup=solved.Displacements.ToDictionary(n=>(
+        // The transfer surface reads the corner nodes; a quadratic cell has more.
+        bool Corner(Point3D p)=>On(p.X-bounds.Min.X,size.X)&&On(p.Y-bounds.Min.Y,size.Y)&&On(p.Z-bounds.Min.Z,size.Z);
+        static bool On(double at,double step)=>Math.Abs(at/step-Math.Round(at/step))<1e-6;
+        var lookup=solved.Displacements.Where(n=>Corner(n.Position)).ToDictionary(n=>(
             (int)Math.Round((n.Position.X-bounds.Min.X)/size.X),
             (int)Math.Round((n.Position.Y-bounds.Min.Y)/size.Y),
             (int)Math.Round((n.Position.Z-bounds.Min.Z)/size.Z)),n=>n.DisplacementMeters);

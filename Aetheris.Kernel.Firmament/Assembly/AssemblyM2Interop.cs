@@ -149,12 +149,12 @@ public static class AssemblyIrAp242Exporter
             .Select(pair =>
             {
                 var artifact = artifactByIdentity[pair.Key];
-                return new Step242AssemblyDefinition(artifact.StableId, pair.Key, pair.Value)
+                return new Step242AssemblyDefinition(artifact.StableId, ir.DefinitionName(pair.Key), pair.Value)
                 {
                     IsAuthoredPart = artifact.Provenance.Any(item => item.Stage == "Firmament-definition")
                 };
             })
-            .Concat((ir.AssemblyDefinitions ?? []).Select(definition => new Step242AssemblyDefinition(definition.StableId, definition.DefinitionIdentity, null)))
+            .Concat((ir.AssemblyDefinitions ?? []).Select(definition => new Step242AssemblyDefinition(definition.StableId, ir.DefinitionName(definition.DefinitionIdentity), null)))
             .OrderBy(definition => definition.StableId, StringComparer.Ordinal).ToArray();
         var byId = ir.Instances.ToDictionary(item => item.StableId, StringComparer.Ordinal);
         var assemblyDefinitionByIdentity = (ir.AssemblyDefinitions ?? []).ToDictionary(item => item.DefinitionIdentity, item => item.StableId, StringComparer.Ordinal);
@@ -201,7 +201,13 @@ public static class AssemblyIrAp242Exporter
                 notes.Add(new(ir.RootInstanceStableId, new($"{release.Name}.{field.Key}", ir.Name, field.Value)));
         var request = new Step242AssemblyExportModel(ir.Name, ir.RootInstanceStableId, definitions, occurrences,
             AssemblyPmiAuthoring.Header(ir.Annotations?.Release, ir.Name), notes);
-        return KernelResult<Func<KernelResult<string>>>.Success(() => Step242AssemblyExporter.Export(request));
+        return KernelResult<Func<KernelResult<string>>>.Success(() =>
+        {
+            var annotated = DefinitionPmi.Apply(request, compilation.Geometry.DefinitionPmiSources.ToDictionary(p => artifactByIdentity[p.Key].StableId, p => p.Value, StringComparer.Ordinal), ir);
+            if (!annotated.IsSuccess) return KernelResult<string>.Failure(annotated.Diagnostics);
+            var written = Step242AssemblyExporter.Export(annotated.Value);
+            return written.IsSuccess ? KernelResult<string>.Success(written.Value, annotated.Diagnostics.Concat(written.Diagnostics).ToArray()) : written;
+        });
     }
 
     private static KernelResult<string> Failure(string message) => KernelResult<string>.Failure([

@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Aetheris.Modules.Tests;
 
+[Trait("Suite", "Sculpting")]
 public sealed class SurfX0SculptingTests
 {
     [Fact]

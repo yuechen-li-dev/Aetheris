@@ -2,22 +2,22 @@ include "pickups-assembly.firmament";
 include "knob.firmament";
 include "selector.firmament";
 
-// Named controls retain explicit seat heights on the carved body.
-Static KnobSeats: Set<HardwareSite> {
- NeckVolume => HardwareSite { X: 79mm; Y: -95mm; Z: 50mm }
- BridgeVolume => HardwareSite { X: 123mm; Y: -70mm; Z: 45mm }
- NeckTone => HardwareSite { X: 75mm; Y: -156mm; Z: 47mm }
- BridgeTone => HardwareSite { X: 121mm; Y: -131mm; Z: 43mm }
+// Each control sits on the carved top and faces the way the carve does there.
+Static KnobSeats: Set<CarvedSeat> {
+ NeckVolume => CarvedSeat { X: 79mm; Y: -95mm; Z: 53mm; NX: 0; NY: 0; NZ: 1 }
+ BridgeVolume => CarvedSeat { X: 123mm; Y: -70mm; Z: 52.75mm; NX: 0.133; NY: 0.031; NZ: 0.991 }
+ NeckTone => CarvedSeat { X: 75mm; Y: -156mm; Z: 52.65mm; NX: 0.043; NY: -0.098; NZ: 0.994 }
+ BridgeTone => CarvedSeat { X: 121mm; Y: -131mm; Z: 50.4mm; NX: 0.212; NY: -0.129; NZ: 0.969 }
 }
 Subassembly GuitarElectronics {
  <Assembly GuitarElectronics>
   Pattern Controls over KnobSeats {
    seat => <Assembly Knob = ControlKnob>
-    Placement { from: Mount; to: World; translateLocal: [seat.X,seat.Y,seat.Z]; }
+    Placement { from: Mount; to: World; translateLocal: [seat.X,seat.Y,seat.Z]; normal: [seat.NX,seat.NY,seat.NZ]; up: [0,1,0]; }
    </Assembly>
   }
   <Assembly Selector = PickupSelector>
-   Placement { from: Mount; to: World; translateLocal: [-73mm,137mm,43mm]; }
+   Placement { from: Mount; to: World; translateLocal: [-73mm,137mm,51.9mm]; normal: [-0.078,0.132,0.988]; up: [0,1,0]; }
   </Assembly>
   <Part ControlCover = Panel<L:63mm,W:93mm,H:1mm,R:15mm>>
    material: BlackPolymer;

@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Firmament.FirmamentV2;
 using System.Security.Cryptography;
 using System.Text;
 using Aetheris.Kernel.Core.Step242;
@@ -14,6 +15,8 @@ internal static partial class AssemblyDefinitionMaterializer
         AssemblyDefinitionCache? cache = null)
     {
         var projection = reference.Module is null ? null : graph.ProjectSource(reference.Module, reference.Export, partContext: true);
+        // A part's own document gets the same spellings as the document that uses it, such as expose for Expose.
+        if (projection is not null) projection = projection with { Text = FirmamentSourceSpelling.Normalize(projection.Text) };
         if (graph.Project is not null && reference.Module is { } module)
         {
             if (reference.Export is not null)
@@ -29,17 +32,13 @@ internal static partial class AssemblyDefinitionMaterializer
             }
         }
         var localIdentity = reference.Module is null ? "ExternalStep<\"" + reference.Path.Replace('\\', '/') + "\">" : graph.PartIdentity(reference, identity);
+        if (projection is not null) projection = projection with { Text = AssemblyPlainParts.For(localIdentity, projection.Text) };
         MaterializedAssemblyDefinition? Build()
         {
             MaterializedAssemblyDefinition? result;
             if (reference.Module is null)
             {
                 var text = graph.Asset(reference.Path);
-                if (!reference.GeometryOnly && ImportedStepSemantics.HasAnnotations(text))
-                {
-                    diagnostics.Add(new("firmament-step-source-pmi-unsupported", "Imported part PMI is not promoted into an assembly. Use geometryOnly: true explicitly, or re-export the annotated part separately.") { SourceSpan = reference.Origin });
-                    return null;
-                }
                 var imported = reference.ImportedBody is { } retained
                     ? Aetheris.Kernel.Core.Results.KernelResult<Aetheris.Kernel.Core.Brep.BrepBody>.Success(retained.Clone()) : Step242Importer.ImportBody(text);
                 if (!imported.IsSuccess)
@@ -47,10 +46,19 @@ internal static partial class AssemblyDefinitionMaterializer
                     diagnostics.AddRange(imported.Diagnostics.Select(d => new AssemblyDiagnostic("assembly-definition-reimport-failed", d.Message) { SourceSpan = reference.Origin }));
                     return null;
                 }
+                if (!reference.GeometryOnly && reference.ImportedBody is null && DefinitionPmi.Read(text, imported.Value) is { IsSuccess: false } unreadable)
+                {
+                    diagnostics.AddRange(unreadable.Diagnostics.Select(d => new AssemblyDiagnostic("firmament-step-source-pmi-unsupported",
+                        $"The annotations of '{reference.Path}' cannot be carried into the assembly: {d.Message} Use geometryOnly: true to leave them out.") { SourceSpan = reference.Origin }));
+                    return null;
+                }
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
-                result = new(identity, "imported-step:" + hash[..16], imported.Value, [],
+                result = new(identity, "imported-step:" + hash[..16], imported.Value, reference.DeclaredPorts,
                     new("", identity, "imported-step:" + hash[..16], hash, Metrics(imported.Value),
-                        [new SemanticProvenance("imported-step-definition", reference.Path, hash, reference.Origin)]), reference.ImportedBody is null ? text : null);
+                        [new SemanticProvenance("imported-step-definition", reference.Path, hash, reference.Origin)]), reference.ImportedBody is null ? text : null)
+                    { GeometryOnly = reference.GeometryOnly };
+                // The importer is deterministic, so the FaceIds the declaration measured are this body's.
+                result = AssemblyRegionPorts.Rebind(result);
             }
             else if ( reference.Export is null || reference.Export.Modifiers.Any(m => m.Name.Text == "Template"))
                 result = TryMaterialize(localIdentity, projection?.Text, reference.Path, diagnostics, graph.Project, cache is null ? null : cache.ImportCanonical);
@@ -75,9 +83,11 @@ internal static partial class AssemblyDefinitionMaterializer
                 var provenance = new[] { new SemanticProvenance("Firmament-definition", reference.Path, reference.Definition,
                     reference.DeclarationOrigin) };
                 result = new(identity, "module:" + reference.Definition, imported.Value,
-                    graph.Ports(reference, identity, diagnostics), new("", identity, "module:" + reference.Definition,
+                    AssemblyRegionPorts.Bind(graph.Ports(reference, identity, diagnostics), reference.Definition, source, compiled.Value, imported.Value, identity, diagnostics,
+                        Path.GetDirectoryName(reference.Path), graph.Project?.Documents), new("", identity, "module:" + reference.Definition,
                         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compiled.Value.StepText))), Metrics(imported.Value), provenance),
-                    compiled.Value.StepText, compiled.Value.Cir);
+                    compiled.Value.StepText, compiled.Value.Cir)
+                { FaceNames = AssemblyRegionPorts.Names(reference.Definition, source, compiled.Value, imported.Value) };
             }
             if (result is null) return null;
             var stableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity)))[..16];

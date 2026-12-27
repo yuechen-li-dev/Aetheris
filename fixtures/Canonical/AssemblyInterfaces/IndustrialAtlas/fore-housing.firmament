@@ -6,9 +6,9 @@ Model AtlasForeHousing {
   Semantic Output { DatumFrame Frame = [180mm,0mm,0mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
  }
  Concept Struct Stations {
-  A: Plane { Origin: [0mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
-  B: Plane { Origin: [25mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
-  C: Plane { Origin: [90mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
+  A: Plane { Origin: [37mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
+  B: Plane { Origin: [55mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
+  C: Plane { Origin: [100mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
   D: Plane { Origin: [160mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
   E: Plane { Origin: [180mm,0mm,0mm] Normal: [1,0,0] Up: [0,0,1] }
  }

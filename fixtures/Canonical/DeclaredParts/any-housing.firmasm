@@ -1,0 +1,78 @@
+// One drive unit for any housing. It asks for a contract, not for a part, and sizes its shaft from the bore it is given.
+Concept BearingHousing { Bore: Cylinder; Face: Plane; Mount: DatumFrame }
+
+// Built by ShapeKit. It has more than the unit asks for, and never names BearingHousing.
+Concept FootedHousing { Bore: Cylinder; Face: Plane; Deck: Plane; Heads: Cylinder[]; Mount: DatumFrame }
+Template<bore: Length, wall: Length = 7mm>
+Declare Pedestal: FootedHousing {
+    from: Step("parts/pedestal")
+    Param bore_d: Length = bore
+    Param boss_d: Length = bore + 2 * wall
+    Param bolt_x: Length = boss_d + 36mm
+    Param width: Length = bolt_x + 20mm
+    Bore: Face("bore.wall")
+    Face: Face("boss.top")
+    Deck: Face("base.top")
+    Heads: Face("bolts.counterbore_wall")
+    Mount: DatumFrame { axis: Bore; at: Face }
+    Require Wall => boss_d - bore_d >= 12mm
+    Require BoreSize => Bore.Diameter == bore
+    Require HeadsSeat => Heads.Diameter == 10mm && Opens(Heads, Deck)
+}
+
+// Built by Firmament.
+Template<bore: Length> Struct RoundHousing {
+    Circle2 Hole { center: [0mm, 0mm]; radius: bore / 2 }
+    Circle2 Outside { center: [0mm, 0mm]; radius: bore / 2 + 12mm }
+    Profile Section { Loop Outer { Outside |> TraceLoop } Loop Inner { Hole |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: 50mm }
+    Region Bore { faces: [Body.Side("profile:Section.Inner.Hole_Curve")] }
+    Region Face { faces: [Body.face(+Z)] }
+    expose {
+        Region Bore;
+        Region Face;
+        Semantic Mount { DatumFrame Frame = [0mm,0mm,50mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+// A STEP file as it came from another CAD system.
+Declare Bought: BearingHousing {
+    from: Step("parts/pedestal")
+    Bore: Face("#526")
+    Face: Datum("A")
+    Mount: DatumFrame { axis: Bore; at: Face }
+}
+
+Template<D: Length> Struct Shaft {
+    Circle2 Outline { center: [0mm, 0mm]; radius: D / 2 }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: 90mm }
+    Region Journal { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    expose {
+        Region Journal;
+        Semantic Shoulder { DatumFrame Frame = [0mm,0mm,65mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+
+Template<type H satisfies BearingHousing, play: Length = 0.04mm>
+Subassembly DriveUnit {
+    <Assembly DriveUnit>
+        <Part Housing = H> Placement { from: Origin; to: World; } </Part>
+        <Part Shaft = Shaft<D: H.Bore.Diameter - play>></Part>
+    </Assembly>
+    anchor: DriveUnit;
+    Interface<Revolute> Bearing {
+        a: DriveUnit.Housing.Mount.Frame
+        b: DriveUnit.Shaft.Shoulder.Frame
+        contact: Journal { a: DriveUnit.Housing.Bore; b: DriveUnit.Shaft.Journal; clearance: play / 2 }
+    }
+}
+
+Assembly Drives {
+    <Assembly Drives>
+        <Assembly Generated = DriveUnit<H: Pedestal<bore: 24mm>>> Placement { from: Origin; to: World; } </Assembly>
+        <Assembly Authored = DriveUnit<H: RoundHousing<bore: 28mm>>> Placement { from: Origin; to: World; translateLocal: [130mm, 0mm, 0mm]; } </Assembly>
+        <Assembly Vendor = DriveUnit<H: Bought>> Placement { from: Origin; to: World; translateLocal: [260mm, 0mm, 0mm]; } </Assembly>
+    </Assembly>
+    anchor: Drives;
+}

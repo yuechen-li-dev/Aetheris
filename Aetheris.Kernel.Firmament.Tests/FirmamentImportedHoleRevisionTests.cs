@@ -61,7 +61,10 @@ public sealed class FirmamentImportedHoleRevisionTests
         var occupied = planned.Value.Source.Replace("MountHole: Point3(130mm, 45mm, 0mm)", "MountHole: Point3(160mm, 45mm, 0mm)");
         var resources = new Dictionary<string, string> { ["input.step"] = File.ReadAllText(StepPath) };
         Assert.False(FirmamentBuildAndExport.CompileSource(occupied, "", resources).IsSuccess);
-        Assert.False(FirmamentImportedFeatures.PlanMove(inspection, selected.Id, "MountHole", new(130,45,0), false).IsSuccess);
+        var annotated = FirmamentImportedFeatures.PlanMove(inspection, selected.Id, "MountHole", new(130,45,0), false);
+        Assert.True(annotated.IsSuccess, string.Join(" | ", annotated.Diagnostics.Select(d => d.Message)));
+        Assert.DoesNotContain("geometryOnly", annotated.Value.Source);
+        Assert.True(annotated.Value.Revision.SourcePmi!.Records > 0);
         Assert.False(FirmamentImportedFeatures.PlanMove(inspection, selected.Id, "Not.AnIdentifier", new(130,45,0), true).IsSuccess);
     }
 
@@ -180,7 +183,6 @@ public sealed class FirmamentImportedHoleRevisionTests
     [Theory]
     [InlineData("pin")]
     [InlineData("tolerance")]
-    [InlineData("annotations")]
     [InlineData("diameter")]
     [InlineData("partial")]
     [InlineData("outside")]
@@ -198,7 +200,6 @@ public sealed class FirmamentImportedHoleRevisionTests
         {
             "pin" => Source.Replace("341cea88", "041cea88"),
             "tolerance" => Source.Replace("importTolerance: 0.01mm", "importTolerance: 0.001mm"),
-            "annotations" => Source.Replace("geometryOnly: true", "geometryOnly: false"),
             "diameter" => Source.Replace("diameter: 25mm", "diameter: 30mm"),
             "partial" => Source.Replace("[\"#764\", \"#765\"]", "[\"#764\"]"),
             "outside" => Source.Replace("Point3(-130mm, 45mm, 0mm)", "Point3(200mm, 45mm, 0mm)"),

@@ -137,13 +137,13 @@ public sealed record Chain(SemanticSelectionResolution Resolution) { public IRea
 /// <summary>Deliberately bounded Firmament surface: named Profile members plus a boundary role and shape contract.</summary>
 public static class SemanticSelectionSourceParser
 {
-    private static readonly Regex Header = new(@"\bSelection\s+(?<name>\w+)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex Source = new(@"\bSource\s*:\s*(?<profile>\w+)\.ProfileSegments\s*\(\s*\[(?<members>[\w\s,]+)\]\s*\)", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex LoopSource = new(@"\bSource\s*:\s*(?<profile>\w+)\.ProfileLoop\s*\(\s*(?<loop>\w+)\s*\)", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex HoleSource = new(@"\bSource\s*:\s*Hole\s*\(\s*(?<hole>\w+)\s*\)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex SlotSource = new(@"\bSource\s*:\s*Slot\s*\(\s*(?<slot>\w+)\s*\)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
-    private static readonly Regex Target = new(@"\bTarget\s*:\s*(?<role>TopBoundary|BottomBoundary|SideBoundary|HoleEntry|HoleExit|HoleWall|ShaftToDrillPoint|DrillPoint|Tip|SlotEntry|SlotExit|SlotWall|SlotStraightWall|SlotEndWall)", RegexOptions.CultureInvariant);
-    private static readonly Regex Require = new(@"\bRequire\s*:\s*(?<shape>ExactlyOne|OneOrMore|ConnectedChain|ClosedLoop|NonEmptyFaceSet)", RegexOptions.CultureInvariant);
+    private static readonly Regex Header = SemanticTopologySelectionsPatterns.Header();
+    private static readonly Regex Source = SemanticTopologySelectionsPatterns.Source();
+    private static readonly Regex LoopSource = SemanticTopologySelectionsPatterns.LoopSource();
+    private static readonly Regex HoleSource = SemanticTopologySelectionsPatterns.HoleSource();
+    private static readonly Regex SlotSource = SemanticTopologySelectionsPatterns.SlotSource();
+    private static readonly Regex Target = SemanticTopologySelectionsPatterns.Target();
+    private static readonly Regex Require = SemanticTopologySelectionsPatterns.Require();
 
     public static IReadOnlyList<SemanticSelectionRequest> Parse(string source, ResolvedProfile2D profile, string bodyStableId, out IReadOnlyList<string> diagnostics)
     {

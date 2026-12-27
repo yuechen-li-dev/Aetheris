@@ -6,7 +6,6 @@ using Aetheris.Geometry;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Math;
-using Aetheris.Piping;
 using Aetheris.Surfacing;
 
 var output = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "artifacts", "local", "evidence", "geometry", "reasoning-m1"));
@@ -19,13 +18,11 @@ var t = CurveExpression.T; var mm = CurveExpression.Length(1);
 var helix = new BoundedParametricCurve3("evidence:helix", new(0, 2 * double.Pi),
     new(CurveExpression.Multiply(mm, CurveExpression.Cos(t)), CurveExpression.Multiply(mm, CurveExpression.Sin(t)), CurveExpression.Multiply(mm, t)), "evidence", "fixture");
 var panel = PanelFactory.FromRuled(RuledCanopyTemplate.Create("evidence-panel", 20, 10, 2)).Panel!;
-var route = PipeRouteLowering.Lower(StandardPipeElbowTemplate.Create("evidence-route", 4, 10, 8)).Ir!;
 
 var snapshot = new
 {
     curves = new[] { Snapshot(line, .5), Snapshot(circle, double.Pi / 2), Snapshot(helix, double.Pi) },
-    panel = panel.BoundaryEdges.Select(edge => Snapshot(edge.AuthoredCurve, edge.AuthoredCurve.Domain.Minimum)).ToArray(),
-    piping = route.CenterlineCurves.Select(curve => Snapshot(curve, curve.Domain.Minimum)).ToArray()
+    panel = panel.BoundaryEdges.Select(edge => Snapshot(edge.AuthoredCurve, edge.AuthoredCurve.Domain.Minimum)).ToArray()
 };
 var options = new JsonSerializerOptions { WriteIndented = true };
 var json = JsonSerializer.Serialize(snapshot, options) + Environment.NewLine;
@@ -43,8 +40,7 @@ var measurements = new[]
     Measure("curve-evaluate", iterations, i => line.Evaluate((i % 1000) / 100d)),
     Measure("curve-first-jet", iterations, i => circle.EvaluateJet1((i % 1000) * 2 * double.Pi / 1000)),
     Measure("expression-first-jet", iterations, i => helix.EvaluateJet1((i % 1000) * 2 * double.Pi / 1000)),
-    Measure("panel-edge-adapter", iterations, i => panel.BoundaryEdges[i % 4].AuthoredCurve.EvaluateJet1(panel.BoundaryEdges[i % 4].AuthoredCurve.Domain.Minimum)),
-    Measure("piping-route-adapter", iterations, i => route.CenterlineCurves[i % 3].EvaluateJet1(route.CenterlineCurves[i % 3].Domain.Minimum))
+    Measure("panel-edge-adapter", iterations, i => panel.BoundaryEdges[i % 4].AuthoredCurve.EvaluateJet1(panel.BoundaryEdges[i % 4].AuthoredCurve.Domain.Minimum))
 };
 var performance = "# M1 performance evidence\n\nDebug net10.0, Stopwatch wall time, 100,000 operations per case. These are smoke measurements, not optimization claims.\n\n| Case | elapsed ms | ns/op |\n|---|---:|---:|\n" +
     string.Join("\n", measurements.Select(m => $"| {m.Name} | {m.ElapsedMs:F3} | {m.NanosecondsPerOperation:F1} |")) + "\n";

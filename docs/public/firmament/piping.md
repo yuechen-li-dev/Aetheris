@@ -1,197 +1,224 @@
-# Semantic piping and local autorouting
+# Pipe runs
 
-Aetheris piping separates connection intent from route geometry and hardens the equipment endpoint seam:
+A pipe run is an assembly of straight pipes and elbows along a [`Path3`](paths.md). The path says where it goes, usually between
+the ports of two placed parts. The compiler cuts the pipes, picks the elbows and welds them end to end.
+
+```firmament
+Use Standard.Piping;
+Assembly PumpSkid {
+    Concept Struct lines {
+        Path3 Supply {
+            from: Pump.Out
+            Corner Rise { at: Pump.Out.At(0mm, 0mm, 150mm) }
+            Corner Drop { at: Point3(Tank.In.X - 150mm, Pump.Out.Y, Pump.Out.Z + 400mm) }
+            to: Tank.In
+        }
+    }
+    Require SupplyClear => Clearance(Supply) >= 30mm;
+    <Assembly PumpSkid>
+        // Pump and Tank stand here.
+        <Assembly Supply = PipeRun<spec: NPS_1_Sch40>> material: Steel; Placement { along: lines.Supply } </Assembly>
+    </Assembly>
+    Interface<Contact> SupplyAtPump { a: Supply.Start; b: Pump.Side; kind: Seated }
+    Interface<Contact> SupplyAtTank { a: Supply.End; b: Tank.Side; kind: Welded; weld: Fillet(3mm) }
+}
+```
+
+- The tag decides how it is made. `<Assembly … >` along a path is made of pipes and elbows. `<Part … >` along a path is
+  [one bent tube](paths.md#in-an-assembly).
+- Pipes are named `Pipe1`, `Pipe2` and so on. Each elbow has the name of its corner, as `Supply.Rise`.
+- An elbow turns by the angle of its corner, which may be any angle below 180°.
+- `material` goes to every piece, as on any Subassembly: its parts that state no material of their own have this one. The run takes no
+  parts of its own.
+- Pieces that are alike share one definition in the STEP file.
+- A path without corners, or a `Line3`, gives one pipe.
+
+## Sizes
+
+`Use Standard.Piping;` has these sizes: schedule 40 pipe with long radius elbows.
+
+| Size | Outside diameter | Wall | Bend radius |
+| --- | --- | --- | --- |
+| `NPS_1_2_Sch40` | 21.3 mm | 2.77 mm | 38 mm |
+| `NPS_3_4_Sch40` | 26.7 mm | 2.87 mm | 38 mm |
+| `NPS_1_Sch40` | 33.4 mm | 3.38 mm | 38 mm |
+| `NPS_1_1_4_Sch40` | 42.2 mm | 3.56 mm | 48 mm |
+| `NPS_1_1_2_Sch40` | 48.3 mm | 3.68 mm | 57 mm |
+| `NPS_2_Sch40` | 60.3 mm | 3.91 mm | 76 mm |
+
+For another size, write a `PipeSpec`:
+
+```firmament
+Static Tube20: PipeSpec = PipeSpec { diameter: 20mm; wall: 2mm; bend: 40mm }
+```
+
+When the dimensions are parameters of a Template, use `BentTube<diameter: D, wall: W, bend: R>` of `Standard.Sections` in the
+place of `PipeRun`. A corner with its own `radius` gets an elbow of that radius.
+
+`Pipe` and `Elbow` are ordinary Structs of the library. Write your own by the same name and with the same parameters, and the
+runs are made of yours.
+
+## Ends
+
+`Supply.Start` and `Supply.End` are the two ends of the run, for an [`Interface<Contact>`](../reference/language/assemblies-and-motion.md#contacts).
+The built faces are measured: a gap between the pipe and the machine is an error. Without a contact nothing is checked there.
+
+The welds inside the run are contacts too, called `Supply.Weld1` and so on, and are measured in the same way.
+
+## Fittings
+
+A valve, a flange or any other part can stand on a path. The run is cut there and welded to it:
+
+```firmament
+Path3 Supply {
+    from: Tank.Out
+    Station Isolate { after: 200mm }
+    Corner Turn { at: Tank.Out.At(0mm, 0mm, 580mm) }
+    to: Engine.In
+}
+// Inside the tree:
+<Assembly Supply = PipeRun<spec: NPS_1_Sch40>> Placement { along: lines.Supply } </Assembly>
+<Part Isolate = Valve<bore: 26.6mm>> Placement { along: lines.Supply.Isolate; up: [0, 0, 1] } </Part>
+<Assembly Top = FlangedEnd<bore: 26.6mm>> Placement { along: lines.Supply.from } </Assembly>
+<Assembly Bottom = FlangedEnd<bore: 26.6mm>> Placement { along: lines.Supply.to; reverse: true } </Assembly>
+```
+
+A fitting is any Struct or Subassembly that publishes `In` and `Out`. There is no special kind for it:
+
+```firmament
+expose {
+    Semantic In { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, -1, 0] z [0, 0, -1]; Region Low; }
+    Semantic Out { DatumFrame Frame = [0mm, 0mm, long] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; Region High; }
+}
+```
+
+- The Z of both frames points out of the fitting, and the two lie on one line. Each has one Region: the face that meets the pipe.
+- At a `Station` the middle of the fitting is at the station. At `from` and `to` it starts or ends where the path does.
+- `up` is a direction of the layout. The Y of `Out` turns as near to it as it can. Without `up` it is +Z, or +Y on a vertical pipe.
+- `reverse: true` puts the fitting in the other way round, with `Out` upstream.
+- A fitting that is too long for its straight, or that stands in a bend, is an error with the lengths in it.
+- The joints are butt welds and are measured like the others. The face that a pipe is welded to must have an opening where the pipe is,
+  and the step between the bores must be no more than half of the pipe's wall. Both are measured on the bodies.
+- One bent tube can have fittings at its ends only.
+- The cut list has the fittings too, with where they stand. Its mass is that of the pipes, elbows and tubes only.
+  [`asm parts`](../standard-library/parts.md#parts-list) has the mass of everything.
+
+### Reducers and tees
+
+`Use Standard.Piping;` has [reducers and tees](../standard-library/parts.md#pipe-fittings) to these sizes. A run has one size, so what comes
+out of a reducer, or out of the side of a tee, is a path of its own:
+
+```firmament
+Path3 Inlet { from: Nozzle.Face; to: Point3(300mm, 0mm, 250mm) }
+Path3 Main { from: Red.Out; Station Branch { after: 150mm } to: Point3(800mm, 0mm, 250mm) }
+Path3 Drain { from: Branch.Branch; to: Branch.Branch.At(0mm, 0mm, 200mm) }
+// Inside the tree:
+<Part Red = Reducer<spec: Reducer_2_x_1>> Placement { along: lines.Inlet.to } </Part>
+<Part Branch = Tee<spec: Tee_1_x_1_2>> Placement { along: lines.Main.Branch; up: [0, 0, -1] } </Part>
+```
+
+`up` is the way that the branch of the tee looks.
+
+### Rings
+
+A path whose `to` is its `from`, going the same way, is a ring. One more weld closes it. Start it in the middle of a straight.
+
+### Branches
+
+A path may start from a fitting on another path, as `from: Block.Branch`. Any frame that the fitting publishes will do. Paths are laid
+in the order that this needs, however they are written. If the frame has one Region, the branch is welded to it, and it needs an opening there. Paths that start from each other's fittings are an error.
+
+Round a fitting that two pipes share, `Clearance` between these two is not checked: they start there.
+
+## Clearance
+
+```firmament
+Require SupplyClear => Clearance(Supply) >= 30mm;
+Require ReturnClear => Clearance(Return, [Motor, Frame]) >= 50mm;
+```
+
+- The first name is a pipe run, a bent tube or a wire that stands along a path.
+- With one name, every other part counts, except those whose ports it runs between and those that it is declared to touch.
+- With a second name or a list, only those parts and assemblies count. One that the run ends at is refused.
+- The distance is from surface to surface. When it is too small, the message gives the distance, the nearest part and the place.
+- Another tube, wire or run is measured exactly. Any other part is measured by its mesh, so the distance to a round face can be
+  off by as much as the mesh is.
+- Beyond an open end, the distance is that to a round cap, which can be less than the real one but never more.
+- `aetheris asm check --contacts` lists every clearance with the least distance found.
+
+Two parts that go through each other are an error with or without this, as anywhere in an
+[Assembly](../reference/language/assemblies-and-motion.md#overlapping-parts).
+
+## Find a route
+
+`aetheris asm route` finds the corners and writes them into your file:
+
+```sh
+aetheris asm route skid.firmament lines.Supply
+```
 
 ```text
-PipingSystem → equipment-owned Port + Nozzle → Connection
-→ explicit Route or RouteRequest → RouteProposal → accepted Route
-→ endpoint Mate + PipeSegments + fittings → Assembly → BOM/Cut List → AP242
+lines.Supply: 4 corners, 988.8 mm along the centreline, 32.19 mm from PumpSkid.Motor at the nearest (30 mm asked).
+    Corner Front { at: Pump.Low.At(0mm, 0mm, 48mm) }
+    Corner Right { at: Point3(Pump.Low.X + 48mm, -157mm, Pump.Low.Z) }
+    Corner Back { at: Point3(Tank.High.X - 303mm, -157mm, Pump.Low.Z) }
+    Corner Right2 { at: Tank.High.At(0mm, 0mm, 303mm) }
+Written to skid.firmament.
 ```
 
-The router is a design assistant. `RouteProposal` is inspectable; acceptance copies its ordered anchors into an ordinary `RouteIr`. The accepted route retains provenance but no solver ownership. Rebuilding an explicit or previously materialized route does not invoke pathfinding.
+Start with a path that has only `from` and `to`, and a run that stands along it. The size and the bends are those of the run, and
+the clearance is the largest one that the assembly requires round it.
 
-## Ports and logical connections
+| Option | What it does |
+| --- | --- |
+| `--clearance 30mm` | The room to keep, in place of the one that is required. |
+| `--between Rise Enter` | Replaces only the corners between these two. Use `from` and `to` for the ends. |
+| `--above 0mm` | Nothing of the pipe goes below this height, in the axes of the layout. |
+| `--dry-run` | Prints the corners and writes nothing. |
+| `--json` | A report for programs. |
 
-Piping uses PascalCase constructs, camelCase fields and preserved catalogue/enum
-symbols. Historical PascalCase field aliases remain admitted through the same AST
-binder: `connectionType: Weld` and `connectionType: Weld` mean exactly the same
-thing. Unknown fields, duplicate aliases, nested foreign statements and unsupported
-placement clauses reject with source-located errors. Optional defaults apply only
-when a field is absent; malformed authored values never select the default.
+- Routing is not part of a build. The corners it leaves are ordinary ones: change them, or run it again.
+- A corner is written in terms of a port where it lines up with one. It then moves along when the machine does. The distance to
+  other parts is checked again at each build, if the assembly requires it.
+- Without `--between`, all corners of the path are replaced.
+- Legs go along the axes of the layout. A port that points another way gets a corner straight in front of it.
+- The least costly route is taken, where an elbow counts as much as 20 diameters of pipe. The same file always gives the same route.
+- The distance is kept to the solids themselves, so a pipe may go through an opening. It is kept to the machines at its ends too,
+  except where it leaves them. What the assembly declares to touch the pipe is not in its way.
+- Corners are tried where they line up with the ends, with flat faces that look along an axis, and with the middle of round
+  openings. A way that needs corners elsewhere is not found, so "no way" is not proof that there is none.
+- Other pipes are avoided where they lie now. Route the most difficult one first.
+- A `Station` on the first straight that is measured with `after`, or on the last with `before`, stays, and so does its fitting: the
+  straight is made long enough. Any other on the part to be replaced is refused. Route round it with `--between`.
+- If the assembly does not compile with the new corners, nothing is written.
 
-`Port` is the piping specialization of an Assembly Interface. It has stable identity, a position/DatumFrame, an outward axis direction, a `PipePolicy`, and a bounded connection style.
+## Cut list
 
-```firmament
-PipePolicy Pipe25 {
-    outerDiameter: 25mm;
-    wallThickness: 2mm;
-    material: "Standard.Materials.StainlessSteel.304_Annealed";
-}
-Port PumpDischarge {
-    position: [100mm,100mm,250mm];
-    direction: [1,0,0];
-    pipePolicy: Pipe25;
-    connectionType: Flange;
-    equipment: Pump;
-    nozzleLength: 50mm;
-}
-Connection Supply {
-    from: PumpDischarge;
-    to: CoolerInlet;
-    pipePolicy: Pipe25;
-    service: "CoolingSupply";
-}
+`aetheris asm cutlist`, and `<name>.cutlist.json` beside the STEP file:
+
+```text
+PumpSkid: 10 pieces in 4 shapes, 8 fittings in 1 shape, 17 welds, 7.681 kg
+  2 x Pipe<diameter: 33.4mm, wall: 3.38mm>  stock 524 mm, finished 524 mm, square / square, ...
+  8 x Elbow<diameter: 33.4mm, wall: 3.38mm>  90° at 38 mm, ...
+  Supply: 8 butt welds, 104.9 mm all round each
 ```
 
-Connections exist before routes. Different port policies require `reducer: true`; different connection styles require `adapter: true`. Piping records those requirements but does not claim a standards database.
+The pipe lengths leave no gap for the weld root.
 
-Direct `PipePolicy` declarations require all three fields: `outerDiameter`, `wallThickness`, and `material`; there are no implicit dimensional or material defaults. Both dimensions must be positive and twice the wall thickness must be less than the OD.
+## What is not here
 
-## Equipment-owned nozzles and endpoint mates
+- The library has no valves. Write them as [fittings](#fittings).
+- All joints on a path are butt welds. There are no socket welds and no screwed pipe.
+- One bent tube cannot close on itself; a ring is made of pipes and elbows.
+- There is no slope, stress or flow.
+- An assembly with a joint that moves cannot have a path between ports yet.
 
-X3a associates a port with one equipment proxy and materializes the gap between the equipment face and route endpoint as a hollow semantic nozzle occurrence:
+## Examples
 
-```firmament
-KeepOut PumpBody {
-    min: [0mm,0mm,0mm];
-    max: [50mm,300mm,350mm];
-    concept: EquipmentProxy;
-}
-Equipment Pump { keepOut: PumpBody; }
-Port PumpDischarge {
-    position: [100mm,100mm,250mm];
-    direction: [1,0,0];
-    pipePolicy: Pipe25;
-    connectionType: Flange;
-    equipment: Pump;
-    nozzleLength: 50mm;
-}
-```
+[Two runs between a pump and a tank](../../../fixtures/Canonical/Piping/pump-skid.firmament),
+[a run offset by two 45° elbows](../../../fixtures/Canonical/Piping/offset-run.firmament) and
+[the feed plumbing of a small rocket engine](../../../fixtures/Canonical/Piping/feed-section.firmament), with valves, flanged joints and a branch.
+[A spool of library parts](../../../fixtures/Canonical/Piping/flanged-spool.firmament) has flanges, a reducer and a tee.
 
-`position` is the pipe-side mating plane. The nozzle root is `position - direction × nozzleLength` and must lie exactly on the outward face of the equipment's KeepOut. The nozzle exposes `EquipmentMate` at its root and the stable port Interface as `PipeMate` at its tip. The first or last pipe segment exposes its own endpoint Interface at the same position with the opposite outward direction; `PipingMateIr` records that coincidence and opposition explicitly.
-
-The only clearance exemption is an inspectable `PipingKeepOutExemptionIr` scoped as `NozzleEnvelopeOnly` for that port's nozzle against that port's owning equipment KeepOut. It does not apply to the route, another port, another nozzle, or any foreign KeepOut. Thus a nozzle may touch its own equipment face while route and nozzle clearance remain fully enforced everywhere else.
-
-The generic shipped product identities are `Standard.Piping.Pipe`, `Standard.Piping.Elbow90`, and `Standard.Piping.Tee`. Their dimensional policies are available from `Use Standard.Piping`. They are generic products, not ASME, DIN, or ISO parts.
-
-## Explicit routes
-
-An explicit route is an ordered axis-aligned 3D path. The first run must follow the source port's outward direction and the final run must approach opposite the destination's outward direction.
-
-```firmament
-Route SupplyRoute {
-    connection: Supply;
-    through: [[0mm,0mm,0mm],[300mm,0mm,0mm],[300mm,500mm,0mm]];
-    bendRadius: 50mm;
-    lockedSegments: [1];
-    provenance: Explicit;
-}
-```
-
-Interior anchors become semantic 90-degree turns. Straight intervals lower to hollow `PipeSegment` components using the declared OD and wall. Each turn lowers to a hollow analytic-torus `Standard.Piping.Elbow90` occurrence with named `Inlet` and `Outlet` Interfaces. Pipe segments stop at elbow tangent points; cut length is therefore distinct from corner-to-corner route length.
-
-For the admitted 90-degree route, a segment's cut length is its corner-to-corner interval minus one `bendRadius` for each adjacent interior turn: one radius at an end interval and two on an interval between two elbows. Validation rejects routes whose anchor spacing cannot accommodate those tangent setbacks.
-
-## KeepOut, clearance, and autorouting
-
-`KeepOut` is semantic obstacle geometry; names have no routing meaning. Routing uses conservative axis-aligned bounds for structural members, equipment proxies, and explicit service volumes.
-An existing structural body is not implicitly routable space: author or generate a `KeepOut` from its conservative bounds. This makes avoidance semantic and inspectable instead of depending on object names.
-
-```firmament
-KeepOut Frame {
-    min: [400mm,-100mm,-100mm];
-    max: [600mm,100mm,100mm];
-    concept: StructureMember;
-}
-RouteSpace SkidRouting { clearance: 30mm; }
-RouteRequest SupplyRequest {
-    connection: Supply;
-    clearance: 30mm;
-    bendRadius: 50mm;
-    hardWaypoints: [];
-    acceptAs: SupplyRoute;
-}
-```
-
-Forbidden centerline space is the obstacle bound inflated by pipe radius plus required clearance. Candidate search conservatively adds one bend radius to that planning inflation so an elbow torus cannot cut inside an otherwise valid sharp corner; the reported final clearance is then recomputed against the actual trimmed straights and torus centerlines without that extra planning margin. The deterministic router builds coordinates from endpoints, hard waypoints, and inflated obstacle faces, then searches the adjacent 3D coordinate graph with A*. Cost is route length plus a 1000 mm penalty per elbow, so small length savings do not add fittings. Neighbor order and priority tie-breaking are stable. Collinear search points are removed before the proposal is exposed.
-
-`RouteSpace.clearance` is the system default. `RouteRequest.clearance`, when present, is the request-local value used for proposal and final verification; current fixtures repeat it deliberately so generated state remains self-evident. `acceptAs` performs the explicit acceptance step and names the materialized ordinary route. Omit `acceptAs` to retain a proposal without adding its route geometry when the system also has an explicit or accepted route. A system containing only unaccepted requests rejects normal engineering compilation with `piping-route-required`; proposal-only compilation is not admitted. Search neighbor order is `+X, -X, +Y, -Y, +Z, -Z`; exact anchors also depend on port positions/directions, policy radius, bend radius, hard waypoints, and obstacle bounds.
-
-`aetheris inspect source.firmament --json` reports proposals separately from accepted routes. A successful proposal includes anchors, length, elbow count, minimum clearance, cost, and diagnostics. Failures distinguish endpoint direction, hard-waypoint reachability, excessive clearance, disconnection, and lock conflicts.
-
-## Local rerouting
-
-`LocalReroute` authorizes one anchor interval:
-
-```firmament
-LocalReroute AroundMotor {
-    route: SupplyRoute;
-    fromAnchor: 0;
-    toAnchor: 2;
-    avoid: [Motor];
-    clearance: 25mm;
-}
-```
-
-The prefix before `fromAnchor` and suffix after `toAnchor` are copied unchanged. Locks outside the interval are shifted only by the number of replacement anchors; a lock inside the interval fails with `piping-local-reroute-crosses-lock`. The resulting ordinary route has `LocallyRerouted` provenance.
-
-Anchor and segment ordinals are zero-based. The authorized interval includes both boundary anchors but only segments with ordinals `FromAnchor .. ToAnchor-1`; the `toAnchor` and the segment leaving it begin the preserved suffix. `LocalReroute` updates the named route in place and retains its identity—there is no `acceptAs` because the operation is already an explicit authored edit. `LocalReroute.clearance` overrides the RouteSpace default for the replacement interval. All system KeepOuts remain active; `avoid` adds/names edit-specific obstacles and never disables unlisted KeepOuts.
-
-## Build and fabrication output
-
-```powershell
-aetheris inspect fixtures/Canonical/Piping/autorouted-connection.firmament --json
-aetheris build fixtures/Canonical/Piping/pump-skid.firmament --output artifacts/local/x3a/x3a-pump-skid.step --json
-```
-
-Build emits an AP242 occurrence assembly plus sibling `.routing.json`, `.cutlist.json`, and `.bom.json`. The routing report contains the system, equipment, ports, nozzles, endpoint mates, scoped exemptions, connections, proposals, accepted routes and their anchors/segments/turns/provenance, KeepOuts, realized pipe segments/fittings, minimum clearance, and timing evidence. The Cut List contains deterministic fabrication groups keyed by policy/material/cut length; the BOM separately groups semantic pipe, fitting, and nozzle-stub products. Routing proxies are separate named assembly components; they are not equipment-detail models. Grouping uses semantic product/policy/material and cut length, never geometry hash alone. Final qualification independently checks exact axis-aligned cylinder/nozzle centerline intervals and each realized elbow's torus centerline against the applicable original KeepOut bounds, then subtracts the pipe radius. Elbow arcs use deterministic dense sampling with the maximum chord sagitta subtracted, so the reported clearance is a conservative lower bound rather than an optimistic sample.
-
-## Bounded support
-
-supported:
-
-- logical Connections independent of geometry;
-- stable port Interfaces and endpoint directions;
-- equipment-owned hollow nozzle stubs, scoped owner exemptions, and coincident endpoint mates;
-- explicit orthogonal 3D routes and 90-degree elbows;
-- deterministic local autorouting around axis-aligned KeepOut bounds;
-- hard waypoints, locked segments, and bounded local rerouting;
-- hollow analytic pipe and elbow bodies;
-- AP242 assembly, BOM, pipe Cut List, and routing evidence.
-
-Not supported:
-
-- freeform or spline routing, arbitrary bends, or 45-degree elbows;
-- tees in automatic branch realization (the generic Tee product policy is shipped for future branch lowering);
-- reducers, flanges, and adapters as automatic geometry;
-- penetrations, pipe supports, spools, pressure class, or standards lookup;
-- stress, flow, gravity-slope, or plant-scale optimization.
-
-Copy the [autorouted connection fixture](../../../fixtures/Canonical/Piping/autorouted-connection.firmament), [local reroute fixture](../../../fixtures/Canonical/Piping/local-reroute.firmament), or [pump skid fixture](../../../fixtures/Canonical/Piping/pump-skid.firmament) as current examples.
-
-## Frontend admission
-
-`schema Piping` is optional. A conflicting explicit schema rejects; Piping does
-not reinterpret another domain's source. The parser route in validation reports is
-`UnifiedPiping`, and `valid` has validation level `Built`: validate uses the same
-binding, routing, capability and geometry path as build without writing artifacts.
-Validate, inspect and build expose structured diagnostics with codes, messages and
-source locations. Existing raw diagnostic strings remain on the .NET compilation
-result for compatibility.
-
-Lengths accept mm quantities and historical bare numbers interpreted as mm.
-Omitting document units retains the historical mm convention; an explicit
-conflicting unit rejects.
-Direction components are dimensionless. `connectionType` admits `Generic`,
-`Flange`, `Weld` and `Threaded`; enum symbols remain case-sensitive. Index lists
-must contain valid nonnegative integer segment indices. One optional `RouteSpace`
-sets the system default; multiple defaults reject rather than choosing the first.
-
-Direct system children belong to their documented production owners. The existing
-Standard catalogue resolves `Use` directives and compile-time catalogue `Let`
-aliases; declaring such an alias does not instantiate its product. In particular,
-the shipped `tee.firmament` catalogue witness builds its explicitly authored
-straight route, not a three-way fitting. Record/Static data and existing compile-
-time expansion bind through the shared
-domain value owner, including the specialized configuration emitted by Forge.
-Unknown or incomplete record fields reject; unsupported declarations still reject.
+The earlier `PipingSystem`, with its ports, connections, keep-out boxes and route requests, has been removed. A document that uses
+it is refused with a message that names the replacement.

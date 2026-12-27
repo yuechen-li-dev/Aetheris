@@ -14,22 +14,25 @@ Concept Struct Layout On XY {
   Circle2 RightCircle { Center: RightCenter; Radius: 4mm }
 }
 Profile BaseProfile Using Layout { Loop Outer {
-  Segment S { Trace: BaseGuide.Bottom; From: BaseGuide.BottomLeft; To: BaseGuide.BottomRight }
-  Segment E { Trace: BaseGuide.Right; From: BaseGuide.BottomRight; To: BaseGuide.TopRight }
-  Segment N { Trace: BaseGuide.Top; From: BaseGuide.TopRight; To: BaseGuide.TopLeft }
-  Segment W { Trace: BaseGuide.Left; From: BaseGuide.TopLeft; To: BaseGuide.BottomLeft }
+  BaseGuide.Bottom from BaseGuide.BottomLeft to BaseGuide.BottomRight as S
+  |> BaseGuide.Right from BaseGuide.BottomRight to BaseGuide.TopRight as E
+  |> BaseGuide.Top from BaseGuide.TopRight to BaseGuide.TopLeft as N
+  |> BaseGuide.Left from BaseGuide.TopLeft to BaseGuide.BottomLeft as W
+  |> Close
 } }
 Profile LeftVoid Using Layout { Loop Outer {
-  Segment NE { Trace: LeftCircle; From: LeftEast; To: LeftNorth; Sweep: CounterClockwise }
-  Segment NW { Trace: LeftCircle; From: LeftNorth; To: LeftWest; Sweep: CounterClockwise }
-  Segment SW { Trace: LeftCircle; From: LeftWest; To: LeftSouth; Sweep: CounterClockwise }
-  Segment SE { Trace: LeftCircle; From: LeftSouth; To: LeftEast; Sweep: CounterClockwise }
+  LeftCircle from LeftEast to LeftNorth as NE
+  |> LeftCircle from LeftNorth to LeftWest as NW
+  |> LeftCircle from LeftWest to LeftSouth as SW
+  |> LeftCircle from LeftSouth to LeftEast as SE
+  |> Close
 } }
 Profile RightVoid Using Layout { Loop Outer {
-  Segment NE { Trace: RightCircle; From: RightEast; To: RightNorth; Sweep: CounterClockwise }
-  Segment NW { Trace: RightCircle; From: RightNorth; To: RightWest; Sweep: CounterClockwise }
-  Segment SW { Trace: RightCircle; From: RightWest; To: RightSouth; Sweep: CounterClockwise }
-  Segment SE { Trace: RightCircle; From: RightSouth; To: RightEast; Sweep: CounterClockwise }
+  RightCircle from RightEast to RightNorth as NE
+  |> RightCircle from RightNorth to RightWest as NW
+  |> RightCircle from RightWest to RightSouth as SW
+  |> RightCircle from RightSouth to RightEast as SE
+  |> Close
 } }
 Struct Composition { Compose ZeroWidthLigament {
   Base Stock { Profile: BaseProfile; From: 0mm; To: 10mm; Role: Stock }

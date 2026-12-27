@@ -11,7 +11,10 @@ namespace Aetheris.Kernel.Firmament;
 public sealed record FirmamentImportedHoleRemovalReport(string Feature, string SourceHash, string SourceHashKind, string? SourceByteHash,
     string Strategy, bool SourceSemanticsExcluded, double ImportToleranceMillimetres, IReadOnlyList<int> RetiredWallFaces,
     int EntryFace, int ExitFace, double Diameter, double Depth, ThroughHoleEditBounds Within, int PreservedFaces, int PreservedEdges,
-    IReadOnlyDictionary<int, int> FaceCorrespondence);
+    IReadOnlyDictionary<int, int> FaceCorrespondence)
+{
+    public FirmamentSourcePmiReport? SourcePmi { get; init; }
+}
 
 public static partial class FirmamentBuildAndExport
 {
@@ -23,7 +26,6 @@ public static partial class FirmamentBuildAndExport
             { SourceSpan = new(removal.SourceSpan.Start, removal.SourceSpan.Length) }]);
         var imported = solid.InlineStep!;
         var tolerance = imported.ImportToleranceMillimetres ?? .001;
-        if (!imported.GeometryOnly) return Failure("firmament-imported-hole-source-semantics-unsupported: Remove requires explicit geometryOnly: true; imported annotation migration is not qualified.");
         if (imported.RuntimeBody is not { } body || body.ImportQualification?.GeometryStatus != ImportQualificationStatus.Qualified)
             return Failure("firmament-imported-hole-import-unqualified: Remove requires the pinned, qualified source body.");
         if (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0)
@@ -38,10 +40,13 @@ public static partial class FirmamentBuildAndExport
         var revised = edit.Value;
         if (!ImportedHoleEvidenceAgrees(region, body, selected.Select(f => f!.Value), revised.Diameter))
             return Failure("firmament-imported-hole-evidence-mismatch: Authored evidence disagrees with the proved through-hole geometry.");
+        var carried = CarrySourcePmi(document, imported, body, revised.Body, revised.FaceCorrespondence, revised.RetiredWallFaces, removal.SourceSpan);
+        if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
         var exported = Step242Exporter.ExportBody(revised.Body, new Step242ExportOptions
         {
             ProductName = document.ModelName,
             ApplicationName = "Aetheris.Firmament.ImportedHoleRemoval",
+            ImportedPmi = carried.Value.Transfer,
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
             ImportedRecoveryToleranceMillimetres = tolerance,
             DistanceAccuracyMillimetres = System.Math.Max(body.ImportQualification.SourceDistanceAccuracyMillimetres ?? 0, tolerance)
@@ -65,10 +70,11 @@ public static partial class FirmamentBuildAndExport
             RuntimeBodySourceName = solid.Name,
             RuntimeAdmissionDocument = bound,
             ImportedHoleRemoval = new(removal.RecognizedRegionName, imported.SourceHashPin!, imported.TextHashPin ? "sha256-utf8-lf" : "sha256-bytes", imported.SourceByteHash,
-                "ThroughHoleSuppression", true, tolerance, revised.RetiredWallFaces.Select(f => f.Value).ToArray(), revised.EntryFace.Value, revised.ExitFace.Value, revised.Diameter, revised.Depth,
-                removal.Within, revised.PreservedFaces, revised.PreservedEdges, revised.FaceCorrespondence.ToDictionary(p => p.Key.Value, p => p.Value.Value))
+                "ThroughHoleSuppression", imported.GeometryOnly, tolerance, revised.RetiredWallFaces.Select(f => f.Value).ToArray(), revised.EntryFace.Value, revised.ExitFace.Value, revised.Diameter, revised.Depth,
+                removal.Within, revised.PreservedFaces, revised.PreservedEdges, revised.FaceCorrespondence.ToDictionary(p => p.Key.Value, p => p.Value.Value)) { SourcePmi = SourcePmiReport(carried.Value) },
+            RetainedPmi = carried.Value.Items
         },
-            [new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning, "firmament-inline-step-source-semantics-excluded: geometryOnly explicitly excludes source annotations. The removed hole has no successor diameter PMI.", "FirmamentV2.InlineStep")
+            !imported.GeometryOnly ? exported.Diagnostics : [new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning, "firmament-inline-step-source-semantics-excluded: geometryOnly explicitly excludes source annotations. The removed hole has no successor diameter PMI.", "FirmamentV2.InlineStep")
             { SourceSpan = solid.SourceSpan is {} span ? new(span.Start, span.Length) : null }]);
     }
 }

@@ -80,7 +80,7 @@ public static class ProfileArcSweep
         var xy = ConstructionPlane.WorldXY;
         if (profileFrame.Origin != xy.Origin || profileFrame.AxisX != xy.AxisX || profileFrame.AxisY != xy.AxisY)
             return Fail("profile-frame-unsupported", "Author the section in local XY. The path places it at the bend.");
-        if (profile.Draft is not null)
+        if (profile.Draft is not null || profile.Ends is not null)
             return Fail("profile-draft-unsupported", "The section must stay constant along the bend.");
         var validation = ResolvedProfile2DValidator.Validate(profile);
         if (!validation.IsValid) return Fail(validation.Diagnostics);

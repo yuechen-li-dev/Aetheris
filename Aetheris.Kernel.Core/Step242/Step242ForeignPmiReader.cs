@@ -6,6 +6,7 @@ internal sealed class Step242ForeignPmiReader
     private readonly Step242ParsedDocument document;
     private readonly Dictionary<int, Step242ParsedEntity> entities;
     private readonly Dictionary<int, List<int>> aspectLinks = [];
+    private readonly Dictionary<int, List<int>> datumFeatures = [];
     private readonly Dictionary<int, List<int>> aspectGeometry = [];
     private readonly Dictionary<int, HashSet<int>> edgeFaces = [];
     private readonly Dictionary<int, int> dimensionRepresentations = [];
@@ -20,11 +21,11 @@ internal sealed class Step242ForeignPmiReader
         {
             if (Step242SubsetDecoder.TryGetConstructor(entity.Instance, "SHAPE_ASPECT_RELATIONSHIP") is { } link
                 && Ref(link.Arguments.ElementAtOrDefault(2)) is { } a && Ref(link.Arguments.ElementAtOrDefault(3)) is { } b)
-            { Add(aspectLinks, a, b); Add(aspectLinks, b, a); }
+            { Add(aspectLinks, a, b); Add(datumFeatures, b, a); }
             // A datum target (a point, line or area on the part) is the feature its datum is established from.
             if (entity.Name == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP"
                 && Ref(entity.Arguments.ElementAtOrDefault(2)) is { } feature && Ref(entity.Arguments.ElementAtOrDefault(3)) is { } datumTarget)
-            { Add(aspectLinks, feature, datumTarget); Add(aspectLinks, datumTarget, feature); }
+            { Add(aspectLinks, feature, datumTarget); Add(datumFeatures, datumTarget, feature); }
             if (entity.Name is "GEOMETRIC_ITEM_SPECIFIC_USAGE" or "ITEM_IDENTIFIED_REPRESENTATION_USAGE" && Ref(entity.Arguments.ElementAtOrDefault(2)) is { } aspect)
                 foreach (var geometry in Refs(entity.Arguments.ElementAtOrDefault(4))) Add(aspectGeometry, aspect, geometry);
             // A shape aspect may also carry its geometry as its own shape: SHAPE_DEFINITION_REPRESENTATION of a
@@ -159,7 +160,9 @@ internal sealed class Step242ForeignPmiReader
                     .SelectMany(q => Refs(q.Arguments.FirstOrDefault())).Select(id => entities.GetValueOrDefault(id)).OfType<Step242ParsedEntity>().ToArray();
                 var name = targets.Select(id => entities.GetValueOrDefault(id)?.Arguments.FirstOrDefault()).OfType<Step242StringValue>().Select(s => s.Value).FirstOrDefault(s => s.Length > 0) ?? $"dimension-{entity.Id}";
                 result.Add(Item(entity.Id, "Dimension", name, targets.FirstOrDefault(), measured) with
-                { DimensionKind = dimensionKind, ValueUnit = entity.Name is "ANGULAR_SIZE" or "ANGULAR_LOCATION" ? "rad" : "mm", GeometricFaceEntityIds = targets.SelectMany(Faces).Distinct().Order().ToArray(),
+                { DimensionKind = dimensionKind, Reference = measureIds.Select(id => entities.GetValueOrDefault(id)).Any(m => m?.Name == "DESCRIPTIVE_REPRESENTATION_ITEM"
+                        && Str(m.Arguments.ElementAtOrDefault(0)) == "dimensional note" && Str(m.Arguments.ElementAtOrDefault(1)) == "auxiliary"),
+                    ValueUnit = entity.Name is "ANGULAR_SIZE" or "ANGULAR_LOCATION" ? "rad" : "mm", GeometricFaceEntityIds = targets.SelectMany(Faces).Distinct().Order().ToArray(),
                     GeometricItemEntityIds = targets.SelectMany(GeometryItems).Distinct().Order().ToArray(), TolerancePlus = upper, ToleranceMinus = lower.HasValue ? -lower.Value : null,
                     // A value format (NR2 1.3) states decimals for the file's own unit; values are written converted, so
                     // it does not apply. A type qualifier says what the value is (a maximum, an average) and is kept.
@@ -175,11 +178,26 @@ internal sealed class Step242ForeignPmiReader
         => new(id, kind, name, target.HasValue ? $"shape-aspect:#{target}" : "", value, null, null, null, [], null)
         { GeometricFaceEntityIds = target.HasValue ? Faces(target.Value) : [], GeometricItemEntityIds = target.HasValue ? GeometryItems(target.Value) : [] };
     private IReadOnlyList<int> Faces(int aspect)
-        => GeometryItems(aspect).SelectMany(geometry => entities.GetValueOrDefault(geometry)?.Name == "ADVANCED_FACE"
+        => FacesOf(GeometryItems(aspect));
+    /// <summary>The faces among these items, and those beside its edges.</summary>
+    internal IReadOnlyList<int> FacesOf(IEnumerable<int> items)
+        => items.SelectMany(geometry => entities.GetValueOrDefault(geometry)?.Name == "ADVANCED_FACE"
             ? [geometry] : edgeFaces.GetValueOrDefault(geometry) ?? []).Distinct().Order().ToArray();
+    private bool IsDatum(int aspect) => entities.GetValueOrDefault(aspect) is { } entity
+        && (Step242SubsetDecoder.TryGetConstructor(entity.Instance, "DATUM") ?? Step242SubsetDecoder.TryGetConstructor(entity.Instance, "DATUM_TARGET")
+            ?? Step242SubsetDecoder.TryGetConstructor(entity.Instance, "PLACED_DATUM_TARGET_FEATURE")) is not null;
     private IReadOnlyList<int> GeometryItems(int aspect)
     {
-        var pending = new Stack<int>([aspect]); var seen = new HashSet<int>(); var geometry = new HashSet<int>();
+        // A group applies to its members, never a member to its group: a tolerance on one hole of a pattern is not a
+        // tolerance on them all. Only a datum is read the other way, from its label to the feature that establishes it.
+        var pending = new Stack<int>(); var seen = new HashSet<int>(); var geometry = new HashSet<int>();
+        Establishing(aspect);
+        void Establishing(int id)
+        {
+            if (pending.Contains(id)) return;
+            pending.Push(id);
+            if (IsDatum(id)) foreach (var feature in datumFeatures.GetValueOrDefault(id) ?? []) Establishing(feature);
+        }
         while (pending.TryPop(out var id))
         {
             if (!seen.Add(id)) continue;

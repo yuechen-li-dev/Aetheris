@@ -14,6 +14,9 @@ namespace Aetheris.Kernel.Core.Step242;
 public sealed record Step242AssemblyDefinition(string StableId, string Name, BrepBody? Body)
 {
     internal bool IsAuthoredPart { get; init; }
+
+    /// <summary>Semantic annotations of the part, written once on its shared product. Every occurrence refers to them.</summary>
+    public Step242PmiTransfer? Pmi { get; init; }
 }
 
 public sealed record Step242AssemblyOccurrence(
@@ -69,6 +72,7 @@ public static class Step242AssemblyExporter
         var entities = new List<string>();
         var definitionRefs = new Dictionary<string, (int ProductDefinition, int Representation)>(StringComparer.Ordinal);
         var productShapes = new Dictionary<int, int>();
+        var warnings = new List<KernelDiagnostic>();
         foreach (var definition in model.Definitions.Where(item => item.Body is not null).OrderBy(item => item.StableId, StringComparer.Ordinal))
         {
             var exported = Step242Exporter.ExportBody(definition.Body!, options: new Step242ExportOptions
@@ -76,9 +80,13 @@ public static class Step242AssemblyExporter
                 ProductId = definition.StableId,
                 ProductName = definition.Name,
                 ProductDescription = "Aetheris shared assembly definition",
-                IsAuthoredAssemblyDefinition = definition.IsAuthoredPart
+                IsAuthoredAssemblyDefinition = definition.IsAuthoredPart,
+                ImportedPmi = definition.Pmi
             });
             if (!exported.IsSuccess) return KernelResult<string>.Failure(exported.Diagnostics);
+            if (definition.Pmi is not null)
+                warnings.AddRange(exported.Diagnostics.Where(d => d.Message.StartsWith("pmi-", StringComparison.Ordinal))
+                    .Select(d => d with { Message = $"{d.Message} Part: {definition.Name}." }));
             var block = DataEntities(exported.Value);
             var offset = entities.Count;
             var remapped = block.Select(line => Remap(line, offset)).ToArray();
@@ -186,7 +194,7 @@ public static class Step242AssemblyExporter
         foreach (var entity in entities) Step242TextWriter.AppendCanonicalLine(builder, entity);
         Step242TextWriter.AppendCanonicalLine(builder, "ENDSEC;");
         Step242TextWriter.AppendCanonicalLine(builder, "END-ISO-10303-21;");
-        return KernelResult<string>.Success(builder.ToString());
+        return KernelResult<string>.Success(builder.ToString(), warnings);
     }
 
     private static IReadOnlyList<KernelDiagnostic> Validate(Step242AssemblyExportModel model)
@@ -216,7 +224,8 @@ public static class Step242AssemblyExporter
     private static KernelDiagnostic Diagnostic(string message, string source) => new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message, source);
     private static string[] DataEntities(string step) => step[(step.IndexOf("DATA;", StringComparison.Ordinal) + 5)..step.LastIndexOf("ENDSEC;", StringComparison.Ordinal)].Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     private static int FindEntityId(IEnumerable<string> lines, string name) => lines.Select(line => Regex.Match(line, $@"^#(?<id>\d+)={name}\(", RegexOptions.CultureInvariant)).First(match => match.Success).Groups["id"].Value is var value ? int.Parse(value, CultureInfo.InvariantCulture) : 0;
-    private static string Remap(string line, int offset) => Regex.Replace(line, @"#(?<id>\d+)", match => "#" + (int.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture) + offset).ToString(CultureInfo.InvariantCulture));
+    // Text such as a note reading 'TAP #10-32' is not an entity reference.
+    private static string Remap(string line, int offset) => Regex.Replace(line, @"'(?:[^']|'')*'|#(?<id>\d+)", match => !match.Groups["id"].Success ? match.Value : "#" + (int.Parse(match.Groups["id"].Value, CultureInfo.InvariantCulture) + offset).ToString(CultureInfo.InvariantCulture));
 }
 
 public static class Step242AssemblyImporter

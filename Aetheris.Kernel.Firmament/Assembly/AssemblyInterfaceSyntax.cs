@@ -114,8 +114,15 @@ internal static class AssemblyInterfaceSyntax
             diagnostics.Add(Diagnostic("assembly-interface-duplicate-clause", "Fit, ClearancePolicy and Variation may each occur once.", file, contract.Span));
         InterfaceClearancePolicyDefinition? policy = null;
         ManufacturingVariationDefinition? variation = null;
+        double? engagement = null;
         foreach (var clause in policies)
         {
+            if (clause.Kind.Text == "Engagement")
+            {
+                engagement = Scalar(clause.Values[0].Value, "mm");
+                if (engagement is not > 0) diagnostics.Add(Diagnostic("assembly-interface-policy-invalid", "Engagement needs a length above zero, as Engagement >= 10mm.", file, clause.Span));
+                continue;
+            }
             // These are the existing domain IR parameters, now bound from named AST operands.
             var names = clause.Kind.Text == "ClearancePolicy" ? new[] { "Minimum", "Maximum" }
                 : ["Linear", "Thickness", "BendAngle", "BendLocation", "Coating", "CoatingTolerance", "Engagement"];
@@ -135,24 +142,54 @@ internal static class AssemblyInterfaceSyntax
         }
         if (fits.Length == 0)
         {
-            if (policies.Length > 0) diagnostics.Add(Diagnostic("assembly-interface-fit-missing", "ClearancePolicy/Variation requires a Fit relationship.", file, contract.Span));
+            if (policies.Length > 0) diagnostics.Add(Diagnostic("assembly-interface-fit-missing", $"{policies[0].Kind.Text} needs a Fit in the same Interface.", file, contract.Span));
             return null;
         }
-        var fit = fits[0]; var shaft = Endpoint(fit.Shaft); var bore = Endpoint(fit.Bore);
+        var fit = fits[0];
+        if (fit.Limit is not null || engagement is not null || fit.Shaft is ReferenceSyntax || fit.Bore is ReferenceSyntax)
+        {
+            // Between surfaces: Pin, or Pin.Wall when the port holds several Regions.
+            var pin = Endpoint(fit.Shaft, allowBare: true); var hole = Endpoint(fit.Bore, allowBare: true);
+            if (fit.Limit is null)
+            { diagnostics.Add(Diagnostic("assembly-fit-limit-missing", "A Fit between surfaces states what it allows: interference 0.005mm..0.035mm, clearance 0.01mm..0.05mm, or thread 1mm (the pitch).", file, fit.Span)); return null; }
+            if (fit.PerSide || policy is not null || variation is not null)
+            { diagnostics.Add(Diagnostic("assembly-fit-limit-duplicate", "A Fit with its own limit is on diameter, and takes no per-side, ClearancePolicy or Variation.", file, fit.Span)); return null; }
+            if (pin is null || hole is null || Limits(fit.Limit.Name!.Text, fit.Limit.Value) is not { } limits)
+            { diagnostics.Add(Diagnostic("assembly-fit-limit-invalid", LimitForm(fit.Limit.Name!.Text), file, fit.Limit.Span)); return null; }
+            return new(pin.Value.Role, pin.Value.Member.Trim('.'), hole.Value.Role, hole.Value.Member.Trim('.')) { Limits = limits with { EngagementMm = engagement } };
+        }
+        var shaft = Endpoint(fit.Shaft); var bore = Endpoint(fit.Bore);
         if (shaft is null || bore is null)
         { diagnostics.Add(Diagnostic("assembly-interface-fit-endpoint", "Fit requires Role.Dimension inside Role.Dimension.", file, fit.Span)); return null; }
         return new(shaft.Value.Role, shaft.Value.Member, bore.Value.Role, bore.Value.Member, fit.PerSide ? .5 : 1, policy, variation);
     }
+
+    /// <summary>The limit an author wrote, or null when it is not one.</summary>
+    internal static AssemblyFitLimits? Limits(string kind, ExpressionSyntax value)
+    {
+        if (kind is "thread") return Scalar(value, "mm") is { } pitch and > 0 ? AssemblyFitLimits.Thread(pitch) : null;
+        return value is IntervalSyntax range && Scalar(range.Minimum, "mm") is { } low and >= 0 && Scalar(range.Maximum, "mm") is { } high && high >= low && high > 0
+            ? new(kind == "interference" ? AssemblyFitRule.Interference : AssemblyFitRule.Clearance, low, high) : null;
+    }
+    internal static string LimitForm(string kind) => kind == "thread" ? "thread takes the pitch, a length above zero, as thread 1mm."
+        : $"{kind} takes a range on diameter, from 0mm or more, as {kind} 0.005mm..0.035mm.";
 
     internal static InterfacePredicateRequirementDefinition[] BindPredicates(DeclarationSyntax contract, string file, List<AssemblyDiagnostic> diagnostics)
     {
         var result = new List<InterfacePredicateRequirementDefinition>();
         foreach (var requirement in contract.Body!.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Require"))
         {
+            if (requirement is { Name: { } label, Initializer: BinarySyntax between } && AssemblyInterfaceNumbers.Roles(between) is { } named)
+            {
+                var declared = contract.Body.Statements.OfType<RoleRequirementSyntax>().Select(r => r.Name.Text).ToArray();
+                if (named.FirstOrDefault(r => !declared.Contains(r, StringComparer.Ordinal)) is { } stranger)
+                { diagnostics.Add(Diagnostic("assembly-interface-role-unresolved", $"Require '{label.Text}' names '{stranger}', which is not a Role of the Interface.", file, requirement.Span)); continue; }
+                result.Add(new(label.Text, AssemblyInterfaceNumbers.Sign(between.Operator), true) { Between = between }); continue;
+            }
             if (requirement.Name is null || requirement.Initializer is not BinarySyntax expression
                 || Scalar(expression.Left, "mm") is not { } left || Scalar(expression.Right, "mm") is not { } right
                 || expression.Operator is not (BinaryOperator.Greater or BinaryOperator.Less or BinaryOperator.GreaterEqual or BinaryOperator.LessEqual or BinaryOperator.Equal))
-            { diagnostics.Add(Diagnostic("assembly-interface-requirement-invalid", "Interface Require needs a named comparison of finite lengths.", file, requirement.Span)); continue; }
+            { diagnostics.Add(Diagnostic("assembly-interface-requirement-invalid", "Interface Require needs a name and a comparison, of lengths or of numbers that the ports in its roles publish, as SameBore => A.Bore == B.Bore.", file, requirement.Span)); continue; }
             var (symbol, passed) = expression.Operator switch
             {
                 BinaryOperator.Greater => (">", left > right), BinaryOperator.Less => ("<", left < right),
@@ -174,13 +211,15 @@ internal static class AssemblyInterfaceSyntax
         foreach (var role in relations.SelectMany(r => new[] { r.FirstRole, r.SecondRole }).Distinct().Where(r => !roleNames.Contains(r)))
             diagnostics.Add(Diagnostic("assembly-interface-role-unresolved", $"Relationship references undeclared Role '{role}'.", file, contract.Span));
         foreach (var fit in contract.Body!.Statements.OfType<InterfaceFitSyntax>())
-            foreach (var endpoint in new[] { Endpoint(fit.Shaft), Endpoint(fit.Bore) }.Where(e => e is not null && !roleNames.Contains(e.Value.Role)))
+            foreach (var endpoint in new[] { Endpoint(fit.Shaft, allowBare: true), Endpoint(fit.Bore, allowBare: true) }.Where(e => e is not null && !roleNames.Contains(e.Value.Role)))
                 diagnostics.Add(Diagnostic("assembly-interface-role-unresolved", $"Fit references undeclared Role '{endpoint!.Value.Role}'.", file, fit.Span));
         foreach (var statement in contract.Body.Statements)
         {
             var admitted = statement is RoleRequirementSyntax or InterfaceRelationSyntax or InterfaceFitSyntax or InterfaceMotionSyntax or InterfacePolicySyntax
                 || statement is DeclarationSyntax { Type.Name.Text: "Require" }
-                || statement is FieldSyntax field && (field.Name.Text is "A" or "B" || Fields.Any(name => FirmamentSyntaxFields.SameField(field.Name.Text, name)));
+                || statement is FieldSyntax field && (field.Name.Text is "A" or "B" || Fields.Any(name => FirmamentSyntaxFields.SameField(field.Name.Text, name))
+                    // state belongs to a realized joint: one that names its two endpoints.
+                    || FirmamentSyntaxFields.SameField(field.Name.Text, "State") && contract.Body.Statements.OfType<FieldSyntax>().Any(f => f.Name.Text is "A" or "B"));
             if (!admitted) diagnostics.Add(Diagnostic("assembly-interface-statement-unknown", $"Unknown statement or field in Interface '{contract.Name?.Text}'.", file, statement.Span));
             if (statement is InterfaceMotionSyntax motion && (motion.Kind.Text is not ("rotation" or "translation")
                 || motion.Axis.Text is not ("along-axis" or "about-axis")))
@@ -208,10 +247,20 @@ internal static class AssemblyInterfaceSyntax
                 && span.Start >= declaration.Span.Start && span.Start < declaration.Span.Start + declaration.Span.Length))
                 diagnostics.Add(Diagnostic(error.Code, error.Message, file, error.SourceSpan!));
             var roles = new List<MateRoleAssignment>();
+            (double Number, string Unit)? state = null;
             foreach (var statement in statements)
             {
                 if (statement is FieldSyntax field)
                 {
+                    // A joint's coordinate in the compiled configuration, in degrees or millimetres.
+                    if (FirmamentSyntaxFields.SameField(field.Name.Text, "State"))
+                    {
+                        if (state is not null) diagnostics.Add(Diagnostic("assembly-joint-state-invalid", "A joint declares state at most once.", file, field.Span));
+                        else if (FirmamentNumericEvaluation.TryEvaluate(field.Value, out var value) && double.IsFinite(value.Number) && value.Unit is "deg" or "mm")
+                            state = (value.Number, value.Unit);
+                        else diagnostics.Add(Diagnostic("assembly-joint-state-invalid", "Joint state requires one finite Angle (deg) or Length (mm).", file, field.Span));
+                        continue;
+                    }
                     if (typed && field.Name.Text is not ("A" or "B")) continue;
                     var path = Path(field.Value);
                     if (path is null) diagnostics.Add(Diagnostic("assembly-mate-endpoint-invalid", $"Role '{field.Name.Text}' requires a semantic occurrence path.", file, field.Span));
@@ -223,7 +272,7 @@ internal static class AssemblyInterfaceSyntax
                 diagnostics.Add(Diagnostic("assembly-mate-role-duplicate", $"Role '{duplicate.Key}' is assigned more than once.", file, declaration.Span));
             var name = declaration.Name.Text;
             result.Add(new(name, typed ? name : ((ReferenceSyntax)declaration.Annotation!).Name.Text, roles,
-                new(file + "#assembly-body", declaration.Span.Start, declaration.Span.Length)));
+                new(file + "#assembly-body", declaration.Span.Start, declaration.Span.Length)) { State = state });
         }
         return result;
     }

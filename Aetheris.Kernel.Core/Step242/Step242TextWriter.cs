@@ -38,6 +38,11 @@ internal sealed class Step242TextWriter
         return id;
     }
 
+    /// <summary>A complex instance. Part 21 requires its partial records in alphabetical order, and readers rely on it:
+    /// OpenCascade drops the units of a context written out of order and then reads cone angles as degrees.</summary>
+    public string AddComplexEntity(params string[] partialRecords)
+        => AddRawEntity("(" + string.Concat(partialRecords.OrderBy(record => record[..record.IndexOf('(')], StringComparer.Ordinal)) + ")");
+
     public string Build(Step242HeaderMetadata headerMetadata)
     {
         var sb = new StringBuilder();

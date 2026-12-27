@@ -1,0 +1,16 @@
+// A hydraulic line: two bends of its own, one tighter than the tool's, and a stretch held in clips along a tray.
+Model BentTube {
+    units: mm
+    Concept Struct lines {
+        Line3 Tray { from: Point3(100mm, 80mm, 200mm); to: Point3(400mm, 80mm, 200mm) }
+        Path3 Supply {
+            from: Point3(0mm, 0mm, 0mm)
+            Corner Out { at: Point3(60mm, 0mm, 0mm) }
+            Corner Up { at: Point3(60mm, 0mm, 150mm); radius: 20mm }
+            Follow Clipped { along: Tray; from: 50mm; to: 250mm }
+            Corner Down { at: Point3(500mm, 100mm, 100mm) }
+            to: Point3(500mm, 100mm, 0mm)
+        }
+    }
+    Sweep<Hollow> Line { path: lines.Supply; diameter: 12mm; wallThickness: 1.5mm; bend: 25mm }
+}

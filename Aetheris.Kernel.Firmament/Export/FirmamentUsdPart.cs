@@ -136,7 +136,7 @@ public static class FirmamentUsdParts
             ["stepSha256"] = reason is null ? stepSha : "",
             ["stepNotReproducible"] = reason ?? "",
         });
-        var mesh = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForViewport(body));
+        var mesh = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForMeshFile(body));
         var text = BrepUsda.Write(columns, header, prims =>
         {
             if (mesh.IsSuccess) DisplayMesh(prims, mesh.Value);

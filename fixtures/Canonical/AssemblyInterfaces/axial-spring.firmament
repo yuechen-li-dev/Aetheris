@@ -1,0 +1,53 @@
+// A plunger pressed into a coil spring: the coil sits on the base and its free end bears on the plunger's
+// underside. Six turns at 5 mm pitch fill the 31 mm from the winding origin to the plunger face (30 mm of
+// centreline plus half the 2 mm wire). The clip pushes the plunger 12 mm down and back; the Spring relation
+// reports the coil compressed to 18 mm, never re-placed.
+Template<height: Length> Struct Coil {
+  WireForm Spring {
+    diameter: 2mm
+    material: Standard.Materials.StainlessSteel.304_Annealed
+    StartFrame { origin: [0mm,0mm,0mm]; tangent: [1,0,0]; up: [0,0,1] }
+    Helix Winding { radius: 9mm; turns: 6; height: height; handedness: RightHanded; startPhase: 0deg }
+  }
+  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+Template<Z0: Length> Struct BasePart {
+  Circle2 C { center: [0mm,0mm]; radius: 14mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: Z0 - 4mm; to: Z0 }
+  expose {
+    Semantic Seat { DatumFrame Frame = [0mm,0mm,1mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic Guide { DatumFrame Frame = [0mm,0mm,32mm] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Template<T: Length> Struct PlungerPart {
+  Circle2 C { center: [0mm,0mm]; radius: 12mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: 0mm; to: T }
+  expose {
+    Semantic Guide { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic Face { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Assembly Press {
+  <Assembly Press>
+    <Part Base = BasePart<Z0:0mm>></Part>
+    <Part Spring = Coil<height: 30mm>></Part>
+    <Part Plunger = PlungerPart<T:5mm>></Part>
+  </Assembly>
+  anchor: Press.Base.Seat;
+  Interface<Fixed> SpringSeat { a: Press.Base.Seat.Frame; b: Press.Spring.Winding.Frame; }
+  Interface<Prismatic> Stroke { a: Press.Base.Guide.Frame; b: Press.Plunger.Guide.Frame; }
+  Spring Coil: Axial { winding: Press.Spring.Winding; retainer: Press.Plunger.Face }
+}
+Motion Press {
+  duration: 2s
+  repeat: Loop
+  Track Push {
+    target: Press.Stroke.translation
+    interpolation: Linear
+    Keyframe Up { at: 0s; value: 0mm }
+    Keyframe Down { at: 1s; value: -12mm }
+    Keyframe Back { at: 2s; value: 0mm }
+  }
+}

@@ -16,7 +16,14 @@ public static class MiterSweep
     private const double Tolerance = 1e-7;
     private static readonly Vector3D Vertical = new(0, 0, 1);
 
-    public sealed record Route(string Name, string Path, string Section, int SegmentCount, double Length, BrepBody Body);
+    public sealed record Route(string Name, string Path, string Section, int SegmentCount, double Length, BrepBody Body)
+    {
+        /// <summary>Miter at sharp corners, or Bend along a Path3.</summary>
+        public string Join { get; init; } = "Miter";
+    }
+
+    /// <summary>A mitered sweep or one along a Path3. Null for a sweep of another kind.</summary>
+    public static KernelResult<Route>? TryBuildSpatial(string source) => TryBuild(source) ?? Path3Sweep.TryBuild(source);
 
     public static KernelResult<Route>? TryBuild(string source)
     {
@@ -84,7 +91,7 @@ public static class MiterSweep
         {
             var profile = ProfileAuthoringParser.ResolveNamedProfileCore(source, profileName, new(StringComparer.Ordinal), out var errors, values);
             if (errors.Count > 0) return Fail(string.Join("; ", errors));
-            if (profile is null || profile.Draft is not null || profile.Loops is not [{ IsOuter: true } outer]
+            if (profile is null || profile.Draft is not null || profile.Ends is not null || profile.Loops is not [{ IsOuter: true } outer]
                 || outer.Segments.Any(s => s.Geometry is not LineArcLineSegment2D))
                 return Fail("Use one outer polygonal Profile without draft.");
             var frame = profile.EffectiveConstructionPlane;

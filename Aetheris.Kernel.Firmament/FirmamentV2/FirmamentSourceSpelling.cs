@@ -74,7 +74,10 @@ public static class FirmamentSourceSpelling
         var memo = compilation.Value?.NormalizedSources;
         if (memo is null) return Rewrite(source, preferred: false);
         if (memo.TryGetValue(source, out var normalized)) return normalized;
-        return memo.GetOrAdd(source, Rewrite(source, preferred: false));
+        normalized = memo.GetOrAdd(source, Rewrite(source, preferred: false));
+        // Normalizing is idempotent, so the result is its own normal form: passes that normalize again get it free.
+        memo.TryAdd(normalized, normalized);
+        return normalized;
     }
     public static string Prefer(string source) => Rewrite(source, preferred: true);
 
@@ -105,12 +108,6 @@ public static class FirmamentSourceSpelling
                 if (SemanticSymmetryAuthoring.FieldsFor(declaration).FirstOrDefault(name => FirmamentSyntaxFields.SameField(field.Name.Text, name)) is { } canonical)
                     symmetryFields[field.Name.Span.Start] = canonical;
         }
-        // Use the piping owner's vocabulary, scoped to its actual system children.
-        foreach (var system in FirmamentV2Parser.MechanicalDeclarations(syntax.Statements).Where(d => d.Type.Name.Text == "PipingSystem"))
-            foreach (var child in system.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
-                foreach (var field in child.Body?.Statements.OfType<FieldSyntax>() ?? [])
-                    if (Piping.PipingAuthoring.FieldsFor(child).FirstOrDefault(name => FirmamentSyntaxFields.SameField(field.Name.Text, name)) is { } canonical)
-                        symmetryFields[field.Name.Span.Start] = canonical;
         var aliasPositions = tokens.Any(t => t.Text is "As" or "as") ? FirmamentSyntaxTraversal
             .Expressions(FirmamentSyntaxParser.Parse(source).Document)
             .OfType<AliasSyntax>()
@@ -340,6 +337,7 @@ public static class FirmamentSourceSpelling
         Add("Mate", "Interface Member At Gap Clocking Orientation Support");
         Add("Note", "Target Text");
         Add("Datum", "Target");
+        Add("Region", "Faces Feature");
         Add("HoleDiameter", "Target Value Dimension Tolerance Datum DatumRefs");
         Add(string.Join(" ", Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.All.Select(k => k.Name)) + " Parallel Perpendicular", "Target Tolerance Datum DatumRefs Modifiers Zone");
         Add("Appearance", "Color Metallic Roughness Opacity Emissive");

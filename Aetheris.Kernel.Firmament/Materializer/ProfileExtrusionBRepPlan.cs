@@ -68,6 +68,9 @@ public static class ProfileExtrusionBRepPlanner
         var frame = request.ConstructionPlane ?? ConstructionPlane.WorldXY;
         var start = request.LocalStartDepth ?? -request.Height / 2d;
         var end = request.LocalEndDepth ?? request.Height / 2d;
+        var ends = request.Ends ?? ProfileExtrusionEnds.Square; var square = ends == ProfileExtrusionEnds.Square;
+        if (ends.Refusal(request.Loops, start, end, request.Draft is { AngleRadians: not 0d } ? request.Draft : null) is { } refusal)
+            return new(false, null, [refusal]);
         var sourceId = sourceProfile?.Name ?? "request:profile";
         // A drafted extrusion is a ruled sweep from the section at its start depth to the section at its end
         // depth, each the profile eroded by its draft offset: lines give drafted planes, arcs right cones.
@@ -114,17 +117,19 @@ public static class ProfileExtrusionBRepPlanner
                 return existing;
             }
             var role = isEnd ? ProfileExtrusionPlanRole.LocalEndVertex : ProfileExtrusionPlanRole.LocalStartVertex;
-            var created = new ProfileExtrusionPlanVertex($"plan:{source}:vertex:{(isEnd ? "local-end" : "local-start")}", new VertexId(nextVertex++), frame.ToWorld(point, isEnd ? end : start), role, source);
+            var created = new ProfileExtrusionPlanVertex($"plan:{source}:vertex:{(isEnd ? "local-end" : "local-start")}", new VertexId(nextVertex++), frame.ToWorld(point, ends.Depth(isEnd ? end : start, point, isEnd)), role, source);
             vertices.Add(created); vertexByPoint.Add(key, created); vertexByJunction.Add(incidence, created); return created;
         }
         ProfileExtrusionPlanCurve Curve(string stable, CurveGeometry geometry, ParameterInterval trim, string source, bool orientedEdgeSense = true)
         { var created = new ProfileExtrusionPlanCurve(stable, new CurveGeometryId(nextCurve++), geometry, trim, orientedEdgeSense, source); curves.Add(created); return created; }
+        ProfileExtrusionPlanCurve Coped(string stable, LineArcLineSegment2D line, double depth, bool isEnd, string source)
+        { var cut = ends.Straight(frame, line.Start, line.End, depth, isEnd); return Curve(stable, cut.Curve, cut.Trim, source); }
         ProfileExtrusionPlanEdge Edge(string stable, ProfileExtrusionPlanVertex a, ProfileExtrusionPlanVertex b, ProfileExtrusionPlanCurve curve, string source, ProfileExtrusionPlanRole role)
         { var created = new ProfileExtrusionPlanEdge(stable, new EdgeId(nextEdge++), a.Id, b.Id, curve.Id, source, role); edges.Add(created); return created; }
         ProfileExtrusionPlanEdge Vertical(ProfileExtrusionPlanVertex a, ProfileExtrusionPlanVertex b, string source)
         {
             var key = (a.Id, b.Id); if (verticalByVertices.TryGetValue(key, out var existing)) return existing;
-            var curve = Curve($"plan:{source}:curve:longitudinal", CurveGeometry.FromLine(new Line3Curve(a.WorldPoint, Direction3D.Create(b.WorldPoint - a.WorldPoint))), new(0, Math.Abs(end - start)), source);
+            var curve = Curve($"plan:{source}:curve:longitudinal", CurveGeometry.FromLine(new Line3Curve(a.WorldPoint, Direction3D.Create(b.WorldPoint - a.WorldPoint))), new(0, square ? Math.Abs(end - start) : (b.WorldPoint - a.WorldPoint).Length), source);
             var created = Edge($"plan:{source}:edge:longitudinal", a, b, curve, source, ProfileExtrusionPlanRole.LongitudinalBoundary); verticalByVertices.Add(key, created); return created;
         }
         ProfileExtrusionPlanLoop Loop(string stable, IReadOnlyList<(ProfileExtrusionPlanEdge Edge, bool Reverse)> uses, string source, ProfileExtrusionPlanRole role)
@@ -153,10 +158,12 @@ public static class ProfileExtrusionBRepPlanner
                     {
                         var topLine = (LineArcLineSegment2D)top;
                         sv0 = Vertex(line.Start, false, segmentSource, li, si); sv1 = Vertex(line.End, false, segmentSource, li, next); ev0 = Vertex(topLine.Start, true, segmentSource, li, si); ev1 = Vertex(topLine.End, true, segmentSource, li, next);
-                        startEdge = Edge(prefix + ":edge:local-start", sv0, sv1, Curve(prefix + ":curve:local-start", CurveGeometry.FromLine(new Line3Curve(sv0.WorldPoint, Direction3D.Create(sv1.WorldPoint - sv0.WorldPoint))), new(0, (sv1.WorldPoint - sv0.WorldPoint).Length), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
-                        endEdge = Edge(prefix + ":edge:local-end", ev0, ev1, Curve(prefix + ":curve:local-end", CurveGeometry.FromLine(new Line3Curve(ev0.WorldPoint, Direction3D.Create(ev1.WorldPoint - ev0.WorldPoint))), new(0, (ev1.WorldPoint - ev0.WorldPoint).Length), segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
+                        startEdge = Edge(prefix + ":edge:local-start", sv0, sv1, ends.Rounded(false) is null ? Curve(prefix + ":curve:local-start", CurveGeometry.FromLine(new Line3Curve(sv0.WorldPoint, Direction3D.Create(sv1.WorldPoint - sv0.WorldPoint))), new(0, (sv1.WorldPoint - sv0.WorldPoint).Length), segmentSource) : Coped(prefix + ":curve:local-start", line, start, false, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
+                        endEdge = Edge(prefix + ":edge:local-end", ev0, ev1, ends.Rounded(true) is null ? Curve(prefix + ":curve:local-end", CurveGeometry.FromLine(new Line3Curve(ev0.WorldPoint, Direction3D.Create(ev1.WorldPoint - ev0.WorldPoint))), new(0, (ev1.WorldPoint - ev0.WorldPoint).Length), segmentSource) : Coped(prefix + ":curve:local-end", topLine, end, true, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
                         startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = Vertical(sv1, ev1, segmentSource);
-                        var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; var nx = loop.IsHole ? -dy : dy; var ny = loop.IsHole ? dx : -dx;
+                        var dx = line.End.X - line.Start.X; var dy = line.End.Y - line.Start.Y; 
+                        // Away from the material is the right of travel, unless the loop was traced the other way round.
+                        var turn = materialOnLeft[li] != loop.IsHole ? 1d : -1d; var nx = turn * dy; var ny = -turn * dx;
                         if (draft is null)
                             sideSurface = SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld(line.Start, start), Direction3D.Create(frame.ToWorldDirection(new Vector3D(nx, ny, 0))), frame.AxisZ));
                         else
@@ -180,8 +187,9 @@ public static class ProfileExtrusionBRepPlanner
                         sv0 = Vertex(s, false, segmentSource, li, si); sv1 = Vertex(e, false, segmentSource, li, next); ev0 = Vertex(ts, true, segmentSource, li, si); ev1 = Vertex(te, true, segmentSource, li, next);
                         var rawEnd = arc.StartAngleRadians + arc.SweepAngleRadians; var trim = new ParameterInterval(Math.Min(arc.StartAngleRadians, rawEnd), Math.Max(arc.StartAngleRadians, rawEnd)); var oriented = arc.SweepAngleRadians > 0d;
                         var topRawEnd = topArc.StartAngleRadians + topArc.SweepAngleRadians; var topTrim = new ParameterInterval(Math.Min(topArc.StartAngleRadians, topRawEnd), Math.Max(topArc.StartAngleRadians, topRawEnd));
-                        startEdge = Edge(prefix + ":edge:local-start", sv0, sv1, Curve(prefix + ":curve:local-start", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(arc.Center, start), frame.AxisZ, arc.Radius, frame.AxisX)), trim, segmentSource, oriented), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
-                        endEdge = Edge(prefix + ":edge:local-end", ev0, ev1, Curve(prefix + ":curve:local-end", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(topArc.Center, end), frame.AxisZ, topArc.Radius, frame.AxisX)), topTrim, segmentSource, oriented), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
+                        var startRound = ends.Round(frame, arc.Center, arc.Radius, start, false, trim); var endRound = ends.Round(frame, topArc.Center, topArc.Radius, end, true, topTrim);
+                        startEdge = Edge(prefix + ":edge:local-start", sv0, sv1, Curve(prefix + ":curve:local-start", startRound.Curve, startRound.Trim, segmentSource, oriented), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
+                        endEdge = Edge(prefix + ":edge:local-end", ev0, ev1, Curve(prefix + ":curve:local-end", endRound.Curve, endRound.Trim, segmentSource, oriented), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
                         startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = Vertical(sv1, ev1, segmentSource);
                         if (draft is null)
                             sideSurface = SurfaceGeometry.FromCylinder(new CylinderSurface(frame.ToWorld(arc.Center, start), frame.AxisZ, arc.Radius, frame.AxisX));
@@ -198,8 +206,9 @@ public static class ProfileExtrusionBRepPlanner
                         var seam = (circle.Center.X + circle.Radius, circle.Center.Y); var topSeam = (topCircle.Center.X + topCircle.Radius, topCircle.Center.Y);
                         sv0 = Vertex(seam, false, segmentSource, li, si); sv1 = sv0; ev0 = Vertex(topSeam, true, segmentSource, li, si); ev1 = ev0;
                         var trim = new ParameterInterval(0, 2 * Math.PI);
-                        startEdge = Edge(prefix + ":edge:local-start", sv0, sv0, Curve(prefix + ":curve:local-start", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(circle.Center, start), frame.AxisZ, circle.Radius, frame.AxisX)), trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
-                        endEdge = Edge(prefix + ":edge:local-end", ev0, ev0, Curve(prefix + ":curve:local-end", CurveGeometry.FromCircle(new Circle3Curve(frame.ToWorld(topCircle.Center, end), frame.AxisZ, topCircle.Radius, frame.AxisX)), trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
+                        var startRound = ends.Round(frame, circle.Center, circle.Radius, start, false, trim); var endRound = ends.Round(frame, topCircle.Center, topCircle.Radius, end, true, trim);
+                        startEdge = Edge(prefix + ":edge:local-start", sv0, sv0, Curve(prefix + ":curve:local-start", startRound.Curve, startRound.Trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalStartBoundary);
+                        endEdge = Edge(prefix + ":edge:local-end", ev0, ev0, Curve(prefix + ":curve:local-end", endRound.Curve, endRound.Trim, segmentSource), segmentSource, ProfileExtrusionPlanRole.LocalEndBoundary);
                         startLongitudinal = Vertical(sv0, ev0, segmentSource); endLongitudinal = startLongitudinal;
                         sideSurface = draft is null
                             ? SurfaceGeometry.FromCylinder(new CylinderSurface(frame.ToWorld(circle.Center, start), frame.AxisZ, circle.Radius, frame.AxisX))
@@ -257,11 +266,11 @@ public static class ProfileExtrusionBRepPlanner
             startCapLoops.Add(Loop($"plan:{loopSource}:loop:local-start", startUses, loopSource, roleStart)); endCapLoops.Add(Loop($"plan:{loopSource}:loop:local-end", endUses, loopSource, roleEnd));
         }
 
-        var startSurface = new ProfileExtrusionPlanSurface("plan:cap:local-start:surface", new SurfaceGeometryId(nextSurface++), SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld((0, 0), start), Direction3D.Create(-frame.AxisZ.ToVector()), frame.AxisX)), true, sourceId, ProfileExtrusionPlanRole.LocalStartCapFace);
-        var endSurface = new ProfileExtrusionPlanSurface("plan:cap:local-end:surface", new SurfaceGeometryId(nextSurface++), SurfaceGeometry.FromPlane(new PlaneSurface(frame.ToWorld((0, 0), end), frame.AxisZ, frame.AxisX)), true, sourceId, ProfileExtrusionPlanRole.LocalEndCapFace);
+        var startSurface = new ProfileExtrusionPlanSurface("plan:cap:local-start:surface", new SurfaceGeometryId(nextSurface++), ends.Cap(frame, start, false), ends.StartRound is null, sourceId, ProfileExtrusionPlanRole.LocalStartCapFace);
+        var endSurface = new ProfileExtrusionPlanSurface("plan:cap:local-end:surface", new SurfaceGeometryId(nextSurface++), ends.Cap(frame, end, true), ends.EndRound is null, sourceId, ProfileExtrusionPlanRole.LocalEndCapFace);
         surfaces.Add(startSurface); surfaces.Add(endSurface);
-        var startFace = new ProfileExtrusionPlanFace("plan:cap:local-start:face", new FaceId(nextFace++), startCapLoops.Select(x => x.Id).ToArray(), startSurface.Id, true, sourceId, ProfileExtrusionPlanRole.LocalStartCapFace);
-        var endFace = new ProfileExtrusionPlanFace("plan:cap:local-end:face", new FaceId(nextFace++), endCapLoops.Select(x => x.Id).ToArray(), endSurface.Id, true, sourceId, ProfileExtrusionPlanRole.LocalEndCapFace);
+        var startFace = new ProfileExtrusionPlanFace("plan:cap:local-start:face", new FaceId(nextFace++), startCapLoops.Select(x => x.Id).ToArray(), startSurface.Id, startSurface.SameSense, sourceId, ProfileExtrusionPlanRole.LocalStartCapFace);
+        var endFace = new ProfileExtrusionPlanFace("plan:cap:local-end:face", new FaceId(nextFace++), endCapLoops.Select(x => x.Id).ToArray(), endSurface.Id, endSurface.SameSense, sourceId, ProfileExtrusionPlanRole.LocalEndCapFace);
         faces.Add(startFace); faces.Add(endFace);
         foreach (var (sideLoop, surface, segmentSource, loopSource, startEdge, endEdge, startLongitudinal, endLongitudinal, isHole, sideSameSense) in sideSpecs)
         {
@@ -282,7 +291,7 @@ public static class ProfileExtrusionBRepPlanner
                 var roundWall = surface.Kind is SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone;
                 descendants.Add(new(prefix + ":side", "Face", isHole && roundWall ? SemanticTopologyRole.HoleWallFace : SemanticTopologyRole.ExtrusionSideFace, segmentSource, Face: sideFace.Id, ParentStableId: segmentSource));
                 if (isHole && roundWall)
-                    descendants.Add(new($"material:{sourceProfile.Name}:{loopSource}:cylindrical-wall:{sideFace.Id.Value}", "Face", SemanticTopologyRole.HoleWallFace, loopSource, Face: sideFace.Id, ParentStableId: loopSource));
+                    descendants.Add(new($"material:{sourceProfile.Name}:{loopSource}:cylindrical-wall:{sideFace.Id.Value}", "Face", SemanticTopologyRole.HoleWallFace, loopSource, Face: sideFace.Id, ParentStableId: loopSource, IsTopologyAlias: true));
             }
         }
         if (sourceProfile is not null)

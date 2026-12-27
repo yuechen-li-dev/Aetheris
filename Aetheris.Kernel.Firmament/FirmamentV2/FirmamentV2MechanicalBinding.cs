@@ -577,7 +577,8 @@ public static partial class FirmamentV2Parser
         var diameter = Diameter("Diameter");
         var endExpression = f.Take("End"); var end = FirmamentSyntaxValues.Reference(endExpression);
         f.Take("PatternIdentity");
-        FirmamentV2SemanticHoleEnd? termination = (end == "ThroughAll" || compatibilityStock is not null && end == "throughAll") ? new(FirmamentV2SemanticHoleEndKind.ThroughAll) : null;
+        FirmamentV2SemanticHoleEnd? termination = (end == "ThroughAll" || compatibilityStock is not null && end == "throughAll") ? new(FirmamentV2SemanticHoleEndKind.ThroughAll)
+            : end == "ThroughNext" && compatibilityStock is null ? new(FirmamentV2SemanticHoleEndKind.ThroughNext) : null;
         if (endExpression is CallSyntax { Target: ReferenceSyntax { Name.Text: "Blind" or "depth" }, Arguments.Count: 1 } blind
             && (compatibilityStock is not null || blind.Target is ReferenceSyntax { Name.Text: "Blind" })
             && FirmamentSyntaxValues.TryMeasure(blind.Arguments[0].Value, "mm", out var depth, compatibilityStock is null ? null : "mm") && depth > 0) termination = new(FirmamentV2SemanticHoleEndKind.Depth, depth);
@@ -592,7 +593,7 @@ public static partial class FirmamentV2Parser
             tip = BindHoleTermination(tipExpression, diagnostics);
             if (tip is null) return null;
             if (termination?.Kind != FirmamentV2SemanticHoleEndKind.Depth)
-            { diagnostics.Add($"{HoleTerminationConflictsWithExtent}: Termination applies to a Blind hole; a ThroughAll hole has no floor."); return null; }
+            { diagnostics.Add($"{HoleTerminationConflictsWithExtent}: Termination applies to a Blind hole; a through hole has no floor."); return null; }
             if (variant != FirmamentV2SemanticHoleVariant.Shaft && tip.Kind == FirmamentV2SemanticHoleTerminationKind.DrillPoint)
             { diagnostics.Add($"{HoleConstructionPlaneExtentUnsupported}: a drill point is admitted on Hole<Shaft> only; blind {variant} holes are flat (Termination: Flat)."); return null; }
         }
@@ -756,7 +757,8 @@ public static partial class FirmamentV2Parser
 
     /// <summary>Dedicated material binders reuse construction-scope recognition and
     /// reject material operations that their engineering lowerer cannot consume.</summary>
-    internal static void BindMaterialDomainScope(DocumentSyntax syntax, string materialKind, List<string> diagnostics)
+    /// <param name="bindsStatics">The caller gives its fields the values of the document's Statics.</param>
+    internal static void BindMaterialDomainScope(DocumentSyntax syntax, string materialKind, List<string> diagnostics, bool bindsStatics = false)
     {
         void Bind(IReadOnlyList<StatementSyntax> statements)
         {
@@ -769,11 +771,12 @@ public static partial class FirmamentV2Parser
                 if (wrapper.Type.Name.Text == "Model" && units.Length == 0 || units.Any(f => FirmamentSyntaxValues.Reference(f.Value) != "mm")) diagnostics.Add(CanonicalUnitsInvalid);
                 Bind(wrapper.Body?.Statements ?? []);
             }
-            var owned = statements.Where(s => s is not DeclarationSyntax d || !(d.Type.Name.Text == materialKind
+            var owned = statements.Where(s => s is not DeclarationSyntax d || !(d.Type.Name.Text == materialKind || bindsStatics && d.Type.Name.Text == "Static"
                 || d.Type.Name.Text is "Model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Concept" or "Template") && d.Annotation is null)).ToArray();
             BindMechanicalScope(owned, diagnostics);
             foreach (var declaration in owned.OfType<DeclarationSyntax>().Where(d => IsPrimitiveDeclaration(d)
-                || d.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "WireForm" or "WireRoute" or "Sweep" or "SectionChain" or "Loft" or "Modify" or "Thread" or "EdgeFinish"))
+                || d.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "WireForm" or "Sweep" or "SectionChain" or "Loft" or "Modify" or "Thread" or "EdgeFinish")
+                .Where(d => !(materialKind == "Revolve" && d.Type.Name.Text == "Modify")))
                 diagnostics.Add($"firmament-v2-domain-material-combination-unsupported:{materialKind}:{declaration.Type.Name.Text}: This material owner cannot consume the additional operation; use Assembly for separate parts.");
         }
         Bind(syntax.Statements);

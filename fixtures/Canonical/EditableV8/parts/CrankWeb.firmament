@@ -2,9 +2,11 @@ include "../design";
 include "../construction";
 
 Struct CrankWeb {
+  Region BottomFace { faces: [Body.face(-Z)] }
+  Region TopFace { faces: [Body.face(+Z)] }
   Struct Stock = PlateStock<w: 60mm, h: d.webHeight, c: d.webCenter, zmin: -6mm, zmax: 6mm>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Region BottomFace; Region TopFace; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 
 }

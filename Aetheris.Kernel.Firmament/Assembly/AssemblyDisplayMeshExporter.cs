@@ -19,6 +19,7 @@ public sealed record AssemblyDisplayMeshDefinition(string Id, string Identity, d
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     [System.Text.Json.Serialization.JsonInclude]
     internal AssemblyPrismBands? Prism { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] internal bool ImportedStep { get; init; }
     public string DisplayPath => Shader?.Artifact is not null ? "cir" : "mesh";
     public string? FallbackReason => Shader?.Artifact is not null ? null : Shader?.Reason ?? DisplayProjection.FallbackReason(Cir);
     public IReadOnlyList<DisplayProjectionDiagnostic> Diagnostics { get; init; } = [];
@@ -54,7 +55,8 @@ public static class AssemblyDisplayMeshExporter
 {
     // The structured spline grid grows quadratically and rejects limits above
     // 256. Keep its bounded budget separate from the per-arc presentation limit.
-    private static readonly DisplayTessellationOptions BoundedOptions = new(double.Pi / 16, .3, 6, 64);
+    private static readonly DisplayTessellationOptions BoundedOptions = new(double.Pi / 16, .3, 6, 64)
+        { Presentation = true, FlatFaces = FlatFaceMeshing.Display };
 
     /// <summary>Apply a new pure pose to an existing display document without tessellating
     /// or rebuilding any shared part definition.</summary>
@@ -76,6 +78,44 @@ public static class AssemblyDisplayMeshExporter
 
     public static AssemblyDisplayMeshDocument Export(AssemblyM1CompilationResult compilation, DisplayTessellationOptions? options = null,
         AssemblyPoseResult? pose = null) => ExportCore(compilation, options, pose, (prepare, _) => prepare());
+
+    /// <summary>A display document with its definitions meshed again for a mesh file. The viewport's mesh is made to be
+    /// looked at; a file's is made to be used. Each body is found through an occurrence that places it, and a definition
+    /// without one, or whose body will not mesh this way, keeps the triangles it has.</summary>
+    public static AssemblyDisplayMeshDocument ForMeshFile(AssemblyDisplayMeshDocument document,
+        IEnumerable<(string OccurrenceId, Aetheris.Kernel.Core.Brep.BrepBody Body)> bodies)
+    {
+        var definitionOf = document.Occurrences.Where(o => o.DefinitionId is not null).ToDictionary(o => o.Id, o => o.DefinitionId!, StringComparer.Ordinal);
+        var bodyOf = new Dictionary<string, Aetheris.Kernel.Core.Brep.BrepBody>(StringComparer.Ordinal);
+        foreach (var (occurrence, body) in bodies)
+            if (definitionOf.TryGetValue(occurrence, out var id)) bodyOf.TryAdd(id, body);
+        return document with { Definitions = document.Definitions.Select(d => bodyOf.TryGetValue(d.Id, out var body) ? Remesh(d, body, document.TessellationOptions) : d).ToArray() };
+    }
+
+    /// <summary>The same for an assembly just compiled.</summary>
+    public static AssemblyDisplayMeshDocument ForMeshFile(AssemblyDisplayMeshDocument document, AssemblyM1CompilationResult compilation)
+    {
+        var bodies = compilation.Geometry!.DefinitionBodies;
+        return ForMeshFile(document, compilation.Ir!.Instances.Where(i => bodies.ContainsKey(i.DefinitionIdentity))
+            .Select(i => (i.StableId, bodies[i.DefinitionIdentity])));
+    }
+
+    private static AssemblyDisplayMeshDefinition Remesh(AssemblyDisplayMeshDefinition definition, Aetheris.Kernel.Core.Brep.BrepBody body,
+        DisplayTessellationOptions? displayed)
+    {
+        // Curves stay as closely sampled as they were displayed. Only what fills the flat faces differs.
+        var options = displayed ?? (definition.ImportedStep ? BoundedOptions : DisplayTessellationOptions.ForAssembly(body));
+        AssemblyDisplayMeshDefinition file;
+        try { file = PrepareDefinition(definition.Id, definition.Identity, body,
+            options with { Presentation = true, FlatFaces = FlatFaceMeshing.MeshFile }, definition.ImportedStep); }
+        catch (InvalidOperationException) { return definition; }
+        var owners = (definition.Ranges ?? []).GroupBy(r => r.FaceId).ToDictionary(g => g.Key, g => g.First().SemanticEntityId, StringComparer.Ordinal);
+        return definition with
+        {
+            Positions = file.Positions, Normals = file.Normals, Indices = file.Indices, MeshPipeline = file.MeshPipeline, Prism = null,
+            Ranges = definition.Ranges is null ? null : file.Ranges!.Select(r => r with { SemanticEntityId = owners.GetValueOrDefault(r.FaceId) }).ToArray(),
+        };
+    }
 
     /// <summary>Export with a hook around each definition's preparation (identity → prepared mesh),
     /// used by a compilation session to reuse unchanged definitions.</summary>
@@ -193,7 +233,7 @@ public static class AssemblyDisplayMeshExporter
             if (positions.Concat(normals).Any(v => !double.IsFinite(v)))
                 throw new InvalidOperationException($"assembly-mesh-nonfinite:{identity}");
             return new(id, identity, positions.ToArray(), normals.ToArray(), indices.ToArray(),
-                tessellation.Value.MeshPipeline.ToString(), ranges) { Diagnostics = diagnostics,
+                tessellation.Value.MeshPipeline.ToString(), ranges) { Diagnostics = diagnostics, ImportedStep = externalStep,
                     Edges = DisplayEdgeVisibility.Visible(body, tessellation.Value.EdgePolylines).Select(e=>new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
                         e.Points.Select(p=>new[]{p.X,p.Y,p.Z}).ToArray(),e.IsClosed)).ToArray() };
     }

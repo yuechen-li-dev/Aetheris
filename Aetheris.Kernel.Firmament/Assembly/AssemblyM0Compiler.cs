@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Numerics;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Firmament.FirmamentV2;
@@ -38,7 +37,7 @@ public sealed class AssemblyM0Compiler
 
         var mateWatch = Stopwatch.StartNew();
         var mates = BindMates(source, interfaces, byPath, diagnostics);
-        mates = ValidateInterfaceRequirements(mates, interfaces, diagnostics);
+        mates = ValidateInterfaceRequirements(mates, interfaces, byPath, diagnostics);
         var panelMateEvidence = ValidatePanelEdgeMates(mates, interfaces, instances, diagnostics);
         mateWatch.Stop();
 
@@ -55,6 +54,11 @@ public sealed class AssemblyM0Compiler
             .Concat(retainedJoints).ToArray();
         var channels = BindPublicJointChannels(source.ExposedMates, joints, source.Root.Name, diagnostics);
         joints = joints.Select(j => j with { PublicNames = j.PublicNames.Concat(channels.Where(c => c.Value == j.MateStableId).Select(c => c.Key)).Distinct(StringComparer.Ordinal).ToArray() }).ToArray();
+        // A Pattern entry's joint is named by its occurrence path, as a nested Subassembly's realized Mate is; the
+        // private expansion name stays resolvable so the entry's own references (a Closure's fields) still bind.
+        joints = ApplyStates(source.Mates, joints, diagnostics);
+        joints = joints.Select(j => source.PatternNames.TryGetValue(j.Name, out var path)
+            ? j with { Name = path, PublicNames = [path, .. j.PublicNames] } : j).ToArray();
         var frameDependencies = BindFrameDependencies(mates, interfaces, instances, constraints).Concat(retainedFrames).ToArray();
         diagnostics.AddRange(AssemblyKinematics.ValidateGraph(instances, joints.Concat(frameDependencies).ToArray()));
         placementWatch.Stop();
@@ -91,19 +95,48 @@ public sealed class AssemblyM0Compiler
         var ir = new AssemblyIr("aetheris/assembly-ir/m0", $"assembly:{source.Name}", source.Name,
             instances.Single(x => x.ParentStableId is null).StableId, instances, source.Interfaces, mates,
             constraints, placements, relations, stackups, fits, diagnostics, assemblyDefinitions, panelMateEvidence, datums, datumSolutions, source.SourceDependencies, joints, source.Patterns, ConceptPoints: source.ConceptPoints, Annotations: source.Annotations) { InventoryBindings = source.ModuleGraph?.InventoryBindings.ToArray() ?? [], FrameDependencies = frameDependencies };
+        if (source.ModuleGraph is { } modules)
+            ir = ir with { DefinitionNames = modules.Names(instances.Concat((assemblyDefinitions ?? []).SelectMany(d => d.LocalInstances)).Select(i => i.DefinitionIdentity)) };
+        ir = ir with { ContactSources = AssemblyContactAuthoring.Check(source, instances, mates, interfaces, fits, diagnostics) };
         ir = ir with { AxisSeats = AssemblyDatumAuthoring.ValidateAxisSeats(source, ir, diagnostics) };
         var motionStart = diagnostics.Count;
+        var closures = AssemblyClosureAuthoring.Bind(source, ir, diagnostics);
+        if (closures.Count > 0) ir = ir with { Closures = closures };
+        // Pose only a well-formed graph: two drivers on one occurrence are reported by graph validation, not posed.
+        if (!diagnostics.Any(d => d.Severity == AssemblyDiagnosticSeverity.Error)
+            && (closures.Count > 0 || (ir.Joints ?? []).Any(j => j.DefaultState != 0)))
+        {
+            // The compiled engineering configuration is every joint at its authored state, with each closure closed.
+            var closed = AssemblyKinematics.Evaluate(ir, new Dictionary<string, double>());
+            if (!closed.IsSuccess) { if (closures.Count == 0) diagnostics.AddRange(closed.Diagnostics); } // closure Bind already reported its own
+            else
+            {
+                // Derived joints carry their closed coordinates, so the IR's joint states and its poses agree.
+                var derived = closures.SelectMany(c => c.DerivedJoints).ToHashSet(StringComparer.Ordinal);
+                ir = ir with
+                {
+                    Instances = closed.Instances,
+                    Joints = ir.Joints?.Select(j => derived.Contains(j.Name) ? j with { DefaultState = closed.State[j.Name] } : j).ToArray(),
+                };
+            }
+        }
+        ir = ir with { Springs = AssemblySpringAuthoring.Bind(source, ir, diagnostics) };
         var motions = AssemblyMotionAuthoring.Bind(source, ir, diagnostics);
         if (source.MapMotionDiagnostic is { } map)
         {
             for (var i = motionStart; i < diagnostics.Count; i++) diagnostics[i] = map(diagnostics[i]);
             SemanticSourceSpan? MapSpan(SemanticSourceSpan? span) => span is null ? null : map(new("motion-origin", "") { SourceSpan = span }).SourceSpan;
+            ir = ir with
+            {
+                Closures = ir.Closures.Select(c => c with { SourceSpan = MapSpan(c.SourceSpan) }).ToArray(),
+                Springs = ir.Springs.Select(s => s with { SourceSpan = MapSpan(s.SourceSpan) }).ToArray(),
+            };
             motions = motions.Select(m => m with { SourceSpan = MapSpan(m.SourceSpan), Tracks = m.Tracks.Select(t => t with
                 { SourceSpan = MapSpan(t.SourceSpan), Curve = t.Curve with { Keys = t.Curve.Keys.Select(k => k with { SourceSpan = MapSpan(k.SourceSpan) }).ToArray() } }).ToArray() }).ToArray();
         }
         ir = ir with { Motions = motions };
         ir = AssemblyAppearanceAuthoring.Bind(ir, source.AppearanceCatalog, diagnostics);
-        return new(ir, diagnostics, perf);
+        return new(ir, ReadableNames(diagnostics, source.PatternNames), perf);
 
         static string SemanticPath(AssemblyInstanceIr instance, SemanticValue value)
         {
@@ -202,13 +235,23 @@ public sealed class AssemblyM0Compiler
     }
 
     private static IReadOnlyList<MateIr> ValidateInterfaceRequirements(IReadOnlyList<MateIr> mates,
-        IReadOnlyDictionary<string, InterfaceDefinition> interfaces, List<AssemblyDiagnostic> diagnostics)
+        IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyDictionary<string, AssemblyInstanceIr> byPath, List<AssemblyDiagnostic> diagnostics)
     {
         return mates.Select(mate =>
         {
             var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
             var results = (definition.PredicateRequirements ?? []).Select(requirement =>
             {
+                if (requirement.Between is { } between)
+                {
+                    if (mate.ValidationStatus != "valid") return new InterfaceRequirementResultIr(requirement.Name, requirement.Expression, "failed");
+                    var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(between, role => mate.Roles.FirstOrDefault(r => r.Role == role) is { } at
+                        && TryResolve(at.ParticipantPath, byPath.Values.ToArray(), out var reference) ? (at.ParticipantPath.ToString(), reference!.Value) : null,
+                        // A Mate sets the ports X to X, turned by its clocking.
+                        (_, _) => (definition.Seating?.ClockingDegrees ?? 0, null));
+                    if (!holds) diagnostics.Add(new("assembly-interface-requirement-failed", $"Interface '{definition.Name}' on Mate '{mate.Name}' failed Require '{requirement.Name}': {wrong ?? found}."));
+                    return new InterfaceRequirementResultIr(requirement.Name, found, holds ? "passed" : "failed");
+                }
                 if (!requirement.Passed)
                     diagnostics.Add(new("assembly-interface-requirement-failed",
                         $"Interface '{definition.Name}' on Mate '{mate.Name}' failed Require '{requirement.Name}': {requirement.Expression}."));
@@ -240,11 +283,12 @@ public sealed class AssemblyM0Compiler
             diagnostics.Add(new("assembly-instance-path-collision", "Assembly contains duplicate deterministic instance paths."));
         return flat.Select(x => new AssemblyInstanceIr(x.id, x.path, x.member.Kind, x.member.DefinitionIdentity, x.parent,
             flat.Where(c => c.parent == x.id).Select(c => c.id).Order(StringComparer.Ordinal).ToArray(), x.semantic,
-            x.member.ExplicitTransform, null, [.. x.member.Provenance ?? [], .. PatternProvenance(x.path)], x.member.PlacementAuthority, x.member.IsEncapsulatedDefinition, x.member.DatumSeat, x.member.MaterialSelection)).ToArray();
+            x.member.ExplicitTransform, null, [.. x.member.Provenance ?? [], .. PatternProvenance(x.path)], x.member.PlacementAuthority, x.member.IsEncapsulatedDefinition, x.member.DatumSeat, x.member.MaterialSelection) { Member = x.member.Member, Bent = x.member.Bent, Fitting = x.member.Fitting, Run = x.member.Run, Station = x.member.Station, Centreline = x.member.Centreline, Clearances = x.member.Clearances }).ToArray();
 
         IEnumerable<SemanticProvenance> PatternProvenance(AssemblyPath path)
         {
-            foreach (var pattern in source.Patterns ?? [])
+            foreach (var pattern in (source.Patterns ?? []).Where(p => source.Patterns!.Count(o => o.Name == p.Name) == 1
+                || flat.Any(f => f.member.DefinitionIdentity == p.Owner && f.path.Segments.Count < path.Segments.Count && f.path.Segments.SequenceEqual(path.Segments.Take(f.path.Segments.Count)))))
                 foreach (var association in pattern.Associations ?? [])
                     if (Enumerable.Range(0,Math.Max(0,path.Segments.Count-1)).Any(i => path.Segments[i]==pattern.Name && path.Segments[i+1]==association.SourceEntry))
                         yield return new("assembly-pattern",association.GeneratedId,$"Set:{association.SourceSet};Key:{association.SourceEntry};Row:{association.SourceValue}",
@@ -323,7 +367,10 @@ public sealed class AssemblyM0Compiler
     }
 
     private static bool HasCapability(SemanticValue value, string capability) =>
-        value.Capabilities.Values.Any(x => string.Equals(x.Name, capability, StringComparison.Ordinal));
+        value.Capabilities.Values.Any(x => string.Equals(x.Name, capability, StringComparison.Ordinal))
+        // A Region has faces only once its part is built. Until then a contact or Fit that needs a cylinder checks it later.
+        || capability is "CylinderCapable" or "BoundaryRegionCapable" && value.ExposedMembers.Values.Append(value).Any(v => v.Capabilities.Supports<BoundaryRegionCapability>()
+            && (capability == "BoundaryRegionCapable" || v.Capabilities.Supports<CylinderCapability>() || !v.TryBinding<ExactBrepRegionBinding>(out _)));
 
     private static IReadOnlyList<MateIr> ValidateGearInterfaces(IReadOnlyList<MateIr> mates,
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<AssemblyInstanceIr> instances,
@@ -673,6 +720,37 @@ public sealed class AssemblyM0Compiler
         return result;
     }
 
+    /// <summary>Diagnostics name a Pattern entry's declarations by their occurrence path, never their private expansion name.</summary>
+    private static List<AssemblyDiagnostic> ReadableNames(List<AssemblyDiagnostic> diagnostics, IReadOnlyDictionary<string, string> names)
+    {
+        if (names.Count == 0) return diagnostics;
+        return diagnostics.Select(d => d.Message.Contains("__Pattern_", StringComparison.Ordinal)
+            ? d with { Message = System.Text.RegularExpressions.Regex.Replace(d.Message, @"__Pattern_[0-9A-F]{20}_\w+", m => names.GetValueOrDefault(m.Value, m.Value)) }
+            : d).ToList();
+    }
+
+    /// <summary>A joint's authored <c>state:</c> is its coordinate in the compiled configuration; its zero is still
+    /// the authored frame coincidence that every motion is measured from.</summary>
+    private static AssemblyJointIr[] ApplyStates(IReadOnlyList<MateSource> mates, IReadOnlyList<AssemblyJointIr> joints, List<AssemblyDiagnostic> diagnostics)
+    {
+        var states = mates.Where(m => m.State is not null).GroupBy(m => m.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var result = joints.ToArray();
+        foreach (var (name, mate) in states)
+        {
+            var index = Array.FindIndex(result, j => j.Name == name && j.PublicNames.Contains(name, StringComparer.Ordinal));
+            var expected = index < 0 ? null : result[index].Family switch
+            {
+                MechanicalInterfaceFamily.Revolute => "deg", MechanicalInterfaceFamily.Prismatic => "mm", _ => null
+            };
+            if (expected is null)
+            { diagnostics.Add(new("assembly-joint-state-invalid", $"Mate '{name}' declares state, which only a Revolute or Prismatic joint has.") { SourceSpan = mate.SourceSpan }); continue; }
+            if (mate.State!.Value.Unit != expected)
+            { diagnostics.Add(new("assembly-joint-state-invalid", $"Mate '{name}' state requires {(expected == "deg" ? "an Angle" : "a Length")}.") { SourceSpan = mate.SourceSpan }); continue; }
+            result[index] = result[index] with { DefaultState = mate.State.Value.Number };
+        }
+        return result;
+    }
+
     private static IReadOnlyList<PlacementResultIr> ResolvePlacements(AssemblySource source, IReadOnlyList<AssemblyInstanceIr> instances,
         IReadOnlyList<MateIr> mates, IReadOnlyDictionary<string, InterfaceDefinition> interfaces,
         IReadOnlyList<PlacementConstraintIr> constraints, List<AssemblyDiagnostic> diagnostics)
@@ -846,28 +924,28 @@ public sealed class AssemblyM0Compiler
         var axis = constraints.FirstOrDefault(x => x.Kind == PlacementConstraintKind.AxisCoincident);
         if (axis is null || !values[axis.FirstSemanticValueId].TryBinding<ExactAxisBinding>(out var a) || !values[axis.SecondSemanticValueId].TryBinding<ExactAxisBinding>(out var b))
             return targetWorld ?? AssemblyTransform.Identity;
-        var from = Vector3.Normalize(new((float)a.DirectionX, (float)a.DirectionY, (float)a.DirectionZ));
-        var to = Vector3.Normalize(new((float)b.DirectionX, (float)b.DirectionY, (float)b.DirectionZ));
-        var dot = Math.Clamp(Vector3.Dot(from, to), -1, 1);
-        var cross = Vector3.Cross(from, to);
-        Matrix4x4 rotation;
-        if (cross.LengthSquared() < 1e-12f) rotation = dot >= 0 ? Matrix4x4.Identity : Matrix4x4.CreateFromAxisAngle(Vector3.UnitX, MathF.PI);
-        else rotation = Matrix4x4.CreateFromAxisAngle(Vector3.Normalize(cross), MathF.Acos(dot));
-        var origin = Vector3.Transform(new((float)a.OriginX, (float)a.OriginY, (float)a.OriginZ), rotation);
-        var target = new Vector3((float)b.OriginX, (float)b.OriginY, (float)b.OriginZ);
-        rotation.Translation = target - origin;
-        var plane = constraints.FirstOrDefault(x => x.Kind == PlacementConstraintKind.PlaneCoincident);
+        new Aetheris.Kernel.Core.Math.Vector3D(a.DirectionX, a.DirectionY, a.DirectionZ).TryNormalize(out var from);
+        new Aetheris.Kernel.Core.Math.Vector3D(b.DirectionX, b.DirectionY, b.DirectionZ).TryNormalize(out var to);
+        // The shortest turn that lays one axis on the other. Opposed axes turn half round about a line square to them.
+        var cross = from.Cross(to); var dot = Math.Clamp(from.Dot(to), -1, 1);
+        if (cross.Length < 1e-9 && dot < 0)
+        {
+            var side = Math.Abs(from.X) < .9 ? new Aetheris.Kernel.Core.Math.Vector3D(1, 0, 0) : new(0, 1, 0);
+            (side - from * side.Dot(from)).TryNormalize(out cross);
+        }
+        Aetheris.Kernel.Core.Math.Vector3D Turn(Aetheris.Kernel.Core.Math.Vector3D v) => cross.Length < 1e-9 ? v
+            : dot < 0 && Math.Abs(cross.Length - 1) < 1e-12 && from.Cross(to).Length < 1e-9 ? cross * (2 * cross.Dot(v)) - v
+            : v * dot + cross.Cross(v) + cross * (cross.Dot(v) / (1 + dot));
+        Aetheris.Kernel.Core.Math.Vector3D x = Turn(new(1, 0, 0)), y = Turn(new(0, 1, 0)), z = Turn(new(0, 0, 1));
+        var move = new Aetheris.Kernel.Core.Math.Vector3D(b.OriginX, b.OriginY, b.OriginZ) - Turn(new(a.OriginX, a.OriginY, a.OriginZ));
+        var plane = constraints.FirstOrDefault(c => c.Kind == PlacementConstraintKind.PlaneCoincident);
         if (plane is not null && values[plane.FirstSemanticValueId].TryBinding<ExactPlaneBinding>(out var sourcePlane)
             && values[plane.SecondSemanticValueId].TryBinding<ExactPlaneBinding>(out var targetPlane))
-        {
-            var sourcePlaneWorld = Vector3.Transform(new((float)sourcePlane.OriginX, (float)sourcePlane.OriginY, (float)sourcePlane.OriginZ), rotation);
-            var targetPlanePoint = new Vector3((float)targetPlane.OriginX, (float)targetPlane.OriginY, (float)targetPlane.OriginZ);
-            var targetAxis = Vector3.Normalize(to);
-            rotation.Translation += targetAxis * Vector3.Dot(targetPlanePoint - sourcePlaneWorld, targetAxis);
-        }
-        if (targetWorld is not null) rotation *= ToMatrix(targetWorld);
-        return new([rotation.M11, rotation.M12, rotation.M13, rotation.M14, rotation.M21, rotation.M22, rotation.M23, rotation.M24,
-            rotation.M31, rotation.M32, rotation.M33, rotation.M34, rotation.M41, rotation.M42, rotation.M43, rotation.M44]);
+            move += to * (new Aetheris.Kernel.Core.Math.Vector3D(targetPlane.OriginX, targetPlane.OriginY, targetPlane.OriginZ)
+                - Turn(new(sourcePlane.OriginX, sourcePlane.OriginY, sourcePlane.OriginZ)) - move).Dot(to);
+        var placed = Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor([x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, move.X, move.Y, move.Z, 1]);
+        if (targetWorld is not null) placed *= Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(targetWorld.Matrix);
+        return new(placed.ToRowMajor());
     }
 
     internal static Aetheris.Kernel.Core.Math.Transform3D SeatMatrix(ExactDatumFrameBinding frame,FixedSeatingOptions seating)
@@ -888,18 +966,6 @@ public sealed class AssemblyM0Compiler
         return Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor([x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0,
             frame.OriginX, frame.OriginY, frame.OriginZ, 1]);
     }
-
-    private static Matrix4x4 ToMatrix(AssemblyTransform transform) => new(
-        (float)transform.Matrix[0], (float)transform.Matrix[1], (float)transform.Matrix[2], (float)transform.Matrix[3],
-        (float)transform.Matrix[4], (float)transform.Matrix[5], (float)transform.Matrix[6], (float)transform.Matrix[7],
-        (float)transform.Matrix[8], (float)transform.Matrix[9], (float)transform.Matrix[10], (float)transform.Matrix[11],
-        (float)transform.Matrix[12], (float)transform.Matrix[13], (float)transform.Matrix[14], (float)transform.Matrix[15]);
-
-    private static AssemblyTransform FromMatrix(Matrix4x4 matrix) => new([
-        matrix.M11, matrix.M12, matrix.M13, matrix.M14,
-        matrix.M21, matrix.M22, matrix.M23, matrix.M24,
-        matrix.M31, matrix.M32, matrix.M33, matrix.M34,
-        matrix.M41, matrix.M42, matrix.M43, matrix.M44]);
 
     private static IReadOnlyList<DimensionalRelationIr> BindDimensionalRelations(AssemblySource source,
         IReadOnlyList<AssemblyInstanceIr> instances, List<AssemblyDiagnostic> diagnostics)
@@ -953,7 +1019,7 @@ public sealed class AssemblyM0Compiler
         foreach (var mate in mates)
         {
             var definition = interfaces.Values.Single(x => x.StableId == mate.InterfaceStableId);
-            if (definition.Fit is not { } fit) continue;
+            if (definition.Fit is not { Limits: null } fit) continue; // a Fit between surfaces is measured on the built parts
             var shaft = mate.Roles.FirstOrDefault(x => x.Role == fit.ShaftRole);
             var bore = mate.Roles.FirstOrDefault(x => x.Role == fit.BoreRole);
             if (shaft is null || bore is null) continue;
@@ -983,7 +1049,14 @@ public sealed class AssemblyM0Compiler
                 max = nominal + symmetric - 2d * Math.Max(0, variation.CoatingThicknessMm - variation.CoatingThicknessToleranceMm);
             }
             var compatible = min >= 0;
-            if (!compatible) diagnostics.Add(new(IncompatibleDimensions, $"Mate '{mate.Name}' fit ranges from {min:G6} to {max:G6} {sd.Unit} (nominal {nominal:G6}).", AssemblyDiagnosticSeverity.Warning));
+            // With a Variation, a sheet-metal product judges its policy itself and reports how to repair it.
+            if (fit is { Policy: { } policy, Variation: null })
+            {
+                compatible = min >= policy.MinimumClearanceMm - 1e-9 && max <= policy.MaximumClearanceMm + 1e-9;
+                if (!compatible) diagnostics.Add(new("assembly-fit-out-of-range", $"Mate '{mate.Name}': clearance is {min:0.######} to {max:0.######} mm at the tolerance limits (nominal {nominal:0.######}); "
+                    + $"Interface '{definition.Name}' allows {policy.MinimumClearanceMm:0.######} to {policy.MaximumClearanceMm:0.######} mm."));
+            }
+            else if (!compatible) diagnostics.Add(new(IncompatibleDimensions, $"Mate '{mate.Name}' fit ranges from {min:G6} to {max:G6} {sd.Unit} (nominal {nominal:G6}).", AssemblyDiagnosticSeverity.Warning));
             result.Add(new(mate.StableId, nominal, min, max, sd.Unit, compatible,
                 Classify(nominal, nominal), Classify(min, max), Math.Max(0, -min),
                 contributions.OrderByDescending(item => item.WorstCaseClearanceReductionMm).ThenBy(item => item.Source, StringComparer.Ordinal).ToArray(),
@@ -1012,7 +1085,7 @@ public sealed class AssemblyM0Compiler
         foreach (var mate in mates.OrderBy(item => item.StableId, StringComparer.Ordinal))
         {
             var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
-            if (definition.Fit is not { } fit) continue;
+            if (definition.Fit is not { Limits: null } fit) continue;
             var shaft = mate.Roles.FirstOrDefault(role => role.Role == fit.ShaftRole);
             var bore = mate.Roles.FirstOrDefault(role => role.Role == fit.BoreRole);
             if (shaft is null || bore is null) continue;
@@ -1111,6 +1184,8 @@ public sealed class AssemblyM0Compiler
 
     private static AssemblyInstanceIr? EncapsulationBoundary(AssemblyPath path, IEnumerable<AssemblyInstanceIr> instances)
     {
+        // The compiler's own frame on the part behind a port that the Assembly publishes.
+        if (path.Segments[^1].StartsWith("__LayoutTarget", StringComparison.Ordinal)) return null;
         var all = instances.ToArray();
         return all.Where(instance => instance.IsEncapsulatedDefinition
                 && path.Segments.Count > instance.Path.Segments.Count

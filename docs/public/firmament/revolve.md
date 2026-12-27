@@ -98,6 +98,28 @@ Angle: -90deg
 
 The safe domain is `0 < |Angle| <= full`. A negative angle reverses direction. Zero and multiple turns are compile-time errors.
 
+## Holes and bosses
+
+A full Revolve takes holes and round bosses in `Modify`. This is the body of a pipe tee:
+
+```firmament
+Revolve Body { profile: Section; about: Middle; angle: full }
+Concept Struct frames { Front: Plane { origin: [0mm, 38mm, 0mm]; normal: [0, -1, 0]; up: [0, 0, 1] } }
+Construction Plane Outlet { trace: frames.Front }
+Modify Body {
+    Boss Neck { from: Outlet; center: Point2(0mm, 0mm); diameter: 21.3mm }
+    Hole<Shaft> Way { from: Outlet; center: Point2(0mm, 0mm); diameter: 15.76mm; end: ThroughNext }
+}
+```
+
+- `Hole<Shaft>`, `Hole<Counterbore>` and `Hole<Countersink>` go `on: +Z` or `on: -Z`, or start `from` a construction plane. Their `end` is
+  `ThroughAll`, `ThroughNext` or `Blind`. A Pattern works too.
+- A `Boss` starts at a construction plane outside the body and grows along the normal of that plane until it meets the wall. It must meet
+  one wall all round.
+- `Body.face(Neck.Wall)` and `Body.face(Neck.Top)` are the faces of a boss. The revolved walls are named after the segments of the
+  section, as `Body.Side("profile:Section.Outer.Vertex4_Vertex5")`.
+- A partial turn takes neither.
+
 ## Limits
 
 Revolve materializes a standalone base solid from a validated section. A one-sided line/arc Profile may produce exact plane, cylinder, cone, sphere, or torus carriers. Full revolutions use periodic seams. Partial revolutions have stable `Start` and `End` closure faces. Segment descendants use `RevolvedSpan:<segment>` identity in the construction plan.

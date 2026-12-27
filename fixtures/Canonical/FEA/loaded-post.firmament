@@ -1,0 +1,56 @@
+// An Analysis inside an Assembly. The product states what touches what; the Analysis states what each kind of contact does.
+Material Plate { identity: "S355 plate"; appearance: Grey; structural: Standard.Materials.Steel.ASTM_A36; }
+Material Stainless { identity: "304 bar"; appearance: Grey; structural: Standard.Materials.StainlessSteel.304_Annealed; }
+Appearance Grey { color: [0.5,0.5,0.5]; metallic: 1; roughness: 0.4; }
+
+Template<L: Length, W: Length, H: Length> Struct Block {
+    Box Body { size: [L, W, H] }
+    Region Bottom { faces: [Body.face(-Z)] }
+    Region Top { faces: [Body.face(+Z)] }
+    expose { Region Bottom; Region Top; Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+Template<H: Length> Struct Base {
+    Box Body { size: [60mm, 40mm, H] }
+    Modify Body {
+        Hole<Shaft> Seat { on: +Z; center: Point2(0mm, 0mm); diameter: 12mm; end: ThroughAll }
+    }
+    Region Bottom { faces: [Body.face(-Z)] }
+    Region Top { faces: [Body.face(+Z)] }
+    Region Bore { feature: Body.Seat }
+    Pmi { Dimension BoreSize { target: Bore; tolerance: PlusMinus(0mm, 0.01mm) } }
+    expose { Region Bottom; Region Top; Region Bore; Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+Template<H: Length> Struct Post {
+    Circle2 Outline { center: [0mm, 0mm]; radius: 6mm }
+    Profile Section { Loop Outer { Outline |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: H }
+    Region Shank { faces: [Body.Side("profile:Section.Outer.Outline_Curve")] }
+    Region Tip { faces: [Body.face(+Z)] }
+    Region End { faces: [Body.face(-Z)] }
+    Pmi { Dimension Diameter { target: Shank; tolerance: PlusMinus(0.01mm, 0mm) } }
+    expose { Region Shank; Region Tip; Region End; Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+
+Assembly LoadedPost {
+    <Assembly LoadedPost>
+        <Part Floor = Block<L:120mm, W:80mm, H:20mm>> material: Plate; Placement { from: Foot.Frame; to: World; translateLocal: [0mm, 0mm, -20mm]; } </Part>
+        <Part Base = Base<H:12mm>> material: Plate; Placement { from: Foot.Frame; to: World; } </Part>
+        <Part Pad = Block<L:12mm, W:40mm, H:8mm>> material: Plate; Placement { from: Foot.Frame; to: World; translateLocal: [20mm, 0mm, 12mm]; } </Part>
+        <Part Post = Post<H:40mm>> material: Stainless; Placement { from: Foot.Frame; to: World; } </Part>
+    </Assembly>
+    anchor: LoadedPost;
+
+    Interface<Contact> Bolted { a: Floor.Top; b: Base.Bottom; kind: Seated }
+    Interface<Contact> PadWeld { a: Base; b: Pad; kind: Fused }
+    Interface<Contact> Grip { a: Base.Bore; b: Post.Shank; kind: Pressed; interference: 0mm..0.02mm }
+    Interface<Contact> Rest { a: Floor.Top; b: Post.End; kind: Seated }
+
+    Analysis LinearElastic SidePush {
+        bodies: [Base, Pad, Post]
+        // The floor is not analysed: it holds the base still, and the post only stands on it.
+        boundary: { Rigid: [Floor] }
+        idealize: { Pressed: Bonded; Fused: Bonded; Seated: Bonded }
+        Force Push { region: Post.Tip; vector: [200N, 0N, 0N] }
+        results: [Displacement, Stress, ReactionForce, ContactForce]
+    }
+}

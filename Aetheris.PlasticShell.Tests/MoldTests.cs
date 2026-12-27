@@ -51,7 +51,7 @@ public sealed class MoldTests
     [Fact]
     public void DraftedCupReleasesAlongItsAxisWithNoFindings()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-cup"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "drafted-cup"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         // The floor meets the inner wall in a sharp edge: the one finding, a warning.
         var sharp = Assert.Single(result.Diagnostics);
@@ -75,7 +75,7 @@ public sealed class MoldTests
     [Fact]
     public void DraftedExtrudeReleasesWithExactWallsAndNoFindings()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-cover"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "drafted-cover"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         // Solid, 12 mm through: thick at the prototype stage is a warning.
         OnlyWarnings(result, MoldDiagnosticCodes.WallTooThick);
@@ -97,7 +97,7 @@ public sealed class MoldTests
     [Fact]
     public void DraftedComposeBossAndPocketReleaseWithNoFindings()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-compose-block"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "drafted-compose-block"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         // Solid, with a Boss and a Pocket: thick sections and the Pocket's and Boss's sharp inside edges.
         OnlyWarnings(result, MoldDiagnosticCodes.WallTooThick, MoldDiagnosticCodes.SharpInsideCorner);
@@ -116,7 +116,7 @@ public sealed class MoldTests
     [Fact]
     public void DraftedHollowCoverReleasesInsideAndOut()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-hollow-cover"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "drafted-hollow-cover"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         OnlyWarnings(result, MoldDiagnosticCodes.SharpInsideCorner);
         var report = result.Report!;
@@ -142,7 +142,7 @@ public sealed class MoldTests
     [Fact]
     public void InteriorRibAndStandoffReleaseIntoTheCoreAndKeepTheirSections()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "ribbed-cover"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "ribbed-cover"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         // A rib at 0.6 of the wall and three walls tall, a standoff wall of 1.15 mm, both at the rib draft: only the
         // sharp inside edges remain.
@@ -181,7 +181,7 @@ public sealed class MoldTests
     [Fact]
     public void RibsAndStandoffsThatSinkAreRefusedAtTooling()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Invalid", "ribbed-cover-sinks"));
+        var result = MoldFixtures.Compile(Fixture("Invalid", "ribbed-cover-sinks"));
         Assert.False(result.IsSuccess);
         string Error(string code) => Assert.Single(result.Diagnostics, d => d.Code == code && d.Severity == PlasticDiagnosticSeverity.Error).Message;
         Assert.Contains("1.6 mm at its root, 0.8 of the 2 mm wall", Error(MoldDiagnosticCodes.RibTooThick), StringComparison.Ordinal);
@@ -224,7 +224,7 @@ public sealed class MoldTests
     [Fact]
     public void AutoRibJudgesTheNetworksAndEmitsRibsThatBuild()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "autorib-cover"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "autorib-cover"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         // The vertical standoffs are short of the rib draft; the ribs are proposed, not in the part.
         OnlyWarnings(result, MoldDiagnosticCodes.AutoRibProposed, MoldDiagnosticCodes.DraftInsufficient, MoldDiagnosticCodes.SharpInsideCorner);
@@ -253,7 +253,7 @@ public sealed class MoldTests
     [Fact]
     public void DeclaredAutoRibsAreReportedAsDeclaredAndHeldToTheRibRules()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "autorib-cover-ribbed"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "autorib-cover-ribbed"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         OnlyWarnings(result, MoldDiagnosticCodes.DraftInsufficient, MoldDiagnosticCodes.SharpInsideCorner);
         var autoRib = Assert.Single(result.Report!.AutoRibs!);
@@ -266,6 +266,7 @@ public sealed class MoldTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void AutoRibReviewsTheActualAddOnlyEditForEjectorClearance()
     {
         var result = CompileVariant("drafted-electronics-enclosure", ("[-12mm, 0mm, 2.2mm]", "[0mm, -25mm, 2.2mm]"));
@@ -311,7 +312,7 @@ public sealed class MoldTests
     [Fact]
     public void DraftedMoldWitnessPreservesGateSizeProtectedFacesAndPreciseRibs()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "rib-standoff-junction"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "rib-standoff-junction"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         Assert.Equal(1d, Assert.Single(result.Report!.Gates!).Size);
         var exterior = Assert.Single(result.Report.ProtectedRegions!);
@@ -330,6 +331,7 @@ public sealed class MoldTests
     }
 
     [Fact]
+    [Trait("Category", "Slow")]
     public void AutoRibRejectionsAreKeptAndAKeptOutNetworkLoses()
     {
         // Drafted standoffs: a rib meets each along a conic, which the drafted section stack refuses; every candidate
@@ -371,7 +373,7 @@ public sealed class MoldTests
     [Fact]
     public void DraftedHousingWithBossAndPocketReleases()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "drafted-housing"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "drafted-housing"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         OnlyWarnings(result, MoldDiagnosticCodes.SharpInsideCorner);
         Assert.InRange(result.Report!.Measurements!.MinimumWall, 1.99, 2.01);
@@ -384,7 +386,7 @@ public sealed class MoldTests
     [Fact]
     public void VerticalWallsAreShortOfDraftButPullClean()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "tray-concept"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "tray-concept"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var report = result.Report!;
         Assert.Equal(0, report.Summary.UndercutFaces);
@@ -411,7 +413,7 @@ public sealed class MoldTests
     [Fact]
     public void PolicyAndTextureRaiseTheRequiredDraftOnTheTexturedHalf()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "cup-textured-policy"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "cup-textured-policy"));
         Assert.True(result.IsSuccess);
         var report = result.Report!;
         Assert.Equal(1.5, report.Intent.Policy.MinimumDraftDegrees, 12);
@@ -432,7 +434,7 @@ public sealed class MoldTests
     [InlineData("ejector-on-cavity-half", MoldDiagnosticCodes.EjectorMisplaced)]
     public void RefusalsNameTheirCause(string fixture, string code)
     {
-        var result = MoldFirmament.CompileFile(Fixture("Invalid", fixture));
+        var result = MoldFixtures.Compile(Fixture("Invalid", fixture));
         Assert.False(result.IsSuccess);
         Assert.Contains(result.Diagnostics, d => d.Code == code && d.Severity == PlasticDiagnosticSeverity.Error);
     }
@@ -440,7 +442,7 @@ public sealed class MoldTests
     [Fact]
     public void PulleyGrooveIsHiddenFromBothHalves()
     {
-        var report = MoldFirmament.CompileFile(Fixture("Invalid", "pulley-groove-undercut")).Report!;
+        var report = MoldFixtures.Compile(Fixture("Invalid", "pulley-groove-undercut")).Report!;
         // The groove: its upper and lower faces and its floor. The flanges, bore and ends release.
         var undercuts = report.Faces.Where(f => f.UndercutFraction > 0).ToArray();
         Assert.Equal(3, undercuts.Length);
@@ -452,7 +454,7 @@ public sealed class MoldTests
     [Fact]
     public void AGrooveAroundTheAxisReleasesAlongNoSideDirection()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Invalid", "pulley-groove-undercut"));
+        var result = MoldFixtures.Compile(Fixture("Invalid", "pulley-groove-undercut"));
         var group = Assert.Single(result.Report!.Undercuts!);
         Assert.Equal(3, group.FaceIds.Count);
         Assert.Empty(group.ReleasingDirections);
@@ -462,7 +464,7 @@ public sealed class MoldTests
     [Fact]
     public void ASideHoleIsAnUndercutThatNamesTheDirectionThatReleasesIt()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Invalid", "side-hole-undercut"));
+        var result = MoldFixtures.Compile(Fixture("Invalid", "side-hole-undercut"));
         var group = Assert.Single(result.Report!.Undercuts!);
         // The hole's wall and its drill point.
         Assert.Equal(["Cone", "Cylinder"], result.Report.Faces.Where(f => group.FaceIds.Contains(f.FaceId)).Select(f => f.Surface).Order());
@@ -475,7 +477,7 @@ public sealed class MoldTests
     [Fact]
     public void ADeclaredActionFormsTheUndercutItReleases()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "side-action-latch"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "side-action-latch"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var report = result.Report!;
         Assert.Equal("pinCore", Assert.Single(report.Undercuts!).Action);
@@ -495,7 +497,7 @@ public sealed class MoldTests
     [Fact]
     public void AFaceSplitByThePartingPlaneThroughItsSilhouetteIsNotAFinding()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "rod-split"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "rod-split"));
         var cylinder = Assert.Single(result.Report!.Faces, f => f.Side == MoldFaceSide.Straddling);
         Assert.Equal(0d, cylinder.SilhouetteHeight!.Value, 12);
         Assert.DoesNotContain(result.Diagnostics, d => d.Code is MoldDiagnosticCodes.StraddlingFace or MoldDiagnosticCodes.PartingLineOffPlane);
@@ -512,7 +514,7 @@ public sealed class MoldTests
     [Fact]
     public void CoreAndCavityInsertsFillTheBlockAroundThePart()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "housing-inserts"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "housing-inserts"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         OnlyWarnings(result, MoldDiagnosticCodes.SharpInsideCorner);
         var report = result.Report!;
@@ -554,7 +556,7 @@ public sealed class MoldTests
     [Fact]
     public void ASideActionsPinFillsItsHoleAndIsCappedAcrossItsMouth()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "side-action-latch"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "side-action-latch"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var slide = Assert.Single(result.Report!.Inserts!.Slides!);
         Assert.Equal("pinCore", slide.Name);
@@ -569,7 +571,7 @@ public sealed class MoldTests
     [Fact]
     public void ARodAcrossThePullIsCutAlongItsSilhouetteIntoTwoHalves()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "rod-split"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "rod-split"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var inserts = result.Report!.Inserts!;
         // The cylinder along its silhouette lines, and both end faces across.
@@ -585,7 +587,7 @@ public sealed class MoldTests
     [Fact]
     public void WallsCrossingThePartingPlaneAreCutThere()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "block-mid-parting"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "block-mid-parting"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var inserts = result.Report!.Inserts!;
         // Four walls, four corner cylinders and the bore; the bore's section at the plane is a shut-off.
@@ -617,7 +619,7 @@ public sealed class MoldTests
     [Fact]
     public void RequirementsAreConceptsOverTheMeasurements()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "cover-requirements"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "cover-requirements"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var requirements = result.Report!.Requirements!;
         Assert.Equal(new[] { "walls", "release" }, requirements.Select(r => r.Name));
@@ -627,7 +629,7 @@ public sealed class MoldTests
     [Fact]
     public void AFailingRequirementNamesTheCheckThatFailed()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Invalid", "requirement-sharp-corners"));
+        var result = MoldFixtures.Compile(Fixture("Invalid", "requirement-sharp-corners"));
         Assert.False(result.IsSuccess);
         var failed = Assert.Single(result.Diagnostics, d => d.Code == MoldDiagnosticCodes.RequirementFailed);
         Assert.Equal(PlasticDiagnosticSeverity.Error, failed.Severity);
@@ -692,7 +694,7 @@ public sealed class MoldTests
     [Fact]
     public void AToolLayoutIsCheckedAndTheFillMeasured()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "cover-tool-layout"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "cover-tool-layout"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         OnlyWarnings(result, MoldDiagnosticCodes.SharpInsideCorner);
         var report = result.Report!;
@@ -715,7 +717,7 @@ public sealed class MoldTests
     [Fact]
     public void AKnitLineClosesBehindAHole()
     {
-        var result = MoldFirmament.CompileFile(Fixture("Canonical", "gated-plate"));
+        var result = MoldFixtures.Compile(Fixture("Canonical", "gated-plate"));
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics.Select(d => d.Message)));
         var line = Assert.Single(result.Report!.Flow!.KnitLines);
         // From the hole's trailing edge (x = -6) to the far end of the plate (x = -60), along its centre line.

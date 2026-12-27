@@ -1,0 +1,23 @@
+// A round boss with a rim chamfer and a filleted foot, over a through bore and four counterbored bolt holes.
+Model BearingPedestal {
+    units: mm
+    Profile plan = RoundedRect2 { center: [0mm, 0mm]; size: [100mm, 60mm]; radius: 8mm }
+    Profile ring = Circle2 { center: [0mm, 0mm]; radius: 22mm }
+    Compose Body {
+        Base plate { profile: plan; from: 0mm; to: 12mm; role: Stock }
+        Boss hub { on: Top; profile: ring; height: 28mm }
+        Hole<Shaft> bore { on: +Z; center: [0mm, 0mm]; diameter: 30mm; end: ThroughAll }
+        Hole<Counterbore> bolt1 { on: plate.Top; center: [-40mm, -20mm]; diameter: 5.5mm; counterboreDiameter: 10mm; counterboreDepth: 5.5mm; end: ThroughAll }
+        Hole<Counterbore> bolt2 { on: plate.Top; center: [40mm, -20mm]; diameter: 5.5mm; counterboreDiameter: 10mm; counterboreDepth: 5.5mm; end: ThroughAll }
+        Hole<Counterbore> bolt3 { on: plate.Top; center: [-40mm, 20mm]; diameter: 5.5mm; counterboreDiameter: 10mm; counterboreDepth: 5.5mm; end: ThroughAll }
+        Hole<Counterbore> bolt4 { on: plate.Top; center: [40mm, 20mm]; diameter: 5.5mm; counterboreDiameter: 10mm; counterboreDepth: 5.5mm; end: ThroughAll }
+    }
+    Modify Body {
+        EdgeFinish<Fillet> foot { where: plate meets hub; radius: 4mm }
+        EdgeFinish<Chamfer> rim { target: ring.Outer; on: Top; distance: 1mm }
+    }
+    Pmi {
+        Datum A { target: face(-Z) }
+        Position BorePlace { target: bore tolerance: 0.05mm zone: Cylindrical datumRefs: [A] }
+    }
+}

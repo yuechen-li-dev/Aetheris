@@ -1,5 +1,4 @@
 using Aetheris.Kernel.Firmament.FirmamentV2;
-using Aetheris.Kernel.Firmament.Structural;
 using Aetheris.Kernel.Firmament.Drawing;
 using Aetheris.Surfacing;
 using Aetheris.Collaboration;
@@ -8,19 +7,6 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Language")]
 public sealed class RemainingDomainAstTests
 {
-    [Theory]
-    [InlineData("heigth: 2mm")]
-    [InlineData("Fillet Lost { radius: 1mm }")]
-    [InlineData("on: XZ")]
-    public void StructuralCannotIgnoreFieldsOrChildren(string intent)
-    {
-        var source=Read("Structural/simple-structural-frame.firmament");
-        var offset=source.IndexOf("Structure ",StringComparison.Ordinal);offset=source.IndexOf('{',offset)+1;
-        var result=StructuralAuthoring.Compile(source.Insert(offset,"\n"+intent+"\n"),"structural.firmament");
-        Assert.False(result.IsSuccess);Assert.Null(result.StepText);
-        Assert.Contains(result.FrontendDiagnostics,d=>d.SourceSpan is not null && d.SourceFile=="structural.firmament");
-        Assert.False(FirmamentBuildAndExport.CompileSource(source.Insert(offset,intent)).IsSuccess);
-    }
     [Theory]
     [InlineData("heigth: 2mm")]
     [InlineData("Fillet Lost { radius: 1mm }")]
@@ -40,23 +26,12 @@ public sealed class RemainingDomainAstTests
         Assert.False(result.IsSuccess);Assert.Contains(result.Diagnostics,d=>d.Code=="firmament-v2-placement-unsupported");
     }
     [Fact]
-    public void StructuralAndSculptingFieldAliasesRetainExactGeometryAndStableIdentity()
+    public void SculptingFieldAliasesRetainExactGeometryAndStableIdentity()
     {
-        var source=Read("Structural/simple-structural-frame.firmament");
-        var first=StructuralAuthoring.Compile(source);var second=StructuralAuthoring.Compile(source.Replace("Width:","width:",StringComparison.Ordinal));
-        Assert.True(first.IsSuccess);Assert.True(second.IsSuccess,string.Join(";",second.Diagnostics));Assert.Equal(first.StepText,second.StepText);
         var sculpt=Read("Sculpting/sculpt-base-housing.firmament");
         var a=SculptingAuthoring.Compile(sculpt);var b=SculptingAuthoring.Compile(sculpt.Replace("Size:","size:",StringComparison.Ordinal));
         Assert.True(a.IsSuccess);Assert.True(b.IsSuccess);Assert.Equal(a.OutputState!.StateId,b.OutputState!.StateId);
         Assert.Equal(SculptStepExporter.Export(a.OutputState,a.ModelName).Step,SculptStepExporter.Export(b.OutputState,b.ModelName).Step);
-    }
-    [Fact]
-    public void ScopedStructuralTableSchemaCannotBeBypassed()
-    {
-        var source=Read("Structural/welded-workbench.firmament");
-        var at=source.IndexOf("Record StructuralMemberRow",StringComparison.Ordinal);at=source.IndexOf('{',at)+1;
-        var result=StructuralAuthoring.Compile(source.Insert(at,"extraIntent: String;"));
-        Assert.False(result.IsSuccess);Assert.Contains(result.Diagnostics,d=>d.StartsWith("firmament-template-table-missing-column",StringComparison.Ordinal));
     }
     [Theory]
     [InlineData("Orientation: Landscape","orientation: Diagonal")]

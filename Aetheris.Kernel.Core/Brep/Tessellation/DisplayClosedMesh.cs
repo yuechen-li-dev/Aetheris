@@ -14,7 +14,7 @@ public static class DisplayClosedMesh
     public static bool TryBuild(BrepBody body, out TriangleMesh mesh, out string failure)
     {
         mesh = default!;
-        var tessellation = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForViewport(body));
+        var tessellation = BrepDisplayTessellator.Tessellate(body, DisplayTessellationOptions.ForMeshFile(body));
         if (!tessellation.IsSuccess)
         {
             failure = "display tessellation failed: " + string.Join("; ", tessellation.Diagnostics.Select(d => d.Message));

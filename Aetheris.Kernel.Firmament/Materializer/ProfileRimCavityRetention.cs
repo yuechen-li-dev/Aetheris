@@ -25,7 +25,7 @@ internal static class ProfileRimCavityRetention
         if (stock.Length != 1 || stock[0].ProfileReference != profile.Name || profile.Loops.Count != 1
             || target.ChainKind != ProfileBoundaryChamferChainKind.ClosedLoop
             || (feature.ConstructionPlaneBlindDrills?.Count ?? 0) != 0)
-            return Fail("ProfileRimFinishHistoryUnsupported: This rim plan preserves one constant-stock Base; its other operations must stay inside the finished rim.");
+            return Fail("ProfileRimFinishHistoryUnsupported: This rim plan preserves one constant-stock Base; its other operations must stay inside the finished rim. For the rim of one operation use on: face(Operation.Top); target: Boundary, and for the foot of a boss EdgeFinish<Fillet> { where: Base meets Boss }.");
         var retainsSource = holes.Length > 0 || feature.Operations.Any(o => o.Intent != PrismaticProfileIntent.Base);
         if (!feature.Placement.TryResolveConstructionPlane(out var frame, out var frameError)) return Fail(frameError!);
         if (frame is null || (frame.Origin - Point3D.Origin).Length > Tol

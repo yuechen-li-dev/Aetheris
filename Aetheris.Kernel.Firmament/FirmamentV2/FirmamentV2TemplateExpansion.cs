@@ -16,6 +16,8 @@ internal sealed record TemplateDeclarationIr(string Name, string TargetKind, str
     internal List<TemplateApplicationIr> BodyApplications { get; } = [];
     internal string? IdentityNamespace { get; set; }
     internal FirmamentV2SourceSpan BodySpan { get; init; } = new(0, 0);
+    /// <summary>A Concept Struct of Points. It keeps the name that it is used under, so that a Pattern can go over its points.</summary>
+    internal bool IsLayout { get; init; }
 }
 internal abstract record TemplateParameterIr(string Name, FirmamentV2SourceSpan SourceSpan);
 internal sealed record TemplateTypeParameterIr(string Name, string ConstraintConcept, FirmamentV2SourceSpan SourceSpan) : TemplateParameterIr(Name, SourceSpan);
@@ -697,6 +699,7 @@ internal static class FirmamentV2TemplateExpansion
         FirmamentCompileTimeValues? scalars = null) => scalars?.Contains(value) == true ? scalars.HasType(value, type) : type switch
     {
         "Point2" or "Point3" or "Vector2" => MatchesCoordinates(value, type),
+        "Path3" => Materializer.Path3Geometry.Read(FirmamentSyntaxParser.ParseExpression(value).Expression) is not null,
         "Time" => FirmamentNumericEvaluation.TryEvaluate(value, out var duration) && duration.Unit == "s",
         "Length" => FirmamentNumericEvaluation.TryEvaluate(value, out var length) && length.Unit == "mm",
         "Angle" => FirmamentNumericEvaluation.TryEvaluate(value, out var angle) && angle.Unit == "deg",
@@ -713,7 +716,7 @@ internal static class FirmamentV2TemplateExpansion
         _ => false
     };
     private static bool IsBuiltInValueType(string type, IReadOnlyDictionary<string, ImmutableHashSet<string>> enums) =>
-        type is "Point3" or "Length" or "Angle" or "String" or "Version" or "Date" or "ImportedStep" or "ProfilePath" or "Int" or "Float" or "Bool" or "int" or "float" or "bool" || enums.ContainsKey(type);
+        type is "Point3" or "Path3" or "Length" or "Angle" or "String" or "Version" or "Date" or "ImportedStep" or "ProfilePath" or "Int" or "Float" or "Bool" or "int" or "float" or "bool" || enums.ContainsKey(type);
 
     internal sealed record DataCatalog(IReadOnlyDictionary<string, TemplateRecordTypeIr> Types,
         IReadOnlyDictionary<string, TemplateStaticTableIr> Tables, IReadOnlyDictionary<string, TemplateStaticRecordIr> Records,
@@ -1073,7 +1076,7 @@ internal static class FirmamentV2TemplateExpansion
             .FirstOrDefault(d => d.Name?.Text == templateName && d.Modifiers.Any(m => m.Name.Text == "Template"));
         var authoredRequirements = specialization is null ? null : FirmamentSyntaxParser.Parse(specialization.Template.Body).Document;
         foreach (var require in FirmamentSyntaxParser.Parse(body).Document.Statements.OfType<DeclarationSyntax>()
-            .Where(d => d.Type.Name.Text == "Require" && d.Body is null))
+            .Where(d => d.Type.Name.Text == "Require" && d.Body is null && !Assembly.AssemblyClearance.Is(d)))
         {
             var name = require.Name?.Text ?? "<unnamed>";
             var expression = require.Initializer is null ? "" : body.Substring(require.Initializer.Span.Start, require.Initializer.Span.Length);
@@ -1156,7 +1159,7 @@ internal static class FirmamentV2TemplateExpansion
     private static string RemoveRequires(string body)
     {
         var spans = FirmamentSyntaxParser.Parse(body).Document.Statements.OfType<DeclarationSyntax>()
-            .Where(d => d.Type.Name.Text == "Require" && d.Body is null).Select(d => d.Span).OrderByDescending(s => s.Start);
+            .Where(d => d.Type.Name.Text == "Require" && d.Body is null && !Assembly.AssemblyClearance.Is(d)).Select(d => d.Span).OrderByDescending(s => s.Start);
         foreach (var span in spans) body = body.Remove(span.Start, span.Length);
         return body;
     }
@@ -1240,7 +1243,7 @@ internal static class FirmamentV2TemplateExpansion
             // Feature AIR. The instantiation record above preserves the semantic boundary;
             // material grammar receives concrete declarations without unsupported nested Structs.
             changes.Add((application.SourceSpan.Start, application.SourceSpan.Length,
-                (template.TargetKind == "Profile" ? RenderOutput("Profile", application.InstanceName, template.HeaderTail, specializedBody, diagnostics) : specializedBody) + liftedPmi));
+                (template.IsLayout || template.TargetKind == "Profile" ? RenderOutput(template.TargetKind, application.InstanceName, template.HeaderTail, specializedBody, diagnostics) : specializedBody) + liftedPmi));
         }
         foreach (var change in changes.OrderByDescending(change => change.Start))
             body = body.Remove(change.Start, change.Length).Insert(change.Start, change.Text);

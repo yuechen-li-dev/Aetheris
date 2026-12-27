@@ -15,7 +15,7 @@ public static class FirmamentSyntaxTraversal
             ExpressionStatementSyntax e => Expressions(e.Value),
             ReturnSyntax r => Expressions(r.Value),
             InterfaceRelationSyntax r => Expressions(r.First).Concat(Expressions(r.Second)).Concat(r.Option is null ? [] : Expressions(r.Option)),
-            InterfaceFitSyntax f => Expressions(f.Shaft).Concat(Expressions(f.Bore)),
+            InterfaceFitSyntax f => Expressions(f.Shaft).Concat(Expressions(f.Bore)).Concat(f.Limit is null ? [] : Expressions(f.Limit.Value)),
             InterfacePolicySyntax p => p.Values.SelectMany(v => Expressions(v.Value)),
             ReplacementSyntax r => Expressions(r.Target),
             DirectiveSyntax d => Expressions(d.Value),
@@ -31,7 +31,8 @@ public static class FirmamentSyntaxTraversal
         });
 
     private static IEnumerable<ExpressionSyntax> Arguments(IEnumerable<ArgumentSyntax> arguments) =>
-        arguments.SelectMany(a => Expressions(a.Value).Concat(a.Default is null ? [] : Expressions(a.Default)));
+        arguments.SelectMany(a => Expressions(a.Value).Concat(a.Default is null ? [] : Expressions(a.Default))
+            .Concat(a.Range is null ? [] : Expressions(a.Range.Minimum).Concat(Expressions(a.Range.Maximum))));
 
     public static IEnumerable<ExpressionSyntax> Expressions(ExpressionSyntax expression)
     {
@@ -42,6 +43,7 @@ public static class FirmamentSyntaxTraversal
             BinarySyntax b => [b.Left, b.Right],
             UnarySyntax u => [u.Operand],
             QuantitySyntax q => [q.Value],
+            IntervalSyntax i => [i.Minimum, i.Maximum],
             ToleranceSyntax t => new[] { t.Nominal, t.Plus, t.Minus }.OfType<ExpressionSyntax>(),
             SequenceSyntax s => s.Items.SelectMany(a => new[] { a.Value, a.Default }.OfType<ExpressionSyntax>()),
             CallSyntax c => new[] { c.Target }.Concat(c.Arguments.SelectMany(a => new[] { a.Value, a.Default }.OfType<ExpressionSyntax>())),

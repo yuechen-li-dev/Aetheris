@@ -141,9 +141,15 @@ public sealed class FirmamentPathFeatureTests
         Assert.Contains(body.Geometry.Surfaces, surface => surface.Value.Cylinder is not null);
         Assert.Contains(body.Geometry.Surfaces, surface => surface.Value.Sphere is not null);
         Assert.DoesNotContain(body.Geometry.Surfaces, surface => surface.Value.BSplineSurfaceWithKnots is not null);
-        Assert.True(BrepBoundaryVolume.TryEvaluate(body, body.Topology.Faces.Select(face => face.Id), out var mass, out var reason), reason);
-        Assert.InRange(mass.Volume, 119999.9438165d - 0.01d, 119999.9438165d + 0.01d);
-        Assert.InRange(mass.Area, 21722.69118005d - 0.01d, 21722.69118005d + 0.01d);
+        double volume = 0d, area = 0d;
+        foreach (var face in body.Topology.Faces)
+        {
+            Assert.True(BrepBoundaryVolume.TryFaceTerm(body, face.Id, body.Bindings.GetFaceBinding(face.Id).Orientation.IsAlignedWithSurface,
+                1e-7d, out var term, out var reason), reason);
+            volume += term.Share; area += term.Area;
+        }
+        Assert.InRange(volume, 119999.9438165d - 0.01d, 119999.9438165d + 0.01d);
+        Assert.InRange(area, 21722.69118005d - 0.01d, 21722.69118005d + 0.01d);
 
         var policy = SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default with
         {

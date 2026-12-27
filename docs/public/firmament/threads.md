@@ -50,3 +50,23 @@ Build through the repository CLI:
 ```powershell
 dotnet Aetheris.CLI/bin/Release/net10.0/aetheris.dll build fixtures/Thread/hexbolt-showcase.firmament --output artifacts/local/p4-01b/showcase/bolt-cli.step --json
 ```
+
+## A thread that is not modelled
+
+Most parts do not need the groove. Say the thread in the part's `Pmi` and draw plain cylinders, as a drawing does:
+
+```firmament
+Region Shaft { faces: [Body.face(Stem.Wall)] }
+Pmi { Thread Main { target: Shaft; diameter: 8mm; pitch: 1.25mm; class: "6g" } }
+```
+
+- `target` is a Region or a Hole, or a list of them. For a blind hole the drill point is left out.
+- A shank is drawn at the major diameter, and a hole at the size of its tap drill. For M8 x 1.25 that is 6.65 to 7.32 mm, which
+  leaves all to half of the basic thread. Any other size is an error.
+- STEP gets a note, `M8 x 1.25 - 6g`, that is attached to the wall. Several holes give `4X M8 x 1.25 - 6H`.
+- `designation: "1/4-20 UNC"` takes the place of the metric size in the text. `diameter` and `pitch` are still needed.
+- A `Threaded` [contact](../reference/language/assemblies-and-motion.md#contacts) between two such walls needs no `pitch`. The two
+  must have the same diameter and pitch.
+- `class` has to suit the wall: `6g` or `2A` on a shank, `6H` or `2B` in a hole. The sizes that a class allows are not computed.
+- `length: 20mm` says how much of the wall has a full thread. It may not be longer than the wall, it is added to the note
+  (`M8 x 1.25 - 6g x 20`), and a contact that asks for more `engagement` than that is an error.

@@ -29,7 +29,7 @@ public sealed class MeshObjCommandTests
                 + mesh.GetProperty("triangleCount").GetInt32()
                 + mesh.GetProperty("boundaryPolygonCount").GetInt32(),
                 mesh.GetProperty("polygonCount").GetInt32());
-            Assert.True(mesh.GetProperty("quadPercentage").GetDouble() > 90d);
+            Assert.True(mesh.GetProperty("quadPercentage").GetDouble() > 75d);
             Assert.True(mesh.GetProperty("watertight").GetBoolean());
             Assert.True(mesh.GetProperty("connected").GetBoolean());
             Assert.True(mesh.GetProperty("outwardOriented").GetBoolean());
@@ -71,10 +71,10 @@ public sealed class MeshObjCommandTests
             Assert.True(result.RootElement.GetProperty("watertight").GetBoolean());
             Assert.Equal(0, result.RootElement.GetProperty("crackCount").GetInt32());
             Assert.Equal(0, result.RootElement.GetProperty("nonManifoldEdgeCount").GetInt32());
-            // M7 confines dense authoritative trims to local bands and bridges
-            // while retaining the structured curved-support quads.
-            Assert.Equal(8416, result.RootElement.GetProperty("quadCount").GetInt32());
-            Assert.Equal(505, result.RootElement.GetProperty("triangleCount").GetInt32());
+            // Curved faces keep their structured quads; flat faces are graded cells, about two thirds quads.
+            Assert.Equal(11693, result.RootElement.GetProperty("quadCount").GetInt32());
+            Assert.Equal(3854, result.RootElement.GetProperty("triangleCount").GetInt32());
+            // The audit describes the planner's decomposition, before the cells.
             var planar = result.RootElement.GetProperty("planarAudit");
             Assert.Equal(56, planar.GetProperty("faceCount").GetInt32());
             Assert.Equal(181, planar.GetProperty("triangleCount").GetInt32());

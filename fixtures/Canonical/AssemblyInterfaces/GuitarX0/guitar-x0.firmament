@@ -26,4 +26,6 @@ Assembly GuitarX0 {
   </Assembly>
  </Assembly>
  anchor: GuitarX0;
+ // A set neck: glued into the body, and drawn as solids that run into each other.
+ Interface<Contact> SetNeck { a: Neck.Blank; b: [Body.Top, Body.Binding, Body.Back]; kind: Fused; primary: Neck.Blank }
 }

@@ -1,0 +1,16 @@
+Use Standard.Sections;
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [100mm, 0mm, 0mm] }
+    Point3 C { position: [50mm, 100mm, 0mm] }
+    Point3 D { position: [50mm, 0mm, 0mm] }
+    Line3 P { from: A; to: B }
+    Line3 Q { from: C; to: D }
+}
+Assembly RoundTee {
+    <Assembly RoundTee>
+        <Part M1 = RoundTube<diameter: 40mm, wall: 3mm>> Placement { along: skeleton.P; up: [0, 0, 1] } </Part>
+        <Part M2 = RoundTube<diameter: 40mm, wall: 3mm>> Placement { along: skeleton.Q; up: [0, 0, 1] } </Part>
+    </Assembly>
+    Interface<Contact> J { a: M1; b: M2.End; kind: Welded; cut: Butt }
+}

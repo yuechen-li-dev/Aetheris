@@ -159,4 +159,31 @@ public sealed class AssemblyInterfaceX1Tests
     }
 
     private static string Evidence(AssemblyCompilationResult result) => string.Join(Environment.NewLine, result.Diagnostics.Select(item => item.Code + ": " + item.Message));
+
+    [Theory]
+    [InlineData("rotateLocal: { axis: X; angle: 35deg }", "[0,0,1]", 0, -0.573576436351046, 0.819152044288992)]
+    [InlineData("", "[1,0,0]", 1, 0, 0)]
+    [InlineData("", "[-1,0,0]", -1, 0, 0)]
+    public void AnAxisMateIsExactOnAnyAxis(string turned, string axis, double x, double y, double z)
+    {
+        var compiled = new AssemblyM1Pipeline().Compile($$"""
+            Template<L: Length> Struct Rod {
+                Box Body { size: [L, L, L] }
+                expose { Semantic Foot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } Semantic Line { Axis Axis = [0,0,0] -> {{axis}}; } Semantic Own { Axis Axis = [0,0,0] -> [1,0,0]; } }
+            }
+            Assembly Pair {
+                <Assembly Pair>
+                    <Part Post = Rod<L:10mm>> Placement { from: Foot.Frame; to: World; translateLocal: [30mm, 0mm, 0mm]; {{turned}} } </Part>
+                    <Part Other = Rod<L:2mm>></Part>
+                </Assembly>
+                anchor: Pair;
+                Interface<Axial> Line { a: Pair.Other.Own; b: Pair.Post.Line }
+            }
+            """, "axial.firmament");
+        Assert.True(compiled.Ir is not null, string.Join("\n", compiled.Diagnostics.Select(d => d.Code + ": " + d.Message)));
+        // The rod's own X now lies on the line.
+        var m = compiled.Ir!.Instances.Single(i => i.Path.ToString() == "Pair.Other").ResolvedTransform!.Matrix;
+        Assert.Equal((x, y, z), (Math.Round(m[0], 14) + 0d, Math.Round(m[1], 14) + 0d, Math.Round(m[2], 14) + 0d), EqualityComparer<(double, double, double)>.Create((p, q) =>
+            Math.Abs(p.Item1 - q.Item1) + Math.Abs(p.Item2 - q.Item2) + Math.Abs(p.Item3 - q.Item3) < 1e-12, _ => 0));
+    }
 }

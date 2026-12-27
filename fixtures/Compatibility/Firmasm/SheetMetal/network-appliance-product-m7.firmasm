@@ -14,7 +14,8 @@ Static NetworkBodySpec: EnclosureSpec = EnclosureSpec {
     Thickness: 1.2mm InsideRadius: 1.5mm KFactor: 0.42 ReliefPolicy: Rectangular
 }
 Static NetworkLidSpec: LidSpec = LidSpec {
-    Width: 162mm Depth: 112mm SkirtHeight: 9mm Clearance: 1mm
+    // The body, and on each side its 1.2 mm sheet and 1 mm of clearance.
+    Width: 164.4mm Depth: 114.4mm SkirtHeight: 9mm Clearance: 1mm
     Thickness: 1.2mm InsideRadius: 1.5mm KFactor: 0.42 ReliefPolicy: Rectangular
 }
 Static NetworkProductSpec: EnclosureProductSpec = EnclosureProductSpec {
@@ -33,7 +34,7 @@ Extend SheetMetal Body {
     Cut RightVentB { On: Right; At: (55mm, 15mm); Profile: Slot; Width: 3mm; Length: 18mm; }
     Hole LidMountA { On: Body; Center: (12mm, 12mm); Diameter: 3.2mm; }
 }
-Extend SheetMetal Lid { Hole LidMountA { On: Top; Center: (13mm, 13mm); Diameter: 3.2mm; } }
+Extend SheetMetal Lid { Hole LidMountA { On: Top; Center: (14.2mm, 14.2mm); Diameter: 3.2mm; } }
 
 Interface LidClosure {
     Role Body requires DatumFrameCapable, DimensionalCapable;
@@ -56,18 +57,18 @@ Assembly ElectronicsEnclosureProduct: EnclosureProduct {
         <Part Body = ElectronicsEnclosure<Spec: Spec.Body>>
             Semantic Datums {
                 DatumFrame LidSeat = [80,55,41.4] x [1,0,0] y [0,1,0] z [0,0,1];
-                Dimension Width = 160mm;
+                Dimension Width = 165.4mm; // outside
                 Dimension Overlap = 9mm;
             }
             Semantic Attachments { Point HoleA = [12,12,41.4]; }
         </Part>
         <Part Lid = RemovablePanLid<Spec: Spec.Lid>>
             Semantic Datums {
-                DatumFrame BodySeat = [81,56,0] x [1,0,0] y [0,-1,0] z [0,0,-1];
-                Dimension Width = 162mm;
+                DatumFrame BodySeat = [82.2,57.2,0] x [1,0,0] y [0,-1,0] z [0,0,-1];
+                Dimension Width = 167.4mm; // inside
                 Dimension Overlap = 9mm;
             }
-            Semantic Attachments { Point HoleA = [13,13,0]; }
+            Semantic Attachments { Point HoleA = [14.2,14.2,0]; }
         </Part>
     </Assembly>
     Anchor: ElectronicsEnclosureProduct.Body.Datums.LidSeat;

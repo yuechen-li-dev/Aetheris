@@ -5,11 +5,10 @@ namespace Aetheris.CLI.Tests;
 public sealed class AssemblyDomainImportsTests
 {
     [Trait("Category", "Slow")]
-    [Theory]
-    [InlineData("network-appliance-product-m6.firmasm")]
-    [InlineData("network-appliance-product-m7.firmasm")]
-    public void SheetMetalAssemblyAdmitsStepAndReportsDisplayCapabilityAfterDomainBinding(string name)
+    [Fact]
+    public void SheetMetalAssemblyAdmitsStepAndReportsDisplayCapabilityAfterDomainBinding()
     {
+        const string name = "network-appliance-product-m7.firmasm";
         var repo = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../.."));
         var source = Path.Combine(repo,"fixtures/Compatibility/Firmasm/SheetMetal",name);
         var output = Path.Combine(repo,"artifacts/local/editable-v8-modules/cli-"+Guid.NewGuid().ToString("N"));

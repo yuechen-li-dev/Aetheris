@@ -34,8 +34,12 @@ Model TolerancedPlate {
 - `tol` applies to the whole initializer, after any arithmetic.
 - **Geometry uses the nominal value.** A tolerance never loosens the kernel's
   geometric precision.
-- **Publishing is explicit.** Declaring a tolerance emits nothing by itself;
-  `Pmi` projects it into AP242. See [PMI](../../firmament/pmi.md) for targets and
+- **A hole publishes its size.** When a hole's `diameter` names a toleranced
+  value, that size goes into AP242 without a `Pmi` record, named after the value.
+  Holes that share the value are one requirement with a quantity (`4X`). An
+  authored `HoleDiameter` or `HoleCallout` on a hole takes its place there.
+- **Other sizes are published explicitly.** A tolerance on anything but a hole
+  diameter emits nothing by itself; `Pmi` projects it into AP242. See [PMI](../../firmament/pmi.md) for targets and
   export limits. Angle allowances can be bound and inspected, but angular PMI
   export from a Model is not supported yet.
 - **Arithmetic drops allowances.** A direct alias keeps the tolerance. An

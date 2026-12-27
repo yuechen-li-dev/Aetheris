@@ -7,6 +7,7 @@ using Xunit;
 
 namespace Aetheris.Modules.Tests;
 
+[Trait("Suite", "Sculpting")]
 public sealed class GenericSculptingTests
 {
     [Fact]

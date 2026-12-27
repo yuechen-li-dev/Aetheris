@@ -189,6 +189,54 @@ public sealed class ProfilePipelineX1Tests
         Assert.Contains(parsed.Diagnostics, diagnostic => diagnostic.StartsWith(expected, StringComparison.Ordinal));
     }
 
+    private const string OverlaidShapes = """
+        Rect2 Foot { Center: [0mm, -10mm]; Size: [80mm, 20mm] }
+        Rect2 Leg { Center: [-30mm, 10mm]; Size: [20mm, 60mm] }
+        Rect2 Tab { Center: [30mm, 0mm]; Size: [60mm, 12mm] }
+        Rect2 Bar { Center: [0mm, 0mm]; Size: [90mm, 12mm] }
+        Circle2 Disc { Center: [0mm, 0mm]; Radius: 20mm }
+        Circle2 Small { Center: [28mm, 0mm]; Radius: 14mm }
+        """;
+
+    /// <summary>Areas by hand: 80*20 + 20*40; the same plus r²(1 - pi/4) at the inner corner; and a disc of radius 20
+    /// joined to a 12 mm tab that ends at x = 60.</summary>
+    [Theory]
+    [InlineData("Foot.Bottom |> Foot.Right |> Foot.Top as Ledge |> Leg.Right as Upright |> Leg.Top |> Leg.Left |> Close", 2400)]
+    [InlineData("Foot.Bottom |> Foot.Right |> Foot.Top as Ledge |> Round(4mm) |> Leg.Right as Upright |> Leg.Top |> Leg.Left |> Close", 2403.4336293856408)]
+    [InlineData("Disc |> Tab.Bottom |> Tab.Right |> Tab.Top |> Close", 1740.2872956597247)]
+    [InlineData("Tab.Bottom |> Tab.Right |> Tab.Top |> Disc |> Close", 1740.2872956597247)]
+    public void CrossingGuidesMeetWhereTheyCross(string expression, double area)
+    {
+        var parsed = ProfileAuthoringParser.Parse(ClosedBoundary2Source(expression));
+        Assert.Empty(parsed.Diagnostics);
+        var profile = Assert.IsType<ResolvedProfile2D>(parsed.Profile);
+        Assert.True(ResolvedProfile2DValidator.Validate(profile).IsValid);
+        // Green's theorem over the resolved spans.
+        var measured = profile.Loops.Single().Segments.Sum(segment => segment.Geometry switch
+        {
+            LineArcLineSegment2D line => ((line.Start.X * line.End.Y) - (line.End.X * line.Start.Y)) / 2,
+            LineArcCircularArc2D arc => arc.Radius / 2 * ((arc.Radius * arc.SweepAngleRadians)
+                + (arc.Center.X * (Math.Sin(arc.StartAngleRadians + arc.SweepAngleRadians) - Math.Sin(arc.StartAngleRadians)))
+                - (arc.Center.Y * (Math.Cos(arc.StartAngleRadians + arc.SweepAngleRadians) - Math.Cos(arc.StartAngleRadians)))),
+            _ => throw new InvalidOperationException(),
+        });
+        Assert.Equal(area, measured, 9);
+    }
+
+    [Theory]
+    [InlineData("Bar.Bottom |> Bar.Right |> Bar.Top |> Disc |> Close", "'Bar.Top' and 'Disc' cross at [19.079mm, 6mm] and [-19.079mm, 6mm]")]
+    [InlineData("Disc |> Small |> Close", "'Disc' and 'Small' cross at")]
+    [InlineData("Foot.Bottom |> Foot.Right |> Foot.Top |> Leg.Right as Upright |> Leg.Top |> Leg.Left |> Close", "would both be called 'Top'")]
+    public void AChoiceTheSourceMustMakeIsTheOnlyThingReported(string expression, string message)
+    {
+        var parsed = ProfileAuthoringParser.Parse(ClosedBoundary2Source(expression));
+        Assert.Null(parsed.Profile);
+        Assert.Contains(message, Assert.Single(parsed.Diagnostics), StringComparison.Ordinal);
+    }
+
+    private static string ClosedBoundary2Source(string expression) => OverlaidShapes
+        + "\nProfile Plate { Loop Outer { " + expression + " } }\nExtrude Solid { Profile: Plate; From: 0mm; To: 1mm }";
+
     [Fact]
     public void DegenerateAttachment_RejectsAmbiguousOrientation()
     {

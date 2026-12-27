@@ -22,14 +22,11 @@ using Aetheris.FEA.Firmament;
 using Aetheris.FEA.Mechanics;
 using Aetheris.Semantics;
 using Aetheris.Modules.BuiltIn;
-using Aetheris.Piping;
 using Aetheris.PlasticShell;
 using Aetheris.Surfacing;
 using Aetheris.Geometry;
 using Aetheris.SheetMetal;
 using Aetheris.Sculpture;
-using Aetheris.Kernel.Firmament.Structural;
-using Aetheris.Kernel.Firmament.Piping;
 
 namespace Aetheris.CLI;
 
@@ -165,7 +162,7 @@ public static class CliRunner
     private const string ExperimentalAirChamferCorpusUsage = "Usage: aetheris experimental airchamfer-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticCorpusUsage = "Usage: aetheris experimental prismatic-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticMapUsage = "Usage: aetheris experimental prismatic-map --case <case> --rows <N> --cols <N> --json";
-    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
+    private const string FeaUsage = "Usage: aetheris fea <analysis.firmament> [--uniform] [--cells linear|quadratic] [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
     private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only] | aetheris drawing <inspect|render|crop|notes> ...";
     private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
     private const string ExperimentalLoopChamferCorpusUsage = "Usage: aetheris experimental loop-chamfer-corpus --out-dir <dir> [--json]";
@@ -414,7 +411,7 @@ public static class CliRunner
         if (string.Equals(Path.GetExtension(stepPath), ".firmament", StringComparison.OrdinalIgnoreCase))
         {
             var sourceText = File.Exists(stepPath) ? File.ReadAllText(stepPath) : string.Empty;
-            var frontend = FirmamentFrontendSchemas.Select(sourceText);
+            var frontend = FirmamentFrontendSchemas.SelectAuthored(sourceText);
             if (!frontend.IsSuccess)
                 return WriteFrontendRejection(frontend, sourceText, stepPath, "verify", json, stdout, stderr);
             if (MoldFirmament.LooksLikeMold(frontend.Source))
@@ -660,12 +657,12 @@ public static class CliRunner
         {
             if (!DependencyLockCommand.Verify(sourcePath, locked, json, stdout, stderr, JsonOptions, "build")) return 1;
             var source = File.ReadAllText(sourcePath);
-            var frontend = FirmamentFrontendSchemas.Select(source);
+            var frontend = FirmamentFrontendSchemas.SelectAuthored(source);
             if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, source, sourcePath, "build", json, stdout, stderr);
             source = frontend.Source;
             domain = FirmamentCommandRouting.Select(source, sourcePath, frontend.Schema);
-            if (usdPath is not null && domain is not (FirmamentCommandDomain.Mechanical or FirmamentCommandDomain.Plateau or FirmamentCommandDomain.Piping
-                or FirmamentCommandDomain.Structural or FirmamentCommandDomain.WireForm or FirmamentCommandDomain.Sweep))
+            if (usdPath is not null && domain is not (FirmamentCommandDomain.Mechanical or FirmamentCommandDomain.Plateau
+                or FirmamentCommandDomain.WireForm or FirmamentCommandDomain.Sweep))
             {
                 stderr.WriteLine($"usd-part-unsupported: --usd saves parts built by the mechanical route; a {domain} source is built by its own route.");
                 return 1;
@@ -779,8 +776,6 @@ public static class CliRunner
                 ribPlanning = build.Value.Export.RibPlanning,
                 patterns = build.Value.Export.Patterns,
                 perforation = build.Value.Export.Perforation,
-                structural = build.Value.Export.Structural,
-                piping = build.Value.Export.Piping,
                 gear = build.Value.Export.Gear,
                 thread = build.Value.Export.Thread,
                 featureCount = (build.Value.Export.Features?.Count ?? 0) + (build.Value.Export.EngineeringFeatures?.Count ?? 0)
@@ -815,10 +810,6 @@ public static class CliRunner
                 stdout.WriteLine($"WireForm: {wireForm.OperationCount} operations, {wireForm.DiameterMm:G6} mm diameter, {wireForm.TotalWireLengthMm:G12} mm stock length ({wireForm.Cylinders} cylinders, {wireForm.Tori} tori)");
             if (build.Value.Export.Sweep is { } sweep)
                 stdout.WriteLine($"Sweep: {sweep.SegmentCount} analytic path segments, {sweep.Diameter:G6} mm diameter, {sweep.CenterlineLength:G6} mm centerline ({sweep.Cylinders} cylinders, {sweep.Tori} tori)");
-            if (build.Value.Export.Structural is { } structure)
-                stdout.WriteLine($"Structure: {structure.Members.Count} members, {structure.Joints.Count} joints, {structure.CutList.Count} cut-list groups; cut list: {structure.CutListArtifactPath}");
-            if (build.Value.Export.Piping is { } piping)
-                stdout.WriteLine($"Piping system: {piping.Connections.Count} connections, {piping.Routes.Count} routes, {piping.PipeSegments.Count} pipe segments, {piping.Fittings.Count} fittings, {piping.Nozzles.Count} equipment nozzles, {piping.Mates.Count} endpoint mates; routing report: {piping.RoutingReportArtifactPath}");
             if (build.Value.Export.Gear is { } gear)
                 stdout.WriteLine($"Gear: {gear.Gears[0].Family} {gear.Gears[0].Name}, {gear.Gears[0].Teeth?.ToString() ?? "n/a"} teeth ({gear.Representation})");
             if (build.Value.Export.Thread is { } thread)
@@ -1021,7 +1012,7 @@ public static class CliRunner
 
     private static void WriteFrontendDiagnostics(IEnumerable<FirmamentV2ValidationDiagnostic> diagnostics,TextWriter writer)
     {
-        foreach(var d in diagnostics)writer.WriteLine($"{d.SourceFile}:{d.Line}:{d.Column}: {d.Severity} {d.Code}: {d.Message}");
+        foreach(var d in diagnostics)writer.WriteLine($"{d.SourceFile}:{d.Line}:{d.Column}: {d.Severity} {d.Code}: {(d.Message.StartsWith(d.Code+": ",StringComparison.Ordinal)?d.Message[(d.Code.Length+2)..]:d.Message)}");
     }
 
     private static int RunSculptingBuild(string sourcePath, string? outPath, string? selectedState, bool json, TextWriter stdout, TextWriter stderr)
@@ -1396,9 +1387,8 @@ public static class CliRunner
         var output=Path.GetFullPath(args[index+1]);Directory.CreateDirectory(output);var started=Stopwatch.GetTimestamp();var catalog=BuiltInModules.Catalog;var registryMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds;started=Stopwatch.GetTimestamp();for(var i=0;i<10_000;i++)_ = BuiltInModules.Catalog.Capabilities.Count;var cachedRegistryLookupMicroseconds=Stopwatch.GetElapsedTime(started).TotalMicroseconds/10_000;
         started=Stopwatch.GetTimestamp();var saddleIr=RuledCanopyTemplate.Create("m0:saddle",80,50,12);var saddlePatch=RuledSurfaceLowering.Lower(saddleIr);var saddlePanel=RuledSurfacePanelMaterializer.Materialize(saddleIr,2);var surfacingMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds;
         if(!saddlePatch.IsSuccess||saddlePanel.Body is null){stderr.WriteLine(string.Join("; ",saddlePanel.Diagnostics.Select(d=>d.Message)));return 1;}
-        started=Stopwatch.GetTimestamp();var route=StandardPipeElbowTemplate.Create("m0:pipe-route",20,50,30);var pipe=PipeRouteLowering.Lower(route);var pipingMs=Stopwatch.GetElapsedTime(started).TotalMilliseconds;if(!pipe.IsSuccess){stderr.WriteLine(string.Join("; ",pipe.Diagnostics.Select(d=>d.Message)));return 1;}
-        var saddleStep=Step242Exporter.ExportBody(saddlePanel.Body);var pipeStep=Step242Exporter.ExportBody(pipe.Body!);if(!saddleStep.IsSuccess||!pipeStep.IsSuccess){stderr.WriteLine(string.Join("; ",saddleStep.Diagnostics.Concat(pipeStep.Diagnostics).Select(d=>d.Message)));return 1;}
-        var saddlePath=Path.Combine(output,"ruled-saddle.step");var pipePath=Path.Combine(output,"pipe-route.step");File.WriteAllText(saddlePath,saddleStep.Value);File.WriteAllText(pipePath,pipeStep.Value);
+        var saddleStep=Step242Exporter.ExportBody(saddlePanel.Body);if(!saddleStep.IsSuccess){stderr.WriteLine(string.Join("; ",saddleStep.Diagnostics.Select(d=>d.Message)));return 1;}
+        var saddlePath=Path.Combine(output,"ruled-saddle.step");File.WriteAllText(saddlePath,saddleStep.Value);
         string Hash(string text)=>Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
         var galleryReports=new List<object>();var galleryStarted=Stopwatch.GetTimestamp();
         foreach(var entry in SurfacingGallery.Build())
@@ -1428,12 +1418,11 @@ Model CanonicalPanel {
         var canopySteps=new List<object>();var stepStarted=Stopwatch.GetTimestamp();for(var i=0;i<canopy.Panels.Count;i++){var panel=canopy.Panels[i];var exportBody=SurfacePatchBrepMaterializer.Materialize(panel.SurfaceConstruction.Support,panel.SurfaceConstruction.Evaluate,panel.Thickness??1);if(exportBody.Body is null){stderr.WriteLine(string.Join("; ",exportBody.Diagnostics.Select(d=>d.Message)));return 1;}var export=Step242Exporter.ExportBody(exportBody.Body);if(!export.IsSuccess){stderr.WriteLine(string.Join("; ",export.Diagnostics.Select(d=>d.Message)));return 1;}var name=$"developable-folded-canopy-{i}.step";File.WriteAllText(Path.Combine(output,name),export.Value);canopySteps.Add(new{panel=panel.StableId,file=name,sha256=Hash(export.Value)});}var stepGenerationMs=Stopwatch.GetElapsedTime(stepStarted).TotalMilliseconds;
         var networkReport=new{canopy.StableId,panels=canopy.Panels.Select(panel=>new{panel.StableId,construction=panel.SurfaceConstruction.Kind.ToString(),developability=panel.Developability,edges=panel.BoundaryEdges.Select(edge=>new{edge.Name,edge.StableId})}),mates=canopy.Network.Mates,freeEdges=canopy.Network.FreeEdges,steps=canopySteps};
         File.WriteAllText(Path.Combine(output,"canonical-panel.firmament"),canonicalPanelSource);File.WriteAllText(Path.Combine(output,"panel-network.json"),JsonSerializer.Serialize(networkReport,JsonOptions));File.WriteAllText(Path.Combine(output,"compiler-bridge.json"),JsonSerializer.Serialize(new{success=compilerProof.IsSuccess,panels=compilerProof.Panels.Select(panel=>panel.StableId),deterministic=compilerProof.Panels.Select(panel=>panel.StableId).SequenceEqual(compilerProofAgain.Panels.Select(panel=>panel.StableId)),compilerProof.TemplateInstantiations},JsonOptions));
-        var evidence=new{milestone="AETHERIS-PANEL-M0",registryMs,cachedRegistryLookupMicroseconds,surfacingMs,galleryMs,pipingMs,performance=new{parseBindMs,panelConstructionMs,edgeExtractionMs,mateValidationMs,stepGenerationMs},determinism=new{panelIds=compilerProof.Panels.Select(panel=>panel.StableId),repeatPanelIds=compilerProofAgain.Panels.Select(panel=>panel.StableId),stable=compilerProof.Panels.Select(panel=>panel.StableId).SequenceEqual(compilerProofAgain.Panels.Select(panel=>panel.StableId))},modules=catalog.Modules.Select(m=>new{module=m.Id.Value,version=m.Version.ToString(),capabilities=m.Capabilities.Select(c=>c.Id)}),surfacing=new{saddleIr.StableId,kind=saddleIr.Kind.ToString(),surface=saddlePatch.Patch!.ExactSurface.Kind.ToString(),boundaries=saddlePatch.Patch.BoundaryProvenance,developability=saddlePatch.Patch.Developability,saddleHash=Hash(saddleStep.Value),faces=saddlePanel.Body.Topology.Faces.Count(),gallery=galleryReports},panels=new{compilerBridge=compilerProof.Panels.Select(panel=>new{panel.StableId,panel.Orientation,panel.Developability,semantics=SemanticValueDescriptor.From(panel.SemanticValue)}),edgeInspection,network=networkReport},piping=new{ir=new{pipe.Ir!.StableId,elements=pipe.Ir.Elements.Select(e=>e switch{PipeRouteElement.Straight s=>new{kind="Straight",start=s.Start,end=s.End,radius=(double?)null,angle=(double?)null},PipeRouteElement.PlanarCircularBend b=>new{kind="PlanarCircularBend",start=b.Center,end=b.Center,radius=(double?)b.Radius,angle=(double?)b.AngleRadians},_=>throw new InvalidOperationException()})},framePolicy=PipeRouteLowering.CircularFramePolicy,pipeHash=Hash(pipeStep.Value),faces=pipe.Body!.Topology.Faces.Count(),semantics=SemanticValueDescriptor.From(pipe.Semantics!)} };
+        var evidence=new{milestone="AETHERIS-PANEL-M0",registryMs,cachedRegistryLookupMicroseconds,surfacingMs,galleryMs,performance=new{parseBindMs,panelConstructionMs,edgeExtractionMs,mateValidationMs,stepGenerationMs},determinism=new{panelIds=compilerProof.Panels.Select(panel=>panel.StableId),repeatPanelIds=compilerProofAgain.Panels.Select(panel=>panel.StableId),stable=compilerProof.Panels.Select(panel=>panel.StableId).SequenceEqual(compilerProofAgain.Panels.Select(panel=>panel.StableId))},modules=catalog.Modules.Select(m=>new{module=m.Id.Value,version=m.Version.ToString(),capabilities=m.Capabilities.Select(c=>c.Id)}),surfacing=new{saddleIr.StableId,kind=saddleIr.Kind.ToString(),surface=saddlePatch.Patch!.ExactSurface.Kind.ToString(),boundaries=saddlePatch.Patch.BoundaryProvenance,developability=saddlePatch.Patch.Developability,saddleHash=Hash(saddleStep.Value),faces=saddlePanel.Body.Topology.Faces.Count(),gallery=galleryReports},panels=new{compilerBridge=compilerProof.Panels.Select(panel=>new{panel.StableId,panel.Orientation,panel.Developability,semantics=SemanticValueDescriptor.From(panel.SemanticValue)}),edgeInspection,network=networkReport} };
         File.WriteAllText(Path.Combine(output,"module-registry.json"),JsonSerializer.Serialize(catalog.Modules.Select(m=>new{id=m.Id.Value,version=m.Version.ToString(),dependencies=m.Dependencies,capabilities=m.Capabilities,concepts=m.Concepts,templates=m.Templates}),JsonOptions));
-        File.WriteAllText(Path.Combine(output,"semantic-inspection.json"),JsonSerializer.Serialize(SemanticValueDescriptor.From(pipe.Semantics!),JsonOptions));
         File.WriteAllText(Path.Combine(output,"validation-report.json"),JsonSerializer.Serialize(evidence,JsonOptions));File.WriteAllText(Path.Combine(output,"surfacing-gallery-inspection.json"),JsonSerializer.Serialize(galleryReports,JsonOptions));
         var hashManifest=Directory.GetFiles(output).Where(path=>Path.GetFileName(path)!="hashes.json").Order(StringComparer.Ordinal).Select(path=>new{file=Path.GetFileName(path),sha256=Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)))}).ToArray();File.WriteAllText(Path.Combine(output,"hashes.json"),JsonSerializer.Serialize(hashManifest,JsonOptions));
-        stdout.WriteLine(JsonSerializer.Serialize(new{output,saddleStep=saddlePath,pipeStep=pipePath,saddleHash=Hash(saddleStep.Value),pipeHash=Hash(pipeStep.Value),surfacingGallery=galleryReports.Count,panels=galleryReports.Count,networkPanels=canopy.Panels.Count,networkMates=canopy.Mates.Count},JsonOptions));return 0;
+        stdout.WriteLine(JsonSerializer.Serialize(new{output,saddleStep=saddlePath,saddleHash=Hash(saddleStep.Value),surfacingGallery=galleryReports.Count,panels=galleryReports.Count,networkPanels=canopy.Panels.Count,networkMates=canopy.Mates.Count},JsonOptions));return 0;
     }
 
     private static int RunDrawing(string[] args, TextWriter stdout, TextWriter stderr)
@@ -1498,11 +1487,12 @@ Model CanonicalPanel {
 
     private static int RunFea(string[] args, TextWriter stdout, TextWriter stderr)
     {
+        if (args is ["regions", ..]) return FeaRegionsCommand.Run(args[1..], stdout, stderr, JsonOptions);
         if (args.Length == 0 || IsHelpFlag(args[0])) { CommandHelp.Write(stdout, FeaUsage, "Run the bounded engineering analysis declared by a Firmament source and save its reports.", "aetheris fea checked-part.firmament --out-dir artifacts/local/analysis --json"); return args.Length == 0 ? 1 : 0; }
         var probes=new List<DisplacementProbe>();
         var required=new HashSet<string>(StringComparer.Ordinal);
-        bool qualify=false,autoMode=false;
-        int refinements=2;
+        bool qualify=false,autoMode=false,adapt=false,uniform=false;
+        int refinements=2,adaptLevels=5,adaptBudget=250_000;
         int InvalidStudy(string message)
         {
             if(args.Contains("--json")) stdout.WriteLine(JsonSerializer.Serialize(new { command="fea",success=false,
@@ -1510,13 +1500,33 @@ Model CanonicalPanel {
             else stderr.WriteLine(message);
             return 1;
         }
-        var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
+        var input = Path.GetFullPath(args[0]); string? outDir = null; var json = false;SolidCellOrder? cells=null;Vector3D? rotationDegrees=null;(int X,int Y,int Z)? latticeOverride=null;ExperimentalPreconditionerKind? experimentalPreconditioner=null;bool? experimentalEquilibration=null;
         for (var index = 1; index < args.Length; index++)
         {
             if (args[index] == "--json") json = true;
             else if (args[index] == "--out-dir" && index + 1 < args.Length) outDir = Path.GetFullPath(args[++index]);
             else if(args[index]=="--qualify") qualify=true;
             else if(args[index]=="--auto-mode") autoMode=true;
+            else if(args[index]=="--cells")
+            {
+                if(++index>=args.Length || !Enum.TryParse<SolidCellOrder>(args[index],true,out var chosenCells) || !Enum.IsDefined(chosenCells) || int.TryParse(args[index],out _))
+                    return InvalidStudy("Choose --cells linear or --cells quadratic.");
+                cells=chosenCells;
+            }
+            else if(args[index]=="--adapt") adapt=true;
+            else if(args[index]=="--uniform") uniform=true;
+            else if(args[index]=="--adapt-levels")
+            {
+                adapt=true;
+                if(++index>=args.Length || !int.TryParse(args[index],out adaptLevels) || adaptLevels is <1 or >6)
+                    return InvalidStudy("Choose one to six adaptive refinement levels.");
+            }
+            else if(args[index]=="--adapt-budget")
+            {
+                adapt=true;
+                if(++index>=args.Length || !int.TryParse(args[index],out adaptBudget) || adaptBudget<1000)
+                    return InvalidStudy("Give --adapt-budget a degree-of-freedom count of at least 1000.");
+            }
             else if(args[index]=="--require")
             {
                 qualify=true;
@@ -1570,6 +1580,19 @@ Model CanonicalPanel {
         }
         using var reader=new StreamReader(new MemoryStream(bytes));
         var source=reader.ReadToEnd();
+        if (AssemblyAnalysisCompiler.IsAssemblyAnalysis(source))
+        {
+            if (qualify || autoMode || rotationDegrees != null || latticeOverride != null || experimentalPreconditioner != null || experimentalEquilibration != null)
+                return InvalidStudy("An assembly analysis takes --uniform, --cells, --adapt-levels, --adapt-budget, --out-dir and --json. Set its grid with spacing: 2mm in the Analysis.");
+            if (adapt && uniform) return InvalidStudy("--uniform solves the starting grid once. Remove it, or the --adapt options.");
+            var assembled = AssemblyAnalysisCompiler.CompileFile(input);
+            if (assembled.IsSuccess)
+                return AssemblyFeaCommand.Run(assembled, !uniform && cells != SolidCellOrder.Linear || adapt, cells ?? SolidCellOrder.Quadratic, new(MaximumLevel: adaptLevels, DegreeOfFreedomBudget: adaptBudget), hash, run, json, stdout, stderr);
+            var presented = FirmamentAnalysisCompiler.KernelDiagnostics(assembled.Diagnostics).Select(d => FirmamentBuildAdmissionValidation.Present(d, input, source)).ToArray();
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "fea", success = false, input, diagnostics = presented }, JsonOptions));
+            else WriteFrontendDiagnostics(presented, stderr);
+            return 1;
+        }
         var compiled = FirmamentAnalysisCompiler.Compile(source, input, Path.GetDirectoryName(input));
         if (!compiled.IsSuccess || compiled.Analysis is null)
         {
@@ -1587,6 +1610,17 @@ Model CanonicalPanel {
         }
         if(qualify && rotationDegrees!=null)
             return InvalidStudy("Run the refinement study in the unrotated analysis frame.");
+        if(qualify && adapt)
+            return InvalidStudy("Choose --qualify or --adapt. The adaptive study already judges its own convergence.");
+        if(adapt && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
+            return InvalidStudy("Adaptive refinement applies to the solid lattice. Remove --adapt for this mode.");
+        if(adapt && uniform)
+            return InvalidStudy("--uniform solves the starting grid once. Remove it, or the --adapt options.");
+        // The other studies and the diagnostic options keep their own uniform grids.
+        var ordinary=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid && !qualify && !autoMode && rotationDegrees==null
+            && experimentalPreconditioner==null && experimentalEquilibration==null;
+        if(ordinary && !uniform && cells!=SolidCellOrder.Linear) adapt=true;
+        var cellOrder=cells??(ordinary||adapt?SolidCellOrder.Quadratic:SolidCellOrder.Linear);
         if(autoMode && (rotationDegrees!=null || latticeOverride!=null))
             return InvalidStudy("Remove --rotate and --lattice for automatic strategy selection.");
         if(latticeOverride!=null && compiled.Analysis.Mode!=Aetheris.FEA.Analysis.AnalysisMode.ProductionSolid)
@@ -1598,6 +1632,8 @@ Model CanonicalPanel {
             return 1;
         }
         if(latticeOverride is { } requestedLattice)compiled=compiled with{Analysis=compiled.Analysis with{Lattice=new Aetheris.Continuum.Lattice.LatticeSpec(compiled.Analysis.Body.ContinuumRegion.Bounds,requestedLattice.X,requestedLattice.Y,requestedLattice.Z)}};
+        // A Lattice in the source is the grid of a single solve. A study starts from its own unless --lattice names one.
+        if(adapt && latticeOverride==null) compiled=compiled with{Analysis=compiled.Analysis with{Lattice=AdaptiveRefinement.StartingLattice(compiled.Analysis.Body.ContinuumRegion)}};
         AnalysisStrategy? strategy=null;
         if(autoMode || qualify)
         {
@@ -1606,16 +1642,17 @@ Model CanonicalPanel {
             strategy=selected.Decision;
         }
         Transform3D? orientation=null;if(rotationDegrees is { } degrees){var b=compiled.Analysis.Body.ContinuumRegion.Bounds;var center=new Vector3D((b.Min.X+b.Max.X)/2,(b.Min.Y+b.Max.Y)/2,(b.Min.Z+b.Max.Z)/2);orientation=Transform3D.CreateTranslation(-center)*Transform3D.CreateRotationX(degrees.X*double.Pi/180)*Transform3D.CreateRotationY(degrees.Y*double.Pi/180)*Transform3D.CreateRotationZ(degrees.Z*double.Pi/180)*Transform3D.CreateTranslation(center);}
-        // Generic imported BReps classify every intersecting site through exact kernel containment;
-        // use the production default order while analytic domains retain the higher CLI verification order.
-        var quadratureOrder=compiled.Analysis.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion?4:6;
+        // Quadratic cells take their stiffness from a fitted rule; these samples only read the stress.
+        var quadratureOrder=cellOrder==SolidCellOrder.Quadratic||compiled.Analysis.Body.ContinuumRegion is Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion?4:6;
         var isExperimentalShell=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.ExperimentalShell;
         var isLayered=compiled.Analysis.Mode==Aetheris.FEA.Analysis.AnalysisMode.LayeredPlate;
-        var solveOptions=new MechanicsSolveOptions(CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
-            RetryEmptyCutCells:compiled.Analysis.Body.ContinuumRegion is not Aetheris.FEA.Geometry.ImportedBrepAnalysisRegion,ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
+        var solveOptions=new MechanicsSolveOptions(CellOrder:cellOrder,CutCellQuadraturePerAxis:quadratureOrder,RelativeResidualTolerance:isExperimentalShell||isLayered?1e-8:1e-9,MaximumIterations:isLayered?15000:isExperimentalShell?10000:null,DomainTransform:orientation,PreserveNominalCellVolumeUnderTransform:orientation is not null,
+            ExperimentalPreconditioner:experimentalPreconditioner,ExperimentalSymmetricEquilibration:experimentalEquilibration);
         ConvergenceStudy? study=null;
+        AdaptiveStudy? adaptive=null;
         LinearElasticAnalysisResult result;
         if(qualify) (result,study)=ConvergenceStudy.Solve(compiled.Analysis,solveOptions,new(probes,refinements));
+        else if(adapt){adaptive=AdaptiveRefinement.Run(compiled.Analysis,solveOptions,new(MaximumLevel:adaptLevels,DegreeOfFreedomBudget:adaptBudget));result=adaptive.Final;}
         else result=LinearElasticSolver.Solve(compiled.Analysis,solveOptions);
         if (!result.IsSuccess)
         {
@@ -1634,7 +1671,8 @@ Model CanonicalPanel {
         }
         var experimental=isExperimentalShell||isLayered;
         string? abaqusText=null;string? abaqusHash=null;object? abaqusReport=null;var verificationValid=true;
-        var deckSupported=AbaqusInpExporter.SupportsBoundaryConditions(compiled.Analysis);
+        // The deck describes the unrefined lattice; under --adapt it would not be the mesh that was solved.
+        var deckSupported=adaptive is null&&AbaqusInpExporter.SupportsBoundaryConditions(compiled.Analysis);
         if(!experimental && deckSupported)
         {
             var abaqus=AbaqusInpExporter.Export(compiled.Analysis,orientation);var validation=AbaqusInpValidator.Validate(abaqus.Text);
@@ -1642,21 +1680,30 @@ Model CanonicalPanel {
             abaqusReport=new{abaqus.Sha256,abaqus.NodeCount,abaqus.ElementCount,validation.IsValid,diagnostics=abaqus.Diagnostics.Concat(validation.Diagnostics).ToArray()};
         }
         double? maxDisplacement=result.Displacements.Count>0 ? result.MaximumDisplacementMeters : null;
-        double? maxVonMises=result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
+        // Beside a rigid restraint the stress has no finite value, so a study reports the peak clear of it and names the other.
+        var clearPeak=adaptive is null?null:result.PeakClearOfSupports;
+        double? maxVonMises=clearPeak is not null?clearPeak.VonMisesPascal:result.StressFields is {Count:>0} || result.CellFields.Count>0 ? result.MaximumVonMisesPascal : null;
         var unmet=required.Where(name=>study?.Quantities.Any(q=>q.Name==name && q.Status=="converged")!=true).ToArray();
-        var issues=result.Diagnostics.ToList();
-        if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
-            "Native solve only. The Abaqus exporter cannot represent distributed bearing pressure or elastic foundations."));
+        // What the compiler had to say of a source it accepted, then the solver.
+        var issues=compiled.Diagnostics.Concat(result.Diagnostics).DistinctBy(d=>(d.Code,d.Message)).ToList();
+        if(adaptive is not null) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
+            "Native solve only. The Abaqus exporter writes the starting lattice, not the refined one. Add --uniform for a deck of that lattice."));
+        else if(!deckSupported) issues.Add(new("fea-deck-unavailable",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Warning,
+            "Native solve only. The Abaqus exporter cannot represent bearing pressure, moments, elastic foundations or conditions on curved faces."));
         if(unmet.Length>0 || study!=null && !study.Quantities.Any(q=>q.Status=="converged"))
         {
             verificationValid=false;
             var reason=unmet.Length>0?"Missing or unresolved quantities · "+string.Join(", ",unmet):"No converged quantity.";
             issues.Add(new("fea-study-unresolved",Aetheris.FEA.Analysis.AnalysisDiagnosticSeverity.Error,reason+" "+study?.StopReason));
         }
+        double? SupportClearance=adaptive is null||clearPeak is null?null:AdaptiveRefinement.SupportClearance(compiled.Analysis);
+        double? AtSupports=clearPeak is not null&&result.RecoveredPeakStress is { } anywhere&&anywhere.VonMisesPascal>clearPeak.VonMisesPascal?anywhere.VonMisesPascal:null;
         var report = new
         {
             command="fea",success=verificationValid,sourceSha256=hash,strategy,study,required,unmet,
-            responseStatus=study!=null ? !verificationValid?"unresolved":
+            adaptive=adaptive is null?null:new{adaptive.Status,adaptive.StopReason,adaptive.PeakErrorEstimate,supportClearanceMeters=SupportClearance,vonMisesAtSupportsPascal=AtSupports,adaptive.LastPeakChange,adaptive.LastEnergyChange,
+                refinementBoxes=adaptive.Refinement.Count,cycles=adaptive.Cycles},
+            responseStatus=adaptive!=null ? adaptive.Status : study!=null ? !verificationValid?"unresolved":
                 study.Quantities.Any(q=>q.Status=="unresolved")?"partially-converged":"converged-for-requested-quantities":
                 result.Diagnostics.Any(d=>d.Code is "fea-moment-imbalance" or "fea-large-displacement")
                 ? "review-required" : "solved-unqualified",
@@ -1665,8 +1712,8 @@ Model CanonicalPanel {
                 geometryIdentity=compiled.Analysis.Body.ContinuumRegion.Id.Value,geometryHash=compiled.Analysis.Body.ResourceHash,brepBodyId=compiled.Analysis.Body.BrepBodyId,
                 material = compiled.Analysis.Materials.Select(item => new { item.Id, item.StableMaterialId, item.ConstitutiveClass, item.YoungsModulusPascal, item.PoissonRatio, item.DensityKilogramsPerCubicMeter, item.YieldStrengthPascal }),
                 openings=compiled.Analysis.Body.Openings,
-                constraints = compiled.Analysis.Constraints.Select(item => new { item.Id, region = item.Region.Path, components = item.Components,item.FoundationPascalPerMeter }),
-                loads = compiled.Analysis.Loads.Select(item => new { item.Id, kind = item.Kind.ToString(), distribution=item.Distribution.ToString(), region = item.Region.Path, item.VectorSi, item.PressurePascal }),
+                constraints = compiled.Analysis.Constraints.Select(item => new { item.Id, condition = item.Condition, region = item.Region.Path, regionName = item.Region.RegionName, components = item.Components,item.FoundationPascalPerMeter }),
+                loads = compiled.Analysis.Loads.Select(item => new { item.Id, condition = item.Condition, kind = item.Kind.ToString(), distribution=item.Distribution.ToString(), region = item.Region.Path, regionName = item.Region.RegionName, item.VectorSi, item.PressurePascal }),
                 bodyForces = (compiled.Analysis.BodyForces??[]).Select(item=>new{item.Id,item.AccelerationMetersPerSecondSquared}),
                 requestedResults=compiled.Analysis.RequestedFields.Order().Select(f=>Aetheris.FEA.Analysis.AnalysisResultContracts.Describe(f,compiled.Analysis.Mode)),
                 lattice = new { compiled.Analysis.Lattice.CountX, compiled.Analysis.Lattice.CountY, compiled.Analysis.Lattice.CountZ },experimentalShell=compiled.Analysis.ExperimentalShell,layeredPlate=compiled.Analysis.LayeredPlate,
@@ -1710,6 +1757,18 @@ Model CanonicalPanel {
         {
             foreach(var diagnostic in issues) stderr.WriteLine($"{diagnostic.Code}: {diagnostic.Message}");
             if(strategy!=null) stdout.WriteLine($"Mode {strategy.SelectedMode} (source {strategy.AuthoredMode})");
+            if(adaptive!=null)
+            {
+                var start=compiled.Analysis.Lattice;
+                stdout.WriteLine($"Starting grid {start.CountX} x {start.CountY} x {start.CountZ}{(latticeOverride==null?", chosen from the shape":"")}. Quadratic cells, refined where the stress is least resolved.".Replace("Quadratic cells",cellOrder==SolidCellOrder.Quadratic?"Quadratic cells":"Linear cells"));
+                stdout.WriteLine("cycle  dof      leaves  depth  peak von Mises      strain energy  error est.  refined");
+                foreach(var c in adaptive.Cycles)
+                    stdout.WriteLine($"{c.Cycle,5}  {c.DegreesOfFreedom,7}  {c.Leaves,6}  {c.DeepestLevel,5}  {c.PeakVonMisesPascal/1e6,10:F3} MPa  {c.StrainEnergyJoule,13:E4} J  {c.RelativeErrorEstimate,9:P1}  {c.Refined,7}");
+                if(adaptive.Cycles.Count>0&&adaptive.Cycles[^1].PeakPosition is { } at)
+                    stdout.WriteLine($"Peak at ({at.X*1000:F2}, {at.Y*1000:F2}, {at.Z*1000:F2}) mm. {adaptive.Status}: {adaptive.StopReason}");
+                else stdout.WriteLine($"{adaptive.Status}: {adaptive.StopReason}");
+                if(AtSupports is { } held) stdout.WriteLine(FormattableString.Invariant($"Within {SupportClearance*1000:0.##} mm of a rigid restraint the stress reaches {held/1e6:F2} MPa. It has no finite value at the edge of a perfectly rigid support and is left out of the peak."));
+            }
             if(study!=null)
             {
                 foreach(var q in study.Quantities)
@@ -1720,6 +1779,7 @@ Model CanonicalPanel {
             var summary=$"{compiled.Analysis.Id}: {label}converged in {result.Solver.Iterations} iterations";
             if (maxDisplacement.HasValue) summary+=$"; max |u|={maxDisplacement:R} m";
             if (maxVonMises.HasValue) summary+=$"; max von Mises={maxVonMises:R} Pa";
+            if (adaptive?.PeakErrorEstimate is { } error && maxVonMises.HasValue) summary+=FormattableString.Invariant($" (estimated error {error*100:0.0}%)");
             if (result.LayeredPlate?.PeakAbsoluteHoopPascal is { } peak) summary+=$"; max |rim hoop|={peak:R} Pa";
             if (!experimental && deckSupported) summary+=$"; Abaqus SHA-256={abaqusHash}";
             summary+=$"; {report.responseStatus}";
@@ -1844,6 +1904,9 @@ Model CanonicalPanel {
             Directory.CreateDirectory(Path.GetDirectoryName(debugPath)!);
             File.WriteAllText(debugPath, SurfaceMeshIrDebug.ToJson(document));
         }
+        // The planner's document explains the plan; the file gets the flat faces as graded cells.
+        var planned = document;
+        document = SurfaceMeshIrTessellator.WithFlatCells(imported.Value, document);
         var outputPath = Path.GetFullPath(output ?? Path.ChangeExtension(fullInput, string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase) ? ".obj" : ".stl"));
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         if (string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase))
@@ -1858,7 +1921,7 @@ Model CanonicalPanel {
             {
                 command = "mesh", success = true, pipeline = "SurfaceMeshIR", input = fullInput, outputPath, format = "obj",
                 coverage = SurfaceMeshIrTessellator.Audit(imported.Value),
-                planarAudit = SurfaceMeshIrPlanarAudit.Analyze(document),
+                planarAudit = SurfaceMeshIrPlanarAudit.Analyze(planned),
                 patchCount = document.Metrics.PatchCount, cellCount = document.Metrics.CellCount, polygonCount = obj.PolygonCount,
                 quadCount = obj.QuadCount, triangleCount = obj.TriangleCount, boundaryPolygonCount = obj.BoundaryPolygonCount,
                 quadPercentage = obj.PolygonCount == 0 ? 0d : (double)obj.QuadCount / obj.PolygonCount * 100d,
@@ -1947,7 +2010,7 @@ Model CanonicalPanel {
         var source = File.ReadAllText(fullPath);
         if (!SculptingAuthoring.IsSculptingSource(source) && SectionChainAuthoringParser.IsSectionChainSource(source))
             return RunSectionChain(["inspect", fullPath, .. args.Skip(1)], stdout, stderr);
-        var frontend = FirmamentFrontendSchemas.Select(source);
+        var frontend = FirmamentFrontendSchemas.SelectAuthored(source);
         if (!frontend.IsSuccess)
         {
             return WriteFrontendRejection(frontend, source, fullPath, "inspect", json, stdout, stderr);
@@ -1996,22 +2059,6 @@ Model CanonicalPanel {
             else if (sculpt.IsSuccess) { stdout.WriteLine($"Sculpting model {sculpt.ModelName}: output {sculpt.OutputState?.AuthoredName ?? sculpt.OutputMesh!.Name} ({sculpt.OutputState?.StateId.Value ?? sculpt.OutputMesh!.StateId})"); foreach (var state in sculpt.States.Values) stdout.WriteLine($"State {state.AuthoredName}: {state.StateId} <- {state.PredecessorStateId?.Value ?? "<initial>"}"); }
             else WriteFrontendDiagnostics(SculptingAuthoring.KernelDiagnostics(sculpt).Select(d=>FirmamentBuildAdmissionValidation.Present(d,fullPath,source)),stderr);
             return sculpt.IsSuccess ? 0 : 1;
-        }
-        if (PipingAuthoring.IsPipingSource(source))
-        {
-            var piping = PipingAuthoring.Compile(source, fullPath);
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "inspect", success = piping.IsSuccess, input = fullPath, domain = "Piping", piping = piping.Report, diagnostics = piping.KernelDiagnostics().Select(d => FirmamentBuildAdmissionValidation.Present(d, fullPath, source)).ToArray() }, JsonOptions));
-            else if (piping.IsSuccess && piping.Report is { } pipingReport) stdout.WriteLine($"Piping system {pipingReport.PipingSystem}: {pipingReport.Connections.Count} connections, {pipingReport.Routes.Count} routes, {pipingReport.PipeSegments.Count} pipe segments, {pipingReport.Fittings.Count} fittings, {pipingReport.Nozzles.Count} equipment nozzles, {pipingReport.Mates.Count} endpoint mates");
-            else foreach (var diagnostic in piping.KernelDiagnostics().Select(d => FirmamentBuildAdmissionValidation.Present(d, fullPath, source))) stderr.WriteLine($"{diagnostic.SourceFile}:{diagnostic.Line}:{diagnostic.Column}: {diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}");
-            return piping.IsSuccess ? 0 : 1;
-        }
-        if (StructuralAuthoring.IsStructuralSource(source))
-        {
-            var structural = StructuralAuthoring.Compile(source, fullPath);
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "inspect", success = structural.IsSuccess, input = fullPath, domain = "Structural", structural = structural.Report, diagnostics = structural.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,fullPath,source)).ToArray() }, JsonOptions));
-            else if (structural.IsSuccess && structural.Report is { } structuralReport) stdout.WriteLine($"Structure {structuralReport.Structure}: {structuralReport.Members.Count} members, {structuralReport.Joints.Count} joints, {structuralReport.Welds.Count} welds, {structuralReport.CutList.Count} cut-list groups");
-            else WriteFrontendDiagnostics(structural.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,fullPath,source)),stderr);
-            return structural.IsSuccess ? 0 : 1;
         }
         if (frontend.Schema == FirmamentFrontendSchema.SectionChain)
         {
@@ -2120,7 +2167,7 @@ Model CanonicalPanel {
         }
         if (CircularSweepAuthoring.IsSweepSource(source))
         {
-            var miter = sweepSource is null ? null : MiterSweep.TryBuild(sweepSource);
+            var miter = sweepSource is null ? null : MiterSweep.TryBuildSpatial(sweepSource);
             var profile = sweepSource is null || miter is not null ? null : ProfileArcSweep.TryParse(sweepSource);
             var cubic = sweepSource is null || miter is not null || profile is not null || sweepCurves.Count == 0
                 ? null : CubicCircularSweep.TryParse(sweepSource, sweepCurves);
@@ -2132,7 +2179,7 @@ Model CanonicalPanel {
                 : authored is null ? [] : authored.IsSuccess ? CircularSweepBRepMaterializer.Validate(authored.Value) : authored.Diagnostics.Select(item => item.Message)).ToArray();
             var sweepSuccess = (miter?.IsSuccess ?? profile?.IsSuccess ?? cubic?.IsSuccess ?? authored?.IsSuccess) == true && sweepDiagnostics.Length == 0;
             object? sweep = miter?.IsSuccess == true
-                ? new { miter.Value.Name, miter.Value.Path, miter.Value.Section, miter.Value.SegmentCount, miter.Value.Length, join = "Miter" }
+                ? new { miter.Value.Name, miter.Value.Path, miter.Value.Section, miter.Value.SegmentCount, miter.Value.Length, join = miter.Value.Join }
                 : profile?.IsSuccess == true
                 ? new { profile.Value.Name, profile.Value.Profile, profile.Value.WallThickness, path = profile.Value.Path.Name,
                     segments = profile.Value.Path.Segments.Select(segment => new { segment.Name, segment.SemanticKind, geometry = segment.Geometry.GetType().Name, segment.StableId }) }
@@ -2151,7 +2198,7 @@ Model CanonicalPanel {
                 conceptPaths = sweepSource is null ? [] : ProfileAuthoringParser.InspectConceptPaths(sweepSource), diagnostics = sweepDiagnostics
             };
             if (json) stdout.WriteLine(JsonSerializer.Serialize(sweepReport, JsonOptions));
-            else if (sweepSuccess && miter is not null) stdout.WriteLine($"Sweep {miter.Value.Name}: {miter.Value.SegmentCount} mitered runs");
+            else if (sweepSuccess && miter is not null) stdout.WriteLine($"Sweep {miter.Value.Name}: {miter.Value.SegmentCount} {(miter.Value.Join == "Miter" ? "mitered runs" : "straights and bends")}");
             else if (sweepSuccess && profile is not null) stdout.WriteLine($"Sweep {profile.Value.Name}: profile {profile.Value.Profile} along {profile.Value.Path.Name}");
             else if (sweepSuccess && cubic is not null) stdout.WriteLine($"Sweep {cubic.Value.Name}: {cubic.Value.Diameter:G6} mm diameter along {cubic.Value.Path.Name}");
             else if (sweepSuccess) stdout.WriteLine($"Sweep {authored!.Value.Name}: {authored.Value.Path.Segments.Count} segments, {authored.Value.Diameter:G6} mm diameter");
@@ -2966,7 +3013,7 @@ Model CanonicalPanel {
         }
         var validationSource=File.ReadAllText(sourcePath);
         var authoredValidationSource = validationSource;
-        var frontend = FirmamentFrontendSchemas.Select(validationSource);
+        var frontend = FirmamentFrontendSchemas.SelectAuthored(validationSource);
         if (!frontend.IsSuccess) return WriteFrontendRejection(frontend, validationSource, sourcePath, "validate", json, stdout, stderr);
         validationSource = frontend.Source;
         var domain = FirmamentCommandRouting.Select(validationSource, sourcePath, frontend.Schema);
@@ -3074,38 +3121,6 @@ Model CanonicalPanel {
             else stdout.WriteLine($"Plateau validation: {payload.status}");
             return plateau.IsSuccess ? 0 : 1;
         }
-        if (domain == FirmamentCommandDomain.Piping)
-        {
-            if (parseOnly) return RejectParseOnly("Piping");
-            var piping = PipingAuthoring.Compile(validationSource, Path.GetFullPath(sourcePath));
-            var payload = new { source = sourcePath, status = piping.IsSuccess ? "valid" : "invalid", domain = "Piping", validationLevel = piping.IsSuccess ? "Built" : "BuildRejected", parserRoute = "UnifiedPiping", summary = new { fatalDiagnosticCount = piping.Diagnostics.Count, warningDiagnosticCount = 0, connections = piping.Report?.Connections.Count ?? 0, routes = piping.Report?.Routes.Count ?? 0 }, diagnostics = piping.KernelDiagnostics().Select(d => FirmamentBuildAdmissionValidation.Present(d, Path.GetFullPath(sourcePath), validationSource)).ToArray() };
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = payload }, JsonOptions));
-            else
-            {
-                stdout.WriteLine($"Firmament V2 Piping validation: {payload.status} ({payload.summary.fatalDiagnosticCount} fatal, 0 warning)");
-                foreach (var d in payload.diagnostics) stderr.WriteLine($"{d.SourceFile}:{d.Line}:{d.Column}: {d.Severity} {d.Code}: {d.Message}");
-            }
-            return piping.IsSuccess ? 0 : 1;
-        }
-        if (domain == FirmamentCommandDomain.Structural)
-        {
-            if (parseOnly)
-            {
-                var diagnostics = StructuralAuthoring.Analyze(validationSource, Path.GetFullPath(sourcePath))
-                    .Select(d => FirmamentBuildAdmissionValidation.Present(d, sourcePath, validationSource)).ToArray();
-                var accepted = diagnostics.All(d => d.Severity is not ("error" or "fatal"));
-                var staticReport = new { source = sourcePath, status = accepted ? "parsed-not-built" : "invalid", domain = "Structural",
-                    validationLevel = accepted ? "ParsedNotBuilt" : "BindingRejected", parserRoute = "UnifiedStructural", diagnostics };
-                if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = staticReport }, JsonOptions));
-                else { stdout.WriteLine("Structural static analysis: " + staticReport.status); WriteFrontendDiagnostics(diagnostics, stderr); }
-                return accepted ? 0 : 1;
-            }
-            var structural = StructuralAuthoring.Compile(validationSource, Path.GetFullPath(sourcePath));
-            var payload = new { source = sourcePath, status = structural.IsSuccess ? "valid" : "invalid", domain = "Structural", validationLevel=structural.IsSuccess?"Built":"BuildRejected", parserRoute="UnifiedStructural", summary = new { fatalDiagnosticCount = structural.Diagnostics.Count, warningDiagnosticCount = 0, members = structural.Report?.Members.Count ?? 0, joints = structural.Report?.Joints.Count ?? 0 }, diagnostics = structural.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,sourcePath,authoredValidationSource)).ToArray() };
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = payload }, JsonOptions));
-            else {stdout.WriteLine($"Firmament V2 Structural validation: {payload.status} ({payload.summary.fatalDiagnosticCount} fatal, 0 warning)");WriteFrontendDiagnostics(payload.diagnostics,stderr);}
-            return structural.IsSuccess ? 0 : 1;
-        }
         if (domain == FirmamentCommandDomain.SectionChain)
         {
             var section = SectionChainAuthoringParser.CompileFile(sourcePath, materialize: !parseOnly);
@@ -3147,7 +3162,7 @@ Model CanonicalPanel {
         if (domain == FirmamentCommandDomain.Sweep)
         {
             var sweepSource = ExpandSweepInspectionSource(validationSource, out var sweepExpansionDiagnostics, out var sweepCurves);
-            var miter = sweepSource is null ? null : MiterSweep.TryBuild(sweepSource);
+            var miter = sweepSource is null ? null : MiterSweep.TryBuildSpatial(sweepSource);
             var profile = sweepSource is null || miter is not null ? null : ProfileArcSweep.TryParse(sweepSource);
             var cubic = sweepSource is null || miter is not null || profile is not null || sweepCurves.Count == 0
                 ? null : CubicCircularSweep.TryParse(sweepSource, sweepCurves);
@@ -3166,7 +3181,7 @@ Model CanonicalPanel {
             }
             var sweepDiagnostics = sweepFailures.Select(message => FirmamentBuildAdmissionValidation.Present(new KernelDiagnostic(
                 KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message, "Firmament.Sweep"), sourcePath, validationSource)).ToArray();
-            var domainName = miter is not null ? "MiterSweep" : profile is not null ? "ProfileArcSweep"
+            var domainName = miter is not null ? miter.IsSuccess && miter.Value.Join == "Bend" ? "Path3Sweep" : "MiterSweep" : profile is not null ? "ProfileArcSweep"
                 : cubic is not null ? "CubicCircularSweep" : "CircularSweep";
             var payload = new { source = sourcePath, status = valid ? (parseOnly ? "parsed-not-built" : "valid") : "invalid", domain = domainName,
                 validationLevel = valid ? (parseOnly ? "ParsedNotBuilt" : "Built") : "BuildRejected", parserRoute = "UnifiedSweep",
@@ -3177,7 +3192,7 @@ Model CanonicalPanel {
             if (json) stdout.WriteLine(JsonSerializer.Serialize(new { firmamentV2Validation = payload }, JsonOptions));
             else
             {
-                var description = miter is not null ? "Miter Sweep" : profile is null ? "Circular Sweep" : "Profile Sweep";
+                var description = domainName == "Path3Sweep" ? "Path3 Sweep" : miter is not null ? "Miter Sweep" : profile is null ? "Circular Sweep" : "Profile Sweep";
                 stdout.WriteLine($"Firmament V2 {description} validation: {payload.status} ({payload.summary.fatalDiagnosticCount} fatal, 0 warning)");
                 foreach (var diagnostic in sweepDiagnostics)
                     stdout.WriteLine($"{diagnostic.SourceFile}:{diagnostic.Line}:{diagnostic.Column} {diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}");
@@ -4655,6 +4670,14 @@ Model CanonicalPanel {
             return AssemblyUsdCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "motion", StringComparison.Ordinal))
             return AssemblyMotionCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
+        if (string.Equals(args[0], "route", StringComparison.Ordinal))
+            return AssemblyRouteCommand.Run(args[1..], stdout, stderr);
+        if (string.Equals(args[0], "cutlist", StringComparison.Ordinal))
+            return AssemblyCutListCommand.Run(args[1..], stdout, stderr);
+        if (string.Equals(args[0], "parts", StringComparison.Ordinal))
+            return AssemblyPartsCommand.Run(args[1..], stdout, stderr);
+        if (string.Equals(args[0], "check", StringComparison.Ordinal))
+            return AssemblyCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
         if (string.Equals(args[0], "export-glb", StringComparison.Ordinal))
             return AssemblyGlbCommand.Run(args.Skip(1).ToArray(), stdout, stderr);
 
@@ -4841,12 +4864,13 @@ Model CanonicalPanel {
             stdout.WriteLine($"Assembly: {ir.Name} ({ir.Schema})");
             stdout.WriteLine("Product tree:");
             foreach (var instance in ir.Instances.OrderBy(x => x.Path.Segments.Count).ThenBy(x => x.Path.ToString(), StringComparer.Ordinal))
-                stdout.WriteLine($"{new string(' ', (instance.Path.Segments.Count - 1) * 2)}- {instance.Path.Segments[^1]} [{instance.Kind}] = {instance.DefinitionIdentity}; placement={instance.PlacementAuthority}");
+                stdout.WriteLine($"{new string(' ', (instance.Path.Segments.Count - 1) * 2)}- {instance.Path.Segments[^1]} [{instance.Kind}] = {ir.DefinitionName(instance.DefinitionIdentity)}; placement={instance.PlacementAuthority}");
             stdout.WriteLine("Mates:");
             foreach (var mate in ir.Mates.Concat((ir.AssemblyDefinitions ?? []).SelectMany(definition => definition.LocalMates)).DistinctBy(mate => mate.StableId))
             {
-                var definition = ir.Interfaces.Single(item => item.StableId == mate.InterfaceStableId);
-                stdout.WriteLine($"- {mate.Name}: Interface<{definition.Family}> {mate.InterfaceStableId} ({string.Join(", ", mate.Roles.Select(x => x.Role + "=" + x.ParticipantPath))}); status={mate.ValidationStatus}");
+                // An imported Subassembly's local Mate can use an Interface that only its own module declares.
+                var definition = ir.Interfaces.SingleOrDefault(item => item.StableId == mate.InterfaceStableId);
+                stdout.WriteLine($"- {mate.Name}: Interface<{definition?.Family.ToString() ?? "module"}> {mate.InterfaceStableId} ({string.Join(", ", mate.Roles.Select(x => x.Role + "=" + x.ParticipantPath))}); status={mate.ValidationStatus}");
                 foreach (var constraint in ir.PlacementConstraints.Concat((ir.AssemblyDefinitions ?? [])
                              .SelectMany(item => item.LocalPlacementConstraints ?? []))
                              .Where(constraint => constraint.MateStableId == mate.StableId))
@@ -4862,6 +4886,9 @@ Model CanonicalPanel {
             }
             foreach (var joint in ir.Joints ?? [])
                 stdout.WriteLine($"    Joint {joint.Name}: {joint.Family}; parent={joint.ParentOccurrenceId}; child={joint.ChildOccurrenceId}; DOF={joint.DegreesOfFreedom}; default={joint.DefaultState:G6}{(joint.Family == MechanicalInterfaceFamily.Revolute ? "deg" : joint.Family == MechanicalInterfaceFamily.Prismatic ? "mm" : "")}");
+            if (ir.Contacts.Count > 0) stdout.WriteLine("Contacts:");
+            foreach (var contact in ir.Contacts)
+                stdout.WriteLine($"- {contact.Name}: {contact.Kind}, {contact.Status.ToString().ToLowerInvariant()}; {contact.APort} | {contact.BPort}; gap={contact.GapMm?.ToString("G6") ?? (contact.Fused is null ? "open" : "shared-space")}mm area={contact.AreaMm2:G6}mm2");
             var definitions = ir.AssemblyDefinitions ?? [];
             if (definitions.Count > 0)
             {
@@ -4869,7 +4896,7 @@ Model CanonicalPanel {
                 foreach (var definition in definitions.OrderBy(item => item.DefinitionIdentity, StringComparer.Ordinal))
                 {
                     var uses = ir.Instances.Count(item => item.DefinitionIdentity == definition.DefinitionIdentity);
-                    stdout.WriteLine($"- {definition.DefinitionIdentity}: occurrences={uses}; local-instances={definition.LocalInstances.Count}; public=[{string.Join(",", definition.PublicSemantics.Select(item => item.ExposedName))}]");
+                    stdout.WriteLine($"- {ir.DefinitionName(definition.DefinitionIdentity)}: occurrences={uses}; local-instances={definition.LocalInstances.Count}; public=[{string.Join(",", definition.PublicSemantics.Select(item => item.ExposedName))}]");
                 }
             }
             if (ir.SourceDependencies is { Count: > 0 })
@@ -4910,7 +4937,7 @@ Model CanonicalPanel {
                     stdout.WriteLine($"- residual {residual.ConstraintStableId}: position={residual.PositionResidualMm:G6}mm angle={residual.AngularResidualRadians:G6}rad {(residual.Passed ? "passed" : "failed")}");
                 stdout.WriteLine("BOM:");
                 foreach (var group in ir.Instances.Where(x => x.Kind == AssemblyInstanceKind.Part).GroupBy(x => x.DefinitionIdentity, StringComparer.Ordinal).OrderBy(x => x.Key, StringComparer.Ordinal))
-                    stdout.WriteLine($"- {group.Key}: quantity={group.Count()} instances=[{string.Join(",", group.Select(x => x.Path))}]");
+                    stdout.WriteLine($"- {ir.DefinitionName(group.Key)}: quantity={group.Count()} instances=[{string.Join(",", group.Select(x => x.Path))}]");
             }
             stdout.WriteLine("Tolerance stackups:");
             foreach (var stack in ir.ToleranceStackups)
@@ -5826,7 +5853,13 @@ Model CanonicalPanel {
             else foreach (var diagnostic in diagnostics) stderr.WriteLine($"{diagnostic.SourceFile}:{diagnostic.Line}:{diagnostic.Column}: {diagnostic.Severity} {diagnostic.Code}: {diagnostic.Message}");
             return 1;
         }
+        if (!json) foreach (var warning in export.Diagnostics) stderr.WriteLine($"{args[0]}: warning {warning.Message}");
         var fullOutput = Path.GetFullPath(output); Directory.CreateDirectory(Path.GetDirectoryName(fullOutput)!); File.WriteAllText(fullOutput, export.Value);
+        if (AssemblyCutList.Of(compilation.Ir!) is { } cutList)
+        {
+            var cutListPath = Path.ChangeExtension(fullOutput, ".cutlist.json"); File.WriteAllText(cutListPath, cutList.ToJson());
+            if (!json) stdout.WriteLine($"Cut list: {cutListPath}");
+        }
         var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(export.Value)));
         stdout.WriteLine(json ? JsonSerializer.Serialize(new { success = true, output = fullOutput, sha256 = hash, occurrenceCount = compilation.Ir!.Instances.Count - 1, definitionCount = compilation.Geometry!.Artifact.Definitions.Count + (compilation.Ir.AssemblyDefinitions?.Count ?? 0) }, JsonOptions) : $"Exported native AP242 assembly: {fullOutput} sha256={hash}");
         return 0;
@@ -6449,6 +6482,7 @@ Model CanonicalPanel {
         stdout.WriteLine($"   or: {AsmExportAp242Usage[7..]}");
         stdout.WriteLine($"   or: {AssemblyUsdCommand.Usage}");
         stdout.WriteLine($"   or: {AssemblyMotionCommand.Usage}");
+        stdout.WriteLine($"   or: {AssemblyCheckCommand.Usage}");
         stdout.WriteLine($"   or: {AssemblyGlbCommand.Usage}");
         stdout.WriteLine($"   or: {Presentation3DCommand.Usage}");
         stdout.WriteLine();

@@ -33,14 +33,25 @@ public sealed class AssemblyM0Parser
         return ParseGraph(FirmamentModuleGraph.Load(text, project.RootDocument, project));
     }
 
-    private ParseResult ParseGraph(FirmamentModuleGraph graph)
+    internal static ParseResult ParseGraph(FirmamentModuleGraph graph)
     {
         if (graph.Diagnostics.Count > 0) return new(null, graph.Diagnostics, 0);
         var projection = graph.ProjectSource(graph.Root);
-        var parsed = ParseBound(projection.Text, graph.Root.Path, graph, graph.Root, projection);
+        var parsed = new AssemblyM0Parser().ParseBound(projection.Text, graph.Root.Path, graph, graph.Root, projection);
+        if (parsed.IsSuccess) { graph.CheckExpandedLock(); if (graph.Diagnostics.Count > 0) return parsed with { Source = null, Diagnostics = graph.Diagnostics }; }
         return parsed with { Source = parsed.Source is null ? null : parsed.Source with
             { SourceDependencies = graph.Dependencies.Concat(parsed.Source.SourceDependencies ?? []).DistinctBy(d => d.Path).ToArray() } };
     }
+
+    private static bool OwnsStatement(DeclarationSyntax statement, DeclarationSyntax owner) => statement.Type.Name.Text switch
+    {
+        "Interface" or "Mate" or "Closure" or "Spring" or "Pattern" or "Expose" or "expose" or "Relation" or "FrameTransform" or "Pmi" or "Motion" or "Keyframes" or "Appearance" or "Material" => true,
+        "Assert" or "ToleranceStackup" => true,
+        "Struct" => statement.Modifiers.Any(m => m.Name.Text == "Concept"),
+        // A Template's own expansion checks its Requires, and takes them out.
+        "Require" => owner.Modifiers.Any(m => m.Name.Text == "Template") || AssemblyClearance.Is(statement),
+        _ => false,
+    };
 
     internal static string FindAllowedSourceRoot(string path)
     {
@@ -85,12 +96,26 @@ public sealed class AssemblyM0Parser
         var project = graph?.Project ?? projectContext;
         var watch = Stopwatch.StartNew();
         var diagnostics = new List<AssemblyDiagnostic>();
+        // A document of its own that writes other length units is read as its projection in mm, like an imported one.
+        if (projection is null && FirmamentModuleGraph.Projection.OfDocument(input, sourceIdentity) is { } millimetres)
+            (projection, input) = (millimetres, millimetres.Text);
+        input = StandardSectionLibrary.Resolve(input);
+        ParseResult Early(IEnumerable<AssemblyDiagnostic> found) =>
+            new(null, projection?.AuthoredText is null ? found.ToArray() : found.Select(projection.Map).ToArray(), watch.Elapsed.TotalMilliseconds);
         var syntax = FirmamentSyntaxParser.Parse(input, sourceIdentity);
         if (!syntax.IsSuccess)
-            return new(null, syntax.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
-                { SourceSpan = d.SourceSpan is { } span ? new(sourceIdentity, span.Start, span.Length) : null }).ToArray(), watch.Elapsed.TotalMilliseconds);
+            return Early(syntax.Diagnostics.Select(d => new AssemblyDiagnostic(d.Code, d.Message)
+                { SourceSpan = d.SourceSpan is { } span ? new(sourceIdentity, span.Start, span.Length) : null }));
+        // An Analysis says nothing about the product. The solver reads it from the same source.
+        if (AssemblyAnalyses.Of(syntax.Document) is { Count: > 0 } analyses)
+            syntax = FirmamentSyntaxParser.Parse(input = AssemblyAnalyses.Without(input, analyses), sourceIdentity);
+        diagnostics.AddRange(ConceptLayoutAdmission.Check(input, syntax.Document).Select(d => new AssemblyDiagnostic(d.Code, d.Message)
+            { SourceSpan = new(sourceIdentity, d.SourceSpan!.Start, d.SourceSpan.Length) }));
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax.Document))
         {
+            if (declaration.Occurrence && declaration.Body?.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => FirmamentSyntaxFields.SameField(d.Type.Name.Text, "Bind")) is { } bind)
+                diagnostics.Add(new("assembly-bind-removed", $"bind has been removed. Write the route of '{declaration.Name?.Text}' as a Path3 of a Concept Struct, which may name ports, and place the part along it: Placement {{ along: lines.{declaration.Name?.Text} }}.")
+                    { SourceSpan = new(sourceIdentity, bind.Type.Name.Span.Start, bind.Type.Name.Span.Length) });
             if (declaration.Occurrence)
                 foreach (var field in declaration.Body?.Statements.OfType<FieldSyntax>() ?? [])
                     if (!AssemblyAppearanceAuthoring.OwnsSelectionField(field.Name.Text))
@@ -98,26 +123,47 @@ public sealed class AssemblyM0Parser
                             $"Unknown field '{field.Name.Text}' on occurrence '{declaration.Name?.Text}'.", sourceIdentity, field.Name.Span));
             if (declaration.Type.Name.Text is "Assembly" or "Subassembly")
             {
+                // Every statement here has a reader further down. One without a reader would be lost without a word.
+                foreach (var lost in declaration.Occurrence ? [] : declaration.Body?.Statements.OfType<DeclarationSyntax>().Where(d => !d.Occurrence && !OwnsStatement(d, declaration)) ?? [])
+                    diagnostics.Add(new(lost.Type.Name.Text == "Require" ? "assembly-require-unsupported" : "assembly-statement-unknown", lost.Type.Name.Text == "Require"
+                        ? $"Inside an Assembly, a Require is about Clearance. Others are checked for a document or a Template: write '{lost.Name?.Text}' before {declaration.Type.Name.Text} '{declaration.Name?.Text}', or give that a Template's parameters."
+                        : $"{declaration.Type.Name.Text} '{declaration.Name?.Text}' cannot hold '{lost.Type.Name.Text}'.") { SourceSpan = new(sourceIdentity, lost.Type.Name.Span.Start, lost.Type.Name.Span.Length) });
                 // Anchor is the field consumed by this owner. Product declarations,
                 // mates, layouts and motion clauses have their own binders below.
                 var fields = declaration.Body?.Statements.OfType<FieldSyntax>().ToArray() ?? [];
-                foreach (var field in fields.Where(f => !FirmamentSyntaxFields.SameField(f.Name.Text, "Anchor") && !AssemblyPmiAuthoring.OwnsRootField(f.Name.Text)))
+                foreach (var field in fields.Where(f => !FirmamentSyntaxFields.SameField(f.Name.Text, "Anchor") && !AssemblyPmiAuthoring.OwnsRootField(f.Name.Text)
+                    && !(declaration.Occurrence && AssemblyAppearanceAuthoring.OwnsSelectionField(f.Name.Text))))
                     diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-field-unknown",
                         $"Unknown field '{field.Name.Text}' in {declaration.Type.Name.Text} '{declaration.Name?.Text}'.", sourceIdentity, field.Span));
                 if (fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Anchor")) > 1)
                     diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-field-duplicate", "Anchor may be declared only once.", sourceIdentity, declaration.Span));
             }
         }
+        // A part compiles with only the declarations it uses, so a document's own requirements are checked once, here.
+        var requires = syntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d is { Type.Name.Text: "Require", Initializer: not null, Name: not null }).ToArray();
+        if (requires.Length > 0)
+        {
+            var values = new FirmamentCompileTimeValues(input); values.UseDataBinding(new FirmamentDataBinding(input));
+            _ = FirmamentV2TemplateExpansion.ReadDataCatalog(input, [], values, initialize: true);
+            var predicates = new FirmamentConcepts(input, values);
+            foreach (var require in requires)
+            {
+                var before = predicates.Diagnostics.Count;
+                if (!predicates.Check(require.Initializer!, require.Name!.Text))
+                    diagnostics.Add(new("assembly-require-failed", (predicates.Diagnostics.Skip(before).LastOrDefault()?.Message ?? $"Require '{require.Name.Text}' failed.").Replace("; no geometry was admitted", "", StringComparison.Ordinal))
+                        { SourceSpan = new(sourceIdentity, require.Span.Start, require.Span.Length) });
+            }
+        }
         AssemblyPublishedPorts.ValidatePublicationSyntax(syntax.Document, sourceIdentity, diagnostics);
-        if (diagnostics.Count > 0) return new(null, diagnostics, watch.Elapsed.TotalMilliseconds);
-        input = FirmamentSourceSpelling.Normalize(input);
+        if (diagnostics.Count > 0) return Early(diagnostics);
+        input = AssemblyPlainParts.Lower(FirmamentSourceSpelling.Normalize(input), name => graph?.TryReference(name, out _) == true, exported is null ? null : module?.Text);
         var blankcommentsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.blank-comments");
         var source = Regex.Replace(input, "\"(?:\\\\.|[^\"\\\\])*\"|//[^\\r\\n]*", m => m.Value.StartsWith('"') ? m.Value : new string(' ',m.Length));
         blankcommentsPhase.Dispose();
         var pmiPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.pmi");
         var annotations = AssemblyPmiAuthoring.Parse(ref source, sourceIdentity, diagnostics);
         pmiPhase.Dispose();
-        if (diagnostics.Count > 0) return new(null, diagnostics, watch.Elapsed.TotalMilliseconds);
+        if (diagnostics.Count > 0) return Early(diagnostics);
         var patternDiagnostics = new List<string>();
         var patternsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.patterns");
         var pointDiagnostics = new List<FirmamentV2ValidationDiagnostic>();
@@ -140,9 +186,17 @@ public sealed class AssemblyM0Parser
         }
         if (expandedPatterns is null || patternDiagnostics.Count>0) return Done(null);
         source = expandedPatterns.Source;
+        var memberSyntax = new Lazy<FirmamentSyntaxOrigins>(() => new(syntax.Document, FirmamentSyntaxParser.Parse(expandedPatterns.Source).Document));
+        var members = AssemblyMembers.Lower(ref source, module is null ? null : () => FirmamentSourceSpelling.Normalize(graph!.ProjectSource(module, null, partContext: true).Text),
+            exported is null ? null : (name, text) => module!.Added[name] = text, span => memberSyntax.Value.Find(span) is { } authored
+            ? new(sourceIdentity, authored.Start, authored.Length) : null, diagnostics);
+        if (diagnostics.Count > 0) return Done(null);
         var concreteSyntax = FirmamentSyntaxParser.Parse(source).Document;
         var motionSyntax = AssemblyMotionAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, diagnostics);
         var motionOrigins = new FirmamentSyntaxOrigins(syntax.Document, concreteSyntax);
+        var contacts = AssemblyContactAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, expandedPatterns.PrivateNames, members,
+            span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
+        var clearances = AssemblyClearance.Extract(concreteSyntax, ref source, span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
         IReadOnlyList<ToleranceStackupAssertSource> Stackups(string ownerName)
         {
             var owner = concreteSyntax.Statements.OfType<DeclarationSyntax>()
@@ -211,15 +265,20 @@ public sealed class AssemblyM0Parser
         var portCache = new Dictionary<string, IReadOnlyList<SemanticValue>>(StringComparer.Ordinal);
         IReadOnlyList<SemanticValue> Ports(string identity)
         {
-            if (graph?.TryReference(identity, out var imported) == true)
-                return graph.Ports(imported, identity, diagnostics, PortCache);
+            // An expanded Template no longer holds the document's other Templates. Its parts come from the document itself.
+            var expanded = exported?.Modifiers.Any(m => m.Name.Text == "Template") == true && identity.Contains('<') && !identity.StartsWith("SectionChainFile<", StringComparison.Ordinal)
+                && !identity.StartsWith("LoftFile<", StringComparison.Ordinal) && !identity.StartsWith("ExternalStep<", StringComparison.Ordinal);
+            if (graph?.TryReference(identity, out var imported) == true || expanded && (imported = graph!.LocalPart(module!, identity)) is not null)
+                return graph!.Ports(imported!, identity, diagnostics, PortCache);
             if (!portCache.TryGetValue(identity, out var ports))
                 using (var portsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.ports")) portCache[identity] = ports = AssemblyPublishedPorts.BindAuthored(identity, portDeclarations, sourceIdentity, diagnostics, project, portDependencies, PortCache);
             return ports;
         }
         var templateRanges = new List<(int Start, int Length)>();
         var assemblydefinitionsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.assembly-definitions");
-        var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph);
+        var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph,
+            // Before a later definition uses it: a solved occurrence keeps what its definition holds at that moment.
+            d => d with { Contacts = contacts.TryGetValue(d.Name, out var own) ? own : d.Contacts, LocalRoot = members.Attach(d.Name, d.LocalRoot) with { Clearances = clearances.TryGetValue(d.Name, out var kept) ? kept : [] } }).ToArray();
         assemblydefinitionsPhase.Dispose();
         // Template-produced Assembly bodies are declarations, not exported roots.
         // Blank them without changing offsets, then locate the single root Assembly.
@@ -236,6 +295,7 @@ public sealed class AssemblyM0Parser
         var tree = ParseTree(body, sourceIdentity, diagnostics, assemblyDefinitions, interfaces, specializationCache, gearAuthorities, Ports, graph, source);
         treePhase.Dispose();
         if (tree is null) return Done(null);
+        tree = members.Attach(assemblyHeader.Groups["name"].Value, tree) with { Clearances = clearances.TryGetValue(assemblyHeader.Groups["name"].Value, out var required) ? required : [] };
         var exportedSemantics = ParseAssemblyExposes(body, tree, sourceIdentity, diagnostics, out var exposedMates, assemblyHeader.Index + assemblyHeader.Length);
         if (exported is not null)
         {
@@ -252,7 +312,7 @@ public sealed class AssemblyM0Parser
         tree = AssemblyDatumAuthoring.Bind(body, tree, layout, interfaces, diagnostics, out var datumFrames, Ports);
         datumbindPhase.Dispose();
         frames = frames.Concat(datumFrames).ToArray();
-        var result = new AssemblySource(assemblyHeader.Groups["name"].Value, tree, interfaces, mates, anchor, relations, asserts, sourceIdentity, definitionSource, assemblyDefinitions, SourceDependencies: portDependencies, FrameTransforms: frames, Patterns: expandedPatterns.Document?.Patterns, ConceptPoints: expandedPatterns.Document?.ConceptPoints, AppearanceCatalog: appearanceCatalog, Annotations: annotations) { ModuleGraph = graph, MotionSyntax = motionSyntax, MapMotionDiagnostic = MapMotion, ExposedMates = exposedMates };
+        var result = new AssemblySource(assemblyHeader.Groups["name"].Value, tree, interfaces, mates, anchor, relations, asserts, sourceIdentity, definitionSource, assemblyDefinitions, SourceDependencies: portDependencies, FrameTransforms: frames, Patterns: expandedPatterns.Document?.Patterns, ConceptPoints: expandedPatterns.Document?.ConceptPoints, AppearanceCatalog: appearanceCatalog, Annotations: annotations) { ModuleGraph = graph, MotionSyntax = motionSyntax, MapMotionDiagnostic = MapMotion, ExposedMates = exposedMates, PatternNames = expandedPatterns.PrivateNames, Contacts = contacts.GetValueOrDefault(assemblyHeader.Groups["name"].Value) ?? [] };
         return Done(result);
 
         ParseResult Done(AssemblySource? value) { watch.Stop(); return new(value,
@@ -303,7 +363,7 @@ public sealed class AssemblyM0Parser
             if (!Enum.TryParse<MechanicalInterfaceFamily>(familyName, out var family) || !Enum.IsDefined(family)
                 || explicitFamily && (declaration.Type.Arguments.Count != 1 || declaration.Type.Arguments[0] is not { Name: null, Default: null, Value: ReferenceSyntax }))
             { diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-interface-family-invalid",
-                $"Invalid Interface family header '{source.Substring(declaration.Type.Span.Start, declaration.Type.Span.Length)}'; expected Custom, Fixed, Axial, Revolute, Prismatic or Gear.", sourceIdentity, declaration.Type.Span)); continue; }
+                $"Invalid Interface family header '{source.Substring(declaration.Type.Span.Start, declaration.Type.Span.Length)}'; expected Custom, Fixed, Axial, Revolute, Prismatic, Gear or Contact.", sourceIdentity, declaration.Type.Span)); continue; }
             foreach (var error in syntax.Diagnostics.Where(d => d.Severity is "error" or "fatal"
                 && d.SourceSpan is { } location && location.Start >= declaration.Span.Start && location.Start < declaration.Span.Start + declaration.Span.Length))
                 diagnostics.Add(new(error.Code, error.Message) { SourceSpan = new(sourceIdentity, error.SourceSpan!.Start, error.SourceSpan.Length) });
@@ -345,12 +405,14 @@ public sealed class AssemblyM0Parser
             }
             if (explicitFamily && requirements.Length == 0)
             {
+                // The author may name the two roles.
+                var (first, second) = roles.Length == 2 ? (roles[0].Name, roles[1].Name) : ("A", "B");
                 requirements = family switch
                 {
-                    MechanicalInterfaceFamily.Fixed => [new(PlacementConstraintKind.FrameCoincident, "A", ".", "B", ".")],
-                    MechanicalInterfaceFamily.Axial => [new(PlacementConstraintKind.AxisCoincident, "A", "Axis", "B", "Axis")],
-                    MechanicalInterfaceFamily.Revolute => [new(PlacementConstraintKind.AxisCoincident, "A", "Axis", "B", "Axis"), new(PlacementConstraintKind.PlaneCoincident, "A", "Seat", "B", "Seat")],
-                    MechanicalInterfaceFamily.Prismatic => [new(PlacementConstraintKind.FrameCoincident, "A", ".", "B", ".")],
+                    MechanicalInterfaceFamily.Fixed => [new(PlacementConstraintKind.FrameCoincident, first, ".", second, ".")],
+                    MechanicalInterfaceFamily.Axial => [new(PlacementConstraintKind.AxisCoincident, first, "Axis", second, "Axis")],
+                    MechanicalInterfaceFamily.Revolute => [new(PlacementConstraintKind.AxisCoincident, first, "Axis", second, "Axis"), new(PlacementConstraintKind.PlaneCoincident, first, "Seat", second, "Seat")],
+                    MechanicalInterfaceFamily.Prismatic => [new(PlacementConstraintKind.FrameCoincident, first, ".", second, ".")],
                     _ => []
                 };
             }
@@ -389,7 +451,10 @@ public sealed class AssemblyM0Parser
         public AssemblyFramePlacementSource? FramePlacement { get; set; }
         public AssemblyDatumSeat? DatumSeat { get; set; }
         public AssemblyMaterialSelection? MaterialSelection { get; set; }
-        public IReadOnlyList<AssemblyRouteInput>? RouteInputs { get; set; }
+        public AssemblyMember? Member { get; set; }
+        public AssemblyPathSource? AlongPath { get; set; }
+        public AssemblyStationSource? AtStation { get; set; }
+        public IReadOnlyList<AssemblyClearanceSource> Clearances { get; set; } = [];
     }
 
     private static IReadOnlyList<AssemblyDefinitionSource> ParseAssemblyDefinitions(string source, string sourceIdentity,
@@ -398,7 +463,7 @@ public sealed class AssemblyM0Parser
         List<AssemblyDiagnostic> diagnostics, List<(int Start, int Length)> ranges,
         Func<string, IReadOnlyList<ToleranceStackupAssertSource>> stackups,
         Func<string, IReadOnlyList<SemanticValue>>? publishedPorts = null,
-        IReadOnlyList<AssemblyLayoutDatum>? layout = null, FirmamentModuleGraph? graph = null)
+        IReadOnlyList<AssemblyLayoutDatum>? layout = null, FirmamentModuleGraph? graph = null, Func<AssemblyDefinitionSource, AssemblyDefinitionSource>? complete = null)
     {
         var result = new List<AssemblyDefinitionSource>();
         foreach (Match template in Regex.Matches(source,
@@ -440,6 +505,7 @@ public sealed class AssemblyM0Parser
                  .. staticProvenance],
                 anchor, localMates, ParseRelations(body, diagnostics), stackups(name), exposedRelations, claimedConcept,
                 ParseFrameTransforms(body, sourceIdentity, diagnostics).Concat(datumFrames).ToArray()) { ExposedMates = exposedMates });
+            if (complete is not null) result[^1] = complete(result[^1]);
         }
         return result;
     }
@@ -480,6 +546,8 @@ public sealed class AssemblyM0Parser
                 AssemblyPath.Parse(match.Groups["internalFrom"].Value), AssemblyPath.Parse(match.Groups["internalTo"].Value))).ToArray();
     }
 
+    /// <summary>Marks one of the Regions that a Subassembly publishes for a whole Pattern, with the name they share.</summary>
+    internal const string ExposedGroup = "assembly-expose-group";
     private static IReadOnlyList<SemanticValue> ParseAssemblyExposes(string body, AssemblyMemberSource root, string sourceIdentity, List<AssemblyDiagnostic> diagnostics,
         out IReadOnlyDictionary<string, AssemblyExposedMateSource> exposedMates, int bodyOffset)
     {
@@ -490,12 +558,21 @@ public sealed class AssemblyM0Parser
         var block = BalancedBody(body, header.Index + header.Length - 1, diagnostics, "Assembly Expose") ?? string.Empty;
         var result = new List<SemanticValue>();
         var consumed = new List<FirmamentV2SourceSpan>();
-        foreach (Match expose in Regex.Matches(block, @"\b(?<type>Semantic|Axis|Plane|Point|Dimension|DatumFrame|Gear)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<path>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*;", RegexOptions.CultureInvariant))
+        var members = new List<(string Type, string Name, string Path, string? Group)>();
+        foreach (Match expose in Regex.Matches(block, @"\b(?<type>Semantic|Axis|Plane|Point|Dimension|DatumFrame|Gear|Region|Part)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<path>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*;", RegexOptions.CultureInvariant))
         {
             consumed.Add(new(expose.Index, expose.Length));
-            var alias = expose.Groups["name"].Value;
+            string type = expose.Groups["type"].Value, name = expose.Groups["name"].Value, path = expose.Groups["path"].Value;
+            // Region Screws = Bolts.Screw.Shaft; is that Region of the Screw at every site of the Pattern Bolts.
+            if (type == "Region" && path.Split('.') is [var pattern, var part, ..] and var parts && root.Children.SingleOrDefault(c => c.Name == pattern) is { IsEncapsulatedDefinition: false, Children.Count: > 0 } sites
+                && sites.Children.All(s => s.Name != part && s.Children.Any(c => c.Name == part)))
+                members.AddRange(sites.Children.Select(s => (type, name + "_" + s.Name, string.Join('.', [pattern, s.Name, .. parts[1..]]), (string?)name)));
+            else members.Add((type, name, path, null));
+        }
+        foreach (var (type, alias, path, group) in members)
+        {
             if (result.Any(value => value.ExposedName == alias)) { diagnostics.Add(new("assembly-expose-duplicate-name", $"Assembly Expose declares '{alias}' more than once.")); continue; }
-            var segments = expose.Groups["path"].Value.Split('.');
+            var segments = path.Split('.');
             var child = root.Children.SingleOrDefault(item => item.Name == segments[0]);
             var memberIndex = 1;
             // Structural pattern groups are owned by this definition. Traverse
@@ -503,23 +580,31 @@ public sealed class AssemblyM0Parser
             while (child is not null && !child.IsEncapsulatedDefinition && memberIndex < segments.Length
                 && child.Children.SingleOrDefault(item => item.Name == segments[memberIndex]) is { } nested)
             { child = nested; memberIndex++; }
+            // A whole part, for a contact that fuses it. It publishes nothing of the part's own.
+            if (type == "Part" && child is { Kind: AssemblyInstanceKind.Part } && segments.Length == memberIndex)
+            {
+                result.Add(new SemanticValue("assembly-part:" + path + ":expose:" + alias, new("Part"), [], [], [],
+                    [new("assembly-expose", alias, path, SemanticSourceSpan.Generated(sourceIdentity))], null, SemanticSourceSpan.Generated(sourceIdentity), alias));
+                continue;
+            }
             SemanticValue? value = child is null ? null : segments.Length == memberIndex ? child.TypedEndpoint
                 : child.ExposedSemantics.SingleOrDefault(item => item.ExposedName == segments[memberIndex]);
             for (var i = memberIndex + 1; value is not null && i < segments.Length; i++) value = value.ExposedMembers.GetValueOrDefault(segments[i]);
             if (value is null)
             {
-                diagnostics.Add(new("assembly-expose-unresolved-path", $"Assembly Expose '{alias}' references nonexistent internal path '{expose.Groups["path"].Value}'."));
+                diagnostics.Add(new("assembly-expose-unresolved-path", $"Assembly Expose '{alias}' references nonexistent internal path '{path}'."));
                 continue;
             }
-            var expectedType = expose.Groups["type"].Value;
-            var semanticType = expectedType switch { "DatumFrame" => "AssemblyDatumFrame", "Dimension" => "Length", _ => expectedType };
+            var expectedType = type;
+            var semanticType = expectedType switch { "DatumFrame" => "AssemblyDatumFrame", "Dimension" => "Length", "Region" => "BoundaryRegion", _ => expectedType };
             if (expectedType != "Semantic" && !string.Equals(value.Type.Name, semanticType, StringComparison.Ordinal))
             {
-                diagnostics.Add(new("assembly-expose-type-mismatch", $"Assembly Expose '{alias}' declares {expectedType} but '{expose.Groups["path"].Value}' is {value.Type}."));
+                diagnostics.Add(new("assembly-expose-type-mismatch", $"Assembly Expose '{alias}' declares {expectedType} but '{path}' is {value.Type}."));
                 continue;
             }
             result.Add(new SemanticValue(value.StableIdentity + ":expose:" + alias, value.Type, value.Capabilities.Values, value.Bindings,
-                value.ExposedMembers.Values, [.. value.Provenance, new("assembly-expose", alias, expose.Groups["path"].Value, SemanticSourceSpan.Generated(sourceIdentity))],
+                value.ExposedMembers.Values, [.. value.Provenance, new("assembly-expose", alias, path, SemanticSourceSpan.Generated(sourceIdentity)),
+                    .. group is null ? [] : new SemanticProvenance[] { new(ExposedGroup, group, path, SemanticSourceSpan.Generated(sourceIdentity)) }],
                 value.AuthoredSourceSpan, value.GeneratedSourceSpan, alias));
         }
         foreach (var statement in FirmamentSyntaxParser.Parse(block).Document.Statements)
@@ -569,7 +654,7 @@ public sealed class AssemblyM0Parser
         };
         var specializedRoot = Replace(definition.LocalRoot) with { IsEncapsulatedDefinition = false };
         var localSource = new AssemblySource(definition.Name, specializedRoot, definition.LocalInterfaces ?? interfaces, definition.LocalMates ?? [], definition.LocalAnchor ?? new([definition.Name]),
-            definition.LocalDimensionalRelations ?? [], definition.LocalStackupAsserts ?? [], sourceIdentity, FrameTransforms: definition.FrameTransforms);
+            definition.LocalDimensionalRelations ?? [], definition.LocalStackupAsserts ?? [], sourceIdentity, FrameTransforms: definition.FrameTransforms) { Contacts = definition.Contacts };
         var watch = Stopwatch.StartNew();
         var local = new AssemblyM0Compiler().Compile(localSource);
         watch.Stop();
@@ -611,7 +696,7 @@ public sealed class AssemblyM0Parser
             [.. definition.Provenance, new("assembly-template-specialization", definition.Name, specializationIdentity, SemanticSourceSpan.Generated(sourceIdentity))],
             local.Ir.Instances, local.Ir.Mates, local.Ir.Placements, local.Ir.DimensionalRelations, local.Ir.ToleranceStackups,
             publicSemantics, publicRelations, watch.Elapsed.TotalMilliseconds,
-            local.Ir.PlacementConstraints, local.Ir.Datums, local.Ir.DatumMateSolutions, local.Ir.FitResults, local.Ir.AxisSeats, local.Ir.Joints, local.Ir.FrameDependencies) { PublicJointChannels = publicChannels };
+            local.Ir.PlacementConstraints, local.Ir.Datums, local.Ir.DatumMateSolutions, local.Ir.FitResults, local.Ir.AxisSeats, local.Ir.Joints, local.Ir.FrameDependencies) { PublicJointChannels = publicChannels, LocalContacts = local.Ir.ContactSources };
         specializedRoot = specializedRoot with { ExposedSemantics = publicSemantics, IsEncapsulatedDefinition = true, SolvedAssemblyDefinition = definitionIr, DefinitionIdentity = specializationIdentity };
         specializationCache[specializationIdentity] = specializedRoot;
         return RenameOccurrence(specializedRoot, occurrenceName);
@@ -716,10 +801,14 @@ public sealed class AssemblyM0Parser
         IReadOnlyDictionary<string, GearAir>? gearAuthorities = null,
         Func<string, IReadOnlyList<SemanticValue>>? publishedPorts = null, FirmamentModuleGraph? graph = null, string? bindingSource = null)
     {
-        // One bounded generic argument list is admitted in a Part definition. The
+        // One generic argument list is admitted, whose arguments may have one of their own. The
         // inner '>' belongs to the Firmament Template application, not the XML-like tag.
-        var tagPattern = new Regex(@"<(?<close>/)?(?<kind>Assembly|Part|Panel)\s*(?<rest>[^<>]*(?:<[^<>]*>[^<>]*)?)>", RegexOptions.CultureInvariant);
+        var tagPattern = new Regex(@"<(?<close>/)?(?<kind>Assembly|Part|Panel)\s*(?<rest>[^<>]*(?:<(?:[^<>]|<[^<>]*>)*>[^<>]*)?)>", RegexOptions.CultureInvariant);
         var matches = tagPattern.Matches(body).Cast<Match>().ToArray();
+        // Any other tag would vanish together with what it places.
+        foreach (Match other in Regex.Matches(body, @"(?<!\w)<(?<kind>[A-Za-z_]\w*)\s+(?<name>[A-Za-z_]\w*)\s*=", RegexOptions.CultureInvariant))
+            if (other.Groups["kind"].Value is not ("Assembly" or "Part" or "Panel"))
+                diagnostics.Add(new("assembly-tree-invalid-tag", $"'<{other.Groups["kind"].Value} {other.Groups["name"].Value} = …>' is not a tag of the tree. Write <Part Name = Definition>, or <Assembly Name = Definition> for a Subassembly."));
         MutableNode? root = null;
         var stack = new Stack<(MutableNode node, int bodyStart)>();
         foreach (var tag in matches)
@@ -730,25 +819,26 @@ public sealed class AssemblyM0Parser
             {
                 var rest = tag.Groups["rest"].Value.Trim();
                 var nodeMatch = kind == "Assembly"
-                    ? Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)(?:\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<[^>]*>)?))?$")
-                    : Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<[^>]*>)?)$");
+                    ? Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)(?:\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?))?$")
+                    : Regex.Match(rest, @"^(?<name>[A-Za-z_]\w*)\s*=\s*(?<definition>[A-Za-z_]\w*(?:\s*<(?:[^<>]|<[^<>]*>)*>)?)$");
                 if (!nodeMatch.Success) { diagnostics.Add(new("assembly-tree-invalid-tag", $"Invalid <{kind}> tree tag '{tag.Value}'.")); continue; }
                 var node = new MutableNode(nodeMatch.Groups["name"].Value, kind == "Assembly" ? AssemblyInstanceKind.Assembly : kind == "Panel" ? AssemblyInstanceKind.Panel : AssemblyInstanceKind.Part,
-                    kind == "Assembly" ? (nodeMatch.Groups["definition"].Success ? (graph?.TryReference(nodeMatch.Groups["definition"].Value, out _) == true ? nodeMatch.Groups["definition"].Value.Trim() : NormalizeIdentity(nodeMatch.Groups["definition"].Value)) : nodeMatch.Groups["name"].Value) : nodeMatch.Groups["definition"].Value);
+                    kind == "Assembly" ? (nodeMatch.Groups["definition"].Success ? (graph?.TryReference(nodeMatch.Groups["definition"].Value, out _) == true ? nodeMatch.Groups["definition"].Value.Trim() : NormalizeIdentity(nodeMatch.Groups["definition"].Value)) : nodeMatch.Groups["name"].Value) : graph?.Definition(nodeMatch.Groups["definition"].Value) ?? nodeMatch.Groups["definition"].Value);
                 if (kind == "Assembly" && nodeMatch.Groups["definition"].Success)
                 {
                     AssemblyMemberSource? instantiated;
                     if (graph?.TryReference(node.Definition, out var imported) == true)
                     {
                         var external = graph.ParseAssembly(imported, node.Definition, bindingSource ?? body);
-                        diagnostics.AddRange(external.Diagnostics);
+                        diagnostics.AddRange(external.Diagnostics.Select(FirmamentModuleGraph.Projection.Authored));
                         if (external.Source is { } unit && external.IsSuccess)
                         {
                             var specializedIdentity = node.Definition.Contains('<') ? imported.Identity + "_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(node.Definition)))[..16] : imported.Identity;
+                            graph.NameUnit(specializedIdentity, node.Definition);
                             var definition = new AssemblyDefinitionSource(specializedIdentity, "__Unit", "__Unit", unit.Root,
                                 imported.Identity, [new("inventory-module", imported.Path, imported.Definition, imported.Origin)],
                                 unit.Anchor, unit.Mates, unit.DimensionalRelations, unit.StackupAsserts, FrameTransforms: unit.FrameTransforms)
-                                { LocalInterfaces = unit.Interfaces, ExposedMates = unit.ExposedMates };
+                                { LocalInterfaces = unit.Interfaces, ExposedMates = unit.ExposedMates, Contacts = unit.Contacts };
                             instantiated = InstantiateAssemblyDefinition(node.Name, specializedIdentity, [definition], unit.Interfaces,
                                 specializationCache ?? new Dictionary<string, AssemblyMemberSource>(StringComparer.Ordinal), imported.Path, diagnostics);
                         }
@@ -765,6 +855,7 @@ public sealed class AssemblyM0Parser
                         node.IsEncapsulatedDefinition = true;
                         node.SolvedAssemblyDefinition = instantiated.SolvedAssemblyDefinition;
                         node.TypedEndpoint = instantiated.TypedEndpoint;
+                        node.Clearances = instantiated.Clearances;
                     }
                 }
                 if (stack.Count > 0) { node.Parent = stack.Peek().node; node.Parent.Children.Add(node); }
@@ -778,10 +869,11 @@ public sealed class AssemblyM0Parser
                 { diagnostics.Add(new("assembly-tree-unbalanced", $"Unexpected closing tag '{tag.Value}'.")); continue; }
                 var open = stack.Pop();
                 var nodeBody = body[open.bodyStart..tag.Index];
+                // A material on a Subassembly is that of its parts which state none.
+                if (open.node.Kind == AssemblyInstanceKind.Assembly && !nodeBody.Contains('<')) open.node.MaterialSelection = AssemblyAppearanceAuthoring.Selection(nodeBody, diagnostics);
                 if (open.node.Kind is AssemblyInstanceKind.Part or AssemblyInstanceKind.Panel)
                 {
                     open.node.MaterialSelection = AssemblyAppearanceAuthoring.Selection(nodeBody, diagnostics);
-                    open.node.RouteInputs = AssemblyRouteBindings.Parse(nodeBody, diagnostics);
                     open.node.Semantics.AddRange(ParseSemantics(nodeBody, open.node.Definition, sourceIdentity, diagnostics));
                     if (open.node.Kind == AssemblyInstanceKind.Part && publishedPorts is not null)
                         open.node.Semantics.AddRange(publishedPorts(open.node.Definition));
@@ -843,12 +935,12 @@ public sealed class AssemblyM0Parser
         if (root is null) diagnostics.Add(new("assembly-tree-missing", "Assembly body requires a nested <Assembly Name> product tree."));
         AssemblyMemberSource Freeze(MutableNode node) => new(node.Name, node.Kind, node.Definition,
             node.Children.Select(Freeze).ToArray(), node.Semantics, [], [new("assembly-source", node.Name, node.Definition, SemanticSourceSpan.Generated(sourceIdentity))],
-            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection, RouteInputs: node.RouteInputs);
+            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection) { Member = node.Member, AlongPath = node.AlongPath, AtStation = node.AtStation, Clearances = node.Clearances };
         return root is null ? null : Freeze(root);
 
         MutableNode ToMutable(AssemblyMemberSource source)
         {
-            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, RouteInputs = source.RouteInputs };
+            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, Member = source.Member, AlongPath = source.AlongPath, AtStation = source.AtStation, Clearances = source.Clearances };
             mutable.Semantics.AddRange(source.ExposedSemantics);
             mutable.Children.AddRange(source.Children.Select(ToMutable));
             return mutable;
@@ -920,6 +1012,12 @@ public sealed class AssemblyM0Parser
                 members.Add(new SemanticValue(binding.DimensionStableId, new("Length"), [new DimensionalCapability()], [binding], exposedName: dim.Groups["name"].Value,
                     provenance: [new("Firmament-tol", dim.Groups["name"].Value, dim.Value, SemanticSourceSpan.Generated(sourceIdentity))]));
                 caps.Add(new DimensionalCapability()); if (!bindings.OfType<TolerancedDimensionBinding>().Any()) bindings.Add(binding);
+            }
+            foreach (Match whole in Regex.Matches(block, @"\bInt\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<value>-?\d+)\s*;", RegexOptions.CultureInvariant))
+            {
+                var id = $"definition:{definition}:{name}:{whole.Groups["name"].Value}";
+                members.Add(new SemanticValue(id, new("Int"), [new DimensionalCapability()], [new TolerancedDimensionBinding(Number(whole.Groups["value"].Value), 0, 0, "", id)], exposedName: whole.Groups["name"].Value,
+                    provenance: [new("part-definition", definition, whole.Groups["name"].Value, SemanticSourceSpan.Generated(sourceIdentity))]));
             }
             var duplicate = members.GroupBy(m => m.ExposedName).FirstOrDefault(g => g.Count() > 1);
             if (duplicate is not null)

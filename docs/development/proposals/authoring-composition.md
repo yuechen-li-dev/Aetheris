@@ -40,7 +40,7 @@ Implementation references: [assembly foundation](../../public/firmament/assembly
 [datum seating](../../public/firmament/datum-seating.md), [coaxial mating](concept-axis-mating.md),
 [profile boundary edits](../../public/firmament/profile-boundary-edits.md),
 [Functions and point collections](../../public/firmament/concept-points-and-functions.md), and
-[point wire routes](../../public/firmament/wire-point-routes.md).
+[paths](../../public/firmament/paths.md).
 
 ### Additional wins beyond the original eleven items
 
@@ -447,7 +447,7 @@ Extend the existing typed value evaluator rather than inventing an assembly-only
 
 Extended design: [Wire routing and Concept guides](wire-routing-and-guides.md)
 adds hard Via points, locked arc-length guide intervals and bounded connector
-planning. The [three-point guitar migration](../../public/firmament/wire-point-routes.md) is implemented; guided
+planning. The [three-point guitar migration](../../public/firmament/paths.md) is implemented; guided
 routing now has a bounded Line3 guide and placed-port binding; obstacle search remains deferred.
 
 **Original friction (three-point slice resolved):** each guitar string needed Python to calculate directions, bend angle, tangent setbacks and its placement basis. WireForm already owns the exact straight/bend construction.

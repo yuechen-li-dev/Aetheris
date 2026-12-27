@@ -1,0 +1,13 @@
+// Euler and Timoshenko: a 20 mm rod, 200 mm long, held at one end with 100 N across the other. At half length the
+// bending stress is 32 M / (pi d^3) = 12.73 MPa. The end travels 0.170 mm.
+Model Rod {
+    units: mm
+    Cylinder Bar { radius: 10mm; height: 200mm }
+    Analysis LinearElastic Bent {
+        Body: Bar
+        Material: Standard.Materials.Steel.ASTM_A36
+        Fixed Root { Region: Bar.face(-Z); Components: [X, Y, Z] }
+        Force End { Region: Bar.face(+Z); Vector: [0N, -100N, 0N] }
+        Results: [Displacement, Stress, ReactionForce]
+    }
+}

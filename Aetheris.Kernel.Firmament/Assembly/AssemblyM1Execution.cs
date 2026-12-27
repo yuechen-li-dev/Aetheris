@@ -29,6 +29,9 @@ public sealed record AssemblyExecutedGeometry(
     IReadOnlyDictionary<string, BrepBody> DefinitionBodies,
     IReadOnlyDictionary<string, BrepBody> InstanceBodies)
 {
+    /// <summary>The STEP text of each part whose annotations go with it into the assembly.</summary>
+    internal IReadOnlyDictionary<string, string> DefinitionPmiSources { get; init; } = new Dictionary<string, string>();
+    internal IReadOnlyDictionary<string, IReadOnlyDictionary<int, PartFaceName>> DefinitionFaceNames { get; init; } = new Dictionary<string, IReadOnlyDictionary<int, PartFaceName>>();
     public IReadOnlyDictionary<string, FirmamentCirRetention> DefinitionCir { get; init; } = new Dictionary<string, FirmamentCirRetention>();
     public IReadOnlyDictionary<string, IReadOnlyList<ConceptIrStructInstance>> DefinitionConcepts { get; init; } = new Dictionary<string, IReadOnlyList<ConceptIrStructInstance>>();
 }
@@ -76,6 +79,9 @@ internal sealed record MaterializedAssemblyDefinition(
     string? DeclarationScope = null)
 {
     public IReadOnlyList<ConceptIrStructInstance> Concepts { get; init; } = [];
+    public IReadOnlyDictionary<int, PartFaceName>? FaceNames { get; init; }
+    /// <summary>The source asked for geometry only, so the part's annotations stay out of the assembly.</summary>
+    public bool GeometryOnly { get; init; }
 }
 
 /// <summary>
@@ -275,7 +281,7 @@ internal static partial class AssemblyDefinitionMaterializer
               + application
               + "}" + Environment.NewLine;
         IReadOnlyList<SemanticValue> publishedPorts = [];
-        if (System.Text.RegularExpressions.Regex.IsMatch(module,@"\bExpose\s*\{\s*Semantic\s+[A-Za-z_]\w*\s*\{"))
+        if (System.Text.RegularExpressions.Regex.IsMatch(module, @"\bExpose\s*\{" + AssemblyPublishedPorts.PartPublicationPattern))
         {
             var expansion = FirmamentTemplateSourceCompiler.Expand(module,out var expansionDiagnostics);
             if (expansion is null || expansionDiagnostics.Count > 0)
@@ -309,6 +315,7 @@ internal static partial class AssemblyDefinitionMaterializer
                 diagnostics.Add(new("assembly-definition-reimport-failed", $"Definition '{definitionIdentity}' AP242 reimport failed: {diagnostic.Message}"));
             return null;
         }
+        publishedPorts = AssemblyRegionPorts.Bind(publishedPorts, "__AssemblyPart", module, build.Value, import.Value, definitionIdentity, diagnostics);
         var specialization = build.Value.ConceptIr?.TemplateInstantiations?.LastOrDefault()?.SpecializationIdentity
             ?? "ordinary:" + definitionIdentity;
         var provenance = new List<SemanticProvenance>
@@ -325,7 +332,7 @@ internal static partial class AssemblyDefinitionMaterializer
         var stableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)))[..16];
         var artifact = new AssemblyDefinitionArtifactIr(stableId, definitionIdentity, specialization, hash, Metrics(import.Value), provenance);
         return new(definitionIdentity, specialization, import.Value, semantics, artifact, build.Value.StepText, build.Value.Cir)
-        { Concepts = build.Value.ConceptDisplayValues };
+        { Concepts = build.Value.ConceptDisplayValues, FaceNames = AssemblyRegionPorts.Names("__AssemblyPart", module, build.Value, import.Value) };
     }
 
     private static IEnumerable<SemanticValue> WindingSemantics(FirmamentWireFormReport? wire,
@@ -357,7 +364,14 @@ internal static partial class AssemblyDefinitionMaterializer
                 new(id + ":frame", new("DatumFrame"), [new DatumFrameCapability()],
                     [new ExactDatumFrameBinding(o[0], o[1], o[2], x[0], x[1], x[2], y.X, y.Y, y.Z, z[0], z[1], z[2], id + ":frame")], exposedName: "Frame"),
                 new(id + ":clear-diameter", new("Length"), [new DimensionalCapability()],
-                    [new TolerancedDimensionBinding(datum.ClearDiameterMm, 0, 0, "mm", id + ":clear-diameter")], exposedName: "ClearDiameter")
+                    [new TolerancedDimensionBinding(datum.ClearDiameterMm, 0, 0, "mm", id + ":clear-diameter")], exposedName: "ClearDiameter"),
+                // The coil's own measures, so relations derive compression from geometry rather than a side table.
+                new(id + ":height", new("Length"), [new DimensionalCapability()],
+                    [new TolerancedDimensionBinding(datum.HeightMm, 0, 0, "mm", id + ":height")], exposedName: "Height"),
+                new(id + ":pitch", new("Length"), [new DimensionalCapability()],
+                    [new TolerancedDimensionBinding(datum.PitchMm, 0, 0, "mm", id + ":pitch")], exposedName: "Pitch"),
+                new(id + ":wire-diameter", new("Length"), [new DimensionalCapability()],
+                    [new TolerancedDimensionBinding(datum.WireDiameterMm, 0, 0, "mm", id + ":wire-diameter")], exposedName: "WireDiameter")
             ];
             yield return new(id, new("Semantic"), [new AxisCapability(), new DatumFrameCapability(), new DimensionalCapability()],
                 exposedMembers: members, provenance: provenance, authoredSourceSpan: span, exposedName: operation.Name);
@@ -431,11 +445,25 @@ internal static partial class AssemblyDefinitionMaterializer
     }
 }
 
-public sealed class AssemblyM1Pipeline
+public sealed partial class AssemblyM1Pipeline
 {
     private readonly AssemblyDefinitionCache? cache;
     public AssemblyM1Pipeline() { }
-    internal AssemblyM1Pipeline(AssemblyDefinitionCache cache) => this.cache = cache;
+    internal AssemblyM1Pipeline(AssemblyDefinitionCache cache, bool placedInScene = false) => (this.cache, overlapSeverity) = (cache, placedInScene ? AssemblyDiagnosticSeverity.Warning : AssemblyDiagnosticSeverity.Error);
+    /// <summary>An Assembly is a product to build, so parts that share space undeclared are an error. One that a Scene only places is a picture of it.</summary>
+    private readonly AssemblyDiagnosticSeverity overlapSeverity = AssemblyDiagnosticSeverity.Error;
+    /// <summary>In place of <see cref="AssemblyPaths.Resolve"/>, for <see cref="AssemblyRoute"/>, which compiles an assembly without the path that it is to find.</summary>
+    internal Func<AssemblySource, List<AssemblyDiagnostic>, AssemblySource?>? LayPaths { get; init; }
+    internal AssemblyM1CompilationResult CompileText(string text, string path) => CompileParsed(AssemblyM0Parser.ParseGraph(Modules.FirmamentModuleGraph.Load(text, path)), null);
+
+    /// <summary>Compiles, and also records how an author would name each part's faces, for <see cref="AssemblyContactDraft"/>.</summary>
+    public AssemblyM1CompilationResult CompileForDraft(string path)
+    {
+        AssemblyRegionPorts.CollectNames = true;
+        try { return CompileFile(path); }
+        finally { AssemblyRegionPorts.CollectNames = false; }
+    }
+
     public AssemblyM1CompilationResult CompileFile(string path, AssemblyPartMaterializer? domainMaterializer = null)
     {
         var parsed = new AssemblyM0Parser { PortCache = cache?.PublishedPorts }.ParseFile(path);
@@ -470,8 +498,8 @@ public sealed class AssemblyM1Pipeline
         if (!parsed.IsSuccess || parsed.Source is null) return new(null, null, parsed.Diagnostics);
         var diagnostics = parsed.Diagnostics.ToList();
         var routeWatch = Stopwatch.StartNew();
-        AssemblySource? routeSource; IReadOnlyList<AssemblyRouteBindingEvidence> routeBindings;
-        using (BuildPerfTrace.Phase("assembly.route-bindings")) routeSource = AssemblyRouteBindings.Resolve(parsed.Source, diagnostics, out routeBindings);
+        AssemblySource? routeSource;
+        using (BuildPerfTrace.Phase("assembly.paths")) routeSource = LayPaths is { } lay ? lay(parsed.Source, diagnostics) : AssemblyPaths.Resolve(parsed.Source, diagnostics);
         if (routeSource is null) return new(null, null, diagnostics);
         parsed = parsed with { Source = routeSource };
         routeWatch.Stop();
@@ -497,6 +525,8 @@ public sealed class AssemblyM1Pipeline
                 ? AssemblyDefinitionMaterializer.MaterializeModule(parsed.Source.ModuleGraph, imported, identity, diagnostics, cache)
                 : cache is null ? Build() : cache.Materialize(identity, parsed.Source.DefinitionSource,
                     parsed.Source.SourceIdentity, diagnostics, project, Build, localCatalog: true);
+            // What a part says about its own layout holds wherever it is used, not only where a unit asks for it.
+            if (definition is not null) parsed.Source.ModuleGraph?.CheckLayout(identity, definition.Body, definition.Semantics, diagnostics);
             if (definition is not null) definitions.Add(definition.DefinitionIdentity, definition);
         }
         materializationWatch.Stop();
@@ -507,15 +537,24 @@ public sealed class AssemblyM1Pipeline
         if (compiled.Ir is null) return new(null, null, diagnostics, compiled.Performance);
         var geometryWatch = Stopwatch.StartNew();
         AssemblyExecutedGeometry? geometry; AssemblyIr validatedIr;
-        using (BuildPerfTrace.Phase("assembly.execute")) geometry = Execute(compiled.Ir, definitions, diagnostics, out validatedIr, cache);
+        using (BuildPerfTrace.Phase("assembly.execute")) geometry = Execute(compiled.Ir, definitions, diagnostics, out validatedIr, overlapSeverity, cache);
+        if (geometry is not null)
+        {
+            var surfaces = new AssemblyContactGeometry(validatedIr, geometry);
+            validatedIr = MeasureMembers(validatedIr, geometry);
+            using (BuildPerfTrace.Phase("assembly.contacts")) validatedIr = validatedIr with { Contacts = AssemblyContactAuthoring.Measure(validatedIr, geometry, surfaces, diagnostics) };
+            using (BuildPerfTrace.Phase("assembly.clearances")) validatedIr = validatedIr with { Clearances = AssemblyClearance.Measure(validatedIr, geometry, surfaces, diagnostics) };
+            using (BuildPerfTrace.Phase("assembly.overlaps")) validatedIr = ValidateSolidOverlap(validatedIr, geometry, surfaces, diagnostics, overlapSeverity, cache,
+                definitions.Values.Where(d => d.InputKey is not null).ToDictionary(d => d.DefinitionIdentity, d => d.InputKey!, StringComparer.Ordinal));
+        }
         geometryWatch.Stop();
         var performance = compiled.Performance is null ? null : compiled.Performance with
         {
             DefinitionMaterializationMilliseconds = materializationWatch.Elapsed.TotalMilliseconds,
             GeometryExecutionMilliseconds = geometryWatch.Elapsed.TotalMilliseconds,
-            RouteBindingMilliseconds = routeWatch.Elapsed.TotalMilliseconds
+            PathMilliseconds = routeWatch.Elapsed.TotalMilliseconds
         };
-        return new(validatedIr with { RouteBindings = routeBindings }, geometry, diagnostics, performance)
+        return new(validatedIr, geometry, diagnostics, performance)
         {
             DefinitionInputKeys = definitions.Values.Where(definition => definition.InputKey is not null)
                 .ToDictionary(definition => definition.DefinitionIdentity, definition => definition.InputKey!, StringComparer.Ordinal)
@@ -616,7 +655,7 @@ public sealed class AssemblyM1Pipeline
     }
 
     private static AssemblyExecutedGeometry? Execute(AssemblyIr ir, IReadOnlyDictionary<string, MaterializedAssemblyDefinition> definitions, List<AssemblyDiagnostic> diagnostics, out AssemblyIr validatedIr,
-        AssemblyDefinitionCache? cache = null)
+        AssemblyDiagnosticSeverity overlapSeverity, AssemblyDefinitionCache? cache = null)
     {
         var instances = new Dictionary<string, BrepBody>(StringComparer.Ordinal);
         // A world body is determined by its definition's input key and its exact transform.
@@ -667,7 +706,7 @@ public sealed class AssemblyM1Pipeline
             : constraint).ToArray();
         foreach (var residual in residuals.Where(item => !item.Passed))
             diagnostics.Add(new("assembly-mate-geometry-residual", $"Constraint '{residual.ConstraintStableId}' residual position={residual.PositionResidualMm:G6}mm angle={residual.AngularResidualRadians:G6}rad."));
-        using (BuildPerfTrace.Phase("assembly.validate-interference")) ValidateSolidInterference(ir, instances, diagnostics);
+        using (BuildPerfTrace.Phase("assembly.validate-interference")) ValidateSolidInterference(ir, instances, diagnostics, overlapSeverity);
         IReadOnlyList<AssemblyDatumSeatEvidence> datumSeats;
         using (BuildPerfTrace.Phase("assembly.validate-datum-seats")) datumSeats = ValidateDatumSeats(ir, instances, diagnostics, worldKeys, cache);
         validatedIr = ir with { Schema = "aetheris/assembly-ir/m1", PlacementConstraints = constraints, Diagnostics = diagnostics };
@@ -678,23 +717,81 @@ public sealed class AssemblyM1Pipeline
         var artifact = new AssemblyGeometryArtifactIr("aetheris/assembly-geometry/m1", definitionsIr, instanceArtifacts, residuals, hash, datumSeats);
         return new(artifact, definitions.ToDictionary(pair => pair.Key, pair => pair.Value.Body, StringComparer.Ordinal), instances)
         {
+            DefinitionPmiSources = definitions.Where(p => p.Value is { CanonicalStep: not null, GeometryOnly: false })
+                .ToDictionary(p => p.Key, p => p.Value.CanonicalStep!, StringComparer.Ordinal),
+            DefinitionFaceNames = definitions.Where(p => p.Value.FaceNames is not null).ToDictionary(p => p.Key, p => p.Value.FaceNames!, StringComparer.Ordinal),
             DefinitionConcepts = definitions.Where(p => p.Value.Concepts.Count > 0).ToDictionary(p => p.Key, p => p.Value.Concepts, StringComparer.Ordinal),
             DefinitionCir = definitions.Where(p => p.Value.Cir is not null)
                 .ToDictionary(p => p.Key, p => p.Value.Cir! with { DefinitionId = p.Value.Artifact.StableId }, StringComparer.Ordinal)
         };
     }
 
-    private static void ValidateSolidInterference(AssemblyIr ir, IReadOnlyDictionary<string, BrepBody> instances, List<AssemblyDiagnostic> diagnostics)
+    private static void ValidateSolidInterference(AssemblyIr ir, IReadOnlyDictionary<string, BrepBody> instances, List<AssemblyDiagnostic> diagnostics, AssemblyDiagnosticSeverity severity)
     {
         var ordered = instances.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray();
         var paths = ir.Instances.ToDictionary(instance => instance.StableId, instance => instance.Path.ToString(), StringComparer.Ordinal);
+        var fused = new AssemblyFusion(ir);
         foreach (var (left, right, result) in BrepSolidInterference.FindInterferences(ordered.Select(p => p.Value).ToArray()))
         {
+            if (fused.Joins(ordered[left].Key, ordered[right].Key)) continue;
             diagnostics.Add(new(
                 "assembly-solid-volume-interference",
                 $"Part occurrences '{paths[ordered[left].Key]}' and '{paths[ordered[right].Key]}' occupy overlapping solid volume. "
                 + $"The assembly is physically invalid and cannot be materialized (proof={result.Evidence}; penetration witness={result.PenetrationWitnessMm:G6}mm; "
-                + $"contained tetrahedron={result.WitnessTetrahedronVolumeMm3:G6}mm^3). Face/edge contact is allowed, but positive-volume overlap is not."));
+                + $"contained tetrahedron={result.WitnessTetrahedronVolumeMm3:G6}mm^3). Face/edge contact is allowed, but positive-volume overlap is not. If the two are one piece, declare Interface<Contact> {{ kind: Fused }}.", severity));
+        }
+    }
+
+    /// <summary>A member's volume is its section times its length until it has holes or a coped end. Then the finished body says.</summary>
+    private static AssemblyIr MeasureMembers(AssemblyIr ir, AssemblyExecutedGeometry geometry)
+    {
+        if (!ir.Instances.Any(i => i.Member is not null)) return ir;
+        var known = new Dictionary<string, double?>(StringComparer.Ordinal);
+        double? Of(AssemblyInstanceIr i)
+        {
+            if (!known.TryGetValue(i.DefinitionIdentity, out var volume))
+                known[i.DefinitionIdentity] = volume = geometry.InstanceBodies.TryGetValue(i.StableId, out var body) && BrepMassProperties.TryEvaluateExactVolume(body, out var mass) ? mass.AbsoluteVolume : null;
+            return volume;
+        }
+        return ir with { Instances = ir.Instances.Select(i => i.Member is { } member && Of(i) is { } volume && Math.Abs(volume - member.VolumeMm3) > 1e-7 * volume
+            ? i with { Member = member with { VolumeMm3 = Math.Round(volume, 3) } } : i).ToArray() };
+    }
+
+    private static AssemblyIr ValidateSolidOverlap(AssemblyIr ir, AssemblyExecutedGeometry geometry, AssemblyContactGeometry surfaces, List<AssemblyDiagnostic> diagnostics,
+        AssemblyDiagnosticSeverity severity, AssemblyDefinitionCache? cache, IReadOnlyDictionary<string, string> content)
+    {
+        // Flat convex parts have an exact proof of their own, which has been reported already.
+        var refused = diagnostics.Where(d => d.Code == "assembly-solid-volume-interference").Select(d => d.Message).ToArray();
+        var solids = new AssemblySolidOverlap(ir, geometry, surfaces, cache, content); var all = solids.Find(out var notChecked);
+        var fused = new AssemblyFusion(ir);
+        ir = fused.Settle(all, solids, surfaces, geometry.InstanceBodies, diagnostics) with { OverlapsNotChecked = notChecked };
+        var found = all.Where(o => !fused.Joins(o.A.StableId, o.B.StableId)).Where(o => !refused.Any(m => m.Contains($"'{o.A.Path}' and '{o.B.Path}'", StringComparison.Ordinal))).ToArray();
+        var welds = ir.Contacts.Where(c => c.Kind == AssemblyContactKind.Welded).SelectMany(c => new[] { (Key: (c.AOccurrenceId, c.BOccurrenceId), c), (Key: (c.BOccurrenceId, c.AOccurrenceId), c) })
+            .GroupBy(p => p.Key).ToDictionary(g => g.Key, g => g.First().c);
+        foreach (var overlap in found.Where(o => welds.ContainsKey((o.A.StableId, o.B.StableId))))
+        {
+            var weld = welds[(overlap.A.StableId, overlap.B.StableId)]; var at = overlap.Witness;
+            diagnostics.Add(new("assembly-weld-overlap", FormattableString.Invariant($"'{overlap.A.Path}' and '{overlap.B.Path}' are welded by '{weld.Name}' and still share space, at [{at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}] mm. ")
+                + "Welded parts are cut to meet. Give the contact a cut: Miter, or a cut: Butt or Cope with the member that runs through as primary.") { SourceSpan = weld.SourceSpan });
+        }
+        // A rack of twenty equal shelves is one finding.
+        foreach (var same in found.Where(o => !welds.ContainsKey((o.A.StableId, o.B.StableId))).GroupBy(o => (o.A.DefinitionIdentity, o.B.DefinitionIdentity)))
+        {
+            var worst = same.MaxBy(o => o.DepthMm)!; var at = worst.Witness;
+            diagnostics.Add(new("assembly-solid-overlap", FormattableString.Invariant(
+                $"'{worst.A.Path}' and '{worst.B.Path}' overlap: at [{at.X:0.###}, {at.Y:0.###}, {at.Z:0.###}] mm both are solid, {worst.DepthMm:0.####} mm or more below their surfaces.")
+                + (same.Count() > 1 ? $" So do {same.Count() - 1} more pairs of the same two parts." : "")
+                + Remedy(worst), severity));
+        }
+        return ir;
+
+        string Remedy(AssemblyOverlap overlap)
+        {
+            var mesh = ir.Mates.Select(m => m.GearResult).FirstOrDefault(g => g is { Engagement: not null }
+                && new[] { g.A.OccurrenceIdentity, g.B.OccurrenceIdentity }.Order(StringComparer.Ordinal).SequenceEqual(new[] { overlap.A.StableId, overlap.B.StableId }.Order(StringComparer.Ordinal)));
+            return mesh is { Engagement: { CorrectionADegrees: var turn } } && Math.Abs(turn) > 1e-6
+                ? FormattableString.Invariant($" These gears mesh out of step: '{mesh.A.HierarchicalPath}' must turn {turn:0.####} degrees against the other. Set Phase on one of them, or half of that on a gear that is used for both.")
+                : " If a pin is pressed in or a screw is tapped in, give the Mate an Interface whose Fit allows it. If the two are one piece, declare Interface<Contact> { kind: Fused }. Otherwise move or resize one.";
         }
     }
 
@@ -794,6 +891,8 @@ public static class AssemblyWorldQuery
         }
         if (value.TryBinding<ExactBrepBodyBinding>(out var body))
             return new ExactBrepBodyBinding(FirmasmAssemblyExecutor.TransformBody(body.Body, transform), body.BodyStableId + ":world:" + instance.StableId);
+        if (value.TryBinding<ExactBrepRegionBinding>(out var region))
+            return region with { Body = FirmasmAssemblyExecutor.TransformBody(region.Body, transform), RegionStableId = region.RegionStableId + ":world:" + instance.StableId };
         throw new InvalidOperationException($"Semantic value '{semanticValueId}' has no world-queryable exact binding.");
     }
 
@@ -811,6 +910,9 @@ public static class AssemblyWorldQuery
     public static IReadOnlyList<AssemblyMateResidualIr> ValidateResiduals(AssemblyIr ir, IReadOnlySet<string> materializedInstanceIds, double positionToleranceMm = 1e-8, double angularToleranceRadians = 1e-8)
     {
         var result = new List<AssemblyMateResidualIr>();
+        // A joint compiled away from its zero state (a closure-derived coordinate) displaces its
+        // child port along the joint's own motion; the mate is measured after that motion.
+        var displaced = (ir.Joints ?? []).Where(j => j.DefaultState != 0).ToDictionary(j => j.MateStableId, StringComparer.Ordinal);
         foreach (var constraint in ir.PlacementConstraints.OrderBy(item => item.StableId, StringComparer.Ordinal))
         {
             var owners = ir.Instances.Where(instance => Flatten(instance.SemanticRoot).Any(value => value.StableIdentity == constraint.FirstSemanticValueId || value.StableIdentity == constraint.SecondSemanticValueId)).ToArray();
@@ -822,10 +924,23 @@ public static class AssemblyWorldQuery
                 var m=AssemblyM0Compiler.SeatMatrix(seatFrame,seating).ToRowMajor();
                 first=new ExactDatumFrameBinding(m[12],m[13],m[14],m[0],m[1],m[2],m[4],m[5],m[6],m[8],m[9],m[10],seatFrame.FrameStableId+":seat");
             }
+            if (displaced.TryGetValue(constraint.MateStableId, out var moved))
+            {
+                if (first is ExactDatumFrameBinding a && constraint.FirstSemanticValueId == moved.ParentFrameSemanticId) first = Moved(a, moved);
+                else if (second is ExactDatumFrameBinding b && constraint.SecondSemanticValueId == moved.ParentFrameSemanticId) second = Moved(b, moved);
+            }
             var (position, angle) = Residual(constraint.Kind, first, second, constraint.OffsetMm, constraint.Seating is null ? constraint.Orientation : DatumOrientationRelation.SameDirection);
             result.Add(new(constraint.StableId, constraint.Kind, position, angle, position <= positionToleranceMm && angle <= angularToleranceRadians, "world exact semantic binding over materialized BRep instance"));
         }
         return result;
+    }
+
+    private static ExactDatumFrameBinding Moved(ExactDatumFrameBinding port, AssemblyJointIr joint)
+    {
+        var frame = Transform3D.FromRowMajor([port.XAxisX, port.XAxisY, port.XAxisZ, 0, port.YAxisX, port.YAxisY, port.YAxisZ, 0,
+            port.ZAxisX, port.ZAxisY, port.ZAxisZ, 0, port.OriginX, port.OriginY, port.OriginZ, 1]);
+        var m = (AssemblyKinematics.Motion(joint.Family, joint.DefaultState) * frame).ToRowMajor();
+        return new ExactDatumFrameBinding(m[12], m[13], m[14], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], port.FrameStableId + ":moved");
     }
 
     private static (double Position, double Angle) Residual(PlacementConstraintKind kind, SemanticBinding first, SemanticBinding second, double offset, DatumOrientationRelation orientation)

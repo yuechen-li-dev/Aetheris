@@ -116,6 +116,6 @@ You now know the core of the language. From here:
 - The [language reference](../reference/language/README.md) covers each
   construct, its fields and its limits.
 - The [guides](../README.md#guides) cover domains: sheet metal, FEA, STEP import,
-  drawings, piping, structural members and more.
+  drawings, pipe runs, structural members and more.
 - The [canonical cookbook](../../../fixtures/Canonical/README.md) has a working
   example for nearly every supported feature.

@@ -49,7 +49,8 @@ export async function createRuntime(runtimeBase = new URL('./runtime/', import.m
   const { dotnet } = await import(/* @vite-ignore */ dotnetUrl.href);
   const moduleImportMilliseconds = performance.now() - importStart;
   const createStart = performance.now();
-  const runtime = await dotnet.withApplicationArguments().create();
+  // A build that keeps its symbols turns debugging on in Chromium, where the interpreter then runs over ten times slower.
+  const runtime = await dotnet.withDebugging(0).withApplicationArguments().create();
   const runtimeCreateMilliseconds = performance.now() - createStart;
   const exportsStart = performance.now();
   const exports = await runtime.getAssemblyExports('Aetheris.Web.Runtime.dll');

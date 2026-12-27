@@ -47,7 +47,7 @@ internal static class AssemblyUsdCommand
             if (!compilation.IsSuccess) throw new InvalidOperationException(string.Join("\n", compilation.Diagnostics.Select(d => d.Code + ": " + d.Message)));
             var pose = AssemblyKinematics.Evaluate(compilation.Ir!, state);
             var watch = Stopwatch.StartNew();
-            var mesh = AssemblyDisplayMeshExporter.Export(compilation, pose: pose);
+            var mesh = AssemblyDisplayMeshExporter.ForMeshFile(AssemblyDisplayMeshExporter.Export(compilation, pose: pose), compilation);
             var meshMilliseconds = watch.Elapsed.TotalMilliseconds;
             watch.Restart();
             var usd = AssemblyUsdExporter.Serialize(compilation.Ir!, mesh, new(state, samples, materials), pose.State);

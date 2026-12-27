@@ -40,6 +40,8 @@ public static partial class FirmamentV2Parser
     public const string RawBackendIdReferenceForbidden = "firmament-raw-backend-id-reference-forbidden";
     public const string DfmConceptUnitMismatch = "firmament-v2-dfm-concept-unit-mismatch";
     public const string DfmMinimumToolRadiusViolation = "firmament-v2-dfm-minimum-tool-radius-violation";
+    public const string DfmFeatureBelowProcessResolution = "firmament-v2-dfm-feature-below-process-resolution";
+    public const string DfmConcaveRadiusBelowToolRadius = "firmament-v2-dfm-concave-radius-below-tool-radius";
     public const string Phase3EdgeFinishSyntaxInvalid = "firmament-v2-phase3-edge-finish-syntax-invalid";
     public const string FillRegionInvalid = "firmament-v2-fill-region-invalid";
     public const string FillUnknownRegion = "firmament-v2-fill-unknown-region";
@@ -230,53 +232,54 @@ public static partial class FirmamentV2Parser
     public const string SemanticProposalEndUnsupported = "firmament-inline-step-semantic-proposal-end-unsupported";
 
     private static readonly HashSet<string> ReservedWords = new(StringComparer.Ordinal) { "let", "model", "units", "solid", "modify", "region", "cut", "template", "concept", "pmi", "recognize", "replace", "with", "manufacturing", "process", "feature", "true", "false", "int", "float", "length", "angle", "string", "bool", "tol" };
-    private static readonly Regex LetRegex = new(@"\blet\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<type>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<literal>[^\r\n{}]+)", RegexOptions.CultureInvariant);
-    private static readonly Regex LetRecordHeaderRegex = new(@"^\s*let\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant | RegexOptions.Multiline);
-    private static readonly Regex LetRecordFieldRegex = new(@"^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<type>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?<literal>.+?)\s*$", RegexOptions.CultureInvariant);
-    private static readonly Regex DottedReferenceRegex = new(@"^(?<record>[A-Za-z_][A-Za-z0-9_]*)\.(?<field>[A-Za-z_][A-Za-z0-9_]*)$", RegexOptions.CultureInvariant);
-    private static readonly Regex SizeRegex = new(@"\bsize\s*:\s*\[(?<values>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-    private static readonly Regex FieldRegex = new(@"(?<field>@[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_\.]*)\s*:", RegexOptions.CultureInvariant);
-    private static readonly Regex FaceSelectorRegex = new(@"^face\((?<axis>[+-][XYZ])\)(?<sub>\.[A-Za-z_][A-Za-z0-9_]*)?$", RegexOptions.CultureInvariant);
-    private static readonly Regex CenterRegex = new(@"\bcenter\s*:\s*\[(?<values>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-    private static readonly Regex RecognizeHeaderRegex = new(@"\brecognize\s+(?<body>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex RecognitionRegionHeaderRegex = new(@"\bregion\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex KindRegex = new("\\bkind\\s*:\\s*(?<kind>\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*(?:\\s*<\\s*[A-Za-z_][A-Za-z0-9_]*\\s*>)?)", RegexOptions.CultureInvariant);
-    private static readonly Regex FacesRegex = new(@"\bfaces\s*:\s*\[(?<faces>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
-    private static readonly Regex ConfidenceRegex = new(@"\bconfidence\s*:\s*(?<confidence>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex EvidenceHeaderRegex = new(@"\bevidence\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ProposalHeaderRegex = new(@"\bproposes\s+(?<kind>[A-Za-z_][A-Za-z0-9_]*(?:\s*<\s*[A-Za-z_][A-Za-z0-9_]*\s*>)?)\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)?\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex SurfaceFamilyRegex = new(@"\bsurfaceFamily\s*:\s*(?<value>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex AxisRegex = new(@"\baxis\s*:\s*(?<value>[+-][XYZ])", RegexOptions.CultureInvariant);
-    private static readonly Regex BooleanThroughRegex = new(@"\bthrough\s*:\s*(?<value>true|false)", RegexOptions.CultureInvariant);
-    private static readonly Regex EndConditionRegex = new(@"\bend\s*:\s*(?<value>[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex ReplaceHeaderRegex = new("\\breplace\\s+(?<target>[A-Za-z_][A-Za-z0-9_]*\\.region\\(\"[A-Za-z_][A-Za-z0-9_]*\"\\))\\s+with\\s+(?<kind>[A-Za-z_][A-Za-z0-9_]*(?:\\s*<\\s*[A-Za-z_][A-Za-z0-9_]*\\s*>)?)\\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\\s*\\{", RegexOptions.CultureInvariant);
-    private static readonly Regex OnRegex = new("\\bon\\s*:\\s*(?<target>[A-Za-z_][A-Za-z0-9_]*\\.face\\(\"#[0-9]+\"\\)|face\\([^)]+\\)|[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex HostSizeRegex = new(@"\bhostSize\s*:\s*\[(?<values>[^\]]*)\]", RegexOptions.CultureInvariant | RegexOptions.Singleline);
+    private static readonly Regex LetRegex = FirmamentV2ParserPatterns.LetRegex();
+    private static readonly Regex LetRecordHeaderRegex = FirmamentV2ParserPatterns.LetRecordHeaderRegex();
+    private static readonly Regex LetRecordFieldRegex = FirmamentV2ParserPatterns.LetRecordFieldRegex();
+    private static readonly Regex DottedReferenceRegex = FirmamentV2ParserPatterns.DottedReferenceRegex();
+    private static readonly Regex SizeRegex = FirmamentV2ParserPatterns.SizeRegex();
+    private static readonly Regex FieldRegex = FirmamentV2ParserPatterns.FieldRegex();
+    private static readonly Regex FaceSelectorRegex = FirmamentV2ParserPatterns.FaceSelectorRegex();
+    private static readonly Regex CenterRegex = FirmamentV2ParserPatterns.CenterRegex();
+    private static readonly Regex RecognizeHeaderRegex = FirmamentV2ParserPatterns.RecognizeHeaderRegex();
+    private static readonly Regex RecognitionRegionHeaderRegex = FirmamentV2ParserPatterns.RecognitionRegionHeaderRegex();
+    private static readonly Regex KindRegex = FirmamentV2ParserPatterns.KindRegex();
+    private static readonly Regex FacesRegex = FirmamentV2ParserPatterns.FacesRegex();
+    private static readonly Regex ConfidenceRegex = FirmamentV2ParserPatterns.ConfidenceRegex();
+    private static readonly Regex EvidenceHeaderRegex = FirmamentV2ParserPatterns.EvidenceHeaderRegex();
+    private static readonly Regex ProposalHeaderRegex = FirmamentV2ParserPatterns.ProposalHeaderRegex();
+    private static readonly Regex SurfaceFamilyRegex = FirmamentV2ParserPatterns.SurfaceFamilyRegex();
+    private static readonly Regex AxisRegex = FirmamentV2ParserPatterns.AxisRegex();
+    private static readonly Regex BooleanThroughRegex = FirmamentV2ParserPatterns.BooleanThroughRegex();
+    private static readonly Regex EndConditionRegex = FirmamentV2ParserPatterns.EndConditionRegex();
+    private static readonly Regex ReplaceHeaderRegex = FirmamentV2ParserPatterns.ReplaceHeaderRegex();
+    private static readonly Regex OnRegex = FirmamentV2ParserPatterns.OnRegex();
+    private static readonly Regex HostSizeRegex = FirmamentV2ParserPatterns.HostSizeRegex();
     // Pmi is canonical; lowercase pmi remains a bounded compatibility spelling.
-    private static readonly Regex PmiHeaderRegex = new(@"\b(?:Pmi|pmi)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex PmiEntryHeaderRegex = new(@"\b(?<kind>[A-Za-z_][A-Za-z0-9_]*)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex TargetRegex = new(@"\btarget\s*:\s*(?<target>[A-Za-z_][A-Za-z0-9_]*\.(?:face|region)\(""[#A-Za-z0-9_]+""\)|[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\([^)]*\)|face\([^)]+\)|[A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant);
-    private static readonly Regex ImportedFaceTargetRegex = new("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.face\\(\\\"(?<entity>#[0-9]+)\\\"\\)$", RegexOptions.CultureInvariant);
+    private static readonly Regex PmiHeaderRegex = FirmamentV2ParserPatterns.PmiHeaderRegex();
+    private static readonly Regex PmiEntryHeaderRegex = FirmamentV2ParserPatterns.PmiEntryHeaderRegex();
+    private static readonly Regex TargetRegex = FirmamentV2ParserPatterns.TargetRegex();
+    private static readonly Regex ImportedFaceTargetRegex = FirmamentV2ParserPatterns.ImportedFaceTargetRegex();
+    private static readonly Regex ImportedEdgeTargetRegex = FirmamentV2ParserPatterns.ImportedEdgeTargetRegex();
     /// <summary>A construction face as the compiler names it in inspection: face(bracket.Side("profile:â€¦")), face(stock.Top).
     /// The owner is checked here; which face it denotes is resolved from the built body's correspondence at export.</summary>
-    internal static readonly Regex ConstructionFaceTargetRegex = new("^face\\((?<owner>[A-Za-z_][A-Za-z0-9_]*)\\.(?<port>[A-Za-z_][A-Za-z0-9_]*)(?:\\((?<arg>\"(?:[^\"\\\\]|\\\\.)*\")\\))?\\)$", RegexOptions.CultureInvariant);
-    private static readonly Regex RecognizedRegionTargetRegex = new("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.region\\(\\\"(?<region>[A-Za-z_][A-Za-z0-9_]*)\\\"\\)$", RegexOptions.CultureInvariant);
-    private static readonly Regex ValueRegex = new(@"\b(?:value|diameter)\s*:\s*(?<value>[^\s}]+)", RegexOptions.CultureInvariant);
-    private static readonly Regex ManufacturingConceptHeaderRegex = new(@"\bmanufacturing\s+(?<family>[A-Za-z_][A-Za-z0-9_]*)\s*<\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*)\s*>\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex FeatureConceptHeaderRegex = new(@"\bfeature\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<family>[A-Za-z_][A-Za-z0-9_]*)\s*<\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*)\s*>\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ConceptFieldLineRegex = new(@"^\s*(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<value>.+?)\s*$", RegexOptions.CultureInvariant);
-    private static readonly Regex TargetExpressionRegex = new(@"^[A-Za-z_][A-Za-z0-9_]*\.(?:region|face)\(""[^""]+""\)$", RegexOptions.CultureInvariant);
-    private static readonly Regex TemplateHeaderRegex = new(@"\btemplate\s*<\s*(?<process>[A-Za-z_][A-Za-z0-9_]*)\s*>\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex ConceptRegex = new(@"\bconcept\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?<value>[-+0-9.eE]+)\s*(?<unit>[A-Za-z_][A-Za-z0-9_]*)?", RegexOptions.CultureInvariant);
-    private static readonly Regex PathRegex = new("\\bpath\\s*:\\s*\"(?<path>[^\"]+)\"", RegexOptions.CultureInvariant);
-    private static readonly Regex FillRegionHeaderRegex = new(@"\bregion\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex FillHeaderRegex = new(@"\bfill\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex CanonicalModelRegex = new(@"^\s*Model\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex CanonicalInlineStepHeaderRegex = new(@"\bInlineStep\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
+    internal static readonly Regex ConstructionFaceTargetRegex = FirmamentV2ParserPatterns.ConstructionFaceTargetRegex();
+    private static readonly Regex RecognizedRegionTargetRegex = FirmamentV2ParserPatterns.RecognizedRegionTargetRegex();
+    private static readonly Regex ValueRegex = FirmamentV2ParserPatterns.ValueRegex();
+    private static readonly Regex ManufacturingConceptHeaderRegex = FirmamentV2ParserPatterns.ManufacturingConceptHeaderRegex();
+    private static readonly Regex FeatureConceptHeaderRegex = FirmamentV2ParserPatterns.FeatureConceptHeaderRegex();
+    private static readonly Regex ConceptFieldLineRegex = FirmamentV2ParserPatterns.ConceptFieldLineRegex();
+    private static readonly Regex TargetExpressionRegex = FirmamentV2ParserPatterns.TargetExpressionRegex();
+    private static readonly Regex TemplateHeaderRegex = FirmamentV2ParserPatterns.TemplateHeaderRegex();
+    private static readonly Regex ConceptRegex = FirmamentV2ParserPatterns.ConceptRegex();
+    private static readonly Regex PathRegex = FirmamentV2ParserPatterns.PathRegex();
+    private static readonly Regex FillRegionHeaderRegex = FirmamentV2ParserPatterns.FillRegionHeaderRegex();
+    private static readonly Regex FillHeaderRegex = FirmamentV2ParserPatterns.FillHeaderRegex();
+    private static readonly Regex CanonicalModelRegex = FirmamentV2ParserPatterns.CanonicalModelRegex();
+    private static readonly Regex CanonicalInlineStepHeaderRegex = FirmamentV2ParserPatterns.CanonicalInlineStepHeaderRegex();
     // Match the declaration-shaped header first; variant admission belongs in the
     // binder so a misspelled family can never disappear from a Modify block.
-    private static readonly Regex CanonicalPerforationHeaderRegex = new(@"\bPerforation\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex CanonicalThreadHeaderRegex = new(@"\bThread\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*\{", RegexOptions.CultureInvariant);
+    private static readonly Regex CanonicalPerforationHeaderRegex = FirmamentV2ParserPatterns.CanonicalPerforationHeaderRegex();
+    private static readonly Regex CanonicalThreadHeaderRegex = FirmamentV2ParserPatterns.CanonicalThreadHeaderRegex();
 
     public static FirmamentV2ParseResult Parse(string sourceText) => Parse(sourceText, null, null);
 
@@ -330,6 +333,21 @@ public static partial class FirmamentV2Parser
     private static FirmamentV2ParseResult ParseWithDirectives(string source, string? directory, FirmamentV2ForgeConceptCatalog? catalog,
         FirmamentFrontendSchema? expectedSchema, IReadOnlyDictionary<string, string>? resources = null)
     {
+        // Everything below reads mm. Its places come back to the authored text here, exactly.
+        if (FirmamentSourceLowering.Canonical(source) is var millimetres && !ReferenceEquals(millimetres, source))
+        {
+            var bound = ParseWithDirectives(millimetres, directory, catalog, expectedSchema, resources);
+            FirmamentV2SourceSpan? Authored(FirmamentV2SourceSpan? span) => span is null ? null : FirmamentSourceLowering.Authored(source, span);
+            return bound with
+            {
+                OriginalSource = source,
+                SyntaxDiagnostics = bound.SyntaxDiagnostics.Select(d => d.SourceFile is not (null or "inline") ? d : d with
+                {
+                    SourceSpan = Authored(d.SourceSpan), Line = null, Column = null,
+                    InputOrigins = d.InputOrigins.Select(o => o with { SourceSpan = Authored(o.SourceSpan) }).ToArray(),
+                }).ToArray(),
+            };
+        }
         var frontend = FirmamentFrontendSchemas.Select(source);
         if (!frontend.IsSuccess) return frontend.Failure(source);
         if (frontend.Schema is { } authored && expectedSchema is { } expected && authored != expected)
@@ -354,6 +372,13 @@ public static partial class FirmamentV2Parser
                         SourceSpan = d.SourceSpan is { } span ? new(span.Start, span.Length) : null,
                         IsOriginalSource = true, Stage = "Module binding"
                     }).ToArray()
+                };
+            if (graph.PartsStatingLayouts is { Count: > 0 } stating)
+                return FirmamentV2ParseResult.Failure(["firmament-layout-needs-assembly"]) with
+                {
+                    OriginalSource = source, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedModules",
+                    SyntaxDiagnostics = [new("firmament-layout-needs-assembly", "error",
+                        $"{string.Join(", ", stating)}: a stated part layout is checked where an assembly uses the part. Building this document alone would leave it unchecked.") { IsOriginalSource = true, Stage = "Module binding" }]
                 };
             moduleProjection = graph.ProjectSource(graph.Root);
             frontend = frontend with { Source = moduleProjection.Text };
@@ -570,6 +595,11 @@ public static partial class FirmamentV2Parser
                     OwnsUnifiedAdmission = compileTime.Diagnostics.Any(d => d.Severity is "error" or "fatal") };
         }
         source = featureExpansion.Source;
+        var namedRegions = NamedRegionAuthoring.Bind(source, authoredSourceText);
+        if (namedRegions is { Diagnostics.Count: > 0 })
+            return FirmamentV2ParseResult.Failure(namedRegions.Diagnostics.Select(d => d.Code).ToArray())
+                with { SyntaxDiagnostics = namedRegions.Diagnostics, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedMechanical" };
+        source = namedRegions?.Source ?? source;
         var selectors = SelectorBundleAuthoring.Bind(source, authoredSourceText, compileTime, featureExpansion.Invocations);
         if (selectors is { Diagnostics.Count: > 0 })
             return FirmamentV2ParseResult.Failure(selectors.Diagnostics.Select(d => d.Code).ToArray())
@@ -649,7 +679,7 @@ public static partial class FirmamentV2Parser
         // an author must select for ordinary mechanical work.
         var modelSyntax = syntax.Document.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d =>
             d.Type.Name.Text is "Model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Template" or "Concept") && d.Body is not null
-            && (d.Type.Name.Text == "Model" || MechanicalDeclarations(d.Body.Statements).Any(n => IsPrimitiveDeclaration(n) || n.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "WireForm" or "WireRoute" or "Sweep" or "SectionChain")));
+            && (d.Type.Name.Text == "Model" || MechanicalDeclarations(d.Body.Statements).Any(n => IsPrimitiveDeclaration(n) || n.Type.Name.Text is "Compose" or "Extrude" or "Revolve" or "WireForm" or "Sweep" or "SectionChain")));
         var standaloneConstruction = modelSyntax is null && domainDeclarations.Any(d => d.Type.Name.Text is "Extrude" or "Compose");
         if (standaloneConstruction)
         {
@@ -666,7 +696,7 @@ public static partial class FirmamentV2Parser
         // search that lets an unused guide choose the mechanical grammar.
         var rootMaterials = modelSyntax?.Body is null ? [] : MechanicalDeclarations(modelSyntax.Body.Statements).ToArray();
         var hasMechanicalMaterial = rootMaterials.Any(d => IsPrimitiveDeclaration(d) || d.Type.Name.Text is "Compose" or "Extrude");
-        var dedicatedMaterialDomain = rootMaterials.Any(d => d.Type.Name.Text is "Revolve" or "WireForm" or "WireRoute" or "Sweep" or "SectionChain");
+        var dedicatedMaterialDomain = rootMaterials.Any(d => d.Type.Name.Text is "Revolve" or "WireForm" or "Sweep" or "SectionChain");
         if (domainDeclarations.Any(d => d.Type.Name.Text == "Revolve"))
         {
             if (!syntax.IsSuccess)
@@ -676,7 +706,7 @@ public static partial class FirmamentV2Parser
             diagnostics.AddRange(revolveDiagnostics);
             if (revolve is null || diagnostics.Any(IsFatalDiagnosticCode))
                 return FirmamentV2ParseResult.Failure(diagnostics.Append("firmament-v2-parse-failed").ToArray()) with { ParserRoute = "UnifiedRevolve", OwnsUnifiedAdmission = true };
-            return FirmamentV2ParseResult.Success(new(modelSyntax?.Name?.Text ?? revolve.Name, "mm", []), diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+            return FirmamentV2ParseResult.Success(new(modelSyntax?.Name?.Text ?? revolve.Name, "mm", []) { NamedRegions = namedRegions?.Regions ?? [], ThreadCallouts = namedRegions?.Threads ?? [] }, diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
                 with { ParserRoute = "UnifiedRevolve", OwnsUnifiedAdmission = true, BoundSchema = FirmamentFrontendSchema.Mechanical, BoundRevolve = revolve, BoundSource = source };
         }
         if (modelSyntax is not null && (hasMechanicalMaterial || !dedicatedMaterialDomain))
@@ -688,6 +718,7 @@ public static partial class FirmamentV2Parser
                 with { DiagnosticSource = source };
             if (!parsed.IsSuccess) parsed = FirmamentInputProvenance.LocateFootprintErrors(parsed, featureExpansion);
             if (parsed.Document is null) return parsed with { ParserRoute = "UnifiedMechanical", OwnsUnifiedAdmission = true };
+            if (namedRegions is not null) parsed = parsed with { Document = parsed.Document with { NamedRegions = namedRegions.Regions, ThreadCallouts = namedRegions.Threads } };
             if (selectors is not null)
             {
                 if (parsed.BoundComposition?.Feature is not { } selectedBody)
@@ -1246,7 +1277,14 @@ public static partial class FirmamentV2Parser
             var imported = Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(stepText,
                 new Aetheris.Kernel.Core.Import.ImportPolicy(PreferredLane: Aetheris.Kernel.Core.Import.ImportLaneKind.ExactBRep,
                     PcurveQualificationToleranceMillimetres: importTolerance ?? 1e-3));
-            if (!imported.IsSuccess) { diagnostics.AddRange(imported.Diagnostics.Select(d => "firmament-inline-step-import-failed: " + d.Message)); return null; }
+            if (!imported.IsSuccess)
+            {
+                var header = Aetheris.Kernel.Core.Step242.Step242SourceMetadataReader.ReadHeader(stepText);
+                static string Label(string? value) => string.IsNullOrWhiteSpace(value) ? "unspecified" : value.Trim().ReplaceLineEndings(" ");
+                diagnostics.AddRange(imported.Diagnostics.Select(d =>
+                    $"firmament-inline-step-import-failed: {d.Message} STEP header reports system {Label(header.OriginatingSystem)}, exporter {Label(header.PreprocessorVersion)}."));
+                return null;
+            }
             runtimeBody = imported.Value;
         }
         var map = runtimeBody is null ? BuildImportedStepTopologyMap(stepText) : new ImportedStepTopologyMap(
@@ -1492,6 +1530,7 @@ public static partial class FirmamentV2Parser
             var end = hole.EndCondition switch
             {
                 { Kind: FirmamentV2SemanticHoleEndKind.ThroughAll } => "ThroughAll",
+                { Kind: FirmamentV2SemanticHoleEndKind.ThroughNext } => "ThroughNext",
                 { Kind: FirmamentV2SemanticHoleEndKind.Depth or FirmamentV2SemanticHoleEndKind.ShaftDepth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Shaft => $"Blind {N(depth)}",
                 // A blind countersink's depth is measured from the entry to its flat floor.
                 { Kind: FirmamentV2SemanticHoleEndKind.Depth, Depth: { } depth } when hole.Variant == FirmamentV2SemanticHoleVariant.Countersink => $"Blind {N(depth)}",
@@ -1606,6 +1645,8 @@ public static partial class FirmamentV2Parser
         // Typed Static values are bound once by the mechanical model binder. PMI `dimension:`
         // references them here exactly as it does on primitive stock.
         statics ??= [];
+        // Local source transport writes each Static as its nominal value; the hole sizes are read from what was authored.
+        var authoredHoles = source;
         source = MechanicalConstructionSource(source, model, diagnostics);
         if (diagnostics.Any(IsFatalDiagnosticCode)) return CanonicalFailure(diagnostics, CanonicalDocumentMalformed);
         // Re-index the existing AST after local source transport; semantic binding
@@ -1667,9 +1708,9 @@ public static partial class FirmamentV2Parser
             };
             var (compositionPmi, compositionPmiBlock, compositionBoundPmi) = ParsePmi(
                 source, compositionSolids, [], [], statics, [], diagnostics, (feature.ShaftHoles ?? []).Select(hole => hole.Name).Concat((feature.CounterboreHoles ?? []).Select(hole => hole.Name)).Concat((feature.CountersinkHoles ?? []).Select(hole => hole.Name))
-                    .Concat((feature.ConstructionPlaneBlindDrills ?? []).Select(drill => drill.Name)),
+                    .Concat((feature.ConstructionPlaneBlindDrills ?? []).Select(drill => drill.Name)).Concat(feature.FaceHoles.Select(hole => hole.Name)),
                 FirmamentBuildAndExport.ComposeOperationCapTargets(feature).Concat(Regex.Matches(body, @"\bEdgeFinish(?:<\w+>)?\s+(?<name>[A-Za-z_]\w*)\s*\{")
-                    .SelectMany(m => new[] { $"param:{m.Groups["name"].Value}.Distance", $"param:{m.Groups["name"].Value}.Radius", $"face-owner:{m.Groups["name"].Value}" })));
+                    .SelectMany(m => new[] { $"param:{m.Groups["name"].Value}.Distance", $"param:{m.Groups["name"].Value}.Radius", $"face-owner:{m.Groups["name"].Value}" })), authoredHoles);
             // Geometry capability belongs to the source-bound edge-finish planner;
             // a curved Profile is not a syntax error. Normal validation builds it.
             if (diagnostics.Any(IsFatalDiagnosticCode)) return CanonicalFailure(diagnostics, CanonicalDocumentMalformed);
@@ -2601,7 +2642,8 @@ public static partial class FirmamentV2Parser
         raw = raw.Trim().Trim('"').Replace(" ", string.Empty, StringComparison.Ordinal);
         return string.Equals(raw, "hole<shaft>", StringComparison.OrdinalIgnoreCase) || string.Equals(raw, "holeShaft", StringComparison.OrdinalIgnoreCase)
             ? "holeShaft"
-            : string.Equals(raw, "datumPlane", StringComparison.OrdinalIgnoreCase) ? "datumPlane" : raw;
+            : string.Equals(raw, "datumPlane", StringComparison.OrdinalIgnoreCase) ? "datumPlane"
+            : new[] { "Planar", "Cylindrical", "FaceSet" }.FirstOrDefault(kind => string.Equals(raw, kind, StringComparison.OrdinalIgnoreCase)) ?? raw;
     }
 
     private static FirmamentV2RecognitionEvidence? ParseRecognitionEvidence(string regionBody, List<string> diagnostics)
@@ -2748,7 +2790,7 @@ public static partial class FirmamentV2Parser
         return imported.Success && string.Equals(imported.Groups["body"].Value, solid.Name, StringComparison.Ordinal) && solid.InlineStep is not null && solid.InlineStep.TopologyMap.TryResolveFaceEntity(imported.Groups["entity"].Value, out _);
     }
 
-    private static (IReadOnlyList<FirmamentV2PmiDecl> Legacy, FirmamentV2PmiBlock? Block, FirmamentV2BoundPmiBlock? Bound) ParsePmi(
+    private static (IReadOnlyList<FirmamentV2PmiDecl> Legacy, FirmamentV2PmiBlock? Block, FirmamentV2BoundPmiBlock? Bound) ParseAuthoredPmi(
         string source,
         Dictionary<string, FirmamentV2SolidBinding> solids,
         IReadOnlyList<FirmamentV2ModifyBlock> modifyBlocks,
@@ -2909,6 +2951,7 @@ public static partial class FirmamentV2Parser
         "TargetA" => "targetA",
         "TargetB" => "targetB",
         "Between" => "between",
+        "Edge" => "edge",
         "Dimension" => "dimension",
         "Value" => "value",
         "Diameter" => "diameter",
@@ -2945,6 +2988,14 @@ public static partial class FirmamentV2Parser
             string[] size = fields.ContainsKey("dimension") ? ["dimension"] : ["value", "tolerance"];
             foreach (var f in size.Where(f => !fields.ContainsKey(f))) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Distance requires {f}");
             foreach (var f in fields.Keys.Where(f => f is not ("between" or "value" or "tolerance" or "dimension"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
+            return;
+        }
+        if (kind == "Reference")
+        {
+            foreach (var f in fields.Keys.Where(f => f is "value" or "tolerance" or "dimension"))
+                diagnostics.Add($"{PmiUnknownField}:{name}.{f}: a Reference shows what the model measures and takes no {f}. To require a size, use Distance or HoleDiameter");
+            foreach (var f in fields.Keys.Where(f => f is not ("between" or "target" or "edge" or "value" or "tolerance" or "dimension"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
+            if (fields.Keys.Count(f => f is "between" or "target" or "edge") != 1) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Reference takes one of between: [face, face], target: a cylindrical face, or edge:");
             return;
         }
         if (kind == "Note")
@@ -2986,7 +3037,9 @@ public static partial class FirmamentV2Parser
             // A projected dimension names construction parameters; the compiler supplies the value.
             var raw = Field(r, "target") ?? "";
             var listed = raw.TrimStart().StartsWith('[') ? PmiNames(raw.Replace(".", "__DOT__"), diagnostics).Select(n => n.Replace("__DOT__", ".")).ToArray() : [raw.Trim()];
-            foreach (var t in listed.Where(t => !aliases.Contains("param:" + t)))
+            // A hole, or a Region of one, stands for its shaft wall.
+            if (listed is [var single] && holeNames.Contains(single)) listed = [$"face({single}.Wall)"];
+            foreach (var t in listed.Where(t => !aliases.Contains("param:" + t) && !(listed.Length == 1 && ConstructionFaceTargetRegex.IsMatch(t))))
                 diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{t}' is not a dimensionable parameter of this part (for example pocket.Depth, hub.Diameter or stock.Height)");
             if (listed.Length == 0 || listed.Distinct(StringComparer.Ordinal).Count() != listed.Length
                 || listed.Select(t => t[(t.LastIndexOf('.') + 1)..]).Distinct().Count() != 1)
@@ -3007,6 +3060,29 @@ public static partial class FirmamentV2Parser
             if (basic == true && projected is not null) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a basic dimension has no tolerance");
             if (diagnostics.Any(d => d.Contains($":{r.Name}:", StringComparison.Ordinal))) return false;
             bound = new(r.Kind, r.Name, [to], null, projected, null, [], r.SourceSpan) { From = from.Trim(), Basic = basic == true };
+            return true;
+        }
+        if (r.Kind == FirmamentV2PmiKind.Reference)
+        {
+            var form = Field(r, "between") is not null ? "between" : Field(r, "target") is not null ? "target" : "edge";
+            var written = (Field(r, form) ?? "").Trim();
+            var named = written.StartsWith('[') ? TopLevelItems(written) : written.Length > 0 ? [written] : [];
+            var importedEdge = form == "edge" && named.Count == 1 ? ImportedEdgeTargetRegex.Match(named[0]) : null;
+            if (importedEdge is { Success: true })
+            {
+                if (!solids.TryGetValue(importedEdge.Groups["body"].Value, out var owner) || owner.InlineStep is null)
+                    diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{named[0]}' is not an edge of an imported body of this part");
+            }
+            else
+            {
+                var count = form == "target" ? named.Count >= 1 : named.Count == 2;
+                if (!count || named.Distinct(StringComparer.Ordinal).Count() != named.Count)
+                    diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: " + (form == "edge" ? "edge is an imported edge such as part.edge(\"#21\"), or the two faces that meet in it"
+                        : form == "between" ? "between lists two distinct faces" : "target is a cylindrical face, or a list of the faces of one cylinder"));
+                foreach (var face in named) ValidateTarget(face, r.Kind, solids, regions, aliases, holeNames, diagnostics);
+            }
+            if (diagnostics.Any(d => d.StartsWith("firmament-v2-pmi-", StringComparison.Ordinal) || d.StartsWith("firmament-inline-step-", StringComparison.Ordinal))) return false;
+            bound = new(r.Kind, r.Name, named, null, null, null, [], r.SourceSpan) { ReferenceForm = form };
             return true;
         }
         if (r.Kind == FirmamentV2PmiKind.Note)
@@ -3151,7 +3227,7 @@ public static partial class FirmamentV2Parser
         var t=ParseTolerance(FirmamentV2PrimitiveType.Length,s,d); if(t is null){d.Add(PmiToleranceTypeMismatch); return false;} tol=t; return true;
     }
     private static void ValidateTarget(string target,FirmamentV2PmiKind kind,Dictionary<string,FirmamentV2SolidBinding> solids,IReadOnlyDictionary<string,FirmamentV2RecognizedRegion> regions,HashSet<string> aliases,HashSet<string> holeNames,List<string> diagnostics)
-    { if (TryValidateImportedFaceTarget(target, solids, diagnostics)) return; if (RecognizedRegionTargetRegex.IsMatch(target)){ var m=RecognizedRegionTargetRegex.Match(target); var body=m.Groups["body"].Value; if(regions.TryGetValue(target,out var region)){ if((kind==FirmamentV2PmiKind.HoleDiameter&&region.Kind!="holeShaft") || (kind==FirmamentV2PmiKind.DatumPlane&&region.Kind!="datumPlane")) diagnostics.Add(PmiRecognizedRegionKindMismatch); } else if(regions.Values.Any(r=>r.BodyName==body) || diagnostics.Contains(UnknownRecognitionFace)) diagnostics.Add(UnknownRecognitionRegion); return;} if(aliases.Contains(target)||FaceSelectorRegex.IsMatch(target)||holeNames.Contains(target))return;
+    { if (TryValidateImportedFaceTarget(target, solids, diagnostics)) return; if (RecognizedRegionTargetRegex.IsMatch(target)){ var m=RecognizedRegionTargetRegex.Match(target); var body=m.Groups["body"].Value; if(regions.TryGetValue(target,out var region)){ if((kind==FirmamentV2PmiKind.HoleDiameter&&region.Kind!="holeShaft") || (kind==FirmamentV2PmiKind.DatumPlane&&region.Kind is not ("datumPlane" or "Planar"))) diagnostics.Add(PmiRecognizedRegionKindMismatch); } else if(regions.Values.Any(r=>r.BodyName==body) || diagnostics.Contains(UnknownRecognitionFace)) diagnostics.Add(UnknownRecognitionRegion); return;} if(aliases.Contains(target)||FaceSelectorRegex.IsMatch(target)||holeNames.Contains(target))return;
         if (ConstructionFaceTargetRegex.Match(target) is { Success: true } construction)
         {
             var owner = construction.Groups["owner"].Value;

@@ -56,10 +56,10 @@ cannot honour.
 
 - [Sheet metal](firmament/sheet-metal.md)
 - [Mold tooling review](firmament/mold.md)
-- [Formed wire](firmament/wire-form.md), [point wire routes](firmament/wire-point-routes.md),
+- [Formed wire](firmament/wire-form.md), [paths, bent tubes and wires](firmament/paths.md),
   [mathematical knots](firmament/mathematical-knots.md)
-- [Structural members and weldments](firmament/structural.md)
-- [Piping and local autorouting](firmament/piping.md)
+- [Welded frames](firmament/structural.md)
+- [Pipe runs](firmament/piping.md)
 
 ### Assemblies, scenes and motion
 
@@ -68,6 +68,7 @@ cannot honour.
   [datum seating](firmament/datum-seating.md)
 - [Editable mechanisms and prescribed motion](firmament/editable-mechanisms.md)
 - [Inventory Records and modules](firmament/inventory.md),
+  [declared parts from other CAD tools](firmament/declared-parts.md),
   [project snapshots](firmament/project-snapshots.md),
   [incremental compilation](firmament/incremental-compilation.md)
 - [Scenes](firmament/scenes.md), [OpenUSD export](firmament/openusd.md), [GLB export](firmament/glb.md)
@@ -85,6 +86,7 @@ cannot honour.
 - [STEP import](firmament/step-import.md)
 - [Imported through-hole revisions](firmament/imported-feature-recognition.md)
 - [3DM geometry recovery](reference/3dm-recovery.md)
+- [Partdown parts](reference/partdown.md)
 
 ### Tools and integration
 

@@ -26,6 +26,7 @@ public static partial class MoldFirmament
 
     private static MoldCompileResult Compile(string source, string sourcePath, bool reviewAutoRibs)
     {
+        source = FirmamentSourceLowering.Canonical(source);
         var diagnostics = new List<MoldDiagnostic>();
         var document = FirmamentSyntaxParser.Parse(source, sourcePath).Document;
         var molds = document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Mold").ToArray();

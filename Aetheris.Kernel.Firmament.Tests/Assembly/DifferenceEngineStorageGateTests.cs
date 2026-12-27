@@ -63,7 +63,8 @@ public sealed class DifferenceEngineStorageGateTests
         Assert.Equal(0, topology.NonManifoldEdgeCount);
         Assert.Equal(0, topology.DuplicateTriangleCount);
         Assert.Equal(0, topology.ZeroAreaTriangleCount);
-        Assert.Equal(sharedMesh.TriangleIndices.Count, definition.Indices.Length);
+        // The display fills the flat caps with cells on top of the shared mesh.
+        Assert.InRange(definition.Indices.Length / (double)sharedMesh.TriangleIndices.Count, 1, 1.5);
         // The assembly adapter must not apply face sense twice to the already
         // oriented IR patches. Both caps and inward-facing bores stay consistent.
         for (var i = 0; i < definition.Indices.Length; i += 3)

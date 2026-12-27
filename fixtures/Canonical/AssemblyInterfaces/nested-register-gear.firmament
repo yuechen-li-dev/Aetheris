@@ -1,5 +1,5 @@
 Units: mm
-SpurGear Wheel { Module: 2mm Teeth: 20 PressureAngle: 20deg FaceWidth: 6mm BoreDiameter: 5mm Phase: 9deg }
+SpurGear Wheel { Module: 2mm Teeth: 20 PressureAngle: 20deg FaceWidth: 6mm BoreDiameter: 5mm Phase: 4.5deg }
 Subassembly DigitModule {
   <Assembly DigitModule><Part Gear = Wheel></Part></Assembly>
   anchor: DigitModule.Gear;

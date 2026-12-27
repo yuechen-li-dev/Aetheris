@@ -1,5 +1,7 @@
 # Aetheris Standard Library
 
+Screws, nuts, flanges and pipe fittings to use as parts of an Assembly are in [Parts](parts.md).
+
 The Standard Library is a shipped, curated catalog of typed Firmament product families. Applications discover, describe, and invoke it through Forge Protocol v1; the same invocation produces the STEP loaded by Cadmata and offered for download. Product identities and policy field names are public API and should remain stable within a release line.
 
 | Product family | Public Template ID | Main capabilities |
@@ -12,14 +14,14 @@ The Standard Library is a shipped, curated catalog of typed Firmament product fa
 | Flanged Adapter | `Standard.Products.Mechanical.FlangedAdapter` | circular flange, 4/6/8-hole semantic Pattern, bore PMI |
 | Rack Panel | `Standard.Products.Electronics.RackPanel` | planar stock, symmetric mounting holes |
 | Standoff | `Standard.Products.Mechanical.Standoff` | circular spacer, clearance bore |
-| Welded Workbench | `Standard.Structural.WeldedWorkbench` | structure graph, generated Member/Joint/Weld tables, AP242 assembly, Cut List JSON |
-| Generic Pipe / Elbow90 / Tee | `Standard.Piping` | dimensional, non-standards-claim piping product policies |
-| Pump Cooling Skid | `Standard.Piping.PumpSkid` | equipment-owned nozzle ports, scoped KeepOut exemptions, endpoint mates, deterministic accepted route, AP242 assembly |
+| Welded Workbench | `Standard.Structural.WeldedWorkbench` | ten square tubes along the lines of a skeleton, `Welded` contacts, AP242 assembly, cut list JSON |
+| Pipe runs | `Use Standard.Piping;` | `PipeRun`, `Pipe`, `Elbow` and schedule 40 sizes, to place [along a path](../firmament/piping.md) |
+| Pump Cooling Skid | `Standard.Piping.PumpSkid` | two machines with a welded pipe run between their ports, clear of a frame; AP242 assembly, cut list JSON |
 | Electronics Enclosure | `Standard.SheetMetal.ElectronicsEnclosure` | Sheet Metal, DFM, formed STEP, flat STEP, SVG |
 | Gear families | compiler-owned `PowerTransmission.Gears` declarations | Spur/internal involute, bounded straight bevel/miter, typed `Interface<Gear>`, deterministic AP242 |
 | Ratchet and pawl | compiler-owned `PowerTransmission.Ratchets` declarations | Asymmetric ratchet teeth, pawl/pivot geometry, one-way interface metadata |
 
-The namespace taxonomy is intentionally shallow: `Standard.Products.Mechanical`, `.Electronics`, and `.Office` identify ordinary products; `Standard.Structural` owns structure-first weldments; the existing `Standard.SheetMetal` namespace remains stable for manufacturing Templates.
+The namespace taxonomy is intentionally shallow: `Standard.Products.Mechanical`, `.Electronics`, and `.Office` identify ordinary products; `Standard.Structural` holds welded frames, and `Use Standard.Sections;` provides their tubes and bars; the existing `Standard.SheetMetal` namespace remains stable for manufacturing Templates.
 
 Gear families use concise built-in typed declarations rather than Templates because the compiler must own exact tooth construction and finite radial lowering. Their discoverable metadata lives in `GearFamilyCatalog`; see the [Gear Standard Library guide](../firmament/gears.md).
 

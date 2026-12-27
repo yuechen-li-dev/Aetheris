@@ -76,6 +76,39 @@ Angular mold `Draft` is not a V2 `Modify` feature; draft is declared where a
 wall is made. Manual `Rib<Rectangular>` accepts its own explicit side `draft`,
 and so does `Extrude` (below).
 
+## Extrude to a Plane or a Cylinder
+
+`from:` and `to:` take a height, or a `Plane` of a `Concept Struct`. The walls run up to the plane, so an
+end may be cut at any angle:
+
+```firmament
+Concept Struct Ends {
+  Plane Top { origin: [0mm, 0mm, 200mm]; normal: [1, 0, 1] }
+}
+Extrude tube { profile: section; from: 0mm; to: Ends.Top }
+```
+
+- The Profile may have straight and circular sides. A circular wall ends in an exact ellipse.
+- The two ends must not meet inside the Profile, and the plane must not run along the Extrude.
+- `Modify` takes holes through its flat sides, and plain through holes along it. Hole centers are measured as if the
+  ends were square, so a cut never moves a hole.
+- It cannot carry `draft`, `<Hollow>`, edge finishes, or other `Modify` features yet.
+
+An end may also be a construction `Cylinder` of the layout. The walls run up to its near side, as a tube is coped to
+fit another:
+
+```firmament
+Concept Struct Ends {
+  Axis Along { origin: [0mm, 0mm, 200mm]; direction: [0, 1, 0] }
+  Cylinder Runner { axis: Along; radius: 25mm }
+}
+Extrude tube { profile: section; from: 0mm; to: Ends.Runner }
+```
+
+- The Profile must lie within the Cylinder, seen along the Extrude.
+- Flat walls end in lines, circles and ellipses. A round wall ends in ellipses when the two radii are equal and the axes
+  cross, and otherwise in a curve fitted within 1e-7 mm.
+
 ## Drafted Extrude
 
 `draft:` on an `Extrude` tilts every side wall by that angle, for a part that
@@ -512,17 +545,16 @@ outer boundary and optional circular inner openings. Its frame uses the outward 
 with its origin at the lower local bounds. Center coordinates and diameter must
 leave at least 0.01 mm of clearance at entry, exit and existing holes. Multiple
 holes retain the same support frame and selector. The finite cylinder corridor
-must be clear of other faces. Ambiguous, noncircular, tangent or interacting
-supports reject. See the complete [bracket mounting-hole example](../../../../fixtures/Regression/OrientedComposeHoles/bracket-foot-hole.firmament).
+must be clear of other faces. `ThroughAll` cuts every wall in its way, such as both walls
+of a tube; a recess belongs to the first. `ThroughNext` stops at the first opening. What a hole may
+open into is in [crossing holes](#crossing-holes). Ambiguous, noncircular or tangent supports reject. See the complete [bracket mounting-hole example](../../../../fixtures/Regression/OrientedComposeHoles/bracket-foot-hole.firmament).
 
 These side supports also admit `Hole<Counterbore>` and `Hole<Countersink>` with
 `End: ThroughAll`. Shaft diameter must be at least 0.02 mm. Outer diameter must
 exceed shaft diameter by at least 0.02 mm.
 Counterbore depth, or the countersink depth derived from diameter and angle,
 must be at least 0.01 mm and leave at least 0.01 mm of shaft before the exit.
-The largest radius reserves a full-depth cylindrical clearance envelope against
-all earlier cavities. This deliberately rejects crossing envelopes instead of
-performing surface/surface intersections. See the [multiple-hole bracket](../../../../fixtures/Regression/OrientedComposeHoles/bracket-multiple-face-holes.firmament).
+See the [multiple-hole bracket](../../../../fixtures/Regression/OrientedComposeHoles/bracket-multiple-face-holes.firmament).
 
 For a blind bore on a planar side, use a plain `Hole<Shaft>` with
 `end: Blind(1mm)`. The depth measures the full-diameter shaft. The drill
@@ -540,7 +572,8 @@ blind side holes. Hole cuts that disconnect the remaining solid reject.
 | `Hole<Counterbore>` | adds `counterboreDiameter`, `counterboreDepth` |
 | `Hole<Countersink>` | adds `countersinkDiameter`, `countersinkAngle` |
 
-`end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. A field
+`end` is `ThroughAll` or `Blind <depth>`, for example `end: Blind 10mm`. `ThroughNext` ends in the first opening on the way, from a side or from the top or bottom. On a `Box`,
+a hole may go into any of the six faces. A field
 from another variant, such as `counterboreDepth` on a Shaft hole, is an error.
 
 On a size-based `Box`, face-local `Hole<Shaft>` patterns may cross along
@@ -553,6 +586,30 @@ bore's junctions must face the same side of its wall. The
 uses three orthogonal families of equal-radius holes with separate concurrent
 three-way junctions. Each junction keeps exact elliptical arcs shared by
 the cylindrical walls.
+
+### Crossing holes
+
+A hole may open into another one, as in a manifold or the body of a valve:
+
+```firmament
+Box Body { size: [70mm, 70mm, 90mm] }
+Modify Body {
+    Hole<Shaft> Way { on: +Z; center: Point2(0mm, 0mm); diameter: 26.6mm; end: ThroughAll }
+    Hole<Shaft> Tap { on: +Y; center: Point2(0mm, 45mm); diameter: 15.7mm; end: ThroughNext }
+}
+```
+
+- `ThroughNext` ends in the first opening on the way. `ThroughAll` goes on through every wall. A `Blind` hole may end in the open
+  part of another hole.
+- The order in which the holes are written does not matter. The wider hole is cut first, and those with `ThroughNext` last.
+- The axes are square to each other. They need not meet, but the narrower hole has to go wholly into the wider one.
+- Two holes of one diameter with axes that meet give a tee, with `ThroughNext`. Right through, the second would cut the wall of the first in two,
+  which is refused.
+- A counterbore or countersink has to be clear of the other hole.
+- It works in a `Box`, an `Extrude` and a `Compose`. On a round `Compose`, use `from` with a `Construction Plane` in front of it. The hole then
+  goes through the round wall. A sloped flat end can be gone through too.
+- Three holes that meet in one place are supported only as in the cross-drilled cube above.
+- A refusal says what is in the way, and which hole it belongs to.
 
 A blind `Hole<Shaft>` is a drilled hole. It ends in a 118° drill point, and its
 depth is the full-diameter depth, excluding the point, as drawings dimension it.
@@ -657,6 +714,41 @@ engraves its logo from a sibling SVG. `sha256` pins the UTF-8 SVG with
 LF line endings. Paths use absolute `M`, `L`, circular `A`, and `Z`, with one
 closed outline per path. The outlines must be disjoint and clear the face's
 edges and the solid's other boundaries through the entire engraving depth.
+
+## Named regions
+
+A `Region` names faces of a part, so analyses and PMI can say what a face is for
+instead of which face it is. Declare it in the owning Model or Struct.
+
+```firmament
+Region Clamp { faces: [Plate.face(-X)] }
+Region Ends { faces: [Clamp, Plate.face(+X)] }
+Region PinBore { feature: Plate.Pin }
+Pmi { Datum A { target: Clamp } }
+```
+
+- Use exactly one of `faces` or `feature`. `faces` takes `Body.face(±X)` and the
+  other axes, `Body.face(#170)` on an imported body, the wall one profile segment
+  made, `Body.Side("profile:Outline.Outer.Right")`, and other Regions. `feature`
+  takes a Hole, Slot or Pocket: the faces it made.
+- The wall of a circle in a Profile is its curve: for `Circle2 H` in `Loop Eye` of
+  `Profile Q` it is `Body.Side("profile:Q.Eye.H_Curve")`. The walls of a Revolve have the same names,
+  after the segments of their section.
+- The operations of a `Compose` have names for their faces: `Body.face(Cap.Top)`, `Body.face(Cap.Bottom)`, `Body.face(Pocket.Floor)`
+  and `Body.face(Stem.Wall)`. The seat under the head of a bolt is the `Top` of the head, less the shank.
+- `feature` also takes a Pattern, and then has the walls of all of its holes.
+- All faces of one Region belong to one body. Two parts may each use the same Region
+  name.
+- A Region never changes the geometry or the exported file.
+- A PMI `target` accepts a Region with one face or feature. It means the same as
+  writing that face there.
+- An unknown body or feature, a repeated name, an empty list and a Region that
+  contains itself are rejected. A face on a side the body does not have is
+  reported by whatever uses the Region, not by the declaration.
+
+The [pin plate with named regions](../../../../fixtures/Canonical/FEA/pin-plate-regions.firmament)
+uses them in an [analysis](../../firmament/fea.md#name-the-faces). A part can also
+[expose them to an Assembly](assemblies-and-motion.md#exposed-regions).
 
 ## Selection values
 
@@ -799,7 +891,10 @@ What you can select depends on the body:
 | An unmodified Box | `face: +X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` with `target: Boundary`: that face's rim |
 | An unmodified Cylinder | `face: +Z` with `target: Boundary`: its top rim |
 | An extruded Profile | `target: section.Outer` or `Boundary` with `on: Top` or `on: Bottom`: the whole rim |
-| A Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
+| One operation of a Compose body | `on: face(Boss.Top)` with `target: Boundary`: the rim of that cap, for a fillet or a chamfer |
+| A circular Profile in a Compose body | `target: ring.Outer` with `on: Top`, or `on: Bottom` on a Base: the same rim, named by its profile |
+| Any other Profile in a Compose body | `target: profile.Outer` with `on: Top` or `on: Bottom`, within the qualified material history below |
+| A `Hole<Shaft>` in a Compose body | `target: Bore.Entry` or `target: Bore.Exit`: the rim of that opening, for a fillet or a chamfer |
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
 | A `ConvexHull` or a supported body of plane, cylinder and cone faces | `target: AllEdges` with a fillet |
 
@@ -871,6 +966,25 @@ EdgeFinish<Fillet> FloorRound {
   radius: 5mm
 }
 ```
+
+`on: Recess.Floor` means the same as `on: face(Recess.Floor)`.
+
+A chamfer takes the same selection with `distance` instead of `radius`. It
+works on any rim of straight and circular edges where the cap stands square to
+the walls, and in the same `Modify` as fillets that do not touch it. The
+[bearing pedestal](../../../../fixtures/Regression/Chamfer/round-boss-rim.firmament)
+chamfers a boss rim and rounds its foot:
+
+```firmament
+Modify Body {
+  EdgeFinish<Fillet> foot { where: plate meets hub; radius: 4mm }
+  EdgeFinish<Chamfer> rim { target: ring.Outer; on: Top; distance: 1mm }
+}
+```
+
+A chamfer needs the same clearance as a fillet of that size. A hole close to
+the rim can therefore refuse a chamfer that would only just miss it. The error
+gives the largest size that is accepted.
 
 The cap must resolve to one face. `Boundary` selects its outer loop. A
 compatible pocket floor round uses cylinders at straight walls and tori at
@@ -956,8 +1070,9 @@ The details that trip people up:
   `target: Boundary`. `distance` sets the radial setback on the cap.
   `sideDistance` sets the axial setback on the wall and defaults to `distance`.
 - **Round shaft-hole rims.** In an undrafted Compose, use `target: Bore.Entry`
-  or `target: Bore.Exit` in an `EdgeFinish<Fillet>` on a named `Hole<Shaft>`.
-  Multiple distinct rims can be rounded together.
+  or `target: Bore.Exit` in an `EdgeFinish<Fillet>` or `EdgeFinish<Chamfer>` on a
+  named `Hole<Shaft>`. Several distinct rims can be finished together, but not
+  in the same Compose as other edge finishes.
   [Both hole rims](../../../../fixtures/Regression/Edit/BrepBench/hole-both-rim-rounds-deleted.firmament)
 - **Whole-stock chamfer.** `EdgeFinish<Chamfer> { target: AllEdges; distance: 2mm;
   corner: Flat }` cuts an extra planar face across each corner. `corner: Miter`
@@ -1040,8 +1155,8 @@ looks plausible is never evidence that everything you asked for was built.
     deletes it;
   - `Source.Name.diameter`, `.depth`, `.center`, `.entry`, `.exit` and their
     `.X`/`.Y`/`.Z` components can be used in the edit;
-  - `geometryOnly: true` is required, and excluded source annotations are
-    reported.
+  - source annotations are kept. An edit that contradicts one is refused unless
+    `geometryOnly: true` leaves them all out.
 
   Limits: one move or removal per Model, along X, Y or Z, same size, between
   parallel planar faces. Slots and countersinks cannot be edited. A partial wall

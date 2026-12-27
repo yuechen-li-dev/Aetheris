@@ -25,8 +25,9 @@ internal sealed class FirmamentSyntaxWriter(string? source = null)
         MappingSyntax m => m.Key.Text + " => " + WriteStatement(m.Value),
         RoleRequirementSyntax r => "Role " + r.Name.Text + " requires " + string.Join(", ", r.Capabilities.Select(c => c.Text)),
         InterfaceRelationSyntax r => "Lower " + r.Kind.Text + " " + WriteExpression(r.First) + " " + WriteExpression(r.Second) + (r.Option is null ? "" : " " + WriteExpression(r.Option)),
-        InterfaceFitSyntax f => "Fit " + WriteExpression(f.Shaft) + " inside " + WriteExpression(f.Bore) + (f.PerSide ? " per-side" : ""),
+        InterfaceFitSyntax f => "Fit " + WriteExpression(f.Shaft) + " inside " + WriteExpression(f.Bore) + (f.PerSide ? " per-side" : "") + (f.Limit is null ? "" : " " + f.Limit.Name!.Text + " " + WriteExpression(f.Limit.Value)),
         InterfaceMotionSyntax m => "Allow " + m.Kind.Text + ": " + m.Axis.Text,
+        InterfacePolicySyntax { Kind.Text: "Engagement", Values: [var least] } => "Engagement >= " + WriteExpression(least.Value),
         InterfacePolicySyntax p => p.Kind.Text + " " + string.Join(" ", p.Values.Select(a => a.Name!.Text + " " + WriteExpression(a.Value))),
         ReplacementSyntax r => "replace " + WriteExpression(r.Target) + " with " + WriteDeclaration(r.Replacement),
         _ => throw new InvalidOperationException($"Unowned syntax serialization: {s.GetType().Name}.")
@@ -50,6 +51,7 @@ internal sealed class FirmamentSyntaxWriter(string? source = null)
         UnarySyntax u => (u.Operator switch { UnaryOperator.Positive => "+", UnaryOperator.Negative => "-", UnaryOperator.Not => "!", _ => "Reverse " }) + WriteExpression(u.Operand),
         BinarySyntax { Operator: BinaryOperator.Pipeline or BinaryOperator.Direction } b => WriteExpression(b.Left) + " " + Operator(b.Operator) + " " + WriteExpression(b.Right),
         BinarySyntax b => "(" + WriteExpression(b.Left) + " " + Operator(b.Operator) + " " + WriteExpression(b.Right) + ")",
+        IntervalSyntax i => WriteExpression(i.Minimum) + ".." + WriteExpression(i.Maximum),
         QuantitySyntax q => WriteExpression(q.Value) + q.Unit.Text,
         SequenceSyntax s => (s.Kind == SequenceKind.List ? "[" : "(") + WriteArguments(s.Items) + (s.Kind == SequenceKind.List ? "]" : ")"),
         MemberSyntax m => WriteExpression(m.Target) + "." + m.Member.Text,

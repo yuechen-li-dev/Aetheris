@@ -84,6 +84,17 @@ export interface SelectionDescription { readonly edgeFinish?: SingleEdgeFinishSe
 export interface SelectionDescription { readonly edgeFinishReason?: string | null }
 export interface DisplayEdgePolyline { readonly edgeFinish?: SingleEdgeFinishSelection | null }
 export interface DisplayEdgePolyline { readonly edgeFinishReason?: string | null }
+/** The PMI `Reference` an edge can be labeled with. `between` and `target` name faces, which a toleranced `Distance` or
+ * `HoleDiameter` can hold later; `edge` names only the edge, and `reason` says why. Without a `form`, `reason` says why not. */
+export interface EdgeReference {
+  readonly form: 'between' | 'target' | 'edge' | null;
+  readonly measure: 'distance' | 'diameter' | 'radius' | 'edge length' | null;
+  readonly valueMm: number | null;
+  readonly selectors: readonly string[];
+  readonly reason: string | null;
+}
+export interface SelectionDescription { readonly reference?: EdgeReference | null }
+export interface DisplayEdgePolyline { readonly reference?: EdgeReference | null }
 export interface MeshRange { readonly support?: PlanarFaceSupport | null }
 /** Compiled part scope. Sites are local to a characteristic. Face numbers locate this build only. */
 export interface CharacteristicPlan {
@@ -104,7 +115,20 @@ export interface CharacteristicPlan {
   }[];
 }
 export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
-export interface DisplayMesh { readonly importedAsset?: { readonly path: string; readonly sha256: string; readonly evidence: string; readonly qualification: { readonly status: string; readonly geometryStatus: string } | null } | null }
+export interface StepFinding { readonly code: string; readonly message: string }
+export interface StepAsset {
+  readonly path: string; readonly sha256: string; readonly evidence: string;
+  readonly originatingSystem?: string | null; readonly exporter?: string | null; readonly organization?: string | null;
+  readonly qualification: {
+    readonly status: string; readonly geometryStatus: string;
+    readonly displayStatus?: string; readonly boundFaces?: number; readonly displayedFaces?: number | null;
+    readonly sourceDistanceAccuracyMillimetres?: number | null; readonly maximumEndpointGapMillimetres?: number;
+    readonly pcurveEvidence?: { readonly maximumReconstructionDeviation: number };
+    readonly tolerances?: readonly StepFinding[]; readonly repairs?: readonly StepFinding[];
+    readonly reasons?: readonly StepFinding[]; readonly displayReasons?: readonly StepFinding[];
+  } | null
+}
+export interface DisplayMesh { readonly importedAsset?: StepAsset | null }
 export interface ChangeSet { readonly changedEntityIds: readonly string[]; readonly addedEntityIds: readonly string[]; readonly removedEntityIds: readonly string[]; readonly meshChanged: boolean; readonly diagnosticsChanged: boolean }
 export interface RebuildResult { readonly success: boolean; readonly revision: number; readonly diagnostics: readonly Diagnostic[]; readonly retainedPreviousGeometry: boolean; readonly changes?: ChangeSet }
 export interface RuntimeCapabilities { readonly compile: boolean; readonly solidModeling: boolean; readonly assembly: boolean; readonly displayMesh: boolean; readonly propertyInspection: boolean; readonly parameterRebuild: boolean; readonly stepExport: boolean; readonly artifactExport?: boolean; readonly sheetMetal: boolean; readonly fea: boolean; readonly externalStepImport: boolean; readonly forgeSubprocess: boolean; readonly cancellation: boolean; readonly worker: boolean }
@@ -240,6 +264,12 @@ export interface FeaResult {
   openings: { center: [number,number,number]; radius: number; spine: [number,number] }[];
   supports: string[]; loads: string[]; applied: number[]; reaction: number[]; residualN: number;
   iterations: number; messages: string[];
+  /** Largest displacement at a point of the material, in mm. */
+  maximumDisplacement: number;
+  /** The refinement study of a solid; null for a layered plate. `error` is the estimated relative error of the peak stress. */
+  study: { status: 'converged' | 'unresolved' | 'failed'; stopReason: string; error: number | null; cycles: number; unknowns: number } | null;
+  /** Largest von Mises stress clear of rigid restraints, and the larger value beside one, if any. Lengths in mm. */
+  peak: { mpa: number; at: [number,number,number]; supportsMpa: number | null; clearance: number } | null;
   /** [x,y,z,ux,uy,uz] mm at nodes, measured from the lower corner of the analysis domain. */
   displacement: [number,number,number,number,number,number][];
   /** [x,y,z] mm and von Mises MPa at recovered stress sites. */

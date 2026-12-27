@@ -74,7 +74,7 @@ public static class Program
                 var display = AssemblyDisplayMeshExporter.Export(built);
                 var meshMs = watch.Elapsed.TotalMilliseconds;
                 motion = EngineMotion.BindAssembly(motion, built);
-                var springValidation = EngineMotion.ValidateSpringAlignment(motion);
+                var springValidation = EngineMotion.ValidateSpringAlignment(motion, built.Ir!);
                 File.WriteAllText(Path.Combine(output, label + ".spring-validation.json"), JsonSerializer.Serialize(springValidation));
                 File.WriteAllText(Path.Combine(output, label + ".assembly.json"), JsonSerializer.Serialize(new { instances = built.Ir!.Instances.Count, mates = built.Ir.Mates.Count,
                     fits = EngineMotion.Fits(built.Ir), localDefinitions = built.Ir.AssemblyDefinitions!.Select(d => new { d.DefinitionIdentity, d.LocalMates, d.LocalPlacements, d.LocalFitResults }), residuals = built.Geometry!.Artifact.MateResiduals, authority = built.Ir.Instances.Select(i => new { i.StableId, i.PlacementAuthority }) }, new JsonSerializerOptions { WriteIndented = true }));
@@ -88,7 +88,8 @@ public static class Program
                 File.WriteAllText(Path.Combine(output, label + ".motion.json"), JsonSerializer.Serialize(motion, json));
                 File.WriteAllText(Path.Combine(output, label + ".validation.json"), JsonSerializer.Serialize(validation, json));
                 var samples = new[] { 0d, 45d, 90d, 180d, 270d, 360d, 450d, 540d, 630d, 720d }
-                    .Select(degrees => new { degrees, transforms = motion.Bindings.Select(binding => new { id = binding.OccurrenceId, matrix = EngineMotion.Evaluate(motion, binding, degrees) }).ToArray() }).ToArray();
+                    .Select(degrees => (degrees, poses: EngineMotion.Sample(motion, built.Ir!, degrees)))
+                    .Select(s => new { s.degrees, transforms = motion.Bindings.Select(binding => new { id = binding.OccurrenceId, matrix = s.poses[binding.OccurrenceId!] }).ToArray() }).ToArray();
                 File.WriteAllText(Path.Combine(output, label + ".samples.json"), JsonSerializer.Serialize(samples, json));
                 performance.Add(new { label, compileMs, meshMs, stepMs, sweepMs, meshBytes = new FileInfo(Path.Combine(output, label + ".mesh.json")).Length,
                     definitions = display.Definitions.Count, occurrences = display.Occurrences.Count, triangles = display.Definitions.Sum(d => d.Indices.Length / 3) });

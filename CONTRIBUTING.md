@@ -50,13 +50,15 @@ folder mapped in `scripts/test-suites.json`. Add `--include-slow` when the chang
 interchange (tessellation, B-rep construction, STEP, PMI, body-building routes): the slow tests are the
 ones that catch those regressions. If CI's full lane goes red after a push, fix that first.
 
-Two traits keep tests out of the inner loop:
+Three traits keep tests out of the inner loop:
 
 - `[Trait("Category", "SlowCorpus")]` is for a test whose cost is dominated by importing a large
   corpus file rather than by the behaviour it checks.
 - `[Trait("Category", "Slow")]` is for any other test that takes over about 5 s.
+- `[Trait("Category", "Release")]` is for the few tests over 20 s that have a lighter partner in `Slow`.
+  Only the `full` lane runs them.
 
-Keep at least one cheap test per behaviour outside both traits, so the inner loop still fails when
+Keep at least one cheap test per behaviour outside all three, so the inner loop still fails when
 something is broken rather than merely running fewer tests.
 
 Every test class in `Aetheris.Kernel.Firmament.Tests` names one suite with

@@ -13,7 +13,7 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 
 public static partial class PlanarCapEngraving
 {
-    private static readonly Regex SvgTokens = new(@"[MLAZ]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", RegexOptions.CultureInvariant);
+    private static readonly Regex SvgTokens = PlanarCapEngraving_SvgPatterns.SvgTokens();
 
     internal static BrepBody EngraveSvg(BrepBody host, ConstructionPlane frame, string svg, (double U, double V) origin, double depth)
     {

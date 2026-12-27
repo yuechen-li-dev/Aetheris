@@ -11,5 +11,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <Using Include="Xunit" />
     <ProjectReference Include="../Aetheris.EditableV8/Aetheris.EditableV8.csproj" />
+    <None Include="../../fixtures/Canonical/EditableV8/geometry-reference.expected.json" CopyToOutputDirectory="PreserveNewest" Link="geometry-reference.expected.json" />
   </ItemGroup>
 </Project>

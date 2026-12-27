@@ -31,7 +31,7 @@ parent origin, and `World` the current assembly root. Relative ports resolve on
 the current occurrence, then its parent; qualified paths obey public boundaries.
 Named transforms are referenced as `Name.Frame`.
 
-Translations require finite mm lengths; checked scalar Static/Record fields can supply translation and dimensionless basis components. Rotation requires X/Y/Z and finite deg. Manufacturing requirements belong to their declaring Part or Assembly and explicit PMI, rather than Assembly frame values. Part PMI is not inherited by assembly export: declare assembly PMI explicitly in the root `.firmasm`. Mates do not infer tolerance requirements. See [PMI ownership and assembly notes](pmi.md#assembly-release-records-and-design-notes).
+Translations require finite mm lengths; checked scalar Static/Record fields can supply translation and dimensionless basis components. Rotation requires X/Y/Z and finite deg. Manufacturing requirements belong to their declaring Part or Assembly and explicit PMI, rather than Assembly frame values. A part [keeps its own PMI](pmi.md#part-annotations-in-an-assembly) in an assembly export; declare assembly PMI explicitly in the root `.firmasm`. Mates do not infer tolerance requirements. See [PMI ownership and assembly notes](pmi.md#assembly-release-records-and-design-notes).
 Optional paired Normal/Up vectors are dimensionless and expressed in the target
 frame. Normal supplies Z, projected Up supplies Y, and Y cross Z supplies X.
 Zero/parallel vectors fail. Rotation applies in that constructed basis,
@@ -107,8 +107,11 @@ provenance; geometry definitions remain shared.
 Limits: 1024 keys per pattern, 4096 expanded keys per source, unique pattern names,
 no nested assembly patterns or dynamic collections. Group-node identity placement
 is compiler-owned. A mapping can also contain a bounded declaration block: one or more Part/Assembly
-occurrences with local Concept Struct, Interface and Mate declarations. Each key
-owns a distinct declaration scope and occurrence paths. Other statements reject;
+occurrences with local Concept Struct, Interface, Mate and Closure declarations. Each key
+owns a distinct declaration scope and occurrence paths. A typed joint such as
+`Interface<Revolute> RodOnPin { a: ...; b: ... }` is realized in its entry like a root one.
+An entry's joints and closures are named by the entry's occurrence path, for example
+`Engine.Cylinders.C1.RodOnPin`. Other statements reject;
 nested Patterns and dynamic collections remain unsupported.
 
 ```firmament
@@ -167,10 +170,11 @@ and four SectionChains.
 Python now only reproduces CLI artifacts without changing authored source. Body and neck profiles and section recipes live in Firmament. Fret spacing and widths live in pure
 `Function` declarations and a bounded Concept point series, with placement local
 to the nut's published frame. See [Concept points and Functions](concept-points-and-functions.md).
-The six strings now use [point-driven routes](wire-point-routes.md); Firmament
+The six strings stand along [paths](paths.md) between published ports; Firmament
 derives their lengths, angles and forming frames. Pearl inlays use explicit linear
 stations seated on the board's published MarkerOrigin. Physical Material selects
-its default Appearance, with explicit with finish overrides; procedural Cycles
+its default Appearance, with explicit with finish overrides, and names its properties for an
+[Analysis](fea.md#assemblies) with `structural: Standard.Materials.Steel.ASTM_A36`; procedural Cycles
 shading remains downstream. See [source-owned guitar authoring](source-owned-guitar-authoring.md)
 and the [updated checkpoint](../../development/proposals/authoring-composition.md).
 

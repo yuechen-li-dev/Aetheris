@@ -15,6 +15,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `build <part.usda> [--output <part.step>]` | Write the STEP of a saved part without recompiling it |
 | `aetheris-3dm inspect <file.3dm> [--json]` | Inventory Rhino/OpenNURBS metadata, units, BRep topology, and unsupported objects |
 | `aetheris-3dm recover <file.3dm> [--body N [--edge N\|--face N]] [--json]` | Measure provisional analytic/non-rational recovery candidates; see [3DM recovery evidence](3dm-recovery.md) |
+| `aetheris-partdown export <file.part> --shapekit <command>` | Export a Partdown part and its face names with a ShapeKit command you supply; see [Partdown parts](partdown.md) |
 | `analyze <step> [--json]` | Reinspect topology, surfaces, bounds, manifold state, and PMI |
 | `analyze section <step> ((--xy\|--xz\|--yz) --offset value\|--origin x,y,z --normal x,y,z) [--out section.svg] [--json]` | Extract trim-aware analytic section loops in a principal or arbitrary plane and optionally render deterministic SVG evidence |
 | `analyze compound <step> [--json]` | Inspect each disconnected rigid root and report exact or estimated volumes in mm³ |
@@ -25,7 +26,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `sculpture build <source> ...` | Build the bounded non-manufacturing Sol 1 AP242 artwork, evidence, and SVG preview |
 | `section-chain <build\|inspect\|validate> <file.firmament\|flagship\|twist\|two-profile> ...` | Lower authored SectionChain, `Loft`, or `Loft<Hollow>` into SectionChain IR and report frames, spans, correspondence, pcurves, conservative intersection qualification, STEP, and reimport evidence |
 | `wireframe <model.step> [--out preview.svg] [--view iso\|front\|top\|right] [--density N] [--json]` | Render deterministic exact-edge and trim-clipped surface-isoline SVG evidence |
-| `asm ...` | Inspect/execute/import/export assemblies |
+| `asm ...` | Inspect/execute/import/export assemblies; `asm check --contacts` finds parts that touch; `asm cutlist` prints the [members to saw and weld](../firmament/structural.md#cut-list); `asm parts` lists [every part with its mass](../standard-library/parts.md#parts-list); `asm route` [finds a way for a pipe](../firmament/piping.md#find-a-route) and writes its corners |
 
 Generic mechanical `validate` now runs the existing engineering compilation in memory, including selection binding, capability checks and geometry/STEP preflight. It writes no output file. Its report includes `validationLevel` (`Built`, `BuildRejected`, or `ParsedNotBuilt`) and developer-only `parserRoute` metadata. `--explain` prints the route, admission level and available instance counts. `--parse-only` explicitly requests static analysis and reports `parsed-not-built` on success. Drawing, Analysis, Mold, Sculpting, Plateau and Piping currently lack that separate static admission path: they reject this option with `firmament-validation-option-unsupported` and `NotValidated`, rather than silently materializing geometry. Structural and Garment reuse their existing static analyzers. External `--forge-pack` validation is also labelled `parsed-not-built`: those descriptor providers are not installed into normal build. Domain-specific validators retain their separate scope; inspect their reports. This is not a promise that unchanged source can never encounter a later environment or kernel failure.
 
@@ -112,8 +113,7 @@ Rules and limits:
   refused with `usd-brep-unsupported`.
 - `--usd` applies to parts built by the mechanical route. Sculpting, sheet metal,
   section chains, molds, assemblies, drawings, analyses and CNC jobs are refused
-  with `usd-part-unsupported`, as are routes that keep no in-memory body, such
-  as piping systems.
+  with `usd-part-unsupported`, as are routes that keep no in-memory body.
 - When the build's STEP cannot be regenerated from the stored body, the file
   says so in `aetheris:stepNotReproducible`, and `build part.usda` refuses with
   `usd-step-not-reproducible`.

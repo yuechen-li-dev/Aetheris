@@ -35,9 +35,8 @@ public sealed class GuitarSurfacingWitnessTests
     [Fact]
     public void SingleCutCarveAndBackExportClosedOrientedMeshesThroughOrdinaryAssembly()
     {
-        var path = FirmamentCorpusHarness.ResolveFixtureFullPath(
-            "fixtures/Canonical/AssemblyInterfaces/GuitarX0/guitar.firmasm");
-        var compiled = new AssemblyM1Pipeline().CompileFile(path);
+        var path = GuitarWitness.Path;
+        var compiled = GuitarWitness.Compiled;
         Assert.True(compiled.IsSuccess, string.Join("\n", compiled.Diagnostics.Select(d => d.Message)));
         var mesh = AssemblyDisplayMeshExporter.Export(compiled);
         Assert.Equal(99, mesh.Occurrences.Count(o => o.DefinitionId is not null));
@@ -64,7 +63,7 @@ public sealed class GuitarSurfacingWitnessTests
         var pickups = compiled.Ir.Instances.Where(i => i.DefinitionIdentity.StartsWith("Humbucker<", StringComparison.Ordinal)).ToArray();
         Assert.Equal(2, pickups.Length);
         Assert.All(pickups, p => Assert.Equal(53, p.ResolvedTransform!.Matrix[14], 6));
-        Assert.Contains(pickups, p => p.Path.ToString() == "GuitarX0.Electronics.Pickups.NeckPickup" && Math.Abs(p.ResolvedTransform!.Matrix[13] - 98) < 1e-9);
+        Assert.Contains(pickups, p => p.Path.ToString() == "GuitarX0.Electronics.Pickups.NeckPickup" && Math.Abs(p.ResolvedTransform!.Matrix[13] - 97) < 1e-9);
         Assert.Single(mesh.Definitions, d => d.Identity.StartsWith("Humbucker<", StringComparison.Ordinal));
         var head = compiled.Ir.Instances.Single(i => i.Path.ToString() == "GuitarX0.Neck.Headstock");
         Assert.Equal(660, head.ResolvedTransform!.Matrix[13], 6);
@@ -87,8 +86,8 @@ public sealed class GuitarSurfacingWitnessTests
             Assert.InRange(buttonEnd.X, -29.5, -14.5);
             Assert.Equal(0, headEnd.X, 7);
             Assert.Equal(0, buttonEnd.Y, 7);
-            Assert.Equal(-4, buttonEnd.Z, 7);
-            Assert.Equal(-4, headEnd.Z, 7);
+            Assert.Equal(-17.5, buttonEnd.Z, 7);
+            Assert.Equal(-17.5, headEnd.Z, 7);
         }
         Assert.Single(mesh.Definitions, d => d.Identity == "Drum<R:2.5mm,H:16mm>");
         var rail = compiled.Ir.Instances.Single(i => i.Path.ToString() == "GuitarX0.Bridge.StringRail");
@@ -101,10 +100,10 @@ public sealed class GuitarSurfacingWitnessTests
             bridgeUnit.SemanticRoot.ExposedMembers["TailStringPlane"].StableIdentity));
         Assert.Equal(-75, crown.OriginY, 7);
         Assert.Equal(65, crown.OriginZ, 7);
-        Assert.Equal(6, mesh.Definitions.Count(d => d.Identity.StartsWith("GuitarString<", StringComparison.Ordinal)));
+        Assert.Equal(6, mesh.Definitions.Count(d => d.Identity.StartsWith("RoundWire<", StringComparison.Ordinal)));
         var surfaced = mesh.Definitions.Where(d => d.Identity.StartsWith("SectionChainFile", StringComparison.Ordinal)).ToArray();
         Assert.Equal(4, surfaced.Length);
-        var strings = mesh.Definitions.Where(d => d.Identity.StartsWith("GuitarString<", StringComparison.Ordinal)).ToArray();
+        var strings = mesh.Definitions.Where(d => d.Identity.StartsWith("RoundWire<", StringComparison.Ordinal)).ToArray();
         Assert.All(strings, d => Assert.Equal("SurfaceMeshIr", d.MeshPipeline));
         var joinDetails = mesh.Definitions.Where(d => d.Identity.StartsWith("TailpieceRail<", StringComparison.Ordinal)
             || d.Identity.StartsWith("HeadstockScarf<", StringComparison.Ordinal) || d.Identity == "Drum<R:2.5mm,H:16mm>").ToArray();

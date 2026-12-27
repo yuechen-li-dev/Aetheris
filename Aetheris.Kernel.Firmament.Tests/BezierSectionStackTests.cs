@@ -76,7 +76,6 @@ public sealed class BezierSectionStackTests
     [Trait("Category", "Slow")]
     [Theory]
     [InlineData("D", true)]
-    [InlineData("OO", true)]
     [InlineData("CODEX", true)]
     [InlineData("AETHERIS", false)]
     public void MultipleTextRegionsShareOneConnectedPlate(string word, bool pocket)

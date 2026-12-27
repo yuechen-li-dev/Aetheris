@@ -60,7 +60,8 @@ public static class BrepExportPreflight
     private static readonly ToleranceContext Tolerances = ToleranceContext.Default;
 
     public static BrepExportPreflightResult Validate(BrepBody body, double? importedRecoveryToleranceMillimetres = null,
-        IReadOnlyDictionary<VertexId, double>? importedSourceVertexTolerancesMillimetres = null)
+        IReadOnlyDictionary<VertexId, double>? importedSourceVertexTolerancesMillimetres = null,
+        bool allowMeasuredSourceGaps = false)
     {
         ArgumentNullException.ThrowIfNull(body);
         if (importedRecoveryToleranceMillimetres is double importedTolerance &&
@@ -117,7 +118,15 @@ public static class BrepExportPreflight
                 {
                     if (!model.TryGetCoedge(coedgeId, out var coedge) || coedge is null) continue;
                     if (!model.TryGetEdge(coedge.EdgeId, out var edge) || edge is null) continue;
-                    ValidateTrimOnSurface(face.Id, loop.Id, coedge.EdgeId, edge, surface);
+                    // A supplier's recovered trim can carry a measured allowance. Keep it local
+                    // to this use of the edge. Opposite faces and endpoints have separate checks.
+                    var allowed = geometricTolerance;
+                    if (allowMeasuredSourceGaps && body.Bindings.TryGetPcurveBinding(coedgeId, out var trim)
+                        && trim.FaceId == face.Id && trim.Qualification is { } q
+                        && q.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod + ":", StringComparison.Ordinal)
+                        && double.IsFinite(q.QualificationToleranceMillimetres))
+                        allowed = double.Max(allowed, double.Min(q.QualificationToleranceMillimetres, BrepPcurveRecovery.TolerantGapFloorMillimetres));
+                    ValidateTrimOnSurface(face.Id, loop.Id, coedge.EdgeId, edge, surface, allowed);
                 }
             }
         }
@@ -220,8 +229,14 @@ public static class BrepExportPreflight
                 var expectedEnd = binding.OrientedEdgeSense ? endPoint : startPoint;
                 var startDeviation = Distance(a.Value, expectedStart);
                 var endDeviation = Distance(b.Value, expectedEnd);
-                var startAllowed = EndpointTolerance(edge.StartVertexId);
-                var endAllowed = EndpointTolerance(edge.EndVertexId);
+                var startAllowed = EndpointTolerance(binding.OrientedEdgeSense ? edge.StartVertexId : edge.EndVertexId);
+                var endAllowed = EndpointTolerance(binding.OrientedEdgeSense ? edge.EndVertexId : edge.StartVertexId);
+                if (allowMeasuredSourceGaps && body.ImportQualification?.EndpointGaps is { } gaps
+                    && gaps.TryGetValue(edge.Id, out var gap))
+                {
+                    startAllowed = double.Max(startAllowed, double.Min(gap.Start, BrepPcurveRecovery.TolerantGapFloorMillimetres));
+                    endAllowed = double.Max(endAllowed, double.Min(gap.End, BrepPcurveRecovery.TolerantGapFloorMillimetres));
+                }
                 if (startDeviation > startAllowed || endDeviation > endAllowed)
                     AddError("brep-preflight-edge-curve-endpoint-mismatch", "edge", "Edge curve trim endpoints do not match the topology edge endpoints.", edgeId: edge.Id.Value,
                         deviation: double.Max(startDeviation, endDeviation), allowedTolerance: double.Max(startAllowed, endAllowed));
@@ -240,7 +255,7 @@ public static class BrepExportPreflight
             return double.Max(geometricTolerance, sourceTolerance);
         }
 
-        void ValidateTrimOnSurface(FaceId faceId, LoopId loopId, EdgeId edgeId, Edge edge, SurfaceGeometry surface)
+        void ValidateTrimOnSurface(FaceId faceId, LoopId loopId, EdgeId edgeId, Edge edge, SurfaceGeometry surface, double allowed)
         {
             if (!body.Bindings.TryGetEdgeBinding(edgeId, out var binding) || !body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) || curve is null || binding.TrimInterval is null) return;
             var parameters = new[] { binding.TrimInterval.Value.Start, binding.TrimInterval.Value.End, (binding.TrimInterval.Value.Start + binding.TrimInterval.Value.End) / 2d };
@@ -254,8 +269,8 @@ public static class BrepExportPreflight
                     AddWarning("brep-preflight-check-unsupported", "trim-surface", $"Containment check is not implemented for {surface.Kind}.", faceId.Value, loopId.Value, edgeId: edgeId.Value, surface: surface.Kind.ToString());
                     return;
                 }
-                if (deviation > geometricTolerance)
-                    AddError("brep-preflight-trim-off-surface", "trim-surface", $"Trim point does not lie on {surface.Kind}; deviation {deviation:G6} exceeds tolerance {geometricTolerance:G6}.", faceId.Value, loopId.Value, edgeId: edgeId.Value, surface: surface.Kind.ToString(), deviation: deviation, allowedTolerance: geometricTolerance);
+                if (deviation > allowed)
+                    AddError("brep-preflight-trim-off-surface", "trim-surface", $"Trim point does not lie on {surface.Kind}; deviation {deviation:G6} exceeds tolerance {allowed:G6}.", faceId.Value, loopId.Value, edgeId: edgeId.Value, surface: surface.Kind.ToString(), deviation: deviation, allowedTolerance: allowed);
             }
         }
 
@@ -273,7 +288,7 @@ public static class BrepExportPreflight
         _ => BrepExportPreflightFindingClassification.SuspiciousNeedsReview,
     };
 
-    private static Point3D? Evaluate(CurveGeometry curve, double t) => curve.Kind switch
+    internal static Point3D? Evaluate(CurveGeometry curve, double t) => curve.Kind switch
     {
         CurveGeometryKind.Line3 when curve.Line3 is Line3Curve line => line.Evaluate(t),
         CurveGeometryKind.Circle3 when curve.Circle3 is Circle3Curve circle => circle.Evaluate(t),

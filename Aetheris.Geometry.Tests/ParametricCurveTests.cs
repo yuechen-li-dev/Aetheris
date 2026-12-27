@@ -4,7 +4,6 @@ using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
-using Aetheris.Piping;
 using Aetheris.Surfacing;
 using Xunit;
 
@@ -81,7 +80,7 @@ public sealed class ParametricCurveTests
     }
 
     [Fact]
-    public void PanelEdgeAndPipeRouteUseTheSameDirectedPublicCurveLayer()
+    public void PanelEdgeUsesTheDirectedPublicCurveLayer()
     {
         var panelResult = PanelFactory.FromRuled(RuledCanopyTemplate.Create("curve-panel", 20, 10, 2));
         Assert.True(panelResult.IsSuccess);
@@ -89,15 +88,6 @@ public sealed class ParametricCurveTests
         AssertPoint(north.AuthoredCurve.Evaluate(north.AuthoredCurve.Domain.Minimum), north.Start.X, north.Start.Y, north.Start.Z);
         Assert.NotNull(north.AuthoredCurve.EvaluateJet1(north.AuthoredCurve.Domain.Minimum).UnitTangent);
         Assert.Equal(north.StableId, north.AuthoredCurve.Provenance.SemanticOwner);
-
-        var routeResult = PipeRouteLowering.Lower(StandardPipeElbowTemplate.Create("route", 4, 10, 8));
-        Assert.True(routeResult.IsSuccess);
-        var pieces = routeResult.Ir!.CenterlineCurves;
-        Assert.Equal(["Line3", "Circle3", "Line3"], pieces.Select(piece => piece.NativeFamily));
-        Assert.Equal(routeResult.Ir.Elements.Select(element => element.StableId), pieces.Select(piece => piece.StableId));
-        AssertPoint(pieces[0].Evaluate(pieces[0].Domain.Minimum), 0, 0, 0);
-        AssertPoint(pieces[1].Evaluate(pieces[1].Domain.Maximum), 18, 8, 0);
-        AssertPoint(pieces[2].Evaluate(pieces[2].Domain.Maximum), 18, 18, 0);
     }
 
     [Fact]

@@ -35,7 +35,7 @@ public static partial class FirmamentBuildAndExport
                     Face: c.Id, FirmamentSelector: $"face({bodyName}.{c.Port})", Addressability: SemanticTopologyAddressability.DerivedStable)).ToArray()
             : [];
         return correspondence with { BodyStableId = bodyName, Descendants = correspondence.Descendants.Where(d =>
-            d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.TopBoundary or SemanticTopologyRole.BottomBoundary
+            d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.HoleWallFace or SemanticTopologyRole.TopBoundary or SemanticTopologyRole.BottomBoundary
             || d.Role == SemanticTopologyRole.VerticalExtrusionEdge && d.StableId.EndsWith(":vertical-start", StringComparison.Ordinal) && corners.ContainsKey(d.SourceStableId))
             .Select(d => d.Role == SemanticTopologyRole.VerticalExtrusionEdge
                 ? d with { Role = corners[d.SourceStableId] == ProfileJunctionKind.ReflexProfileJunction ? SemanticTopologyRole.ReflexLongitudinalEdge : SemanticTopologyRole.ConvexLongitudinalEdge,
@@ -79,6 +79,30 @@ public static partial class FirmamentBuildAndExport
         return ExportProfileCornerHost(source, profile, operation.To, feature.Name, diagnosticSource, feature, document);
     }
 
+    /// <summary>
+    /// One extrusion that ends on sloped Planes, with its holes. A hole along the extrusion is an inner loop of the Profile, so it
+    /// runs up to both planes like the outer walls; a hole through a side is cut into the finished walls.
+    /// </summary>
+    private static KernelResult<FirmamentStepExportResult> ExportSlopedHost(string source, PrismaticProfileCompositionParseResult parsed, string? diagnosticSource, FirmamentV2Document? document)
+    {
+        var feature = parsed.Feature!; var stock = feature.Operations.Single(o => o.Intent == PrismaticProfileIntent.Base);
+        var along = (feature.ShaftHoles ?? []).ToArray();
+        string? other = feature.Hollow is not null ? "a wall thickness"
+            : feature.Placement.IsExplicit ? "a Placement" : stock.DraftRadians != 0d ? "a draft"
+            : source.Contains("EdgeFinish", StringComparison.Ordinal) ? "an EdgeFinish"
+            : feature.Operations.FirstOrDefault(o => o != stock && along.All(h => h.StableId != o.SemanticFeatureId)) is { } operation ? $"{operation.SemanticFeatureKind ?? operation.Intent.ToString()} {operation.Name}"
+            : along.FirstOrDefault(h => h.From > stock.From + 1e-9 || h.To < stock.To - 1e-9)?.Name is { } blind ? $"the blind hole {blind} along it"
+            : (feature.CounterboreHoles ?? []).Select(h => h.Name).Concat((feature.CountersinkHoles ?? []).Select(h => h.Name)).FirstOrDefault() is { } recessed ? $"the recess of {recessed} on that end"
+            : (feature.ConstructionPlaneBlindDrills ?? []).FirstOrDefault()?.Name is { } drill ? $"the blind hole {drill}"
+            : feature.Roof is not null || feature.PlanarCapAdditions.Count + feature.PlanarBlindDrills.Count + (feature.Bosses?.Count ?? 0) + (feature.Pockets?.Count ?? 0) + (feature.MaterialOffsets?.Count ?? 0) > 0 || feature.AllSlotProfiles.Any() ? "other Compose features" : null;
+        if (other is not null) return SlopedEndNotSupported(other);
+        if (feature.FaceHoles.FirstOrDefault(h => h.IsBottomEntry) is { } bottom) return SlopedEndNotSupported($"the hole {bottom.Name} from -Z");
+        var profile = parsed.Profiles[stock.ProfileReference] with { LocalStartDepth = stock.From, LocalEndDepth = stock.To, Ends = feature.Ends };
+        profile = profile with { Loops = [.. profile.Loops, .. along.Select(h => new ResolvedProfileLoop2D(h.Name, false,
+            [new(h.Name, new LineArcFullCircle2D((h.CenterX, h.CenterY), h.Diameter / 2), new(h.StableId, h.StableId, h.SourceSpan, "Hole", profile.PlaneFrame))]))] };
+        return ExportProfileCornerHost(source, profile, stock.To - stock.From, feature.Name, diagnosticSource, feature, document);
+    }
+
     private static KernelResult<FirmamentStepExportResult> ExportProfileCornerHost(string source, ResolvedProfile2D profile,
         double height, string bodyName, string? diagnosticSource, PrismaticProfileCompositionFeature? feature, FirmamentV2Document? document = null)
     {
@@ -93,7 +117,8 @@ public static partial class FirmamentBuildAndExport
         var emitted = ResolvedProfile2DValidator.Extrude(result.Profile, height);
         if (emitted.Body is null || emitted.BRepPlan is null) return Fail(string.Join("; ", emitted.Diagnostics));
         var correspondence = ProfileDisplayCorrespondence(result.Profile, emitted, bodyName)!;
-        var original = ResolvedProfile2DValidator.Extrude(profile, height);
+        // Hole centres are measured as if the ends were square, so a cut never moves a hole.
+        var original = ResolvedProfile2DValidator.Extrude(profile with { Ends = null }, height);
         if (original.Body is null || original.Correspondence is null) return Fail("longitudinal-edge-finish: Missing original support plan.");
         var anchors = original.Correspondence.Descendants.Where(d => d.Face is not null && d.Role == SemanticTopologyRole.ExtrusionSideFace)
             .Select(d => (d.SourceStableId, Support: PlanarFaceThroughHole.Support(original.Body, d.Face!.Value)))
@@ -104,13 +129,14 @@ public static partial class FirmamentBuildAndExport
             ProvenanceChain = correspondence.ProvenanceChain.Append("ProfileCornerFinishHost").ToArray()
         };
         var completed = PlanarFaceThroughHole.FromProfile(emitted, correspondence);
-        foreach (var hole in feature?.FaceHoles ?? [])
+        if (feature?.FaceHoles is { Count: > 0 } faceHoles)
         {
-            completed = PlanarFaceThroughHole.Apply(completed, hole);
+            completed = BoredFaceHoles.ApplyAll(completed, faceHoles);
             if (completed.Body is null) return Fail(string.Join("; ", completed.Diagnostics));
         }
         var body = completed.Body!;
         correspondence = completed.Correspondence!;
+        if (feature is not null) correspondence = NameComposeFaces(correspondence, body, feature);
         var preflight = BrepExportPreflight.Validate(body);
         if (!preflight.IsValid || !FirmamentManifoldChecker.IsManifold(body)) return Fail("longitudinal-edge-finish: The resulting body did not pass closed-manifold verification.");
         var semanticPmi = Array.Empty<Step242SemanticPmi>();
@@ -118,21 +144,21 @@ public static partial class FirmamentBuildAndExport
         {
             var support = ValidateV2PmiExportSupport(document);
             if (!support.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(support.Diagnostics);
-            semanticPmi = BuildV2SemanticPmi(document, [], bodyName, feature.FaceHoles.ToDictionary(h => h.Name, h => h.StableId, StringComparer.Ordinal),
+            semanticPmi = BuildV2SemanticPmi(document, [], bodyName, feature.FaceHoles.Select(h => (h.Name, h.StableId)).Concat((feature.ShaftHoles ?? []).Select(h => (h.Name, h.StableId))).ToDictionary(h => h.Name, h => h.StableId, StringComparer.Ordinal),
                 correspondence, body, ComposeOperationCapFaces(feature, body, correspondence), feature).ToArray();
         }
-        var step = Step242Exporter.ExportBody(body, semanticPmi, new Step242ExportOptions { ProductName = bodyName,
+        var step = Step242Exporter.ExportBodyWithFaceEntities(body, semanticPmi, out var faceEntities, new Step242ExportOptions { ProductName = bodyName,
             ApplicationName = "Aetheris.Firmament.FullLengthEdgeFinish", BrepExportPreflightMode = BrepExportPreflightMode.Enforce });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var imported = Step242Importer.ImportBody(step.Value);
         if (!imported.IsSuccess || !FirmamentManifoldChecker.IsManifold(imported.Value)) return Fail("longitudinal-edge-finish: STEP reimport did not preserve a closed manifold.");
         var receipts = result.Finishes.SelectMany(f => FirmamentFeatureAccounting.ProfileFinish(source, f.Name!, bodyName))
-            .Concat((feature?.FaceHoles ?? []).Select(h => new FirmamentFeatureReceipt(bodyName, "Hole", h.Name)))
+            .Concat((feature?.FaceHoles ?? []).Select(h => h.Name).Concat((feature?.ShaftHoles ?? []).Select(h => h.Name)).Select(h => new FirmamentFeatureReceipt(bodyName, "Hole", h)))
             // The one profile operation this route builds (a Compose's Base) is built too.
             .Concat((feature?.Operations ?? []).Where(o => o.SemanticFeatureId is null).Select(o => new FirmamentFeatureReceipt(bodyName, o.SemanticFeatureKind ?? o.Intent.ToString(), o.Name))).ToArray();
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, bodyName, 0, "profile-longitudinal-edge-finish", "profile-corner-host",
             Features: feature is null ? [] : CompositionHoleReports(feature, body, correspondence)) {
-            RuntimeStepPmi = semanticPmi,
+            RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
             RuntimeBody = body, RuntimeBodySourceName = bodyName,
             RuntimeCorrespondence = correspondence,
             MaterializedFeatures = receipts,

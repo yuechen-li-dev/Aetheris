@@ -1,6 +1,14 @@
-Model OrientedAngleMember {
-  units: mm
-  Structure Brace { Node A = [0mm,0mm,0mm]; Node B = [0mm,0mm,500mm]; Path Axis: A -> B; }
-  Section L40 { Kind: Angle; Width: 40mm; Height: 40mm; Thickness: 4mm; }
-  Member Brace { Path: Axis; Section: L40; Material: Standard.Materials.Steel.ASTM_A36; Orientation: [1,0,0]; }
+// up is the section's +Y: here the second leg points along X.
+Use Standard.Sections;
+Appearance Mill { Color: [0.55, 0.57, 0.6]; Metallic: 1; Roughness: 0.45; }
+Material Steel { Identity: "Standard.Materials.Steel.ASTM_A36"; Appearance: Mill; }
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [0mm, 0mm, 500mm] }
+    Line3 Axis { from: A; to: B }
+}
+Assembly Brace {
+    <Assembly Brace>
+        <Part Brace = Angle<width: 40mm, height: 40mm, thickness: 4mm>> Placement { along: skeleton.Axis; up: [1, 0, 0] } Material: Steel; </Part>
+    </Assembly>
 }

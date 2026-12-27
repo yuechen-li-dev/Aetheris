@@ -31,6 +31,7 @@ internal static class AssemblyMotionCommand
             var success = compiled.IsSuccess && pose?.IsSuccess == true;
             if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success, source, clip, timeSeconds = time, state = pose?.State,
                 transforms = pose?.Instances.Select(i => new { id = i.StableId, path = i.Path.ToString(), matrix = i.ResolvedTransform?.Matrix }),
+                deformations = pose?.Deformations.Select(d => new { id = d.OccurrenceId, spring = d.Spring, scale = d.Scale, matrix = d.Matrix }),
                 diagnostics }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } }));
             else
             {

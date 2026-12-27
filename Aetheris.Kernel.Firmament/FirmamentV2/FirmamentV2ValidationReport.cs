@@ -80,6 +80,8 @@ public static class FirmamentV2ValidationReportBuilder
 
         if (!parse.IsSuccess && diagnostics.All(diagnostic => diagnostic.Severity is not ("fatal" or "error")))
             diagnostics = [.. diagnostics, ToParserDiagnostic("firmament-v2-parse-failed")];
+        if (!parse.IsSuccess && (sourceText ?? parse.OriginalSource) is { } rejected)
+            diagnostics = [.. FirmamentUnitAdvice.For(rejected, diagnostics.Select(d => d.Code)), .. diagnostics];
 
         var fatalCount = diagnostics.Count(diagnostic => diagnostic.Severity is "fatal" or "error");
         var warningCount = diagnostics.Count(diagnostic => diagnostic.Severity == "warning");

@@ -219,7 +219,7 @@ public static class ThinWallFiniteCellSolver
             {
                 var traction=item.Kind==BoundaryLoadKind.ResultantForce?item.VectorSi*(1/area):item.VectorSi;
                 foreach(var pair in weights){var f=traction*pair.Value;load[3*pair.Key]+=f.X;load[3*pair.Key+1]+=f.Y;load[3*pair.Key+2]+=f.Z;}
-                resultant=traction*area;var centroid=firstMoment/area;moment=centroid.Cross(resultant);
+                resultant=traction*area;var centroid=firstMoment*(1/area);moment=centroid.Cross(resultant);
             }
             applied+=resultant;
             loadEvidence.Add(new(item.Id,item.Region.Path,face.Token,null,area,area,resultant,resultant,moment,moment,0,0,boundaryCells.Count,qOrder*qOrder*boundaryCells.Count,"Exact patch-face quadrature with semantic parameter-space trimming"));
@@ -273,6 +273,12 @@ public static class ThinWallFiniteCellSolver
                 preconditioner=profile;
                 selectionPolicy="Bounded skyline factor for formed sheets with positive pivots";
             }
+            else if(options.ExperimentalPreconditioner is null or ExperimentalPreconditionerKind.SparseCholesky &&
+                SparseCholeskyPreconditioner.TryCreate(csr,out _) is { } direct)
+            {
+                preconditioner=direct;
+                selectionPolicy="Sparse Cholesky factor (minimum degree); PCG verifies the residual";
+            }
             else if(preconditionerKind==ExperimentalPreconditionerKind.Identity)preconditioner=new IdentityPreconditioner(solverMatrix.Size);
             else if(preconditionerKind==ExperimentalPreconditionerKind.Jacobi)preconditioner=new JacobiPreconditioner(csr);
             else if(preconditionerKind==ExperimentalPreconditionerKind.BlockJacobi3)preconditioner=new BlockJacobi3Preconditioner(solverMatrix);
@@ -292,7 +298,7 @@ public static class ThinWallFiniteCellSolver
         }
         catch(InvalidOperationException ex){diagnostics.Add(new("thinwall-preconditioner-failed",AnalysisDiagnosticSeverity.Error,ex.Message,analysis.Provenance));return Failure(analysis,diagnostics);}
         var preconditionerTime=Stopwatch.GetElapsedTime(preconditionerStart);var solveStart=Stopwatch.GetTimestamp();
-        var (solverSolution,convergence)=PreconditionedConjugateGradient.Run(csr,solverLoad,preconditioner.Apply,options.RelativeResidualTolerance,options.MaximumIterations);var solveTime=Stopwatch.GetElapsedTime(solveStart);
+        var (solverSolution,convergence)=PreconditionedConjugateGradient.Run(csr,solverLoad,preconditioner.Apply,options.RelativeResidualTolerance,options.MaximumIterations);convergence=convergence with{Method=preconditioner.Name};var solveTime=Stopwatch.GetElapsedTime(solveStart);
         options.ObserveSolve?.Invoke(csr, solverLoad, solverSolution);
         var solution=scaling is null?solverSolution:scaling.Recover(solverSolution);var physicalResidual=matrix.Multiply(solution);for(var i=0;i<physicalResidual.Length;i++)physicalResidual[i]-=load[i];var finalPhysicalResidual=Norm(physicalResidual);
         var stagnation=StagnationOnset(convergence.ResidualHistory);
@@ -329,6 +335,7 @@ public static class ThinWallFiniteCellSolver
             var reaction=AnalysisChecks.Reaction(constraint,ids,rawResidual,owned,id=>vertices[id],ref torque);
             reactions.Add(new(constraint.Id,reaction));
         }
+        reactions=ReactionResult.ByCondition(analysis,reactions);
         var reactionTotal=reactions.Aggregate(Vector3D.Zero,(sum,x)=>sum+x.ForceNewton);
         var span=vertices.Values.Max(p=>(p-vertices.Values.First()).Length);
         var equilibrium=AnalysisChecks.Balance(analysis,reactionTotal,torque,loadEvidence,bodyLoadEvidence,span,diagnostics,

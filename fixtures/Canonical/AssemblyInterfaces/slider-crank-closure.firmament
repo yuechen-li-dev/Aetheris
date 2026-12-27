@@ -1,0 +1,67 @@
+// One cylinder: the crank turns in the case, the rod turns on the crankpin and the piston slides in its bore.
+// The closure ties the rod's small end to the piston pin, so the crank angle alone poses the mechanism:
+// crank radius 44 mm, rod 145 mm between centres, bore along +Y. Each body sits at its own height,
+// so the parts never meet as they move.
+Template<Z0: Length> Struct CasePart {
+  Circle2 C { center: [0mm,-80mm]; radius: 10mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: Z0; to: Z0 + 10mm }
+  expose {
+    Semantic Main { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic Bore { DatumFrame Frame = [0,200,0] x [1,0,0] y [0,0,-1] z [0,1,0]; }
+  }
+}
+Template<R: Length> Struct CrankPart {
+  Circle2 C { center: [0mm,0mm]; radius: 6mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: -18mm; to: -12mm }
+  expose {
+    Semantic Main { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic Pin { DatumFrame Frame = [0,44,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Template<L: Length> Struct RodPart {
+  Circle2 C { center: [0mm,0mm]; radius: 4mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: -8mm; to: -4mm }
+  expose {
+    Semantic BigEnd { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    Semantic SmallEnd { DatumFrame Frame = [0,145,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+  }
+}
+Template<H: Length> Struct PistonPart {
+  Circle2 C { center: [0mm,0mm]; radius: 8mm }
+  Profile P { Loop Outer { C |> TraceLoop } }
+  Extrude Body { profile: P; from: 0mm; to: H }
+  expose {
+    Semantic Pin { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,0,-1] z [0,1,0]; }
+  }
+}
+Assembly Engine {
+  <Assembly Engine>
+    <Part Case = CasePart<Z0:-30mm>></Part>
+    <Part Crankshaft = CrankPart<R:44mm>></Part>
+    <Part Rod = RodPart<L:145mm>></Part>
+    <Part Piston = PistonPart<H:4mm>></Part>
+  </Assembly>
+  anchor: Engine.Case.Main;
+  Interface<Revolute> Crank { a: Engine.Case.Main.Frame; b: Engine.Crankshaft.Main.Frame; }
+  Interface<Revolute> RodOnPin { a: Engine.Crankshaft.Pin.Frame; b: Engine.Rod.BigEnd.Frame; }
+  Interface<Prismatic> PistonInBore { a: Engine.Case.Bore.Frame; b: Engine.Piston.Pin.Frame; }
+  Closure Loop: SliderCrank {
+    crank: Crank
+    rod: RodOnPin
+    slider: PistonInBore
+    wristPin: Engine.Rod.SmallEnd.Frame
+  }
+}
+Motion Turn {
+  duration: 2s
+  repeat: Loop
+  Track Shaft {
+    target: Engine.Crank.angle
+    interpolation: Linear
+    Keyframe Start { at: 0s; value: 0deg }
+    Keyframe Finish { at: 2s; value: 720deg }
+  }
+}

@@ -44,7 +44,7 @@ internal static class SelectorBundleConsumers
             if (!edges.TryGetValue(candidate.Edge, out var finish)) return null;
             selected.Add(candidate.Edge);
             return finish.Radius;
-        });
+        }, null, edge => edges.TryGetValue(edge, out var finish) && finish.Chamfer);
         if (!rounded.IsSuccess)
             return KernelResult<Finished>.Failure(rounded.Diagnostics.Select(d => Error("fillet", correspondence.BodyStableId, d.Message, finishes[0].Span)).ToArray());
         if (edges.Count != selected.Count)
@@ -52,13 +52,21 @@ internal static class SelectorBundleConsumers
         var finishedBody = BrepSplitFaceMerge.Merge(rounded.Value);
         var transferred = FaceCorrespondenceTransfer.Transfer(body, correspondence, finishedBody, finishes.Max(f => f.Radius), surface =>
         {
+            if (surface.Cone is { } cone)
+            {
+                // A chamfer's cone is coaxial with its rim, whose circle lies one setback outside the hole on the entry face.
+                var bevels = rims.Where(rim => rim.Finish.Chamfer && cone.Axis.ToVector().Cross(rim.Circle.Normal.ToVector()).Length < 1e-7
+                    && (cone.Apex - rim.Circle.Center).Cross(rim.Circle.Normal.ToVector()).Length < 1e-7
+                    && Math.Abs((cone.Apex - rim.Circle.Center).Length - rim.Circle.Radius - rim.Finish.Radius) < 1e-7).Select(rim => rim.Finish).Distinct().ToArray();
+                return bevels is [var bevel] ? ($"face({bevel.Name}.Chamfer)", $"edgefinish:{bevel.Name}") : null;
+            }
             if (surface.Torus is not { } torus) return null;
             var matches = rims.Where(rim =>
             {
                 var axis = rim.Circle.Normal.ToVector();
                 var offset = torus.Center - rim.Circle.Center;
                 var station = offset.Dot(axis);
-                return Math.Abs(torus.MinorRadius - rim.Finish.Radius) < 1e-7
+                return !rim.Finish.Chamfer && Math.Abs(torus.MinorRadius - rim.Finish.Radius) < 1e-7
                     && Math.Abs(Math.Abs(station) - rim.Finish.Radius) < 1e-7
                     && (offset - axis * station).Length < 1e-7;
             }).Select(rim => rim.Finish).Distinct().ToArray();

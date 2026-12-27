@@ -20,7 +20,7 @@ public sealed class MeasurementTarget(string occurrenceId, BrepBody body, Transf
 
     private static DisplayTessellationResult PrepareDisplay(BrepBody body)
     {
-        var options = DisplayTessellationOptions.ForViewport(body);
+        var options = DisplayTessellationOptions.ForViewport(body) with { FlatFaces = FlatFaceMeshing.Outline };
         if (!OperatingSystem.IsBrowser()) return BrepDisplayTessellator.TessellateBoundedPartial(body, options);
         // Same policy as WebMeshBuilder: browser WASM cannot block on a monitor. Its Worker owns
         // responsiveness. Do not enter the native Task.Run/WaitAsync budget wrapper here.

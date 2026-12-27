@@ -108,8 +108,7 @@ public sealed class AssemblyPmiTests
     [Fact]
     public void GuitarReleaseExportsAllNotesWithoutChangingProductStructure()
     {
-        var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/AssemblyInterfaces/GuitarX0/guitar.firmasm");
-        var result = new AssemblyM1Pipeline().CompileFile(fixture);
+        var result = GuitarWitness.Compiled;
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
         Assert.Equal(99, result.Geometry!.InstanceBodies.Count);
         Assert.Equal(56, result.Geometry.DefinitionBodies.Count);

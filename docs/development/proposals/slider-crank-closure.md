@@ -98,7 +98,16 @@ at runtime and reports a diagnostic, never a silently wrong pose.
 
 ## Milestones
 
-1. Closure admission, derived coordinates and diagnostics, with the witness.
-2. V8 rods and pistons on closures.
-3. V8 cams and valves on Motion and Keyframes.
-4. Spring deformation (separate proposal).
+1. Closure admission, derived coordinates and diagnostics, with the witness. Done
+   (`reports/2026-12/slider-crank-closure-m1.md`).
+2. V8 rods and pistons on closures. Done (`reports/2026-12/slider-crank-closure-m2.md`):
+   acceptance 3 met; acceptance 4 met for rods and pistons, while the C# adapter still
+   poses cams and valves and drives the browser until milestone 3.
+3. V8 cams and valves on Motion and Keyframes. Done (`reports/2026-12/slider-crank-closure-m3.md`):
+   acceptance 4 met; C# computes no rigid poses. The browser keeps its JavaScript
+   evaluator, now qualified against compiler samples, and C# still compresses springs.
+4. Spring deformation. Done (`reports/2026-12/slider-crank-closure-m4.md`), as a checked
+   `Spring Name: Axial { winding; retainer }` relation beside Closure rather than the relations
+   proposal's `Interface<AxialSpring>`: a spring has no degree of freedom or frame coincidence,
+   so it stays out of placement. Pose-derived coil baking (exporting any pose as a real coil) is
+   not implemented; STEP is the compiled configuration's coil.

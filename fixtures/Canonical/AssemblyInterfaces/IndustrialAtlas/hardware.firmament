@@ -19,11 +19,11 @@ Template<L: Length, W: Length, H: Length, R: Length> Struct Panel {
  expose { Semantic BottomSeat { DatumFrame Frame = [0mm,0mm,0mm] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 }
 Record HardwareSite { X: Length; Y: Length; Z: Length }
-// One complete fastener. The 12 mm shaft ends at the plate underside;
+// One complete fastener. The 12 mm boss is cast with the housing and ends at the plate underside;
 // the head starts above its 2 mm thickness. No shaft protrudes through the plate.
 Subassembly CoverFastener {
  <Assembly CoverFastener>
-  <Part Standoff = Drum<R:2.5mm,H:12mm>> material: Steel;
+  <Part Standoff = Drum<R:2.5mm,H:12mm>> material: Aluminium;
    Placement { from: BottomSeat.Frame; to: World; }
   </Part>
   <Part Head = Drum<R:1.5mm,H:1.5mm>> material: Steel;
@@ -31,5 +31,5 @@ Subassembly CoverFastener {
   </Part>
  </Assembly>
  anchor: CoverFastener;
- expose { DatumFrame Mount = Standoff.BottomSeat.Frame; }
+ expose { DatumFrame Mount = Standoff.BottomSeat.Frame; Part Boss = Standoff; }
 }

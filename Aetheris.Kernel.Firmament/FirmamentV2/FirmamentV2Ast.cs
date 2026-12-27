@@ -13,6 +13,9 @@ public sealed record FirmamentV2Document(string ModelName, string Units, IReadOn
     public IReadOnlyList<FirmamentGeometryAssertion> GeometryAssertions { get; init; } = [];
     public IReadOnlyList<FirmamentV2RemovalDecl> Removals { get; init; } = [];
     internal SelectorBundleAuthoring.Result? SelectorBindings { get; init; }
+    /// <summary>Faces the part names with <c>Region</c>. They are selectors; nothing here is bound to a body yet.</summary>
+    public IReadOnlyList<FirmamentNamedRegion> NamedRegions { get; init; } = [];
+    public IReadOnlyList<FirmamentThreadCallout> ThreadCallouts { get; init; } = [];
     public FirmamentV2SolidBinding Solid => Solids[^1];
     public FirmamentV2SideHoleIntent? SideHoleIntent => ModifyBlocks?.SelectMany(m => m.Regions.Select(r =>
     {
@@ -197,7 +200,11 @@ public sealed record FirmamentV2RecognizedRegion(string BodyName, string RegionN
     public string TargetSource => $"{BodyName}.region(\"{RegionName}\")";
 }
 
-public sealed record FirmamentV2RecognitionEvidence(IReadOnlyList<string> SurfaceFamilies, double? Radius = null, string? Axis = null, FirmamentV2FaceLocalPoint2D? Center = null, bool? Through = null, IReadOnlyList<string>? Notes = null);
+public sealed record FirmamentV2RecognitionEvidence(IReadOnlyList<string> SurfaceFamilies, double? Radius = null, string? Axis = null, FirmamentV2FaceLocalPoint2D? Center = null, bool? Through = null, IReadOnlyList<string>? Notes = null)
+{
+    /// <summary>Checked against the measured faces on every import.</summary>
+    public ImportedRegionEvidence? Measured { get; init; }
+}
 public sealed record FirmamentV2SemanticProposal(string ProposalKind, string FeatureName, string? PlacementTarget = null, FirmamentV2FaceLocalPoint2D? Center = null, double? Radius = null, string? EndCondition = null);
 
 public sealed record FirmamentV2ReplacementDecl(string ImportedBodyName, string RecognizedRegionName, string ReplacementKind, string ReplacementFeatureName, string PlacementTarget, FirmamentV2FaceLocalPoint2D Center, double Radius, string EndCondition, IReadOnlyList<double> HostSize, string Source)
@@ -276,7 +283,7 @@ public sealed record FirmamentV2SideHoleIntent(string TargetSolid, string Region
     public FirmamentV2SideHoleRoutePolicyEvidence RouteEvidence => PolicyRoute;
 }
 public enum FirmamentV2SemanticHoleVariant { Shaft, Counterbore, Countersink }
-public enum FirmamentV2SemanticHoleEndKind { ThroughAll, Depth, ShaftDepth, TotalDepth }
+public enum FirmamentV2SemanticHoleEndKind { ThroughAll, Depth, ShaftDepth, TotalDepth, ThroughNext }
 public sealed record FirmamentV2SemanticHoleEnd(FirmamentV2SemanticHoleEndKind Kind, double? Depth = null);
 public enum FirmamentV2SemanticHoleTerminationKind { FlatBottom, DrillPoint }
 public sealed record FirmamentV2SemanticHoleTermination(FirmamentV2SemanticHoleTerminationKind Kind, double? PointAngleDegrees = null);
@@ -311,7 +318,7 @@ public sealed record FirmamentV2SemanticHoleDecl(
     FirmamentV2SemanticHoleTermination? Termination = null,
     IReadOnlyList<FirmamentV2AuthoredField>? AuthoredFields = null);
 public enum FirmamentV2PmiKind { HoleDiameter, DatumPlane, Distance, Flatness, Parallel, Perpendicular, Coplanar,
-    Straightness, Roundness, Cylindricity, Parallelism, Perpendicularity, Angularity, Position, LineProfile, SurfaceProfile, CircularRunout, TotalRunout, Note, Dimension, Location }
+    Straightness, Roundness, Cylindricity, Parallelism, Perpendicularity, Angularity, Position, LineProfile, SurfaceProfile, CircularRunout, TotalRunout, Note, Dimension, Location, Reference }
 public sealed record FirmamentV2PmiDecl(string Name, FirmamentV2PmiKind Kind, string Target, double? Value = null);
 public sealed record FirmamentV2PmiBlock(IReadOnlyList<FirmamentV2PmiRecord> Records, FirmamentV2SourceSpan SourceSpan);
 public sealed record FirmamentV2PmiRecord(FirmamentV2PmiKind Kind, string Name, IReadOnlyDictionary<string, FirmamentV2PmiField> Fields, FirmamentV2SourceSpan SourceSpan, FirmamentV2BoundPmiRecord? Bound = null, FirmamentV2PmiProjection? Projection = null);
@@ -346,6 +353,8 @@ public sealed record FirmamentV2BoundPmiRecord(FirmamentV2PmiKind Kind, string N
     /// <summary>A <c>Location</c> written <c>origin: face(..) to: feature</c>; <c>basic: true</c> makes it theoretically exact.</summary>
     public string? From { get; init; }
     public bool Basic { get; init; }
+    /// <summary>How a <c>Reference</c> names what it measures: <c>between</c>, <c>target</c> or <c>edge</c>.</summary>
+    public string? ReferenceForm { get; init; }
 }
 /// <summary>Reusable, validated dimensional intent. Only equality of a semantic feature property
 /// to a length expectation is admitted in Preview 1.</summary>
@@ -372,7 +381,11 @@ public sealed record FirmamentV2StaticRecordDecl(string Name, string RecordType,
 /// <summary>Columnar compile-time table evidence. Rows are created only on static lookup and never enter AIR.</summary>
 public sealed record FirmamentV2StaticTableDecl(string Name, string RowType, string? KeyField, IReadOnlyDictionary<string, IReadOnlyList<string>> Columns, int RowCount, FirmamentV2SourceSpan SourceSpan);
 public sealed record FirmamentV2CanonicalTemplateDecl(string Name, string ParameterType, string ParameterName, string Body, FirmamentV2SourceSpan SourceSpan);
-public sealed record FirmamentV2CanonicalPatternDecl(string Name, string Source, string Template, int GeneratedCount, IReadOnlyList<string> GeneratedIds, FirmamentV2SourceSpan SourceSpan, IReadOnlyList<FirmamentV2PatternAssociation>? Associations = null, IReadOnlyList<string>? SiteRecipe = null);
+public sealed record FirmamentV2CanonicalPatternDecl(string Name, string Source, string Template, int GeneratedCount, IReadOnlyList<string> GeneratedIds, FirmamentV2SourceSpan SourceSpan, IReadOnlyList<FirmamentV2PatternAssociation>? Associations = null, IReadOnlyList<string>? SiteRecipe = null)
+{
+    /// <summary>The Assembly or Subassembly that it stands in. Two of them may each have a Pattern of this name.</summary>
+    internal string? Owner { get; init; }
+}
 public sealed record FirmamentV2PatternAssociation(string GeneratedId, string SourceSet, string SourceEntry, string SourceValue, int ExpansionOrdinal, FirmamentV2SourceSpan Provenance);
 public sealed record FirmamentV2MirrorDerivation(string Destination, string Kind, string Source, string AcrossPlane, string HandednessCorrection, IReadOnlyList<FirmamentV2MirrorMemberProvenance> Members, FirmamentV2SourceSpan SourceSpan, IReadOnlyList<string> Provenance);
 public sealed record FirmamentV2MirrorMemberProvenance(string DerivedIdentity, string SourceIdentity, string Transform, string SourceSpan);

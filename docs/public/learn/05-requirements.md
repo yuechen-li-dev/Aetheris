@@ -51,14 +51,14 @@ Three separate ideas are at work here.
 nominal size; the allowance travels with the value through Records, Template
 parameters and Feature arguments.
 
-Declaring a tolerance does not, by itself, put anything on a drawing, and it
-never loosens the kernel's geometric precision. Arithmetic on a toleranced value
+A toleranced value that drives a hole's `diameter` publishes that size by itself.
+Any other tolerance needs a `Pmi` record to reach a drawing. A tolerance never loosens the kernel's geometric precision. Arithmetic on a toleranced value
 produces a plain nominal value and warns you, because the compiler cannot guess
 what the combined tolerance should be.
 
 ## 2. PMI publishes requirements in STEP
 
-The `Pmi` block chooses what to publish. `Datum A` marks the top face as a
+The `Pmi` block chooses what else to publish. `Datum A` marks the top face as a
 reference. `HoleDiameter boreSize` attaches the bore's toleranced diameter to the
 actual hole wall. Both are written as AP242 semantic PMI, so a downstream tool
 reading the STEP sees a dimension tied to a face, not a picture of text.

@@ -1,8 +1,9 @@
 Use SheetMetal.ProductFamilies;
 
 Static NetworkLidSpec: LidSpec = LidSpec {
-    Width: 162mm
-    Depth: 112mm
+    // The 160 x 110 mm body, and on each side its 1.2 mm sheet and 1 mm of clearance.
+    Width: 164.4mm
+    Depth: 114.4mm
     SkirtHeight: 9mm
     Clearance: 1mm
     Thickness: 1.2mm

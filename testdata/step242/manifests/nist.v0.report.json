@@ -17,7 +17,7 @@
       "edges": 318,
       "faces": 117
     },
-    "canonicalSha256": "f0a0da70f663e4c7bd829321ab9bcdefda29c8873b0dd7c919871149881db4bf"
+    "canonicalSha256": "55405a69f3bf19fb914ca1ea00244cb10d8b61d481603687d569337625ee26e4"
   },
   {
     "fileId": "testdata_step242_nist_CTC_nist_ctc_02_asme1_ap242-e2",
@@ -37,7 +37,7 @@
       "edges": 1410,
       "faces": 635
     },
-    "canonicalSha256": "b3a250b9f0838f9c8082b575a352d78c544cfd67a7254b89739f4a77d56e3b9d"
+    "canonicalSha256": "5b1bbe6763d71a400c6662affdc6f73e94dbf8ae2d6ebd3fab09b60ad094fb6c"
   },
   {
     "fileId": "testdata_step242_nist_CTC_nist_ctc_03_asme1_ap242-e2",
@@ -57,7 +57,7 @@
       "edges": 354,
       "faces": 120
     },
-    "canonicalSha256": "85a88b7063e6d569b7a44e23c00fd18b573918220b8282d08cb976c90a620b5e"
+    "canonicalSha256": "eb2a3fc04352cb73a830e1393db93e4a9e211cd42651052dca90560a428b9e21"
   },
   {
     "fileId": "testdata_step242_nist_CTC_nist_ctc_04_asme1_ap242-e1",
@@ -77,7 +77,7 @@
       "edges": 1108,
       "faces": 483
     },
-    "canonicalSha256": "228bd1759eb885c60735088683c18be817fb2925d6da50ed0fb0ebfd8d2e1995"
+    "canonicalSha256": "3be934858c2a0811c2e6c43233c4dab3a4b8b30a441de1bb5620938c6943dfb2"
   },
   {
     "fileId": "testdata_step242_nist_CTC_nist_ctc_05_asme1_ap242-e1",
@@ -97,7 +97,7 @@
       "edges": 331,
       "faces": 156
     },
-    "canonicalSha256": "6e1c7f21c4974a63da86f69664dfdd5c1915f4afe780db5cc9f29bb01a5c5c3a"
+    "canonicalSha256": "af0e4c687ee99ece733a50ce868a9222a3af8c1f75de9acda602ad1ddf0d169e"
   },
   {
     "fileId": "testdata_step242_nist_FTC_nist_ftc_06_asme1_ap242-e2",
@@ -117,7 +117,7 @@
       "edges": 476,
       "faces": 187
     },
-    "canonicalSha256": "f5ad4bb2ac586ec08037dd23548fac49d0d705f4ee6da7413248f6f548563b1f"
+    "canonicalSha256": "4a0e20e2e96f89f8457e90676c69c8e9ebc85584887ea7c93d047e567e84960f"
   },
   {
     "fileId": "testdata_step242_nist_FTC_nist_ftc_07_asme1_ap242-e2",
@@ -137,7 +137,7 @@
       "edges": 865,
       "faces": 304
     },
-    "canonicalSha256": "2476da8344648553ba4f3a6213bd17816db604211d42b2d667d0863b2860c61c"
+    "canonicalSha256": "90454847d54d75a04085475140c0d4f4a917ad9a1272e90807eee14597ff3cd4"
   },
   {
     "fileId": "testdata_step242_nist_FTC_nist_ftc_08_asme1_ap242-e1-tg",
@@ -197,7 +197,7 @@
       "edges": 454,
       "faces": 158
     },
-    "canonicalSha256": "3bd3ac91b8f761059fdf0a3a3d06ebadc5bcd6d2cfd37d942893682f16e44a3e"
+    "canonicalSha256": "6e8dd9554eb9afbf8047266fcc615483e974f094b181072d97c6dc386ab5c819"
   },
   {
     "fileId": "testdata_step242_nist_FTC_nist_ftc_10_asme1_ap242-e2",
@@ -217,7 +217,7 @@
       "edges": 799,
       "faces": 264
     },
-    "canonicalSha256": "ee9a8344178f91dd596b8a9dc06fe4eb77a4e20f337dc1824db1aad2aba86848"
+    "canonicalSha256": "7d95e39009d87f1f7e3acc11a5af50ff42f7fe6cca9b3595a31ddc71e590a5d6"
   },
   {
     "fileId": "testdata_step242_nist_FTC_nist_ftc_11_asme1_ap242-e2",
@@ -237,7 +237,7 @@
       "edges": 104,
       "faces": 42
     },
-    "canonicalSha256": "a699ecb8aadb157a460e089a2639c1238391aaf8207f140548206cee058d13ed"
+    "canonicalSha256": "a80439c18b326abc915750e0eb207352cf7be2368f1081c14eb429d462242900"
   },
   {
     "fileId": "testdata_step242_nist_STC_nist_stc_06_asme1_ap242-e3",
@@ -277,7 +277,7 @@
       "edges": 865,
       "faces": 304
     },
-    "canonicalSha256": "286835dca7122197a9a0c1146719fa29ce639a3b2f86e53b9243aff73f8b53b6"
+    "canonicalSha256": "89fc115a4801b2f487809ebf15827f6cdb8980ef44c10fbb77978f057d6f628d"
   },
   {
     "fileId": "testdata_step242_nist_STC_nist_stc_08_asme1_ap242-e3",
@@ -317,7 +317,7 @@
       "edges": 392,
       "faces": 125
     },
-    "canonicalSha256": "c029033a35cafc4879826d6d037603a0402f34b9a9db73233887793ef2eb0624"
+    "canonicalSha256": "5d9c4b239eb9bab79173330073ee869ce372cbe330c7cf2fc1e864e729be26d7"
   },
   {
     "fileId": "testdata_step242_nist_STC_nist_stc_10_asme1_ap242-e2",
@@ -337,6 +337,6 @@
       "edges": 551,
       "faces": 256
     },
-    "canonicalSha256": "063571c235a76e6acda29cd02fd11bb86fa2dc444df197512bb8fcca67b5d302"
+    "canonicalSha256": "4439518fc8034421054932e15b6201a80f95ca7beb7490553b24303c205cef59"
   }
 ]

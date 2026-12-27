@@ -118,7 +118,7 @@ public static partial class BrepDisplayTessellator
             }
         }
 
-        return new DisplayTessellationResult((effectiveOptions.Presentation ? DisplayEdgeConformer.Conform(body, facePatches, edgePolylines, ConformTolerance(effectiveOptions), effectiveOptions.ChordTolerance) : facePatches), edgePolylines, faceDiagnostics);
+        return new DisplayTessellationResult(FinishFaces(body, facePatches, edgePolylines, effectiveOptions), edgePolylines, faceDiagnostics);
     }
 
     private static string ExtractPhase(string message)
@@ -194,7 +194,7 @@ public static partial class BrepDisplayTessellator
             edgePhase.Dispose();
 
             return KernelResult<DisplayTessellationResult>.Success(new DisplayTessellationResult(
-                (effectiveOptions.Presentation ? DisplayEdgeConformer.Conform(body, facePatches, edgePolylines, ConformTolerance(effectiveOptions), effectiveOptions.ChordTolerance) : facePatches), edgePolylines), accumulatedDiagnostics);
+                FinishFaces(body, facePatches, edgePolylines, effectiveOptions), edgePolylines), accumulatedDiagnostics);
         }
         catch (DisplayTessellationTimeoutException ex)
         {
@@ -202,9 +202,21 @@ public static partial class BrepDisplayTessellator
         }
     }
 
+    private static IReadOnlyList<DisplayFaceMeshPatch> FinishFaces(BrepBody body, IReadOnlyList<DisplayFaceMeshPatch> patches,
+        IReadOnlyList<DisplayEdgePolyline> edges, DisplayTessellationOptions options)
+    {
+        if (!options.Presentation) return patches;
+        patches = patches.Select(patch => body.TryGetFaceSurfaceGeometry(patch.FaceId, out var surface) && surface?.Plane is null
+            ? UprightEars.Remove(patch) : patch).ToArray();
+        patches = DisplayEdgeConformer.Conform(body, patches, edges, ConformTolerance(options), options.ChordTolerance);
+        return FlatFaceCellSettings.For(options.FlatFaces) is { } cells ? FlatFaceCells.Apply(body, patches, cells) : patches;
+    }
+
     /// <summary>How far a neighbour's boundary vertex may sit from a face's boundary chord and still be on the same
     /// edge: the chord sag the options allow, with headroom for the coarser of two samplings.</summary>
     private static double ConformTolerance(DisplayTessellationOptions options) => double.Max(1e-6, options.ChordTolerance * 1.5);
+
+    [ThreadStatic] private static bool insideBudgetedFace;
 
     private static KernelResult<T> ExecuteWithinBudget<T>(
         Func<KernelResult<T>> action,
@@ -224,9 +236,27 @@ public static partial class BrepDisplayTessellator
             return result;
         }
 
+        // A phase inside a face already runs under that face's wait. Queueing it again would hold two pool threads.
+        if (insideBudgetedFace)
+        {
+            executionBudget.ThrowIfExpired(phase, faceId, surfaceKind);
+            return action();
+        }
+
         try
         {
-            return Task.Run(action)
+            var queued = System.Diagnostics.Stopwatch.StartNew();
+            var started = new ManualResetEventSlim();
+            var work = Task.Run(() =>
+            {
+                executionBudget.ExcludeQueued(queued.Elapsed);
+                started.Set();
+                insideBudgetedFace = true;
+                try { return action(); }
+                finally { insideBudgetedFace = false; }
+            });
+            started.Wait();
+            return work
                 .WaitAsync(timeoutOverride ?? executionBudget.Remaining)
                 .GetAwaiter()
                 .GetResult();
@@ -257,6 +287,10 @@ public static partial class BrepDisplayTessellator
 
         return surface.Kind;
     }
+
+    /// <summary>One face, with no elapsed-time budget, for measurements that must not depend on machine load.</summary>
+    internal static KernelResult<DisplayFaceMeshPatch> TessellateSingleFace(BrepBody body, FaceId faceId, DisplayTessellationOptions options) =>
+        TessellateFace(body, faceId, options);
 
     private static KernelResult<DisplayFaceMeshPatch> TessellateFace(BrepBody body, FaceId faceId, DisplayTessellationOptions options, DisplayTessellationExecutionBudget? executionBudget = null)
     {

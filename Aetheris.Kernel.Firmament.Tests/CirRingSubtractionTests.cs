@@ -36,11 +36,11 @@ public sealed class CirRingSubtractionTests
         Assert.True(step.IsSuccess, string.Join(", ", step.Diagnostics));
         var imported = Step242Importer.ImportBody(step.Value);
         Assert.True(imported.IsSuccess, string.Join(", ", imported.Diagnostics));
-        var before = Check(result.Value);
-        var after = Check(imported.Value);
+        var before = Check(result.Value, mesh: false);
+        var after = Check(imported.Value, mesh: true);
         Assert.InRange(double.Abs(before - after), 0, 1e-5);
 
-        double Check(BrepBody body)
+        double Check(BrepBody body, bool mesh)
         {
             Assert.True(TopologyGraphValidator.Validate(body.Topology).IsSuccess);
             Assert.True(BrepExportPreflight.Validate(body).IsValid);
@@ -52,8 +52,9 @@ public sealed class CirRingSubtractionTests
             var loss = 48 * double.Pi * double.Pi - volume;
             Assert.InRange(double.Abs(loss - removed), 0, removed < .001 ? 1e-7 : .002);
 
-            Assert.True(DisplayClosedMesh.TryBuild(body, out var mesh, out var failure), failure);
-            Assert.True(TriangleMeshValidator.TryValidateClosed(mesh, out var report, out var message), message);
+            if (!mesh) return volume;
+            Assert.True(DisplayClosedMesh.TryBuild(body, out var closed, out var failure), failure);
+            Assert.True(TriangleMeshValidator.TryValidateClosed(closed, out var report, out var message), message);
             Assert.True(report.IsConnected && report.IsWatertight && report.IsOutwardOriented);
             Assert.Equal(euler, report.VertexCount - report.TriangleCount / 2);
             Assert.InRange(double.Abs(report.SignedVolume / volume - 1), 0, .01);

@@ -208,8 +208,8 @@ internal static class ConceptIrResolver
     public const string SelectedBranchEvaluationFailure = "firmament-static-match-selected-branch-evaluation-failure";
     public const string InvalidEnumName = "firmament-static-enum-invalid-pascal-case";
 
-    private static readonly Regex ConceptStructHeader = new(@"\bConcept\s+Struct\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*))?\s*\{", RegexOptions.CultureInvariant);
-    private static readonly Regex MaterializedHeader = new(@"\b(?<kind>Struct|Model)\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*(?<concept>[A-Za-z_][A-Za-z0-9_]*))?\s*(?<units>mm\s*)?\{", RegexOptions.CultureInvariant);
+    private static readonly Regex ConceptStructHeader = ConceptIrPatterns.ConceptStructHeader();
+    private static readonly Regex MaterializedHeader = ConceptIrPatterns.MaterializedHeader();
 
     public static ConceptPhase3Resolution? Resolve(string source, List<string> diagnostics) => Resolve(source, diagnostics, null);
 
@@ -492,8 +492,20 @@ internal static class ConceptIrResolver
             diagnostic = string.Join("; ", diagnostics);
             return false;
         }
-        if (!instances.TryGetValue(match.Groups["instance"].Value, out var instance) || !instance.Members.TryGetValue(match.Groups["member"].Value, out var value))
+        if (!instances.TryGetValue(match.Groups["instance"].Value, out var instance))
         { diagnostic = "ConceptPlaneNotFound: " + reference; return false; }
+        if (!instance.Members.TryGetValue(match.Groups["member"].Value, out var value))
+        {
+            // Plane Cut { origin: ...; normal: ... } is a layout declaration; the members above are the fields.
+            var owner = match.Groups["instance"].Value; var member = match.Groups["member"].Value;
+            var declared = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
+                .Where(d => d.Type.Name.Text == "Struct" && d.Name?.Text == owner && d.Modifiers.Any(m => m.Name.Text == "Concept"))
+                .SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? []).FirstOrDefault(d => d is { Type.Name.Text: "Plane", Body: not null } && d.Name?.Text == member);
+            if (declared is not null)
+                ResolveMembers(owner, member + ": Plane = Plane " + source.Substring(declared.Body!.Span.Start, declared.Body.Span.Length), declared.Span.Start, "", enums, selections, diagnostics, scalars)
+                    .TryGetValue(member, out value);
+            if (value is null) { diagnostic = diagnostics.FirstOrDefault() ?? "ConceptPlaneNotFound: " + reference; return false; }
+        }
         if (value is not ConceptIrPlaneValue resolved) { diagnostic = "ConstructionPlaneTraceMissing: " + reference + " is not a Plane"; return false; }
         plane = resolved; return true;
     }
@@ -802,6 +814,29 @@ internal static class ConceptIrResolver
         var concepts = new FirmamentConcepts(source);
         diagnostics.AddRange(concepts.Diagnostics.Select(d => d.Code + ": " + d.Message));
         return concepts.Contracts;
+    }
+
+    /// <summary>
+    /// Top-level <c>Concept Struct Name: Contract</c> instances whose members are plain fields: how a Model
+    /// document publishes data such as a manufacturing policy, which its geometry never reads.
+    /// </summary>
+    internal static IReadOnlyList<(string Name, string Contract, IReadOnlyDictionary<string, ConceptIrValue> Members)> TopLevelDataInstances(string source)
+    {
+        var syntax = FirmamentSyntaxParser.Parse(source).Document;
+        var found = new List<(string, string, IReadOnlyDictionary<string, ConceptIrValue>)>();
+        foreach (var declaration in syntax.Statements.OfType<DeclarationSyntax>())
+        {
+            if (declaration.Type.Name.Text != "Struct" || !declaration.Modifiers.Any(m => m.Name.Text == "Concept")
+                || declaration.Name is null || declaration.Body is null || declaration.Annotation is not ReferenceSyntax contract
+                || declaration.Body.Statements.Any(s => s is not FieldSyntax)) continue;
+            var diagnostics = new List<string>();
+            var span = declaration.Body.ContentSpan;
+            var scalars = new FirmamentCompileTimeValues(source);
+            var members = ResolveMembers(declaration.Name.Text, source.Substring(span.Start, span.Length), span.Start,
+                "", ParseEnums(source, diagnostics), [], diagnostics, scalars);
+            found.Add((declaration.Name.Text, contract.Name.Text, members));
+        }
+        return found;
     }
 
     internal static bool ProvidesContract(string source, DeclarationSyntax declaration, ConceptIrDefinition contract,

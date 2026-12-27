@@ -156,6 +156,26 @@ public sealed record SurfaceMeshPolicy(
     SurfaceMeshDownstreamIntent DownstreamIntent = SurfaceMeshDownstreamIntent.Presentation)
 {
     internal double? FittedCircleError { get; init; }
+    internal RimRefinement? Rims { get; init; }
+
+    /// <summary>What a failed build learned about edges sampled too coarsely for a face beside them.</summary>
+    internal sealed class RimRefinement
+    {
+        /// <summary>Rim vertices whose interior edges never met the tolerance.</summary>
+        public HashSet<int> Stalled { get; } = [];
+        public IReadOnlyList<SharedEdgeSamplePlan> Plans { get; set; } = [];
+        /// <summary>How many times each edge's samples are halved.</summary>
+        public Dictionary<EdgeId, int> Halvings { get; } = [];
+
+        public bool Learn()
+        {
+            var edges = Plans.Where(plan => plan.Samples.Count(sample => Stalled.Contains(sample.Id)) is var hits
+                && (hits > 1 || hits == 1 && plan.Samples.Skip(1).SkipLast(1).Any(sample => Stalled.Contains(sample.Id)))).ToArray();
+            foreach (var plan in edges) Halvings[plan.EdgeId] = Halvings.GetValueOrDefault(plan.EdgeId) + 1;
+            Stalled.Clear();
+            return edges.Length > 0;
+        }
+    }
 
     public static SurfaceMeshPolicy FromDisplayOptions(DisplayTessellationOptions options) => new(
         options.ChordTolerance, options.AngularToleranceRadians, 8, options.MaximumSegments, SurfaceMeshDownstreamIntent.Presentation)
@@ -247,7 +267,8 @@ public static partial class SurfaceMeshIrTessellator
         using (BuildPerfTrace.Phase("mesh.ir.lower"))
             if (!TryLowerToTriangleMesh(document, out _, out _, validationOnly: true)) return false;
         using var patchPhase = BuildPerfTrace.Phase("mesh.ir.patches");
-        var patches = document.Patches.OrderBy(p => p.FaceId.Value).Select(p => LowerPatch(document, p)).ToArray();
+        var patches = document.Patches.OrderBy(p => p.FaceId.Value).Select(p => LowerPatch(document, p)).ToArray() as IReadOnlyList<DisplayFaceMeshPatch>;
+        if (options.Presentation && FlatFaceCellSettings.For(options.FlatFaces) is { } cells) patches = FlatFaceCells.Apply(body, patches, cells);
         var edges = document.SharedBoundaries.OrderBy(p => p.EdgeId.Value)
             .Select(p => new DisplayEdgePolyline(p.EdgeId, p.Samples.Select(s => s.Position).ToArray(), p.IsClosed)).ToArray();
         result = new DisplayTessellationResult(patches, edges, MeshPipeline: DisplayMeshPipeline.SurfaceMeshIr, SurfaceMeshMetrics: document.Metrics);
@@ -448,8 +469,18 @@ public static partial class SurfaceMeshIrTessellator
             failure = "A pinched vertex has disconnected face fans and cannot form a closed manifold mesh.";
             return false;
         }
-        if (TryBuildCore(body, policy, false, out document, out failure, out var retryAnalyticTrims)) return true;
-        return retryAnalyticTrims && TryBuildCore(body, policy, true, out document, out failure, out _);
+
+        var rims = new SurfaceMeshPolicy.RimRefinement();
+        policy = policy with { Rims = rims };
+        var refineAnalyticTrims = false;
+        for (var attempt = 0; ; attempt++)
+        {
+            if (TryBuildCore(body, policy, refineAnalyticTrims, out document, out failure, out var retryAnalyticTrims)) return true;
+            // A chart that stalled against its rim names the edges to sample more finely; every face on them follows.
+            if (attempt == 4) return false;
+            if (retryAnalyticTrims) { refineAnalyticTrims = true; rims.Stalled.Clear(); }
+            else if (!rims.Learn()) return false;
+        }
     }
 
     private static bool TryBuildCore(BrepBody body, SurfaceMeshPolicy policy, bool refineAnalyticTrims,
@@ -485,8 +516,10 @@ public static partial class SurfaceMeshIrTessellator
         }
 
         vertices = vertices.GroupBy(v => v.Id).Select(g => g.First()).OrderBy(v => v.Id).ToList();
+        policy.Rims!.Plans = plans;
         var byEdge = plans.ToDictionary(p => p.EdgeId);
         var patches = new List<SurfacePatch>();
+        string? stalled = null;
         foreach (var face in body.Topology.Faces.OrderBy(f => f.Id.Value))
         {
             if (!body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null ||
@@ -517,7 +550,10 @@ public static partial class SurfaceMeshIrTessellator
                     patches.Add(cylinderPatch);
                     break;
                 case SurfaceGeometryKind.Cone:
-                    var conePatch = TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
+                    // Rims in several arcs with a seam between them would fold up on the seam in a flat chart.
+                    var conePatch = body.GetLoopIds(face.Id) is [var coneLoop] && body.GetCoedgeIds(coneLoop).Count > 4
+                        ? TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId) : null;
+                    conePatch ??= TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildConicalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, vertices, ref nextVertexId);
                     if (conePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on conical face {face.Id.Value}."; return false; }
@@ -587,7 +623,10 @@ public static partial class SurfaceMeshIrTessellator
                     if (paraboloid is null)
                     {
                         failure = $"SurfaceMeshIR does not support spline chart/trim topology on face {face.Id.Value}. {failure}".TrimEnd();
-                        return false;
+                        // A stalled rim is worth another attempt, so let the other faces name theirs before giving this one up.
+                        if (policy.Rims!.Stalled.Count == 0) return false;
+                        stalled ??= failure;
+                        break;
                     }
                     patches.Add(paraboloid);
                     break;
@@ -631,6 +670,9 @@ public static partial class SurfaceMeshIrTessellator
                     return false;
             }
         }
+
+        failure = stalled;
+        if (stalled is not null) return false;
 
         bool CanRefineAnalyticTrims(FaceId face) => !refineAnalyticTrims
             && body.GetLoopIds(face).SelectMany(body.GetCoedgeIds).Select(body.Topology.GetCoedge)
@@ -809,6 +851,15 @@ public static partial class SurfaceMeshIrTessellator
                 tangentError = splineSampling.MaxTangentDeviationRadians;
                 break;
             default: return false;
+        }
+        for (var halving = policy.Rims?.Halvings.GetValueOrDefault(edgeId) ?? 0; halving > 0; halving--)
+        {
+            if (2 * sampled.Count - 1 > policy.MaxBoundarySamples) return false;
+            sampled = [sampled[0], .. sampled.Zip(sampled.Skip(1)).SelectMany(pair =>
+            {
+                var middle = (pair.First.Parameter + pair.Second.Parameter) / 2;
+                return new[] { (middle, BrepPcurveValidator.Evaluate(curve, middle)!.Value), pair.Second };
+            })];
         }
         // Trim intervals are in increasing curve parameter order. The shared
         // sample chain must follow the topological edge before any face reversal.

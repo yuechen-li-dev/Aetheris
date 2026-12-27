@@ -25,6 +25,8 @@ public sealed record ProfileCapability : ISemanticCapability { public string Nam
 public sealed record SelectableCapability : ISemanticCapability { public string Name => "Selectable"; }
 public sealed record ExactGeometryCapability : ISemanticCapability { public string Name => "ExactGeometryCapable"; }
 public sealed record BoundaryRegionCapability : ISemanticCapability { public string Name => "BoundaryRegionCapable"; }
+/// <summary>A surface with a cylinder in it: a shank, or a bore with its floor.</summary>
+public sealed record CylinderCapability : ISemanticCapability { public string Name => "CylinderCapable"; }
 public sealed record ModifyTargetCapability : ISemanticCapability { public string Name => "ModifyTargetCapable"; }
 public sealed record ComposeOperandCapability : ISemanticCapability { public string Name => "ComposeOperandCapable"; }
 public sealed record BodyCapability : ISemanticCapability { public string Name => "BodyCapable"; }
@@ -79,6 +81,10 @@ public sealed record ExactBrepBodyBinding(BrepBody Body, string BodyStableId)
 
 public sealed record ExactBrepFaceBinding(BrepBody Body, FaceId Face, string RegionStableId)
     : SemanticBinding("ExactBrepFace", RegionStableId);
+
+/// <summary>A face Region a definition publishes before its body exists. The body's own binding replaces it.</summary>
+public sealed record DeclaredRegionBinding(string RegionName, string RegionStableId)
+    : SemanticBinding("DeclaredRegion", RegionStableId);
 
 public sealed record ExactBrepRegionBinding(BrepBody Body, IReadOnlyList<FaceId> Faces, string RegionStableId)
     : SemanticBinding("ExactBrepRegion", RegionStableId);

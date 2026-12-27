@@ -172,20 +172,28 @@ public sealed class ProductionFeaX1Tests
     }
 
     [Fact]
-    public void ImportedBodyWithAmbiguousKernelContainment_FailsBeforeSolver()
+    public void ImportedBracketWhoseRaysDisagree_IsAnalysedByItsMeshWinding()
     {
+        // The kernel's three-ray test cannot classify points of this bracket, because its rounds are quarter cylinders.
         var root=FindRoot();var directory=Path.Combine(root,"fixtures", "Compatibility", "Firmasm", "LegacyAssembly", "examples","occt-l-bracket");
         const string source="""
-            Analysis LinearElastic UnsupportedImportedBracket {
+            Analysis LinearElastic ImportedBracket {
                 body: inlineSTEP("_part_003_l_bracket.step")
                 material: Standard.Materials.Aluminum.6061_T6
                 Fixed Mount { region: body.face(#100) }
-                Force Load { region: body.face(#473) vector: [0N, -500N, 0N] }
-                lattice: [2, 2, 3]
+                Force Load { region: body.face(#473) vector: [0N, -50N, 0N] }
+                lattice: [4, 4, 8]
             }
             """;
-        var compilation=FirmamentAnalysisCompiler.Compile(source,"ambiguous-import.firmament",directory);
-        Assert.Contains(compilation.Diagnostics,item=>item.Code=="firmament-analysis-inline-step-containment-unsupported");
+        var compilation=FirmamentAnalysisCompiler.Compile(source,"import.firmament",directory);
+        Assert.True(compilation.IsSuccess,Describe(compilation));
+        var region=compilation.Analysis!.Body.ContinuumRegion;var size=region.Bounds.Max-region.Bounds.Min;
+        var inside=0;const int n=60;
+        for(var i=0;i<n*n*n;i++)
+            if(region.Contains(region.Bounds.Min+new Aetheris.Kernel.Core.Math.Vector3D(size.X*(i%n+.5)/n,size.Y*(i/n%n+.5)/n,size.Z*(i/n/n+.5)/n)))inside++;
+        // Open CASCADE gives 97384.169 mm3.
+        Assert.InRange(size.X*size.Y*size.Z*inside/(n*n*n)/97384.169e-9,.985,1.015);
+        Assert.True(Solve(compilation.Analysis).IsSuccess);
     }
 
     private static LinearElasticAnalysisResult Solve(LinearElasticAnalysisIr analysis)

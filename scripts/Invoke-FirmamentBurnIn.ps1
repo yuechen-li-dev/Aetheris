@@ -55,7 +55,7 @@ foreach ($entry in $ordered) {
         }
         $result['wireframe'] = Invoke-Evidence $directory 'wireframe' @('wireframe', $step, '--out', (Join-Path $directory 'iso.svg'), '--density', '3', '--json')
         $result['sha256'] = (Get-FileHash -LiteralPath $step -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($entry.name -in @('frame', 'pipe-obstacle', 'pipe-reroute')) {
+        if ($entry.name -in @('frame')) {
             $result['assemblyImport'] = Invoke-Evidence $directory 'assembly-import' @('asm', 'import-step', $step, '--out', (Join-Path $directory 'imported'), '--json')
         }
     }

@@ -147,7 +147,7 @@ public sealed class PublicDocumentationQualificationTests
     {
         using var temp = TempDirectory.Create();
         var output = new StringWriter(); var error = new StringWriter();
-        var exit = CliRunner.Run(["fea", Path.Combine(RepoRoot, relativeSource), "--out-dir", temp.Path, "--json"], output, error);
+        var exit = CliRunner.Run(["fea", Path.Combine(RepoRoot, relativeSource), "--uniform", "--out-dir", temp.Path, "--json"], output, error);
         Assert.Equal(0, exit); Assert.Empty(error.ToString());
         using var report = JsonDocument.Parse(output.ToString());
         Assert.Equal(sourceKind, report.RootElement.GetProperty("analysis").GetProperty("sourceKind").GetString());

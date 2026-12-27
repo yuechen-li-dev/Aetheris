@@ -2,9 +2,12 @@ include "../design";
 include "../construction";
 
 Struct LongMainJournal {
+  Region BottomFace { faces: [Body.face(-Z)] }
+  Region Journal { faces: [Body.Side("profile:Section.Outer.Outside_Curve")] }
+  Region TopFace { faces: [Body.face(+Z)] }
   Struct Stock = DiscStock<r: 25mm, zmin: d.journalMin, zmax: d.journalMax>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Region BottomFace; Region Journal; Region TopFace; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 
 }

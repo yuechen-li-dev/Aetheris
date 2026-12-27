@@ -173,7 +173,9 @@ internal static class StepFaceOrientationResolver
         var signedVolumeByComponent = new Dictionary<int, double>();
         // Each component's volume from its exact boundary under the candidate orientation (no mesh), when every face
         // has a boundary integral and each deciding volume is clear of its quadrature's error.
-        if (BoundaryVolumes(localCandidate, componentByFace, decidingComponents) is { } exact)
+        // A sign rarely needs the integral's full precision, which costs far more on spline trims.
+        if ((BoundaryVolumes(localCandidate, componentByFace, decidingComponents, 1e-6d)
+             ?? BoundaryVolumes(localCandidate, componentByFace, decidingComponents, 1e-10d)) is { } exact)
         {
             signedVolumeByComponent = exact;
             tessellationSucceeded = true;
@@ -368,7 +370,7 @@ internal static class StepFaceOrientationResolver
     }
 
     private static Dictionary<int, double>? BoundaryVolumes(BrepBody candidate, IReadOnlyDictionary<FaceId, int> componentByFace,
-        IReadOnlySet<int> deciding)
+        IReadOnlySet<int> deciding, double precision)
     {
         if (componentByFace.Keys.Any(face => !candidate.TryGetFaceSurfaceGeometry(face, out var surface) || surface is null
                 || !BrepBoundaryVolume.CanIntegrate(surface)))
@@ -382,7 +384,7 @@ internal static class StepFaceOrientationResolver
         foreach (var (face, component) in componentByFace)
         {
             if (!candidate.Bindings.TryGetFaceBinding(face, out var binding)
-                || !BrepBoundaryVolume.TryFaceTerm(candidate, face, binding.Orientation.IsAlignedWithSurface, out var term, out _))
+                || !BrepBoundaryVolume.TryFaceTerm(candidate, face, binding.Orientation.IsAlignedWithSurface, precision, out var term, out _))
                 return null;
             volumes[component] = volumes.GetValueOrDefault(component) + term.Share;
             errors[component] = errors.GetValueOrDefault(component) + term.ErrorEstimate;

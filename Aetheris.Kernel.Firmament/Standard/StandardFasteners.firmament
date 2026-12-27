@@ -1,0 +1,80 @@
+// Fasteners: Use Standard.Fasteners; Plain solids, with the thread as PMI. A shank is drawn at the major diameter and a nut at the tap
+// drill, so a Threaded contact between them can be checked. A Struct or Static of your own by one of these names is used instead.
+Record Fastener {
+    thread: Length; pitch: Length
+    hole: Length; drill: Length
+    across: Length; head: Length; nut: Length
+    washerInner: Length; washerOuter: Length; washerThick: Length
+    cap: Length; key: Length; socket: Length
+}
+// Coarse threads. hole: ISO 273, medium. across, head: ISO 4014 and 4017. nut: ISO 4032. washer: ISO 7089. cap, key, socket: ISO 4762.
+Static M5: Fastener = Fastener { thread: 5mm; pitch: 0.8mm; hole: 5.5mm; drill: 4.2mm; across: 8mm; head: 3.5mm; nut: 4.7mm; washerInner: 5.3mm; washerOuter: 10mm; washerThick: 1mm; cap: 8.5mm; key: 4mm; socket: 2.5mm }
+Static M6: Fastener = Fastener { thread: 6mm; pitch: 1mm; hole: 6.6mm; drill: 5mm; across: 10mm; head: 4mm; nut: 5.2mm; washerInner: 6.4mm; washerOuter: 12mm; washerThick: 1.6mm; cap: 10mm; key: 5mm; socket: 3mm }
+Static M8: Fastener = Fastener { thread: 8mm; pitch: 1.25mm; hole: 9mm; drill: 6.8mm; across: 13mm; head: 5.3mm; nut: 6.8mm; washerInner: 8.4mm; washerOuter: 16mm; washerThick: 1.6mm; cap: 13mm; key: 6mm; socket: 4mm }
+Static M10: Fastener = Fastener { thread: 10mm; pitch: 1.5mm; hole: 11mm; drill: 8.5mm; across: 16mm; head: 6.4mm; nut: 8.4mm; washerInner: 10.5mm; washerOuter: 20mm; washerThick: 2mm; cap: 16mm; key: 8mm; socket: 5mm }
+Static M12: Fastener = Fastener { thread: 12mm; pitch: 1.75mm; hole: 13.5mm; drill: 10.2mm; across: 18mm; head: 7.5mm; nut: 10.8mm; washerInner: 13mm; washerOuter: 24mm; washerThick: 2.5mm; cap: 18mm; key: 10mm; socket: 6mm }
+Static M16: Fastener = Fastener { thread: 16mm; pitch: 2mm; hole: 17.5mm; drill: 14mm; across: 24mm; head: 10mm; nut: 14.8mm; washerInner: 17mm; washerOuter: 30mm; washerThick: 3mm; cap: 24mm; key: 14mm; socket: 8mm }
+Static M20: Fastener = Fastener { thread: 20mm; pitch: 2.5mm; hole: 22mm; drill: 17.5mm; across: 30mm; head: 12.5mm; nut: 18mm; washerInner: 21mm; washerOuter: 37mm; washerThick: 3mm; cap: 30mm; key: 17mm; socket: 10mm }
+Static M24: Fastener = Fastener { thread: 24mm; pitch: 3mm; hole: 26mm; drill: 21mm; across: 36mm; head: 15mm; nut: 21.5mm; washerInner: 25mm; washerOuter: 44mm; washerThick: 4mm; cap: 36mm; key: 19mm; socket: 12mm }
+// Points on a circle, the first one half a step from X, so that they straddle the axes.
+Template<across: Length, count: Int>
+Concept Struct BoltCircle {
+    Points<Point2> Sites { Series { index: n; first: 0; count: count; keyPrefix: B;
+        position: Point2(across / 2 * Cos(360deg * (n + 0.5) / count), across / 2 * Sin(360deg * (n + 0.5) / count)); } }
+}
+// Hexagon head screw. The seat is at the origin, the shank goes up along +Z and the head down.
+Template<size: Fastener, long: Length>
+Struct HexScrew {
+    RegularPolygon2<6> Hex { center: [0mm, 0mm]; acrossFlats: size.across }
+    Circle2 Rod { center: [0mm, 0mm]; diameter: size.thread }
+    Profile Head { Loop Outer { Hex |> TraceLoop } }
+    Profile Shank { Loop Outer { Rod |> TraceLoop } }
+    Compose Body { Base Cap { profile: Head; from: -size.head; to: 0mm } Boss Stem { on: Top; profile: Shank; height: long } }
+    Region Seat { faces: [Body.face(Cap.Top)] }
+    Region Shaft { faces: [Body.face(Stem.Wall)] }
+    Pmi { Thread Main { target: Shaft; diameter: size.thread; pitch: size.pitch; class: "6g" } }
+    expose { Region Seat; Region Shaft; Semantic Place { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; } }
+}
+// Hexagon socket head cap screw, placed like a HexScrew.
+Template<size: Fastener, long: Length>
+Struct SocketScrew {
+    Circle2 Round { center: [0mm, 0mm]; diameter: size.cap }
+    Circle2 Rod { center: [0mm, 0mm]; diameter: size.thread }
+    RegularPolygon2<6> Hex { center: [0mm, 0mm]; acrossFlats: size.key }
+    Profile Head { Loop Outer { Round |> TraceLoop } }
+    Profile Shank { Loop Outer { Rod |> TraceLoop } }
+    Profile Key { Loop Outer { Hex |> TraceLoop } }
+    Compose Body {
+        Base Cap { profile: Head; from: -size.thread; to: 0mm }
+        Boss Stem { on: Top; profile: Shank; height: long }
+        Pocket Drive { on: Cap.Bottom; profile: Key; depth: size.socket }
+    }
+    Region Seat { faces: [Body.face(Cap.Top)] }
+    Region Shaft { faces: [Body.face(Stem.Wall)] }
+    Pmi { Thread Main { target: Shaft; diameter: size.thread; pitch: size.pitch; class: "6g" } }
+    expose { Region Seat; Region Shaft; Semantic Place { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; } }
+}
+// Hexagon nut, style 1. It stands on the origin.
+Template<size: Fastener>
+Struct HexNut {
+    RegularPolygon2<6> Hex { center: [0mm, 0mm]; acrossFlats: size.across }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: size.drill }
+    Profile Section { Loop Outer { Hex |> TraceLoop } Loop Inner { Eye |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: size.nut }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    Region Bore { faces: [Body.Side("profile:Section.Inner.Eye_Curve")] }
+    Pmi { Thread Main { target: Bore; diameter: size.thread; pitch: size.pitch; class: "6H" } }
+    expose { Region Low; Region High; Region Bore; Semantic Place { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; } }
+}
+// Plain washer, normal series. It stands on the origin.
+Template<size: Fastener>
+Struct Washer {
+    Circle2 Rim { center: [0mm, 0mm]; diameter: size.washerOuter }
+    Circle2 Eye { center: [0mm, 0mm]; diameter: size.washerInner }
+    Profile Section { Loop Outer { Rim |> TraceLoop } Loop Inner { Eye |> TraceLoop } }
+    Extrude Body { profile: Section; from: 0mm; to: size.washerThick }
+    Region Low { faces: [Body.face(-Z)] }
+    Region High { faces: [Body.face(+Z)] }
+    expose { Region Low; Region High; Semantic Place { DatumFrame Frame = [0mm, 0mm, 0mm] x [1, 0, 0] y [0, 1, 0] z [0, 0, 1]; } }
+}

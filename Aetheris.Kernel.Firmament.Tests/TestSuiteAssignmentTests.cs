@@ -17,7 +17,8 @@ public sealed class TestSuiteAssignmentTests
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Aetheris.slnx"))) directory = directory.Parent;
         Assert.NotNull(directory);
         using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, "scripts", "test-suites.json")));
-        var known = config.RootElement.GetProperty("firmamentSuites").EnumerateArray().Select(e => e.GetString()).ToHashSet();
+        var known = config.RootElement.GetProperty("firmamentSuites").EnumerateArray().Select(e => e.GetString())
+            .Concat(config.RootElement.GetProperty("optInSuites").EnumerateObject().Select(p => p.Name)).ToHashSet();
 
         var problems = new List<string>();
         foreach (var type in typeof(TestSuiteAssignmentTests).Assembly.GetTypes())

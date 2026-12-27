@@ -1,0 +1,46 @@
+// Bent tubes between two machines, and a cable on a tray. Every end is a port that a part publishes.
+Use Standard.Sections;
+Template<W: Length, D: Length, H: Length>
+Struct Machine {
+    Box Body { size: [W, D, H] }
+    expose {
+        Semantic Supply { DatumFrame Frame = [W / 2, -60mm, H - 40mm] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; }
+        Semantic Return { DatumFrame Frame = [W / 2, 60mm, H - 40mm] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; }
+        Semantic Power { DatumFrame Frame = [W / 2, 0mm, 40mm] x [0, 1, 0] y [0, 0, 1] z [1, 0, 0]; }
+    }
+}
+Assembly CoolantLines {
+    Concept Struct lines {
+        Line3 Tray { from: Point3(200mm, 0mm, 90mm); to: Point3(600mm, 0mm, 90mm) }
+        Path3 Supply {
+            from: Pump.Supply
+            Corner Rise { at: Pump.Supply.At(0mm, 0mm, 90mm) }
+            Corner Cross { at: Point3(Pump.Supply.X + 90mm, Pump.Supply.Y, Pump.Supply.Z + 120mm) }
+            Corner Drop { at: Point3(Cooler.Return.X - 90mm, Cooler.Return.Y, Pump.Supply.Z + 120mm) }
+            Corner Enter { at: Cooler.Return.At(0mm, 0mm, 90mm) }
+            to: Cooler.Return
+        }
+        Path3 Return {
+            from: Cooler.Supply
+            Corner Rise { at: Cooler.Supply.At(0mm, 0mm, 90mm) }
+            Corner Cross { at: Point3(Cooler.Supply.X - 90mm, Cooler.Supply.Y, Cooler.Supply.Z + 120mm) }
+            Corner Drop { at: Point3(Pump.Return.X + 90mm, Pump.Return.Y, Cooler.Supply.Z + 120mm) }
+            Corner Enter { at: Pump.Return.At(0mm, 0mm, 90mm) }
+            to: Pump.Return
+        }
+        Path3 Power {
+            from: Pump.Power
+            Corner Out { at: Pump.Power.At(0mm, 0mm, 40mm) }
+            Follow Clipped { along: Tray; from: 40mm; to: 360mm }
+            Corner In { at: Cooler.Power.At(0mm, 0mm, 40mm) }
+            to: Cooler.Power
+        }
+    }
+    <Assembly CoolantLines>
+        <Part Pump = Machine<W: 200mm, D: 240mm, H: 200mm>> Placement { from: Origin; to: World } </Part>
+        <Part Cooler = Machine<W: 200mm, D: 240mm, H: 200mm>> Placement { from: Origin; to: World; translateLocal: [800mm, 0mm, 0mm]; rotateLocal: { axis: Z; angle: 180deg } } </Part>
+        <Part Supply = BentTube<diameter: 12mm, wall: 1.5mm, bend: 30mm>> Placement { along: lines.Supply } </Part>
+        <Part Return = BentTube<diameter: 12mm, wall: 1.5mm, bend: 30mm>> Placement { along: lines.Return } </Part>
+        <Part Power = RoundWire<diameter: 6mm, bend: 20mm>> Placement { along: lines.Power } </Part>
+    </Assembly>
+}

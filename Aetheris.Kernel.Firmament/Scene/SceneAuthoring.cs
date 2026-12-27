@@ -348,12 +348,8 @@ public static class SceneAuthoring
     }
     internal static double Length(string value)
     {
-        // Normalize metre literals at the Scene boundary, then use the existing
-        // dimension-checked scalar evaluator. No separate Scene arithmetic engine.
-        var expression = Regex.Replace(value, @"(?<![\w.])(?<n>(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)m\b", m =>
-            (double.Parse(m.Groups["n"].Value,CultureInfo.InvariantCulture)*1000).ToString("R",CultureInfo.InvariantCulture)+"mm");
-        if (!FirmamentNumericEvaluation.TryEvaluateScalar(expression,out var n,out var unit) || unit != "mm" || !double.IsFinite(n))
-            Fail("scene-length-unit-required", $"Expected a finite length expression with m or mm suffix, got '{value}'.");
+        if (!FirmamentNumericEvaluation.TryEvaluateScalar(value,out var n,out var unit) || unit != "mm" || !double.IsFinite(n))
+            Fail("scene-length-unit-required", $"Expected a finite length expression with a mm, cm, m or in suffix, got '{value}'.");
         return n;
     }
     private static double Angle(string value)

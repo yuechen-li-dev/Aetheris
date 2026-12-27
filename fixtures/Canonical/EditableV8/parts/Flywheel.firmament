@@ -2,9 +2,10 @@ include "../design";
 include "../construction";
 
 Struct Flywheel {
+  Region Hub { faces: [Body.face(+Z)] }
   Struct Stock = DiscStock<r: 75mm, zmin: -8mm, zmax: 8mm>
 
-  expose { Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+  expose { Region Hub; Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
 
 
 }

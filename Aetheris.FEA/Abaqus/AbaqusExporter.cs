@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Aetheris.Continuum.Lattice;
 using Aetheris.FEA.Analysis;
+using Aetheris.FEA.Geometry;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Continuum.Cir;
 using Aetheris.Continuum.Boundaries;
@@ -20,11 +21,12 @@ public static class AbaqusInpExporter
 {
     private static readonly (int X,int Y,int Z)[] Offsets=[(0,0,0),(1,0,0),(1,1,0),(0,1,0),(0,0,1),(1,0,1),(1,1,1),(0,1,1)];
     public static bool SupportsBoundaryConditions(LinearElasticAnalysisIr analysis)=>
-        !analysis.Constraints.Any(c=>c.FoundationPascalPerMeter!=null) && !analysis.Loads.Any(l=>l.Kind==BoundaryLoadKind.Bearing);
+        !analysis.Constraints.Any(c=>c.FoundationPascalPerMeter!=null) && !analysis.Loads.Any(l=>l.Kind is BoundaryLoadKind.Bearing or BoundaryLoadKind.Moment)
+        && !analysis.Constraints.Select(c=>c.Region).Concat(analysis.Loads.Select(l=>l.Region)).Any(r=>analysis.Body.ContinuumRegion is ICurvedBoundaryCapability curved && curved.TryResolveCurvedBoundary(r.Path,r.ExactBrepFaceId,out _));
 
     public static AbaqusExportArtifact Export(LinearElasticAnalysisIr analysis,Transform3D? orientation=null)
     {
-        if(!SupportsBoundaryConditions(analysis)) throw new NotSupportedException("Abaqus export cannot represent bearing pressure or elastic foundations.");
+        if(!SupportsBoundaryConditions(analysis)) throw new NotSupportedException("Abaqus export cannot represent bearing pressure, moments, elastic foundations or conditions on curved faces.");
         IContinuumRegion region=analysis.Body.ContinuumRegion;if(orientation is { } transform)region=new TransformedContinuumRegion(region,transform);
         var lattice=orientation is null?analysis.Lattice:new LatticeSpec(region.Bounds,analysis.Lattice.CountX,analysis.Lattice.CountY,analysis.Lattice.CountZ);
         var grid=ContinuumGridClassifier.Classify(region,lattice,2);

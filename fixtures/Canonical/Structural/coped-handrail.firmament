@@ -1,0 +1,28 @@
+// A handrail of round tube. Every end that meets another tube is coped to it.
+Use Standard.Sections;
+Concept Struct frame {
+    Point3 A { position: [0mm, 0mm, 900mm] }
+    Point3 B { position: [1200mm, 0mm, 900mm] }
+    Point3 F1 { position: [100mm, 0mm, 0mm] }
+    Point3 H1 { position: [100mm, 0mm, 900mm] }
+    Point3 F2 { position: [1100mm, 0mm, 0mm] }
+    Point3 H2 { position: [1100mm, 0mm, 900mm] }
+    Point3 L1 { position: [100mm, 0mm, 300mm] }
+    Point3 L2 { position: [1100mm, 0mm, 600mm] }
+    Line3 Rail { from: A; to: B }
+    Line3 PostA { from: F1; to: H1 }
+    Line3 PostB { from: F2; to: H2 }
+    Line3 Brace { from: L1; to: L2 }
+}
+Assembly Handrail {
+    <Assembly Handrail>
+        <Part Rail = RoundTube<diameter: 48.3mm, wall: 3.2mm>> Placement { along: frame.Rail } </Part>
+        <Part PostA = RoundTube<diameter: 48.3mm, wall: 3.2mm>> Placement { along: frame.PostA } </Part>
+        <Part PostB = RoundTube<diameter: 48.3mm, wall: 3.2mm>> Placement { along: frame.PostB } </Part>
+        <Part Brace = RoundTube<diameter: 26.9mm, wall: 2.6mm>> Placement { along: frame.Brace } </Part>
+    </Assembly>
+    Interface<Contact> TopA { a: PostA.End; b: Rail; kind: Welded; cut: Cope; weld: Fillet(3mm) }
+    Interface<Contact> TopB { a: PostB.End; b: Rail; kind: Welded; cut: Cope; weld: Fillet(3mm) }
+    Interface<Contact> Low { a: Brace.Start; b: PostA; kind: Welded; cut: Cope; weld: Fillet(2mm) }
+    Interface<Contact> High { a: Brace.End; b: PostB; kind: Welded; cut: Cope; weld: Fillet(2mm) }
+}

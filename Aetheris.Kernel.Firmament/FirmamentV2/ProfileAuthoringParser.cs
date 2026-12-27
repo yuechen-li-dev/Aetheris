@@ -43,8 +43,8 @@ public static class ProfileAuthoringParser
     }
     public const string SegmentEndpointMustReferenceNamedPoint = "ProfileSegmentEndpointMustReferenceNamedPoint";
     private const double Tolerance = 1e-9;
-    private static readonly Regex Segment = new(@"\bSegment\s+(?<n>\w+)\s*\{\s*Trace\s*:\s*(?<trace>[\w.]+)\s*;?\s*From\s*:\s*(?<from>[\w.]+)\s*;?\s*To\s*:\s*(?<to>[\w.]+)(?:\s*;?\s*Sweep\s*:\s*(?<sweep>Clockwise|CounterClockwise))?", RegexOptions.Singleline | RegexOptions.CultureInvariant);
-    private static readonly Regex SpanHeader = new(@"\bSpan\s*<\s*(?<type>[A-Za-z_]\w*)\s*>\s+(?<name>[A-Za-z_]\w*)\s*\{", RegexOptions.CultureInvariant);
+    private static readonly Regex Segment = ProfileAuthoringParserPatterns.Segment();
+    private static readonly Regex SpanHeader = ProfileAuthoringParserPatterns.SpanHeader();
 
     public static bool IsProfileSource(string source) => Regex.IsMatch(source, @"\bProfile\s+[A-Za-z_]\w*", RegexOptions.CultureInvariant);
 
@@ -244,10 +244,10 @@ public static class ProfileAuthoringParser
             || ConceptProfileDerivation.TryResolve(source, profile.Name, new(StringComparer.Ordinal) { profile.Name }, diagnostics, out conceptProfile, values))
         {
             var before = diagnostics.Count;
-            var depths = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, values.NominalExpression);
+            var depths = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, conceptProfile?.EffectiveConstructionPlane ?? ConstructionPlane.WorldXY, values.NominalExpression);
             // A refused draft or interval refuses the extrusion; it is not dropped with the derived profile's notes.
             if (diagnostics.Skip(before).Any(d => d.StartsWith("profile-extrusion-", StringComparison.Ordinal))) return (null, depths.Height, diagnostics);
-            return (conceptProfile is null ? null : conceptProfile with { LocalStartDepth = depths.Start, LocalEndDepth = depths.End, Draft = depths.Draft }, depths.Height, diagnostics);
+            return (conceptProfile is null ? null : conceptProfile with { LocalStartDepth = depths.Start, LocalEndDepth = depths.End, Draft = depths.Draft, Ends = depths.Ends }, depths.Height, diagnostics);
         }
 
         var points = new Dictionary<string, (double X, double Y)>(StringComparer.Ordinal);
@@ -257,10 +257,10 @@ public static class ProfileAuthoringParser
 
         ConstructionPlane? plane = ResolveConstructionPlane(source, profile.Frame, diagnostics);
         var loops = BindProfileLoops(profile, paths, points, guides, diagnostics, values);
-        var (start, end, height, draft) = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, values.NominalExpression);
+        var (start, end, height, draft, ends) = ResolveExtrudeWithDraft(source, profile.Name, diagnostics, plane ?? ConstructionPlane.WorldXY, values.NominalExpression);
         if (diagnostics.Count != 0)
             return (null, height, diagnostics);
-        return (new ResolvedProfile2D(profile.Name, profile.Frame ?? "XY", loops, plane ?? ConstructionPlane.WorldXY, start, end, Draft: draft), height, diagnostics);
+        return (new ResolvedProfile2D(profile.Name, profile.Frame ?? "XY", loops, plane ?? ConstructionPlane.WorldXY, start, end, Draft: draft, Ends: ends), height, diagnostics);
     }
 
     /// <summary>
@@ -969,6 +969,8 @@ public static class ProfileAuthoringParser
     {
         var loops = new List<ResolvedProfileLoop2D>();
         if (profile.FromPath is not null) { AddPathLoop("Outer", true, profile.FromPath, profile, paths, loops, diagnostics); return loops; }
+        foreach (var odd in FirmamentSyntaxParser.Parse(profile.Body ?? "").Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Loop" && d.Type.Arguments.Count > 0))
+            diagnostics.Add($"profile-loop-variant-unknown:{profile.Name}: Loop '{odd.Name?.Text}' takes no <...>. Every Loop that is not named Outer is an opening.");
         var loopBlocks = FindBlocks(profile.Body ?? string.Empty, @"\bLoop\s+(?<name>[A-Za-z_]\w*)(?:\s+From\s+(?<path>[A-Za-z_]\w*))?\s*\{").ToList();
         var blockLoopNames = new HashSet<string>(loopBlocks.Select(x => x.Match.Groups["name"].Value), StringComparer.Ordinal);
         foreach (Match loop in Regex.Matches(profile.Body ?? string.Empty, @"\bLoop\s+(?<name>[A-Za-z_]\w*)\s+From\s+(?<path>[A-Za-z_]\w*)\b(?!\s*\{)", RegexOptions.CultureInvariant))
@@ -1118,6 +1120,85 @@ public static class ProfileAuthoringParser
     private static IReadOnlyList<ResolvedProfileSegment2D> BindProfileTrace(ProfileBlock profile, string loopName, ExpressionSyntax expression,
         List<PipelineStage> stages, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
     {
+        // A circle written with its centre inline has a guide of its own; its shape's name means that one curve.
+        stages = stages.Select(s => s.Kind == PipelineStageKind.Trace && s.Reference is { } name && !guides.ContainsKey(name) && !paths.ContainsKey(name)
+            && guides.ContainsKey(name + "_Curve") ? s with { Reference = name + "_Curve", Alias = s.Alias ?? name } : s).ToList();
+        var found = new List<string>();
+        var traced = BindTracedStages(profile, loopName, expression, stages, paths, points, guides, found);
+        if (found.Any(d => d.StartsWith("firmament-profile-pipeline-disconnected:", StringComparison.Ordinal)
+                || d.StartsWith("firmament-profile-pipeline-orientation-ambiguous:", StringComparison.Ordinal)
+                || d.StartsWith("firmament-pipeline-close-open:", StringComparison.Ordinal))
+            && ResolveCrossings(loopName, stages, points, guides, out var ambiguity) is var (crossed, landmarks))
+        {
+            if (ambiguity is not null) found = [ambiguity];
+            else if (crossed is not null)
+            {
+                var retry = new List<string>();
+                var resolved = BindTracedStages(profile, loopName, expression, crossed, paths, landmarks!, guides, retry);
+                // The corners are settled, so whatever is still wrong is the thing to report.
+                diagnostics.AddRange(retry);
+                return retry.Count == 0 ? resolved : [];
+            }
+        }
+        diagnostics.AddRange(found);
+        return traced;
+    }
+
+    /// <summary>
+    /// The corners of a closed trace whose guides cross instead of meeting at their ends. Each neighbouring pair of stages
+    /// shares one corner: a named endpoint, else a common end, else the one point where the guides cross. With every corner
+    /// known, each stage runs between its two. Consulted only when the guides do not already connect, so it never changes a
+    /// trace that does. Two crossings are a choice the source has to make.
+    /// </summary>
+    private static (List<PipelineStage>? Stages, Dictionary<string, (double X, double Y)>? Points) ResolveCrossings(string loopName,
+        List<PipelineStage> stages, IReadOnlyDictionary<string, (double X, double Y)> points,
+        IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, out string? ambiguity)
+    {
+        ambiguity = null;
+        if (stages.LastOrDefault()?.Kind != PipelineStageKind.Close
+            || stages.Any(s => s.Kind is not (PipelineStageKind.Trace or PipelineStageKind.Round or PipelineStageKind.Close))) return default;
+        var traces = Enumerable.Range(0, stages.Count).Where(i => stages[i].Kind == PipelineStageKind.Trace).ToArray();
+        if (traces.Length < 2 || traces.Any(i => stages[i].Reference is not { } name || !guides.ContainsKey(name))) return default;
+        var landmarks = new Dictionary<string, (double X, double Y)>(points, StringComparer.Ordinal);
+        var result = stages.ToList();
+        for (var i = 0; i < traces.Length; i++)
+        {
+            var (at, next) = (traces[i], traces[(i + 1) % traces.Length]);
+            var (before, after) = (result[at], result[next]);
+            if (before.To is not null && after.From is not null) continue;
+            var corner = before.To ?? stages[next].From;
+            if (corner is null)
+            {
+                var (a, b) = (guides[before.Reference!], guides[after.Reference!]);
+                static string Shown(PipelineStage s) => s.Reference!.EndsWith("_Curve", StringComparison.Ordinal) ? s.Reference[..^6] : s.Reference;
+                static LineArcProfileCurve2D Bounded(LineArcProfileCurve2D c) => c is LineArcFullCircle2D full
+                    ? new LineArcCircularArc2D(full.Center, full.Radius, 0, 2 * Math.PI) : c;
+                static (double X, double Y)[] Ends(LineArcProfileCurve2D c) => c is LineArcFullCircle2D or LineArcFullEllipse2D ? [] : [Start(c), End(c)];
+                var candidates = Ends(a).Where(p => Ends(b).Any(q => Distance(p, q) <= Tolerance)).ToList();
+                if (candidates.Count == 0) candidates = [.. ProfileArrangementBuilder.IntersectBounded(Bounded(a), Bounded(b)).Intersections.Select(hit => hit.Point)];
+                candidates = [.. candidates.Where((p, k) => !candidates.Take(k).Any(q => Distance(p, q) <= 1e-7))];
+                if (candidates.Count == 0) return default;
+                if (candidates.Count > 1)
+                {
+                    var places = string.Join(" and ", candidates.Select(p => string.Create(CultureInfo.InvariantCulture, $"[{p.X:0.###}mm, {p.Y:0.###}mm]")));
+                    ambiguity = $"firmament-pipeline-crossing-ambiguous:{loopName}: '{Shown(before)}' and '{Shown(after)}' cross at {places}. Name the one you mean as a Point2, and end the first there: `{Shown(before)} to <point>`.";
+                    return default;
+                }
+                corner = $"{before.Reference}x{after.Reference}";
+                landmarks[corner] = candidates[0];
+            }
+            result[at] = before with { To = corner };
+            result[next] = result[next] with { From = corner };
+        }
+        // Both corners of an edge at one point leave no edge: the guides do not enclose anything, and the first complaint stands.
+        if (traces.Any(i => landmarks.TryGetValue(result[i].From!, out var from) && landmarks.TryGetValue(result[i].To!, out var to)
+            && Distance(from, to) <= Tolerance)) return default;
+        return (result, landmarks);
+    }
+
+    private static IReadOnlyList<ResolvedProfileSegment2D> BindTracedStages(ProfileBlock profile, string loopName, ExpressionSyntax expression,
+        List<PipelineStage> stages, IReadOnlyDictionary<string, BoundPath> paths, IReadOnlyDictionary<string, (double X, double Y)> points, IReadOnlyDictionary<string, LineArcProfileCurve2D> guides, List<string> diagnostics)
+    {
         if (stages.Count == 2 && stages[1].Kind == PipelineStageKind.TraceLoop)
         {
             if (stages[0].Kind != PipelineStageKind.Trace || stages[0].From is not null || stages[0].To is not null)
@@ -1229,7 +1310,7 @@ public static class ProfileAuthoringParser
             lastTraceConsumed = retained is null;
             var inheritedName = stage.Reference!.Split('.').Last();
             var name = stage.Alias ?? inheritedName;
-            if (!names.Add(name)) { diagnostics.Add($"firmament-profile-pipeline-identity-collision:{name}"); continue; }
+            if (!names.Add(name)) { diagnostics.Add($"firmament-profile-pipeline-identity-collision:{name}: two edges of {loopName} would both be called '{name}'. Name one with `as`, as in `{stage.Reference} as {char.ToLowerInvariant(stage.Reference![0])}{stage.Reference![1..].Replace(".", "", StringComparison.Ordinal)}`."); continue; }
             if (retained is not null)
                 result.Add(PipelineSegment(profile, loopName, name, retained, $"concept:{profile.Frame ?? "XY"}.{stage.Reference}", stage.Reference!, reversed, index, expression.Span.Start + stage.Offset));
         }
@@ -1735,7 +1816,7 @@ public static class ProfileAuthoringParser
 
     private static (double Start, double End, double Height) ResolveExtrude(string source, string profileName, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
     {
-        var resolved = ResolveExtrudeWithDraft(source, profileName, diagnostics, bind);
+        var resolved = ResolveExtrudeWithDraft(source, profileName, diagnostics, ConstructionPlane.WorldXY, bind);
         return (resolved.Start, resolved.End, resolved.Height);
     }
 
@@ -1743,18 +1824,15 @@ public static class ProfileAuthoringParser
     /// The Extrude's interval and its optional side draft. The draft's neutral plane, where the section is the
     /// Profile itself, is the Profile's own plane (local depth 0) unless <c>neutral:</c> names another depth.
     /// </summary>
-    private static (double Start, double End, double Height, ProfileExtrusionDraft? Draft) ResolveExtrudeWithDraft(string source, string profileName, List<string> diagnostics, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
+    private static (double Start, double End, double Height, ProfileExtrusionDraft? Draft, ProfileExtrusionEnds? Ends) ResolveExtrudeWithDraft(string source, string profileName, List<string> diagnostics, ConstructionPlane frame, Func<ExpressionSyntax, ExpressionSyntax>? bind = null)
     {
         foreach (var d in SourceDeclarations(FirmamentSyntaxParser.Parse(source).Document.Statements).Where(d => d.Type.Name.Text == "Extrude"))
         {
             var fields = ReadExtrudeFieldsWithDraft(d, diagnostics);
             if (FirmamentSyntaxValues.Reference(fields.Profile) != profileName) continue;
-            if (!FirmamentSyntaxValues.TryMeasure(fields.From is { } from ? bind?.Invoke(from) ?? from : null, "mm", out var start)
-                || !FirmamentSyntaxValues.TryMeasure(fields.To is { } to ? bind?.Invoke(to) ?? to : null, "mm", out var end))
-            {
-                diagnostics.Add($"profile-extrusion-length-required:{d.Name?.Text}: Extrude from/to must be lengths in mm, not angles or scalars.");
-                continue;
-            }
+            if (End(fields.From, "from") is not { } from || End(fields.To, "to") is not { } to) continue;
+            var (start, end) = (from.Depth, to.Depth);
+            var ends = from.Slope == default && to.Slope == default && from.Round is null && to.Round is null ? null : new ProfileExtrusionEnds(from.Slope, to.Slope) { StartRound = from.Round, EndRound = to.Round };
             if (!double.IsFinite(start) || !double.IsFinite(end)) break;
             ProfileExtrusionDraft? draft = null;
             if (fields.Draft is { } draftExpression)
@@ -1770,9 +1848,45 @@ public static class ProfileAuthoringParser
             }
             else if (fields.Neutral is not null)
                 diagnostics.Add($"profile-extrusion-neutral-without-draft:{d.Name?.Text}: neutral places a draft's neutral plane; add draft or remove neutral.");
-            return (start, end, Math.Abs(end - start), draft);
+            return (start, end, Math.Abs(end - start), draft, ends);
+
+            (double Depth, ProfileEndSlope Slope, ProfileEndRound? Round)? End(ExpressionSyntax? written, string side) => ReadExtrudeEnd(source, d.Name?.Text, written, side, frame, bind, diagnostics);
         }
         diagnostics.Add("profile-extrude-missing-or-mismatched"); return default;
+    }
+
+    /// <summary>An end is a height, or a Plane of a layout that the walls run up to: its depth at the Profile's origin, and its slope.</summary>
+    internal static (double Depth, ProfileEndSlope Slope, ProfileEndRound? Round)? ReadExtrudeEnd(string source, string? owner, ExpressionSyntax? written, string side, ConstructionPlane frame,
+        Func<ExpressionSyntax, ExpressionSyntax>? bind, List<string> diagnostics)
+    {
+        var value = written is null ? null : bind?.Invoke(written) ?? written;
+        if (FirmamentSyntaxValues.TryMeasure(value, "mm", out var depth)) return (depth, default, null);
+        if (written is not MemberSyntax || FirmamentSyntaxValues.Reference(written) is not { } name)
+        {
+            diagnostics.Add($"profile-extrusion-length-required:{owner}: Extrude {side} must be a length in mm, or a Plane or Cylinder of a Concept Struct, as {side}: Layout.Cut.");
+            return null;
+        }
+        if (LayoutCylinder.Find(source, name) is { } declared)
+        {
+            if (declared.Read(bind, out var wrong) is not var (origin, direction, radius)) { diagnostics.Add($"profile-extrusion-end-unresolved:{owner}: {side} names the Cylinder '{name}': {wrong}"); return null; }
+            var local = frame.ToLocal(origin);
+            var round = new ProfileEndRound(new(local.X, local.Y, local.Z), Aetheris.Kernel.Core.Math.Direction3D.Create(new(direction.Dot(frame.AxisX.ToVector()), direction.Dot(frame.AxisY.ToVector()), direction.Dot(frame.AxisZ.ToVector()))), radius);
+            if (!round.Meets) { diagnostics.Add($"profile-extrusion-end-parallel:{owner}: the Cylinder '{name}' runs along the Extrude and never ends it."); return null; }
+            var middle = round.Depth((0, 0), side == "to");
+            if (double.IsNaN(middle)) { diagnostics.Add($"profile-extrusion-end-misses:{owner}: the Profile's origin passes beside the Cylinder '{name}'."); return null; }
+            return (middle, default, round);
+        }
+        if (!ConceptIrResolver.TryResolvePlane(source, name, out var plane, out var why) || plane is null)
+        { diagnostics.Add($"profile-extrusion-end-unresolved:{owner}: {side} names '{name}': {why}"); return null; }
+        var at = frame.ToLocal(new(plane.Origin.X, plane.Origin.Y, plane.Origin.Z));
+        var normal = new Aetheris.Kernel.Core.Math.Vector3D(plane.Normal.X, plane.Normal.Y, plane.Normal.Z);
+        double x = normal.Dot(frame.AxisX.ToVector()), y = normal.Dot(frame.AxisY.ToVector()), z = normal.Dot(frame.AxisZ.ToVector());
+        if (Math.Abs(z) < 1e-6 * normal.Length || normal.Length == 0)
+        { diagnostics.Add($"profile-extrusion-end-parallel:{owner}: the Plane '{name}' runs along the Extrude and never ends it."); return null; }
+        // Below a billionth the plane is square, and stays exactly so.
+        double Slope(double across) => Math.Abs(across / z) < 1e-9 ? 0d : -across / z;
+        var slope = new ProfileEndSlope(Slope(x), Slope(y));
+        return (at.Z - slope.At((at.X, at.Y)), slope, null);
     }
 
     private static IEnumerable<ProfileBlock> FindProfiles(string source)

@@ -8,16 +8,18 @@ Concept Struct Layout On XY {
     Circle2 RoundGuide { Center: RoundCenter; Radius: 5mm }
 }
 Profile BaseProfile Using Layout { Loop Outer {
-    Segment South { Trace: BaseGuide.Bottom; From: BaseGuide.BottomLeft; To: BaseGuide.BottomRight }
-    Segment East { Trace: BaseGuide.Right; From: BaseGuide.BottomRight; To: BaseGuide.TopRight }
-    Segment North { Trace: BaseGuide.Top; From: BaseGuide.TopRight; To: BaseGuide.TopLeft }
-    Segment West { Trace: BaseGuide.Left; From: BaseGuide.TopLeft; To: BaseGuide.BottomLeft }
+    BaseGuide.Bottom from BaseGuide.BottomLeft to BaseGuide.BottomRight as South
+    |> BaseGuide.Right from BaseGuide.BottomRight to BaseGuide.TopRight as East
+    |> BaseGuide.Top from BaseGuide.TopRight to BaseGuide.TopLeft as North
+    |> BaseGuide.Left from BaseGuide.TopLeft to BaseGuide.BottomLeft as West
+    |> Close
 } }
 Profile RoundPad Using Layout { Loop Outer {
-    Segment ArcEast { Trace: RoundGuide; From: RoundBottom; To: RoundRight; Sweep: CounterClockwise }
-    Segment ArcNorth { Trace: RoundGuide; From: RoundRight; To: RoundTop; Sweep: CounterClockwise }
-    Segment ArcWest { Trace: RoundGuide; From: RoundTop; To: RoundLeft; Sweep: CounterClockwise }
-    Segment ArcSouth { Trace: RoundGuide; From: RoundLeft; To: RoundBottom; Sweep: CounterClockwise }
+    RoundGuide from RoundBottom to RoundRight as ArcEast
+    |> RoundGuide from RoundRight to RoundTop as ArcNorth
+    |> RoundGuide from RoundTop to RoundLeft as ArcWest
+    |> RoundGuide from RoundLeft to RoundBottom as ArcSouth
+    |> Close
 } }
 Struct Composition { Compose Body {
     Base Stock { Profile: BaseProfile; From: 0mm; To: 15mm; Role: Stock }

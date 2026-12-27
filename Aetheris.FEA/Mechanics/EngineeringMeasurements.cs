@@ -22,14 +22,15 @@ internal static class EngineeringMeasurements
             && a.Constraints.All(c=>c.ValueMeters.Length==0 && c.FoundationPascalPerMeter==null);
         var load=single?r.BoundaryLoads![0]:null;
         var force=load?.ExpectedResultant??Vector3D.Zero;
-        bool uniform=single && force.Length>0 && a.Loads[0].Kind is not (BoundaryLoadKind.Pressure or BoundaryLoadKind.Bearing);
+        bool uniform=single && force.Length>0 && a.Loads[0].Kind is not (BoundaryLoadKind.Pressure or BoundaryLoadKind.Bearing or BoundaryLoadKind.Moment);
         if(Wants(AnalysisResultField.Displacement))
         {
             if(r.Displacements.Count>0)
             {
-                var max=r.Displacements.MaxBy(d=>d.DisplacementMeters.Length)!;
+                var node=r.Displacements.MaxBy(d=>d.DisplacementMeters.Length)!;
+                var max=r.LargestDisplacement??new LargestDisplacement(node.Position,node.DisplacementMeters);
                 output.Add(new("maxDisplacement","m",max.DisplacementMeters.Length,
-                    "Largest reported nodal magnitude. Location can move.",max.Position));
+                    r.LargestDisplacement is null?"Largest reported nodal magnitude. Location can move.":"Largest magnitude in the material. Location can move.",max.Position));
             }
             if(uniform && r.StrainEnergy is { } energy && a.Mode!=AnalysisMode.ExperimentalShell)
             {
@@ -74,7 +75,7 @@ internal static class EngineeringMeasurements
         if(Wants(AnalysisResultField.ReactionForce))
         {
             foreach(var support in r.Reactions)
-                Components("reaction."+support.ConstraintId,"N",support.ForceNewton,a.Constraints.Any(c=>c.Id==support.ConstraintId && c.FoundationPascalPerMeter!=null)
+                Components("reaction."+support.ConstraintId,"N",support.ForceNewton,a.Constraints.Any(c=>(c.Condition??c.Id)==support.ConstraintId && c.FoundationPascalPerMeter!=null)
                         ?"Integrated elastic foundation reaction.":"Constrained residual. Shared components belong to the first support.");
             if(r.Equilibrium.Moment is { } torque)
                 Components("supportMoment","N m",torque.ReactionNewtonMeters,"Total support moment about the analysis origin.",torque.OriginMeters);
@@ -140,12 +141,27 @@ internal static class EngineeringMeasurements
             output.Add(new("rimUpper","Pa",station.TopHoopPascal,"Signed top tangent stress at the uppermost sampled Y station.",
                 Top(station),resolution,true));
         }
-        var peakStress=r.StressFields?.MaxBy(s=>s.VonMisesPascal);
-        const string moving="The maximum can move between cell centers. Check a fixed physical stress station.";
-        output.Add(new("maxVonMises","Pa",peakStress?.VonMisesPascal,"Sampled cell maximum.",peakStress?.Position,moving,true));
-        double? factor=yieldStrength>0 && peakStress?.VonMisesPascal>0?yieldStrength/peakStress.VonMisesPascal:null;
-        output.Add(new("yieldFactor","1",factor,"Catalog yield divided by sampled von Mises maximum. Static ductile yield only. Excludes fatigue, buckling and unsampled peaks.",
-            peakStress?.Position,factor==null?"Requires catalog yield and nonzero sampled stress.":moving,true));
+        double? peakValue;Point3D? peakPosition;string peakMethod,factorMethod;string? peakLimitation;
+        if(r.RecoveredPeakStress is { } fieldPeak)
+        {
+            // A continuous recovered field has a definite maximum; refinement decides whether it converges.
+            // A maximum that keeps rising under refinement is the signature of a singularity (sharp re-entrant
+            // corner, point or edge support), and the study reports it as unresolved.
+            (peakValue,peakPosition,peakLimitation)=(fieldPeak.VonMisesPascal,fieldPeak.Position,null);
+            peakMethod="Maximum of the patch-recovered stress field over material points.";
+            factorMethod="Catalog yield divided by the recovered von Mises maximum. Static ductile yield only. Excludes fatigue and buckling.";
+        }
+        else
+        {
+            var sampled=r.StressFields?.MaxBy(s=>s.VonMisesPascal);
+            (peakValue,peakPosition,peakLimitation)=(sampled?.VonMisesPascal,sampled?.Position,"The maximum can move between cell centers. Check a fixed physical stress station.");
+            peakMethod="Sampled cell maximum.";
+            factorMethod="Catalog yield divided by sampled von Mises maximum. Static ductile yield only. Excludes fatigue, buckling and unsampled peaks.";
+        }
+        output.Add(new("maxVonMises","Pa",peakValue,peakMethod,peakPosition,peakLimitation,true));
+        double? factor=yieldStrength>0 && peakValue>0?yieldStrength/peakValue:null;
+        output.Add(new("yieldFactor","1",factor,factorMethod,
+            peakPosition,factor==null?"Requires catalog yield and nonzero sampled stress.":peakLimitation,true));
         return output;
     }
 }

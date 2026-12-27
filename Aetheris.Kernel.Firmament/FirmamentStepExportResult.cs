@@ -29,8 +29,6 @@ public sealed record FirmamentStepExportResult(
     FirmamentWireFormReport? WireForm = null,
     FirmamentSweepReport? Sweep = null,
     IReadOnlyList<FirmamentSemanticPatternReport>? Patterns = null,
-    Aetheris.Kernel.Firmament.Structural.StructuralReport? Structural = null,
-    Aetheris.Kernel.Firmament.Piping.PipingReport? Piping = null,
     FirmamentRevolveReport? Revolve = null,
     FirmamentGearReport? Gear = null,
     Aetheris.Kernel.Firmament.FirmamentV2.FirmamentPlateauReport? Plateau = null,
@@ -70,7 +68,16 @@ public sealed record FirmamentStepExportResult(
     [JsonIgnore] internal IReadOnlyList<Aetheris.Kernel.Firmament.FirmamentV2.ConceptIrStructInstance> ConceptDisplayValues { get; init; } = [];
     // The authored source, for the 2D construction guides (Concept Struct layouts) shown with the Concepts.
     [JsonIgnore] internal string? ConceptDisplaySource { get; init; }
-    public FirmamentCirRetention? Cir { get; init; }
+    /// <summary>The display field (CIR) for Helios, when the body qualifies. Built on first read: a measurement or
+    /// export never reads it, and building it lowers a shader and hashes the STEP text.</summary>
+    public FirmamentCirRetention? Cir
+    {
+        get => cirAssigned ? cir : CirReport?.Value;
+        init { cir = value; cirAssigned = true; }
+    }
+    private readonly FirmamentCirRetention? cir;
+    private readonly bool cirAssigned;
+    [System.Text.Json.Serialization.JsonIgnore] internal Lazy<FirmamentCirRetention?>? CirReport { get; init; }
     public FirmamentMakerMarkReport? MakerMark { get; init; }
     public ProfileEdgeFinishEvidence? EdgeFinishPlanning { get; init; }
     public RibPlanningReport? RibPlanning { get; init; }
@@ -204,8 +211,9 @@ public sealed record FirmamentWireOperationReport(
     FirmamentWireAxisDatum? AxisDatum = null);
 
 /// <summary>The actual winding axis, independent of the wire start tangent and part origin.</summary>
+/// <param name="HeightMm">The coil's centreline height along its axis (turns × pitch).</param>
 public sealed record FirmamentWireAxisDatum(IReadOnlyList<double> Origin, IReadOnlyList<double> Direction,
-    IReadOnlyList<double> Radial, double ClearDiameterMm);
+    IReadOnlyList<double> Radial, double ClearDiameterMm, double HeightMm = 0, double PitchMm = 0, double WireDiameterMm = 0);
 
 public sealed record FirmamentWireTerminalReport(
     string Name, IReadOnlyList<double> Position, IReadOnlyList<double> Tangent, IReadOnlyList<double> Up, double DiameterMm);

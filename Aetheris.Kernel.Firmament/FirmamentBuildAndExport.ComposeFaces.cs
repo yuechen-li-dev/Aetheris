@@ -333,6 +333,7 @@ public static partial class FirmamentBuildAndExport
         foreach (var hole in feature.ShaftHoles ?? []) holeNames[hole.StableId] = hole.Name;
         foreach (var hole in feature.CounterboreHoles ?? []) holeNames[hole.StableId] = hole.Name;
         foreach (var hole in feature.CountersinkHoles ?? []) holeNames[hole.StableId] = hole.Name;
+        foreach (var hole in feature.FaceHoles) holeNames[hole.StableId] = hole.Name;
         foreach (var drill in feature.ConstructionPlaneBlindDrills ?? []) { holeNames[drill.StableId] = drill.Name; holeNames[$"hole:{feature.Name}.{drill.Name}"] = drill.Name; }
         for (var i = 0; i < list.Count; i++)
         {

@@ -11,7 +11,12 @@ internal static class CanonicalStaticAuthoring
 {
     internal const string Prefix = "firmament-v2-static-";
     private const int MaxPatternExpansion = 1024;
-    internal sealed record Result(string Source, FirmamentV2StaticAuthoringDocument? Document);
+    /// <param name="PrivateNames">Each Pattern entry's private declaration name mapped to its occurrence-qualified
+    /// public path, for example <c>Machine.Cylinders.C1.RodOnPin</c>.</param>
+    internal sealed record Result(string Source, FirmamentV2StaticAuthoringDocument? Document)
+    {
+        public IReadOnlyDictionary<string, string> PrivateNames { get; init; } = new Dictionary<string, string>();
+    }
     private sealed record Template(string Name, string Type, string Parameter, string Body, FirmamentV2SourceSpan Span);
 
     // Historical Pattern sources select one of explicitly listed finite
@@ -29,6 +34,9 @@ internal static class CanonicalStaticAuthoring
         diagnostics.AddRange(binding.Diagnostics.Select(d => d.Code + ": " + d.Message));
         if (binding.Diagnostics.Count > 0) return null;
         source = binding.Source;
+        var scoped = spatial ? null : AssemblyPointScopes.Of(source, diagnostics);
+        if (diagnostics.Count > 0) return null;
+        source = scoped?.Source ?? source;
 
         // Assembly frames consume the same checked Record leaves as mechanical
         // geometry. Alpha-bound identities preserve lexical scope; the existing
@@ -52,7 +60,7 @@ internal static class CanonicalStaticAuthoring
             .Where(d => d.Type.Name.Text == "Pattern" && d.Clauses.Any(c => c.Kind == ClauseKind.Over)).ToArray();
         if (headers.Length == 0)
         {
-            source = points.Math.Normalize(source);
+            source = points.Math.Normalize(source); source = scoped?.Restore(source) ?? source;
             return diagnostics.Count > 0 ? null : new(source, points.Points.Count == 0 && points.Curves.Count == 0 ? null : new([],[],[],[],[], ConceptPoints: points.Points, EquationCurves: points.Curves));
         }
         var catalog = source.Select(c => c is '\r' or '\n' ? c : ' ').ToArray();
@@ -60,28 +68,21 @@ internal static class CanonicalStaticAuthoring
             .Where(d => d.Type.Name.Text is "Record" or "Static" || d.Type.Name.Text == "Table" && d.Modifiers.Any(m => m.Name.Text == "Static")))
             source.CopyTo(declaration.Span.Start, catalog, declaration.Span.Start, declaration.Span.Length);
         var catalogSource = new string(catalog);
-        if (spatial)
-        {
-            // Scene-scale Set data normalizes to the existing typed mm catalog.
-            // Strings and authored identifiers are never unit-converted.
-            var tokens = FirmamentLanguageAnalysisService.Lex(catalogSource);
-            for (var i = tokens.Count - 2; i >= 0; i--)
-                if (tokens[i].Shape == "number" && tokens[i+1].Text == "m" && tokens[i].Start+tokens[i].Length == tokens[i+1].Start
-                    && double.TryParse(tokens[i].Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var metres))
-                    catalogSource = catalogSource.Remove(tokens[i].Start,tokens[i].Length+1)
-                        .Insert(tokens[i].Start,(metres*1000).ToString("R",CultureInfo.InvariantCulture)+"mm");
-        }
+        // Scene data has places in the text as authored, but the typed catalog is in mm.
+        if (spatial) catalogSource = FirmamentSourceLowering.Canonical(catalogSource);
         var data=Expand(catalogSource,diagnostics);
         if (data?.Document is null || diagnostics.Count>0) return null;
         var sets=(data.Document.Sets ?? []).ToDictionary(s=>s.Name,StringComparer.Ordinal);
         var changes=new List<(int Start,int Length,string Text)>();
         var hoisted = new List<string>();
+        var privateNames = new Dictionary<string, string>(StringComparer.Ordinal);
         var occupied = syntax.Document.Tokens.Where(t => t.Kind == SyntaxTokenKind.Identifier).Select(t => t.Text).ToHashSet(StringComparer.Ordinal);
         var patterns=new List<FirmamentV2CanonicalPatternDecl>(); var names=new HashSet<string>(); var total=0;
         foreach (var header in headers)
         {
             var name = header.Name?.Text ?? "<unnamed>";
-            if (!names.Add(name)) { diagnostics.Add(Prefix + "assembly-pattern-duplicate:" + name); continue; }
+            var owner = OccurrenceOwner(syntax.Document.Statements, header, []) ?? [];
+            if (!names.Add(string.Join(".", owner) + "." + name)) { diagnostics.Add(Prefix + "assembly-pattern-duplicate:" + name); continue; }
             var sourceName = header.Clauses.Count == 1 ? FirmamentSyntaxValues.Reference(header.Clauses[0].Value) : null;
             if (sourceName is null || !sets.TryGetValue(sourceName, out var set))
             { diagnostics.Add(Prefix + "pattern-source-invalid:" + name); continue; }
@@ -89,7 +90,7 @@ internal static class CanonicalStaticAuthoring
             { diagnostics.Add(Prefix + "assembly-pattern-body-invalid:" + name); continue; }
             var mappedStatements = (mapping.Value is StatementBlockSyntax block ? block.Body.Statements : [mapping.Value]).Concat(header.Body.Statements.Skip(1)).ToArray();
             if (mappedStatements.Any(s => s is not DeclarationSyntax d || !(d.Occurrence && d.Type.Name.Text is "Part" or "Assembly"
-                    || !d.Occurrence && (d.Type.Name.Text is "Interface" or "Mate" || d.Type.Name.Text == "Struct" && d.Modifiers.Any(m => m.Name.Text == "Concept"))))
+                    || !d.Occurrence && (d.Type.Name.Text is "Interface" or "Mate" or "Closure" or "Spring" || d.Type.Name.Text == "Struct" && d.Modifiers.Any(m => m.Name.Text == "Concept"))))
                 || header.Parameters.Count > 0 || header.Modifiers.Count > 0 || header.Initializer is not null || header.Annotation is not null || header.ResultType is not null
                 || header.Type.Span.Length > header.Type.Name.Span.Length || header.Occurrence || header.HasParameterList)
             { diagnostics.Add(Prefix + "assembly-pattern-body-invalid:" + name); continue; }
@@ -121,13 +122,31 @@ internal static class CanonicalStaticAuthoring
                     var parent = OccurrenceOwner(syntax.Document.Statements, header, []);
                     if (parent is null || parent.Count == 0)
                     { diagnostics.Add(Prefix + "assembly-pattern-owner-required:" + name); continue; }
+                    foreach (var (local, hidden) in renames) privateNames[hidden] = string.Join(".", parent.Append(name).Append(entry.Name).Append(local));
                     var paths = bound.OfType<DeclarationSyntax>().Where(d => d.Occurrence && d.Name is not null)
                         .ToDictionary(d => d.Name!.Text, d => FirmamentSyntaxParser.ParseExpression(string.Join(".", parent.Append(name).Append(entry.Name).Append(d.Name!.Text))).Expression!, StringComparer.Ordinal);
                     var scope = new FirmamentSyntaxSubstitution(paths, renames);
                     bound = bound.Select(scope.Statement).ToArray();
-                    foreach (var declaration in bound.OfType<DeclarationSyntax>().Where(d => !d.Occurrence && d.Type.Name.Text is "Struct" or "Interface"))
-                        hoisted.Add(FirmamentSyntaxWriter.Statement(declaration));
-                    bound = bound.Where(d => d is not DeclarationSyntax { Occurrence: false, Type.Name.Text: "Struct" or "Interface" }).ToArray();
+                    // Closures hoist with the joints they tie: each entry's loop is a root declaration over its own realized Mates.
+                    var realized = new List<StatementSyntax>();
+                    foreach (var declaration in bound.OfType<DeclarationSyntax>().Where(d => !d.Occurrence && d.Type.Name.Text is "Struct" or "Interface" or "Closure" or "Spring"))
+                    {
+                        // A contact is a fact about this entry's parts, so it stays with them. No Interface is left to hoist.
+                        if (declaration.Type is { Name.Text: "Interface", Arguments: [{ Value: ReferenceSyntax { Name.Text: "Contact" } }] }) { realized.Add(declaration); continue; }
+                        // A typed joint (Interface<Revolute> X { A: ...; B: ... }) is a contract and a Mate in one. The
+                        // contract hoists; the Mate stays in the entry, where the assembly body realizes it.
+                        var endpoints = declaration.Type.Name.Text == "Interface" && declaration.Type.Arguments.Count > 0 && declaration.Body is { } contract
+                            ? contract.Statements.OfType<FieldSyntax>().Where(f => f.Name.Text is "A" or "B" or "a" or "b" or "State" or "state" or "Contact" or "contact").ToArray() : [];
+                        if (endpoints.Length == 0) { hoisted.Add(FirmamentSyntaxWriter.Statement(declaration)); continue; }
+                        hoisted.Add(FirmamentSyntaxWriter.Statement(declaration with
+                        {
+                            Body = declaration.Body! with { Statements = declaration.Body.Statements.Except(endpoints).ToArray() }
+                        }));
+                        var mate = FirmamentSyntaxParser.Parse($"Mate {declaration.Name!.Text}: {declaration.Name.Text} {{ "
+                            + string.Concat(endpoints.Select(f => $"{(f.Name.Text.Length == 1 ? f.Name.Text.ToUpperInvariant() : char.ToUpperInvariant(f.Name.Text[0]) + f.Name.Text[1..])}: {FirmamentSyntaxWriter.Expression(f.Value)}; ")) + "}").Document;
+                        realized.AddRange(mate.Statements);
+                    }
+                    bound = bound.Where(d => d is not DeclarationSyntax { Occurrence: false, Type.Name.Text: "Struct" or "Interface" or "Closure" or "Spring" }).Concat(realized).ToArray();
                 }
                 var mappedText = FirmamentSyntaxWriter.Statements(bound, source);
                 var mappedSyntax = new DocumentSyntax("expanded-pattern", bound, [], header.Span);
@@ -139,15 +158,17 @@ internal static class CanonicalStaticAuthoring
             }
             changes.Add((header.Span.Start,header.Span.Length,spatial ? $"<Group {name}>\n{string.Join(Environment.NewLine,output)}\n</Group>" : $"<Assembly {name}> {identity}\n{string.Join(Environment.NewLine,output)}\n</Assembly>"));
             patterns.Add(new(name,set.Name,"Assembly",set.Entries.Count,associations.Select(a=>a.GeneratedId).ToArray(),header.Span,associations,
-                sites.Recipes.GetValueOrDefault(set.Name)));
+                sites.Recipes.GetValueOrDefault(set.Name)) { Owner = owner.FirstOrDefault() });
         }
         foreach (var change in changes.OrderByDescending(c=>c.Start)) source=source.Remove(change.Start,change.Length).Insert(change.Start,change.Text);
         source += "\n" + string.Join("\n", hoisted);
-        source = points.Math.Normalize(source);
+        source = points.Math.Normalize(source); source = scoped?.Restore(source) ?? source;
         var conceptualSets = points.Points.ToDictionary(p => ConceptPointAuthoring.SetName(p.Name), p => p);
         patterns = patterns.Select(pattern => conceptualSets.TryGetValue(pattern.Source, out var collection)
-            ? pattern with { Source = collection.Name, Associations = pattern.Associations?.Select(a => a with { SourceSet = collection.Name }).ToArray() } : pattern).ToList();
-        return diagnostics.Count > 0 ? null : new(source,data.Document with { Patterns=patterns, ConceptPoints=points.Points, EquationCurves=points.Curves });
+            ? Named(pattern, AssemblyPointScopes.Authored(collection.Name, pattern.Owner)) : pattern).ToList();
+        static FirmamentV2CanonicalPatternDecl Named(FirmamentV2CanonicalPatternDecl pattern, string layout) => pattern with
+        { Source = layout, Associations = pattern.Associations?.Select(a => a with { SourceSet = layout }).ToArray() };
+        return diagnostics.Count > 0 ? null : new(source,data.Document with { Patterns=patterns, ConceptPoints=points.Points, EquationCurves=points.Curves }) { PrivateNames = privateNames };
     }
 
     private static IReadOnlyList<string>? OccurrenceOwner(IReadOnlyList<StatementSyntax> statements, DeclarationSyntax target, IReadOnlyList<string> path)

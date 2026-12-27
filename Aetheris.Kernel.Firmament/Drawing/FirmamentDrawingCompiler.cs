@@ -284,10 +284,10 @@ public static partial class FirmamentDrawingCompiler
     private static DrawingBomIr NormalizeBom(AssemblyIr assembly)
     {
         var groups = assembly.Instances.Where(instance => instance.Kind == AssemblyInstanceKind.Part)
-            .GroupBy(instance => instance.DefinitionIdentity, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
-        var items = groups.Select((group, index) => new DrawingBomItemIr(index + 1, group.Key, FriendlyDefinition(group.Key), group.Count(), null, null,
+            .GroupBy(instance => instance.DefinitionIdentity, StringComparer.Ordinal).OrderBy(group => assembly.DefinitionName(group.Key), StringComparer.Ordinal).ThenBy(group => group.Key, StringComparer.Ordinal).ToArray();
+        var items = groups.Select((group, index) => new DrawingBomItemIr(index + 1, group.Key, FriendlyDefinition(assembly.DefinitionName(group.Key)), group.Count(), null, null,
             group.Select(instance => instance.Path.ToString()).Order(StringComparer.Ordinal).ToArray())).ToArray();
-        var rows = items.Select(item => (IReadOnlyList<string>)[item.Item.ToString(CultureInfo.InvariantCulture), item.DefinitionIdentity, item.Description, item.Quantity.ToString(CultureInfo.InvariantCulture), item.PartNumber ?? "-", item.Revision ?? "-"]).ToArray();
+        var rows = items.Select(item => (IReadOnlyList<string>)[item.Item.ToString(CultureInfo.InvariantCulture), assembly.DefinitionName(item.DefinitionIdentity), item.Description, item.Quantity.ToString(CultureInfo.InvariantCulture), item.PartNumber ?? "-", item.Revision ?? "-"]).ToArray();
         var table = new DrawingTableIr("BOM", ["ITEM", "DEFINITION", "DESCRIPTION", "QTY", "PART NO.", "REV"], rows, assembly.StableId,
             "AssemblyIR flattened leaf-part occurrences aggregated by definition identity", DrawingTableKind.BillOfMaterials);
         return new("BOM", "Flattened leaf parts; aggregate identical definition identities; deterministic lexical ordering.", items, table);
@@ -328,7 +328,7 @@ public static partial class FirmamentDrawingCompiler
             result[record.Name] = new(record.Name, record.Kind == FirmamentV2PmiKind.HoleDiameter ? DrawingAnnotationKind.DiameterDimension : DrawingAnnotationKind.LinearDimension,
                 record.Kind == FirmamentV2PmiKind.HoleDiameter ? $"Ø{value}" : value, nominal, record.Targets.FirstOrDefault() ?? record.Name, record.ProjectionSource ?? "Firmament Semantic PMI");
         }
-        foreach (var record in document.BoundPmi?.Controls ?? []) result[record.Name] = new(record.Name, DrawingAnnotationKind.FeatureControlFrame,
+        foreach (var record in (document.BoundPmi?.Controls ?? []).Where(c => c.Kind != FirmamentV2PmiKind.Reference)) result[record.Name] = new(record.Name, DrawingAnnotationKind.FeatureControlFrame,
             $"{record.Kind.ToString().ToUpperInvariant()} | {record.ControlTolerance?.NumericValue:0.###} | {string.Join(" | ", record.DatumRefs)}", null, record.Targets.FirstOrDefault() ?? record.Name, "Firmament Semantic PMI");
         return result;
     }

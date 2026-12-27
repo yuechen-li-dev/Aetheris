@@ -1,1 +1,12 @@
-Model InvalidUnknownMember { Units: mm Structure S { Node A = [0mm,0mm,0mm]; Node B = [100mm,0mm,0mm]; Path P: A -> B; } Section T { Kind: SquareTube; Width: 40mm; Thickness: 3mm; } Member M1 { Path: P; Section: T; Material: Standard.Materials.Steel.ASTM_A36; Orientation: Auto; } Joint J { Members: [M1.End, Missing.Start]; Type: Butt; Primary: M1; } }
+Use Standard.Sections;
+Concept Struct skeleton {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [100mm, 0mm, 0mm] }
+    Line3 P { from: A; to: B }
+}
+Assembly Missing {
+    <Assembly Missing>
+        <Part M1 = SquareTube<width: 40mm, wall: 3mm>> Placement { along: skeleton.P; up: [0, 0, 1] } </Part>
+    </Assembly>
+    Interface<Contact> J { a: M1; b: Nobody.Start; kind: Welded; cut: Butt }
+}

@@ -56,6 +56,7 @@ public sealed class JunctionFilletCliTests
     [InlineData("chamfer-kind.firmament", "'where' selects edges for EdgeFinish<Fillet> only")]
     [InlineData("where-not-junction.firmament", "write where: A meets B")]
     [InlineData("too-large.firmament", "the largest that fits is under 19.28")]
+    [InlineData("too-large.firmament", "radius 40 mm does not fit")]
     public void UnsupportedJunctionsAreRefused(string fixture, string expected)
     {
         var stdout = new StringWriter();

@@ -152,25 +152,6 @@ public sealed class WireFormTests
         Assert.Contains(result.Diagnostics, d => d.Message.Contains("StartFrame requires a body", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public void ThinGuitarStringNutBreakKeepsItsTangentJoinAndExactSweep()
-    {
-        var source = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
-            "fixtures/Canonical/AssemblyInterfaces/GuitarX0/string-low-e.firmament"));
-        var parsed = WireFormAuthoring.Parse(source);
-        Assert.True(parsed.IsSuccess);
-        Assert.Empty(WireFormBRepMaterializer.Validate(parsed.Value));
-        var built = FirmamentBuildAndExport.CompileSource(source);
-        Assert.True(built.IsSuccess, Messages(built));
-        var report = built.Value.WireForm!;
-        Assert.Equal(2, report.StraightCount);
-        Assert.Equal(1, report.BendCount);
-        Assert.True(report.StepReimportedManifold);
-        Assert.Equal(0, report.NonRationalBSplineSurfaces);
-        Assert.True(report.Cylinders > 0);
-        Assert.True(report.Tori > 0);
-    }
-
     [Trait("Category", "Slow")]
     [Fact]
     public void Helix_AndAxisCoilShareSemanticIdentityAndGeometry()

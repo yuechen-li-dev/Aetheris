@@ -458,7 +458,8 @@ public static partial class Program
                 formats.Contains("glb") && (_expectedPmi.Count > 0 || request.PmiOffsets is { Count: > 0 });
             try
             {
-                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!.Value, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles),
+                var files = ProductArtifactExporter.Export(new(Name, needsStep ? StepText : null, _exportDisplay!.Value, _assembly, _scene, _expectedPmi, _sourceName, request.PmiOffsets, _bundles)
+                    { Bodies = [.. _measurementTargets.Select(t => (t.OccurrenceId, t.Body))] },
                     formats, Path.GetTempPath());
                 // A part's USDA carries its exact B-rep in the Aetheris layer beside the display mesh.
                 // Bodies the layer cannot hold yet (imported, certified intersections) keep the mesh-only file.
@@ -697,7 +698,13 @@ public static partial class Program
                 ? new Aetheris.Kernel.Firmament.Materializer.GeometrySourceMap(correspondence) : null;
             WebSourceRef? CompilerSource(string symbol) =>
                 sourceMap?.TryGetSourceSpan(symbol, out var span) == true
-                    ? SourceRefAt(_sourceName, effective, span.Start, span.Length) : null;
+                    ? Authored(span) : null;
+            // The compiler's own places are in the text with its lengths in mm.
+            WebSourceRef Authored(FirmamentV2SourceSpan place)
+            {
+                var span = Aetheris.Kernel.Firmament.FirmamentV2.Syntax.FirmamentSourceLowering.Authored(effective, place);
+                return SourceRefAt(_sourceName, effective, span.Start, span.Length);
+            }
             var boxSource = CompilerSource(entityId);
             // Preserve the exported body category in Kind; report the authored construct separately.
             var parsed = FirmamentV2Parser.Parse(effective, Path.GetDirectoryName(_sourceName), null, null, project?.Documents);
@@ -734,10 +741,18 @@ public static partial class Program
                 annotations = [];
                 presentationDiagnostics = [new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
             }
+            var importedAsset = parsed.Document?.Solids.SingleOrDefault()?.InlineStep;
+            if (importedAsset is not null && displayBody.ImportQualification is { } report
+                && (report.Tolerances.Count > 0 || report.Reasons.Count > 0))
+            {
+                var summary = report.Tolerances.FirstOrDefault()?.Message ?? report.Reasons[0].Message;
+                presentationDiagnostics = [.. presentationDiagnostics, new("warning", "step-import-geometry",
+                    $"{summary} Review the source and geometry checks in Inspector before using this part.")];
+            }
             var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay is "deferred" or "deferred-texture",
                 build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
                 build.Value.ExportedBodyCategory is "inline-step" or "inline-step-edge-finish" ? entityId : null, annotations,
-                parsed.Document?.Solids.SingleOrDefault()?.InlineStep, forceFieldTexture: fieldDisplay == "deferred-texture",
+                importedAsset, forceFieldTexture: fieldDisplay == "deferred-texture",
                 characteristicPlan: Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan.From(build.Value));
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
@@ -1025,6 +1040,7 @@ internal static class WebMeshBuilder
         var positions = new List<double>(); var normals = new List<double>(); var indices = new List<int>(); var ranges = new List<object>();
         var sourceMap = correspondence is null ? null : new Aetheris.Kernel.Firmament.Materializer.GeometrySourceMap(correspondence);
         var edgeFinishes = correspondence is null ? null : Aetheris.Kernel.Firmament.Materializer.SingleEdgeFinishSelection.Index(correspondence);
+        var edgeReferences = new EdgeReferences(body, importedBodyName, sourceMap);
         var edgeFinishReason = correspondence is null ? null : Aetheris.Kernel.Firmament.Materializer.SingleEdgeFinishSelection.UnavailableReason(correspondence);
         foreach (var face in display.FacePatches.OrderBy(face => face.FaceId.Value))
         {
@@ -1055,6 +1071,7 @@ internal static class WebMeshBuilder
         exportDisplay = proxy is not null ? null : new("aetheris/display-mesh/1", name, "mm",
             [new(definitionId, entityId, positionArray, normalArray, indexArray)],
             [new(entityId + ":occurrence", name, null, definitionId, transform, entityId)]) { Annotations = annotations ?? [], TessellationOptions = options };
+        var header = importedAsset?.SourceText is { } text ? Step242SourceMetadataReader.ReadHeader(text) : null;
         return new
         {
             schema = "aetheris/display-mesh/1",
@@ -1076,7 +1093,9 @@ internal static class WebMeshBuilder
             }).ToArray(),
             characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
-                evidence = importedAsset.CanonicalEvidence, qualification = body.ImportQualification },
+                evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,
+                exporter = header?.PreprocessorVersion, organization = header?.Organization,
+                qualification = Aetheris.Kernel.Core.Import.BrepImportQualification.WithDisplay(body, display) },
             definitions = new[] { new { id = definitionId, identity = entityId, positions = positionArray, normals = normalArray, indices = indexArray, ranges,
                 cir, shader, deferredMesh = proxy is not null, geometryRevision = definitionId, displayPath = shader.Artifact is not null ? "cir" : "mesh", fallbackReason = shader.Reason,
                 concepts = concepts ?? [],
@@ -1093,6 +1112,7 @@ internal static class WebMeshBuilder
                         sourceAddressability = imported is not null ? "ImportedStable" : semanticEdge?.Addressability.ToString() ?? "RuntimeOnly",
                         selector = imported is not null ? $"{importedBodyName}.edge(\"#{imported}\")" : semanticEdge?.FirmamentSelector,
                         edgeFinish = edgeFinishes?.GetValueOrDefault(edge.EdgeId),
+                        reference = edgeReferences.Describe(edge.EdgeId),
                         edgeFinishReason = edgeFinishes?.ContainsKey(edge.EdgeId) == true ? null : edgeFinishReason,
                         selectorReason = imported is not null ? null : semanticEdge is null ? "Display BRep edge has no construction-owned source correspondence."
                             : semanticEdge.FirmamentSelector is null ? "Construction identity is known, but Firmament has no qualified source selector for this edge." : null,

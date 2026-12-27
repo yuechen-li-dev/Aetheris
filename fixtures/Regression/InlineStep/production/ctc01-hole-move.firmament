@@ -1,5 +1,5 @@
 // Explicit geometry-only revision: preserve the source BRep, exclude vendor PMI.
-// Revisions of imported annotations are not admitted by this bounded operation.
+// ctc03-annotated-hole-move.firmament keeps the source annotations instead.
 Model Ctc01Revision {
     units: mm
     InlineStep Source {

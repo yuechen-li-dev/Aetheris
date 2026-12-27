@@ -78,7 +78,6 @@ public static class FirmamentImportedFeatures
         string sourceReference = "input.step", string? sourceDirectory = null, double clearanceMillimetres = .1)
     {
         ArgumentNullException.ThrowIfNull(inspection);
-        if (!geometryOnly) return Failure<ImportedFeatureMovePlan>("Explicit geometry-only approval is required; source PMI migration is not admitted.");
         var name = FirmamentSyntaxParser.ParseExpression(alias);
         if (name.Diagnostics.Count > 0 || name.Expression is not ReferenceSyntax identifier || identifier.Name.Text != alias)
             return Failure<ImportedFeatureMovePlan>("Alias must be one Firmament identifier.");
@@ -109,8 +108,8 @@ public static class FirmamentImportedFeatures
         if (entryEntity is null) return Failure<ImportedFeatureMovePlan>("Entry support has no imported source entity binding.");
         var source = axis == 2 && System.Math.Abs(Nominal(request.Diameter) - request.Diameter) < 1e-6
             && System.Math.Abs(Nominal(request.Within.Min.Z) - request.Within.Min.Z) < 1e-6 && System.Math.Abs(Nominal(request.Within.Max.Z) - request.Within.Max.Z) < 1e-6
-            ? Emit(inspection, candidateId, alias, sourceReference, entryEntity.Value, request)
-            : EmitMeasured(inspection, candidate, alias, sourceReference, request.Within, request.DestinationWithin, request.Center, entryEntity.Value);
+            ? Emit(inspection, candidateId, alias, sourceReference, entryEntity.Value, request, geometryOnly)
+            : EmitMeasured(inspection, candidate, alias, sourceReference, request.Within, request.DestinationWithin, request.Center, entryEntity.Value, geometryOnly);
         // Resource snapshots use exactly the inspected immutable text. File-backed
         // callers re-enter the ordinary loader, which rechecks the persisted pin.
         IReadOnlyDictionary<string, string>? resources = sourceDirectory is null
@@ -126,7 +125,6 @@ public static class FirmamentImportedFeatures
         bool geometryOnly, string sourceReference = "input.step", string? sourceDirectory = null, double clearanceMillimetres = .1)
     {
         ArgumentNullException.ThrowIfNull(inspection);
-        if (!geometryOnly) return Failure<ImportedFeatureRemovalPlan>("Explicit geometry-only approval is required; source PMI migration is not admitted.");
         var name = FirmamentSyntaxParser.ParseExpression(alias);
         if (name.Diagnostics.Count > 0 || name.Expression is not ReferenceSyntax r || r.Name.Text != alias)
             return Failure<ImportedFeatureRemovalPlan>("Alias must be one Firmament identifier.");
@@ -140,7 +138,7 @@ public static class FirmamentImportedFeatures
         var planned = BrepThroughHoleRevision.PlanRemove(inspection.Body, candidateId, alias, inspection.Discovery.ImportToleranceMillimetres, clearanceMillimetres);
         if (!planned.IsSuccess) return KernelResult<ImportedFeatureRemovalPlan>.Failure(planned.Diagnostics);
         var candidate = inspection.Discovery.Candidates.Single(c => c.Id == candidateId);
-        var source = EmitMeasured(inspection, candidate, alias, sourceReference, planned.Value.Request.Within, null, null, null);
+        var source = EmitMeasured(inspection, candidate, alias, sourceReference, planned.Value.Request.Within, null, null, null, geometryOnly);
         IReadOnlyDictionary<string, string>? resources = sourceDirectory is null ? new Dictionary<string, string> { [resourcePath!] = inspection.SourceText } : null;
         var build = FirmamentBuildAndExport.CompileSource(source, sourceDirectory ?? "", resources);
         return build.IsSuccess ? KernelResult<ImportedFeatureRemovalPlan>.Success(new(source, candidateId, alias, inspection.SourceHash, "Built", build.Value.ImportedHoleRemoval!) { Export = build.Value }, build.Diagnostics)
@@ -148,7 +146,7 @@ public static class FirmamentImportedFeatures
     }
 
     static string EmitMeasured(ImportedFeatureInspection inspection, ThroughHoleCandidate candidate, string alias, string path,
-        ThroughHoleEditBounds within, ThroughHoleEditBounds? destination, Point3D? center, int? entryEntity)
+        ThroughHoleEditBounds within, ThroughHoleEditBounds? destination, Point3D? center, int? entryEntity, bool geometryOnly)
     {
         var strings = new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
         var axis = candidate.AxisIndex!.Value; var prefix = "Source." + alias; var axisName = new[] { "X", "Y", "Z" }[axis];
@@ -166,8 +164,7 @@ public static class FirmamentImportedFeatures
             InlineStep Source {
                 path: {{JsonSerializer.Serialize(path)}}
                 textSha256: "{{inspection.SourceHash}}"
-                importTolerance: {{inspection.Discovery.ImportToleranceMillimetres.ToString("R", CultureInfo.InvariantCulture)}}mm
-                geometryOnly: true
+                importTolerance: {{inspection.Discovery.ImportToleranceMillimetres.ToString("R", CultureInfo.InvariantCulture)}}mm{{(geometryOnly ? "\n        geometryOnly: true" : "")}}
             }
             Recognize Source {
                 Region {{alias}} { kind: HoleShaft; candidate: {{JsonSerializer.Serialize(candidate.Id, strings)}}; }
@@ -178,7 +175,7 @@ public static class FirmamentImportedFeatures
     }
 
     static string Emit(ImportedFeatureInspection inspection, string candidate, string alias,
-        string path, int entryEntity, ThroughHoleRevisionRequest request)
+        string path, int entryEntity, ThroughHoleRevisionRequest request, bool geometryOnly)
     {
         static string N(double value) => Nominal(value).ToString("0.#", CultureInfo.InvariantCulture);
         static string P(Point3D point) => $"Point3({N(point.X)}mm, {N(point.Y)}mm, {N(point.Z)}mm)";
@@ -198,8 +195,7 @@ public static class FirmamentImportedFeatures
             InlineStep Source {
                 path: {{JsonSerializer.Serialize(path, strings)}}
                 textSha256: "{{inspection.SourceHash}}"
-                importTolerance: {{request.ImportToleranceMillimetres.ToString("R", CultureInfo.InvariantCulture)}}mm
-                geometryOnly: true
+                importTolerance: {{request.ImportToleranceMillimetres.ToString("R", CultureInfo.InvariantCulture)}}mm{{(geometryOnly ? "\n        geometryOnly: true" : "")}}
             }
             Recognize Source {
                 Region {{alias}} {

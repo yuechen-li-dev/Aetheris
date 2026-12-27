@@ -99,8 +99,8 @@ internal static partial class Perforated
         // Full symmetric storage. Reading rows as columns transposes A.
         var cs=new CSparse.Double.SparseMatrix(a.RowCount,a.ColumnCount,a.Values.ToArray(),
             a.ColumnIndices.ToArray(),a.RowOffsets.ToArray());
-        var factor=permutation==null?SparseCholesky.Create(cs,CSparse.ColumnOrdering.MinimumDegreeAtPlusA)
-            :SparseCholesky.Create(cs,permutation);
+        var factor=permutation==null?CSparse.Double.Factorization.SparseCholesky.Create(cs,CSparse.ColumnOrdering.MinimumDegreeAtPlusA)
+            :CSparse.Double.Factorization.SparseCholesky.Create(cs,permutation);
         var x=new double[rhs.Length];
         factor.Solve(rhs,x);
         return (x,Stopwatch.GetElapsedTime(t).TotalMilliseconds,Residual(a,x,rhs));

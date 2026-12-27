@@ -1,0 +1,28 @@
+// A 2 inch run that is offset with two 45° elbows and passes a post, and a plain straight one. The whole is used twice.
+Use Standard.Piping;
+Static Thin: PipeSpec = PipeSpec { diameter: 20mm; wall: 2mm; bend: 40mm }
+Template<D: Length> Struct Post { Cylinder Body { radius: D / 2; height: 400mm } }
+Template<Over: Length>
+Subassembly Loop {
+    Concept Struct lines {
+        Path3 Main {
+            from: Point3(0mm, 0mm, 0mm)
+            Corner A { at: Point3(0mm, 0mm, 300mm) }
+            Corner B { at: Point3(Over, 0mm, 300mm + Over) }
+            to: Point3(Over + 300mm, 0mm, 300mm + Over)
+        }
+        Line3 Stub { from: Point3(0mm, 200mm, 0mm); to: Point3(0mm, 200mm, 250mm) }
+    }
+    Require Free => Clearance(Main, Post) >= 40mm;
+    <Assembly Loop>
+        <Assembly Main = PipeRun<spec: NPS_2_Sch40>> Placement { along: lines.Main } </Assembly>
+        <Assembly Stub = PipeRun<spec: Thin>> Placement { along: lines.Stub } </Assembly>
+        <Part Post = Post<D: 60mm>> Placement { from: Origin; to: World; translateLocal: [0mm, -120mm, 0mm] } </Part>
+    </Assembly>
+}
+Assembly Two {
+    <Assembly Two>
+        <Assembly L1 = Loop<Over: 200mm>> Placement { from: Origin; to: World } </Assembly>
+        <Assembly L2 = Loop<Over: 200mm>> Placement { from: Origin; to: World; translateLocal: [0mm, 900mm, 0mm]; rotateLocal: { axis: X; angle: 30deg } } </Assembly>
+    </Assembly>
+}

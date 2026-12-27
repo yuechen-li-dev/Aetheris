@@ -1,0 +1,14 @@
+// A polycarbonate plate pulled by a snug steel pin, measured by photoelasticity: Hyer and Liu, NASA CR-172498, 1984.
+// The modulus is a handbook value. With loads alone it does not change the stress.
+Model PinPlate {
+    units: mm
+    Box Plate { size: [292mm, 203mm, 3mm] }
+    Modify Plate { Hole<Shaft> Pin { on: +Z; center: Point2(45mm, 0mm); diameter: 50.8mm; end: ThroughAll } }
+    Analysis LinearElastic Pull {
+        body: Plate
+        Material PSM1 { YoungsModulus: 2.4GPa; PoissonRatio: 0.38 }
+        Fixed Grip { region: Plate.face(-X) }
+        Bearing PinLoad { region: Plate.Pin; vector: [1560N, 0N, 0N] }
+        results: [Displacement, Stress, ReactionForce]
+    }
+}

@@ -923,8 +923,17 @@ public static class Step242Importer
         if (setAsideSourcePcurves.Count > 0)
             importRepairs.Add(new("step-import-source-pcurves-rebuilt",
                 $"{setAsideSourcePcurves.Count} source pcurve(s) disagreed with their edges beyond the source's declared accuracy; each was set aside and rebuilt from its edge, whose own gap to the surface was measured."));
+        var gaps = MeasureEndpointGaps(orientation.Value, document.SourceDistanceAccuracyMillimetres);
+        var maximumGap = gaps.Values.Select(g => double.Max(g.Start, g.End)).DefaultIfEmpty().Max();
+        var disclosures = TolerantEdgeDisclosure(orientation.Value, document.SourceDistanceAccuracyMillimetres).ToList();
+        if (gaps.Count > 0)
+            disclosures.Add(new("tolerant-endpoints", FormattableString.Invariant(
+                $"{gaps.Count} edge(s) miss a vertex by up to {maximumGap:G4} mm. The original curves and vertices are unchanged.")));
         orientation.Value.ImportQualification = BrepImportQualification.Evaluate(orientation.Value, faceEntityIds.Count,
-            document.SourceDistanceAccuracyMillimetres, document.PcurveQualificationToleranceMillimetres, qualificationEvidence) with { Repairs = importRepairs, Tolerances = TolerantEdgeDisclosure(orientation.Value, document.SourceDistanceAccuracyMillimetres) };
+            document.SourceDistanceAccuracyMillimetres, document.PcurveQualificationToleranceMillimetres, qualificationEvidence) with
+        {
+            Repairs = importRepairs, Tolerances = disclosures, EndpointGaps = gaps, MaximumEndpointGapMillimetres = maximumGap
+        };
         return KernelResult<BrepBody>.Success(orientation.Value, validation.Diagnostics
             .Concat(shellRoleDiagnostics)
             .Concat(surfaceBindingDiagnostics)
@@ -1306,7 +1315,8 @@ public static class Step242Importer
                 return KernelResult<(CurveGeometry CurveGeometry, ParameterInterval TrimInterval)>.Failure(ellipseResult.Diagnostics);
             }
 
-            var trimResult = ComputeEllipseTrim(ellipseResult.Value, startPoint, endPoint, edgeSameSense, document.SourceDistanceAccuracyMillimetres ?? 0d);
+            var trimResult = ComputeEllipseTrim(ellipseResult.Value, startPoint, endPoint, edgeSameSense,
+                double.Max(document.SourceDistanceAccuracyMillimetres ?? 0d, document.PcurveQualificationToleranceMillimetres));
             if (!trimResult.IsSuccess)
             {
                 return KernelResult<(CurveGeometry CurveGeometry, ParameterInterval TrimInterval)>.Failure(trimResult.Diagnostics);
@@ -2068,7 +2078,7 @@ public static class Step242Importer
     internal static KernelResult<ParameterInterval> ComputeEllipseTrim(Ellipse3Curve ellipse, Point3D startPoint, Point3D endPoint, bool edgeSameSense, double sourceAccuracy = 0d)
     {
         var tolerance = ComputeEllipseTrimTolerance(ellipse, startPoint, endPoint);
-        // A vertex need only lie within the source's declared distance accuracy of its curve. That widens the
+        // Import uses the larger of declared accuracy and the pcurve qualification budget. That widens the
         // projection only; empty and full spans keep the geometric tolerance.
         var projection = double.Max(tolerance, sourceAccuracy);
 
@@ -2824,6 +2834,11 @@ public static class Step242Importer
             infos.Add(new CylindricalLoopInfo(loop, projected, area, ComputePolygonCentroid(projected)));
         }
 
+        // Two boundaries that each go once round the axis, in opposite directions, bound a band between them, whatever
+        // their shape (a round whose edge another round has cut). Neither lies inside the other, so there is no outer to find.
+        if (loops.All(loop => !loop.IsDeclaredOuter) && IsMajorBand(loops, torus))
+            return KernelResult<IReadOnlyList<LoopBuildData>>.Success(loops.OrderBy(loop => loop.LoopId.Value).ToArray());
+
         if (infos.Count == 0)
         {
             if (degenerateAnalyses.Count > 0 && degenerateAnalyses.All(d => IsToroidalFullMajorRevolutionConstantMinor(d.Analysis)))
@@ -2943,9 +2958,9 @@ public static class Step242Importer
         var outer = surface.Kind == SurfaceGeometryKind.Plane && loops.Count > 1 && loops.All(loop => projections[loop.LoopId] is { Count: >= 3 })
             ? loops.MaxBy(loop => double.Abs(ComputeSignedArea(projections[loop.LoopId]!)))!
             : loops.SingleOrDefault(loop => loop.IsDeclaredOuter) ?? loops[0];
-        // Likewise two circles running round a torus bound two bands, the short way round the tube and the long way.
-        if (surface.Kind == SurfaceGeometryKind.Torus && loops.All(loop => projections[loop.LoopId] is { } p
-                && TryDeriveFullPeriodTraversalAlignment(p, SurfacePeriodicity.Of(surface), out _)))
+        // Likewise two loops running round a torus bound two bands, the short way round the tube and the long way.
+        if (surface.Kind == SurfaceGeometryKind.Torus && (IsMajorBand(loops, surface.Torus!.Value) || loops.All(loop => projections[loop.LoopId] is { } p
+                && TryDeriveFullPeriodTraversalAlignment(p, SurfacePeriodicity.Of(surface), out _))))
             return (sourceSameSense, loops.ToDictionary(loop => loop.LoopId, _ => sourceSameSense));
         var resolved = new Dictionary<LoopId, bool>();
         foreach (var loop in loops)
@@ -3927,6 +3942,27 @@ public static class Step242Importer
             $"{edges} edge(s) ({tolerant.Length} face-local trims) are off their surfaces by up to {largest:G3} mm, beyond the source's declared accuracy of {accuracy:G3} mm; the gaps are measured and kept, not closed.")];
     }
 
+    private static Dictionary<EdgeId, (double Start, double End)> MeasureEndpointGaps(BrepBody body, double? declared)
+    {
+        var accuracy = double.Max(1e-6, declared ?? 0d);
+        var gaps = new Dictionary<EdgeId, (double Start, double End)>();
+        foreach (var binding in body.Bindings.EdgeBindings)
+        {
+            var edge = body.Topology.GetEdge(binding.EdgeId);
+            if (binding.TrimInterval is not { } trim
+                || !body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) || curve is null
+                || !body.TryGetVertexPoint(edge.StartVertexId, out var start)
+                || !body.TryGetVertexPoint(edge.EndVertexId, out var end)
+                || BrepExportPreflight.Evaluate(curve, trim.Start) is not { } a
+                || BrepExportPreflight.Evaluate(curve, trim.End) is not { } b) continue;
+            if (!binding.OrientedEdgeSense) (start, end) = (end, start);
+            var first = (a - start).Length;
+            var last = (b - end).Length;
+            if (double.Max(first, last) > accuracy) gaps[edge.Id] = (first, last);
+        }
+        return gaps;
+    }
+
     private static double RawUvDistance(SurfaceParameterPoint left, SurfaceParameterPoint right)
     {
         var du = left.U - right.U;
@@ -4003,6 +4039,18 @@ public static class Step242Importer
         if (uv.Count > 0 && SegmentLengthSquared(uv[0], uv[^1]) > ContainmentEps * ContainmentEps)
             uv.Add(uv[0]);
         return uv;
+    }
+
+    private static bool IsMajorBand(IReadOnlyList<LoopBuildData> loops, TorusSurface torus) => loops.Count == 2
+        && MajorWinding(loops[0].Samples, torus) is var winding && int.Abs(winding) == 1 && MajorWinding(loops[1].Samples, torus) == -winding;
+
+    /// <summary>How many times a closed loop goes round the torus axis.</summary>
+    private static int MajorWinding(IReadOnlyList<Point3D> samples, TorusSurface torus)
+    {
+        double Angle(Point3D point) { var offset = point - torus.Center; return double.Atan2(offset.Dot(torus.YAxis.ToVector()), offset.Dot(torus.XAxis.ToVector())); }
+        var turned = 0d;
+        for (var i = 0; i < samples.Count; i++) turned += double.Ieee754Remainder(Angle(samples[(i + 1) % samples.Count]) - Angle(samples[i]), double.Tau);
+        return (int)double.Round(turned / double.Tau);
     }
 
     private static List<UvPoint> ProjectLoopToTorus(IReadOnlyList<Point3D> samples, TorusSurface torus)

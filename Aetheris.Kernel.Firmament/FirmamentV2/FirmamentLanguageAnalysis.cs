@@ -42,15 +42,9 @@ public static class FirmamentLanguageAnalysisService
             d.Type.Name.Text is "Model" or "model" or "Struct" && !d.Modifiers.Any(m => m.Name.Text is "Template" or "Concept"));
         var tokens = lexemes.Select((lexeme, index) => new FirmamentLanguageToken(
             lexeme.Start, lexeme.Length, Classify(lexemes, index))).ToArray();
-        if (source.Contains("PlasticShell", StringComparison.Ordinal)
-            && FirmamentFrontendSchemas.Select(source).LocatedDiagnostics.FirstOrDefault(d => d.Code == "firmament-plastic-shell-retired") is { } retired)
+        if ((source.Contains("PlasticShell", StringComparison.Ordinal) || source.Contains("Structur", StringComparison.Ordinal))
+            && FirmamentFrontendSchemas.Select(source).LocatedDiagnostics.FirstOrDefault(d => d.Code is "firmament-plastic-shell-retired" or "firmament-structure-retired") is { } retired)
             return new(document, revision, tokens, [new("error", retired.Code, retired.Message, retired.SourceSpan?.Start ?? 0, retired.SourceSpan?.Length ?? 0)]);
-        if(Structural.StructuralAuthoring.IsStructuralSource(source))
-            return new(document,revision,tokens,Structural.StructuralAuthoring.Analyze(source,document).Select(d=>
-            {
-                var located=FirmamentBuildAdmissionValidation.Present(d,document,source);
-                return new FirmamentLanguageDiagnostic(located.Severity,located.Code,located.Message,located.SourceSpan?.Start??0,located.SourceSpan?.Length??0);
-            }).ToArray());
         if (Garment.GarmentAuthoring.HasRoot(source))
         {
             var garment = Garment.GarmentCompiler.Compile(source, document);
@@ -93,6 +87,13 @@ public static class FirmamentLanguageAnalysisService
             var route = Materializer.WireFormAuthoring.Parse(source);
             return new(document, revision, tokens, route.Diagnostics.Select(d => new FirmamentLanguageDiagnostic("error", d.Source, d.Message, 0, 0)).ToArray());
         }
+        if (!lexemes.Any(t => t.Shape == "identifier" && t.Text is "Template" or "Assembly" or "Subassembly") && Materializer.Path3Sweep.TryParse(source) is { } swept)
+        {
+            string? why = null; if (swept.IsSuccess) swept.Value.Plan(out why);
+            var at = lexemes.FirstOrDefault(t => t.Text == "Path3");
+            return new(document, revision, tokens, swept.Diagnostics.Select(d => d.Message).Concat(why is null ? [] : [$"firmament-sweep-path3-invalid: the path cannot be swept: {why}"])
+                .Select(m => new FirmamentLanguageDiagnostic("error", "firmament-sweep-path3-invalid", m.Split(": ", 2)[^1], at?.Start ?? 0, at?.Length ?? 0)).ToArray());
+        }
         if (!hasConcreteRoot && lexemes.Any(t => t.Shape == "identifier" && t.Text is "Template" or "Subassembly" or "Appearance" or "Material"))
             return new(document, revision, tokens, [new("information", "firmament-language-project-context-required", "Declaration modules are validated in their consuming project.", 0, 0)]);
         var parse = FirmamentV2Parser.Parse(source, sourceDirectory, null, null, resources);
@@ -104,6 +105,8 @@ public static class FirmamentLanguageAnalysisService
             ? new FirmamentLanguageDiagnostic(located.Severity == "warning" ? "warning" : "error", located.Code, located.Message, span.Start, span.Length)
                 { ApplicationIdentity = located.ApplicationIdentity, InputOrigins = located.InputOrigins }
             : LocateDiagnostic(source, lexemes, item)).ToArray();
+        if (diagnostics.Any(d => d.Severity == "error"))
+            diagnostics = [.. FirmamentUnitAdvice.For(source, failures).Select(d => new FirmamentLanguageDiagnostic("error", d.Code, d.Message, d.SourceSpan!.Start, d.SourceSpan.Length)), .. diagnostics];
         return new(document, revision, tokens, diagnostics);
     }
 
@@ -355,7 +358,8 @@ public static class FirmamentLanguageAnalysisService
         if (Types.Contains(token.Text)) return "type";
         if (index + 1 < tokens.Count && tokens[index + 1].Text == ":" &&
             FirmamentSemanticSchemas.All.Any(item => item.Fields.Any(field => field.Name == token.Text))) return "field";
-        if (token.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "min") return "unit";
+        if (token.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "min"
+            || token.Text == "in" && index > 0 && tokens[index - 1] is { Shape: "number" } number && number.Start + number.Length == token.Start) return "unit";
         if (Choices.Contains(token.Text)) return "value";
         if (token.Text == "face" && index + 1 < tokens.Count && tokens[index + 1].Text == "(") return "selector";
         return "identifier";
@@ -369,7 +373,12 @@ public static class FirmamentLanguageAnalysisService
         return new("error", diagnostic, message, presented.SourceSpan?.Start ?? 0, presented.SourceSpan?.Length ?? 0);
     }
 
-    internal static List<Lexeme> Lex(string source, bool lossless = false)
+    /// <summary>The lexemes of <paramref name="source"/>. Within a compilation each text is lexed once: a compile asks
+    /// for the same text's tokens from many passes. Each caller gets its own list over the shared, immutable lexemes.</summary>
+    internal static List<Lexeme> Lex(string source, bool lossless = false) =>
+        [.. FirmamentSourceSpelling.Memoize(lossless ? "lex-lossless" : "lex", source, null, () => LexUncached(source, lossless).ToArray())];
+
+    private static List<Lexeme> LexUncached(string source, bool lossless)
     {
         var result = new List<Lexeme>();
         for (var at = 0; at < source.Length;)
@@ -415,6 +424,12 @@ public static class FirmamentLanguageAnalysisService
                 at++;
                 while (at < source.Length && (char.IsLetterOrDigit(source[at]) || source[at] == '_')) at++;
                 shape = "identifier";
+            }
+            else if (source[at] == '.' && (at + 1 < source.Length && source[at + 1] == '.' || at > 0 && source[at - 1] == '.'))
+            {
+                // The two dots of a range: 0.5..2 is 0.5 to 2, never .2.
+                at++;
+                shape = "punctuation";
             }
             else if (source[at] == '.' && result.Count > 0 && result[^1].Shape == "identifier"
                 && result[^1].Start + result[^1].Length == at)

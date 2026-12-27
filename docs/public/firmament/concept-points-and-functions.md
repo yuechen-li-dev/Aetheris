@@ -232,6 +232,34 @@ scale length moves the keyed occurrences without changing their occurrence
 identities. Definition identities still reflect their actual geometry arguments.
 Patterns preserve the logical collection name in expanded associations.
 
+## One layout for holes and bolts
+
+A layout may be a Template. Each use has a name, and a Pattern goes over the points of that name:
+
+```firmament
+Template<across: Length, count: Int>
+Concept Struct BoltCircle {
+    Points<Point2> Sites { Series { index: n; first: 0; count: count; keyPrefix: B;
+        position: Point2(across / 2 * Cos(360deg * (n + 0.5) / count), across / 2 * Sin(360deg * (n + 0.5) / count)); } }
+}
+
+// In a part:
+Concept Struct Ring = BoltCircle<across: 68mm, count: 4>;
+Modify Body { Pattern Holes over Ring.Sites { p => Drill(center: p) } }
+
+// In the Assembly that bolts it down:
+Concept Struct Ring = BoltCircle<across: 68mm, count: 4>;
+Pattern Bolts over Ring.Sites { p => <Part Bolt = Bolt<long: 30mm>> Placement { from: Origin; to: World; translateLocal: [p.X, p.Y, 0mm]; } </Part> }
+```
+
+- Keep the numbers in one `Record`, and pass it to the parts and through a Subassembly to its parts. Then one change moves both.
+- A layout without parameters may stand at the top of the document, for the parts and the Assembly alike.
+- Each part and each Subassembly has its own names. Two of them may both have a `Ring` and a `Bolts`.
+- The points have no angle of their own in space. Parts that are turned against each other still have to be clocked, with `up` for
+  instance.
+
+The [feed section](../../../fixtures/Canonical/Piping/feed-section.firmament) of an engine has all of its flanges on one Record.
+
 ## Compilation contract
 
 - Functions have unique names in the compiled source catalog, at most 16
@@ -269,7 +297,7 @@ The directly authored `fixtures/Canonical/AssemblyInterfaces/GuitarX0/neck-assem
 replaces 22 explicit fret tags and world positions with the declarations above.
 The Python witness generator now preserves that module rather than overwriting
 its fret authoring. The inlays now use the explicit station recipe and board-owned
-marker datum above. Nut crossings feed the implemented [point wire routes](wire-point-routes.md).
+marker datum above. Nut crossings feed the [paths](paths.md) of the strings.
 
 CLI inspection, AP242 export and USD export succeed with 91 visible parts and
 53 shared geometry definitions. The original fret-series milestone added 23 assembly nodes
@@ -287,8 +315,8 @@ focused test TRX/logs and full-suite logs. The reusable qualification fixture is
 `fixtures/Canonical/AssemblyInterfaces/AuthoringFoundation/concept-points.firmament`.
 
 Equation-driven curves and typed point/Record Function results are described in
-[equation-driven curves](equation-curves.md). Point-driven WireForm routing is
-covered by [point wire routes](wire-point-routes.md). Closures and a general
+[equation-driven curves](equation-curves.md). Paths through points in space are
+covered by [paths](paths.md). Closures and a general
 collection programming language remain deferred.
 
 Final qualification: Release solution build passed; 32 focused authoring/guitar

@@ -118,6 +118,8 @@ public static partial class FirmamentDrawingCompiler
              || Step242SubsetDecoder.TryGetConstructor(entity.Instance, "DATUM_FEATURE") is not null)
             && !inspected.Items.Any(item => item.EntityId == entity.Id) && !inspected.StandardMirrors.Contains(entity.Id)).Select(entity => $"#{entity.Id}:{entity.Name}").ToArray();
         if (unsupportedPmi.Length > 0) return Failure($"drawing-pmi-family-unsupported: These AP242 semantic entities require a qualified readback adapter: {string.Join(", ", unsupportedPmi)}. They were not omitted from a successful drawing.");
+        // A manufacturing drawing states requirements; reference dimensions are for reference sheets.
+        if (!options.ReferenceOnly) inspected = inspected with { Items = inspected.Items.Where(i => !i.Reference).ToArray() };
         // Records read through the AP242 schema (foreign producers) carry every measure converted to millimetres and
         // radians from its own unit; Aetheris' native subset is read in file units and needs a millimetre file.
         var schemaRead = inspected.Items.All(i => i.Target.StartsWith("shape-aspect:", StringComparison.Ordinal));
@@ -163,7 +165,7 @@ public static partial class FirmamentDrawingCompiler
         var interiors = new Dictionary<string, (Vector3D Normal, IReadOnlyList<Point3D> Points)[]>(StringComparer.Ordinal);
         var patches = new Dictionary<int, Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch>();
         if (Aetheris.Kernel.Core.Brep.Tessellation.BrepDisplayTessellator.Tessellate(body,
-                Aetheris.Kernel.Core.Brep.Tessellation.DisplayTessellationOptions.ForViewport(body)) is { IsSuccess: true } tessellated)
+                Aetheris.Kernel.Core.Brep.Tessellation.DisplayTessellationOptions.ForViewport(body) with { FlatFaces = Aetheris.Kernel.Core.Brep.Tessellation.FlatFaceMeshing.Outline }) is { IsSuccess: true } tessellated)
             foreach (var patch in tessellated.Value.FacePatches) patches[patch.FaceId.Value] = patch;
         static Point3D[] Centres(Aetheris.Kernel.Core.Brep.Tessellation.DisplayFaceMeshPatch patch) => Enumerable.Range(0, patch.TriangleIndices.Count / 3)
             .Select(t => { var a = patch.Positions[patch.TriangleIndices[3 * t]]; var b = patch.Positions[patch.TriangleIndices[3 * t + 1]]; var c = patch.Positions[patch.TriangleIndices[3 * t + 2]];
@@ -741,6 +743,7 @@ public static partial class FirmamentDrawingCompiler
             var prefix = kind == "counterbore diameter" || kind == "countersink diameter" ||
                 item.ZoneForms.Any(f => f.Contains("cylind", StringComparison.OrdinalIgnoreCase)) ? "Ø" : SizePrefix(item);
             requirement = quantity + prefix + N(value);
+            if (item.Reference) requirement = $"({requirement}) REFERENCE";
             if (item.TolerancePlus is { } plus && item.ToleranceMinus is { } minus)
                 requirement += Math.Abs(plus - minus) < 1e-12 ? " ±" + N(plus)
                     : $" {(Math.Abs(plus) < 1e-12 ? "0" : "+" + N(plus))}/{(Math.Abs(minus) < 1e-12 ? "0" : "-" + N(minus))}";

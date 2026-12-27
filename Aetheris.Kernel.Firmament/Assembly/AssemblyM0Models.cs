@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Aetheris.Semantics;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
@@ -33,8 +34,29 @@ public sealed record ManufacturingVariationDefinition(double LinearToleranceMm, 
     double BendAngleToleranceDegrees, double BendLocationToleranceMm, double CoatingThicknessMm,
     double CoatingThicknessToleranceMm, double EngagementLengthMm);
 public sealed record InterfaceFitDefinition(string ShaftRole, string ShaftDimension, string BoreRole, string BoreDimension,
-    double ClearanceScale = 1d, InterfaceClearancePolicyDefinition? Policy = null, ManufacturingVariationDefinition? Variation = null);
-public sealed record InterfacePredicateRequirementDefinition(string Name, string Expression, bool Passed);
+    double ClearanceScale = 1d, InterfaceClearancePolicyDefinition? Policy = null, ManufacturingVariationDefinition? Variation = null)
+{
+    /// <summary>Set when the Fit is between surfaces. It is then checked on the built faces, and the dimension names are Region names, or empty.</summary>
+    public AssemblyFitLimits? Limits { get; init; }
+}
+public enum AssemblyFitRule { Interference, Clearance, Thread }
+/// <summary>What a Fit admits, in millimetres on diameter: a depth of interference, a clearance, or the overlap a thread's pitch gives.</summary>
+public sealed record AssemblyFitLimits(AssemblyFitRule Rule, double MinimumMm, double MaximumMm)
+{
+    public double? PitchMm { get; init; }
+    public double? EngagementMm { get; init; }
+    /// <summary>A thread's tap drill leaves between half and all of the basic thread, whose overlap on diameter is 5/4 of its height H.</summary>
+    internal static AssemblyFitLimits Thread(double pitch) => new(AssemblyFitRule.Thread, BasicThread * pitch / 2, BasicThread * pitch) { PitchMm = pitch };
+    private static readonly double BasicThread = 5 * Math.Sqrt(3) / 8;
+}
+/// <summary>A Fit as built, in millimetres on diameter, at the parts' own tolerance limits. Positive is interference, or clearance for that rule.</summary>
+public sealed record AssemblyFitEvidence(AssemblyFitLimits Limits, double NominalMm, double MinimumMm, double MaximumMm, double EngagementMm,
+    double ShaftDiameterMm, double BoreDiameterMm);
+public sealed record InterfacePredicateRequirementDefinition(string Name, string Expression, bool Passed)
+{
+    /// <summary>Set when it compares numbers that the ports in the roles publish. Then Passed says nothing.</summary>
+    internal FirmamentV2.Syntax.BinarySyntax? Between { get; init; }
+}
 public enum FitClassification { GuaranteedClearance, PossibleContact, PossibleInterference, GuaranteedInterference, Unknown }
 public sealed record InterfaceDefinition(
     string StableId, string Name, IReadOnlyList<InterfaceRoleDefinition> Roles,
@@ -75,8 +97,21 @@ public sealed record AssemblyMemberSource(
     SemanticValue? TypedEndpoint = null,
     AssemblyFramePlacementSource? FramePlacement = null,
     AssemblyDatumSeat? DatumSeat = null,
-    AssemblyMaterialSelection? MaterialSelection = null,
-    IReadOnlyList<AssemblyRouteInput>? RouteInputs = null);
+    AssemblyMaterialSelection? MaterialSelection = null)
+{
+    public AssemblyMember? Member { get; init; }
+    public AssemblyBentPart? Bent { get; init; }
+    /// <summary>Set on an elbow or other fitting of a pipe run.</summary>
+    public AssemblyFitting? Fitting { get; init; }
+    /// <summary>Set on the group that a pipe run is.</summary>
+    public AssemblyPipeRun? Run { get; init; }
+    internal AssemblyCentreline? Centreline { get; init; }
+    internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
+    internal AssemblyPathSource? AlongPath { get; init; }
+    /// <summary>The place on a path that a fitting stands at, as lines.Supply.Drain.</summary>
+    public string? Station { get; init; }
+    internal AssemblyStationSource? AtStation { get; init; }
+}
 
 public sealed record AssemblyFrameTransformSource(string Name, string From, double[] Translation,
     string RotationAxis, double RotationDegrees, double[]? Normal = null, double[]? Up = null,
@@ -104,6 +139,7 @@ public sealed record AssemblyDefinitionSource(
     IReadOnlyList<AssemblyFrameTransformSource>? FrameTransforms = null)
 {
     internal IReadOnlyList<InterfaceDefinition>? LocalInterfaces { get; init; }
+    internal IReadOnlyList<AssemblyContactSource> Contacts { get; init; } = [];
     internal IReadOnlyDictionary<string, AssemblyExposedMateSource> ExposedMates { get; init; } = new Dictionary<string, AssemblyExposedMateSource>();
 }
 
@@ -113,7 +149,11 @@ public sealed record AssemblyExposedRelationSource(
     string Name, string PublicFrom, string PublicTo, AssemblyPath InternalFrom, AssemblyPath InternalTo);
 
 public sealed record MateRoleAssignment(string Role, AssemblyPath Participant);
-public sealed record MateSource(string Name, string InterfaceName, IReadOnlyList<MateRoleAssignment> Roles, SemanticSourceSpan? SourceSpan = null);
+public sealed record MateSource(string Name, string InterfaceName, IReadOnlyList<MateRoleAssignment> Roles, SemanticSourceSpan? SourceSpan = null)
+{
+    /// <summary>The joint coordinate of the compiled configuration (<c>state:</c>), as authored: a number and its unit.</summary>
+    public (double Number, string Unit)? State { get; init; }
+}
 public sealed record DimensionalRelationSource(string Name, AssemblyPath From, AssemblyPath To, double Nominal, double LowerTolerance, double UpperTolerance, string Unit, string Provenance);
 public sealed record ToleranceStackupAssertSource(string Name, AssemblyPath From, AssemblyPath To, double RequiredMinimum, string Unit, SemanticSourceSpan? SourceSpan = null)
 {
@@ -134,7 +174,10 @@ public sealed record AssemblySource(
     AssemblyAppearanceCatalog? AppearanceCatalog = null,
     AssemblyAnnotations? Annotations = null)
 {
+    internal IReadOnlyList<AssemblyContactSource> Contacts { get; init; } = [];
     internal IReadOnlyList<DeclarationSyntax> MotionSyntax { get; init; } = [];
+    /// <summary>Pattern-entry private declaration names mapped to their occurrence-qualified public paths.</summary>
+    internal IReadOnlyDictionary<string, string> PatternNames { get; init; } = new Dictionary<string, string>();
     internal IReadOnlyDictionary<string, AssemblyExposedMateSource> ExposedMates { get; init; } = new Dictionary<string, AssemblyExposedMateSource>();
     internal Func<AssemblyDiagnostic, AssemblyDiagnostic>? MapMotionDiagnostic { get; init; }
     internal Aetheris.Kernel.Firmament.Modules.FirmamentModuleGraph? ModuleGraph { get; init; }
@@ -157,7 +200,18 @@ public sealed record AssemblyInstanceIr(
     bool IsEncapsulatedDefinition = false,
     AssemblyDatumSeat? DatumSeat = null,
     AssemblyMaterialSelection? MaterialSelection = null,
-    AssemblyAppearanceBinding? Appearance = null);
+    AssemblyAppearanceBinding? Appearance = null)
+{
+    /// <summary>Set for a part placed along a line.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyMember? Member { get; init; }
+    public AssemblyBentPart? Bent { get; init; }
+    public AssemblyFitting? Fitting { get; init; }
+    public AssemblyPipeRun? Run { get; init; }
+    public string? Station { get; init; }
+    internal AssemblyCentreline? Centreline { get; init; }
+    internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
+}
 
 public sealed record MateEndpointIr(string Role, AssemblyPath ParticipantPath, string ParticipantSemanticValueId, IReadOnlyList<string> RequiredCapabilities);
 public sealed record InterfaceRequirementResultIr(string Name, string Expression, string Status);
@@ -249,9 +303,10 @@ public sealed record AssemblyDefinitionIr(
     IReadOnlyList<AssemblyJointIr>? LocalFrameDependencies = null)
 {
     public IReadOnlyDictionary<string, string> PublicJointChannels { get; init; } = new Dictionary<string, string>();
+    internal IReadOnlyList<AssemblyContactSource> LocalContacts { get; init; } = [];
 }
 
-public sealed record AssemblyPerformanceIr(double ParseMilliseconds, double BindMilliseconds, double MateValidationMilliseconds, double PlacementMilliseconds, double DimensionalGraphMilliseconds, double ToleranceAnalysisMilliseconds, double DefinitionMaterializationMilliseconds = 0, double GeometryExecutionMilliseconds = 0, double RouteBindingMilliseconds = 0);
+public sealed record AssemblyPerformanceIr(double ParseMilliseconds, double BindMilliseconds, double MateValidationMilliseconds, double PlacementMilliseconds, double DimensionalGraphMilliseconds, double ToleranceAnalysisMilliseconds, double DefinitionMaterializationMilliseconds = 0, double GeometryExecutionMilliseconds = 0, double PathMilliseconds = 0);
 public sealed record AssemblyGeometryMetricsIr(int Bodies, int Faces, int Edges, int Vertices, double[] Minimum, double[] Maximum)
 {
     public string BoundsMethod { get; init; } = "Unavailable";
@@ -278,14 +333,27 @@ public sealed record AssemblyIr(
     IReadOnlyList<FirmamentV2CanonicalPatternDecl>? Patterns = null,
     IReadOnlyList<AssemblyAxisSeatEvidence>? AxisSeats = null,
     IReadOnlyList<ConceptIrKeyedPointSetValue>? ConceptPoints = null,
-    IReadOnlyList<AssemblyRouteBindingEvidence>? RouteBindings = null,
     AssemblyAnnotations? Annotations = null)
 {
     public IReadOnlyList<AssemblyMotionIr> Motions { get; init; } = [];
+    /// <summary>Kinematic loops closed by derived coordinates; see <see cref="AssemblyClosureIr"/>.</summary>
+    public IReadOnlyList<AssemblyClosureIr> Closures { get; init; } = [];
+    public IReadOnlyList<AssemblySpringIr> Springs { get; init; } = [];
+    /// <summary>Declared contacts, measured on the placed bodies. Empty until geometry exists. A contact places nothing.</summary>
+    public IReadOnlyList<AssemblyContactIr> Contacts { get; init; } = [];
+    internal IReadOnlyList<AssemblyContactSource> ContactSources { get; init; } = [];
+    /// <summary>Every required clearance, with the least distance that was found.</summary>
+    public IReadOnlyList<AssemblyClearanceIr> Clearances { get; init; } = [];
+    /// <summary>Parts with a face that cannot be meshed, so overlaps with them were not looked for.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> OverlapsNotChecked { get; init; } = [];
     // The same exact frame-relation data drives pose evaluation, but authored
     // Placement is not exported or counted as a physical mechanical joint.
     public IReadOnlyList<AssemblyJointIr> FrameDependencies { get; init; } = [];
     public IReadOnlyList<Aetheris.Kernel.Firmament.Modules.FirmamentInventoryBinding> InventoryBindings { get; init; } = [];
+    /// <summary>What the source calls each definition that a module supplied. Its identity is a hash, which nobody should have to read.</summary>
+    internal IReadOnlyDictionary<string, string> DefinitionNames { get; init; } = new Dictionary<string, string>();
+    /// <summary>The name of a definition for a person: in an exported file, a bill of materials or a message.</summary>
+    public string DefinitionName(string identity) => DefinitionNames.GetValueOrDefault(identity) ?? identity;
 }
 
 public sealed record AssemblyCompilationResult(AssemblyIr? Ir, IReadOnlyList<AssemblyDiagnostic> Diagnostics, AssemblyPerformanceIr? Performance = null)

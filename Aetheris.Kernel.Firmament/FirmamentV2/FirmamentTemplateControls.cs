@@ -68,6 +68,8 @@ public static partial class FirmamentLanguageOutlineService
         foreach (var req in Body(family.Syntax).OfType<DeclarationSyntax>())
             if (req.Type.Name.Text == "Require" && req.Initializer is { } expression)
                 Visit(expression, family, [input], fixedValues, req.Name?.Text ?? "Require", 0);
+        foreach (var parameter in family.Syntax.Modifiers.Where(m => m.Name.Text == "Template").SelectMany(m => m.Arguments))
+            if (parameter is { Name: { } own, Range: { } range } && own.Text == input) Visit(range.Requirement(own), family, [input], fixedValues, input, 0);
         return (min, max);
 
         void Visit(ExpressionSyntax expr, Entry scope, HashSet<string> moving, Dictionary<string, Number> known,

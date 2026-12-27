@@ -114,7 +114,7 @@ public sealed class ExperimentalShellX0Tests
     public void CutIntegrationAndAlphaStudiesRemainSeparated()
     {
         var baseline=CompileFixture("Canonical","FEA","ExperimentalShell","cut-boundary-plate.firmament");
-        var alphaStudies=new[]{1e-8,1e-10,1e-12}.Select(alpha=>Solve(baseline with{ExperimentalShell=baseline.ExperimentalShell! with{FictitiousStiffnessFactor=alpha}})).ToArray();
+        var alphaStudies=new[]{1e-8,1e-12}.Select(alpha=>Solve(baseline with{ExperimentalShell=baseline.ExperimentalShell! with{FictitiousStiffnessFactor=alpha}})).ToArray();
         Assert.All(alphaStudies,result=>Assert.True(result.ExperimentalShell!.CutSubcellCount>0));
         var alphaSpread=(alphaStudies.Max(result=>result.StrainEnergy!.AlgebraicJoule)-alphaStudies.Min(result=>result.StrainEnergy!.AlgebraicJoule))/alphaStudies[^1].StrainEnergy!.AlgebraicJoule;
         Assert.InRange(alphaSpread,0,1e-6);

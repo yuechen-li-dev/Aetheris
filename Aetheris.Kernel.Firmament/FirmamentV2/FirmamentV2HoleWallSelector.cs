@@ -6,7 +6,7 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// <summary>The single canonical source spelling for a named Hole's wall output.</summary>
 public sealed record FirmamentV2HoleWallSelector(string HoleName, string BodyName)
 {
-    private static readonly Regex Syntax = new(@"^face\((?<hole>[A-Za-z_][A-Za-z0-9_]*)\.Wall\)$", RegexOptions.CultureInvariant);
+    private static readonly Regex Syntax = FirmamentV2HoleWallSelectorPatterns.Syntax();
 
     public static bool TryParse(string text, out string holeName)
     {

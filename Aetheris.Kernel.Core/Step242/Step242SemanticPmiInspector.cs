@@ -22,6 +22,8 @@ public sealed record Step242SemanticPmiInspectionItem(
     /// Face adjacency is a separate presentation projection, not the source association identity.</summary>
     public IReadOnlyList<int> GeometricItemEntityIds { get; init; } = [];
     public string? DimensionKind { get; init; }
+    /// <summary>A reference (auxiliary) dimension, drawn in parentheses: not a requirement on the part.</summary>
+    public bool Reference { get; init; }
     public string? AuthoredName { get; init; }
     public double? Depth { get; init; }
     public IReadOnlyList<string> Modifiers { get; init; } = [];
@@ -136,9 +138,10 @@ public static class Step242SemanticPmiInspector
 
         var native = items.Select(item => item with
         {
-            GeometricFaceEntityIds = geometricAssociations.GetValueOrDefault(item.Target) ?? [],
+            GeometricFaceEntityIds = schemaReader.FacesOf(geometricAssociations.GetValueOrDefault(item.Target) ?? []),
             GeometricItemEntityIds = geometricAssociations.GetValueOrDefault(item.Target) ?? []
-        }).ToArray();
+        }).Select(item => item.DimensionKind?.StartsWith("reference ", StringComparison.Ordinal) == true
+            ? item with { Reference = true, DimensionKind = item.DimensionKind["reference ".Length..] } : item).ToArray();
         var foreign = schemaReader.Read(native.Where(i => i.Kind != "Position").ToArray());
         var positions = foreign.Where(i => i.Kind == "Position").ToDictionary(i => i.EntityId);
         var combined = native.Select(item => positions.TryGetValue(item.EntityId, out var detailed) ? item with

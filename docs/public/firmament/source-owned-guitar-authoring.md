@@ -93,57 +93,21 @@ Sunburst, lacquer, pearl and pickup feature shading are downstream shader choice
 They do not alter the exported geometry. Look-only edits preserve exact definition
 buffers and reuse successful materializations, including length-changing look edits.
 
-## Placed public route endpoints
+## Strings between published ports
+
+Each string is a `Path3` from the bridge's string plane, over a corner at the nut, to a tuner's port. A `RoundWire` stands
+along it. The points are measured in those ports, so a string follows its hardware:
 
 ```firmament
-// Lead is a Struct Template with A/B/C: Point3 inputs and one WireRoute.
-<Part Wire = Lead<>>
- Placement { From: Origin; To: World; }
- Bind {
-  A { At: Point3(0mm,0mm,0mm); On: Product.Start.Entry.Frame; }
-  B { At: Point2(0mm,0mm); On: Product.Nut.Top.Frame; }
-  C { At: Point3(0mm,0mm,0mm); On: Product.Tuner.StringEntry; }
- }
-</Part>
-```
-
-Fixed assembly placement resolves first. Each public datum lifts a local Point2/3
-to world space and converts it into the consuming route occurrence's coordinates
-exactly once. Those resolved Point3 arguments become ordinary specialization/cache
-inputs. Inspection reports the port, world point, local point and bound definition.
-Changing a terminal placement rebuilds its affected route while unchanged terminal
-definitions reuse their materializations.
-
-The first lane requires a fully fixed assembly, ordinary route Templates without
-published outputs, and 1..16 named bindings. Dynamic joints, private ports and
-route-dependent published frames fail explicitly. Reusable subassembly definitions
-remain local prototypes; final occurrence route bindings are recorded separately.
-The guitar's tailpiece string rail retains an explicit 5mm decorative stand-off
-above its published top plane; this is not a claim of a modeled string hole.
-
-## First locked guide
-
-```firmament
-Concept Struct HarnessLayout {
- Line3 Groove { From: Point3(0mm,0mm,0mm); To: Point3(100mm,0mm,0mm); }
-}
-WireRoute Signal {
- Diameter: 2mm; MinimumBendRadius: 10mm;
- Path {
-  Start { At: Point3(0mm,-40mm,0mm); }
-  Follow MainGroove { Curve: HarnessLayout.Groove;
-    From: 20mm; Distance: 60mm; Direction: Forward; }
-  End { At: Point3(120mm,0mm,0mm); }
- }
+Path3 String0 {
+    from: GuitarX0.Bridge.TailStringPlane.At(-25.5mm, 0mm, 0.14mm)
+    Corner Nut { at: GuitarX0.Neck.StringPlane.At(NutLayout.Crossings.String0.X, 2mm, 0.19mm) }
+    to: GuitarX0.Neck.StringLowE.At(0mm, -4.2mm, 0mm)
 }
 ```
 
-This lane follows a finite literal Concept Line3 interval, derives an entry fillet
-at the requested minimum bend radius, and requires the end to extend along the
-outgoing tangent. It lowers through the existing exact WireForm cylinder/torus
-authority. Invalid intervals, insufficient approach room and non-tangent exits
-fail. Reverse traversal is supported. Arbitrary/circular/spline guides, exact Via,
-multiple corners and obstacle search remain separate qualification work.
+[Paths in space](paths.md) has the rules. The tailpiece string rail keeps a 5mm decorative stand-off above its published
+top plane; no string hole is modeled.
 
 ## CLI and editor
 

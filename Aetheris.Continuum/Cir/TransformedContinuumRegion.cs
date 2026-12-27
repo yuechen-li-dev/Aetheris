@@ -4,7 +4,7 @@ using Aetheris.Kernel.Core.Math;
 namespace Aetheris.Continuum.Cir;
 
 /// <summary>Rigid orientation policy over an existing exact CIR and its semantic planar faces.</summary>
-public sealed class TransformedContinuumRegion : IContinuumRegion, IBoundsClassificationCapability, IPlanarBoundaryDomainCapability
+public sealed class TransformedContinuumRegion : IContinuumRegion, IBoundsClassificationCapability, IPlanarBoundaryDomainCapability, ISurfaceSidesCapability
 {
     private readonly Transform3D inverse;
     private readonly IPlanarBoundaryDomainCapability planar;
@@ -21,6 +21,12 @@ public sealed class TransformedContinuumRegion : IContinuumRegion, IBoundsClassi
         var classifications=Corners(bounds).Select(point=>Source.Classify(inverse.Apply(point),tolerance)).ToArray();
         if(Source.GetType().Name is "AxisAlignedBoxRegion" or "ExactBrepBoxContinuumRegion"&&classifications.All(item=>item!=ContinuumPointClassification.Outside))return ContinuumBoundsClassification.Inside;
         return ContinuumBoundsClassification.Cut;
+    }
+    public IReadOnlyList<SurfaceSide>? SidesNear(BoundingBox3D box)
+    {
+        var corners=Corners(box).Select(inverse.Apply).ToArray();
+        return (Source as ISurfaceSidesCapability)?.SidesNear(new(new(corners.Min(p=>p.X),corners.Min(p=>p.Y),corners.Min(p=>p.Z)),new(corners.Max(p=>p.X),corners.Max(p=>p.Y),corners.Max(p=>p.Z))))
+            ?.Select(side=>side.Distance is { } distance?side with{Distance=point=>distance(inverse.Apply(point))}:side).ToArray();
     }
     public bool TryResolvePlanarBoundary(string path,string? faceId,out PlanarBoundaryDomain domain)
     {

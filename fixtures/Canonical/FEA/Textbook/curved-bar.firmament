@@ -1,0 +1,27 @@
+// Golovin: a half ring of radii 20 and 40 mm, 10 mm thick, held at one end and pulled with 1000 N along the line of its
+// ends. The section farthest from that line carries the most: 64.41 MPa at the inside.
+Model HalfRing {
+    units: mm
+    Concept Struct layout on XY {
+        Point2 O { position: [0mm, 0mm] }
+        Point2 A { position: [20mm, 0mm] }
+        Point2 B { position: [40mm, 0mm] }
+        Point2 C { position: [-40mm, 0mm] }
+        Point2 D { position: [-20mm, 0mm] }
+        Line2 tip { from: A; to: B }
+        Arc2 outside { center: O; from: B; to: C }
+        Line2 root { from: C; to: D }
+        Arc2 inside { center: O; from: A; to: D }
+    }
+    Profile Section using layout { Loop Outer { tip |> outside |> root |> inside |> Close } }
+    Extrude Ring { profile: Section; from: 0mm; to: 10mm }
+    Region Root { faces: [Ring.Side("profile:Section.Outer.root")] }
+    Region Tip { faces: [Ring.Side("profile:Section.Outer.tip")] }
+    Analysis LinearElastic Pulled {
+        Body: Ring
+        Material: Standard.Materials.Steel.ASTM_A36
+        Fixed Held { Region: Root; Components: [X, Y, Z] }
+        Force Pull { Region: Tip; Vector: [1000N, 0N, 0N] }
+        Results: [Displacement, Stress, ReactionForce]
+    }
+}

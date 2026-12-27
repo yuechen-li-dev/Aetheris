@@ -63,6 +63,9 @@ public sealed class Step242ExportOptions
     /// <summary>Boundary consistency budget for retained imported geometry, independent of normalization precision.</summary>
     public double? ImportedBoundaryToleranceMillimetres { get; init; }
 
+    /// <summary>Only for unchanged supplier bodies. Respect each recovered trim's own bounded gap.</summary>
+    public bool AllowMeasuredSourceGaps { get; init; }
+
     /// <summary>Source-declared vertex tolerances for an imported topology, capped by its binder.</summary>
     public IReadOnlyDictionary<VertexId, double>? ImportedSourceVertexTolerancesMillimetres { get; init; }
 

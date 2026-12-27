@@ -27,11 +27,13 @@ public sealed class FirmamentCompilationSession : IDisposable
     private readonly AssemblyM1Pipeline pipeline;
     private bool disposed;
 
-    public FirmamentCompilationSession(int maximumDefinitions = 256)
+    public FirmamentCompilationSession(int maximumDefinitions = 256) : this(maximumDefinitions, false) { }
+    internal static FirmamentCompilationSession ForScene() => new(256, true);
+    private FirmamentCompilationSession(int maximumDefinitions, bool placedInScene)
     {
         if (maximumDefinitions < 1) throw new ArgumentOutOfRangeException(nameof(maximumDefinitions));
         cache = new(maximumDefinitions);
-        pipeline = new(cache);
+        pipeline = new(cache, placedInScene);
     }
 
     public AssemblyM1CompilationResult CompileFile(string path) => Run(() => pipeline.CompileFile(path));
@@ -129,8 +131,10 @@ internal sealed class AssemblyDefinitionCache(int capacity)
     internal DerivedValueCache<BrepPlanarSeatQuery> SeatQueries { get; } = new();
     internal DerivedValueCache<AssemblyDisplayMeshDefinition> DisplayDefinitions { get; } = new();
     internal DerivedValueCache<PublishedPortBinding> PublishedPorts { get; } = new();
-    internal void BeginBuild() { Evidence.Clear(); SeatQueries.BeginBuild(); PublishedPorts.BeginBuild(); }
-    internal void Clear() { entries.Clear(); insertionOrder.Clear(); Evidence.Clear(); SeatQueries.Clear(); DisplayDefinitions.Clear(); PublishedPorts.Clear(); }
+    internal DerivedValueCache<OverlapMesh?> OverlapMeshes { get; } = new();
+    internal DerivedValueCache<OverlapWitness?> Overlaps { get; } = new();
+    internal void BeginBuild() { Evidence.Clear(); SeatQueries.BeginBuild(); PublishedPorts.BeginBuild(); OverlapMeshes.BeginBuild(); Overlaps.BeginBuild(); }
+    internal void Clear() { entries.Clear(); insertionOrder.Clear(); Evidence.Clear(); SeatQueries.Clear(); DisplayDefinitions.Clear(); PublishedPorts.Clear(); OverlapMeshes.Clear(); Overlaps.Clear(); }
 
     internal MaterializedAssemblyDefinition? Materialize(string identity, string? declarations, string sourceIdentity,
         List<AssemblyDiagnostic> diagnostics, FirmamentProjectSnapshot? project,
@@ -168,7 +172,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
                 using (BuildPerfTrace.Phase("assembly.cache-hit-clone")) body = entry.Metadata.Body.Clone();
                 diagnostics.AddRange(entry.Diagnostics);
                 Evidence.Add(new(identity, true, "unchanged-definition-inputs"));
-                return CopyMetadata(entry.Metadata) with { Body = body, InputKey = entry.ContentKey };
+                return AssemblyRegionPorts.Rebind(CopyMetadata(entry.Metadata) with { Body = body, InputKey = entry.ContentKey });
             }
         }
         var diagnosticStart = diagnostics.Count;
@@ -207,7 +211,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
         }
         // The private body is never exposed; hits return clones of it.
         MaterializedAssemblyDefinition metadata;
-        using (BuildPerfTrace.Phase("assembly.cache-store-clone")) metadata = CopyMetadata(result) with { Body = result.Body.Clone() };
+        using (BuildPerfTrace.Phase("assembly.cache-store-clone")) metadata = AssemblyRegionPorts.Rebind(CopyMetadata(result) with { Body = result.Body.Clone() });
         if (!entries.ContainsKey(identity))
         {
             while (entries.Count >= capacity) entries.Remove(insertionOrder.Dequeue());
@@ -321,7 +325,8 @@ internal sealed class AssemblyDefinitionCache(int capacity)
     }
 
     internal static bool CanCopy(SemanticValue value) => value.Bindings.All(b => b is
-        ExactAxisBinding or ExactPlaneBinding or ExactPointBinding or ExactDatumFrameBinding or TolerancedDimensionBinding)
+        ExactAxisBinding or ExactPlaneBinding or ExactPointBinding or ExactDatumFrameBinding or TolerancedDimensionBinding
+            or DeclaredRegionBinding or ExactBrepRegionBinding)
         && value.ExposedMembers.Values.All(CanCopy);
 
     internal static SemanticValue Copy(SemanticValue value) => new(value.StableIdentity, value.Type,

@@ -52,7 +52,7 @@ internal static class AssemblyPublishedPorts
             return Memo(cache, "file\0" + identity + "\0" + path + "\0" + Hash(source), diagnostics, diagnostics =>
             {
                 source = FirmamentSourceSpelling.Normalize(source);
-                if (!Regex.IsMatch(source, @"\bExpose\s*\{\s*Semantic\b")) return [];
+                if (!Regex.IsMatch(source, @"\bExpose\s*\{\s*(?:Semantic|Region)\b")) return [];
                 var chain = SectionChainAuthoringParser.Compile(Strip(source, diagnostics), materialize: false);
                 if (!chain.IsSuccess || chain.Chain is null)
                 {
@@ -99,7 +99,7 @@ internal static class AssemblyPublishedPorts
         var header = Regex.Match(declarations, $@"\b(?:Struct|Model)\s+{Regex.Escape(templateName)}(?:\s*:\s*[A-Za-z_]\w*)?\s*\{{");
         if (!header.Success) return [];
         var body = AssemblyM0Parser.BalancedBody(declarations, header.Index + header.Length - 1, diagnostics, "port definition");
-        if (body is null || !Regex.IsMatch(body, @"\bExpose\s*\{\s*Semantic\b")) return [];
+        if (body is null || !Regex.IsMatch(body, @"\bExpose\s*\{\s*(?:Semantic|Region)\b")) return [];
         var inspectionDiagnostics = new List<string>();
         var kind = FirmamentV2TemplateExpansion.Inspect(declarations, inspectionDiagnostics)
             .SingleOrDefault(t => t.Name == templateName)?.TargetKind ?? "Struct";
@@ -150,11 +150,15 @@ internal static class AssemblyPublishedPorts
         foreach (Match expose in Regex.Matches(source,@"\bExpose\s*\{"))
         {
             var body = AssemblyM0Parser.BalancedBody(source,expose.Index+expose.Length-1,diagnostics,"part Expose");
-            if (body is not null && Regex.IsMatch(body, @"^\s*Semantic\s+[A-Za-z_]\w*\s*\{"))
+            if (body is not null && IsPartPublication(body))
                 Array.Fill(chars,' ',expose.Index,expose.Length+body.Length+1);
         }
         return new(chars);
     }
+
+    /// <summary>A part's expose block publishes Semantic blocks and Region names. An Assembly's assigns aliases instead.</summary>
+    internal const string PartPublicationPattern = @"\s*(?:Semantic\s+[A-Za-z_]\w*\s*\{|Region\s+[A-Za-z_]\w*\s*(?:[;}]|Region\b|Semantic\b|$))";
+    private static bool IsPartPublication(string body) => Regex.IsMatch(body, "^" + PartPublicationPattern);
 
     internal static void ValidatePublicationSyntax(DocumentSyntax syntax, string identity, List<AssemblyDiagnostic> diagnostics)
         => ValidatePublicationSyntax(FirmamentSyntaxTraversal.Declarations(syntax), identity, diagnostics);
@@ -168,14 +172,15 @@ internal static class AssemblyPublishedPorts
         {
             if (declaration.Type.Name.Text == "Semantic")
                 foreach (var statement in declaration.Body?.Statements ?? [])
-                    if (statement is not DeclarationSyntax { Type.Name.Text: "Axis" or "Plane" or "Point" or "DatumFrame" or "Dimension" })
+                    if (statement is not DeclarationSyntax { Type.Name.Text: "Axis" or "Plane" or "Point" or "DatumFrame" or "Dimension" or "Int" }
+                        and not DeclarationSyntax { Type.Name.Text: "Region", Name: not null, Body: null, Initializer: null })
                         diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic(statement is DeclarationSyntax ? "assembly-semantic-unresolved-member" : "assembly-semantic-field-unknown",
-                            $"Unrecognized member in Semantic '{declaration.Name?.Text}'; publish a typed Axis, Plane, Point, DatumFrame or Dimension.", identity, statement.Span));
+                            $"Unrecognized member in Semantic '{declaration.Name?.Text}'; publish a typed Axis, Plane, Point, DatumFrame, Dimension, Int or Region.", identity, statement.Span));
             if (declaration.Type.Name.Text == "Expose" && declaration.Body?.Statements.OfType<DeclarationSyntax>().Any(d => d.Type.Name.Text == "Semantic" && d.Body is not null) == true)
                 foreach (var statement in declaration.Body.Statements)
-                    if (statement is not DeclarationSyntax { Type.Name.Text: "Semantic" })
+                    if (statement is not DeclarationSyntax { Type.Name.Text: "Semantic" } and not DeclarationSyntax { Type.Name.Text: "Region", Name: not null, Body: null, Initializer: null })
                         diagnostics.Add(AssemblyInterfaceSyntax.Diagnostic("assembly-port-publication-unknown",
-                            "This expose block publishes named Semantic blocks; unrecognized fields or statements cannot be discarded.", identity, statement.Span));
+                            "This expose block publishes named Semantic blocks and Region names; unrecognized fields or statements cannot be discarded.", identity, statement.Span));
         }
     }
 
@@ -197,6 +202,9 @@ internal static class AssemblyPublishedPorts
         var body = AssemblyM0Parser.BalancedBody(source,header.Index+header.Length-1,diagnostics,"published part");
         if (body is null) return [];
         var result = new List<SemanticValue>();
+        var declaredRegions = new Lazy<HashSet<string>>(() => FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document)
+            .Where(d => d.Type.Name.Text is "Struct" or "Model" && d.Name?.Text == owner).SelectMany(d => d.Body?.Statements.OfType<DeclarationSyntax>() ?? [])
+            .Where(d => d.Type.Name.Text == "Region").Select(d => d.Name?.Text).OfType<string>().ToHashSet(StringComparer.Ordinal));
         // Winding ports are typed WireForm facts needed by a reusable unit's local
         // solve, before M1 builds any bodies. Use the same AIR and datum factory
         // as the post-build report; no authored copy of a coil axis is required.
@@ -228,7 +236,23 @@ internal static class AssemblyPublishedPorts
         {
             var ports = AssemblyM0Parser.BalancedBody(body,expose.Index+expose.Length-1,diagnostics,"part Expose");
             if (ports is null) continue;
-            if (!Regex.IsMatch(ports, @"^\s*Semantic\s+[A-Za-z_]\w*\s*\{")) continue;
+            if (!IsPartPublication(ports)) continue;
+            // A Region inside a Semantic goes with that port's frame, so one name both places the part and gives the surface it fits on.
+            var grouped = new List<(string Semantic, SemanticValue Region)>();
+            foreach (Match semantic in Regex.Matches(ports, @"\bSemantic\s+(?<name>[A-Za-z_]\w*)\s*\{(?<body>[^{}]*)\}"))
+                foreach (Match port in Regex.Matches(semantic.Groups["body"].Value, @"\bRegion\s+(?<name>[A-Za-z_]\w*)\s*;?"))
+                {
+                    if (RegionPort(port.Groups["name"].Value, semantic.Groups["name"].Value + ".") is { } region) grouped.Add((semantic.Groups["name"].Value, region));
+                    ports = ports.Remove(semantic.Groups["body"].Index + port.Index, port.Length).Insert(semantic.Groups["body"].Index + port.Index, new string(' ', port.Length));
+                }
+            var regionPorts = Regex.Matches(ports, @"\bRegion\s+(?<name>[A-Za-z_]\w*)\s*;?").ToArray();
+            foreach (var port in regionPorts)
+            {
+                if (RegionPort(port.Groups["name"].Value, "") is not { } region) continue;
+                result.Add(region);
+                ports = ports.Remove(port.Index, port.Length).Insert(port.Index, new string(' ', port.Length));
+            }
+            if (regionPorts.Length > 0 && string.IsNullOrWhiteSpace(ports)) continue;
             ports = Regex.Replace(ports,@"\bDatumFrame\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<chain>[A-Za-z_]\w*)\.Section\.(?<section>[A-Za-z_]\w*)\.Frame\s*;",m =>
             {
                 var section = chain?.Sections.SingleOrDefault(s => s.SectionId == m.Groups["section"].Value);
@@ -255,9 +279,20 @@ internal static class AssemblyPublishedPorts
                 }
                 return $"DatumFrame {match.Groups["name"].Value} = [{string.Join(",", values.Select(value => value.ToString("R", CultureInfo.InvariantCulture)))}]";
             });
+            // A published number may be worked out from parameters.
+            ports = Regex.Replace(ports, @"\b(?<kind>Dimension|Int)\s+(?<name>[A-Za-z_]\w*)\s*=\s*(?<value>[^;{}]+);", match =>
+            {
+                var text = match.Groups["value"].Value.Trim(); var length = match.Groups["kind"].Value == "Dimension";
+                if (length && Regex.IsMatch(text, @"\btol\b") || !FirmamentNumericEvaluation.TryEvaluateScalar(text, out var number, out var unit) || !double.IsFinite(number)) return match.Value;
+                if (length ? unit != "mm" : unit.Length > 0 || Math.Abs(number - Math.Round(number)) > 1e-9)
+                { diagnostics.Add(new("assembly-port-number-invalid", $"Published {match.Groups["kind"].Value} '{match.Groups["name"].Value}' has to be {(length ? "a length" : "a whole number")}, and '{text}' is not.")); return match.Value; }
+                return $"{match.Groups["kind"].Value} {match.Groups["name"].Value} = {(length ? number : Math.Round(number)).ToString("0.############", CultureInfo.InvariantCulture)}{(length ? "mm" : "")};";
+            });
             // Remaining literal vectors retain the definition's millimetre contract.
             ports = Regex.Replace(ports,@"\[[^]]+\]",m => Regex.Replace(m.Value,@"(?<number>[-+0-9.eE]+)mm\b", "${number}"));
-            var values = AssemblyM0Parser.ParseSemantics(ports,identity,sourceIdentity,diagnostics).ToArray();
+            var values = AssemblyM0Parser.ParseSemantics(ports,identity,sourceIdentity,diagnostics).Select(v => grouped.Any(g => g.Semantic == v.ExposedName)
+                ? new SemanticValue(v.StableIdentity, v.Type, v.Capabilities.Values, v.Bindings, [.. v.ExposedMembers.Values, .. grouped.Where(g => g.Semantic == v.ExposedName).Select(g => g.Region)],
+                    v.Provenance, v.AuthoredSourceSpan, v.GeneratedSourceSpan, v.ExposedName) : v).ToArray();
             foreach (var value in values)
             {
                 if (value.ExposedMembers.Count == 0)
@@ -272,5 +307,15 @@ internal static class AssemblyPublishedPorts
         foreach (var group in result.GroupBy(p => p.ExposedName).Where(g => g.Count()>1))
             diagnostics.Add(new("assembly-port-duplicate-name",$"Published Semantic '{group.Key}' is duplicated on '{identity}'."));
         return result;
+
+        SemanticValue? RegionPort(string name, string scope)
+        {
+            if (!declaredRegions.Value.Contains(name))
+            { diagnostics.Add(new("assembly-port-region-unknown", $"'{identity}' exposes Region '{name}', which '{owner}' does not declare.")); return null; }
+            return new($"region:{identity}:{scope}{name}", new("BoundaryRegion"), [new BoundaryRegionCapability()],
+                [new DeclaredRegionBinding(name, $"region:{identity}:{name}")],
+                provenance: [new("definition-port-publication", identity, name, SemanticSourceSpan.Generated(sourceIdentity))],
+                authoredSourceSpan: SemanticSourceSpan.Generated(sourceIdentity), exposedName: name);
+        }
     }
 }

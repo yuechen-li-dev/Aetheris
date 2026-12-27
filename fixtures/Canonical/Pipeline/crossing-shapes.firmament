@@ -1,0 +1,26 @@
+schema Mechanical
+
+// A bracket traced from two rectangles laid over each other. The pipeline finds the corner where they cross.
+Model CrossingShapes {
+    units: mm
+
+    Concept Struct layout on XY {
+        Rect2 foot { center: [0mm, -10mm]; size: [80mm, 20mm] }
+        Rect2 leg { center: [-30mm, 10mm]; size: [20mm, 60mm] }
+    }
+
+    Profile bracket using layout {
+        Loop Outer {
+            foot.Bottom
+            |> foot.Right
+            |> foot.Top as ledge
+            |> Round(4mm)
+            |> leg.Right as upright
+            |> leg.Top
+            |> leg.Left
+            |> Close
+        }
+    }
+
+    Extrude body { profile: bracket; from: 0mm; to: 12mm }
+}

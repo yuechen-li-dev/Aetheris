@@ -197,8 +197,7 @@ public sealed class ConceptPointAuthoringTests
     [Fact]
     public void GuitarUsesNutLocalCrossingsAndEquationDrivenFrets()
     {
-        var result = new AssemblyM1Pipeline().CompileFile(FirmamentCorpusHarness.ResolveFixtureFullPath(
-            "fixtures/Canonical/AssemblyInterfaces/GuitarX0/guitar.firmasm"));
+        var result = GuitarWitness.Compiled;
         Assert.True(result.IsSuccess, string.Join("\n", result.Diagnostics));
         Assert.Equal(99, result.Geometry!.InstanceBodies.Count);
         var crossings = result.Ir!.ConceptPoints!.Single(c => c.Name == "NutLayout.Crossings");

@@ -29,6 +29,7 @@ The Assembly profile admits this bounded matrix:
 | `Interface<Axial>` | `AxisCoincident` | translation along and rotation about the axis | qualified |
 | `Interface<Revolute>` | two semantic datum frames | rotation about frame Z | qualified for state-driven poses; legacy axis/seat form remains accepted |
 | `Interface<Prismatic>` | two semantic datum frames | translation along frame Z | qualified for state-driven poses |
+| `Interface<Contact>` | none; [two surfaces that meet](../reference/language/assemblies-and-motion.md#contacts) | places nothing | qualified for planes and cylinders |
 | `Interface<Custom>` | authored atomic `Mate` lines and bounded numeric `Require` checks | explicitly authored | qualified escape hatch |
 | `Interface<Gear>` | the existing Gear evaluator plus occurrence-space axis, center distance and [spur engagement](gears.md#assert-tooth-engagement-in-an-assembly) evidence | ideal ratio/sign metadata | qualified for direct and exposed hierarchical Gear endpoints |
 

@@ -7,10 +7,17 @@ public static class Step242SourceMetadataReader
     public static Step242SourceMetadata Read(string stepText)
     {
         if (string.IsNullOrWhiteSpace(stepText)) return Step242SourceMetadata.Empty;
-
-        var fileName = MatchFileName(stepText);
-        var description = MatchFileDescription(stepText);
         var product = MatchProduct(stepText);
+        return ReadHeader(stepText) with { ProductName = product?.Name, ProductDescription = product?.Description };
+    }
+
+    public static Step242SourceMetadata ReadHeader(string stepText)
+    {
+        if (string.IsNullOrWhiteSpace(stepText)) return Step242SourceMetadata.Empty;
+        var end = stepText.IndexOf("ENDSEC;", StringComparison.OrdinalIgnoreCase);
+        var header = end < 0 ? stepText : stepText[..end];
+        var fileName = MatchFileName(header);
+        var description = MatchFileDescription(header);
 
         return new Step242SourceMetadata(
             fileName?.FileName,
@@ -20,9 +27,8 @@ public static class Step242SourceMetadataReader
             fileName?.CreationTimestamp,
             fileName?.OriginatingSystem,
             fileName?.Authorization,
-            product?.Name,
-            product?.Description,
-            ReadFileSchema(stepText));
+            null, null,
+            ReadFileSchema(header)) { PreprocessorVersion = fileName?.PreprocessorVersion };
     }
 
     private static string? ReadFileSchema(string text)
@@ -41,7 +47,8 @@ public static class Step242SourceMetadataReader
             FirstString(match.Groups["orgs"].Value),
             Unescape(match.Groups["time"].Value),
             Unescape(match.Groups["originating"].Value),
-            Unescape(match.Groups["authorization"].Value));
+            Unescape(match.Groups["authorization"].Value),
+            Unescape(match.Groups["preprocessor"].Value));
     }
 
     private static string? MatchFileDescription(string text)
@@ -65,6 +72,6 @@ public static class Step242SourceMetadataReader
 
     private static string Unescape(string value) => value.Replace("''", "'", StringComparison.Ordinal);
 
-    private sealed record FileNameMetadata(string? FileName, string? Author, string? Organization, string? CreationTimestamp, string? OriginatingSystem, string? Authorization);
+    private sealed record FileNameMetadata(string? FileName, string? Author, string? Organization, string? CreationTimestamp, string? OriginatingSystem, string? Authorization, string? PreprocessorVersion);
     private sealed record ProductMetadata(string? Name, string? Description);
 }

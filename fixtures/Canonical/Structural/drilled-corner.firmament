@@ -1,0 +1,26 @@
+// A mitred corner with bolt holes through both walls of one tube. A Template of your own is a member like any other.
+Use Standard.Sections;
+Template<width: Length, wall: Length, length: Length>
+Struct DrilledTube {
+    Rect2 Outline { center: [0mm, 0mm]; size: [width, width] }
+    Profile Section { Loop Outer { Outline |> TraceLoop } Loop Inner { Outline |> TraceLoop |> Inset(wall, Round) } }
+    Extrude Body { profile: Section; from: 0mm; to: length }
+    Modify Body {
+        Hole<Shaft> Near { on: face(Body.Side("profile:Section.Outer.Bottom")); center: [width / 2, 60mm]; diameter: 9mm; end: ThroughAll }
+        Hole<Shaft> Far { on: face(Body.Side("profile:Section.Outer.Bottom")); center: [width / 2, length - 60mm]; diameter: 9mm; end: ThroughAll }
+    }
+}
+Concept Struct frame {
+    Point3 A { position: [0mm, 0mm, 0mm] }
+    Point3 B { position: [600mm, 0mm, 0mm] }
+    Point3 C { position: [600mm, 400mm, 0mm] }
+    Line3 Rail { from: A; to: B }
+    Line3 Side { from: B; to: C }
+}
+Assembly Corner {
+    <Assembly Corner>
+        <Part Rail = DrilledTube<width: 40mm, wall: 3mm>> Placement { along: frame.Rail; up: [0, 0, 1] } </Part>
+        <Part Side = SquareTube<width: 40mm, wall: 3mm>> Placement { along: frame.Side; up: [0, 0, 1] } </Part>
+    </Assembly>
+    Interface<Contact> CornerWeld { a: Rail.End; b: Side.Start; kind: Welded; cut: Miter; weld: Fillet(3mm) }
+}

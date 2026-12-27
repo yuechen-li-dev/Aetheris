@@ -23,17 +23,25 @@ internal static class FirmamentSelectorResolver
             "plus_x_face" => new(1, 0, 0), "minus_x_face" => new(-1, 0, 0), "plus_y_face" => new(0, 1, 0), "minus_y_face" => new(0, -1, 0), _ => null };
         if (axis is not { } a) return [];
         var planes = body.Topology.Faces.Select(face => (face.Id, Plane: body.TryGetFaceSurfaceGeometry(face.Id, out var surface) ? surface?.Plane : null))
-            .Where(f => f.Plane is { } plane && plane.Normal.ToVector().Dot(a) > 1 - 1e-8)
+            // A face may use its plane from behind.
+            .Where(f => f.Plane is { } plane && plane.Normal.ToVector().Dot(a) * (body.Bindings.TryGetFaceBinding(f.Id, out var use) && !use.Orientation.IsAlignedWithSurface ? -1 : 1) > 1 - 1e-8)
             .Select(f => (f.Id, Offset: (f.Plane!.Value.Origin - Point3D.Origin).Dot(a))).ToArray();
         if (planes.Length == 0) return [];
         var extreme = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var p) ? (p - Point3D.Origin).Dot(a) : double.NegativeInfinity)
             .Concat(body.Topology.Edges.Select(e => body.TryGetEdgeCurveGeometry(e.Id, out var curve) && curve?.Circle3 is { } circle
-                ? (circle.Center - Point3D.Origin).Dot(a) + circle.Radius * Math.Sqrt(Math.Max(0, 1 - Math.Pow(circle.Normal.ToVector().Dot(a), 2)))
-                : double.NegativeInfinity))
+                ? ArcExtreme(circle, body.Bindings.TryGetEdgeBinding(e.Id, out var binding) ? binding.TrimInterval : null, a) : double.NegativeInfinity))
             .DefaultIfEmpty(double.NegativeInfinity).Max();
         var support = planes.Max(p => p.Offset);
         if (support < extreme - 1e-7) return [];
         return planes.Where(p => Math.Abs(p.Offset - support) < 1e-7).Select(p => p.Id).ToArray();
+    }
+
+    // The farthest an arc reaches along a direction between its ends, which are vertices of their own.
+    private static double ArcExtreme(Circle3Curve circle, ParameterInterval? trim, Vector3D a)
+    {
+        double x = circle.XAxis.ToVector().Dot(a), y = circle.YAxis.ToVector().Dot(a), at = Math.Atan2(y, x);
+        if (trim is { } t && at - t.Start is var past && past - 2 * Math.PI * Math.Floor(past / (2 * Math.PI)) > t.End - t.Start) return double.NegativeInfinity;
+        return (circle.Center - Point3D.Origin).Dot(a) + circle.Radius * Math.Sqrt(x * x + y * y);
     }
 
     /// <summary>Resolve an existing axis-face port only when it denotes exactly one planar face.
@@ -45,7 +53,7 @@ internal static class FirmamentSelectorResolver
             "plus_x_face" => new(1, 0, 0), "minus_x_face" => new(-1, 0, 0), "plus_y_face" => new(0, 1, 0), "minus_y_face" => new(0, -1, 0), _ => null };
         if (axis is null) return [];
         var faces = body.Topology.Faces.Where(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface)
-            && surface?.Plane is { } plane && plane.Normal.ToVector().Dot(axis.Value) > 1 - 1e-8).Select(face => face.Id).ToArray();
+            && surface?.Plane is { } plane && plane.Normal.ToVector().Dot(axis.Value) * (body.Bindings.TryGetFaceBinding(face.Id, out var use) && !use.Orientation.IsAlignedWithSurface ? -1 : 1) > 1 - 1e-8).Select(face => face.Id).ToArray();
         return faces.Length == 1 ? faces : [];
     }
 

@@ -1,0 +1,23 @@
+// Moves one hole of a toleranced pattern on NIST CTC-03 by 1 mm and keeps every
+// source annotation. Those on the hole itself apply to it in its new place.
+Model Ctc03Revision {
+    units: mm
+    InlineStep Source {
+        path: "../../../../testdata/step242/nist/CTC/nist_ctc_03_asme1_ap242-e2.stp"
+        textSha256: "b0f0a910a705c8cd7fc605709d320f77413b1154ee3d90edba7c61b3b83c8442"
+        importTolerance: 0.01mm
+    }
+    Recognize Source {
+        Region PatternHole { kind: HoleShaft; candidate: "through-hole:step-1340+1341"; }
+    }
+    Replace Source.PatternHole with Hole<Shaft> PatternHole {
+        on: Source.Face("#1418")
+        center: Point3(-221.3mm, 466.4mm, Source.PatternHole.center.Z)
+        diameter: Source.PatternHole.diameter
+        end: ThroughAll
+        within: {
+            min: Point3(-228.5mm, 460mm, Source.PatternHole.exit.Z)
+            max: Point3(-215mm, 472.8mm, Source.PatternHole.entry.Z)
+        }
+    }
+}

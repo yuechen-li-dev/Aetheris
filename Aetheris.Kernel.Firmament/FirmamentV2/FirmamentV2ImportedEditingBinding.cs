@@ -60,13 +60,14 @@ public static partial class FirmamentV2Parser
             var regions = declaration.Body?.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Region").ToArray() ?? [];
             new FirmamentSyntaxFields(declaration, diagnostics).Complete(regions.ToHashSet<StatementSyntax>());
             capture(declaration, diagnosticStart);
+            var faces = new Lazy<IReadOnlyList<ImportedFaceMeasurement>>(() => ImportedBody(solid.InlineStep) is { } body ? ImportedFaceMeasurement.All(body) : []);
             foreach (var region in regions)
             {
                 diagnosticStart = diagnostics.Count;
                 var fields = new FirmamentSyntaxFields(region, diagnostics);
                 var kind = NormalizeRecognitionKind(fields.Reference("Kind") ?? "");
                 var confidence = fields.Reference("Confidence", "medium")!.ToLowerInvariant();
-                if (kind is not ("holeShaft" or "datumPlane")) diagnostics.Add(InvalidRecognitionKind);
+                if (kind is not ("holeShaft" or "datumPlane" or "Planar" or "Cylindrical" or "FaceSet")) diagnostics.Add(InvalidRecognitionKind);
                 if (confidence is not ("low" or "medium" or "high" or "certain")) diagnostics.Add(InvalidRecognitionConfidence);
                 var raw = fields.Take("StepFaceEntities");
                 var friendly = fields.Take("Faces");
@@ -115,17 +116,23 @@ public static partial class FirmamentV2Parser
                         if (throughValue is not null)
                         { if (bool.TryParse(FirmamentSyntaxWriter.Expression(throughValue), out var b)) through = b; else e.Invalid("Through"); }
                         var axis = e.Reference("Axis");
-                        var centerValue = e.Take("Center"); FirmamentV2FaceLocalPoint2D? center = null;
+                        var centerValue = e.Take("Center"); FirmamentV2FaceLocalPoint2D? center = null; Point3D? place = null;
                         if (centerValue is not null)
-                        { if (FirmamentSyntaxValues.Vector(centerValue, "mm", out var xy) && xy.Length == 2) center = new(xy[0], xy[1], "world-xy"); else e.Invalid("Center"); }
+                        { if (FirmamentSyntaxValues.Vector(centerValue, "mm", out var xy) && xy.Length == 2) center = new(xy[0], xy[1], "world-xy"); else if (xy is { Length: 3 }) place = new(xy[0], xy[1], xy[2]); else e.Invalid("Center"); }
+                        var normalValue = e.Take("Normal"); Vector3D? normal = null;
+                        if (normalValue is not null)
+                        { if (FirmamentSyntaxValues.Vector(normalValue, "", out var n) && n.Length == 3 && new Vector3D(n[0], n[1], n[2]) is { Length: > 0 } way) normal = way; else e.Invalid("Normal"); }
+                        var areaValue = e.Take("Area"); double? area = null;
+                        if (areaValue is not null) { if (Area(areaValue) is { } a) area = a; else e.Invalid("Area"); }
                         var notes = e.Take("Notes");
                         if (notes is not null && (notes is not SequenceSyntax { Kind: SequenceKind.List } notesList
                             || notesList.Items.Any(item => item.Name is not null || StringValue(item.Value) is null))) e.Invalid("Notes");
                         e.Complete();
-                        evidence = new(family is null ? [] : [family.ToLowerInvariant()], radius, axis, center, through);
+                        evidence = new(family is null ? [] : [family.ToLowerInvariant()], radius, axis, center, through) { Measured = new(radius, area, normal, place) };
                     }
                 }
                 fields.Complete();
+                if (diagnostics.Count == diagnosticStart) CheckEvidence(solid, region.Name?.Text ?? "", kind, refs, evidence, faces, diagnostics);
                 if (region.Name is null) diagnostics.Add(CanonicalDeclarationUnrecognized);
                 else if (result.Any(r => r.BodyName == solid.Name && r.RegionName == region.Name.Text)) diagnostics.Add(DuplicateRegion);
                 else result.Add(new(solid.Name, region.Name.Text, kind, refs, confidence, evidence));
@@ -133,6 +140,51 @@ public static partial class FirmamentV2Parser
             }
         }
         return result;
+    }
+
+    // The body as imported. An unpinned source has not been read yet when only its entity numbers were needed.
+    private static Aetheris.Kernel.Core.Brep.BrepBody? ImportedBody(FirmamentV2InlineStepRecord step) =>
+        step.RuntimeBody ?? (step.SourceText is { } text && Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(text) is { IsSuccess: true } imported ? imported.Value : null);
+
+    /// <summary>
+    /// A region is a claim about faces, and its evidence is what makes the claim checkable: entity numbers change whenever a
+    /// file is written again. So the evidence is measured on every import, and the kinds that exist to name faces must state
+    /// enough of it to tell their face from every other.
+    /// </summary>
+    private static void CheckEvidence(FirmamentV2SolidBinding solid, string name, string kind, IReadOnlyList<string> refs, FirmamentV2RecognitionEvidence? evidence,
+        Lazy<IReadOnlyList<ImportedFaceMeasurement>> measured, List<string> diagnostics)
+    {
+        var claim = evidence?.Measured ?? new(); var region = $"{solid.Name}.{name}"; var names = kind is "Planar" or "Cylindrical" or "FaceSet";
+        string[] missing = [.. kind == "Cylindrical" && claim.Radius is null ? ["radius"] : Array.Empty<string>(), .. kind == "Planar" && claim.Normal is null ? ["normal"] : Array.Empty<string>(), .. names && claim.Area is null ? ["area"] : Array.Empty<string>()];
+        if (!names && evidence is null) return;
+        var faces = refs.Select(entity => solid.InlineStep!.TopologyMap.TryResolveFaceEntity(entity, out var id) && int.TryParse(id.AsSpan(id.LastIndexOf('-') + 1), out var number)
+            ? measured.Value.FirstOrDefault(f => f.Face.Value == number) is { } face ? face with { StepEntity = entity } : null : null).ToArray();
+        if (faces.Contains(null)) { diagnostics.Add($"firmament-recognize-unmeasured: The faces of '{region}' could not be measured, so its evidence cannot be checked."); return; }
+        var found = faces.OfType<ImportedFaceMeasurement>().ToArray();
+        if (missing.Length > 0)
+        {
+            var suggestion = found.Length == 1 && found[0].Kind == kind ? " This face is: " + found[0].Declaration(name, measured.Value) : $" These faces have an area of {found.Sum(f => f.Area):G7}mm2.";
+            diagnostics.Add($"firmament-recognize-evidence-missing: A {kind} region states its {string.Join(" and ", missing)} as evidence, so that a revised file cannot move '{region}' to another face.{suggestion}");
+            return;
+        }
+        var shape = kind switch { "holeShaft" => "Cylindrical", "datumPlane" => "Planar", _ => kind };
+        if (evidence!.SurfaceFamilies is [var family] && found.Any(f => !f.Kind.Equals(family, StringComparison.OrdinalIgnoreCase))) shape = family == "planar" ? "Planar" : "Cylindrical";
+        var wrong = claim.Contradictions(shape, found);
+        if (wrong.Count > 0)
+        {
+            // The usual cause is a file written again with new numbers. If exactly one face still fits, say which.
+            var now = found.Length == 1 ? claim.Matches(shape, measured.Value) : [];
+            diagnostics.Add($"firmament-recognize-evidence-mismatch: '{region}' names {string.Join(", ", refs)}, but {string.Join("; ", wrong)}."
+                + (now is [{ StepEntity: { } entity }] ? $" {entity} is the one face that fits the evidence now." : " Inspect the file again before changing the region."));
+        }
+        else if (names && found.Length == 1 && claim.Matches(shape, measured.Value) is { Count: > 1 } twins)
+            diagnostics.Add($"firmament-recognize-evidence-ambiguous: {twins.Count} faces fit the evidence of '{region}' ({string.Join(", ", twins.Take(6).Select(t => t.StepEntity))}), so it would not notice if they changed places. Add the center: {found[0].Declaration(name, measured.Value)}");
+    }
+
+    private static double? Area(ExpressionSyntax value)
+    {
+        if (value is not QuantitySyntax quantity || !FirmamentSyntaxValues.TryMeasure(quantity.Value, "", out var number) || !(number > 0)) return null;
+        return quantity.Unit.Text switch { "mm2" => number, "in2" => number * 645.16, _ => null };
     }
 
     private static IReadOnlyList<FirmamentV2ReplacementDecl> BindImportedReplacements(IEnumerable<DeclarationSyntax> declarations,

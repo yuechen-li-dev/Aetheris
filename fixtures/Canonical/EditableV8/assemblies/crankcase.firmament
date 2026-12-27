@@ -33,4 +33,21 @@ Subassembly Crankcase {
     Semantic Mount { Axis Axis = [0,0,0] -> [0,0,1]; DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
   </Assembly>
   anchor: Crankcase;
+  expose {
+    Region MainSupport1Bore = MainSupport1.Bore;
+    Region MainSupport2Bore = MainSupport2.Bore;
+    Region MainSupport3Bore = MainSupport3.Bore;
+    Region MainSupport4Bore = MainSupport4.Bore;
+    Region MainSupport5Bore = MainSupport5.Bore;
+  }
+  Interface<Contact> SupportsOnRailA {
+    a: Crankcase.CrankcaseRailA.Pad
+    b: [Crankcase.MainSupport1.Foot, Crankcase.MainSupport2.Foot, Crankcase.MainSupport3.Foot, Crankcase.MainSupport4.Foot, Crankcase.MainSupport5.Foot]
+    kind: Seated; count: 5
+  }
+  Interface<Contact> SupportsOnRailB {
+    a: Crankcase.CrankcaseRailB.Pad
+    b: [Crankcase.MainSupport1.Foot, Crankcase.MainSupport2.Foot, Crankcase.MainSupport3.Foot, Crankcase.MainSupport4.Foot, Crankcase.MainSupport5.Foot]
+    kind: Seated; count: 5
+  }
 }

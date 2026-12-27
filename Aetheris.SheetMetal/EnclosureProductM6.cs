@@ -221,10 +221,10 @@ public static class EnclosureProductFamilies
         var lidInstance = assembly.Ir.Instances.Single(item => item.Kind == AssemblyInstanceKind.Part && item.Path.Segments.Last() == "Lid");
         var geometryByInstance = assembly.Geometry!.Artifact.Instances.ToDictionary(item => item.InstanceStableId, StringComparer.Ordinal);
         var bodyBounds = geometryByInstance[bodyInstance.StableId].Metrics; var lidBounds = geometryByInstance[lidInstance.StableId].Metrics;
-        var measured = new[] { bodyBounds.Minimum[0] - lidBounds.Minimum[0], lidBounds.Maximum[0] - bodyBounds.Maximum[0], bodyBounds.Minimum[1] - lidBounds.Minimum[1], lidBounds.Maximum[1] - bodyBounds.Maximum[1] }.Min();
+        var measured = new[] { bodyBounds.Minimum[0] - lidBounds.Minimum[0], lidBounds.Maximum[0] - bodyBounds.Maximum[0], bodyBounds.Minimum[1] - lidBounds.Minimum[1], lidBounds.Maximum[1] - bodyBounds.Maximum[1] }.Min() - spec.LidThickness;
         var clearancePass = measured >= spec.MinimumClearance && measured <= spec.MaximumClearance;
         findings.Add(new(ProductDfmFindingKind.Interface, "assembly-dfm-lid-clearance", clearancePass ? SheetMetalDfmStatus.Pass : SheetMetalDfmStatus.Fail,
-            "Product.Closure", $"Authored nominal clearance is {spec.LidClearance:G4} mm; derived formed-envelope side clearance is {measured:G4} mm (policy {spec.MinimumClearance:G4}..{spec.MaximumClearance:G4} mm).", measured, spec.MinimumClearance));
+            "Product.Closure", $"Authored nominal clearance is {spec.LidClearance:G4} mm; measured side clearance between the lid's skirt and the body is {measured:G4} mm (policy {spec.MinimumClearance:G4}..{spec.MaximumClearance:G4} mm).", measured, spec.MinimumClearance));
         findings.Add(new(ProductDfmFindingKind.Interface, "assembly-dfm-tolerance-aware-fit",
             fit.VariationEnvelopeState == FitClassification.GuaranteedClearance ? SheetMetalDfmStatus.Pass : SheetMetalDfmStatus.Warning,
             fit.InterfacePath, $"Nominal {fit.NominalState}; production envelope {fit.VariationEnvelopeState} ({fit.MinimumPossibleSeparationMm:G4}..{fit.MaximumPossibleSeparationMm:G4} mm).",
@@ -292,7 +292,12 @@ public static class EnclosureProductFamilies
     private static string BuildSource(EnclosureProductSpec spec, string instanceName)
     {
         var body = $"{Id(instanceName)}BodySpec"; var lid = $"{Id(instanceName)}LidSpec"; var product = $"{Id(instanceName)}Spec";
-        var w = N(spec.Width); var d = N(spec.Depth); var h = N(spec.Height); var lw = N(spec.Width + 2 * spec.LidClearance); var ld = N(spec.Depth + 2 * spec.LidClearance);
+        var w = N(spec.Width); var d = N(spec.Depth); var h = N(spec.Height); 
+        // Both parts bend up outside their base at the same inside radius. The lid's skirt therefore clears the body's wall only
+        // when its base is larger by the clearance and by the body's sheet, on each side.
+        var outset = spec.LidClearance + spec.BodyThickness;
+        var lw = N(spec.Width + 2 * outset); var ld = N(spec.Depth + 2 * outset);
+        var bodyOutside = N(spec.Width + 2 * (spec.InsideRadius + spec.BodyThickness)); var lidInside = N(spec.Width + 2 * (outset + spec.InsideRadius));
         var seat = N(ExactBodySeatZ(spec));
         var variation = spec.ProductionVariation ?? new SheetMetalProductionVariation();
         return $$"""
@@ -309,7 +314,7 @@ public static class EnclosureProductFamilies
               Cut RightVent { On: Right; At: (45mm, 15mm); Profile: Slot; Width: 3mm; Length: 18mm; }
               Hole LidMountA { On: Body; Center: (12mm, 12mm); Diameter: {{N(spec.FastenerDiameter)}}mm; }
             }
-            Extend SheetMetal Lid { Hole LidMountA { On: Top; Center: ({{N(12 + spec.LidClearance)}}mm, {{N(12 + spec.LidClearance)}}mm); Diameter: {{N(spec.FastenerDiameter)}}mm; } }
+            Extend SheetMetal Lid { Hole LidMountA { On: Top; Center: ({{N(12 + outset)}}mm, {{N(12 + outset)}}mm); Diameter: {{N(spec.FastenerDiameter)}}mm; } }
             Interface LidClosure {
               Role Body requires DatumFrameCapable, DimensionalCapable; Role Lid requires DatumFrameCapable, DimensionalCapable;
               Lower FrameCoincident Lid.BodySeat Body.LidSeat OpposedDirection;
@@ -322,12 +327,12 @@ public static class EnclosureProductFamilies
             Assembly ElectronicsEnclosureProduct: EnclosureProduct {
               <Assembly ElectronicsEnclosureProduct>
                 <Part Body = ElectronicsEnclosure<Spec: Spec.Body>>
-                  Semantic Datums { DatumFrame LidSeat = [{{N(spec.Width / 2)}},{{N(spec.Depth / 2)}},{{seat}}] x [1,0,0] y [0,1,0] z [0,0,1]; Dimension Width = {{w}}mm; Dimension Overlap = {{N(spec.LidOverlap)}}mm; }
+                  Semantic Datums { DatumFrame LidSeat = [{{N(spec.Width / 2)}},{{N(spec.Depth / 2)}},{{seat}}] x [1,0,0] y [0,1,0] z [0,0,1]; Dimension Width = {{bodyOutside}}mm; Dimension Overlap = {{N(spec.LidOverlap)}}mm; }
                   Semantic Attachments { Point HoleA = [12,12,{{seat}}]; }
                 </Part>
                 <Part Lid = RemovablePanLid<Spec: Spec.Lid>>
-                  Semantic Datums { DatumFrame BodySeat = [{{N((spec.Width + 2 * spec.LidClearance) / 2)}},{{N((spec.Depth + 2 * spec.LidClearance) / 2)}},0] x [1,0,0] y [0,-1,0] z [0,0,-1]; Dimension Width = {{lw}}mm; Dimension Overlap = {{N(spec.LidOverlap)}}mm; }
-                  Semantic Attachments { Point HoleA = [{{N(12 + spec.LidClearance)}},{{N(12 + spec.LidClearance)}},0]; }
+                  Semantic Datums { DatumFrame BodySeat = [{{N(spec.Width / 2 + outset)}},{{N(spec.Depth / 2 + outset)}},0] x [1,0,0] y [0,-1,0] z [0,0,-1]; Dimension Width = {{lidInside}}mm; Dimension Overlap = {{N(spec.LidOverlap)}}mm; }
+                  Semantic Attachments { Point HoleA = [{{N(12 + outset)}},{{N(12 + outset)}},0]; }
                 </Part>
               </Assembly>
               Anchor: ElectronicsEnclosureProduct.Body.Datums.LidSeat;

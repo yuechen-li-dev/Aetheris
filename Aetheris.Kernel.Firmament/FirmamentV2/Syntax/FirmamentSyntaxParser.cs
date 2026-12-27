@@ -102,7 +102,7 @@ public static class FirmamentSyntaxParser
             var start = Current.Span.Start;
             RejectGeneralControlFlow();
             if (contexts.TryPeek(out var context) && context.StartsWith("Interface ", StringComparison.Ordinal)
-                && (Current.Text is "Role" or "Lower" or "Fit" or "Allow" or "ClearancePolicy" or "Variation"
+                && (Current.Text is "Role" or "Lower" or "Fit" or "Allow" or "ClearancePolicy" or "Variation" || Is("Engagement") && Peek(1).Text == ">"
                     || Is("Mate") && Peek(2).Text != ":")) return InterfaceClause();
             if (Take("replace"))
             {
@@ -115,7 +115,7 @@ public static class FirmamentSyntaxParser
                 if (Peek(1).Text == ":")
                 {
                     var name = Identifier(); Expect(":");
-                    var value = Expression();
+                    var value = Interval(Expression());
                     // Local compatibility production for historical ProfileDelta
                     // anchors. Both spellings produce the same call AST.
                     if (contexts.TryPeek(out var fieldOwner) && fieldOwner.StartsWith("ProfileDelta ", StringComparison.Ordinal)
@@ -217,7 +217,9 @@ public static class FirmamentSyntaxParser
             IdentifierSyntax? name = null;
             // Lowercase from was already a legal authored name. It becomes a link
             // only after the declaration name, never a newly reserved identifier.
-            if (Current.Kind == SyntaxTokenKind.Identifier && !LineBreak && (Current.Text == "from" || !IsClause(Current.Text))) name = Identifier();
+            if (Current.Kind == SyntaxTokenKind.Identifier && !LineBreak && (Current.Text == "from" || !IsClause(Current.Text)
+                // A clause goes on with an expression. A word before a body is a name, as in Corner Over { ... }.
+                || at + 1 < tokens.Length && tokens[at + 1].Text is "{" or "=")) name = Identifier();
             // Loss-aware STEP recovery uses quoted, externally supplied identities.
             if (name is null && type.Name.Text is "RecoveredRegion" or "RecoveredBend" or "RecoveredCut" && Current.Kind==SyntaxTokenKind.String)
             {
@@ -335,6 +337,15 @@ public static class FirmamentSyntaxParser
             return new(name, args, Span(name.Span.Start));
         }
 
+        /// <summary><c>lo..hi</c> after its first bound.</summary>
+        private ExpressionSyntax Interval(ExpressionSyntax minimum)
+        {
+            if (!(Is(".") && Peek(1).Text == ".")) return minimum;
+            at += 2;
+            var maximum = Expression(allowObject: false);
+            return new IntervalSyntax(minimum, maximum, Span(minimum.Span.Start));
+        }
+
         private StatementSyntax InterfaceClause()
         {
             var start = Current.Span.Start;
@@ -357,7 +368,19 @@ public static class FirmamentSyntaxParser
             {
                 var shaft = EndpointReference(); Expect("inside"); var bore = EndpointReference();
                 var perSide = Take("per"); if (perSide) { Expect("-"); Expect("side"); }
-                statement = new InterfaceFitSyntax(shaft, bore, perSide, Span(start));
+                ArgumentSyntax? limit = null;
+                if (Current.Text is "interference" or "clearance" or "thread")
+                {
+                    var name = Identifier(); var value = Interval(Expression(allowObject: false));
+                    limit = new(name, value, null, Span(name.Span.Start));
+                }
+                statement = new InterfaceFitSyntax(shaft, bore, perSide, Span(start)) { Limit = limit };
+            }
+            else if (keyword.Text == "Engagement")
+            {
+                Expect(">"); Expect("=");
+                var least = Expression(allowObject: false);
+                statement = new InterfacePolicySyntax(keyword, [new(new("Minimum", keyword.Span), least, null, least.Span)], Span(start));
             }
             else if (keyword.Text == "Allow")
             {
@@ -532,7 +555,7 @@ public static class FirmamentSyntaxParser
                         }
                         left = new FrameSyntax(left, axes.ToArray(), Span(start)); continue;
                     }
-                    if (Take("."))
+                    if (Is(".") && Peek(1).Text != "." && Take("."))
                     {
                         left = Take("[") ? new MemberSetSyntax(left, Arguments("]"), Span(start))
                             : new MemberSyntax(left, Identifier(), Span(start));
@@ -564,9 +587,16 @@ public static class FirmamentSyntaxParser
                     if (allowObject && Take("with")) { left = new WithSyntax(left, Block(), Span(start)); continue; }
                     if (Current.Kind == SyntaxTokenKind.Identifier && !LineBreak &&
                         (Current.Text is "mm" or "cm" or "m" or "deg" or "rad" or "s" or "ms" or "N" or "kN" or "MN" or "Pa" or "kPa" or "MPa" or "GPa"
-                            || left is LiteralSyntax { Kind: LiteralKind.Number } && Current.Span.Start == left.Span.Start + left.Span.Length)
+                            || (left is LiteralSyntax { Kind: LiteralKind.Number } || left is SequenceSyntax && FirmamentLengthUnits.IsAlias(Current.Text))
+                                && Current.Span.Start == left.Span.Start + left.Span.Length)
                         && left is LiteralSyntax or SequenceSyntax or ReferenceSyntax)
-                    { left = new QuantitySyntax(left, Identifier(), Span(start)); continue; }
+                    {
+                        var unit = Identifier();
+                        // 9.81m/s2 and 100cm^3 are other quantities, not lengths.
+                        var compound = Is("^") || Is("/") && Peek(1).Text is "s" or "s2";
+                        left = (compound ? null : FirmamentLengthUnits.Convert(left, unit, Span(start))) ?? new QuantitySyntax(left, unit, Span(start));
+                        continue;
+                    }
                     // A product-tree tag starts the next statement, including after
                     // a newline-terminated field such as units: mm. It is not '<'
                     // arithmetic or a generic argument list on the preceding value.
@@ -618,7 +648,15 @@ public static class FirmamentSyntaxParser
                 if (declarationParameters && name is null && value is ReferenceSyntax && Current.Kind == SyntaxTokenKind.Identifier)
                     name = Identifier(); // historical Template(Type parameter), same typed parameter node
                 ExpressionSyntax? fallback = Take("=") ? Expression(stopGreater: close == ">") : null;
-                args.Add(new(name, value, fallback, Span(start)));
+                RangeSyntax? range = null;
+                if (close == ">" && name is not null && Is("within"))
+                {
+                    var from = Previous.Span.Start + Previous.Span.Length;
+                    at++;
+                    var minimum = Expression(80, allowObject: false, stopGreater: true); Expect("."); Expect(".");
+                    range = new(minimum, Expression(80, allowObject: false, stopGreater: true), Span(from));
+                }
+                args.Add(new(name, value, fallback, Span(start)) { Range = range });
                 if (!Take(",") && !(close == "]" && !Is(close) && (LineBreak || value is ObjectSyntax { Name: not null }
                     || value is ObjectSyntax && Current.Kind == SyntaxTokenKind.Identifier && Peek(1).Text == "{"))) break;
             }

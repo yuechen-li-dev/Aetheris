@@ -76,6 +76,7 @@ the built geometry, so it cannot disagree with the part:
 | `boss.Height`, `boss.Diameter`, `boss.Length`, `boss.Width`, `boss.Radius` | Boss height above its support; round or rectangular size; corner radius |
 | `pocket.Depth`, `pocket.Diameter`, `pocket.Length`, `pocket.Width`, `pocket.Radius` | Pocket depth to its floor; size; corner radius |
 | `finish.Distance` | An equal-distance 45° chamfer (`EdgeFinish<Chamfer>`) |
+| `Shank`, `face(Body.Side("profile:..."))`, `Seat` | Diameter of one round face: a Region, a selector or a hole |
 
 `Length` runs along X and `Width` along Y, as `Rect2` writes `size: [x, y]`. A list
 of the same parameter on several features (`[left.Depth, right.Depth]`) is one
@@ -88,8 +89,40 @@ supply an allowance. A free-text note alone leaves the limits unresolved.
 centre of a boss or pocket (`to: left`). `basic: true` makes it theoretically exact
 (drawn boxed) and admits no tolerance.
 
+**`Thread`** says that a round wall is threaded, without modelling it. It is checked against the size that the wall is drawn at.
+See [threads](threads.md#a-thread-that-is-not-modelled).
+
 **`Note`** records part-level text such as material, standards references and finish.
 They read back as annotations.
+
+**`Reference`** shows a size in parentheses, `(80)`. It is information, not a
+requirement: the compiler measures it, so it takes no value and no tolerance, needs
+no datum, and never gets a [general tolerance](#general-tolerances). Name what it
+measures in one of three ways:
+
+```firmament
+Reference Width { between: [face(-X), face(+X)] }
+Reference Clearance { target: face(clearance.Wall) }
+Reference BottomEdge { edge: [face(-Z), face(-X)] }
+```
+
+- `between` two parallel planar faces is their distance.
+- `target` is the diameter of a cylindrical face, or of a list of the faces of one cylinder.
+- `edge` is the length of a straight edge, the diameter of a complete circle or the
+  radius of an arc. Write the two faces that meet in the edge, or an imported edge
+  such as `part.edge("#21")`. Two faces that meet in several edges are refused.
+
+To make a `between` or `target` reference a requirement, replace it with a `Distance`
+or `HoleDiameter` on the same faces and give it a tolerance. An edge has no such
+form, because a part is held to its faces. AP242 carries a reference as an
+`auxiliary` dimension, and imported ones are read the same way. Inspection plans and
+manufacturing drawings leave references out; reference sheets list them. See
+[`reference-dimensions.firmament`](../../../fixtures/Canonical/PMI/reference-dimensions.firmament).
+
+In Helios, click an edge and choose **Reference (80.000)**, or label it in the
+**Label** tab. An edge that runs square between two faces is written as `between`,
+and a hole's rim as `target`. When one of the faces becomes a datum, the record says
+so and offers a tolerance. It stays a reference until you enter one.
 
 Fillet radii, countersink callouts and locations between two features are not yet
 projected. A `Dimension` or `Location` that does not resolve to faces rejects.
@@ -293,6 +326,16 @@ requirements, including counterbore diameter and depth. Use
 `drawing generate --reference-only` to review the original PMI registers.
 Reference sheets are unsuitable for manufacture.
 
+## Controls must fit their faces
+
+A build refuses a control that contradicts the faces it names, with `pmi-geometric-tolerance-inapplicable`:
+
+- `zone: Cylindrical` or `zone: Spherical` on flat faces. Target a hole or shaft, or remove the zone.
+- `Cylindricity` on anything but a cylinder.
+- `Flatness` on a cylinder.
+
+Other combinations are written as authored, so check that they express your intent.
+
 ## Annotating native faces
 
 The complete buildable example is
@@ -470,9 +513,9 @@ Graphical-only annotations reject default passthrough. Missing dependencies,
 unresolved units, unsupported compound measures, unmapped body topology and changed bodies reject. Derived
 units retain their dimensional exponents while their length components and values normalize to mm. Non-metric
 auxiliary PMI pcurves also reject when their parameter domains cannot be proved
-safe to normalize. Geometry-only editing of annotated imports still requires
-explicit `geometryOnly: true`; source-PMI migration through topology edits is
-not admitted.
+safe to normalize. Moving or removing
+an imported hole [keeps source PMI](imported-feature-recognition.md#imported-annotations).
+Imported edge finishes still require `geometryOnly: true` on an annotated file.
 Unchanged annotation/re-export uses strict output admission: valid topology and
 bindings, closed imported shells, canonical geometry and 3D boundary consistency.
 A source hash proves identity; it does not require complete UV reconstruction.
@@ -484,9 +527,37 @@ be qualified. A physical boundary contradiction or unsupported normalization
 rejects export, including when `geometryOnly: true` is requested.
 
 `geometryOnly: true` explicitly excludes source PMI and reports that exclusion;
-it never modifies the original STEP file. Imported assembly-wide PMI and
-automatic promotion of part annotations into assembly requirements remain
-outside this single-part transfer path.
+it never modifies the original STEP file.
+
+### Part annotations in an assembly
+
+An assembly export keeps the datums, dimensions, tolerances and notes of its
+parts, both parts written in Firmament and `Step(...)` parts from other CAD
+systems. They are written once, on the part's shared product, and every
+occurrence refers to that product. A datum belongs to its part: two parts may
+each have a datum A. Part annotations do not become assembly requirements.
+
+The assembly has the last word. A `Note` in the root assembly's `Pmi` replaces a
+part's annotation when it targets that part's occurrence and has the annotation's
+name:
+
+```firmament
+// The plate's own size "bore" stays on every other plate.
+Pmi { Note bore { Target: Machine.Left; Text: "REAM 8 AT ASSEMBLY"; } }
+```
+
+- The export reports each replacement as `assembly-pmi-overrides-part`.
+- Only the targeted occurrence changes. It is written as a product of its own
+  when other occurrences keep the annotation. Inside a reusable Subassembly that
+  has other uses, replace it on all of them.
+- A note cannot replace a datum, or an annotation that another one depends on.
+  The export is refused with `assembly-pmi-override-unsupported`.
+
+`Step("vendor/housing", geometryOnly: true)` leaves a part's annotations out. A
+STEP part whose annotations cannot be carried whole, such as one with only
+graphical annotations, is refused with `firmament-step-source-pmi-unsupported`.
+A STEP file imported as an `Assembly` still requires `geometryOnly: true` when
+it contains annotations.
 
 ## Drawing balloons
 
@@ -603,12 +674,10 @@ Pattern-generated geometry may coexist with PMI, but the native lane does not ye
 ## Assembly release records and design notes
 
 PMI is owned by the document that declares it. A Part's `Pmi` describes that
-Part; assembling it does not copy, promote or reinterpret those requirements as
-assembly requirements. An assembly exported without its own `Pmi` or `Provenance` declaration has no
-assembly-owned PMI, even when its component sources contain PMI. This is
-intentional. Declare assembly requirements explicitly in the root `.firmasm`
-file, using the admitted assembly PMI forms below. The standalone Part export
-retains its own supported PMI. Mates determine placement; they do not infer
+Part, and [goes with it](#part-annotations-in-an-assembly) into an assembly
+without becoming an assembly requirement. Declare assembly requirements
+explicitly in the root `.firmasm` file, using the forms below; they win over a
+part's annotation of the same name. Mates determine placement; they do not infer
 manufacturing requirements or propagate tolerances.
 
 The assembly lane supports root-owned product annotations and a selected typed

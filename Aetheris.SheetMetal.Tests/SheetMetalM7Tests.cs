@@ -18,8 +18,8 @@ public sealed class SheetMetalM7Tests
         Assert.Equal(6, solution.ConstrainedDegreesOfFreedom);
         var lid = product.Assembly.Ir.Instances.Single(item => item.Path.Segments.Last() == "Lid");
         Assert.Equal(PlacementAuthority.MateDerived, lid.PlacementAuthority);
-        Assert.Equal(-1, lid.ResolvedTransform!.Matrix[12], 6);
-        Assert.Equal(-1, lid.ResolvedTransform.Matrix[13], 6);
+        Assert.Equal(-2.2, lid.ResolvedTransform!.Matrix[12], 6);
+        Assert.Equal(-2.2, lid.ResolvedTransform.Matrix[13], 6);
         Assert.Equal(41.4, lid.ResolvedTransform.Matrix[14], 5);
         Assert.Contains(definition.LocalDatums!, item => item.SemanticPath.EndsWith("Body.Datums.LidSeat", StringComparison.Ordinal));
         Assert.Contains(definition.LocalDatums!, item => item.SemanticPath.EndsWith("Lid.Datums.BodySeat", StringComparison.Ordinal));
@@ -30,13 +30,14 @@ public sealed class SheetMetalM7Tests
     [Fact]
     public void M6ReferenceFixture_ReproducesDetachedUnderregisteredClosure()
     {
-        var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Compatibility/Firmasm/SheetMetal/network-appliance-product-m6.firmasm"));
-        var product = EnclosureProductFamilies.Compile(source, Canonical, "m6-reference-network-appliance.firmasm");
-        var definition = Assert.Single(product.Assembly.Ir!.AssemblyDefinitions!);
+        var assembly = EnclosureProductFamilies.CompileAssemblyFile(Path.Combine(Root(), "fixtures/Compatibility/Firmasm/SheetMetal/network-appliance-product-m6.firmasm"));
+        // Badly seated, the lid runs into the body.
+        Assert.Equal("assembly-solid-overlap", Assert.Single(assembly.Diagnostics, d => d.Severity == AssemblyDiagnosticSeverity.Error).Code);
+        var definition = Assert.Single(assembly.Ir!.AssemblyDefinitions!);
         Assert.Empty(definition.LocalDatumMateSolutions ?? []);
         var localLid = definition.LocalInstances.Single(item => item.Path.Segments.Last() == "Lid");
         Assert.Equal(36, localLid.ResolvedTransform!.Matrix[14], 6);
-        var bodyGeometry = product.Assembly.Geometry!.Artifact.Instances.Single(item => item.InstanceStableId.EndsWith(".Body", StringComparison.Ordinal));
+        var bodyGeometry = assembly.Geometry!.Artifact.Instances.Single(item => item.InstanceStableId.EndsWith(".Body", StringComparison.Ordinal));
         Assert.Equal(41.4, bodyGeometry.Metrics.Maximum[2], 6);
         Assert.Equal(5.4, bodyGeometry.Metrics.Maximum[2] - localLid.ResolvedTransform.Matrix[14], 6);
     }

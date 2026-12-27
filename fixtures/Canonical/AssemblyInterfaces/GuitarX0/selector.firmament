@@ -15,5 +15,7 @@ Subassembly PickupSelector {
     </Part>
   </Assembly>
   anchor: PickupSelector;
+  // The tip is moulded onto the stem.
+  Interface<Contact> TipOnStem { a: SelectorStem; b: SelectorTip; kind: Fused; primary: SelectorStem }
   expose { DatumFrame Mount = SelectorRing.BottomSeat.Frame; }
 }

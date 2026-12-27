@@ -94,11 +94,17 @@ public sealed class StepPmiPresentationTests
             Assert.All(Step242SemanticPmiInspector.Inspect(File.ReadAllText(file)).Items, i => Assert.True(i.PresentationSupported, $"{Path.GetFileName(file)} #{i.EntityId}: {string.Join(", ", i.PresentationGaps)}"));
     }
 
+    // Auxiliary curves outside the part: listed, not located.
     [Trait("Category", "Slow")]
-    [Theory]
-    [InlineData("CTC/nist_ctc_04_asme1_ap242-e1.stp")] // composite datum features, projected zone
-    [InlineData("CTC/nist_ctc_05_asme1_ap242-e1.stp")] // auxiliary curves outside the part: listed, not located
-    public void NistPartsBecomeAGlbAndAReferenceDrawingWithEveryRecord(string file)
+    [Fact]
+    public void Ctc05BecomesAGlbAndAReferenceDrawingWithEveryRecord() => EveryRecordIsShown("CTC/nist_ctc_05_asme1_ap242-e1.stp");
+
+    // Composite datum features, a projected zone and a location sheet; its hidden-line views take 25 s.
+    [Trait("Category", "Release")]
+    [Fact]
+    public void Ctc04BecomesAGlbAndAReferenceDrawingWithEveryRecord() => EveryRecordIsShown("CTC/nist_ctc_04_asme1_ap242-e1.stp");
+
+    private static void EveryRecordIsShown(string file)
     {
         var step = File.ReadAllText(Nist(file));
         var count = Step242SemanticPmiInspector.Inspect(step).Items.Count;

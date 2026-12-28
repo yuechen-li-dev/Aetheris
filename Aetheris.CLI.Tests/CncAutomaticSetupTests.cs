@@ -22,6 +22,86 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
         return dir;
     }
 
+    private static string Pinned(string text)
+    {
+        var hash = System.Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+        return $$"""Model SupplierPlate { units: mm InlineStep part { path: "supplier.step" textSha256: "{{hash}}" } }""";
+    }
+
+    private static string ExportPlate(string design)
+    {
+        var built = Aetheris.Kernel.Firmament.FirmamentBuildAndExport.CompileSource(design);
+        Assert.True(built.IsSuccess,string.Join(" | ",built.Diagnostics.Select(d => d.Message)));
+        return built.Value.StepText.ReplaceLineEndings("\n");
+    }
+
+    [Fact]
+    public void PinnedStepDrivesThePostedJobAndMovingOneHoleInvalidatesPreviousMotion()
+    {
+        var dir = ReviewFolder();
+        var design = Design("CNC/step-drill-plate");
+        var asset = Path.Combine(dir,"supplier.step");
+        CncJob Revision(string input, string version)
+        {
+            var text = ExportPlate(input);
+            File.WriteAllText(asset,text);
+            var folder = Path.Combine(dir,version);
+            var draft = Run(0,"cnc-setup",asset,"--shop",Path.Combine(dir,"shop.firmament"),"--output",folder);
+            Assert.Equal(3,draft.GetProperty("proposal").GetProperty("exits").GetInt32());
+            var root = draft.GetProperty("job").GetString()!;
+            Run(0,"lock",root);
+            var output = Path.Combine(folder,"post");
+            var posted = Run(0,"build",root,"--post","linuxcnc","--output",output);
+            Assert.True(posted.GetProperty("canPost").GetBoolean());
+            var included = Assert.Single(Directory.EnumerateFiles(Path.Combine(output,"inputs"),"supplier.step",SearchOption.AllDirectories));
+            Assert.Equal(text,File.ReadAllText(included));
+            var job = FirmamentCncCompiler.Compile(root).Job!;
+            Assert.True(job.Complete);
+            var removal = job.Removal;
+            Assert.Equal(0,removal.ResidualVolume,6);
+            Assert.Equal(removal.Blank.Volume-removal.StepVolume,removal.RemovalVolume,6);
+            Assert.Equal(["Shaft","Counterbore","Countersink"],removal.Features.Where(f => f.Diameter != null).Select(f => f.Kind));
+            Assert.All(removal.RecoveredPlate!.Cuts,c => Assert.NotEmpty(c.StepEntities));
+            Assert.Equal(3,removal.RecoveredPlate.Cuts.Length);
+            return job;
+        }
+        var original = Revision(design,"first");
+        var revised = Revision(design.Replace("-20mm, 5mm","-12mm, 5mm"),"second");
+        Assert.Equal(original.Removal.StepVolume,revised.Removal.StepVolume,6);
+        Assert.NotEqual(original.Removal.RecoveredPlate!.Hash,revised.Removal.RecoveredPlate!.Hash);
+        Assert.Equal(-12,revised.Removal.Features.Single(f => f.Kind == "Shaft").X);
+        var stale = StockVerification.Verify(original with { Removal = revised.Removal });
+        Assert.False(stale.Verified);
+        Assert.Contains(stale.Findings,f => f.Code is "cnc-gouge" or "cnc-residual");
+
+        var first = Path.Combine(dir,"first");
+        var refused = Run(1,"cnc-setup",asset,"--shop",Path.Combine(dir,"shop.firmament"),"--output",first);
+        Assert.Contains("never overwritten",refused.GetProperty("message").GetString());
+        File.Copy(asset,Path.Combine(first,"supplier.step"),overwrite:true);
+        var blocked = Path.Combine(first,"stale");
+        Run(1,"build",Path.Combine(first,"review.firmament"),"--post","linuxcnc","--output",blocked);
+        Assert.False(Directory.Exists(blocked));
+    }
+
+    [Fact]
+    public void StepSetupRefusesExtraGeometryAndStalePins()
+    {
+        var block = ExportPlate(Design("Learn/03-machined-block"));
+        var resources = new Dictionary<string,string> { ["supplier.step"] = block };
+        var error = Assert.Throws<InvalidDataException>(() => CncSetupProposal.Generate(Pinned(block),resources));
+        Assert.Contains("STEP plate:",error.Message);
+        Assert.Contains("face",error.Message,StringComparison.OrdinalIgnoreCase);
+        var plate = ExportPlate(Design("CNC/step-drill-plate"));
+        var stale = Assert.Throws<InvalidDataException>(() => CncSetupProposal.Generate(Pinned(plate),resources));
+        Assert.Contains("source-pin-mismatch",stale.Message);
+        var blind = ExportPlate(Design("Features/Holes/blind-hole"));
+        var unsupported = Assert.Throws<InvalidDataException>(() => CncSetupProposal.FromStep(blind,out _));
+        Assert.Contains("blind",unsupported.Message,StringComparison.OrdinalIgnoreCase);
+        var underside = ExportPlate(Design("Features/Holes/counterbore").Replace("on: +Z","on: -Z"));
+        var flip = Assert.Throws<InvalidDataException>(() => CncSetupProposal.FromStep(underside,out _));
+        Assert.Contains("Flip the plate",flip.Message);
+    }
+
     [Theory]
     [InlineData("Learn/01-plate",88,58,0,10,1)]
     [InlineData("Learn/05-checked-plate",48,38,0,10,1)]

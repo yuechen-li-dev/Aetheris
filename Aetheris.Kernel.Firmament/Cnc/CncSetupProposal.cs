@@ -7,7 +7,23 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 /// <summary>A review proposal for the standard shop.firmament. No verification or post authority.</summary>
 public sealed record CncSetupProposal(string Model, Blank Blank, string Source, int Exits, string[] Tools)
 {
-    public static CncSetupProposal Generate(string part)
+    public StepPlateEvidence? RecoveredPlate { get; init; }
+
+    public static CncSetupProposal FromStep(string text, out string part)
+    {
+        var hash = Modules.FirmamentDependencyLock.HashText(text.Replace("\r\n","\n",StringComparison.Ordinal).Replace('\r','\n'));
+        part = $$"""
+            Model SupplierPlate {
+                units: mm
+                InlineStep part { path: "supplier.step"; textSha256: "{{hash}}" }
+            }
+            """ + "\n";
+        return Generate(part, new Dictionary<string,string> { ["supplier.step"] = text });
+    }
+
+    public static CncSetupProposal Generate(string part) => Generate(part, new Dictionary<string,string>());
+
+    public static CncSetupProposal Generate(string part, IReadOnlyDictionary<string,string> resources)
     {
         PerimeterPlanning.Box footprint = default;
         Blank Stock(PrismaticSectionStackConstruction stack)
@@ -23,7 +39,7 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 throw new InvalidDataException("Center the base in XY to keep both profile strips within the review mill's step-over.");
             return new(2*Math.Max(-x0,x1)+8, 2*Math.Max(-y0,y1)+8, bottom.From, stack.Slabs.Max(s => s.To)+2);
         }
-        var report = ComposeRemoval.InspectCore(part, ".", Stock, new Dictionary<string,string>());
+        var report = ComposeRemoval.InspectCore(part, ".", Stock, resources);
         var blank = report.Blank;
         if (report.ShadowVolume > 1e-6 || report.OutsideStack is not ([] or [{ Kind: "Chamfer", Support: "Top" }]))
             throw new InvalidDataException("Use top-accessible features and at most one top outside chamfer. An undercut or other finish needs a separate operation.");
@@ -145,7 +161,10 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
             }
             Job ReviewJob { target: Workpiece; stock: Billet; setups: [Op10] }
             """;
-        return new(report.Model,blank,source.ReplaceLineEndings("\n")+"\n",holes.Length,tools.ToArray());
+        return new(report.Model,blank,source.ReplaceLineEndings("\n")+"\n",holes.Length,tools.ToArray())
+        {
+            RecoveredPlate = report.RecoveredPlate
+        };
     }
 
     private static string Number(double n) => n.ToString("0.############", CultureInfo.InvariantCulture);

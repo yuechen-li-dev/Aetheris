@@ -1,0 +1,30 @@
+// Revision check: moving the mounting hole preserves the total removal volume.
+Model DrillPlate {
+    units: mm
+    Profile footprint = Rect2 { center: [0mm, 0mm]; size: [64mm, 36mm] }
+    Compose plate {
+        Base stock { profile: footprint; from: -3mm; to: 7mm; role: Stock }
+        Hole<Shaft> mounting {
+            on: +Z
+            center: [-20mm, 5mm]
+            diameter: 6mm
+            end: ThroughAll
+        }
+        Hole<Counterbore> seat {
+            on: +Z
+            center: [0mm, -5mm]
+            diameter: 6mm
+            counterboreDiameter: 10mm
+            counterboreDepth: 3mm
+            end: ThroughAll
+        }
+        Hole<Countersink> flush {
+            on: +Z
+            center: [20mm, 5mm]
+            diameter: 6mm
+            countersinkDiameter: 12mm
+            countersinkAngle: 90deg
+            end: ThroughAll
+        }
+    }
+}

@@ -51,6 +51,7 @@ public sealed record RemovalReport(string Model, Blank Blank, Band[] Bands, doub
     public double ShadowVolume => Bands.Sum(b => b.ShadowArea * (b.To - b.From));
     public IReadOnlyList<Assembly.ToleranceStackupResultIr> ToleranceStackups { get; init; } = [];
     public InspectionRequirements? Inspection { get; init; }
+    public StepPlateEvidence? RecoveredPlate { get; init; }
     [JsonIgnore] internal Aetheris.Kernel.Core.Brep.BrepBody? FinalBody { get; init; }
 }
 
@@ -66,8 +67,12 @@ public static class ComposeRemoval
     {
         var build = FirmamentBuildAndExport.CompileSource(source, directory, resources);
         if (!build.IsSuccess) throw new InvalidDataException(string.Join(" | ", build.Diagnostics.Select(d => d.Message)));
-        if (build.Value.RuntimeComposition is not { } bound)
-            throw new InvalidDataException("CNC needs a bound section stack. Use a Mechanical Compose or a Box with supported Modify holes.");
+        StepPlateEvidence? recovered = null;
+        var bound = build.Value.RuntimeComposition;
+        if (bound == null && build.Value.ExportedBodyCategory == "inline-step")
+            bound = StepPlateRecovery.Read(build.Value,out recovered);
+        if (bound == null)
+            throw new InvalidDataException("CNC needs a bound section stack. Use a Mechanical Compose, a Box with supported Modify holes or a pinned STEP plate.");
         var stack = Normalize(bound, out var diagnostics);
         if (stack is null || diagnostics.Count > 0) throw new InvalidDataException(string.Join(" | ", diagnostics));
         var blank = stockFor(stack);
@@ -131,6 +136,13 @@ public static class ComposeRemoval
         var step = Step242Importer.ImportBody(build.Value.StepText);
         if (!step.IsSuccess || !BrepMassProperties.TryEvaluateExactVolume(step.Value, out var mass))
             throw new InvalidDataException("Cannot verify volume from the reimported STEP boundary.");
+        if (recovered != null)
+        {
+            if (!BrepMassProperties.TryEvaluateExactVolume(build.Value.RuntimeBody!,out var original) ||
+                !Close(original.AbsoluteVolume,mass.AbsoluteVolume) || !Close(original.AbsoluteVolume,stack.AnalyticVolume))
+                throw new InvalidDataException("The imported volume, recovered sections and re-exported STEP must agree. Check the plate for unrecognized cuts.");
+            mass = original;
+        }
         var features = DescribeFeatures(feature).ToArray();
         var names = features.Select(f => f.Name).ToHashSet(StringComparer.Ordinal);
         var outside = build.Value.MaterializedFeatures.Where(r => r.Host != feature.Name || !names.Contains(r.Name))
@@ -142,7 +154,8 @@ public static class ComposeRemoval
         return new(build.Value.RuntimeAdmissionDocument?.ModelName ?? build.Value.DocumentName ?? feature.Name, blank, bands.ToArray(), stack.AnalyticVolume,
             mass.AbsoluteVolume, mass.ErrorBound, mass.EvaluationMethod, features, outside)
         {
-            FinalBody = step.Value,
+            RecoveredPlate = recovered,
+            FinalBody = recovered == null ? step.Value : build.Value.RuntimeBody,
             ToleranceStackups = build.Value.ToleranceStackups,
             Inspection = CharacteristicPlan.Requirements(build.Value, features)
         };

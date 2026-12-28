@@ -116,6 +116,9 @@ leave the CAD definition unchanged.
 
 ### Separate follow-ups
 
+See the [shop demo ladder](cam-shop-demo.md) for STEP recovery, workholding,
+flip setups, inspection fixtures and revision replay.
+
 General geometric rules that create obligations on surfaces without published
 PMI need an applicability and exception model of their own. M11 checks named
 controls. M12 consumes those published requirements. Machine dynamics,

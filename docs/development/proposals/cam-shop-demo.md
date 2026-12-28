@@ -1,0 +1,42 @@
+# CAM shop demo, from supplier STEP to a revised setup
+
+Continue the [CAM plan](cam-mvp.md) with a part a shop receives. Keep the imported
+solid and its revision as the reference throughout. A name inferred from geometry
+is a machining hypothesis. It conveys no original feature history, tolerance,
+material, datum or process approval.
+
+## Demo ladder
+
+| Step | What the operator does | What has to work before moving on |
+| --- | --- | --- |
+| M13 · Recover removal from STEP | Open a drilled plate and generate a +Z review job. | Recognize planar stock, cylindrical shafts and flat or conical seats. Account for every face. Compute blank minus product in sections, compare volume and check swept stock against STEP. Change a hole, regenerate and invalidate stale inputs. Reject an unrecognized feature with a remedy. |
+| M14 · Vise and soft jaws | Choose a shop vise and see two jaw blanks cut to fit the gripping band. | Derive contact and relief from the stock **at clamping time**. Declare jaw travel, minimum walls, grip and clearance in the shop library. Check cutter, shank and holder against both jaws, vise and supports during approach, cuts, links and retracts. Show the first unsafe move. |
+| M15 · Flip the part | Run OP10, turn over the actual remaining stock and run OP20. | Carry a rigid transform, datums, support and residual stock across the flip. Check reseating, accessibility, collisions and final coverage in part coordinates. Reject a reversed or unsupported registration. |
+| M16 · Inspection fixture | Select inspection characteristics and generate a nest and locator proposal. | Use the datum scheme and semantic PMI. Show contact, constrained degrees of freedom and probe access. Flag missing tolerances and inaccessible checks. Keep machining and inspection fixtures distinct. |
+| M17 · Helios walkthrough | Import, generate, inspect, export, replace the STEP and regenerate. | Bind the report and package to part, shop and setup revisions. Show what changed, whether the old jaws still fit, and which checks to repeat. A deliberate failure must point at the relevant geometry and block stale export. |
+
+## M13 acceptance
+
+The [STEP plate report](../reports/2026-12/cam-step-plate-m13.md) records the
+first working example and independent FreeCAD and LinuxCNC checks.
+
+Start with a single rectangular plate parallel to XY, a flat bottom, and separate
+through holes with optional +Z counterbores or countersinks. Use the existing
+Compose removal, tooling, stock verifier and controller replay. The subtraction
+proof is limited to this family. Do not implement unrestricted solid booleans
+or fit a mesh to a supplier surface. Keep the existing bonded pad as a review
+assumption until M14. A software pass never certifies a physical setup.
+
+Use a mixed plate and a second revision with the same volume but a moved hole.
+Keep the original STEP pins, analytic face evidence, section balance and one
+independent final stock comparison. Include a refusal for extra geometry and
+verify that old motion fails on the new target. Try an independently authored
+supplier solid before claiming general importer coverage.
+
+## Later options
+
+After the two-setup demonstration, evaluate modular plates and clamps, fourth
+axis tombstones, turning chucks and soft jaws, and assembly or test fixtures.
+Choose controller exports or existing CAM handoff with the shop. Keep OCCT
+available as an independent geometry check. Defer freeform conformal fixtures,
+five-axis machining and welding until their own examples justify them.

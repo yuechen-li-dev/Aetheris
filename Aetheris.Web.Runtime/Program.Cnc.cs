@@ -15,7 +15,9 @@ public static partial class Program
     {
         if (request.Source is not { Length: > 0 and <= 8_000_000 } source)
             throw new WebRuntimeException("cnc-input", "Provide a self-contained Mechanical part.");
-        try { return CncSetupProposal.Generate(source); }
+        if (request.ProjectDocuments is { } docs && (docs.Count > 64 || docs.Values.Sum(s => (long)s.Length) + source.Length > 8_000_000))
+            throw new WebRuntimeException("cnc-input", "Keep the part and STEP resources within the CNC project limit of 8 million characters.");
+        try { return request.ProjectDocuments == null ? CncSetupProposal.Generate(source) : CncSetupProposal.Generate(source,request.ProjectDocuments); }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
         {
             throw new WebRuntimeException("cnc-setup",error.Message);

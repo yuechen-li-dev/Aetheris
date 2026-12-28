@@ -7,6 +7,47 @@ namespace Aetheris.CLI;
 
 internal static class CncCommand
 {
+    internal static int Propose(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        const string usage = "Usage: aetheris cnc-setup <plate.step> --shop <shop.firmament> --output <new-folder> [--json]";
+        if (args is ["--help"] or ["-h"]) { stdout.WriteLine(usage); return 0; }
+        bool json = args.Contains("--json");
+        if (args.Where(a => a != "--json").ToArray() is not [var file,"--shop",var shop,"--output",var directory])
+        { stderr.WriteLine(usage); return 2; }
+
+        try
+        {
+            var output = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            if (File.Exists(output) || Directory.Exists(output))
+                throw new InvalidDataException("Choose a new output folder. Existing setups are never overwritten.");
+            var bytes = File.ReadAllBytes(file);
+            using var reader = new StreamReader(new MemoryStream(bytes),new System.Text.UTF8Encoding(false,true));
+            var proposal = CncSetupProposal.FromStep(reader.ReadToEnd(),out var part);
+            var shopBytes = File.ReadAllBytes(shop);
+            var staged = output+"."+Guid.NewGuid().ToString("N")+".tmp";
+            Directory.CreateDirectory(staged);
+            try
+            {
+                File.WriteAllBytes(Path.Combine(staged,"supplier.step"),bytes);
+                File.WriteAllBytes(Path.Combine(staged,"shop.firmament"),shopBytes);
+                File.WriteAllText(Path.Combine(staged,"part.firmament"),part);
+                File.WriteAllText(Path.Combine(staged,"review.firmament"),proposal.Source);
+                Directory.Move(staged,output);
+            }
+            finally { if (Directory.Exists(staged)) Directory.Delete(staged,true); }
+            var job = Path.Combine(output,"review.firmament");
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "cnc-setup", success = true, job, proposal },CliRunner.JsonOptions));
+            else stdout.WriteLine($"Draft for review only. Check material, tools and workholding, then lock and verify {job}");
+            return 0;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or ArgumentException or FormatException or UnauthorizedAccessException)
+        {
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "cnc-setup", success = false, message = e.Message },CliRunner.JsonOptions));
+            else stderr.WriteLine(e.Message);
+            return 1;
+        }
+    }
+
     internal static int Run(string source, bool build, string? output, bool json, TextWriter stdout, TextWriter stderr,
         bool requireComplete, bool verifyStock, bool requirePlan, bool post = false, string? replayNc = null)
     {

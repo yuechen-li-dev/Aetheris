@@ -16,6 +16,20 @@ Pass a map of project-relative paths to source text. Include the CNC root,
 its target part and the shop library. The worker can generate a missing
 dependency lock. It checks any lock you supply.
 
+For a [supported STEP plate](../../docs/public/firmament/cnc.md#start-from-a-supplier-step),
+pass the pinned InlineStep source and its STEP text together. Keep the same
+asset map for the build. The proposal contains inferred geometry and a draft
+job. Use the build result to check the plan.
+
+```js
+const assets = { 'supplier.step': stepText };
+const draft = await worker.proposeCnc(partSource, assets);
+const review = await worker.buildCnc('review.firmament', {
+  ...assets, 'part.firmament': partSource,
+  'shop.firmament': shopSource, 'review.firmament': draft.source
+});
+```
+
 ```js
 const worker = await Aetheris.create({ worker: true });
 try {

@@ -226,6 +226,7 @@ public static class CliRunner
             return args[0] switch
             {
                 "build" => RunBuild(args.Skip(1).ToArray(), stdout, stderr),
+                "cnc-setup" => CncCommand.Propose(args[1..],stdout,stderr),
                 "mesh" => RunMesh(args.Skip(1).ToArray(), stdout, stderr),
                 "validate" => RunValidate(args.Skip(1).ToArray(), stdout, stderr),
                 "frontend-shadow" => FrontendShadowCommand.Run(args.Skip(1).ToArray(), stdout, stderr),
@@ -5962,6 +5963,7 @@ Model CanonicalPanel {
         stdout.WriteLine();
         stdout.WriteLine("Examples:");
         stdout.WriteLine("  aetheris validate bracket.firmament");
+        stdout.WriteLine("  aetheris cnc-setup plate.step --shop shop.firmament --output artifacts/local/cnc/draft");
         stdout.WriteLine("  aetheris build job.firmament --require-planned --output artifacts/local/cnc/review");
         stdout.WriteLine("  aetheris build bracket.firmament");
         stdout.WriteLine("  aetheris view bracket.firmament");

@@ -17,6 +17,23 @@ The tray spans Z −4 to +4 mm. Its 72 × 44 × 10 mm blank ends at +6 mm. Its R
 
 The generator assumes 6061-T6 aluminum and proposes synthetic tool sizes and cutting data. It does not infer availability, inspection strategy, bore capability or holding force from geometry. Review the assumptions before use. A successful geometric replay alone cannot establish that a specified fit will be achieved.
 
+## Start from a supplier STEP
+
+For a rectangular plate, the CLI can derive a review project directly from the solid. Try the [drill plate](../../../fixtures/Canonical/CNC/step-drill-plate.firmament) with the [example shop](../../../fixtures/Canonical/CNC/shop.firmament). Replace the first command's output with your own STEP to try another part.
+
+```sh
+aetheris build fixtures/Canonical/CNC/step-drill-plate.firmament --output artifacts/local/drill.step
+aetheris cnc-setup artifacts/local/drill.step --shop fixtures/Canonical/CNC/shop.firmament --output artifacts/local/drill-review
+aetheris lock artifacts/local/drill-review/review.firmament
+aetheris build artifacts/local/drill-review/review.firmament --require-planned --output artifacts/local/drill-check
+```
+
+Open `drill-check/review.html` to inspect the cuts. The draft folder holds the original bytes as `supplier.step`, a pinned `part.firmament`, a copy of the shop file and the proposed job. The command requires a new folder. It assumes the example shop's declarations, a bonded pad and example aluminum stock. Check those choices before relying on any result. Generating the draft alone does not verify a job.
+
+Use one closed solid with a flat rectangular base, sides parallel to the world axes and the drilling face up. Keep the base centered within 1 mm of the origin in X and Y. Through holes may have one flat counterbore or a 90° countersink opening on +Z. The generator rejects extra cuts, blind bottoms, interrupted holes and unsupported surfaces. Align the part, choose a separate process or supply an authored job when those limits apply.
+
+In `job.json`, `removal.recoveredPlate` connects each inferred hole to its source wall faces and STEP entities. Names are local to that revision. Recovery does not establish design intent, machining tolerances or fixture strength. The verifier compares swept stock to the imported boundary. On a revision, regenerate in a new folder and compare locations as well as volumes. Moving a hole can leave the volume unchanged.
+
 ## Mill a block with a raised pad
 
 The [Machined block job](../../../fixtures/Canonical/CNC/machined-block.firmament) uses the [features lesson](../../../fixtures/Canonical/Learn/03-machined-block.firmament). Its square pad keeps sharp outside corners. The end mill follows a quarter circle around each one. The relief pocket uses R4 inside corners so the Ø6 rougher has room for its wall allowance. The Ø4 finisher follows a 2 mm centerline radius.

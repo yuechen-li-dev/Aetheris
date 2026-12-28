@@ -33,6 +33,15 @@ independent final stock comparison. Include a refusal for extra geometry and
 verify that old motion fails on the new target. Try an independently authored
 supplier solid before claiming general importer coverage.
 
+## M14 acceptance
+
+The [vise and soft jaw report](../reports/2026-12/cam-vise-m14.md) covers
+a pre-sized plate, generated jaw solids, independent STEP and interpreter
+checks and deliberate cutter, shank and holder conflicts. The
+[walkthrough](../../public/firmament/cnc.md#grip-a-pre-sized-plate-in-soft-jaws)
+uses the same mixed-hole plate as M13. Carry the actual remaining stock and
+the installed work coordinates into M15 before attempting a second setup.
+
 ## Later options
 
 After the two-setup demonstration, evaluate modular plates and clamps, fourth

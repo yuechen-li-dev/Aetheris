@@ -30,19 +30,20 @@ function showProgram(s){
   const head=add(root,'div');head.className='row';
   add(head,'h2','Setup replay');
   const events=run.events;
-  add(head,'b',events.length+' events · '+(run.errors.length?'Replay failed':run.ready?'Motion checked':'Partial paths only'));
   const v=data.verification;
+  const blocked=v?.findings.some(f=>f.fixtureContact);
+  add(head,'b',events.length+' events · '+(blocked?'Fixture clearance failed':run.errors.length?'Replay failed':run.ready?'Motion checked':'Partial paths only'));
   const check=add(root,'div');check.id='stockCheck';
-  add(check,'b','Stock against final STEP · '+(v?.status??'Unchecked'));
+  add(check,'b',blocked?'Post blocked · fixture clearance': 'Stock against final STEP · '+(v?.status??'Unchecked'));
   if(v?.verified)check.className='ok';
   if(!v)add(check,'p','Resolve outstanding operations and declare travel limits, then build with --require-verified.');
-  if(v?.columns){
+  if(v?.columns&&!blocked){
     add(check,'p',fmt(v.columns)+' columns at '+fmt(v.pitch)+' mm · XY comparison within '+(Math.ceil(v.horizontalBound*1000)/1000)+' mm · Geometric review only.');
     if(v.events===events.length)add(check,'p','Removal in mm³ · STEP '+fmt(blank.volume-report.stepVolume)+' · Swept estimate '+fmt(v.removed)+' · Bounds '+fmt(v.removalLower)+' – '+fmt(v.removalUpper));
   }
   for(const f of v?.findings??[]){
     const p=f.witness;
-    add(check,'p',(f.eventNumber?'#'+f.eventNumber+' · ':'')+(f.operation?f.operation+' · ':'')+f.message+
+    add(check,'p',(f.fixtureContact?'':(f.eventNumber?'#'+f.eventNumber+' · ':'')+(f.operation?f.operation+' · ':''))+f.message+
       (p?' Work XYZ ('+[p.xy.x,p.xy.y,p.z].map(fmt).join(', ')+') mm':'')+(f.targetZ!=null?' · STEP Z '+fmt(f.targetZ)+' mm':''));
   }
   const process=s.process;
@@ -73,6 +74,22 @@ function showProgram(s){
   const top=blank.top-s.origin[2],bottom=blank.bottom-s.origin[2],cycle=s.plateCycle;
   const pad=cycle?.profile?.support,exit=cycle?.reliefs[0];
   const section=exit&&!pad&&s.holes.length===1&&run.ready;
+  const vise=cycle?.vise, finding=v?.findings.find(f=>f.fixtureContact), hit=finding?.fixtureContact;
+  const jaws=vise?[vise.fixed,vise.moving]:[];
+  const fixture=vise?[...vise.hardware.slice().reverse(),...jaws.flatMap(j=>[j.support,j.wall])]:[];
+  if(vise){
+    add(root,'h3',vise.name+' · '+fmt(vise.opening)+' mm between backs · '+fmt(vise.grip)+' mm grip · '+fmt(vise.clearance)+' mm clearance');
+    for(const [i,jaw] of jaws.entries()){
+      const line=add(root,'p');
+      add(line,'b',i?'Moving jaw (−Y)':'Fixed jaw (+Y)');
+      add(line,'span',' · '+fmt(jaw.seat)+' mm seat'+(jaw.limitingHole?' to clear '+jaw.limitingHole:'')+
+        ' · '+fmt(jaw.contactArea)+' mm² nominal contact · ');
+      const link=add(line,'a','Save jaw source');
+      link.href='data:text/plain;charset=utf-8,'+encodeURIComponent(jaw.source);
+      link.download=jaw.name+'.firmament';
+    }
+    add(root,'p','Gold cutter · silver shank · blue holder. Jaw forces, fasteners and machine motion outside the program require separate review.');
+  }
   add(root,'p','Work coordinates in mm. Teal shows feed, dashed blue shows rapid travel. Playback is illustrative. '+
     (pad?'The raised pad stays bonded inside the finished outline through release. Amber rings show the cutter envelope. Bond strength and cutting loads are unverified.':
     section?'Section through the hole shows facing at pass end and the drill point inside the backing relief.':'Review only. Check coverage below before relying on individual paths.'));
@@ -87,7 +104,29 @@ function showProgram(s){
   }
   let x0=stockX,x1=stockX+blank.width,y0=stockY,y1=stockY+blank.depth;
   for(const m of events){x0=Math.min(x0,m.to.xy.x);x1=Math.max(x1,m.to.xy.x);y0=Math.min(y0,m.to.xy.y);y1=Math.max(y1,m.to.xy.y)}
+  if(vise){
+    const r=Math.max(...s.tools.map(t=>t.cutter.diameter))/2;
+    x0-=r;x1+=r;y0-=r;y1+=r;
+    for(const b of fixture){
+      if(b.name==='Vise bed')continue;
+      x0=Math.min(x0,b.x0);x1=Math.max(x1,b.x1);y0=Math.min(y0,b.y0);y1=Math.max(y1,b.y1);
+    }
+  }
   const plan=view('XY  /  TOP',x0,y0,x1-x0,y1-y0);
+  const vy0=vise&&Math.min(...fixture.map(b=>b.y0)),vy1=vise&&Math.max(...fixture.map(b=>b.y1));
+  const vz0=vise&&Math.min(...fixture.map(b=>b.z0));
+  const vz1=vise&&Math.max(s.clearanceZ+Math.max(...s.tools.map(t=>t.stickout))+10,...fixture.map(b=>b.z1));
+  const viseView=vise&&view('YZ  /  VISE     −Y  MOVING                          FIXED  +Y',vy0,vz0,vy1-vy0,vz1-vz0);
+  function hardware(g,side,warning){
+    for(const b of fixture){
+      const wall=b.name.endsWith('wall'),shelf=b.name.endsWith('support');
+      if(!side&&b.name==='Vise bed')continue;
+      g.fillStyle=warning&&hit.obstacle===b.name?'#fe644b':wall?'#58b1a2':shelf?'#347f78':'#536d7b';
+      g.strokeStyle='#142e38';g.lineWidth=.28;
+      const rect=side?[b.y0,b.z0,b.y1-b.y0,b.z1-b.z0]:[b.x0,b.y0,b.x1-b.x0,b.y1-b.y0];
+      g.fillRect(...rect);g.strokeRect(...rect);
+    }
+  }
   const side=section&&view('XZ  /  Y '+fmt(s.holes[0].y),stockX,bottom-exit.depth-1,blank.width,s.clearanceZ-bottom+exit.depth+3);
   const support=pad&&view('SUPPORT  /  '+fmt(pad.width)+' × '+fmt(pad.depth)+' × '+fmt(pad.height)+' mm   ·   '+cycle.reliefs.length+' RELIEFS',x0,y0,x1-x0,y1-y0);
   const profile=report.bands.flatMap(b=>b.regions).find(r=>r.boundaries.some(v=>v.kind==='Base'));
@@ -132,7 +171,7 @@ function showProgram(s){
     }
     tick(start);
   };
-  function draw(passIndex,stopAt,progress=Number(slider.value)/10000*spans.length){
+  function draw(passIndex,stopAt,progress=Number(slider.value)/10000*spans.length,contact=false){
     const k=passIndex??Math.min(spans.length-1,Math.floor(progress)), span=spans[k];
     selected=k;
     spans.forEach((a,j)=>a.button.setAttribute('aria-pressed',k===j));
@@ -144,6 +183,7 @@ function showProgram(s){
       (cut?' · '+cut.name+' · '+fmt(cut.rpm)+' rpm · Feed '+fmt(cut.feedMmPerMin)+' mm/min · Entry '+fmt(cut.entryMmPerMin)+' mm/min · Coolant '+cut.coolant:' · No cutting data'):'';
     let rest=(progress-k)*span.length;
     const c=plan();
+    if(vise)hardware(c,false,contact);
     c.fillStyle='#47616a';c.fillRect(stockX,stockY,blank.width,blank.depth);
     let level=top,pose=events[span.i].from, current=events[span.i], index=span.i;
     const cuts=[];
@@ -153,7 +193,7 @@ function showProgram(s){
       if(m.mode==='State')continue;
       const axial=['Drill','Counterbore','Countersink','BoreRough','BoreFinish'].includes(m.kind);
       if(pad&&i<span.i&&!axial&&(m.stage==='Face'||m.mode==='Rapid'||m.stage==='Rough'))continue;
-      const t=i<span.i||stopAt!=null?1:Math.min(1,rest/(m.length||1));
+      const t=contact&&i===stopAt?hit.fraction:i<span.i||stopAt!=null?1:Math.min(1,rest/(m.length||1));
       const a=m.from.xy,b=m.to.xy;
       let x=a.x+t*(b.x-a.x),y=a.y+t*(b.y-a.y),z=m.from.z+t*(m.to.z-m.from.z);
       c.beginPath();c.moveTo(a.x,a.y);
@@ -184,6 +224,22 @@ function showProgram(s){
     const cutter=tools.get(current.tool).cutter,r=cutter.diameter/2;
     c.setLineDash([]);c.beginPath();c.arc(pose.xy.x,pose.xy.y,r,0,2*Math.PI);
     c.fillStyle='#ffb96685';c.fill();c.strokeStyle='#ffbe62';c.lineWidth=blank.width/240;c.stroke();
+    if(viseView){
+      const g=viseView(),tool=tools.get(current.tool);
+      hardware(g,true,contact);
+      g.fillStyle='#b6d4d2';g.fillRect(stockY,bottom,blank.depth,level-bottom);
+      const y=pose.xy.y,z=pose.z;
+      const color=(name,safe)=>contact&&hit.component===name?'#fe644b':safe;
+      g.fillStyle=color('holder','#79aaf5');
+      g.fillRect(y-tool.holderDiameter/2,z+tool.stickout,tool.holderDiameter,9);
+      const shank=tool.shankDiameter??cutter.diameter;
+      g.fillStyle=color('shank','#d6d9e0');g.fillRect(y-shank/2,z+cutter.fluteLength,shank,tool.stickout-cutter.fluteLength);
+      g.fillStyle=color('cutter','#ffbe62');
+      const flat=(cutter.tipDiameter??0)/2,point=cutter.pointAngle?(r-flat)/Math.tan(cutter.pointAngle*Math.PI/360):0;
+      g.beginPath();g.moveTo(y-flat,z);g.lineTo(y+flat,z);g.lineTo(y+r,z+point);
+      g.lineTo(y+r,z+cutter.fluteLength);g.lineTo(y-r,z+cutter.fluteLength);g.lineTo(y-r,z+point);g.fill();
+      g.strokeStyle='#182c36';g.lineWidth=.2;g.closePath();g.stroke();
+    }
     if(support){
       const g=support();
       g.fillStyle='#47616a';g.fillRect(stockX,stockY,blank.width,blank.depth);
@@ -228,7 +284,18 @@ function showProgram(s){
     }
     replayFrame=requestAnimationFrame(tick);
   };
-  slider.value=10000;draw();
+  if(hit){
+    const jump=add(check,'button','Show first clearance failure');
+    jump.onclick=()=>{
+      pause();
+      const i=finding.eventNumber-1,k=spans.findIndex(a=>a.i<=i&&a.end>=i);
+      if(k<0)return;
+      const span=spans[k],at=events.slice(span.i,i).reduce((sum,m)=>sum+m.length,0)+hit.fraction*events[i].length;
+      slider.value=10000*(k+at/span.length)/spans.length;
+      draw(k,i,undefined,true);
+    };
+    jump.click();
+  }else{slider.value=10000;draw()}
 }
 """;
 }

@@ -98,7 +98,9 @@ internal sealed class MachiningInventory(RemovalReport report)
                         }
                     }
                     else if (kind == "Shaft" && f.SeatDepth is double seatDepth && f.Diameter is double diameter &&
-                        band.From >= f.To - seatDepth - 1e-8)
+                        // Slabs are split at the exact seat plane. Another feature can end
+                        // one ULP below it, where the material still contains only the core.
+                        band.From >= f.To - seatDepth)
                     {
                         // The upper disk contains both the through core and the annular seat.
                         // Assign the core once along the full shaft, irrespective of other slab breaks.

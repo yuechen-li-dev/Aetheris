@@ -10,6 +10,7 @@ public sealed record CncTool(string Name, string Kind, double Diameter, double F
 public sealed record CncAssembly(string Name, int Slot, CncTool Cutter, double Stickout, double HolderDiameter)
 {
     public CuttingData? CuttingData { get; init; }
+    public double? ShankDiameter { get; init; }
 }
 public sealed record MillingPolicy(string Name, string Tool, double MaxStepDown, double MaxStepOver,
     double WallAllowance, double FloorAllowance);
@@ -262,8 +263,11 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
                 throw a.Error("stickout", $"Expose the full flute length of {cutter.Name} and leave some shank in the holder.");
             var holder = Length(a, "holderDiameter");
             if (holder < cutter.Diameter) throw a.Error("holderDiameter", "Use a holder envelope at least as wide as this cutter.");
+            var shank = a.Has("shankDiameter") ? Length(a,"shankDiameter") : cutter.Diameter;
+            if (shank > holder) throw a.Error("shankDiameter","Choose a holder at least as wide as the shank.");
             assemblies.Add(a.Name, new(a.Name, Count(a, "slot"), cutter, projection, holder)
             {
+                ShankDiameter = shank,
                 CuttingData = a.Has("cuttingData") ? a.Link("cuttingData", recipes) : null
             });
         }
@@ -297,6 +301,8 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var inspection = BindInspection(root, report.Inspection?.Characteristics ?? []);
         var inventory = MachiningInventory.Derive(report);
         var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
+        if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Vise != null))
+            throw root.Error("setups", "Use one vise setup. Stock transfer and reclamping require separate verification.");
         if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Profile != null))
             throw root.Error("setups", "Keep the bonded part in one setup. Stock transfer and rebonding are unsupported.");
         foreach (var item in entries.Values.Where(e => !Ordinary(e))) item.Finish();
@@ -328,7 +334,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
 
     private static bool IsInventory(string kind) => kind is "RectangularStock" or "FlatEndMill" or "Drill" or "Counterbore" or "BoringTool" or "ChamferMill";
     private static bool IsCatalogType(string kind) => IsInventory(kind) || kind is "MachineLimits" or "CuttingData";
-    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "BondedPad" or "InspectionStep";
+    private static bool IsBuiltIn(string kind) => IsCatalogType(kind) || kind is "ToolAssembly" or "MillingSetup" or "PlateCycle" or "ProfiledPlateCycle" or "VisePlateCycle" or "BondedPad" or "InspectionStep";
 
     private RemovalReport InspectTarget(Entry job, string target, Blank blank)
     {
@@ -432,7 +438,8 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         if (s.Has("plateCycle"))
         {
             var p = s.Link("plateCycle", entries);
-            if (p.Kind is not ("PlateCycle" or "ProfiledPlateCycle")) throw s.Error("plateCycle", "Select a PlateCycle or ProfiledPlateCycle.");
+            if (p.Kind is not ("PlateCycle" or "ProfiledPlateCycle" or "VisePlateCycle"))
+                throw s.Error("plateCycle", "Select a PlateCycle, ProfiledPlateCycle or VisePlateCycle.");
             var face = p.Link("facing", policies);
             if (face.WallAllowance != 0 || face.FloorAllowance != 0)
                 throw p.Error("facing", "Face to final size using a zero-allowance policy.");
@@ -448,13 +455,19 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
                 cycle = cycle with { Reliefs = [new(new(Number(center[0],"mm")-xyz[0], Number(center[1],"mm")-xyz[1]),
                     Length(p,"exitDiameter"), Length(p,"exitDepth"))] };
             }
-            else
+            else if (p.Kind == "VisePlateCycle")
             {
-                cycle = BindProfile(p, cycle, xyz);
+                var chamfer = p.Has("chamfer") ? p.Link("chamfer",assemblies) : null;
+                if (chamfer != null && chamfer.Cutter.Kind != "ChamferMill")
+                    throw p.Error("chamfer","Select a chamfer mill for countersinks.");
+                cycle = cycle with { Vise = BindVise(p,setup,report), ViseChamfer = chamfer?.Name };
             }
+            else cycle = BindProfile(p, cycle, xyz);
             setup = setup with { PlateCycle = cycle };
         }
         var requirements = inventory.Assess(setup);
+        if (setup.PlateCycle?.Vise != null && requirements.Operations.Any(o => o.Kind is "Profile" or "Chamfer"))
+            throw s.Error("plateCycle","Profiling would remove the jaw contact. Use stock at final XY size without a rim finish, or use a bonded profile cycle.");
         if (setup.IslandClearing != null && requirements.Operations.Count(o => o.Kind == "Island") != 1)
             throw s.Error("islandClearing","The clearing study requires one circular island. Remove islandClearing for this setup.");
         if (setup.PlateCycle?.Profile != null && requirements.Operations.Count(o => o.Kind == "Profile") != 1)

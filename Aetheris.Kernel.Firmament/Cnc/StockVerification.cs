@@ -5,7 +5,10 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 
 public sealed record TravelLimits(WorkPose Min, WorkPose Max);
 public sealed record StockFinding(string Code, string Message, int? EventNumber = null,
-    string? Operation = null, WorkPose? Witness = null, double? TargetZ = null);
+    string? Operation = null, WorkPose? Witness = null, double? TargetZ = null)
+{
+    public FixtureContact? FixtureContact { get; init; }
+}
 public sealed record StockPass(string? Operation, string? Stage, string? Tool, double Removed);
 /// <summary>Optional row-major center samples from one completed replay, in part coordinates.</summary>
 public sealed record StockSurface(int Width, int Height, ReadOnlyMemory<double> Target, ReadOnlyMemory<double> Remaining);
@@ -141,7 +144,19 @@ internal sealed partial class SweptStock
                 throw new InvalidDataException($"Unsupported inclined arc, taper ramp or ascending feed at event {number}.");
             if (radius <= halfDiagonal || !double.IsFinite(radius))
                 throw new InvalidDataException("The cutter is too small for the verification grid.");
-            if (z+origin[2] < blank.Bottom+Epsilon)
+            if (cycle.Vise is { } vise && ViseClearance.First(vise,m,tool) is { } hit)
+            {
+                var fix = hit.Component switch
+                {
+                    "holder" => "Increase projection within the tool limits or lower the fixture.",
+                    "shank" => "Use a longer flute or narrower shank, or lower the fixture.",
+                    _ => "Reduce grip height, move the cut or change the fixture."
+                };
+                var reason = $"Event {number} · {m.Operation} / {hit.Move} · {tool.Name} {hit.Component} cannot clear {hit.Obstacle} by {hit.RequiredClearance:0.###} mm. {fix}";
+                return new("Failed",number,heights.Length,Pitch,3*halfDiagonal,Epsilon,removed,0,blank.Volume,passes.ToArray(),
+                    [new StockFinding("cnc-vise-"+hit.Component,reason,number,m.Operation,hit.Position) { FixtureContact = hit }]);
+            }
+            if (cycle.Vise == null && z+origin[2] < blank.Bottom+Epsilon)
             {
                 double penetration = blank.Bottom-z-origin[2];
                 if (penetration >= tool.Stickout-Epsilon)
@@ -164,7 +179,9 @@ internal sealed partial class SweptStock
             var inner = stroke.Offset(-halfDiagonal);
             var holder = new CutterStroke(path,0,0,tool.HolderDiameter/2+halfDiagonal);
             bool checkHolder = floor+tool.Stickout <= blank.Top+Epsilon;
-            var envelope = checkHolder ? holder.Envelope() : outer.Envelope();
+            var shank = new CutterStroke(path,0,0,(tool.ShankDiameter ?? cutter.Diameter)/2+halfDiagonal);
+            bool checkShank = tool.ShankDiameter > cutter.Diameter && floor+cutter.FluteLength <= blank.Top+Epsilon;
+            var envelope = checkHolder ? holder.Envelope() : checkShank ? shank.Envelope() : outer.Envelope();
             int i0 = Math.Max(0,(int)Math.Floor((envelope.X0-x0)/Pitch));
             int i1 = Math.Min(nx-1,(int)Math.Floor((envelope.X1-x0)/Pitch));
             int j0 = Math.Max(0,(int)Math.Floor((envelope.Y0-y0)/Pitch));
@@ -181,6 +198,8 @@ internal sealed partial class SweptStock
                 double x=X(i),y=Y(j);
                 if (checkHolder && high[k] >= floor+tool.Stickout-Epsilon && holder.Contact(x,y,out _,out _))
                     return Fail("cnc-holder","Holder envelope lacks clearance over remaining stock.",m);
+                if (checkShank && high[k] >= floor+cutter.FluteLength-Epsilon && shank.Contact(x,y,out _,out _))
+                    return Fail("cnc-shank","Shank envelope lacks clearance over remaining stock.",m);
                 if (high[k] <= floor || !outer.Contact(x,y,out _,out var deepest)) continue;
                 if (high[k] > floor+cutter.FluteLength+Epsilon)
                     return Fail("cnc-shank","Unfluted shank may contact remaining stock.",m);

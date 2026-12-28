@@ -7,7 +7,12 @@ public sealed record ProfileProcess(BondedPad Support, MillingPolicy Perimeter, 
 
 /// <summary>Explicit tooling and backing reliefs. Centers in work XY.</summary>
 public sealed record PlateCycle(MillingPolicy Facing, string? Drill, string? Counterbore, double Breakthrough,
-    ExitRelief[] Reliefs, ProfileProcess? Profile = null);
+    ExitRelief[] Reliefs, ProfileProcess? Profile = null)
+{
+    public ViseSetup? Vise { get; init; }
+    public string? ViseChamfer { get; init; }
+    internal string? ChamferTool => Profile?.Chamfer ?? ViseChamfer;
+}
 
 internal static class PlatePlanning
 {
@@ -19,7 +24,7 @@ internal static class PlatePlanning
         var cycle = setup.PlateCycle;
         if (cycle == null) return null;
         var named = kind == "Drill" ? cycle.Drill : cycle.Counterbore;
-        if (named != null || cycle.Profile == null) return named;
+        if (named != null || cycle.Profile == null && cycle.Vise == null) return named;
         var candidates = setup.Tools.Where(t => t.Cutter.Kind == kind &&
             Math.Abs(t.Cutter.Diameter-diameter) <= Tol).Take(2).ToArray();
         return candidates is [var tool] ? tool.Name : null;
@@ -56,8 +61,8 @@ internal static class PlatePlanning
                     MillStage Matched(string kind, double diameter) => Cut(Match(setup,kind,diameter)
                         ?? throw new InvalidDataException($"Mount exactly one {diameter} mm {kind} for {h.Name}, or name the tool on the cycle."),kind);
                     if (op.Kind == "Seat" && h.SinkAngle != null)
-                        stages = [Cut(cycle.Profile?.Chamfer ?? throw new InvalidDataException(
-                            "Mount a matching tapered chamfer mill in ProfiledPlateCycle for the countersink."),"Countersink")];
+                        stages = [Cut(cycle.ChamferTool ?? throw new InvalidDataException(
+                            "Mount a matching tapered chamfer mill on the cycle for the countersink."),"Countersink")];
                     else if (op.Kind == "Seat") stages = [Matched("Counterbore",h.SeatDiameter!.Value)];
                     else if (cycle.Profile is { } process && cycle.Drill != null && h.SeatDepth == null && !h.MatchingDrills.Contains(cycle.Drill))
                     {
@@ -147,14 +152,20 @@ internal static class PlatePlanning
         {
             double tip = cutter.PointAngle is double angle ? cutter.Diameter/2 / Math.Tan(angle * Math.PI/360) : 0;
             z = bottom - cycle.Breakthrough - tip;
-            var relief = cycle.Reliefs.FirstOrDefault(r => point.Distance(r.Center)+cutter.Diameter/2 < r.Diameter/2-Tol);
-            if (relief == null)
-                throw new InvalidDataException("Drill exit intersects the backing plate. Align or enlarge the relief.");
-            if (Math.Abs(relief.Center.X+s.Origin[0])+relief.Diameter/2 >= stock.Width/2 ||
-                Math.Abs(relief.Center.Y+s.Origin[1])+relief.Diameter/2 >= stock.Depth/2)
-                throw new InvalidDataException("Keep the backing relief inside the plate footprint.");
-            if (bottom-z >= relief.Depth-Tol)
-                throw new InvalidDataException("Drill tip reaches the relief floor. Increase exitDepth or reduce breakthrough.");
+            // A vise has an open span. Replay checks the actual ledges and bed below each exit.
+            if (cycle.Vise == null) CheckBacking();
+
+            void CheckBacking()
+            {
+                var relief = cycle.Reliefs.FirstOrDefault(r => point.Distance(r.Center)+cutter.Diameter/2 < r.Diameter/2-Tol);
+                if (relief == null)
+                    throw new InvalidDataException("Drill exit intersects the backing plate. Align or enlarge the relief.");
+                if (Math.Abs(relief.Center.X+s.Origin[0])+relief.Diameter/2 >= stock.Width/2 ||
+                    Math.Abs(relief.Center.Y+s.Origin[1])+relief.Diameter/2 >= stock.Depth/2)
+                    throw new InvalidDataException("Keep the backing relief inside the plate footprint.");
+                if (bottom-z >= relief.Depth-Tol)
+                    throw new InvalidDataException("Drill tip reaches the relief floor. Increase exitDepth or reduce breakthrough.");
+            }
         }
         if (h.EntryZ-z > cutter.FluteLength || z+tool.Stickout <= h.EntryZ+Tol)
             throw new InvalidDataException("Choose a longer cutter and projection for the full axial travel.");

@@ -5963,7 +5963,7 @@ Model CanonicalPanel {
         stdout.WriteLine();
         stdout.WriteLine("Examples:");
         stdout.WriteLine("  aetheris validate bracket.firmament");
-        stdout.WriteLine("  aetheris cnc-setup plate.step --shop shop.firmament --output artifacts/local/cnc/draft");
+        stdout.WriteLine("  aetheris cnc-setup plate.step --shop shop.firmament --output artifacts/local/cnc/draft [--vise]");
         stdout.WriteLine("  aetheris build job.firmament --require-planned --output artifacts/local/cnc/review");
         stdout.WriteLine("  aetheris build bracket.firmament");
         stdout.WriteLine("  aetheris view bracket.firmament");

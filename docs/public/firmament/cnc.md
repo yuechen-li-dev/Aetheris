@@ -34,6 +34,24 @@ Use one closed solid with a flat rectangular base, sides parallel to the world a
 
 In `job.json`, `removal.recoveredPlate` connects each inferred hole to its source wall faces and STEP entities. Names are local to that revision. Recovery does not establish design intent, machining tolerances or fixture strength. The verifier compares swept stock to the imported boundary. On a revision, regenerate in a new folder and compare locations as well as volumes. Moving a hole can leave the volume unchanged.
 
+## Grip a pre-sized plate in soft jaws
+
+For the drilled plate above, start with stock already cut to the finished width and depth, centered on XY. The vise holds the two Y sides while the mill faces the top and drills from +Z. The draft adds 2 mm on top. If you need to profile the outside, use a different setup. That cut would remove the grip.
+
+```sh
+aetheris cnc-setup artifacts/local/drill.step --vise --shop fixtures/Canonical/CNC/shop.firmament --output artifacts/local/vise
+aetheris lock artifacts/local/vise/review.firmament
+aetheris build artifacts/local/vise/review.firmament --require-verified --output artifacts/local/vise-check
+```
+
+Open `vise-check/review.html` and scrub the setup replay. The fixed jaw is on +Y and the moving jaw is on −Y. Each has a vertical gripping wall and a horizontal seat underneath the plate. A nearby drill exit shortens the seat on that side. If too little support remains, the diagnostic names the hole and suggests a change. Use **Show first clearance failure** to see a blocked move in red.
+
+* Edit `ReviewVise` in the copied shop file to match the shop's jaw stock, minimum walls, grip, seat, carriers, bed and clearance. Opening is the distance **between jaw backs**. After edits, run `aetheris lock artifacts/local/vise/review.firmament --update` and rebuild into a fresh directory.
+* Check each tool assembly. The shank starts at the flute end and ends at `stickout`. Set `shankDiameter` explicitly if it differs from the cutting diameter. The holder starts at `stickout`. The check uses the full cutting diameter even at a tapered tip and extends the holder cylinder upwards.
+* Inspect `FixedJaw.step` and `MovingJaw.step` and their Firmament sources. Each jaw uses its own blank minimum as origin. Local X, Y, Z follow work Y, Z, X. Installed positions are in `job.json` under `setups[0].plateCycle.vise`.
+
+These are open stepped jaw solids for review. Mounting holes, fasteners, clamping forces, distortion, the rest of the machine and travel outside programmed moves require separate checks. The post cuts the plate. It does not machine the jaws.
+
 ## Mill a block with a raised pad
 
 The [Machined block job](../../../fixtures/Canonical/CNC/machined-block.firmament) uses the [features lesson](../../../fixtures/Canonical/Learn/03-machined-block.firmament). Its square pad keeps sharp outside corners. The end mill follows a quarter circle around each one. The relief pocket uses R4 inside corners so the Ø6 rougher has room for its wall allowance. The Ø4 finisher follows a 2 mm centerline radius.

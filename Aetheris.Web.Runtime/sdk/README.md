@@ -24,11 +24,19 @@ job. Use the build result to check the plan.
 ```js
 const assets = { 'supplier.step': stepText };
 const draft = await worker.proposeCnc(partSource, assets);
+// For centered plates with pre-sized XY stock, use this instead:
+// const draft = await worker.proposeCnc(partSource, assets, { useVise: true });
 const review = await worker.buildCnc('review.firmament', {
   ...assets, 'part.firmament': partSource,
   'shop.firmament': shopSource, 'review.firmament': draft.source
 });
 ```
+
+The vise option requires a `ReviewVise` instance in the shop. Read
+`JSON.parse(review.jobJson).setups[0].plateCycle.vise` for jaw sources and
+installed geometry after a successful bind. A clearance refusal records the
+tool component, obstacle and pose under `verification.findings[].fixtureContact`.
+See the [soft jaw walkthrough](../../../docs/public/firmament/cnc.md#grip-a-pre-sized-plate-in-soft-jaws).
 
 ```js
 const worker = await Aetheris.create({ worker: true });

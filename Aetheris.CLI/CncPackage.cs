@@ -8,6 +8,21 @@ namespace Aetheris.CLI;
 
 internal static class CncPackage
 {
+    // A Windows reader can briefly hold a newly written file open without
+    // delete sharing. Retry only the atomic rename, never copy over a package.
+    internal static void PublishDirectory(string staged,string output)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { Directory.Move(staged,output); return; }
+            catch (IOException e) when (OperatingSystem.IsWindows() && attempt < 5 &&
+                (e.HResult & 0xffff) is 5 or 32 && !Directory.Exists(output) && !File.Exists(output))
+            {
+                Thread.Sleep(20 << attempt);
+            }
+        }
+    }
+
     internal static CncJob Replay(CncJob job,string file)
     {
         if (new FileInfo(file).Length > 64*1024*1024)
@@ -20,6 +35,18 @@ internal static class CncPackage
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory,"job.json"),JsonSerializer.Serialize(job,CliRunner.JsonOptions));
         File.WriteAllText(Path.Combine(directory,"review.html"),RemovalView.Render(job));
+        if (job.Setups is [{ PlateCycle.Vise: { } vise }])
+        {
+            foreach (var jaw in new[] { vise.Fixed,vise.Moving })
+            {
+                var source = jaw.Source;
+                var result = Aetheris.Kernel.Firmament.FirmamentBuildAndExport.CompileSource(source);
+                if (!result.IsSuccess)
+                    throw new InvalidDataException($"Cannot build {jaw.Name}. " + string.Join(" | ",result.Diagnostics.Select(d => d.Message)));
+                File.WriteAllText(Path.Combine(directory,jaw.Name+".firmament"),source);
+                File.WriteAllText(Path.Combine(directory,jaw.Name+".step"),result.Value.StepText);
+            }
+        }
     }
 
     // Publish the exact file read back by the verifier, together with the inputs
@@ -65,7 +92,7 @@ internal static class CncPackage
                 manifest.Root, inputs, program = "program.ngc", checkedJob.Controller,
                 jobSha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(staged,"job.json"))))
             },CliRunner.JsonOptions));
-            Directory.Move(staged,output);
+            PublishDirectory(staged,output);
             return checkedJob;
         }
         finally

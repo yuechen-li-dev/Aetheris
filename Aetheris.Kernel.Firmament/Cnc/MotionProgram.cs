@@ -169,7 +169,7 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
                     cut.Kind != stage.Kind || !Same(cut.From,new(xy,hole.EntryZ)) ||
                     !Same(cut.To,new(xy,target)) || !Near(tool.Cutter.Diameter,diameter))
                     return [$"{error} · incorrect {(seat ? "seat depth" : "drill breakthrough")}, diameter or location."];
-                if (!seat && !cycle.Reliefs.Any(r => xy.Distance(r.Center)+diameter/2 < r.Diameter/2-tol &&
+                if (!seat && cycle.Vise == null && !cycle.Reliefs.Any(r => xy.Distance(r.Center)+diameter/2 < r.Diameter/2-tol &&
                     hole.EndZ-target < r.Depth-tol)) return [$"{error} · blocked exit."];
             }
             if (op.Kind is "Profile" or "Chamfer")

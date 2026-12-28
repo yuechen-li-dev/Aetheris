@@ -1,4 +1,38 @@
 // Illustrative inventory. Slot and projection belong to the mounted assembly.
+// Dimensions in the closed setup. Opening is measured between the two backing faces.
+Concept SoftJawVise {
+    jawWidth: Length
+    jawDepth: Length
+    jawHeight: Length
+    grip: Length
+    minimumGrip: Length
+    seat: Length
+    minimumSeat: Length
+    minimumWall: Length
+    minOpening: Length
+    maxOpening: Length
+    carrierDepth: Length
+    carrierHeight: Length
+    bedHeight: Length
+    clearance: Length
+}
+Instance ReviewVise: SoftJawVise {
+    jawWidth: 80mm
+    jawDepth: 20mm
+    jawHeight: 18mm
+    grip: 4mm
+    minimumGrip: 2mm
+    seat: 6mm
+    minimumSeat: 2mm
+    minimumWall: 5mm
+    minOpening: 12mm
+    maxOpening: 145mm
+    carrierDepth: 14mm
+    carrierHeight: 14mm
+    bedHeight: 12mm
+    clearance: 0.5mm
+}
+
 Record RectangularStock {
     material: String
     width: Length

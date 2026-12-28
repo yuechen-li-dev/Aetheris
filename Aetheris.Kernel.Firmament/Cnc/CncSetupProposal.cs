@@ -9,7 +9,7 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
 {
     public StepPlateEvidence? RecoveredPlate { get; init; }
 
-    public static CncSetupProposal FromStep(string text, out string part)
+    public static CncSetupProposal FromStep(string text, out string part, bool useVise = false)
     {
         var hash = Modules.FirmamentDependencyLock.HashText(text.Replace("\r\n","\n",StringComparison.Ordinal).Replace('\r','\n'));
         part = $$"""
@@ -18,12 +18,12 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 InlineStep part { path: "supplier.step"; textSha256: "{{hash}}" }
             }
             """ + "\n";
-        return Generate(part, new Dictionary<string,string> { ["supplier.step"] = text });
+        return Generate(part, new Dictionary<string,string> { ["supplier.step"] = text },useVise);
     }
 
     public static CncSetupProposal Generate(string part) => Generate(part, new Dictionary<string,string>());
 
-    public static CncSetupProposal Generate(string part, IReadOnlyDictionary<string,string> resources)
+    public static CncSetupProposal Generate(string part, IReadOnlyDictionary<string,string> resources, bool useVise = false)
     {
         PerimeterPlanning.Box footprint = default;
         Blank Stock(PrismaticSectionStackConstruction stack)
@@ -33,6 +33,12 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 throw new InvalidDataException("Use one connected rectangular footprint on the bottom of the plate.");
             footprint = PerimeterPlanning.Footprint(region.Outer);
             var (x0,y0,x1,y1) = footprint;
+            if (useVise)
+            {
+                if (Math.Abs(x0+x1)>1e-7 || Math.Abs(y0+y1)>1e-7)
+                    throw new InvalidDataException("Center the footprint on XY for pre-sized vise stock.");
+                return new(x1-x0,y1-y0,bottom.From,stack.Slabs.Max(s => s.To)+2);
+            }
             // The stock representation is centered in world XY. Keep a 4 mm profile strip
             // on the near side and stay within the 6 mm perimeter step on the far side.
             if (Math.Abs(x0+x1) > 2 || Math.Abs(y0+y1) > 2)
@@ -44,17 +50,20 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
         if (report.ShadowVolume > 1e-6 || report.OutsideStack is not ([] or [{ Kind: "Chamfer", Support: "Top" }]))
             throw new InvalidDataException("Use top-accessible features and at most one top outside chamfer. An undercut or other finish needs a separate operation.");
 
+        if (useVise && report.OutsideStack.Length != 0)
+            throw new InvalidDataException("Finish the outside rim in another setup or select the bonded profile cycle.");
         var holes = report.Features.Where(f => f.Diameter.HasValue).ToArray();
         var (left,bottom,right,top) = footprint;
         const double inset = 1, gap = 0.5;
         var reliefs = new List<string>();
-        if (right-left <= 2*inset || top-bottom <= 2*inset)
+        if (!useVise && (right-left <= 2*inset || top-bottom <= 2*inset))
             throw new InvalidDataException("Use a larger base or a custom fixture. The inset leaves no pad area.");
         for (int i=0; i<holes.Length; i++)
         {
             var h = holes[i];
             if (Math.Abs(h.From-blank.Bottom) > 1e-7)
-                throw new InvalidDataException($"{h.Name} is blind. The review cycle needs through holes exiting the pad side.");
+                throw new InvalidDataException($"{h.Name} is blind. The review cycle needs through holes exiting the underside.");
+            if (useVise) continue;
             double x = h.X!.Value, y = h.Y!.Value, diameter = h.Diameter!.Value, r = diameter/2+gap;
             if (x-r <= left+inset || x+r >= right-inset || y-r <= bottom+inset || y+r >= top-inset)
                 throw new InvalidDataException($"Move {h.Name} farther from the edge or design a custom support. Its drill exit needs more than 1.5 mm of wall for this pad.");
@@ -109,6 +118,15 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 "tipDiameter: 2mm; pointAngle: 90deg; fluteLength: 12mm; length: 55mm; flutes: 2","FinishData",26);
         }
         if (lastSlot > 12) throw new InvalidDataException("Reduce the number of distinct tool sizes or supply a larger magazine.");
+        var nest = useVise ? "// Stock is pre-sized in X and Y. Check the actual clamping band." : $$"""
+            Instance Nest: BondedPad {
+                center: [{{Mm((left+right)/2)}}, {{Mm((bottom+top)/2)}}]
+                width: {{Mm(right-left-2*inset)}}
+                depth: {{Mm(top-bottom-2*inset)}}
+                height: 16mm
+                {{(reliefs.Count == 0 ? "" : "reliefs: [" + string.Join(", ",reliefs) + "]")}}
+            }
+            """;
         var source = $$"""
             schema CNC
             // Proposed software review only. Check tooling, support, material and cutting data independently.
@@ -122,13 +140,7 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 bottom: {{Mm(blank.Bottom)}}
                 top: {{Mm(blank.Top)}}
             }
-            Instance Nest: BondedPad {
-                center: [{{Mm((left+right)/2)}}, {{Mm((bottom+top)/2)}}]
-                width: {{Mm(right-left-2*inset)}}
-                depth: {{Mm(top-bottom-2*inset)}}
-                height: 16mm
-                {{(reliefs.Count == 0 ? "" : "reliefs: [" + string.Join(", ",reliefs) + "]")}}
-            }
+            {{nest}}
 
             {{declarations}}
             Instance Perimeter: MillPass {
@@ -139,11 +151,10 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 floorAllowance: 0mm
             }
             {{(narrow ? "Instance Compact: MillPass { tool: Finisher; maxStepDown: 2mm; maxStepOver: 1mm; wallAllowance: 0.2mm; floorAllowance: 0.1mm }" : "")}}
-            Instance Cycle: ProfiledPlateCycle {
+            Instance Cycle: {{(useVise ? "VisePlateCycle" : "ProfiledPlateCycle")}} {
                 facing: Perimeter
                 breakthrough: 0.3mm
-                support: Nest
-                profile: Perimeter
+                {{(useVise ? "vise: ReviewVise" : "support: Nest\n    profile: Perimeter")}}
                 {{(bevel ? "chamfer: EdgeTool" : "")}}
             }
             Instance Op10: MillingSetup {

@@ -452,7 +452,9 @@ internal static class FlatFaceCells
         public List<List<Uv>> CurvedRuns()
         {
             var after = new Dictionary<int, int>();
-            foreach (var (a, b) in Outline()) after[a] = b;
+            // Where the face touches itself at a corner, the outline comes by twice, and no curve runs through.
+            var twice = Outline().GroupBy(side => side.A).Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet();
+            foreach (var (a, b) in Outline()) if (!twice.Contains(a) && !twice.Contains(b)) after[a] = b;
             var before = after.ToDictionary(p => p.Value, p => p.Key);
             bool Smooth(int v)
             {

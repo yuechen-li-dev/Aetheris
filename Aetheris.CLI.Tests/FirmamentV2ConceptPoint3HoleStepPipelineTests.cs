@@ -70,7 +70,7 @@ public sealed class FirmamentV2ConceptPoint3HoleStepPipelineTests
         var volume = StepAnalyzer.AnalyzeVolume(stepPath);
         Assert.True(volume.Success);
         Assert.True(volume.Exact);
-        Assert.Equal("analytic-box-minus-z-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.InRange(Math.Abs(volume.Volume - (80d * 50d * 25d - 2d * Math.PI * 4.25d * 4.25d * 25d)), 0d, 1e-8);
     }
 

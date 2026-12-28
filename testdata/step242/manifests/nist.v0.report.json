@@ -77,7 +77,7 @@
       "edges": 1108,
       "faces": 483
     },
-    "canonicalSha256": "3be934858c2a0811c2e6c43233c4dab3a4b8b30a441de1bb5620938c6943dfb2"
+    "canonicalSha256": "ae08c91858bcdd021559ec626d6e3ae461c4722253c384df9c026db4d21a1a0e"
   },
   {
     "fileId": "testdata_step242_nist_CTC_nist_ctc_05_asme1_ap242-e1",
@@ -137,7 +137,7 @@
       "edges": 865,
       "faces": 304
     },
-    "canonicalSha256": "90454847d54d75a04085475140c0d4f4a917ad9a1272e90807eee14597ff3cd4"
+    "canonicalSha256": "7b2c77077fb0e6beee2cc7e8ea5d6963e4e1cdb58003db8f5f46d7dd9389741e"
   },
   {
     "fileId": "testdata_step242_nist_FTC_nist_ftc_08_asme1_ap242-e1-tg",
@@ -277,7 +277,7 @@
       "edges": 865,
       "faces": 304
     },
-    "canonicalSha256": "89fc115a4801b2f487809ebf15827f6cdb8980ef44c10fbb77978f057d6f628d"
+    "canonicalSha256": "bc32ec2a33c7c422afb9213284a6d06378eb4b368f8890ccf63b425233db4b43"
   },
   {
     "fileId": "testdata_step242_nist_STC_nist_stc_08_asme1_ap242-e3",

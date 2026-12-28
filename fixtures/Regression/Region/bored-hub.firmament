@@ -1,0 +1,20 @@
+// Everything at once: a hub with a ring of holes, a bore, a cross hole, and a flat, less what a box takes away.
+Template<bore: Length, hole: Length, cross: Length>
+Model BoredHub {
+    units: mm
+    Concept Struct Layout {
+        Axis Main { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Axis Side { origin: [0mm, 0mm, 10mm]; direction: [1, 0, 0] }
+        Cylinder Disc { axis: Main; radius: 20mm; from: 0mm; to: 5mm }
+        Cylinder Neck { axis: Main; radius: 10mm; from: 0mm; to: 16mm }
+        Cylinder Bore { axis: Main; radius: bore; from: 0mm; to: 16mm }
+        Cylinder Cross { axis: Side; radius: cross; from: -30mm; to: 30mm }
+        Axis East { origin: [15mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Axis West { origin: [-15mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Cylinder EastHole { axis: East; radius: hole; from: 0mm; to: 5mm }
+        Cylinder WestHole { axis: West; radius: hole; from: 0mm; to: 5mm }
+    }
+    Compose Body {
+        region: Except(AnyOf(Layout.Disc, Layout.Neck), Layout.Bore, Layout.Cross, AnyOf(Layout.EastHole, Layout.WestHole))
+    }
+}

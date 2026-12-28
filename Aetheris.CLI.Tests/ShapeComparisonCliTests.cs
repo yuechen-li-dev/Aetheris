@@ -144,7 +144,7 @@ public sealed class ShapeComparisonCliTests
             try
             {
                 var volume = StepAnalyzer.AnalyzeVolume(step);
-                Assert.NotEqual("analytic-box-minus-z-hole", volume.Method);
+                Assert.Equal("boundary-integral", volume.Method);
             }
             catch (InvalidOperationException)
             {

@@ -61,6 +61,10 @@ internal sealed record BoundaryComposePlan(string Name, IReadOnlyList<BoundaryCo
     public (string Guide, BoundaryBox Box, double Shift)? ParallelBox { get; init; }
     public (string Guide, BSpline3Curve Meridian, BoundaryBox? Box, double Shift)? ParallelSpheroid { get; init; }
     public int VoidFaceCount { get; init; }
+    /// <summary>The faces may make several shells, in any order. The one that holds the others is the outside.</summary>
+    public bool FindShells { get; init; }
+    /// <summary>The faces of each void, at the end of the list.</summary>
+    public IReadOnlyList<int> VoidShells { get; init; } = [];
     public (string Name, BoundaryComposePlan Stock)? PlaneCut { get; init; }
 }
 
@@ -214,18 +218,6 @@ internal static partial class BoundaryComposePlanner
         return KernelResult<BoundaryComposePlan>.Success(new(name, patches));
     }
 
-    internal static KernelResult<BoundaryComposePlan> PlanBoxVoid(string name,
-        string stock, BoundaryBox outer, string cavity, BoundaryBox inner)
-    {
-        if (!BoundaryBox.IsValid(outer.Min, inner.Min) || !BoundaryBox.IsValid(inner.Max, outer.Max))
-            return Fail("box-void-containment", "The void box must be strictly inside the stock box.");
-        var faces = BoxPerimeters(outer).Select(s => PlanarBoxFace(s.Side, stock + "." + s.Side, s.Perimeter)).ToList();
-        var walls = BoxPerimeters(inner).Select(s => PlanarBoxFace("Inner" + s.Side, cavity + "." + s.Side,
-            s.Perimeter.Reverse().ToArray())).ToArray();
-        faces.AddRange(walls);
-        return KernelResult<BoundaryComposePlan>.Success(new(name, faces) { VoidFaceCount = walls.Length });
-    }
-
     private static IEnumerable<(string Side, Point3D[] Perimeter)> BoxPerimeters(BoundaryBox box)
     {
         var (min, max) = box;
@@ -322,6 +314,23 @@ internal static class BoundaryComposeMaterializer
             return KernelResult<(BrepBody, SemanticTopologyCorrespondence)>.Success((revolved.Value.Body,
                 new(plan.Name, realized, ["BoundaryCompose", "AxialSection"])));
         }
+        if (plan.FindShells)
+        {
+            var shells = Shells(plan.Faces); var whole = Build(plan with { FindShells = false, Faces = shells.SelectMany(s => s).ToArray() });
+            if (!whole.IsSuccess || shells.Count == 1) return whole;
+            // A void takes away from the volume that the outside holds.
+            var ids = whole.Value.Body.Topology.Faces.Select(f => f.Id).ToArray(); var signed = new List<(IReadOnlyList<BoundaryComposeFace> Faces, double Volume)>(); var at = 0;
+            foreach (var shell in shells)
+            {
+                var volume = 0d;
+                foreach (var id in ids[at..(at += shell.Count)])
+                    if (Kernel.Core.Brep.Verification.BrepBoundaryVolume.TryFaceTerm(whole.Value.Body, id, out var term, out _)) volume += term.Share; else return Fail("boundary-compose-shell-side: A shell cannot be told from a void.");
+                signed.Add((shell, volume));
+            }
+            if (signed.Count(s => s.Volume > 0) != 1) return Fail($"boundary-compose-region-apart: The region is {signed.Count(s => s.Volume > 0)} separate solids. Let them overlap, or make them parts of an Assembly.");
+            var ordered = signed.OrderByDescending(s => s.Volume).Select(s => s.Faces).ToArray();
+            return Build(plan with { FindShells = false, Faces = ordered.SelectMany(s => s).ToArray(), VoidShells = ordered.Skip(1).Select(s => s.Count).ToArray() });
+        }
         var topology = new TopologyBuilder();
         var geometry = new BrepGeometryStore();
         var bindings = new BrepBindingModel();
@@ -365,12 +374,13 @@ internal static class BoundaryComposeMaterializer
                 Face: face, ParentStableId: plan.Name));
         }
         BrepBodyShellRepresentation? shellRepresentation = null;
-        if (plan.VoidFaceCount > 0)
+        var voids = plan.VoidFaceCount > 0 ? [plan.VoidFaceCount] : plan.VoidShells;
+        if (voids.Count > 0)
         {
-            var split = faces.Count - plan.VoidFaceCount;
+            var split = faces.Count - voids.Sum();
             var outer = topology.AddShell(faces[..split]);
-            var inner = topology.AddShell(faces[split..]);
-            shellRepresentation = new(outer, [inner]) { InnerFacesPointIntoVoid = true };
+            var inner = voids.Select(count => { var shell = topology.AddShell(faces[split..(split + count)]); split += count; return shell; }).ToArray();
+            shellRepresentation = new(outer, inner) { InnerFacesPointIntoVoid = true };
             topology.AddBody(shellRepresentation.OrderedShellIds);
         }
         else topology.AddBody([topology.AddShell(faces)]);
@@ -440,6 +450,21 @@ internal static class BoundaryComposeMaterializer
             topology.AddLoop(new Loop(id, coedges));
             return id;
         }
+    }
+
+    private static List<IReadOnlyList<BoundaryComposeFace>> Shells(IReadOnlyList<BoundaryComposeFace> faces)
+    {
+        var by = new Dictionary<BoundaryEdge, List<BoundaryComposeFace>>(ReferenceEqualityComparer.Instance);
+        static IEnumerable<BoundaryEdge> Edges(BoundaryComposeFace f) => (f.Trim ?? []).Concat(f.SecondTrim ?? []).Concat(f.InnerTrims.SelectMany(t => t)).Select(u => u.Edge);
+        foreach (var f in faces) foreach (var e in Edges(f)) if (by.TryGetValue(e, out var on)) on.Add(f); else by[e] = [f];
+        var seen = new HashSet<BoundaryComposeFace>(ReferenceEqualityComparer.Instance); var shells = new List<IReadOnlyList<BoundaryComposeFace>>();
+        foreach (var f in faces)
+        {
+            if (!seen.Add(f)) continue;
+            var shell = new List<BoundaryComposeFace> { f }; for (var i = 0; i < shell.Count; i++) foreach (var e in Edges(shell[i])) foreach (var next in by[e]) if (seen.Add(next)) shell.Add(next);
+            shells.Add(shell);
+        }
+        return shells;
     }
 
     private static KernelResult<(BrepBody, SemanticTopologyCorrespondence)> Fail(string message) =>

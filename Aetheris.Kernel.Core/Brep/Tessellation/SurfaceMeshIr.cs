@@ -166,6 +166,8 @@ public sealed record SurfaceMeshPolicy(
         public IReadOnlyList<SharedEdgeSamplePlan> Plans { get; set; } = [];
         /// <summary>How many times each edge's samples are halved.</summary>
         public Dictionary<EdgeId, int> Halvings { get; } = [];
+        /// <summary>No finer rims will come: a patch that is not sound is kept as it is.</summary>
+        public bool Final { get; set; }
 
         public bool Learn()
         {
@@ -477,9 +479,10 @@ public static partial class SurfaceMeshIrTessellator
         {
             if (TryBuildCore(body, policy, refineAnalyticTrims, out document, out failure, out var retryAnalyticTrims)) return true;
             // A chart that stalled against its rim names the edges to sample more finely; every face on them follows.
-            if (attempt == 4) return false;
-            if (retryAnalyticTrims) { refineAnalyticTrims = true; rims.Stalled.Clear(); }
-            else if (!rims.Learn()) return false;
+            if (rims.Final) return false;
+            if (attempt >= 4) { rims.Final = true; rims.Stalled.Clear(); }
+            else if (retryAnalyticTrims) { refineAnalyticTrims = true; rims.Stalled.Clear(); }
+            else if (!rims.Learn()) rims.Final = true;
         }
     }
 
@@ -532,7 +535,9 @@ public static partial class SurfaceMeshIrTessellator
             {
                 case SurfaceGeometryKind.Plane:
                     var planePatch = TryBuildPlanePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Plane!.Value, byEdge, vertices, ref nextVertexId);
-                    if (planePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on planar face {face.Id.Value}."; return false; }
+                    string? planeFailure = null;
+                    planePatch ??= TryBuildAnyTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId, out planeFailure);
+                    if (planePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on planar face {face.Id.Value}. {planeFailure}".TrimEnd(); return false; }
                     patches.Add(planePatch);
                     break;
                 case SurfaceGeometryKind.Cylinder:
@@ -541,6 +546,7 @@ public static partial class SurfaceMeshIrTessellator
                     string? cylinderFailure = null;
                     cylinderPatch ??= TryBuildCylinderTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.Cylinder!.Value, byEdge, policy, vertices, ref nextVertexId, out cylinderFailure);
+                    cylinderPatch ??= TryBuildAnyTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId, out cylinderFailure);
                     if (cylinderPatch is null)
                     {
                         retryAnalyticTrims = CanRefineAnalyticTrims(face.Id);
@@ -556,7 +562,9 @@ public static partial class SurfaceMeshIrTessellator
                     conePatch ??= TryBuildConePatch(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildCircularWall(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId);
                     conePatch ??= TryBuildConicalCap(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface.Cone!.Value, byEdge, vertices, ref nextVertexId);
-                    if (conePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on conical face {face.Id.Value}."; return false; }
+                    string? coneFailure = null;
+                    conePatch ??= TryBuildAnyTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId, out coneFailure);
+                    if (conePatch is null) { failure = $"SurfaceMeshIR does not support trim topology on conical face {face.Id.Value}. {coneFailure}".TrimEnd(); return false; }
                     patches.Add(conePatch);
                     break;
                 case SurfaceGeometryKind.Ellipsoid:
@@ -583,6 +591,7 @@ public static partial class SurfaceMeshIrTessellator
                         string? sphereFailure = null;
                         cornerPatch ??= TryBuildSphereTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                             surface.Sphere!.Value, byEdge, policy, refineAnalyticTrims, vertices, ref nextVertexId, out sphereFailure);
+                    cornerPatch ??= TryBuildAnyTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId, out sphereFailure);
                         if (cornerPatch is null)
                         {
                             retryAnalyticTrims = CanRefineAnalyticTrims(face.Id);
@@ -602,6 +611,7 @@ public static partial class SurfaceMeshIrTessellator
                     string? torusFailure = null;
                     torusPatch ??= TryBuildTorusTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface,
                         surface.Torus!.Value, byEdge, policy, vertices, ref nextVertexId, out torusFailure);
+                    torusPatch ??= TryBuildAnyTrimChart(body, face.Id, faceBinding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId, out torusFailure);
                     if (torusPatch is null) { failure = $"SurfaceMeshIR does not support trim topology on toroidal face {face.Id.Value}. {torusFailure}".TrimEnd(); return false; }
                     patches.Add(torusPatch);
                     break;
@@ -691,7 +701,7 @@ public static partial class SurfaceMeshIrTessellator
         patches = patches.Select(patch =>
         {
             if (patch.ChartId is CircularWallChart or ParaboloidChart or SphericalLuneChart or SphericalCapChart or ConicalCapChart or ToroidalHalfTurnChart or RuledSplineChart
-                or CylinderTrimChart or SphereTrimChart or TorusTrimChart or SplineTrimChart or RevolvedSplineChart or BilinearDiskChart) return patch;
+                or ConeAnyTrimChart or CylinderTrimChart or SphereTrimChart or TorusTrimChart or SplineTrimChart or RevolvedSplineChart or BilinearDiskChart) return patch;
             var normal = ResolvePatchNormal(patch);
             return patch with { Cells = patch.Cells.Select(cell =>
             {
@@ -728,6 +738,24 @@ public static partial class SurfaceMeshIrTessellator
                     ? cell with { VertexIds = ids.Take(1).Concat(ids.Skip(1).Reverse()).ToArray() } : cell;
             }).ToArray() };
         }).ToList();
+        // A planner for a known shape may have folded a trim that only looks like it, or taken the wrong side of a loop.
+        var redone = false;
+        foreach (var face in UnsoundPatches(body, patches, byEdge))
+        {
+            string? why = null;
+            if (!body.TryGetFaceSurfaceGeometry(face, out var surface) || surface is null || !body.Bindings.TryGetFaceBinding(face, out var binding)
+                || TryBuildAnyTrimChart(body, face, binding.Orientation.IsAlignedWithSurface, surface, byEdge, policy, vertices, ref nextVertexId, out why) is not { } patch)
+            {
+                if (policy.Rims!.Final || policy.Rims.Stalled.Count == 0) continue;
+                failure = $"Face {face.Value} has no sound patch. {why}".TrimEnd(); return false;
+            }
+            var at = patches.FindIndex(p => p.FaceId == face); patches.RemoveAll(p => p.FaceId == face); patches.Insert(at, patch); redone = true;
+        }
+        if (redone)
+        {
+            var used = patches.SelectMany(p => p.Cells).SelectMany(cell => cell.VertexIds).Concat(sharedPlans.SelectMany(plan => plan.Samples).Select(sample => sample.Id)).ToHashSet();
+            vertices = vertices.Where(v => used.Contains(v.Id)).OrderBy(v => v.Id).ToList();
+        }
         var triangleCount = patches.Sum(CountLoweredTriangles);
         document = new SurfaceMeshDocument(vertices, patches, sharedPlans,
             ComputeMetrics(vertices, patches, sharedPlans, triangleCount), foreignTrimResolutions)
@@ -854,7 +882,7 @@ public static partial class SurfaceMeshIrTessellator
         }
         for (var halving = policy.Rims?.Halvings.GetValueOrDefault(edgeId) ?? 0; halving > 0; halving--)
         {
-            if (2 * sampled.Count - 1 > policy.MaxBoundarySamples) return false;
+            if (2 * sampled.Count - 1 > policy.MaxBoundarySamples) break;
             sampled = [sampled[0], .. sampled.Zip(sampled.Skip(1)).SelectMany(pair =>
             {
                 var middle = (pair.First.Parameter + pair.Second.Parameter) / 2;
@@ -1084,6 +1112,9 @@ public static partial class SurfaceMeshIrTessellator
             loopData.Add(new SurfaceMeshTrimLoop(loop, ids, local, false, SignedArea(local), spans));
         }
 
+        // Loops that touch at a corner need two corners there, which the general chart gives them.
+        if (loopData.SelectMany(loop => loop.VertexIds).GroupBy(id => id).Any(group => group.Count() > 1)) return null;
+
         var outer = loopData.OrderByDescending(loop => double.Abs(loop.SignedArea)).First();
         var inners = loopData.Where(loop => loop.LoopId != outer.LoopId).ToArray();
         // A trimmed planar face has exactly one valid traversal convention: the outer loop runs
@@ -1209,10 +1240,15 @@ public static partial class SurfaceMeshIrTessellator
         // samples once, retaining their original order for equal stations.
         var sorted = coordinates?.Select((p, order) => new BridgePoint(p.Key, p.Value.U, p.Value.V, order))
             .OrderBy(p => p.U).ToArray();
+        // Where a loop comes by a corner twice, its first place counts.
+        var places = coordinates is not null ? [] : loops.Select(loop => { var at = new Dictionary<int, int>(); for (var i = 0; i < loop.VertexIds.Count; i++) at.TryAdd(loop.VertexIds[i], i); return at; }).ToArray();
         var pending = new Queue<SurfaceMeshCell>(source);
         var result = new List<SurfaceMeshCell>(source.Count);
+        // Corners that nearly coincide can lie on each other's sides in turn. Every split takes up a sample, so there is an end to them.
+        var most = source.Count + 4 * loops.Sum(loop => loop.VertexIds.Count) + 64;
         while (pending.Count > 0)
         {
+            if (result.Count + pending.Count > most) return source;
             var cell = pending.Dequeue();
             if (cell is not TriangleCell triangle)
             {
@@ -1228,7 +1264,7 @@ public static partial class SurfaceMeshIrTessellator
                 var start = ids[edge];
                 var end = ids[(edge + 1) % 3];
                 splitPath = coordinates is not null ? FindVerticesOnBridge(start, end, coordinates, sorted!)
-                    : FindCollinearLoopPath(start, end, loops);
+                    : FindCollinearLoopPath(start, end, loops, places);
                 if (splitPath is not null) splitEdge = edge;
             }
             if (splitPath is null)
@@ -1238,12 +1274,20 @@ public static partial class SurfaceMeshIrTessellator
             }
 
             var opposite = ids[(splitEdge + 2) % 3];
-            // A collapsed bridge can leave a zero-area ear whose third point is on its opposite edge.
-            if (coordinates is not null && splitPath.Contains(opposite)) continue;
+            // A collapsed bridge, or a loop that touches itself, can leave a zero-area ear whose third point is on its opposite edge.
+            if (splitPath.Contains(opposite) || coordinates is null && OnOneLine(ids)) continue;
             for (var index = 0; index + 1 < splitPath.Count; index++)
                 pending.Enqueue(new TriangleCell([splitPath[index], splitPath[index + 1], opposite], triangle.RefinementLevel, triangle.ParentCellId));
         }
         return result;
+
+        bool OnOneLine(IReadOnlyList<int> ids)
+        {
+            var at = Enumerable.Range(0, loops.Count).FirstOrDefault(l => ids.All(places[l].ContainsKey), -1); if (at < 0) return false;
+            var (a, b, c) = (Place(0), Place(1), Place(2)); var longest = double.Max(double.Hypot(b.U - a.U, b.V - a.V), double.Max(double.Hypot(c.U - b.U, c.V - b.V), double.Hypot(a.U - c.U, a.V - c.V)));
+            return double.Abs((b.U - a.U) * (c.V - a.V) - (b.V - a.V) * (c.U - a.U)) <= 1e-8d * longest;
+            (double U, double V) Place(int i) => loops[at].LocalCoordinates[places[at][ids[i]]];
+        }
     }
 
     private readonly record struct BridgePoint(int Id, double U, double V, int Order);
@@ -1283,46 +1327,41 @@ public static partial class SurfaceMeshIrTessellator
         return along is null ? null : [start, .. along.OrderBy(item => item.Station).ThenBy(item => item.Order).Select(item => item.Id), end];
     }
 
-    private static IReadOnlyList<int>? FindCollinearLoopPath(
-        int start,
-        int end,
-        IReadOnlyList<SurfaceMeshTrimLoop> loops)
+    private static IReadOnlyList<int>? FindCollinearLoopPath(int start, int end, IReadOnlyList<SurfaceMeshTrimLoop> loops, IReadOnlyList<Dictionary<int, int>> places)
     {
-        foreach (var loop in loops)
+        for (var l = 0; l < loops.Count; l++)
         {
-            var ids = loop.VertexIds;
-            var startIndex = Enumerable.Range(0, ids.Count).FirstOrDefault(index => ids[index] == start, -1);
-            var endIndex = Enumerable.Range(0, ids.Count).FirstOrDefault(index => ids[index] == end, -1);
-            if (startIndex < 0 || endIndex < 0) continue;
+            var loop = loops[l]; var ids = loop.VertexIds;
+            if (!places[l].TryGetValue(start, out var startIndex) || !places[l].TryGetValue(end, out var endIndex)) continue;
+            var a = loop.LocalCoordinates[startIndex];
+            var b = loop.LocalCoordinates[endIndex];
+            var chordU = b.U - a.U;
+            var chordV = b.V - a.V;
+            var chordLengthSquared = (chordU * chordU) + (chordV * chordV);
+            if (chordLengthSquared <= Epsilon) continue;
             foreach (var direction in new[] { 1, -1 })
             {
+                // Most chords leave the rim at once, so the first sample that is off the segment ends the walk.
                 var path = new List<int> { start };
                 var index = startIndex;
                 while (path.Count <= ids.Count)
                 {
                     index = (index + direction + ids.Count) % ids.Count;
+                    if (index != endIndex && !IsOnSegment(loop.LocalCoordinates[index])) break;
                     path.Add(ids[index]);
                     if (index == endIndex) break;
                 }
-                if (path.Count <= 2 || path[^1] != end) continue;
-                var a = loop.LocalCoordinates[startIndex];
-                var b = loop.LocalCoordinates[endIndex];
-                var chordU = b.U - a.U;
-                var chordV = b.V - a.V;
-                var chordLengthSquared = (chordU * chordU) + (chordV * chordV);
-                if (chordLengthSquared <= Epsilon) continue;
-                var isOnSegment = path.Skip(1).SkipLast(1).All(id =>
-                {
-                    var localIndex = Enumerable.Range(0, ids.Count).First(index => ids[index] == id);
-                    var point = loop.LocalCoordinates[localIndex];
-                    var offsetU = point.U - a.U;
-                    var offsetV = point.V - a.V;
-                    var t = ((offsetU * chordU) + (offsetV * chordV)) / chordLengthSquared;
-                    var residualU = point.U - (a.U + (chordU * t));
-                    var residualV = point.V - (a.V + (chordV * t));
-                    return t > 0d && t < 1d && double.Sqrt((residualU * residualU) + (residualV * residualV)) <= 1e-8d;
-                });
-                if (isOnSegment) return path;
+                if (path.Count > 2 && path[^1] == end) return path;
+            }
+
+            bool IsOnSegment((double U, double V) point)
+            {
+                var offsetU = point.U - a.U;
+                var offsetV = point.V - a.V;
+                var t = ((offsetU * chordU) + (offsetV * chordV)) / chordLengthSquared;
+                var residualU = point.U - (a.U + (chordU * t));
+                var residualV = point.V - (a.V + (chordV * t));
+                return t > 0d && t < 1d && double.Sqrt((residualU * residualU) + (residualV * residualV)) <= 1e-8d;
             }
         }
         return null;
@@ -1388,6 +1427,11 @@ public static partial class SurfaceMeshIrTessellator
         {
             return null;
         }
+
+        // The cells pair the samples of the two rims by their number, so these have to lie on the same generators.
+        if (Enumerable.Range(0, rings[0].Length).Any(i => TryProjectPointToConeUv(cone, rings[0][i].Position) is not { } p || TryProjectPointToConeUv(cone, rings[1][i].Position) is not { } q
+                || double.Abs(double.Ieee754Remainder(p.U - q.U, double.Tau)) > double.Pi / rings[0].Length))
+            return null;
 
         var lower = v0 <= v1 ? rings[0] : rings[1];
         var upper = v0 <= v1 ? rings[1] : rings[0];

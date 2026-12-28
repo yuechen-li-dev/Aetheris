@@ -29,7 +29,7 @@ public sealed class FirmamentV2TemplatePatternStepPipelineTests
         var volume = StepAnalyzer.AnalyzeVolume(stepPath);
         Assert.True(volume.Success);
         Assert.True(volume.Exact);
-        Assert.Equal("analytic-box-minus-z-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.InRange(Math.Abs(volume.Volume - (width * depth * height - 2d * Math.PI * 4.25d * 4.25d * height)), 0d, 1e-8);
         Assert.Contains("\"patternExpansions\"", stdout.ToString(), StringComparison.Ordinal);
         Assert.Contains("\"resolvedPoint3\": [", stdout.ToString(), StringComparison.Ordinal);

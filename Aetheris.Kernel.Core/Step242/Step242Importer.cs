@@ -2150,7 +2150,10 @@ public static class Step242Importer
         var tolerance = ComputeCircleTrimTolerance(circle, startPoint, endPoint);
         // Vertices within the source's declared accuracy of the circle project; spans keep the geometric tolerance.
         var projection = double.Max(tolerance, sourceAccuracy);
-        if ((startPoint - endPoint).Length <= tolerance)
+        // How far a vertex may lie off the circle does not say when two vertices are one. Two that the source tells
+        // apart bound an arc, however short, or the rest of the circle.
+        var coincidence = double.Min(tolerance, double.Max(double.Max(1e-6d, circle.Radius * 1e-8d), sourceAccuracy));
+        if ((startPoint - endPoint).Length <= coincidence)
         {
             // A closed circular edge starts wherever its vertex sits (CAD exporters frequently put the seam
             // vertex away from the circle's parameter origin), so the full-circle trim must begin at that angle or
@@ -2179,7 +2182,7 @@ public static class Step242Importer
         // The tolerance is a linear distance. Coincident endpoints were already treated as a full circle above, so the
         // angular threshold for "empty" or "full" spans must be that distance divided by the radius; using the raw
         // linear value made every arc shorter than ~0.0123 rad on a 25 mm circle (gear-tooth sub-arcs) look like a full circle.
-        var intervalResult = CanonicalizeCircleTrimInterval(startAngleResult.Value, endAngleResult.Value, tolerance / double.Max(circle.Radius, tolerance), edgeSameSense);
+        var intervalResult = CanonicalizeCircleTrimInterval(startAngleResult.Value, endAngleResult.Value, coincidence / double.Max(circle.Radius, coincidence), edgeSameSense);
         if (!intervalResult.IsSuccess)
         {
             return KernelResult<ParameterInterval>.Failure(intervalResult.Diagnostics);
@@ -2715,6 +2718,15 @@ public static class Step242Importer
                 return KernelResult<IReadOnlyList<LoopBuildData>>.Success([bounds[1].Loop, bounds[0].Loop]);
         }
 
+        // Openings do not go round the axis. The rims that do, or else the loop that bounds the most of the cone, come before them.
+        var turns = bounds.Select(bound => ConeTurns(bound.Loop.Samples, cone)).ToArray();
+        if (turns.All(turn => turn is 0 or 1 or -1) && turns.Count(turn => turn != 0) is 0 or 1 or 2 && turns.Contains(0) && (turns.Count(turn => turn != 0) < 2 || turns.Sum() == 0))
+        {
+            var ordered = bounds.Zip(turns).OrderByDescending(d => d.Second != 0).ThenByDescending(d => d.Second != 0 ? d.First.Analysis.AxialMean : double.Abs(ConeLoopArea(d.First.Loop.Samples, cone)))
+                .ThenBy(d => d.First.Loop.LoopId.Value).Select(d => d.First.Loop).ToArray();
+            return KernelResult<IReadOnlyList<LoopBuildData>>.Success(ordered);
+        }
+
         var primary = bounds
             .OrderByDescending(d => (int)d.Analysis.Degeneracy)
             .ThenBy(d => d.Loop.LoopId.Value)
@@ -2731,6 +2743,35 @@ public static class Step242Importer
         return LoopRoleFailure<IReadOnlyList<LoopBuildData>>(
             $"Cone loop normalization failed: faceId={faceEntityId}, apex=({cone.Apex.X:G17},{cone.Apex.Y:G17},{cone.Apex.Z:G17}), placementRadius={cone.PlacementRadius:G17}, semiAngle={cone.SemiAngleRadians:G17}, loopCount={loops.Count}, primaryLoopId={primary.Loop.LoopId.Value}, primaryDegeneracy={primary.Analysis.Degeneracy}.",
             explicitSource);
+    }
+
+    /// <summary>How often a loop goes round the axis. A corner in the apex has no angle and is passed over.</summary>
+    private static int? ConeTurns(IReadOnlyList<Point3D> samples, ConeSurface cone)
+    {
+        var angles = ConeAngles(samples, cone).Where(p => p.Slant > 1e-7d).Select(p => p.Angle).ToArray();
+        if (angles.Length < 3) return null;
+        var sum = 0d;
+        for (var i = 0; i < angles.Length; i++) sum += double.Ieee754Remainder(angles[(i + 1) % angles.Length] - angles[i], double.Tau);
+        return (int)double.Round(sum / double.Tau);
+    }
+
+    /// <summary>The area that a loop encloses on the cone laid flat, positive when it runs anticlockwise in (u, v).</summary>
+    private static double ConeLoopArea(IReadOnlyList<Point3D> samples, ConeSurface cone)
+    {
+        var points = ConeAngles(samples, cone).ToArray(); var area = 0d;
+        for (var i = 0; i < points.Length; i++)
+        {
+            var (p, q) = (points[i], points[(i + 1) % points.Length]);
+            if (p.Slant > 1e-7d && q.Slant > 1e-7d) area += p.Slant * q.Slant * double.Sin(double.Ieee754Remainder(q.Angle - p.Angle, double.Tau) * double.Sin(cone.SemiAngleRadians));
+        }
+        return -area / 2d;
+    }
+
+    private static IEnumerable<(double Angle, double Slant)> ConeAngles(IReadOnlyList<Point3D> samples, ConeSurface cone)
+    {
+        var axis = cone.Axis.ToVector(); var reference = cone.ReferenceAxis.ToVector();
+        var x = Direction3D.Create(reference - (axis * reference.Dot(axis))).ToVector(); var y = axis.Cross(x);
+        return samples.Select(sample => { var v = sample - cone.Apex; return (double.Atan2(v.Dot(y), v.Dot(x)), v.Length); });
     }
 
     private static bool TryGetMonotoneConeTurn(IReadOnlyList<UvPoint> projected,
@@ -2976,6 +3017,10 @@ public static class Step242Importer
                 && projected is not null
                 && TryDeriveFullPeriodTraversalAlignment(projected, periodicity, out var periodicAligned)
                 ? FullTurnLoopAlignment(loop, projected, periodicAligned, isOuter)
+                // The normal of the loop as a polygon in space turns over where the face goes more than half way round. Laid flat it does not.
+                : surface.Kind == SurfaceGeometryKind.Cone && ConeTurns(loop.Samples, surface.Cone!.Value) == 0
+                    && ConeLoopArea(loop.Samples, surface.Cone!.Value) is var laidFlat && double.Abs(laidFlat) > 1e-9d * loop.Samples.Max(p => (p - surface.Cone!.Value.Apex).LengthSquared)
+                    ? laidFlat > 0d
                 : surface.Kind == SurfaceGeometryKind.Cone
                     && TryDeriveSupportAlignmentFromBoundaryNormal(loop.Samples, surface, out var conicalAligned)
                     ? conicalAligned

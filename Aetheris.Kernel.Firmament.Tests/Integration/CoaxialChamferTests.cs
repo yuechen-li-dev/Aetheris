@@ -89,8 +89,7 @@ public sealed class CoaxialChamferTests
     }
 
     [Theory]
-    [InlineData("cylinder-rim-to-point", "axis: Up; from: 0mm; to: 5mm", "axis: Up; from: 0mm; to: 4mm", "axial-stack-rim-mismatch")]
-    [InlineData("capped-frustum-rim-distance-1-angle-45", "0mm, capZ]", "0mm, shoulderZ]", "axial-stack-cap-mismatch")]
+    [InlineData("cylinder-rim-to-point", "axis: Up; from: 0mm; to: 5mm", "axis: Up; from: 0mm; to: 4mm", "separate solids")]
     [InlineData("ball-in-conical-seat-distance-2-angle-30", "from: capZ; to: 5mm", "from: shoulderZ; to: 5mm", "axial-trace-invalid")]
     public void AxialComposeRejectsNonMatchingContacts(string fixture, string from, string to, string diagnostic)
     {

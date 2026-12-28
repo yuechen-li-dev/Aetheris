@@ -1,0 +1,12 @@
+// The post starts inside the ball, below it, or flush with it, and may lean any way.
+Template<ball: Length, post: Length, foot: Length, head: Length, x: Float = 0.0, y: Float = 0.0, z: Float = 1.0>
+Model BallAndPost {
+    units: mm
+    Require Room => ball > 0mm && post > 0mm && head > foot
+    Concept Struct Layout {
+        Axis Up { origin: [0mm, 0mm, 0mm]; direction: [x, y, z] }
+        Sphere Ball { center: [0mm, 0mm, 0mm]; radius: ball }
+        Cylinder Post { axis: Up; radius: post; from: foot; to: head }
+    }
+    Compose Body { region: AnyOf(Layout.Ball, Layout.Post) }
+}

@@ -46,7 +46,7 @@ public sealed class SurfaceMeshIrTests
     public void Cylinder_ReusesCircularBoundaries_AndHasExplicitPeriodicQuadStrip()
     {
         var cylinder = BrepPrimitives.CreateCylinder(1.5d, 4d).Value;
-        Assert.True(SurfaceMeshIrTessellator.TryBuild(cylinder, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var document));
+        Assert.True(SurfaceMeshIrTessellator.TryBuild(cylinder, SurfaceMeshPolicy.FromDisplayOptions(DisplayTessellationOptions.Default), out var document, out var failure), failure);
         var side = Assert.Single(document.Patches, patch => patch.Support.Kind == SurfaceMeshSupportKind.Cylinder);
         Assert.True(side.HasPeriodicUSeam);
         Assert.All(side.Cells, cell => Assert.IsType<QuadCell>(cell));

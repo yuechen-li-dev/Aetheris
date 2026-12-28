@@ -130,7 +130,6 @@ public sealed class ShellConstructionTests
     }
 
     [Theory]
-    [InlineData("box-hollowed", "[1mm, 1mm, 1mm]", "[0mm, 1mm, 1mm]", "box-void-containment")]
     [InlineData("hopper-open-at-both-ends", "thickness: 2mm", "thickness: 4.5mm", "closes the rectangular bore")]
     [InlineData("torus-hollowed", "radius: 1.5mm", "radius: 2mm", "revolve-inner-loops-not-supported")]
     [InlineData("bored-frustum", "length: 2 * u", "length: 4 * u", "revolve-inner-loops-not-supported")]

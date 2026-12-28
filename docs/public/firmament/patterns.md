@@ -58,7 +58,7 @@ checked units and evaluation budgets.
 | Existing planar circular feature symmetry | `Radial Pattern ...` in its admitted owner |
 | Repeated complete equipment / components | Keyed assembly Pattern producing Part or Assembly occurrences |
 | Cross-sections driven by station Records | Keyed Pattern producing Section values in SectionChain |
-| Spheres positioned around a coplanar cluster | Keyed Pattern producing Concept spheres for `Compose` |
+| Volumes repeated over a layout | Keyed Pattern producing Concept volumes, used as one operand of a `region` |
 
 In the [ring-of-balls fixture](../../../fixtures/Regression/Boolean/BrepBench/ring-of-balls.firmament),
 a Series computes the centers, `Pattern Beads` maps the centers to Concept

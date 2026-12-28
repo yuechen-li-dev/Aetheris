@@ -410,7 +410,7 @@ internal static class CanonicalStaticAuthoring
                     target = bodies[0].Name?.Text;
                 }
                 ExpandSetPattern(pattern, set, templateByName, changes, patterns, diagnostics, target,
-                    conceptSpheres: construction);
+                    conceptVolumes: construction);
                 continue;
             }
             if (!arrayByName.TryGetValue(sourceName, out var array))
@@ -612,7 +612,7 @@ internal static class CanonicalStaticAuthoring
     private static void ExpandSetPattern(DeclarationSyntax pattern, FirmamentV2StaticSetDecl set,
         IReadOnlyDictionary<string, Template> templates, List<(int Start, int Length, string Text)> changes,
         List<FirmamentV2CanonicalPatternDecl> patterns, List<string> diagnostics, string? target = null,
-        IReadOnlySet<string>? domainResults = null, bool conceptSpheres = false)
+        IReadOnlySet<string>? domainResults = null, bool conceptVolumes = false)
     {
         var patternName = pattern.Name!.Text;
         if (set.Entries.Count > MaxPatternExpansion) { diagnostics.Add(Prefix + "pattern-expansion-limit:" + patternName + ":" + set.Entries.Count); return; }
@@ -630,7 +630,7 @@ internal static class CanonicalStaticAuthoring
             else
             {
                 if (mapping.Value is not DeclarationSyntax declaration || declaration.Body is null || declaration.Name is null
-                    || (conceptSpheres ? declaration.Type.Name.Text != "Sphere"
+                    || (conceptVolumes ? declaration.Type.Name.Text is not ("Sphere" or "Box" or "Cylinder" or "Cone" or "Frustum" or "Torus")
                         : declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "EdgeFinish" or "Panel" or "Section")
                             && domainResults?.Contains(declaration.Type.Name.Text) != true))
                 { diagnostics.Add(Prefix + "pattern-body-invalid:" + patternName); return; }

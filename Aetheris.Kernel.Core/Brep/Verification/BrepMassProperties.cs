@@ -93,10 +93,10 @@ public static class BrepMassProperties
 
     private static bool TryEvaluateExactVolumeCore(BrepBody body, BrepMassPropertiesOptions options,
         BrepMassPropertiesTopologyDiagnostics topology, out BrepMassPropertiesResult result) =>
-        TryEvaluateExactSphereCylinderSeamBody(body, options, topology, out result)
-        || TryEvaluateExactVerticalLineArcPrism(body, options, topology, out result)
+        TryEvaluateExactVerticalLineArcPrism(body, options, topology, out result)
         || TryEvaluateExactAxisAlignedBoxQuarterCylinderFillet(body, options, topology, out result)
-        || TryEvaluateExactBoundaryIntegral(body, options, topology, out result);
+        || TryEvaluateExactBoundaryIntegral(body, options, topology, out result)
+        || TryEvaluateExactSphereCylinderSeamBody(body, options, topology, out result);
 
     /// <summary>
     /// Any closed body whose every face has a boundary-integral evaluator and every coedge a pcurve: volume, area and
@@ -181,8 +181,11 @@ public static class BrepMassProperties
         // the display tessellator's one-loop sphere path, but its material
         // measure is available directly from the emitted B-rep supports and
         // seam circles.  This route consumes topology/bindings only; it never
-        // consults the lattice construction plan.
-        if (TryEvaluateExactSphereCylinderSeamBody(body, effective, topology, out var exact))
+        // consults the lattice construction plan. It takes the balls to be joined by rods from outside,
+        // so a body that has the trims for an integral over its own boundary is measured by that.
+        BrepMassPropertiesResult exact;
+        if (HasSphereAndCylinder(body) && TryEvaluateExactBoundaryIntegral(body, effective, topology, out exact)
+            || TryEvaluateExactSphereCylinderSeamBody(body, effective, topology, out exact))
         {
             return exact;
         }
@@ -705,6 +708,12 @@ public static class BrepMassProperties
 
         static bool HasAllBoxCorners(IReadOnlyList<Point3D> points, double minX, double maxX, double minY, double maxY, double minZ, double maxZ, double tolerance)
             => new[] { minX, maxX }.All(x => new[] { minY, maxY }.All(y => new[] { minZ, maxZ }.All(z => points.Any(point => System.Math.Abs(point.X - x) <= tolerance && System.Math.Abs(point.Y - y) <= tolerance && System.Math.Abs(point.Z - z) <= tolerance))));
+    }
+
+    private static bool HasSphereAndCylinder(BrepBody body)
+    {
+        var kinds = body.Topology.Faces.Select(face => body.TryGetFaceSurfaceGeometry(face.Id, out var surface) ? surface?.Kind : null).ToHashSet();
+        return kinds.SetEquals([SurfaceGeometryKind.Sphere, SurfaceGeometryKind.Cylinder]);
     }
 
     private static bool TryEvaluateExactSphereCylinderSeamBody(

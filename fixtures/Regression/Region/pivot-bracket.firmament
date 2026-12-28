@@ -1,0 +1,49 @@
+// A pivot bracket: a plate, a bent web, a boss square to the leaning part, and a rib with a full round.
+Template<lean: Angle, web: Length, rib: Length, inner: Length, reach: Length, fillet: Length>
+Model PivotBracket {
+    units: mm
+    // The bend ends 70 mm from the back. Its corner lies one tangent length before that.
+    Static bend: Length = 70mm - inner * Tan(lean / 2) * Cos(lean)
+    // The boss sits at its reach along the lean, measured from the bottom edge of the back.
+    Static out: Length = reach - bend * Cos(lean) - 64mm * Sin(lean)
+    Static bossX: Length = bend + out * Cos(lean)
+    Static bossZ: Length = 64mm + out * Sin(lean)
+    // The rib runs out into the plate on a radius of 35 mm that ends at its bottom edge.
+    Static crest: Length = 64mm - web - rib
+    Static hub: Float = (crest - 35mm) / 1mm
+    Static sweepX: Length = 20mm + Sqrt(35 * 35 - hub * hub) * 1mm
+
+    Concept Struct Side on XZ {
+        Polygon2 Strip { points: [[10mm, 64mm - web], [bend + web * Tan(lean / 2), 64mm - web], [bossX + web * Sin(lean), bossZ - web * Cos(lean)], [bossX, bossZ], [bend, 64mm], [10mm, 64mm]] }
+        Polygon2 Gusset { points: [[10mm, 0mm], [20mm, 0mm], [20mm, crest], [bend + (web + rib) * Tan(lean / 2), crest], [bossX + (web + rib) * Sin(lean), bossZ - (web + rib) * Cos(lean)], [bossX + 2mm * Sin(lean), bossZ - 2mm * Cos(lean)], [bend + 2mm * Tan(lean / 2), 62mm], [10mm, 62mm]] }
+        Point2 Foot { position: [20mm, 0mm] }
+        Point2 Crest { position: [sweepX, crest] }
+        Point2 Hub { position: [sweepX, crest - 35mm] }
+        Arc2 Sweep { center: Hub; from: Crest; to: Foot }
+    }
+    Profile Bent using Side { Loop Outer {
+        Strip.Vertex0_Vertex1 as Under |> Round(inner + web) as UnderBend |> Strip.Vertex1_Vertex2 as UnderLean |> Strip.Vertex2_Vertex3 as Tip
+        |> Strip.Vertex3_Vertex4 as TopLean |> Round(inner) as TopBend |> Strip.Vertex4_Vertex5 as Top |> Strip.Vertex5_Vertex0 as Root |> Close } }
+    Profile Fin using Side { Loop Outer {
+        Gusset.Vertex0_Vertex1 as Sole |> Sweep as Toe |> Gusset.Vertex2_Vertex3 from Crest as Crown |> Round(inner + web + rib) as CrownBend |> Gusset.Vertex3_Vertex4 as CrownLean
+        |> Gusset.Vertex4_Vertex5 as Tip |> Gusset.Vertex5_Vertex6 as BackLean |> Round(inner + 2mm) as BackBend |> Gusset.Vertex6_Vertex7 as Back |> Gusset.Vertex7_Vertex0 as Root |> Close } }
+
+    Axis Bore { origin: [bossX, 0mm, bossZ]; direction: [Sin(lean), 0, -Cos(lean)] }
+    Concept Struct Part {
+        Box Plate { min: [0mm, -48mm, 0mm]; max: [20mm, 48mm, 64mm] }
+        Extrude Web { profile: Bent; from: -32mm; to: 32mm }
+        Cylinder End { axis: Bore; radius: 32mm; from: 0mm; to: web }
+        Cylinder Boss { axis: Bore; radius: 27.5mm; from: 0mm; to: web + 32mm }
+        Extrude Rib { profile: Fin; from: -6mm; to: 6mm; round: 6mm }
+        Cylinder Hole { axis: Bore; radius: 15mm; from: 0mm; to: web + 32mm }
+        Points<Point3> Screws { Grid { center: [0mm, 0mm, 32mm]; pitch: [1mm, 60mm]; columns: 1; rows: 2 } }
+        Pattern Drills over Part.Screws { at => Cylinder Drill { axis: Axis(at, +X); radius: 5.5mm; from: 0mm; to: 20mm } }
+        Pattern Heads over Part.Screws { at => Cylinder Head { axis: Axis(at, +X); radius: 9mm; from: 10mm; to: 20mm } }
+    }
+    Compose Body { region: Except(AnyOf(Part.Plate, Part.Web, Part.End, Part.Boss, Part.Rib), Part.Hole, Part.Drills, Part.Heads) }
+    Modify Body {
+        EdgeFinish<Fillet> Toe { where: Web meets Plate; radius: fillet }
+        EdgeFinish<Fillet> Collar { where: End meets Boss; radius: fillet }
+        EdgeFinish<Fillet> Gusset { where: Rib meets Web; radius: fillet }
+    }
+}

@@ -121,16 +121,31 @@ internal static partial class ConceptPointAuthoring
                         Error("polyhedron-recipe-invalid", "Use an anonymous Polyhedron<N> recipe in Points<Point3>.", polyhedron.Span);
                     else AddPolyhedron(polyhedron, faceCount);
                 }
-                else if (recipes.Length != 1 || recipe?.Type.Name.Text is not ("Series" or "Linear") || recipe.Body is null)
-                    Error("recipe-invalid", $"'{identity}' admits one Linear, Series or Polyhedron recipe, Along blocks, or explicit keyed points.", collection.Span);
+                else if (recipes.Length != 1 || recipe?.Type.Name.Text is not ("Series" or "Linear" or "Grid") || recipe.Body is null)
+                    Error("recipe-invalid", $"'{identity}' admits one Linear, Grid, Series or Polyhedron recipe, Along blocks, or explicit keyed points.", collection.Span);
                 else
                 {
                     if (!PlainHeader(recipe, named: false) || recipe.Type.Arguments.Count != 0)
                     { Error("recipe-header-unsupported", $"{recipe.Type.Name.Text} requires an anonymous recipe body, without extra header clauses.", recipe.Span); continue; }
-                    foreach (var child in recipe.Body.Statements.OfType<DeclarationSyntax>().Where(d => recipe.Type.Name.Text == "Series" || d.Type.Name.Text != "Stations"))
+                    foreach (var child in recipe.Body.Statements.OfType<DeclarationSyntax>().Where(d => recipe.Type.Name.Text is "Series" or "Grid" || d.Type.Name.Text != "Stations"))
                         Error("recipe-invalid", $"Unexpected child '{child.Type.Name.Text}' in {recipe.Type.Name.Text}.", child.Span);
                     var entries = Fields(recipe); ExpressionSyntax? Take(string n) => entries.Remove(n, out var f) ? f.Value : null;
-                    if (recipe.Type.Name.Text == "Series")
+                    if (recipe.Type.Name.Text == "Grid")
+                    {
+                        // Around its center, column by column from the least X and Y.
+                        if (fields.Count > 0) foreach (var f in fields.Values) Error("grid-fields-invalid", "Grid cannot be combined with Keys or explicit point members.", f.Span);
+                        var center = Point(Take("center"), empty); var pitch = Take("pitch"); var columns = Take("columns"); var rows = Take("rows");
+                        if (pitch is not SequenceSyntax { Kind: SequenceKind.List, Items: [{ Name: null } across, { Name: null } up] })
+                            Error("grid-fields-invalid", "Grid takes center, pitch: [x, y], columns and rows.", pitch?.Span ?? recipe.Span);
+                        else if (Number(across.Value, "mm", empty, out var dx) && Number(up.Value, "mm", empty, out var dy) && Number(columns, "", empty, out var nx) && Number(rows, "", empty, out var ny) && center is not null)
+                        {
+                            if (nx != Math.Truncate(nx) || ny != Math.Truncate(ny) || nx < 1 || ny < 1 || nx * ny > 1024 || dx <= 0 && nx > 1 || dy <= 0 && ny > 1)
+                                Error("grid-bounds-invalid", "Grid columns and rows must be whole numbers from 1, with at most 1024 points together and a pitch above zero.", recipe.Span);
+                            else for (var i = 0; i < (int)nx; i++) for (var j = 0; j < (int)ny; j++)
+                                Add(FormattableString.Invariant($"C{i}R{j}"), [center[0] + (i - (nx - 1) / 2) * dx, center[1] + (j - (ny - 1) / 2) * dy, .. center.Skip(2)], recipe.Span);
+                        }
+                    }
+                    else if (recipe.Type.Name.Text == "Series")
                     {
                         var indexExpression = Take("index"); var index = FirmamentSyntaxValues.Reference(indexExpression);
                         var firstExpression = Take("first"); var countExpression = Take("count"); var prefixExpression = Take("keyPrefix"); var prefix = FirmamentSyntaxValues.Reference(prefixExpression); var position = Take("position");

@@ -7,7 +7,7 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2;
 /// <summary>Reads region: as AnyOf, AllOf, Except, Above and Below over any Concept volumes, to any depth.</summary>
 internal sealed record RegionGuides(IReadOnlyDictionary<string, BoundarySphere> Spheres, IReadOnlyDictionary<string, BoundaryBox> Boxes, IReadOnlyDictionary<string, BoundaryPlane> Planes,
     IReadOnlyDictionary<string, BoundaryCylinder> Cylinders, IReadOnlyDictionary<string, BoundaryCone> Cones, IReadOnlyDictionary<string, BoundaryFrustum> Frustums, IReadOnlyDictionary<string, BoundaryTorus> Tori,
-    IReadOnlyDictionary<string, List<string>> Patterns)
+    IReadOnlyDictionary<string, RegionNode.Guide> Sweeps, IReadOnlyDictionary<string, List<string>> Patterns)
 {
     /// <summary>Null, with the expression that it cannot read.</summary>
     internal RegionNode? Read(ExpressionSyntax expression, out ExpressionSyntax? unread)
@@ -34,8 +34,18 @@ internal sealed record RegionGuides(IReadOnlyDictionary<string, BoundarySphere> 
         unread = expression; return null;
     }
 
+    /// <summary>The volumes of a region that a round names, by their own name without that of the layout. A pattern stands for its sites.</summary>
+    internal IReadOnlySet<RegionNode.Guide> Find(RegionNode region, string name)
+    {
+        bool Is(string full) => full == name || full.EndsWith("." + name, StringComparison.Ordinal); var sites = Patterns.Where(p => Is(p.Key)).SelectMany(p => p.Value).ToHashSet(StringComparer.Ordinal);
+        var found = RegionRounds.Leaves(region).Where(g => Is(g.Name) || sites.Contains(g.Name)).ToHashSet<RegionNode.Guide>(ReferenceEqualityComparer.Instance);
+        if (found.Count == 0) throw new RegionRounds.Refused("junction-round-unknown", $"'{name}' is no volume of this region. It has {string.Join(", ", RegionRounds.Leaves(region).Select(g => g.Name.Split('.')[^1]).Distinct())}.");
+        return found;
+    }
+
     private RegionNode? Named(string name)
     {
+        if (Sweeps.TryGetValue(name, out var sweep)) return sweep;
         if (Spheres.TryGetValue(name, out var sphere)) return RegionNode.Ball(name, sphere);
         if (Boxes.TryGetValue(name, out var box)) return RegionNode.Block(name, box);
         if (Cylinders.TryGetValue(name, out var cylinder)) return RegionNode.Shaft(name, cylinder);

@@ -1,0 +1,27 @@
+// A tray of cups from one sheet. Every bend keeps its inside and outside round on one center.
+Template<wall: Length, depth: Length, mouth: Length, pitch: Length, columns: Int, rows: Int, edge: Length>
+Model CupTray {
+    units: mm
+
+    Concept Struct Lines on XZ {
+        // The wall leans 9 degrees. A bend that turns 81 degrees starts radius x tan(40.5 deg) before its corner.
+        Polygon2 Outside { points: [[0mm, -depth], [mouth - wall * Tan(40.5deg) - (depth - wall) * Tan(9deg), -depth], [mouth - wall * Tan(40.5deg), -wall], [mouth, -wall], [mouth, 0mm], [0mm, 0mm]] }
+        Polygon2 Inside { points: [[0mm, wall - depth], [mouth - 2 * wall * Tan(40.5deg) - (depth - wall) * Tan(9deg), wall - depth], [mouth - 2 * wall * Tan(40.5deg), 0mm], [mouth, 0mm], [mouth, wall], [0mm, wall]] }
+    }
+    Profile Cup using Lines { Loop Outer {
+        Outside.Vertex0_Vertex1 as Floor |> Round(2 * wall) as Foot |> Outside.Vertex1_Vertex2 as Wall |> Round(wall) as Neck
+        |> Outside.Vertex2_Vertex3 as Under |> Outside.Vertex3_Vertex4 as Rim |> Outside.Vertex4_Vertex5 as Top |> Outside.Vertex5_Vertex0 as Middle |> Close } }
+    Profile Hollow using Lines { Loop Outer {
+        Inside.Vertex0_Vertex1 as Floor |> Round(wall) as Foot |> Inside.Vertex1_Vertex2 as Wall |> Round(2 * wall) as Lip
+        |> Inside.Vertex2_Vertex3 as Face |> Inside.Vertex3_Vertex4 as Clear |> Inside.Vertex4_Vertex5 as Top |> Inside.Vertex5_Vertex0 as Middle |> Close } }
+    Profile Outline = RoundedRect2 { center: [0mm, 0mm]; size: [columns * pitch + 10mm, rows * pitch + 10mm]; radius: 10mm }
+
+    Axis Up { origin: [0mm, 0mm, 0mm]; direction: +Z }
+    Concept Struct Tray {
+        Extrude Sheet { profile: Outline; from: -wall; to: 0mm; round: edge }
+        Points<Point3> Sites { Grid { center: [0mm, 0mm, 0mm]; pitch: [pitch, pitch]; columns: columns; rows: rows } }
+        Pattern Shells over Tray.Sites { site => Revolve Shell { profile: Cup; about: Up; at: site } }
+        Pattern Rooms over Tray.Sites { site => Revolve Room { profile: Hollow; about: Up; at: site } }
+    }
+    Compose Body { region: Except(AnyOf(Tray.Sheet, Tray.Shells), Tray.Rooms) }
+}

@@ -130,6 +130,8 @@ internal static class CarrierIntersection
     {
         if (a.Kind > b.Kind) (a, b) = (b, a);
         if (SharedAxis(a, b) is { } axis) return Coaxial(a, b, axis.Origin, axis.Direction);
+        if (Tubes(a, b) is { } shared) return [shared];
+        if (Crossing(a, b) is { } crossed) return crossed;
         var curves = new List<RegionCurve>();
         void Line(Point3D p, Vector3D d) { d = Carrier.Unit(d); var t = (centre - p).Dot(d); if ((p + d * t - centre).Length < reach) curves.Add(RegionCurve.Line(p + d * t, d, -reach, reach)); }
         switch (a.Kind, b.Kind)
@@ -179,6 +181,62 @@ internal static class CarrierIntersection
             }
         }
         return Trace(a, b, centre, reach, contacts);
+    }
+
+    /// <summary>
+    /// Two tubes of one size, one of which goes on where the other ends, as a round does from a side to a corner. They touch along the
+    /// circle between them. Further on they part, and where they still cross there, one of them is no boundary.
+    /// </summary>
+    private static RegionCurve? Tubes(Carrier a, Carrier b)
+    {
+        if (b.Kind != CarrierKind.Torus) return a.Kind == CarrierKind.Torus ? Tubes(b, a) : null;
+        var v = a.Origin - b.Origin; var h = v.Dot(b.Axis); const double near = 1e-8;
+        switch (a.Kind)
+        {
+            case CarrierKind.Cylinder:
+                if (double.Abs(a.R - b.S) > near || double.Abs(a.Axis.Dot(b.Axis)) > 1e-10 || double.Abs(h) > near) return null;
+                var foot = v - a.Axis * v.Dot(a.Axis); return double.Abs(foot.Length - b.R) < near ? RegionCurve.Circle(b.Origin + foot, a.Axis, b.S) : null;
+            case CarrierKind.Sphere:
+                return double.Abs(a.R - b.S) < near && double.Abs(h) < near && double.Abs(v.Length - b.R) < near ? RegionCurve.Circle(a.Origin, Carrier.Unit(b.Axis.Cross(v)), b.S) : null;
+            case CarrierKind.Torus:
+                if (double.Abs(a.S - b.S) > near || a.Axis.Cross(b.Axis).Length > 1e-10 || double.Abs(h) > near) return null;
+                var d = v.Length; if (d < near || double.Abs(d - a.R - b.R) > near && double.Abs(d - double.Abs(a.R - b.R)) > near) return null;
+                var to = v * (1 / d); return RegionCurve.Circle(b.Origin + to * (d > double.Max(a.R, b.R) + near || b.R > a.R ? b.R : -b.R), Carrier.Unit(b.Axis.Cross(to)), b.S);
+            default: return null;
+        }
+    }
+
+    /// <summary>
+    /// Two tubes of one size whose middle lines cross in one plane, as two rounds on one face do. They touch above and below the crossing,
+    /// where four branches meet and none can be followed. But every point of a branch is as far from the one middle line as from the
+    /// other, so the branch is known: at the height r·sin t it is r·cos t off both of them. Null where the lines do not cross plainly.
+    /// </summary>
+    private static List<RegionCurve>? Crossing(Carrier a, Carrier b)
+    {
+        if (b.Kind != CarrierKind.Torus || a.Kind is not (CarrierKind.Cylinder or CarrierKind.Torus)) return null;
+        const double near = 1e-8; var n = b.Axis; var line = a.Kind == CarrierKind.Cylinder; var r = b.S; var v = a.Origin - b.Origin;
+        if (double.Abs((line ? a.R : a.S) - r) > near || double.Abs(v.Dot(n)) > near || (line ? double.Abs(a.Axis.Dot(n)) : a.Axis.Cross(n).Length) > 1e-10) return null;
+        // The other middle line seen from the middle of the torus: x towards it, y across.
+        var apart = line ? v - a.Axis * v.Dot(a.Axis) : v; var off = apart.Length; var x = off > near ? apart * (1 / off) : line ? a.Axis.Cross(n) : default; if (x.Length < 0.5) return null; var y = n.Cross(x);
+        double Height2(double s, int same, out double u)
+        {
+            var out2 = b.R + s; if (line) { u = off + same * s; return out2 * out2 - u * u; }
+            var out1 = a.R + same * s; u = (off * off + out2 * out2 - out1 * out1) / (2 * off); return out2 * out2 - u * u;
+        }
+        foreach (var same in new[] { 1, -1 }) for (var i = 0; i <= 64; i++) if (Height2(r * (i / 32d - 1), same, out _) < 0.04 * r * r) return null;
+        if (b.R < r || !line && a.R < r) return null;
+        var curves = new List<RegionCurve>();
+        foreach (var same in new[] { 1, -1 }) foreach (var side in new[] { 1, -1 })
+            {
+                Point3D At(double t) { var (sine, cosine) = double.SinCos(t); var h = double.Sqrt(Height2(r * cosine, same, out var u)); return b.Origin + x * u + y * (side * h) + n * (r * sine); }
+                // As many points as the spline between them needs to stay on both tubes.
+                var count = 32; List<(Point3D P, Vector3D T)> way;
+                do { count *= 2; way = Enumerable.Range(0, count + 1).Select(i => i % count * double.Tau / count).Select(t => (At(t), Carrier.Unit(At(t + 1e-5) - At(t - 1e-5)))).ToList(); }
+                while (count < 1024 && Enumerable.Range(0, count).Any(i => Hermite(way[i], way[i + 1], 0.5, out _) is var m && double.Max(double.Abs(a.Value(m)), double.Abs(b.Value(m))) > Fit));
+                var curve = Spline(way, true); var knots = new double[count + 1]; for (var i = 1; i <= count; i++) knots[i] = knots[i - 1] + (way[i].P - way[i - 1].P).Length;
+                curves.Add(curve with { Stops = [0, knots[count / 4], knots[count / 2], knots[3 * count / 4]] });
+            }
+        return curves;
     }
 
     private static RegionCurve OnCylinder(Carrier cylinder, Point3D centre, Vector3D normal)
@@ -259,33 +317,7 @@ internal static class CarrierIntersection
     /// </summary>
     private static List<RegionCurve> Trace(Carrier a, Carrier b, Point3D centre, double reach, List<Point3D>? contacts)
     {
-        // The surface with the simplest chart carries the cells. A torus is only tried when there is nothing else.
-        if (a.Kind == CarrierKind.Plane) (a, b) = (b, a);
-        var x = Carrier.Across(a.Kind == CarrierKind.Sphere ? new(0, 0, 1) : a.Axis); var z = a.Kind == CarrierKind.Sphere ? new Vector3D(0, 0, 1) : a.Axis; var y = z.Cross(x); var mid = (centre - a.Origin).Dot(z);
-        var (low, high) = a.Kind switch { CarrierKind.Sphere => (-double.Pi / 2, double.Pi / 2), CarrierKind.Torus => (0, double.Tau), CarrierKind.Cone => (double.Max(0, mid - reach), mid + reach), _ => (mid - reach, mid + reach) };
-        if (high <= low) return [];
-        Point3D Chart(double u, double v)
-        {
-            var out1 = x * double.Cos(u) + y * double.Sin(u);
-            return a.Kind switch
-            {
-                CarrierKind.Sphere => a.Origin + (out1 * double.Cos(v) + z * double.Sin(v)) * a.R,
-                CarrierKind.Torus => a.Origin + out1 * (a.R + a.S * double.Cos(v)) + z * (a.S * double.Sin(v)),
-                CarrierKind.Cone => a.Origin + out1 * (v * double.Tan(a.S)) + z * v,
-                _ => a.Origin + out1 * a.R + z * v,
-            };
-        }
-        double Radius(double v, double dv) => a.Kind switch { CarrierKind.Torus => a.R + a.S, CarrierKind.Cone => (v + dv) * double.Tan(a.S), _ => a.R };
-        double Up(double dv) => a.Kind switch { CarrierKind.Sphere => a.R * dv, CarrierKind.Torus => a.S * dv, CarrierKind.Cone => dv / double.Cos(a.S), _ => dv };
-        var fine = double.Min(reach, double.Min(a.Size, b.Size)) / 24; var seeds = new List<(Point3D At, double Cell)>(); var cells = new Stack<(double U, double V, double Du, double Dv)>();
-        for (var i = 0; i < 8; i++) cells.Push((double.Pi / 8 + i * double.Pi / 4, (low + high) / 2, double.Pi / 8, (high - low) / 2));
-        while (cells.Count > 0)
-        {
-            var (u, v, du, dv) = cells.Pop(); var p = Chart(u, v); var wide = Radius(v, dv) * du; var tall = Up(dv); var size = double.Sqrt(wide * wide + tall * tall);
-            if (double.Abs(b.Value(p)) > size || (p - centre).Length > reach + size) continue;
-            if (size < fine) { seeds.Add((p, size)); if (seeds.Count > 200000) throw new Unresolved("the two surfaces run along each other"); continue; }
-            if (wide > tall) { cells.Push((u - du / 2, v, du / 2, dv)); cells.Push((u + du / 2, v, du / 2, dv)); } else { cells.Push((u, v - dv / 2, du, dv / 2)); cells.Push((u, v + dv / 2, du, dv / 2)); }
-        }
+        var (seeds, fine) = Cells(ref a, ref b, centre, reach);
         var found = new List<(List<(Point3D P, Vector3D T)> Way, bool Closed)>(); var grid = new Dictionary<(int, int, int), List<Point3D>>(); var span = fine * 4;
         (int, int, int) Key(Point3D p) => ((int)double.Floor(p.X / span), (int)double.Floor(p.Y / span), (int)double.Floor(p.Z / span));
         // Where the two only touch, or branches cross each other, no branch can be followed through. Branches end there.
@@ -312,6 +344,41 @@ internal static class CarrierIntersection
             }
         }
         return found.Select(f => Spline(f.Way, f.Closed)).ToList();
+    }
+
+    /// <summary>Points on or close to every place where the two meet, however they do.</summary>
+    internal static IEnumerable<Point3D> Places(Carrier a, Carrier b, Point3D centre, double reach) => Cells(ref a, ref b, centre, reach).Seeds.Select(s => Settle(a, b, s.At)).OfType<Point3D>();
+
+    private static (List<(Point3D At, double Cell)> Seeds, double Fine) Cells(ref Carrier a, ref Carrier b, Point3D centre, double reach)
+    {
+        // The surface with the simplest chart carries the cells. A torus is only tried when there is nothing else.
+        if (a.Kind == CarrierKind.Plane) (a, b) = (b, a); var (c, d) = (a, b);
+        var x = Carrier.Across(c.Kind == CarrierKind.Sphere ? new(0, 0, 1) : c.Axis); var z = c.Kind == CarrierKind.Sphere ? new Vector3D(0, 0, 1) : c.Axis; var y = z.Cross(x); var mid = (centre - c.Origin).Dot(z);
+        var (low, high) = c.Kind switch { CarrierKind.Sphere => (-double.Pi / 2, double.Pi / 2), CarrierKind.Torus => (0, double.Tau), CarrierKind.Cone => (double.Max(0, mid - reach), mid + reach), _ => (mid - reach, mid + reach) };
+        if (high <= low) return ([], 1);
+        Point3D Chart(double u, double v)
+        {
+            var out1 = x * double.Cos(u) + y * double.Sin(u);
+            return c.Kind switch
+            {
+                CarrierKind.Sphere => c.Origin + (out1 * double.Cos(v) + z * double.Sin(v)) * c.R,
+                CarrierKind.Torus => c.Origin + out1 * (c.R + c.S * double.Cos(v)) + z * (c.S * double.Sin(v)),
+                CarrierKind.Cone => c.Origin + out1 * (v * double.Tan(c.S)) + z * v,
+                _ => c.Origin + out1 * c.R + z * v,
+            };
+        }
+        double Radius(double v, double dv) => c.Kind switch { CarrierKind.Torus => c.R + c.S, CarrierKind.Cone => (v + dv) * double.Tan(c.S), _ => c.R };
+        double Up(double dv) => c.Kind switch { CarrierKind.Sphere => c.R * dv, CarrierKind.Torus => c.S * dv, CarrierKind.Cone => dv / double.Cos(c.S), _ => dv };
+        var fine = double.Min(reach, double.Min(c.Size, d.Size)) / 24; var seeds = new List<(Point3D At, double Cell)>(); var cells = new Stack<(double U, double V, double Du, double Dv)>();
+        for (var i = 0; i < 8; i++) cells.Push((double.Pi / 8 + i * double.Pi / 4, (low + high) / 2, double.Pi / 8, (high - low) / 2));
+        while (cells.Count > 0)
+        {
+            var (u, v, du, dv) = cells.Pop(); var p = Chart(u, v); var wide = Radius(v, dv) * du; var tall = Up(dv); var size = double.Sqrt(wide * wide + tall * tall);
+            if (double.Abs(d.Value(p)) > size || (p - centre).Length > reach + size) continue;
+            if (size < fine) { seeds.Add((p, size)); if (seeds.Count > 200000) throw new Unresolved("the two surfaces run along each other"); continue; }
+            if (wide > tall) { cells.Push((u - du / 2, v, du / 2, dv)); cells.Push((u + du / 2, v, du / 2, dv)); } else { cells.Push((u, v - dv / 2, du, dv / 2)); cells.Push((u, v + dv / 2, du, dv / 2)); }
+        }
+        return (seeds, fine);
     }
 
     /// <param name="Ways">The two lines along which branches go through. None when the surfaces only touch.</param>

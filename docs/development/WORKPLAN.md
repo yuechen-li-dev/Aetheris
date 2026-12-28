@@ -58,4 +58,5 @@ Agreed 2026-12-25.
 - [ ] **11d-5.** Valves; socket welds and screwed pipe as joints on a path.
 - [x] **12. Regions of any Concept volumes.** `AnyOf`, `AllOf` and `Except` nest freely over boxes, cylinders, cones, balls and rings.
   Report `reports/2026-12/regions-in-general.md`. An axis is a value,
-  `Axis(point, direction)`, and both Pattern forms take volumes and holes: `reports/2026-12/axis-values.md`. Open: rounds at any junction.
+  `Axis(point, direction)`, and both Pattern forms take volumes and holes: `reports/2026-12/axis-values.md`. Profiles are volumes too, and
+  rounds take any junction where they are exact: `reports/2026-12/cswp-practice-cold-run.md`. Open: rounds that need a fitted surface.

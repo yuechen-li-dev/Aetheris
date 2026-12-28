@@ -251,6 +251,7 @@ Parametric shapes accept `rotation` in degrees.
 `Polygon2<Explicit>` takes its corners inline,
 `Polygon2 outline { points: [[0mm, 0mm], [40mm, 0mm], [0mm, 20mm]] }`, or from a
 named point set with `vertices: points`. Coordinates may use Static arithmetic.
+Corners count from zero, so the sides are `Vertex0_Vertex1`, `Vertex1_Vertex2` and so on.
 Both forms check winding, duplicate points, self-intersection and non-zero area.
 Explicit triangles and polygons do not accept a rotation; rotate the points, or
 place a derived Profile with `Curve2`.

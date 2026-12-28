@@ -10,7 +10,13 @@ namespace Aetheris.Kernel.Firmament.Materializer;
 internal abstract record RegionNode
 {
     /// <param name="Bounds">Balls around the guide. Null when it has no end.</param>
-    internal sealed record Guide(string Name, IReadOnlyList<(Carrier Carrier, int Sign)> Sides, IReadOnlyList<(Point3D Centre, double Radius)>? Bounds) : RegionNode;
+    internal sealed record Guide(string Name, IReadOnlyList<(Carrier Carrier, int Sign)> Sides, IReadOnlyList<(Point3D Centre, double Radius)>? Bounds) : RegionNode
+    {
+        /// <summary>For a volume that is not just the common inside of its sides.</summary>
+        internal Func<Point3D, bool>? Within { get; init; }
+        /// <summary>For the same volume, the sides that a point close to it is next to, from outside or from inside.</summary>
+        internal Func<Point3D, bool, IReadOnlyList<int>>? Beside { get; init; }
+    }
     internal sealed record Any(IReadOnlyList<RegionNode> Of) : RegionNode;
     internal sealed record All(IReadOnlyList<RegionNode> Of) : RegionNode;
     internal sealed record Except(RegionNode From, IReadOnlyList<RegionNode> Without) : RegionNode;
@@ -66,6 +72,13 @@ internal static class RegionEvaluator
         catch (Refusal r) { return KernelResult<BoundaryComposePlan>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, r.Message, r.Code)]); }
     }
 
+    /// <summary>The surfaces that meet in the edges of a region, with a point of each edge, and whether it is an inside corner of the solid.</summary>
+    internal static IReadOnlyList<(Carrier First, Carrier Second, Point3D At, bool Inner)> Junctions(RegionNode region)
+    {
+        try { return new Session("Junctions", region).Edges(); }
+        catch (Refusal r) { throw new RegionRounds.Refused(r.Code, r.Message); }
+    }
+
     /// <summary>Which side of a piece of a curve a surface goes on to, and whether its normal points out of the material there.</summary>
     private readonly record struct Half(int On, int Side, bool Out);
 
@@ -81,6 +94,9 @@ internal static class RegionEvaluator
         private readonly string name; private readonly RegionNode region; private readonly List<Carrier> carriers = []; private readonly Dictionary<RegionNode.Guide, (int On, int Sign)[]> sides = [];
         private readonly Point3D centre; private readonly double reach, small; private readonly List<Point3D> nodes = []; private readonly double[] values;
         private readonly Dictionary<int, Vector3D?> poles = [];
+        /// <summary>Between two surfaces that are tangent along a line or a circle, the surface across them through it.</summary>
+        private readonly Dictionary<(int, int), List<Carrier>> takeovers = [];
+        private List<Carrier> Known(int i, int j) => takeovers.TryGetValue((i, j), out var known) ? known : takeovers[(i, j)] = [];
 
         internal Session(string name, RegionNode region)
         {
@@ -125,6 +141,7 @@ internal static class RegionEvaluator
             return In(region);
             bool In(RegionNode node) => node switch
             {
+                RegionNode.Guide { Within: { } within } => within(p),
                 RegionNode.Guide g => sides[g].All(s => (double.IsNaN(values[s.On]) ? values[s.On] = carriers[s.On].Value(p) : values[s.On]) * s.Sign < 0),
                 RegionNode.Any any => any.Of.Any(In), RegionNode.All all => all.Of.All(In),
                 RegionNode.Except e => In(e.From) && !e.Without.Any(In), _ => false,
@@ -137,16 +154,31 @@ internal static class RegionEvaluator
             var n = carriers[on].Normal(p) * off; var (outer, inner) = (Inside(p + n), Inside(p - n)); return outer == inner ? 0 : inner ? 1 : -1;
         }
 
-        internal BoundaryComposePlan Plan()
+        internal IReadOnlyList<(Carrier, Carrier, Point3D, bool)> Edges() => Found().SelectMany(c => Pieces(c.Curve, c.On, [])).Where(a => a.Halves is [var g, var h] && g.On != h.On)
+            .Select(a =>
+            {
+                // The way out of one surface leads into the solid where the corner is an inside one.
+                var (g, h) = (a.Halves[0], a.Halves[1]); var m = a.At(0.4871); var away = Carrier.Unit(carriers[h.On].Normal(m).Cross(a.Heading(0.4871))) * h.Side;
+                return (carriers[g.On], carriers[h.On], m, away.Dot(carriers[g.On].Normal(m) * (g.Out ? 1 : -1)) > 0);
+            }).ToArray();
+
+        /// <summary>Every curve in which two of the surfaces meet.</summary>
+        private List<(RegionCurve Curve, List<int> On)> Found()
         {
             if (carriers.Count > 400) throw new Refusal("region-size", $"The region has {carriers.Count} different surfaces, and 400 is the most.");
             var curves = new List<(RegionCurve Curve, List<int> On)>();
             for (var i = 0; i < carriers.Count; i++) for (var j = i + 1; j < carriers.Count; j++)
                 {
-                    var touches = new List<Point3D>(); foreach (var c in Meet(carriers[i], carriers[j], touches)) curves.Add((c, Holding(c, i, j)));
+                    var touches = new List<Point3D>(); foreach (var c in Meet(carriers[i], carriers[j], touches)) { curves.Add((c, Holding(c, i, j))); if (Takeover(c, carriers[i], carriers[j]) is { } takes) { Known(i, j).Add(takes); Known(j, i).Add(takes); } }
                     foreach (var at in touches.Concat(Meetings(carriers[i], carriers[j])))
                         if (Beside(i, j, at) && Beside(j, i, at)) throw Pinched(at);
                 }
+            return curves;
+        }
+
+        internal BoundaryComposePlan Plan()
+        {
+            var curves = Found();
             var none = new List<(Carrier, int)>(); var arcs = curves.SelectMany(c => Pieces(c.Curve, c.On, none)).ToList(); arcs = Distinct(arcs);
 
             // A surface that goes round needs a chart. Where one chart does not do for all of its faces, planes through its axis split them.
@@ -230,9 +262,22 @@ internal static class RegionEvaluator
             try { return CarrierIntersection.Curves(a, b, centre, reach, touches); }
             catch (CarrierIntersection.Unresolved why)
             {
-                // It matters only when the boundary of the region has both of them.
+                // It matters only where the boundary of the region has both of them.
+                if (carriers.IndexOf(a) is var i and >= 0 && carriers.IndexOf(b) is var j and >= 0 && !CarrierIntersection.Places(a, b, centre, reach).Any(p => Shared(i, j, p))) return [];
                 throw new Refusal("region-contact", $"'{a.Name}' and '{b.Name}' cannot be separated: {why.Message}. Move one of them a little, or leave out the one that does not matter.");
             }
+        }
+
+        private bool Shared(int i, int j, Point3D p)
+        {
+            var along = carriers[i].Normal(p).Cross(carriers[j].Normal(p)); if (along.Length < 1e-6) along = Carrier.Across(carriers[i].Normal(p)); along = Carrier.Unit(along); var step = small * 0.01;
+            bool Bounds(int k) => new[] { step, -step }.Any(s =>
+            {
+                // Closer than any other surface, or that one would be found in its place.
+                var q = carriers[k].Project(p + carriers[k].Normal(p).Cross(along) * s); var off = step * 0.02; for (var l = 0; l < carriers.Count; l++) if (l != k) off = double.Min(off, double.Abs(carriers[l].Value(q)) * 0.3);
+                return off > 1e-12 && Bounding(k, q, off) != 0;
+            });
+            return Bounds(i) && Bounds(j);
         }
 
         private List<int> Holding(RegionCurve c, int i, int j)
@@ -290,18 +335,74 @@ internal static class RegionEvaluator
             double Bisect(double a, double b, double fa) { for (var i = 0; i < 70; i++) { var m = (a + b) / 2; var f = F(m); if (f == 0) return m; if (f * fa < 0) b = m; else (a, fa) = (m, f); } return (a + b) / 2; }
         }
 
+        /// <summary>The normals along a line of contact lie in a plane, and those along a circle in a plane, a cylinder or a cone.</summary>
+        private static Carrier? Takeover(RegionCurve c, Carrier a, Carrier b)
+        {
+            var p = c.At(c.From + (c.To - c.From) * 0.31); var n = a.Normal(p); if (n.Cross(b.Normal(p)).Length > 1e-7) return null;
+            if (c.Geometry.Line3 is { } line) return new(CarrierKind.Plane, p, Carrier.Unit(n.Cross(line.Direction.ToVector())), 0, 0, a.Name);
+            if (c.Geometry.Circle3 is not { } circle) return null;
+            var z = circle.Normal.ToVector(); var out1 = Carrier.Unit(p - circle.Center); var (along, across) = (n.Dot(z), n.Dot(out1));
+            if (double.Abs(along) < 1e-9) return new(CarrierKind.Plane, circle.Center, z, 0, 0, a.Name);
+            if (double.Abs(across) < 1e-9) return new(CarrierKind.Cylinder, circle.Center, z, circle.Radius, 0, a.Name);
+            var apex = p - n * (circle.Radius / across); var opens = circle.Center - apex; return new(CarrierKind.Cone, apex, Carrier.Unit(opens), 0, double.Atan(circle.Radius / opens.Length), a.Name);
+        }
+
+        /// <summary>
+        /// Close to where a surface is tangent to one that the curve lies on, the way to it grows with the second power or the fourth, and
+        /// the place where they meet is not to be found by looking for the least. But it is known: it lies across the two, on their contact.
+        /// </summary>
+        private void Stops(RegionCurve c, List<int> on, int k, List<double> into)
+        {
+            var known = new List<double>();
+            foreach (var j in on) if (takeovers.TryGetValue((j, k), out var some)) foreach (var across in some) { var at = new List<double>(); Roots(c, across, at); known.AddRange(at.Where(t => double.Abs(carriers[k].Value(c.At(t))) < Tolerance)); }
+            var found = new List<double>(); Roots(c, carriers[k], found); var width = 0.25 * small / c.Speed;
+            into.AddRange(found.Where(t => !known.Any(x => double.Abs(x - t) < width))); into.AddRange(known);
+        }
+
         /// <param name="along">Other surfaces that hold the curve of a cut.</param>
         private IEnumerable<Arc> Pieces(RegionCurve c, List<int> on, IReadOnlyList<(Carrier Plane, int On)> cuts, List<int>? along = null)
         {
-            along ??= []; var at = c.Stops.ToList(); for (var k = 0; k < carriers.Count; k++) if (!on.Contains(k) && !along.Contains(k)) Roots(c, carriers[k], at);
+            along ??= []; var at = c.Stops.ToList(); for (var k = 0; k < carriers.Count; k++) if (!on.Contains(k) && !along.Contains(k)) Stops(c, on, k, at);
             foreach (var (plane, _) in cuts) Roots(c, plane, at);
             var stops = at.Order().Select(t => (T: t, Node: Node(c.At(t)))).ToList();
             if (c.Fixed) { var start = Node(c.At(c.From)); stops.RemoveAll(s => s.Node == start && (s.T - c.From) * c.Speed < 1e-3 | (c.To - s.T) * c.Speed < 1e-3); stops.Insert(0, (c.From, start)); }
-            for (var i = stops.Count - 1; i > 0; i--) if (stops[i].Node == stops[i - 1].Node && (stops[i].T - stops[i - 1].T) * c.Speed < 1e-3) stops.RemoveAt(i);
+            for (var i = stops.Count - 1; i > 0; i--) if (stops[i].Node == stops[i - 1].Node && (stops[i].T - stops[i - 1].T) * c.Speed < 1e-3) stops.RemoveAt(c.Stops.Contains(stops[i].T) && !c.Stops.Contains(stops[i - 1].T) ? i - 1 : i); // An end of the curve itself is the exact one.
             if (c.Closed && !c.Fixed && stops.Count > 1 && stops[0].Node == stops[^1].Node && (stops[0].T + c.To - c.From - stops[^1].T) * c.Speed < 1e-3) stops.RemoveAt(stops.Count - 1);
-            if (stops.Count == 0) { if (c.Closed && Judge(c, c.From, c.To, on, along) is { Count: > 0 } whole) yield return new(c, c.From, c.To, -1, -1, on, whole, new(Junction(whole), c.Geometry, new(c.From, c.To), c.At(c.From), c.At(c.From))); yield break; }
+            if (stops.Count == 0) { if (!c.Closed) yield break; var whole = Judge(c, c.From, c.To, on, along, out var undecided) ?? throw undecided!; if (whole.Count > 0) yield return new(c, c.From, c.To, -1, -1, on, whole, new(Junction(whole), c.Geometry, new(c.From, c.To), c.At(c.From), c.At(c.From))); yield break; }
             if (c.Closed) stops.Add((stops[0].T + (c.To - c.From), stops[0].Node));
-            for (var i = 0; i + 1 < stops.Count; i++) if (Judge(c, stops[i].T, stops[i + 1].T, on, along) is { Count: > 0 } halves) yield return Make(c, stops[i].T, stops[i + 1].T, stops[i].Node, stops[i + 1].Node, on, halves);
+            var judged = new IReadOnlyList<Half>?[stops.Count - 1]; for (var i = 0; i < judged.Length; i++) judged[i] = Judge(c, stops[i].T, stops[i + 1].T, on, along, out _);
+            // Where two surfaces part too slowly to be told apart, the next piece tells, as long as nothing but the crossing of a surface that
+            // is no boundary there lies between. Should that ever be wrong, the faces do not close, and the region is refused.
+            for (var more = true; more;)
+            {
+                more = false;
+                for (var i = 0; i < judged.Length; i++)
+                {
+                    if (judged[i] is not null) continue; var round = c.Closed && judged.Length > 1;
+                    if ((i > 0 || round) && judged[(i + judged.Length - 1) % judged.Length] is { } before && Idle(c.At(stops[i].T))) { judged[i] = before; more = true; }
+                    else if ((i + 1 < judged.Length || round) && judged[(i + 1) % judged.Length] is { } after && Idle(c.At(stops[i + 1].T))) { judged[i] = after; more = true; }
+                    // Next to nothing between two that agree.
+                    else if ((stops[i + 1].T - stops[i].T) * c.Speed < small * 1e-3 && (i > 0 || round) && (i + 1 < judged.Length || round) && judged[(i + judged.Length - 1) % judged.Length] is { } left
+                        && judged[(i + 1) % judged.Length] is { } right && left.SequenceEqual(right)) { judged[i] = left; more = true; }
+                }
+            }
+            for (var i = 0; i < judged.Length; i++)
+            {
+                if (judged[i] is null) { Judge(c, stops[i].T, stops[i + 1].T, on, along, out var why); throw why!; }
+                if (judged[i]!.Count > 0) yield return Make(c, stops[i].T, stops[i + 1].T, stops[i].Node, stops[i + 1].Node, on, judged[i]!);
+            }
+
+            // Whether none of the other surfaces through a point bounds the region close to it.
+            bool Idle(Point3D p) => Enumerable.Range(0, carriers.Count).Where(k => !on.Contains(k) && !along.Contains(k) && double.Abs(carriers[k].Value(p)) < 1e-6).All(k =>
+            {
+                var n = carriers[k].Normal(p); var x = Carrier.Across(n); var y = n.Cross(x); var step = small * 1e-3;
+                return Enumerable.Range(0, 16).All(i =>
+                {
+                    var (s, t) = double.SinCos(i * double.Pi / 8 + 0.13); var q = carriers[k].Project(p + (x * t + y * s) * step); var off = step * 0.02;
+                    for (var l = 0; l < carriers.Count; l++) if (l != k) off = double.Min(off, double.Abs(carriers[l].Value(q)) * 0.3);
+                    return off < 1e-13 || Bounding(k, q, off) == 0;
+                });
+            });
         }
 
         /// <summary>An edge on which two volumes meet has a name. One that a volume has by itself does not.</summary>
@@ -310,9 +411,10 @@ internal static class RegionEvaluator
 
         private Arc Make(RegionCurve c, double from, double to, int start, int end, List<int> on, IReadOnlyList<Half> halves) => new(c, from, to, start, end, on, halves, new(Junction(halves), c.Geometry, new(from, to), nodes[start], nodes[end]));
 
-        /// <summary>Which surfaces go on as the boundary from the middle of a piece. Empty when it is no edge.</summary>
-        private IReadOnlyList<Half> Judge(RegionCurve c, double from, double to, List<int> on, List<int> along)
+        /// <summary>Which surfaces go on as the boundary from the middle of a piece. Empty when it is no edge, and null, with the reason, when that cannot be told.</summary>
+        private IReadOnlyList<Half>? Judge(RegionCurve c, double from, double to, List<int> on, List<int> along, out Refusal? why)
         {
+            why = null;
             var length = (to - from) * c.Speed; if (length < 1e-9) return [];
             // Not quite the middle, where symmetric parts like to touch.
             var middle = from + (to - from) * 0.4871; var m = c.At(middle); var t = Carrier.Unit(c.Tangent(middle)); if ((m - centre).Length > reach) return [];
@@ -339,7 +441,31 @@ internal static class RegionEvaluator
                 if (halves.Count == 2) return halves;
                 throw new Refusal("region-pinched", halves.Count == 4 ? $"The region touches itself along an edge at {At(m)}, so it is no solid there. Let the parts overlap, or keep them apart." : $"The boundary at {At(m)} cannot be decided. Two surfaces are too close to each other there.");
             }
-            throw new Refusal("region-contact", $"{string.Join(" and ", on.Select(k => "'" + carriers[k].Name + "'"))} run too close together at {At(m)} to tell them apart. Make them flush, or move them further apart.");
+            // Something that is no boundary itself may run close by, and keep the steps too short to tell two tangent surfaces apart. From
+            // further away it can be told. The answer is only taken when it is the same from several distances.
+            var seen = new List<List<Half>>();
+            foreach (var wide in (ReadOnlySpan<double>)[0.002, 0.005, 0.012])
+            {
+                if (small * wide > length * 0.2) break;
+                var halves = new List<Half>();
+                foreach (var k in on) foreach (var side in (ReadOnlySpan<int>)[1, -1])
+                    {
+                        var p = carriers[k].Project(m + carriers[k].Normal(m).Cross(t) * (side * small * wide)); var off = small * wide * 0.2;
+                        for (var l = 0; l < carriers.Count; l++) if (l != k) off = double.Min(off, double.Abs(carriers[l].Value(p)) * 0.3);
+                        if (off > 1e-11 && Bounding(k, p, off) is var b and not 0) halves.Add(new(k, side, b > 0));
+                    }
+                seen.Add(halves);
+            }
+            if (seen.Count == 3 && seen.All(h => h.SequenceEqual(seen[0])))
+            {
+                if (seen[0] is [] || seen[0] is [var one, var two] && one.On == two.On) return [];
+                if (seen[0].Count == 2) return seen[0];
+            }
+            // What runs together deep inside the solid, or outside of it, is no matter.
+            var first = Inside(m + carriers[on[0]].Normal(m) * (small * 1e-3)); var n1 = Carrier.Across(t); var n2 = t.Cross(n1);
+            if (((ReadOnlySpan<double>)[1e-3, 5e-3]).ToArray().All(w => Enumerable.Range(0, 24).All(i => double.SinCos(i * double.Tau / 24 + 0.05) is var (s, k) && Inside(m + (n1 * k + n2 * s) * (small * w)) == first))) return [];
+            why = new Refusal("region-contact", $"{string.Join(" and ", on.Select(k => "'" + carriers[k].Name + "'"))} run too close together at {At(m)} to tell them apart. Make them flush, or move them further apart.");
+            return null;
         }
 
         private static string At(Point3D p) => FormattableString.Invariant($"[{p.X + 0.0:0.###}, {p.Y + 0.0:0.###}, {p.Z + 0.0:0.###}] mm");

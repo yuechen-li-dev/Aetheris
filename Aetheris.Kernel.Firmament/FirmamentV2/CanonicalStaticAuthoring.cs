@@ -210,6 +210,8 @@ internal static class CanonicalStaticAuthoring
                 }
                 values[binder + ".Position"] = point;
             }
+            else if (AxisValueAuthoring.TryParts(values[binder], out var origin, out var direction))
+                (values[binder + ".Origin"], values[binder + ".Direction"]) = (origin, direction);
         }
         return new(values);
     }
@@ -234,7 +236,8 @@ internal static class CanonicalStaticAuthoring
         _ = FirmamentV2TemplateExpansion.ReadDataCatalog(source, diagnostics, scalars, initialize: true);
         var points = ConceptPointAuthoring.Expand(source, diagnostics, scalars);
         if (points is null) return null;
-        source = points.Source;
+        source = AxisValueAuthoring.Lower(points.Source, diagnostics);
+        if (diagnostics.Any(d => d.StartsWith(AxisValueAuthoring.Prefix, StringComparison.Ordinal))) return null;
         var linear = LinearFeatureAuthoring.Expand(source, diagnostics);
         if (linear is null) return null;
         source = linear.Source;
@@ -511,7 +514,8 @@ internal static class CanonicalStaticAuthoring
             .Where(change => !erasures.Any(erase => erase.Start < change.Start && change.Start < erase.Start + erase.Length))
             .OrderByDescending(change => change.Start))
             source = source.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
-        source = points.Math.Normalize(source);
+        source = AxisValueAuthoring.Lower(points.Math.Normalize(source), diagnostics);
+        if (diagnostics.Any(d => d.StartsWith(AxisValueAuthoring.Prefix, StringComparison.Ordinal))) return null;
         if (diagnostics.Any(d => d.StartsWith(ConceptPointAuthoring.Prefix, StringComparison.Ordinal))) return null;
         var pointSources = points.Points.ToDictionary(p => ConceptPointAuthoring.SetName(p.Name), p => p.Name, StringComparer.Ordinal);
         patterns = patterns.Select(p => pointSources.TryGetValue(p.Source, out var name) ? p with { Source = name, Associations = p.Associations?.Select(a => a with { SourceSet = name }).ToArray() } : p).ToList();
@@ -656,11 +660,13 @@ internal static class CanonicalStaticAuthoring
     }
 
     private static bool IsSupportedSetElementType(string type, IReadOnlyDictionary<string, FirmamentV2RecordTypeDecl> records) =>
-        type is "Point2" or "Point3" or "Vector2" or "Length" or "Angle" or "Time" or "Int" or "Float" or "Bool" || records.ContainsKey(type);
+        type is "Point2" or "Point3" or "Vector2" or "Axis" or "Length" or "Angle" or "Time" or "Int" or "Float" or "Bool" || records.ContainsKey(type);
 
     private static bool ValueMatchesType(string value, string type)
     {
         value = value.Trim();
+        if (type == "Axis") return AxisValueAuthoring.TryParts(FirmamentSyntaxParser.ParseExpression(value).Expression, out var at, out var along)
+            && FirmamentSyntaxValues.Vector(at, "mm", out var o) && o.Length == 3 && FirmamentSyntaxValues.Vector(along, "", out var d) && d.Length == 3;
         if (type is "Point2" or "Point3" or "Vector2")
         {
             var expression = FirmamentSyntaxParser.ParseExpression(value).Expression;

@@ -294,13 +294,36 @@ containment in a sphere pair, and cavities that reach another stock face are
 refused. The face-based route produces one oriented shell with face-local trims
 and exports it to STEP AP242.
 
+### An axis is a point and a direction
+
+`Axis(point, direction)` is a value. Write it wherever a field takes an axis, or
+declare it once and use its name. Both mean the same:
+
+```firmament
+Axis Main { origin: [0mm, 0mm, 0mm]; direction: +Z }
+Cylinder Disc { axis: Main; radius: 20mm; from: 0mm; to: 5mm }
+Cylinder Cross { axis: Axis([0mm, 0mm, 10mm], [1, 0, 0]); radius: 2mm; from: -30mm; to: 30mm }
+```
+
+- The direction is `+X`, `-X`, `+Y`, `-Y`, `+Z`, `-Z` or a vector of any length
+  except zero.
+- An axis has a sense. `from` and `to` are measured from the point along the
+  direction, and positive turns are counterclockwise when it points at you.
+  Turning the axis round moves a volume that has stations. A cylinder without
+  them stays where it is.
+- Declare the axis when several things share it. A shared name says that they
+  are coaxial, and a change moves them together.
+- This works in a `Concept Struct` and a `Model`, including `about:` of a
+  `Revolve` and of a `Radial Pattern`. Assembly placements take named frames.
+
 ### Spherical caps, through bores, and crossed cylinders
 
 - A [spherical cap](../../../fixtures/Canonical/BoundaryCompose/hemisphere.firmament)
   traces the sphere `Above(plane)` or `Below(plane)` and the disk on the plane
   `Inside(sphere)`. The disk points away from the cap. Use `orientation: Reverse`
   when keeping the sphere on the positive side of the plane normal.
-- A construction `Cylinder` takes an `Axis` reference and a `radius`. It
+- A construction `Cylinder` takes an [axis](#an-axis-is-a-point-and-a-direction)
+  and a `radius`. It
   publishes `.Wall`. With `from` and `to` stations it also publishes the
   outward-facing `.Start` and `.End` disks.
 - `CurveSet3` derives the branches of an admitted support intersection using
@@ -354,9 +377,19 @@ Pattern of volumes counts as one operand.
 
 ```firmament
 Compose Body {
-    region: Except(AnyOf(Layout.Disc, Layout.Neck), Layout.Bore, Layout.Cross, Layout.Holes)
+    region: Except(AnyOf(Layout.Disc, Layout.Neck), Layout.Bore, Layout.Cross, Layout.Bolts)
 }
 ```
+
+`Layout.Bolts` is a Pattern. A Pattern of volumes is one operand, so a ring of
+holes needs one hole and one line:
+
+```firmament
+Cylinder Bolt { axis: Axis([15mm, 0mm, 0mm], +Z); radius: 3mm; from: 0mm; to: 5mm }
+Radial Pattern Bolts { source: Bolt; about: Main; count: 6; angle: full }
+```
+
+See [Patterns of holes and volumes](patterns.md#patterns-of-holes-and-volumes).
 
 - Volumes may overlap, contain each other, repeat, or lie flush. Flush faces
   become one face, so a cutter needs no extra length to break through.

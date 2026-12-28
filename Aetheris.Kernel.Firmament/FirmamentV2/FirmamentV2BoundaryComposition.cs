@@ -313,8 +313,8 @@ public static partial class FirmamentV2Parser
                             && (hasSpan || !isCone && double.IsNaN(from) && double.IsNaN(to)))
                             axialGuides.Add((key, layoutName.Text, axis, guideRadius, from, to, isCone, guide.Span));
                         else if (isCone)
-                            Error("cone-invalid", "Give the cone an axis, positive base radius and increasing from (apex) and to (base) stations.", guide.Span);
-                        else Error("cylinder-invalid", "Give the cylinder an axis and positive radius. A finite cylinder also needs increasing from and to stations.", guide.Span);
+                            Error("cone-invalid", "Give the cone an axis, by name or as Axis(point, direction), a positive base radius and increasing from (apex) and to (base) stations.", guide.Span);
+                        else Error("cylinder-invalid", "Give the cylinder an axis, by name or as Axis(point, direction), and a positive radius. A finite cylinder also needs increasing from and to stations.", guide.Span);
                         break;
                     case "Frustum":
                         var frustumAxis = fields.Reference("Axis");
@@ -391,7 +391,7 @@ public static partial class FirmamentV2Parser
         {
             if (!axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) && !axes.TryGetValue(guide.Axis, out axis))
             {
-                Error("axis-unresolved", $"{(guide.IsCone ? "Cone" : "Cylinder")} axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                Error("axis-unresolved", $"{(guide.IsCone ? "Cone" : "Cylinder")} axis '{guide.Axis}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span);
                 continue;
             }
             if (guide.IsCone)
@@ -404,13 +404,13 @@ public static partial class FirmamentV2Parser
         {
             if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
                 tori.Add(guide.Key, new(axis.Origin, axis.Direction, guide.MajorRadius, guide.MinorRadius));
-            else Error("axis-unresolved", $"Torus axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+            else Error("axis-unresolved", $"Torus axis '{guide.Axis}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span);
         }
         foreach (var guide in screwGuides)
         {
             if (!axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) && !axes.TryGetValue(guide.Axis, out axis))
             {
-                Error("axis-unresolved", $"Coil axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                Error("axis-unresolved", $"Coil axis '{guide.Axis}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span);
                 continue;
             }
             var direction = axis.Direction.ToVector();
@@ -425,13 +425,13 @@ public static partial class FirmamentV2Parser
         {
             if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
                 frustums.Add(guide.Key, new(axis.Origin, axis.Direction, guide.Bottom, guide.Top, guide.From, guide.To));
-            else Error("axis-unresolved", $"Frustum axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+            else Error("axis-unresolved", $"Frustum axis '{guide.Axis}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span);
         }
         foreach (var guide in paraboloidGuides)
         {
             if (!axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) && !axes.TryGetValue(guide.Axis, out axis))
             {
-                Error("axis-unresolved", $"Paraboloid axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+                Error("axis-unresolved", $"Paraboloid axis '{guide.Axis}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span);
                 continue;
             }
             var paraboloid = new BoundaryParaboloid(axis.Origin, axis.Direction, guide.FocalLength, guide.Height);
@@ -442,7 +442,7 @@ public static partial class FirmamentV2Parser
         {
             if (axes.TryGetValue(guide.Layout + "." + guide.Axis, out var axis) || axes.TryGetValue(guide.Axis, out axis))
                 hyperboloids.Add(guide.Key, new(axis.Origin, axis.Direction, guide.Axial, guide.Radial, guide.Height));
-            else Error("axis-unresolved", $"Hyperboloid axis '{guide.Axis}' must name an Axis guide.", guide.Span);
+            else Error("axis-unresolved", $"Hyperboloid axis '{guide.Axis}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span);
         }
 
         var faces = new List<BoundaryFaceRequest>();

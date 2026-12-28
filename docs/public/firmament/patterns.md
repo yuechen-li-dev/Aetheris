@@ -55,9 +55,10 @@ checked units and evaluation budgets.
 | Unequal distances along one direction | `Linear { start; direction; Stations { key: distance; } }` |
 | Distances along a local Concept line or arc | `Along { guide: Curve; Stations { key: distance; } }` |
 | Coordinates governed by a scalar design law | `Series { index; first; count; keyPrefix; position; }` |
-| Existing planar circular feature symmetry | `Radial Pattern ...` in its admitted owner |
+| A hole or a Concept volume repeated about an axis | `Radial Pattern ...` beside its source |
 | Repeated complete equipment / components | Keyed assembly Pattern producing Part or Assembly occurrences |
 | Cross-sections driven by station Records | Keyed Pattern producing Section values in SectionChain |
+| Volumes placed anywhere, each with its own axis | `Pattern` over points or over a `Set<Axis>` |
 | Volumes repeated over a layout | Keyed Pattern producing Concept volumes, used as one operand of a `region` |
 
 In the [ring-of-balls fixture](../../../fixtures/Regression/Boolean/BrepBench/ring-of-balls.firmament),
@@ -75,6 +76,42 @@ and lifts the coordinates into 3D. Point3 stays 3D. The local Points binder reje
 its containing Concept Struct rather than erasing it. Geometric Concept Struct
 frames remain a separate supported scaffold owner. Neither the graph nor an
 exporter should guess a missing frame or silently promote dimensionality.
+
+## Patterns of holes and volumes
+
+The same two forms repeat a `Hole` in a `Modify` and a volume in a
+`Concept Struct`. Use `Radial Pattern` for a ring:
+
+```firmament
+Cylinder Bolt { axis: Axis([15mm, 0mm, 0mm], +Z); radius: 3mm; from: 0mm; to: 5mm }
+Radial Pattern Bolts { source: Bolt; about: Main; count: 6; angle: full }
+```
+
+Use `Pattern ... over` for any other layout. A point becomes an axis when it is
+given a direction:
+
+```firmament
+Pattern Holes over Layout.Sites { site => Cylinder Hole { axis: Axis(site, +Z); radius: 2mm; from: 0mm; to: 5mm } }
+```
+
+When each site also has its own direction, use a set of axes. The element has
+`.Origin` and `.Direction`:
+
+```firmament
+Static bores: Set<Axis> { Up => Axis([0mm, 0mm, 0mm], +Z); Across => Axis([0mm, 0mm, 40mm], +X) }
+Pattern Bores over bores { bore => Cylinder Bore { axis: bore; radius: 3mm; from: -10mm; to: 10mm } }
+```
+
+In a `Concept Struct` the name of the pattern is one operand of a region, as in
+`Except(Layout.Disc, Layout.Bolts)`. The
+[bored hub](../../../fixtures/Regression/Region/bored-hub.firmament) does this.
+
+- A radial pattern turns the whole volume, with its axis, so spokes and slanted
+  holes point the right way. The axis may point anywhere.
+- It takes a sphere, cylinder, cone, frustum or torus. A `Box` keeps its sides along X, Y and Z, so it takes only
+  quarter turns.
+- The source volume stays in the layout and is also the first site.
+- A `Hole` in a `Modify` turns about its support's normal.
 
 ## Keys, count and order
 

@@ -85,15 +85,15 @@ public sealed class RegionTemplateTests
         Assert.Contains("one point, at [0, 0, 10]", Refusal(Fixture("ball-and-post", "BallAndPost<ball: 10mm, post: 4mm, foot: 10mm, head: 25mm>")));
 
     [Theory]
-    [InlineData(5, 3)]
-    [InlineData(5, 5)] // The holes reach the neck and the rim.
-    [InlineData(2, 1)]
-    public void AHubTakesItsHolesFromOneExpression(double bore, double hole)
+    [InlineData(5, 3, 2)]
+    [InlineData(5, 5, 2)] // The holes reach the neck and the rim.
+    [InlineData(2, 1, 7)]
+    public void AHubTakesItsHolesFromOneExpression(double bore, double hole, int holes)
     {
-        var plain = Solid(Fixture("bored-hub", FormattableString.Invariant($"BoredHub<bore: {bore}mm, hole: {hole - 0.5}mm, cross: 2mm>"))).Volume;
-        if (hole == 5) { Assert.Contains("region-pinched", Refusal(Fixture("bored-hub", FormattableString.Invariant($"BoredHub<bore: {bore}mm, hole: {hole}mm, cross: 2mm>")))); return; }
-        var wider = Solid(Fixture("bored-hub", FormattableString.Invariant($"BoredHub<bore: {bore}mm, hole: {hole}mm, cross: 2mm>"))).Volume;
-        Assert.Equal(10 * double.Pi * (hole * hole - (hole - 0.5) * (hole - 0.5)), plain - wider, 5);
+        var plain = Solid(Fixture("bored-hub", FormattableString.Invariant($"BoredHub<bore: {bore}mm, hole: {hole - 0.5}mm, cross: 2mm, holes: {holes}>"))).Volume;
+        if (hole == 5) { Assert.Contains("region-pinched", Refusal(Fixture("bored-hub", FormattableString.Invariant($"BoredHub<bore: {bore}mm, hole: {hole}mm, cross: 2mm, holes: {holes}>")))); return; }
+        var wider = Solid(Fixture("bored-hub", FormattableString.Invariant($"BoredHub<bore: {bore}mm, hole: {hole}mm, cross: 2mm, holes: {holes}>"))).Volume;
+        Assert.Equal(5 * holes * double.Pi * (hole * hole - (hole - 0.5) * (hole - 0.5)), plain - wider, 5);
     }
 
     [Theory]

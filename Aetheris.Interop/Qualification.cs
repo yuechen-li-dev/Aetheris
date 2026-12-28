@@ -18,6 +18,9 @@ public sealed record QualifiedPart(string Format, string SourceSha256, string Pa
 public sealed record ExchangeItem(string Name, QualifiedPart? Part, string? Error);
 public sealed record QualifiedJob(string Provider, string HostVersion, string OcctVersion, string ReportPath,
     IReadOnlyList<ExchangeItem> Items);
+public sealed record ConvertedPart(string Format, string SourceSha256, string Path, string Ap242Sha256, double MmPerUnit);
+public sealed record ConversionItem(string Name, ConvertedPart? Part, string? Error);
+public sealed record ConversionJob(string Provider, string HostVersion, string ReportPath, IReadOnlyList<ConversionItem> Items);
 
 /// <summary>Independently check a translated connector job. Only passing items have an AP242 artifact.</summary>
 public static partial class CadExchange
@@ -27,22 +30,44 @@ public static partial class CadExchange
 
     public static async Task<QualifiedJob> QualifyAsync(string dir, CancellationToken cancellation = default)
     {
+        var result = await ProcessAsync(dir, true, cancellation);
+        return new(result.Provider, result.HostVersion, result.OcctVersion ?? throw new InvalidDataException("Missing OCCT version."), result.ReportPath,
+            result.Items.Select(i => new ExchangeItem(i.Name, i.Part is { } p
+                ? new QualifiedPart(p.Format, p.SourceSha256, p.Path, p.Ap242Sha256, p.MmPerUnit,
+                    i.Gap ?? throw new InvalidDataException("Missing boundary comparison."))
+                : null, i.Error)).ToArray());
+    }
+
+    /// <summary>Check host measurements and AP242 round trip without claiming independent OCCT evidence.</summary>
+    public static async Task<ConversionJob> ConvertAsync(string dir, CancellationToken cancellation = default)
+    {
+        var result = await ProcessAsync(dir, false, cancellation);
+        return new(result.Provider, result.HostVersion, result.ReportPath,
+            result.Items.Select(i => new ConversionItem(i.Name, i.Part, i.Error)).ToArray());
+    }
+
+    private sealed record ReviewItem(string Name, ConvertedPart? Part, double? Gap, string? Error);
+    private sealed record Review(string Provider, string HostVersion, string? OcctVersion, string ReportPath, IReadOnlyList<ReviewItem> Items);
+
+    private static async Task<Review> ProcessAsync(
+        string dir, bool independent, CancellationToken cancellation)
+    {
         cancellation.ThrowIfCancellationRequested();
         dir = Path.GetFullPath(dir);
-        var items = new List<ExchangeItem>();
+        var items = new List<ReviewItem>();
         var requestPath = Path.Combine(dir, "request.json");
         using var requestFile = File.OpenRead(requestPath);
         var request = Request.Read(requestPath);
         var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(Path.Combine(dir, request.Provider + ".json")), ExchangeFiles.Json);
-        var provider = request.Provider == "fusion" ? "Fusion" : "SOLIDWORKS";
+        var provider = request.Profile.Name;
         if (receipt is not { Items: not null } || receipt.Schema != $"aetheris.{request.Provider}/1"
             || string.IsNullOrWhiteSpace(receipt.Version) || receipt.RequestSha256 != ExchangeFiles.Digest(requestPath)
             || receipt.Items.Length != request.Items.Length || receipt.Items.Where((item, i) => item?.Index != i).Any())
             throw new InvalidDataException($"Missing, stale or mismatched {provider} receipt. Prepare and translate a new job.");
 
         var run = Directory.CreateDirectory(Path.Combine(dir, $"check-{Guid.NewGuid():N}")).FullName;
-        using var client = new FreeCadClient();
-        var version = await client.QueryAsync(new { op = "version" }, cancellation);
+        using var client = independent ? new FreeCadClient() : null;
+        JsonElement? version = client == null ? null : await client.QueryAsync(new { op = "version" }, cancellation);
         var results = new List<object>();
         var failures = 0;
         for (int i = 0; i < request.Items.Length; ++i)
@@ -51,20 +76,22 @@ public static partial class CadExchange
             var translation = receipt.Items[i];
             try
             {
-                var (evidence, part) = await Check(client, dir, run, i, asset, translation, request, cancellation);
+                cancellation.ThrowIfCancellationRequested();
+                var (evidence, part, gap) = await Check(client, dir, run, i, asset, translation, request, cancellation);
                 results.Add(new { index = i, asset, translation, passed = true, evidence });
-                items.Add(new(asset.Name, part, null));
+                items.Add(new(asset.Name, part, gap, null));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ++failures;
                 results.Add(new { index = i, asset, translation, passed = false, error = ex.Message });
-                items.Add(new(asset.Name, null, ex.Message));
+                items.Add(new(asset.Name, null, null, ex.Message));
             }
         }
         var report = new
         {
-            schema = "aetheris.qualification/1",
+            schema = independent ? "aetheris.qualification/1" : "aetheris.conversion/1",
+            checks = independent ? "HostMeasurements+AP242RoundTrip+OCCT" : "HostMeasurements+AP242RoundTrip",
             receipt.RequestSha256,
             request.Provider,
             hostVersion = receipt.Version,
@@ -77,10 +104,10 @@ public static partial class CadExchange
         };
         var path = Path.Combine(run, "report.json");
         File.WriteAllText(path, JsonSerializer.Serialize(report, ExchangeFiles.Json));
-        return new(request.Provider, receipt.Version, version.GetProperty("occt").GetString()!, path, items);
+        return new(request.Provider, receipt.Version, version?.GetProperty("occt").GetString(), path, items);
     }
 
-    static async Task<(object, QualifiedPart)> Check(FreeCadClient client, string dir, string run, int index, Asset asset,
+    static async Task<(object, ConvertedPart, double?)> Check(FreeCadClient? client, string dir, string run, int index, Asset asset,
         Translation item, Request request, CancellationToken cancellation)
     {
         if (item.Error != null) throw new InvalidDataException(item.Error);
@@ -93,16 +120,16 @@ public static partial class CadExchange
             || ExchangeFiles.Digest(step) != item.StepSha256)
             throw new InvalidDataException("Input or STEP digest mismatch. Prepare and translate a new job.");
         string? seed = null;
-        if (request.Provider == "solidworks")
+        if (request.Profile.ApiMmPerUnit is double apiScale)
         {
-            if (item.MmPerUnit != 1000) throw new InvalidDataException("Expected SOLIDWORKS API measurements in metres.");
+            if (item.MmPerUnit != apiScale) throw new InvalidDataException($"Expected {request.Profile.Name} API measurements at {apiScale} mm per unit.");
             if (request.Sample)
             {
                 seed = Path.Combine(dir, "seed.step");
                 if (ExchangeFiles.Digest(seed) != request.SeedSha256) throw new InvalidDataException("STEP seed digest mismatch.");
             }
         }
-        else
+        else if (request.Profile == ExchangeProfile.Fusion)
         {
             var units = File.ReadLines(source).Skip(2).FirstOrDefault()?.Split((char[]?)null,
                 StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
@@ -110,7 +137,8 @@ public static partial class CadExchange
                 || scale != item.MmPerUnit)
                 throw new InvalidDataException("Fusion receipt units disagree with the SAT/SMT header.");
         }
-        if (request.Sample && request.Provider == "fusion")
+        else throw new InvalidDataException($"No unit policy for {request.Provider}.");
+        if (request.Sample && request.Profile == ExchangeProfile.Fusion)
         {
             var removed = 72 * Math.PI;
             var volume = 8320 - removed;
@@ -129,10 +157,18 @@ public static partial class CadExchange
         var (_, after) = Import(export.Value, measured);
         var candidate = Path.Combine(run, $"{index}.candidate.step");
         File.WriteAllText(candidate, export.Value);
-        var original = await Inspect(client, step, measured, cancellation);
-        var reloaded = await Inspect(client, candidate, measured, cancellation);
-        var boundaries = await CompareBoundaries(client, step, candidate, cancellation);
-        var seedCheck = seed == null ? null : new
+        JsonElement? original = null, reloaded = null, boundaries = null;
+        double? maxGap = null;
+        if (client != null)
+        {
+            original = await Inspect(client, step, measured, cancellation);
+            reloaded = await Inspect(client, candidate, measured, cancellation);
+            var comparison = await CompareBoundaries(client, step, candidate, cancellation);
+            boundaries = comparison;
+            maxGap = Math.Max(comparison.GetProperty("forward").GetProperty("maxMm").GetDouble(),
+                comparison.GetProperty("reverse").GetProperty("maxMm").GetDouble());
+        }
+        var seedCheck = seed == null || client == null ? null : new
         {
             shape = await Inspect(client, seed, measured, cancellation),
             boundaries = await CompareBoundaries(client, seed, candidate, cancellation)
@@ -143,10 +179,8 @@ public static partial class CadExchange
         var output = $"{index}.ap242.step";
         var sha256 = ExchangeFiles.Digest(candidate);
         File.Move(candidate, Path.Combine(run, output));
-        var maxGap = Math.Max(boundaries.GetProperty("forward").GetProperty("maxMm").GetDouble(),
-            boundaries.GetProperty("reverse").GetProperty("maxMm").GetDouble());
         return (new { output, sha256, before, after, original, reloaded, boundaries, seedCheck },
-            new(asset.Format, item.Sha256!, Path.Combine(run, output), sha256, item.MmPerUnit, maxGap));
+            new(asset.Format, item.Sha256!, Path.Combine(run, output), sha256, item.MmPerUnit), maxGap);
     }
 
     static async Task<JsonElement> CompareBoundaries(FreeCadClient client, string step, string candidate, CancellationToken cancellation)

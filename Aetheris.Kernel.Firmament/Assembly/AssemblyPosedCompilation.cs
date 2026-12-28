@@ -30,7 +30,7 @@ public sealed partial class AssemblyM1Pipeline
         if (bent.Count > 0) ir = Without(ir, deformed);
         var surfaces = new AssemblyContactGeometry(ir, there);
         ir = ir with { Contacts = AssemblyContactAuthoring.Measure(ir, there, surfaces, diagnostics, posed: true) };
-        ir = ir with { OpenCascadeAssertions = AssemblyOpenCascade.Measure(ir, there, diagnostics), Diagnostics = diagnostics };
+        ir = ir with { OpenCascadeAssertions = AssemblyOpenCascade.Measure(ir, there, diagnostics, compiled.Ir), Diagnostics = diagnostics };
         ir = ValidateSolidOverlap(ir, there, surfaces, diagnostics, AssemblyDiagnosticSeverity.Error, null, new Dictionary<string, string>());
         return compiled with { Ir = ir, Geometry = there, Diagnostics = diagnostics };
     }

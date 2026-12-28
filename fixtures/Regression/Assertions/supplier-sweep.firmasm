@@ -1,0 +1,40 @@
+Inventory Record Supplier {
+    stop: Part = Step("pin.step")
+}
+Template<R: Length> Struct Roller {
+    Circle2 C { center: [20mm,0mm]; radius: R }
+    Profile P { Loop Outer { C |> TraceLoop } }
+    Extrude Body { profile: P; from: -2mm; to: 2mm }
+    expose { Semantic Pivot { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+Assembly Indexer {
+    <Assembly Indexer>
+        Semantic Axis { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        <Part Wheel = Roller<R:1mm>></Part>
+        <Part Stop = Supplier.stop>
+            Placement { from: Origin; to: World; translateLocal: [14.4mm,19.2mm,-6mm]; }
+        </Part>
+    </Assembly>
+    Anchor: Indexer;
+    Interface<Revolute> Spin { a: Indexer.Axis.Frame; b: Indexer.Wheel.Pivot.Frame; }
+    Motion Turn {
+        duration: 1s
+        repeat: Once
+        Track Rotation {
+            target: Indexer.Spin.angle
+            interpolation: Linear
+            Keyframe Start { at: 0s; value: 0deg }
+            Keyframe End { at: 1s; value: 360deg }
+        }
+    }
+    Assert OpenCascade RunningFit {
+        between: [Indexer.Wheel, Indexer.Stop]
+        during: Turn
+        require: clearance >= 0.05mm
+    }
+    Assert OpenCascade NoClash {
+        between: [Indexer.Wheel, Indexer.Stop]
+        during: Turn
+        require: noInterference
+    }
+}

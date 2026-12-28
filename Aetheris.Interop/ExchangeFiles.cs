@@ -11,15 +11,17 @@ internal sealed record Request(string Schema, string Provider, bool Sample, Asse
     public static Request Read(string path)
     {
         var request = JsonSerializer.Deserialize<Request>(File.ReadAllBytes(path), ExchangeFiles.Json);
-        if (request is not { Schema: "aetheris.exchange/1", Provider: "fusion" or "solidworks", Items.Length: >= 1 and <= 64 }
-            || request.Items.Any(a => a == null || !request.Accepts(a.Format) || (!request.Sample && a.Sha256?.Length != 64))
-            || (request.Provider == "solidworks" && request.Sample
-                && (request.SeedSha256?.Length != 64 || !request.Items.Select(a => a.Format).SequenceEqual(["x_t", "x_b"]))))
+        if (request is not { Schema: "aetheris.exchange/1", Items.Length: >= 1 and <= 64 }
+            || ExchangeProfile.All.SingleOrDefault(p => p.Id == request.Provider) is not { } profile
+            || request.Items.Any(a => a == null || !profile.Formats.Contains(a.Format) || (!request.Sample && a.Sha256?.Length != 64))
+            || (profile.SeededSample && request.Sample
+                && (request.SeedSha256?.Length != 64 || !request.Items.Select(a => a.Format).SequenceEqual(profile.Formats))))
             throw new InvalidDataException("Invalid exchange request or mixed providers. Prepare a new job.");
         return request;
     }
 
-    bool Accepts(string format) => Provider == "fusion" ? format is "sat" or "smt" : format is "x_t" or "x_b";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ExchangeProfile Profile => ExchangeProfile.All.Single(p => p.Id == Provider);
 }
 
 internal static class ExchangeFiles
@@ -33,6 +35,15 @@ internal static class ExchangeFiles
 }
 
 public enum ExchangeHost { Fusion, SolidWorks }
+public sealed record ExchangeProfile(ExchangeHost Host, string Id, string Name, string Mode,
+    IReadOnlyList<string> Formats, double? ApiMmPerUnit, bool SeededSample, string Instructions)
+{
+    public static ExchangeProfile Fusion { get; } = new(ExchangeHost.Fusion, "fusion", "Fusion", "interactive-script",
+        Array.AsReadOnly(["sat", "smt"]), null, false, "Run AetherisExchange in Fusion and choose the request file.");
+    public static ExchangeProfile SolidWorks { get; } = new(ExchangeHost.SolidWorks, "solidworks", "SOLIDWORKS", "running-session",
+        Array.AsReadOnly(["x_t", "x_b"]), 1000, true, "Run the SOLIDWORKS connector with translate-solidworks and this job directory.");
+    public static IReadOnlyList<ExchangeProfile> All { get; } = Array.AsReadOnly([Fusion, SolidWorks]);
+}
 public sealed record PreparedJob(ExchangeHost Host, string Directory, string RequestPath);
 
 public static partial class CadExchange
@@ -57,14 +68,14 @@ public static partial class CadExchange
             files.Select(file =>
             {
                 var ext = Path.GetExtension(file).TrimStart('.').ToLowerInvariant();
-                if (ext is not ("sat" or "smt" or "x_t" or "x_b"))
+                if (!ExchangeProfile.All.Any(p => p.Formats.Contains(ext)))
                     throw new ArgumentException("Fusion exchange accepts .sat and .smt only. Use .x_t or .x_b for SOLIDWORKS. Supply STEP directly to Aetheris.");
                 if (!File.Exists(file) || new FileInfo(file).Length == 0) throw new IOException($"Missing or empty input: {file}");
                 return new Asset(Path.GetFileName(file), ext, Digest(file));
             }).ToArray();
-        var providers = items.Select(a => a.Format is "x_t" or "x_b" ? "solidworks" : "fusion").Distinct().ToArray();
+        var providers = items.Select(a => ExchangeProfile.All.Single(p => p.Formats.Contains(a.Format))).Distinct().ToArray();
         if (providers.Length != 1) throw new ArgumentException("Prepare Fusion and SOLIDWORKS files in separate jobs.");
-        var request = new Request("aetheris.exchange/1", providers.Single(), sampleFormat != null || seed != null,
+        var request = new Request("aetheris.exchange/1", providers.Single().Id, sampleFormat != null || seed != null,
             items, seed == null ? null : Digest(seed));
         Directory.CreateDirectory(dir);
         if (seed != null) File.Copy(seed, Path.Combine(dir, "seed.step"));
@@ -77,7 +88,7 @@ public static partial class CadExchange
         }
 
         File.WriteAllText(Path.Combine(dir, "request.json"), JsonSerializer.Serialize(request, Json));
-        return new(request.Provider == "solidworks" ? ExchangeHost.SolidWorks : ExchangeHost.Fusion,
+        return new(request.Profile.Host,
             dir, Path.Combine(dir, "request.json"));
     }
 }

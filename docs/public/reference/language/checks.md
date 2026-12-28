@@ -220,6 +220,41 @@ Assert OpenCascade NoClash {
 See [the supplier revision example](../cad-interop.md#check-a-supplier-revision)
 for the complete project, CLI results and C# host setup.
 
+### Clearance through a motion
+
+Add `during` to check the full duration of a named Motion. Omit it to check
+the current pose. Both `clearance` and `noInterference` accept this field.
+
+```firmament
+Assert OpenCascade RunningFit {
+    between: [Indexer.Wheel, Indexer.Stop]
+    during: Turn
+    require: clearance >= 0.05mm
+}
+```
+
+The [roller example](../../../../fixtures/Regression/Assertions/supplier-sweep.firmasm)
+uses the same `pin.step` as the supplier revision example. The roller follows
+a 20 mm radius orbit past a stop 24 mm from the pivot. A 1 mm roller radius
+and 2.9 mm stop radius leave 0.10 mm at closest approach. Increasing the
+stop radius to 3.01 mm creates a clash even though both endpoints are clear.
+Run `python tools/Aetheris.Connectors/verify_exchange.py verify-sweep` with
+the Release CLI built and FreeCAD available to replay all three sizes.
+
+The solver splits at keyframes and bounds relative movement between poses.
+It subdivides intervals where the measured gap cannot establish clearance.
+In JSON, `sweep.witnessSeconds` identifies an evaluated pose. A failure shows
+one violation, which may occur after first impact. A pass provides a lower
+bound over the clip in `clearanceLowerBoundMm`. The measured witness gap is
+an upper bound on the minimum.
+
+Use rigid revolute or prismatic joints with continuous, time-driven Linear
+or Cosine tracks. A loop is checked for one complete cycle. Closure-driven
+mechanisms, deforming spring operands, Hold, periodic or expression-driven
+tracks and missing rotational bounds give an unresolved result. The build
+also stops if 512 poses cannot settle the check, as can happen near grazing
+contact. Split the motion or increase the clearance in the reported interval.
+
 ## Measuring
 
 To discover measured values, including while fixing a failed assertion:

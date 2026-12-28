@@ -251,6 +251,66 @@ def verify_fit(pair, fusion):
         print("PASS native SAT unit revision and full containment")
 
 
+def verify_sweep():
+    """No vendor session needed. Check a rotating roller against a replaced STEP stop."""
+    def center_distance(t):
+        return math.hypot(20 * math.cos(2 * math.pi * t) - 14.4, 20 * math.sin(2 * math.pi * t) - 19.2)
+
+    # Even 60 Hz playback misses the 4.1 ms collision with the largest stop.
+    assert min(center_distance(frame / 60) for frame in range(61)) > 4.01
+    fixtures = ROOT / "fixtures/Regression/Assertions"
+    source = (fixtures / "supplier-sweep.firmasm").read_text(encoding="utf-8")
+    shaft = (fixtures / "supplier-pin.firmament").read_text(encoding="utf-8")
+    work = ROOT / "artifacts/local"
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        folder = Path(tmp)
+        root = folder / "sweep.firmasm"
+        pin = folder / "parts/pin.firmament"
+        pin.parent.mkdir()
+        for index, radius in enumerate([2.9, 2.98, 3.01]):
+            root.write_text(source, encoding="utf-8")
+            pin.write_text(shaft.replace("2.9mm", f"{radius}mm"), encoding="utf-8")
+            query("build", pin, "--output", folder / "pin.step")
+            if index:
+                query("validate", root, "--locked", error="firmament-lock-dependency-mismatch", offline=True)
+            query("lock", root, "--update")
+            out = folder / f"indexer-{index}.step"
+            error = [None, "assembly-occt-clearance", "assembly-occt-interference"][index]
+            result = query("build", root, "--output", out, "--locked", error=error)
+            assert out.exists() == (error is None)
+            fit, clash = result["openCascadeAssertions"]
+            assert fit["status"] == ("Failed" if index else "Passed")
+            assert clash["status"] == ("Failed" if index == 2 else "Passed")
+            for check in (fit, clash):
+                t = check["sweep"]["witnessSeconds"]
+                d = center_distance(t)
+                measurement = check["measurement"]
+                assert abs(measurement["distanceMm"] - max(0, d - 1 - radius)) < 1e-6
+                if check["status"] == "Passed":
+                    assert (check["minimumMm"] or 0) <= check["sweep"]["clearanceLowerBoundMm"] <= 3 - radius + 1e-8
+                if index == 2:
+                    # Two circular segments times the 4 mm roller length.
+                    x = (d*d + 1 - radius*radius) / (2*d)
+                    area = math.acos(x) + radius**2 * math.acos((d-x)/radius) - d * math.sqrt(1-x*x)
+                    assert abs(measurement["commonVolumeMm3"] - 4 * area) < 1e-6
+            print("PASS", radius, fit["status"], clash["status"], t, measurement["commonVolumeMm3"])
+        root.write_text(source.replace("during: Turn", ""), encoding="utf-8")
+        rest = query("validate", root, "--locked")
+        assert rest["openCascadeAssertions"][0]["measurement"]["distanceMm"] > 15
+        slider = (source.replace("Revolute", "Prismatic").replace("Spin.angle", "Spin.translation")
+                  .replace("14.4mm,19.2mm,-6mm", "20mm,0mm,20mm").replace("Linear", "Cosine")
+                  .replace("360deg", "100mm").replace("0deg", "0mm"))
+        root.write_text(slider, encoding="utf-8")
+        moved = query("validate", root, "--locked", error="assembly-occt-interference")
+        clash = moved["openCascadeAssertions"][1]
+        t = clash["sweep"]["witnessSeconds"]
+        z = 50 * (1 - math.cos(math.pi * t))
+        depth = min(z + 2, 32) - max(z - 2, 20)
+        assert depth > 0 and abs(clash["measurement"]["commonVolumeMm3"] - math.pi * depth) < 1e-6
+        print("PASS cosine slider", t, clash["measurement"]["commonVolumeMm3"])
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "prepare":
         prepare(Path(sys.argv[2]), Path(sys.argv[3]))
@@ -262,5 +322,7 @@ if __name__ == "__main__":
         verify_inventory(Path(sys.argv[2]), Path(sys.argv[3]))
     elif len(sys.argv) == 4 and sys.argv[1] == "verify-fit":
         verify_fit(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif sys.argv[1:] == ["verify-sweep"]:
+        verify_sweep()
     else:
-        raise SystemExit("verify-fit PAIR_JOB FUSION_JOB | verify-inventory PAIR_JOB FUSION_JOB | prepare NEW_JOB PLATE.smt | verify TRANSLATED_JOB | verify-parasolid PAIR_JOB")
+        raise SystemExit("verify-sweep | verify-fit PAIR_JOB FUSION_JOB | verify-inventory PAIR_JOB FUSION_JOB | prepare NEW_JOB PLATE.smt | verify TRANSLATED_JOB | verify-parasolid PAIR_JOB")

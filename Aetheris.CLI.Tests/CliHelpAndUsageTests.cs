@@ -38,6 +38,7 @@ public sealed class CliHelpAndUsageTests
     [InlineData("mesh")]
     [InlineData("lock")]
     [InlineData("interop")]
+    [InlineData("exchange")]
     [InlineData("measure")]
     [InlineData("inspect-3dm")]
     [InlineData("recover-3dm")]

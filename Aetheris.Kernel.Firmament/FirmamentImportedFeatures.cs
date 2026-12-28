@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Blends;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Import;
@@ -29,6 +30,7 @@ public sealed class ImportedFeatureInspection
     public string SourceHashKind => "sha256-utf8-lf";
     public double? SourceDistanceAccuracyMillimetres => Body.ImportQualification?.SourceDistanceAccuracyMillimetres;
     public ThroughHoleDiscovery Discovery { get; }
+    public IReadOnlyList<FaceBlendRecognition> RecognizeBlends() => BlendRecognition.Recognize(Body);
 }
 
 public sealed record ImportedFeatureMovePlan(string Source, string Candidate, string Alias,

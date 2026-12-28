@@ -27,9 +27,7 @@ internal static class InteropCommand
             if (args is ["prepare", var directory, _, ..])
             {
                 var job = CadExchange.Prepare(directory, args[2..]);
-                var next = job.Host == ExchangeHost.Fusion
-                    ? "Run AetherisExchange in Fusion and choose the request file."
-                    : "Run the SOLIDWORKS connector with the solidworks command and this job directory.";
+                var next = ExchangeProfile.All.Single(p => p.Host == job.Host).Instructions;
                 stdout.WriteLine(JsonSerializer.Serialize(new { success = true, job, next,
                     afterTranslation = $"aetheris lock <root> --exchange \"{job.Directory}\" --json" }, options));
                 return 0;

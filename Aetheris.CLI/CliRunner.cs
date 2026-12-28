@@ -238,6 +238,7 @@ public static class CliRunner
                 "migrate-feature-templates" => RunRecipeMigration(args.Skip(1).ToArray(), stdout, stderr),
                 "imported-features" => ImportedFeaturesCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "interop" => InteropCommand.Run(args[1..], stdout, stderr, JsonOptions),
+                "exchange" => ExchangeCommand.Run(args[1..], stdout, stderr, JsonOptions),
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
                 "dxf" => DxfCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
@@ -5944,6 +5945,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  migrate             Rewrite compatible V1 box/cylinder operations as V2 Compose.");
         stdout.WriteLine("  migrate-feature-templates Verify and rewrite compatible record Patterns as Feature recipes.");
         stdout.WriteLine("  interop       Query a STEP file or locked Inventory Part with Open CASCADE through FreeCAD.");
+        stdout.WriteLine("  exchange      Stage native CAD, convert a translated job to Firmament, or qualify with FreeCAD.");
         stdout.WriteLine("  lock          Generate or update firmament.lock.toml. Use --exchange for native CAD jobs.");
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
         stdout.WriteLine("  dxf        Read a dimensioned DXF plan view as a parametric part.");

@@ -32,6 +32,36 @@ aetheris interop locate "review.firmament#Supplier.plate" 6 5.9 0
 
 On the sample with a 6 mm bore at (6, 3), the probe lies inside the bore, 0.1 mm outside the solid. Its nearest surface is cylindrical. The CLI returns the projected point, face number, surface type, UV coordinates and normal when defined. Several faces can tie at a corner. Face numbers apply to that read only.
 
+## Convert a supplier job without FreeCAD
+
+Use this path to open and inspect a single-solid part when the translator is
+available and you want to review the geometry before independent qualification.
+
+```sh
+aetheris exchange prepare job plate.x_t
+# Run the desktop translator indicated by the command.
+aetheris exchange convert job --json
+```
+
+For SOLIDWORKS use the connector's `translate-solidworks job` command with an
+idle licensed session. For Fusion run AetherisExchange on `job/request.json`.
+Each successful item has a `source` field pointing to a Firmament model with
+a pinned `InlineStep` and a neighboring AP242 file. Open that source or pass
+the path to `aetheris validate`. The JSON includes through-hole candidates and
+recognized blend faces for review. Their presence does not establish the
+author's original feature sequence.
+
+The conversion report records source and STEP digest checks, API or file units,
+host volume, area and centroid comparisons, enforced AP242 export preflight
+and exact B-rep reimport. Failed items include the reason. A batch with any
+failure exits nonzero and preserves the successful items.
+
+Use `aetheris exchange qualify job --json` for the independent FreeCAD checks
+of closure, validity, bounds and sampled boundary distances. Native Inventory
+locks still require this stronger check, run automatically by `lock --exchange`.
+If you request qualification and the worker is missing, the command fails.
+Existing qualified locks remain usable offline.
+
 ## Inputs and lock rules
 
 | Part binding | Desktop translation |

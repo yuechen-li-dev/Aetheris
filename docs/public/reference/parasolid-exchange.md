@@ -38,7 +38,9 @@ Open the printed `report.json` and use only the **.ap242.step** files marked as 
 
 - If discovery finds only the 3DEXPERIENCE launcher, verify that the desktop application finished installing. A web launcher or login helper cannot translate a model.
 - If a process is visible but automation fails, finish launching SOLIDWORKS, dismiss dialogs and use the same Windows account and elevation for both programs. The connector attaches to a running session. It does not install or register applications.
-- If FreeCAD is missing, set `AETHERIS_FREECAD_PYTHON` to its Python executable.
+- For independent qualification, set `AETHERIS_FREECAD_PYTHON` to FreeCAD's Python executable.
+  To work without FreeCAD, use `dotnet $tool translate-solidworks artifacts/local/customer`
+  for a fresh staged job, then [convert the translated job](cad-interop.md#convert-a-supplier-job-without-freecad).
 - If translation stops partway through writing files, retain the job for diagnosis and prepare a fresh directory. If a solid fails the checks, review units, body count and geometry in the source CAD tool.
 
 See [STEP import](../firmament/step-import.md) and [SOLIDWORKS Parasolid exchange](https://help.solidworks.com/2026/english/solidworks/sldworks/c_parasolid_files.htm).

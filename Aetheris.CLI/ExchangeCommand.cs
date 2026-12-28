@@ -1,0 +1,91 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Aetheris.Interop;
+using Aetheris.Kernel.Firmament;
+
+namespace Aetheris.CLI;
+
+internal static class ExchangeCommand
+{
+    internal static int Run(string[] args, TextWriter stdout, TextWriter stderr, JsonSerializerOptions options)
+    {
+        const string usage = """
+            Usage: aetheris exchange prepare NEW_JOB_DIR NATIVE_FILE... [--json]
+                   aetheris exchange convert JOB_DIR [--json]
+                   aetheris exchange qualify JOB_DIR [--json]
+            Convert checks host measurements and the AP242 round trip. Qualify also requires FreeCAD.
+            """;
+        if (args.Length == 0 || args[0] is "--help" or "-h")
+        {
+            CommandHelp.Write(args.Length == 0 ? stderr : stdout, usage, "Exchange native parts with a licensed CAD host.",
+                "aetheris exchange prepare new-job plate.x_t --json");
+            return args.Length == 0 ? 1 : 0;
+        }
+        if (args[0] == "prepare") return InteropCommand.Run(args, stdout, stderr, options);
+        if (args[^1] == "--json") args = args[..^1];
+        try
+        {
+            if (args is ["qualify", var dir])
+            {
+                var job = Task.Run(() => CadExchange.QualifyAsync(dir)).GetAwaiter().GetResult();
+                return Write(job.Items.All(i => i.Part != null), job);
+            }
+            if (args is not ["convert", var path]) throw new ArgumentException(usage);
+            var conversion = Task.Run(() => CadExchange.ConvertAsync(path)).GetAwaiter().GetResult();
+            var parts = conversion.Items.Select(Publish).ToArray();
+            return Write(parts.All(p => p.Error == null), new { conversion.Provider, conversion.HostVersion,
+                conversion.ReportPath, checks = "HostMeasurements+AP242RoundTrip", items = parts });
+        }
+        catch (Exception error)
+        {
+            stdout.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics = new[] {
+                new { code = "exchange-failed", message = error.Message } } }, options));
+            return 1;
+        }
+
+        int Write(bool success, object job)
+        {
+            stdout.WriteLine(JsonSerializer.Serialize(new { success, job }, options));
+            return success ? 0 : 1;
+        }
+    }
+
+    private sealed record Publication(string Name, ConvertedPart? Part, string? Source, object? Features, string? Error);
+
+    private static Publication Publish(ConversionItem item)
+    {
+        if (item.Part is not { } part) return new(item.Name, null, null, null, item.Error);
+        try
+        {
+            var bytes = File.ReadAllBytes(part.Path);
+            if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != part.Ap242Sha256)
+                throw new InvalidDataException("AP242 changed before publication. Convert again.");
+            var check = FirmamentImportedFeatures.Inspect(System.Text.Encoding.UTF8.GetString(bytes));
+            if (!check.IsSuccess) throw new InvalidDataException(string.Join(" | ", check.Diagnostics.Select(d => d.Message)));
+            var inspection = check.Value;
+            var source = Path.ChangeExtension(part.Path, ".firmament");
+            var text = $$"""
+                Model Imported {
+                    units: mm
+                    InlineStep part { path: "{{Path.GetFileName(part.Path)}}" textSha256: "{{inspection.SourceHash}}" }
+                }
+                """;
+            var features = new
+            {
+                admission = "InspectionOnly",
+                holes = inspection.Discovery,
+                blends = inspection.RecognizeBlends().Where(r => r.Blend != null).Select(r =>
+                    new { face = r.Face.Value, kind = r.Blend!.Hypothesis.Section.ToString(),
+                        sizeMm = r.Blend.Size, secondSizeMm = r.Blend.SecondSize, residualMm = r.Blend.Residual }).ToArray()
+            };
+            using var file = new FileStream(source, FileMode.CreateNew, FileAccess.Write);
+            using var writer = new StreamWriter(file);
+            writer.WriteLine(text);
+            return new(item.Name, part, source, features, null);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            return new(item.Name, part, null, null, error.Message);
+        }
+    }
+}

@@ -9,7 +9,9 @@ namespace Aetheris.Connectors;
 internal static class Program
 {
     [STAThread]
-    public static async Task<int> Main(string[] args)
+    public static int Main(string[] args) => Run(args).GetAwaiter().GetResult();
+
+    static async Task<int> Run(string[] args)
     {
         try
         {
@@ -30,6 +32,9 @@ internal static class Program
                 case ["sample", var pair, "parasolid", var seed]:
                     Prepare(pair, [], seed: seed);
                     return 0;
+                case ["translate-solidworks", var translate]:
+                    SolidWorks.Translate(Path.GetFullPath(translate));
+                    return 0;
                 case ["solidworks", var input]:
                     var jobPath = Path.GetFullPath(input);
                     SolidWorks.Translate(jobPath);
@@ -37,7 +42,7 @@ internal static class Program
                 case ["qualify", var folder]:
                     return await Qualify(Path.GetFullPath(folder));
                 default:
-                    Console.Error.WriteLine("Usage: discover | sample NEW_DIR [smt|sat|parasolid FILE.step] | prepare NEW_DIR FILE... | solidworks JOB_DIR | qualify JOB_DIR");
+                    Console.Error.WriteLine("Usage: discover | sample NEW_DIR [smt|sat|parasolid FILE.step] | prepare NEW_DIR FILE... | translate-solidworks JOB_DIR | solidworks JOB_DIR | qualify JOB_DIR");
                     return 2;
             }
         }
@@ -84,7 +89,7 @@ internal static class Program
             schema = "aetheris.connectors/1",
             connectors = new object[] {
                 new { id = "aetheris", mode = "in-process", reads = new[]{"step","stp"}, writes = "AP242", lane = "ExactBRep" },
-                new { id = "fusion", mode = "interactive-script", reads = new[]{"sat","smt"}, writes = "STEP",
+                new { ExchangeProfile.Fusion.Id, ExchangeProfile.Fusion.Mode, reads = ExchangeProfile.Fusion.Formats, writes = "STEP",
                     detection = hosts.Count == 0 ? "not detected" : "installation only",
                     installations = hosts.Distinct().Select(path => new {path, version=FileVersionInfo.GetVersionInfo(path).ProductVersion}),
                     limitation = "One solid per file. Check the job receipt for actual host capabilities and translation results." },

@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
@@ -6,10 +7,13 @@ using Aetheris.Semantics;
 namespace Aetheris.Kernel.Firmament.Assembly;
 
 internal sealed record SolidFitSource(string Name, string First, string Second, double? MinimumMm,
-    double ToleranceMm, SemanticSourceSpan? Span);
+    double ToleranceMm, SemanticSourceSpan? Span, string? During);
 
 public sealed record AssemblySolidFit(string Name, string First, string Second, string Requirement,
-    double? MinimumMm, double ToleranceMm, string Status, SolidPairMeasurement? Measurement, SemanticSourceSpan? SourceSpan);
+    double? MinimumMm, double ToleranceMm, string Status, SolidPairMeasurement? Measurement, SemanticSourceSpan? SourceSpan)
+{
+    public AssemblySweepEvidence? Sweep { get; init; }
+}
 
 /// <summary>Opt-in OCCT checks on solved occurrences. Hosts without a worker reject requested checks.</summary>
 public static class AssemblyOpenCascade
@@ -58,6 +62,9 @@ public static class AssemblyOpenCascade
                 var fields = new FirmamentSyntaxFields(check, errors);
                 var between = fields.Take("Between");
                 var require = fields.Take("Require");
+                var during = fields.Take("During");
+                if (during is not (null or ReferenceSyntax))
+                    errors.Add("Use during: MotionName to check a complete clip.");
                 var tolerance = fields.Number("Tolerance", "mm", 0);
                 fields.Complete();
                 var paths = between is SequenceSyntax { Kind: SequenceKind.List, Items.Count: 2 } list
@@ -79,7 +86,8 @@ public static class AssemblyOpenCascade
                         string.Join(" | ", errors)) { SourceSpan = span });
                     continue;
                 }
-                checks.Add(new(name, paths[0]!, paths[1]!, noOverlap ? null : minimum, tolerance, span));
+                checks.Add(new(name, paths[0]!, paths[1]!, noOverlap ? null : minimum, tolerance, span,
+                    (during as ReferenceSyntax)?.Name.Text));
                 // The legacy tree reader must never interpret assertion fields as placement directives.
                 for (var i = check.Span.Start; i < check.Span.Start + check.Span.Length; ++i)
                     if (text[i] is not ('\r' or '\n')) text[i] = ' ';
@@ -96,12 +104,12 @@ public static class AssemblyOpenCascade
     }
 
     internal static IReadOnlyList<AssemblySolidFit> Measure(AssemblyIr ir, AssemblyExecutedGeometry geometry,
-        List<AssemblyDiagnostic> diagnostics)
+        List<AssemblyDiagnostic> diagnostics, AssemblyIr? rest = null)
     {
         if (!ir.Instances.Any(i => i.SolidFits.Count != 0)) return [];
         var paths = ir.Instances.ToDictionary(i => i.Path.ToString(), StringComparer.Ordinal);
         var results = new List<AssemblySolidFit>();
-        var cache = new Dictionary<(string, string), SolidPairMeasurement>();
+        var cache = new Dictionary<(string, string, string?, double), SolidPairMeasurement>();
         ISolidPairQuery? session = null;
         try
         {
@@ -115,7 +123,9 @@ public static class AssemblyOpenCascade
                     check.MinimumMm, check.ToleranceMm, "Unresolved", null, check.Span);
                 void Reject(string code, string message)
                 {
-                    diagnostics.Add(new("assembly-occt-" + code, $"Assert OpenCascade '{name}' ({left}, {right}): {message}")
+                    var when = result.Sweep is { WitnessSeconds: double t } sweep && result.Status == "Failed"
+                        ? FormattableString.Invariant($" during {sweep.Motion} at {t:G12} s") : "";
+                    diagnostics.Add(new("assembly-occt-" + code, $"Assert OpenCascade '{name}' ({left}, {right}){when}: {message}")
                         { SourceSpan = check.Span });
                     results.Add(result);
                 }
@@ -134,16 +144,32 @@ public static class AssemblyOpenCascade
                 SolidPairMeasurement measured;
                 try
                 {
-                    if (!cache.TryGetValue((left, right), out measured!))
+                    SolidPairMeasurement Query(double time, BrepBody x, BrepBody y)
                     {
+                        var key = (left, right, check.During, time);
+                        if (cache.TryGetValue(key, out var known)) return known;
                         session ??= open();
-                        measured = session.Measure(first, second);
-                        if (!double.IsFinite(measured.DistanceMm) || measured.DistanceMm < 0
-                            || !double.IsFinite(measured.CommonVolumeMm3) || measured.CommonVolumeMm3 < 0
-                            || measured.CommonVolumeMm3 == 0 && (measured.FirstWitness is null || measured.SecondWitness is null))
+                        var sample = session.Measure(x, y);
+                        if (!double.IsFinite(sample.DistanceMm) || sample.DistanceMm < 0
+                            || !double.IsFinite(sample.CommonVolumeMm3) || sample.CommonVolumeMm3 < 0
+                            || sample.CommonVolumeMm3 == 0 && (sample.FirstWitness is null || sample.SecondWitness is null))
                             throw new InvalidDataException("Missing or invalid distance, witnesses or volume.");
-                        cache.Add((left, right), measured);
+                        cache.Add(key, sample);
+                        return sample;
                     }
+                    if (check.During is { } motion)
+                    {
+                        var sweep = AssemblyClearanceSweep.Check(rest ?? ir, geometry, a, b, motion,
+                            check.MinimumMm ?? 0, check.ToleranceMm, Query);
+                        result = result with { Sweep = sweep.Evidence, Measurement = sweep.Witness };
+                        if (sweep.Error is { } error)
+                        {
+                            Reject("sweep-unresolved", error);
+                            continue;
+                        }
+                        measured = sweep.Witness!;
+                    }
+                    else measured = Query(0, first, second);
                 }
                 catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
                 {

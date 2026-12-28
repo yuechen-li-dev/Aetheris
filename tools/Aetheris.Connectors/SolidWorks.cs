@@ -44,7 +44,7 @@ internal static class SolidWorks
         var exe = paths.Where(File.Exists).Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return new
         {
-            id = "solidworks", mode = "running-session", reads = new[] { "x_t", "x_b" }, writes = "STEP",
+            ExchangeProfile.SolidWorks.Id, ExchangeProfile.SolidWorks.Mode, reads = ExchangeProfile.SolidWorks.Formats, writes = "STEP",
             comRegistered = ids.Count > 0, progIds = ids, installations = exe, processes,
             detection = !OperatingSystem.IsWindows() ? "Windows required" :
                 processes.Length > 0 ? "running; automation checked at translation" :
@@ -104,10 +104,12 @@ internal static class SolidWorks
     internal static void Translate(string dir)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("SOLIDWORKS requires Windows.");
+        if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            throw new InvalidOperationException("Run SOLIDWORKS translation on the connector's STA main thread.");
         var path = Path.Combine(dir, "request.json");
         using var locked = File.OpenRead(path);
         var request = Request.Read(path);
-        if (request.Provider != "solidworks") throw new InvalidDataException("Expected a SOLIDWORKS job.");
+        if (request.Profile != ExchangeProfile.SolidWorks) throw new InvalidDataException("Expected a SOLIDWORKS job.");
         var receipt = Path.Combine(dir, "solidworks.json");
         if (File.Exists(receipt)) throw new IOException("Job already translated. Run qualify or prepare a new job.");
         var app = Attach();
@@ -117,13 +119,15 @@ internal static class SolidWorks
         {
             var seed = Path.Combine(dir, "seed.step");
             if (ExchangeFiles.Digest(seed) != request.SeedSha256) throw new InvalidDataException("The seed STEP changed.");
-            using var doc = new Part(app, seed);
-            doc.Measure();
-            for (int i = 0; i < items.Length; ++i)
+            WithPart(app, seed, doc =>
             {
-                var warnings = doc.Save(Path.Combine(dir, $"{i}.{request.Items[i].Format}"));
-                if (warnings != 0) throw new InvalidDataException($"Parasolid sample export warning {warnings}. Review the source and prepare another job.");
-            }
+                doc.Measure();
+                for (int i = 0; i < items.Length; ++i)
+                {
+                    var warnings = doc.Save(Path.Combine(dir, $"{i}.{request.Items[i].Format}"));
+                    if (warnings != 0) throw new InvalidDataException($"Parasolid sample export warning {warnings}. Review the source and prepare another job.");
+                }
+            });
         }
         for (int i = 0; i < items.Length; ++i)
         {
@@ -135,11 +139,13 @@ internal static class SolidWorks
             {
                 sha = ExchangeFiles.Digest(source);
                 if (!request.Sample && sha != asset.Sha256) throw new InvalidDataException("The staged input changed. Prepare a new job.");
-                using var doc = new Part(app, source);
-                var measured = doc.Measure();
-                int warnings = doc.Save(target);
-                if (ExchangeFiles.Digest(source) != sha) throw new InvalidDataException("The source changed during translation.");
-                items[i] = new Translation(i, sha, ExchangeFiles.Digest(target), 1000, measured, null, warnings);
+                WithPart(app, source, doc =>
+                {
+                    var measured = doc.Measure();
+                    int warnings = doc.Save(target);
+                    if (ExchangeFiles.Digest(source) != sha) throw new InvalidDataException("The source changed during translation.");
+                    items[i] = new Translation(i, sha, ExchangeFiles.Digest(target), 1000, measured, null, warnings);
+                });
             }
             catch (Exception ex)
             {
@@ -176,11 +182,32 @@ internal static class SolidWorks
         public string Title(object model) => (string)Invoke("IModelDoc2", model, "GetTitle");
     }
 
+    static void WithPart(Session app, string source, Action<Part> action)
+    {
+        var part = new Part(app, source);
+        try
+        {
+            part.CheckLoad();
+            action(part);
+        }
+        catch (Exception original)
+        {
+            try { part.Dispose(); }
+            catch (Exception cleanup)
+            {
+                throw new AggregateException("SOLIDWORKS translation failed and cleanup could not complete.", original, cleanup);
+            }
+            throw;
+        }
+        part.Dispose();
+    }
+
     sealed class Part : IDisposable
     {
         readonly Session app;
         readonly object model;
         readonly object[] previous;
+        readonly int loadError;
 
         internal Part(Session app, string source)
         {
@@ -192,12 +219,13 @@ internal static class SolidWorks
             object?[] args = [source, "r", null, 0];
             model = app.Call("LoadFile4", args);
             if (model == null) throw new InvalidDataException($"SOLIDWORKS could not import {Path.GetFileName(source)} (error {args[3]}). Try a single solid saved by a supported Parasolid version.");
+            loadError = (int)args[3]!;
+        }
+
+        public void CheckLoad()
+        {
+            if (loadError != 0) throw new InvalidDataException($"SOLIDWORKS import returned error {loadError}.");
             RequireActive();
-            if ((int)args[3]! != 0)
-            {
-                Dispose();
-                throw new InvalidDataException($"SOLIDWORKS import returned error {args[3]}.");
-            }
         }
 
         void RequireActive()

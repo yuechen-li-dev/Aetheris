@@ -2,6 +2,8 @@
 
 Use the desktop connector to translate a local solid with Autodesk Fusion, then check the AP242 geometry with Aetheris and FreeCAD. The output can go through the usual [STEP import](../firmament/step-import.md) workflow.
 
+For a pinned Firmament part without an independent FreeCAD check, [convert the job](cad-interop.md#convert-a-supplier-job-without-freecad) after running the Fusion script.
+
 ## Run a known part
 
 From the Aetheris checkout in PowerShell, with .NET 10, Fusion and FreeCAD installed, run

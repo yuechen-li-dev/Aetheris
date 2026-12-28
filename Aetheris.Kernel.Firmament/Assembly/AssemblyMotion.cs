@@ -95,5 +95,10 @@ public static class AssemblyMotion
         }
     }
     internal static string Unit(AssemblyMotionDimension dimension) => dimension switch { AssemblyMotionDimension.Time => "s", AssemblyMotionDimension.Angle => "deg", _ => "mm" };
-    private static double Wrap(double value, double period) => (value % period + period) % period;
+    private static double Wrap(double value, double period)
+    {
+        // Preserve exact in-cycle key times. Adding the period can round a time just below the end to zero.
+        var remainder = value % period;
+        return remainder < 0 ? (remainder + period) % period : remainder;
+    }
 }

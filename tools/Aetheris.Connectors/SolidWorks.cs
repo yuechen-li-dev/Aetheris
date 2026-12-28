@@ -1,3 +1,4 @@
+using Aetheris.Interop;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -115,7 +116,7 @@ internal static class SolidWorks
         if (request.Sample)
         {
             var seed = Path.Combine(dir, "seed.step");
-            if (Program.Digest(seed) != request.SeedSha256) throw new InvalidDataException("The seed STEP changed.");
+            if (ExchangeFiles.Digest(seed) != request.SeedSha256) throw new InvalidDataException("The seed STEP changed.");
             using var doc = new Part(app, seed);
             doc.Measure();
             for (int i = 0; i < items.Length; ++i)
@@ -132,13 +133,13 @@ internal static class SolidWorks
             string? sha = null;
             try
             {
-                sha = Program.Digest(source);
+                sha = ExchangeFiles.Digest(source);
                 if (!request.Sample && sha != asset.Sha256) throw new InvalidDataException("The staged input changed. Prepare a new job.");
                 using var doc = new Part(app, source);
                 var measured = doc.Measure();
                 int warnings = doc.Save(target);
-                if (Program.Digest(source) != sha) throw new InvalidDataException("The source changed during translation.");
-                items[i] = new Translation(i, sha, Program.Digest(target), 1000, measured, null, warnings);
+                if (ExchangeFiles.Digest(source) != sha) throw new InvalidDataException("The source changed during translation.");
+                items[i] = new Translation(i, sha, ExchangeFiles.Digest(target), 1000, measured, null, warnings);
             }
             catch (Exception ex)
             {
@@ -146,7 +147,7 @@ internal static class SolidWorks
             }
         }
         using var stream = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write);
-        JsonSerializer.Serialize(stream, new Receipt("aetheris.solidworks/1", Program.Digest(path), version, items), Program.Json);
+        JsonSerializer.Serialize(stream, new Receipt("aetheris.solidworks/1", ExchangeFiles.Digest(path), version, items), ExchangeFiles.Json);
     }
 
     // R2027x Connected can return TYPE_E_ELEMENTNOTFOUND for IDispatch.GetTypeInfo.

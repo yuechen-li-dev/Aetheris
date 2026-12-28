@@ -128,9 +128,10 @@ internal sealed partial class FirmamentModuleGraph
             : (root.Contains('/') ? root[..root.LastIndexOf('/')] : "");
         modules = new(project is null ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     }
-    internal static FirmamentModuleGraph Load(string text, string identity, FirmamentProjectSnapshot? project = null, bool validateLock = true, bool hasRootIdentity = true)
+    internal static FirmamentModuleGraph Load(string text, string identity, FirmamentProjectSnapshot? project = null, bool validateLock = true, bool hasRootIdentity = true,
+        IReadOnlyList<FirmamentCadAsset>? exchanges = null)
     {
-        var graph = new FirmamentModuleGraph(identity, project);
+        var graph = new FirmamentModuleGraph(identity, project) { exchanges = exchanges ?? [] };
         graph.ReadLock();
         graph.Root = graph.Read(identity, text, null)!;
         if (validateLock && graph.Diagnostics.Count == 0) { graph.checkedLock = true; graph.rootIsKnown = hasRootIdentity; graph.CheckLock(hasRootIdentity); }
@@ -229,18 +230,21 @@ internal sealed partial class FirmamentModuleGraph
                 var origin = At(module, field.Span);
                 var export = typed.Value is MemberSyntax member ? member.Member.Text : null;
                 var value = typed.Value is MemberSyntax selected ? selected.Target : typed.Value;
-                if (value is not CallSyntax { Target: ReferenceSyntax adapter } call || adapter.Name.Text is not ("Firmament" or "Step")
+                if (value is not CallSyntax { Target: ReferenceSyntax adapter } call || adapter.Name.Text is not ("Firmament" or "Step" or "Parasolid" or "Acis" or "ShapeManager")
                     || call.Arguments.Count is < 1 or > 3 || call.Arguments[0].Name is not null || call.Arguments.Any(a => a.Default is not null)
                     || call.Arguments.Skip(1).Any(a => a.Name?.Text is not ("metadata" or "geometryOnly"))
                     || call.Arguments.Skip(1).Select(a => a.Name!.Text).Distinct().Count() != call.Arguments.Count - 1
                     || call.Arguments[0].Value is not LiteralSyntax { Kind: LiteralKind.String })
-                { Error("firmament-inventory-resource-invalid", "Use Firmament(\"locator\").Export or Step(\"locator\").", origin); continue; }
+                { Error("firmament-inventory-resource-invalid", "Use Firmament(\"locator\").Export or a Step, Parasolid, Acis or ShapeManager locator.", origin); continue; }
                 if (adapter.Name.Text == "Firmament" && export is null || adapter.Name.Text == "Step" && (export is not null || kind.Name.Text is not ("Part" or "Assembly")))
                 { Error("firmament-inventory-kind-mismatch", "Firmament requires a named export. Step supplies a Part or explicit product-structure Assembly, with no member selector.", origin); continue; }
+                var native = adapter.Name.Text is "Parasolid" or "Acis" or "ShapeManager";
+                if (native && (kind.Name.Text != "Part" || export is not null))
+                { Error("firmament-inventory-kind-mismatch", "Native CAD exchange supplies one Part without a member selector.", origin); continue; }
                 FirmamentBoundMetadata? metadata = null;
                 var metadataArgument = call.Arguments.SingleOrDefault(a => a.Name?.Text == "metadata");
                 var geometryArgument = call.Arguments.SingleOrDefault(a => a.Name?.Text == "geometryOnly");
-                var geometryOnly = geometryArgument is not null && FirmamentSyntaxWriter.Expression(geometryArgument.Value) == "true";
+                var geometryOnly = native || geometryArgument is not null && FirmamentSyntaxWriter.Expression(geometryArgument.Value) == "true";
                 if (geometryArgument is not null && (adapter.Name.Text != "Step" || FirmamentSyntaxWriter.Expression(geometryArgument.Value) is not ("true" or "false")))
                 { Error("firmament-inventory-resource-invalid", "geometryOnly requires a Boolean on a Step resource.", origin); continue; }
                 if (metadataArgument is not null)
@@ -252,7 +256,8 @@ internal sealed partial class FirmamentModuleGraph
                 }
                 var locator = Locator(module,(LiteralSyntax)call.Arguments[0].Value);
                 if (locator is null) continue;
-                var path = Resolve(module, locator, adapter.Name.Text, origin);
+                var path = native ? ResolveNative(module, locator, adapter.Name.Text, origin)
+                    : Resolve(module, locator, adapter.Name.Text, origin);
                 if (path is null) continue;
                 if (adapter.Name.Text == "Step" && kind.Name.Text == "Assembly" && !geometryOnly && ImportedStepSemantics.HasAnnotations(Asset(path)))
                 { Error("firmament-step-source-pmi-unsupported", "Single-part PMI transfer is supported; imported assembly-wide PMI transfer requires explicit geometryOnly: true until product/occurrence associations are qualified.", origin); continue; }

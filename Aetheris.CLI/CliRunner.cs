@@ -202,6 +202,7 @@ public static class CliRunner
 
     internal static int Run(string[] args, TextWriter stdout, TextWriter stderr, ICadmataProcessLauncher cadmataLauncher, string cliBaseDirectory)
     {
+        using var occt = AssemblyOpenCascade.Use(() => new Aetheris.Interop.OpenCascadeSession());
         if (args.Length == 0)
         {
             stderr.WriteLine(TopLevelUsage);
@@ -236,6 +237,7 @@ public static class CliRunner
                 "migrate" => RunBooleanMigration(args.Skip(1).ToArray(), stdout, stderr),
                 "migrate-feature-templates" => RunRecipeMigration(args.Skip(1).ToArray(), stdout, stderr),
                 "imported-features" => ImportedFeaturesCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
+                "interop" => InteropCommand.Run(args[1..], stdout, stderr, JsonOptions),
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
                 "dxf" => DxfCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
@@ -3079,6 +3081,7 @@ Model CanonicalPanel {
                 ? EnclosureProductFamilies.CompileAssemblyFile(sourcePath) : new AssemblyM1Pipeline().CompileFile(sourcePath);
             var validAssembly = parsedAssembly?.IsSuccess ?? builtAssembly!.IsSuccess;
             var payload = new { success=validAssembly, domain="Assembly", validationLevel=!validAssembly ? "BuildRejected" : parseOnly ? "ParsedNotBuilt" : "Built",
+                openCascadeAssertions = builtAssembly?.Ir?.OpenCascadeAssertions,
                 diagnostics=parsedAssembly?.Diagnostics ?? builtAssembly!.Diagnostics };
             if (json) stdout.WriteLine(JsonSerializer.Serialize(payload,JsonOptions));
             else { stdout.WriteLine(validAssembly ? "Assembly admitted." : "Assembly rejected."); foreach(var d in payload.diagnostics) stderr.WriteLine(d.Code+": "+d.Message); }
@@ -4796,7 +4799,7 @@ Model CanonicalPanel {
         }
         if (!File.Exists(path)) { stderr.WriteLine($"Assembly source '{path}' was not found."); return 1; }
         var sourceText = File.ReadAllText(path);
-        var usesTemplateInstances = Regex.IsMatch(sourceText, @"<Part\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\s*<", RegexOptions.CultureInvariant);
+        var usesTemplateInstances = sourceText.Contains("OpenCascade", StringComparison.Ordinal) || Regex.IsMatch(sourceText, @"<Part\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*\s*<", RegexOptions.CultureInvariant);
         if (!usesTemplateInstances && !Path.GetExtension(path).Equals(".firmasm", StringComparison.OrdinalIgnoreCase) && (FirmamentSourceSpelling.Normalize(sourceText).Contains("Include", StringComparison.Ordinal) || sourceText.Contains("Inventory", StringComparison.Ordinal)))
             usesTemplateInstances = new AssemblyM0Parser().ParseFile(path).Source is { } imported && (imported.HasModuleBindings || NeedsMaterialization(imported.Root));
         static bool NeedsMaterialization(AssemblyMemberSource member) => member.Kind == AssemblyInstanceKind.Part && member.DefinitionIdentity.Contains('<')
@@ -5836,7 +5839,7 @@ Model CanonicalPanel {
             : usesSheetMetalParts ? EnclosureProductFamilies.CompileAssemblyFile(args[0]) : new AssemblyM1Pipeline().CompileFile(args[0]);
         if (!compilation.IsSuccess)
         {
-            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics = compilation.Diagnostics }, JsonOptions));
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics = compilation.Diagnostics, openCascadeAssertions = compilation.Ir?.OpenCascadeAssertions }, JsonOptions));
             else foreach (var diagnostic in compilation.Diagnostics)
             {
                 var span = diagnostic.SourceSpan;
@@ -5865,7 +5868,7 @@ Model CanonicalPanel {
             if (!json) stdout.WriteLine($"Cut list: {cutListPath}");
         }
         var hash = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(export.Value)));
-        stdout.WriteLine(json ? JsonSerializer.Serialize(new { success = true, output = fullOutput, sha256 = hash, occurrenceCount = compilation.Ir!.Instances.Count - 1, definitionCount = compilation.Geometry!.Artifact.Definitions.Count + (compilation.Ir.AssemblyDefinitions?.Count ?? 0) }, JsonOptions) : $"Exported native AP242 assembly: {fullOutput} sha256={hash}");
+        stdout.WriteLine(json ? JsonSerializer.Serialize(new { success = true, output = fullOutput, sha256 = hash, openCascadeAssertions = compilation.Ir!.OpenCascadeAssertions, occurrenceCount = compilation.Ir!.Instances.Count - 1, definitionCount = compilation.Geometry!.Artifact.Definitions.Count + (compilation.Ir.AssemblyDefinitions?.Count ?? 0) }, JsonOptions) : $"Exported native AP242 assembly: {fullOutput} sha256={hash}");
         return 0;
     }
 
@@ -5940,7 +5943,8 @@ Model CanonicalPanel {
         stdout.WriteLine("  imported-features Discover proved imported-hole candidates and build named revision plans.");
         stdout.WriteLine("  migrate             Rewrite compatible V1 box/cylinder operations as V2 Compose.");
         stdout.WriteLine("  migrate-feature-templates Verify and rewrite compatible record Patterns as Feature recipes.");
-        stdout.WriteLine("  lock          Generate or explicitly update firmament.lock.toml dependency receipts.");
+        stdout.WriteLine("  interop       Query a STEP file or locked Inventory Part with Open CASCADE through FreeCAD.");
+        stdout.WriteLine("  lock          Generate or update firmament.lock.toml. Use --exchange for native CAD jobs.");
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
         stdout.WriteLine("  dxf        Read a dimensioned DXF plan view as a parametric part.");
         stdout.WriteLine("  measure    Measure a compiled part and print assertion templates without claiming its assertions passed.");

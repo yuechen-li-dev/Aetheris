@@ -7,6 +7,8 @@
 | `sphere.firmament` | Accepted | Analytic 4π·10³/3 mm³ lies inside the bounded SDF interval; ±200 mm³ assertion encloses it |
 | `sphere-tight.firmament` | Accepted | A ±4 mm³ assertion with bounded SDF integration |
 | `two-through-holes.firmament` | Accepted | Every final hole participates in the SDF: 32000−256π mm³ |
+| `supplier-fit.firmasm` | Translated plate and FreeCAD required | Checks the placed pin against the plate after STEP and native revisions. See [the replay](../../../docs/public/reference/cad-interop.md#check-a-supplier-revision). |
+| `supplier-pin.firmament` | Accepted | Generates the 5.8 mm baseline pin used by the assembly. |
 | `imported-plate.firmament` | Harness asset required | Imports the exported plate and its dependency lock; has no retained construction field |
 | `two-bodies.firmament` | Rejected | Existing multiple-material-body admission gate rejects independent outputs before assertion evaluation; never measure Second under First's name |
 

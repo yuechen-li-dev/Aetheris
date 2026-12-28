@@ -42,3 +42,5 @@ Open the printed `report.json` and use only the **.ap242.step** files marked as 
 - If translation stops partway through writing files, retain the job for diagnosis and prepare a fresh directory. If a solid fails the checks, review units, body count and geometry in the source CAD tool.
 
 See [STEP import](../firmament/step-import.md) and [SOLIDWORKS Parasolid exchange](https://help.solidworks.com/2026/english/solidworks/sldworks/c_parasolid_files.htm).
+
+Use the translated job with [Firmament Inventory and Open CASCADE queries](cad-interop.md).

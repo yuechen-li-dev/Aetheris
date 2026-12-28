@@ -6,7 +6,31 @@ using Aetheris.Kernel.Firmament.Assembly;
 
 namespace Aetheris.Kernel.Firmament.Modules;
 
-public sealed record FirmamentLockedDependency(string Path, string Format, string HashKind, string Sha256);
+public sealed record FirmamentLockedDependency(string Path, string Format, string HashKind, string Sha256)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public NativeCadReceipt? Native { get; init; }
+}
+
+/// <summary>Single-solid geometry exchange. No executable or output path is supplied by a document.</summary>
+public sealed record NativeCadReceipt(string Provider, string HostVersion, string OcctVersion, double MmPerUnit,
+    double MaxSampleGapMm, string Ap242Sha256)
+{
+    public string FileName => $"cad-{Ap242Sha256}.ap242.step";
+
+    internal void Validate(string format)
+    {
+        if (Provider != (format is "x_t" or "x_b" ? "solidworks" : "fusion")
+            || string.IsNullOrWhiteSpace(HostVersion) || string.IsNullOrWhiteSpace(OcctVersion)
+            || !double.IsFinite(MmPerUnit) || MmPerUnit <= 0 || Provider == "solidworks" && MmPerUnit != 1000
+            || !double.IsFinite(MaxSampleGapMm) || MaxSampleGapMm is < 0 or > 0.001
+            || Ap242Sha256.Length != 64 || !Ap242Sha256.All(char.IsAsciiHexDigitLower))
+            throw new ArgumentException("Invalid native CAD qualification. Requalify the connector job.");
+    }
+}
+
+/// <summary>Input supplied only to explicit lock generation by the exchange host.</summary>
+public sealed record FirmamentCadAsset(string Format, string Sha256, NativeCadReceipt Receipt, string Ap242);
 
 /// <summary>Dependency identity, never import policy or geometric admission.</summary>
 public sealed record FirmamentDependencyLock(string Root, IReadOnlyList<FirmamentLockedDependency> Dependencies)
@@ -18,7 +42,7 @@ public sealed record FirmamentDependencyLock(string Root, IReadOnlyList<Firmamen
         {
             var table = TomlSerializer.Deserialize<TomlTable>(text) ?? throw new ArgumentException("Empty lock document.");
             Keys(table, "version", "root", "dependencies");
-            if (table["version"] is not long version || version != 1) throw new ArgumentException("Unsupported lock version; expected 1.");
+            if (table["version"] is not long version || version is not (1 or 2)) throw new ArgumentException("Unsupported lock version; expected 1 or 2.");
             var root = FirmamentProjectSnapshot.NormalizePath((string)table["root"]!);
             var items = table["dependencies"] as TomlTableArray;
             if (items is null && table["dependencies"] is TomlArray { Count: 0 }) items = new();
@@ -26,13 +50,27 @@ public sealed record FirmamentDependencyLock(string Root, IReadOnlyList<Firmamen
             var dependencies = new List<FirmamentLockedDependency>();
             foreach (var item in items)
             {
-                Keys(item, "path", "format", "hashKind", "sha256");
+                var native = version == 2 && item.ContainsKey("exchange");
+                if (native) Keys(item, "path", "format", "hashKind", "sha256", "exchange");
+                else Keys(item, "path", "format", "hashKind", "sha256");
                 var path = FirmamentProjectSnapshot.NormalizePath((string)item["path"]!);
                 var format = (string)item["format"]!; var kind = (string)item["hashKind"]!; var hash = (string)item["sha256"]!;
-                if (format is not ("step" or "firmament") || kind != (format == "step" ? "sha256-bytes" : "sha256-utf8")
+                if ((native ? format is not ("sat" or "smt" or "x_t" or "x_b")
+                        || !path.EndsWith("." + format, StringComparison.OrdinalIgnoreCase) : format is not ("step" or "firmament"))
+                    || kind != (format == "firmament" ? "sha256-utf8" : "sha256-bytes")
                     || hash.Length != 64 || hash.Any(c => !char.IsAsciiHexDigit(c))) throw new ArgumentException("Invalid lock dependency format, hash kind or SHA-256.");
                 if (dependencies.Any(d => d.Path == path)) throw new ArgumentException("Duplicate locked dependency: " + path);
-                dependencies.Add(new(path, format, kind, hash.ToLowerInvariant()));
+                NativeCadReceipt? receipt = null;
+                if (native)
+                {
+                    var e = (TomlTable)item["exchange"]!;
+                    Keys(e, "provider", "hostVersion", "occtVersion", "mmPerUnit", "maxSampleGapMm", "ap242Sha256", "scope");
+                    if (e["scope"] is not "single-solid-geometry") throw new ArgumentException("Unsupported native exchange scope.");
+                    receipt = new((string)e["provider"]!, (string)e["hostVersion"]!, (string)e["occtVersion"]!,
+                        (double)e["mmPerUnit"]!, (double)e["maxSampleGapMm"]!, (string)e["ap242Sha256"]!);
+                    receipt.Validate(format);
+                }
+                dependencies.Add(new(path, format, kind, hash.ToLowerInvariant()) { Native = receipt });
             }
             return new(root, dependencies);
         }
@@ -44,9 +82,19 @@ public sealed record FirmamentDependencyLock(string Root, IReadOnlyList<Firmamen
     {
         var items = new TomlTableArray();
         foreach (var dependency in Dependencies.OrderBy(d => d.Path, StringComparer.Ordinal))
-            items.Add(new TomlTable { ["path"] = dependency.Path, ["format"] = dependency.Format,
-                ["hashKind"] = dependency.HashKind, ["sha256"] = dependency.Sha256.ToLowerInvariant() });
-        var table = new TomlTable { ["version"] = 1L, ["root"] = Root, ["dependencies"] = items };
+        {
+            var item = new TomlTable { ["path"] = dependency.Path, ["format"] = dependency.Format,
+                ["hashKind"] = dependency.HashKind, ["sha256"] = dependency.Sha256.ToLowerInvariant() };
+            if (dependency.Native is { } e)
+            {
+                e.Validate(dependency.Format);
+                item["exchange"] = new TomlTable { ["provider"] = e.Provider, ["hostVersion"] = e.HostVersion,
+                    ["occtVersion"] = e.OcctVersion, ["mmPerUnit"] = e.MmPerUnit, ["maxSampleGapMm"] = e.MaxSampleGapMm,
+                    ["ap242Sha256"] = e.Ap242Sha256, ["scope"] = "single-solid-geometry" };
+            }
+            items.Add(item);
+        }
+        var table = new TomlTable { ["version"] = Dependencies.Any(d => d.Native != null) ? 2L : 1L, ["root"] = Root, ["dependencies"] = items };
         // An empty array of tables has no TOML table declarations to emit.
         // Write an ordinary empty array so the required field remains present.
         if (items.Count == 0) table["dependencies"] = new TomlArray();

@@ -106,6 +106,7 @@ public sealed record AssemblyMemberSource(
     /// <summary>Set on the group that a pipe run is.</summary>
     public AssemblyPipeRun? Run { get; init; }
     internal AssemblyCentreline? Centreline { get; init; }
+    internal IReadOnlyList<SolidFitSource> SolidFits { get; init; } = [];
     internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
     internal AssemblyPathSource? AlongPath { get; init; }
     /// <summary>The place on a path that a fitting stands at, as lines.Supply.Drain.</summary>
@@ -210,6 +211,7 @@ public sealed record AssemblyInstanceIr(
     public AssemblyPipeRun? Run { get; init; }
     public string? Station { get; init; }
     internal AssemblyCentreline? Centreline { get; init; }
+    internal IReadOnlyList<SolidFitSource> SolidFits { get; init; } = [];
     internal IReadOnlyList<AssemblyClearanceSource> Clearances { get; init; } = [];
 }
 
@@ -344,6 +346,7 @@ public sealed record AssemblyIr(
     internal IReadOnlyList<AssemblyContactSource> ContactSources { get; init; } = [];
     /// <summary>Every required clearance, with the least distance that was found.</summary>
     public IReadOnlyList<AssemblyClearanceIr> Clearances { get; init; } = [];
+    public IReadOnlyList<AssemblySolidFit> OpenCascadeAssertions { get; init; } = [];
     /// <summary>Parts with a face that cannot be meshed, so overlaps with them were not looked for.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<string> OverlapsNotChecked { get; init; } = [];
     // The same exact frame-relation data drives pose evaluation, but authored

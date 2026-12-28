@@ -211,6 +211,10 @@ quantity and placement. Part and Subassembly entries may reference typed Templat
 named arguments at the occurrence. Definition-private names remain in the defining
 module. Assembly and Scene entries currently import concrete exports.
 
+For single-solid native CAD files, use `Parasolid`, `Acis` or `ShapeManager` as the
+Part initializer and [lock a translated job](../cad-interop.md). `InlinePart`
+accepts a `from` binding to an imported Part in a Model.
+
 Inventory follows lexical scope and retains imported file identity. Existing
 untyped `include` remains the concise declaration-composition form. A typed
 include follows the same reference rules as an Inventory member. STEP Assembly

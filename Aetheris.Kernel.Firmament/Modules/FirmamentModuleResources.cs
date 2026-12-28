@@ -42,11 +42,17 @@ internal sealed partial class FirmamentModuleGraph
 
     private void BindInlineSteps(Module module, IReadOnlyList<StatementSyntax> statements, Scope scope)
     {
-        foreach (var step in statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "InlineStep" && d.Body is not null))
+        foreach (var step in statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text is "InlineStep" or "InlinePart" && d.Body is not null))
         {
             var fields = step.Body!.Statements.OfType<FieldSyntax>().ToArray();
             var from = fields.Where(f => f.Name.Text is "from" or "From").ToArray();
             var paths = fields.Where(f => f.Name.Text is "path" or "Path").ToArray();
+            if (step.Type.Name.Text == "InlinePart")
+            {
+                if (from.Length != 1)
+                { Error("firmament-inline-step-source-unresolved", "InlinePart requires from: <Part reference>.", At(module, step.Span)); continue; }
+                module.Edits.Add(new(step.Type.Name.Span, "InlineStep"));
+            }
             string? path = null;
             if (from.Length > 0)
             {
@@ -76,9 +82,13 @@ internal sealed partial class FirmamentModuleGraph
     }
 }
 
+/// <summary>A resolved Inventory or short-include operand. Pass Path and Sha256 together to a geometry reader.</summary>
+public sealed record FirmamentStepPart(string Name, string Path, string Sha256);
+
 public sealed record FirmamentDependencyInspection(FirmamentDependencyLock? Manifest,
     IReadOnlyList<string> SurgicalAssets, IReadOnlyList<AssemblyDiagnostic> Diagnostics)
 {
+    public IReadOnlyList<FirmamentStepPart> StepParts { get; init; } = [];
     public bool IsSuccess => Manifest is not null && Diagnostics.Count == 0;
 }
 
@@ -124,6 +134,12 @@ public static class FirmamentDependencies
     public static FirmamentDependencyInspection InspectFile(string path, bool update = false)
         => InspectSource(File.ReadAllText(path), path, update);
 
+    public static FirmamentDependencyInspection InspectFile(string path, bool update, IReadOnlyList<FirmamentCadAsset> exchanges)
+    {
+        var full = Path.GetFullPath(path);
+        return Inspect(FirmamentModuleGraph.Load(File.ReadAllText(full), full, validateLock: false, exchanges: exchanges), full, update);
+    }
+
     public static FirmamentDependencyInspection InspectSource(string source, string path, bool update = false)
     {
         var full = Path.GetFullPath(path);
@@ -144,16 +160,21 @@ public static class FirmamentDependencies
         if (graph.HasDeferredParts && AssemblyM0Parser.ParseGraph(graph) is { IsSuccess: false } failed) return new(null, graph.SurgicalAssets.ToArray(), failed.Diagnostics);
         var entries = graph.Dependencies.Where(d => !d.IsRoot).Select(d => new FirmamentLockedDependency(graph.Relative(d.Path),
             FirmamentProjectSnapshot.IsStepAsset(d.Path) ? "step" : "firmament",
-            FirmamentProjectSnapshot.IsStepAsset(d.Path) ? "sha256-bytes" : "sha256-utf8", d.Sha256.ToLowerInvariant())).ToArray();
+            FirmamentProjectSnapshot.IsStepAsset(d.Path) ? "sha256-bytes" : "sha256-utf8", d.Sha256.ToLowerInvariant())).Concat(graph.NativeSources.Values).ToArray();
         if (graph.Locked is { } previous)
         {
             if (previous.Root != graph.Relative(full)) return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-root-mismatch", "The existing lock belongs to another root document.")]);
-            var changed = entries.Where(d => previous.Dependencies.SingleOrDefault(old => old.Path == d.Path)?.Sha256 != d.Sha256).ToArray();
-            if (changed.Any(d => graph.SurgicalAssets.Contains(d.Path)))
+            var changed = entries.Where(d => previous.Dependencies.SingleOrDefault(old => old.Path == d.Path) != d).ToArray();
+            if (changed.Any(d => graph.SurgicalAssets.Contains(d.Path)
+                || d.Native is { } native && graph.SurgicalAssets.Any(p => Path.GetFileName(p) == native.FileName)))
                 return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-rebind-required", "A changed STEP source has bound surgery. Reinspect and regenerate its selections before replacing the lock; a hash update cannot rebind authoring intent.")]);
             if (!update && changed.Length > 0)
                 return new(null, graph.SurgicalAssets.ToArray(), [new("firmament-lock-update-required", "Review the changed dependencies before updating the lock.")]);
         }
-        return new(new(graph.Relative(full), entries), graph.SurgicalAssets.ToArray(), []);
+        return new(new(graph.Relative(full), entries), graph.SurgicalAssets.ToArray(), [])
+        {
+            StepParts = graph.InventoryBindings.Where(b => b.Kind == "Part" && FirmamentProjectSnapshot.IsStepAsset(b.SourceFile))
+                .Select(b => new FirmamentStepPart(b.Name, b.SourceFile, graph.AssetHash(b.SourceFile))).ToArray()
+        };
     }
 }

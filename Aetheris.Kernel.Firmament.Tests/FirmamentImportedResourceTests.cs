@@ -18,6 +18,85 @@ public sealed class FirmamentImportedResourceTests
     static string Lock(string root = "main.firmasm", string? part = null) => new FirmamentDependencyLock(root,
         [new("vendor/bearing.step", "step", "sha256-bytes", Hash(part ?? Part))]).ToToml();
 
+    [Theory]
+    [InlineData("Parasolid", "x_b", "solidworks")]
+    [InlineData("Parasolid", "x_t", "solidworks")]
+    [InlineData("Acis", "sat", "fusion")]
+    [InlineData("ShapeManager", "smt", "fusion")]
+    public void NativePartReplaysFromTextSnapshotAndRejectsBrokenPins(string adapter, string format, string provider)
+    {
+        var source = $"include bearing: Part = {adapter}(\"vendor/bearing.{format}\"); " + Tree;
+        var receipt = new NativeCadReceipt(provider, "1.0", "7.8", provider == "fusion" ? 10 : 1000, 1e-8, Hash(Part));
+        var native = new FirmamentLockedDependency("vendor/bearing." + format, format, "sha256-bytes", Hash("original")) { Native = receipt };
+        var manifest = new FirmamentDependencyLock("main.firmasm", [native, new(receipt.FileName, "step", "sha256-bytes", Hash(Part))]);
+        var toml = manifest.ToToml();
+        Assert.Equal(toml, FirmamentDependencyLock.Parse(toml).ToToml());
+        Assert.Throws<ArgumentException>(() => FirmamentDependencyLock.Parse(toml.Replace("single-solid-geometry", "unknown")));
+        Assert.Throws<ArgumentException>(() => FirmamentDependencyLock.Parse(toml.Replace("version = 2", "version = 1")));
+        var documents = new Dictionary<string,string> { ["main.firmasm"] = source, [receipt.FileName] = Part };
+        FirmamentDependencyInspection Inspect() => FirmamentDependencies.InspectProject(new("main.firmasm", documents));
+        Assert.Contains(Inspect().Diagnostics, d => d.Code == "firmament-cad-unlocked");
+        documents[FirmamentDependencyLock.FileName] = toml;
+        var result = new AssemblyM1Pipeline().CompileProject(new("main.firmasm", documents));
+        Accepted(result);
+        Assert.Single(result.Geometry!.DefinitionBodies);
+        Assert.Equal(2, result.Geometry.InstanceBodies.Count);
+        Assert.Equal(receipt.FileName, Assert.Single(Inspect().StepParts).Path);
+        documents[receipt.FileName] += " ";
+        Assert.Contains(Inspect().Diagnostics, d => d.Code == "firmament-cad-artifact-invalid");
+        documents.Remove(receipt.FileName);
+        Assert.Contains(Inspect().Diagnostics, d => d.Code == "firmament-cad-artifact-invalid");
+    }
+
+    [Fact]
+    public void NativeFileRefreshNeedsMatchingBytesAndCannotRebindSurgery()
+    {
+        var folder = Directory.CreateTempSubdirectory("firmament-cad-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, "review.firmament");
+            var raw = Path.Combine(folder.FullName, "input.x_b");
+            var source = "Inventory Record Vendor { cover: Part = Parasolid(\"input.x_b\") } " +
+                "Model Review { units: mm InlinePart Source { from: Vendor.cover } }";
+            File.WriteAllText(file, source);
+            File.WriteAllText(raw, "original");
+            var receipt = new NativeCadReceipt("solidworks", "1", "7.8", 1000, 0, Hash(Part));
+            var asset = new FirmamentCadAsset("x_b", Hash("original"), receipt, Part);
+            var first = FirmamentDependencies.InspectFile(file, false, [asset]);
+            Assert.True(first.IsSuccess);
+            File.WriteAllText(Path.Combine(folder.FullName, FirmamentDependencyLock.FileName), first.Manifest!.ToToml());
+            var step = Path.Combine(folder.FullName, receipt.FileName);
+            File.WriteAllText(step, Part);
+            Assert.Empty(FirmamentDependencies.VerifyFile(file, true));
+            Assert.Equal("Vendor.cover", Assert.Single(first.StepParts).Name);
+            var resources = new Dictionary<string,string> { [receipt.FileName] = Part,
+                [FirmamentDependencyLock.FileName] = first.Manifest.ToToml() };
+            var build = FirmamentBuildAndExport.CompileSource(source, "", resources);
+            Assert.True(build.IsSuccess, string.Join(" | ", build.Diagnostics.Select(d => d.Message)));
+            File.WriteAllText(raw, "changed");
+            Assert.Contains(FirmamentDependencies.VerifyFile(file, true), d => d.Code == "firmament-cad-stale");
+            Assert.False(FirmamentDependencies.InspectFile(file, true, [asset]).IsSuccess);
+            var revised = asset with { Sha256 = Hash("changed") };
+            Assert.Contains(FirmamentDependencies.InspectFile(file, false, [revised]).Diagnostics, d => d.Code == "firmament-lock-update-required");
+            Assert.True(FirmamentDependencies.InspectFile(file, true, [revised]).IsSuccess);
+            File.WriteAllText(file, source[..^1] + " Recognize Source { } }");
+            Assert.Contains(FirmamentDependencies.InspectFile(file, true, [revised]).Diagnostics, d => d.Code == "firmament-lock-rebind-required");
+            File.Delete(raw);
+            Assert.Contains(FirmamentDependencies.VerifyFile(file, true), d => d.Code == "firmament-cad-source-missing");
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("include item: Part = Parasolid(\"file.sat\");", "firmament-cad-extension-invalid")]
+    [InlineData("include item: Assembly = Acis(\"file.sat\");", "firmament-inventory-kind-mismatch")]
+    [InlineData("include item: Part = ShapeManager(\"../file.smt\");", "assembly-include-outside-root")]
+    public void NativeAdaptersFailClosed(string source, string expected)
+    {
+        var result = FirmamentDependencies.InspectProject(new("main.firmasm", [new("main.firmasm", source)]));
+        Assert.Contains(result.Diagnostics, d => d.Code == expected);
+    }
+
     [Fact]
     public void TypedIncludeAndInventoryUseTheSameSnapshotGeometryAndIdentity()
     {

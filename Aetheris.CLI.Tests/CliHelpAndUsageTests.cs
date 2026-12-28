@@ -37,6 +37,7 @@ public sealed class CliHelpAndUsageTests
     [InlineData("format")]
     [InlineData("mesh")]
     [InlineData("lock")]
+    [InlineData("interop")]
     [InlineData("measure")]
     [InlineData("inspect-3dm")]
     [InlineData("recover-3dm")]
@@ -69,6 +70,27 @@ public sealed class CliHelpAndUsageTests
         Assert.Contains("Example", text, StringComparison.Ordinal);
     }
 
+
+    [Fact]
+    public void InteropPrepareStagesAJobWithoutOpeningDesktopSoftware()
+    {
+        var folder = Directory.CreateTempSubdirectory("cad-prepare-");
+        try
+        {
+            var input = Path.Combine(folder.FullName, "sample.x_b");
+            var target = Path.Combine(folder.FullName, "job");
+            File.WriteAllBytes(input, [0, 255, 10, 0]);
+            string[] args = ["interop", "prepare", target, input, "--json"];
+            var output = new StringWriter();
+            Assert.Equal(0, CliRunner.Run(args, output, new StringWriter()));
+            using var reply = JsonDocument.Parse(output.ToString());
+            Assert.Equal("SolidWorks", reply.RootElement.GetProperty("job").GetProperty("host").GetString());
+            Assert.Equal(File.ReadAllBytes(input), File.ReadAllBytes(Path.Combine(target, "0.x_b")));
+            Assert.Equal(1, CliRunner.Run(args, new StringWriter(), new StringWriter()));
+            Assert.Equal(1, CliRunner.Run(["interop", "inspect", input], new StringWriter(), new StringWriter()));
+        }
+        finally { folder.Delete(true); }
+    }
 
     [Fact]
     public void Invalid_Top_Level_Command_Remains_Nonzero_And_Reports_Usage()

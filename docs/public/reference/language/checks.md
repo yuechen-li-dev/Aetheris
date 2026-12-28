@@ -185,6 +185,41 @@ dimensions and explicit PMI for manufacturing requirements. `Between`, `Require`
 and `Clearance` remain compatibility aliases. Unknown or duplicate fields fail.
 See [assembly authoring](../../firmament/assembly-authoring-foundation.md).
 
+## Clearance and interference between placed parts
+
+Inside an Assembly or Subassembly, use `Assert OpenCascade` to check the nominal
+solids in their solved positions. For example, a pin may fit inside the bore
+and still leave too little clearance.
+
+```firmament
+Assert OpenCascade RunningFit {
+    between: [Fit.Plate, Fit.Pin]
+    require: clearance >= 0.05mm
+    tolerance: 0.000001mm
+}
+Assert OpenCascade NoClash {
+    between: [Fit.Plate, Fit.Pin]
+    require: noInterference
+}
+```
+
+- Name two distinct solid Part occurrences. Use paths relative to the containing
+  assembly or prefix them with its tree root. Each instance of a reusable
+  Subassembly checks its own pair.
+- `noInterference` allows contact. Any positive measured common volume fails
+  both forms, including full containment. `clearance` is the shortest distance
+  in mm. For a concentric shaft and bore the gap is radial.
+- The optional numerical allowance defaults to zero. The measured gap plus
+  this allowance must reach the required minimum. Use a nonnegative length
+  smaller than the positive minimum. Only zero is allowed for contact checks.
+  Use `Assert ToleranceStackup` separately for manufacturing variation.
+- A missing worker, invalid STEP transfer, unmeasurable pair or unresolved
+  occurrence blocks the build. A successful parse alone never qualifies a fit.
+  The existing assembly overlap and contact checks still run.
+
+See [the supplier revision example](../cad-interop.md#check-a-supplier-revision)
+for the complete project, CLI results and C# host setup.
+
 ## Measuring
 
 To discover measured values, including while fixing a failed assertion:

@@ -1,3 +1,4 @@
+using Aetheris.Interop;
 using System.Text.Json;
 using Aetheris.Continuum.Backends.Sdf;
 using Aetheris.FreeCad;
@@ -14,6 +15,11 @@ if (args is not (["cut-sweep"] or ["sweep"] or ["smoke"] or ["jsonl"] or ["inspe
 
 try
 {
+    if (args[0] == "smoke")
+    {
+        await Smoke();
+        return 0;
+    }
     using var client = new FreeCadClient();
     switch (args[0])
     {
@@ -47,9 +53,6 @@ try
             }
             if (failed) return 1;
             break;
-        default:
-            await Smoke(client);
-            break;
     }
     return 0;
 }
@@ -59,26 +62,45 @@ catch (Exception ex)
     return 1;
 }
 
-static async Task Smoke(FreeCadClient client)
+static async Task Smoke()
 {
-    Console.WriteLine(await client.QueryAsync(new { op = "version" }));
-    var a = new { kind = "box", size = new[] { 4, 4, 4 } };
-    var b = new { kind = "cylinder", radius = 1, height = 6, @base = new[] { 2, 2, -1 } };
-    foreach (var (op, expected) in new[] { ("cut", 64 - 4 * Math.PI), ("common", 4 * Math.PI), ("fuse", 64 + 2 * Math.PI) })
+    using var session = new OpenCascadeSession();
+    Console.WriteLine(await session.ProviderAsync());
+    var a = CadShape.Box(4, 4, 4);
+    var b = CadShape.Cylinder(1, 6, new(2, 2, -1));
+    foreach (var (op, expected) in new[] { (CadBoolean.Cut, 64 - 4 * Math.PI),
+        (CadBoolean.Common, 4 * Math.PI), (CadBoolean.Fuse, 64 + 2 * Math.PI) })
     {
-        var result = await client.QueryAsync(new { op, a, b });
-        if (!result.GetProperty("valid").GetBoolean() || !result.GetProperty("closed").GetBoolean() ||
-            Math.Abs(result.GetProperty("volume").GetDouble() - expected) > 1e-7)
+        var result = await session.MeasureBooleanAsync(op, a, b);
+        if (!result.Valid || !result.Closed || result.VolumeMm3 is not double volume || Math.Abs(volume - expected) > 1e-7)
             throw new Exception($"{op} failed {result}");
     }
     try
     {
-        await client.QueryAsync(new { op = "inspect", a = new { kind = "sphere", radius = -1 } });
+        await session.InspectAsync(CadShape.Sphere(-1));
         throw new Exception("Negative radius accepted.");
     }
     catch (InvalidDataException ex) when (ex.Message.Contains("positive dimension")) { }
-    var distance = await client.QueryAsync(new { op = "distance", a, b = new { kind = "point", position = new[] { 6, 2, 2 } } });
-    if (Math.Abs(distance.GetProperty("distance").GetDouble() - 2) > 1e-9) throw new Exception("Distance mismatch.");
+    var distance = await session.DistanceAsync(a, CadShape.Point(new(6, 2, 2)));
+    if (Math.Abs(distance.DistanceMm - 2) > 1e-9 || distance.Witnesses.Count == 0) throw new Exception("Distance mismatch.");
+    if ((await session.InspectAsync(a)) is not { Valid: true, Solids: 1, Bounds.Max.X: 4 }) throw new Exception("Inspection mismatch.");
+    var section = await session.SectionAsync(a, b);
+    if (section.Wires.Count != 2 || section.Wires.Any(w => !w.Closed || Math.Abs(w.LengthMm - 2 * Math.PI) > 1e-7))
+        throw new Exception("Section mismatch.");
+    var comparison = await session.CompareBoundariesAsync(a, a);
+    if (comparison.Forward.MaxMm > 1e-8 || comparison.Reverse.MaxMm > 1e-8) throw new Exception("Self comparison failed.");
+    foreach (var (x, expected) in new[] { (5.0, ClearanceKind.Separated), (4.0, ClearanceKind.WithinTolerance),
+        (3.5, ClearanceKind.Interference), (1.0, ClearanceKind.Interference) })
+    {
+        var result = await session.ClearanceAsync(a, CadShape.Box(1, 1, 1, new(x, 1, 1)));
+        if (result.Kind != expected || Math.Abs(result.CommonVolumeMm3 - Math.Clamp(4 - x, 0, 1)) > 1e-8)
+            throw new Exception($"Clearance failed at {x}: {result}");
+    }
+    var outside = await session.LocateAsync(a, new(6, 2, 2));
+    if (outside is not { Location: PointLocation.Outside, Hits: [{ Normal.X: 1, Point.X: 4 }] }
+        || (await session.LocateAsync(a, new(2, 2, 2))).Location != PointLocation.Inside
+        || (await session.LocateAsync(a, new(4, 4, 2))) is not { Location: PointLocation.Boundary, Hits.Count: 2 })
+        throw new Exception($"Point projection failed: {outside}");
     Console.WriteLine("FreeCAD smoke passed.");
 }
 

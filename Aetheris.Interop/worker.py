@@ -1,4 +1,5 @@
 """One JSON request per line, in FreeCAD's Python. No GUI or open document."""
+import hashlib
 import json
 import math
 import os
@@ -35,7 +36,17 @@ def shape(spec):
             raise FileNotFoundError(path)
         if os.path.splitext(path)[1].lower() not in (".step", ".stp"):
             raise ValueError("Expected a .step or .stp file")
+        def check_pin():
+            if spec.get("sha256") is not None:
+                digest = hashlib.sha256()
+                with open(path, "rb") as stream:
+                    for block in iter(lambda: stream.read(65536), b""):
+                        digest.update(block)
+                if digest.hexdigest() != spec["sha256"].lower():
+                    raise ValueError("STEP SHA-256 mismatch. Restore or requalify the file")
+        check_pin()
         result = Part.read(path)
+        check_pin()
         if result.isNull() or not result.Vertexes:
             raise ValueError("STEP reader returned no geometry")
         return result
@@ -90,6 +101,8 @@ def directed(source, target, count):
 
 
 def boundary_samples(source, target):
+    if not source.Faces or not target.Faces:
+        raise ValueError("Boundary comparison requires faces on both shapes")
     # Measuring against a solid would count interior points as zero distance.
     boundary = Part.makeCompound(target.Faces)
     worst = directed(source, boundary, 8)
@@ -231,6 +244,39 @@ def measure_ring_cut(solid):
     return dict(boundaryVolume=stock - loss, removedVolume=loss, openings=len(groups))
 
 
+def require_solid(obj):
+    if len(obj.Solids) != 1 or not obj.isValid() or not obj.isClosed() or obj.Volume <= 0:
+        raise ValueError("Expected one valid, closed, positive-volume solid")
+    solid = obj.Solids[0]
+    if len(obj.Faces) != len(solid.Faces) or len(obj.Edges) != len(solid.Edges) or len(obj.Vertexes) != len(solid.Vertexes):
+        raise ValueError("Unexpected extra geometry next to solid")
+    return solid
+
+
+def locate(obj, request):
+    point = vector(request["point"])
+    tolerance = positive(request["tolerance"])
+    probe = Part.Vertex(point)
+    boundary = Part.makeCompound(obj.Faces)
+    distance = probe.distToShape(boundary)[0]
+    location = "Boundary" if distance <= tolerance else (
+        "Inside" if obj.isInside(point, tolerance, False) else "Outside")
+    # Return all tied trimmed faces. At a sharp edge there is no unique normal.
+    hits = []
+    for index, face in enumerate(obj.Faces, 1):
+        gap, pairs, _ = probe.distToShape(face)
+        if gap > distance + 1e-8:
+            continue
+        for _, q in pairs:
+            u, v = face.Surface.parameter(q)
+            normal = face.normalAt(u, v)
+            hits.append(dict(face=index, surface=face.Surface.TypeId, point=list(q), u=u, v=v,
+                             normal=list(normal) if normal.Length > 1e-12 else None))
+    if not hits:
+        raise ValueError("No boundary projection")
+    return dict(location=location, distance=distance, hits=hits)
+
+
 def execute(request):
     op = request["op"]
     if op == "version":
@@ -258,7 +304,18 @@ def execute(request):
 
     if op == "inspect":
         return report(a)
+    if op == "locate":
+        return locate(require_solid(a), request)
     b = shape(request["b"])
+    if op == "clearance":
+        a, b = require_solid(a), require_solid(b)
+        overlap = properties(a.common(b))
+        if not overlap["empty"] and (not overlap["valid"] or
+                (overlap["solids"] and (not overlap["closed"] or overlap["volume"] <= 0))):
+            raise ValueError("Invalid common solid. Clearance unresolved")
+        distance, pairs, _ = a.distToShape(b)
+        return dict(distance=distance, closest=[[list(p), list(q)] for p, q in pairs],
+                    commonVolume=overlap.get("volume") or 0.0)
     if op == "section":
         return section(request, a, b)
     if op == "compareBoundaries":

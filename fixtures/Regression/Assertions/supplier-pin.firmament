@@ -1,0 +1,4 @@
+Model Shaft {
+    units: mm
+    Cylinder Stock { radius: 2.9mm height: 12mm }
+}

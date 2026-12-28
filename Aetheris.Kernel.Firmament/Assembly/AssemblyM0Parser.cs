@@ -47,6 +47,7 @@ public sealed class AssemblyM0Parser
     {
         "Interface" or "Mate" or "Closure" or "Spring" or "Pattern" or "Expose" or "expose" or "Relation" or "FrameTransform" or "Pmi" or "Motion" or "Keyframes" or "Appearance" or "Material" => true,
         "Assert" or "ToleranceStackup" => true,
+        "OpenCascade" => FirmamentAssertionSyntax.IsAssertion(statement),
         "Struct" => statement.Modifiers.Any(m => m.Name.Text == "Concept"),
         // A Template's own expansion checks its Requires, and takes them out.
         "Require" => owner.Modifiers.Any(m => m.Name.Text == "Template") || AssemblyClearance.Is(statement),
@@ -196,6 +197,8 @@ public sealed class AssemblyM0Parser
         var motionOrigins = new FirmamentSyntaxOrigins(syntax.Document, concreteSyntax);
         var contacts = AssemblyContactAuthoring.Extract(concreteSyntax, ref source, sourceIdentity, expandedPatterns.PrivateNames, members,
             span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
+        var fits = AssemblyOpenCascade.Extract(concreteSyntax, ref source,
+            span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
         var clearances = AssemblyClearance.Extract(concreteSyntax, ref source, span => MapMotion(new("location", "") { SourceSpan = new(sourceIdentity, span.Start, span.Length) }).SourceSpan, diagnostics);
         IReadOnlyList<ToleranceStackupAssertSource> Stackups(string ownerName)
         {
@@ -278,7 +281,7 @@ public sealed class AssemblyM0Parser
         var assemblydefinitionsPhase = Aetheris.Kernel.Core.Diagnostics.BuildPerfTrace.Phase("m0.assembly-definitions");
         var assemblyDefinitions = ParseAssemblyDefinitions(source, sourceIdentity, interfaces, concepts, gearAuthorities, diagnostics, templateRanges, Stackups, Ports, layout, graph,
             // Before a later definition uses it: a solved occurrence keeps what its definition holds at that moment.
-            d => d with { Contacts = contacts.TryGetValue(d.Name, out var own) ? own : d.Contacts, LocalRoot = members.Attach(d.Name, d.LocalRoot) with { Clearances = clearances.TryGetValue(d.Name, out var kept) ? kept : [] } }).ToArray();
+            d => d with { Contacts = contacts.TryGetValue(d.Name, out var own) ? own : d.Contacts, LocalRoot = members.Attach(d.Name, d.LocalRoot) with { SolidFits = fits.GetValueOrDefault(d.Name) ?? [], Clearances = clearances.TryGetValue(d.Name, out var kept) ? kept : [] } }).ToArray();
         assemblydefinitionsPhase.Dispose();
         // Template-produced Assembly bodies are declarations, not exported roots.
         // Blank them without changing offsets, then locate the single root Assembly.
@@ -295,7 +298,7 @@ public sealed class AssemblyM0Parser
         var tree = ParseTree(body, sourceIdentity, diagnostics, assemblyDefinitions, interfaces, specializationCache, gearAuthorities, Ports, graph, source);
         treePhase.Dispose();
         if (tree is null) return Done(null);
-        tree = members.Attach(assemblyHeader.Groups["name"].Value, tree) with { Clearances = clearances.TryGetValue(assemblyHeader.Groups["name"].Value, out var required) ? required : [] };
+        tree = members.Attach(assemblyHeader.Groups["name"].Value, tree) with { SolidFits = fits.GetValueOrDefault(assemblyHeader.Groups["name"].Value) ?? [], Clearances = clearances.TryGetValue(assemblyHeader.Groups["name"].Value, out var required) ? required : [] };
         var exportedSemantics = ParseAssemblyExposes(body, tree, sourceIdentity, diagnostics, out var exposedMates, assemblyHeader.Index + assemblyHeader.Length);
         if (exported is not null)
         {
@@ -454,6 +457,7 @@ public sealed class AssemblyM0Parser
         public AssemblyMember? Member { get; set; }
         public AssemblyPathSource? AlongPath { get; set; }
         public AssemblyStationSource? AtStation { get; set; }
+        public IReadOnlyList<SolidFitSource> SolidFits { get; set; } = [];
         public IReadOnlyList<AssemblyClearanceSource> Clearances { get; set; } = [];
     }
 
@@ -855,6 +859,7 @@ public sealed class AssemblyM0Parser
                         node.IsEncapsulatedDefinition = true;
                         node.SolvedAssemblyDefinition = instantiated.SolvedAssemblyDefinition;
                         node.TypedEndpoint = instantiated.TypedEndpoint;
+                        node.SolidFits = instantiated.SolidFits;
                         node.Clearances = instantiated.Clearances;
                     }
                 }
@@ -935,12 +940,12 @@ public sealed class AssemblyM0Parser
         if (root is null) diagnostics.Add(new("assembly-tree-missing", "Assembly body requires a nested <Assembly Name> product tree."));
         AssemblyMemberSource Freeze(MutableNode node) => new(node.Name, node.Kind, node.Definition,
             node.Children.Select(Freeze).ToArray(), node.Semantics, [], [new("assembly-source", node.Name, node.Definition, SemanticSourceSpan.Generated(sourceIdentity))],
-            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection) { Member = node.Member, AlongPath = node.AlongPath, AtStation = node.AtStation, Clearances = node.Clearances };
+            node.ExplicitTransform, node.PlacementAuthority, node.IsEncapsulatedDefinition, node.SolvedAssemblyDefinition, node.TypedEndpoint, node.FramePlacement, node.DatumSeat, node.MaterialSelection) { Member = node.Member, AlongPath = node.AlongPath, AtStation = node.AtStation, SolidFits = node.SolidFits, Clearances = node.Clearances };
         return root is null ? null : Freeze(root);
 
         MutableNode ToMutable(AssemblyMemberSource source)
         {
-            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, Member = source.Member, AlongPath = source.AlongPath, AtStation = source.AtStation, Clearances = source.Clearances };
+            var mutable = new MutableNode(source.Name, source.Kind, source.DefinitionIdentity) { ExplicitTransform = source.ExplicitTransform, PlacementAuthority = source.PlacementAuthority, IsEncapsulatedDefinition = source.IsEncapsulatedDefinition, SolvedAssemblyDefinition = source.SolvedAssemblyDefinition, TypedEndpoint = source.TypedEndpoint, FramePlacement = source.FramePlacement, DatumSeat = source.DatumSeat, MaterialSelection = source.MaterialSelection, Member = source.Member, AlongPath = source.AlongPath, AtStation = source.AtStation, SolidFits = source.SolidFits, Clearances = source.Clearances };
             mutable.Semantics.AddRange(source.ExposedSemantics);
             mutable.Children.AddRange(source.Children.Select(ToMutable));
             return mutable;

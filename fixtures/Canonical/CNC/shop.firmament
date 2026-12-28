@@ -280,6 +280,12 @@ Instance Production: ShopFloor {
     travelUp: 30mm
 }
 
+// Alternative magazine for a profiled blank with a 5 mm through bore.
+Static Twist5: Drill = Twist6 with { diameter: 5mm }
+Static FiveRecipe: CuttingData = TwistRecipe with { cutterDiameter: 5mm }
+Instance FiveMount = TwistMount with { cutter: Twist5; cuttingData: FiveRecipe }
+Instance SmallBore = Production with { drill: FiveMount }
+
 Static BenchMill: MachineLimits = ReviewMill with { maxSlot: 6; maxFeedMmPerMin: 900.0 }
 Static BenchFaceData: CuttingData = FaceRecipe with { rpm: 4500; feedMmPerMin: 480.0 }
 Instance BenchMount = FaceMount with { cuttingData: BenchFaceData }

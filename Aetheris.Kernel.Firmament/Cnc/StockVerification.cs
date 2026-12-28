@@ -52,19 +52,24 @@ public sealed record StockVerification(string Status, int Events, int Columns, d
                     throw new InvalidDataException("Declare the support and exit clearances for this setup.");
             }
             var blank = job.Removal.Blank;
-            double width = blank.Width/pitch, depth = blank.Depth/pitch;
-            if (!(pitch >= 0.01 && pitch <= 0.1 && width >= 3 && depth >= 3 && width*depth <= 2_000_000 &&
-                Math.Abs(width-Math.Round(width)) < 1e-8 && Math.Abs(depth-Math.Round(depth)) < 1e-8))
-                throw new InvalidDataException("Use a 0.01–0.1 mm pitch that tiles the blank in 3 or more rows and columns within two million cells.");
-            var box = new SdfTransformNode(new SdfBoxNode(blank.Width,blank.Depth,blank.Top-blank.Bottom),
-                Transform3D.CreateTranslation(new(0,0,(blank.Top+blank.Bottom)/2)));
-            var stock = new SweptStock(new SdfContinuumRegion(new("cnc.blank"),box),pitch);
+            var stock = CreateGrid(blank,pitch);
             return stock.Replay(job,out surface);
         }
         catch (InvalidDataException e)
         {
             return new("Inconclusive",0,0,0,0,0,0,0,0,[],[new("cnc-inconclusive",e.Message)]);
         }
+    }
+
+    internal static SweptStock CreateGrid(Blank blank,double pitch)
+    {
+        double width = blank.Width/pitch, depth = blank.Depth/pitch;
+        if (!(pitch >= 0.01 && pitch <= 0.1 && width >= 3 && depth >= 3 && width*depth <= 2_000_000 &&
+            Math.Abs(width-Math.Round(width)) < 1e-8 && Math.Abs(depth-Math.Round(depth)) < 1e-8))
+            throw new InvalidDataException("Use a 0.01–0.1 mm pitch that tiles the blank in 3 or more rows and columns within two million cells.");
+        var box = new SdfTransformNode(new SdfBoxNode(blank.Width,blank.Depth,blank.Top-blank.Bottom),
+            Transform3D.CreateTranslation(new(0,0,(blank.Top+blank.Bottom)/2)));
+        return new SweptStock(new SdfContinuumRegion(new("cnc.blank"),box),pitch);
     }
 }
 

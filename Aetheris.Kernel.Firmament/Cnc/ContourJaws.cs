@@ -41,7 +41,7 @@ public static class ContourJaws
     }
 
     // Exact support of a finite line/circular span in an arbitrary XY direction.
-    static double Support(MillMove e,double x,double y)
+    internal static double Support(MillMove e,double x,double y)
     {
         double Dot(MillPoint p)=>x*p.X+y*p.Y;
         var h=Math.Max(Dot(e.Start),Dot(e.End));
@@ -264,7 +264,7 @@ public static class ContourJaws
         return independent;
     }
 
-    static SdfNode Field(IEnumerable<MillMove> moves)
+    internal static SdfNode Field(IEnumerable<MillMove> moves)
     {
         var edges=moves.Select(m=>m.Center is { } c
             ? (SdfProfileEdge)new SdfProfileArc((c.X,c.Y),c.Distance(m.Start),
@@ -318,7 +318,7 @@ public static class ContourJaws
             """+"\n";
     }
 
-    internal static string Source(string name,double width,double depth,double height,double grip,MillMove[] path,string holes="")
+    internal static string Trace(MillMove[] path)
     {
         var guides=new StringBuilder();
         var names=new List<string>();
@@ -330,8 +330,16 @@ public static class ContourJaws
             if(path[i].Center is { } c)
             {
                 Point("C"+i,c);
-                guides.AppendLine($"    Arc2 A{i} {{ center: C{i}; from: P{j}; to: P{i} }}");
-                names.Add($"Reverse A{i} as E{i}");
+                if(path[i].Sweep<0)
+                {
+                    guides.AppendLine($"    Arc2 A{i} {{ center: C{i}; from: P{j}; to: P{i} }}");
+                    names.Add($"Reverse A{i} as E{i}");
+                }
+                else
+                {
+                    guides.AppendLine($"    Arc2 E{i} {{ center: C{i}; from: P{i}; to: P{j} }}");
+                    names.Add("E"+i);
+                }
             }
             else
             {
@@ -340,12 +348,19 @@ public static class ContourJaws
             }
         }
         return $$"""
-            // Local XY is centered on the blank. +Y points to the carrier.
-            Model {{name}} {
-              units: mm
               Concept Struct GripLayout on XY {
             {{guides}}  }
               Profile wall using GripLayout { Loop Outer { {{string.Join(" |> ",names)}} |> Close } }
+            """;
+    }
+
+    internal static string Source(string name,double width,double depth,double height,double grip,MillMove[] path,string holes="")
+    {
+        return $$"""
+            // Local XY is centered on the blank. +Y points to the carrier.
+            Model {{name}} {
+              units: mm
+            {{Trace(path)}}
               Profile stock = Rect2 { center: [0mm, 0mm]; size: [{{N(width)}}mm, {{N(depth)}}mm] }
               Compose jaw {
                 Base backing { profile: stock; from: 0mm; to: {{N(height-grip)}}mm; role: Stock }

@@ -9,19 +9,20 @@ namespace Aetheris.CLI;
 
 internal static class ContourJawCommand
 {
-    const string Usage="aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output <new-folder> [--stop-diameter mm] [--mount ReviewMount [--post linuxcnc | --replay-nc file]] [--json]";
+    const string Usage="aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output <new-folder> [--stop-diameter mm] [--mount ReviewMount [--turn billet|preform] [--post linuxcnc | --replay-nc file]] [--json]";
 
     internal static int Run(string[] args,TextWriter stdout,TextWriter stderr)
     {
         bool json=args.Contains("--json");
         if(args is ["--help"] or ["-h"]){stdout.WriteLine(Usage);return 0;}
         var options=args.Where(s=>s!="--json").ToArray();
-        string? mount=null,replay=null;
+        string? mount=null,replay=null,turn=null;
         bool post=false;
         if(options is [..,"--post","linuxcnc"]) { post=true; options=options[..^2]; }
         else if(options is [..,"--replay-nc",var nc]) { replay=nc; options=options[..^2]; }
+        if(options is [..,"--turn","billet" or "preform"]) { turn=options[^1]; options=options[..^2]; }
         if(options is [..,"--mount",var instance]) { mount=instance; options=options[..^2]; }
-        else if(post || replay!=null) {stderr.WriteLine(Usage);return 2;}
+        else if(post || replay!=null || turn!=null) {stderr.WriteLine(Usage);return 2;}
         double? stopDiameter=null;
         if(options is [..,"--stop-diameter",var value] &&
             double.TryParse(value,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mm) &&
@@ -40,7 +41,7 @@ internal static class ContourJawCommand
             var input=Step242Importer.ImportBody(text);
             if(!input.IsSuccess)throw new StepAnalysisImportException(path,input.Diagnostics);
             var library=File.ReadAllText(shop);
-            var pair=Plan(input.Value,path,library,profile,stopDiameter,out var grip);
+            var pair=Plan(input.Value,path,library,profile,stopDiameter,out var grip,out var limits);
             var files=new Dictionary<string,string>();
             foreach(var jaw in new[]{pair.Fixed,pair.Moving})
             {
@@ -59,15 +60,30 @@ internal static class ContourJawCommand
                 files.Add("LocatorTip.firmament",stop.Source);
                 files.Add("LocatorTip.step",tip.Value.StepText);
             }
+            string[] outstanding=[];
             if(mount!=null)
-                MountedPackage.Add(files,pair,library,mount,Hash(text),post,replay);
+            {
+                var mounted=MountedPackage.Add(files,pair,library,mount,Hash(text),post,
+                    turn!=null && replay!=null?Path.Combine(replay,"mounted","program.ngc"):replay);
+                if(turn!=null)
+                {
+                    var plan=new ContourTurn(mounted,grip,limits.Bottom,limits.Top,limits.Low,limits.High,library,turn=="preform");
+                    outstanding=plan.Outstanding;
+                    MountedPackage.Transfer(files,plan,Hash(text),post,replay);
+                    if(!json)
+                    {
+                        stdout.WriteLine($"OP10 → X180 → OP20 · {plan.Verification.Transfer!.RemainingVolume:0.###} mm³ transferred · see turn/SETUP.md");
+                        foreach(var pending in plan.Outstanding)stdout.WriteLine("Outstanding · "+pending);
+                    }
+                }
+            }
             var location=pair.JawsAloneConstrainXYTheta ? "Jaws constrain planar motion." :
                 pair.Stop!=null && mount!=null ? "Install the bolted stop rail after removing the preload spacer." :
                 pair.Stop!=null ? "Planar location requires the separate stop. Provide and verify its mount." :
                 "Underconstrained in plane. Provide a locator or regenerate with --stop-diameter in mm.";
             static string Hash(string value)=>Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
-            var report=new {part=Path.GetFileName(path),stepTextSha256=Hash(text),mount,post,shopTextSha256=Hash(library),pair,
-                location,scope="Nominal XY fit on the supplied shape. Check clamp load, mounting, stock state, tolerances and machine clearances separately."};
+            var report=new {part=Path.GetFileName(path),stepTextSha256=Hash(text),mount,post,turn,outstanding,shopTextSha256=Hash(library),pair,
+                location,scope="Nominal geometry only. Check physical clamping, stock, tolerances and machine clearance independently."};
             files.Add("fit.svg",ContourJawDrawing.Render(grip,pair));
             files.Add("jaws.json",JsonSerializer.Serialize(report,CliRunner.JsonOptions));
             string stage=output+"."+Guid.NewGuid().ToString("N")+".tmp";
@@ -104,7 +120,8 @@ internal static class ContourJawCommand
         }
     }
 
-    static ContourJawPair Plan(BrepBody body,string path,string library,string profile,double? stopDiameter,out GripSection grip)
+    static ContourJawPair Plan(BrepBody body,string path,string library,string profile,double? stopDiameter,out GripSection grip,
+        out (double Bottom,double Top,double Low,double High) limits)
     {
         var heights=body.Topology.Vertices.Select(v=>body.TryGetVertexPoint(v.Id,out var p)?p.Z:
             throw new InvalidDataException("Missing vertex position.")).Order().ToArray();
@@ -166,6 +183,7 @@ internal static class ContourJawCommand
                     double.Hypot(a.Curve.Start.X-b.Curve.Start.X,a.Curve.Start.Y-b.Curve.Start.Y)<1e-6)))
                 throw new InvalidDataException($"Gripping contour changes at Z={z:0.###}. Select a constant section.");
         }
+        limits=(bottom,top,low,high);
         grip=section;
         return ContourJaws.Plan(body,section,bottom,top,low,high,library,profile,stopDiameter);
     }

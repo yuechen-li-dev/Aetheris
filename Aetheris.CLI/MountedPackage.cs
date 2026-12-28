@@ -7,7 +7,7 @@ namespace Aetheris.CLI;
 
 internal static class MountedPackage
 {
-    internal static void Add(Dictionary<string,string> files,ContourJawPair pair,string library,
+    internal static MountedJawPlan Add(Dictionary<string,string> files,ContourJawPair pair,string library,
         string mount,string stepHash,bool post,string? replay)
     {
         var plan=MountedJawPlan.Create(pair,library,mount);
@@ -30,13 +30,86 @@ internal static class MountedPackage
             setups=new[]{new {setup.Name,setup.Tools,setup.Origin,setup.Machine,setup.Program,process}},
             scope="Software review only. G54 at top center between jaw backs. Install loaded spacer without part or locator. Remove spacer before fitting stop rail and part."});
         files.Add(dir+"job.json",job);
-        if(!post && replay==null)return;
+        if(!post && replay==null)return plan;
         byte[] bytes=replay!=null?File.ReadAllBytes(replay):LinuxCncPost.Emit(plan);
         var stock=plan.Replay(bytes);
         if(post)files.Add(dir+"program.ngc",Encoding.ASCII.GetString(bytes));
         files.Add(dir+"replay.json",Json(new {jobSha256=Hash(Encoding.UTF8.GetBytes(job)),
             controller=new {sha256=Hash(bytes),events=events.Length,stock}}));
+        return plan;
     }
+
+    internal static void Transfer(Dictionary<string,string> files,ContourTurn plan,string stepHash,bool post,string? replay)
+    {
+        const string dir="turn/";
+        static string Json(object data)=>JsonSerializer.Serialize(data,CliRunner.JsonOptions);
+        static string Hash(string value)=>Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        void Export(string name,string source)
+        {
+            var built=Aetheris.Kernel.Firmament.FirmamentBuildAndExport.CompileSource(source);
+            if(!built.IsSuccess)throw new InvalidDataException(string.Join(" | ",built.Diagnostics.Select(d=>d.Message)));
+            files.Add(dir+name+".firmament",source);
+            files.Add(dir+name+".step",built.Value.StepText);
+        }
+        Export("AfterFront",plan.Intermediate);
+        if(plan.Preform!=null)Export("Incoming",plan.Preform);
+        var a=plan.Front;
+        var b=plan.Back;
+        var stock=plan.Verification.Transfer!;
+        var blank=plan.Envelope;
+        var supply=plan.Preform==null
+            ? $"Rectangular billet {blank.Width} × {blank.Depth} × {blank.Top-blank.Bottom} mm."
+            : "Supply Incoming.step with finished outside profile, no bores and square edges. The rectangular envelope includes air.";
+        files.Add(dir+"SETUP.md",FormattableString.Invariant($"""
+            # Contour transfer
+
+            Software review only. All dimensions in mm. Confirm material, adhesion, work offsets and fixture loads independently.
+            {string.Join(" ",plan.Outstanding)}
+
+            ## OP10 · bonded support
+            {supply}
+            Orient the supplier underside up. X is unchanged, Y and Z reversed. Inspect the backing and exit reliefs in job.json.
+            Set G54 at X0 Y0 on the raw top at Z{a.Origin[2]:0.###} in this frame.
+            AfterFront.step is the intermediate target. The replay transfers {stock.RemainingVolume:0.###} mm³ using the actual OP10 strokes.
+
+            ## Stop and reclamp
+            Remove the part and clean the seats. Follow ../mounted/SETUP.md for the spacer changeover and any locator.
+            Rotate 180° about X. Check {stock.Registration.DatumHole} at supplier XY ({stock.Registration.DatumXY.X:0.###}, {stock.Registration.DatumXY.Y:0.###}).
+            Confirm contact on both shoulders at supplier Z{plan.Bottom:0.###} and verify the exposed stock before OP20.
+
+            ## OP20 · back face
+            Reset G54 at supplier X0 Y0 on the raw back at Z{b.Origin[2]:0.###}. Face to supplier Z{plan.Top:0.###}.
+            In the jaw program frame, the new G54 is X{plan.BackOriginInJaws.XY.X:0.######} Y{plan.BackOriginInJaws.XY.Y:0.######} Z{plan.BackOriginInJaws.Z:0.######}.
+            The two programs require a manual changeover. The software cannot measure the physical part.
+            """)+"\n");
+        var inputs=files.Where(f=>f.Key.StartsWith(dir,StringComparison.Ordinal)).ToDictionary(f=>f.Key[dir.Length..],f=>Hash(f.Value));
+        var job=Json(new {stepTextSha256=stepHash,mountedJobSha256=Hash(files["mounted/job.json"]),inputs,
+            supply,plan.Outstanding,plan.Envelope,plan.BackOriginInJaws,plan.Bottom,plan.Top,verification=plan.Verification,
+            setups=new[]{a,b}.Select(s=>new {s.Name,s.Origin,s.Tools,s.PlateCycle,s.Process,s.Program})});
+        files.Add(dir+"job.json",job);
+        if(replay!=null)
+        {
+            foreach(var file in files.Where(f=>f.Key.StartsWith(dir,StringComparison.Ordinal) ||
+                f.Key.StartsWith("mounted/",StringComparison.Ordinal) && f.Key!="mounted/replay.json"))
+            {
+                if(Hash(File.ReadAllText(Path.Combine(replay,file.Key)))!=Hash(file.Value))
+                    throw new InvalidDataException($"Transfer input {file.Key} differs. Regenerate for the current STEP, shop and mount.");
+            }
+        }
+        if(!post && replay==null)return;
+        var (front,back)=post?LinuxCncPost.Programs(plan):
+            (File.ReadAllBytes(Path.Combine(replay!,dir,"op10.ngc")),File.ReadAllBytes(Path.Combine(replay!,dir,"op20.ngc")));
+        var result=plan.Replay(front,back);
+        if(post)
+        {
+            files.Add(dir+"op10.ngc",Encoding.ASCII.GetString(front));
+            files.Add(dir+"op20.ngc",Encoding.ASCII.GetString(back));
+        }
+        var digest=SHA256.HashData(SHA256.HashData(front).Concat(SHA256.HashData(back)).ToArray());
+        files.Add(dir+"replay.json",Json(new {jobSha256=Hash(job),
+            controller=new {sha256=Convert.ToHexStringLower(digest),stock=result}}));
+    }
+
     private static string Sheet(MountedFixture f,ContourJawPair pair,int count,double minutes)
     {
         var m=f.Mount;

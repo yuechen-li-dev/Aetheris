@@ -88,7 +88,7 @@ internal static class PlatePlanning
         setup.Tools.SingleOrDefault(t => t.Name == name)
             ?? throw new InvalidDataException($"Mount {name} in setup {setup.Name} or change the cycle.");
 
-    private static MillStage Face(Blank stock, MillingSetup s, MillingPolicy policy, CncAssembly tool, double top, double floor)
+    internal static MillStage Face(Blank stock, MillingSetup s, MillingPolicy policy, CncAssembly tool, double top, double floor)
     {
         var depths = PlanarMilling.Steps(top, floor, policy.MaxStepDown);
         double radius = tool.Cutter.Diameter/2;

@@ -8,6 +8,7 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 public sealed class MountedJawPlan
 {
     public MountedFixture Fixture { get; }
+    internal ContourJawPair Pair { get; }
     public MillingSetup Setup { get; }
     public IReadOnlyDictionary<string,string> Steps { get; }
     public StockVerification[] Stock => [fixedJob.Verification!,movingJob.Verification!];
@@ -24,6 +25,7 @@ public sealed class MountedJawPlan
     private MountedJawPlan(MountedFixture fixture,ContourJawPair pair,string library)
     {
         Fixture=fixture;
+        Pair=pair;
         var steps=new Dictionary<string,string>();
         foreach(var part in fixture.Items)
         {

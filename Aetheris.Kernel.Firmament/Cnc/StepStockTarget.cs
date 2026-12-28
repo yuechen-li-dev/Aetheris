@@ -57,6 +57,16 @@ internal static class StepStockTarget
                     double t = Math.Min(interval.Start,interval.End), end = Math.Max(interval.Start,interval.End);
                     if (!double.IsFinite(end-t) || end-t > Math.Tau+eps || Math.Abs(t)>1e6)
                         throw new InvalidDataException("Invalid circular STEP trim.");
+                    // Use the shared vertex at a trim end. A fresh sin/cos evaluation
+                    // may put an arc a few ulps across a scanline from its incident
+                    // straight edge, breaking the half-open crossing rule.
+                    Point3D Endpoint(double angle)
+                    {
+                        var p=circle.Evaluate(angle);
+                        if(double.Hypot(p.X-a.X,p.Y-a.Y)<1e-10)return a;
+                        if(double.Hypot(p.X-b.X,p.Y-b.Y)<1e-10)return b;
+                        return p;
+                    }
                     var phase = Math.Atan2(circle.YAxis.ToVector().Y,circle.XAxis.ToVector().Y);
                     var next = phase + (Math.Floor((t-phase)/Math.PI)+1)*Math.PI;
                     for (; t < end; next += Math.PI)
@@ -64,7 +74,7 @@ internal static class StepStockTarget
                         var u = Math.Min(next,end);
                         if (u <= t) continue;
                         var sign = Math.Sign(circle.Evaluate((t+u)/2).X-circle.Center.X);
-                        Cross(circle.Evaluate(t),circle.Evaluate(u),circle.Center,sign*circle.Radius);
+                        Cross(Endpoint(t),Endpoint(u),circle.Center,sign*circle.Radius);
                         t = u;
                     }
                 }

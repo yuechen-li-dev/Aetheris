@@ -41,7 +41,49 @@ def clear(group):
             require(abs(overlap) < 1e-6, f"{a} and {b} overlap by {overlap} mm3")
 
 
-def check(stock, folder, export):
+def check_turn(path, mounted, located, opened, reference, results):
+    """Re-seat the intermediate STEP independently and clip only the OP20 facing layer."""
+    job = json.loads((path / "job.json").read_bytes())
+    require(digest((mounted / "job.json").read_bytes()) == job["mountedJobSha256"], "Changed mount")
+    fixture = json.loads((mounted / "job.json").read_bytes())["fixture"]
+    p = fixture["workOrigin"]
+    after = path / "AfterFront.step"
+    require(digest(after.read_bytes()) == job["inputs"][after.name], "Changed transfer solid")
+    solid = Part.read(str(after))
+    require(solid.isValid() and len(solid.Solids) == 1, "Invalid transfer solid")
+    solid.rotate(App.Vector(), App.Vector(1, 0, 0), 180)
+    solid.translate(App.Vector(-p["x"], -p["y"], -p["z"]))
+    clear({**located, "Transfer": solid})
+    for dz in (0, .25, 1, 4, 8):
+        clear({**opened, "Transfer": shifted(solid, z=dz)})
+    for side in ("Fixed", "Moving"):
+        jaw = located[side + "Jaw"]
+        faces = [f for f in jaw.Faces if f.BoundBox.ZLength < 1e-6
+                 and abs(f.BoundBox.ZMin - solid.BoundBox.ZMin) < 1e-6]
+        area = sum(f.common(solid).Area for f in faces)
+        require(area > 0, side + " lost the seat")
+        results[side + "SeatedArea"] = area
+    if "StopPin" in located:
+        require(located["StopPin"].distToShape(solid)[0] < 1e-6, "Transferred stock misses pin")
+        require(located["StopRail"].distToShape(solid)[0] >= fixture["clearance"] - 1e-6, "Rail collision")
+    lower = solid.BoundBox.ZMin
+    cap = job["top"] - p["z"]
+    require(abs(lower - job["bottom"] + p["z"]) < 1e-6, "Wrong seating height")
+    bounds = solid.BoundBox
+    keep = Part.makeBox(bounds.XLength+2, bounds.YLength+2, cap-lower+1,
+                        App.Vector(bounds.XMin-1, bounds.YMin-1, lower-1))
+    result = solid.common(keep)
+    require(result.isValid() and len(result.Solids) == 1, "Failed back facing")
+    missing = reference.cut(result).Volume
+    extra = result.cut(reference).Volume
+    require(abs(missing) < 1e-5, "Facing removed supplier material")
+    require(job["outstanding"] or abs(extra) < 1e-5, "Unreported residual stock")
+    results.update(transferVolume=solid.Volume, backRemoved=solid.Volume-result.Volume,
+                   missing=missing, residual=extra)
+    return solid, result
+
+
+def check(stock, folder, export, turn):
     job = json.loads((folder / "job.json").read_bytes())
     require(digest(stock.read_bytes().decode("utf-8-sig").encode()) == job["stepTextSha256"], "STEP revision changed")
     fixture = job["fixture"]
@@ -115,9 +157,13 @@ def check(stock, folder, export):
         require(results["railToPart"] >= fixture["clearance"] - 1e-6, "Rail touches part")
     for dz in (0, .25, 1, 4):
         clear({**assembly("finished", "locate", travel=release), "Part": shifted(part, z=dz)})
+    extra = []
+    if turn:
+        front, back = check_turn(turn, folder, located, assembly("finished", "locate", travel=release), part, results)
+        extra = [("op20-loaded", {**located, "Work": front}), ("op20-faced", {**located, "Work": back})]
     if export:
         export.mkdir(parents=True, exist_ok=False)
-        for name, group in (("loaded", cut), ("cut", machined), ("located", located)):
+        for name, group in (("loaded", cut), ("cut", machined), ("located", located), *extra):
             target = export / (name + ".step")
             Part.makeCompound(list(group.values())).exportStep(str(target))
             reread = Part.read(str(target))
@@ -130,5 +176,6 @@ if __name__ == "__main__":
     parser.add_argument("part", type=Path)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--assemblies", type=Path)
+    parser.add_argument("--turn", type=Path, help="Contour transfer folder. Extra assembly exports include derived workpieces.")
     args = parser.parse_args()
-    check(args.part, args.folder, args.assemblies)
+    check(args.part, args.folder, args.assemblies, args.turn)

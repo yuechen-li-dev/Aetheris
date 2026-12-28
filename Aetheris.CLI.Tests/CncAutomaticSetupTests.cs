@@ -78,7 +78,7 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
         Mount(0,"good","--post","linuxcnc");
         var target=Path.Combine(dir,"good","mounted");
         var program=File.ReadAllLines(Path.Combine(target,"program.ngc"));
-        Assert.Single(program.Where(line=>line.EndsWith(" M6",StringComparison.Ordinal)));
+        Assert.Single(program,line=>line.EndsWith(" M6",StringComparison.Ordinal));
         using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(target,"job.json")));
         var fixture=doc.RootElement.GetProperty("fixture");
         Assert.Equal(24.0025,fixture.GetProperty("freeGap").GetDouble(),7);
@@ -113,6 +113,50 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
         Assert.False(Directory.Exists(output));
     }
 
+    [Theory]
+    [InlineData("billet")]
+    [InlineData("preform")]
+    public void ActualStockTurnsIntoContourJaws(string supply)
+    {
+        var dir=ReviewFolder();
+        string step=Path.Combine(dir,"input.step"),shop=Path.Combine(dir,"shop.firmament");
+        // Off-center hole in both cases. Also offset the entire supplied preform.
+        var model=Design("CNC/contour-stock").Replace("center: [3mm, 2mm]; diameter","center: [4mm, 3mm]; diameter");
+        if(supply=="billet")model=model.Replace("center: [3mm, 2mm]; size","center: [0mm, 0mm]; size");
+        File.WriteAllText(step,ExportPlate(model));
+        File.WriteAllText(shop,Design("CNC/shop"));
+        JsonElement Turn(int code,string folder,params string[] extra)=>Run(code,["cnc-jaws",step,
+            "--shop",shop,"--profile","Production","--output",Path.Combine(dir,folder),"--mount","ReviewMount","--turn",supply,..extra]);
+        Turn(0,"good","--post","linuxcnc");
+        string good=Path.Combine(dir,"good"),turn=Path.Combine(good,"turn");
+        using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(turn,"job.json")));
+        var root=doc.RootElement;
+        Assert.Equal(supply=="preform",File.Exists(Path.Combine(turn,"Incoming.step")));
+        Assert.Equal(-3,root.GetProperty("setups")[0].GetProperty("program").GetProperty("events")
+            .EnumerateArray().Single(e=>e.GetProperty("kind").GetString()=="Drill").GetProperty("to").GetProperty("xy").GetProperty("y").GetDouble(),6);
+        var origin=root.GetProperty("backOriginInJaws");
+        Assert.Equal(supply=="preform"?-2:0,origin.GetProperty("xy").GetProperty("y").GetDouble(),6);
+        Assert.Equal(7,origin.GetProperty("z").GetDouble(),6);
+        using var receipt=JsonDocument.Parse(File.ReadAllText(Path.Combine(turn,"replay.json")));
+        var stock=receipt.RootElement.GetProperty("controller").GetProperty("stock");
+        var transfer=stock.GetProperty("transfer");
+        Assert.True(stock.GetProperty("verified").GetBoolean());
+        Assert.Equal("X180",transfer.GetProperty("registration").GetProperty("rotation").GetString());
+        foreach(string key in new[]{"fixedSupportColumns","movingSupportColumns","throughColumns"})
+            Assert.True(transfer.GetProperty(key).GetInt32()>0);
+        double volume=transfer.GetProperty("remainingVolume").GetDouble();
+        Assert.Equal(volume/11,stock.GetProperty("passes").EnumerateArray().Last().GetProperty("removed").GetDouble(),5);
+        Assert.Equal(supply=="billet",stock.GetProperty("passes").EnumerateArray().Any(p=>p.GetProperty("stage").GetString()=="Profile"));
+        Turn(0,"readback","--replay-nc",good);
+        string path=Path.Combine(turn,supply=="billet"?"op10.ngc":"op20.ngc");
+        string nc=File.ReadAllText(path);
+        string altered=supply=="billet"?nc.Replace("X4 Y-3 ","X4 Y3 "):nc.Replace(" Z-1 F"," Z-1.2 F");
+        Assert.NotEqual(nc,altered);
+        File.WriteAllText(path,altered);
+        Assert.Contains("differs",Turn(1,"altered","--replay-nc",good).GetProperty("message").GetString());
+        Assert.False(Directory.Exists(Path.Combine(dir,"altered")));
+    }
+
     [Fact]
     public void OpposedArcsOnOnePivotNeedASeparateRotationalStop()
     {
@@ -139,6 +183,22 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
         var mounted=MountedJawPlan.Create(located,shop,"ReviewMount");
         Assert.Contains("StopRail",mounted.Steps.Keys);
         Assert.Contains("RegisterRight",mounted.Steps.Keys);
+        Assert.Contains("Drill",Assert.Throws<InvalidDataException>(()=>
+            new ContourTurn(mounted,section,0,6,0,6,shop,true)).Message);
+        var bore=shop.Replace("drill: TwistMount","drill: FiveMount");
+        var small=MountedJawPlan.Create(located,bore,"ReviewMount");
+        Assert.Contains("--turn preform",Assert.Throws<InvalidDataException>(()=>
+            new ContourTurn(small,section,0,6,0,6,bore,false)).Message);
+        var turn=new ContourTurn(small,section,0,6,.1,5.9,bore,true);
+        Assert.Single(turn.Outstanding);
+        Assert.True(turn.Verification.Verified);
+        Assert.Contains("stop",turn.Verification.Transfer!.Registration.DatumHole);
+        // Leave the bore alone and displace the supplied contour into the fixed jaw.
+        static MillPoint Raise(MillPoint p)=>new(p.X,p.Y+.25);
+        var shifted=section with {Outline=section.Outline.Select(e=>
+            new GripSpan(new(Raise(e.Curve.Start),Raise(e.Curve.End),e.Curve.Center is {} c?Raise(c):null,e.Curve.Sweep),e.Face)).ToArray()};
+        Assert.Contains("intersects FixedJaw",Assert.Throws<InvalidDataException>(()=>
+            new ContourTurn(small,shifted,0,6,0,6,bore,true)).Message);
         var fixture=mounted.Fixture;
         var events=mounted.Setup.Program!.Events;
         // A tall lip outside cutter and shank reach still hits the holder.
@@ -147,6 +207,9 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
             {Name="Tall carrier",Y0=fixture.FixedBlank.Y0+11,Z1=45};
         var contact=Assert.Throws<InvalidDataException>(()=>mounted.CheckAssembly(events));
         Assert.Contains("holder cannot clear Tall carrier",contact.Message);
+        small.Fixture.Obstacles[obstacle]=fixture.Obstacles[obstacle] with {Y0=0,Y1=20};
+        Assert.Contains("Tall carrier",Assert.Throws<InvalidDataException>(()=>
+            new ContourTurn(small,section,0,6,0,6,bore,true)).Message);
         Assert.Contains("smaller",Assert.Throws<InvalidDataException>(()=>Plan(9)).Message);
     }
 

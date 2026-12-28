@@ -131,6 +131,28 @@ Open `mounted/SETUP.md` first. The top-level fit models and individual jaw jobs 
 
 This is a geometric software review. It cannot establish clamping force, jaw deflection, fastener strength or safe operation on a particular machine.
 
+### Transfer a profiled part into the mounted jaws
+
+Use `cnc-jaws --mount ReviewMount --turn` to plan workpiece cuts in addition to the jaw program. Choose the incoming stock explicitly. Both examples use the shop's face allowances, cutter data and travel limits. They assume millimetres, a bonded support for the first setup and a separate mounted vise for the second.
+
+```sh
+aetheris cnc-jaws artifacts/local/grip.step --shop fixtures/Canonical/CNC/shop.firmament --profile Production --output artifacts/local/rounded-turn --mount ReviewMount --turn billet --post linuxcnc
+aetheris cnc-jaws artifacts/local/hook.step --shop fixtures/Canonical/CNC/shop.firmament --profile SmallBore --output artifacts/local/hook-turn --stop-diameter 3 --mount ReviewMount --turn preform --post linuxcnc
+```
+
+* **billet** starts with a rectangular blank. OP10 faces, drills any supported through bores and mills the outside. Use a centered rounded rectangle with enough room for the profile pass.
+* **preform** requires the full outside profile at incoming thickness, with no bores. Supply the shape shown in `turn/Incoming.step`. OP10 faces and drills it. This is useful for a concave hook whose inside corner a round cutter cannot reach. SmallBore replaces the example shop's 6 mm drill with a 5 mm drill. Check the actual material and tool data before relying on either example.
+
+Read `mounted/SETUP.md` for jaw preparation and `turn/SETUP.md` for workpiece orientation and offsets. `mounted/program.ngc` cuts the jaws only. Keep the two workpiece programs separate.
+
+1. **OP10** starts with the supplier underside facing up. In this frame X stays the same and Y and Z change sign. Check the bonded support and drill reliefs in `turn/job.json`. `AfterFront.step` is the target for this setup.
+2. **Change over** after the first program stops. With the spacer removed, fit any required locator. Rotate the stock 180° about X onto the jaw ledges. Confirm seating, wall contact, orientation and the locator on the physical part. The replay uses the remaining height at each XY sample from the first program. Empty columns, including drill exits, remain empty.
+3. **OP20** faces the exposed allowance. Reset G54 on the raw back at supplier X0 Y0. The sheet also gives this offset relative to the jaw program. The replay checks the fixture against cutter, shank and holder sweeps. Its jaw envelopes are conservative.
+
+Use a fresh output directory and replace `--post linuxcnc` with `--replay-nc artifacts/local/hook-turn` to recheck the complete hook package. Keep the original STEP, shop and options. The directory must include both `mounted/` and `turn/`.
+
+Check the `outstanding` list before accepting a review. The supported target is a constant section with circular through bores. Supplier edge breaks are left square and require a separate operation. The 0.1 mm verification grid represents simulated material, with each column either empty or faced at the handoff. Physical seating, clamp force, bonding and machine access still require independent checks.
+
 ## Turn a drilled plate over
 
 Use `--flip` with the mixed-hole STEP above to generate two registered vise setups. The draft assumes finished X and Y dimensions, 2 mm of stock above the part and 1 mm below it. Both setups use local +Z access. Choose an asymmetric pattern with a recessed through hole you can identify from the back.

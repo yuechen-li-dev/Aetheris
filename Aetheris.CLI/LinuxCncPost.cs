@@ -25,6 +25,9 @@ internal static class LinuxCncPost
 
     internal static byte[] Emit(MountedJawPlan mounted) => Write(mounted.Setup,null);
 
+    internal static (byte[] Front,byte[] Back) Programs(ContourTurn plan)=>
+        (Write(plan.Front,ControllerReplay.Front),Write(plan.Back,ControllerReplay.Back));
+
     private static byte[] Write(MillingSetup setup, string? instruction)
     {
         var output = new StringBuilder();

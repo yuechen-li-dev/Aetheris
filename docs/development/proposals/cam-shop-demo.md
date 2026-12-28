@@ -23,7 +23,7 @@ material, datum or process approval.
 | --- | --- | --- |
 | M20 | Fit a rounded plate and a supplier pawl. | Generate editable jaw solids, measure contact and clearance, distinguish planar restraint from a fit that lets the part turn. |
 | M21 | Cut the jaw blanks. | Both independently held blanks and the [mounted pair under declared preload](../reports/2026-12/mounted-jaws.md) have STEP stock checks and LinuxCNC replay. The mounted pair includes carriers, mounting hardware, a removable spacer and a registered stop rail. |
-| M22 | Register the profiled work in the second setup. | Check actual transferred stock against the seats, stop and walls before replaying cuts. |
+| M22 | Register the profiled work in the second setup. | [Profile transfer](../reports/2026-12/contour-transfer.md) checks actual OP10 stock against seats, walls and stop before replaying back facing. The hook requires a preform and separate edge breaks. |
 | M23 | Reuse a fixture after a revision. | Distinguish keep, recut and replace by comparing actual contact, remaining wall and access. |
 | M24 | Review the complete job in Helios. | Present part and jaw machining separately, show contact and relief, and explain any missing locator or setup checks. |
 
@@ -107,7 +107,7 @@ Retain the source entities in the review. Require a bonded pad for a rounded
 rectangular profile. Test with the synthetic FreeCAD solids in HeliosCAD
 (`fixtures/cam/Mixed.step` and `Profile.step`). Check the final stock against
 the pinned solid, replay controller motion and exercise the geometry-only
-probe trial. Keep the two-setup flip restricted to drilled plates. A drill
+probe trial. The original straight-jaw flip remains restricted to drilled plates. For profiled stock use the separate contour transfer above. A drill
 point, side opening, drafted wall or interrupted rim still needs a different
 plan.
 

@@ -9,6 +9,7 @@ public static partial class CadExchange
     /// <summary>Stage one exact part. The host must measure the reopened native file and return STEP.</summary>
     public static PreparedJob PrepareOutbound(string directory, ExchangeHost host, string name, string stepText)
     {
+        if (host == ExchangeHost.Revit) throw new ArgumentException("Revit receives families. Use FamilyExchange.Prepare.", nameof(host));
         var profile = ExchangeProfile.All.Single(p => p.Host == host);
         var (body, _) = Import(stepText, null);
         var ap242 = Step242Exporter.ExportBody(body, new Step242ExportOptions

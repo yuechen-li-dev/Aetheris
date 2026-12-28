@@ -65,4 +65,6 @@ Agreed 2026-12-25.
 - [x] **15. One-shape fillet builders retired**: Compose feet and mouths, Box edges and rims, Cylinder rims all go through the general
   rounding. Report `reports/2026-12/one-shape-fillet-builders.md`. Left: the Profile rim planners, two-distance chamfers.
 - [ ] **13. Connectors to other CAD.** AutoCAD add-in in HeliosCAD: a dimensioned plan view becomes a Template (`src/autocad`, not yet run
-  inside AutoCAD). DXF: `Profile X = Dxf { … }` and `aetheris dxf` (`reports/2026-12/dxf-and-placement-pmi.md`). Then Revit; NX by journal.
+  inside AutoCAD). DXF: `Profile X = Dxf { … }` and `aetheris dxf` (`reports/2026-12/dxf-and-placement-pmi.md`). Revit, out:
+  a Template becomes a family and each named part a type (`src/revit`, not yet run inside Revit; `reports/2026-12/revit-families.md`).
+  Then Revit in; NX by journal.

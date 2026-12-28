@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Aetheris.Interop;
 using Aetheris.Kernel.Firmament;
+using Aetheris.Kernel.Firmament.FirmamentV2;
 
 namespace Aetheris.CLI;
 
@@ -12,9 +13,11 @@ internal static class ExchangeCommand
         const string usage = """
             Usage: aetheris exchange prepare NEW_JOB_DIR NATIVE_FILE... [--json]
                    aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step|ASSEMBLY.firmasm [--json]
+                   aetheris exchange out revit NEW_JOB_DIR PART.firmament|PART.step... [--json]
                    aetheris exchange receive-solidworks NEW_JOB_DIR PART.step CAPTURE.json [--json]
                    aetheris exchange convert JOB_DIR [--json]
                    aetheris exchange qualify JOB_DIR [--json]
+            Revit receives one family. Every part becomes one of its types, also when one file names several parts of a Template.
             Convert checks host measurements and the AP242 round trip. Qualify also requires FreeCAD.
             """;
         if (args.Length == 0 || args[0] is "--help" or "-h")
@@ -27,10 +30,16 @@ internal static class ExchangeCommand
         if (args[^1] == "--json") args = args[..^1];
         try
         {
+            if (args is ["out", "revit", var family, _, ..]) return SendFamily(family, args[3..]);
+            if (args is ["convert" or "qualify", var saved] && FamilyExchange.IsFamilyJob(saved))
+            {
+                var check = FamilyExchange.Check(saved);
+                return Write(check.Passed, check);
+            }
             if (args is ["out", var provider, var destination, var input])
             {
                 var profile = ExchangeProfile.All.SingleOrDefault(p => p.Id == provider)
-                    ?? throw new ArgumentException("Choose solidworks or fusion.");
+                    ?? throw new ArgumentException("Choose solidworks, fusion or revit.");
                 var (text, assembly) = ReadInput(input);
                 var job = assembly ? CadExchange.PrepareAssembly(destination, profile.Host, text)
                     : CadExchange.PrepareOutbound(destination, profile.Host, input, text);
@@ -64,6 +73,18 @@ internal static class ExchangeCommand
             return 1;
         }
 
+        int SendFamily(string directory, string[] inputs)
+        {
+            var parts = inputs.SelectMany(FamilyParts).ToArray();
+            // One Template names the family. Loose parts have only the first one's name to offer.
+            var template = parts.Select(p => p.Template).Distinct().ToArray() is [{ Length: > 0 } only] ? only : parts[0].Part.Name;
+            var job = FamilyExchange.Prepare(directory, template, [.. parts.Select(p => p.Part)]);
+            return Write(true, new { job.Directory, job.RequestPath, provider = "revit", family = template, types = parts.Select(p => p.Part.Name),
+                warnings = parts.SelectMany(p => FamilyExchange.ShortEdges(p.Part.Name, p.Part.StepText)),
+                next = ExchangeProfile.Revit.Instructions, expected = "family." + ExchangeProfile.Revit.NativeExtension,
+                afterTranslation = $"aetheris exchange convert \"{job.Directory}\" --json" });
+        }
+
         int Write(bool success, object job)
         {
             stdout.WriteLine(JsonSerializer.Serialize(new { success, job }, options));
@@ -88,6 +109,24 @@ internal static class ExchangeCommand
             return (File.ReadAllText(path), build.RootElement.TryGetProperty("occurrenceCount", out _));
         }
         finally { scratch.Delete(true); }
+    }
+
+    private static IEnumerable<(string Template, FamilyPart Part)> FamilyParts(string input)
+    {
+        if (Path.GetExtension(input).ToLowerInvariant() == ".firmament" && PartFamily.Read(File.ReadAllText(input)) is { Count: > 0 } members)
+            return members.Select(m => (m.Template, new FamilyPart(m.Name, BuildPart(m.Source, Path.GetDirectoryName(Path.GetFullPath(input))!, m.Name), [.. m.Values.Select(Shown)])));
+        return [("", new FamilyPart(Path.GetFileNameWithoutExtension(input), OnePart(input), []))];
+
+        static string OnePart(string input) => ReadInput(input) is (var step, false) ? step
+            : throw new ArgumentException($"{Path.GetFileName(input)} is an assembly. A family type is one part.");
+        static string BuildPart(string source, string directory, string name)
+        {
+            var built = FirmamentBuildAndExport.CompileSource(source, directory);
+            return built.IsSuccess ? built.Value.StepText : throw new InvalidDataException($"{name}: " + string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        }
+        static FamilyValue Shown(PartFamilyValue v) => v.Number is not { } number ? v.Text is "true" or "false"
+                ? new(v.Name, FamilyValueKind.YesNo, v.Text == "true" ? 1 : 0) : new(v.Name, FamilyValueKind.Text, 0, v.Text ?? "")
+            : new(v.Name, v.Type switch { "Length" => FamilyValueKind.Length, "Angle" => FamilyValueKind.Angle, "Int" => FamilyValueKind.Integer, _ => FamilyValueKind.Number }, number);
     }
 
     private sealed record Publication(string Name, ConvertedPart? Part, string? Source, object? Features, string? Error);

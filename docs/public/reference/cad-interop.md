@@ -114,6 +114,38 @@ Use one closed solid per part, up to 256 definitions including the root,
 mates, motion, feature history, material appearance and PMI are outside this
 path. Direct STEP file input to the CLI remains single-part.
 
+## Send a family to Revit
+
+> The Revit add-in compiles against the Revit 2027 API but has not yet been run inside Revit.
+> The job and its check are tested with a stand-in for Revit.
+
+```sh
+aetheris exchange out revit bracket-job fixtures/Regression/Reuse/bracket-family.firmament
+# In Revit run Aetheris family and select bracket-job/request.json.
+aetheris exchange convert bracket-job --json
+```
+
+A file with [several parts of one Template](language/reuse.md#several-parts-of-one-template) becomes one family
+with a type for each part. A list of single-part files, `.firmament` or STEP, does too. Up to 64 types are allowed.
+
+- **The types are a fixed list.** Each one carries its own solid. The values of the Template appear as parameters
+  so that they can be scheduled, but editing one in Revit does not change the shape. Add a named part instead.
+- **Short edges.** Revit may refuse a shape with an edge under about 0.8 mm. `out` warns about them and says where they are.
+- **Not transferred:** tolerances, datums, threads, materials and Revit categories. The family is a Generic Model.
+
+The add-in saves `family.rfa`, opens it again and records points on every face, edge and corner of each type.
+Aetheris then compares them with the parts it sent:
+
+| Check | Limit |
+|---|---|
+| Every returned face lies on a face of the part, and every face of the part is there | 0.001 mm |
+| Every corner is there; every edge lies on the part | 0.001 mm |
+| Volume | 0.5 % |
+
+The volume limit is wide because Revit does not promise an exact volume for curved solids. The points carry the check.
+The add-in shows the result; `exchange convert` and `exchange qualify` repeat it without Revit. A type that differs makes them exit nonzero.
+Neither uses FreeCAD for a family. The add-in is in [HeliosCAD](https://github.com/yuechen-li-dev/HeliosCAD).
+
 ## Convert a supplier job without FreeCAD
 
 Use this path to open and inspect a single-solid part when the translator is

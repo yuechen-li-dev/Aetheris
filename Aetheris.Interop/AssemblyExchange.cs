@@ -59,6 +59,7 @@ public static partial class CadExchange
 
     public static PreparedJob PrepareAssembly(string directory, ExchangeHost host, string assemblyStep)
     {
+        if (host == ExchangeHost.Revit) throw new ArgumentException("Revit receives families of single parts, not assemblies.", nameof(host));
         var read = Step242AssemblyImporter.Import(assemblyStep);
         if (!read.IsSuccess) throw new InvalidDataException(string.Join(" | ", read.Diagnostics.Select(d => d.Message)));
         var tree = read.Value;

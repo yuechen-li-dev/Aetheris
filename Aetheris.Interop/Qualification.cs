@@ -224,7 +224,7 @@ public static partial class CadExchange
         return boundaries;
     }
 
-    static (BrepBody, object) Import(string text, Measurement? measured)
+    internal static (BrepBody, object) Import(string text, Measurement? measured)
     {
         var result = ImportOrchestrator.CreateDefault().Import(new ImportRequest(text,
             new ImportPolicy(PreferredLane: ImportLaneKind.ExactBRep)));

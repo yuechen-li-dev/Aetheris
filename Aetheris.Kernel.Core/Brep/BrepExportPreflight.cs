@@ -298,7 +298,7 @@ public static class BrepExportPreflight
         _ => null,
     };
 
-    private static double SurfaceDeviation(SurfaceGeometry surface, Point3D point, out bool supported)
+    internal static double SurfaceDeviation(SurfaceGeometry surface, Point3D point, out bool supported)
     {
         supported = true;
         return surface.Kind switch

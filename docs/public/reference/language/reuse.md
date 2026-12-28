@@ -184,6 +184,19 @@ Struct standardPlate = PlateFamily<width: 80mm, height: 50mm, thickness: 8mm>
 
 See [Templates](../../firmament/templates.md) for typed arguments and Tables.
 
+### Several parts of one Template
+
+A file may name several parts of its Templates and nothing else:
+
+```firmament
+Model Bracket80 = BracketFamily<>
+Model Bracket120 = BracketFamily<width: 120mm, bore: 10mm>
+```
+
+Such a file is a family. [Sending it to Revit](../cad-interop.md#send-a-family-to-revit) turns each named part into a type.
+Commands that need one part refuse it with `firmament-v2-several-parts` and list the names.
+[Complete file](../../../../fixtures/Regression/Reuse/bracket-family.firmament).
+
 ## Derive a variant with `with`
 
 | Source | Names to override |

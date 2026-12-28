@@ -321,6 +321,9 @@ public static partial class FirmamentV2Parser
             }
         }
         var result = ParseWithDirectives(sourceText, sourceDirectory, conceptCatalog, expectedSchema);
+        // A family of parts fails wherever it is first read as one; say what it is instead.
+        if (!result.IsSuccess && PartFamily.Refusal(sourceText) is { } several)
+            result = new(false, null, [several], result.Disposition) { ParserRoute = result.ParserRoute, DiagnosticSource = result.DiagnosticSource, OriginalSource = result.OriginalSource };
         lock (RecentParses)
         {
             RecentParses.Add((key, result));

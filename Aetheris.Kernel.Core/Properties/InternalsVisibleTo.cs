@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Aetheris.Kernel.Firmament.Tests")]
 [assembly: InternalsVisibleTo("Aetheris.Kernel.StandardLibrary")]
 [assembly: InternalsVisibleTo("aetheris")]
+[assembly: InternalsVisibleTo("Aetheris.Interop")]
 [assembly: InternalsVisibleTo("Aetheris.Continuum")]
 [assembly: InternalsVisibleTo("Aetheris.Continuum.Tests")]
 [assembly: InternalsVisibleTo("Aetheris.StepLegacyCorpus")]

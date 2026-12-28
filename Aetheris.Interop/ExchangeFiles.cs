@@ -43,7 +43,7 @@ internal static class ExchangeFiles
     }
 }
 
-public enum ExchangeHost { Fusion, SolidWorks }
+public enum ExchangeHost { Fusion, SolidWorks, Revit }
 public sealed record ExchangeProfile(ExchangeHost Host, string Id, string Name, string Mode,
     IReadOnlyList<string> Formats, double? ApiMmPerUnit, bool SeededSample, string Instructions)
 {
@@ -53,7 +53,11 @@ public sealed record ExchangeProfile(ExchangeHost Host, string Id, string Name, 
     public static ExchangeProfile SolidWorks { get; } = new(ExchangeHost.SolidWorks, "solidworks", "SOLIDWORKS", "running-session",
         Array.AsReadOnly(["x_t", "x_b"]), 1000, true, "Run the SOLIDWORKS connector with translate-solidworks and this job directory.")
         { NativeExtension = "SLDPRT", OutboundMmPerUnit = 1000 };
-    public static IReadOnlyList<ExchangeProfile> All { get; } = Array.AsReadOnly([Fusion, SolidWorks]);
+    /// <summary>Receives families only. It returns points of the parts it reopened, not STEP: see <see cref="FamilyExchange"/>.</summary>
+    public static ExchangeProfile Revit { get; } = new(ExchangeHost.Revit, "revit", "Revit", "add-in",
+        Array.AsReadOnly(Array.Empty<string>()), null, false, "In Revit run Add-Ins > External Tools > Aetheris family and choose the request file.")
+        { NativeExtension = "rfa", OutboundMmPerUnit = 304.8 };
+    public static IReadOnlyList<ExchangeProfile> All { get; } = Array.AsReadOnly([Fusion, SolidWorks, Revit]);
     // Match the file name written by the host for replay on case-sensitive systems.
     public string NativeExtension { get; private init; } = "";
     public double OutboundMmPerUnit { get; private init; }

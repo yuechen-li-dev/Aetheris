@@ -1,0 +1,13 @@
+// Three parts of one Template. Sent to Revit, this file is one family with three types.
+Template<
+    width: Length = 80mm within 40mm..200mm,
+    bore: Length = 8mm tol 0.1mm>
+Model BracketFamily {
+    units: mm
+    Box Body { size: [width, 30mm, 8mm] }
+    Modify Body { Hole<Shaft> Mount { on: +Z center: Point2(5mm, 0mm) diameter: bore end: ThroughAll } }
+}
+
+Model Bracket80 = BracketFamily<>
+Model Bracket120 = BracketFamily<width: 120mm, bore: 10mm>
+Model Bracket160 = BracketFamily<width: 160mm, bore: 12mm>

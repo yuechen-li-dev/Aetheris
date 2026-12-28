@@ -12,6 +12,30 @@ namespace Aetheris.Web.Runtime;
 
 public static partial class Program
 {
+    private sealed record ContourOptions(string Mount, string Stock, double? StopDiameter=null,
+        string? Original=null, Dictionary<string,string>? Previous=null);
+    private static object ReviewContour(WebRequest request)
+    {
+        if (request.Contour is not { Stock: "billet" or "preform", Mount.Length: > 0 } options ||
+            request.Source is not {Length: >0} step || request.ShopSource is not {Length: >0} shop ||
+            request.ShopProfile is not {Length: >0} profile || options.StopDiameter is <=0 ||
+            options.Previous?.Count>96 || (long)step.Length+shop.Length+(options.Original?.Length??0)+
+            (options.Previous?.Values.Sum(s=>(long)(s?.Length??0))??0)>16_000_000)
+            throw new WebRuntimeException("contour-input","Supply one STEP, a shop and mount, billet or preform, and optional positive stop diameter. Keep inputs within 16 million characters.");
+        try
+        {
+            string Read(string name)=>options.Previous?.GetValueOrDefault(name) ??
+                throw new InvalidDataException($"Missing prior {name}. Rebuild the original setup before comparing.");
+            return ContourReview.Build("part.step",step,shop,profile,options.StopDiameter,options.Mount,
+                options.Stock,options.Original==null,null,options.Previous==null?null:Read,options.Original);
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException
+            or InvalidOperationException or KeyNotFoundException or JsonException)
+        {
+            throw new WebRuntimeException("contour-review",error.Message);
+        }
+    }
+
     private static object JudgeQuotes(WebRequest request)
     {
         if (request.ShopSource is not { Length: > 0 and <= 250_000 } library ||

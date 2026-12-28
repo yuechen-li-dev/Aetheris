@@ -133,6 +133,9 @@ export class Aetheris {
   solveFea(source) {
     return this.transport.request({ operation: 'solveFea', source });
   }
+  contourReview(source, shopSource, shopProfile, contour) {
+    return this.transport.request({ operation: 'contourReview', source, shopSource, shopProfile, contour });
+  }
   judgeQuotes(shopSource, shopProfile, quoteLots) {
     return this.transport.request({ operation: 'judgeQuotes', shopSource, shopProfile, quoteLots });
   }

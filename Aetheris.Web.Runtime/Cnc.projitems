@@ -4,5 +4,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/LinuxCncPost.cs" Link="Cnc/LinuxCncPost.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.Firmament.FrictionLab/CamLab/*View.cs" Link="Cnc/%(Filename)%(Extension)" />
     <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/InspectionFixtureView.cs" Link="Cnc/InspectionFixtureView.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/ContourReview.cs;$(MSBuildThisFileDirectory)../Aetheris.CLI/ContourJawDrawing.cs;$(MSBuildThisFileDirectory)../Aetheris.CLI/MountedPackage.cs" Link="Cnc/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/StepAnalyzer.cs;$(MSBuildThisFileDirectory)../Aetheris.CLI/StepAnalysisModels.cs;$(MSBuildThisFileDirectory)../Aetheris.CLI/StepAnalysisImportException.cs" Link="Cnc/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

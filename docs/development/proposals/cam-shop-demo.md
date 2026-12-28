@@ -111,6 +111,15 @@ probe trial. The original straight-jaw flip remains restricted to drilled plates
 point, side opening, drafted wall or interrupted rim still needs a different
 plan.
 
+## M24 · Complete job review
+
+Helios **Contour jaws** and the SDK's `contourReview` use the CLI planner in memory.
+See the Helios walkthrough in `docs/public/cam.md` in the sibling checkout.
+The archive retains separate workholding and transfer evidence. A comparison
+rebuilds the reference hardware and issues no controller programs. The original
+6283K72 requires separate edge finishing and an independent inspection setup.
+The drilled plate inspection recognizer refuses its edge breaks.
+
 ## Later options
 
 After the two-setup demonstration, evaluate modular plates and clamps, fourth

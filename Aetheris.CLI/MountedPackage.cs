@@ -20,7 +20,7 @@ internal static class MountedPackage
         var setup=plan.Setup;
         var events=setup.Program!.Events;
         var process=new { timing=new { feedMinutes=events.Where(e=>e.Mode=="Feed").Sum(e=>e.Length/e.FeedMmPerMin!.Value) } };
-        string Json(object data)=>JsonSerializer.Serialize(data,CliRunner.JsonOptions);
+        string Json(object data)=>JsonSerializer.Serialize(data,ContourReview.JsonOptions);
         static string Hash(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
         files.Add(dir+"shop.firmament",library);
         var notice=comparison ? "# Reference new build only\n\nRead reuse.json for the decision before planning any cuts. No controller program is issued.\n\n" : "";
@@ -43,7 +43,7 @@ internal static class MountedPackage
     internal static void Transfer(Dictionary<string,string> files,ContourTurn plan,string stepHash,bool post,string? replay)
     {
         const string dir="turn/";
-        static string Json(object data)=>JsonSerializer.Serialize(data,CliRunner.JsonOptions);
+        static string Json(object data)=>JsonSerializer.Serialize(data,ContourReview.JsonOptions);
         static string Hash(string value)=>Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
         void Export(string name,string source)
         {

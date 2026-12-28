@@ -295,6 +295,10 @@ export class Aetheris {
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
   crossedGage(study: CrossedStudy): Promise<CrossedResult>;
   /** Review draft only. Bind part.firmament and shop.firmament and verify with buildCnc. */
+  contourReview(source: string, shopSource: string, shopProfile: string, contour: {
+    mount: string; stock: 'billet' | 'preform'; stopDiameter?: number;
+    original?: string; previous?: Readonly<Record<string,string>>;
+  }): Promise<Record<string,string>>;
   judgeQuotes(shopSource: string, shopProfile: string, quoteLots: readonly QuoteLot[]): Promise<QuoteDecision[]>;
   proposeCnc(source: string, projectDocuments?: Readonly<Record<string,string>>, options?: { useVise?: boolean; flip?: boolean; shopSource?: string; shopProfile?: string }): Promise<{
     recoveredPlate?: { path: string; hash: string; hashKind: 'textSha256' | 'sha256'; faceCount: number;

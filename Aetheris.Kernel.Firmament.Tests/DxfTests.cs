@@ -50,7 +50,8 @@ public sealed class DxfTests
     [Fact]
     public void AnInlineProfileIsAnOrdinaryProfile()
     {
-        var path = Path.Combine(Folder, "dxf-profile.firmament"); var source = File.ReadAllText(path);
+        var path = Path.Combine(Folder, "dxf-profile.firmament");
+        var source = File.ReadAllText(path).ReplaceLineEndings("\n");
         var part = FirmamentBuildAndExport.CompileSource(source, Folder); Assert.True(part.IsSuccess);
         Assert.Equal((0d, 0d, 160d, 100d), Box(part.Value));
         Assert.True(FirmamentV2Parser.Parse(source, Folder).IsSuccess);

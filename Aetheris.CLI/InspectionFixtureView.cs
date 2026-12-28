@@ -7,6 +7,7 @@ namespace Aetheris.CLI;
 
 internal static class InspectionFixtureView
 {
+    private static readonly JsonSerializerOptions ViewOptions = new(JsonSerializerDefaults.Web);
     // Display polylines never participate in the clearance calculation.
     private static IEnumerable<Point3D[]> Edges(BrepBody body)
     {
@@ -63,7 +64,7 @@ footer{font-size:13px;color:#4e6263}details{margin-top:12px}summary{cursor:point
 <footer id="limits"></footer><details><summary id="extra"></summary><div id="notes"></div></details>
 </main>
 <script>
-const r={{{JsonSerializer.Serialize(report,CliRunner.JsonOptions)}}}, edges={{{JsonSerializer.Serialize(Edges(body),CliRunner.JsonOptions)}}};
+const r={{{JsonSerializer.Serialize(report,ViewOptions)}}}, edges={{{JsonSerializer.Serialize(Edges(body),ViewOptions)}}};
 const $=id=>document.getElementById(id), text=(id,value)=>$(id).textContent=value, fixed=x=>+x.toFixed(3);
 const rows=r.checks, flagged=c=>!c.reachable||c.review, p=r.probe, ls=r.locators;
 let active=Math.max(0,rows.findIndex(flagged)), index=0;
@@ -71,6 +72,7 @@ text('coverage',rows.filter(c=>c.reachable).length+' / '+rows.length+' reachable
 text('rank',(r.located?'Seated':'Location failed')+'   ·   Rank '+r.rankByDatum[2]+'/6     |     '+
     [0,3,5].map((l,i)=>ls[l].datum+'   '+(3-i)+(i===2?' stop':' contacts')+'   →   '+(r.seatedConstraints[i]||('rank '+r.rankByDatum[i]))).join('     /     '));
 $('rank').style.whiteSpace='pre-wrap';
+if(r.geometryOnly)document.querySelector('h1').textContent='Inspection nest · Access trial';
 text('problems',r.problems.join('\n'));
 if(r.located)$('step').innerHTML='<a href="fixture.step" download>Nest STEP</a>';
 text('limits',r.assumptions+' Views are projections. Overlap in one view does not imply contact.');

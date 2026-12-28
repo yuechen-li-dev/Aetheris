@@ -136,6 +136,9 @@ export class Aetheris {
   proposeCnc(source, projectDocuments, options = {}) {
     return this.transport.request({ operation: 'proposeCnc', source, projectDocuments, useVise: options.useVise, flip: options.flip });
   }
+  inspectionFixture(source, projectDocuments, options = {}) {
+    return this.transport.request({ operation: 'inspectionFixture', source, projectDocuments, fixtureSource: options.fixtureSource, probe: options.probe, allowAccessTrial: options.allowAccessTrial });
+  }
   buildCnc(projectRoot, projectDocuments, options = {}) {
     return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post, stockPreview: options.stockPreview });
   }

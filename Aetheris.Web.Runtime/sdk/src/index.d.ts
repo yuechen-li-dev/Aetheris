@@ -287,9 +287,17 @@ export class Aetheris {
     source: string; model: string; exits: number; tools: string[];
     blank: { width: number; depth: number; bottom: number; top: number };
   }>;
+  inspectionFixture(source: string, projectDocuments?: Readonly<Record<string,string>>, options?: {
+    fixtureSource?: string; allowAccessTrial?: boolean;
+    probe?: {ballDiameter:number;stemDiameter:number;reach:number;topOnly:boolean}
+  }): Promise<{ fixtureSource:string; step:string|null; reviewHtml:string; report:{
+    geometryOnly:boolean; located:boolean; allReachable:boolean; needsReview:boolean; rankByDatum:number[]; problems:string[];
+    checks:{item:{name:string};reachable:boolean;blockers:string[];review:string|null}[]; assumptions:string
+  } }>;
   buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc'; stockPreview?: boolean }): Promise<{
     /** Optional display data. Base64 little-endian runs of u32 count, f32 STEP height and f32 decoded stock height. */
     surface?: { width: number; height: number; runs: string } | null;
+    jaws?: Record<string,string>;
     jobJson: string; reviewHtml: string; program: string | null; programs?: Record<string,string> | null; receipt: string | null;
     inputs: Record<string,string>; issues: string[];
   }>;

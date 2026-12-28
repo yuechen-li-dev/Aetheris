@@ -10,6 +10,7 @@ internal sealed class InspectionGeometry
 {
     internal sealed record Patch(int Id, Vector3D Normal, Point3D[] Vertices, Point3D[] Arc, Point3D? Axis, double Radius, int Sense)
     {
+        internal double HalfAngle { get; init; }
         public double Low => Vertices.Min(p=>p.Z);
         public double High => Vertices.Max(p=>p.Z);
         public double X0 => Vertices.Min(p=>p.X);
@@ -23,6 +24,8 @@ internal sealed class InspectionGeometry
     internal readonly Dictionary<int,Patch> Faces;
     internal readonly double Top;
     private readonly Patch[] bevels;
+    private readonly Patch[] sinks;
+    internal StepPlateEvidence? Recovered { get; }
     private readonly Section[] regions;
     private readonly Section[] bottom;
     private const double Eps = 1e-6;
@@ -31,7 +34,10 @@ internal sealed class InspectionGeometry
     {
         var bound = model.RuntimeComposition;
         if (posts==null && bound==null && model.ExportedBodyCategory=="inline-step")
-            bound = StepPlateRecovery.Read(model,out _);
+        {
+            bound = StepPlateRecovery.Read(model,out var recovered);
+            Recovered = recovered;
+        }
         if (bound?.Feature is not { } feature || model.RuntimeBody is not { } body)
             throw new InvalidDataException("Use a single Mechanical Compose with a rectangular base and bound semantic faces.");
         var stack = PrismaticSectionStackCompiler.Normalize(bound,out var diagnostics);
@@ -39,7 +45,7 @@ internal sealed class InspectionGeometry
         if (feature.Frame!="XY" || feature.Axis!="+Z" || feature.Placement is not
             { AnchorX:0, AnchorY:0, AnchorZ:0, Axis:"+Z", ReferenceDirection:"+X", ProfileConstructionPlane:null }
             || stack.Slabs.Any(s=>s.UpperRegionSet!=null) || stack.VariableOuterIntervals?.Count>0 || feature.Roof!=null
-            || feature.CountersinkHoles?.Count>0 || feature.FaceHoles?.Count>0 || feature.Hollow!=null ||
+            || (Recovered==null && feature.CountersinkHoles?.Count>0) || feature.FaceHoles?.Count>0 || feature.Hollow!=null ||
             feature.PlanarCapAdditions.Count!=0 || feature.PlanarBlindDrills.Count!=0 || feature.Ends!=null)
             throw new InvalidDataException("Use constant XY sections along +Z without drafted, hollow, side-drilled or countersunk features.");
         var bases = feature.Operations.Where(o=>o.Intent==PrismaticProfileIntent.Base).ToArray();
@@ -52,6 +58,10 @@ internal sealed class InspectionGeometry
         Base = new(box.X0,box.Y0,box.X1,box.Y1,stock.From,stock.To);
         Top = stack.Slabs.Max(s=>s.To);
         Faces = body.Topology.Faces.Select(f=>Read(body,f.Id.Value)).ToDictionary(p=>p.Id);
+        // StepPlateRecovery proved isolated, coaxial upward mouths. The section stack
+        // already subtracts the core. Subtract the opening within the same finite plate.
+        sinks = Faces.Values.Where(f=>f.HalfAngle>0).ToArray();
+        if (sinks.Length>0 && Recovered==null) throw new InvalidDataException("Only recovered +Z countersinks support inspection.");
         // A top edge break may be absent from the nominal section stack. Clip only by a plane
         // supporting the entire final body. Include circular extrema, not just sampled vertices.
         bevels = Faces.Values.Where(f=>f.Normal.Z is >Eps and <1-Eps && Supports(f)).ToArray();
@@ -125,6 +135,11 @@ internal sealed class InspectionGeometry
         double d = double.PositiveInfinity;
         foreach (var region in regions) d = Math.Min(d,region.Evaluate(point));
         foreach (var f in bevels) d = Math.Max(d,(point-f.Vertices[0]).Dot(f.Normal));
+        foreach (var sink in sinks)
+        {
+            var v = point-sink.Axis!.Value;
+            d = Math.Max(d,v.Z*Math.Sin(sink.HalfAngle)-double.Hypot(v.X,v.Y)*Math.Cos(sink.HalfAngle));
+        }
         return d;
     }
 
@@ -156,7 +171,7 @@ internal sealed class InspectionGeometry
         const string error = "Inspection requires planar faces and vertical cylindrical patches with line or circular trims.";
         if (!body.TryGetFaceSurfaceGeometry(face.Id,out var surface) || surface==null ||
             !body.Bindings.TryGetFaceBinding(face.Id,out var binding) ||
-            surface.Plane==null && !(surface.Cylinder is { } c && Math.Abs(c.Axis.ToVector().Z)>1-Eps))
+            surface.Plane==null && surface.Cone==null && !(surface.Cylinder is { } c && Math.Abs(c.Axis.ToVector().Z)>1-Eps))
             throw new InvalidDataException(error);
         var pts = new List<Point3D>();
         var arc = new List<Point3D>();
@@ -179,6 +194,7 @@ internal sealed class InspectionGeometry
         }
         var sense = binding.Orientation.IsAlignedWithSurface ? 1 : -1;
         return new(id,surface.Plane is { } plane ? sense*plane.Normal.ToVector() : Vector3D.Zero,
-            pts.ToArray(),arc.ToArray(),surface.Cylinder?.Origin,surface.Cylinder?.Radius??0,sense);
+            pts.ToArray(),arc.ToArray(),surface.Cylinder?.Origin ?? surface.Cone?.Apex,surface.Cylinder?.Radius??0,sense)
+            { HalfAngle = surface.Cone?.SemiAngleRadians ?? 0 };
     }
 }

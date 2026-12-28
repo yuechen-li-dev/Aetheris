@@ -10,13 +10,14 @@ public sealed record Locator(string Datum, FixturePost Post, Point3D Contact, Ve
 public sealed record FixtureReview(FixturePlate Part, FixturePlate Plate, Locator[] Locators, int[] RankByDatum,
     string[] Problems, InspectionProbe Probe, ProbeCheck[] Checks, InspectionItem[] Notes, string[] Omitted)
 {
+    public bool GeometryOnly { get; init; }
     public string Schema => "aetheris/inspection-fixture/1";
     public string[] SeatedConstraints => RankByDatum is [3,5,6]
         ? ["Tz, Rx, Ry", Locators[3].Normal.X!=0 ? "Tx, Rz" : "Ty, Rz", Locators[5].Normal.X!=0 ? "Tx" : "Ty"] : [];
     public bool Located => Problems.Length == 0;
     public bool AllReachable => Checks.All(c => c.Reachable);
     public bool NeedsReview => !Located || !AllReachable || Checks.Any(c => c.Review != null);
-    public string Assumptions => "Nominal 3-2-1 location with continuous seating against all three datums. Supply preload separately. " +
+    public string Assumptions => (GeometryOnly ? "Proposed contacts only. No supplier datum scheme or tolerance acceptance. " : "") + "Nominal 3-2-1 location with continuous seating against all three datums. Supply preload separately. " +
         "Discrete touch access only. Review retention, uncertainty, sampling, probe indexing and transfers before use.";
 }
 
@@ -28,13 +29,44 @@ public sealed class InspectionFixture
     private readonly string[] frame;
     private readonly Vector3D[] normals;
     private readonly string[] omitted;
+    private readonly bool geometryOnly;
+
+    // A supplier file without semantic PMI can support an access trial, never a claim
+    // about the drawing. Never replace a partial or ambiguous PMI scheme with this one.
+    private static Characteristic[] AccessTrial(InspectionGeometry plate)
+    {
+        var recovery = plate.Recovered ?? throw new InvalidDataException("Add PMI or select a pinned drilled STEP plate.");
+        var rows = new List<Characteristic>();
+        void Add(string name,string kind,int[] faces,string[] refs)
+        {
+            var item = new InspectionItem(name,name,kind,"Access only"){Faces=faces,DatumReferences=refs,Targets=[name]};
+            rows.Add(new(item,"Proposed",[new(name,faces)],null));
+        }
+        foreach(var (name,normal) in new[]{("A",new Vector3D(0,0,-1)),("B",new Vector3D(-1,0,0)),("C",new Vector3D(0,-1,0))})
+        {
+            var ids = plate.Faces.Values.Where(p=>p.Normal.Dot(normal)>1-1e-8).Select(p=>p.Id).ToArray();
+            if (ids.Length!=1) throw new InvalidDataException($"Choose an unambiguous planar datum for {name}.");
+            Add(name,"Datum",ids,[]);
+        }
+        foreach(var cut in recovery.Cuts)
+        {
+            Add(cut.Feature,"Probe access",cut.WallFaces,["A","B","C"]);
+            var seats = cut.WallFaces.Where(i=>plate.Faces[i].HalfAngle==0 && plate.Faces[i].Low>plate.Base.Bottom+Eps).ToArray();
+            if (seats.Length>0) Add(cut.Feature+" seat","counterbore depth",seats,["A","B","C"]);
+        }
+        return rows.ToArray();
+    }
     private readonly InspectionItem[] notes;
     private static readonly string[] Names = ["pad1","pad2","pad3","stop1","stop2","endStop"];
     private const double Eps = 1e-6;
 
-    public InspectionFixture(FirmamentStepExportResult model, string[]? select = null)
+    public InspectionFixture(FirmamentStepExportResult model, string[]? select = null, bool allowAccessTrial = false)
     {
-        var scope = CharacteristicPlan.From(model)?.Items ?? throw new InvalidDataException("Add semantic PMI and a three-plane datum frame.");
+        var scope = CharacteristicPlan.From(model)?.Items;
+        part = new(model);
+        geometryOnly = scope == null;
+        if (scope==null && !allowAccessTrial) throw new InvalidDataException("Add semantic PMI and a three-plane datum frame.");
+        scope ??= AccessTrial(part);
         notes = scope.Where(c => c.Item.Note != null).Select(c => c.Item).ToArray();
         var geometry = scope.Where(c => c.Item.Note == null).ToArray();
         if (select != null && (select.Length == 0 || select.Any(n => geometry.Count(c => c.Item.Name == n) != 1)))
@@ -48,7 +80,6 @@ public sealed class InspectionFixture
             ?? throw new InvalidDataException("Specify the primary, secondary and tertiary datums on a position control.");
         if (frame.Distinct().Count() != 3 || frames.Any(d => !frame.Take(d.Count).SequenceEqual(d)))
             throw new InvalidDataException("Select checks sharing one ordered three-plane datum frame.");
-        part = new(model);
         normals = frame.Select((name,i) =>
         {
             var matches = geometry.Where(c => c.Item.Kind == "Datum" && c.Item.Name == name).ToArray();
@@ -70,6 +101,7 @@ public sealed class InspectionFixture
         if (radius<=0) throw new InvalidDataException("Plate is too small for the proposed supports.");
         var source = new StringBuilder();
         void Line(FormattableString line) => source.AppendLine(FormattableString.Invariant(line));
+        if (geometryOnly) Line($"// Proposed A = bottom, B = -X, C = -Y. Access trial only. Confirm against the drawing.");
         Line($"// Inspection only. Seat against {frame[0]}, {frame[1]}, {frame[2]} in order. Recheck after editing.");
         Line($"Model InspectionNest {{");
         Line($"  units: mm");
@@ -157,7 +189,7 @@ public sealed class InspectionFixture
             var missing = check.Item.DatumReferences.Where(d => !checks.Any(c => c.Item.Kind=="Datum" && c.Item.Name==d && c.Reachable));
             if (missing.Any()) check.Review = $"Resolve access to datum {string.Join(", ",missing)} first. " + check.Review;
         }
-        return new(b,plate,locators.ToArray(),ranks,errors.ToArray(),probe,checks,notes,omitted);
+        return new(b,plate,locators.ToArray(),ranks,errors.ToArray(),probe,checks,notes,omitted) { GeometryOnly=geometryOnly };
     }
 
     // A seated point constrains n · (translation + rotation × r). Rank tests independence, not force closure.

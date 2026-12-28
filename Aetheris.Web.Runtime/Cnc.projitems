@@ -3,5 +3,6 @@
   <ItemGroup>
     <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/LinuxCncPost.cs" Link="Cnc/LinuxCncPost.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.Firmament.FrictionLab/CamLab/*View.cs" Link="Cnc/%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)../Aetheris.CLI/InspectionFixtureView.cs" Link="Cnc/InspectionFixtureView.cs" />
   </ItemGroup>
 </Project>

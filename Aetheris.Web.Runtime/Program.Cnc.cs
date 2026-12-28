@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Aetheris.CLI;
 using Aetheris.Firmament.FrictionLab.CamLab;
+using Aetheris.Kernel.Firmament;
 using Aetheris.Kernel.Firmament.Assembly;
 using Aetheris.Kernel.Firmament.Cnc;
 using Aetheris.Kernel.Firmament.Modules;
@@ -21,6 +22,29 @@ public static partial class Program
         catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
         {
             throw new WebRuntimeException("cnc-setup",error.Message);
+        }
+    }
+
+    private static object InspectFixture(WebRequest request)
+    {
+        if (request.Source is not {Length: >0} source || request.ProjectDocuments is { Count: >64 } ||
+            source.Length + (long)(request.FixtureSource?.Length ?? 0) + (request.ProjectDocuments?.Values.Sum(s=>(long)s.Length) ?? 0) > 8_000_000)
+            throw new WebRuntimeException("inspection-input","Provide a part and its STEP resources within 8 million characters.");
+        try
+        {
+            var part = FirmamentBuildAndExport.CompileSource(source,".",request.ProjectDocuments);
+            if (!part.IsSuccess) throw new InvalidDataException(string.Join(" | ",part.Diagnostics.Select(d=>d.Message)));
+            var plan = new InspectionFixture(part.Value,allowAccessTrial:request.AllowAccessTrial);
+            var fixtureSource = request.FixtureSource ?? plan.Generate();
+            var fixture = FirmamentBuildAndExport.CompileSource(fixtureSource);
+            if (!fixture.IsSuccess) throw new InvalidDataException(string.Join(" | ",fixture.Diagnostics.Select(d=>d.Message)));
+            var report = plan.Review(fixture.Value,request.Probe ?? new());
+            return new { fixtureSource, report, step = report.Located ? fixture.Value.StepText : null,
+                reviewHtml = InspectionFixtureView.Render(report,part.Value.RuntimeBody!) };
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidDataException or FormatException)
+        {
+            throw new WebRuntimeException("inspection-fixture",e.Message);
         }
     }
 
@@ -85,7 +109,21 @@ public static partial class Program
             var surface = request.StockPreview && samples != null ? new {
                 samples.Width, samples.Height, runs = EncodeSurface(samples)
             } : null;
-            return new { jobJson, reviewHtml = RemovalView.Render(jobJson), inputs, program, programs, receipt, issues, surface };
+            var jaws = new Dictionary<string,string>();
+            if (job.CanPost)
+            for (int i=0;i<job.Setups.Length;i++)
+            {
+                if (job.Setups[i].PlateCycle?.Vise is not { } vise) continue;
+                foreach (var jaw in new[]{vise.Fixed,vise.Moving})
+                {
+                    var resultJaw = FirmamentBuildAndExport.CompileSource(jaw.Source);
+                    if (!resultJaw.IsSuccess) throw new InvalidDataException("Cannot build "+jaw.Name+". "+string.Join(" | ",resultJaw.Diagnostics.Select(d=>d.Message)));
+                    var name = (job.Setups.Length==1 ? "" : i==0 ? "op10-" : "op20-")+jaw.Name;
+                    jaws.Add(name+".firmament",jaw.Source);
+                    jaws.Add(name+".step",resultJaw.Value.StepText);
+                }
+            }
+            return new { jobJson, jaws, reviewHtml = RemovalView.Render(jobJson), inputs, program, programs, receipt, issues, surface };
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
         {

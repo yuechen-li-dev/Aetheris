@@ -36,16 +36,38 @@ internal sealed class InspectionAccess(InspectionGeometry part,InspectionGeometr
                 var inner = part.Faces.Values.Where(p=>p.Axis is { } a && Math.Abs(a.X-axis.X)<Eps && Math.Abs(a.Y-axis.Y)<Eps &&
                     p.Radius<f.Radius && Math.Abs(p.High-f.Low)<Eps).MaxBy(p=>p.Radius);
                 if (inner==null) { issues.Add($"{site.Target} · Identify the shoulder and shaft."); continue; }
-                Ring("Seat",f.Low,(inner.Radius+f.Radius)/2);
+                // Keep the ball clear of the outer wall, not just its point of contact.
+                if (f.Radius-inner.Radius<=ball+.01)
+                {
+                    issues.Add($"{site.Target} · Use a smaller ball to reach the annular seat on face {id}.");
+                    continue;
+                }
+                Ring("Seat",f.Low,(inner.Radius+f.Radius-ball)/2);
                 Ring("Entry land",f.High,f.Radius+ball);
                 void Ring(string label,double z,double radius) =>
                     Require(label, f.Arc.Select(p=>new Point3D(axis.X+(p.X-axis.X)*radius/f.Radius,
                         axis.Y+(p.Y-axis.Y)*radius/f.Radius,z)),_=>Up,1);
             }
+            else if (f.HalfAngle>0 && f.Axis is { } apex)
+            {
+                var angle = f.HalfAngle;
+                foreach (double u in new[]{.32,.68})
+                {
+                    var z = f.Low+(f.High-f.Low)*u;
+                    var r = (z-apex.Z)*Math.Tan(angle);
+                    var points = new[]{0,3,6,1,4,7,2,5}.Where(i=>i<f.Arc.Length).Select(i=>
+                        apex+(f.Arc[i]-apex)*((z-apex.Z)/(f.Arc[i].Z-apex.Z)));
+                    Require("Conical seat",points,p=>new Vector3D((apex.X-p.X)*Math.Cos(angle)/r,
+                        (apex.Y-p.Y)*Math.Cos(angle)/r,Math.Sin(angle)),3);
+                }
+            }
             else if (f.Axis is { } center)
             {
                 // Multiple B-rep patches may describe one bore. Test both levels on every trimmed patch.
-                foreach (double u in new[]{.32,.68})
+                // A shallow counterbore can put the lower sample within one ball radius
+                // of the shoulder. Move it up while preserving two distinct levels.
+                var lower = Math.Max(.32,Math.Min(.6,(ball+.05)/(f.High-f.Low)));
+                foreach (double u in new[]{lower,Math.Max(.68,lower+.18)})
                     Require("Wall",new[]{0, 3, 6, 1, 4, 7, 2, 5}.Where(i=>i<f.Arc.Length).Select(i=>f.Arc[i] with { Z=f.Low+(f.High-f.Low)*u }),
                         p=>new Vector3D(p.X-center.X,p.Y-center.Y,0)*(f.Sense/f.Radius),3);
             }

@@ -57,8 +57,21 @@ covers the bearing mount and a pinned FreeCAD plate with added PMI.
 [Generate and edit the source](../../public/firmament/cnc.md#generate-an-inspection-nest)
 and verify the result in a fresh folder. Keep seating, probe access and
 missing limits separate. Include insufficient lift and a pad placed over
-a hole in the walkthrough. The countersunk machining example still needs
-a separate conical contact model for inspection.
+a hole in the walkthrough.
+
+## M17 · Helios walkthrough
+
+Use the four STEP plates in HeliosCAD under `fixtures/cam`. Generate the two
+setups for A, move the plain hole in B, shorten one OP20 seat in C and
+check the refusal in D. Repeat with an edited low nest. See
+`tests/plate-cam.spec.ts` in HeliosCAD for the browser checks.
+
+The browser uses the CNC and inspection compilers in Aetheris.Web.Runtime.
+The drilled STEP route now checks isolated recovered countersinks. Without PMI
+the browser requests a nominal access trial. The fixture report marks that
+choice, and a partial datum frame still needs resolution. The review archive
+includes separate jaw and nest solids, editable sources, programs, controller
+replay and a hash inventory. It carries no assertion of machine readiness.
 
 ## Later options
 

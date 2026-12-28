@@ -46,7 +46,7 @@ internal static class InspectionFixtureCommand
                 File.WriteAllText(Path.Combine(staged,"inspection.json"),data);
                 File.WriteAllText(Path.Combine(staged,"review.html"),InspectionFixtureView.Render(report,model.RuntimeBody!));
                 if (report.Located) File.WriteAllText(Path.Combine(staged,"fixture.step"),nest.StepText);
-                Directory.Move(staged,output);
+                CncPackage.PublishDirectory(staged,output);
             }
             finally { if (Directory.Exists(staged)) Directory.Delete(staged,true); }
             var ok = !report.NeedsReview;

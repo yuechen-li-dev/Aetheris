@@ -237,6 +237,8 @@ establishes that the rule applies to the CAD model.
 
 ## Generate an inspection nest
 
+Helios can request a geometry-only access trial on a recovered drilled STEP plate with no semantic PMI. The trial proposes the bottom, −X and −Y planes in order. Confirm the datum scheme and add limits before using the result as an inspection plan. The CLI below requires semantic PMI.
+
 Use the [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) to try a separate inspection setup. The part stays in its design coordinates. The vise, stock and work offsets from the machining job play no role here.
 
 ```sh
@@ -256,7 +258,7 @@ aetheris inspection-fixture fixtures/Canonical/PMI/showcase-bearing-mount.firmam
 - Probe dimensions are in mm. Defaults are `--ball 2 --stem 0.8 --reach 40`. Reach runs from the ball center to a plane beyond which the head must stay. Use `--top-only` to disable horizontal entry underneath. The fixture checks entry, touch and reverse withdrawal separately at each site. A counterbore depth needs contact on both the seat and entry land.
 - Exit code 1 requests review. Read the diagnostics for missing limits, incomplete associations, missed contacts or clearance failures. A compiled proposal keeps its source and evidence on a failed check. The nest STEP is only written when location passes. It describes the nest alone and can still have unresolved probe access. Use `--json` for automation.
 
-Use a single +Z Compose with a rectangular base, constant line and arc sections, a planar underside and two adjacent side datums. The ordered three-plane frame comes from a position control. A pinned `InlineStep` plate with semantic overlays can also use the drilled-plate recovery path. The STEP geometry alone does not supply inspection intent. Vertical shafts and flat counterbores are supported. Countersinks, side drilling, draft and freeform contact require separate planning. A straight top bevel needs a supporting plane of the complete solid.
+Use a single +Z Compose with a rectangular base, constant line and arc sections, a planar underside and two adjacent side datums. The ordered three-plane frame comes from a position control. A pinned `InlineStep` plate with semantic overlays can also use the drilled-plate recovery path. The STEP geometry alone does not supply inspection intent. Vertical shafts and flat counterbores are supported. Drilled STEP plates can also have isolated +Z countersinks admitted by plate recovery. The probe checks two levels on each recovered cone. Authored countersinks, side drilling, draft and freeform contact require separate planning. A straight top bevel needs a supporting plane of the complete solid.
 
 The six nominal contact constraints assume continuous seating against the three datums. The support triangle must contain the footprint center. Review the actual center of mass, preload, deformation and retention separately. Probe access describes individual candidate touches with a straight stylus. Transitions between touches, head indexing, machine travel, measurement uncertainty and sufficient sampling for tolerance evaluation remain outside this check.
 

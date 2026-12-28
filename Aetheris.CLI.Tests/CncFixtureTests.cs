@@ -116,6 +116,34 @@ public sealed class CncFixtureTests : CncControllerFixture
         Assert.Equal(23,axis.GetProperty("y").GetDouble());
     }
 
+    [Fact]
+    public void GeometryOnlyTrialIsExplicitAndIncludesBothRecesses()
+    {
+        var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"../../../../fixtures/Canonical/CNC/step-drill-plate.firmament"));
+        var step = Compile(source).StepText;
+        CncSetupProposal.FromStep(step,out var part,true,true);
+        var model = FirmamentBuildAndExport.CompileSource(part,".",new Dictionary<string,string>{{"supplier.step",step}}).Value;
+        Assert.Throws<InvalidDataException>(()=>new InspectionFixture(model));
+        var trial = new InspectionFixture(model,allowAccessTrial:true);
+        var nest = Compile(trial.Generate());
+        var report = trial.Review(nest,new());
+        Assert.True(report.GeometryOnly && report.Located);
+        Assert.True(report.AllReachable,string.Join(" | ",report.Checks.SelectMany(c=>c.Blockers)));
+        var hits = report.Checks.SelectMany(c=>c.Touches).ToArray();
+        Assert.Contains(hits,t=>t.Surface=="Seat");
+        var cone = hits.Where(t=>t.Surface=="Conical seat").ToArray();
+        Assert.True(cone.Length>=6);
+        foreach (var touch in cone)
+        {
+            var p = touch.Contact;
+            Assert.Equal(p.Z-1,double.Hypot(p.X-20,p.Y-5),6);
+            Assert.True(touch.Center.Z>p.Z);
+        }
+        Assert.True(trial.Review(nest,new(TopOnly:true)).NeedsReview);
+        Assert.False(new InspectionFixture(Bearing.Value,allowAccessTrial:true).Review(
+            Compile(new InspectionFixture(Bearing.Value).Generate()),new()).GeometryOnly);
+    }
+
     [Theory]
     [InlineData("[-39mm, -27mm]","[0mm, 0mm]","solid datum")]
     [InlineData("[0mm, 27mm]","[0mm, -27mm]","rank 5")]

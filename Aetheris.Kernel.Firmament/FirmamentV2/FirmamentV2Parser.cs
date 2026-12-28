@@ -2985,8 +2985,8 @@ public static partial class FirmamentV2Parser
         if (kind == "distance" && fields.ContainsKey("between"))
         {
             // Distance between two faces: between: [a, b], value: and tolerance:, or dimension: a toleranced Static.
-            string[] size = fields.ContainsKey("dimension") ? ["dimension"] : ["value", "tolerance"];
-            foreach (var f in size.Where(f => !fields.ContainsKey(f))) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Distance requires {f}");
+            // The tolerance may come from the part's GeneralTolerance, which is known when the record binds.
+            if (!fields.ContainsKey("dimension") && !fields.ContainsKey("value")) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Distance requires value");
             foreach (var f in fields.Keys.Where(f => f is not ("between" or "value" or "tolerance" or "dimension"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
             return;
         }
@@ -3148,6 +3148,8 @@ public static partial class FirmamentV2Parser
             if (Field(r,"tolerance") is string t && TryParseToleranceLiteral(NormalizePmiLengthLiteral(t), diagnostics, out var tol)) dimTol=tol;
             if (dim is null) { diagnostics.Add(PmiDiameterInvalid); return false; }
             if (r.Kind == FirmamentV2PmiKind.HoleDiameter && dim.NumericValue is <= 0) { diagnostics.Add(PmiDiameterInvalid); return false; }
+            if (r.Kind == FirmamentV2PmiKind.Distance && dimTol is null && !generalSizes && Field(r,"between") is not null)
+            { diagnostics.Add($"{PmiMissingRequiredField}:{r.Name}: Distance requires tolerance, or a GeneralTolerance policy in the Pmi block"); return false; }
             if (dimTol is null && !generalSizes && Field(r,"diameter") is null && Field(r,"value") is null) { diagnostics.Add(PmiDimensionMissingTolerance); return false; }
         }
         var geometricControl = Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(r.Kind.ToString());

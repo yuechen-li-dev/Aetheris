@@ -74,6 +74,27 @@ public sealed class PmiShowcaseTests
     }
 
     [Fact]
+    public void ADistanceWithoutATolerance_TakesTheGeneralOne_OrIsRefused()
+    {
+        static string Plate(string policy) => $$"""
+            Model Plate {
+              units: mm
+              Profile outline = Rect2 { center: [0mm, 0mm]; size: [90mm, 50mm] }
+              Compose Body { Base stock { profile: outline; from: 0mm; to: 8mm } }
+              Pmi { {{policy}} Distance Width { between: [face(-X), face(+X)] value: 90mm } }
+            }
+            """;
+        var built = FirmamentBuildAndExport.CompileSource(Plate("GeneralTolerance { policy: Standard.Tolerances.ISO2768m }"));
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var row = Assert.Single(built.Value.DimensionalRequirements, r => r.Name == "Width");
+        Assert.Equal(("General", 0.3, 0.3), (row.Source, row.Plus, row.Minus));
+        Assert.Equal(0.3, Assert.Single(Step242SemanticPmiInspector.Inspect(built.Value.StepText).Items, i => (i.AuthoredName ?? i.Name) == "Width").TolerancePlus);
+
+        var refused = FirmamentBuildAndExport.CompileSource(Plate(""));
+        Assert.Contains(refused.Diagnostics, d => d.Message.Contains("Distance requires tolerance, or a GeneralTolerance policy"));
+    }
+
+    [Fact]
     public void DerivedShopPolicyRetainsOverridesAcrossExpansion()
     {
         var source = Showcase().Replace("  Static boreDiameter:", """

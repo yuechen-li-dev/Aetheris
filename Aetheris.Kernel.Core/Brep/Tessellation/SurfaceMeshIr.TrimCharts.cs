@@ -486,12 +486,22 @@ public static partial class SurfaceMeshIrTessellator
                 || !flatById.TryAdd(id, new(uv.U * layout.ScaleU, uv.V * layout.ScaleV, 0d))) return null;
         }
         var idByFlat = new Dictionary<Point3D, int>();
-        foreach (var (id, point) in flatById)
-            if (!idByFlat.TryAdd(point, id)) return null;
-        IReadOnlyList<Point3D> Flatten(SurfaceMeshTrimLoop trim) => trim.VertexIds.Select(id => flatById[id]).ToArray();
-        if (!PlanarPolygonTriangulator.TryTriangulateWithHoles(Flatten(outer), ordered.Skip(1).Select(Flatten).ToArray(), new(0d, 0d, 1d),
-            out var points, out var indices, out var triangulationFailure) || points.Any(point => !idByFlat.ContainsKey(point)))
-        { failure = $"Chart triangulation failed ({triangulationFailure})."; return null; }
+        IReadOnlyList<Point3D> points = []; IReadOnlyList<int> indices = []; PlanarPolygonTriangulationFailure? triangulationFailure = null;
+        // Generators and rims are straight in a chart, and with openings between them many corners lie on one line, on which
+        // no ear can be cut. A chart bent by next to nothing has the same triangles and no such lines.
+        var spread = double.Max(flatById.Values.Max(p => p.X) - flatById.Values.Min(p => p.X), flatById.Values.Max(p => p.Y) - flatById.Values.Min(p => p.Y));
+        foreach (var bend in new[] { 0d, 1e-5d, -1e-5d })
+        {
+            Point3D Bent(Point3D p) => bend == 0d ? p : new(p.X + bend / spread * p.Y * p.Y, p.Y + bend * 0.7d / spread * p.X * p.X, 0d);
+            idByFlat.Clear();
+            foreach (var (id, point) in flatById)
+                if (!idByFlat.TryAdd(Bent(point), id)) return null;
+            IReadOnlyList<Point3D> Flatten(SurfaceMeshTrimLoop trim) => trim.VertexIds.Select(id => Bent(flatById[id])).ToArray();
+            if (PlanarPolygonTriangulator.TryTriangulateWithHoles(Flatten(outer), ordered.Skip(1).Select(Flatten).ToArray(), new(0d, 0d, 1d),
+                out points, out indices, out triangulationFailure) && points.All(idByFlat.ContainsKey)) break;
+            indices = [];
+        }
+        if (indices.Count == 0) { failure = $"Chart triangulation failed ({triangulationFailure})."; return null; }
         var seed = new List<SurfaceMeshCell>();
         for (var i = 0; i < indices.Count; i += 3)
             seed.Add(new TriangleCell([idByFlat[points[indices[i]]], idByFlat[points[indices[i + 1]]], idByFlat[points[indices[i + 2]]]]));

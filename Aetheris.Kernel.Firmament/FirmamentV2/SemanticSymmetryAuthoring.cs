@@ -87,7 +87,7 @@ internal static class SemanticSymmetryAuthoring
             var name = declaration.Name?.Text;
             if (declaration.Type.Name.Text != "Pattern" || name is null)
             { diagnostics.Add(Prefix + "type-unsupported:" + declaration.Type.Name.Text); continue; }
-            var fields = new FirmamentSyntaxFields(declaration, diagnostics);
+            var fields = new FirmamentSyntaxFields(declaration, diagnostics, null, values is null ? null : values.NominalExpression);
             var sourceName = fields.Word(nameof(RadialField.Source)); var axisName = fields.Word(nameof(RadialField.About));
             var countValue = fields.Number(nameof(RadialField.Count), ""); var angleValue = fields.Take(nameof(RadialField.Angle));
             fields.Complete();
@@ -98,9 +98,25 @@ internal static class SemanticSymmetryAuthoring
             var count = (int)countValue;
             if (!RevolveAuthoringParser.TryAngle(source.Substring(angleValue.Span.Start, angleValue.Span.Length), out var angle, out _))
             { diagnostics.Add(Prefix + "radial-angle-invalid:" + name); continue; }
-            if (!TryResolveAxis(source, axisName, diagnostics, out var axis))
-            { diagnostics.Add(Prefix + "radial-axis-invalid:" + name + ":" + axisName); continue; }
-            var axisDeclaration = radialDeclarations.Single(d => d.Type.Name.Text == "Axis" && d.Name?.Text == axisName);
+            var axisDeclaration = AxisValueAuthoring.Find(radialDeclarations, axisName, declaration);
+            var axis = AxisValueAuthoring.Read(axisDeclaration, diagnostics, values is null ? null : values.NominalExpression);
+            if (axis is null || axisDeclaration is null)
+            { diagnostics.Add(Prefix + "radial-axis-invalid:" + name + ":" + axisName + ": Turn about the name of an Axis, or about Axis(point, direction)."); continue; }
+            var owner = radialDeclarations.FirstOrDefault(d => d.Body?.Statements.Contains(declaration) == true);
+            if (owner is { Type.Name.Text: "Struct" } && owner.Modifiers.Any(m => m.Name.Text == "Concept")
+                && ConceptVolumePattern.Kinds.Contains(owner.Body!.Statements.OfType<DeclarationSyntax>().FirstOrDefault(d => d.Name?.Text == sourceName)?.Type.Name.Text ?? ""))
+            {
+                var turned = ConceptVolumePattern.Turn(declaration, owner, sourceName, radialDeclarations, axis, count,
+                    angle / (NearlyFull(angle) ? count : Math.Max(1, count - 1)), values is null ? null : values.NominalExpression, diagnostics);
+                if (turned is null) continue;
+                radialChanges.Add(new(declaration.Span.Start, declaration.Span.Length, turned.Value.Source));
+                radialPatterns.Add(new(name, sourceName, axisName, count, angle, NearlyFull(angle) ? "FullOpenEndpoint" : "PartialInclusiveEndpoints", turned.Value.Instances, declaration.Span));
+                continue;
+            }
+            // An axis that only patterns use has done its work. One that builds something else, or belongs to a layout, stays.
+            if (radialDeclarations.All(d => !(d.Type.Name.Text == "Struct" && d.Body?.Statements.Contains(axisDeclaration) == true)
+                && (d.Modifiers.Any(m => m.Name.Text == "Radial") || d.Body?.Statements.OfType<FieldSyntax>().All(f => FirmamentSyntaxValues.Reference(f.Value) != axisName) != false)))
+                axisRemovals[axisDeclaration.Span.Start] = Remove(axisDeclaration);
             if (radialDeclarations.Any(d => d.Type.Name.Text == "Path" && d.Name?.Text == sourceName))
             {
                 if (radialDeclarations.Count(d => d.Name?.Text == name) != 1)
@@ -108,12 +124,11 @@ internal static class SemanticSymmetryAuthoring
                 if (RadialPath(source, name, sourceName, axisName, axis!, count, angle, values ?? new(source), diagnostics, out var pathInstances) is not { } path)
                     continue;
                 radialChanges.Add(new(declaration.Span.Start, declaration.Span.Length, path));
-                axisRemovals[axisDeclaration.Span.Start] = Remove(axisDeclaration);
                 radialPatterns.Add(new(name, sourceName, axisName, count, angle, "FullOpenEndpoint", pathInstances, declaration.Span));
                 continue;
             }
             var feature = FindFeature(source, sourceName, radialDeclarations);
-            if (feature is null) { diagnostics.Add(Prefix + "radial-source-unsupported:" + name + ":" + sourceName); continue; }
+            if (feature is null) { diagnostics.Add(Prefix + "radial-source-unsupported:" + name + ":" + sourceName + ": The source must be one Hole, one volume of the same Concept Struct, or one Path."); continue; }
             if (!TryPoint2(feature, out var center)) { diagnostics.Add(Prefix + "feature-center-unsupported:" + sourceName); continue; }
             if (Math.Abs(Math.Abs(axis!.Direction.Z) - 1d) > Tolerance)
             { diagnostics.Add(Prefix + "radial-axis-not-profile-normal:" + name); continue; }
@@ -132,7 +147,6 @@ internal static class SemanticSymmetryAuthoring
             }
             radialChanges.Add(new(declaration.Span.Start, declaration.Span.Length, string.Join(Environment.NewLine, emitted)));
             sourceRemovals[feature.Start] = new(feature.Start, feature.Length, string.Empty);
-            axisRemovals[axisDeclaration.Span.Start] = Remove(axisDeclaration);
             radialPatterns.Add(new(name, sourceName, axisName, count, angle, NearlyFull(angle) ? "FullOpenEndpoint" : "PartialInclusiveEndpoints", instances, declaration.Span));
         }
         if (diagnostics.Count != before) return null;
@@ -388,19 +402,6 @@ internal static class SemanticSymmetryAuthoring
         plane = new(new(resolved.Origin.X, resolved.Origin.Y, resolved.Origin.Z), resolvedNormal); return true;
     }
 
-    private static bool TryResolveAxis(string source, string name, List<string> diagnostics, out SemanticSymmetryTransform.Axis? axis)
-    {
-        axis = null;
-        var candidates = Declarations(source).Where(d => d.Type.Name.Text == "Axis" && d.Name?.Text == name).ToArray();
-        if (candidates.Length != 1) return false;
-        var fields = new FirmamentSyntaxFields(candidates[0], diagnostics);
-        var valid = fields.Vector("Origin", "mm", out var origin) && origin.Length == 3;
-        valid &= fields.Vector("Direction", "", out var vector) && vector.Length == 3;
-        fields.Complete();
-        if (!valid || !Direction3D.TryCreate(new(vector[0], vector[1], vector[2]), out var direction)) return false;
-        axis = new(new(origin[0], origin[1], origin[2]), direction); return true;
-    }
-
     private static FeatureBlock? FindFeature(string source, string name, DeclarationSyntax[]? declarations = null)
     {
         var candidates = (declarations ?? Declarations(source)).Where(d => d.Name?.Text == name && d.Modifiers.Count == 0
@@ -423,8 +424,7 @@ internal static class SemanticSymmetryAuthoring
     {
         center = default;
         var fields = feature.Declaration.Body!.Statements.OfType<FieldSyntax>().Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Center")).ToArray();
-        if (fields.Length != 1 || fields[0].Value is not CallSyntax { Target: ReferenceSyntax { Name.Text: "Point2" } }
-            || !FirmamentSyntaxValues.Vector(fields[0].Value, "mm", out var values) || values.Length != 2) return false;
+        if (fields.Length != 1 || !FirmamentSyntaxValues.Vector(fields[0].Value, "mm", out var values) || values.Length != 2) return false;
         center = (values[0], values[1]); return true;
     }
 

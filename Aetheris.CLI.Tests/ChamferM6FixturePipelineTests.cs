@@ -45,7 +45,7 @@ public sealed class ChamferM6FixturePipelineTests
         var expectedVolume = Math.PI * radius * radius * (height - distance)
             + Math.PI * distance / 3d * (radius * radius + radius * topRadius + topRadius * topRadius);
         Assert.True(volume.Exact);
-        Assert.Equal("analytic-piecewise-linear-revolved-profile", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.Equal(expectedVolume, volume.Volume, 7);
         var replacement = air.GetProperty("construction").GetProperty("replacementProfile");
         Assert.Equal(radius - distance, replacement[2][0].GetDouble(), 9);

@@ -14,6 +14,12 @@ public static class FirmamentSyntaxValues
         _ => null
     };
 
+    /// <summary>+Z and the like as a unit vector, so a direction may be named wherever it may be written out.</summary>
+    internal static double[]? WorldDirection(ExpressionSyntax? expression) => expression is UnarySyntax ? Reference(expression) switch
+    {
+        "+X" => [1, 0, 0], "-X" => [-1, 0, 0], "+Y" => [0, 1, 0], "-Y" => [0, -1, 0], "+Z" => [0, 0, 1], "-Z" => [0, 0, -1], _ => null
+    } : null;
+
     public static bool TryMeasure(ExpressionSyntax? expression, string unit, out double value, string? implicitUnit = null)
     {
         value = double.NaN;
@@ -24,7 +30,8 @@ public static class FirmamentSyntaxValues
 
     public static bool Vector(ExpressionSyntax? expression, string unit, out double[] values, string? implicitUnit = null)
     {
-        values = [];
+        values = unit.Length == 0 && WorldDirection(expression) is { } world ? world : [];
+        if (values.Length > 0) return true;
         var sharedUnit = expression as QuantitySyntax;
         var inner = sharedUnit?.Value ?? expression;
         IReadOnlyList<ArgumentSyntax>? items = inner switch

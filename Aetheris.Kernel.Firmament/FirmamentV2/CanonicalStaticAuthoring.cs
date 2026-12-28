@@ -210,6 +210,8 @@ internal static class CanonicalStaticAuthoring
                 }
                 values[binder + ".Position"] = point;
             }
+            else if (AxisValueAuthoring.TryParts(values[binder], out var origin, out var direction))
+                (values[binder + ".Origin"], values[binder + ".Direction"]) = (origin, direction);
         }
         return new(values);
     }
@@ -234,7 +236,8 @@ internal static class CanonicalStaticAuthoring
         _ = FirmamentV2TemplateExpansion.ReadDataCatalog(source, diagnostics, scalars, initialize: true);
         var points = ConceptPointAuthoring.Expand(source, diagnostics, scalars);
         if (points is null) return null;
-        source = points.Source;
+        source = AxisValueAuthoring.Lower(points.Source, diagnostics);
+        if (diagnostics.Any(d => d.StartsWith(AxisValueAuthoring.Prefix, StringComparison.Ordinal))) return null;
         var linear = LinearFeatureAuthoring.Expand(source, diagnostics);
         if (linear is null) return null;
         source = linear.Source;
@@ -410,7 +413,7 @@ internal static class CanonicalStaticAuthoring
                     target = bodies[0].Name?.Text;
                 }
                 ExpandSetPattern(pattern, set, templateByName, changes, patterns, diagnostics, target,
-                    conceptSpheres: construction);
+                    conceptVolumes: construction);
                 continue;
             }
             if (!arrayByName.TryGetValue(sourceName, out var array))
@@ -511,7 +514,8 @@ internal static class CanonicalStaticAuthoring
             .Where(change => !erasures.Any(erase => erase.Start < change.Start && change.Start < erase.Start + erase.Length))
             .OrderByDescending(change => change.Start))
             source = source.Remove(change.Start, change.Length).Insert(change.Start, change.Text);
-        source = points.Math.Normalize(source);
+        source = AxisValueAuthoring.Lower(points.Math.Normalize(source), diagnostics);
+        if (diagnostics.Any(d => d.StartsWith(AxisValueAuthoring.Prefix, StringComparison.Ordinal))) return null;
         if (diagnostics.Any(d => d.StartsWith(ConceptPointAuthoring.Prefix, StringComparison.Ordinal))) return null;
         var pointSources = points.Points.ToDictionary(p => ConceptPointAuthoring.SetName(p.Name), p => p.Name, StringComparer.Ordinal);
         patterns = patterns.Select(p => pointSources.TryGetValue(p.Source, out var name) ? p with { Source = name, Associations = p.Associations?.Select(a => a with { SourceSet = name }).ToArray() } : p).ToList();
@@ -612,7 +616,7 @@ internal static class CanonicalStaticAuthoring
     private static void ExpandSetPattern(DeclarationSyntax pattern, FirmamentV2StaticSetDecl set,
         IReadOnlyDictionary<string, Template> templates, List<(int Start, int Length, string Text)> changes,
         List<FirmamentV2CanonicalPatternDecl> patterns, List<string> diagnostics, string? target = null,
-        IReadOnlySet<string>? domainResults = null, bool conceptSpheres = false)
+        IReadOnlySet<string>? domainResults = null, bool conceptVolumes = false)
     {
         var patternName = pattern.Name!.Text;
         if (set.Entries.Count > MaxPatternExpansion) { diagnostics.Add(Prefix + "pattern-expansion-limit:" + patternName + ":" + set.Entries.Count); return; }
@@ -630,7 +634,7 @@ internal static class CanonicalStaticAuthoring
             else
             {
                 if (mapping.Value is not DeclarationSyntax declaration || declaration.Body is null || declaration.Name is null
-                    || (conceptSpheres ? declaration.Type.Name.Text != "Sphere"
+                    || (conceptVolumes ? declaration.Type.Name.Text is not ("Sphere" or "Box" or "Cylinder" or "Cone" or "Frustum" or "Torus")
                         : declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "EdgeFinish" or "Panel" or "Section")
                             && domainResults?.Contains(declaration.Type.Name.Text) != true))
                 { diagnostics.Add(Prefix + "pattern-body-invalid:" + patternName); return; }
@@ -656,11 +660,13 @@ internal static class CanonicalStaticAuthoring
     }
 
     private static bool IsSupportedSetElementType(string type, IReadOnlyDictionary<string, FirmamentV2RecordTypeDecl> records) =>
-        type is "Point2" or "Point3" or "Vector2" or "Length" or "Angle" or "Time" or "Int" or "Float" or "Bool" || records.ContainsKey(type);
+        type is "Point2" or "Point3" or "Vector2" or "Axis" or "Length" or "Angle" or "Time" or "Int" or "Float" or "Bool" || records.ContainsKey(type);
 
     private static bool ValueMatchesType(string value, string type)
     {
         value = value.Trim();
+        if (type == "Axis") return AxisValueAuthoring.TryParts(FirmamentSyntaxParser.ParseExpression(value).Expression, out var at, out var along)
+            && FirmamentSyntaxValues.Vector(at, "mm", out var o) && o.Length == 3 && FirmamentSyntaxValues.Vector(along, "", out var d) && d.Length == 3;
         if (type is "Point2" or "Point3" or "Vector2")
         {
             var expression = FirmamentSyntaxParser.ParseExpression(value).Expression;

@@ -56,3 +56,6 @@ Agreed 2026-12-25.
 - [x] **11d-4. Reducers and tees**, by way of holes and bosses on a Revolve. Same report, with what it closed on the way: clocking, a
   Pattern's Regions, thread class and length, closed rings, the mass of an assembly.
 - [ ] **11d-5.** Valves; socket welds and screwed pipe as joints on a path.
+- [x] **12. Regions of any Concept volumes.** `AnyOf`, `AllOf` and `Except` nest freely over boxes, cylinders, cones, balls and rings.
+  Report `reports/2026-12/regions-in-general.md`. An axis is a value,
+  `Axis(point, direction)`, and both Pattern forms take volumes and holes: `reports/2026-12/axis-values.md`. Open: rounds at any junction.

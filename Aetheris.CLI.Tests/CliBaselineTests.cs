@@ -1086,21 +1086,18 @@ public sealed class CliBaselineTests
         Assert.Equal(0, exitCode);
         using var doc = JsonDocument.Parse(stdout.ToString());
         Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("planar-closed-shell", doc.RootElement.GetProperty("method").GetString());
+        Assert.Equal("boundary-integral", doc.RootElement.GetProperty("method").GetString());
         Assert.Equal(14400d, doc.RootElement.GetProperty("volume").GetDouble(), 8);
     }
 
     [Fact]
-    public void AnalyzeVolume_BoxMinusBox_PlanarBoolean_ReturnsExpectedVolume()
+    public void AnalyzeVolume_FaceLoopsThatDoNotClose_AreRefusedAndNotCalledExact()
     {
+        // This file is from the retired booleans, and some of its face loops have gaps.
         var stepPath = Path.Combine(RepoRoot, "testdata/step242/golden/firmament-v1/boolean_subtract_basic.step");
         var stdout = new StringWriter(); var stderr = new StringWriter();
-        var exitCode = Aetheris.CLI.CliRunner.Run(["analyze", "volume", stepPath, "--json"], stdout, stderr);
-        Assert.Equal(0, exitCode);
-        using var doc = JsonDocument.Parse(stdout.ToString());
-        Assert.True(doc.RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal("planar-closed-shell", doc.RootElement.GetProperty("method").GetString());
-        Assert.Equal(11.75d, doc.RootElement.GetProperty("volume").GetDouble(), 8);
+        Assert.Equal(1, Aetheris.CLI.CliRunner.Run(["analyze", "volume", stepPath], stdout, stderr));
+        Assert.Contains("loop does not join", stdout.ToString() + stderr);
     }
 
     [Fact]

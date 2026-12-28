@@ -55,7 +55,7 @@ public sealed class FirmamentV2SourceCompositionStepPipelineTests
         var volume = StepAnalyzer.AnalyzeVolume(stepPath);
         Assert.True(volume.Success, fixtureId + " volume analysis succeeds");
         Assert.True(volume.Exact, fixtureId + " volume should use exact semantic multi-hole interval analysis");
-        Assert.Equal("analytic-box-minus-z-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.InRange(Math.Abs(volume.Volume - expectedVolume), 0d, 1e-8);
         if (fixtureId.Contains("derived-variant", StringComparison.Ordinal))
         {
@@ -160,7 +160,7 @@ public sealed class FirmamentV2SourceCompositionStepPipelineTests
         var volume = StepAnalyzer.AnalyzeVolume(stepPath);
         Assert.True(volume.Success, fixtureId + " volume analysis succeeds");
         Assert.True(volume.Exact, fixtureId + " volume should use exact semantic hole interval analysis");
-        Assert.Equal("analytic-box-minus-z-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.InRange(Math.Abs(volume.Volume - (480d - Math.PI * 1d * 1d * 6d)), 0d, 1e-8);
     }
 

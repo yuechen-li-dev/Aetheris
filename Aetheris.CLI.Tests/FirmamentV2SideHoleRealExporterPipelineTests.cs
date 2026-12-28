@@ -56,7 +56,7 @@ public sealed class FirmamentV2SideHoleRealExporterPipelineTests
         var volume = StepAnalyzer.AnalyzeVolume(stepPath);
         Assert.True(volume.Success, "side-hole volume analysis succeeds after STEP reimport");
         Assert.True(volume.Exact, "side-hole volume uses exact independent box-minus-X-cylinder formula");
-        Assert.Equal("analytic-box-minus-x-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.InRange(Math.Abs(volume.Volume - expectedVolume), 0d, 1e-8);
     }
 
@@ -73,7 +73,7 @@ public sealed class FirmamentV2SideHoleRealExporterPipelineTests
 
         Assert.True(volume.Success, "construction-plane source reaches independent STEP volume analysis");
         Assert.True(volume.Exact);
-        Assert.Equal("analytic-box-minus-x-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.Equal(72000d - Math.PI * 4d * 4d * 100d, volume.Volume, 8);
     }
 

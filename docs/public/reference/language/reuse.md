@@ -253,8 +253,10 @@ Radial Pattern boltCircle { source: boltSeed; about: mainAxis; count: 6; angle: 
 - A full circle spaces instances at `i × 360°/count`, without a duplicate at the
   end. A partial `angle` includes both ends: `i × angle/(count − 1)`.
 - Angles accept `deg`, `radians`, `quarter`, `half` and `full`.
-- Supported for planar holes with a `Point2` centre, about their support's
-  normal axis. An open Path in XY also supports a full turn about an axis
+- `about` takes the name of an axis or `Axis(point, direction)`.
+- Supported for planar holes with a literal 2D centre, about their support's
+  normal axis, and for [volumes of a Concept Struct](../../firmament/patterns.md#patterns-of-holes-and-volumes)
+  about any axis. An open Path in XY also supports a full turn about an axis
   normal to XY, with two or more instances. Each copy must end where the next
   begins, with matching tangents. The result is one ordered, closed Path, with
   the seed's start and direction preserved. Use `pattern |> TraceLoop` inside a

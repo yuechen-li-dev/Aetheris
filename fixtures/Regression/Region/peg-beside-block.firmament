@@ -1,0 +1,11 @@
+// A peg as high as the block slides out through its side: inside, touching the wall from within, half out, and just off it.
+Template<offset: Length, radius: Length = 3mm, half: Length = 5mm, height: Length = 8mm>
+Model PegBesideBlock {
+    units: mm
+    Concept Struct Layout {
+        Box Block { min: [-half, -half, 0mm]; max: [half, half, height] }
+        Axis PegAxis { origin: [offset, 0mm, 0mm]; direction: [0, 0, 1] }
+        Cylinder Peg { axis: PegAxis; radius: radius; from: 0mm; to: height }
+    }
+    Compose Body { region: AnyOf(Layout.Block, Layout.Peg) }
+}

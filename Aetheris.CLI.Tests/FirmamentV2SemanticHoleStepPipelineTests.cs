@@ -58,7 +58,7 @@ public sealed class FirmamentV2SemanticHoleStepPipelineTests
         var volume = StepAnalyzer.AnalyzeVolume(stepPath);
         Assert.True(volume.Success, fixtureId + " volume analysis succeeds");
         Assert.True(volume.Exact, fixtureId + " volume should use exact semantic hole interval analysis.");
-        Assert.Equal("analytic-box-minus-z-hole", volume.Method);
+        Assert.Equal("boundary-integral", volume.Method);
         Assert.InRange(Math.Abs(volume.Volume - expectedVolume), 0d, 1e-8);
     }
 

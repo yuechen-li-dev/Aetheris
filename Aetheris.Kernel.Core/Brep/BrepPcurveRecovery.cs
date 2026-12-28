@@ -624,14 +624,21 @@ public static class BrepPcurveRecovery
         // Tilted circles near a sphere pole and Villarceau circles on large tori can
         // need finer UV spans to meet the same absolute 3D lift tolerance.
         var maximumSamples = (surface.Sphere is not null || surface.Torus is not null) && curve.Circle3 is not null ? 2049 : 513;
-        for (var count = 17; count <= maximumSamples; count = (count - 1) * 2 + 1)
+        // A curve that turns sharply somewhere has its knots close together there, and even spans do not meet the tolerance.
+        var spans = Enumerable.Range(0, 20).Select(step => 16 << step).TakeWhile(step => step < maximumSamples)
+            .Select(step => Enumerable.Range(0, step + 1).Select(i => i == step ? interval.End : interval.Start + (interval.End - interval.Start) * i / step).ToArray());
+        if (curve.BSpline3 is { } fitted && fitted.KnotValues.Where(k => k > interval.Start && k < interval.End).Distinct().Order().ToArray() is { Length: > 2 } inside)
+            spans = spans.Concat(Enumerable.Range(0, 5).Select(fine => (Knots: new[] { interval.Start }.Concat(inside).Append(interval.End).ToArray(), Parts: 1 << fine)).Where(s => s.Knots.Length * s.Parts <= 16384)
+                .Select(s => s.Knots.Zip(s.Knots.Skip(1)).SelectMany(k => Enumerable.Range(0, s.Parts).Select(i => k.First + (k.Second - k.First) * i / s.Parts)).Append(interval.End).ToArray()));
+        foreach (var at in spans)
         {
-            var uv = Sample(interval, count, t => inverse(EvaluateCurve(curve, t))).ToArray();
+            var count = at.Length;
+            var uv = at.Select(t => inverse(EvaluateCurve(curve, t))).ToArray();
             // A sphere pole or cone apex has no U of its own (atan2 of zero returns noise). The pcurve's
             // U there is its limit along the curve: take it from the nearest regular sample.
             if (singular is not null)
             {
-                var atSingular = Enumerable.Range(0, count).Select(i => singular(EvaluateCurve(curve, interval.Start + (interval.End - interval.Start) * i / (count - 1d)))).ToArray();
+                var atSingular = Enumerable.Range(0, count).Select(i => singular(EvaluateCurve(curve, at[i]))).ToArray();
                 if (atSingular.Any(x => x) && !atSingular.All(x => x))
                 {
                     for (var i = 0; i < count; i++)
@@ -651,10 +658,10 @@ public static class BrepPcurveRecovery
             var multiplicities = new List<int>(count);
             for (var index = 0; index < count - 1; index++)
             {
-                var start = interval.Start + (interval.End - interval.Start) * index / (count - 1d);
+                var start = at[index];
                 // The last knot is the interval end exactly; Start + (End - Start) * 1 can fall one ulp short,
                 // which leaves the trim outside the curve's domain.
-                var end = index == count - 2 ? interval.End : interval.Start + (interval.End - interval.Start) * (index + 1) / (count - 1d);
+                var end = at[index + 1];
                 var delta = (end - start) * 1e-4d;
                 var nearStart = inverse(EvaluateCurve(curve, start + delta));
                 var nearEnd = inverse(EvaluateCurve(curve, end - delta));

@@ -356,7 +356,8 @@ Pmi {
   a cylindrical face is the cylinder's axis.
 - `Distance` measures between two parallel planar faces, as on an imported part:
   a size (`thickness`) when the material lies between them, otherwise a location
-  from the first face to the second.
+  from the first face to the second. Leave out `tolerance` to take the limits of the
+  part's [general tolerance](#general-tolerances); without one, a tolerance is required.
 - A side of an extruded profile is named by its profile segment; segments are
   numbered from `Vertex0`. The caps are `Bottom` (at `from`) and `Top` (at `to`).
   A box's walls are its axis faces, `face(-X)` to `face(+Z)`, while they remain

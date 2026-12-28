@@ -12,7 +12,7 @@ internal sealed partial record DimensionalTolerancePolicy
 {
     internal const string Module = "Standard.Tolerances";
     private const string Code = "firmament-v2-pmi-general-tolerance";
-    private static bool CategoryName(string name) => name is "linear" or "location" or "radius" or "chamfer";
+    private static bool CategoryName(string name) => name is "linear" or "location" or "radius" or "externalRadius" or "chamfer";
 
     // Resolve in the shipped module's own scope. A local table cannot change
     // the data behind a qualified or pinned standard-library reference.
@@ -64,7 +64,7 @@ internal sealed partial record DimensionalTolerancePolicy
             }
             else if (!CategoryName(key) || !FirmamentSyntaxValues.TryMeasure(value, "mm", out var mm) ||
                 !double.IsFinite(mm) || mm <= 0 || values.TryValue(FirmamentSyntaxValues.Reference(expression) ?? "", out var bound) && bound.Tolerance != null)
-                errors.Add($"{Code}:{name}.{key}: Use a positive untoleranced Length for linear, location, radius or chamfer.");
+                errors.Add($"{Code}:{name}.{key}: Use a positive untoleranced Length for linear, location, radius, externalRadius or chamfer.");
             else fixedLimits.Add(key, mm);
         }
         if (pin is not null && pin != edition)
@@ -72,7 +72,7 @@ internal sealed partial record DimensionalTolerancePolicy
         foreach (var (key, table) in instance.Tables)
         {
             if (!CategoryName(key))
-                errors.Add($"{Code}:{name}.{key}: Choose linear, location, radius or chamfer.");
+                errors.Add($"{Code}:{name}.{key}: Choose linear, location, radius, externalRadius or chamfer.");
             else ranges.Add(key, ReadBands(table, values, errors));
         }
         return new(name, fixedLimits) { Bands = ranges, Edition = edition, EditionPinned = pin.HasValue };

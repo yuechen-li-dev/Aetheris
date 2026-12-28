@@ -3664,6 +3664,7 @@ public static partial class FirmamentBuildAndExport
                     StandardKind = first?.Kind switch { "diameter" => "diameter", "radius" => "radius", null => "unresolved",
                         _ => projections.Length == 1 && first.Ends is not null ? "linear distance" : null },
                     GeometricFaceIds = resolved ? projections.SelectMany(p => p!.Faces).Distinct().Order().ToArray() : [-1],
+                    External = first?.Kind == "radius" && body is not null && Outside(body, projections.SelectMany(p => p!.Faces)),
                     LocationFaces = resolved && projections.Length == 1 && first!.Ends is { } ends ? ends : null
                 });
             }

@@ -86,7 +86,7 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
         {
             var path = record.Name + "." + key;
             if (!CategoryName(key))
-                errors.Add($"{Code}:{path}: Choose linear, location, radius or chamfer. Omit categories without a default.");
+                errors.Add($"{Code}:{path}: Choose linear, location, radius, externalRadius or chamfer. Omit categories without a default.");
             else if (!values.TryValue(path, out var field) || field.Type != FirmamentV2PrimitiveType.Length ||
                 field.Tolerance != null || field.Value.NumericValue is not double mm || !double.IsFinite(mm) || mm <= 0)
                 errors.Add($"{Code}:{path}: Use a positive Length for the bilateral allowance.");
@@ -94,6 +94,10 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
         }
         return new(record.Name, allowances);
     }
+
+    /// <summary>A rounded outside corner is a broken edge to ISO 2768, not a size. A policy that does not tell the two apart has one rule for both.</summary>
+    private string? Category(string kind, bool external) => kind == "radius" && external
+        && (Allowances.ContainsKey("externalRadius") || Bands.ContainsKey("externalRadius")) ? "externalRadius" : Category(kind);
 
     private static string? Category(string kind) => kind switch
     {
@@ -118,7 +122,7 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
     {
         if (item is Step242SemanticPmiDimension { TolerancePlus: null, ToleranceMinus: null, Reference: false } d &&
             records.GetValueOrDefault(d.Name)?.Basic != true &&
-            Resolve(Category(d.DimensionKind), d.Value) is { } limits)
+            Resolve(Category(d.DimensionKind, d.External), d.Value) is { } limits)
             return d with { TolerancePlus = limits.Plus, ToleranceMinus = limits.Minus };
         if (item is Step242SemanticPmiHole { TolerancePlus: null, ToleranceMinus: null } h &&
             Resolve("linear", h.Diameter) is { } diameter)
@@ -134,17 +138,17 @@ internal sealed partial record DimensionalTolerancePolicy(string Name, IReadOnly
         foreach (var item in items)
         {
             if (item is Step242SemanticPmiDimension { Reference: false } d)
-                Add(d.Name, d.DimensionKind, d.Value, d.TolerancePlus, d.ToleranceMinus, d.Quantity);
+                Add(d.Name, d.DimensionKind, d.Value, d.TolerancePlus, d.ToleranceMinus, d.Quantity, d.External);
             if (item is Step242SemanticPmiHole { Name: { } name } h)
                 Add(name, "diameter", h.Diameter, h.TolerancePlus, h.ToleranceMinus, h.Quantity);
         }
         return rows.ToArray();
 
-        void Add(string name, string kind, double value, double? plus, double? minus, int? quantity)
+        void Add(string name, string kind, double value, double? plus, double? minus, int? quantity, bool external = false)
         {
             var record = records.GetValueOrDefault(name);
-            var rule = Category(kind);
             var policy = block.GeneralTolerance;
+            var rule = policy?.Category(kind, external) ?? Category(kind);
             var match = policy?.Resolve(rule, value);
             string source = record?.Basic == true ? "Basic" : plus == null || minus == null ? "Unresolved"
                 : record?.DimensionTolerance == null && match.HasValue ? "General" : "Explicit";

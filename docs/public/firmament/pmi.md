@@ -175,6 +175,7 @@ The location, radius and chamfer allowances stay the same.
 | `linear` | Length, width, height, depth, thickness, diameter, distance and the projected diameter and depth of a counterbore |
 | `location` | Non-basic projected locations |
 | `radius` | Projected radii |
+| `externalRadius` | Radii of outside corners. Without it, they use `radius` |
 | `chamfer` | Projected chamfer distance |
 
 A basic location has no plus/minus limits. An individual allowance wins, including
@@ -220,8 +221,8 @@ limits. Keep the source and report for the rule identity.
 The shipped [Firmament tables](../../../Aetheris.Kernel.Firmament/Standard/Tolerances.ISO2768.1989.firmament)
 cover the linear subset of [ISO 2768-1:1989](https://www.iso.org/standard/7748.html)
 for classes `ISO2768f`, `ISO2768m`, `ISO2768c` and `ISO2768v`. They use the linear
-table for sizes, distances, non-basic locations and internal pocket radii.
-Chamfer heights use the broken-edge table up to 4000 mm. The library supplies
+table for sizes, distances, non-basic locations and the radii inside openings.
+Radii on the outside of the part and chamfer heights use the broken-edge table up to 4000 mm. The library supplies
 no angular or geometric tolerances. Selecting a table makes no claim about
 the part's eligibility for the standard.
 

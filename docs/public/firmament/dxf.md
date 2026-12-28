@@ -72,7 +72,7 @@ requirements on the finished faces. After that, the source is the design and the
 | `--units mm\|inch` | For a file that does not state its unit |
 | `--name`, `--out`, `--force`, `--json` | Name of the part, output file, replace that file, machine-readable result |
 
-In Helios, open the `.dxf` like any design. A dialog asks for the thickness, for the unit if the file does not state it,
+In the Helios editor, choose the `.dxf` with **Open file**. A dialog asks for the thickness, for the unit if the file does not state it,
 and whether to make a dimensioned part or use the outline.
 
 ### How a drawing is read

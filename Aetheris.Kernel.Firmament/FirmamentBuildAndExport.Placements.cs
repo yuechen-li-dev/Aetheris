@@ -111,8 +111,12 @@ public static partial class FirmamentBuildAndExport
             radius = value; all.AddRange(faces);
         }
         return new(target, record.Name, "radius", radius!.Value, record.DimensionTolerance?.Plus, record.DimensionTolerance?.Minus, record.Targets.Count > 1 ? record.Targets.Count : null)
-            { StandardKind = "radius", GeometricFaceIds = [.. all.Distinct().Order()] };
+            { StandardKind = "radius", GeometricFaceIds = [.. all.Distinct().Order()], External = Outside(body!, all) };
     }
+
+    /// <summary>Whether the material lies inside these round faces: a corner of the part, and not of an opening in it.</summary>
+    private static bool Outside(BrepBody body, IEnumerable<int> faces) => faces.All(id => body.GetFaceSurface(new FaceId(id)).Cylinder is null
+        || body.Bindings.TryGetFaceBinding(new FaceId(id), out var bound) && bound.Orientation.IsAlignedWithSurface);
 
     internal static int[] SegmentFaces(string named, SemanticTopologyCorrespondence? correspondence)
     {

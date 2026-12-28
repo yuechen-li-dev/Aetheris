@@ -36,6 +36,10 @@ build, because nobody is looking at a list there.
 - Two in the drawing reader, there since the AutoCAD add-in: edge-to-hole sizes were left out on parts with straight
   sides, and a tolerance frame was multiplied by the drawing's scale factor.
 
+- An edge-to-hole `Location` was drawn without its tolerance in 3D. The STEP file always had it.
+- ISO 2768 defaults gave outside corners the table for sizes: ±0.2 for an R10, where the standard has ±1. They now use the
+  table for external radii (`externalRadius` in a policy). Radii in openings keep the table for sizes.
+
 ## Checked
 
 - The bearing plate fixture was written by ezdxf, not by us. It builds to its analytic volume from loose lines,

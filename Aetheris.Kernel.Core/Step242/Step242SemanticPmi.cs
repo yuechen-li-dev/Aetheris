@@ -44,6 +44,8 @@ public sealed record Step242SemanticPmiDimension(
     public (IReadOnlyList<int> From, IReadOnlyList<int> To)? LocationFaces { get; init; }
     /// <summary>For a location measured along one direction and not straight between its ends.</summary>
     public Vector3D? Along { get; init; }
+    /// <summary>For a radius: the round is on the outside of the material.</summary>
+    public bool External { get; init; }
     /// <summary>Theoretically exact: a tolerance frame controls the feature, not this size.</summary>
     public bool Basic => DimensionKind.EndsWith(" basic", StringComparison.Ordinal);
 }

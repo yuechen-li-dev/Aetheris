@@ -9,7 +9,7 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
 {
     public StepPlateEvidence? RecoveredPlate { get; init; }
 
-    public static CncSetupProposal FromStep(string text, out string part, bool useVise = false)
+    public static CncSetupProposal FromStep(string text, out string part, bool useVise = false, bool flip = false)
     {
         var hash = Modules.FirmamentDependencyLock.HashText(text.Replace("\r\n","\n",StringComparison.Ordinal).Replace('\r','\n'));
         part = $$"""
@@ -18,13 +18,14 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 InlineStep part { path: "supplier.step"; textSha256: "{{hash}}" }
             }
             """ + "\n";
-        return Generate(part, new Dictionary<string,string> { ["supplier.step"] = text },useVise);
+        return Generate(part, new Dictionary<string,string> { ["supplier.step"] = text },useVise,flip);
     }
 
     public static CncSetupProposal Generate(string part) => Generate(part, new Dictionary<string,string>());
 
-    public static CncSetupProposal Generate(string part, IReadOnlyDictionary<string,string> resources, bool useVise = false)
+    public static CncSetupProposal Generate(string part, IReadOnlyDictionary<string,string> resources, bool useVise = false, bool flip = false)
     {
+        useVise |= flip;
         PerimeterPlanning.Box footprint = default;
         Blank Stock(PrismaticSectionStackConstruction stack)
         {
@@ -127,6 +128,32 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 {{(reliefs.Count == 0 ? "" : "reliefs: [" + string.Join(", ",reliefs) + "]")}}
             }
             """;
+        var second = "";
+        if (flip)
+        {
+            var datum = FlipRegistration.Datum(holes);
+            if (planar || datum == null)
+                throw new InvalidDataException(FlipRegistration.Requirements);
+            blank = blank with { Bottom = blank.Bottom - 1 };
+            second = $$"""
+                Instance Op20: MillingSetup {
+                    axis: +Z
+                    flipFrom: Op10
+                    flipAxis: +X
+                    datumHole: "{{datum.Name}}"
+                    datumXY: [{{Mm(datum.X!.Value)}}, {{Mm(-datum.Y!.Value)}}]
+                    origin: [0mm, 0mm, Billet.bottom]
+                    machine: ReviewMill
+                    clearance: 5mm
+                    travelMin: [-150mm, -110mm, -50mm]
+                    travelMax: [150mm, 110mm, 30mm]
+                    tools: [{{string.Join(", ",names)}}]
+                    roughing: Perimeter
+                    finishing: Perimeter
+                    plateCycle: Cycle
+                }
+                """;
+        }
         var source = $$"""
             schema CNC
             // Proposed software review only. Check tooling, support, material and cutting data independently.
@@ -170,7 +197,8 @@ public sealed record CncSetupProposal(string Model, Blank Blank, string Source, 
                 // passOrder: "MinimizeToolChanges"
                 plateCycle: Cycle
             }
-            Job ReviewJob { target: Workpiece; stock: Billet; setups: [Op10] }
+            {{second}}
+            Job ReviewJob { target: Workpiece; stock: Billet; setups: [{{(flip ? "Op10, Op20" : "Op10")}}] }
             """;
         return new(report.Model,blank,source.ReplaceLineEndings("\n")+"\n",holes.Length,tools.ToArray())
         {

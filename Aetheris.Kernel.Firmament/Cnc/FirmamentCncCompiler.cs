@@ -35,6 +35,9 @@ public sealed record MillingSetup(string Name, string Axis, double[] Origin, dou
 {
     public MillingPath[] Paths { get; init; } = [];
     public PlateCycle? PlateCycle { get; init; }
+    public FlipRegistration? Transfer { get; init; }
+    public bool Flipped => Transfer?.To == Name;
+    public double[] PartOrigin => Flipped ? [Origin[0],-Origin[1],-Origin[2]] : Origin;
     public MotionProgram? Program { get; init; }
     public MachineLimits? Machine { get; init; }
     public ProcessPlan? Process { get; init; }
@@ -300,8 +303,11 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var report = InspectTarget(root, target, blank);
         var inspection = BindInspection(root, report.Inspection?.Characteristics ?? []);
         var inventory = MachiningInventory.Derive(report);
-        var setups = setupNames.Select(n => Setup(entries[n], report, inventory)).ToArray();
-        if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Vise != null))
+        var transfer = BindFlip(root,setupNames,report);
+        var setups = setupNames.Select(n => Setup(entries[n], report, inventory,transfer)).ToArray();
+        if (transfer != null && setups.Any(s => s.PlateCycle?.Vise == null))
+            throw root.Error("setups","Use a VisePlateCycle on both sides to check the new seating and grip.");
+        if (transfer == null && setups.Length > 1 && setups.Any(s => s.PlateCycle?.Vise != null))
             throw root.Error("setups", "Use one vise setup. Stock transfer and reclamping require separate verification.");
         if (setups.Length > 1 && setups.Any(s => s.PlateCycle?.Profile != null))
             throw root.Error("setups", "Keep the bonded part in one setup. Stock transfer and rebonding are unsupported.");
@@ -309,7 +315,8 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var coverage = setups.Select(inventory.Assess).ToArray();
         for (int i = 0; i < setups.Length; i++)
         {
-            var setup = setups[i] with { Program = MotionProgram.Build(setups[i], coverage[i], report.Blank) };
+            var stockForSetup = setups[i].Flipped ? transfer!.Back(report.Blank) : report.Blank;
+            var setup = setups[i] with { Program = MotionProgram.Build(setups[i], coverage[i], stockForSetup) };
             setups[i] = setup with { Process = ProcessPlan.Assess(setup, coverage[i], material) };
         }
         return new(root.Name, target, stock.Name, material, setups, report, coverage)
@@ -373,13 +380,21 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         return new(p.Name, tool.Name, down, over, wall, floor);
     }
 
-    private MillingSetup Setup(Entry s, RemovalReport report, MachiningInventory inventory)
+    private MillingSetup Setup(Entry s, RemovalReport report, MachiningInventory inventory, FlipRegistration? transfer)
     {
         if (s.Field("axis") is not UnarySyntax { Operator: UnaryOperator.Positive, Operand: ReferenceSyntax { Name.Text: "Z" } })
             throw s.Error("axis", "Only +Z access is supported. Reorient the part for a top-side setup.");
         var origin = s.List("origin");
         if (origin.Length != 3) throw s.Error("origin", "Specify the work origin as [X, Y, Z] in mm.");
         var xyz = origin.Select(e => Number(e, "mm")).ToArray();
+        bool back = transfer?.To == s.Name;
+        if (back)
+        {
+            if (xyz[0]!=0 || xyz[1]!=0 || Math.Abs(xyz[2]-report.Blank.Bottom)>1e-7)
+                throw s.Error("origin","Re-zero at [0mm, 0mm, Billet.bottom] in part coordinates before cutting the back.");
+            xyz[2] = -xyz[2];
+            report = report with { Blank = transfer!.Back(report.Blank) };
+        }
         var clearance = Length(s, "clearance");
         var tools = s.Names("tools").Select(n => assemblies.TryGetValue(n, out var a) ? a :
             throw s.Error("tools", $"'{n}' must name a ToolAssembly.")).ToArray();
@@ -391,8 +406,12 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             throw s.Error("finishing", "Choose a policy with zero floor and wall allowance for the final pass.");
 
         var bands = report.Bands.Select(b => new WorkBand(b.From - xyz[2], b.To - xyz[2], b.Volume)).ToArray();
-        var holes = report.Features.Where(f => f.Diameter.HasValue).Select(f =>
-            new WorkHole(f.Name, f.X!.Value - xyz[0], f.Y!.Value - xyz[1], f.To - xyz[2], f.From - xyz[2],
+        if (transfer != null)
+            bands = inventory.SplitBands(transfer,back,xyz[2]);
+        var holes = report.Features.Where(f => f.Diameter.HasValue &&
+                (transfer == null || back == (f.SeatDiameter == null))).Select(f =>
+            new WorkHole(f.Name, f.X!.Value - xyz[0], (back ? -f.Y!.Value : f.Y!.Value) - xyz[1],
+                (back ? -f.From : f.To) - xyz[2], (transfer != null ? report.Blank.Bottom : f.From) - xyz[2],
                 f.Diameter!.Value, f.SeatDiameter, f.SeatDepth, tools.Where(a => a.Cutter.Kind == "Drill"
                     && Math.Abs(a.Cutter.Diameter - f.Diameter.Value) < 1e-8).Select(a => a.Name).ToArray()) { SinkAngle = f.SinkAngle }).ToArray();
         MillingPolicy[] Options(string field) => !s.Has(field) ? [] : s.Names(field).Select(n =>
@@ -400,6 +419,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
                 throw s.Error(field, $"Select a milling policy with a mounted tool for '{n}'.")).ToArray();
         var setup = new MillingSetup(s.Name, "+Z", xyz, clearance, report.Blank.Top - xyz[2] + clearance, tools, rough, finish, bands, holes)
         {
+            Transfer = transfer,
             IslandRoughingOptions = Options("islandRoughingOptions"),
             IslandFloorOptions = Options("islandFloorOptions")
         };

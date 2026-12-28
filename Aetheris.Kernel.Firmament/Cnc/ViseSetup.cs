@@ -92,7 +92,13 @@ internal sealed partial class CncBinding
             double contact = y + sign*b.Depth/2;
             double closest = double.PositiveInfinity;
             string? limit = null;
-            foreach (var h in setup.Holes)
+            // After turning, the wider mouths of previously cut seats bear on
+            // the ledges. Clear those as well as the exits of new drills.
+            var exits = setup.Holes.Select(h => (h.Name,h.X,h.Y,h.Diameter));
+            if (setup.Flipped)
+                exits = exits.Concat(report.Features.Where(f => f.SeatDiameter.HasValue)
+                    .Select(f => (f.Name,f.X!.Value+x,-f.Y!.Value+y,f.SeatDiameter!.Value)));
+            foreach (var h in exits)
             {
                 if (Math.Abs(h.X-x) > width/2+h.Diameter/2+gap) continue;
                 // Measure every exit against the original contact plane.

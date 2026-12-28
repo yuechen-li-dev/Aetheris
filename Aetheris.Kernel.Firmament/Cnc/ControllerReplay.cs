@@ -5,6 +5,10 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 public sealed record ControllerReplay(string Dialect, string Frame, string Sha256, int Events,
     int ClockwiseArcs, int CounterclockwiseArcs, StockVerification Stock)
 {
+    public const string Front = "(OP10 - FRONT - STOP AND RECLAMP BEFORE OP20)";
+    public const string Back = "(OP20 - FLIP X180 - VERIFY DATUM AND RESET G54 ON RAW BACK BEFORE START)";
+    public Dictionary<string,string>? ProgramHashes { get; init; }
+
     /// <summary>Keep a rejected program as a refutation in the review, never as a successful receipt.</summary>
     public static CncJob Review(CncJob job, byte[] bytes, out StockSurface? surface)
     {
@@ -24,11 +28,30 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
     {
         if (!job.PlanReady || job.Setups is not [{ Axis: "+Z" } setup])
             throw new InvalidDataException("Require one verified +Z process plan for LinuxCNC.");
-        var parsed = new LinuxCncReader(bytes);
+        return VerifyPrograms(job,[bytes],out surface);
+    }
+
+    public static CncJob ReviewPair(CncJob job,byte[] front,byte[] back,out StockSurface? surface)
+    {
+        try
+        {
+            if (!job.PlanReady || job.Setups is not [{Transfer:not null, Flipped:false},{Flipped:true}])
+                throw new InvalidDataException("Verify both registered setups before replaying the pair.");
+            return VerifyPrograms(job,[front,back],out surface);
+        }
+        catch (InvalidDataException error)
+        {
+            surface=null;
+            return job with { Controller=null,ReplayFailure=error.Message };
+        }
+    }
+
+    private static MillingSetup Decode(MillingSetup setup,LinuxCncReader parsed)
+    {
         var program = setup.Program!;
         var expected = program.Events;
         var events = new MotionEvent[expected.Length];
-        var origin = setup.Origin;
+        var origin = setup.PartOrigin;
         if (!Same(parsed.Origin,new(new(origin[0],origin[1]),origin[2])))
             throw new InvalidDataException("G54 origin differs from the selected work frame.");
         if (parsed.Blocks.Count != events.Length)
@@ -58,9 +81,18 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
                 { Slot = slot, Cutting = data, FeedMmPerMin = b.Feed };
         }
 
+        return setup with { Program=program with { Events=events } };
+        static bool Same(WorkPose a,WorkPose b) => a.XY.Distance(b.XY) <= 1e-9 && Math.Abs(a.Z-b.Z) <= 1e-9;
+    }
+
+    private static CncJob VerifyPrograms(CncJob job,byte[][] files,out StockSurface? surface)
+    {
+        bool pair = files.Length==2;
+        var readers = files.Select((bytes,i) => new LinuxCncReader(bytes,
+            !pair ? null : i==0 ? Front : Back)).ToArray();
+        var setups = readers.Select((reader,i) => Decode(job.Setups[i],reader)).ToArray();
         var original = job.Verification!;
-        var decoded = job with { Setups = [setup with { Program = program with { Events = events } }],
-            Verification = null, Controller = null };
+        var decoded = job with { Setups = setups, Verification = null, Controller = null };
         var stock = StockVerification.Verify(decoded,original.Pitch,out var samples);
         if (!stock.Verified)
             throw new InvalidDataException("Decoded stock verification failed. " + stock.Findings.FirstOrDefault()?.Message);
@@ -70,10 +102,16 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
             stock.Passes.Where((p,i) => !Equal(p.Removed,original.Passes[i].Removed)).Any())
             throw new InvalidDataException("Decoded stock or individual pass removal differs from the verified job.");
         surface = samples;
-        return job with { ReplayFailure = null, Controller = new("LinuxCNC","G54",Convert.ToHexStringLower(SHA256.HashData(bytes)),
-            events.Length,parsed.Blocks.Count(b => b.Code=="G2"),parsed.Blocks.Count(b => b.Code=="G3"),stock) };
+        var blocks = readers.SelectMany(r=>r.Blocks).ToArray();
+        var hashes = files.Select(f=>SHA256.HashData(f)).ToArray();
+        var digest = pair ? SHA256.HashData(hashes.SelectMany(h=>h).ToArray()) : hashes[0];
+        return job with { ReplayFailure = null, Controller = new("LinuxCNC",pair ? "G54 per setup" : "G54",
+            Convert.ToHexStringLower(digest),blocks.Length,blocks.Count(b=>b.Code=="G2"),blocks.Count(b=>b.Code=="G3"),stock)
+            {
+                ProgramHashes = pair ? new() { ["op10.ngc"]=Convert.ToHexStringLower(hashes[0]),
+                    ["op20.ngc"]=Convert.ToHexStringLower(hashes[1]) } : null
+            } };
 
-        static bool Same(WorkPose a,WorkPose b) => a.XY.Distance(b.XY) <= 1e-9 && Math.Abs(a.Z-b.Z) <= 1e-9;
         static bool Equal(double a,double b) => Math.Abs(a-b) <= 1e-6;
     }
 }

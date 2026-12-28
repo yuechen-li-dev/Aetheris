@@ -18,7 +18,8 @@ internal sealed class LinuxCncReader
     internal WorkPose Origin { get; private set; }
     internal List<Block> Blocks { get; } = [];
 
-    internal LinuxCncReader(byte[] bytes)
+
+    internal LinuxCncReader(byte[] bytes,string? instruction = null)
     {
         if (bytes.Any(b => b != 10 && b != 13 && (b < 32 || b > 126)))
             throw new InvalidDataException("Expected ASCII LinuxCNC blocks.");
@@ -27,6 +28,7 @@ internal sealed class LinuxCncReader
         lines = Encoding.ASCII.GetString(bytes).Replace("\r\n","\n").Split('\n');
         var header = Take();
         Require(header == "(AETHERIS SOFTWARE REVIEW ONLY)", "Missing review header.");
+        if (instruction != null) Require(Take()==instruction,"Incorrect setup order or missing flip instruction.");
         var frame = Take();
         Require(frame.StartsWith("(G54 PART ORIGIN ",StringComparison.Ordinal) && frame.EndsWith(')'), "Expected G54 origin.");
         words = frame[1..^1].Split(' ');

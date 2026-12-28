@@ -9,11 +9,12 @@ internal static class CncCommand
 {
     internal static int Propose(string[] args, TextWriter stdout, TextWriter stderr)
     {
-        const string usage = "Usage: aetheris cnc-setup <plate.step> --shop <shop.firmament> --output <new-folder> [--vise] [--json]";
+        const string usage = "Usage: aetheris cnc-setup <plate.step> --shop <shop.firmament> --output <new-folder> [--vise] [--flip] [--json]";
         if (args is ["--help"] or ["-h"]) { stdout.WriteLine(usage); return 0; }
         bool json = args.Contains("--json");
         bool vise = args.Contains("--vise");
-        if (args.Where(a => a is not ("--json" or "--vise")).ToArray() is not [var file,"--shop",var shop,"--output",var directory])
+        bool flip = args.Contains("--flip");
+        if (args.Where(a => a is not ("--json" or "--vise" or "--flip")).ToArray() is not [var file,"--shop",var shop,"--output",var directory])
         { stderr.WriteLine(usage); return 2; }
 
         try
@@ -23,7 +24,7 @@ internal static class CncCommand
                 throw new InvalidDataException("Choose a new output folder. Existing setups are never overwritten.");
             var bytes = File.ReadAllBytes(file);
             using var reader = new StreamReader(new MemoryStream(bytes),new System.Text.UTF8Encoding(false,true));
-            var proposal = CncSetupProposal.FromStep(reader.ReadToEnd(),out var part,vise);
+            var proposal = CncSetupProposal.FromStep(reader.ReadToEnd(),out var part,vise,flip);
             var shopBytes = File.ReadAllBytes(shop);
             var staged = output+"."+Guid.NewGuid().ToString("N")+".tmp";
             Directory.CreateDirectory(staged);
@@ -66,6 +67,7 @@ internal static class CncCommand
         {
             directory = Path.GetFullPath(output ?? Path.Combine("artifacts", "local", "cnc", Path.GetFileNameWithoutExtension(source)));
             if (File.Exists(directory) || post && Directory.Exists(directory) ||
+                File.Exists(Path.Combine(directory,"op10.ngc")) || File.Exists(Path.Combine(directory,"op20.ngc")) ||
                 File.Exists(Path.Combine(directory,"program.ngc")) || File.Exists(Path.Combine(directory,"replay.json")) ||
                 Path.GetExtension(directory).ToLowerInvariant() is ".step" or ".stp" or ".nc" or ".ngc" or ".gcode" or ".json" or ".html")
             {

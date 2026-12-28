@@ -74,7 +74,7 @@ const data =
 const report=data.removal??data;
 const $=id=>document.getElementById(id), blank=report.blank;
 let setup=null;
-const fmt=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+const fmt=n=>(n===0?0:n).toLocaleString('en-US',{maximumFractionDigits:2});
 function add(parent,tag,text){
   const el=document.createElement(tag);
   if(text!==undefined) el.textContent=text;
@@ -93,7 +93,7 @@ if(data.setups){
 function showSetup(s){
   setup=s;
   for(const b of $('setups').querySelectorAll('button')) b.setAttribute('aria-pressed',b.textContent===s.name);
-  $('frame').textContent='Origin ['+s.origin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+(data.controller?' · LinuxCNC software replay':' · Review only, no machine code');
+  $('frame').textContent='Origin in part ['+s.partOrigin.map(fmt).join(', ')+'] · Clearance Z '+fmt(s.clearanceZ)+(data.controller?' · LinuxCNC software replay':' · Review only, no machine code');
   $('inventory').replaceChildren();
   function table(head,rows,parent=$('inventory')){
     const t=add(parent,'table');
@@ -189,7 +189,10 @@ function showSetup(s){
     table(['Operation','Pass','Tool','Feed mm','Rapid mm','Minutes','Share'],t.passes.map(p=>
       [p.operation,p.stage,p.tool,fmt(p.feedMm),fmt(p.rapidMm),p.feedMinutes.toFixed(2),fmt(100*p.feedMinutes/t.feedMinutes)+'%']),timing);
   }
-  document.querySelectorAll('#bands article strong').forEach((label,i)=>label.textContent='Z '+fmt(s.bands[i].to)+' → '+fmt(s.bands[i].from));
+  document.querySelectorAll('#bands article strong').forEach((label,i)=>{
+    const b=s.transfer?report.bands[i]:s.bands[i];
+    label.textContent=(s.transfer?'Part Z ':'Z ')+fmt(b.to)+' → '+fmt(b.from);
+  });
   showPaths(s);
   showProgram(s);
   select(null);
@@ -239,7 +242,7 @@ function select(feature,operation){
     $('hint').textContent=operation.id+(operation.shares.length?' · '+fmt(operation.volume)+' mm³ assigned. Highlighted regions may also contain shares of another operation.':' · No isolated section region.');
     return;
   }
-  const z=setup?.origin[2]??0,hole=setup?.holes.find(h=>h.name===feature?.name);
+  const z=setup?.transfer?0:setup?.origin[2]??0,hole=setup?.transfer?null:setup?.holes.find(h=>h.name===feature?.name);
   $('hint').textContent=feature ? feature.name+' · Z '+fmt(feature.from-z)+' to '+fmt(feature.to-z)+
     (feature.x==null?'':' · XY ('+fmt(hole?.x??feature.x)+', '+fmt(hole?.y??feature.y)+')')+' · '+fmt(volume)+' mm³ in '+(shared?'shared ':'')+'adjacent removal regions.'+
     (hole?' Drill diameter match only · '+(hole.matchingDrills.join(', ')||'none')+'.':'')
@@ -252,7 +255,7 @@ for(const f of report.features){
 }
 $('reset').onclick=()=>select(null);select(null);
 """ + MillingView.Script + CoverageView.Script + ProgramView.Script + """
-if(data.setups)showSetup(data.setups[0]);
+if(data.setups)showSetup(data.setups.find(s=>s.name===data.verification?.failedSetup)??data.setups.find(s=>s.flipped)??data.setups[0]);
 $('missing').textContent=report.outsideStack.map(f=>f.name+' · '+f.kind+(f.extent==null?'':' '+f.extent+' mm')+(f.target?' on '+f.target:'')).join(' / ')||'No unmatched feature receipts';
 $('delta').textContent='Compose volume minus reimported STEP volume is '+fmt(report.residualVolume)+' mm³. This net difference cannot locate every local change.';
 $('shadow').textContent=fmt(report.shadowVolume)+' mm³ of removal lies below retained material. This checks vertical rays only. Full assembly collisions and workholding remain untested.';

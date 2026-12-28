@@ -17,7 +17,7 @@ public static partial class Program
             throw new WebRuntimeException("cnc-input", "Provide a self-contained Mechanical part.");
         if (request.ProjectDocuments is { } docs && (docs.Count > 64 || docs.Values.Sum(s => (long)s.Length) + source.Length > 8_000_000))
             throw new WebRuntimeException("cnc-input", "Keep the part and STEP resources within the CNC project limit of 8 million characters.");
-        try { return CncSetupProposal.Generate(source,request.ProjectDocuments ?? new Dictionary<string,string>(),request.UseVise); }
+        try { return CncSetupProposal.Generate(source,request.ProjectDocuments ?? new Dictionary<string,string>(),request.UseVise,request.Flip); }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
         {
             throw new WebRuntimeException("cnc-setup",error.Message);
@@ -58,14 +58,17 @@ public static partial class Program
                 issues.AddRange(job.Verification!.Findings.Select(f => f.Message));
             }
             string? program = null;
+            Dictionary<string,string>? programs = null;
             StockSurface? samples = null;
             if (request.Target == "linuxcnc" && job.CanAttemptPost)
             {
                 try
                 {
-                    var bytes = LinuxCncPost.Emit(job);
-                    job = ControllerReplay.Review(job, bytes, out samples);
-                    if (job.CanPost) program = Encoding.ASCII.GetString(bytes);
+                    var files = LinuxCncPost.Programs(job);
+                    job = files.Count==1 ? ControllerReplay.Review(job,files["program.ngc"],out samples) :
+                        ControllerReplay.ReviewPair(job,files["op10.ngc"],files["op20.ngc"],out samples);
+                    if (job.CanPost && files.Count==1) program = Encoding.ASCII.GetString(files["program.ngc"]);
+                    else if (job.CanPost) programs = files.ToDictionary(f=>f.Key,f=>Encoding.ASCII.GetString(f.Value));
                     else if (job.ReplayFailure != null) issues.Add(job.ReplayFailure);
                 }
                 catch (InvalidDataException error) { issues.Add(error.Message); }
@@ -76,13 +79,13 @@ public static partial class Program
             string? receipt = job.CanPost ? JsonSerializer.Serialize(new
             {
                 manifest.Root, inputs = inputs.ToDictionary(k => k.Key, k => Hash(k.Value)),
-                program = "program.ngc", job.Controller, jobSha256 = Hash(jobJson)
+                program = programs==null ? "program.ngc" : null, job.Controller, jobSha256 = Hash(jobJson)
             }, JsonOptions) : null;
             // Keep the display sidecar out of the locked job, receipt and offline package.
             var surface = request.StockPreview && samples != null ? new {
                 samples.Width, samples.Height, runs = EncodeSurface(samples)
             } : null;
-            return new { jobJson, reviewHtml = RemovalView.Render(jobJson), inputs, program, receipt, issues, surface };
+            return new { jobJson, reviewHtml = RemovalView.Render(jobJson), inputs, program, programs, receipt, issues, surface };
         }
         catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
         {

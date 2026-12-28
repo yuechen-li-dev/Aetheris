@@ -31,7 +31,16 @@ function showProgram(s){
   add(head,'h2','Setup replay');
   const events=run.events;
   const v=data.verification;
-  const blocked=v?.findings.some(f=>f.fixtureContact);
+  const blocked=v?.failedSetup===s.name && v.findings.some(f=>f.fixtureContact);
+  if(s.transfer){
+    const t=s.transfer, handoff=v?.transfer;
+    const panel=add(root,'div');
+    add(panel,'h3',s.flipped?'OP20 · Turn 180° about X':'OP10 · Prepare the seating face');
+    add(panel,'p','Keep X, reverse Y and Z. Seat the finished top on both ledges. Reset G54 at the center of the raw back face.');
+    add(panel,'p','Before OP20, check '+t.datumHole+' at work XY ('+fmt(t.datumXY.x)+', '+fmt(t.datumXY.y)+') mm. Stop if the position differs.');
+    if(handoff)add(panel,'p',fmt(handoff.remainingVolume)+' mm³ after OP10 · '+fmt(handoff.throughColumns)+' open columns · '+(handoff.problem?'Reseating failed':'Both seats checked'));
+    add(panel,'button',s.flipped?'Review OP10':'Review the flip and OP20').onclick=()=>showSetup(data.setups[s.flipped?0:1]);
+  }
   add(head,'b',events.length+' events · '+(blocked?'Fixture clearance failed':run.errors.length?'Replay failed':run.ready?'Motion checked':'Partial paths only'));
   const check=add(root,'div');check.id='stockCheck';
   add(check,'b',blocked?'Post blocked · fixture clearance': 'Stock against final STEP · '+(v?.status??'Unchecked'));
@@ -39,7 +48,7 @@ function showProgram(s){
   if(!v)add(check,'p','Resolve outstanding operations and declare travel limits, then build with --require-verified.');
   if(v?.columns&&!blocked){
     add(check,'p',fmt(v.columns)+' columns at '+fmt(v.pitch)+' mm · XY comparison within '+(Math.ceil(v.horizontalBound*1000)/1000)+' mm · Geometric review only.');
-    if(v.events===events.length)add(check,'p','Removal in mm³ · STEP '+fmt(blank.volume-report.stepVolume)+' · Swept estimate '+fmt(v.removed)+' · Bounds '+fmt(v.removalLower)+' – '+fmt(v.removalUpper));
+    if(v.verified||v.events===events.length)add(check,'p','Removal in mm³ · STEP '+fmt(blank.volume-report.stepVolume)+' · Swept estimate '+fmt(v.removed)+' · Bounds '+fmt(v.removalLower)+' – '+fmt(v.removalUpper));
   }
   for(const f of v?.findings??[]){
     const p=f.witness;
@@ -71,10 +80,10 @@ function showProgram(s){
   slider.type='range';slider.min=0;slider.max=10000;slider.setAttribute('aria-label','Setup progress');
   const tools=new Map(s.tools.map(t=>[t.name,t]));
   const stockX=-blank.width/2-s.origin[0], stockY=-blank.depth/2-s.origin[1];
-  const top=blank.top-s.origin[2],bottom=blank.bottom-s.origin[2],cycle=s.plateCycle;
+  const top=(s.flipped?-blank.bottom:blank.top)-s.origin[2],bottom=(s.flipped?-s.transfer.finishedTop:blank.bottom)-s.origin[2],cycle=s.plateCycle;
   const pad=cycle?.profile?.support,exit=cycle?.reliefs[0];
   const section=exit&&!pad&&s.holes.length===1&&run.ready;
-  const vise=cycle?.vise, finding=v?.findings.find(f=>f.fixtureContact), hit=finding?.fixtureContact;
+  const vise=cycle?.vise, finding=blocked?v.findings.find(f=>f.fixtureContact):null, hit=finding?.fixtureContact;
   const jaws=vise?[vise.fixed,vise.moving]:[];
   const fixture=vise?[...vise.hardware.slice().reverse(),...jaws.flatMap(j=>[j.support,j.wall])]:[];
   if(vise){
@@ -86,7 +95,7 @@ function showProgram(s){
         ' · '+fmt(jaw.contactArea)+' mm² nominal contact · ');
       const link=add(line,'a','Save jaw source');
       link.href='data:text/plain;charset=utf-8,'+encodeURIComponent(jaw.source);
-      link.download=jaw.name+'.firmament';
+      link.download=(s.transfer?s.name+'-':'')+jaw.name+'.firmament';
     }
     add(root,'p','Gold cutter · silver shank · blue holder. Jaw forces, fasteners and machine motion outside the program require separate review.');
   }
@@ -175,7 +184,8 @@ function showProgram(s){
     const k=passIndex??Math.min(spans.length-1,Math.floor(progress)), span=spans[k];
     selected=k;
     spans.forEach((a,j)=>a.button.setAttribute('aria-pressed',k===j));
-    const pass=v?.passes[k];
+    const offset=s.flipped?data.setups[0].program.events.filter(e=>e.kind==='End').length:0;
+    const pass=v?.passes[k+offset];
     passInfo.textContent=pass?'Pass '+(k+1)+' · '+pass.operation+' · '+pass.stage+' · Estimated removal over this pass '+fmt(pass.removed)+' mm³':'';
     const planned=process?.passes[k],cut=events[span.i].cutting;
     settings.textContent=planned?'Group '+planned.orderGroup+' · T'+planned.slot+' '+planned.tool+' · '+planned.strategy+
@@ -185,6 +195,15 @@ function showProgram(s){
     const c=plan();
     if(vise)hardware(c,false,contact);
     c.fillStyle='#47616a';c.fillRect(stockX,stockY,blank.width,blank.depth);
+    if(s.flipped && v?.transfer){
+      c.fillStyle='#142e38';
+      const pitch=v.pitch;
+      for(const row of v.transfer.throughRuns)
+        c.fillRect(stockX+row.start*pitch,stockY+blank.depth-(row.row+1)*pitch,row.count*pitch,pitch);
+      const datum=s.transfer.datumXY;
+      c.beginPath();c.arc(datum.x,datum.y,4.5,0,2*Math.PI);
+      c.lineWidth=.45;c.strokeStyle='#f7c658';c.stroke();
+    }
     let level=top,pose=events[span.i].from, current=events[span.i], index=span.i;
     const cuts=[];
     for(let i=1;i<span.end;i++){

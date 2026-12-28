@@ -42,6 +42,24 @@ checks and deliberate cutter, shank and holder conflicts. The
 uses the same mixed-hole plate as M13. Carry the actual remaining stock and
 the installed work coordinates into M15 before attempting a second setup.
 
+## M15 acceptance
+
+The [registered flip report](../reports/2026-12/cam-flip-m15.md) follows the
+M13 plate from OP10 through reseating, OP20 and LinuxCNC readback. The
+[walkthrough](../../public/firmament/cnc.md#turn-a-drilled-plate-over) generates
+both programs with `--flip`. Use the job's part-frame registration and actual
+contact evidence when reviewing the transition.
+
+## M16 acceptance
+
+The [inspection nest report](../reports/2026-12/inspection-fixture-m16.md)
+covers the bearing mount and a pinned FreeCAD plate with added PMI.
+[Generate and edit the source](../../public/firmament/cnc.md#generate-an-inspection-nest)
+and verify the result in a fresh folder. Keep seating, probe access and
+missing limits separate. Include insufficient lift and a pad placed over
+a hole in the walkthrough. The countersunk machining example still needs
+a separate conical contact model for inspection.
+
 ## Later options
 
 After the two-setup demonstration, evaluate modular plates and clamps, fourth

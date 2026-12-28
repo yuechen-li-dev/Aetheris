@@ -363,7 +363,7 @@ public static partial class Program
         IReadOnlyList<string>? Formats = null, Aetheris.Geometry.MeasurementRequest? Measurement = null,
         IReadOnlyDictionary<string, double[]>? PmiOffsets = null,
         string? Node = null, FirmamentSketchEditRequest? SketchEdit = null,
-        string? FinishKind = null, int? EdgeId = null, string? Body = null, string? Target = null, bool UseVise = false,
+        string? FinishKind = null, int? EdgeId = null, string? Body = null, string? Target = null, bool UseVise = false, bool Flip = false,
         bool StockPreview = false, Aetheris.Kernel.Firmament.Analysis.CrossedStudy? Study = null,
         Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null);
 

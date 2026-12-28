@@ -12,6 +12,19 @@ internal static class LinuxCncPost
     {
         if (!job.CanAttemptPost || job.Setups is not [{ Axis: "+Z" } setup])
             throw new InvalidDataException("Require one verified +Z process plan before posting.");
+        return Write(setup,null);
+    }
+
+    internal static Dictionary<string,byte[]> Programs(CncJob job)
+    {
+        if (job.Setups.Length==1) return new() { ["program.ngc"]=Emit(job) };
+        if (!job.CanAttemptPost || job.Setups is not [{ Transfer: not null, Flipped:false } a,{ Flipped:true } b])
+            throw new InvalidDataException("Register and verify both vise setups before posting separate programs.");
+        return new() { ["op10.ngc"]=Write(a,ControllerReplay.Front), ["op20.ngc"]=Write(b,ControllerReplay.Back) };
+    }
+
+    private static byte[] Write(MillingSetup setup, string? instruction)
+    {
         var output = new StringBuilder();
         void Block(string text) => output.Append(text).Append('\n');
         static string N(double n) => double.IsFinite(n) ? n.ToString("0.############", CultureInfo.InvariantCulture)
@@ -19,7 +32,8 @@ internal static class LinuxCncPost
         static string XY(WorkPose p) => $"X{N(p.XY.X)} Y{N(p.XY.Y)}";
 
         Block("(AETHERIS SOFTWARE REVIEW ONLY)");
-        Block($"(G54 PART ORIGIN X{N(setup.Origin[0])} Y{N(setup.Origin[1])} Z{N(setup.Origin[2])})");
+        if (instruction != null) Block(instruction);
+        Block($"(G54 PART ORIGIN X{N(setup.PartOrigin[0])} Y{N(setup.PartOrigin[1])} Z{N(setup.PartOrigin[2])})");
         Block("G21 G17 G90 G90.1 G94 G97 S0 G40 G49 G80 G54 G61.1");
         Block("M5 M9");
         foreach (var m in setup.Program!.Events)

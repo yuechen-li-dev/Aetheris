@@ -52,6 +52,25 @@ Open `vise-check/review.html` and scrub the setup replay. The fixed jaw is on +Y
 
 These are open stepped jaw solids for review. Mounting holes, fasteners, clamping forces, distortion, the rest of the machine and travel outside programmed moves require separate checks. The post cuts the plate. It does not machine the jaws.
 
+## Turn a drilled plate over
+
+Use `--flip` with the mixed-hole STEP above to generate two registered vise setups. The draft assumes finished X and Y dimensions, 2 mm of stock above the part and 1 mm below it. Both setups use local +Z access. Choose an asymmetric pattern with a recessed through hole you can identify from the back.
+
+```sh
+aetheris cnc-setup artifacts/local/drill.step --flip --shop fixtures/Canonical/CNC/shop.firmament --output artifacts/local/turn
+aetheris lock artifacts/local/turn/review.firmament
+aetheris build artifacts/local/turn/review.firmament --post linuxcnc --output artifacts/local/turn-check
+aetheris validate artifacts/local/turn/review.firmament --replay-nc artifacts/local/turn-check --json
+```
+
+1. **OP10** faces the top, drills the cores of the recessed holes through the entire blank and cuts the counterbores and countersinks.
+2. **Reclamp** with the finished face on the ledges. Turn 180° around X. X stays the same, Y and Z change sign. The back setup names its predecessor in `flipFrom`, the rotation axis in `flipAxis` and a registration witness in `datumHole` and `datumXY`. Its `origin` is the raw back center in original part coordinates. Reset G54 there. Check that the indicated shaft is at the expected work XY before proceeding. The compiler checks the declared registration and simulated opening. It cannot sense the physical stock or set the controller offset.
+3. **OP20** faces the underside and drills the plain holes. Check its jaw designs separately. The wide mouths of the earlier recesses now face the ledges. A shorter seat can change the required opening even when the plate width is unchanged.
+
+Open `turn-check/review.html` and switch between OP10 and OP20. Dark openings in the flipped blank come from the first replay. The gold ring marks the registration witness. The section diagrams retain the original part coordinates. `verification.transfer` in `job.json` records the stock volume, open columns and seating checks before OP20 starts.
+
+The two programs are separate software review files. Both must pass before publication. Keep them together with the receipt. The paired replay checks setup order, origin, decoded moves, stock transfer and final STEP coverage. It rejects a missing or swapped file. This workflow covers one X flip of a rectangular drilled plate. It does not verify the manual transfer, vise forces or machine travel between programs.
+
 ## Mill a block with a raised pad
 
 The [Machined block job](../../../fixtures/Canonical/CNC/machined-block.firmament) uses the [features lesson](../../../fixtures/Canonical/Learn/03-machined-block.firmament). Its square pad keeps sharp outside corners. The end mill follows a quarter circle around each one. The relief pocket uses R4 inside corners so the Ø6 rougher has room for its wall allowance. The Ø4 finisher follows a 2 mm centerline radius.
@@ -216,6 +235,31 @@ Assign the named control to an inspection step. The generated
 Authored shop notes still require review. A nominal geometry check only
 establishes that the rule applies to the CAD model.
 
+## Generate an inspection nest
+
+Use the [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) to try a separate inspection setup. The part stays in its design coordinates. The vise, stock and work offsets from the machining job play no role here.
+
+```sh
+aetheris inspection-fixture fixtures/Canonical/PMI/showcase-bearing-mount.firmament --output artifacts/local/inspection
+```
+
+Open `review.html`. Choose a characteristic and step through its touches in plan and elevation. Select datum A to see the horizontal stylus below the stock. The numbered pads are under the part. The side stops sit outside the footprint. The two views project all edges, including hidden ones. Use `inspection.json` for the actual 3D coordinates and diagnostics.
+
+Edit `fixture.firmament` in any Firmament editor. For example, change `lift` from 18 mm to 1 mm and check the edited design in a new folder. The three pads still seat, but the probe no longer fits underneath.
+
+```sh
+aetheris inspection-fixture fixtures/Canonical/PMI/showcase-bearing-mount.firmament --fixture artifacts/local/inspection/fixture.firmament --output artifacts/local/rechecked
+```
+
+- Keep the base and the six named circular bosses. Edit their profile centers, radii, support lift and stop height. Changing a stop radius also requires moving its center to preserve tangency. The checker recompiles the supplied source and reads its actual geometry. Omit `--fixture` to generate a fresh proposal after a part change.
+- Use `--select BoreSize,BoreLocation` to narrow the scope. The ordered datum frame stays in scope. The report lists omissions and keeps notes separate for human review. Without a selection, every geometric row participates. An ambiguous frame needs separate selections.
+- Probe dimensions are in mm. Defaults are `--ball 2 --stem 0.8 --reach 40`. Reach runs from the ball center to a plane beyond which the head must stay. Use `--top-only` to disable horizontal entry underneath. The fixture checks entry, touch and reverse withdrawal separately at each site. A counterbore depth needs contact on both the seat and entry land.
+- Exit code 1 requests review. Read the diagnostics for missing limits, incomplete associations, missed contacts or clearance failures. A compiled proposal keeps its source and evidence on a failed check. The nest STEP is only written when location passes. It describes the nest alone and can still have unresolved probe access. Use `--json` for automation.
+
+Use a single +Z Compose with a rectangular base, constant line and arc sections, a planar underside and two adjacent side datums. The ordered three-plane frame comes from a position control. A pinned `InlineStep` plate with semantic overlays can also use the drilled-plate recovery path. The STEP geometry alone does not supply inspection intent. Vertical shafts and flat counterbores are supported. Countersinks, side drilling, draft and freeform contact require separate planning. A straight top bevel needs a supporting plane of the complete solid.
+
+The six nominal contact constraints assume continuous seating against the three datums. The support triangle must contain the footprint center. Review the actual center of mass, preload, deformation and retention separately. Probe access describes individual candidate touches with a straight stylus. Transitions between touches, head indexing, machine travel, measurement uncertainty and sufficient sampling for tolerance evaluation remain outside this check.
+
 ## Check the process plan
 
 Use `--require-planned` with `validate` or `build` to check a plan before posting. The [example shop](../../../fixtures/Canonical/CNC/shop.firmament) supplies synthetic machine limits and cutting data for testing. They have no shop qualification.
@@ -300,7 +344,8 @@ Both controller commands require a matching dependency lock and a verified proce
 | --- | --- |
 | `inputs/` | Copies of the root job, lock and imported sources at their original project-relative paths. Restore these under the same project layout before rebuilding. |
 | `job.json` and `review.html` | Coverage, operations, process settings, inspection assignments, motion and stock evidence. |
-| `program.ngc` | LinuxCNC subset for software review. |
+| `program.ngc` | Single-setup LinuxCNC subset for software review. |
+| `op10.ngc`, `op20.ngc` | Separate front and back files for a registered flip. Pass the package folder to `--replay-nc`. |
 | `replay.json` | Input and job hashes, controller file SHA-256, event and arc counts, and verification of decoded stock. |
 
 The reader accepts only this post's block structure. It checks G21, G17, absolute XYZ endpoints and absolute IJ centers, feed per minute, RPM mode, G54 and exact stop. It reads explicit G0/G1 moves and partial, constant-Z G2/G3 arcs. Tool selection uses matching T and H numbers, with G43 after M6. Each pass starts the clockwise spindle with an explicit speed and coolant choice, then stops both at its end. No macros, canned cycles, helical arcs, cutter-radius compensation or additional coordinate systems. See the LinuxCNC [G-code](https://linuxcnc.org/docs/stable/html/gcode/g-code.html) and [M-code](https://linuxcnc.org/docs/stable/html/gcode/m-code.html) references.
@@ -377,7 +422,7 @@ aetheris validate fixtures/Canonical/CNC/bearing-mount.firmament --require-compl
 
 The example exits with status 1 and `cnc-incomplete`. A regular review can succeed with `complete: false`. A strict `build` still writes both review files for an incomplete plan. Coverage alone is insufficient for posting.
 
-In `job.json`, each entry in `coverage` describes one setup independently. No stock transfers between setups. Each operation has an ID, direct prerequisites in `requires`, and unresolved parent IDs in `blockedBy`. A zero-based `pathIndex` points into the setup's `paths` when a path exists. The CLI summary's `planned` counts generated path groups. Use `coverage[].planned` for the count with satisfied dependencies.
+In `job.json`, each entry in `coverage` describes one setup. A registered flip partitions the work across both entries. Other setups are assessed independently. Each operation has an ID, direct prerequisites in `requires`, and unresolved parent IDs in `blockedBy`. A zero-based `pathIndex` points into the setup's `paths` when a path exists. The CLI summary's `planned` counts generated path groups. Use `coverage[].planned` for the count with satisfied dependencies.
 
 Each share identifies a zero-based band and region in `removal.bands`. A counterbore splits the wider disk between the shaft core and the annular seat. `pathVolume` counts nominal shares with paths, including blocked ones. It also includes the calculated volume of a planned rectangular chamfer when that volume agrees with the net STEP change. A receipt alone has no assigned volume. These figures describe target geometry. Use the replay to inspect actual cuts.
 

@@ -47,7 +47,7 @@ internal static class PlatePlanning
                 paths.Add(PerimeterPlanning.Plan(setup, report, inventory, op, cycle));
                 continue;
             }
-            if (!(op.Id == "face/top" || op.Kind is "Shaft" or "Seat")) continue;
+            if (!(op.Id == "face/top" || setup.Flipped && op.Id == "face/bottom" || op.Kind is "Shaft" or "Seat")) continue;
             double top = op.EntryZ!.Value, floor = op.EndZ!.Value;
             try
             {
@@ -136,7 +136,8 @@ internal static class PlatePlanning
         else if (Math.Abs(cutter.Diameter - diameter) > Tol)
             throw new InvalidDataException($"Select a {kind} cutter matching the required diameter of {diameter:0.###} mm.");
         var bottom = stock.Bottom-s.Origin[2];
-        var exposedTop = report.Bands.First(b => b.Regions.All(r => r.Kind != "Layer")).To - s.Origin[2];
+        var exposedTop = (s.Flipped ? -s.Transfer!.FinishedBottom :
+            report.Bands.First(b => b.Regions.All(r => r.Kind != "Layer")).To) - s.Origin[2];
         if (Math.Abs(h.EndZ-bottom) > Tol || cycle.Profile == null && Math.Abs(h.EntryZ-exposedTop) > Tol)
             throw new InvalidDataException("Select a through hole in a flat plate supported at the blank bottom.");
         double z;

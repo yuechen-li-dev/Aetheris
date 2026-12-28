@@ -96,6 +96,12 @@ public sealed record InspectionPlan(InspectionItem[] Items)
                         return new InspectionAxis(candidates is [var match] ? match.Name : null,
                             a.XDatum, a.X - a.X0, a.YDatum, a.Y - a.Y0, a.Diameter);
                     }).ToArray();
+                // An imported single-site control has no authored Compose operation. A unique
+                // axis from the exact bound STEP walls belongs to its one declared target.
+                if (axes is [{ Target: null } axis] && (g.Quantity ?? 1)==1 && body!=null &&
+                    authored.GetValueOrDefault(g.Name)?.Targets is [var target] &&
+                    g.GeometricFaceIds.All(id=>body.Bindings.TryGetFaceBinding(new(id),out var b) && b.SourceStepEntityId!=null))
+                    axes[0] = axis with { Target = target };
                 if (axes.Length == 0 || axes.Any(a => a.Target == null))
                     issue = "Check the named vertical hole targets, pattern quantity and three orthogonal planar datums for basic locations.";
             }

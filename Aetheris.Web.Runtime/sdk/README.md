@@ -38,6 +38,13 @@ installed geometry after a successful bind. A clearance refusal records the
 tool component, obstacle and pose under `verification.findings[].fixtureContact`.
 See the [soft jaw walkthrough](../../../docs/public/firmament/cnc.md#grip-a-pre-sized-plate-in-soft-jaws).
 
+For a [two-setup drilled plate](../../../docs/public/firmament/cnc.md#turn-a-drilled-plate-over),
+use `worker.proposeCnc(partSource, assets, { flip: true })`. This selects the vise.
+After a successful LinuxCNC post, read `result.programs['op10.ngc']` and
+`result.programs['op20.ngc']` together with `result.receipt`. The single-file
+`result.program` is empty for this job. Check `verification.transfer` and
+`verification.failedSetup` in the parsed job for registration and clearance results.
+
 ```js
 const worker = await Aetheris.create({ worker: true });
 try {

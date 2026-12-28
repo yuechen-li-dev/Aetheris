@@ -25,9 +25,15 @@ internal static class CncPackage
 
     internal static CncJob Replay(CncJob job,string file)
     {
-        if (new FileInfo(file).Length > 64*1024*1024)
-            throw new InvalidDataException("LinuxCNC replay exceeds 64 MiB.");
-        return ControllerReplay.Review(job,File.ReadAllBytes(file),out _);
+        static byte[] Read(string path)
+        {
+            if (new FileInfo(path).Length > 64*1024*1024)
+                throw new InvalidDataException("LinuxCNC replay exceeds 64 MiB.");
+            return File.ReadAllBytes(path);
+        }
+        if (job.Setups.Length==1) return ControllerReplay.Review(job,Read(file),out _);
+        if (!Directory.Exists(file)) throw new InvalidDataException("Select the directory containing op10.ngc and op20.ngc.");
+        return ControllerReplay.ReviewPair(job,Read(Path.Combine(file,"op10.ngc")),Read(Path.Combine(file,"op20.ngc")),out _);
     }
 
     internal static void Review(CncJob job,string directory)
@@ -35,16 +41,18 @@ internal static class CncPackage
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory,"job.json"),JsonSerializer.Serialize(job,CliRunner.JsonOptions));
         File.WriteAllText(Path.Combine(directory,"review.html"),RemovalView.Render(job));
-        if (job.Setups is [{ PlateCycle.Vise: { } vise }])
+        for (int i=0;i<job.Setups.Length;i++)
         {
+            if (job.Setups[i].PlateCycle?.Vise is not { } vise) continue;
+            var prefix = job.Setups.Length==1 ? "" : i==0 ? "op10-" : "op20-";
             foreach (var jaw in new[] { vise.Fixed,vise.Moving })
             {
                 var source = jaw.Source;
                 var result = Aetheris.Kernel.Firmament.FirmamentBuildAndExport.CompileSource(source);
                 if (!result.IsSuccess)
                     throw new InvalidDataException($"Cannot build {jaw.Name}. " + string.Join(" | ",result.Diagnostics.Select(d => d.Message)));
-                File.WriteAllText(Path.Combine(directory,jaw.Name+".firmament"),source);
-                File.WriteAllText(Path.Combine(directory,jaw.Name+".step"),result.Value.StepText);
+                File.WriteAllText(Path.Combine(directory,prefix+jaw.Name+".firmament"),source);
+                File.WriteAllText(Path.Combine(directory,prefix+jaw.Name+".step"),result.Value.StepText);
             }
         }
     }
@@ -82,14 +90,14 @@ internal static class CncPackage
             }
             if (FirmamentDependencies.VerifyFile(full,true).Count != 0)
                 throw new InvalidDataException("Dependencies changed during compilation. Check the lock and rebuild.");
-            var path = Path.Combine(staged,"program.ngc");
-            File.WriteAllBytes(path,LinuxCncPost.Emit(job));
-            var checkedJob = Replay(job,path);
+            foreach (var (file,bytes) in LinuxCncPost.Programs(job))
+                File.WriteAllBytes(Path.Combine(staged,file),bytes);
+            var checkedJob = Replay(job,job.Setups.Length==1 ? Path.Combine(staged,"program.ngc") : staged);
             if (!checkedJob.CanPost) return checkedJob;
             Review(checkedJob,staged);
             File.WriteAllText(Path.Combine(staged,"replay.json"),JsonSerializer.Serialize(new
             {
-                manifest.Root, inputs, program = "program.ngc", checkedJob.Controller,
+                manifest.Root, inputs, program = job.Setups.Length==1 ? "program.ngc" : null, checkedJob.Controller,
                 jobSha256 = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(staged,"job.json"))))
             },CliRunner.JsonOptions));
             PublishDirectory(staged,output);

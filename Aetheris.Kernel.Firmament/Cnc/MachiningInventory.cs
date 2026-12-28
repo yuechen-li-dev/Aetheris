@@ -197,11 +197,44 @@ internal sealed class MachiningInventory(RemovalReport report)
         }
     }
 
+    // The cores drilled before the flip take their share of the bottom
+    // allowance. Facing that same material again would double-count it.
+    private double ExtraCore(Obligation hole) =>
+        (hole.From-report.Blank.Bottom)*Math.PI*Math.Pow(hole.Diameter!.Value/2,2);
+
+    private double BackFace => report.Bands[^1].Volume -
+        report.Features.Where(f=>f.SeatDiameter.HasValue).Sum(ExtraCore);
+
+    internal WorkBand[] SplitBands(FlipRegistration turn,bool back,double origin)
+    {
+        var bands = new List<WorkBand>();
+        if (back) bands.Add(new(-report.Blank.Bottom-origin,-turn.FinishedBottom-origin,BackFace));
+        else bands.Add(new(turn.FinishedTop-origin,report.Blank.Top-origin,report.Bands[0].Volume));
+        var holes = report.Features.Where(h => h.Diameter.HasValue && back == (h.SeatDiameter == null)).ToArray();
+        foreach (var band in report.Bands.Skip(1).SkipLast(1))
+        {
+            var volume = band.Regions.Where(r => r.Boundaries.Any(b => holes.Any(h => h.Operations.Contains(b.Operation))))
+                .Sum(r => r.Area*(band.To-band.From)+r.ConicalVolume);
+            bands.Add(back ? new(-band.To-origin,-band.From-origin,volume) : new(band.From-origin,band.To-origin,volume));
+        }
+        if (!back) bands.Add(new(report.Blank.Bottom-origin,turn.FinishedBottom-origin,holes.Sum(ExtraCore)));
+        return bands.OrderByDescending(b=>b.To).ToArray();
+    }
+
     internal SetupCoverage Assess(MillingSetup setup)
     {
         var ordered = new Dictionary<string,MachiningOperation>(StringComparer.Ordinal);
         var pending = work.Values.OrderBy(w => w.Id,StringComparer.Ordinal).ToList();
+        if (setup.Transfer != null)
+            pending.RemoveAll(w => w.Kind == "Facing" ? (w.Id=="face/bottom") != setup.Flipped :
+                w.Kind is "Shaft" or "Seat" && !setup.Holes.Any(h=>h.Name==w.Feature));
         var dependencies = pending.ToDictionary(w => w, w => new Dictionary<string,string>(w.Parents));
+        if (setup.Flipped)
+            foreach (var shaft in pending.Where(w=>w.Kind=="Shaft"))
+            {
+                dependencies[shaft].Remove("face/top");
+                dependencies[shaft]["face/bottom"]="Expose the back face after turning";
+            }
         // Preserve the surrounding stock until all interior machining is complete.
         if (setup.PlateCycle?.Profile != null)
             foreach (var profile in pending.Where(w => w.Kind == "Profile"))
@@ -224,7 +257,8 @@ internal sealed class MachiningInventory(RemovalReport report)
                 int index = Array.FindIndex(setup.Paths,p => p.Feature == (w.Feature ?? w.Id) && p.Kind == w.Kind);
                 var path = index < 0 ? null : setup.Paths[index];
                 bool hasPath = path is { Refusal: null, Stages.Length: > 0 };
-                var issue = cycle ? "Cyclic or unknown prerequisite." : w.Problem ?? path?.Refusal;
+                var problem = setup.Flipped && w.Id=="face/bottom" ? null : w.Problem;
+                var issue = cycle ? "Cyclic or unknown prerequisite." : problem ?? path?.Refusal;
                 var status = issue != null ? "Blocked" : !hasPath ? "Missing" : blockers.Length > 0 ? "Blocked" : "Planned";
                 var (reason, remedy) = issue != null
                     ? (issue, w.Id == "face/bottom" ? "Plan a second setup for the underside or supply stock with a finished base."
@@ -232,12 +266,26 @@ internal sealed class MachiningInventory(RemovalReport report)
                     : !hasPath ? Missing(w,setup)
                     : blockers.Length > 0 ? ("The path assumes an exposed entry.", "Resolve the prerequisites before using this path.")
                     : ("Path and prerequisites are present.", "Verify the complete setup before posting.");
-                ordered.Add(w.Id,new(w.Id,w.Kind,w.Feature,w.Top-setup.Origin[2],w.Bottom-setup.Origin[2],
-                    w.Shares.ToArray(),parents,group,status,hasPath ? index : null,blockers,reason,remedy)
+                var top = w.Top;
+                var bottom = w.Bottom;
+                var shares = w.Shares.ToArray();
+                if (setup.Flipped)
+                {
+                    (top,bottom)=(-bottom,-top);
+                    if (w.Id=="face/bottom") shares=[shares.Single() with { Volume=BackFace }];
+                }
+                else if (setup.Transfer != null && w.Kind=="Shaft")
+                {
+                    bottom=report.Blank.Bottom;
+                    shares=[..shares,new(report.Bands.Length-1,0,ExtraCore(report.Features.Single(h=>h.Name==w.Feature)))];
+                }
+                ordered.Add(w.Id,new(w.Id,w.Kind,w.Feature,top-setup.Origin[2],bottom-setup.Origin[2],
+                    shares,parents,group,status,hasPath ? index : null,blockers,reason,remedy)
                     { FinishVolume = path?.FinishVolume });
             }
         }
-        return new(setup.Name,ordered.Values.ToArray(),report.Blank.Volume-report.StepVolume,report.ResidualVolume);
+        return new(setup.Name,ordered.Values.ToArray(),setup.Transfer == null ? report.Blank.Volume-report.StepVolume :
+            ordered.Values.Sum(o=>o.Volume ?? 0),report.ResidualVolume);
     }
 
     private static (string,string) Missing(Work w, MillingSetup setup)

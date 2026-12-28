@@ -281,7 +281,7 @@ export class Aetheris {
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
   crossedGage(study: CrossedStudy): Promise<CrossedResult>;
   /** Review draft only. Bind part.firmament and shop.firmament and verify with buildCnc. */
-  proposeCnc(source: string, projectDocuments?: Readonly<Record<string,string>>, options?: { useVise?: boolean }): Promise<{
+  proposeCnc(source: string, projectDocuments?: Readonly<Record<string,string>>, options?: { useVise?: boolean; flip?: boolean }): Promise<{
     recoveredPlate?: { path: string; hash: string; hashKind: 'textSha256' | 'sha256'; faceCount: number;
       cuts: { feature: string; wallFaces: number[]; stepEntities: number[] }[] } | null;
     source: string; model: string; exits: number; tools: string[];
@@ -290,7 +290,7 @@ export class Aetheris {
   buildCnc(projectRoot: string, projectDocuments: Readonly<Record<string,string>>, options?: { post?: 'linuxcnc'; stockPreview?: boolean }): Promise<{
     /** Optional display data. Base64 little-endian runs of u32 count, f32 STEP height and f32 decoded stock height. */
     surface?: { width: number; height: number; runs: string } | null;
-    jobJson: string; reviewHtml: string; program: string | null; receipt: string | null;
+    jobJson: string; reviewHtml: string; program: string | null; programs?: Record<string,string> | null; receipt: string | null;
     inputs: Record<string,string>; issues: string[];
   }>;
   static create(options?: AetherisOptions): Promise<Aetheris>;

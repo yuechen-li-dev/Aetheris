@@ -157,12 +157,18 @@ def compare(setup, trace):
 
 def run(package, binary, output):
     receipt = json.loads((package / "replay.json").read_bytes())
-    program = package / "program.ngc"
     job = (package / "job.json").read_bytes()
-    digest = hashlib.sha256(program.read_bytes()).hexdigest()
-    if digest != receipt["controller"]["sha256"] or hashlib.sha256(job).hexdigest() != receipt["jobSha256"]:
+    setups = json.loads(job)["setups"]
+    names = ["program.ngc"] if len(setups) == 1 else ["op10.ngc", "op20.ngc"]
+    hashes = {name: hashlib.sha256((package / name).read_bytes()).digest() for name in names}
+    digest = hashes[names[0]] if len(names) == 1 else hashlib.sha256(b"".join(hashes.values())).digest()
+    if digest.hex() != receipt["controller"]["sha256"] or hashlib.sha256(job).hexdigest() != receipt["jobSha256"]:
         raise ValueError("Package differs from replay.json")
-    setup, = json.loads(job)["setups"]
+    for setup, name in zip(setups, names, strict=True):
+        run_setup(package, binary, output, setup, package / name, hashes[name].hex())
+
+
+def run_setup(package, binary, output, setup, program, digest):
     output.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=package.name + "-", dir=output))
     # G21 sets program units. Tool table values follow the machine's LINEAR_UNITS.
@@ -182,7 +188,7 @@ def run(package, binary, output):
             raise ValueError(f"rs274 failed in {work}: {result.stderr}")
     summary = {"programSha256": digest, **compare(setup, result.stdout)}
     (work / "comparison.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(package, work, json.dumps(summary))
+    print(program, work, json.dumps(summary))
 
 
 if __name__ == "__main__":

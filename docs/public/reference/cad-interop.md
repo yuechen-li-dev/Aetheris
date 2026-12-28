@@ -96,7 +96,8 @@ aetheris exchange qualify artifacts/local/fusion-assembly --json
 
 SOLIDWORKS needs a local default assembly template. Keep all the native files
 and staged STEP references together and open the root `.SLDASM` named by
-`job.native.path`. Fusion writes one local `assembly.f3d` in direct modeling mode.
+`job.native.path`. Fusion writes one local `assembly.f3d`. Static jobs use
+direct modeling. Jobs with joints use parametric mode.
 Both hosts reopen the saved assembly and record its references, local transforms
 and measurements. Display names can differ. The report maps each source path
 to the native occurrence name and definition.
@@ -110,9 +111,57 @@ the native files. The typed equivalents are `CadExchange.PrepareAssembly` with
 structured AP242 text and `CadExchange.VerifyAssemblyAsync`.
 
 Use one closed solid per part, up to 256 definitions including the root,
-4096 occurrences and 64 levels. The exchange transfers a solved pose. Native
-mates, motion, feature history, material appearance and PMI are outside this
-path. Direct STEP file input to the CLI remains single-part.
+4096 occurrences and 64 levels. The default exchange transfers a solved pose.
+Part feature history, material appearance and PMI stay in the source.
+Direct STEP file input to the CLI remains single-part.
+
+## Transfer native mates
+
+Add `--mates` to preserve the degrees of freedom of a Firmament mechanism.
+Try the [indexing slide](../../../fixtures/Canonical/AssemblyInterfaces/indexing-slide.firmament).
+Its table starts at 30° on a carriage 20 mm along the rail. The spindle
+sits 8 mm ahead of the carriage origin.
+
+```powershell
+$model = "fixtures/Canonical/AssemblyInterfaces/indexing-slide.firmament"
+aetheris exchange out solidworks artifacts/local/sw-slide $model --mates
+dotnet tools/Aetheris.Connectors/bin/Release/net10.0/Aetheris.Connectors.dll translate-solidworks artifacts/local/sw-slide
+aetheris exchange qualify artifacts/local/sw-slide --json
+
+aetheris exchange out fusion artifacts/local/fusion-slide $model --mates
+# Run AetherisExchange in Fusion and choose fusion-slide/request.json.
+aetheris exchange qualify artifacts/local/fusion-slide --json
+```
+
+Use a physical base and top-level parts. Parts without drivers are grounded.
+The connector takes each axis from the parent port's Z direction.
+
+| Firmament | SOLIDWORKS | Fusion |
+| --- | --- | --- |
+| Fixed | Lock | Rigid |
+| Revolute | Coincident pivot points and parallel axes | Revolute |
+| Prismatic | Collinear guides and parallel transverse references | Slider |
+| SliderCrank wrist | Rod point on piston pin axis | Revolute |
+
+For a [slider-crank](../../../fixtures/Canonical/AssemblyInterfaces/slider-crank-closure.firmament),
+drive the crank. The host solves the rod angle and piston travel through
+the wrist connection. The connector uses the wrist location on the rod
+and the axis of the crank. The wrist removes two transverse freedoms in
+SOLIDWORKS because the other mates already keep the pin axes parallel.
+
+Each host reopens the result and drives one independent joint at a time,
+15° or 2 mm beyond the authored pose. The motion check compares every
+occurrence with Firmament's kinematic solution, including stationary parts
+and followers. The archive stays at the authored pose. `nativeJoints`
+counts the joint relations and `motionChecks` counts the probes. The
+reported maximum errors include the default pose and all probes.
+
+These samples check placement and motion transfer. They do not establish
+clearance throughout travel. Motion clips, end stops, contact simulation,
+gear coupling, other loop types, springs and articulated subassemblies are
+outside this path. A Gear interface checks engagement at a pose. It does
+not specify how the shafts are mounted or which member drives a carrier.
+Omit `--mates` when you need only the solved pose.
 
 ## Send a family to Revit
 

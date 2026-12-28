@@ -1,0 +1,32 @@
+// Rotary inspection table on a sliding carriage. Travel is along X.
+// The vertical spindle sits 8 mm ahead of the carriage origin.
+Units: mm
+Template<L:Length, W:Length, H:Length> Struct Stock {
+    Box Body { size: [L,W,H] }
+}
+Template<R:Length> Struct Table {
+    Circle2 Rim { center: [0mm,0mm]; radius: R }
+    Circle2 Witness { center: [R/2,0mm]; radius: 2mm }
+    Profile Section {
+        Loop Outer { Rim |> TraceLoop }
+        Loop Hole { Witness as InnerBoundary |> TraceLoop }
+    }
+    Extrude Body { profile: Section; from: 0mm; to: 6mm }
+}
+Assembly IndexingSlide {
+    <Assembly IndexingSlide>
+        <Part Rail = Stock<L:140mm,W:48mm,H:10mm>>
+            Semantic Guide { DatumFrame Frame = [0,0,10] x [0,1,0] y [0,0,1] z [1,0,0]; }
+        </Part>
+        <Part Carriage = Stock<L:60mm,W:48mm,H:8mm>>
+            Semantic Foot { DatumFrame Frame = [0,0,0] x [0,1,0] y [0,0,1] z [1,0,0]; }
+            Semantic Pivot { DatumFrame Frame = [8,0,8] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        </Part>
+        <Part Disk = Table<R:20mm>>
+            Semantic Hub { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        </Part>
+    </Assembly>
+    anchor: IndexingSlide.Rail.Guide;
+    Interface<Prismatic> Travel { a: IndexingSlide.Rail.Guide; b: IndexingSlide.Carriage.Foot; state: 20mm; }
+    Interface<Revolute> Index { a: IndexingSlide.Carriage.Pivot; b: IndexingSlide.Disk.Hub; state: 30deg; }
+}

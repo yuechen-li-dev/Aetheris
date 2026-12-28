@@ -1,10 +1,11 @@
-"""One-shot Fusion script. No saved design, cloud upload, command listener or startup hook."""
+"""One-shot Fusion exchange with local archives and no cloud upload or startup hook."""
 import hashlib
 import json
 import math
 from pathlib import Path
 import traceback
 
+import adsk
 import adsk.core as core
 import adsk.fusion as fusion
 
@@ -143,6 +144,89 @@ def outbound(app, folder, item):
                 measured=measured)
 
 
+def constrain(root, uses, joints):
+    # Occurrence attributes survive archive reload and distinguish repeated parts.
+    driven = {j['child'] for j in joints}
+    for name, occ in uses.items():
+        occ.attributes.add('Aetheris', 'usage', name)
+        if occ.isGroundToParent:
+            occ.isGroundToParent = False
+        occ.isGrounded = name not in driven
+    for j in joints:
+        a, b = uses[j['parent']], uses[j['child']]
+        kind = j['kind']
+        geometry = None
+        if kind != 'Fixed':
+            # Attach the axis to the parent so it follows an upstream moving joint.
+            inv = a.transform2.copy()
+            if not inv.invert():
+                raise ValueError('Singular frame on ' + j['name'])
+            frame = j['frame']
+            sketch = a.component.sketches.add(a.component.xYConstructionPlane)
+            sketch.name = j['name'] + ' axis'
+            def point(t):
+                p = core.Point3D.create(*[frame[i+12] / 10 + t * frame[i+8] for i in range(3)])
+                p.transformBy(inv)
+                return sketch.modelToSketchSpace(p)
+            line = sketch.sketchCurves.sketchLines.addByTwoPoints(point(0), point(1))
+            axis = line.createForAssemblyContext(a)
+            geometry = fusion.JointGeometry.createByCurve(axis, fusion.JointKeyPointTypes.StartKeyPoint)
+            sketch.isLightBulbOn = False
+        spec = root.asBuiltJoints.createInput(b, a, geometry)
+        along = fusion.JointDirections.ZAxisJointDirection
+        if kind in ('Revolute', 'Wrist'):
+            ok = spec.setAsRevoluteJointMotion(along)
+        elif kind == 'Prismatic':
+            ok = spec.setAsSliderJointMotion(along)
+        elif kind == 'Fixed':
+            ok = spec.setAsRigidJointMotion()
+        else:
+            raise ValueError('Unsupported joint ' + kind)
+        if not ok:
+            raise ValueError('Could not define ' + j['name'])
+        joint = root.asBuiltJoints.add(spec)
+        joint.name = j['name']
+
+
+def drive(root, joints, local):
+    uses = {o.attributes.itemByName('Aetheris', 'usage').value: o for o in root.occurrences}
+    native = {j.name: j for j in root.asBuiltJoints}
+    if len(native) != len(joints):
+        raise ValueError('Reopened joint count changed')
+    driven = {j['child'] for j in joints}
+    if any(o.isGrounded != (name not in driven) for name, o in uses.items()):
+        raise ValueError('Grounded occurrences changed')
+    evidence = []
+    for j in joints:
+        joint = native[j['name']]
+        motion = joint.jointMotion
+        kind = j['kind']
+        if (joint.occurrenceOne != uses[j['child']] or joint.occurrenceTwo != uses[j['parent']]
+                or joint.isSuppressed or not {'Fixed': fusion.RigidJointMotion, 'Revolute': fusion.RevoluteJointMotion,
+                                              'Wrist': fusion.RevoluteJointMotion,
+                                              'Prismatic': fusion.SliderJointMotion}[kind].cast(motion)):
+            raise ValueError('Reopened joint changed: ' + j['name'])
+        observed = None
+        if j['expected'] is not None:
+            rotary = kind == 'Revolute'
+            field = 'rotationValue' if rotary else 'slideValue'
+            start = getattr(motion, field)
+            goal = start + (math.radians(j['delta']) if rotary else j['delta'] / 10)
+            setattr(motion, field, goal)
+            adsk.doEvents()
+            core.Application.get().activeViewport.refresh()
+            if abs(getattr(motion, field) - goal) > 1e-8:
+                raise ValueError(f"{j['name']} failed to drive: {getattr(motion, field)} vs {goal}, "
+                                 f"parent ground {joint.occurrenceOne.isGroundToParent}, "
+                                 f"rigid groups {joint.occurrenceOne.rigidGroups.count}, "
+                                 f"motion {motion.objectType}")
+            observed = {name: local(o.transform2) for name, o in uses.items()}
+            setattr(motion, field, start)
+            adsk.doEvents()
+        evidence.append(dict(name=j['name'], kind=kind, observed=observed))
+    return evidence
+
+
 def assembly(app, path, request, data):
     import re
     folder = path.parent
@@ -201,6 +285,7 @@ def assembly(app, path, request, data):
         finally:
             doc.close(False)
 
+    uses = {}
     def populate(parent, d, parent_world):
         if d['sha256']:
             if not parent.bRepBodies.add(bodies[d['name']]):
@@ -226,6 +311,8 @@ def assembly(app, path, request, data):
                 comp.name = defs[i]['name']
                 shared[i] = (comp, world)
                 populate(comp, defs[i], world)
+            if d is defs[-1]:
+                uses[use['name']] = instance
             if not instance.transform2.isEqualTo(placement):
                 raise ValueError('Fusion misplaced ' + use['name'] + ': ' + str(local(instance.transform2)))
 
@@ -256,6 +343,9 @@ def assembly(app, path, request, data):
             product = design(doc)
             product.designType = fusion.DesignTypes.DirectDesignType
             populate(product.rootComponent, defs[-1], core.Matrix3D.create())
+            if request['schema'] == 'aetheris.assembly/2':
+                product.designType = fusion.DesignTypes.ParametricDesignType
+                constrain(product.rootComponent, uses, request['joints'])
             app.activeViewport.fit()
             writer = product.exportManager
             if archive.exists() or not writer.execute(writer.createFusionArchiveExportOptions(str(archive))):
@@ -268,13 +358,14 @@ def assembly(app, path, request, data):
             raise ValueError('Cannot reopen Fusion assembly.')
         try:
             inspect(design(doc).rootComponent, len(defs) - 1)
+            evidence = drive(design(doc).rootComponent, request['joints'], local) if request.get('joints') else None
         finally:
             doc.close(False)
         if None in observed or sha != digest(archive):
             raise ValueError('Missing definitions or changed archive.')
         with receipt.open('x', encoding='utf-8') as stream:
             json.dump(dict(schema=request['schema'], requestSha256=hashlib.sha256(data).hexdigest(),
-                           version=app.version, nativeSha256=sha, definitions=observed),
+                           version=app.version, nativeSha256=sha, definitions=observed, joints=evidence),
                       stream, indent=2, allow_nan=False)
         return 1, 1
     finally:
@@ -285,7 +376,7 @@ def assembly(app, path, request, data):
 def process(app, path):
     data = path.read_bytes()
     request = json.loads(data.decode('utf-8-sig'))
-    if request.get('schema') == 'aetheris.assembly/1':
+    if request.get('schema') in ('aetheris.assembly/1', 'aetheris.assembly/2'):
         return assembly(app, path, request, data)
     sending = request.get('direction') == 'out' and request.get('schema') == 'aetheris.exchange/2'
     incoming = request.get('direction', 'in') == 'in' and request.get('schema') == 'aetheris.exchange/1'

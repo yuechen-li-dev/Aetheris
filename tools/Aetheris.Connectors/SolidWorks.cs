@@ -261,6 +261,12 @@ internal static partial class SolidWorks
             return MeasureBody(app, model);
         }
 
+        internal void AddJointFrames(AssemblyRequest job, int definition)
+        {
+            RequireActive();
+            CreateJointFrames(app, model, job, definition);
+        }
+
         internal static Measurement MeasureBody(Session app, object model)
         {
             // swSolidBody = 0, swSheetBody = 1. Include hidden bodies.

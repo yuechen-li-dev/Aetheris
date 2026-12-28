@@ -18,7 +18,7 @@ public static partial class CadExchange
         var receipt = JsonSerializer.Deserialize<AssemblyReceipt>(
             File.ReadAllBytes(Path.Combine(dir, job.Provider + ".json")), ExchangeFiles.Json);
         var native = Path.Combine(dir, job.Output);
-        if (receipt is not { Schema: AssemblyRequest.Protocol, Definitions: not null }
+        if (receipt is not { Definitions: not null } || receipt.Schema != job.Schema
             || receipt.RequestSha256 != ExchangeFiles.Digest(request) || string.IsNullOrWhiteSpace(receipt.Version)
             || receipt.Definitions.Length != defs.Length || new FileInfo(native).Length == 0
             || receipt.NativeSha256 != ExchangeFiles.Digest(native))
@@ -44,6 +44,30 @@ public static partial class CadExchange
             }
         }
         Visit(defs.Length - 1, defs[^1].Name, Transform3D.Identity, Transform3D.Identity);
+        var checks = 0;
+        if (job.Joints is { } joints)
+        {
+            if (receipt.Joints?.Length != joints.Length)
+                throw new InvalidDataException("Missing reopened native joint checks. Update the host connector.");
+            foreach (var (j, actual) in joints.Zip(receipt.Joints))
+            {
+                if (actual.Name != j.Name || actual.Kind != j.Kind || actual.Observed?.Count != j.Expected?.Count)
+                    throw new InvalidDataException($"Missing or incorrect native joint {j.Name}.");
+                if (j.Expected == null) continue;
+                foreach (var (name, target) in j.Expected)
+                {
+                    if (!actual.Observed!.TryGetValue(name, out var m)) throw new InvalidDataException($"Missing {j.Name} pose for {name}.");
+                    Transform3D.FromRowMajor(m);
+                    double shift = Math.Sqrt(Enumerable.Range(12,3).Sum(k => Math.Pow(m[k]-target[k],2)));
+                    double rotation = Enumerable.Range(0,12).Max(k => Math.Abs(m[k]-target[k]));
+                    if (!(shift <= PositionMm && rotation <= 1e-8))
+                        throw new InvalidDataException($"{j.Name} drive misplaced {name} by {shift:G6} mm, rotation matrix error {rotation:G6}.");
+                    maxShift = Math.Max(maxShift, shift);
+                    maxRotation = Math.Max(maxRotation, rotation);
+                }
+                checks++;
+            }
+        }
         using var client = independent ? new FreeCadClient() : null;
         var geometry = new List<object>();
         if (client != null)
@@ -64,9 +88,9 @@ public static partial class CadExchange
         var occt = client == null ? null : (await client.QueryAsync(new { op = "version" }, cancellation)).GetProperty("occt").GetString();
         var report = Path.Combine(dir, $"check-{Guid.NewGuid():N}", "report.json");
         var result = new AssemblyDelivery(job.Provider,receipt.Version,new(native,receipt.NativeSha256),parts,
-            defs.Length - parts, placements.Count,solids,maxShift,maxRotation,occt,report);
+            defs.Length - parts, placements.Count,solids,maxShift,maxRotation,occt,report,job.Joints?.Length ?? 0,checks);
         Directory.CreateDirectory(Path.GetDirectoryName(report)!);
-        Write(report, new { schema = "aetheris.assembly-check/1", result, receipt.RequestSha256, placements, geometry });
+        Write(report, new { schema = "aetheris.assembly-check/1", result, receipt.RequestSha256, placements, geometry, receipt.Joints });
         return result;
 
         void Visit(int index, string path, Transform3D parent, Transform3D observedParent)

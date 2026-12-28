@@ -3,6 +3,8 @@ using System.Text.Json;
 using Aetheris.Interop;
 using Aetheris.Kernel.Firmament;
 using Aetheris.Kernel.Firmament.FirmamentV2;
+using Aetheris.Kernel.Firmament.Assembly;
+using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.CLI;
 
@@ -12,17 +14,18 @@ internal static class ExchangeCommand
     {
         const string usage = """
             Usage: aetheris exchange prepare NEW_JOB_DIR NATIVE_FILE... [--json]
-                   aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step|ASSEMBLY.firmasm [--json]
+                   aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step|ASSEMBLY.firmasm [--mates] [--json]
                    aetheris exchange out revit NEW_JOB_DIR PART.firmament|PART.step... [--json]
                    aetheris exchange receive-solidworks NEW_JOB_DIR PART.step CAPTURE.json [--json]
                    aetheris exchange convert JOB_DIR [--json]
                    aetheris exchange qualify JOB_DIR [--json]
             Revit receives one family. Every part becomes one of its types, also when one file names several parts of a Template.
-            Convert checks host measurements and the AP242 round trip. Qualify also requires FreeCAD.
+            --mates transfers fixed, revolute and prismatic joints between top-level parts.
+            Convert checks part round trips or reopened assembly poses. Qualify adds FreeCAD measurements.
             """;
         if (args.Length == 0 || args[0] is "--help" or "-h")
         {
-            CommandHelp.Write(args.Length == 0 ? stderr : stdout, usage, "Exchange native parts with a licensed CAD host.",
+            CommandHelp.Write(args.Length == 0 ? stderr : stdout, usage, "Exchange parts and assemblies with a licensed CAD host.",
                 "aetheris exchange prepare new-job plate.x_t --json");
             return args.Length == 0 ? 1 : 0;
         }
@@ -36,15 +39,15 @@ internal static class ExchangeCommand
                 var check = FamilyExchange.Check(saved);
                 return Write(check.Passed, check);
             }
+            bool mates = args is ["out", _, _, _, "--mates"];
+            if (mates) args = args[..^1];
             if (args is ["out", var provider, var destination, var input])
             {
                 var profile = ExchangeProfile.All.SingleOrDefault(p => p.Id == provider)
                     ?? throw new ArgumentException("Choose solidworks, fusion or revit.");
-                var (text, assembly) = ReadInput(input);
-                var job = assembly ? CadExchange.PrepareAssembly(destination, profile.Host, text)
-                    : CadExchange.PrepareOutbound(destination, profile.Host, input, text);
+                var job = mates ? PrepareMechanism(destination, profile.Host, input) : PrepareStatic(destination, profile.Host, input);
                 return Write(true, new { job.Directory, job.RequestPath, provider,
-                    next = profile.Instructions, expected = assembly ? job.NativeAssembly : "0." + profile.NativeExtension,
+                    next = profile.Instructions, expected = job.NativeAssembly ?? "0." + profile.NativeExtension,
                     afterTranslation = $"aetheris exchange qualify \"{job.Directory}\" --json" });
             }
             if (args is ["convert" or "qualify", var folder] && CadExchange.IsAssemblyJob(folder))
@@ -90,6 +93,79 @@ internal static class ExchangeCommand
             stdout.WriteLine(JsonSerializer.Serialize(new { success, job }, options));
             return success ? 0 : 1;
         }
+    }
+
+    private static PreparedJob PrepareStatic(string dir, ExchangeHost host, string input)
+    {
+        var (text, assembly) = ReadInput(input);
+        return assembly ? CadExchange.PrepareAssembly(dir, host, text)
+            : CadExchange.PrepareOutbound(dir, host, input, text);
+    }
+
+    private static PreparedJob PrepareMechanism(string dir, ExchangeHost host, string input)
+    {
+        // Keep the solved placement, joint frames and verification poses from one compilation.
+        var path = Path.GetFullPath(input);
+        var result = Path.GetExtension(path).ToLowerInvariant() switch
+        {
+            ".firmasm" => new FirmamentAssemblyDocumentCompiler().CompileFile(path).Compilation,
+            ".firmament" => new AssemblyM1Pipeline().CompileFile(path),
+            _ => throw new ArgumentException("Native mates require a Firmament assembly. STEP supplies a pose only.")
+        };
+        if (!result.IsSuccess || result.Ir is not { } ir)
+            throw new InvalidDataException(string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var instances = ir.Instances.ToDictionary(x => x.StableId);
+        var root = ir.RootInstanceStableId;
+        if (ir.Mates.Any(m => m.GearResult != null))
+            throw new InvalidDataException("Gear engagement checks do not define native motion coupling. Omit --mates to transfer the assembled pose.");
+        if (ir.Closures.Any(c => c.Kind != "SliderCrank") || ir.Springs.Count != 0 || ir.Instances.Any(x => x.StableId != root &&
+                (x.ParentStableId != root || x.Kind != AssemblyInstanceKind.Part)))
+            throw new InvalidDataException("Native mates require top-level parts without springs. Only SliderCrank closures are supported. Omit --mates for a static assembly.");
+        string Name(string id) => instances[id].Path.Segments.Last();
+        var joints = new List<ExchangeJoint>();
+        var derived = ir.Closures.SelectMany(c => c.DerivedJoints).ToHashSet();
+        var basis = Transform3D.FromRowMajor(instances[root].ResolvedTransform!.Matrix).Inverse();
+        foreach (var joint in (ir.Joints ?? []).Concat(ir.FrameDependencies))
+        {
+            if (joint.ParentOccurrenceId == root && joint.Family == MechanicalInterfaceFamily.Fixed) continue;
+            if (joint.ParentOccurrenceId == root || joint.Family is not (MechanicalInterfaceFamily.Fixed or
+                    MechanicalInterfaceFamily.Revolute or MechanicalInterfaceFamily.Prismatic))
+                throw new InvalidDataException($"{joint.Name}: use a physical base part and a Fixed, Revolute or Prismatic interface.");
+            var frame = Transform3D.FromRowMajor(joint.ParentLocalFrame.Matrix)
+                * Transform3D.FromRowMajor(instances[joint.ParentOccurrenceId].ResolvedTransform!.Matrix) * basis;
+            double step = derived.Contains(joint.Name) ? 0 : joint.Family switch
+            {
+                MechanicalInterfaceFamily.Revolute => 15,
+                MechanicalInterfaceFamily.Prismatic => 2,
+                _ => 0
+            };
+            Dictionary<string,double[]>? expected = null;
+            if (step != 0)
+            {
+                var moved = AssemblyKinematics.Evaluate(ir, new Dictionary<string,double> { [joint.Name] = joint.DefaultState + step });
+                if (!moved.IsSuccess) throw new InvalidDataException(string.Join(" | ", moved.Diagnostics.Select(d => d.Message)));
+                expected = moved.Instances.Where(x => x.StableId != root).ToDictionary(x => Name(x.StableId),
+                    x => (Transform3D.FromRowMajor(x.ResolvedTransform!.Matrix) * basis).ToRowMajor());
+            }
+            joints.Add(new(joint.Name, joint.Family.ToString(), Name(joint.ParentOccurrenceId), Name(joint.ChildOccurrenceId),
+                frame.ToRowMajor(), step, expected));
+        }
+        foreach (var closure in ir.Closures)
+        {
+            // The wrist joins the rod to the sliding part along the crank axis.
+            // Only the crank is commanded. The native solver must close the loop.
+            var frame = joints.Single(j => j.Name == closure.CrankJoint).Frame.ToArray();
+            var slider = joints.Single(j => j.Name == closure.SliderJoint);
+            var wrist = closure.WristLocal;
+            var origin = (Transform3D.FromRowMajor(instances[closure.WristOccurrenceId].ResolvedTransform!.Matrix) * basis)
+                .Apply(new Point3D(wrist[0], wrist[1], wrist[2]));
+            (frame[12], frame[13], frame[14]) = (origin.X, origin.Y, origin.Z);
+            joints.Add(new(closure.Name, "Wrist", Name(closure.WristOccurrenceId), slider.Child, frame, 0, null));
+        }
+        if (joints.Count == 0) throw new InvalidDataException("No part-to-part joints. Add an interface or omit --mates.");
+        var export = AssemblyIrAp242Exporter.Export(result);
+        if (!export.IsSuccess) throw new InvalidDataException(string.Join(" | ", export.Diagnostics.Select(d => d.Message)));
+        return CadExchange.PrepareAssembly(dir, host, export.Value, joints.ToArray());
     }
 
     private static (string Step, bool Assembly) ReadInput(string input)

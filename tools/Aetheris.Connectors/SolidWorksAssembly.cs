@@ -40,6 +40,7 @@ internal static partial class SolidWorks
                 WithPart(app, Path.Combine(dir, d.Name + ".step"), doc =>
                 {
                     doc.Measure();
+                    if (job.Joints != null) doc.AddJointFrames(job, i);
                     if (doc.Save(files[i]) != 0) throw new IOException($"Save warning on {d.Name}.");
                 });
             else
@@ -50,6 +51,7 @@ internal static partial class SolidWorks
                     if (app.Invoke("IAssemblyDoc", model, "AddComponents3", paths, transforms,
                         paths.Select(_ => "").ToArray()) is not Array added || added.Length != paths.Length)
                         throw new InvalidDataException($"Could not insert all components in {d.Name}.");
+                    if (job.Joints != null) Constrain(app, model, d.Children, added.Cast<object>().ToArray(), job.Joints);
                     app.Invoke("IModelDoc2", model, "ViewZoomtofit2");
                     if (Part.SaveCopy(app, model, files[i]) != 0) throw new IOException($"Save warning on {d.Name}.");
                 });
@@ -58,11 +60,16 @@ internal static partial class SolidWorks
 
         var seen = new Dictionary<int,object>();
         var observed = new ObservedComponent[defs.Length];
-        WithAssembly(files[^1], root => Read(root, defs.Length - 1));
+        JointEvidence[]? evidence = null;
+        WithAssembly(files[^1], root =>
+        {
+            Read(root, defs.Length - 1);
+            if (job.Joints != null) evidence = Drive(app, root, defs[^1].Children, job.Joints);
+        });
         if (seen.Count != defs.Length || !files.Select(ExchangeFiles.Digest).SequenceEqual(hashes))
             throw new InvalidDataException("Missing or changed native assembly references.");
-        var report = new AssemblyReceipt(AssemblyRequest.Protocol, ExchangeFiles.Digest(Path.Combine(dir,"request.json")),
-            (string)app.Call("RevisionNumber"), hashes[^1], observed);
+        var report = new AssemblyReceipt(job.Schema, ExchangeFiles.Digest(Path.Combine(dir,"request.json")),
+            (string)app.Call("RevisionNumber"), hashes[^1], observed, evidence);
         using var output = File.Open(receipt, FileMode.CreateNew);
         JsonSerializer.Serialize(output, report, ExchangeFiles.Json);
 

@@ -9,6 +9,72 @@ namespace Aetheris.CLI.Tests;
 
 public sealed class ExchangeCommandTests
 {
+    [Fact]
+    public async Task NativeJointChecksRejectFrozenFollowersAndWrongAxesEvenWhenTheRestPoseMatches()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Aetheris.slnx"))) root = root.Parent;
+        var source = Path.Combine(root!.FullName, "fixtures/Canonical/AssemblyInterfaces/indexing-slide.firmament");
+        var work = Directory.CreateTempSubdirectory("native-joints-");
+        try
+        {
+            var dir = Path.Combine(work.FullName, "job");
+            string At(string file) => Path.Combine(dir, file);
+            using var log = new StringWriter();
+            Assert.True(CliRunner.Run(["exchange", "out", "fusion", dir, source, "--mates", "--json"], log, log) == 0, log.ToString());
+            var job = JsonNode.Parse(File.ReadAllText(At("request.json")))!;
+            Assert.Equal("aetheris.assembly/2", job["schema"]!.ToString());
+            var defs = job["definitions"]!.AsArray();
+            foreach (var d in defs.Where(d => d!["sha256"] != null))
+                d!["measured"] = JsonSerializer.SerializeToNode(new { volume = 1, area = 1, faces = 1,
+                    centroid = new double[3], bounds = new double[6] });
+            var joints = job["joints"]!.AsArray();
+            var travel = joints.Single(j => j!["name"]!.ToString() == "Travel")!;
+            var index = joints.Single(j => j!["name"]!.ToString() == "Index")!;
+            Assert.Equal(30, travel["expected"]!["Disk"]![12]!.GetValue<double>(), 8);
+            Assert.Equal(Math.Sqrt(0.5), index["expected"]!["Disk"]![0]!.GetValue<double>(), 8);
+            Assert.Equal(28, index["expected"]!["Disk"]![12]!.GetValue<double>(), 8);
+            File.WriteAllText(At("assembly.f3d"), "simulated archive");
+            void Record() => File.WriteAllText(At("fusion.json"), JsonSerializer.Serialize(new {
+                schema = "aetheris.assembly/2", version = "test", requestSha256 = Digest(At("request.json")),
+                nativeSha256 = Digest(At("assembly.f3d")), definitions = defs,
+                joints = joints.Select(j => new { name = j!["name"], kind = j["kind"], observed = j["expected"] }) }));
+            Record();
+            Assert.Equal(2, (await CadExchange.VerifyAssemblyAsync(dir, false)).MotionChecks);
+            var disk = travel["expected"]!["Disk"]!;
+            disk[12] = 28;
+            Record();
+            Assert.Contains("Travel drive misplaced Disk", (await Assert.ThrowsAsync<InvalidDataException>(
+                () => CadExchange.VerifyAssemblyAsync(dir, false))).Message);
+            disk[14] = 20;
+            Record();
+            Assert.Contains("Travel drive misplaced Disk", (await Assert.ThrowsAsync<InvalidDataException>(
+                () => CadExchange.VerifyAssemblyAsync(dir, false))).Message);
+            var receipt = JsonNode.Parse(File.ReadAllText(At("fusion.json")))!;
+            receipt.AsObject().Remove("joints");
+            File.WriteAllText(At("fusion.json"), receipt.ToJsonString());
+            Assert.Contains("Missing reopened native joint", (await Assert.ThrowsAsync<InvalidDataException>(
+                () => CadExchange.VerifyAssemblyAsync(dir, false))).Message);
+            var loop = Path.Combine(work.FullName, "loop");
+            var closure = Path.Combine(Path.GetDirectoryName(source)!, "slider-crank-closure.firmament");
+            Assert.Equal(0, CliRunner.Run(["exchange", "out", "solidworks", loop, closure, "--mates", "--json"], log, log));
+            var mechanism = JsonNode.Parse(File.ReadAllText(Path.Combine(loop,"request.json")))!["joints"]!.AsArray();
+            Assert.Equal(4, mechanism.Count);
+            Assert.Single(mechanism, j => j!["kind"]!.ToString() == "Wrist");
+            var crank = Assert.Single(mechanism, j => j!["expected"] != null)!;
+            Assert.Equal("Crank", crank["name"]!.ToString());
+            var angle = Math.PI/12;
+            double y = 44*Math.Cos(angle) + Math.Sqrt(145*145 - Math.Pow(44*Math.Sin(angle),2));
+            Assert.Equal(y, crank["expected"]!["Piston"]![13]!.GetValue<double>(), 8);
+            var unsupported = Path.Combine(work.FullName, "unsupported");
+            var nested = Path.Combine(Path.GetDirectoryName(source)!, "nested-occurrence-frames.firmament");
+            Assert.Equal(1, CliRunner.Run(["exchange", "out", "solidworks", unsupported, nested, "--mates", "--json"], log, log));
+            Assert.Contains("top-level parts", log.ToString());
+            Assert.False(Directory.Exists(unsupported));
+        }
+        finally { work.Delete(true); }
+    }
+
     [Theory]
     [InlineData("fusion")]
     [InlineData("solidworks")]

@@ -12,14 +12,20 @@ internal sealed record Component(string Name, string? Sha256, Usage[] Children)
 {
     internal string FileName => Name + (Sha256 == null ? ".SLDASM" : ".SLDPRT");
 }
-internal sealed record AssemblyRequest(string Schema, string Provider, string SourceSha256, Component[] Definitions)
+/// <summary>Frame in assembly mm, Z along the axis. Probe delta in degrees or mm from the exported pose.</summary>
+public sealed record ExchangeJoint(string Name, string Kind, string Parent, string Child, double[] Frame,
+    double Delta, Dictionary<string,double[]>? Expected);
+internal sealed record JointEvidence(string Name, string Kind, Dictionary<string,double[]>? Observed);
+internal sealed record AssemblyRequest(string Schema, string Provider, string SourceSha256, Component[] Definitions,
+    ExchangeJoint[]? Joints = null)
 {
     internal const string Protocol = "aetheris.assembly/1";
+    internal const string Mechanism = "aetheris.assembly/2";
     internal string Output => Provider == "fusion" ? "assembly.f3d" : Definitions[^1].FileName;
     internal static AssemblyRequest Read(string dir)
     {
         var job = JsonSerializer.Deserialize<AssemblyRequest>(File.ReadAllBytes(Path.Combine(dir,"request.json")), ExchangeFiles.Json);
-        if (job is not { Schema: Protocol, Definitions.Length: >= 2 and <= 256 }
+        if (job is not { Schema: Protocol or Mechanism, Definitions.Length: >= 2 and <= 256 }
             || !ExchangeProfile.All.Any(p => p.Id == job.Provider) || job.Definitions[^1].Sha256 != null
             || job.SourceSha256 != ExchangeFiles.Digest(Path.Combine(dir,"assembly.step")))
             throw new InvalidDataException("Invalid assembly request or changed STEP. Stage the assembly again.");
@@ -40,24 +46,65 @@ internal sealed record AssemblyRequest(string Schema, string Provider, string So
                 Transform3D.FromRowMajor(child.Local);
             }
         }
+        if ((job.Schema == Mechanism) != (job.Joints != null)) throw new InvalidDataException("Assembly protocol mismatch.");
+        if (job.Joints is { } joints)
+        {
+            var children = job.Definitions[^1].Children;
+            var tree = joints.Where(j => j.Kind != "Wrist").ToArray();
+            var names = children.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+            if (names.Count != children.Length || tree.Length == 0 || tree.Length >= names.Count ||
+                children.Any(c => job.Definitions[c.Definition].Sha256 == null) ||
+                joints.DistinctBy(j => j.Name).Count() != joints.Length || tree.DistinctBy(j => j.Child).Count() != tree.Length)
+                throw new InvalidDataException("Expected a tree of uniquely named part joints.");
+            var drivers = tree.ToDictionary(j => j.Child);
+            var derived = new HashSet<string>();
+            foreach (var wrist in joints.Where(j => j.Kind == "Wrist"))
+            {
+                if (!drivers.TryGetValue(wrist.Parent, out var rod) || rod.Kind != "Revolute" ||
+                    !drivers.TryGetValue(rod.Parent, out var crank) || crank.Kind != "Revolute" || crank.Expected == null ||
+                    !drivers.TryGetValue(wrist.Child, out var slider) || slider.Kind != "Prismatic" ||
+                    !derived.Add(rod.Name) || !derived.Add(slider.Name))
+                    throw new InvalidDataException($"Invalid slider-crank closure {wrist.Name}.");
+            }
+            foreach (var j in joints)
+            {
+                Transform3D.FromRowMajor(j.Frame);
+                var passive = j.Kind is "Fixed" or "Wrist" || derived.Contains(j.Name);
+                if (!names.Contains(j.Parent) || !names.Contains(j.Child) || j.Kind is not ("Fixed" or "Revolute" or "Prismatic" or "Wrist")
+                    || passive != (j.Expected == null) || passive != (j.Delta == 0)
+                    || j.Expected != null && !names.SetEquals(j.Expected.Keys))
+                    throw new InvalidDataException($"Invalid native joint {j.Name}.");
+                var seen = new HashSet<string>();
+                if (j.Expected is { } expected)
+                {
+                    foreach (var m in expected.Values) Transform3D.FromRowMajor(m);
+                    var before = children.Single(c => c.Name == j.Child).Local;
+                    if (before.Zip(expected[j.Child]).All(pair => Math.Abs(pair.First - pair.Second) < 1e-10))
+                        throw new InvalidDataException($"Motion probe for {j.Name} did not move its child.");
+                }
+                for (var node = j.Child; drivers.TryGetValue(node, out var link); node = link.Parent)
+                    if (!seen.Add(node)) throw new InvalidDataException($"Joint cycle at {node}.");
+            }
+        }
         return job;
     }
 }
 internal sealed record ObservedComponent(string Name, string? NativeSha256, Measurement? Measured, Usage[] Children);
-internal sealed record AssemblyReceipt(string Schema, string RequestSha256, string Version, string NativeSha256, ObservedComponent[] Definitions);
+internal sealed record AssemblyReceipt(string Schema, string RequestSha256, string Version, string NativeSha256,
+    ObservedComponent[] Definitions, JointEvidence[]? Joints = null);
 public sealed record AssemblyDelivery(string Provider, string HostVersion, NativeDelivery Native, int PartDefinitions,
     int AssemblyDefinitions, int Occurrences, int Solids, double MaxTranslationErrorMm, double MaxRotationElementError,
-    string? OcctVersion, string ReportPath);
+    string? OcctVersion, string ReportPath, int NativeJoints = 0, int MotionChecks = 0);
 
 public static partial class CadExchange
 {
     public static bool IsAssemblyJob(string directory)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"request.json")));
-        return doc.RootElement.GetProperty("schema").GetString() == AssemblyRequest.Protocol;
+        return doc.RootElement.GetProperty("schema").GetString() is AssemblyRequest.Protocol or AssemblyRequest.Mechanism;
     }
 
-    public static PreparedJob PrepareAssembly(string directory, ExchangeHost host, string assemblyStep)
+    public static PreparedJob PrepareAssembly(string directory, ExchangeHost host, string assemblyStep, ExchangeJoint[]? joints = null)
     {
         if (host == ExchangeHost.Revit) throw new ArgumentException("Revit receives families of single parts, not assemblies.", nameof(host));
         var read = Step242AssemblyImporter.Import(assemblyStep);
@@ -74,7 +121,8 @@ public static partial class CadExchange
         var source = Path.Combine(job.Directory, "assembly.step");
         File.WriteAllText(source, assemblyStep);
         Add(tree.RootDefinitionStableId, null, 0);
-        Write(job.RequestPath, new AssemblyRequest(AssemblyRequest.Protocol, profile.Id, ExchangeFiles.Digest(source), defs.ToArray()));
+        Write(job.RequestPath, new AssemblyRequest(joints == null ? AssemblyRequest.Protocol : AssemblyRequest.Mechanism,
+            profile.Id, ExchangeFiles.Digest(source), defs.ToArray(), joints));
         return job with { NativeAssembly = AssemblyRequest.Read(job.Directory).Output };
 
         int Add(string key, string? occurrence, int depth)

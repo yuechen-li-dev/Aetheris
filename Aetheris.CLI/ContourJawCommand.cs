@@ -96,7 +96,7 @@ internal static class ContourJawCommand
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                     File.WriteAllText(destination,data);
                 }
-                Directory.Move(stage,output);
+                CncPackage.PublishDirectory(stage,output);
             }
             finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
             if(json)stdout.WriteLine(JsonSerializer.Serialize(new {command="cnc-jaws",success=true,output,report},CliRunner.JsonOptions));

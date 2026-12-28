@@ -58,6 +58,7 @@ public static partial class Program
                 "draftFea" => DraftFea(request),
                 "solveFea" => SolveFea(request),
                 "proposeCnc" => ProposeCnc(request),
+                "judgeQuotes" => JudgeQuotes(request),
                 "buildCnc" => BuildCnc(request),
                 "inspectionFixture" => InspectFixture(request),
                 "crossedGage" => AnalyzeGage(request),
@@ -365,6 +366,7 @@ public static partial class Program
         IReadOnlyDictionary<string, double[]>? PmiOffsets = null,
         string? Node = null, FirmamentSketchEditRequest? SketchEdit = null,
         string? FinishKind = null, int? EdgeId = null, string? Body = null, string? Target = null, bool UseVise = false, bool Flip = false, string? ShopSource = null, string? ShopProfile = null,
+        Aetheris.Kernel.Firmament.Cnc.QuoteLot[]? QuoteLots = null,
         string? FixtureSource = null, Aetheris.Kernel.Firmament.Cnc.InspectionProbe? Probe = null, bool AllowAccessTrial = false,
         bool StockPreview = false, Aetheris.Kernel.Firmament.Analysis.CrossedStudy? Study = null,
         Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null);

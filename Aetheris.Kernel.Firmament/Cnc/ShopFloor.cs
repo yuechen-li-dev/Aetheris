@@ -84,7 +84,7 @@ internal sealed partial class CncBinding
         try
         {
             reader.ReadLibrary();
-            reader.CheckClaims(e=>!IsBuiltIn(e.Kind) && !reader.policies.ContainsKey(e.Name) && !reader.floors.ContainsKey(e.Name) && !reader.mounts.ContainsKey(e.Name));
+            reader.CheckClaims(e=>!IsBuiltIn(e.Kind) && !reader.policies.ContainsKey(e.Name) && !reader.floors.ContainsKey(e.Name) && !reader.quotePolicies.ContainsKey(e.Name) && !reader.mounts.ContainsKey(e.Name));
             return reader;
         }
         catch(Rejection error) { throw new InvalidDataException(error.Message,error); }

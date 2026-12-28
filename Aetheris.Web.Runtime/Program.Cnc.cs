@@ -12,6 +12,18 @@ namespace Aetheris.Web.Runtime;
 
 public static partial class Program
 {
+    private static object JudgeQuotes(WebRequest request)
+    {
+        if (request.ShopSource is not { Length: > 0 and <= 250_000 } library ||
+            request.ShopProfile is not { Length: > 0 } profile || request.QuoteLots is not { Length: > 0 and <= 10000 } lots)
+            throw new WebRuntimeException("quote-input","Provide a Firmament library up to 250,000 characters, a profile and 1–10,000 lots.");
+        try { return QuoteRouting.Evaluate(library,profile,lots); }
+        catch (Exception error) when (error is ArgumentException or InvalidDataException or FormatException)
+        {
+            throw new WebRuntimeException("quote-policy",error.Message);
+        }
+    }
+
     private static object ProposeCnc(WebRequest request)
     {
         if (request.Source is not { Length: > 0 and <= 8_000_000 } source)

@@ -1,0 +1,18 @@
+// Example sourcing terms per independent lot. These do not reserve capacity.
+Concept QuotePolicy {
+    maxMakeMinutes: Float
+    dayValueUsd: Float
+    allowGeometry: Bool
+    allowSubcontract: Bool
+}
+
+Instance Economy: QuotePolicy {
+    maxMakeMinutes: 480
+    dayValueUsd: 0
+    allowGeometry: false
+    allowSubcontract: true
+}
+Instance Rush = Economy with { dayValueUsd: 50 }
+Instance Busy = Economy with { maxMakeMinutes: 30 }
+Instance Planning = Economy with { allowGeometry: true }
+Instance Restricted = Economy with { allowSubcontract: false }

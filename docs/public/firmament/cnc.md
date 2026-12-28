@@ -755,4 +755,25 @@ Step-down and step-over must be positive and no larger than flute length and dia
 - The compiler compares the nominal removal volume with the reimported STEP. Downstream features such as the mount's perimeter chamfer are reported separately. A zero net difference cannot establish local agreement.
 - `validate` builds the job in memory. `build` writes a directory. Use [dependency locks](inventory.md) to detect changes to the shop or imported part.
 
+## Compare sourcing options
+
+Use [the example sourcing library](../../../fixtures/Canonical/CNC/quoting.firmament) with
+`QuoteRouting.Evaluate(library, profile, lots)` or the browser SDK's
+`judgeQuotes(library, profile, lots)`. The library is self-contained Firmament.
+Each named `QuotePolicy` instance can inherit values through an ordinary `with` update.
+
+Supply comparable direct USD costs for **one complete lot** before margin or minimum,
+positive whole delivery days and optional positive whole due days. Make requires
+total shop minutes. Buy and Subcontract require an offer reference. Leave unavailable
+prices null. The policy limits make time per lot with `maxMakeMinutes`,
+gates rough geometry estimates with `allowGeometry`, and can block outsourced
+machining through `allowSubcontract`. These limits do not schedule a batch.
+
+JudgmentEngine ranks eligible routes by lowest direct USD plus delivery days times
+`dayValueUsd`, the internal value of a day saved. Both numeric policy values
+must be finite and nonnegative. Ties use ordinal route names. The result records
+all checks and score inputs, the winner and the runner-up. An empty eligible set
+returns a null winner. Supplier identity, equivalence, quoted terms and shop
+availability require independent confirmation.
+
 See also [Concepts](../reference/language/requirements.md) and [solids and features](../reference/language/solids-and-features.md).

@@ -275,12 +275,27 @@ export interface FeaResult {
   /** [x,y,z] mm and von Mises MPa at recovered stress sites. */
   stress: [number,number,number,number][];
 }
+export interface QuoteOffer {
+  directUsd: number | null; days: number | null; reference?: string;
+  makeMinutes?: number; geometry?: boolean; problem?: string;
+}
+export interface QuoteLot { dueDays: number | null; make: QuoteOffer; buy: QuoteOffer; subcontract: QuoteOffer }
+export type QuoteRoute = 'Make' | 'Buy' | 'Subcontract';
+export interface QuoteDecision {
+  policyVersion: string; winner: { id: QuoteRoute; value: QuoteRoute } | null; runnerUp: QuoteRoute | null; tieBroken: boolean;
+  candidates: {
+    id: QuoteRoute; admissible: boolean; totalScore: number | null;
+    rules: { id: string; result: { passed: boolean; code: string; measured: number; limit: number; evidence: string } }[];
+    scores: { id: string; weight: number; result: { utility: number; rawValue: number; unit: string; evidence: string } }[];
+  }[];
+}
 export class Aetheris {
   draftFea(source: string): Promise<{ source: string; generated: boolean }>;
   solveFea(source: string): Promise<FeaResult>;
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
   crossedGage(study: CrossedStudy): Promise<CrossedResult>;
   /** Review draft only. Bind part.firmament and shop.firmament and verify with buildCnc. */
+  judgeQuotes(shopSource: string, shopProfile: string, quoteLots: readonly QuoteLot[]): Promise<QuoteDecision[]>;
   proposeCnc(source: string, projectDocuments?: Readonly<Record<string,string>>, options?: { useVise?: boolean; flip?: boolean; shopSource?: string; shopProfile?: string }): Promise<{
     recoveredPlate?: { path: string; hash: string; hashKind: 'textSha256' | 'sha256'; faceCount: number;
       sections: { feature: string; kind: string; from: number; to: number; capFace: number; wallFaces: number[]; stepEntities: number[]; radius?: number|null }[];

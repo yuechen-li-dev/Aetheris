@@ -270,6 +270,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             policies.Add(item.Name, Policy(item,concepts));
         BindFloors();
         BindJawMounts();
+        BindQuotePolicies();
         return assertion;
     }
 
@@ -310,7 +311,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var selected = approved.Select(n => capabilities[n]).ToArray();
         if (selected.Select(c => c.Tool).Distinct().Count() != selected.Length)
             throw root.Error("boreCapabilities", "Choose one evidence revision per assembly.");
-        bool Ordinary(Entry e) => !mounts.ContainsKey(e.Name) && !floors.ContainsKey(e.Name) && !capabilities.ContainsKey(e.Name) && e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
+        bool Ordinary(Entry e) => !quotePolicies.ContainsKey(e.Name) && !mounts.ContainsKey(e.Name) && !floors.ContainsKey(e.Name) && !capabilities.ContainsKey(e.Name) && e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
         CheckClaims(Ordinary);
 
         var setupNames = root.Names("setups");

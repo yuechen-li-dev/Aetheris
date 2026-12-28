@@ -33,6 +33,33 @@ Instance ReviewVise: SoftJawVise {
     clearance: 0.5mm
 }
 
+// Review fixture. Compression is the measured change across the spacer
+// at the declared clamp setting. Replace both with shop calibration data.
+Concept JawMount {
+    vise: SoftJawVise
+    preloadNewtons: Float
+    calibrationNewtons: Float
+    compression: Length
+    spacerHeight: Length
+    spacerLength: Length
+    boltPitch: Length
+    boltFromBack: Length
+    screwLength: Length
+    stopSocket: Length
+}
+Instance ReviewMount: JawMount {
+    vise: ReviewVise
+    preloadNewtons: 1000.0
+    calibrationNewtons: 1000.0
+    compression: 0.005mm
+    spacerHeight: 25mm
+    spacerLength: 64mm
+    boltPitch: 52mm
+    boltFromBack: 6mm
+    screwLength: 22mm
+    stopSocket: 8mm
+}
+
 Record RectangularStock {
     material: String
     width: Length

@@ -23,6 +23,8 @@ internal static class LinuxCncPost
         return new() { ["op10.ngc"]=Write(a,ControllerReplay.Front), ["op20.ngc"]=Write(b,ControllerReplay.Back) };
     }
 
+    internal static byte[] Emit(MountedJawPlan mounted) => Write(mounted.Setup,null);
+
     private static byte[] Write(MillingSetup setup, string? instruction)
     {
         var output = new StringBuilder();

@@ -46,7 +46,7 @@ public sealed record ControllerReplay(string Dialect, string Frame, string Sha25
         }
     }
 
-    private static MillingSetup Decode(MillingSetup setup,LinuxCncReader parsed)
+    internal static MillingSetup Decode(MillingSetup setup,LinuxCncReader parsed)
     {
         var program = setup.Program!;
         var expected = program.Events;

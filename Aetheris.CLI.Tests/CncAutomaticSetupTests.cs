@@ -66,6 +66,54 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
     }
 
     [Fact]
+    public void MountedPairUsesOneFrameAndOneToolWithReplayedStock()
+    {
+        var dir=ReviewFolder();
+        string step=Path.Combine(dir,"input.step"),shop=Path.Combine(dir,"shop.firmament");
+        File.WriteAllText(step,ExportPlate(Design("CNC/contour-stock")));
+        var source=Design("CNC/shop");
+        JsonElement Mount(int code,string folder,params string[] extra)=>Run(code,["cnc-jaws",step,
+            "--shop",shop,"--profile","Production","--output",Path.Combine(dir,folder),"--mount","ReviewMount",..extra]);
+        File.WriteAllText(shop,source.Replace("preloadNewtons: 1000.0","preloadNewtons: 500.0"));
+        Mount(0,"good","--post","linuxcnc");
+        var target=Path.Combine(dir,"good","mounted");
+        var program=File.ReadAllLines(Path.Combine(target,"program.ngc"));
+        Assert.Single(program.Where(line=>line.EndsWith(" M6",StringComparison.Ordinal)));
+        using var doc=JsonDocument.Parse(File.ReadAllText(Path.Combine(target,"job.json")));
+        var fixture=doc.RootElement.GetProperty("fixture");
+        Assert.Equal(24.0025,fixture.GetProperty("freeGap").GetDouble(),7);
+        Assert.Equal(8.5,fixture.GetProperty("screwEngagement").GetDouble());
+        using var receipt=JsonDocument.Parse(File.ReadAllText(Path.Combine(target,"replay.json")));
+        var stock=receipt.RootElement.GetProperty("controller").GetProperty("stock");
+        Assert.Equal(2,stock.GetArrayLength());
+        Assert.All(stock.EnumerateArray(),s=>Assert.True(s.GetProperty("verified").GetBoolean()));
+        var altered=Path.Combine(dir,"altered.ngc");
+        File.WriteAllLines(altered,program.Select(l=>l.Replace(" Z-4 F480"," Z-4.3 F480")));
+        Assert.Contains("differs",Mount(1,"deeper","--replay-nc",altered).GetProperty("message").GetString());
+        Assert.False(Directory.Exists(Path.Combine(dir,"deeper")));
+    }
+
+    [Theory]
+    [InlineData("preloadNewtons: 1000.0","preloadNewtons: 1500.0","calibrated")]
+    [InlineData("spacerHeight: 25mm","spacerHeight: 29mm","Spacer")]
+    [InlineData("boltFromBack: 6mm","boltFromBack: 11mm","counterbores")]
+    [InlineData("screwLength: 22mm","screwLength: 30mm","engagement")]
+    [InlineData("travelY: 110mm","travelY: 12mm","travel")]
+    public void UnverifiedMountPublishesNothing(string before,string after,string message)
+    {
+        var dir=ReviewFolder();
+        var output=Path.Combine(dir,"blocked");
+        var step=Path.Combine(dir,"input.step");
+        var shop=Path.Combine(dir,"shop.firmament");
+        File.WriteAllText(step,ExportPlate(Design("CNC/contour-stock")));
+        File.WriteAllText(shop,Design("CNC/shop").Replace(before,after));
+        var result=Run(1,"cnc-jaws",step,"--shop",shop,"--profile","Production","--output",output,
+            "--mount","ReviewMount","--post","linuxcnc");
+        Assert.Contains(message,result.GetProperty("message").GetString(),StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(output));
+    }
+
+    [Fact]
     public void OpposedArcsOnOnePivotNeedASeparateRotationalStop()
     {
         // Synthetic hook. The upper flat can push but cannot pull.
@@ -86,6 +134,19 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
         Assert.Equal(1,located.Stop!.Face);
         Assert.Equal(-1,located.Stop.Center.Y,6);
         Assert.NotEmpty(ExportPlate(located.Stop.Source));
+        var shop=Design("CNC/shop");
+        Assert.Contains("turn",Assert.Throws<InvalidDataException>(()=>MountedJawPlan.Create(loose,shop,"ReviewMount")).Message);
+        var mounted=MountedJawPlan.Create(located,shop,"ReviewMount");
+        Assert.Contains("StopRail",mounted.Steps.Keys);
+        Assert.Contains("RegisterRight",mounted.Steps.Keys);
+        var fixture=mounted.Fixture;
+        var events=mounted.Setup.Program!.Events;
+        // A tall lip outside cutter and shank reach still hits the holder.
+        var obstacle=Array.FindIndex(fixture.Obstacles,o=>o.Name=="FixedCarrier fence");
+        fixture.Obstacles[obstacle]=fixture.Obstacles[obstacle] with
+            {Name="Tall carrier",Y0=fixture.FixedBlank.Y0+11,Z1=45};
+        var contact=Assert.Throws<InvalidDataException>(()=>mounted.CheckAssembly(events));
+        Assert.Contains("holder cannot clear Tall carrier",contact.Message);
         Assert.Contains("smaller",Assert.Throws<InvalidDataException>(()=>Plan(9)).Message);
     }
 

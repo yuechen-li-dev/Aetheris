@@ -8,6 +8,9 @@ public sealed record FixtureContact(string Component, string Obstacle, string To
 internal static class ViseClearance
 {
     internal static FixtureContact? First(ViseSetup vise, MotionEvent move, CncAssembly tool)
+        => First(vise.Obstacles,vise.Clearance,move,tool);
+
+    internal static FixtureContact? First(IEnumerable<FixtureBox> obstacles,double clearance,MotionEvent move,CncAssembly tool)
     {
         FixtureContact? first = null;
         double dz = move.To.Z-move.From.Z;
@@ -26,7 +29,7 @@ internal static class ViseClearance
             return new(xy,move.From.Z+t*dz);
         }
 
-        foreach (var box in vise.Obstacles)
+        foreach (var box in obstacles)
         {
             Check("cutter",box,0,tool.Cutter.FluteLength,tool.Cutter.Diameter/2);
             if (tool.Stickout > tool.Cutter.FluteLength)
@@ -38,7 +41,7 @@ internal static class ViseClearance
         void Check(string component,FixtureBox box,double low,double high,double r)
         {
             const double epsilon = 1e-6;
-            var gap = vise.Clearance+epsilon;
+            var gap = clearance+epsilon;
             if (Math.Min(move.From.Z,move.To.Z)+low > box.Z1+gap ||
                 Math.Max(move.From.Z,move.To.Z)+high < box.Z0-gap) return;
             int budget = 2048;
@@ -68,7 +71,7 @@ internal static class ViseClearance
                 if (reach <= epsilon || level >= 40 || --budget <= 0)
                 {
                     if (first == null || a < first.Fraction)
-                        first = new(component,box.Name,tool.Name,move.Kind,a,At(a),vise.Clearance);
+                        first = new(component,box.Name,tool.Name,move.Kind,a,At(a),clearance);
                     return;
                 }
                 Search(a,mid,level+1);

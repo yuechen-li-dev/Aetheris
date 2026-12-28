@@ -101,8 +101,43 @@ internal static class OpenShoulder
         for(int i=rows-1;i>=0;i--)
         {
             MillPoint Shift(MillPoint p)=>p with {Y=p.Y-i*step};
-            chains.Add(offset.Select(m=>new MillMove(Shift(m.Start),Shift(m.End),
-                m.Center is { } c?Shift(c):null,m.Sweep)).ToArray());
+            // Keep the cutter just clear of the lip on outside entry. Long
+            // tangent extensions on the early passes can enter the opposite jaw.
+            var row=new List<MillMove>();
+            double limit=y0-r-.75;
+            foreach(var m in offset)
+            {
+                var a=Shift(m.Start);
+                var b=Shift(m.End);
+                MillPoint? center=m.Center is { } c?Shift(c):null;
+                // Upper arcs can cross the limit twice. Intersect their X
+                // interval with the portion of the supporting circle above it.
+                if(center is { } o)
+                {
+                    double radius=o.Distance(a),dy=limit-o.Y;
+                    if(dy>=radius)continue;
+                    if(dy>0)
+                    {
+                        double half=Math.Sqrt(radius*radius-dy*dy);
+                        if(a.X>=o.X+half || b.X<=o.X-half)continue;
+                        if(a.X<o.X-half)a=new(o.X-half,limit);
+                        if(b.X>o.X+half)b=new(o.X+half,limit);
+                    }
+                    if(b.X-a.X>Tol)row.Add(new(a,b,o,
+                        Math.Atan2(b.Y-o.Y,b.X-o.X)-Math.Atan2(a.Y-o.Y,a.X-o.X)));
+                }
+                else
+                {
+                    if(Math.Max(a.Y,b.Y)<=limit)continue;
+                    MillPoint Intersect()=>new(a.X+(b.X-a.X)*(limit-a.Y)/(b.Y-a.Y),limit);
+                    if(a.Y<limit)a=Intersect();
+                    else if(b.Y<limit)b=Intersect();
+                    if(b.X-a.X>Tol)row.Add(new(a,b));
+                }
+            }
+            if(row.Count==0 || row.Skip(1).Where((m,k)=>row[k].End.Distance(m.Start)>Tol).Any())
+                throw new InvalidDataException("Cannot keep the open approach connected. Change the step-over.");
+            chains.Add(row.ToArray());
         }
         var links=new List<MillLink>();
         MillPoint? previous=null;

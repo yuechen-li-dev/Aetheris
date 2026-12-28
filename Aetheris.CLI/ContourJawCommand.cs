@@ -9,13 +9,19 @@ namespace Aetheris.CLI;
 
 internal static class ContourJawCommand
 {
-    const string Usage="aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output <new-folder> [--stop-diameter mm] [--json]";
+    const string Usage="aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output <new-folder> [--stop-diameter mm] [--mount ReviewMount [--post linuxcnc | --replay-nc file]] [--json]";
 
     internal static int Run(string[] args,TextWriter stdout,TextWriter stderr)
     {
         bool json=args.Contains("--json");
         if(args is ["--help"] or ["-h"]){stdout.WriteLine(Usage);return 0;}
         var options=args.Where(s=>s!="--json").ToArray();
+        string? mount=null,replay=null;
+        bool post=false;
+        if(options is [..,"--post","linuxcnc"]) { post=true; options=options[..^2]; }
+        else if(options is [..,"--replay-nc",var nc]) { replay=nc; options=options[..^2]; }
+        if(options is [..,"--mount",var instance]) { mount=instance; options=options[..^2]; }
+        else if(post || replay!=null) {stderr.WriteLine(Usage);return 2;}
         double? stopDiameter=null;
         if(options is [..,"--stop-diameter",var value] &&
             double.TryParse(value,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mm) &&
@@ -53,11 +59,14 @@ internal static class ContourJawCommand
                 files.Add("LocatorTip.firmament",stop.Source);
                 files.Add("LocatorTip.step",tip.Value.StepText);
             }
+            if(mount!=null)
+                MountedPackage.Add(files,pair,library,mount,Hash(text),post,replay);
             var location=pair.JawsAloneConstrainXYTheta ? "Jaws constrain planar motion." :
+                pair.Stop!=null && mount!=null ? "Install the bolted stop rail after removing the preload spacer." :
                 pair.Stop!=null ? "Planar location requires the separate stop. Provide and verify its mount." :
                 "Underconstrained in plane. Provide a locator or regenerate with --stop-diameter in mm.";
             static string Hash(string value)=>Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
-            var report=new {part=Path.GetFileName(path),stepTextSha256=Hash(text),shopTextSha256=Hash(library),pair,
+            var report=new {part=Path.GetFileName(path),stepTextSha256=Hash(text),mount,post,shopTextSha256=Hash(library),pair,
                 location,scope="Nominal XY fit on the supplied shape. Check clamp load, mounting, stock state, tolerances and machine clearances separately."};
             files.Add("fit.svg",ContourJawDrawing.Render(grip,pair));
             files.Add("jaws.json",JsonSerializer.Serialize(report,CliRunner.JsonOptions));
@@ -75,7 +84,16 @@ internal static class ContourJawCommand
             }
             finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
             if(json)stdout.WriteLine(JsonSerializer.Serialize(new {command="cnc-jaws",success=true,output,report},CliRunner.JsonOptions));
-            else stdout.WriteLine($"{profile} · opening {pair.Opening:0.###} mm · nominal contacts {pair.Fixed.ContactArea:0.##} / {pair.Moving.ContactArea:0.##} mm² · {pair.CirChecks} CIR checks\n{location}\n{report.scope}\n{output}");
+            else
+            {
+                stdout.WriteLine($"{profile} · opening {pair.Opening:0.###} mm · nominal contacts {pair.Fixed.ContactArea:0.##} / {pair.Moving.ContactArea:0.##} mm² · {pair.CirChecks} CIR checks");
+                if(mount!=null)
+                {
+                    string status=post?"posted and replayed":replay!=null?"replay checked":"plan checked";
+                    stdout.WriteLine($"Mounted · {mount} · {status} · software review only · see mounted/SETUP.md");
+                }
+                stdout.WriteLine($"{location}\n{report.scope}\n{output}");
+            }
             return 0;
         }
         catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException or FormatException)

@@ -22,7 +22,7 @@ material, datum or process approval.
 | Step | Demonstration | Gate |
 | --- | --- | --- |
 | M20 | Fit a rounded plate and a supplier pawl. | Generate editable jaw solids, measure contact and clearance, distinguish planar restraint from a fit that lets the part turn. |
-| M21 | Cut the jaw blanks. | Derive the paths from the jaw models, verify against STEP and cross-check both programs. Independently held blanks first. Mounted-pair machining needs a modeled preload spacer, fasteners and carrier clearance. |
+| M21 | Cut the jaw blanks. | Both independently held blanks and the [mounted pair under declared preload](../reports/2026-12/mounted-jaws.md) have STEP stock checks and LinuxCNC replay. The mounted pair includes carriers, mounting hardware, a removable spacer and a registered stop rail. |
 | M22 | Register the profiled work in the second setup. | Check actual transferred stock against the seats, stop and walls before replaying cuts. |
 | M23 | Reuse a fixture after a revision. | Distinguish keep, recut and replace by comparing actual contact, remaining wall and access. |
 | M24 | Review the complete job in Helios. | Present part and jaw machining separately, show contact and relief, and explain any missing locator or setup checks. |

@@ -318,7 +318,7 @@ public static class ContourJaws
             """+"\n";
     }
 
-    static string Source(string name,double width,double depth,double height,double grip,MillMove[] path)
+    internal static string Source(string name,double width,double depth,double height,double grip,MillMove[] path,string holes="")
     {
         var guides=new StringBuilder();
         var names=new List<string>();
@@ -350,7 +350,7 @@ public static class ContourJaws
               Compose jaw {
                 Base backing { profile: stock; from: 0mm; to: {{N(height-grip)}}mm; role: Stock }
                 Boss land { on: Top; profile: wall; height: {{N(grip)}}mm }
-              }
+            {{holes}}  }
             }
             """+"\n";
     }

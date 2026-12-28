@@ -108,7 +108,28 @@ aetheris build artifacts/local/grip/MovingJaw-cam/review.firmament --post linuxc
 
 Review each `review.html`, including the holding vise and approaches. The cut opens toward local −Y. Each pass starts outside stock and follows a compensated chain of tangent lines and arcs. The stock check compares the swept result to the compiled jaw STEP. Files named `FixedJaw.step` and `MovingJaw.step` **inside a machining review** describe the holding fixture. The contour jaws are in the top-level folder.
 
-The fit drawing and report describe the generated revision. Editing a jaw requires another fit check as well as a lock update and machining replay. These jobs do not model cutting an installed, preloaded pair or machining mounting holes. Software review alone cannot qualify a physical setup.
+The fit drawing and report describe the generated revision. Editing a jaw requires another fit check as well as a lock update and machining replay. Use the following workflow to cut both shoulders in place.
+
+### Machine a mounted pair
+
+Choose a `JawMount` instance for the vise in your shop profile. The example shop includes `ReviewMount`. Its preload and spacer calibration are illustrative. Use measured values for your own fixture.
+
+```sh
+aetheris cnc-jaws artifacts/local/grip.step --shop fixtures/Canonical/CNC/shop.firmament --profile Production --output artifacts/local/mounted-grip --mount ReviewMount --post linuxcnc
+```
+
+For a part that can still turn, try `--stop-diameter 3` immediately before `--mount`. The mounted job requires planar restraint. Omit `--post linuxcnc` to inspect the setup without generating NC.
+
+Open `mounted/SETUP.md` first. The top-level fit models and individual jaw jobs remain available for comparison. Only `mounted/` includes the prepared blanks, hardware, carriers and common program.
+
+1. Review the pre-counterbored blanks and receiver locations. The screws and tapped holes use nominal diameter envelopes. The program assumes all mounting features are already prepared.
+2. Compare the free and loaded spacer widths to your measurements. The model interpolates compression from zero up to the declared calibration load. It refuses extrapolation. Check the loaded opening and fixture dimensions independently.
+3. Review the cuts with the spacer in place and the part and stop rail absent. G54 is at blank top, centered between the loaded jaw backs. The program cuts the fixed shoulder, retracts and crosses to the moving shoulder. Clearance checks include the cutter, shank, holder and opposite blank.
+4. After release, the spacer comes out. If the setup calls for a locator, the rail registers on two dowels and bolts through the bed from underneath. Check access before choosing this mount.
+
+`mounted/job.json` records component placements, input hashes and motion. With posting enabled, `mounted/replay.json` binds the job and controller bytes to the two stock checks. To check an existing program, repeat the command with a fresh output folder and replace `--post linuxcnc` with `--replay-nc artifacts/local/mounted-grip/mounted/program.ngc`.
+
+This is a geometric software review. It cannot establish clamping force, jaw deflection, fastener strength or safe operation on a particular machine.
 
 ## Turn a drilled plate over
 

@@ -634,7 +634,7 @@ internal static class CanonicalStaticAuthoring
             else
             {
                 if (mapping.Value is not DeclarationSyntax declaration || declaration.Body is null || declaration.Name is null
-                    || (conceptVolumes ? declaration.Type.Name.Text is not ("Sphere" or "Box" or "Cylinder" or "Cone" or "Frustum" or "Torus")
+                    || (conceptVolumes ? declaration.Type.Name.Text is not ("Sphere" or "Box" or "Cylinder" or "Cone" or "Frustum" or "Torus" or "Extrude" or "Revolve")
                         : declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "EdgeFinish" or "Panel" or "Section")
                             && domainResults?.Contains(declaration.Type.Name.Text) != true))
                 { diagnostics.Add(Prefix + "pattern-body-invalid:" + patternName); return; }

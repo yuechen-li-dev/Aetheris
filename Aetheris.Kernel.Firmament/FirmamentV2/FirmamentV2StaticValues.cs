@@ -168,6 +168,17 @@ public static partial class FirmamentV2Parser
         var projected = (DeclarationSyntax)Project(model);
         return new(projected, declarations, values, located);
 
+        ExpressionSyntax Known(ExpressionSyntax e, int depth) => depth > 64 ? e : e switch
+        {
+            ReferenceSyntax or MemberSyntax when FirmamentSyntaxValues.Reference(e) is { } name => inputs?.FirstOrDefault(v => v.Name == name && v.Value.NumericValue is not null) is { } input ? Literal(input, e.Span)
+                : statics.Where(d => d.Name?.Text == name).ToArray() is [{ Initializer: { } initial }] ? new SequenceSyntax(SequenceKind.Tuple, [new(null, Known(initial is ToleranceSyntax t ? t.Nominal : initial, depth + 1), null, e.Span)], e.Span) : e,
+            BinarySyntax b => b with { Left = Known(b.Left, depth + 1), Right = Known(b.Right, depth + 1) },
+            UnarySyntax u => u with { Operand = Known(u.Operand, depth + 1) },
+            SequenceSyntax { Kind: SequenceKind.Tuple } s => s with { Items = s.Items.Select(i => i with { Value = Known(i.Value, depth + 1) }).ToArray() },
+            CallSyntax c => c with { Arguments = c.Arguments.Select(i => i with { Value = Known(i.Value, depth + 1) }).ToArray() },
+            _ => e
+        };
+
         FirmamentV2ValueExpression? ValueExpression(ExpressionSyntax e, FirmamentV2PrimitiveType expected)
         {
             var text = source.Substring(e.Span.Start, e.Span.Length);
@@ -205,6 +216,8 @@ public static partial class FirmamentV2Parser
                 }
                 catch (System.Text.Json.JsonException) { return null; }
             }
+            // An intrinsic takes numbers. Values that it names are worked out first: Cos(lean / 2).
+            if (e is CallSyntax call && FirmamentSyntaxValues.Reference(call.Target) is { } function && FirmamentNumericEvaluation.Intrinsics.Contains(function)) e = Known(call, 0);
             if (!FirmamentSyntaxValues.TryMeasure(e, inferred == FirmamentV2PrimitiveType.Time ? "s" : unit, out var n)) return null;
             // An intrinsic call such as Tan(60deg) has no decimal point in its text but a fractional result.
             if (inferred == FirmamentV2PrimitiveType.Int && e is CallSyntax && n != Math.Truncate(n)) inferred = FirmamentV2PrimitiveType.Float;

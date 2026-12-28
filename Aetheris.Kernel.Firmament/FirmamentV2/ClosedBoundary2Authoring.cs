@@ -64,6 +64,9 @@ internal static class ClosedBoundary2Authoring
             var boundFields = scalars is null ? fields : new FirmamentSyntaxFields(boundDeclaration, diagnostics);
             if (scalars is not null) boundFields.Word("Role");
             var shape = Bind(source, boundDeclaration, boundFields, diagnostics);
+            // Values are not bound yet on the first pass. What needs them waits for the pass that has them.
+            if (shape is null && scalars is null && diagnostics.Count > beforeBinding && declaration.Body!.Statements.OfType<FieldSyntax>()
+                .SelectMany(f => FirmamentSyntaxTraversal.Expressions(f.Value)).Any(e => e is ReferenceSyntax or MemberSyntax)) { diagnostics.RemoveRange(beforeBinding, diagnostics.Count - beforeBinding); continue; }
             fields = boundFields;
             // Unbound template/record expressions remain with their specialization
             // owner. Successful shape binding must consume every authored field.

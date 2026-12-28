@@ -391,6 +391,25 @@ Radial Pattern Bolts { source: Bolt; about: Main; count: 6; angle: full }
 
 See [Patterns of holes and volumes](patterns.md#patterns-of-holes-and-volumes).
 
+A Profile is a volume too. Write it as you would write the body, inside the
+`Concept Struct`:
+
+```firmament
+Extrude Sheet { profile: Outline; from: 0mm; to: 3mm; round: 1mm }
+Revolve Cup { profile: Meridian; about: Main; at: [43mm, 0mm, 0mm] }
+```
+
+- The Profile is made of lines and circular arcs. It may have openings and
+  recesses.
+- `round:` rounds the rims of both ends of an `Extrude`. Half the height makes a
+  full round. A sharp inside corner has to be rounded in the Profile first.
+- A `Revolve` turns once round an axis in the plane of its Profile.
+- `at:` moves the volume by a point, so a Pattern can lay it out:
+  `Pattern Cups over Part.Sites { site => Revolve Cup { ...; at: site } }`.
+
+See the [cup tray](../../../fixtures/Regression/Region/cup-tray.firmament) and
+the [pivot bracket](../../../fixtures/Regression/Region/pivot-bracket.firmament).
+
 - Volumes may overlap, contain each other, repeat, or lie flush. Flush faces
   become one face, so a cutter needs no extra length to break through.
 - Faces that only touch from within are fine: a
@@ -405,6 +424,26 @@ See [Patterns of holes and volumes](patterns.md#patterns-of-holes-and-volumes).
   where two volumes meet are `Body.Junction`.
 - A sphere, torus or cone face that has no simple outline is split along a plane
   through its axis. The seam lies on the surface and changes no geometry.
+
+#### Rounds where volumes meet
+
+Name the two volumes, as a drawing does with its `R2 TYP`:
+
+```firmament
+Modify Body {
+    EdgeFinish<Fillet> Toe { where: Web meets Plate; radius: 2mm }
+    EdgeFinish<Fillet> Collar { where: Boss meets Web; radius: 2mm }
+}
+```
+
+- An inside corner is filled, and the rim of a cut is rounded off. A pattern may
+  be named and stands for all of its sites.
+- A round goes on past a corner of the volumes and is mitred there. Two rounds
+  may cross.
+- The round is an exact cylinder, torus or sphere. That takes planes, surfaces
+  about one axis, and cylinders or planes that run along each other. Other
+  junctions, such as a pipe with a branch, are refused with
+  `junction-round-inexact` and the names of the two faces.
 
 A region is one solid. The compiler refuses, and names the place, when:
 

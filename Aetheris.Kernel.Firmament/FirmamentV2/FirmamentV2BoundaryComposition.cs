@@ -154,7 +154,22 @@ public static partial class FirmamentV2Parser
         BoundaryBoreChamfer? chamfer = null;
         BoundaryJunctionRound? round = null;
         FirmamentV2SourceSpan? requestedFinishSpan = null;
-        if (modifies.Length != 0)
+        // Any number of rounds, each where two volumes of the region meet.
+        var rounds = new List<BoundaryJunctionRound>();
+        if (modifies is [{ Type.Arguments.Count: 0, Modifiers.Count: 0, Body.Statements: { Count: > 1 } several } many] && many.Name?.Text == compose.Name?.Text
+            && several.All(s => s is DeclarationSyntax { Type.Name.Text: "EdgeFinish", Name: not null, Body: not null, Modifiers.Count: 0 }))
+        {
+            foreach (var each in several.Cast<DeclarationSyntax>())
+            {
+                var fields = new FirmamentSyntaxFields(each, diagnostics, null, compileTime is null ? null : compileTime.NominalExpression);
+                var kind = MechanicalFinishKind(fields, diagnostics); var where = each.Body!.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Where"))?.Value; fields.Take("Where"); var size = fields.Number("Radius", "mm"); fields.Complete();
+                if (kind == "Fillet" && where is JunctionSyntax { Left.Role: false, Right.Role: false } at && at.Left.Name.Text != at.Right.Name.Text && double.IsFinite(size) && size > 0d) rounds.Add(new(each.Name!.Text, at.Left.Name.Text, at.Right.Name.Text, size));
+                else Error("junction-round-invalid", "Several finishes on a region are all rounds. Give each one where: A meets B and a positive radius.", each.Span);
+            }
+            if (diagnostics.Any(IsFatalDiagnosticCode)) return Failure();
+            requestedFinishSpan = many.Span;
+        }
+        else if (modifies.Length != 0)
         {
             if (modifies is not [{ Type.Arguments.Count: 0, Modifiers.Count: 0 } modify] || modify.Name?.Text != compose.Name?.Text
                 || modify.Body?.Statements is not [DeclarationSyntax { Type.Name.Text: "EdgeFinish", Name: { } finishName, Body: not null, Modifiers.Count: 0 } finish])
@@ -172,7 +187,7 @@ public static partial class FirmamentV2Parser
                 fields.Complete();
                 if (where is JunctionSyntax { Left.Role: false, Right.Role: false } junction
                     && junction.Left.Name.Text != junction.Right.Name.Text && double.IsFinite(radius) && radius > 0d)
-                    round = new(finishName.Text, junction.Left.Name.Text, junction.Right.Name.Text, radius);
+                    rounds.Add(round = new(finishName.Text, junction.Left.Name.Text, junction.Right.Name.Text, radius));
                 else Error("junction-round-invalid", "Select the two guides with where: Ball meets Post and give a positive radius.", finish.Span);
             }
             else
@@ -212,6 +227,8 @@ public static partial class FirmamentV2Parser
         var tori = new Dictionary<string, BoundaryTorus>(StringComparer.Ordinal);
         var paraboloids = new Dictionary<string, BoundaryParaboloid>(StringComparer.Ordinal);
         var hyperboloids = new Dictionary<string, BoundaryHyperboloid>(StringComparer.Ordinal);
+        var sweeps = new Dictionary<string, RegionNode.Guide>(StringComparer.Ordinal);
+        var sweepGuides = new List<(string Key, string Layout, string Profile, string? About, double From, double To, double Round, Vector3D Shift, FirmamentV2SourceSpan Span)>();
         var axialGuides = new List<(string Key, string Layout, string Axis, double Radius, double From, double To, bool IsCone, FirmamentV2SourceSpan Span)>();
         var screwGuides = new List<(string Key, string Layout, string Axis, Vector3D Reference, double Radius, double SectionRadius,
             double Pitch, double Turns, FirmamentV2SourceSpan Span)>();
@@ -224,12 +241,21 @@ public static partial class FirmamentV2Parser
         foreach (var layout in modelMembers.Where(member => member != compose && member.Type.Name.Text != "Modify"))
         {
             if (layout.Type.Name.Text == "Static") continue; // Consumed by BindStaticValues.
+            if (layout.Type.Name.Text is "Profile" or "Path" || layout.Type.Name.Text.EndsWith('2')) continue; // Read by the volumes that sweep them.
+            if (layout is { Type.Name.Text: "Axis", Name: { } shared, Body: not null })
+            {
+                if (AxisValueAuthoring.Read(layout, diagnostics, compileTime is null ? null : compileTime.NominalExpression) is { } main) axes.TryAdd(shared.Text, (main.Origin, main.Direction));
+                else Error("support-invalid", $"Give Axis '{shared.Text}' an origin and a direction that is not zero.", layout.Span);
+                continue;
+            }
             if (layout is not { Type.Name.Text: "Struct", Name: { } layoutName, Body: { } layoutBody }
                 || layout.Modifiers is not [{ Name.Text: "Concept" }])
             {
                 Error("model-member-unsupported", "Use Concept Struct geometry and a single face-based Compose.", layout.Span);
                 continue;
             }
+            // A layout on a plane holds the lines of Profiles.
+            if (layout.Clauses.Count > 0) continue;
             if (!layoutNames.Add(layoutName.Text))
             {
                 Error("layout-duplicate", $"Construction layout '{layoutName.Text}' is already declared.", layout.Span);
@@ -373,6 +399,19 @@ public static partial class FirmamentV2Parser
                             hyperboloidGuides.Add((key, layoutName.Text, hyperboloidAxis, axialSemiAxis, radialSemiAxis, capHeight, guide.Span));
                         else Error("hyperboloid-invalid", "Give the hyperboloid an axis, positive semiaxes and a finite height above its pole.", guide.Span);
                         break;
+                    case "Extrude":
+                    case "Revolve":
+                        var turned = guide.Type.Name.Text == "Revolve"; var swept = fields.Reference("Profile"); var about = turned ? fields.Reference("About") : null;
+                        var (start, end) = turned ? (0d, 0d) : (fields.Number("From", "mm"), fields.Number("To", "mm")); var shift = new Vector3D(0, 0, 0);
+                        var whole = !turned || fields.Take("Angle") is not { } angled || FirmamentSyntaxValues.Reference(angled) == "full";
+                        if (fields.Declaration.Body!.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "At")))
+                        { if (Point(fields, "At") is { } moved) shift = moved - Point3D.Origin; else Error("sweep-invalid", "Give at: a point, as [x, y, z].", guide.Span); }
+                        var ends = turned || !fields.Declaration.Body!.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Round")) ? 0 : fields.Number("Round", "mm");
+                        if (!(ends >= 0)) Error("sweep-invalid", "Give round: a radius for the rims of both ends.", guide.Span);
+                        else if (swept is null || (turned ? about is null || !whole : !(end - start > BoundaryComposePlanner.LinearTolerance)))
+                            Error("sweep-invalid", turned ? "Give the volume a profile and about: an axis in its plane. It turns once round." : "Give the volume a profile and increasing from and to.", guide.Span);
+                        else sweepGuides.Add((key, layoutName.Text, swept, about, start, end, ends, shift, guide.Span));
+                        break;
                     case "Circle3":
                     case "CurveSet3":
                         if (fields.Take("Intersection") is SequenceSyntax { Kind: SequenceKind.List, Items: [var first, var second] }
@@ -399,6 +438,22 @@ public static partial class FirmamentV2Parser
                     axis.Direction, guide.Radius, guide.To - guide.From));
             else
                 cylinders.Add(guide.Key, new(axis.Origin, axis.Direction, guide.Radius, guide.From, guide.To));
+        }
+        foreach (var guide in sweepGuides)
+        {
+            var axis = default((Point3D Origin, Direction3D Direction));
+            if (guide.About is { } named && !axes.TryGetValue(guide.Layout + "." + named, out axis) && !axes.TryGetValue(named, out axis))
+            { Error("axis-unresolved", $"Revolve axis '{named}' must be an Axis guide, or Axis(point, direction), with a direction that is not zero.", guide.Span); continue; }
+            var profile = ProfileAuthoringParser.ResolveNamedProfileCore(source, guide.Profile, new(StringComparer.Ordinal), out var reported, compileTime);
+            if (profile is null || reported.Count > 0) { Error("sweep-profile", $"'{guide.Key}' sweeps the Profile '{guide.Profile}', which is not usable: {string.Join("; ", reported.DefaultIfEmpty("it is not declared"))}", guide.Span); continue; }
+            try
+            {
+                string? why = null;
+                if ((guide.About is null ? RegionSweep.Extrude(guide.Key, profile, guide.From, guide.To, guide.Shift, guide.Round)
+                    : RegionSweep.Revolve(guide.Key, profile, axis.Origin, axis.Direction.ToVector(), guide.Shift, out why)) is { } sweep) sweeps.Add(guide.Key, sweep);
+                else Error("sweep-invalid", why!, guide.Span);
+            }
+            catch (NotSupportedException unsupported) { Error("sweep-profile", unsupported.Message, guide.Span); }
         }
         foreach (var guide in torusGuides)
         {
@@ -636,14 +691,14 @@ public static partial class FirmamentV2Parser
                 return Failure();
             }
             // Volumes stacked on one axis are planned in the meridian, which stays exact where a taper is next to none.
-            if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
+            if (unsafeMode is null && rounds.Count == 0 && !diagnostics.Any(IsFatalDiagnosticCode)
                 && BindAxialStack(compose.Name!.Text, selection, cylinders, cones, frustums, spheres, planes) is { IsSuccess: true } stack)
                 return Finish(stack, selection.Span, selection.Span);
             if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
                 && BindToroidalBore(compose.Name!.Text, selection, boxes, tori) is { } toroidalBore)
                 return Finish(toroidalBore, selection.Span, selection.Span);
             if (unsafeMode is null && modifies.Length == 0 && !diagnostics.Any(IsFatalDiagnosticCode)
-                && new RegionGuides(spheres, boxes, planes, cylinders, cones, frustums, tori, patterns).Read(selection, out _) is { } volumes)
+                && new RegionGuides(spheres, boxes, planes, cylinders, cones, frustums, tori, sweeps, patterns).Read(selection, out _) is { } volumes)
                 return Finish(RegionEvaluator.Plan(compose.Name!.Text, volumes), selection.Span, selection.Span);
             if (unsafeMode == "Pinched" && hornGuide is not null && tori.TryGetValue(hornGuide, out var horn)
                 && horn.MajorRadius == horn.MinorRadius && modifies.Length == 0 && !diagnostics.Any(IsFatalDiagnosticCode))
@@ -663,8 +718,22 @@ public static partial class FirmamentV2Parser
                 var finished = unsafeMode is null
                     ? BindSpherePostRound(compose.Name!.Text, selection, round, spheres, cylinders)
                     : null;
-                if (finished is not null) return Finish(finished, roundSpan, selection.Span);
-                Error("junction-round-unsupported", "The junction must identify the sphere and finite post in the same axial AnyOf region.", roundSpan);
+                if (finished is { IsSuccess: true }) return Finish(finished, roundSpan, selection.Span);
+            }
+            if (rounds.Count > 0 && requestedFinishSpan is { } roundsSpan)
+            {
+                if (unsafeMode is null && !diagnostics.Any(IsFatalDiagnosticCode)
+                    && new RegionGuides(spheres, boxes, planes, cylinders, cones, frustums, tori, sweeps, patterns) is var guides && guides.Read(selection, out _) is { } whole)
+                {
+                    foreach (var each in rounds)
+                        try { whole = RegionRounds.Apply(whole, guides.Find(whole, each.Left), guides.Find(whole, each.Right), each.Radius, compose.Name!.Text + "." + each.Name); }
+                        catch (RegionRounds.Refused refused) { Error(refused.Code, $"{each.Name}: {refused.Message}", roundsSpan); return Failure(); }
+                    // A round counts as made when it has left a face.
+                    var rounded = RegionEvaluator.Plan(compose.Name!.Text, whole);
+                    return Finish(rounded.IsSuccess ? KernelResult<BoundaryComposePlan>.Success(rounded.Value with
+                        { PathFinishes = rounds.Where(r => rounded.Value.Faces.Any(f => (f.AuthoredName ?? f.Name) == compose.Name.Text + "." + r.Name)).Select(r => ("EdgeFinish", r.Name)).ToArray() }) : rounded, roundsSpan, selection.Span);
+                }
+                Error("junction-round-unsupported", "A round needs a region of Concept volumes, and names two of them.", roundsSpan);
                 return Failure();
             }
             if (unsafeMode is null && modifies.Length == 0 && selection is CallSyntax { Target: ReferenceSyntax { Name.Text: "Offset" },

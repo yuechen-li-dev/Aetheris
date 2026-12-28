@@ -52,6 +52,7 @@ checked units and evaluation budgets.
 | --- | --- |
 | Named irregular positions or per-site Record data | `Static sites: Set<T> { key => value }` |
 | Equal pitch with named members | Concept Points with `keys` and `Linear { start; step; }` |
+| Rows and columns | Concept Points with `Grid { center; pitch: [x, y]; columns; rows; }` |
 | Unequal distances along one direction | `Linear { start; direction; Stations { key: distance; } }` |
 | Distances along a local Concept line or arc | `Along { guide: Curve; Stations { key: distance; } }` |
 | Coordinates governed by a scalar design law | `Series { index; first; count; keyPrefix; position; }` |
@@ -92,6 +93,13 @@ given a direction:
 
 ```firmament
 Pattern Holes over Layout.Sites { site => Cylinder Hole { axis: Axis(site, +Z); radius: 2mm; from: 0mm; to: 5mm } }
+```
+
+`Grid` lays out rows and columns around a center, with the keys `C0R0`, `C0R1`
+and so on:
+
+```firmament
+Points<Point3> Sites { Grid { center: [0mm, 0mm, 0mm]; pitch: [86mm, 86mm]; columns: 2; rows: 4 } }
 ```
 
 When each site also has its own direction, use a set of axes. The element has

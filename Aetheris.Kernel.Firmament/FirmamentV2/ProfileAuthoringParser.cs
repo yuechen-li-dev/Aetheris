@@ -77,6 +77,14 @@ public static class ProfileAuthoringParser
             { SourceSpan = segments[0].Span, Target = parts[1], Stage = "Profile binding", IsOriginalSource = true };
     }
 
+    /// <summary>The sides that a shape does have, when one is asked for that it has not.</summary>
+    private static string KnownSides(string reference, IEnumerable<string> guides)
+    {
+        if (reference.Split('.') is not [var shape, _]) return "";
+        var sides = guides.Where(g => g.StartsWith(shape + "_", StringComparison.Ordinal)).Select(g => g[(shape.Length + 1)..]).ToArray();
+        return sides.Length == 0 ? "" : $": '{shape}' has {string.Join(", ", sides.Take(12))}{(sides.Length > 12 ? " and others" : "")}.";
+    }
+
     public static ResolvedProfile2D? ResolveNamedProfile(string source, string profileName, out IReadOnlyList<string> reportedDiagnostics)
         => ResolveNamedProfileCore(source, profileName, new(StringComparer.Ordinal), out reportedDiagnostics, new FirmamentCompileTimeValues(source));
 
@@ -1289,7 +1297,7 @@ public static class ProfileAuthoringParser
             }
             if (!guides.TryGetValue(stage.Reference!, out var source))
             {
-                diagnostics.Add($"firmament-pipeline-unknown-guide:{stage.Reference}");
+                diagnostics.Add($"firmament-pipeline-unknown-guide:{stage.Reference}{KnownSides(stage.Reference!, guides.Keys)}");
                 continue;
             }
             bool reversed;
@@ -1363,7 +1371,7 @@ public static class ProfileAuthoringParser
         foreach (var stage in stages)
         {
             if (stage.Kind != PipelineStageKind.Trace) { diagnostics.Add($"firmament-pipeline-stage-type:{stage.Reference}"); continue; }
-            if (!guides.TryGetValue(stage.Reference!, out var source)) { diagnostics.Add($"firmament-pipeline-unknown-guide:{stage.Reference}"); continue; }
+            if (!guides.TryGetValue(stage.Reference!, out var source)) { diagnostics.Add($"firmament-pipeline-unknown-guide:{stage.Reference}{KnownSides(stage.Reference!, guides.Keys)}"); continue; }
             bool reversed;
             // `from P` alone runs from P to the guide's end in its own direction (its start under Reverse);
             // `to P` alone continues from the current point.

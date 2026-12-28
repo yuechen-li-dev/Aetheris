@@ -58,6 +58,7 @@ if (Test-Path -LiteralPath $outputPath) {
 # Explicit public products; derive their complete project dependency closure.
 $roots = @(
     "Aetheris.Kernel.Core/Aetheris.Kernel.Core.csproj",
+    "Aetheris.Interop/Aetheris.Interop.csproj",
     "Aetheris.Modules/Aetheris.Modules.csproj",
     "Aetheris.Geometry/Aetheris.Geometry.csproj",
     "Aetheris.Semantics/Aetheris.Semantics.csproj",

@@ -2,6 +2,15 @@
 
 Use this for independent OCCT checks while working on Aetheris. The .NET client keeps one headless Python child alive for a batch. FreeCAD owns its geometry in that child. The Aetheris runtime and its test suite have no FreeCAD dependency.
 
+For the typed C# SDK and CLI see [native CAD interop](../../docs/public/reference/cad-interop.md).
+The worker and client live in `Aetheris.Interop`. Run the following to replay the translated
+sample jobs after building the CLI and connector in Release mode.
+
+```powershell
+python tools/Aetheris.Connectors/verify_exchange.py verify-inventory artifacts/local/pair artifacts/local/translated-fusion
+python tools/Aetheris.Connectors/verify_exchange.py verify-fit artifacts/local/pair artifacts/local/translated-fusion
+```
+
 ## Run
 
 From the repository root, run the following with the .NET 10 SDK and a Python interpreter that can import both `FreeCAD` and `Part` in isolated mode. Windows tries `Program Files/FreeCAD*/bin/python.exe` automatically. Set `AETHERIS_FREECAD_PYTHON` to select an interpreter explicitly.
@@ -24,7 +33,7 @@ The smoke check exercises a box and a cylinder, three Boolean volumes, a known p
 
 ## Other jobs
 
-Use `jsonl` to send one request per line. The same protocol works directly with `python -I -u tools/Aetheris.FreeCad/worker.py` under FreeCAD's interpreter. Keep stdout for JSON and stderr for progress. Dimensions are in mm. Axes are direction vectors. The cylinder base is its lower cap center.
+Use `jsonl` to send one request per line. The same protocol works directly with `python -I -u Aetheris.Interop/worker.py` under FreeCAD's interpreter. Keep stdout for JSON and stderr for progress. Dimensions are in mm. Axes are direction vectors. The cylinder base is its lower cap center.
 
 ```powershell
 @(

@@ -1,0 +1,26 @@
+Inventory Record Supplier {
+    plate: Part = Parasolid("plate.x_t")
+    pin: Part = Step("pin.step")
+}
+
+Assembly Fit {
+    <Assembly Fit>
+        <Part Plate = Supplier.plate>
+            Placement { from: Origin; to: World; }
+        </Part>
+        <Part Pin = Supplier.pin>
+            Placement { from: Origin; to: World; translateLocal: [6mm, 3mm, -6mm]; }
+        </Part>
+    </Assembly>
+    Anchor: Fit;
+
+    Assert OpenCascade RunningFit {
+        between: [Fit.Plate, Fit.Pin]
+        require: clearance >= 0.05mm
+        tolerance: 0.000001mm
+    }
+    Assert OpenCascade NoClash {
+        between: [Fit.Plate, Fit.Pin]
+        require: noInterference
+    }
+}

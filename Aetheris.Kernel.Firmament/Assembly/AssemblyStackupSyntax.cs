@@ -16,9 +16,10 @@ internal static class AssemblyStackupSyntax
         foreach (var declaration in owner.Body?.Statements.OfType<DeclarationSyntax>()
             .Where(FirmamentAssertionSyntax.IsAssertion) ?? [])
         {
+            if (declaration.Type.Name.Text == "OpenCascade") continue; // Bound by AssemblyOpenCascade.
             var name = declaration.Name?.Text ?? "";
             if (FirmamentAssertionSyntax.IsNear(declaration) || declaration.Type.Name.Text != "ToleranceStackup")
-            { Error("assembly-assert-kind-unsupported", "Assembly assertions require ToleranceStackup.", declaration.Span); continue; }
+            { Error("assembly-assert-kind-unsupported", "Assembly assertions require ToleranceStackup or OpenCascade.", declaration.Span); continue; }
             if (name.Length == 0 || declaration.Body is null || !names.Add(name))
             { Error("assembly-tolerance-assert-invalid", "ToleranceStackup requires a unique name and a field body.", declaration.Span); continue; }
             var fieldErrors = new List<string>();
@@ -60,7 +61,7 @@ internal static class AssemblyStackupSyntax
         }
     }
 
-    private static string? Path(ExpressionSyntax expression) => expression switch
+    internal static string? Path(ExpressionSyntax expression) => expression switch
     {
         ReferenceSyntax r => r.Name.Text,
         MemberSyntax m when Path(m.Target) is { } path => path + "." + m.Member.Text,

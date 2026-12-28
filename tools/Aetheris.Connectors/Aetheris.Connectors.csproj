@@ -5,7 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Aetheris.FreeCad/Aetheris.FreeCad.csproj" />
+    <ProjectReference Include="../../Aetheris.Interop/Aetheris.Interop.csproj" />
     <None Update="AetherisExchange/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Description>Typed Open CASCADE queries via FreeCAD and qualified native CAD exchange for Aetheris.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aetheris.Kernel.Core/Aetheris.Kernel.Core.csproj" />
+    <None Update="worker.py" CopyToOutputDirectory="PreserveNewest" Pack="true"
+          PackagePath="contentFiles/any/any/" PackageCopyToOutput="true" BuildAction="None" />
+    <InternalsVisibleTo Include="Aetheris.Connectors" />
+  </ItemGroup>
+</Project>

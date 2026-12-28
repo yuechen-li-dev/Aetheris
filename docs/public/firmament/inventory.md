@@ -62,6 +62,17 @@ stay inside the existing allowed source root. Source snapshots resolve from thei
 provided document map, without reading files from disk. Snapshots can include
 `.step`/`.stp` text assets and the optional lock alongside Firmament source.
 
+## Native CAD parts
+
+Use `Parasolid("vendor/part.x_t")`, `Parasolid("vendor/part.x_b")`,
+`Acis("vendor/part.sat")` or `ShapeManager("vendor/part.smt")` as a Part
+initializer in an Inventory or typed include. These require explicit extensions,
+a translated job and a version 2 lock. Bind the result in a Model with
+`InlinePart Source { from: Supplier.plate }` or place it in an Assembly.
+The connector transfers single-solid geometry only. See
+[native CAD exchange and independent measurements](../reference/cad-interop.md)
+for a complete example, offline replay and revision rules.
+
 ## Place the referenced definitions
 
 Given the catalog above, an Assembly can place its Part and Subassembly entries
@@ -184,7 +195,7 @@ approval states must be supplied truthfully; the compiler invents neither.
 ## Optional dependency lock
 
 Run `aetheris lock main.firmasm` to generate `firmament.lock.toml` beside the root.
-Commit it with a reproducible project. Normal builds work without one; if a lock
+Commit it with a reproducible project. Projects without native CAD bindings can build without one; if a lock
 exists, both validation and compilation enforce it. `aetheris validate main.firmasm
 --locked` and `aetheris build main.firmasm --locked` additionally require its presence.
 Compilation never rewrites the lock. Use `aetheris lock main.firmasm --update` for

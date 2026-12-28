@@ -6,6 +6,8 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 
 | Command | Purpose |
 |---|---|
+| `lock <root> [--exchange job]... [--update] [--json]` | Pin project dependencies and [qualify translated CAD parts](cad-interop.md) |
+| `interop <query> [operands] [--json]` | [Open CASCADE measurements](cad-interop.md#query-from-an-agent) on STEP files and locked Inventory parts |
 | `validate <file> [--json]` | Check admission; generic mechanical validation includes in-memory geometry preflight |
 | `frontend-shadow <file> [--json] [--ast] [--validate] [--benchmark]` | Developer-only original-source structural evidence and bounded production comparison |
 | `build <file> [--output path] [--json]` | Materialize and export exact STEP AP242 |

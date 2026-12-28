@@ -85,6 +85,7 @@ cannot honour.
 
 - [STEP import](firmament/step-import.md)
 - [Convert SAT or SMT to STEP AP242 with Fusion](reference/fusion-exchange.md)
+- [Lock native CAD parts and query them with Open CASCADE from the CLI or C#](reference/cad-interop.md)
 - [Convert Parasolid X_T or X_B to STEP AP242 with SOLIDWORKS](reference/parasolid-exchange.md)
 - [DXF drawings](firmament/dxf.md)
 - [Imported through-hole revisions](firmament/imported-feature-recognition.md)

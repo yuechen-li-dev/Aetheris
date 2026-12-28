@@ -36,3 +36,5 @@ Replace the sample command with `dotnet $tool prepare artifacts/local/job myPart
 - The connector transfers shape. It does not reconstruct history, assemblies, colors or PMI. Missing boundary integrals, unmeasurable trims or inconsistent measurements block qualification. Review the failed item before using the geometry.
 
 See also [the CLI reference](cli.md) and [Autodesk's temporary body import API](https://help.autodesk.com/cloudhelp/ENU/Fusion-360-API/files/fusion_TemporaryBRepManager_createFromFile.htm).
+
+Use the translated job with [Firmament Inventory and Open CASCADE queries](cad-interop.md).

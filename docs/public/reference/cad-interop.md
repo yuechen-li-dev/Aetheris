@@ -1,0 +1,162 @@
+# Native CAD parts and Open CASCADE queries
+
+Use an Inventory name for a supplier part throughout a project. Translate it once in the licensed desktop application, lock the checked AP242 geometry, then use the same name in Firmament, the CLI and C# inspections. The CAD host runs only during translation. The independent checks run in a local FreeCAD Python process.
+
+## Try a drilled plate
+
+Start with the [SOLIDWORKS sample job](parasolid-exchange.md#try-both-formats-on-a-known-part) in `artifacts/local/pair`. Create a new project directory, copy its `0.x_t` and `1.x_b` there and save this as `review.firmament` beside them.
+
+```firmament
+Inventory Record Supplier {
+  plate: Part = Parasolid("0.x_t")
+  alternate: Part = Parasolid("1.x_b")
+}
+
+Model Review {
+  units: mm
+  InlinePart Source { from: Supplier.plate }
+}
+```
+
+From the project directory, set `$job` to the absolute path of the translated job. Run the following with the Aetheris CLI.
+
+```powershell
+aetheris lock review.firmament --exchange $job --json
+aetheris validate review.firmament --locked
+aetheris measure review.firmament --json
+aetheris build review.firmament --locked --output review.step
+aetheris interop inspect "review.firmament#Supplier.plate"
+aetheris interop compare "review.firmament#Supplier.plate" "review.firmament#Supplier.alternate"
+aetheris interop locate "review.firmament#Supplier.plate" 6 5.9 0
+```
+
+On the sample with a 6 mm bore at (6, 3), the probe lies inside the bore, 0.1 mm outside the solid. Its nearest surface is cylindrical. The CLI returns the projected point, face number, surface type, UV coordinates and normal when defined. Several faces can tie at a corner. Face numbers apply to that read only.
+
+## Inputs and lock rules
+
+| Part binding | Desktop translation |
+|---|---|
+| `Parasolid("vendor/body.x_t")` or `Parasolid("vendor/body.x_b")` | [SOLIDWORKS](parasolid-exchange.md) |
+| `Acis("vendor/body.sat")` | [Fusion](fusion-exchange.md) |
+| `ShapeManager("vendor/body.smt")` | [Fusion](fusion-exchange.md) |
+
+For existing vendor files, run `aetheris interop prepare new-job vendor/body.x_t` to stage
+a job. This needs no CAD application. Use the desktop connector above for the returned
+host, then supply the translated job directory to `aetheris lock --exchange`.
+
+Use explicit extensions. A short binding such as `include plate: Part = Acis("plate.sat");` works in the same places. Use the name directly in an Assembly occurrence, or use `InlinePart Source { from: plate }` inside a Model. `InlineStep` also accepts these references. Only `InlineStep` accepts a direct STEP path. Native files must resolve to one solid. The exchange transfers geometry only. It cannot recover assemblies, history, colors or semantic PMI.
+
+- Supply one `--exchange` per translated job. Each job needs its request, host receipt, input copies and intermediate STEP files. Use trusted jobs. Checksums detect changes but cannot authenticate suppliers.
+- The lock command rechecks the jobs with Aetheris and FreeCAD and writes fresh evidence under each job's `check-*` directory. A failed job prevents lock publication. Match by file format and original SHA-256. If two distinct translations match, select one job. Review the host warnings and evidence before accepting a revision.
+- The version 2 lock records native hashes, provider and host revision, OCCT version, source unit scale, maximum sampled boundary gap and normalized AP242 hash. The normalized `cad-<sha256>.ap242.step` has its own exact-byte entry. Keep its bytes unchanged, including line endings. Treat these files as confidential part data.
+- File builds require the original native files, the generated STEP files and the lock. Normal builds work offline without a CAD application. An explicit `Assert OpenCascade` additionally requires a local FreeCAD worker. Text project snapshots carry the lock and STEP files and omit binary inputs. Preserve root-relative paths. Ordinary projects without native dependencies retain the version 1 lock.
+- For a revision, translate the changed input, review the result and run `aetheris lock review.firmament --update --exchange $newJob`. A changed part with bound surgery requires new selections in a reviewed revision. Updating checksums cannot establish face identity.
+
+## Check a supplier revision
+
+Use [supplier-fit.firmasm](../../../fixtures/Regression/Assertions/supplier-fit.firmasm)
+and [supplier-pin.firmament](../../../fixtures/Regression/Assertions/supplier-pin.firmament)
+from the checkout. This example uses the SOLIDWORKS sample of the 40 × 26 × 8 mm
+plate with its 6 mm through bore at (6, 3). Its Z limits are −4 and +4 mm.
+The assembly places a 12 mm pin from Z = −6 to +6 mm. The pin is a separate STEP
+dependency so you can replace it in place, as you would a new vendor revision.
+
+Starting at the repository root, set `$job` to the translated sample directory
+and choose a fresh working folder.
+
+```powershell
+$work = 'artifacts/local/fit-review'
+New-Item -ItemType Directory $work
+Copy-Item fixtures/Regression/Assertions/supplier-fit.firmasm $work
+Copy-Item "$job/0.x_t" "$work/plate.x_t"
+aetheris build fixtures/Regression/Assertions/supplier-pin.firmament --output "$work/pin.step"
+aetheris lock "$work/supplier-fit.firmasm" --exchange $job
+aetheris validate "$work/supplier-fit.firmasm" --locked --json
+aetheris build "$work/supplier-fit.firmasm" --locked --output "$work/fit.step" --json
+```
+
+The two checks share one OCCT measurement of the placed pair. Try making a copy
+of the pin source outside the locked directory, changing its radius and rebuilding
+`pin.step`. Validation rejects changed bytes first. After reviewing the change,
+run `aetheris lock "$work/supplier-fit.firmasm" --update` and repeat validation.
+For a changed native part also provide the new `--exchange` job. Updating a lock
+records identity. It does not approve the fit.
+
+| Pin diameter | Radial gap | Common volume | 0.05 mm minimum | No interference |
+|---|---:|---:|---|---|
+| 5.80 mm | 0.10 mm | 0 | Pass | Pass |
+| 5.96 mm | 0.02 mm | 0 | Fail | Pass |
+| 6.00 mm | 0 | 0 | Fail | Pass |
+| 6.20 mm | 0 | 15.331 mm³ | Fail | Fail |
+
+Read `openCascadeAssertions` in validation and build JSON for the occurrence paths,
+status, distance, common volume, witness points when available, transferred STEP
+hashes, provider versions and source span. An unresolved measurement or failure
+blocks export. An older export can remain on disk, so check the exit code.
+Each build checks the current pose. This does not check continuous motion.
+A negative result from a numerical Boolean depends on the geometry and tolerances
+accepted by the external kernel.
+
+C# hosts opt in by installing a factory for the current execution context.
+Reference the same two projects as in [Query from C#](#query-from-c).
+The compiler creates and disposes a session only when a pair needs measurement.
+
+```csharp
+using System;
+using Aetheris.Interop;
+using Aetheris.Kernel.Firmament.Assembly;
+
+using var checks = AssemblyOpenCascade.Use(() => new OpenCascadeSession());
+var build = new AssemblyM1Pipeline().CompileFile("supplier-fit.firmasm");
+foreach (var check in build.Ir?.OpenCascadeAssertions ?? [])
+    Console.WriteLine($"{check.Name} {check.Status} {check.Measurement?.DistanceMm} mm");
+foreach (var diagnostic in build.Diagnostics)
+    Console.Error.WriteLine(diagnostic.Message);
+return build.IsSuccess ? 0 : 1;
+```
+
+See [assertion rules](language/checks.md#clearance-and-interference-between-placed-parts).
+
+## Query from an agent
+
+Run `aetheris interop version` to check the provider. Windows looks for FreeCAD under Program Files. Set `AETHERIS_FREECAD_PYTHON` to a Python executable that can import FreeCAD and Part in isolated mode. Query output is JSON. A nonzero exit means the query failed.
+
+| Command after `aetheris interop` | Result |
+|---|---|
+| `inspect A` | Validity, closure, counts, area, volume, bounds and single-solid centroid |
+| `locate A X Y Z` | Inside, outside or boundary and nearest trimmed faces |
+| `distance A B` | Distance and closest point pairs |
+| `clearance A B` | Separation, contact within tolerance or positive common volume for two solids |
+| `section A B` | Edge and vertex counts, wire lengths and closure |
+| `compare A B` | Sample counts and maximum sampled boundary gap in each direction |
+| `common A B`, `cut A B`, `fuse A B` | Measurements of the Boolean result |
+
+Use a STEP path or a quoted `"project.firmasm#Catalog.member"` as each operand. Queries inspect imported definitions in their local coordinates, before occurrence placement or edits. To check the finished model, query its exported STEP. No query writes a Boolean result into the design. Sampling cannot prove global equivalence. Touching surfaces and interference can both have zero distance. Use `clearance` when the distinction matters.
+
+## Query from C#
+
+Reference `Aetheris.Interop` and `Aetheris.Kernel.Firmament` in a .NET 10 project. Run this program from the example directory. The pin spans the entire plate.
+
+```csharp
+using System;
+using System.Linq;
+using Aetheris.Interop;
+using Aetheris.Kernel.Firmament.Modules;
+
+var project = FirmamentDependencies.InspectFile("review.firmament");
+if (!project.IsSuccess)
+    throw new InvalidOperationException(string.Join(" | ", project.Diagnostics.Select(d => d.Message)));
+var part = project.StepParts.Single(p => p.Name == "Supplier.plate");
+var plate = CadShape.Step(part.Path, part.Sha256);
+using var occt = new OpenCascadeSession();
+foreach (double radius in new[] { 2.9, 3.0, 3.1 })
+{
+    var pin = CadShape.Cylinder(radius, 12, new(6, 3, -6));
+    var fit = await occt.ClearanceAsync(plate, pin, toleranceMm: 1e-7);
+    Console.WriteLine($"{fit.Kind} {fit.Separation.DistanceMm} mm {fit.CommonVolumeMm3} mm³");
+}
+```
+
+`CadExchange.Prepare` stages a new single-provider job. After desktop translation, `CadExchange.QualifyAsync` returns per-item errors or qualified parts usable with `CadShape.Step(part)`. `OpenCascadeSession` also accepts points, boxes, cylinders, spheres, tori and polynomial B-splines. Use `InspectStlAsync` for mesh orientation and volume. Reuse one session across queries. Operations are serialized and STEP files are reread on each query. Cancellation during a request or a two-minute worker timeout requires a new session.
+
+See [Inventory](../firmament/inventory.md), [STEP import](../firmament/step-import.md) and [the CLI reference](cli.md).

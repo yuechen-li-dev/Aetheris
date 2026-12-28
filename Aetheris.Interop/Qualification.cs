@@ -6,34 +6,43 @@ using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Import;
 using Aetheris.Kernel.Core.Step242;
 
-namespace Aetheris.Connectors;
+namespace Aetheris.Interop;
 
 internal sealed record Measurement(double Volume, double Area, double[] Centroid, double[] Bounds, int Faces);
 internal sealed record Translation(int? Index, string? Sha256, string? StepSha256, double MmPerUnit,
     Measurement? Measured, string? Error, int? SaveWarnings = null);
 internal sealed record Receipt(string Schema, string RequestSha256, string Version, Translation[] Items);
 
-internal static class Qualification
+public sealed record QualifiedPart(string Format, string SourceSha256, string Path, string Ap242Sha256,
+    double MmPerUnit, double MaxSampleGapMm);
+public sealed record ExchangeItem(string Name, QualifiedPart? Part, string? Error);
+public sealed record QualifiedJob(string Provider, string HostVersion, string OcctVersion, string ReportPath,
+    IReadOnlyList<ExchangeItem> Items);
+
+/// <summary>Independently check a translated connector job. Only passing items have an AP242 artifact.</summary>
+public static partial class CadExchange
 {
     const double PositionMm = 0.001;
     const double Relative = 0.0002;
 
-
-    internal static async Task<int> Run(string dir)
+    public static async Task<QualifiedJob> QualifyAsync(string dir, CancellationToken cancellation = default)
     {
+        cancellation.ThrowIfCancellationRequested();
+        dir = Path.GetFullPath(dir);
+        var items = new List<ExchangeItem>();
         var requestPath = Path.Combine(dir, "request.json");
         using var requestFile = File.OpenRead(requestPath);
         var request = Request.Read(requestPath);
-        var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(Path.Combine(dir, request.Provider + ".json")), Program.Json);
+        var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(Path.Combine(dir, request.Provider + ".json")), ExchangeFiles.Json);
         var provider = request.Provider == "fusion" ? "Fusion" : "SOLIDWORKS";
         if (receipt is not { Items: not null } || receipt.Schema != $"aetheris.{request.Provider}/1"
-            || string.IsNullOrWhiteSpace(receipt.Version) || receipt.RequestSha256 != Program.Digest(requestPath)
+            || string.IsNullOrWhiteSpace(receipt.Version) || receipt.RequestSha256 != ExchangeFiles.Digest(requestPath)
             || receipt.Items.Length != request.Items.Length || receipt.Items.Where((item, i) => item?.Index != i).Any())
             throw new InvalidDataException($"Missing, stale or mismatched {provider} receipt. Prepare and translate a new job.");
 
         var run = Directory.CreateDirectory(Path.Combine(dir, $"check-{Guid.NewGuid():N}")).FullName;
         using var client = new FreeCadClient();
-        var version = await client.QueryAsync(new { op = "version" });
+        var version = await client.QueryAsync(new { op = "version" }, cancellation);
         var results = new List<object>();
         var failures = 0;
         for (int i = 0; i < request.Items.Length; ++i)
@@ -42,15 +51,15 @@ internal static class Qualification
             var translation = receipt.Items[i];
             try
             {
-                var evidence = await Check(client, dir, run, i, asset, translation, request);
+                var (evidence, part) = await Check(client, dir, run, i, asset, translation, request, cancellation);
                 results.Add(new { index = i, asset, translation, passed = true, evidence });
-                Console.WriteLine($"PASS {asset.Name} -> {Path.Combine(run, $"{i}.ap242.step")}");
+                items.Add(new(asset.Name, part, null));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 ++failures;
                 results.Add(new { index = i, asset, translation, passed = false, error = ex.Message });
-                Console.Error.WriteLine($"FAIL {asset.Name}: {ex.Message}");
+                items.Add(new(asset.Name, null, ex.Message));
             }
         }
         var report = new
@@ -67,13 +76,12 @@ internal static class Qualification
             items = results
         };
         var path = Path.Combine(run, "report.json");
-        File.WriteAllText(path, JsonSerializer.Serialize(report, Program.Json));
-        Console.WriteLine(path);
-        return failures == 0 ? 0 : 1;
+        File.WriteAllText(path, JsonSerializer.Serialize(report, ExchangeFiles.Json));
+        return new(request.Provider, receipt.Version, version.GetProperty("occt").GetString()!, path, items);
     }
 
-    static async Task<object> Check(FreeCadClient client, string dir, string run, int index, Asset asset,
-        Translation item, Request request)
+    static async Task<(object, QualifiedPart)> Check(FreeCadClient client, string dir, string run, int index, Asset asset,
+        Translation item, Request request, CancellationToken cancellation)
     {
         if (item.Error != null) throw new InvalidDataException(item.Error);
         if (item.Measured is not { Centroid.Length: 3, Bounds.Length: 6 } measured
@@ -81,8 +89,8 @@ internal static class Qualification
             throw new InvalidDataException("Expected translated geometry, measurements and explicit units.");
         var source = Path.Combine(dir, $"{index}.{asset.Format}");
         var step = Path.Combine(dir, $"{index}.step");
-        if ((!request.Sample && item.Sha256 != asset.Sha256) || Program.Digest(source) != item.Sha256
-            || Program.Digest(step) != item.StepSha256)
+        if ((!request.Sample && item.Sha256 != asset.Sha256) || ExchangeFiles.Digest(source) != item.Sha256
+            || ExchangeFiles.Digest(step) != item.StepSha256)
             throw new InvalidDataException("Input or STEP digest mismatch. Prepare and translate a new job.");
         string? seed = null;
         if (request.Provider == "solidworks")
@@ -91,7 +99,7 @@ internal static class Qualification
             if (request.Sample)
             {
                 seed = Path.Combine(dir, "seed.step");
-                if (Program.Digest(seed) != request.SeedSha256) throw new InvalidDataException("STEP seed digest mismatch.");
+                if (ExchangeFiles.Digest(seed) != request.SeedSha256) throw new InvalidDataException("STEP seed digest mismatch.");
             }
         }
         else
@@ -121,31 +129,34 @@ internal static class Qualification
         var (_, after) = Import(export.Value, measured);
         var candidate = Path.Combine(run, $"{index}.candidate.step");
         File.WriteAllText(candidate, export.Value);
-        var original = await Inspect(client, step, measured);
-        var reloaded = await Inspect(client, candidate, measured);
-        var boundaries = await CompareBoundaries(client, step, candidate);
+        var original = await Inspect(client, step, measured, cancellation);
+        var reloaded = await Inspect(client, candidate, measured, cancellation);
+        var boundaries = await CompareBoundaries(client, step, candidate, cancellation);
         var seedCheck = seed == null ? null : new
         {
-            shape = await Inspect(client, seed, measured),
-            boundaries = await CompareBoundaries(client, seed, candidate)
+            shape = await Inspect(client, seed, measured, cancellation),
+            boundaries = await CompareBoundaries(client, seed, candidate, cancellation)
         };
-        if (Program.Digest(step) != item.StepSha256 || Program.Digest(source) != item.Sha256
-            || seed != null && Program.Digest(seed) != request.SeedSha256)
+        if (ExchangeFiles.Digest(step) != item.StepSha256 || ExchangeFiles.Digest(source) != item.Sha256
+            || seed != null && ExchangeFiles.Digest(seed) != request.SeedSha256)
             throw new InvalidDataException("Files changed during qualification. Prepare a new job.");
         var output = $"{index}.ap242.step";
-        var sha256 = Program.Digest(candidate);
+        var sha256 = ExchangeFiles.Digest(candidate);
         File.Move(candidate, Path.Combine(run, output));
-        return new { output, sha256, before, after, original, reloaded, boundaries, seedCheck };
+        var maxGap = Math.Max(boundaries.GetProperty("forward").GetProperty("maxMm").GetDouble(),
+            boundaries.GetProperty("reverse").GetProperty("maxMm").GetDouble());
+        return (new { output, sha256, before, after, original, reloaded, boundaries, seedCheck },
+            new(asset.Format, item.Sha256!, Path.Combine(run, output), sha256, item.MmPerUnit, maxGap));
     }
 
-    static async Task<JsonElement> CompareBoundaries(FreeCadClient client, string step, string candidate)
+    static async Task<JsonElement> CompareBoundaries(FreeCadClient client, string step, string candidate, CancellationToken cancellation)
     {
         var boundaries = await client.QueryAsync(new
         {
             op = "compareBoundaries",
             a = new { kind = "step", path = step },
             b = new { kind = "step", path = candidate }
-        });
+        }, cancellation);
         foreach (string direction in new[] { "forward", "reverse" })
         {
             var gap = boundaries.GetProperty(direction).GetProperty("maxMm").GetDouble();
@@ -196,9 +207,9 @@ internal static class Qualification
             throw new InvalidDataException($"{stage} bounds mismatch. Check units, origin and surface extents.");
     }
 
-    static async Task<JsonElement> Inspect(FreeCadClient client, string path, Measurement measured)
+    static async Task<JsonElement> Inspect(FreeCadClient client, string path, Measurement measured, CancellationToken cancellation)
     {
-        var shape = await client.InspectStepAsync(path);
+        var shape = await client.InspectStepAsync(path, cancellation);
         if (shape.GetProperty("empty").GetBoolean() || !shape.GetProperty("valid").GetBoolean()
             || !shape.GetProperty("closed").GetBoolean() || shape.GetProperty("solids").GetInt32() != 1)
             throw new InvalidDataException("FreeCAD expected one valid closed solid.");

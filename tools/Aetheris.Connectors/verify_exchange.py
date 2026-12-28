@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import shutil
 from pathlib import Path
 import subprocess
@@ -136,6 +137,120 @@ def verify_parasolid(job):
     print("PASS rejected changed reference, SI unit error and shifted centroid")
 
 
+def query(*args, error=None, offline=False):
+    cli = ROOT / "Aetheris.CLI/bin/Release/net10.0/aetheris.dll"
+    env = os.environ.copy()
+    if offline:
+        env["AETHERIS_FREECAD_PYTHON"] = "interpreter-deliberately-unavailable"
+    result = subprocess.run(["dotnet", cli, *args, "--json"], env=env, capture_output=True, text=True)
+    if (result.returncode == 0) != (error is None):
+        raise AssertionError(result.stdout + result.stderr)
+    reply = json.loads(result.stdout)
+    if error:
+        assert any(d["code"] == error for d in reply["diagnostics"]), reply
+    return reply
+
+
+def verify_inventory(pair, fusion):
+    """Use local, translated sample jobs. No CAD desktop calls or committed vendor files."""
+    with tempfile.TemporaryDirectory(dir=ROOT / "artifacts/local") as tmp:
+        folder = Path(tmp)
+        for job, files in [(pair, ["0.x_t", "1.x_b"]), (fusion, ["0.sat", "1.smt", "2.sat"])]:
+            for name in files:
+                shutil.copyfile(job / name, folder / name)
+        root = folder / "review.firmament"
+        root.write_text(
+            'Inventory Record Supplier { plate: Part = Parasolid("0.x_t") spare: Part = Parasolid("1.x_b") '
+            'metric: Part = Acis("0.sat") drilled: Part = ShapeManager("1.smt") inch: Part = Acis("2.sat") }\n'
+            'Model Review { units: mm InlinePart Source { from: Supplier.plate } }', encoding="utf-8")
+        query("lock", root, error="firmament-cad-unlocked")
+        locked = query("lock", root, "--exchange", pair, "--exchange", fusion)
+        assert len(locked["parts"]) == 5
+        lock = folder / "firmament.lock.toml"
+        before = lock.read_bytes()
+        query("lock", root, offline=True)
+        assert before == lock.read_bytes()
+        query("validate", root, "--locked", offline=True)
+        query("build", root, "--locked", "--output", folder / "built.step", offline=True)
+        volume = query("measure", root, offline=True)["volume"]["valueMm3"]
+        assert abs(volume - (8320 - 72 * math.pi)) < 1e-7
+        for alias in ["plate", "spare", "metric", "drilled", "inch"]:
+            shape = query("interop", "inspect", f"{root}#Supplier.{alias}")["result"]
+            assert shape["valid"] and shape["closed"] and shape["solids"] == 1
+        gap = query("interop", "compare", f"{root}#Supplier.plate", f"{root}#Supplier.drilled")["result"]
+        assert max(gap[d]["maxMm"] for d in ("forward", "reverse")) <= .001
+        result = query("interop", "locate", f"{root}#Supplier.spare", "6", "5.9", "0")["result"]
+        assert result["location"] == "Outside" and abs(result["distanceToBoundaryMm"] - .1) < 1e-7
+        assert result["hits"][0]["surface"].endswith("Cylinder")
+        (folder / "1.x_b").write_bytes(b"changed")
+        query("lock", root, "--update", error="firmament-cad-stale", offline=True)
+        shutil.copyfile(pair / "1.x_b", folder / "1.x_b")
+        cache = next(folder.glob("cad-*.ap242.step"))
+        cache.write_bytes(b"changed")
+        query("validate", root, "--locked", error="firmament-cad-artifact-invalid", offline=True)
+        assert before == lock.read_bytes()
+        print("PASS five native bindings, offline replay, cross-host queries and stale-input rejection")
+
+
+def verify_fit(pair, fusion):
+    """Revise inputs in place. The assembly must check the new solids after an explicit lock refresh."""
+    fixtures = ROOT / "fixtures/Regression/Assertions"
+    source = (fixtures / "supplier-fit.firmasm").read_text(encoding="utf-8")
+    shaft = (fixtures / "supplier-pin.firmament").read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory(dir=ROOT / "artifacts/local") as tmp:
+        folder = Path(tmp)
+        root = folder / "supplier-fit.firmasm"
+        root.write_text(source, encoding="utf-8")
+        shutil.copyfile(pair / "0.x_t", folder / "plate.x_t")
+        parts = folder / "revisions"
+        parts.mkdir()
+        for index, radius in enumerate([2.9, 2.98, 3.0, 3.1, 2.9]):
+            pin = parts / "pin.firmament"
+            pin.write_text(shaft.replace("2.9mm", f"{radius}mm"), encoding="utf-8")
+            query("build", pin, "--output", folder / "pin.step")
+            if index == 0:
+                query("lock", root, "--exchange", pair)
+                unresolved = query("validate", root, "--locked", offline=True, error="assembly-occt-unavailable")
+                assert [r["status"] for r in unresolved["openCascadeAssertions"]] == ["Unresolved"] * 2
+            else:
+                query("validate", root, "--locked", error="firmament-lock-dependency-mismatch", offline=True)
+                query("lock", root, "--update", offline=True)
+            out = folder / f"fit-{index}.step"
+            failure = "assembly-occt-interference" if radius > 3 else "assembly-occt-clearance" if radius > 2.95 else None
+            reply = query("build", root, "--locked", "--output", out, error=failure)
+            assert out.exists() == (failure is None)
+            gap, clash = reply["openCascadeAssertions"]
+            assert gap["status"] == ("Failed" if failure else "Passed")
+            assert clash["status"] == ("Failed" if radius > 3 else "Passed")
+            evidence = gap["measurement"]
+            assert abs(evidence["distanceMm"] - max(0, 3 - radius)) < 1e-7
+            assert abs(evidence["commonVolumeMm3"] - 8 * math.pi * max(0, radius ** 2 - 9)) < 1e-7
+            print("PASS radius", radius, gap["status"], clash["status"], evidence["commonVolumeMm3"])
+
+        root.write_text(source.replace("[6mm,", "[6.08mm,"), encoding="utf-8")
+        moved = query("validate", root, "--locked", error="assembly-occt-clearance")
+        assert abs(moved["openCascadeAssertions"][0]["measurement"]["distanceMm"] - .02) < 1e-7
+        print("PASS placement-only revision")
+
+        # The same SAT geometry with an inch instead of a millimetre as the file unit.
+        native = folder / "native"
+        native.mkdir()
+        root = native / "fit.firmasm"
+        root.write_text(source.replace('Parasolid("plate.x_t")', 'Acis("plate.sat")')
+                        .replace("[6mm,", "[30mm,"), encoding="utf-8")
+        shutil.copyfile(folder / "pin.step", native / "pin.step")
+        shutil.copyfile(fusion / "0.sat", native / "plate.sat")
+        query("lock", root, "--exchange", fusion)
+        initial = query("validate", root, "--locked")
+        assert abs(initial["openCascadeAssertions"][0]["measurement"]["distanceMm"] - 1.1) < 1e-7
+        shutil.copyfile(fusion / "2.sat", native / "plate.sat")
+        query("validate", root, "--locked", error="firmament-cad-stale", offline=True)
+        query("lock", root, "--exchange", fusion, "--update")
+        revised = query("validate", root, "--locked", error="assembly-occt-interference")
+        assert abs(revised["openCascadeAssertions"][0]["measurement"]["commonVolumeMm3"] - 12 * math.pi * 2.9**2) < 1e-7
+        print("PASS native SAT unit revision and full containment")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "prepare":
         prepare(Path(sys.argv[2]), Path(sys.argv[3]))
@@ -143,5 +258,9 @@ if __name__ == "__main__":
         verify(Path(sys.argv[2]))
     elif len(sys.argv) == 3 and sys.argv[1] == "verify-parasolid":
         verify_parasolid(Path(sys.argv[2]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "verify-inventory":
+        verify_inventory(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "verify-fit":
+        verify_fit(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
-        raise SystemExit("prepare NEW_JOB PLATE.smt | verify TRANSLATED_JOB | verify-parasolid PAIR_JOB")
+        raise SystemExit("verify-fit PAIR_JOB FUSION_JOB | verify-inventory PAIR_JOB FUSION_JOB | prepare NEW_JOB PLATE.smt | verify TRANSLATED_JOB | verify-parasolid PAIR_JOB")

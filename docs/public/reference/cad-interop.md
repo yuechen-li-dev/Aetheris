@@ -32,6 +32,50 @@ aetheris interop locate "review.firmament#Supplier.plate" 6 5.9 0
 
 On the sample with a 6 mm bore at (6, 3), the probe lies inside the bore, 0.1 mm outside the solid. Its nearest surface is cylindrical. The CLI returns the projected point, face number, surface type, UV coordinates and normal when defined. Several faces can tie at a corner. Face numbers apply to that read only.
 
+## Send a part to SOLIDWORKS or Fusion
+
+Start with a single-solid Firmament model or a local STEP file. For example,
+run these commands from the checkout with the Release CLI on your path.
+Use a fresh job directory each time.
+
+```powershell
+$part = "fixtures/Regression/Assertions/named-holes.firmament"
+$tool = "tools/Aetheris.Connectors/bin/Release/net10.0/Aetheris.Connectors.dll"
+aetheris exchange out solidworks artifacts/local/sw-out $part
+dotnet $tool translate-solidworks artifacts/local/sw-out
+aetheris exchange qualify artifacts/local/sw-out --json
+
+aetheris exchange out fusion artifacts/local/fusion-out $part
+# In Fusion run AetherisExchange and select fusion-out/request.json.
+aetheris exchange qualify artifacts/local/fusion-out --json
+```
+
+Build the [SOLIDWORKS connector](parasolid-exchange.md) and leave a single
+licensed session idle. For [Fusion](fusion-exchange.md) use the checkout's
+local script. Neither command installs an add-in. The host opens the staged
+`0.input.step`, saves a local `0.SLDPRT` or `0.f3d`, reopens that document,
+measures the solid and exports `0.step`. Each job handles one part.
+These are imported solids. Authored sketches, mates and feature history
+remain in Firmament. Keep the job folder together for host file references.
+
+Read `job.items[0].part.native` for the checked native path and SHA-256.
+An output file by itself is insufficient evidence. Aetheris checks the
+reopened solid against both the original staged geometry and the returned
+STEP. FreeCAD checks the STEP representations, including bidirectional
+samples against the staged part. The licensed host is responsible for
+reading its own native format. For local review without FreeCAD use
+`exchange convert` after running the host. It also generates a pinned
+Firmament source for the returned part.
+
+In C# call `CadExchange.PrepareOutbound(directory, ExchangeHost.Fusion, name, stepText)`,
+run the translator, then call `CadExchange.QualifyAsync(directory)`.
+The outbound and interactive SOLIDWORKS document jobs use
+`aetheris.exchange/2` with directions `out` and `document`.
+Existing native Inventory jobs continue to use version 1.
+The Helios add-in calls `exchange receive-solidworks` with its AP214 file
+and measured capture to create the document job. Both routes use the same
+receipt validation, AP242 conversion and optional independent check.
+
 ## Convert a supplier job without FreeCAD
 
 Use this path to open and inspect a single-solid part when the translator is

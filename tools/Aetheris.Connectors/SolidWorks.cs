@@ -109,7 +109,7 @@ internal static class SolidWorks
         var path = Path.Combine(dir, "request.json");
         using var locked = File.OpenRead(path);
         var request = Request.Read(path);
-        if (request.Profile != ExchangeProfile.SolidWorks) throw new InvalidDataException("Expected a SOLIDWORKS job.");
+        if (request.Profile != ExchangeProfile.SolidWorks || request.Direction == "document") throw new InvalidDataException("Expected a staged SOLIDWORKS translation job.");
         var receipt = Path.Combine(dir, "solidworks.json");
         if (File.Exists(receipt)) throw new IOException("Job already translated. Run qualify or prepare a new job.");
         var app = Attach();
@@ -132,19 +132,34 @@ internal static class SolidWorks
         for (int i = 0; i < items.Length; ++i)
         {
             var asset = request.Items[i];
-            var source = Path.Combine(dir, $"{i}.{asset.Format}");
+            var source = Path.Combine(dir, request.Input(i));
             var target = Path.Combine(dir, $"{i}.step");
             string? sha = null;
             try
             {
                 sha = ExchangeFiles.Digest(source);
                 if (!request.Sample && sha != asset.Sha256) throw new InvalidDataException("The staged input changed. Prepare a new job.");
-                WithPart(app, source, doc =>
+                string? nativeHash = null;
+                var input = source;
+                if (request.Direction == "out")
+                {
+                    input = Path.Combine(dir, "0." + request.Profile.NativeExtension);
+                    if (File.Exists(target) || File.Exists(input)) throw new IOException("Outputs already exist. Stage a fresh job.");
+                    WithPart(app, source, doc =>
+                    {
+                        doc.Measure();
+                        var warnings = doc.Save(input);
+                        if (warnings != 0) throw new InvalidDataException($"Native save warning {warnings}. Inspect the import.");
+                    });
+                    nativeHash = ExchangeFiles.Digest(input);
+                }
+                WithPart(app, input, doc =>
                 {
                     var measured = doc.Measure();
                     int warnings = doc.Save(target);
-                    if (ExchangeFiles.Digest(source) != sha) throw new InvalidDataException("The source changed during translation.");
-                    items[i] = new Translation(i, sha, ExchangeFiles.Digest(target), 1000, measured, null, warnings);
+                    if (ExchangeFiles.Digest(source) != sha || nativeHash != null && ExchangeFiles.Digest(input) != nativeHash)
+                        throw new InvalidDataException("A file changed during translation.");
+                    items[i] = new Translation(i, sha, ExchangeFiles.Digest(target), 1000, measured, null, warnings, nativeHash);
                 });
             }
             catch (Exception ex)
@@ -153,7 +168,7 @@ internal static class SolidWorks
             }
         }
         using var stream = new FileStream(receipt, FileMode.CreateNew, FileAccess.Write);
-        JsonSerializer.Serialize(stream, new Receipt("aetheris.solidworks/1", ExchangeFiles.Digest(path), version, items), ExchangeFiles.Json);
+        JsonSerializer.Serialize(stream, new Receipt(request.ReceiptSchema, ExchangeFiles.Digest(path), version, items), ExchangeFiles.Json);
     }
 
     // R2027x Connected can return TYPE_E_ELEMENTNOTFOUND for IDispatch.GetTypeInfo.
@@ -216,10 +231,12 @@ internal static class SolidWorks
             if (previous.Any(d => Path.GetFileNameWithoutExtension(app.Title(d)).Equals(
                     Path.GetFileNameWithoutExtension(source), StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException("A document with the same name is open. Save and close it before translation.");
-            object?[] args = [source, "r", null, 0];
-            model = app.Call("LoadFile4", args);
-            if (model == null) throw new InvalidDataException($"SOLIDWORKS could not import {Path.GetFileName(source)} (error {args[3]}). Try a single solid saved by a supported Parasolid version.");
-            loadError = (int)args[3]!;
+            var native = Path.GetExtension(source).Equals(".sldprt", StringComparison.OrdinalIgnoreCase);
+            // Open our saved part silently and read-only. Imports use the existing vendor translator.
+            object?[] args = native ? [source, 1, 3, "", 0, 0] : [source, "r", null, 0];
+            model = app.Call(native ? "OpenDoc6" : "LoadFile4", args);
+            loadError = (int)args[native ? 4 : 3]!;
+            if (model == null) throw new InvalidDataException($"SOLIDWORKS could not open {Path.GetFileName(source)} (error {loadError}). Check the part and the installed translator.");
         }
 
         public void CheckLoad()

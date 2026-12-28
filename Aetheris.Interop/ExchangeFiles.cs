@@ -6,12 +6,18 @@ using static Aetheris.Interop.ExchangeFiles;
 namespace Aetheris.Interop;
 
 internal sealed record Asset(string Name, string Format, string? Sha256);
-internal sealed record Request(string Schema, string Provider, bool Sample, Asset[] Items, string? SeedSha256 = null)
+internal sealed record Request(string Schema, string Provider, bool Sample, Asset[] Items, string? SeedSha256 = null,
+    string Direction = "in")
 {
     public static Request Read(string path)
     {
         var request = JsonSerializer.Deserialize<Request>(File.ReadAllBytes(path), ExchangeFiles.Json);
-        if (request is not { Schema: "aetheris.exchange/1", Items.Length: >= 1 and <= 64 }
+        if (request is { Schema: "aetheris.exchange/2", Sample: false, SeedSha256: null, Items: [{ Sha256.Length: 64 } item] }
+            && ExchangeProfile.All.Any(p => p.Id == request.Provider)
+            && (request.Direction == "out" && item.Format == "ap242"
+                || request.Direction == "document" && request.Provider == "solidworks" && item.Format == "ap214"))
+            return request;
+        if (request is not { Schema: "aetheris.exchange/1", Direction: "in", Items.Length: >= 1 and <= 64 }
             || ExchangeProfile.All.SingleOrDefault(p => p.Id == request.Provider) is not { } profile
             || request.Items.Any(a => a == null || !profile.Formats.Contains(a.Format) || (!request.Sample && a.Sha256?.Length != 64))
             || (profile.SeededSample && request.Sample
@@ -22,6 +28,9 @@ internal sealed record Request(string Schema, string Provider, bool Sample, Asse
 
     [System.Text.Json.Serialization.JsonIgnore]
     public ExchangeProfile Profile => ExchangeProfile.All.Single(p => p.Id == Provider);
+    internal string Input(int index) => Direction == "out" ? "0.input.step" :
+        Direction == "document" ? "0.step" : $"{index}.{Items[index].Format}";
+    internal string ReceiptSchema => $"aetheris.{Provider}/" + (Direction == "in" ? "1" : "2");
 }
 
 internal static class ExchangeFiles
@@ -39,10 +48,15 @@ public sealed record ExchangeProfile(ExchangeHost Host, string Id, string Name, 
     IReadOnlyList<string> Formats, double? ApiMmPerUnit, bool SeededSample, string Instructions)
 {
     public static ExchangeProfile Fusion { get; } = new(ExchangeHost.Fusion, "fusion", "Fusion", "interactive-script",
-        Array.AsReadOnly(["sat", "smt"]), null, false, "Run AetherisExchange in Fusion and choose the request file.");
+        Array.AsReadOnly(["sat", "smt"]), null, false, "Run AetherisExchange in Fusion and choose the request file.")
+        { NativeExtension = "f3d", OutboundMmPerUnit = 10 };
     public static ExchangeProfile SolidWorks { get; } = new(ExchangeHost.SolidWorks, "solidworks", "SOLIDWORKS", "running-session",
-        Array.AsReadOnly(["x_t", "x_b"]), 1000, true, "Run the SOLIDWORKS connector with translate-solidworks and this job directory.");
+        Array.AsReadOnly(["x_t", "x_b"]), 1000, true, "Run the SOLIDWORKS connector with translate-solidworks and this job directory.")
+        { NativeExtension = "SLDPRT", OutboundMmPerUnit = 1000 };
     public static IReadOnlyList<ExchangeProfile> All { get; } = Array.AsReadOnly([Fusion, SolidWorks]);
+    // Match the file name written by the host for replay on case-sensitive systems.
+    public string NativeExtension { get; private init; } = "";
+    public double OutboundMmPerUnit { get; private init; }
 }
 public sealed record PreparedJob(ExchangeHost Host, string Directory, string RequestPath);
 

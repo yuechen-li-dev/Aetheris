@@ -102,12 +102,57 @@ def translate(app, manager, folder, item, index, example):
     return dict(index=index, sha256=sha, stepSha256=digest(step), mmPerUnit=mm, measured=measured)
 
 
+def outbound(app, folder, item):
+    source = folder / '0.input.step'
+    native = folder / '0.f3d'
+    step = folder / '0.step'
+    sha = digest(source)
+    if item['format'] != 'ap242' or sha != item['sha256']:
+        raise ValueError('The staged AP242 changed. Prepare a new job.')
+    if native.exists() or step.exists():
+        raise ValueError('Outputs already exist. Prepare a fresh job.')
+
+    def transfer(options, output, archive):
+        doc = app.importManager.importToNewDocument(options)
+        if not doc:
+            raise ValueError('Fusion could not import the local file into a new document.')
+        try:
+            design = fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+            root = design.rootComponent
+            bodies = list(root.bRepBodies)
+            for occurrence in root.allOccurrences:
+                bodies.extend(occurrence.bRepBodies)
+            if len(bodies) != 1:
+                raise ValueError('Expected exactly one solid. Export a single part.')
+            measured = stats(bodies[0])
+            writer = design.exportManager
+            export = (writer.createFusionArchiveExportOptions(str(output)) if archive
+                      else writer.createSTEPExportOptions(str(output), root))
+            if output.exists() or not writer.execute(export) or not output.is_file() or not output.stat().st_size:
+                raise ValueError(f'Fusion could not export {output.name}. Check local export availability.')
+            return measured
+        finally:
+            doc.close(False)
+
+    transfer(app.importManager.createSTEPImportOptions(str(source)), native, True)
+    native_sha = digest(native)
+    measured = transfer(app.importManager.createFusionArchiveImportOptions(str(native)), step, False)
+    if digest(source) != sha or digest(native) != native_sha:
+        raise ValueError('A file changed during translation.')
+    return dict(index=0, sha256=sha, nativeSha256=native_sha, stepSha256=digest(step), mmPerUnit=10,
+                measured=measured)
+
+
 def process(app, path):
     data = path.read_bytes()
     request = json.loads(data.decode('utf-8-sig'))
-    if request.get('schema') != 'aetheris.exchange/1' or request.get('provider') != 'fusion':
+    sending = request.get('direction') == 'out' and request.get('schema') == 'aetheris.exchange/2'
+    incoming = request.get('direction', 'in') == 'in' and request.get('schema') == 'aetheris.exchange/1'
+    if not (sending or incoming) or request.get('provider') != 'fusion' or path.name != 'request.json':
         raise ValueError('Choose request.json from an Aetheris Fusion job.')
     items = request['items']
+    if sending and (len(items) != 1 or request['sample']):
+        raise ValueError('Choose an outbound job for one AP242 part.')
     if not 1 <= len(items) <= 64:
         raise ValueError('Expected between 1 and 64 inputs.')
     folder = path.parent
@@ -115,7 +160,8 @@ def process(app, path):
     if receipt.exists():
         raise ValueError('This job has already run. Qualify it or prepare a new job.')
     manager = fusion.TemporaryBRepManager.get()
-    report = dict(schema='aetheris.fusion/1', requestSha256=hashlib.sha256(data).hexdigest(), version=app.version,
+    report = dict(schema='aetheris.fusion/2' if sending else 'aetheris.fusion/1',
+                  requestSha256=hashlib.sha256(data).hexdigest(), version=app.version,
                   capabilities=dict(read=hasattr(manager, 'createFromFile'),
                                     sample=hasattr(manager, 'exportToFile'),
                                     step=hasattr(fusion.ExportManager, 'createSTEPExportOptions')), items=[])
@@ -123,7 +169,8 @@ def process(app, path):
     try:
         for i, item in enumerate(items):
             try:
-                result = translate(app, manager, folder, item, i, request['sample'])
+                result = (outbound(app, folder, item) if sending
+                          else translate(app, manager, folder, item, i, request['sample']))
             except Exception:
                 result = dict(index=i, error=traceback.format_exc())
             report['items'].append(result)

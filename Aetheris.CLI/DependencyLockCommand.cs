@@ -45,6 +45,7 @@ internal static class DependencyLockCommand
                 foreach (var item in result.Items)
                 {
                     if (item.Part is not { } part) throw new InvalidDataException($"{item.Name}: {item.Error}");
+                    if (part.Format is "ap242" or "ap214") throw new InvalidDataException("Use a native inbound job for Inventory. Open document captures and outbound checks separately.");
                     assets.Add(new(part.Format, part.SourceSha256, new(result.Provider, result.HostVersion,
                         result.OcctVersion, part.MmPerUnit, part.MaxSampleGapMm, part.Ap242Sha256), File.ReadAllText(part.Path)));
                 }

@@ -11,6 +11,8 @@ internal static class ExchangeCommand
     {
         const string usage = """
             Usage: aetheris exchange prepare NEW_JOB_DIR NATIVE_FILE... [--json]
+                   aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step [--json]
+                   aetheris exchange receive-solidworks NEW_JOB_DIR PART.step CAPTURE.json [--json]
                    aetheris exchange convert JOB_DIR [--json]
                    aetheris exchange qualify JOB_DIR [--json]
             Convert checks host measurements and the AP242 round trip. Qualify also requires FreeCAD.
@@ -25,12 +27,27 @@ internal static class ExchangeCommand
         if (args[^1] == "--json") args = args[..^1];
         try
         {
+            if (args is ["out", var provider, var destination, var input])
+            {
+                var profile = ExchangeProfile.All.SingleOrDefault(p => p.Id == provider)
+                    ?? throw new ArgumentException("Choose solidworks or fusion.");
+                var job = CadExchange.PrepareOutbound(destination, profile.Host, input, ReadPart(input));
+                return Write(true, new { job.Directory, job.RequestPath, provider,
+                    next = profile.Instructions, expected = "0." + profile.NativeExtension,
+                    afterTranslation = $"aetheris exchange qualify \"{job.Directory}\" --json" });
+            }
             if (args is ["qualify", var dir])
             {
                 var job = Task.Run(() => CadExchange.QualifyAsync(dir)).GetAwaiter().GetResult();
                 return Write(job.Items.All(i => i.Part != null), job);
             }
-            if (args is not ["convert", var path]) throw new ArgumentException(usage);
+            var path = args switch
+            {
+                ["convert", var directory] => directory,
+                ["receive-solidworks", var directory, var step, var capture] =>
+                    CadExchange.ReceiveSolidWorks(directory, step, capture).Directory,
+                _ => throw new ArgumentException(usage)
+            };
             var conversion = Task.Run(() => CadExchange.ConvertAsync(path)).GetAwaiter().GetResult();
             var parts = conversion.Items.Select(Publish).ToArray();
             return Write(parts.All(p => p.Error == null), new { conversion.Provider, conversion.HostVersion,
@@ -48,6 +65,23 @@ internal static class ExchangeCommand
             stdout.WriteLine(JsonSerializer.Serialize(new { success, job }, options));
             return success ? 0 : 1;
         }
+    }
+
+    private static string ReadPart(string input)
+    {
+        var extension = Path.GetExtension(input).ToLowerInvariant();
+        if (extension is ".step" or ".stp") return File.ReadAllText(input);
+        if (extension != ".firmament") throw new ArgumentException("Supply a single .firmament, .step or .stp part.");
+        var scratch = Directory.CreateTempSubdirectory("aetheris-out-");
+        try
+        {
+            var path = Path.Combine(scratch.FullName, "part.step");
+            using var log = new StringWriter();
+            if (CliRunner.Run(["build", Path.GetFullPath(input), "--output", path], log, log) != 0)
+                throw new InvalidDataException(log.ToString());
+            return File.ReadAllText(path);
+        }
+        finally { scratch.Delete(true); }
     }
 
     private sealed record Publication(string Name, ConvertedPart? Part, string? Source, object? Features, string? Error);

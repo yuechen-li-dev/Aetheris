@@ -10,15 +10,22 @@ namespace Aetheris.Interop;
 
 internal sealed record Measurement(double Volume, double Area, double[] Centroid, double[] Bounds, int Faces);
 internal sealed record Translation(int? Index, string? Sha256, string? StepSha256, double MmPerUnit,
-    Measurement? Measured, string? Error, int? SaveWarnings = null);
+    Measurement? Measured, string? Error, int? SaveWarnings = null, string? NativeSha256 = null);
 internal sealed record Receipt(string Schema, string RequestSha256, string Version, Translation[] Items);
 
+public sealed record NativeDelivery(string Path, string Sha256);
 public sealed record QualifiedPart(string Format, string SourceSha256, string Path, string Ap242Sha256,
-    double MmPerUnit, double MaxSampleGapMm);
+    double MmPerUnit, double MaxSampleGapMm)
+{
+    public NativeDelivery? Native { get; init; }
+}
 public sealed record ExchangeItem(string Name, QualifiedPart? Part, string? Error);
 public sealed record QualifiedJob(string Provider, string HostVersion, string OcctVersion, string ReportPath,
     IReadOnlyList<ExchangeItem> Items);
-public sealed record ConvertedPart(string Format, string SourceSha256, string Path, string Ap242Sha256, double MmPerUnit);
+public sealed record ConvertedPart(string Format, string SourceSha256, string Path, string Ap242Sha256, double MmPerUnit)
+{
+    public NativeDelivery? Native { get; init; }
+}
 public sealed record ConversionItem(string Name, ConvertedPart? Part, string? Error);
 public sealed record ConversionJob(string Provider, string HostVersion, string ReportPath, IReadOnlyList<ConversionItem> Items);
 
@@ -34,7 +41,7 @@ public static partial class CadExchange
         return new(result.Provider, result.HostVersion, result.OcctVersion ?? throw new InvalidDataException("Missing OCCT version."), result.ReportPath,
             result.Items.Select(i => new ExchangeItem(i.Name, i.Part is { } p
                 ? new QualifiedPart(p.Format, p.SourceSha256, p.Path, p.Ap242Sha256, p.MmPerUnit,
-                    i.Gap ?? throw new InvalidDataException("Missing boundary comparison."))
+                    i.Gap ?? throw new InvalidDataException("Missing boundary comparison.")) { Native = p.Native }
                 : null, i.Error)).ToArray());
     }
 
@@ -60,7 +67,7 @@ public static partial class CadExchange
         var request = Request.Read(requestPath);
         var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(Path.Combine(dir, request.Provider + ".json")), ExchangeFiles.Json);
         var provider = request.Profile.Name;
-        if (receipt is not { Items: not null } || receipt.Schema != $"aetheris.{request.Provider}/1"
+        if (receipt is not { Items: not null } || receipt.Schema != request.ReceiptSchema
             || string.IsNullOrWhiteSpace(receipt.Version) || receipt.RequestSha256 != ExchangeFiles.Digest(requestPath)
             || receipt.Items.Length != request.Items.Length || receipt.Items.Where((item, i) => item?.Index != i).Any())
             throw new InvalidDataException($"Missing, stale or mismatched {provider} receipt. Prepare and translate a new job.");
@@ -94,6 +101,7 @@ public static partial class CadExchange
             checks = independent ? "HostMeasurements+AP242RoundTrip+OCCT" : "HostMeasurements+AP242RoundTrip",
             receipt.RequestSha256,
             request.Provider,
+            request.Direction,
             hostVersion = receipt.Version,
             fusion = request.Provider == "fusion" ? receipt.Version : null,
             request.SeedSha256,
@@ -114,13 +122,25 @@ public static partial class CadExchange
         if (item.Measured is not { Centroid.Length: 3, Bounds.Length: 6 } measured
             || !double.IsFinite(item.MmPerUnit) || item.MmPerUnit <= 0)
             throw new InvalidDataException("Expected translated geometry, measurements and explicit units.");
-        var source = Path.Combine(dir, $"{index}.{asset.Format}");
+        var source = Path.Combine(dir, request.Input(index));
         var step = Path.Combine(dir, $"{index}.step");
         if ((!request.Sample && item.Sha256 != asset.Sha256) || ExchangeFiles.Digest(source) != item.Sha256
             || ExchangeFiles.Digest(step) != item.StepSha256)
             throw new InvalidDataException("Input or STEP digest mismatch. Prepare and translate a new job.");
         string? seed = null;
-        if (request.Profile.ApiMmPerUnit is double apiScale)
+        NativeDelivery? native = null;
+        if (request.Direction == "out")
+        {
+            var path = Path.Combine(dir, "0." + request.Profile.NativeExtension);
+            if (item.MmPerUnit != request.Profile.OutboundMmPerUnit || item.SaveWarnings is > 0)
+                throw new InvalidDataException("Unexpected host API units or native save warning. Check the host receipt.");
+            if (item.NativeSha256 == null || new FileInfo(path).Length == 0 || ExchangeFiles.Digest(path) != item.NativeSha256)
+                throw new InvalidDataException("Native delivery digest mismatch. Run a new outbound job.");
+            native = new(path, item.NativeSha256);
+            seed = source;
+            Import(File.ReadAllText(source), measured);
+        }
+        else if (request.Profile.ApiMmPerUnit is double apiScale)
         {
             if (item.MmPerUnit != apiScale) throw new InvalidDataException($"Expected {request.Profile.Name} API measurements at {apiScale} mm per unit.");
             if (request.Sample)
@@ -174,13 +194,17 @@ public static partial class CadExchange
             boundaries = await CompareBoundaries(client, seed, candidate, cancellation)
         };
         if (ExchangeFiles.Digest(step) != item.StepSha256 || ExchangeFiles.Digest(source) != item.Sha256
-            || seed != null && ExchangeFiles.Digest(seed) != request.SeedSha256)
+            || native != null && ExchangeFiles.Digest(native.Path) != native.Sha256
+            || request.Sample && seed != null && ExchangeFiles.Digest(seed) != request.SeedSha256)
             throw new InvalidDataException("Files changed during qualification. Prepare a new job.");
-        var output = $"{index}.ap242.step";
+        var output = request.Direction == "document" ? "part.step" : $"{index}.ap242.step";
         var sha256 = ExchangeFiles.Digest(candidate);
         File.Move(candidate, Path.Combine(run, output));
-        return (new { output, sha256, before, after, original, reloaded, boundaries, seedCheck },
-            new(asset.Format, item.Sha256!, Path.Combine(run, output), sha256, item.MmPerUnit), maxGap);
+        if (seedCheck != null && maxGap.HasValue)
+            maxGap = Math.Max(maxGap.Value, Math.Max(seedCheck.boundaries.GetProperty("forward").GetProperty("maxMm").GetDouble(),
+                seedCheck.boundaries.GetProperty("reverse").GetProperty("maxMm").GetDouble()));
+        return (new { output, sha256, before, after, original, reloaded, boundaries, seedCheck, native },
+            new(asset.Format, item.Sha256!, Path.Combine(run, output), sha256, item.MmPerUnit) { Native = native }, maxGap);
     }
 
     static async Task<JsonElement> CompareBoundaries(FreeCadClient client, string step, string candidate, CancellationToken cancellation)
@@ -200,7 +224,7 @@ public static partial class CadExchange
         return boundaries;
     }
 
-    static (BrepBody, object) Import(string text, Measurement measured)
+    static (BrepBody, object) Import(string text, Measurement? measured)
     {
         var result = ImportOrchestrator.CreateDefault().Import(new ImportRequest(text,
             new ImportPolicy(PreferredLane: ImportLaneKind.ExactBRep)));
@@ -212,7 +236,7 @@ public static partial class CadExchange
         if (!BrepBoundaryVolume.TryEvaluate(body, body.Topology.Faces.Select(f => f.Id), out var p, out var reason))
             throw new InvalidDataException($"Boundary measurement unavailable: {reason}");
         double[] centroid = [p.Centroid.X, p.Centroid.Y, p.Centroid.Z];
-        Compare("Aetheris", measured, p.Volume, p.Area, centroid);
+        if (measured != null) Compare("Aetheris", measured, p.Volume, p.Area, centroid);
         return (body, new
         {
             p.Volume,

@@ -62,7 +62,7 @@ public sealed class CncProcessTests
     }
 
     [Theory]
-    [InlineData("machine: ReviewMill","","cnc-machine")]
+    [InlineData("axis: +Z\n    machine: ReviewMill","axis: +Z","cnc-machine")]
     [InlineData("cuttingData: DrillData","","cnc-cutting-data")]
     [InlineData("maxRpm: 10000","maxRpm: 5000","cnc-spindle")]
     [InlineData("maxSlot: 12","maxSlot: 3","cnc-slot")]

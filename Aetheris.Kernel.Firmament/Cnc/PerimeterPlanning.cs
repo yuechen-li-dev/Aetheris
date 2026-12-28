@@ -7,7 +7,18 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 internal static class PerimeterPlanning
 {
     private const double Tol = 1e-7;
-    internal readonly record struct Box(double X0, double Y0, double X1, double Y1);
+    internal readonly record struct Box(double X0, double Y0, double X1, double Y1)
+    {
+        internal double Corner { get; init; }
+
+        internal bool Contains(BondedPad pad, double tolerance)
+        {
+            double dx=Math.Min(pad.Center.X-pad.Width/2-X0,X1-pad.Center.X-pad.Width/2);
+            double dy=Math.Min(pad.Center.Y-pad.Depth/2-Y0,Y1-pad.Center.Y-pad.Depth/2);
+            return dx>tolerance && dy>tolerance && (Corner==0 ||
+                double.Hypot(Math.Max(0,Corner-dx),Math.Max(0,Corner-dy))<Corner-tolerance);
+        }
+    }
 
     internal static MillingPath Plan(MillingSetup setup, RemovalReport report, SetupCoverage inventory,
         MachiningOperation op, PlateCycle cycle)
@@ -30,9 +41,10 @@ internal static class PerimeterPlanning
             if (boxes.Any(b => b != box))
                 throw new InvalidDataException("Keep the rectangular profile constant through its height.");
             var pad = process.Support;
-            if (pad.Center.X-pad.Width/2 <= box.X0+Tol || pad.Center.X+pad.Width/2 >= box.X1-Tol ||
-                pad.Center.Y-pad.Depth/2 <= box.Y0+Tol || pad.Center.Y+pad.Depth/2 >= box.Y1-Tol)
+            if (!box.Contains(pad,Tol))
                 throw new InvalidDataException("Inset the bonded pad inside the retained footprint so the profiling cutter clears it.");
+            if (box.Corner>0 && (bevel || inventory.Operations.Any(o=>o.Kind=="Island")))
+                throw new InvalidDataException("Use a separate setup for a bevel or raised island on a rounded base.");
             if (cycle.Breakthrough >= pad.Height-Tol)
                 throw new InvalidDataException("Reduce breakthrough or raise the pad above the backing table.");
 
@@ -69,7 +81,7 @@ internal static class PerimeterPlanning
             {
                 var dx = report.Blank.Width/2+Math.Max(box.X0+setup.Origin[0],-box.X1-setup.Origin[0]);
                 var dy = report.Blank.Depth/2+Math.Max(box.Y0+setup.Origin[1],-box.Y1-setup.Origin[1]);
-                if (Math.Max(dx,dy) > process.Perimeter.MaxStepOver+Tol || double.Hypot(dx,dy) >= cutter.Diameter-Tol)
+                if (Math.Max(dx,dy) > process.Perimeter.MaxStepOver+Tol || double.Hypot(dx+box.Corner,dy+box.Corner)-box.Corner >= cutter.Diameter-Tol)
                     throw new InvalidDataException("Use a larger profile mill and adequate step-over to clear the entire strip including blank corners.");
                 levels = PlanarMilling.Steps(top,floor-cycle.Breakthrough,process.Perimeter.MaxStepDown);
             }
@@ -114,11 +126,12 @@ internal static class PerimeterPlanning
     {
         const string error = "Select an isolated axis-aligned rectangular base with stock on all four sides.";
         if (region.Region.Holes.Count != 1) throw new InvalidDataException(error);
-        var (x0,y0,x1,y1) = Footprint(region.Region.Holes[0]);
+        var box = Footprint(region.Region.Holes[0]);
+        var (x0,y0,x1,y1) = box;
         if (x0 <= -blank.Width/2 || x1 >= blank.Width/2 || y0 <= -blank.Depth/2 || y1 >= blank.Depth/2 ||
-            Math.Abs(blank.Width*blank.Depth - (x1-x0)*(y1-y0) - region.Area) > 1e-6)
+            Math.Abs(blank.Width*blank.Depth - (x1-x0)*(y1-y0) + (4-Math.PI)*box.Corner*box.Corner - region.Area) > 1e-6)
             throw new InvalidDataException(error);
-        return new(x0-origin[0],y0-origin[1],x1-origin[0],y1-origin[1]);
+        return new(x0-origin[0],y0-origin[1],x1-origin[0],y1-origin[1]) { Corner=box.Corner };
     }
 
     internal static Box Footprint(ResolvedProfile2D profile)
@@ -126,9 +139,25 @@ internal static class PerimeterPlanning
         const string error = "Use a single axis-aligned rectangular base for the bonded plate setup.";
         var segments = profile.Loops.Single().Segments;
         var lines = segments.Select(l => l.Geometry).OfType<LineArcLineSegment2D>().ToArray();
-        if (lines.Length != 4 || segments.Count != 4 ||
+        var arcs=segments.Select(s=>s.Geometry).OfType<LineArcCircularArc2D>().ToArray();
+        if (lines.Length != 4 || segments.Count is not (4 or 8) ||
             lines.Any(l => Math.Min(Math.Abs(l.Start.X-l.End.X),Math.Abs(l.Start.Y-l.End.Y)) > Tol))
             throw new InvalidDataException(error);
+        if(segments.Count==8)
+        {
+            if(arcs.Length!=4 || arcs.Any(a=>Math.Abs(a.Radius-arcs[0].Radius)>Tol ||
+               Math.Abs(Math.Abs(a.SweepAngleRadians)-Math.PI/2)>Tol) ||
+               segments.Where((s,i)=>!ProfileDraftOffset.IsTangentJunction(s.Geometry,segments[(i+1)%8].Geometry)).Any())
+                throw new InvalidDataException(error);
+            double r=arcs[0].Radius;
+            var x=arcs.Min(a=>a.Center.X);
+            var y=arcs.Min(a=>a.Center.Y);
+            var xmax=arcs.Max(a=>a.Center.X);
+            var ymax=arcs.Max(a=>a.Center.Y);
+            if(xmax-x<=Tol || ymax-y<=Tol || arcs.Any(a=>Math.Min(Math.Abs(a.Center.X-x),Math.Abs(a.Center.X-xmax))>Tol ||
+                Math.Min(Math.Abs(a.Center.Y-y),Math.Abs(a.Center.Y-ymax))>Tol)) throw new InvalidDataException(error);
+            return new(x-r,y-r,xmax+r,ymax+r) { Corner=r };
+        }
         var x0 = lines.Min(l => l.Start.X);
         var x1 = lines.Max(l => l.Start.X);
         var y0 = lines.Min(l => l.Start.Y);
@@ -138,6 +167,7 @@ internal static class PerimeterPlanning
 
     internal static MillMove[] Contour(Box b, double r)
     {
+        if(b.Corner>0) return Contour(new(b.X0+b.Corner,b.Y0+b.Corner,b.X1-b.Corner,b.Y1-b.Corner),r+b.Corner);
         var mid = new MillPoint((b.X0+b.X1)/2,b.Y0-r);
         var moves = new List<MillMove>();
         MillPoint last = mid;

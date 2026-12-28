@@ -176,11 +176,16 @@ public sealed record MotionProgram(string Setup, MotionEvent[] Events, bool Cove
             {
                 if (setup.PlateCycle?.Profile?.Support is not { } pad)
                     return [$"{error} · missing bonded support."];
-                var corners = stage.Chains[0].Where(m => m.Center.HasValue).Select(m => m.Center!.Value).ToArray();
-                if (corners.Length != 4 || pad.Center.X-pad.Width/2 <= corners.Min(c => c.X)+tol ||
-                    pad.Center.X+pad.Width/2 >= corners.Max(c => c.X)-tol ||
-                    pad.Center.Y-pad.Depth/2 <= corners.Min(c => c.Y)+tol ||
-                    pad.Center.Y+pad.Depth/2 >= corners.Max(c => c.Y)-tol)
+                var arcs = stage.Chains[0].Where(m => m.Center.HasValue).ToArray();
+                if (arcs.Length!=4) return [$"{error} · expected four outside corners."];
+                var corners = arcs.Select(m=>m.Center!.Value).ToArray();
+                // Arc centers bound the straight core. Replay the retained corner radius independently.
+                double corner = op.Kind=="Chamfer" ? 0 : arcs.Min(m=>m.Start.Distance(m.Center!.Value))-tool.Cutter.Diameter/2;
+                if (corner < -tol) return [$"{error} · outside arc smaller than cutter."];
+                if (corner < tol) corner=0;
+                var footprint = new PerimeterPlanning.Box(corners.Min(c=>c.X)-corner,corners.Min(c=>c.Y)-corner,
+                    corners.Max(c=>c.X)+corner,corners.Max(c=>c.Y)+corner) { Corner=corner };
+                if (!footprint.Contains(pad,tol))
                     return [$"{error} · pad extends into the outside cut."];
                 var highest = coverage.Operations.SingleOrDefault(o => o.Id == "face/top")?.EndZ ?? blank.Top-setup.Origin[2];
                 var entry = setup.Paths[op.PathIndex!.Value].Top;

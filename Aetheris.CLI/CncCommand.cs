@@ -9,9 +9,17 @@ internal static class CncCommand
 {
     internal static int Propose(string[] args, TextWriter stdout, TextWriter stderr)
     {
-        const string usage = "Usage: aetheris cnc-setup <plate.step> --shop <shop.firmament> --output <new-folder> [--vise] [--flip] [--json]";
+        const string usage = "Usage: aetheris cnc-setup <plate.step> --shop <shop.firmament> --output <new-folder> [--profile <floor>] [--vise] [--flip] [--json]";
         if (args is ["--help"] or ["-h"]) { stdout.WriteLine(usage); return 0; }
         bool json = args.Contains("--json");
+        string? profile=null;
+        var index=Array.IndexOf(args,"--profile");
+        if(index>=0)
+        {
+            if(index+1>=args.Length){stderr.WriteLine(usage); return 2;}
+            profile=args[index+1];
+            args=[..args[..index],..args[(index+2)..]];
+        }
         bool vise = args.Contains("--vise");
         bool flip = args.Contains("--flip");
         if (args.Where(a => a is not ("--json" or "--vise" or "--flip")).ToArray() is not [var file,"--shop",var shop,"--output",var directory])
@@ -24,8 +32,9 @@ internal static class CncCommand
                 throw new InvalidDataException("Choose a new output folder. Existing setups are never overwritten.");
             var bytes = File.ReadAllBytes(file);
             using var reader = new StreamReader(new MemoryStream(bytes),new System.Text.UTF8Encoding(false,true));
-            var proposal = CncSetupProposal.FromStep(reader.ReadToEnd(),out var part,vise,flip);
             var shopBytes = File.ReadAllBytes(shop);
+            using var shopReader = new StreamReader(new MemoryStream(shopBytes),new System.Text.UTF8Encoding(false,true));
+            var proposal = CncSetupProposal.FromStep(reader.ReadToEnd(),out var part,vise,flip,shopReader.ReadToEnd(),profile);
             var staged = output+"."+Guid.NewGuid().ToString("N")+".tmp";
             Directory.CreateDirectory(staged);
             try

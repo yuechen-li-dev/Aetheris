@@ -157,7 +157,7 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
     private readonly Dictionary<string, CncAssembly> assemblies = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MillingPolicy> policies = new(StringComparer.Ordinal);
 
-    internal CncJob Bind()
+    private Entry? ReadLibrary()
     {
         var document = binding.Document;
         var concepts = binding.Concepts;
@@ -217,19 +217,6 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
             if (binding.Diagnostics.FirstOrDefault(d => d.Severity is "error" or "fatal") is { } error)
                 throw new Rejection(error.Code,error.Message,error.SourceSpan ?? new(0,0),original:true);
         }
-        var jobs = Of("Job");
-        if (jobs.Length != 1) throw new Rejection("cnc-job", "Declare exactly one Job.", document.Span);
-        var root = jobs[0];
-        var rules = BindAssertions(assertion, root);
-        measureIslandContact = rules.Any(r => r.Field == "maximumSampledEngagement");
-        var target = root.Identifier("target");
-        var stock = root.Link("stock", entries);
-        if (stock.Kind != "RectangularStock")
-            throw root.Error("stock", "Select one RectangularStock for the job.");
-        // A catalog can contain several sizes and with-derived blanks. Only the
-        // job's selection enters the planner, but validate every declared blank.
-        var blanks = Of("RectangularStock").ToDictionary(item => item.Name, BindStock);
-        var (blank,material) = blanks[stock.Name];
         foreach (var item in entries.Values.Where(e => IsInventory(e.Kind) && e.Kind != "RectangularStock"))
         {
             var diameter = Length(item, "diameter");
@@ -281,6 +268,35 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         foreach (var item in entries.Values.Where(e => !IsBuiltIn(e.Kind) && e.Kind != "Job" &&
             (passTypes.Contains(e.Kind) || PassMembers.Keys.All(e.Has))))
             policies.Add(item.Name, Policy(item,concepts));
+        BindFloors();
+        return assertion;
+    }
+
+    private void CheckClaims(Func<Entry,bool> ordinary)
+    {
+        binding.Concepts.ValidateClaims(d => d.Name != null && entries.TryGetValue(d.Name.Text,out var e) && ordinary(e));
+        if (binding.Diagnostics.FirstOrDefault(d => d.Severity is "error" or "fatal") is { } error)
+            throw new Rejection(error.Code,error.Message,error.SourceSpan ?? new(0,0),original:true);
+    }
+
+    internal CncJob Bind()
+    {
+        var assertion = ReadLibrary();
+        var document = binding.Document;
+        var concepts = binding.Concepts;
+        var jobs = Of("Job");
+        if (jobs.Length != 1) throw new Rejection("cnc-job", "Declare exactly one Job.", document.Span);
+        var root = jobs[0];
+        var rules = BindAssertions(assertion, root);
+        measureIslandContact = rules.Any(r => r.Field == "maximumSampledEngagement");
+        var target = root.Identifier("target");
+        var stock = root.Link("stock", entries);
+        if (stock.Kind != "RectangularStock")
+            throw root.Error("stock", "Select one RectangularStock for the job.");
+        // A catalog can contain several sizes and with-derived blanks. Only the
+        // job's selection enters the planner, but validate every declared blank.
+        var blanks = Of("RectangularStock").ToDictionary(item => item.Name, BindStock);
+        var (blank,material) = blanks[stock.Name];
         var capabilityTypes = concepts.Contracts.Where(c => BoreMembers.Keys.All(c.Members.ContainsKey))
             .Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         var capabilities = entries.Values.Where(e => capabilityTypes.Contains(e.Kind))
@@ -293,9 +309,8 @@ internal sealed partial class CncBinding(FirmamentModuleGraph graph, FirmamentDo
         var selected = approved.Select(n => capabilities[n]).ToArray();
         if (selected.Select(c => c.Tool).Distinct().Count() != selected.Length)
             throw root.Error("boreCapabilities", "Choose one evidence revision per assembly.");
-        bool Ordinary(Entry e) => !capabilities.ContainsKey(e.Name) && e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
-        concepts.ValidateClaims(d => d.Name != null && entries.TryGetValue(d.Name.Text,out var e) && Ordinary(e));
-        CheckBinding();
+        bool Ordinary(Entry e) => !floors.ContainsKey(e.Name) && !capabilities.ContainsKey(e.Name) && e.Kind != "Job" && !IsBuiltIn(e.Kind) && !policies.ContainsKey(e.Name);
+        CheckClaims(Ordinary);
 
         var setupNames = root.Names("setups");
         if (!setupNames.ToHashSet().SetEquals(Of("MillingSetup").Select(s => s.Name)))

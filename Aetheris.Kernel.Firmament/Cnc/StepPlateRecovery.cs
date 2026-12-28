@@ -7,17 +7,17 @@ using Aetheris.Kernel.Firmament.Materializer;
 namespace Aetheris.Kernel.Firmament.Cnc;
 
 /// <summary>Evidence for a geometric interpretation of a pinned part, not a feature history.</summary>
-public sealed record StepPlateEvidence(string Path, string Hash, string HashKind, int FaceCount, StepCutEvidence[] Cuts);
+public sealed record StepPlateEvidence(string Path, string Hash, string HashKind, int FaceCount, StepCutEvidence[] Cuts, StepSectionEvidence[] Sections);
 public sealed record StepCutEvidence(string Feature, int[] WallFaces, int[] StepEntities);
 
-/// <summary>Recognize a rectangular prism minus disjoint axial cuts. Every face must be
+/// <summary>Recognize an axial stack from a plate, its deck features and disjoint drills. Every face must be
 /// consumed. No guessed direction, tessellation, or replacement STEP enters verification.</summary>
-internal static class StepPlateRecovery
+internal static partial class StepPlateRecovery
 {
     private const double Tol = 1e-7;
     private static bool Near(double a, double b) => Math.Abs(a-b) <= Tol;
     private static InvalidDataException Refuse(string reason) =>
-        new($"STEP plate: {reason} Use a single XY rectangular plate with separate +Z through holes and optional top counterbores or countersinks.");
+        new($"STEP plate: {reason} Use one XY plate with separate +Z holes, floors and raised islands.");
 
     private sealed record Shoulder(int Face, double X, double Y, double Z, double Inner, double Outer);
     private sealed record Wall(double X, double Y, double Low, double High, double R0, double R1, double Angle)
@@ -39,16 +39,20 @@ internal static class StepPlateRecovery
 
         var points = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var p)
             ? p : throw Refuse("Missing vertex.")).ToArray();
-        if (points.Length < 8) throw Refuse("The footprint has no four-corner base.");
+        if (points.Length < 2) throw Refuse("The footprint has no base.");
         double x0 = points.Min(p => p.X), x1 = points.Max(p => p.X);
         double y0 = points.Min(p => p.Y), y1 = points.Max(p => p.Y);
-        double bottom = points.Min(p => p.Z), top = points.Max(p => p.Z);
+        double bottom = points.Min(p => p.Z);
+        var sections=Sections(body,bottom);
+        var claimed=sections.SelectMany(s=>s.Proof.WallFaces.Append(s.Proof.CapFace)).ToHashSet();
+        double top=sections[0].Proof.To;
         var walls = new List<Wall>();
-        var sides = new HashSet<string>();
+        bool foundDeck = false;
         var shoulders = new List<Shoulder>();
         foreach (var face in body.Topology.Faces)
         {
             var id = face.Id.Value;
+            if(claimed.Contains(id)) continue;
             if (!body.TryGetFaceSurfaceGeometry(face.Id, out var s) || s == null)
                 throw Refuse($"Missing support at face {id}.");
             var aligned = body.Bindings.GetFaceBinding(face.Id).Orientation.IsAlignedWithSurface;
@@ -58,13 +62,12 @@ internal static class StepPlateRecovery
                 var n = plane.Normal.ToVector();
                 var o = plane.Origin;
                 var sign = aligned ? 1 : -1;
-                string side;
-                if (Near(n.Y,0) && Near(n.Z,0) && n.X*sign < 0 && Near(o.X,x0)) side = "-X";
-                else if (Near(n.Y,0) && Near(n.Z,0) && n.X*sign > 0 && Near(o.X,x1)) side = "+X";
-                else if (Near(n.X,0) && Near(n.Z,0) && n.Y*sign < 0 && Near(o.Y,y0)) side = "-Y";
-                else if (Near(n.X,0) && Near(n.Z,0) && n.Y*sign > 0 && Near(o.Y,y1)) side = "+Y";
-                else if (Vertical(n) && n.Z*sign < 0 && Near(o.Z,bottom)) side = "-Z";
-                else if (Vertical(n) && n.Z*sign > 0 && Near(o.Z,top)) side = "+Z";
+                if (Vertical(n) && n.Z*sign > 0 && Near(o.Z,top))
+                {
+                    if (foundDeck) throw Refuse($"Face {id} splits the top deck.");
+                    foundDeck=true;
+                    continue;
+                }
                 else if (Vertical(n) && face.LoopIds.Count == 2 && edges.Length > 0)
                 {
                     var rings = edges.Select(e => body.TryGetEdgeCurveGeometry(e,out var c) &&
@@ -85,12 +88,6 @@ internal static class StepPlateRecovery
                     body.TryGetEdgeCurveGeometry(e,out var c) && c?.Circle3 != null))
                     throw Refuse($"Face {id} closes a blind hole. Plan its depth separately. The automatic drill cycle breaks through the underside.");
                 else throw Refuse($"Face {id} is an extra floor, side cut or sloped plane. Reorient the part or plan that feature separately.");
-                if (!sides.Add(side))
-                    throw Refuse($"Face {id} splits the {side} boundary. Check for an edge breakout. Keep holes inside the plate or plan that cut separately.");
-                if (side[1] != 'Z' && (face.LoopIds.Count != 1 || edges.Length != 4 ||
-                    !edges.All(e => body.TryGetEdgeCurveGeometry(e,out var c) && c?.Line3 != null)))
-                    throw Refuse($"Face {id} interrupts the outer rectangle. Plan the side feature separately.");
-                continue;
             }
 
             var rims = new List<(double Z, double Radius, double Sweep)>();
@@ -131,28 +128,44 @@ internal static class StepPlateRecovery
             wall.LowerSweep += rims.Where(r => Near(r.Z,lo.Z)).Sum(r => r.Sweep);
             wall.UpperSweep += rims.Where(r => Near(r.Z,hi.Z)).Sum(r => r.Sweep);
         }
-        if (sides.Count != 6) throw Refuse("The part needs six outer planes.");
+        if (!foundDeck) throw Refuse("The part needs a single top deck.");
         foreach (var w in walls)
             if (!Near(w.LowerSweep,Math.Tau) || !Near(w.UpperSweep,Math.Tau))
                 throw Refuse($"Face {w.Faces[0]} does not form a full round wall. Keep the hole clear of edges and other cuts.");
 
-        var composition = Compose(body,part.ExportedFeatureId,x0,x1,y0,y1,bottom,top,walls,shoulders,out var cuts);
+        var composition = Compose(body,part.ExportedFeatureId,x0,x1,y0,y1,bottom,top,walls,shoulders,sections,out var cuts);
         evidence = new(step.SourcePath,step.SourceHashPin,step.TextHashPin ? "textSha256" : "sha256",
-            body.Topology.Faces.Count(),cuts);
+            body.Topology.Faces.Count(),cuts,sections.Select(s=>s.Proof).ToArray());
         return composition;
     }
 
     private static PrismaticProfileCompositionParseResult Compose(BrepBody body, string nameOfPart,
         double x0, double x1, double y0, double y1, double bottom, double top,
-        List<Wall> walls, List<Shoulder> shoulders, out StepCutEvidence[] evidence)
+        List<Wall> walls, List<Shoulder> shoulders, Section[] sections, out StepCutEvidence[] evidence)
     {
         var profiles = new Dictionary<string,ResolvedProfile2D>();
         var maker = new HoleSectionProfiles("step-plate","Recovered");
-        profiles["outline"] = maker.Profile("outline","Side",
-            new LineArcLineSegment2D((x0,y0),(x1,y0)), new LineArcLineSegment2D((x1,y0),(x1,y1)),
-            new LineArcLineSegment2D((x1,y1),(x0,y1)), new LineArcLineSegment2D((x0,y1),(x0,y0)));
-        var ops = new List<PrismaticProfileOperation> { new("stock", PrismaticProfileIntent.Base,
-            "outline",bottom,top,"Stock","step:plate") };
+        var ops = new List<PrismaticProfileOperation>();
+        foreach(var section in sections)
+        {
+            var item=section.Proof;
+            var profile=item.Feature+"Outline";
+            var contour=maker.Profile(profile,"Edge",section.Curves);
+            var loop=contour.Loops.Single();
+            var segments=loop.Segments.Select((e,i)=>e with {
+                Name="Edge"+i, Provenance=e.Provenance with { StableId=$"profile:{profile}.Outer.Edge{i}" }
+            }).ToArray();
+            profiles[profile]=new(profile,"XY",[new("Outer",true,segments)]);
+            var intent=item.Kind switch
+            {
+                "Profile"=>PrismaticProfileIntent.Base,
+                "Boss"=>PrismaticProfileIntent.Add,
+                _=>PrismaticProfileIntent.Remove
+            };
+            var kind=item.Kind is "BlindHole" or "Slot" ? "Pocket" : item.Kind=="Profile" ? null : item.Kind;
+            ops.Add(new(item.Feature,intent,profile,item.From,item.To,intent==PrismaticProfileIntent.Base?"Stock":"Recovered",
+                "step:"+item.Feature,kind==null?null:"step:"+item.Feature,kind));
+        }
         var shafts = new List<PrismaticShaftHoleFeature>();
         var bores = new List<PrismaticCounterboreHoleFeature>();
         var sinks = new List<PrismaticCountersinkHoleFeature>();
@@ -164,7 +177,7 @@ internal static class StepPlateRecovery
             if (lower.Angle != 0) throw Refuse($"Face {lower.Faces[0]} opens underneath. Flip the part.");
             remaining.Remove(lower);
             var upper = lower;
-            if (!Near(lower.High,top))
+            if (!Near(lower.High,top) && !sections.Any(s=>s.Proof.Kind=="Boss" && Near(s.Proof.To,lower.High)))
             {
                 var next = walls.Where(w => lower.SameAxis(w) && Near(w.Low,lower.High) && Near(w.High,top)).ToArray();
                 if (next is not [var seat] || !remaining.Remove(seat) || seat.R1 <= lower.R0+Tol)
@@ -183,8 +196,8 @@ internal static class StepPlateRecovery
             double d = 2*r, entry = 2*upper.R1;
             if (upper == lower)
             {
-                shafts.Add(new(name,stable,shaft,x,y,d,bottom,top,"Relief",stable));
-                ops.Add(new(name,PrismaticProfileIntent.Remove,shaft,bottom,top,"Relief",stable,stable,"Hole<Shaft>",d));
+                shafts.Add(new(name,stable,shaft,x,y,d,bottom,lower.High,"Relief",stable));
+                ops.Add(new(name,PrismaticProfileIntent.Remove,shaft,bottom,lower.High,"Relief",stable,stable,"Hole<Shaft>",d));
             }
             else if (upper.Angle > 0)
             {

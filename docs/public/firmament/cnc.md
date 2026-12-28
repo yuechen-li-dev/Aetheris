@@ -15,7 +15,7 @@ The generator uses a single self-contained part and its normalized +Z Compose se
 
 The tray spans Z −4 to +4 mm. Its 72 × 44 × 10 mm blank ends at +6 mm. Its R3 pocket needs the Ø4 mill for roughing and finishing. The Ø6 rougher needs a corner radius greater than 3.2 mm with the standard allowance. A radius at or below 2.2 mm needs a custom tool or policy. Use isolated through holes, 90° countersinks, flat counterbores, rounded rectangular pockets and at most one circular or rectangular island. Reach, access, travel, coverage and replay still require verification.
 
-The generator assumes 6061-T6 aluminum and proposes synthetic tool sizes and cutting data. It does not infer availability, inspection strategy, bore capability or holding force from geometry. Review the assumptions before use. A successful geometric replay alone cannot establish that a specified fit will be achieved.
+Without a named shop profile the generator assumes 6061-T6 aluminum and proposes synthetic tool sizes and cutting data. It does not infer availability, inspection strategy, bore capability or holding force from geometry. Review the assumptions before use. A successful geometric replay alone cannot establish that a specified fit will be achieved.
 
 ## Start from a supplier STEP
 
@@ -30,9 +30,39 @@ aetheris build artifacts/local/drill-review/review.firmament --require-planned -
 
 Open `drill-check/review.html` to inspect the cuts. The draft folder holds the original bytes as `supplier.step`, a pinned `part.firmament`, a copy of the shop file and the proposed job. The command requires a new folder. It assumes the example shop's declarations, a bonded pad and example aluminum stock. Check those choices before relying on any result. Generating the draft alone does not verify a job.
 
-Use one closed solid with a flat rectangular base, sides parallel to the world axes and the drilling face up. Keep the base centered within 1 mm of the origin in X and Y. Through holes may have one flat counterbore or a 90° countersink opening on +Z. The generator rejects extra cuts, blind bottoms, interrupted holes and unsupported surfaces. Align the part, choose a separate process or supply an authored job when those limits apply.
+Start with one closed solid on XY. Put the machining face up. A pre-sized vise blank must be centered. The bonded setup allows the offset that still fits one pass on each side. Keep features separate and accessible from +Z.
 
-In `job.json`, `removal.recoveredPlate` connects each inferred hole to its source wall faces and STEP entities. Names are local to that revision. Recovery does not establish design intent, machining tolerances or fixture strength. The verifier compares swept stock to the imported boundary. On a revision, regenerate in a new folder and compare locations as well as volumes. Moving a hole can leave the volume unchanged.
+| Observed geometry | Setup |
+|---|---|
+| Through holes with optional flat counterbores or 90° countersinks | Use a vise or a bonded support. The two-setup flip needs a drilled plate and an unambiguous off-centre registration recess. |
+| Flat-bottom round hole, straight closed obround slot or rounded rectangular pocket | Use one setup. Mill down to the measured floor. The cutter and roughing allowance must fit the smallest radius. |
+| Raised circular or rectangular boss | Clear the deck around the island. Check the island, holder and wall clearances in the resulting job. |
+| Rectangular outside with four equal, tangent corner radii | Use a bonded pad. The planner checks its corners and clearance under the outside cut. Keep the rim free of bevels and raised islands. |
+
+The reader follows a cap through its vertical walls to a complete loop on the deck. Open slots, interrupted walls, drill-point bottoms, nested levels, draft and unsupported trims require a separate plan. Recognition can succeed even when no available tool, fixture or cycle can machine the feature.
+
+In `job.json`, `removal.recoveredPlate` connects each inferred hole to its source wall faces and STEP entities. `sections` records the profile, floors and bosses with their Z intervals, radii and face references. Names are local to that revision. Recovery does not establish design intent, machining tolerances or fixture strength. The verifier compares swept stock to the imported boundary. On a revision, regenerate in a new folder and compare locations as well as volumes. Moving a hole can leave the volume unchanged.
+
+## Select a shop
+
+```sh
+aetheris cnc-setup artifacts/local/drill.step --flip --shop fixtures/Canonical/CNC/shop.firmament --profile Production --output artifacts/local/production
+aetheris cnc-setup artifacts/local/drill.step --flip --shop fixtures/Canonical/CNC/shop.firmament --profile Prototype --output artifacts/local/prototype
+```
+
+Lock and build each `review.firmament` independently. Compare `setups[].process.timing.feedMinutes` and `controller.events` after `--post linuxcnc`. Programmed feed time excludes rapid moves, handling, tool changes and other overhead.
+
+A `ShopFloor` Concept groups a machine, vise, facing, bulk and finishing passes with travel, clearance, stock and support allowances. Passes supply their own mounted tools. Add other `ToolAssembly` members to the contract for axial tools. Define a Concept Struct per shop in the same self-contained module. A variant can reuse the complete inventory.
+
+```firmament
+Concept Struct Weekend = Production with {
+    machine: BenchMill
+    facing: LightFacing
+    clearance: 7mm
+}
+```
+
+Use `--profile Weekend` to plan with that instance. A named shop needs a unique compatible tool for each requested drill or seat, distinct slots, and a magazine large enough for the mounted inventory. Missing tools block the proposal. The compiled setup checks actual motion, speeds, feeds and travel. To try the same profile in a web worker, pass `{ shopSource, shopProfile: 'Weekend', useVise: true }` to `proposeCnc` and supply the same module as `shop.firmament` when building.
 
 ## Grip a pre-sized plate in soft jaws
 
@@ -237,7 +267,7 @@ establishes that the rule applies to the CAD model.
 
 ## Generate an inspection nest
 
-Helios can request a geometry-only access trial on a recovered drilled STEP plate with no semantic PMI. The trial proposes the bottom, −X and −Y planes in order. Confirm the datum scheme and add limits before using the result as an inspection plan. The CLI below requires semantic PMI.
+Helios can request a geometry-only access trial on a recovered STEP plate with no semantic PMI. The trial proposes the bottom, −X and −Y exterior planes in order. It checks recovered pocket, slot, blind floor and boss patches as well as hole walls. Confirm the datum scheme and add limits before using the result as an inspection plan. The CLI below requires semantic PMI.
 
 Use the [bearing mount](../../../fixtures/Canonical/PMI/showcase-bearing-mount.firmament) to try a separate inspection setup. The part stays in its design coordinates. The vise, stock and work offsets from the machining job play no role here.
 

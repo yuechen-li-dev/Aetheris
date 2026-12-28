@@ -73,10 +73,12 @@ internal sealed class MillStock
         {
             double w = a.HalfX - a.Radius, h = a.HalfY - a.Radius, r = a.Radius;
             const double q = Math.PI / 2;
-            loops.Add([new SdfProfileLine((x-w,y-h-r),(x+w,y-h-r)), new SdfProfileArc((x+w,y-h),r,-q,q),
+            SdfProfileEdge[] outline=[new SdfProfileLine((x-w,y-h-r),(x+w,y-h-r)), new SdfProfileArc((x+w,y-h),r,-q,q),
                 new SdfProfileLine((x+w+r,y-h),(x+w+r,y+h)), new SdfProfileArc((x+w,y+h),r,0,q),
                 new SdfProfileLine((x+w,y+h+r),(x-w,y+h+r)), new SdfProfileArc((x-w,y+h),r,q,q),
-                new SdfProfileLine((x-w-r,y+h),(x-w-r,y-h)), new SdfProfileArc((x-w,y-h),r,2*q,q)]);
+                new SdfProfileLine((x-w-r,y+h),(x-w-r,y-h)), new SdfProfileArc((x-w,y-h),r,2*q,q)];
+            // A slot loses one pair of straight runs and a disk loses both.
+            loops.Add(outline.Where(e=>e is not SdfProfileLine line || line.Start!=line.End).ToArray());
         }
         return SdfProfileExtrusionNode.TryCreate(loops, from, to)
             ?? throw new InvalidDataException("The stock section exceeds CIR precision. Check work origin and feature sizes.");

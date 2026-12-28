@@ -14,6 +14,8 @@ material, datum or process approval.
 | M15 · Flip the part | Run OP10, turn over the actual remaining stock and run OP20. | Carry a rigid transform, datums, support and residual stock across the flip. Check reseating, accessibility, collisions and final coverage in part coordinates. Reject a reversed or unsupported registration. |
 | M16 · Inspection fixture | Select inspection characteristics and generate a nest and locator proposal. | Use the datum scheme and semantic PMI. Show contact, constrained degrees of freedom and probe access. Flag missing tolerances and inaccessible checks. Keep machining and inspection fixtures distinct. |
 | M17 · Helios walkthrough | Import, generate, inspect, export, replace the STEP and regenerate. | Bind the report and package to part, shop and setup revisions. Show what changed, whether the old jaws still fit, and which checks to repeat. A deliberate failure must point at the relevant geometry and block stale export. |
+| M18 · Shop selection | Change the named ShopFloor instance and regenerate. | Keep the STEP identical. Compare different verified programs and refuse unavailable tools. |
+| M19 · Section recognition | Open a supplier plate with a pocket, boss, slot and blind bore. | Identify complete cap and deck loops, check motion against the import, and refuse interrupted features. |
 
 ## M13 acceptance
 
@@ -72,6 +74,30 @@ the browser requests a nominal access trial. The fixture report marks that
 choice, and a partial datum frame still needs resolution. The review archive
 includes separate jaw and nest solids, editable sources, programs, controller
 replay and a hash inventory. It carries no assertion of machine readiness.
+
+## M18 · Shop selection
+
+See the [shop comparison and STEP results](../reports/2026-12/cam-shops-sections.md).
+
+The [shop module](../../../fixtures/Canonical/CNC/shop.firmament) supplies the
+`ShopFloor` contract. Run the same STEP with `--profile Production` and
+`--profile Prototype` in different folders. Keep the STEP fixed, lock the
+inputs, post each job, and compare machine, travel, tool inventory, pass depths,
+feed time and motion count. A 2 mm exit wall on the bonded fixture fits one
+shop and fails the other's pad and relief requirements. An absent drill or
+oversubscribed magazine must block planning. No automatic substitute tools.
+
+## M19 · STEP sections
+
+Recover independent +Z pockets, closed slots, flat-bottom bores and raised
+islands by pairing complete cap and deck loops. Keep through drills separate.
+Retain the source entities in the review. Require a bonded pad for a rounded
+rectangular profile. Test with the synthetic FreeCAD solids in HeliosCAD
+(`fixtures/cam/Mixed.step` and `Profile.step`). Check the final stock against
+the pinned solid, replay controller motion and exercise the geometry-only
+probe trial. Keep the two-setup flip restricted to drilled plates. A drill
+point, side opening, drafted wall or interrupted rim still needs a different
+plan.
 
 ## Later options
 

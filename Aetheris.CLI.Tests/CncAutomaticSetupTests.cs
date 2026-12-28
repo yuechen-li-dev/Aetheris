@@ -36,6 +36,65 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
     }
 
     [Fact]
+    public void OnePinnedStepUsesTheSelectedShopInventoryMachineAndPasses()
+    {
+        var dir=ReviewFolder();
+        var asset=Path.Combine(dir,"supplier.step");
+        var text=ExportPlate(Design("CNC/step-drill-plate"));
+        File.WriteAllText(asset,text);
+        int Plan(string profile,string machine)
+        {
+            var folder=Path.Combine(dir,profile);
+            var draft=Run(0,"cnc-setup",asset,"--shop",Path.Combine(dir,"shop.firmament"),
+                "--profile",profile,"--flip","--output",folder);
+            var root=draft.GetProperty("job").GetString()!;
+            Run(0,"lock",root);
+            var output=Path.Combine(folder,"post");
+            Run(0,"build",root,"--post","linuxcnc","--output",output);
+            using var job=JsonDocument.Parse(File.ReadAllText(Path.Combine(output,"job.json")));
+            var result=job.RootElement;
+            Assert.True(result.GetProperty("verification").GetProperty("verified").GetBoolean());
+            Assert.All(result.GetProperty("setups").EnumerateArray(),s=>
+                Assert.Equal(machine,s.GetProperty("machine").GetProperty("name").GetString()));
+            Assert.Equal(text,File.ReadAllText(Path.Combine(folder,"supplier.step")));
+            return result.GetProperty("controller").GetProperty("events").GetInt32();
+        }
+        Assert.True(Plan("Prototype","BenchMill")>Plan("Production","ReviewMill"));
+        var shop=Design("CNC/shop");
+        string Refusal(string library,string profile,string input)=>Assert.Throws<InvalidDataException>(()=>
+            CncSetupProposal.FromStep(input,out _,true,true,library,profile)).Message;
+        Assert.Contains("Unknown shop",Refusal(shop,"Absent",text));
+        Assert.Contains("share slot T1",Refusal(shop.Replace("slot: 2","slot: 1"),"Production",text));
+        Assert.Contains("slots",Refusal(shop.Replace("maxSlot: 6","maxSlot: 4"),"Prototype",text));
+        var odd=ExportPlate(Design("CNC/step-drill-plate").Replace("diameter: 6mm","diameter: 5mm"));
+        Assert.Contains("Drill",Refusal(shop,"Production",odd));
+
+        // Two millimetres remain between the exit and the left edge. The pad
+        // and drill relief fit at Production (1 + 0.5), but not Prototype (1.5 + 0.75).
+        var nearEdge=ExportPlate(Design("CNC/step-drill-plate").Replace("-20mm, 5mm","-27mm, 5mm"));
+        Assert.Equal(3,CncSetupProposal.FromStep(nearEdge,out _,false,false,shop,"Production").Exits);
+        Assert.Contains("2.25 mm",Assert.Throws<InvalidDataException>(()=>
+            CncSetupProposal.FromStep(nearEdge,out _,false,false,shop,"Prototype")).Message);
+    }
+
+    [Fact]
+    public void RecoveryReadsBossPocketAndElevatedDrillWithoutAuthoredHistory()
+    {
+        var source=Design("Learn/03-machined-block").Split("  Modify body")[0]+"}";
+        var step=ExportPlate(source);
+        var draft=CncSetupProposal.FromStep(step,out _,true);
+        var plate=Assert.IsType<StepPlateEvidence>(draft.RecoveredPlate);
+        Assert.Equal(3,plate.Cuts.Length);
+        Assert.Equal(6,plate.Sections.Single(s=>s.Kind=="Boss").To-12,6);
+        var pocket=plate.Sections.Single(s=>s.Kind=="Pocket");
+        Assert.Equal(4,pocket.To-pocket.From,6);
+        Assert.Equal(4,pocket.Radius);
+        Assert.All(plate.Sections,s=>Assert.Equal(s.WallFaces.Length+1,s.StepEntities.Length));
+        Assert.Contains("one setup",Assert.Throws<InvalidDataException>(()=>
+            CncSetupProposal.FromStep(step,out _,true,true)).Message);
+    }
+
+    [Fact]
     public void PinnedStepDrivesThePostedJobAndMovingOneHoleInvalidatesPreviousMotion()
     {
         var dir = ReviewFolder();

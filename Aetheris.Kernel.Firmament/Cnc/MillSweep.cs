@@ -65,12 +65,13 @@ internal sealed record MillArea(LineArcProfileLoop2D Loop, MillPoint Center, dou
         var source = island ? shape.Holes[0] : shape.Outer;
         var curves = source.Loops.Single().Segments.Select(s => s.Geometry).ToArray();
         if (curves is [LineArcFullCircle2D circle])
-            curves = [new LineArcCircularArc2D(circle.Center, circle.Radius, 0, Math.Tau)];
+            curves = Enumerable.Range(0,4).Select(i=>new LineArcCircularArc2D(circle.Center,circle.Radius,i*Math.PI/2,Math.PI/2)).ToArray<LineArcProfileCurve2D>();
         var arcs = curves.OfType<LineArcCircularArc2D>().ToArray();
         var lines = curves.OfType<LineArcLineSegment2D>().ToArray();
         if (island && lines.Length == 4 && curves.Length == 4)
         {
             var b = PerimeterPlanning.Read(region,origin,blank);
+            if(b.Corner>0) throw Unsupported();
             return new(new(curves,true),new((b.X0+b.X1)/2,(b.Y0+b.Y1)/2),blank.Width/2,blank.Depth/2,
                 0,new(-origin[0],-origin[1])) { Rectangle = b };
         }
@@ -90,8 +91,10 @@ internal sealed record MillArea(LineArcProfileLoop2D Loop, MillPoint Center, dou
             curves = Enumerable.Range(0, 4).Select(i => new LineArcCircularArc2D(arcs[0].Center, r,
                 i * Math.PI / 2, Math.PI / 2)).ToArray<LineArcProfileCurve2D>();
         }
-        else if (arcs.Length != 4 || lines.Length != 4 || spanX <= 0 || spanY <= 0 ||
-            arcs.Any(a => Math.Abs(Math.Abs(a.SweepAngleRadians) - Math.PI / 2) > 1e-7) ||
+        else if (!((arcs.Length==4 && lines.Length==4 && spanX>0 && spanY>0) ||
+                       (arcs.Length==2 && lines.Length==2 && (spanX>1e-7 ^ spanY>1e-7)) ||
+                       (lines.Length==0 && spanX<=1e-7 && spanY<=1e-7)) ||
+            arcs.Any(a => Math.Abs(Math.Abs(a.SweepAngleRadians) - Math.Tau / arcs.Length) > 1e-7) ||
             lines.Any(l => Math.Min(Math.Abs(l.Start.X - l.End.X), Math.Abs(l.Start.Y - l.End.Y)) > 1e-7) ||
             curves.Where((c, i) => !ProfileDraftOffset.IsTangentJunction(c, curves[(i + 1) % curves.Length])).Any())
             throw Unsupported();

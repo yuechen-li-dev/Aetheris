@@ -148,7 +148,7 @@ internal static class PlanarMilling
                     double spacing = 0, rasterRadius = pathRadius + (island ? reserve : -reserve);
                     if (fill && !restOnly)
                     {
-                        if (island) spacing = IslandRaster(area, rasterRadius, policy.MaxStepOver, radius, chains, reserve > 0);
+                        if (island) spacing = IslandRaster(area, rasterRadius, policy.MaxStepOver, radius, chains, reserve > 0, setup.PlateCycle?.Vise!=null);
                         else spacing = PocketRaster(area, rasterRadius, policy.MaxStepOver, chains);
                     }
                     chains.Add(reserve == 0 || area.Rectangle != null ? contour : StartNear(contour, chains[^1][^1].End, island));
@@ -229,6 +229,7 @@ internal static class PlanarMilling
         var along = Math.Max(a.HalfX, a.HalfY) - a.Radius;
         int n = Count(2 * (across + r), step);
         var pitch = 2 * (across + r) / n;
+        MillPoint last=default;
         var path = new List<MillMove>();
         for (int i = 0; i <= n; i++)
         {
@@ -237,23 +238,26 @@ internal static class PlanarMilling
             double v = along + (r <= 0 ? r : Math.Sqrt(Math.Max(0, r * r - d * d)));
             MillPoint Point(double t) => vertical ? new(a.Center.X + u, a.Center.Y + t) : new(a.Center.X + t, a.Center.Y + u);
             if (i % 2 == 1) v = -v;
-            if (i != 0) path.Add(new(path[^1].End, Point(-v)));
-            path.Add(new(Point(-v), Point(v)));
+            if (i != 0) path.Add(new(last, Point(-v)));
+            if (Math.Abs(v)>Tol) path.Add(new(Point(-v), Point(v)));
+            last=Point(v);
         }
         chains.Add(path.ToArray());
         return pitch;
     }
 
     // Split the raster around the expanded island. Connect on the circle, never chord through the island.
-    private static double IslandRaster(MillArea a, double r, double step, double radius, List<MillMove[]> chains, bool allowTrim)
+    private static double IslandRaster(MillArea a, double r, double step, double radius, List<MillMove[]> chains, bool allowTrim, bool preSized)
     {
         double left = a.StockCenter.X - a.HalfX, right = a.StockCenter.X + a.HalfX;
         double bottom = a.StockCenter.Y - a.HalfY, top = a.StockCenter.Y + a.HalfY;
         // Leave only the disk overhang needed at the blank edges. The corner
         // and the midpoint between successive rows are the limiting cases.
-        var inset = radius / Math.Sqrt(2);
+        // A pre-sized blank has no subsequent profile cut to remove corner cusps.
+        // Overlap the corner by a stock cell instead of merely touching it.
+        var inset = radius / Math.Sqrt(2) - (preSized ? Math.Min(.1,radius/8) : 0);
         var dyMax = Math.Max(inset, step / 2);
-        var dx = Math.Sqrt(Math.Max(0, radius * radius - dyMax * dyMax));
+        var dx = Math.Sqrt(Math.Max(0, radius * radius - dyMax * dyMax)) - (preSized ? Math.Min(.2,radius/4) : 0);
         left += dx;
         right -= dx;
         bottom += inset;

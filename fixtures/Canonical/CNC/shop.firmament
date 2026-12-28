@@ -183,3 +183,86 @@ Concept Struct Finish: MillPass {
     wallAllowance: Finishing.wallAllowance
     floorAllowance: Finishing.floorAllowance
 }
+
+// Two example shops, same workpiece. Only these mounted tools are available
+// to a named floor. Change its contract to add or remove axial tool positions.
+Concept ShopFloor {
+    machine: MachineLimits
+    vise: SoftJawVise
+    facing: MillPass
+    bulk: MillPass
+    finish: MillPass
+    drill: ToolAssembly
+    seatTool: ToolAssembly
+    sinkTool: ToolAssembly
+    clearance: Length
+    topAllowance: Length
+    backAllowance: Length
+    padInset: Length
+    exitClearance: Length
+    breakthrough: Length
+    travelX: Length
+    travelY: Length
+    travelDown: Length
+    travelUp: Length
+}
+
+Static Face12: FlatEndMill = EM6 with { diameter: 12mm; fluteLength: 22mm; length: 75mm }
+Static Twist6: Drill = ClearanceDrill with { diameter: 6mm; fluteLength: 40mm; length: 80mm }
+Static Spot10: Counterbore = Counterbore { diameter: 10mm; fluteLength: 15mm; length: 60mm; flutes: 3 }
+Static Sink14: ChamferMill = ChamferMill {
+    diameter: 14mm; tipDiameter: 2mm; pointAngle: 90deg; fluteLength: 12mm; length: 55mm; flutes: 2
+}
+Static FaceRecipe: CuttingData = RoughData with { cutterDiameter: 12mm }
+Static TwistRecipe: CuttingData = DrillData with { cutterDiameter: 6mm }
+Static SpotRecipe: CuttingData = SeatData with { cutterDiameter: 10mm }
+Static SinkRecipe: CuttingData = FinishData with { cutterDiameter: 14mm }
+Instance FaceMount: ToolAssembly {
+    cutter: Face12; cuttingData: FaceRecipe; slot: 3; stickout: 36mm; holderDiameter: 32mm
+}
+Instance TwistMount: ToolAssembly {
+    cutter: Twist6; cuttingData: TwistRecipe; slot: 4; stickout: 46mm; holderDiameter: 32mm
+}
+Instance SpotMount: ToolAssembly {
+    cutter: Spot10; cuttingData: SpotRecipe; slot: 5; stickout: 30mm; holderDiameter: 32mm
+}
+Instance SinkMount: ToolAssembly {
+    cutter: Sink14; cuttingData: SinkRecipe; slot: 6; stickout: 26mm; holderDiameter: 32mm
+}
+Instance ProductionFacing: MillPass {
+    tool: FaceMount; maxStepDown: 3mm; maxStepOver: 6mm; wallAllowance: 0mm; floorAllowance: 0mm
+}
+Instance Production: ShopFloor {
+    machine: ReviewMill
+    vise: ReviewVise
+    facing: ProductionFacing
+    bulk: Bulk
+    finish: Finish
+    drill: TwistMount
+    seatTool: SpotMount
+    sinkTool: SinkMount
+    clearance: 5mm
+    topAllowance: 2mm
+    backAllowance: 1mm
+    padInset: 1mm
+    exitClearance: 0.5mm
+    breakthrough: 0.3mm
+    travelX: 150mm
+    travelY: 110mm
+    travelDown: 50mm
+    travelUp: 30mm
+}
+
+Static BenchMill: MachineLimits = ReviewMill with { maxSlot: 6; maxFeedMmPerMin: 900.0 }
+Static BenchFaceData: CuttingData = FaceRecipe with { rpm: 4500; feedMmPerMin: 480.0 }
+Instance BenchMount = FaceMount with { cuttingData: BenchFaceData }
+Instance LightFacing = ProductionFacing with { tool: BenchMount; maxStepDown: 1mm; maxStepOver: 4mm }
+Concept Struct Prototype = Production with {
+    machine: BenchMill
+    facing: LightFacing
+    clearance: 7mm
+    padInset: 1.5mm
+    exitClearance: 0.75mm
+    travelX: 110mm
+    travelY: 80mm
+}

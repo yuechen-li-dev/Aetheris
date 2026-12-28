@@ -42,12 +42,23 @@ public sealed class InspectionFixture
             var item = new InspectionItem(name,name,kind,"Access only"){Faces=faces,DatumReferences=refs,Targets=[name]};
             rows.Add(new(item,"Proposed",[new(name,faces)],null));
         }
+        var stock=recovery.Sections.Single(s=>s.Kind=="Profile");
+        var exterior=stock.WallFaces.Append(stock.CapFace).ToHashSet();
         foreach(var (name,normal) in new[]{("A",new Vector3D(0,0,-1)),("B",new Vector3D(-1,0,0)),("C",new Vector3D(0,-1,0))})
         {
-            var ids = plate.Faces.Values.Where(p=>p.Normal.Dot(normal)>1-1e-8).Select(p=>p.Id).ToArray();
+            var ids = plate.Faces.Values.Where(p=>exterior.Contains(p.Id) && p.Normal.Dot(normal)>1-1e-8).Select(p=>p.Id).ToArray();
             if (ids.Length!=1) throw new InvalidDataException($"Choose an unambiguous planar datum for {name}.");
             Add(name,"Datum",ids,[]);
         }
+        // A plate may have only its outside cut. Include the actual radii and
+        // top land rather than claiming access from the locator planes alone.
+        if (stock.Radius!=null || recovery is { Sections.Length:1, Cuts.Length:0 })
+        {
+            var deck=plate.Faces.Values.Single(p=>p.Normal.Z>1-Eps && Math.Abs(p.Low-stock.To)<Eps);
+            Add("Outside profile","Probe access",[deck.Id,..stock.WallFaces],["A","B","C"]);
+        }
+        foreach(var section in recovery.Sections.Where(s=>s.Kind!="Profile"))
+            Add(section.Feature,"Probe access",[section.CapFace,..section.WallFaces],["A","B","C"]);
         foreach(var cut in recovery.Cuts)
         {
             Add(cut.Feature,"Probe access",cut.WallFaces,["A","B","C"]);

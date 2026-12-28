@@ -238,6 +238,7 @@ public static class CliRunner
                 "imported-features" => ImportedFeaturesCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
+                "dxf" => DxfCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "measure" => FirmamentMeasureCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect-3dm" => args.Length == 2 && IsHelpFlag(args[1]) ? WriteThreeDmHelp("inspect", stdout) : MissingThreeDmTool(stderr),
                 "recover-3dm" => args.Length == 2 && IsHelpFlag(args[1]) ? WriteThreeDmHelp("recover", stdout) : MissingThreeDmTool(stderr),
@@ -5941,6 +5942,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  migrate-feature-templates Verify and rewrite compatible record Patterns as Feature recipes.");
         stdout.WriteLine("  lock          Generate or explicitly update firmament.lock.toml dependency receipts.");
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
+        stdout.WriteLine("  dxf        Read a dimensioned DXF plan view as a parametric part.");
         stdout.WriteLine("  measure    Measure a compiled part and print assertion templates without claiming its assertions passed.");
         stdout.WriteLine("  3DM interop   Optional aetheris-3dm tool: inspect/recover Rhino geometry and bind qualified BReps to STEP.");
         stdout.WriteLine("  analyze    Analyze STEP topology and analytic surfaces.");

@@ -59,6 +59,8 @@ internal static partial class FirmamentV2ParserPatterns
     internal static partial Regex ImportedFaceTargetRegex();
     [GeneratedRegex("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.edge\\(\"(?<entity>#[0-9]+)\"\\)$", RegexOptions.CultureInvariant)]
     internal static partial Regex ImportedEdgeTargetRegex();
+    [GeneratedRegex(@"^(?<profile>[A-Za-z_]\w*)\.(?<segment>[A-Za-z_]\w*)\.Radius$", RegexOptions.CultureInvariant)]
+    internal static partial Regex SegmentRadiusRegex();
     [GeneratedRegex("^face\\((?<owner>[A-Za-z_][A-Za-z0-9_]*)\\.(?<port>[A-Za-z_][A-Za-z0-9_]*)(?:\\((?<arg>\"(?:[^\"\\\\]|\\\\.)*\")\\))?\\)$", RegexOptions.CultureInvariant)]
     internal static partial Regex ConstructionFaceTargetRegex();
     [GeneratedRegex("^(?<body>[A-Za-z_][A-Za-z0-9_]*)\\.region\\(\\\"(?<region>[A-Za-z_][A-Za-z0-9_]*)\\\"\\)$", RegexOptions.CultureInvariant)]

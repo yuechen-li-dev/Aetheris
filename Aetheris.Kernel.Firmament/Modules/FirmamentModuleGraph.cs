@@ -166,6 +166,12 @@ internal sealed partial class FirmamentModuleGraph
         else { Error("assembly-include-file-not-found", $"Module '{path}' was not found.", use); return null; }
         // What a library declares is declared in the module that uses it. An included file is read together with the one that includes it.
         var authored = text; if (!include) text = StandardSectionLibrary.Resolve(text);
+        var folder = path.LastIndexOfAny(['/', '\\']) is >= 0 and var cut ? path[..(cut + 1)] : "";
+        if (FirmamentV2.DxfProfiles.Expand(text, file => Project is not null ? Project.TryResolve(folder + file, out var beside) ? beside : null : FirmamentV2.DxfProfiles.FromDisk(folder + file)) is { } drawn)
+        {
+            foreach (var problem in drawn.Problems) Diagnostics.Add(new AssemblyDiagnostic(FirmamentV2.DxfProfiles.Code, problem.Message) { SourceSpan = new(path, problem.At.Start, problem.At.Length) });
+            text = drawn.Source;
+        }
         var parsed = FirmamentSyntaxParser.Parse(text, path);
         var module = new Module(path, text, parsed.Document) { Authored = authored }; modules.Add(path, module);
         if (!parsed.IsSuccess)

@@ -1,5 +1,5 @@
 // ISO 2768-1:1989 numerical subset in mm. Internal pocket radii use
-// the linear range. The edge table here is for chamfer heights only.
+// the linear range. The edge tables are for external radii and chamfer heights.
 Record Band { from: Length; through: Length; allowance: Length }
 Record OpenBand { over: Length; through: Length; allowance: Length }
 
@@ -34,19 +34,19 @@ Static Table LargeBreak: Band {
     allowance: [0.4mm, 1mm, 2mm]
 }
 
-Concept Edges { edition: int; chamfer: Band[] }
+Concept Edges { edition: int; externalRadius: Band[]; chamfer: Band[] }
 Concept General : Edges { linear: Band[]; location: Band[]; radius: Band[] }
 Concept OpenGeneral : Edges { linear: OpenBand[]; location: OpenBand[]; radius: OpenBand[] }
 
 Concept Struct ISO2768f: General {
-    edition: 1989; linear: Fine; location: Fine; radius: Fine; chamfer: SmallBreak
+    edition: 1989; linear: Fine; location: Fine; radius: Fine; externalRadius: SmallBreak; chamfer: SmallBreak
 }
 Concept Struct ISO2768m: General {
-    edition: 1989; linear: Medium; location: Medium; radius: Medium; chamfer: SmallBreak
+    edition: 1989; linear: Medium; location: Medium; radius: Medium; externalRadius: SmallBreak; chamfer: SmallBreak
 }
 Concept Struct ISO2768c: General {
-    edition: 1989; linear: Coarse; location: Coarse; radius: Coarse; chamfer: LargeBreak
+    edition: 1989; linear: Coarse; location: Coarse; radius: Coarse; externalRadius: LargeBreak; chamfer: LargeBreak
 }
 Concept Struct ISO2768v: OpenGeneral {
-    edition: 1989; linear: VeryCoarse; location: VeryCoarse; radius: VeryCoarse; chamfer: LargeBreak
+    edition: 1989; linear: VeryCoarse; location: VeryCoarse; radius: VeryCoarse; externalRadius: LargeBreak; chamfer: LargeBreak
 }

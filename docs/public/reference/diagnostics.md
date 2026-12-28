@@ -59,6 +59,12 @@ topology and local foldover checks.
   the finite miter representation cannot meet its certified tolerance within the
   bounded numerical budget. No artifact is admitted.
 
+- `firmament-finish-consumes-face` (warning): a finish uses a face up. Add the face to
+  `mayConsume`, or stay below the size it names.
+- `firmament-finish-consumes-used-face`: that face is still referred to by PMI, a Region or
+  another finish. `mayConsume` does not allow this.
+- `firmament-finish-sliver`: a finish leaves a face under 0.1 mm wide.
+
 When a planner reports one unambiguous EdgeFinish operation, the diagnostic uses
 that enclosing declaration's span; expanded provenance is mapped where retained.
 

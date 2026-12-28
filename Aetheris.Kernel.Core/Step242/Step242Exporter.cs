@@ -767,7 +767,7 @@ public static class Step242Exporter
         writer.AddEntity("PROPERTY_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(propertyId), Step242TextWriter.Ref(representationId));
         EmitBilateralToleranceRepresentation(writer, aspectId, repContextId, lengthUnitId, $"dimension_tolerance:{dimension.Name}", dimension.TolerancePlus, dimension.ToleranceMinus);
         if (dimension.StandardKind is { } standard && standard != "unresolved")
-            EmitStandardSize(writer, aspectId, repContextId, lengthUnitId, standard, dimension.Value, dimension.TolerancePlus, dimension.ToleranceMinus, dimension.Location, dimension.Reference);
+            EmitStandardSize(writer, aspectId, repContextId, lengthUnitId, standard, dimension.Value, dimension.TolerancePlus, dimension.ToleranceMinus, dimension.Location, dimension.Reference ? "auxiliary" : dimension.Basic ? "theoretical" : null, dimension.Along);
         EmitQuantitySemanticPmi(writer, aspectId, dimension.FeatureId, dimension.Quantity);
     }
 
@@ -778,7 +778,7 @@ public static class Step242Exporter
     /// established Aetheris property records, which existing consumers read.
     /// </summary>
     private static void EmitStandardSize(Step242TextWriter writer, string aspectId, string repContextId, string lengthUnitId,
-        string kind, double nominal, double? tolerancePlus, double? toleranceMinus, (string From, string To)? location = null, bool reference = false)
+        string kind, double nominal, double? tolerancePlus, double? toleranceMinus, (string From, string To)? location = null, string? note = null, Vector3D? along = null)
     {
         string Measure(double value, string role) => writer.AddRawEntity(
             $"(LENGTH_MEASURE_WITH_UNIT()MEASURE_REPRESENTATION_ITEM()MEASURE_WITH_UNIT(LENGTH_MEASURE({Step242TextWriter.PmiNumber(value)}),{lengthUnitId})REPRESENTATION_ITEM({Step242TextWriter.String(role)}))");
@@ -786,10 +786,18 @@ public static class Step242Exporter
             ? writer.AddEntity("DIMENSIONAL_LOCATION", Step242TextWriter.String(kind), Step242TextWriter.String($"firmament-native:{aspectId}"), ends.From, ends.To)
             : writer.AddEntity("DIMENSIONAL_SIZE", aspectId, Step242TextWriter.String(kind));
         var value = Measure(nominal, "nominal value");
-        var representation = writer.AddEntity("SHAPE_DIMENSION_REPRESENTATION", Step242TextWriter.String(""), reference
-            // The CAx-IF form other CAD systems read as a dimension in parentheses.
-            ? Step242TextWriter.List(value, writer.AddEntity("DESCRIPTIVE_REPRESENTATION_ITEM", Step242TextWriter.String("dimensional note"), Step242TextWriter.String("auxiliary")))
-            : Step242TextWriter.List(value), repContextId);
+        var items = new List<string> { value };
+        // The CAx-IF forms: a note that puts the size in parentheses or a box, and a placement whose x axis is the measuring direction.
+        if (note is not null) items.Add(writer.AddEntity("DESCRIPTIVE_REPRESENTATION_ITEM", Step242TextWriter.String("dimensional note"), Step242TextWriter.String(note)));
+        if (along is { } way)
+        {
+            var across = double.Abs(way.Z) < .9 ? new Vector3D(0d, 0d, 1d) : new Vector3D(1d, 0d, 0d);
+            string Way(Vector3D v) => Step242TextWriter.Ref(writer.AddEntity("DIRECTION", "$", Step242TextWriter.List(Number(v.X), Number(v.Y), Number(v.Z))));
+            string Number(double v) => Step242TextWriter.PmiNumber(v);
+            items.Add(writer.AddEntity("AXIS2_PLACEMENT_3D", Step242TextWriter.String("orientation"),
+                Step242TextWriter.Ref(writer.AddEntity("CARTESIAN_POINT", "$", PointList(Point3D.Origin))), Way(across), Way(way)));
+        }
+        var representation = writer.AddEntity("SHAPE_DIMENSION_REPRESENTATION", Step242TextWriter.String(""), Step242TextWriter.List([.. items]), repContextId);
         writer.AddEntity("DIMENSIONAL_CHARACTERISTIC_REPRESENTATION", dimension, representation);
         if (!tolerancePlus.HasValue && !toleranceMinus.HasValue) return;
         var plus = tolerancePlus ?? toleranceMinus!.Value;

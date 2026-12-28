@@ -162,7 +162,7 @@ public sealed class UniformRoundingRouteTests
         string Source(double r) => $"Model Near {{ units: mm\n Box stock {{ size: [20mm, 20mm, 20mm] }}\n Modify stock {{ Hole<Shaft> Bore {{ on: +Z; center: [5mm, 0mm]; diameter: 6mm; end: ThroughAll }} EdgeFinish<Fillet> Round {{ target: AllEdges; radius: {r}mm }} }} }}";
         var message = Assert.Single(FirmamentBuildAndExport.CompileSource(Source(1)).Diagnostics).Message;
         Assert.Contains("uniform-rounding-radius-too-large", message);
-        Assert.Contains("reaches face", message);
+        Assert.Matches(@"boundaries of face \d+ touch", message);
         Assert.Matches(@"largest that fits is under (1|0\.99\d*) mm", message);
         var fits = FirmamentBuildAndExport.CompileSource(Source(0.9));
         Assert.True(fits.IsSuccess, string.Join("\n", fits.Diagnostics.Select(d => d.Message)));

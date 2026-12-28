@@ -259,7 +259,7 @@ public static class ProfileArrangementBuilder
                 foreach (var p in new[] { Ends(sources[j].Geometry).Start, Ends(sources[j].Geometry).End }) if (OnCurve(sources[i].Geometry, p, out var t)) { parameters[sources[i].StableId].Add(t); vertices.Add(p); }
             }
             foreach (var p in hits)
-                if (OnCurve(sources[i].Geometry, p, out var a) && OnCurve(sources[j].Geometry, p, out var b)) { parameters[sources[i].StableId].Add(a); parameters[sources[j].StableId].Add(b); vertices.Add(p); }
+                if (!IsSharedEnd(sources[i].Geometry, sources[j].Geometry, p) && OnCurve(sources[i].Geometry, p, out var a) && OnCurve(sources[j].Geometry, p, out var b)) { parameters[sources[i].StableId].Add(a); parameters[sources[j].StableId].Add(b); vertices.Add(p); }
         }
         intersectionClock.Stop();
         var splitClock = Stopwatch.StartNew();
@@ -307,6 +307,17 @@ public static class ProfileArrangementBuilder
         var loops = diagnostics.Any(x => x.StartsWith("DuplicateCoincidentFragmentConflict", StringComparison.Ordinal)) ? [] : Reconstruct(retained, diagnostics, context).ToList();
         walkClock.Stop();
         return new(frame, sources, vertices.Concat(retained.SelectMany(x => new[] { Ends(x.Geometry).Start, Ends(x.Geometry).End })).DistinctBy(VertexKey).OrderBy(VertexKey).Select((p,i) => new ArrangementVertex2D($"vertex:{i}",p)).ToArray(), atomic, loops, collapsed, diagnostics.Distinct().Order().ToArray(), intersectionClock.Elapsed, splitClock.Elapsed, graphClock.Elapsed, walkClock.Elapsed);
+    }
+
+    /// <summary>Whether two curves meet at this point because they are joined there, end to end. Where a line runs into its round the two are
+    /// tangent, and rounding gives them a second crossing about 1e-6 mm away: closer than two vertices can be.</summary>
+    private static bool IsSharedEnd(LineArcProfileCurve2D a, LineArcProfileCurve2D b, (double X, double Y) hit)
+    {
+        if (a is LineArcFullCircle2D || b is LineArcFullCircle2D) return false;
+        var (first, second) = (Ends(a), Ends(b));
+        foreach (var p in new[] { first.Start, first.End })
+            if (Distance(p, hit) < VertexTol && (Distance(p, second.Start) <= Tol || Distance(p, second.End) <= Tol)) return true;
+        return false;
     }
 
     private static ProfileArrangementResult Empty(string frame, string context) =>
@@ -373,6 +384,7 @@ public static class ProfileArrangementBuilder
                 diagnostics.Add($"arrangement-rejected:ambiguous-tangent-crossing:{sources[i].StableId}:{sources[j].StableId}:context={context}");
             foreach (var hit in intersections)
             {
+                if (IsSharedEnd(sources[i].Geometry, sources[j].Geometry, hit)) continue;
                 if (!OnCurve(sources[i].Geometry, hit, out var a, distanceBased) || !OnCurve(sources[j].Geometry, hit, out var b, distanceBased)) continue;
                 parameters[sources[i].StableId].Add(a); parameters[sources[j].StableId].Add(b); vertices.Add(hit);
             }

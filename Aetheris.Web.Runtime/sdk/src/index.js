@@ -127,6 +127,10 @@ export class Aetheris {
   crossedGage(study) {
     return this.transport.request({ operation: 'crossedGage', study });
   }
+  readDxf(text, name, thickness, options = {}) {
+    return this.transport.request({ operation: 'readDxf', dxf: { text, name, thickness, layer: options.layer, millimetresPerUnit: options.millimetresPerUnit, generalTolerance: options.generalTolerance, backDatum: options.backDatum } });
+  }
+
   draftFea(source) {
     return this.transport.request({ operation: 'draftFea', source });
   }

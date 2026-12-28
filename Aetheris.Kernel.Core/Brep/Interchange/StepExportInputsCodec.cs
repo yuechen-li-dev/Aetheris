@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Topology;
@@ -82,8 +83,9 @@ public static class StepExportInputsCodec
                 w.OptionalText(d.StandardKind);
                 w.Int(d.Location is null ? 0 : 1);
                 if (d.Location is { } location) { w.Text(location.From); w.Text(location.To); }
-                w.Int(d.LocationFaces is null ? 0 : 1);
+                w.Int(d.LocationFaces is null ? 0 : d.Along is null ? 1 : 2);
                 if (d.LocationFaces is { } faces) { IntList(w, faces.From); IntList(w, faces.To); }
+                if (d is { LocationFaces: not null, Along: { } along }) { w.Double(along.X); w.Double(along.Y); w.Double(along.Z); }
                 break;
             case Step242SemanticPmiDatum datum:
                 w.Text(datum.DatumKind); w.Text(datum.Label); w.Text(datum.Target); w.Int(datum.RequiresFaceAssociation ? 1 : 0); break;
@@ -117,8 +119,8 @@ public static class StepExportInputsCodec
     {
         var dimension = new Step242SemanticPmiDimension(feature, r.Text(), r.Text(), r.Double(), Number(r), Number(r), Count(r)) { StandardKind = r.OptionalText() };
         (string, string)? location = r.Int() == 1 ? (r.Text(), r.Text()) : null;
-        (IReadOnlyList<int>, IReadOnlyList<int>)? faces = r.Int() == 1 ? (ReadIntList(r), ReadIntList(r)) : null;
-        return dimension with { Location = location, LocationFaces = faces };
+        int ends; (IReadOnlyList<int>, IReadOnlyList<int>)? faces = (ends = r.Int()) > 0 ? (ReadIntList(r), ReadIntList(r)) : null;
+        return dimension with { Location = location, LocationFaces = faces, Along = ends == 2 ? new Vector3D(r.Double(), r.Double(), r.Double()) : null };
     }
 
     private static void WriteOptions(RecordWriter w, Step242ExportOptions o)

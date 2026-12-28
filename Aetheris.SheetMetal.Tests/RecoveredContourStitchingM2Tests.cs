@@ -10,19 +10,15 @@ public sealed class RecoveredContourStitchingM2Tests
     private static string Ctc=>Path.Combine(RepoRoot,"testdata/step242/nist/CTC/nist_ctc_03_asme1_ap242-e2.stp");
 
     [Fact]
-    public void Ctc03_RecoveryCollapsesExactlyThreePointTangentMicroClosuresIntoAValidAnalyticBlank()
+    public void Ctc03_RecoversAValidAnalyticBlankWithoutRepairs()
     {
         var model=RecognizedSheetMetalRecovery.FromDetection(SheetMetalRecognizer.RecognizeStep(Ctc));
         var recovered=RecoveredSourceFlattener.Flatten(model,RecognizedSheetMetalRecovery.CreateAutomaticPlan(model));
-        Assert.Equal(FlatPatternStatus.Valid,recovered.Status);Assert.Equal(RecoveredContourAcceptance.RecoveredWithRepairs,recovered.ContourAcceptance);
+        Assert.Equal(FlatPatternStatus.Valid,recovered.Status);Assert.Equal(RecoveredContourAcceptance.Exact,recovered.ContourAcceptance);
         Assert.NotNull(recovered.OuterAndInnerContours);Assert.True(PlanarContourKernel.Validate(recovered.OuterAndInnerContours).IsValid);
         Assert.Equal(17,recovered.OuterAndInnerContours.InnerLoops.Count);Assert.Equal(7,recovered.BendLines.Count);
-        Assert.Equal(3,recovered.JunctionRepairs.Count);Assert.All(recovered.JunctionRepairs,x=>
-        {
-            Assert.Equal(RecoveryJunctionKind.PointTangentContinuation,x.Kind);Assert.Equal(RecoveryRepairConfidence.Strong,x.Confidence);
-            Assert.InRange(x.MaximumDisplacement,0,RecoveryContourStitcher.JunctionTolerance);
-        });
-        Assert.Equal(3,recovered.StitchSummary!.AmbiguousJunctionCount);Assert.Empty(recovered.StitchSummary.Rejections);
+        // Three rounds once crossed the lines they run into a second time, 1e-6 mm past their joint, and the slivers were repaired.
+        Assert.Empty(recovered.JunctionRepairs);Assert.Empty(recovered.StitchSummary!.Rejections);
         Assert.Contains(recovered.OuterAndInnerContours.OuterLoop.Segments,x=>x.Geometry is LineArcCircularArc2D);
     }
 

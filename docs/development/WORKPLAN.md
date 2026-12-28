@@ -60,5 +60,7 @@ Agreed 2026-12-25.
   Report `reports/2026-12/regions-in-general.md`. An axis is a value,
   `Axis(point, direction)`, and both Pattern forms take volumes and holes: `reports/2026-12/axis-values.md`. Profiles are volumes too, and
   rounds take any junction where they are exact: `reports/2026-12/cswp-practice-cold-run.md`. Open: rounds that need a fitted surface.
+- [x] **14. Rounds that use faces up**: full rounds, risers and flats narrower than the ball, strip ends past short edges and on slants;
+  `mayConsume`. Report `reports/2026-12/rounds-that-use-faces-up.md`. Next: retire the one-shape fillet builders.
 - [ ] **13. Connectors to other CAD.** AutoCAD add-in in HeliosCAD: a dimensioned plan view becomes a Template (`src/autocad`, not yet run
-  inside AutoCAD). It needs PMI for hole to hole, inner edge to hole, corner radius and slot radius. Then Revit; NX by journal.
+  inside AutoCAD). DXF: `Profile X = Dxf { … }` and `aetheris dxf` (`reports/2026-12/dxf-and-placement-pmi.md`). Then Revit; NX by journal.

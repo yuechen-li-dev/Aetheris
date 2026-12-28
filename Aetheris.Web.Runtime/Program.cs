@@ -55,6 +55,7 @@ public static partial class Program
             {
                 "info" => Info(),
                 "prepareStepAssembly" => PrepareStepAssembly(request),
+                "readDxf" => ReadDxf(request),
                 "draftFea" => DraftFea(request),
                 "solveFea" => SolveFea(request),
                 "proposeCnc" => ProposeCnc(request),
@@ -110,6 +111,22 @@ public static partial class Program
             BuildPerfTrace.Stop();
             return JsonSerializer.Serialize(new { ok = false, error = new { code = "internal-error", message = "Aetheris could not complete the operation.", details = exception.Message } }, JsonOptions);
         }
+    }
+
+    /// <summary>A dimensioned plan view as a part: its source, and what the drawing left open. Problems are for the person who drew it.</summary>
+    private static object ReadDxf(WebRequest request)
+    {
+        var drawing = request.Dxf ?? throw new WebRuntimeException("invalid-request", "readDxf needs a drawing.");
+        var read = Aetheris.Kernel.Firmament.Drafting.DxfReader.Read(drawing.Text, drawing.Layer, drawing.MillimetresPerUnit);
+        object Answer(string? source, IEnumerable<Aetheris.Kernel.Firmament.Drafting.Finding> findings, params string[] problems) => new
+        {
+            source, layers = read.Layers, millimetresPerUnit = read.Unit, problems,
+            findings = findings.Select(f => new { kind = f.Kind.ToString(), message = f.Message }).ToArray()
+        };
+        if (read.Sheet is not { } sheet) return Answer(null, [], read.Problem!);
+        if (read.Unit is null && drawing.MillimetresPerUnit is null) return Answer(null, [], "The drawing does not state its unit.");
+        var part = Aetheris.Kernel.Firmament.Drafting.DraftedPart.Build(sheet, new(drawing.Name, drawing.Thickness, drawing.GeneralTolerance is [var grade] ? grade : null, drawing.BackDatum is [var back] ? back : null));
+        return part.Built ? Answer(part.Draft.Source, part.Draft.Findings) : Answer(null, [], [.. part.Errors]);
     }
 
     private static object Info()
@@ -356,6 +373,8 @@ public static partial class Program
         => request.SessionId is not null && Sessions.TryGetValue(request.SessionId, out var session)
             ? session : throw new WebRuntimeException("session-not-found", "The model session was disposed or does not exist.");
 
+    private sealed record WebDrawing(string Text, string Name, double Thickness, string? Layer = null, double? MillimetresPerUnit = null,
+        string? GeneralTolerance = null, string? BackDatum = null);
     private sealed record WebRequest(string Operation, string? SessionId = null, string? Source = null,
         string? SourceName = null, string? PropertyId = null, WebPropertyValue? Value = null,
         string? SourceRevision = null, int? Offset = null, string? ConstructSemanticId = null,
@@ -371,7 +390,7 @@ public static partial class Program
         Aetheris.Kernel.Firmament.Cnc.QuoteLot[]? QuoteLots = null,
         string? FixtureSource = null, Aetheris.Kernel.Firmament.Cnc.InspectionProbe? Probe = null, bool AllowAccessTrial = false,
         bool StockPreview = false, Aetheris.Kernel.Firmament.Analysis.CrossedStudy? Study = null,
-        Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null);
+        Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null, WebDrawing? Dxf = null);
 
     private static object AnalyzeCapability(WebRequest request)
     {
@@ -737,7 +756,8 @@ public static partial class Program
             mappingPhase.Dispose();
             var meshPhase = BuildPerfTrace.Phase("web.mesh-build");
             IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation> annotations;
-            IReadOnlyList<WebDiagnostic> presentationDiagnostics = [];
+            // What the build found and went ahead with, such as a face a round used up.
+            IReadOnlyList<WebDiagnostic> presentationDiagnostics = Diagnostics(build.Diagnostics.Where(d => d.Severity == KernelDiagnosticSeverity.Warning), _sourceName, effective);
             var bundles = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(build.Value);
             try { annotations = Aetheris.Kernel.Firmament.Visualization.PmiDisplayProjection.FromStep(step, bundles: bundles); }
             catch (InvalidOperationException error) when (error.Message.StartsWith("pmi-display-", StringComparison.Ordinal))
@@ -745,7 +765,7 @@ public static partial class Program
                 // A missing presentation adapter cannot invalidate admitted engineering geometry.
                 // STEP keeps its requirements; annotated GLB export still requires complete projection.
                 annotations = [];
-                presentationDiagnostics = [new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
+                presentationDiagnostics = [.. presentationDiagnostics, new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
             }
             var importedAsset = parsed.Document?.Solids.SingleOrDefault()?.InlineStep;
             if (importedAsset is not null && displayBody.ImportQualification is { } report

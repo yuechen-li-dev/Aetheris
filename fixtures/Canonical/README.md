@@ -9,6 +9,7 @@ Everything in this directory is current authoring guidance. Examples progress fr
 | create a cylinder | `Basics/cylinder.firmament` | direct `Cylinder` |
 | create analytic primitives | `Primitives/` | `Frustum`, `RoundedBox`, `Sphere`, `Cone`, `Torus` |
 | draw a readable local profile | `Profiles/concept-path-line-arc-profile.firmament` | `Path`, line, arc, closed profile, extrusion |
+| use an outline drawn in another program | `Profiles/dxf-profile.firmament` | `Dxf`, `Extrude` |
 | derive a semantic profile variant | `Profiles/profile-delta-recess-extrusion.firmament` | Table, `with`, `Template`, `ProfileDelta`, ordinary extrusion |
 | add a rectangular boss | `Features/Boss/rectangular-boss.firmament` | first-class finite `Boss` |
 | sweep a circular profile | `Features/Sweep/circular-planar-path-sweep.firmament` | bounded planar `Path`, line/arc, constant circular `Sweep` |

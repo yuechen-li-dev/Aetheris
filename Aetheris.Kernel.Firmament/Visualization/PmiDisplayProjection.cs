@@ -235,7 +235,40 @@ public static class PmiDisplayProjection
             return found;
         }
         static string FeatureKey(Step242SemanticPmiInspectionItem item) { var t = item.Target["compose:".Length..]; var hash = t.IndexOf('#'); return hash < 0 ? t : t[..hash]; }
-        var locations = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed)>();
+        // A location between two features, or from an inner face, is drawn between its ends like a distance.
+        foreach (var item in projected.Where(i => i.DimensionKind?.StartsWith("location between", StringComparison.Ordinal) == true).ToArray())
+        {
+            projected.Remove(item);
+            var ends = Connected(Patches(item));
+            var words = item.DimensionKind!.Split(' ');
+            if (ends.Length != 2) { unlocated.Add(item); continue; }
+            var flat = ends.FirstOrDefault(e => e.All(p => body.GetFaceSurface(p.FaceId).Plane is not null) && OneNormal(e));
+            var (a, b) = (Middle(ends[0]), Middle(ends[1]));
+            var run = words.Length > 2 && words[2] is "X" ? new Vector3D(1, 0, 0) : words.Length > 2 && words[2] is "Y" ? new Vector3D(0, 1, 0) : words.Length > 2 && words[2] is "Z" ? new Vector3D(0, 0, 1)
+                : flat is not null ? body.GetFaceSurface(flat[0].FaceId).Plane!.Value.Normal.ToVector() : new Vector3D(b.X - a.X, b.Y - a.Y, 0);
+            between.Add((item, run, flat == ends[0] ? [.. ends[0].SelectMany(p => p.Positions)] : [a], flat == ends[1] ? [.. ends[1].SelectMany(p => p.Positions)] : [b]));
+        }
+        bool OneNormal(DisplayFaceMeshPatch[] faces) => faces.All(f => body.GetFaceSurface(f.FaceId).Plane!.Value.Normal.ToVector().Cross(body.GetFaceSurface(faces[0].FaceId).Plane!.Value.Normal.ToVector()).Length < 1e-7);
+        // The middle of a hole or pocket, at its mouth.
+        static Point3D Middle(DisplayFaceMeshPatch[] faces)
+        {
+            var at = faces.SelectMany(f => f.Positions).ToArray();
+            return new((at.Min(p => p.X) + at.Max(p => p.X)) / 2, (at.Min(p => p.Y) + at.Max(p => p.Y)) / 2, at.Max(p => p.Z));
+        }
+        // The walls of one feature share edges; those of two do not.
+        DisplayFaceMeshPatch[][] Connected(DisplayFaceMeshPatch[] faces)
+        {
+            var edges = faces.ToDictionary(f => f, f => body.Topology.GetFace(f.FaceId).LoopIds.SelectMany(l => body.Topology.GetLoop(l).CoedgeIds).Select(c => body.Topology.GetCoedge(c).EdgeId).ToHashSet());
+            var groups = new List<List<DisplayFaceMeshPatch>>();
+            foreach (var face in faces)
+            {
+                var touching = groups.Where(g => g.Any(o => edges[o].Overlaps(edges[face]))).ToArray();
+                foreach (var g in touching) groups.Remove(g);
+                groups.Add([.. touching.SelectMany(g => g), face]);
+            }
+            return [.. groups.Select(g => g.ToArray())];
+        }
+        var locations = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)>();
         foreach (var item in projected.Where(i => i.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) == true))
         {
             var words = item.DimensionKind!.Split(' ');
@@ -248,7 +281,7 @@ public static class PmiDisplayProjection
             var feature = offsets.Where(f => !(f.Plane is { } p && p.Normal.ToVector().Dot(n) > 1 - 1e-8 && Math.Abs((p.Origin - Point3D.Origin).Dot(n) - datumOffset) < 1e-7))
                 .SelectMany(f => f.Face.Positions).ToArray();
             var point = new Point3D((feature.Min(p => p.X) + feature.Max(p => p.X)) / 2, (feature.Min(p => p.Y) + feature.Max(p => p.Y)) / 2, feature.Max(p => p.Z));
-            locations.Add((item.EntityId, n, datumOffset, point, words.Contains("basic")));
+            locations.Add((item.EntityId, n, datumOffset, point, words.Contains("basic"), Limits(item)));
         }
         var basics = BasicDimensions(specs, datumFaces, locations, layout);
         var dimensionPlane = new PmiPlane(new Point3D(0, 0, layout.DimensionLevel), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
@@ -390,7 +423,7 @@ public static class PmiDisplayProjection
         foreach (var item in projected.Where(p => p.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) == true))
         {
             var canvas = basics.GetValueOrDefault(item.EntityId) ?? throw new InvalidOperationException($"pmi-display-location-unsupported: '{item.Name}'.");
-            output[item.EntityId] = new PmiDisplayAnnotation("pmi:" + item.EntityId, "Dimension", item.Name, PmiDrafting.Number(item.Value!.Value),
+            output[item.EntityId] = new PmiDisplayAnnotation("pmi:" + item.EntityId, "Dimension", item.Name, PmiDrafting.Number(item.Value!.Value) + Limits(item),
                 item.Value, item.TolerancePlus, item.ToleranceMinus, item.GeometricFaceEntityIds, P(dimensionPlane.At(0, 0)), P(dimensionPlane.At(0, 0)), height,
                 Lines3D(canvas, dimensionPlane, 0))
             { TextFill = Fill3D(canvas.Fill, canvas.FillIndices, dimensionPlane, layout.Lift * 2), Panel = Fill3D(canvas.Panel, canvas.PanelIndices, dimensionPlane, -layout.Lift),
@@ -399,9 +432,9 @@ public static class PmiDisplayProjection
         }
         foreach (var (item, normal, a, b) in between)
         {
-            var text = PmiDrafting.Number(item.Value!.Value) + (item.TolerancePlus is { } plus && item.ToleranceMinus is { } minus
-                ? (Math.Abs(plus - minus) < 1e-12 ? $" ±{PmiDrafting.Number(plus)}" : $" +{PmiDrafting.Number(plus)}/-{PmiDrafting.Number(minus)}") : "");
+            var text = PmiDrafting.Number(item.Value!.Value) + Limits(item);
             if (fromModel.Contains(item.EntityId)) text = $"({text})";
+            if (item.DimensionKind?.EndsWith(" basic", StringComparison.Ordinal) == true) text = $"[{text}]";
             var (canvas, plane) = layout.Between(normal, a, b, text);
             var anchor = plane.At(canvas.Lines[0][0].X, canvas.Lines[0][0].Y);
             output[item.EntityId] = new PmiDisplayAnnotation("pmi:" + item.EntityId, "Dimension", item.Name, text, item.Value, item.TolerancePlus, item.ToleranceMinus,
@@ -486,10 +519,13 @@ public static class PmiDisplayProjection
             .Select(e => (e.IsClosed ? e.Points.Append(e.Points[0]) : e.Points).Select(P).ToArray()).ToArray();
     }
 
+    private static string Limits(Step242SemanticPmiInspectionItem item) => item is not { TolerancePlus: { } plus, ToleranceMinus: { } minus } ? ""
+        : Math.Abs(plus - minus) < 1e-12 ? $" ±{PmiDrafting.Number(plus)}" : $" +{PmiDrafting.Number(plus)}/-{PmiDrafting.Number(minus)}";
+
     private static PmiDisplayAnnotation OverallDimension(Step242SemanticPmiInspectionItem item, DisplayFaceMeshPatch[] faces, Layout layout, double height)
     {
         var text = (item.Quantity is > 1 ? $"{item.Quantity}X " : "") + PmiDrafting.Number(item.Value!.Value)
-            + (item.TolerancePlus is { } plus && item.ToleranceMinus is { } minus ? (Math.Abs(plus - minus) < 1e-12 ? $" ±{PmiDrafting.Number(plus)}" : $" +{PmiDrafting.Number(plus)}/-{PmiDrafting.Number(minus)}") : "");
+            + Limits(item);
         var (canvas, plane) = layout.Overall(item.DimensionKind!, faces.SelectMany(f => f.Positions).ToArray(), text);
         var anchor = canvas.Lines[0][0];
         return new PmiDisplayAnnotation("pmi:" + item.EntityId, "Dimension", item.Name, text, item.Value, item.TolerancePlus, item.ToleranceMinus,
@@ -585,10 +621,10 @@ public static class PmiDisplayProjection
     /// axis face to a feature's centre. Equal values share a tier only when both are basic or both not.
     /// </summary>
     private static Dictionary<int, PmiCanvas> BasicDimensions(IReadOnlyList<Spec> specs, IReadOnlyDictionary<string, Spec> datums,
-        IReadOnlyList<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed)> locations, Layout layout)
+        IReadOnlyList<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)> locations, Layout layout)
     {
         var result = new Dictionary<int, PmiCanvas>();
-        var requests = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed)>(locations);
+        var requests = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)>(locations);
         foreach (var position in specs.Where(s => s.Item.Kind == "Position" && s.Feature is HoleFeature))
             foreach (var label in position.Item.DatumReferences)
                 if (datums.TryGetValue(label, out var datum) && datum.Feature is PlanarFeature { } face && Math.Abs(face.Normal.Z) < 1e-7)
@@ -599,7 +635,7 @@ public static class PmiDisplayProjection
                         if (Math.Abs(cylinder.Axis.ToVector().Z) > 1 - 1e-7 && !requests.Any(r => r.Boxed &&
                             (r.Normal - face.Normal).Length < 1e-7 && Math.Abs(r.DatumOffset - offset) < 1e-7 &&
                             Math.Abs((r.Point - cylinder.Origin).Dot(face.Normal)) < 1e-7))
-                            requests.Add((position.Item.EntityId, face.Normal, offset, cylinder.Origin, true));
+                            requests.Add((position.Item.EntityId, face.Normal, offset, cylinder.Origin, true, ""));
                 }
         int tiersX = 0, tiersY = 0;
         foreach (var direction in requests.GroupBy(r => (Math.Round(r.Normal.X), Math.Round(r.Normal.Y))))
@@ -611,7 +647,7 @@ public static class PmiDisplayProjection
             {
                 var tier = tiers.IndexOf((Math.Round(value, 6), request.Boxed));
                 var canvas = result.TryGetValue(request.Owner, out var existing) ? existing : result[request.Owner] = new PmiCanvas();
-                layout.BasicDimension(canvas, request.Normal, request.DatumOffset, request.Point, value, tier, request.Boxed);
+                layout.BasicDimension(canvas, request.Normal, request.DatumOffset, request.Point, value, tier, request.Boxed, request.Limits);
             }
             if (Math.Abs(direction.Key.Item1) > .5) tiersX = Math.Max(tiersX, tiers.Count); else tiersY = Math.Max(tiersY, tiers.Count);
         }
@@ -958,7 +994,7 @@ public static class PmiDisplayProjection
         }
 
         /// <summary>One baseline basic dimension: extension lines, a dimension line with arrows and a boxed value.</summary>
-        public void BasicDimension(PmiCanvas canvas, Vector3D datumNormal, double datumOffset, Point3D axis, double value, int tier, bool boxed = true)
+        public void BasicDimension(PmiCanvas canvas, Vector3D datumNormal, double datumOffset, Point3D axis, double value, int tier, bool boxed = true, string limits = "")
         {
             // Dimensions along X sit in front of the part; dimensions along Y sit to its left.
             var alongX = Math.Abs(datumNormal.X) > .5;
@@ -966,7 +1002,7 @@ public static class PmiDisplayProjection
             var spacing = 2.6 * h; var first = 3.2 * h;
             var datumCoordinate = datumOffset * (alongX ? datumNormal.X : datumNormal.Y);
             var featureCoordinate = alongX ? axis.X : axis.Y;
-            var label = PmiDrafting.TextBlock(PmiDrafting.Number(value), h, boxed);
+            var label = PmiDrafting.TextBlock(PmiDrafting.Number(value) + limits, h, boxed);
             if (alongX)
             {
                 var y = minY - first - tier * spacing;

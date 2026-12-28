@@ -1,0 +1,16 @@
+// An outline drawn in another program. The compiler reads the file next to this one.
+Model DxfPlate {
+    units: mm
+
+    Profile Outline = Dxf {
+        file: "bearing-plate.dxf"
+        layer: "CUT"
+        origin: [100mm, 50mm]
+    }
+
+    Extrude Plate {
+        profile: Outline
+        from: 0mm
+        to: 14mm
+    }
+}

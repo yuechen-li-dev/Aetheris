@@ -13,13 +13,17 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 public static class FirmamentSourceLowering
 {
     // Origin is where an error in the replacement belongs, when that is not the place it stands in.
-    private sealed record Edit(int Start, int Length, string Text, FirmamentV2SourceSpan? Origin = null);
+    internal sealed record Edit(int Start, int Length, string Text, FirmamentV2SourceSpan? Origin = null);
 
     /// <summary>The source in the core language. Text that already is comes back as the same instance, unparsed.</summary>
     public static string Canonical(string source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var edits = Edits(source);
+        return Apply(source, Edits(source));
+    }
+
+    internal static string Apply(string source, IReadOnlyList<Edit> edits)
+    {
         if (edits.Count == 0) return source;
         var output = new System.Text.StringBuilder(source.Length + edits.Count * 8);
         var at = 0;
@@ -31,10 +35,12 @@ public static class FirmamentSourceLowering
         return output.Append(source, at, source.Length - at).ToString();
     }
 
-    /// <summary>Where a span of <see cref="Canonical"/> text lies in the source it was made from.</summary>
-    public static FirmamentV2SourceSpan Authored(string source, FirmamentV2SourceSpan span)
+    /// <summary>Where a span of <see cref="Canonical"/> text lies in the source it was made from. Drawn Profiles, written out before, are counted as they last were.</summary>
+    public static FirmamentV2SourceSpan Authored(string source, FirmamentV2SourceSpan span) =>
+        DxfProfiles.Latest(source) is { } drawn ? drawn.Authored(Authored(Edits(drawn.Source), span)) : Authored(Edits(source), span);
+
+    internal static FirmamentV2SourceSpan Authored(IReadOnlyList<Edit> edits, FirmamentV2SourceSpan span)
     {
-        var edits = Edits(source);
         if (edits.Count == 0) return span;
         var drift = 0;
         foreach (var edit in edits)

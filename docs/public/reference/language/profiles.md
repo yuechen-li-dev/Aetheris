@@ -32,6 +32,10 @@ This uses the same fields and the same exact boundary as a named `Rect2`,
 `Profile copy = outline` derives an immutable copy of a named Profile or closed
 shape.
 
+An outline drawn in another program is a Profile too:
+`Profile outline = Dxf { file: "plate.dxf"; layer: "CUT" }` reads the DXF beside
+the source. See [DXF drawings](../../firmament/dxf.md).
+
 A Path's final `Close name` step draws the straight edge back to the start. If
 the steps before it already end at the start (for example, the outline ends with
 an arc into its start point), `Close` adds no edge and only marks the Path

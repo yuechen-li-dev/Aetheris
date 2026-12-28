@@ -38,10 +38,26 @@ public static partial class FirmamentBuildAndExport
     public static KernelResult<FirmamentBuildAndExportResult> Run(string sourcePath, string? outputPath = null)
         => FirmamentSourceSpelling.WithinCompilation(() =>
         {
-            var built = BuildFile(sourcePath, outputPath);
-            return built.IsSuccess && built.Diagnostics.All(d => d.OriginalSourceSpan is null) || !File.Exists(sourcePath)
-                ? built : AuthoredPlaces(File.ReadAllText(sourcePath, Encoding.UTF8), built);
+            ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+            var path = Path.GetFullPath(sourcePath);
+            var lockDiagnostics = Modules.FirmamentDependencies.VerifyFile(path);
+            if (lockDiagnostics.Count > 0) return KernelResult<FirmamentBuildAndExportResult>.Failure(
+                lockDiagnostics.Select(d => SchemaDiagnostic(d.Code + ": " + d.Message)).ToArray());
+            return Drawn(File.ReadAllText(path, Encoding.UTF8), Path.GetDirectoryName(path), null, text => AuthoredPlaces(text, BuildFile(path, text, outputPath)));
         });
+
+    /// <summary>Drawn Profiles become ordinary ones before anything reads the source, and diagnostics return to the statement that names the file.</summary>
+    private static KernelResult<T> Drawn<T>(string source, string? directory, IReadOnlyDictionary<string, string>? resources, Func<string, KernelResult<T>> build)
+    {
+        if (DxfProfiles.Expand(source, DxfProfiles.Beside(directory, resources)) is not { } drawn) return build(source);
+        if (drawn.Problems.Count > 0)
+            return KernelResult<T>.Failure([.. drawn.Problems.Select(p => new KernelDiagnostic(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                DxfProfiles.Code + ": " + p.Message, "FirmamentV2.Dxf") { OriginalSourceSpan = new(p.At.Start, p.At.Length) })]);
+        var result = build(drawn.Source);
+        KernelDiagnostic[] placed = [.. result.Diagnostics.Select(d => d.OriginalSourceSpan is not { } at ? d
+            : drawn.Authored(new(at.Start, at.Length)) is var back ? d with { OriginalSourceSpan = at with { Start = back.Start, Length = back.Length } } : d)];
+        return result.IsSuccess ? KernelResult<T>.Success(result.Value, placed) : KernelResult<T>.Failure(placed);
+    }
 
     /// <summary>The builders read source with its lengths in mm. Their diagnostics leave here with places in the source as authored.</summary>
     private static KernelResult<T> AuthoredPlaces<T>(string source, KernelResult<T> result)
@@ -58,15 +74,9 @@ public static partial class FirmamentBuildAndExport
         return result.IsSuccess ? KernelResult<T>.Success(result.Value, diagnostics) : KernelResult<T>.Failure(diagnostics);
     }
 
-    private static KernelResult<FirmamentBuildAndExportResult> BuildFile(string sourcePath, string? outputPath)
+    private static KernelResult<FirmamentBuildAndExportResult> BuildFile(string fullSourcePath, string source, string? outputPath)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
-
-        var fullSourcePath = Path.GetFullPath(sourcePath);
-        var lockDiagnostics = Modules.FirmamentDependencies.VerifyFile(fullSourcePath);
-        if (lockDiagnostics.Count > 0) return KernelResult<FirmamentBuildAndExportResult>.Failure(
-            lockDiagnostics.Select(d => SchemaDiagnostic(d.Code + ": " + d.Message)).ToArray());
-        var sourceText = FirmamentSourceLowering.Canonical(File.ReadAllText(fullSourcePath, Encoding.UTF8));
+        var sourceText = FirmamentSourceLowering.Canonical(source);
         var authoredSource = sourceText;
         // The lexer accepts authored line endings. Keep their offsets intact for
         // admission diagnostics and runtime assertion spans on Windows as well.
@@ -118,14 +128,14 @@ public static partial class FirmamentBuildAndExport
     public static KernelResult<FirmamentStepExportResult> CompileSource(
         string sourceText,
         string? sourceDirectory = null, IReadOnlyDictionary<string, string>? resources = null) =>
-        FirmamentSourceSpelling.WithinCompilation(() => AuthoredPlaces(sourceText,
-            CompileSourceCore(FirmamentSourceLowering.Canonical(sourceText), sourceDirectory, true, resources)));
+        FirmamentSourceSpelling.WithinCompilation(() => Drawn(sourceText, sourceDirectory, resources, text => AuthoredPlaces(text,
+            CompileSourceCore(FirmamentSourceLowering.Canonical(text), sourceDirectory, true, resources))));
 
     /// <summary>Explicit inspection boundary: admit and build geometry, but do not
     /// claim that its declared assertions passed. Used to discover assertion inputs.</summary>
     public static KernelResult<FirmamentStepExportResult> CompileForMeasurement(string sourceText, string? sourceDirectory = null)
-        => FirmamentSourceSpelling.WithinCompilation(() => AuthoredPlaces(sourceText,
-            CompileMeasurementCore(FirmamentSourceLowering.Canonical(sourceText), sourceDirectory)));
+        => FirmamentSourceSpelling.WithinCompilation(() => Drawn(sourceText, sourceDirectory, null, text => AuthoredPlaces(text,
+            CompileMeasurementCore(FirmamentSourceLowering.Canonical(text), sourceDirectory))));
 
     private static KernelResult<FirmamentStepExportResult> CompileMeasurementCore(string sourceText, string? sourceDirectory)
     {
@@ -3633,6 +3643,10 @@ public static partial class FirmamentBuildAndExport
                     Unresolved = measured is null ? faces.Length == 0 ? $"{roundFace} names no face of the built part." : "a face Dimension measures one cylinder. For flat faces, use Distance." : null
                 });
             }
+            else if (pmi.Kind == FirmamentV2PmiKind.Dimension && boundPmiByName.TryGetValue(pmi.Name, out var segments)
+                && segments.Targets.All(t => FirmamentV2Parser.SegmentRadiusRegex.IsMatch(t)) && (composeFeature is null || body is null
+                    || segments.Targets.All(t => ProjectComposeParameter(composeFeature, body, correspondence, t) is null)))
+                result.Add(MeasureSegments(segments, body, correspondence));
             else if (pmi.Kind == FirmamentV2PmiKind.Dimension && boundPmiByName.TryGetValue(pmi.Name, out var projectedRecord))
             {
                 // Values are measured from the built body; every listed feature must agree.
@@ -3650,9 +3664,13 @@ public static partial class FirmamentBuildAndExport
                     StandardKind = first?.Kind switch { "diameter" => "diameter", "radius" => "radius", null => "unresolved",
                         _ => projections.Length == 1 && first.Ends is not null ? "linear distance" : null },
                     GeometricFaceIds = resolved ? projections.SelectMany(p => p!.Faces).Distinct().Order().ToArray() : [-1],
+                    External = first?.Kind == "radius" && body is not null && Outside(body, projections.SelectMany(p => p!.Faces)),
                     LocationFaces = resolved && projections.Length == 1 && first!.Ends is { } ends ? ends : null
                 });
             }
+            else if (pmi.Kind == FirmamentV2PmiKind.Location && boundPmiByName.TryGetValue(pmi.Name, out var placed) && placed.From is { } fromEnd
+                && !FromOutside(fromEnd, placed.Targets[0]))
+                result.Add(MeasurePlacement(placed, fromEnd, body, end => PlacementFaces(end, composeFeature, correspondence, explicitFeatureIds) ?? TargetFaces(end)));
             else if (pmi.Kind == FirmamentV2PmiKind.Location && boundPmiByName.TryGetValue(pmi.Name, out var locationRecord) && locationRecord.From is { } fromFace)
             {
                 var location = composeFeature is null || body is null ? null

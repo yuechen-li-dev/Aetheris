@@ -216,11 +216,14 @@ public static class BlendRecognition
             return new(h, true, radius, 0, residual, coverage, collapse, extent, sweep, railsOnEdges, used.Length, 1, collapsedAnchor, collapsedAlongEdge);
         }
 
-        double Residual((Point3D P, Vector3D N)[] used, double radius) => used.Length == 0 ? Unbounded : used.Max(s =>
-        {
-            var centre = s.P - s.N * (side * radius);
-            return double.Max(double.Abs(a.Distance(centre) - radius), double.Abs(b.Distance(centre) - radius));
-        });
+        // A cylinder, sphere or torus is swept by a ball of its own radius and no other, a plane or cone by none. Their
+        // display points may all lie on their rails, where a smaller ball touches both neighbours too.
+        double Residual((Point3D P, Vector3D N)[] used, double radius) => used.Length == 0 ? Unbounded : double.Max(
+            BlendSupport.Of(c.Body, h.Face) is { } face ? double.Abs((face.ConstantRadius ?? Unbounded) - radius) : 0, used.Max(s =>
+            {
+                var centre = s.P - s.N * (side * radius);
+                return double.Max(double.Abs(a.Distance(centre) - radius), double.Abs(b.Distance(centre) - radius));
+            }));
 
         (double? Radius, double Coverage) Radius((Point3D P, Vector3D N)[] used)
         {

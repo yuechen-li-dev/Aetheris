@@ -23,11 +23,6 @@ public sealed class FirmamentV2ConceptStructStepPipelineTests
         var conceptIr = json.RootElement.GetProperty("conceptIr");
         Assert.Equal("ErasedBeforeFeatureAir", conceptIr.GetProperty("erasureStatus").GetString());
         Assert.False(conceptIr.GetProperty("structs")[0].GetProperty("materialized").GetBoolean());
-        var air = json.RootElement.GetProperty("air");
-        Assert.Equal("BracketConcept.Bounds", air.GetProperty("feature").GetProperty("provenance").GetProperty("Bounds").GetString());
-        Assert.Equal("BracketConcept.TopPlane", air.GetProperty("feature").GetProperty("provenance").GetProperty("Selection").GetString());
-        Assert.Equal("AirPrismaticTopFaceBoundaryChamfer", air.GetProperty("materialization").GetProperty("route").GetString());
-        Assert.True(air.GetProperty("step").GetProperty("reimportSucceeded").GetBoolean());
         var import = Step242Importer.ImportBody(File.ReadAllText(stepPath, Encoding.UTF8));
         Assert.True(import.IsSuccess, string.Join(Environment.NewLine, import.Diagnostics.Select(d => d.Message)));
         Assert.Equal(1, json.RootElement.GetProperty("conceptIr").GetProperty("structs").GetArrayLength());

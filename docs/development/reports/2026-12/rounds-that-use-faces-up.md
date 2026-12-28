@@ -45,4 +45,5 @@ the unresolved-target message rather than this one. References from another file
 - Refused: flats bounded by arcs; a wall shorter than the round at the edge of the material (the ball would have to roll
   over a sharp edge).
 - Fillets on a hole's rim through `SelectorBundleConsumers` do not use faces up yet.
-- `BrepMitredFootFillet` and `BrepCrownedBridgeFillet` are still separate. Retiring them needs drafted walls here.
+- `BrepCrownedBridgeFillet` is still separate: a round between two cylinders needs a fitted surface. The other one-shape
+  builders are gone, see [one-shape fillet builders](one-shape-fillet-builders.md).

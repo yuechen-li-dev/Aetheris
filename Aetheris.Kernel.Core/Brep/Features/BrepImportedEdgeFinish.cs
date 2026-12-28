@@ -298,6 +298,14 @@ internal static partial class BrepImportedEdgeFinish
         return new(double.NegativeInfinity, double.PositiveInfinity);
     }
 
+    /// <summary>A box that holds the face, unbounded where its surface gives no bound.</summary>
+    internal static (Point3D Low, Point3D High) FaceBox(BrepBody body, FaceId id)
+    {
+        var face = body.Topology.GetFace(id);
+        var (x, y, z) = (FaceRange(body, face, Point3D.Origin, new(1, 0, 0)), FaceRange(body, face, Point3D.Origin, new(0, 1, 0)), FaceRange(body, face, Point3D.Origin, new(0, 0, 1)));
+        return (new(x.Low, y.Low, z.Low), new(x.High, y.High, z.High));
+    }
+
     private static Range FaceRange(BrepBody body, Face face, Point3D origin, Vector3D axis)
     {
         var surface = Surface(body, face.Id);

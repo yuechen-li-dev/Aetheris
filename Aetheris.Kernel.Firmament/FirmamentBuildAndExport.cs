@@ -1958,19 +1958,13 @@ public static partial class FirmamentBuildAndExport
         var finishes = blocks.SelectMany(m => m.EdgeFinishes ?? []).ToArray();
         var declared = blocks.SelectMany(m => m.SemanticHoles).ToArray();
         if (finishes.Length == 0) return null;
-        var first = Corner(finishes[0]);
-        var parallel = finishes.Length > 1 && first is not null && finishes.All(f => Parallel(first, Corner(f)))
-            && document.Solids.Count == 1 && document.Solids[0].Box is not null;
-        if (declared.Length == 0 && !parallel) return null;
-        if (finishes.Length > 1 && !parallel)
-            return CombinedFailure($"CombinedFeatureThirdFamilyUnsupported: Choose parallel Box edges or a single face rim.", sourceSpan: finishes[1].SourceSpan);
-
+        var onBox = document.Solids.Count == 1 && document.Solids[0].Box is not null;
+        if (declared.Length == 0 && (!onBox || finishes.Any(f => BoxEdges(f).Count == 0 || f.SideDistance is not null))) return null;
         var finish = finishes[0];
-        var rim = finish.Target == "Boundary";
-        var pair = BoxEdgeFacePair.Parse(finish.FaceAxis, finish.Target);
-        if ((!rim && pair is null) || finish.Kind is not ("Chamfer" or "Fillet")
-            || finish.SideDistance is not null || finish.Corner is not null || finish.ImportedTarget is not null)
-            return CombinedFailure($"CombinedFeatureSelectionLost: EdgeFinish '{finish.Name}' must select a Box face rim or an edge shared by two perpendicular Box faces.", sourceSpan: finish.SourceSpan);
+        var rim = finishes.Any(f => f.Target == "Boundary");
+        if (finishes.FirstOrDefault(f => BoxEdges(f).Count == 0 || f.Kind is not ("Chamfer" or "Fillet")
+            || f.SideDistance is not null || f.Corner is not null || f.ImportedTarget is not null) is { } stray)
+            return CombinedFailure($"CombinedFeatureSelectionLost: EdgeFinish '{stray.Name}' must select a Box face rim or an edge shared by two perpendicular Box faces.", sourceSpan: stray.SourceSpan);
         if (blocks.Any(m => m.TargetSolid != blocks[0].TargetSolid || m.Regions.Count != 0 || m.Perforations is { Count: > 0 })
             || document.Solids.SingleOrDefault(s => s.Name == blocks[0].TargetSolid) is not { Primitive: FirmamentV2BoxRecord { Size.Count: 3 } box } solid)
             return CombinedFailure("CombinedFeatureHostUnsupported: Put the through holes and finish on the same Box without Region operations or perforations.", sourceSpan: finish.SourceSpan);
@@ -1979,11 +1973,8 @@ public static partial class FirmamentBuildAndExport
             if (hole.EndCondition.Kind != FirmamentV2SemanticHoleEndKind.ThroughAll
                 || hole.Placement is FirmamentV2ConstructionPlaneHolePlacement
                 || hole.EntryFace.Axis is not ("+X" or "-X" or "+Y" or "-Y" or "+Z" or "-Z")
-                || (rim && hole.EntryFace.Axis != "+Z")
                 || hole.Variant is not (FirmamentV2SemanticHoleVariant.Shaft or FirmamentV2SemanticHoleVariant.Counterbore or FirmamentV2SemanticHoleVariant.Countersink))
-                return CombinedFailure(rim
-                    ? $"CombinedFeaturePlanChainInvalid: Hole '{hole.Name}' needs a +Z entry and End: ThroughAll to share a Box rim finish."
-                    : $"BoxSingleEdgeHoleUnsupported: Hole '{hole.Name}' needs a Box face and End: ThroughAll to share a single edge finish.", sourceSpan: hole.SourceSpan);
+                return CombinedFailure($"BoxEdgeHoleUnsupported: Hole '{hole.Name}' needs a Box face and End: ThroughAll to share a Box with an edge finish.", sourceSpan: hole.SourceSpan);
 
         var holes = FirmamentV2SemanticHoleLowering.LowerSemanticHoles(document);
         if (holes.Count != declared.Length)
@@ -1998,23 +1989,16 @@ public static partial class FirmamentBuildAndExport
                     return CombinedFailure($"CombinedFeaturePlanChainInvalid: Move hole '{holes[i].Name}' inside the Box. Leave at least {PlanarFaceThroughHole.MinimumClearance} mm between its opening and the finished rim.", sourceSpan: declared[i].SourceSpan);
         }
 
-        List<SemanticTopologyDescendant> replacements = [];
-        var (stock, edgeVolume, issues) = parallel
-            ? BuildParallelCorners(solid, box, finishes, first!, out replacements)
-            : pair is null
-            ? BuildBoxRimStock(solid, box, finish)
-            : BuildBoxSingleEdgeStock(document, solid, box, finish, pair);
+        var (stock, issues) = BuildBoxEdgeStock(box, finishes, out var replacements);
         if (stock is null)
-            return CombinedFailure(rim
-                ? "EdgeFinishFaceBoundaryRejected: Reduce the finish size to fit the selected face and its stock depth."
-                : "BoxSingleEdgeSizeRejected: Reduce the finish size to fit both faces at the selected corner.", issues, finish.SourceSpan);
+            return CombinedFailure("BoxEdgeSizeRejected: Reduce the finish size to fit the faces at the selected edges.", issues, finish.SourceSpan);
 
-        var route = rim ? "BoxFaceBoundaryFinish" : BoxSingleEdgeRoute;
-        var hostId = $"{(rim ? "box-rim" : "box-edge")}:{solid.Name}.{finish.Name}";
+        const string route = BoxEdgeRoute;
+        var hostId = $"box-edge:{solid.Name}.{string.Join("+", finishes.Select(f => f.Name))}";
         var planId = $"{hostId}:holes:{string.Join(",", holes.Select(h => h.FeatureId))}";
         var emitted = AttachBoxThroughHoles(stock, planId, solid.Name, box.Size, holes,
-            parallel ? replacements : rim ? BoxRimFinishFaces(finish.Name) : [BoxSingleEdgeReplacement(finish)], route,
-            allowConvexRoundedCorner: !rim && finishes.Any(f => f.Kind == "Fillet"));
+            replacements, route,
+            allowConvexRoundedCorner: finishes.Any(f => f.Kind == "Fillet"));
         if (emitted.Body is null || emitted.Correspondence is null)
             return CombinedFailure("CombinedFeatureInteractionUnsupported: Move the hole away from the finished edge and other holes, or reduce the finish or recess size.",
                 emitted.Diagnostics, finish.SourceSpan);
@@ -2026,15 +2010,15 @@ public static partial class FirmamentBuildAndExport
             var length = Math.Abs(axis.X) > .5d ? size[0] : Math.Abs(axis.Y) > .5d ? size[1] : size[2];
             return BoxThroughHoleSection(h).RemovedVolume(length);
         });
-        var correspondence = first is null ? emitted.Correspondence : RemainingCorners(emitted.Correspondence, emitted.Body, box, first);
+        var correspondence = BoxConstructionCorrespondence.WithStockEdges(emitted.Correspondence, emitted.Body, box.Size);
         return ExportDrilledStock(document, solid, box, finishes, holes, emitted.Body, correspondence,
-            new(parallel ? "box-parallel-corners" : rim ? "box-rim-through-holes" : "box-single-edge-through-holes",
+            new(holes.Count == 0 ? "box-edges" : "box-edges-through-holes",
                 route, hostId, holes.Count == 0 ? [route] : [route, "PlanarFaceThroughHole"],
                 planId, "PlanarFaceThroughHole", "PrismaticSectionStack",
-                holeVolume, size[0] * size[1] * size[2] - edgeVolume - holeVolume));
+                holeVolume));
     }
 
-    private static CombinedTopBoundaryEdgeFinishThroughHole BoxThroughHoleSection(AirHoleFeature hole)
+    private static BoxThroughHole BoxThroughHoleSection(AirHoleFeature hole)
     {
         var bore = hole.Stack.Components.OfType<AirHoleCounterboreComponent>().SingleOrDefault();
         var sink = hole.Stack.Components.OfType<AirHoleCountersinkComponent>().SingleOrDefault();
@@ -2043,7 +2027,7 @@ public static partial class FirmamentBuildAndExport
     }
 
     private sealed record DrilledStockHistory(string Category, string FeatureKind, string HostId, IReadOnlyList<string> Stages, string PlanId,
-        string HoleRoute, string HoleConstruction, double HoleVolume, double FinalVolume);
+        string HoleRoute, string HoleConstruction, double HoleVolume);
 
     private static KernelResult<FirmamentStepExportResult> ExportDrilledStock(FirmamentV2Document document,
         FirmamentV2SolidBinding solid, FirmamentV2BoxRecord box, FirmamentV2EdgeFinishDecl[] finishes,
@@ -2081,13 +2065,15 @@ public static partial class FirmamentBuildAndExport
             return CombinedFailure("CombinedFeaturePlanChainInvalid: final plan lost Hole mouth or exit correspondence.");
         }
 
+        if (!BrepMassProperties.TryEvaluateExactVolume(reimport.Value, out var measured))
+            return CombinedFailure("CombinedFeatureMaterializerDiverged: the finished body has no exact volume.");
         var descendants = correspondence.Descendants;
         var featureKind = history.FeatureKind;
         var report = new FirmamentCombinedFeaturePlanReport(
             featureKind, "Succeeded", history.HostId, history.Stages, history.PlanId, "Disjoint",
             descendants.Count(d => d.SourceStableId.StartsWith("hole:", StringComparison.Ordinal)),
             descendants.Count(d => d.Role == SemanticTopologyRole.EdgeFinishReplacementFace),
-            box.Size[0] * box.Size[1] * box.Size[2], history.HoleVolume, history.FinalVolume,
+            box.Size[0] * box.Size[1] * box.Size[2], history.HoleVolume, measured.AbsoluteVolume,
             Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(),
             body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Plane), body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder), true, true);
         var featureReports = holes.Select(h => WithResolvedCenter(new FirmamentHoleFeatureReport(
@@ -2111,7 +2097,10 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeCorrespondence = correspondence,
             RuntimeStepPmi = semanticPmi, RuntimeStepFaceEntities = faceEntities,
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", holes.Select(h => h.Name).ToArray())
-                .Concat(finishes.Select(f => new FirmamentFeatureReceipt(solid.Name, "EdgeFinish", f.Name))).ToArray()
+                .Concat(finishes.Select(f => new FirmamentFeatureReceipt(solid.Name, "EdgeFinish", f.Name))).ToArray(),
+            EngineeringFeatures = finishes.Select(f => new FirmamentEngineeringFeatureReport(f.Name, "EdgeFinish", $"edgefinish:{f.Name}", solid.Name,
+                f.FaceAxis, Corner(f)?.Selector ?? "Boundary", f.Distance, f.Kind == "Fillet" ? "Radius" : "Distance", "Remove",
+                PolicySource: f.Kind, MaterializationRoute: BoxEdgeRoute)).ToArray(),
         });
     }
 
@@ -2187,34 +2176,6 @@ public static partial class FirmamentBuildAndExport
         };
     }
 
-    private static KernelResult<FirmamentStepExportResult> ExportV2TopBoundaryFillet(
-        FirmamentV2Document document, FirmamentV2SolidBinding solid, FirmamentV2EdgeFinishDecl finish, FirmamentV2BoxRecord box)
-    {
-        var host = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]);
-        var plan = new CombinedTopBoundaryEdgeFinishThroughHolePlan(
-            $"brep-plan:top-boundary-fillet:{solid.Name}:{finish.Name}", $"brep-plan:host:{solid.Name}",
-            ["HostBRepPlan", "EdgeFinishChangedBRepPlan"], box.Size[0], box.Size[1], host.ZMin, host.ZMax,
-            finish.Distance, [], TopBoundaryEdgeFinishKind.Fillet);
-        var built = CombinedTopBoundaryEdgeFinishThroughHoleBuilder.Build(plan);
-        if (!built.IsSuccess || built.Value is null)
-            return CombinedFailure("CombinedFeaturePlanChainInvalid: top-boundary fillet plan was rejected.", built.Diagnostics.Select(d => d.Message), finish.SourceSpan);
-        if (!FirmamentManifoldChecker.IsManifold(built.Value))
-            return CombinedFailure("CombinedFeaturePlanChainInvalid: top-boundary fillet is not manifold.", sourceSpan: finish.SourceSpan);
-        var preflight = BrepExportPreflight.Validate(built.Value);
-        if (!preflight.IsValid)
-            return CombinedFailure("CombinedFeatureMaterializerDiverged: fillet boundary failed analytic export preflight.", preflight.Diagnostics.Select(d => d.Message), finish.SourceSpan);
-        var pmiSupport = ValidateV2PmiExportSupport(document);
-        if (!pmiSupport.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(pmiSupport.Diagnostics);
-        var pmi = BuildV2SemanticPmi(document, [], solid.Name, body: built.Value);
-        var step = Step242Exporter.ExportBody(built.Value, pmi);
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var imported = Step242Importer.ImportBody(step.Value);
-        if (!imported.IsSuccess || imported.Value is null || !FirmamentManifoldChecker.IsManifold(imported.Value))
-            return CombinedFailure("CombinedFeatureMaterializerDiverged: top-boundary fillet STEP round trip failed.", imported.Diagnostics.Select(d => d.Message), finish.SourceSpan);
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
-            step.Value, document.ModelName, 0, "top-boundary-fillet", "TopBoundaryFillet") { RuntimeStepPmi = pmi, RuntimeBody = built.Value, MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name) });
-    }
-
     private static KernelResult<FirmamentStepExportResult> CombinedFailure(string message, IEnumerable<string>? details = null, FirmamentV2SourceSpan? sourceSpan = null) =>
         KernelResult<FirmamentStepExportResult>.Failure((new[] { message }).Concat(details ?? []).Distinct().Select(detail => new Kernel.Core.Diagnostics.KernelDiagnostic(
             Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed,
@@ -2229,39 +2190,7 @@ public static partial class FirmamentBuildAndExport
         if (finishes.Length == 0 || finishes.Any(f => f.Finish.Target == "AllEdges")) return null;
         // A narrow finish-only route never owns a document that also has semantic holes.
         if ((document.ModifyBlocks ?? []).Any(m => m.SemanticHoles.Count > 0)) return null;
-        if (finishes.Length == 2 && finishes.All(x => string.Equals(x.Finish.Kind, "Chamfer", StringComparison.Ordinal)))
-        {
-            if (document.Solids.Count != 1 || document.ModifyBlocks!.Count != 1 || document.ModifyBlocks[0].Regions.Count != 0 || document.ModifyBlocks[0].SemanticHoles.Count != 0)
-                return AirChamferFailure("localized-junction-production-route-requires-one-box-and-one-modify-block");
-            var junctionSolid = document.Solids.SingleOrDefault(s => s.Name == finishes[0].Modify.TargetSolid);
-            if (junctionSolid?.Primitive is not FirmamentV2BoxRecord junctionBox || junctionBox.Size.Count != 3)
-                return AirChamferFailure("localized-junction-unsupported-history:expected-history-known-box");
-            return ExportV2LocalizedEdgeJunctionChamfer(document, junctionSolid, finishes[0].Finish, finishes[1].Finish, junctionBox);
-        }
-        if (finishes.Length == 2 && finishes.All(x => string.Equals(x.Finish.Kind, "Fillet", StringComparison.Ordinal)))
-        {
-            if (document.Solids.Count != 1 || document.ModifyBlocks!.Count != 1 || document.ModifyBlocks[0].Regions.Count != 0 || document.ModifyBlocks[0].SemanticHoles.Count != 0)
-                return AirChamferFailure("localized-fillet-junction-production-route-requires-one-box-and-one-modify-block");
-            var junctionSolid = document.Solids.SingleOrDefault(s => s.Name == finishes[0].Modify.TargetSolid);
-            if (junctionSolid?.Primitive is not FirmamentV2BoxRecord junctionBox || junctionBox.Size.Count != 3)
-                return AirChamferFailure("localized-fillet-junction-unsupported-history:expected-history-known-box");
-            return ExportV2LocalizedEdgeJunctionFillet(document, junctionSolid, finishes[0].Finish, finishes[1].Finish, junctionBox);
-        }
-        if (finishes.Length == 3 && finishes.All(x => string.Equals(x.Finish.Kind, "Fillet", StringComparison.Ordinal)))
-        {
-            if (document.Solids.Count != 1 || document.ModifyBlocks!.Count != 1 || document.ModifyBlocks[0].Regions.Count != 0 || document.ModifyBlocks[0].SemanticHoles.Count != 0)
-                return AirChamferFailure("localized-trihedral-fillet-production-route-requires-one-box-and-one-modify-block");
-            var junctionSolid = document.Solids.SingleOrDefault(s => s.Name == finishes[0].Modify.TargetSolid);
-            if (junctionSolid?.Primitive is not FirmamentV2BoxRecord junctionBox || junctionBox.Size.Count != 3)
-                return AirChamferFailure("localized-trihedral-fillet-unsupported-history:expected-history-known-box");
-            return ExportV2LocalizedTrihedralFillet(document, junctionSolid, finishes.Select(x => x.Finish).ToArray(), junctionBox);
-        }
-        if (finishes.Length == 3)
-            return AirChamferFailure("localized-trihedral-fillet-unsupported-finish-combination:mixed-families");
-        if (finishes.Length == 2)
-            return AirChamferFailure("localized-junction-unsupported-finish-combination:mixed-families");
-        if (finishes.Length > 2)
-            return AirChamferFailure("localized-trihedral-fillet-unsupported-valence:three-selected-edges-maximum");
+        if (TryExportV2DrilledBoxFinish(document) is { } onBoxEdges) return onBoxEdges;
         if (finishes.Length != 1 || document.Solids.Count != 1 || document.ModifyBlocks!.Count != 1
             || document.ModifyBlocks[0].Regions.Count != 0 || document.ModifyBlocks[0].SemanticHoles.Count != 0)
             return AirChamferFailure("air-chamfer-production-route-requires-one-box-and-one-edge-finish");
@@ -2270,31 +2199,12 @@ public static partial class FirmamentBuildAndExport
         var solid = document.Solids.SingleOrDefault(s => s.Name == modify.TargetSolid);
         if (solid?.Primitive is FirmamentV2CylinderRecord cylinder)
         {
-            if (finish.Kind == "Fillet" || finish.Kind == "Chamfer" && finish.Distance == cylinder.Radius)
-                return ExportV2CylinderRimFinish(document, solid, finish, cylinder);
-            return ExportV2CircularRimChamfer(document, solid, finish, cylinder);
+            return ExportV2CylinderRimFinish(document, solid, finish, cylinder);
         }
         if (solid?.Primitive is not FirmamentV2BoxRecord box || box.Size.Count != 3)
             return AirChamferFailure("chamfer-unsupported-history:expected-history-known-box-or-right-circular-cylinder");
 
-        if (finish.Target == "Boundary" && finish.FaceAxis != "+Z" && finish.Kind is "Chamfer" or "Fillet")
-            return ExportV2BoxFaceBoundaryFinish(document, solid, finish, box);
-        if (BoxEdgeFacePair.Parse(finish.FaceAxis, finish.Target) is { IsOriginalAirPair: false } pair && finish.Kind is "Chamfer" or "Fillet")
-            return ExportV2BoxSingleEdge(document, solid, box, finish, pair);
-
-        // AIR-FILLET-LOCALIZED-M1: semantic support-face selection only; emitted BRep IDs never enter Firmament.
-        if (string.Equals(finish.Kind, "Fillet", StringComparison.Ordinal))
-        {
-            if (finish.FaceAxis == "+Z" && finish.Target == "Boundary")
-                return ExportV2TopBoundaryFillet(document, solid, finish, box);
-            return ExportV2LocalizedTangentBlendSingleEdgeFillet(document, solid, finish, box);
-        }
-
-        // AIR-CHAMFER-LOCALIZED-PLAN-A1: a semantic face-pair selector, never an emitted edge id.
-        if (string.Equals(finish.FaceAxis, "+X", StringComparison.Ordinal)
-            && string.Equals(finish.Target, "SharedEdgePlusZ", StringComparison.Ordinal))
-            return ExportV2LocalizedPlanarSingleEdgeChamfer(document, solid, finish, box);
-
+        // Only a chamfer of two distances is left here: the ball's contacts sit equally far from both faces.
         var compiled = AirTopFaceBoundaryChamferCompiler.Compile(new(
             solid.Name,
             $"{solid.Name}.{finish.Name}",
@@ -2343,155 +2253,6 @@ public static partial class FirmamentBuildAndExport
 
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
             step.Value, compiled.Feature.FeatureId, 0, "air-chamfer", "top-face-boundary-chamfer", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name) });
-    }
-
-    private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedPlanarSingleEdgeChamfer(
-        FirmamentV2Document document,
-        FirmamentV2SolidBinding solid,
-        FirmamentV2EdgeFinishDecl finish,
-        FirmamentV2BoxRecord box)
-    {
-        var compiled = AirLocalizedPlanarReplacementChamferCompiler.Compile(new(
-            solid.Name, $"{solid.Name}.{finish.Name}", finish.Name, box.Size[0], box.Size[1], box.Size[2],
-            finish.FaceAxis, "+Z", finish.Kind, finish.Distance,
-            new AirSourceSpan(finish.SourceSpan.Start, finish.SourceSpan.Length, document.ModelName)));
-        if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.LocalizedEdgeReplacementRealizationPlan is null)
-            return AirChamferFailure(compiled.Error?.Code ?? compiled.Feature.AdmissionReason, compiled.Diagnostics);
-
-        // AIR builds centered kernel stock; publish in the same bottom-anchored frame as the authored Box.
-        var body = FirmamentPrimitiveExecutionTranslation.TranslateBody(compiled.Body,
-            new Vector3D(0, 0, FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).KernelCenteredToStockZ));
-        var preflight = BrepExportPreflight.Validate(body);
-        if (!preflight.IsValid) return AirChamferFailure("localized-chamfer-preflight-verification-failed", preflight.Diagnostics.Select(d => d.Code));
-        if (!FirmamentManifoldChecker.IsManifold(body)) return AirChamferFailure("localized-chamfer-emitted-body-is-not-manifold");
-        var step = Step242Exporter.ExportBody(body, PartNotes(document, solid.Name), new Step242ExportOptions
-        {
-            ProductName = compiled.Feature.FeatureName,
-            ApplicationName = AirLocalizedPlanarReplacementChamferCompileResult.ProductionRoute,
-            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
-        });
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var reimport = Step242Importer.ImportBody(step.Value);
-        if (!reimport.IsSuccess || reimport.Value is null || !FirmamentManifoldChecker.IsManifold(reimport.Value))
-            return AirChamferFailure("localized-chamfer-step-reimport-verification-failed");
-
-        var plan = compiled.Construction.TopologyPlan;
-        var witness = compiled.Construction.Witness;
-        var planes = body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Plane);
-        var report = new FirmamentAirChamferReport(
-            new("Chamfer", compiled.Feature.BodyId, compiled.Feature.FeatureId, compiled.Feature.FeatureName, "SharedEdge(+X,+Z)", finish.Distance, "mm",
-                $"{compiled.Feature.SourceSpan.Start}:{compiled.Feature.SourceSpan.Length}", compiled.Feature.Admission.ToString(), compiled.Feature.AdmissionReason,
-                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z)", ["MaterialSide"] = witness.MaterialSide }),
-            new("LocalizedPlanarReplacement", 0, [], "ordered-explicit-loops", "ExplicitOwnedEndpoints",
-                $"retainedFaces=2;replacementFaces=1;endpointPolicy={witness.EndpointPolicy}", true),
-            new(true, plan.ExpectedVertexCount, plan.ExpectedEdgeCount, plan.ExpectedFaceCount, plan.ExpectedLoopCount, plan.ExpectedCoedgeCount, 1,
-                "ExplicitOwnedEndpoints", plan.DeterministicSignature, "LocalizedPlanarReplacement"),
-            new(AirLocalizedPlanarReplacementChamferCompileResult.ProductionRoute, false, true, body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), Bounds(body), finish.Distance, finish.Distance, 0, 0, planes),
-            new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
-            new("SharedEdge(+X,+Z)", "LocalizedPlanarReplacement", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false),
-            LocalizedEdgeFinish: new("Chamfer", "SharedEdge(+X,+Z)", "EqualDistance", finish.Distance, "LocalizedEdgeReplacement", "PlanarChamfer", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-chamfer", "localized-planar-single-edge-chamfer", Air: report, ConceptIr: document.ConceptIr)
-        {
-            RuntimeBody = body, RuntimeCorrespondence = SingleCornerCorrespondence(body, solid, box, finish),
-            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name)
-        });
-    }
-
-    private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedEdgeJunctionChamfer(
-        FirmamentV2Document document,
-        FirmamentV2SolidBinding solid,
-        FirmamentV2EdgeFinishDecl first,
-        FirmamentV2EdgeFinishDecl second,
-        FirmamentV2BoxRecord box)
-    {
-        var compiled = AirLocalizedEdgeJunctionChamferCompiler.Compile(new(
-            solid.Name, $"{solid.Name}.{first.Name}.{second.Name}", $"{first.Name}+{second.Name}", box.Size[0], box.Size[1], box.Size[2],
-            first.FaceAxis, first.Target, second.FaceAxis, second.Target, first.Distance, second.Distance,
-            new AirSourceSpan(first.SourceSpan.Start, first.SourceSpan.Length + second.SourceSpan.Length, document.ModelName)));
-        if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.LocalizedEdgeJunctionRealizationPlan is null)
-            return AirChamferFailure(compiled.Error?.Code ?? "localized-junction-construction-witness-required", compiled.Diagnostics);
-
-        var body = compiled.Body;
-        var preflight = BrepExportPreflight.Validate(body);
-        if (!preflight.IsValid) return AirChamferFailure("localized-junction-chamfer-preflight-verification-failed", preflight.Diagnostics.Select(d => d.Code));
-        if (!FirmamentManifoldChecker.IsManifold(body)) return AirChamferFailure("localized-junction-chamfer-emitted-body-is-not-manifold");
-        var step = Step242Exporter.ExportBody(body, PartNotes(document, solid.Name), new Step242ExportOptions
-        {
-            ProductName = compiled.Construction.ConstructionId,
-            ApplicationName = AirLocalizedEdgeJunctionChamferCompileResult.ProductionRoute,
-            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
-        });
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var reimport = Step242Importer.ImportBody(step.Value);
-        if (!reimport.IsSuccess || reimport.Value is null || !FirmamentManifoldChecker.IsManifold(reimport.Value))
-            return AirChamferFailure("localized-junction-chamfer-step-reimport-verification-failed");
-
-        var topology = compiled.Construction.TopologyPlan;
-        var planes = body.Geometry.Surfaces.Count(surface => surface.Value.Kind == SurfaceGeometryKind.Plane);
-        var report = new FirmamentAirChamferReport(
-            new("Chamfer", solid.Name, $"{solid.Name}.{first.Name}.{second.Name}", $"{first.Name}+{second.Name}", "SharedEdge(+X,+Z),SharedEdge(+Y,+Z)", first.Distance, "mm",
-                $"{first.SourceSpan.Start}:{first.SourceSpan.Length}|{second.SourceSpan.Start}:{second.SourceSpan.Length}", "Admitted", "localized-junction-direct-single-miter-candidate",
-                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z); Face(+Y),Face(+Z)", ["MaterialSide"] = compiled.Construction.MaterialSide }),
-            new("LocalizedEdgeJunction", 0, [], "ordered-explicit-loops", "SharedMiterEdge",
-                $"replacementFaces=2;junctionFaces=0;cornerPatch={compiled.Construction.CornerPatch.Kind};boundaryOwnership={compiled.Construction.BoundaryOwnership}", true),
-            new(true, topology.ExpectedVertexCount, topology.ExpectedEdgeCount, topology.ExpectedFaceCount, topology.ExpectedLoopCount, topology.ExpectedCoedgeCount, 2,
-                "SharedMiterEdge", topology.DeterministicSignature, "LocalizedEdgeJunction"),
-            new(AirLocalizedEdgeJunctionChamferCompileResult.ProductionRoute, false, true, body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), Bounds(body), first.Distance, first.Distance, 0, 0, planes),
-            new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
-            LocalizedEdgeJunction: new(["SharedEdge(+X,+Z)", "SharedEdge(+Y,+Z)"], "Chamfer", "EqualDistance", first.Distance, "Direct", "LocalizedEdgeJunction", compiled.Construction.CornerPatch.Kind, 2, 0,
-                new(true, topology.DeterministicSignature), "valid", false, 1, 1));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, $"{solid.Name}.{first.Name}.{second.Name}", 0, "air-chamfer", "localized-edge-junction-chamfer", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", first.Name, second.Name) });
-    }
-
-    private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedEdgeJunctionFillet(
-        FirmamentV2Document document,
-        FirmamentV2SolidBinding solid,
-        FirmamentV2EdgeFinishDecl first,
-        FirmamentV2EdgeFinishDecl second,
-        FirmamentV2BoxRecord box)
-    {
-        var compiled = AirLocalizedEdgeJunctionFilletCompiler.Compile(new(
-            solid.Name, $"{solid.Name}.{first.Name}.{second.Name}", $"{first.Name}+{second.Name}", box.Size[0], box.Size[1], box.Size[2],
-            first.FaceAxis, first.Target, second.FaceAxis, second.Target, first.Distance, second.Distance,
-            new AirSourceSpan(first.SourceSpan.Start, first.SourceSpan.Length + second.SourceSpan.Length, document.ModelName)));
-        if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.LocalizedEdgeJunctionRealizationPlan is null)
-            return AirChamferFailure(compiled.Error?.Code ?? "localized-fillet-junction-direct-intersection-required", compiled.Diagnostics);
-
-        var body = compiled.Body;
-        var preflight = BrepExportPreflight.Validate(body);
-        if (!preflight.IsValid) return AirChamferFailure("localized-fillet-junction-preflight-verification-failed", preflight.Diagnostics.Select(d => d.Code));
-        if (!FirmamentManifoldChecker.IsManifold(body)) return AirChamferFailure("localized-fillet-junction-emitted-body-is-not-manifold");
-        var step = Step242Exporter.ExportBody(body, PartNotes(document, solid.Name), new Step242ExportOptions
-        {
-            ProductName = compiled.Construction.ConstructionId,
-            ApplicationName = AirLocalizedEdgeJunctionFilletCompileResult.ProductionRoute,
-            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
-        });
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var reimport = Step242Importer.ImportBody(step.Value);
-        if (!reimport.IsSuccess || reimport.Value is null || !FirmamentManifoldChecker.IsManifold(reimport.Value))
-            return AirChamferFailure("localized-fillet-junction-step-reimport-verification-failed");
-
-        var topology = compiled.Construction.TopologyPlan;
-        var cylinders = body.Geometry.Surfaces.Count(surface => surface.Value.Kind == SurfaceGeometryKind.Cylinder);
-        var planes = body.Geometry.Surfaces.Count(surface => surface.Value.Kind == SurfaceGeometryKind.Plane);
-        var report = new FirmamentAirChamferReport(
-            new("Fillet", solid.Name, $"{solid.Name}.{first.Name}.{second.Name}", $"{first.Name}+{second.Name}", "SharedEdge(+X,+Z),SharedEdge(+Y,+Z)", first.Distance, "mm",
-                $"{first.SourceSpan.Start}:{first.SourceSpan.Length}|{second.SourceSpan.Start}:{second.SourceSpan.Length}", "Admitted", "localized-fillet-junction-direct-intersection-candidate",
-                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z); Face(+Y),Face(+Z)", ["MaterialSide"] = compiled.Construction.MaterialSide, ["Branch"] = compiled.Construction.Closure.Branch }),
-            new("LocalizedEdgeJunction", 0, [], "ordered-explicit-loops", "DirectIntersectionEllipse",
-                $"replacementFaces=2;junctionFaces=0;sharedEdges=1;curve=Ellipse;branch={compiled.Construction.Closure.Branch}", true),
-            new(true, topology.ExpectedVertexCount, topology.ExpectedEdgeCount, topology.ExpectedFaceCount, topology.ExpectedLoopCount, topology.ExpectedCoedgeCount, 0,
-                "DirectIntersectionEllipse", topology.DeterministicSignature, "LocalizedEdgeJunction"),
-            new(AirLocalizedEdgeJunctionFilletCompileResult.ProductionRoute, false, true, body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), Bounds(body), first.Distance, first.Distance, cylinders, 0, planes),
-            new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
-            LocalizedEdgeJunction: new(["SharedEdge(+X,+Z)", "SharedEdge(+Y,+Z)"], "Fillet", "ConstantRadius", first.Distance, "Direct", "LocalizedEdgeJunction", "None(DirectIntersection)", 2, 0,
-                new(true, topology.DeterministicSignature), "valid", false, 1, 1,
-                new("DirectIntersection", "Cylinder", "Cylinder", "Ellipse", true, 1, compiled.Construction.Closure.Branch)));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, $"{solid.Name}.{first.Name}.{second.Name}", 0, "air-fillet", "localized-edge-junction-fillet", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", first.Name, second.Name) });
     }
 
     /// <summary>
@@ -2759,120 +2520,6 @@ public static partial class FirmamentBuildAndExport
         return primitive - straightRemoval - cornerRemoval;
     }
 
-    private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedTrihedralFillet(
-        FirmamentV2Document document,
-        FirmamentV2SolidBinding solid,
-        IReadOnlyList<FirmamentV2EdgeFinishDecl> finishes,
-        FirmamentV2BoxRecord box)
-    {
-        // The compiler owns canonical classification; source order carries no topology meaning.
-        var xz = finishes.SingleOrDefault(f => string.Equals(f.FaceAxis, "+X", StringComparison.Ordinal) && string.Equals(f.Target, "SharedEdgePlusZ", StringComparison.Ordinal));
-        var yz = finishes.SingleOrDefault(f => string.Equals(f.FaceAxis, "+Y", StringComparison.Ordinal) && string.Equals(f.Target, "SharedEdgePlusZ", StringComparison.Ordinal));
-        var xy = finishes.SingleOrDefault(f => string.Equals(f.FaceAxis, "+X", StringComparison.Ordinal) && string.Equals(f.Target, "SharedEdgePlusY", StringComparison.Ordinal));
-        if (xz is null || yz is null || xy is null)
-            return AirChamferFailure("localized-trihedral-fillet-edges-do-not-share-canonical-vertex");
-        var compiled = AirLocalizedTrihedralFilletCompiler.Compile(new(
-            solid.Name, $"{solid.Name}.{xz.Name}.{yz.Name}.{xy.Name}", $"{xz.Name}+{yz.Name}+{xy.Name}", box.Size[0], box.Size[1], box.Size[2],
-            xz.FaceAxis, xz.Target, yz.FaceAxis, yz.Target, xy.FaceAxis, xy.Target, xz.Distance, yz.Distance, xy.Distance,
-            new AirSourceSpan(xz.SourceSpan.Start, xz.SourceSpan.Length + yz.SourceSpan.Length + xy.SourceSpan.Length, document.ModelName)));
-        if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.LocalizedEdgeJunctionRealizationPlan is null)
-            return AirChamferFailure(compiled.Error?.Code ?? "localized-trihedral-fillet-spherical-octant-required", compiled.Diagnostics);
-
-        var stockZ = FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).KernelCenteredToStockZ;
-        var body = FirmamentPrimitiveExecutionTranslation.TranslateBody(compiled.Body, new Vector3D(0, 0, stockZ));
-        var preflight = BrepExportPreflight.Validate(body);
-        if (!preflight.IsValid) return AirChamferFailure("localized-trihedral-fillet-preflight-verification-failed", preflight.Diagnostics.Select(d => d.Code));
-        if (!FirmamentManifoldChecker.IsManifold(body)) return AirChamferFailure("localized-trihedral-fillet-emitted-body-is-not-manifold");
-        var step = Step242Exporter.ExportBody(body, PartNotes(document, solid.Name), new Step242ExportOptions
-        {
-            ProductName = compiled.Construction.ConstructionId,
-            ApplicationName = AirLocalizedTrihedralFilletCompileResult.ProductionRoute,
-            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
-        });
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var reimport = Step242Importer.ImportBody(step.Value);
-        if (!reimport.IsSuccess || reimport.Value is null || !FirmamentManifoldChecker.IsManifold(reimport.Value))
-            return AirChamferFailure("localized-trihedral-fillet-step-reimport-verification-failed", reimport.Diagnostics.Select(d => d.Message));
-
-        var topology = compiled.Construction.TopologyPlan;
-        var cylinders = body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder);
-        var spheres = body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Sphere);
-        var planes = body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Plane);
-        var report = new FirmamentAirChamferReport(
-            new("Fillet", solid.Name, $"{solid.Name}.{xz.Name}.{yz.Name}.{xy.Name}", $"{xz.Name}+{yz.Name}+{xy.Name}", "SharedEdge(+X,+Z),SharedEdge(+Y,+Z),SharedEdge(+X,+Y)", xz.Distance, "mm",
-                $"{xz.SourceSpan.Start}:{xz.SourceSpan.Length}|{yz.SourceSpan.Start}:{yz.SourceSpan.Length}|{xy.SourceSpan.Start}:{xy.SourceSpan.Length}", "Admitted", "localized-trihedral-fillet-spherical-octant-candidate",
-                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z); Face(+Y),Face(+Z); Face(+X),Face(+Y)", ["MaterialSide"] = compiled.Construction.MaterialSide, ["SphereCenter"] = $"({compiled.Construction.SphericalCornerPatch.Center.X:R},{compiled.Construction.SphericalCornerPatch.Center.Y:R},{compiled.Construction.SphericalCornerPatch.Center.Z + stockZ:R})", ["Continuity"] = "G0=Exact;G1=normal-deviation:0" }),
-            new("LocalizedTrihedralFillet", 0, [], "ordered-explicit-loops", "SphereCylinderSharedSeams",
-                "replacementFaces=3;junctionFaces=1;sharedEdges=3;patch=SphericalOctant;G0=Exact;G1=WithinTolerance", true),
-            new(true, topology.ExpectedVertexCount, topology.ExpectedEdgeCount, topology.ExpectedFaceCount, topology.ExpectedLoopCount, topology.ExpectedCoedgeCount, 0,
-                "SphereCylinderSharedSeams", topology.DeterministicSignature, "LocalizedEdgeJunction"),
-            new(AirLocalizedTrihedralFilletCompileResult.ProductionRoute, false, true, body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), Bounds(body), xz.Distance, xz.Distance, cylinders, 0, planes, spheres),
-            new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
-            LocalizedEdgeJunction: new(["SharedEdge(+X,+Z)", "SharedEdge(+Y,+Z)", "SharedEdge(+X,+Y)"], "Fillet", "EqualConstantRadius", xz.Distance, "Direct", "LocalizedTrihedralFillet", "SphericalOctant", 3, 1,
-                new(true, topology.DeterministicSignature), "valid", false, 1, 1,
-                new("SphericalOctant", "Sphere", "Cylinder", "Circle", true, 3, "+X,+Y,+Z octant")));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, $"{solid.Name}.{xz.Name}.{yz.Name}.{xy.Name}", 0, "air-fillet", "localized-trihedral-fillet", Air: report, ConceptIr: document.ConceptIr)
-        {
-            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finishes.Select(f => f.Name).ToArray()),
-            RuntimeBody = body,
-        });
-    }
-
-    private static KernelResult<FirmamentStepExportResult> ExportV2LocalizedTangentBlendSingleEdgeFillet(
-        FirmamentV2Document document,
-        FirmamentV2SolidBinding solid,
-        FirmamentV2EdgeFinishDecl finish,
-        FirmamentV2BoxRecord box)
-    {
-        var compiled = AirLocalizedTangentBlendFilletCompiler.Compile(new(
-            solid.Name, $"{solid.Name}.{finish.Name}", finish.Name, box.Size[0], box.Size[1], box.Size[2],
-            finish.FaceAxis, finish.Target switch { "SharedEdgePlusZ" => "+Z", "SharedEdgePlusY" => "+Y", _ => finish.Target }, finish.Kind, finish.Distance,
-            new AirSourceSpan(finish.SourceSpan.Start, finish.SourceSpan.Length, document.ModelName)));
-        if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.LocalizedEdgeReplacementRealizationPlan is null)
-            return AirChamferFailure(compiled.Error?.Code ?? compiled.Feature.AdmissionReason, compiled.Diagnostics);
-
-        // AIR builds centered kernel stock; publish in the same bottom-anchored frame as the authored Box.
-        var body = FirmamentPrimitiveExecutionTranslation.TranslateBody(compiled.Body,
-            new Vector3D(0, 0, FirmamentStockFrame.ForBox(box.Size[0], box.Size[1], box.Size[2]).KernelCenteredToStockZ));
-        var preflight = BrepExportPreflight.Validate(body);
-        if (!preflight.IsValid) return AirChamferFailure("localized-fillet-preflight-verification-failed", preflight.Diagnostics.Select(d => d.Code));
-        if (!FirmamentManifoldChecker.IsManifold(body)) return AirChamferFailure("localized-fillet-emitted-body-is-not-manifold");
-        var step = Step242Exporter.ExportBody(body, PartNotes(document, solid.Name), new Step242ExportOptions
-        {
-            ProductName = compiled.Feature.FeatureName,
-            ApplicationName = AirLocalizedTangentBlendFilletCompileResult.ProductionRoute,
-            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
-        });
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var reimport = Step242Importer.ImportBody(step.Value);
-        if (!reimport.IsSuccess || reimport.Value is null || !FirmamentManifoldChecker.IsManifold(reimport.Value))
-            return AirChamferFailure("localized-fillet-step-reimport-verification-failed");
-
-        var plan = compiled.Construction.TopologyPlan;
-        var witness = compiled.Construction.Witness;
-        var cylinders = body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder);
-        var planes = body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Plane);
-        var report = new FirmamentAirChamferReport(
-            new("Fillet", compiled.Feature.BodyId, compiled.Feature.FeatureId, compiled.Feature.FeatureName, "SharedEdge(+X,+Z)", finish.Distance, "mm",
-                $"{compiled.Feature.SourceSpan.Start}:{compiled.Feature.SourceSpan.Length}", compiled.Feature.Admission.ToString(), compiled.Feature.AdmissionReason,
-                new Dictionary<string, string> { ["Selection"] = "semantic Face(+X),Face(+Z)", ["MaterialSide"] = witness.MaterialSide, ["History"] = witness.Provenance }),
-            new("LocalizedTangentBlend", 0, [], "ordered-explicit-loops", "ExplicitOwnedEndpoints",
-                $"profile=QuarterCircle;sweep=Linear;radius={witness.Radius:R};axis=+Y;retainedFaces=2;replacementFaces=1", true),
-            new(true, plan.ExpectedVertexCount, plan.ExpectedEdgeCount, plan.ExpectedFaceCount, plan.ExpectedLoopCount, plan.ExpectedCoedgeCount, 0,
-                "ExplicitOwnedEndpoints", plan.DeterministicSignature, "LocalizedTangentBlend"),
-            new(AirLocalizedTangentBlendFilletCompileResult.ProductionRoute, false, true, body.Topology.Vertices.Count(), body.Topology.Edges.Count(), body.Topology.Faces.Count(), Bounds(body), finish.Distance, finish.Distance, cylinders, 0, planes),
-            new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true, reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), Bounds(reimport.Value), true),
-            LocalizedFillet: new("SharedEdge(+X,+Z)", "ConstantRadius", finish.Distance, "LocalizedTangentBlend", "QuarterCircle", "Linear", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false),
-            LocalizedEdgeFinish: new("Fillet", "SharedEdge(+X,+Z)", "ConstantRadius", finish.Distance, "LocalizedEdgeReplacement", "CylindricalFillet", "Direct", 2, 1, "ExplicitOwnedEndpoints", new(true, plan.DeterministicSignature), "valid", false));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(step.Value, compiled.Feature.FeatureId, 0, "air-fillet", "localized-tangent-blend-single-edge-fillet", Air: report, ConceptIr: document.ConceptIr)
-        {
-            RuntimeBody = body, RuntimeCorrespondence = SingleCornerCorrespondence(body, solid, box, finish),
-            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name)
-        });
-    }
-
     private static KernelResult<FirmamentStepExportResult> ExportV2CylinderRimFinish(
         FirmamentV2Document document,
         FirmamentV2SolidBinding solid,
@@ -2882,77 +2529,23 @@ public static partial class FirmamentBuildAndExport
         if (finish.FaceAxis != "+Z" || finish.Target != "Boundary")
             return AirChamferFailure("cylinder-rim-finish-unsupported-selection: expected the complete +Z boundary");
         var fillet = finish.Kind == "Fillet";
-        var built = Kernel.Core.Brep.Features.CylinderTopRimFinish.Build(cylinder.Radius, cylinder.Height, finish.Distance, fillet);
+        var stock = BrepPrimitives.CreateCylinder(cylinder.Radius, cylinder.Height);
+        if (!stock.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(stock.Diagnostics);
+        // A finish as wide as the radius leaves no top: a dome or a point.
+        var built = Kernel.Core.Brep.Blends.UniformRounding.RoundSelectedEdges(
+            FirmamentPrimitiveExecutionTranslation.TranslateBody(stock.Value, new Vector3D(0, 0, cylinder.Height / 2)),
+            edge => edge.Midpoint.Z > cylinder.Height / 2 ? finish.Distance : null, null, fillet ? null : _ => true, consume: true, out var _);
         if (!built.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(built.Diagnostics);
         if (!FirmamentManifoldChecker.IsManifold(built.Value)) return AirChamferFailure("cylinder-rim-finish-body-is-not-manifold");
         var step = Step242Exporter.ExportBody(built.Value, PartNotes(document, solid.Name));
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
             step.Value, solid.Name, 0, fillet ? "air-fillet" : "air-chamfer",
-            fillet ? "circular-top-rim-fillet" : "circular-top-rim-pointed-chamfer", ConceptIr: document.ConceptIr)
+            fillet ? "circular-top-rim-fillet" : "circular-top-rim-chamfer", ConceptIr: document.ConceptIr)
         {
             RuntimeBody = built.Value,
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name),
         });
-    }
-
-    private static KernelResult<FirmamentStepExportResult> ExportV2CircularRimChamfer(
-        FirmamentV2Document document,
-        FirmamentV2SolidBinding solid,
-        FirmamentV2EdgeFinishDecl finish,
-        FirmamentV2CylinderRecord cylinder)
-    {
-        var compiled = AirCylinderTopRimChamferCompiler.Compile(new(
-            solid.Name,
-            $"{solid.Name}.{finish.Name}",
-            finish.Name,
-            cylinder.Radius,
-            cylinder.Height,
-            finish.FaceAxis,
-            finish.Target,
-            finish.Kind,
-            finish.Distance,
-            new AirSourceSpan(finish.SourceSpan.Start, finish.SourceSpan.Length, document.ModelName)));
-        if (!compiled.Succeeded || compiled.Body is null || compiled.Construction is null || compiled.BRepPlan?.RevolvedRealizationPlan is null)
-            return AirChamferFailure(compiled.Error?.Code ?? compiled.Feature.AdmissionReason, compiled.Diagnostics);
-
-        var manifold = FirmamentManifoldChecker.IsManifold(compiled.Body);
-        if (!manifold) return AirChamferFailure("chamfer-backend-circular-rim-body-is-not-manifold", compiled.Diagnostics);
-        var step = Step242Exporter.ExportBody(compiled.Body, PartNotes(document, solid.Name), new Step242ExportOptions
-        {
-            ProductName = compiled.Feature.FeatureName,
-            ApplicationName = AirCylinderTopRimChamferCompileResult.ProductionRoute,
-            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            BrepExportPreflightPolicy = BrepExportPreflightPolicy.TrustedProductionRoute,
-        });
-        if (!step.IsSuccess || step.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-        var reimport = Step242Importer.ImportBody(step.Value);
-        if (!reimport.IsSuccess || reimport.Value is null) return KernelResult<FirmamentStepExportResult>.Failure(reimport.Diagnostics);
-        var reimportedManifold = FirmamentManifoldChecker.IsManifold(reimport.Value);
-        if (!reimportedManifold) return AirChamferFailure("chamfer-verification-circular-rim-step-reimport-is-not-manifold");
-
-        var topology = compiled.Construction.TopologyPlan;
-        var surfaces = compiled.Body.Geometry.Surfaces.Select(s => s.Value.Kind).ToArray();
-        var sharp = compiled.Construction.Witness.SharpProfile.Select(p => (IReadOnlyList<double>)new[] { p.X, p.Y }).ToArray();
-        var replacement = compiled.Construction.Witness.ReplacementProfile.Select(p => (IReadOnlyList<double>)new[] { p.X, p.Y }).ToArray();
-        var featureProvenance = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (solid.Provenance?.TryGetValue("Bounds", out var boundsProvenance) == true) featureProvenance["Bounds"] = boundsProvenance;
-        if (finish.Provenance?.TryGetValue("Face", out var faceProvenance) == true) featureProvenance["Selection"] = faceProvenance;
-        if (finish.Provenance?.TryGetValue("Distance", out var distanceProvenance) == true) featureProvenance["Distance"] = distanceProvenance;
-        var report = new FirmamentAirChamferReport(
-            new("Chamfer", compiled.Feature.BodyId, compiled.Feature.FeatureId, compiled.Feature.FeatureName, "FaceBoundary(+Z,circular,outer,complete)", compiled.Feature.Rule.Distance, compiled.Feature.Rule.Unit,
-                $"{compiled.Feature.SourceSpan.Start}:{compiled.Feature.SourceSpan.Length}", compiled.Feature.Admission.ToString(), compiled.Feature.AdmissionReason, featureProvenance),
-            new("RevolutionProfileRewrite", 0, [], "ordered-radial-profile", "preserve-profile-corners",
-                $"axis={compiled.Construction.Witness.Axis};materialSide={compiled.Construction.Witness.MaterialSide}", compiled.Construction.Witness.CompilerGenerated, sharp, replacement),
-            new(true, topology.ExpectedVertexCount, topology.ExpectedEdgeCount, topology.ExpectedFaceCount, topology.ExpectedLoopCount, topology.ExpectedCoedgeCount, 1,
-                "preserve-profile-corners", topology.DeterministicSignature, "RevolvedProfile"),
-            new(AirCylinderTopRimChamferCompileResult.ProductionRoute, false, manifold,
-                compiled.Body.Topology.Vertices.Count(), compiled.Body.Topology.Edges.Count(), compiled.Body.Topology.Faces.Count(), CircularBounds(cylinder.Radius, cylinder.Height), finish.Distance, finish.Distance,
-                surfaces.Count(k => k == SurfaceGeometryKind.Cylinder), surfaces.Count(k => k == SurfaceGeometryKind.Cone), surfaces.Count(k => k == SurfaceGeometryKind.Plane)),
-            new("AP242", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(step.Value))), true,
-                reimport.Value.Topology.Vertices.Count(), reimport.Value.Topology.Edges.Count(), reimport.Value.Topology.Faces.Count(), CircularBounds(cylinder.Radius, cylinder.Height), reimportedManifold));
-        return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
-            step.Value, compiled.Feature.FeatureId, 0, "air-chamfer", "circular-top-rim-chamfer", Air: report, ConceptIr: document.ConceptIr) { MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finish.Name) });
     }
 
     private static string CircularBounds(double radius, double height) =>

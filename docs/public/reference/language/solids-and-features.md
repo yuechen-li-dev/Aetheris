@@ -331,8 +331,9 @@ Model DraftedBlock {
   - walls that meet or part within the height of a slab, such as a pocket that
     reaches the outer wall as both tilt (`compose-draft-walls-cross`);
   - a Boss wider than the drafted top it stands on (`compose-draft-overhang`);
-  - countersinks, recessed side holes, construction-plane holes, and edge
-    finishes on a drafted Compose (`compose-draft-unsupported`).
+  - countersinks, recessed side holes, construction-plane holes, and chamfers
+    on a drafted Compose (`compose-draft-unsupported`). Fillets build, both on
+    a cap's rim and where two operations meet.
 
 A simple through shaft on a drafted side face can cross a single wall where the
 entry and exit are parallel planar supports. The side-hole planner checks both
@@ -898,19 +899,25 @@ What you can select depends on the body:
 | An untouched Box or `Polyhedron<N>` | `target: AllEdges` with a fillet or chamfer |
 | A `ConvexHull` or a supported body of plane, cylinder and cone faces | `target: AllEdges` with a fillet |
 
-### Rounding several corners of a Box
+### Finishing several edges of a Box
 
-Select parallel full-length edges by their original face pairs. For example,
-inside the same `Modify`, use the following to round both corners of the +X end.
+Name an edge by the two faces it joins, or a whole face with
+`target: Boundary`. All finishes in the `Modify` are built together. For
+example, this rounds the rim of the top and both corners of the +X end.
 
 ```firmament
-EdgeFinish Upper { Face: +X Target: SharedEdgePlusY Kind: Fillet Radius: 5mm }
-EdgeFinish Lower { Face: +X Target: SharedEdgeMinusY Kind: Fillet Radius: 5mm }
+EdgeFinish Rim { Face: +Z Target: Boundary Kind: Fillet Radius: 3mm }
+EdgeFinish Upper { Face: +X Target: SharedEdgePlusY Kind: Fillet Radius: 3mm }
+EdgeFinish Lower { Face: +X Target: SharedEdgeMinusY Kind: Fillet Radius: 3mm }
 ```
 
-Each of the four corners can have its own radius or equal-distance chamfer.
-Keep at least 0.01 mm of straight side between adjacent finishes. Through holes
-and their recesses must clear the finished edges. Edit a corner to change it.
+- Two finished edges that share a corner meet in a mitre, and three rounds in
+  a piece of a sphere. They need the same kind and size there.
+- Edges that share no corner can each have their own radius or distance.
+- Refused: three chamfers at one corner; an edge selected twice; a finish that
+  uses up a whole edge or face.
+- Through holes and their recesses, from any face, must clear the finished
+  edges.
 
 ### Named Compose cap boundaries
 

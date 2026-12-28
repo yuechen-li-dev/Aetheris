@@ -233,8 +233,8 @@ public sealed class EngineeringRimFinishTests
         var source = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Decompile/ctc-04.firmament");
         var result = FirmamentBuildAndExport.CompileSource(source.Replace("sidePocketMouthChamfer: Length = 5mm", "sidePocketMouthChamfer: Length = 22mm", StringComparison.Ordinal));
         Assert.False(result.IsSuccess);
-        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("face(RightSideRecess.Mouth)", StringComparison.Ordinal)
-            && diagnostic.Message.Contains("leave a shared straight wall rail", StringComparison.Ordinal));
+        Assert.Contains(result.Diagnostics, diagnostic => diagnostic.Message.Contains("LeftSideMouth,LeftSideFloor", StringComparison.Ordinal)
+            && diagnostic.Message.Contains("uses up edge", StringComparison.Ordinal));
     }
 
     [Fact]

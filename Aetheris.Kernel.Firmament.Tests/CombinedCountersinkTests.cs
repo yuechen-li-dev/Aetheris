@@ -56,11 +56,22 @@ public sealed class CombinedCountersinkTests
         Assert.Equal(result.Value.StepText, FirmamentBuildAndExport.CompileSource(source).Value.StepText);
     }
 
+    [Fact]
+    public void ARecessMayOpenOppositeTheFinishedRim()
+    {
+        var result = FirmamentBuildAndExport.CompileSource(Source("countersink-fillet").Replace("on: +Z", "on: -Z"));
+        Assert.True(result.IsSuccess, string.Join(Environment.NewLine, result.Diagnostics.Select(d => d.Message)));
+        var body = Step242Importer.ImportBody(result.Value.StepText).Value;
+        Assert.Equal(12, body.Topology.Faces.Count());
+        var above = FirmamentBuildAndExport.CompileSource(Source("countersink-fillet"));
+        Assert.Equal(BrepMassProperties.EvaluatePreferredVolume(Step242Importer.ImportBody(above.Value.StepText).Value).AbsoluteVolume,
+            BrepMassProperties.EvaluatePreferredVolume(body).AbsoluteVolume, 1e-4);
+    }
+
     [Theory]
     [InlineData("center: Point2(0mm, 0mm)", "center: Point2(25mm, 0mm)")]
     [InlineData("countersinkAngle: 90deg", "countersinkAngle: 20deg")]
     [InlineData("end: ThroughAll", "end: Blind(8mm)")]
-    [InlineData("on: +Z", "on: -Z")]
     public void UnsupportedInteractionsRejectAtTheFeature(string oldText, string newText)
     {
         var source = Source("countersink-fillet").Replace(oldText, newText);

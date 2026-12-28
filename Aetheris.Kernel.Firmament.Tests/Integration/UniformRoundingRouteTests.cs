@@ -109,18 +109,36 @@ public sealed class UniformRoundingRouteTests
         Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
     }
 
-    /// <summary>A blind hole's floor rounds to a concave torus around the hole's axis with major radius R - r: it
-    /// needs R - r > r, so a 8 mm hole takes radii under 2 mm.</summary>
+    /// <summary>A blind hole's floor rounds to a concave torus about the hole's axis with major radius R - r. Past half
+    /// the hole's radius the tube crosses the axis below the floor, but the strip keeps to its outer side: an 8 mm hole
+    /// takes any radius under 4 mm.</summary>
     [Fact]
-    public void BlindHoleFloor_RefusesARadiusThatReachesTheAxis()
+    public void BlindHoleFloor_RoundsUpToTheHolesOwnRadius()
     {
-        var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Regression/UniformRounding/blind-hole-rounded.firmament")).Replace("radius: 0.5mm", "radius: 2.5mm");
-        var message = Assert.Single(FirmamentBuildAndExport.CompileSource(source).Diagnostics).Message;
-        Assert.Contains("uniform-rounding-radius-too-large", message);
-        Assert.Contains("reaches the circle's axis", message);
-        var fit = double.Parse(System.Text.RegularExpressions.Regex.Match(message, @"fits is under ([0-9.Ee+-]+) mm").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
-        Assert.Equal(2, fit, 3);
-        Assert.True(FirmamentBuildAndExport.CompileSource(source.Replace("radius: 2.5mm", "radius: 1.9mm")).IsSuccess);
+        static string FloorOnly(double r) => FormattableString.Invariant($$"""
+            Model FloorRound {
+                units: mm
+                Profile Block = Rect2 { center: [0mm, 0mm]; size: [60mm, 40mm] }
+                Profile Bore = Circle2 { center: [0mm, 0mm]; diameter: 8mm }
+                Compose Body { Base Stock { profile: Block; from: 0mm; to: 20mm; role: Stock } Pocket Hole { on: Top; profile: Bore; depth: 10mm } }
+                Modify Body { EdgeFinish<Fillet> Round { on: face(Hole.Floor); target: Boundary; radius: {{r}}mm } }
+            }
+            """);
+        double Fill(double r)
+        {
+            // Only the floor's edge: the square corner outside the quarter disc, turned about the axis (Pappus).
+            const double hole = 4;
+            var square = Math.PI * (hole * hole - (hole - r) * (hole - r)) * r;
+            return square - 2 * Math.PI * (hole - r + 4 * r / (3 * Math.PI)) * Math.PI * r * r / 4;
+        }
+        double Volume(double r)
+        {
+            var built = FirmamentBuildAndExport.CompileSource(FloorOnly(r));
+            Assert.True(built.IsSuccess, string.Join("; ", built.Diagnostics.Select(d => d.Message)));
+            return Aetheris.Kernel.Core.Brep.Verification.BrepMassProperties.EvaluatePreferredVolume(Step242Importer.ImportBody(built.Value.StepText).Value).AbsoluteVolume;
+        }
+        Assert.Equal(Fill(3) - Fill(1), Volume(3) - Volume(1), 1e-5);
+        Assert.Contains("uniform-rounding-radius-too-large", Assert.Single(FirmamentBuildAndExport.CompileSource(FloorOnly(4.5)).Diagnostics).Message);
     }
 
     /// <summary>Bodies with circular edges: every rim a torus, every line edge a cylinder, every three-edge corner a

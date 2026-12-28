@@ -8,10 +8,9 @@ public sealed record SingleEdgeFinishSelection(string Body, string Face, string 
 {
     public static string? UnavailableReason(SemanticTopologyCorrespondence correspondence)
     {
-        if (correspondence.ProvenanceChain.Contains("BoxSingleEdgeFinish"))
-            return "Choose another straight corner parallel to the first finish, or edit an existing finish in Graph.";
+        if (correspondence.ProvenanceChain.Contains("BoxEdgeFinish"))
+            return "Another finish ends on this edge or replaced it. Choose an edge that still runs its full length, or edit that finish in Graph.";
         return correspondence.ProvenanceChain.Contains("PlanarFaceThroughHole") && !correspondence.ProvenanceChain.Contains("ProfileCornerFinishHost")
-            && !correspondence.ProvenanceChain.Contains("BoxFaceBoundaryFinish")
             ? "Full-length corner finishes on a body with picked-face holes are not supported yet." : null;
     }
     public static SingleEdgeFinishSelection? Resolve(SemanticTopologyCorrespondence correspondence, EdgeId edge)

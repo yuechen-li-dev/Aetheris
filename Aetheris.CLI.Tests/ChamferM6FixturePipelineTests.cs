@@ -16,18 +16,6 @@ public sealed class ChamferM6FixturePipelineTests
         var first = BuildFixture(fixture);
         var second = BuildFixture(fixture);
         Assert.Equal(first.Hash, second.Hash);
-        using var json = JsonDocument.Parse(first.Json);
-        var air = json.RootElement.GetProperty("air");
-        Assert.Equal("RevolutionProfileRewrite", air.GetProperty("construction").GetProperty("kind").GetString());
-        Assert.True(air.GetProperty("construction").GetProperty("compilerGeneratedWitness").GetBoolean());
-        Assert.Equal("RevolvedProfile", air.GetProperty("bRepPlan").GetProperty("planKind").GetString());
-        Assert.True(air.GetProperty("bRepPlan").GetProperty("authoritative").GetBoolean());
-        Assert.Equal("AirRevolutionProfileTopRimChamfer", air.GetProperty("materialization").GetProperty("route").GetString());
-        Assert.False(air.GetProperty("materialization").GetProperty("legacyFallback").GetBoolean());
-        Assert.Equal(1, air.GetProperty("materialization").GetProperty("cylindricalFaces").GetInt32());
-        Assert.Equal(1, air.GetProperty("materialization").GetProperty("conicalFaces").GetInt32());
-        Assert.Equal(distance, air.GetProperty("materialization").GetProperty("measuredTopInsetX").GetDouble(), 9);
-
         var imported = Step242Importer.ImportBody(File.ReadAllText(first.StepPath, Encoding.UTF8));
         Assert.True(imported.IsSuccess, string.Join(Environment.NewLine, imported.Diagnostics.Select(d => d.Message)));
         // Periodic rims share seam vertices after the producer topology repair.
@@ -47,9 +35,9 @@ public sealed class ChamferM6FixturePipelineTests
         Assert.True(volume.Exact);
         Assert.Equal("boundary-integral", volume.Method);
         Assert.Equal(expectedVolume, volume.Volume, 7);
-        var replacement = air.GetProperty("construction").GetProperty("replacementProfile");
-        Assert.Equal(radius - distance, replacement[2][0].GetDouble(), 9);
-        Assert.Equal(height / 2, replacement[2][1].GetDouble(), 9);
+        // The part stands on Z = 0 like the plain cylinder.
+        Assert.Equal(0, bounds.Min.Z, 9);
+        Assert.Equal(height, bounds.Max.Z, 9);
     }
 
     [Theory]
@@ -84,8 +72,8 @@ public sealed class ChamferM6FixturePipelineTests
     }
 
     [Theory]
-    [InlineData("air-cylinder-top-rim-zero.invalid.firmament", "chamfer-invalid-distance:must-be-positive")]
-    [InlineData("air-cylinder-top-rim-oversized.invalid.firmament", "chamfer-distance-too-large:circular-top-rim")]
+    [InlineData("air-cylinder-top-rim-zero.invalid.firmament", "uniform-rounding-radius-invalid")]
+    [InlineData("air-cylinder-top-rim-oversized.invalid.firmament", "uniform-rounding-radius-too-large")]
     [InlineData("air-hole-entry-chamfer-zero.invalid.firmament", "firmament-v2-hole-countersink-invalid")]
     public void InvalidChamferFixtures_FailBeforeStepAndNeverFallback(string fixture, string expected)
     {

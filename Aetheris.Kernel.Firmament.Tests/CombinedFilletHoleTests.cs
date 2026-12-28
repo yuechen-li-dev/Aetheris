@@ -74,7 +74,7 @@ public sealed class CombinedFilletHoleTests
         var source = Source("Regression/FrontendX4/cases/d05-fillet-with-hole.firmament");
         var withoutHole = string.Join('\n', source.Split('\n').Where(line => !line.Contains("Hole<Shaft>")));
         var result = AdmitAndBuild(withoutHole, true);
-        Assert.Equal("TopBoundaryFillet", result.ExportedFeatureKind);
+        Assert.Equal("BoxEdgeFinish", result.ExportedFeatureKind);
         var body = result.RuntimeBody!;
         Assert.Equal(10, body.Topology.Faces.Count());
         Assert.Equal(4, body.Geometry.Surfaces.Count(s => s.Value.Kind == SurfaceGeometryKind.Cylinder));
@@ -178,7 +178,7 @@ public sealed class CombinedFilletHoleTests
         Assert.True(BrepExportPreflight.Validate(body).IsValid);
         if (axis != "+Z")
         {
-            Assert.Equal(["BoxFaceBoundaryFinish", "PlanarFaceThroughHole"], product.Combined!.OrderedStages);
+            Assert.Equal(["BoxEdgeFinish", "PlanarFaceThroughHole"], product.Combined!.OrderedStages);
             Assert.Equal(4, product.Combined.EdgeFinishDescendantCount);
         }
 

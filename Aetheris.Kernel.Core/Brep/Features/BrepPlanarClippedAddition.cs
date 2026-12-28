@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Blends;
 using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Geometry;
@@ -18,7 +19,11 @@ internal static partial class BrepImportedEdgeFinish
     {
         var step = new ClippedPrismPatchStep(seat, slope, outline, rootRadius.HasValue);
         var result = AnalyticPatchBatch.Apply(body, [step]);
-        return rootRadius is { } radius ? SpliceMitredFoot(result, step.Mouth!, radius, step.Landing) : result;
+        if (rootRadius is not { } radius) return result;
+        // The edge where the slope runs out on the seat is no root.
+        var roots = step.Mouth!.Where(edge => edge != step.Landing).ToHashSet();
+        var rounded = UniformRounding.RoundSelectedEdges(result, edge => roots.Contains(edge.Edge) ? radius : null);
+        return rounded.IsSuccess ? rounded.Value : throw new ArgumentException(string.Join("; ", rounded.Diagnostics.Select(d => d.Message)));
     }
 
     /// <summary>A clipped prism as a batch step. Its envelope is the footprint's extent from the seat down to the

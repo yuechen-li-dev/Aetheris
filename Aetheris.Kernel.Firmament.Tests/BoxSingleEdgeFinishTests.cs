@@ -54,8 +54,8 @@ public sealed class BoxSingleEdgeFinishTests
     public void SingleFinishRetainsThroughHolesInAllDirections(string face, string target, string kind)
     {
         var result = Build(Model(Holes + "\n" + Finish(face, target, kind, "1")));
-        Assert.Equal("box-single-edge-through-holes", result.ExportedBodyCategory);
-        Assert.Equal(["BoxSingleEdgeFinish", "PlanarFaceThroughHole"], result.Combined!.OrderedStages);
+        Assert.Equal("box-edges-through-holes", result.ExportedBodyCategory);
+        Assert.Equal(["BoxEdgeFinish", "PlanarFaceThroughHole"], result.Combined!.OrderedStages);
         Assert.All(result.Features!, h => Assert.Equal("PlanarFaceThroughHole", h.MaterializationRoute));
         var measured = FirmamentHoleMeasurement.MeasureAll(result);
         Assert.Equal(2, measured.Count);
@@ -89,7 +89,7 @@ public sealed class BoxSingleEdgeFinishTests
             Assert.Equal(Math.Sqrt(.5), normal.Dot(a), 9);
             Assert.Equal(Math.Sqrt(.5), normal.Dot(b), 9);
         }
-        Assert.Equal(3, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence).Count);
+        Assert.Equal(7, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence).Count);
     }
 
     [Theory]
@@ -161,7 +161,7 @@ public sealed class BoxSingleEdgeFinishTests
             source += "\n" + Finish(sign + a, "SharedEdge" + side + b, "Fillet", i.ToString()).Replace("Edge {", $"E{i} {{");
             removed += i * i * (1 - Math.PI / 4) * length;
             var result = Build(Model(source));
-            Assert.Equal(4 - i, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence!).Count);
+            Assert.Equal(new[] { 7, 4, 1, 0 }[i - 1], SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence!).Count);
             if (i == 1) continue;
             Assert.Equal(16000 - removed, result.Combined!.FinalAnalyticVolume, 7);
             var faces = result.RuntimeCorrespondence!.Descendants.Where(d => d.Role == SemanticTopologyRole.EdgeFinishReplacementFace);
@@ -180,11 +180,53 @@ public sealed class BoxSingleEdgeFinishTests
             EdgeFinish Left { Face: -Y Target: SharedEdgePlusX Kind: Fillet Radius: 5mm }
             """).Replace("50mm, 40mm, 8mm", "60mm, 25mm, 4mm");
         var result = Build(source);
-        Assert.Equal(2, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence!).Count);
+        Assert.Equal(4, SingleEdgeFinishSelection.Index(result.RuntimeCorrespondence!).Count);
         Assert.Single(FirmamentHoleMeasurement.MeasureAll(result));
         Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("5mm }", "14mm }")).IsSuccess);
         Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("-Y", "+Y")).IsSuccess);
         Assert.False(FirmamentBuildAndExport.CompileSource(source.Replace("23mm, 0mm", "27.4mm, 9.9mm")).IsSuccess);
+    }
+
+    // A 10 x 8 x 6 Box: edges that meet at a corner, a face's rim, and both together, each against its exact volume.
+    [Theory]
+    [InlineData("+X/PlusZ/Chamfer/1", 476d, 7)]
+    [InlineData("+X/PlusZ/Chamfer/1 +Y/PlusZ/Chamfer/1", 471.33333333333333d, 8)]
+    [InlineData("+X/PlusZ/Fillet/1 +Y/PlusZ/Fillet/1", 476.23303661835738d, 8)]
+    [InlineData("+X/PlusZ/Fillet/1 +Y/PlusZ/Fillet/1 +X/PlusY/Fillet/1", 475.01696020694766d, 10)]
+    [InlineData("+X/PlusZ/Fillet/1 -X/PlusZ/Chamfer/2", 462.28318530717945d, 8)]
+    [InlineData("+X/Boundary/Chamfer/1", 467.33333333333333d, 10)]
+    [InlineData("-X/Boundary/Chamfer/1", 467.33333333333333d, 10)]
+    [InlineData("+Y/Boundary/Chamfer/1", 465.33333333333333d, 10)]
+    [InlineData("-Y/Boundary/Chamfer/1", 465.33333333333333d, 10)]
+    [InlineData("+Z/Boundary/Chamfer/1", 463.33333333333333d, 10)]
+    [InlineData("-Z/Boundary/Chamfer/1", 463.33333333333333d, 10)]
+    public void EdgesOfABoxFinishTogetherAndStandOnZeroZ(string finishes, double volume, int faces)
+    {
+        var source = string.Join("\n", finishes.Split(' ').Select((f, i) =>
+        {
+            var p = f.Split('/');
+            return p[1] == "Boundary" ? Finish(p[0], "Boundary", p[2], p[3]).Replace("Edge {", $"E{i} {{")
+                : Finish(p[0], "SharedEdge" + p[1], p[2], p[3]).Replace("Edge {", $"E{i} {{");
+        }));
+        var result = Build(Model(source).Replace("50mm, 40mm, 8mm", "10mm, 8mm, 6mm"));
+        var body = Step242Importer.ImportBody(result.StepText).Value;
+        Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var measured));
+        Assert.Equal(volume, measured.AbsoluteVolume, 1e-6);
+        Assert.Equal(faces, body.Topology.Faces.Count());
+        var z = body.Topology.Vertices.Select(v => body.TryGetVertexPoint(v.Id, out var point) ? point.Z : double.NaN).ToArray();
+        Assert.Equal(0, z.Min(), 9);
+        Assert.Equal(6, z.Max(), 9);
+    }
+
+    [Theory]
+    [InlineData("Fillet", "0", "at least 0.01 mm")]
+    [InlineData("Fillet", "9", "uniform-rounding-radius-too-large")]
+    [InlineData("Chamfer", "9", "uniform-rounding-radius-too-large")]
+    public void AnImpossibleEdgeSizeIsRefused(string kind, string size, string expected)
+    {
+        var result = FirmamentBuildAndExport.CompileSource(Model(Finish("+X", "SharedEdgePlusZ", kind, size)));
+        Assert.False(result.IsSuccess);
+        Assert.Contains(result.Diagnostics, d => d.Message.Contains(expected, StringComparison.Ordinal));
     }
 
     [Fact]

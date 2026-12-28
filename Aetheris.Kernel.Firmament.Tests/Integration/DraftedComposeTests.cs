@@ -482,12 +482,27 @@ public sealed class DraftedComposeTests
         AssertReimports(extruded, Simpson(z => RoundedRect(80, 50, 6, z * t), 0, 20) - Simpson(z => RoundedRect(80, 50, 6, inset + z * t), 0, 18), 1e-4);
     }
 
-    [Theory]
-    [InlineData("Modify body { EdgeFinish<Chamfer> c { target: outline.Outer; on: Top; distance: 1mm } }")]
-    [InlineData("Modify body { EdgeFinish<Fillet> f { where: p meets stock; radius: 1mm } }")]
-    public void EdgeFinishesOnDraftedWalls_AreRefused(string modify)
+    [Fact]
+    public void ChamfersOnDraftedWalls_AreRefused()
     {
-        var built = FirmamentBuildAndExport.CompileSource($$"""
+        var built = FirmamentBuildAndExport.CompileSource(DraftedBoss("EdgeFinish<Chamfer> c { target: outline.Outer; on: Top; distance: 1mm }"));
+        Assert.False(built.IsSuccess);
+        Assert.Contains(built.Diagnostics, d => d.Message.Contains("compose-draft-unsupported", StringComparison.Ordinal));
+    }
+
+    /// <summary>Strips on walls that lean end square to nothing; two of them meet along an ellipse in the plane between.</summary>
+    [Theory]
+    [InlineData("EdgeFinish<Fillet> f { where: p meets stock; radius: 3mm }", 42810.3137)]
+    [InlineData("EdgeFinish<Fillet> f { target: ConvexEdges; radius: 1mm }", 42518.8877)]
+    [InlineData("EdgeFinish<Fillet> f { where: p meets stock; radius: 1mm } EdgeFinish<Fillet> g { on: p.Top; target: Boundary; radius: 1mm }", 42660.1885)]
+    public void FilletsOnDraftedWalls_Build(string finishes, double volume)
+    {
+        var body = Step242Importer.ImportBody(Build(DraftedBoss(finishes)).StepText).Value;
+        Assert.True(BrepMassProperties.TryEvaluateExactVolume(body, out var exact));
+        Assert.InRange(exact.AbsoluteVolume, volume - 0.001, volume + 0.001);
+    }
+
+    private static string DraftedBoss(string finishes) => $$"""
             Model T {
               units: mm
               Profile outline = Rect2 { center: [0mm, 0mm]; size: [80mm, 50mm] }
@@ -497,12 +512,9 @@ public sealed class DraftedComposeTests
                 Base stock { profile: outline; from: 0mm; to: 10mm; role: Stock }
                 Boss p { on: Top; profile: a; height: 8mm }
               }
-              {{modify}}
+              Modify body { {{finishes}} }
             }
-            """);
-        Assert.False(built.IsSuccess);
-        Assert.Contains(built.Diagnostics, d => d.Message.Contains("compose-draft-unsupported", StringComparison.Ordinal));
-    }
+            """;
 
     [Fact]
     public void HolesCounterboresAndSlots_AreDraftedFromTheirMouths()

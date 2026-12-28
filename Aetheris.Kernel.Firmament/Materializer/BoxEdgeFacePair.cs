@@ -1,5 +1,3 @@
-using Aetheris.Kernel.Core.Math;
-
 namespace Aetheris.Kernel.Firmament.Materializer;
 
 /// <summary>A Box edge named by two signed, perpendicular stock faces.</summary>
@@ -8,7 +6,6 @@ internal sealed record BoxEdgeFacePair(string First, string Second)
     private static readonly string[] Faces = ["+X", "-X", "+Y", "-Y", "+Z", "-Z"];
     public string Selector => $"SharedEdge({First},{Second})";
     public string Target => TargetFor(Second);
-    public bool IsOriginalAirPair => First == "+X" && Second == "+Z";
 
     public static BoxEdgeFacePair? Parse(string face, string target)
     {
@@ -30,21 +27,5 @@ internal sealed record BoxEdgeFacePair(string First, string Second)
         return faces.Length == 2 ? FromFaces(faces[0], faces[1]) : null;
     }
 
-    public (double Width, double Length, double Height, Transform3D ToWorld) Frame(IReadOnlyList<double> size)
-    {
-        var x = Direction(First);
-        var z = Direction(Second);
-        var y = z.Cross(x);
-        double Along(Vector3D direction) => Math.Abs(direction.X) * size[0] + Math.Abs(direction.Y) * size[1] + Math.Abs(direction.Z) * size[2];
-        return (Along(x), Along(y), Along(z), Transform3D.FromRowMajor(
-            [x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, size[2] / 2, 1]));
-    }
-
     private static string TargetFor(string face) => "SharedEdge" + (face[0] == '+' ? "Plus" : "Minus") + face[1];
-
-    private static Vector3D Direction(string face)
-    {
-        var sign = face[0] == '+' ? 1d : -1d;
-        return face[1] switch { 'X' => new(sign, 0, 0), 'Y' => new(0, sign, 0), _ => new(0, 0, sign) };
-    }
 }

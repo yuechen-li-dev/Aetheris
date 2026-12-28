@@ -40,7 +40,6 @@ public sealed class FirmamentV2StaticLogicStepPipelineTests
         var conceptIr = report.RootElement.GetProperty("conceptIr");
         Assert.Equal("ErasedBeforeFeatureAir", conceptIr.GetProperty("erasureStatus").GetString());
         Assert.False(conceptIr.GetProperty("structs")[0].GetProperty("materialized").GetBoolean());
-        Assert.DoesNotContain("\"Match\"", report.RootElement.GetProperty("air").GetRawText(), StringComparison.Ordinal);
         var selections = conceptIr.GetProperty("staticSelections").EnumerateArray().ToArray();
         var boundsSelection = selections.Single(s => s.GetProperty("member").GetString() == "BracketConcept.Bounds");
         var distanceSelection = selections.Single(s => s.GetProperty("member").GetString() == "BracketConcept.ChamferDistance");
@@ -54,7 +53,7 @@ public sealed class FirmamentV2StaticLogicStepPipelineTests
         Assert.Equal(10, import.Value.Topology.Faces.Count());
         var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(stepPath)));
         var bodyCount = StepAnalyzer.Analyze(stepPath).Summary.BodyCount;
-        return new(size, report.RootElement.GetProperty("air").GetProperty("feature").GetProperty("distance").GetDouble(), hash,
+        return new(size, Math.Round(size[0] / 2 - points.Where(p => p.Z == points.Max(q => q.Z)).Max(p => p.X), 9), hash,
             boundsSelection.GetProperty("selectedArm").GetString()!, bodyCount);
     }
 

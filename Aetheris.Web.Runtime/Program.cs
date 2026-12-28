@@ -756,7 +756,8 @@ public static partial class Program
             mappingPhase.Dispose();
             var meshPhase = BuildPerfTrace.Phase("web.mesh-build");
             IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation> annotations;
-            IReadOnlyList<WebDiagnostic> presentationDiagnostics = [];
+            // What the build found and went ahead with, such as a face a round used up.
+            IReadOnlyList<WebDiagnostic> presentationDiagnostics = Diagnostics(build.Diagnostics.Where(d => d.Severity == KernelDiagnosticSeverity.Warning), _sourceName, effective);
             var bundles = Aetheris.Kernel.Firmament.Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(build.Value);
             try { annotations = Aetheris.Kernel.Firmament.Visualization.PmiDisplayProjection.FromStep(step, bundles: bundles); }
             catch (InvalidOperationException error) when (error.Message.StartsWith("pmi-display-", StringComparison.Ordinal))
@@ -764,7 +765,7 @@ public static partial class Program
                 // A missing presentation adapter cannot invalidate admitted engineering geometry.
                 // STEP keeps its requirements; annotated GLB export still requires complete projection.
                 annotations = [];
-                presentationDiagnostics = [new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
+                presentationDiagnostics = [.. presentationDiagnostics, new("warning", "pmi-preview-unavailable", error.Message + " STEP remains authoritative. Annotated GLB export requires a supported callout projection.")];
             }
             var importedAsset = parsed.Document?.Solids.SingleOrDefault()?.InlineStep;
             if (importedAsset is not null && displayBody.ImportQualification is { } report

@@ -1,0 +1,3 @@
+# Fusion creates local debug settings when registering a script.
+.vscode/
+__pycache__/

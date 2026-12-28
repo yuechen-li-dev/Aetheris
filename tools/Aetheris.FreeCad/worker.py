@@ -71,6 +71,7 @@ def properties(obj):
                 solids=len(obj.Solids), shells=len(obj.Shells), faces=len(obj.Faces),
                 edges=len(obj.Edges), vertices=len(obj.Vertexes), area=obj.Area,
                 volume=obj.Volume if obj.Solids else None,
+                centroid=list(obj.Solids[0].CenterOfMass) if len(obj.Solids) == 1 else None,
                 bounds=[box.XMin, box.YMin, box.ZMin, box.XMax, box.YMax, box.ZMax])
 
 
@@ -86,6 +87,32 @@ def directed(source, target, count):
                 raise ValueError("Non-finite OCCT distance")
             worst = max(worst, distance)
     return worst
+
+
+def boundary_samples(source, target):
+    # Measuring against a solid would count interior points as zero distance.
+    boundary = Part.makeCompound(target.Faces)
+    worst = directed(source, boundary, 8)
+    samples = 0
+    for index, face in enumerate(source.Faces):
+        u0, u1, v0, v1 = face.ParameterRange
+        start = samples
+        for n in (5, 15):
+            for i in range(n):
+                for j in range(n):
+                    point = face.valueAt(u0 + (u1-u0)*(i+.5)/n, v0 + (v1-v0)*(j+.5)/n)
+                    if not face.isInside(point, 1e-7, False):
+                        continue
+                    distance = Part.Vertex(point).distToShape(boundary)[0]
+                    if not math.isfinite(distance):
+                        raise ValueError("Non-finite OCCT face distance")
+                    worst = max(worst, distance)
+                    samples += 1
+            if samples > start:
+                break
+        if samples == start:
+            raise ValueError(f"No interior sample on trimmed face {index + 1}")
+    return dict(maxMm=worst, faceSamples=samples, edgeSamples=9*len(source.Edges))
 
 
 def section(request, a, b):
@@ -234,6 +261,8 @@ def execute(request):
     b = shape(request["b"])
     if op == "section":
         return section(request, a, b)
+    if op == "compareBoundaries":
+        return dict(forward=boundary_samples(a, b), reverse=boundary_samples(b, a))
     if op == "distance":
         distance, pairs, _ = a.distToShape(b)
         return dict(distance=distance, closest=[[list(p), list(q)] for p, q in pairs])

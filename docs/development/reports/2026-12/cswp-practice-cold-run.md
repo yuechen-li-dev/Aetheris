@@ -47,3 +47,5 @@ faces. Three were refused: two have a bend that does not fit, and one is a tange
 - One of the 21 brackets, lean 33 degrees with an inner bend of 27 mm: `region-contact`.
 - One step for "move until it hits". The parts for it are there: overlaps in an assembly are an error, a joint takes a `state:`, and
   `asm parts` gives the center of mass. What is missing is the search for the state at first contact.
+  An arm that swings into a round post was driven from outside, by halving the angle until the overlap error came: 24.208 degrees in
+  19 builds and 28 s, where 24.161 is right. The check reports only overlaps that it has proved, so contact is seen 0.04 mm late.

@@ -271,7 +271,14 @@ public static class ProfileArrangementBuilder
                 diagnostics.Add($"UnsupportedSectionCurve:full-circle-source-must-be-adapted:{source.StableId}:context={context}");
                 continue;
             }
-            var ordered = parameters[source.StableId].Order().Aggregate(new List<double>(), (a, x) => { if (a.Count == 0 || Math.Abs(a[^1] - x) > Tol) a.Add(Math.Clamp(x, 0d, 1d)); return a; });
+            // As in Build, keep the true trim at the end of a cluster. Keeping a
+            // nearby intersection instead can leave the two STEP edges apart.
+            var ordered = parameters[source.StableId].Order().Aggregate(new List<double>(), (a, x) =>
+            {
+                if (a.Count == 0 || Math.Abs(a[^1] - x) > Tol) a.Add(Math.Clamp(x, 0d, 1d));
+                else if (x >= 1d) a[^1] = 1d;
+                return a;
+            });
             for (var i = 0; i < ordered.Count - 1; i++)
             {
                 if (ordered[i + 1] - ordered[i] <= Tol) { diagnostics.Add($"DegenerateLoop:zero-length-parameter:{source.StableId}:context={context}"); continue; }
@@ -344,6 +351,9 @@ public static class ProfileArrangementBuilder
             const double margin = 16d * Tol;
             if (boxes[i].MinX > boxes[j].MaxX + margin || boxes[j].MinX > boxes[i].MaxX + margin
                 || boxes[i].MinY > boxes[j].MaxY + margin || boxes[j].MinY > boxes[i].MaxY + margin) continue;
+            // The shared point already exists at both ends of a traced joint.
+            // Re-intersecting rounded coordinates can manufacture a second split.
+            if (TracedTangent(sources[i], sources[j])) continue;
             var intersections = Intersections(sources[i].Geometry, sources[j].Geometry, out var coincident, out var tangent, distanceBased);
             if (coincident)
             {
@@ -627,6 +637,27 @@ public static class ProfileArrangementBuilder
     {
         var allowance = distanceBased ? Tol / double.Hypot(dx, dy) : Tol;
         return parameter >= -allowance && parameter <= 1d + allowance;
+    }
+
+    private static bool TracedTangent(ArrangementSourceCurve2D a, ArrangementSourceCurve2D b)
+    {
+        // Imported edges have no common authored construction. Keep all their
+        // intersections for stitching and disclosure of recovered junctions.
+        if (a.Operation != b.Operation || a.Profile != b.Profile || a.Loop != b.Loop ||
+            a.Provenance.TracedFrom is null || b.Provenance.TracedFrom is null) return false;
+        if (a.Geometry is LineArcCircularArc2D) (a, b) = (b, a);
+        if (a.Geometry is not LineArcLineSegment2D line || b.Geometry is not LineArcCircularArc2D arc) return false;
+        var ends = Ends(arc);
+        return Joint(line.Start, line.End, ends.End) || Joint(line.End, line.Start, ends.Start);
+
+        bool Joint((double X, double Y) p, (double X, double Y) q, (double X, double Y) endpoint)
+        {
+            const double join = 1e-10;
+            if (Distance(p, endpoint) > join) return false;
+            var length = Distance(p, q);
+            var dot = (p.X - arc.Center.X) * (q.X - p.X) + (p.Y - arc.Center.Y) * (q.Y - p.Y);
+            return length > Tol && Math.Abs(dot) <= join * length;
+        }
     }
 
     private static IReadOnlyList<(double X, double Y)> LineCircle(LineArcLineSegment2D line, LineArcCircularArc2D arc, ref bool tangent)

@@ -24,7 +24,7 @@ material, datum or process approval.
 | M20 | Fit a rounded plate and a supplier pawl. | Generate editable jaw solids, measure contact and clearance, distinguish planar restraint from a fit that lets the part turn. |
 | M21 | Cut the jaw blanks. | Both independently held blanks and the [mounted pair under declared preload](../reports/2026-12/mounted-jaws.md) have STEP stock checks and LinuxCNC replay. The mounted pair includes carriers, mounting hardware, a removable spacer and a registered stop rail. |
 | M22 | Register the profiled work in the second setup. | [Profile transfer](../reports/2026-12/contour-transfer.md) checks actual OP10 stock against seats, walls and stop before replaying back facing. The hook requires a preform and separate edge breaks. |
-| M23 | Reuse a fixture after a revision. | Distinguish keep, recut and replace by comparing actual contact, remaining wall and access. |
+| M23 | Reuse a fixture after a revision. | [Revision checks](../reports/2026-12/fixture-reuse.md) compare both mounted shoulders, registration and access. Helios Quotes can price the keep, recut or replace decision. |
 | M24 | Review the complete job in Helios. | Present part and jaw machining separately, show contact and relief, and explain any missing locator or setup checks. |
 
 See the [jaw experiment](../reports/2026-12/contour-jaws.md) for the scope of the first two steps.

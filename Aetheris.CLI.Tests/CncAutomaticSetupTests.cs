@@ -6,6 +6,43 @@ namespace Aetheris.CLI.Tests;
 [Trait("Suite", "Cnc")]
 public sealed class CncAutomaticSetupTests : CncControllerFixture
 {
+    [Fact]
+    public void ReuseChecksPhysicalShouldersAndRejectsChangedPackage()
+    {
+        var dir=ReviewFolder();
+        string shop=Path.Combine(dir,"shop.firmament"),prior=Path.Combine(dir,"prior"),old=Path.Combine(dir,"old.step");
+        var model=Design("CNC/contour-stock");
+        File.WriteAllText(old,ExportPlate(model));
+        Run(0,"cnc-jaws",old,"--shop",shop,"--profile","Production","--output",prior,"--mount","ReviewMount");
+        JsonElement Review(string name,string source,int expected=0)
+        {
+            string path=Path.Combine(dir,name+".step"),folder=Path.Combine(dir,name);
+            File.WriteAllText(path,ExportPlate(source));
+            var result=Run(expected,"cnc-jaws",path,"--shop",shop,"--profile","Production","--output",folder,
+                "--mount","ReviewMount","--turn","preform","--reuse-from",prior,old);
+            if(expected!=0){Assert.False(Directory.Exists(folder));return result;}
+            Assert.False(File.Exists(Path.Combine(folder,"mounted","program.ngc")));
+            using var receipt=JsonDocument.Parse(File.ReadAllText(Path.Combine(folder,"reuse.json")));
+            var review=receipt.RootElement.GetProperty("review");
+            Assert.Equal(name,review.GetProperty("decision").GetString());
+            Assert.All(review.GetProperty("jaws").EnumerateArray(),j=>{
+                Assert.True(j.GetProperty("supportedSeatMm2").GetDouble()>0);
+                Assert.True(j.GetProperty("contactMm2").GetDouble()>0);
+            });
+            return review.Clone();
+        }
+        var keep=Review("Keep",model.Replace("center: [3mm, 2mm]; diameter","center: [4mm, 2mm]; diameter"));
+        Assert.Equal(0,keep.GetProperty("reuseFeedMinutes").GetDouble());
+        var cut=Review("Recut",model.Replace("radius: 4mm","radius: 3.5mm"));
+        Assert.True(cut.GetProperty("newFeedMinutes").GetDouble()>0);
+        Assert.Equal(cut.GetProperty("newFeedMinutes").GetDouble(),cut.GetProperty("reuseFeedMinutes").GetDouble());
+        Assert.True(cut.GetProperty("jaws")[0].GetProperty("recutVolumeMm3").GetDouble()>0);
+        var loss=Review("Replace",model.Replace("radius: 4mm","radius: 4.5mm"));
+        Assert.True(loss.GetProperty("jaws")[1].GetProperty("missingMm").GetDouble()>0);
+        File.AppendAllText(Path.Combine(prior,"mounted","MovingJaw.step"),"changed");
+        Assert.Contains("MovingJaw",Review("damaged",model,1).GetProperty("message").GetString());
+    }
+
     private static string Design(string path)
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

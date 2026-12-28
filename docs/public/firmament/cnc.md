@@ -151,6 +151,26 @@ Read `mounted/SETUP.md` for jaw preparation and `turn/SETUP.md` for workpiece or
 
 Use a fresh output directory and replace `--post linuxcnc` with `--replay-nc artifacts/local/hook-turn` to recheck the complete hook package. Keep the original STEP, shop and options. The directory must include both `mounted/` and `turn/`.
 
+### Check a revision against installed contour jaws
+
+Keep the original mounted package and STEP. Change the radius in the offset plate example from 4 mm to 3.5 mm, save it as a new design and build `revised.step`. Use the same shop, profile, mount and stop diameter as the original job.
+
+```sh
+aetheris cnc-jaws artifacts/local/revised.step --shop fixtures/Canonical/CNC/shop.firmament --profile Production --output artifacts/local/revision-review --mount ReviewMount --turn billet --reuse-from artifacts/local/rounded-turn artifacts/local/grip.step
+```
+
+Read `reuse.json` first. The comparison rebuilds the prior mounted components and checks them against the saved files. It checks the revised jaw program, workpiece transfer, supported seats, planar restraint, pin and tool clearance. A failed check stops the review. Recover the original inputs or resolve the reported setup issue before retrying.
+
+| Decision | Interpretation |
+| --- | --- |
+| Keep | Both local profiles match. Inspect the existing pair and load the revised stock without machining the jaws. |
+| Recut | The revised shoulders fit inside the existing material. Review the complete mounted pass under preload. The allowance includes both sides even if only one side changes. |
+| Replace | The planned shoulder needs material added, or the opening or registered stop changes. Review a fresh setup. A separate redesign might salvage individual components. |
+
+The reference package shows a new build. Comparison mode does not post NC. Coordinates in the jaw evidence are local to each blank, with +Y toward its carrier. Cut and missing distances measure the largest change along Y, in mm. The seat area counts fully supported grid cells. The contact area describes the target lands. This policy preserves the full specified shoulder including its reliefs. It assumes the old jaws match the nominal package and does not measure wear, deformation, clamping force or the physical mount.
+
+Send the revised STEP and `reuse.json` together to Helios Quotes. The shop supplies the cost for a new pair of blanks. Verify any outstanding work before quoting.
+
 Check the `outstanding` list before accepting a review. The supported target is a constant section with circular through bores. Supplier edge breaks are left square and require a separate operation. The 0.1 mm verification grid represents simulated material, with each column either empty or faced at the handoff. Physical seating, clamp force, bonding and machine access still require independent checks.
 
 ## Turn a drilled plate over

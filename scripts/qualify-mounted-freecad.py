@@ -83,7 +83,28 @@ def check_turn(path, mounted, located, opened, reference, results):
     return solid, result
 
 
-def check(stock, folder, export, turn):
+def compare_jaws(previous, folder):
+    """Compare actual counterbored STEP solids in the common jaw-local frame."""
+    receipt = json.loads((folder.parent / "reuse.json").read_bytes())
+    review = receipt["review"]
+    result = {}
+    for jaw in review["jaws"]:
+        name = jaw["jaw"]
+        old, new = [Part.read(str(d / (name + ".step"))) for d in (previous, folder)]
+        require(all(s.isValid() and len(s.Solids) == 1 for s in (old, new)), f"Invalid {name}")
+        removed, missing = old.cut(new), new.cut(old)
+        require(removed.isValid() and missing.isValid(), f"{name} difference failed")
+        require(abs(old.Volume - new.Volume - removed.Volume + missing.Volume) < 1e-5, f"{name} mass balance")
+        if review["decision"] != "Replace":
+            require(missing.Volume < 1e-5, f"{name} needs material added")
+            require(abs(removed.Volume - jaw["recutVolumeMm3"]) < 1e-5, f"Wrong {name} recut volume")
+        if jaw["missingMm"] > 1e-7:
+            require(missing.Volume > 0, f"No missing stock on {name}")
+        result[name] = {"removedMm3": removed.Volume, "missingMm3": missing.Volume}
+    return result
+
+
+def check(stock, folder, export, turn, previous=None):
     job = json.loads((folder / "job.json").read_bytes())
     require(digest(stock.read_bytes().decode("utf-8-sig").encode()) == job["stepTextSha256"], "STEP revision changed")
     fixture = job["fixture"]
@@ -168,6 +189,8 @@ def check(stock, folder, export, turn):
             Part.makeCompound(list(group.values())).exportStep(str(target))
             reread = Part.read(str(target))
             require(reread.isValid() and len(reread.Solids) == len(group), f"Bad {name} assembly export")
+    if previous:
+        results["reuse"] = compare_jaws(previous, folder)
     print(json.dumps(results))
 
 
@@ -177,5 +200,6 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--assemblies", type=Path)
     parser.add_argument("--turn", type=Path, help="Contour transfer folder. Extra assembly exports include derived workpieces.")
+    parser.add_argument("--previous", type=Path, help="Previous mounted/ folder for a reuse.json comparison.")
     args = parser.parse_args()
-    check(args.part, args.folder, args.assemblies, args.turn)
+    check(args.part, args.folder, args.assemblies, args.turn, args.previous)

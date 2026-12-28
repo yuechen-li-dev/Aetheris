@@ -8,7 +8,7 @@ namespace Aetheris.CLI;
 internal static class MountedPackage
 {
     internal static MountedJawPlan Add(Dictionary<string,string> files,ContourJawPair pair,string library,
-        string mount,string stepHash,bool post,string? replay)
+        string mount,string stepHash,bool post,string? replay,bool comparison=false)
     {
         var plan=MountedJawPlan.Create(pair,library,mount);
         const string dir="mounted/";
@@ -23,7 +23,8 @@ internal static class MountedPackage
         string Json(object data)=>JsonSerializer.Serialize(data,CliRunner.JsonOptions);
         static string Hash(byte[] bytes)=>Convert.ToHexStringLower(SHA256.HashData(bytes));
         files.Add(dir+"shop.firmament",library);
-        files.Add(dir+"SETUP.md",Sheet(plan.Fixture,pair,events.Length,process.timing.feedMinutes));
+        var notice=comparison ? "# Reference new build only\n\nRead reuse.json for the decision before planning any cuts. No controller program is issued.\n\n" : "";
+        files.Add(dir+"SETUP.md",notice+Sheet(plan.Fixture,pair,events.Length,process.timing.feedMinutes));
         var inputs=files.Where(f=>f.Key.StartsWith(dir,StringComparison.Ordinal)).ToDictionary(
             f=>f.Key[dir.Length..],f=>Hash(Encoding.UTF8.GetBytes(f.Value)));
         var job=Json(new {stepTextSha256=stepHash,inputs,plan.Fixture,plan.Stock,

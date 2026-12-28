@@ -9,7 +9,7 @@ namespace Aetheris.CLI;
 
 internal static class ContourJawCommand
 {
-    const string Usage="aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output <new-folder> [--stop-diameter mm] [--mount ReviewMount [--turn billet|preform] [--post linuxcnc | --replay-nc file]] [--json]";
+    internal const string Usage="aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output <new-folder> [--stop-diameter mm] [--mount ReviewMount [--turn billet|preform] [--post linuxcnc | --replay-nc file | --reuse-from prior-folder original.step]] [--json]";
 
     internal static int Run(string[] args,TextWriter stdout,TextWriter stderr)
     {
@@ -17,12 +17,21 @@ internal static class ContourJawCommand
         if(args is ["--help"] or ["-h"]){stdout.WriteLine(Usage);return 0;}
         var options=args.Where(s=>s!="--json").ToArray();
         string? mount=null,replay=null,turn=null;
+        string? prior=null,original=null;
+        if(options is [..,"--reuse-from",var package,var originalPath])
+        {
+            prior=package;
+            original=originalPath;
+            options=options[..^3];
+        }
         bool post=false;
         if(options is [..,"--post","linuxcnc"]) { post=true; options=options[..^2]; }
         else if(options is [..,"--replay-nc",var nc]) { replay=nc; options=options[..^2]; }
         if(options is [..,"--turn","billet" or "preform"]) { turn=options[^1]; options=options[..^2]; }
         if(options is [..,"--mount",var instance]) { mount=instance; options=options[..^2]; }
         else if(post || replay!=null || turn!=null) {stderr.WriteLine(Usage);return 2;}
+        if(prior!=null && (turn==null || post || replay!=null))
+        {stderr.WriteLine("Use --reuse-from with --mount and --turn for review only.");return 2;}
         double? stopDiameter=null;
         if(options is [..,"--stop-diameter",var value] &&
             double.TryParse(value,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var mm) &&
@@ -60,16 +69,28 @@ internal static class ContourJawCommand
                 files.Add("LocatorTip.firmament",stop.Source);
                 files.Add("LocatorTip.step",tip.Value.StepText);
             }
+            FixtureReuse? reuse=null;
             string[] outstanding=[];
             if(mount!=null)
             {
                 var mounted=MountedPackage.Add(files,pair,library,mount,Hash(text),post,
-                    turn!=null && replay!=null?Path.Combine(replay,"mounted","program.ngc"):replay);
+                    turn!=null && replay!=null?Path.Combine(replay,"mounted","program.ngc"):replay,prior!=null);
                 if(turn!=null)
                 {
                     var plan=new ContourTurn(mounted,grip,limits.Bottom,limits.Top,limits.Low,limits.High,library,turn=="preform");
                     outstanding=plan.Outstanding;
                     MountedPackage.Transfer(files,plan,Hash(text),post,replay);
+                    if(prior!=null)
+                    {
+                        string before=File.ReadAllText(original!);
+                        var previous=ReadPrevious(prior,original!,before,library,profile,stopDiameter,mount);
+                        reuse=FixtureReuse.Review(previous,mounted,plan);
+                        static string Key(string data)=>Hash(data.Replace("\r\n","\n").Replace('\r','\n'));
+                        var receipt=new {schema="aetheris.fixture-reuse.v1",originalStepSha256=Key(before),
+                            stepSha256=Key(text),shopSha256=Hash(library),profile,mount,review=reuse};
+                        files.Add("reuse.json",JsonSerializer.Serialize(receipt,CliRunner.JsonOptions));
+                        if(!json)stdout.WriteLine(reuse.Decision+" · "+reuse.Reason);
+                    }
                     if(!json)
                     {
                         stdout.WriteLine($"OP10 → X180 → OP20 · {plan.Verification.Transfer!.RemainingVolume:0.###} mm³ transferred · see turn/SETUP.md");
@@ -81,8 +102,7 @@ internal static class ContourJawCommand
                 pair.Stop!=null && mount!=null ? "Install the bolted stop rail after removing the preload spacer." :
                 pair.Stop!=null ? "Planar location requires the separate stop. Provide and verify its mount." :
                 "Underconstrained in plane. Provide a locator or regenerate with --stop-diameter in mm.";
-            static string Hash(string value)=>Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
-            var report=new {part=Path.GetFileName(path),stepTextSha256=Hash(text),mount,post,turn,outstanding,shopTextSha256=Hash(library),pair,
+            var report=new {part=Path.GetFileName(path),stepTextSha256=Hash(text),mount,post,turn,outstanding,reuse,shopTextSha256=Hash(library),pair,
                 location,scope="Nominal geometry only. Check physical clamping, stock, tolerances and machine clearance independently."};
             files.Add("fit.svg",ContourJawDrawing.Render(grip,pair));
             files.Add("jaws.json",JsonSerializer.Serialize(report,CliRunner.JsonOptions));
@@ -112,13 +132,45 @@ internal static class ContourJawCommand
             }
             return 0;
         }
-        catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException or FormatException)
+        catch(Exception e) when(e is IOException or InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException or FormatException or JsonException or KeyNotFoundException)
         {
             if(json)stdout.WriteLine(JsonSerializer.Serialize(new {command="cnc-jaws",success=false,message=e.Message},CliRunner.JsonOptions));
             else stderr.WriteLine(e.Message);
             return 1;
         }
     }
+
+    // Rebuild from the original part. Never compile source supplied in a saved report.
+    static MountedJawPlan ReadPrevious(string prior,string path,string text,string library,string profile,double? stop,string mount)
+    {
+        string Read(string name)=>File.ReadAllText(Path.Combine(prior,"mounted",name));
+        using var manifest=JsonDocument.Parse(File.ReadAllText(Path.Combine(prior,"jaws.json")));
+        var report=manifest.RootElement;
+        if(report.GetProperty("mount").GetString()!=mount || report.GetProperty("pair").GetProperty("shop").GetString()!=profile ||
+           report.GetProperty("shopTextSha256").GetString()!=Hash(library) || report.GetProperty("stepTextSha256").GetString()!=Hash(text))
+            throw new InvalidDataException("Check the original STEP, shop, profile and mount against jaws.json.");
+        using var job=JsonDocument.Parse(Read("job.json"));
+        var root=job.RootElement;
+        if(root.GetProperty("stepTextSha256").GetString()!=Hash(text) || Read("shop.firmament")!=library)
+            throw new InvalidDataException("Original STEP or shop differs from the prior mounted package. Supply the original inputs.");
+        var input=Step242Importer.ImportBody(text);
+        if(!input.IsSuccess)throw new StepAnalysisImportException(path,input.Diagnostics);
+        var pair=Plan(input.Value,path,library,profile,stop,out _,out _);
+        var previous=MountedJawPlan.Create(pair,library,mount);
+        if(!JsonElement.DeepEquals(root.GetProperty("fixture"),JsonSerializer.SerializeToElement(previous.Fixture,CliRunner.JsonOptions)))
+            throw new InvalidDataException("The prior fixture placement or hardware has changed. Verify the installed setup against the original job.");
+        var inputs=root.GetProperty("inputs");
+        foreach(var item in previous.Fixture.Items)
+        {
+            string file=item.Name+".step",solid=Read(file);
+            if(inputs.GetProperty(file).GetString()!=Hash(solid) || solid!=previous.Steps[item.Name] ||
+               Read(item.Name+".firmament")!=item.Source)
+                throw new InvalidDataException($"{item.Name} differs from the previous mounted design. Recover the original package and verify the installed fixture.");
+        }
+        return previous;
+    }
+
+    static string Hash(string value)=>Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
     static ContourJawPair Plan(BrepBody body,string path,string library,string profile,double? stopDiameter,out GripSection grip,
         out (double Bottom,double Top,double Low,double High) limits)

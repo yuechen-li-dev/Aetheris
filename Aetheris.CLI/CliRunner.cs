@@ -5966,7 +5966,7 @@ Model CanonicalPanel {
         stdout.WriteLine("Examples:");
         stdout.WriteLine("  aetheris validate bracket.firmament");
         stdout.WriteLine("  aetheris cnc-setup plate.step --shop shop.firmament --output artifacts/local/cnc/draft [--profile Production] [--vise] [--flip]");
-        stdout.WriteLine("  aetheris cnc-jaws part.step --shop shop.firmament --profile Production --output artifacts/local/cnc/jaws [--stop-diameter mm] [--mount ReviewMount [--turn billet|preform] [--post linuxcnc]]");
+        stdout.WriteLine("  "+ContourJawCommand.Usage);
         stdout.WriteLine("  aetheris inspection-fixture part.firmament --output <new-folder> [--fixture edited.firmament] [--select names] [--top-only]");
         stdout.WriteLine("  aetheris build job.firmament --require-planned --output artifacts/local/cnc/review");
         stdout.WriteLine("  aetheris build bracket.firmament");

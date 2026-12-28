@@ -10,6 +10,40 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Profile")]
 public sealed class PrismaticProfileCompositionRoundTripTests
 {
+    [Fact]
+    public void SharedShoulderTangentDoesNotSplitIntoTwoIntersections()
+    {
+        var arc=new LineArcCircularArc2D((11,-13),8+5e-13,0,Math.PI/2);
+        static ResolvedProfileSegment2D Trace(string name,LineArcProfileCurve2D curve)=>
+            new(name,curve,new(name,"layout",name,"Trace","XY",name));
+        var wall=new ResolvedProfile2D("wall","XY",[new("Outer",true,[
+            Trace("land",new LineArcLineSegment2D((11,-5),(-16.5,-5))),
+            Trace("left",new LineArcLineSegment2D((-16.5,-5),(-16.5,-13))),
+            Trace("bottom",new LineArcLineSegment2D((-16.5,-13),(19,-13))),
+            Trace("shoulder",arc)])]);
+        var result=ProfileArrangementBuilder.Compose("XY",[new("stock",PrismaticProfileIntent.Base,"wall",0,4,"Stock","trace")],
+            new Dictionary<string,ResolvedProfile2D>{{"wall",wall}},"tangent");
+        Assert.Empty(result.Arrangement.Diagnostics);
+        Assert.Equal(4,result.Arrangement.AtomicFragments.Count);
+        var crossing=new LineArcLineSegment2D((-16.5,-5.001),(12,-5.001));
+        Assert.False(Assert.Single(ProfileArrangementBuilder.IntersectBounded(crossing,arc).Intersections).IsTangent);
+    }
+
+    [Fact]
+    public void BoundaryKeepsTheTerminalTrimWhenSplitsClusterAtOne()
+    {
+        // A nearby end of a crossing is within parameter tolerance but far enough
+        // along the long edge to open a gap in the distance field.
+        static ArrangementSourceCurve2D Edge(string id,(double,double) a,(double,double) b)=>
+            new(id,id,PrismaticProfileIntent.Base,"STEP","Boundary",id,new LineArcLineSegment2D(a,b),new(id,id,id,id,"XY"));
+        var result=ProfileArrangementBuilder.NormalizeBoundary("XY",[
+            Edge("base",(0,0),(100,0)),Edge("end",(100,0),(100,10)),
+            Edge("top",(100,10),(0,10)),Edge("start",(0,10),(0,0)),
+            Edge("near",(99.999999,-1),(99.999999,1))],"trim cluster");
+        var fragment=Assert.Single(result.AtomicFragments,x=>x.Source.StableId=="base");
+        Assert.Equal(1,fragment.ToParameter);
+    }
+
     private static string IslandPocketSource() => File.ReadAllText(Path.GetFullPath(Path.Combine(
         AppContext.BaseDirectory, "../../../../fixtures/Canonical/Features/Pocket/pocket-with-an-island.firmament")));
 
